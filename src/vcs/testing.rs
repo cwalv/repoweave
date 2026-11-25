@@ -1034,24 +1034,6 @@ impl Vcs for FakeVcs {
         unsupported("record_project_url_remote")
     }
 
-    fn set_edits_aside(
-        &self,
-        _repo: &Path,
-        _paths: &[String],
-        _branch: &str,
-    ) -> Result<crate::vcs::Refusable<CommitId>, VcsError> {
-        unsupported("set_edits_aside")
-    }
-
-    fn set_aside_from(
-        &self,
-        _repo: &Path,
-        _at: &CommitId,
-        _branch: &str,
-    ) -> Result<Vec<CommitId>, VcsError> {
-        Ok(Vec::new())
-    }
-
     fn prune_stale_worktree_registration(
         &self,
         _repo: &Path,

@@ -1,15 +1,12 @@
-//! Edits standing over a branch that moved under the checkout, handed to
-//! git's own machinery: HEAD is pointed at the tip the files hold, which
-//! leaves exactly the edits differing from it, then `checkout -m` merges them
-//! onto the branch, or `stash push` keeps them before a plain checkout.
+//! Reads of the edits standing in a checkout that a carry or a set-aside of
+//! them needs: what is staged, the VCS's own mark on the index, and what
+//! the VCS does not compare.
 
 use super::{git_command, Argv};
 use crate::path_spelling::printed_path;
-use crate::vcs::{CommitId, Refusable, UncomparedPaths, VcsError};
+use crate::vcs::{UncomparedPaths, VcsError};
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
-
-const SET_ASIDE: &str = "rwv: edits set aside from ";
 
 fn git(args: impl Into<Argv>, repo: &Path) -> Result<Output, VcsError> {
     let args = args.into();
@@ -48,79 +45,6 @@ fn fields(listing: &[u8]) -> impl Iterator<Item = String> + '_ {
         .split(|b| *b == 0)
         .filter(|l| !l.is_empty())
         .map(|l| String::from_utf8_lossy(l).into_owned())
-}
-
-fn refusable(output: Output) -> Refusable<()> {
-    if output.status.success() {
-        return Refusable::Done(());
-    }
-    Refusable::Refused(String::from_utf8_lossy(&output.stderr).trim().to_owned())
-}
-
-pub(super) fn set_edits_aside(
-    repo: &Path,
-    paths: &[String],
-    branch: &str,
-) -> Result<Refusable<CommitId>, VcsError> {
-    let message = format!("{SET_ASIDE}{branch}");
-    let mut args = Argv::from([
-        "--literal-pathspecs",
-        "stash",
-        "push",
-        "-m",
-        message.as_str(),
-        "--",
-    ]);
-    for path in paths {
-        args = args.text(path);
-    }
-    match refusable(git(args, repo)?) {
-        Refusable::Refused(account) => return Ok(Refusable::Refused(account)),
-        Refusable::Done(()) => {}
-    }
-    let kept = text(succeeded(
-        ["rev-parse", "--verify", "-q", "refs/stash"],
-        repo,
-    )?);
-    CommitId::parse(&kept)
-        .map(Refusable::Done)
-        .map_err(|_| VcsError::Io {
-            ctx: "reading the stash just made".to_owned(),
-            source: std::io::Error::other(kept),
-        })
-}
-
-pub(super) fn set_aside_from(
-    repo: &Path,
-    at: &CommitId,
-    branch: &str,
-) -> Result<Vec<CommitId>, VcsError> {
-    let listing = git(
-        [
-            "log",
-            "-g",
-            "--no-show-signature",
-            "--format=%H %P %gs",
-            "refs/stash",
-        ],
-        repo,
-    )?;
-    if !listing.status.success() {
-        return Ok(Vec::new());
-    }
-    let ours = format!(": {SET_ASIDE}{branch}");
-    let mut kept: Vec<CommitId> = String::from_utf8_lossy(&listing.stdout)
-        .lines()
-        .filter_map(|record| {
-            let mut fields = record.splitn(3, ' ');
-            let (kept, base, subject) = (fields.next()?, fields.next()?, fields.next()?);
-            (base == at.as_str() && subject.ends_with(&ours))
-                .then(|| CommitId::parse(kept).ok())
-                .flatten()
-        })
-        .collect();
-    kept.reverse();
-    Ok(kept)
 }
 
 pub(super) fn staged_against_head(repo: &Path, ita: &str) -> Result<Vec<String>, VcsError> {

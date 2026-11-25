@@ -610,46 +610,9 @@ const ALLOWLIST: &[Allowed] = &[
             whole-state backup recorded); any other file is left and kept \
             in a reported backup.",
     },
-    Allowed {
-        file: "git/carry_edits.rs",
-        pattern: "\"update-ref\"",
-        count: 1,
-        callers: &[],
-        justification: "set_back: points an attached HEAD, with --no-deref, at \
-            the tip the checkout's files hold, the branch untouched and \
-            named in the reflog message; index and files are not written. \
-            Reached only from check::merge_edited_drift, after the drift \
-            reading names that tip and, for the merge, after the working \
-            copy and index are kept as a backup.",
-    },
-    Allowed {
-        file: "git/carry_edits.rs",
-        pattern: "\"checkout\"",
-        count: 2,
-        callers: &[],
-        justification: "carry_edits_onto: `git checkout -m <branch>`, never \
-            forced, from a checkout set back at the tip its files hold: git \
-            merges each local change onto the branch and refuses, writing \
-            nothing, where staged changes or an untracked file are in the \
-            way. Reached from the merge flag of doctor --fix, consented to by \
-            name. check_out_branch: a plain `git checkout <branch>`, never \
-            forced, run by the set-aside flag once the held edits are \
-            stashed: git carries what is left where the branch does not \
-            change its path and refuses, writing nothing, where it would \
-            have to merge.",
-    },
-    Allowed {
-        file: "git/carry_edits.rs",
-        pattern: "\"stash\"",
-        count: 1,
-        callers: &[],
-        justification: "set_edits_aside: `git stash push -- <paths>` of the \
-            files both moved and edited, from a checkout set back at the tip \
-            its files hold, so the stash holds the edits alone; the report \
-            prints the `git stash apply <stash>` that merges them back. \
-            Never drop, pop or clear. Reached only from \
-            --set-aside-edited-drift, consented to by name.",
-    },
+
+
+
     Allowed {
         file: "git/backup.rs",
         pattern: "\"update-ref\"",

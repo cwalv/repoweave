@@ -14187,17 +14187,14 @@ mod tests {
     }
 
     #[test]
-    fn prune_dropped_repo_refuses_a_store_holding_edits_rwv_set_aside() {
+    fn prune_dropped_repo_refuses_a_store_holding_stashed_edits() {
         let tmp = crate::tempdir().unwrap();
         let (ctx, store, _project) = primary_with_cloned_store(tmp.path());
         std::fs::write(store.join("f"), "edited by hand").unwrap();
-        let set_aside = git_vcs()
-            .set_edits_aside(&store, &["f".to_owned()], "main")
-            .unwrap();
-        assert!(matches!(set_aside, crate::vcs::Refusable::Done(_)));
+        git(&store, &["stash", "push", "-q", "--", "f"]);
 
         let err = prune_dropped_repo(git_vcs().as_ref(), &ctx, &dropped())
-            .expect_err("edits rwv set aside in the store go with it");
+            .expect_err("edits stashed in the store go with it");
         assert!(
             format!("{err:#}").contains("holds what no remote has: edits set aside;"),
             "got:\n{err:#}"
