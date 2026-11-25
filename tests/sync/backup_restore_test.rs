@@ -373,3 +373,20 @@ fn a_killed_restore_is_finished_by_the_same_command_and_holds_its_backups_meanwh
         );
     }
 }
+
+/// A file git does not compare with its entry is never written: what the
+/// disk holds there is in no backup.
+///
+/// Making `not_compared` name no path reddens this test.
+#[test]
+fn a_file_the_vcs_does_not_compare_is_left_and_named() {
+    let weave = Weave::new();
+    let kept = weave.backup_of_edits();
+    weave.git(&["reset", "-q", "--hard"]);
+    weave.git(&["update-index", "--assume-unchanged", "b.txt"]);
+    weave.write("b.txt", "only on disk\n");
+    let out = weave.restore(&[&kept]);
+    assert!(out.contains("left b.txt"), "{out}");
+    assert_eq!(weave.read("b.txt"), "only on disk\n");
+    assert_eq!(weave.read("a.txt"), "working\n");
+}
