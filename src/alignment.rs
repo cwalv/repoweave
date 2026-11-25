@@ -45,7 +45,7 @@ impl Departure {
         dir: &Path,
         destination: &ResolvedRevisionId,
     ) -> anyhow::Result<Self> {
-        let head = vcs.head_revision(dir)?;
+        let head = crate::vcs::head_commit(vcs, dir)?;
         if !vcs
             .open_store(dir)?
             .history()
@@ -682,7 +682,7 @@ pub fn detached_project(
         .of(crate::workspace::project_rel_path(project))
         .project_repo()
         .checkout(project_dir);
-    if let Ok(head) = vcs.head_revision(project_dir) {
+    if let Ok(head) = crate::vcs::head_commit(vcs, project_dir) {
         judging = judging.bind("<sha>", head.id().short());
     }
     let still_there = |left: &crate::vcs::RawRefName| {
@@ -718,7 +718,7 @@ pub fn project_detached(
         .project_repo()
         .checkout(project_dir));
     }
-    let head = vcs.head_revision(project_dir)?;
+    let head = crate::vcs::head_commit(&*vcs, project_dir)?;
     let held = vcs.stray_commits(project_dir, &head, None, None)?;
     let choice = if held.is_empty() {
         crate::diagnosis::ChoiceId::C30
@@ -766,7 +766,7 @@ impl Aligner {
         let vcs = project_vcs();
         let reading = read_state(vcs.as_ref(), &project_dir)?;
         let head = if vcs.open(&project_dir).is_ok() {
-            Some(vcs.head_attachment(&project_dir)?)
+            Some(crate::vcs::head_attachment(&*vcs, &project_dir)?)
         } else {
             None
         };
@@ -1028,7 +1028,7 @@ impl Aligner {
 
     /// Whether the member sits where the plan says, by attachment.
     pub fn is_aligned(&self, m: &Member<'_>, plan: &Plan) -> anyhow::Result<bool> {
-        let head = m.vcs.head_attachment(m.dir)?;
+        let head = crate::vcs::head_attachment(m.vcs, m.dir)?;
         Ok(match (&plan.target, &head) {
             (Target::AsFound, _) => true,
             (Target::Detached { at, .. }, HeadAttachment::Detached(now)) => now.at() == at,
@@ -1043,7 +1043,7 @@ impl Aligner {
 
     /// What a member that is not aligned is standing on.
     pub fn standing_of(&self, m: &Member<'_>, plan: &Plan) -> anyhow::Result<Off> {
-        let head = m.vcs.head_attachment(m.dir)?;
+        let head = crate::vcs::head_attachment(m.vcs, m.dir)?;
         let onto = match &plan.target {
             Target::Branch {
                 found:
@@ -1057,7 +1057,7 @@ impl Aligner {
         };
         Ok(match head {
             HeadAttachment::Attached(a) => {
-                let tip = m.vcs.head_revision(m.dir)?;
+                let tip = crate::vcs::head_commit(m.vcs, m.dir)?;
                 let leaving = RawRefName::new(a.to_string());
                 let mut stray = m
                     .vcs
@@ -1278,11 +1278,12 @@ impl Aligner {
             _ => Vec::new(),
         };
         let off = self.standing_of(m, plan)?;
-        let mut dirty = m.vcs.tracked_dirty_file_names(m.dir)?;
+        let mut dirty = crate::vcs::read_view(m.vcs, m.dir).map(|view| view.tracked_paths())?;
         if self.carry_edits {
             dirty = self.overwritten(m, plan, dirty)?;
         }
-        if m.vcs.mid_operation(m.dir).is_some() || matches!(m.vcs.set_back_from(m.dir), Ok(Some(_)))
+        if crate::vcs::mid_operation(m.vcs, m.dir).is_some()
+            || matches!(m.vcs.set_back_from(m.dir), Ok(Some(_)))
         {
             return Ok(
                 crate::diagnosis::judge_edits(m.vcs, repo, m.dir, dirty, None)
@@ -1337,7 +1338,7 @@ impl Aligner {
         let Some(to) = Self::destination(m, plan)? else {
             return Ok(dirty);
         };
-        let from = m.vcs.head_revision(m.dir)?;
+        let from = crate::vcs::head_commit(m.vcs, m.dir)?;
         let changed = m
             .vcs
             .open_store(m.dir)?
@@ -1441,7 +1442,7 @@ impl Aligner {
                 ..
             },
             HeadAttachment::Attached(a),
-        ) = (&plan.target, m.vcs.head_attachment(m.dir)?)
+        ) = (&plan.target, crate::vcs::head_attachment(m.vcs, m.dir)?)
         {
             m.vcs.advance_attached_ref(&a, pin)?;
         }
@@ -1449,7 +1450,7 @@ impl Aligner {
     }
 
     fn move_to(&self, m: &Member<'_>, plan: &Plan, departure: &Departure) -> anyhow::Result<()> {
-        let head = m.vcs.head_attachment(m.dir)?;
+        let head = crate::vcs::head_attachment(m.vcs, m.dir)?;
         match &plan.target {
             Target::AsFound => {}
             Target::Detached { at, .. } => match head {
@@ -1487,7 +1488,8 @@ impl Aligner {
                 let local = LocalRefName::of_branch(name);
                 m.vcs.reattach_head(head, &local, departure)?;
                 if let Some(pin) = fast_forward_to {
-                    if let HeadAttachment::Attached(a) = m.vcs.head_attachment(m.dir)? {
+                    if let HeadAttachment::Attached(a) = crate::vcs::head_attachment(m.vcs, m.dir)?
+                    {
                         m.vcs.advance_attached_ref(&a, pin)?;
                     }
                 }

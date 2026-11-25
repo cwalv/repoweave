@@ -36,7 +36,9 @@ its answer from the others.
 | Capability | Methods (not exhaustive) | Requirement |
 |---|---|---|
 | Identity and readiness | `name`, `minimum_release`, `tool_readiness` | the oldest release of the tool the backend runs on, and whether the installed one meets it |
-| Observation | `head_attachment`, `observe_head`, `CheckoutOps::resolve`, `resolve_local_branch_tip`, `named_branches`, `branch_tips` | read refs; no observation moves anything. `resolve` takes a `Spelled` revision, reads it where the checkout stands, and refuses a spelling two refs answer to with different commits |
+| A checkout's view | `CheckoutOps::view`: what the checkout is on and the commit it stands on, where its files were last brought (`standing`, from the checkout's own record of its moves), its edits with each conflict's kind, the operation it is stopped in and the branch that operation moves when done, and the VCS's own in-use mark | one read of the checkout's state at one moment, a plain value core keeps; git: `status --porcelain=v2`, `ls-files -v` for the paths git is told not to compare, and file reads of `HEAD`, its log and the operation markers |
+| Display names | `StoreOps::display_names` | the names display text shows for given commits (git: tags, a release-shape name first); never a pin |
+| Observation | `CheckoutOps::resolve`, `resolve_local_branch_tip`, `named_branches`, `branch_tips` | read refs; no observation moves anything. `resolve` takes a `Spelled` revision, reads it where the checkout stands, and refuses a spelling two refs answer to with different commits |
 | History | `StoreOps::history`: `relation` (same, ahead *n*, behind *n*, diverged, unrelated), `merge_bases`, `commits` of a `Range`, `file`, `files`, `changed_paths`, `patch_equivalents` | facts about commit ids, true in any store that holds them: the backend may keep each answer for the life of the store; an id the store lacks is `NotInStore`, never kept; the patch-equivalence fact is advice and never settles anything |
 | Roles of remotes | `url_remote`, `add_url_remote`, `project_url_remote`, `record_project_url_remote`, `home_remote`, `push_target`, `push_target_of`, `own_push_remote`, `push_branch`, `upstream`, `upstream_of`, `remote_copies`, `recorded_urls` | resolve each role from the url and the VCS's own configuration; the project repo's url remote is recorded by the verb that created it |
 | Relation to refs | `reached_by_remote`, `unpushed_commits`, `held_by_no_remote`, `superseded_tips` | ancestry against what refs hold |
@@ -44,10 +46,10 @@ its answer from the others.
 | Ref writes with proof | `advance_attached_ref`, `advance_detached_head`, `advance_branch_ref` (compare-and-swap), `delete_branch(DestroyProof)`, `create_branch`, `rename_branch`, `set_upstream`, `push_ref` with a `Replace` | the kinds in [`branch-model.md`](./branch-model.md); a ref moved without a checkout moves by compare-and-swap against the tip read |
 | Commits with no working tree | `write_commit`, `file_in_tree`, `advance_records`, `records_tip`, `publish_records` | build a commit from file contents and parents, and move a ref to it conditionally; the records branch needs nothing else ([`records-branch.md`](./records-branch.md)) |
 | History-changing operations | `rebase`, `replayed`, `take_rewritten`, `merge_as_refs`, `commit_merge`, `copy_commit`, `continue_copy`, `tree_merges` | each reports what it did (which old commit became which, which commits were copied from where, a copy that came out empty) and stops on a conflict as the VCS does; `tree_merges` is optional, the caller takes its fallback on `None` |
-| Operations in progress | `mid_operation`, `branch_under_rebase`, `merging_commits`, `conflict_sides`, `cancel_in_flight_op`, `ending_stopped` | observe the operation a checkout is stopped in and cancel it; core never reads the VCS's own markers |
+| Operations in progress | `branch_under_rebase`, `merging_commits`, `conflict_sides`, `cancel_in_flight_op`, `ending_stopped` | observe the operation a checkout is stopped in and cancel it; core never reads the VCS's own markers |
 | Savepoints and backups | `create_ref_savepoint`, `ref_savepoints`, `plan_ref_restore`, `execute_ref_restore`, `plan_checkout_restore`, `execute_checkout_restore`, `create_backup`, `list_backups`, `drop_backup`, `keep_in_slot`, `backup_edits` | refs rwv owns, one per ref an operation may move; a slot is a backup with a fixed name whose earlier values stay readable |
 | Checkouts and stores | `store_of`, `private_dir`, `main_checkout`, `checkouts_of_branch`, `gone_checkouts_of_branch`, `nested_stores` (gitlinks included), `stores_kept_for`, `registered_branch`, `holds_only_what_it_fetched` (nested stores only), `list_worktrees`, `create_worktree_on`, `materialize_worktree_detached`, `remove_worktree`, `worktree_registration`, `list_stale_worktree_registrations` | the relation between a workspace and the store whose refs it shares; a per-workspace private directory where workspace state lives; for a checkout that no longer stands, the stores the store keeps for its record and the branch the record has checked out |
-| Working copy | `dirty_file_names`, `tracked_dirty_file_names`, `carry_edits_onto`, `check_out_branch`, `set_edits_aside`, `stage_paths`, `commit_only`, `has_commit_identity` | edits are observed and carried or set aside by the backend |
+| Working copy | `carry_edits_onto`, `check_out_branch`, `set_edits_aside`, `stage_paths`, `commit_only`, `has_commit_identity` | edits are observed and carried or set aside by the backend |
 | Lock driver | `lock_driver_setup`, `declare_lock_driver_in`, `define_lock_driver`, `lock_driver_declaration_file` | the VCS runs `rwv lock --merge-driver` when it merges `rwv.lock`; one that cannot run fails the merge into the VCS's ordinary conflict, never a silent side |
 
 ## What the seam holds by type
@@ -55,7 +57,7 @@ its answer from the others.
 The types in `src/vcs.rs` that carry a rule rather than data:
 
 - observation witnesses (`AttachedRef`, `UnbornRef`, `DetachedHead`) no one but
-  the default `head_attachment` constructs, and `verify_attachment`, which
+  `vcs::head_attachment`, from a view it reads, constructs, and `verify_attachment`, which
   fails with `VcsError::StaleRefWitness` when the world moved;
 - `DestroyProof` and `BackupWitness`, the no-loss warrant;
 - `FoundBranch`, the only thing a worktree is born on;

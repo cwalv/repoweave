@@ -938,9 +938,8 @@ fn lock_resolve_versions_makes_tag_form_equal_head() {
         "resolution should succeed: {failures:?}"
     );
 
-    let head = repoweave::git::git_vcs()
-        .head_revision(&root.join(repo_path))
-        .unwrap();
+    let head =
+        repoweave::vcs::head_commit(&*repoweave::git::git_vcs(), &root.join(repo_path)).unwrap();
     let entry = &resolved_lock.repo_map()
         [&repoweave::manifest::RepoPath::new(repo_path).expect("known-safe literal")];
     assert_eq!(
@@ -1001,11 +1000,12 @@ fn lock_resolve_versions_unknown_revision_returns_failure() {
 fn lock_commit_flag_commits_lock_file() {
     let tmp = common::tempdir().unwrap();
     let root = make_workspace(tmp.path(), "ws");
+    let project_dir = root.join("projects").join("my-app");
 
     let run_git = |args: &[&str]| {
         let out = common::git()
             .args(args)
-            .current_dir(&root)
+            .current_dir(&project_dir)
             .env("GIT_AUTHOR_NAME", "Test")
             .env("GIT_AUTHOR_EMAIL", "test@test.com")
             .env("GIT_COMMITTER_NAME", "Test")
@@ -1021,28 +1021,23 @@ fn lock_commit_flag_commits_lock_file() {
         String::from_utf8(out.stdout).unwrap().trim().to_string()
     };
 
-    // Init a git repo at the workspace root and configure local identity.
-    run_git(&["init", "-b", "main"]);
-    run_git(&["config", "user.email", "test@test.com"]);
-    run_git(&["config", "user.name", "Test"]);
-
     let repo_path = "github/acme/server";
     init_git_repo(&root.join(repo_path));
 
-    let project_dir = root.join("projects").join("my-app");
     write_manifest(
         &project_dir,
         &[(repo_path, "https://github.com/acme/server.git")],
     );
+    common::make_project_repo(&project_dir);
     first_pins(&root);
     advance(&root.join(repo_path), "next.txt");
 
     // Commit the initial workspace state so HEAD exists, the lock left
-    // untracked: this workspace is one repo, whose status names the lock by
-    // its path below the root.
+    // untracked: the project repo names the lock by its
+    // path below the project directory.
     run_git(&["add", "."]);
-    run_git(&["reset", "-q", "--", "projects/my-app/rwv.lock"]);
-    run_git(&["commit", "-m", "initial"]);
+    run_git(&["reset", "-q", "--", "rwv.lock"]);
+    run_git(&["commit", "--allow-empty", "-m", "initial"]);
 
     rwv_cmd()
         .args(["lock", "--commit"])
@@ -1066,11 +1061,12 @@ fn lock_commit_flag_commits_lock_file() {
 fn lock_commit_flag_skips_when_lock_unchanged() {
     let tmp = common::tempdir().unwrap();
     let root = make_workspace(tmp.path(), "ws");
+    let project_dir = root.join("projects").join("my-app");
 
     let run_git = |args: &[&str]| {
         let out = common::git()
             .args(args)
-            .current_dir(&root)
+            .current_dir(&project_dir)
             .env("GIT_AUTHOR_NAME", "Test")
             .env("GIT_AUTHOR_EMAIL", "test@test.com")
             .env("GIT_COMMITTER_NAME", "Test")
@@ -1086,24 +1082,20 @@ fn lock_commit_flag_skips_when_lock_unchanged() {
         String::from_utf8(out.stdout).unwrap().trim().to_string()
     };
 
-    run_git(&["init", "-b", "main"]);
-    run_git(&["config", "user.email", "test@test.com"]);
-    run_git(&["config", "user.name", "Test"]);
-
     let repo_path = "github/acme/server";
     init_git_repo(&root.join(repo_path));
 
-    let project_dir = root.join("projects").join("my-app");
     write_manifest(
         &project_dir,
         &[(repo_path, "https://github.com/acme/server.git")],
     );
+    common::make_project_repo(&project_dir);
     first_pins(&root);
     advance(&root.join(repo_path), "next.txt");
 
     run_git(&["add", "."]);
-    run_git(&["reset", "-q", "--", "projects/my-app/rwv.lock"]);
-    run_git(&["commit", "-m", "initial"]);
+    run_git(&["reset", "-q", "--", "rwv.lock"]);
+    run_git(&["commit", "--allow-empty", "-m", "initial"]);
 
     // First lock --commit creates the commit.
     rwv_cmd()
@@ -1214,11 +1206,12 @@ fn check_locked_ok_when_lock_pins_tag_at_current_head() {
 fn lock_commit_message_summarizes_repos() {
     let tmp = common::tempdir().unwrap();
     let root = make_workspace(tmp.path(), "ws");
+    let project_dir = root.join("projects").join("my-app");
 
     let run_git = |args: &[&str]| {
         let out = common::git()
             .args(args)
-            .current_dir(&root)
+            .current_dir(&project_dir)
             .env("GIT_AUTHOR_NAME", "Test")
             .env("GIT_AUTHOR_EMAIL", "test@test.com")
             .env("GIT_COMMITTER_NAME", "Test")
@@ -1234,16 +1227,11 @@ fn lock_commit_message_summarizes_repos() {
         String::from_utf8(out.stdout).unwrap().trim().to_string()
     };
 
-    run_git(&["init", "-b", "main"]);
-    run_git(&["config", "user.email", "test@test.com"]);
-    run_git(&["config", "user.name", "Test"]);
-
     let repo_a = "github/acme/server";
     let repo_b = "github/acme/client";
     init_git_repo(&root.join(repo_a));
     init_git_repo(&root.join(repo_b));
 
-    let project_dir = root.join("projects").join("my-app");
     write_manifest(
         &project_dir,
         &[
@@ -1251,13 +1239,14 @@ fn lock_commit_message_summarizes_repos() {
             (repo_b, "https://github.com/acme/client.git"),
         ],
     );
+    common::make_project_repo(&project_dir);
     first_pins(&root);
     advance(&root.join(repo_a), "next.txt");
     advance(&root.join(repo_b), "next.txt");
 
     run_git(&["add", "."]);
-    run_git(&["reset", "-q", "--", "projects/my-app/rwv.lock"]);
-    run_git(&["commit", "-m", "initial"]);
+    run_git(&["reset", "-q", "--", "rwv.lock"]);
+    run_git(&["commit", "--allow-empty", "-m", "initial"]);
 
     rwv_cmd()
         .args(["lock", "--commit"])
@@ -1290,11 +1279,12 @@ fn lock_commit_message_summarizes_repos() {
 fn lock_commit_leaves_non_lock_changes_out_of_its_commit() {
     let tmp = common::tempdir().unwrap();
     let root = make_workspace(tmp.path(), "ws");
+    let project_dir = root.join("projects").join("my-app");
 
     let run_git = |args: &[&str]| {
         let out = common::git()
             .args(args)
-            .current_dir(&root)
+            .current_dir(&project_dir)
             .env("GIT_AUTHOR_NAME", "Test")
             .env("GIT_AUTHOR_EMAIL", "test@test.com")
             .env("GIT_COMMITTER_NAME", "Test")
@@ -1310,26 +1300,22 @@ fn lock_commit_leaves_non_lock_changes_out_of_its_commit() {
         String::from_utf8(out.stdout).unwrap().trim().to_string()
     };
 
-    run_git(&["init", "-b", "main"]);
-    run_git(&["config", "user.email", "test@test.com"]);
-    run_git(&["config", "user.name", "Test"]);
-
     let repo_path = "github/acme/server";
     init_git_repo(&root.join(repo_path));
 
-    let project_dir = root.join("projects").join("my-app");
     write_manifest(
         &project_dir,
         &[(repo_path, "https://github.com/acme/server.git")],
     );
+    common::make_project_repo(&project_dir);
 
     // Commit initial state, then create a tracked file and modify it.
     run_git(&["add", "."]);
-    run_git(&["commit", "-m", "initial"]);
-    std::fs::write(root.join("work.txt"), "committed\n").unwrap();
+    run_git(&["commit", "--allow-empty", "-m", "initial"]);
+    std::fs::write(project_dir.join("work.txt"), "committed\n").unwrap();
     run_git(&["add", "work.txt"]);
     run_git(&["commit", "-m", "add work file"]);
-    std::fs::write(root.join("work.txt"), "uncommitted change\n").unwrap();
+    std::fs::write(project_dir.join("work.txt"), "uncommitted change\n").unwrap();
 
     rwv_cmd()
         .args(["lock", "--commit"])
@@ -1346,11 +1332,12 @@ fn lock_commit_leaves_non_lock_changes_out_of_its_commit() {
 fn lock_commit_leaves_staged_non_lock_changes_staged() {
     let tmp = common::tempdir().unwrap();
     let root = make_workspace(tmp.path(), "ws");
+    let project_dir = root.join("projects").join("my-app");
 
     let run_git = |args: &[&str]| {
         let out = common::git()
             .args(args)
-            .current_dir(&root)
+            .current_dir(&project_dir)
             .env("GIT_AUTHOR_NAME", "Test")
             .env("GIT_AUTHOR_EMAIL", "test@test.com")
             .env("GIT_COMMITTER_NAME", "Test")
@@ -1366,23 +1353,19 @@ fn lock_commit_leaves_staged_non_lock_changes_staged() {
         String::from_utf8(out.stdout).unwrap().trim().to_string()
     };
 
-    run_git(&["init", "-b", "main"]);
-    run_git(&["config", "user.email", "test@test.com"]);
-    run_git(&["config", "user.name", "Test"]);
-
     let repo_path = "github/acme/server";
     init_git_repo(&root.join(repo_path));
 
-    let project_dir = root.join("projects").join("my-app");
     write_manifest(
         &project_dir,
         &[(repo_path, "https://github.com/acme/server.git")],
     );
+    common::make_project_repo(&project_dir);
 
     run_git(&["add", "."]);
-    run_git(&["commit", "-m", "initial"]);
+    run_git(&["commit", "--allow-empty", "-m", "initial"]);
 
-    std::fs::write(root.join("staged.txt"), "staged\n").unwrap();
+    std::fs::write(project_dir.join("staged.txt"), "staged\n").unwrap();
     run_git(&["add", "staged.txt"]);
 
     rwv_cmd()

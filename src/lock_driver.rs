@@ -57,7 +57,7 @@ pub(crate) fn refuse_unresolved(
     if !vcs.open(dir).is_ok() {
         return Ok(());
     }
-    let unmerged = vcs.unmerged_paths(dir)?;
+    let unmerged = crate::vcs::read_view(vcs, dir).map(|view| view.unresolved_paths())?;
     if !unmerged.iter().any(|path| path == LockFile::FILE_NAME) {
         return Ok(());
     }
@@ -104,7 +104,7 @@ pub(crate) fn migrate(vcs: &dyn Vcs, dir: &Path) -> anyhow::Result<Migrated> {
     let mut migrated = Migrated::default();
     if setup.declaration != LockDriverPart::Current {
         let file = vcs.lock_driver_declaration_file();
-        let head = vcs.head_revision(dir).ok();
+        let head = crate::vcs::head_commit(vcs, dir).ok();
         let committed = head.as_ref().and_then(|head| {
             vcs.open_store(dir)
                 .and_then(|store| store.history().text(head.id(), file))
@@ -114,7 +114,7 @@ pub(crate) fn migrate(vcs: &dyn Vcs, dir: &Path) -> anyhow::Result<Migrated> {
         let rewritten = head
             .as_ref()
             .and_then(|_| vcs.declare_lock_driver_in(committed.as_deref()));
-        match (&rewritten, vcs.mid_operation(dir)) {
+        match (&rewritten, crate::vcs::mid_operation(vcs, dir)) {
             (Some(_), Some(op)) => {
                 migrated.withheld = Some(format!(
                     "a {} is in progress in the project repo; finish or abort it first",

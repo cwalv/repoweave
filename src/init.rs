@@ -248,8 +248,8 @@ fn commit_written(
     written: &BTreeSet<PathBuf>,
     message: &str,
 ) -> anyhow::Result<()> {
-    let dirty: BTreeSet<PathBuf> = vcs
-        .dirty_file_names(project_dir)
+    let dirty: BTreeSet<PathBuf> = crate::vcs::read_view(vcs, project_dir)
+        .map(|view| view.reported_paths())
         .context("failed to read project repo status")?
         .into_iter()
         .map(PathBuf::from)

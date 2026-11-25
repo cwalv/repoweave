@@ -585,8 +585,8 @@ pub(crate) fn check_merge_in_flight(
     let Some(incoming) = vcs.merge_in_flight(dir)? else {
         return Ok(false);
     };
-    if vcs
-        .unmerged_paths(dir)?
+    if crate::vcs::read_view(vcs, dir)
+        .map(|view| view.unresolved_paths())?
         .iter()
         .any(|path| path == Manifest::FILE_NAME)
     {
@@ -595,7 +595,7 @@ pub(crate) fn check_merge_in_flight(
     let Some(text_merge) = vcs.staged_file(dir, Manifest::FILE_NAME)? else {
         return Ok(false);
     };
-    let yours = vcs.head_revision(dir)?.id().clone();
+    let yours = crate::vcs::head_commit(vcs, dir)?.id().clone();
     let Some(sides) = sides_to_check(vcs, dir, &yours, &incoming)? else {
         return Ok(false);
     };
@@ -851,7 +851,7 @@ fn settle_tip(
             ],
         ));
     }
-    let head = vcs.head_revision(dir)?;
+    let head = crate::vcs::head_commit(vcs, dir)?;
     let committed = vcs
         .open_store(dir)?
         .history()
@@ -996,8 +996,8 @@ fn carried_branch(workspace: &Path) -> Option<String> {
 }
 
 fn unmerged(vcs: &dyn Vcs, dir: &Path) -> anyhow::Result<bool> {
-    Ok(vcs
-        .unmerged_paths(dir)?
+    Ok(crate::vcs::read_view(vcs, dir)
+        .map(|view| view.unresolved_paths())?
         .iter()
         .any(|path| path == Manifest::FILE_NAME))
 }

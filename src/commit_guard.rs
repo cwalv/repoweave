@@ -45,8 +45,8 @@ fn judge(
     if !vcs.open(dir).is_ok() {
         return Ok(());
     }
-    let op = vcs.mid_operation(dir).and_then(MidOperation::conflict);
-    let unmerged = vcs.unmerged_paths(dir)?;
+    let op = crate::vcs::mid_operation(vcs, dir).and_then(MidOperation::conflict);
+    let unmerged = crate::vcs::read_view(vcs, dir).map(|view| view.unresolved_paths())?;
     if op.is_none() && unmerged.is_empty() {
         return Ok(());
     }

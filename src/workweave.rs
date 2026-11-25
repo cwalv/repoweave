@@ -881,7 +881,9 @@ pub fn preflight_check_heads(
 
     // Check project repo.
     let project_dir = project_dir(source_root, project);
-    if project_vcs.open(&project_dir).is_ok() && project_vcs.head_revision(&project_dir).is_err() {
+    if project_vcs.open(&project_dir).is_ok()
+        && crate::vcs::head_commit(project_vcs, &project_dir).is_err()
+    {
         missing.push(format!(
             "project {name} has no commits yet — commit its files \
              (\"git -C projects/{name} commit\") before creating a workweave.",
@@ -893,7 +895,7 @@ pub fn preflight_check_heads(
     for (repo_path, entry) in &manifest.repositories {
         let vcs = vcs_for(entry.vcs_type);
         let repo_abs = source_root.join(repo_path.as_path());
-        if vcs.open(&repo_abs).is_ok() && vcs.head_revision(&repo_abs).is_err() {
+        if vcs.open(&repo_abs).is_ok() && crate::vcs::head_commit(&*vcs, &repo_abs).is_err() {
             missing.push(format!(
                 "repo {path} has no commits yet — run \
                  \"git -C {path} commit\" to create an initial commit before \
@@ -1171,7 +1173,7 @@ pub(crate) fn materialize_member(
             .with_context(|| format!("cannot relink {repo_path}"))?
         {
             return Ok(Materialized {
-                at: vcs.head_revision(&dest)?,
+                at: crate::vcs::head_commit(vcs, &dest)?,
                 files: None,
                 relink: Relink::Repaired,
                 branch: Some(branch),
@@ -1462,7 +1464,7 @@ fn refuse_unless_replaceable(
         ));
     }
 
-    let dirty = vcs.dirty_file_names(standalone)?;
+    let dirty = crate::vcs::read_view(vcs, standalone).map(|view| view.reported_paths())?;
     if !dirty.is_empty() {
         reasons.push(format!(
             "it holds uncommitted or untracked files; commit, move or delete them:{}",
@@ -1493,12 +1495,13 @@ fn refuse_unless_replaceable(
         }
     }
 
-    let at = match vcs.head_attachment(standalone)? {
-        crate::vcs::HeadAttachment::Unborn(_) => {
+    let view = crate::vcs::read_view(vcs, standalone)?;
+    let at = match view.on.commit() {
+        None => {
             reasons.push("its HEAD names no commit to create the worktree at.".to_owned());
             None
         }
-        _ => Some(vcs.head_revision(standalone)?),
+        Some(at) => Some(ResolvedRevisionId::from(at.clone())),
     };
 
     match at {
@@ -1650,7 +1653,7 @@ fn pinned_start(
             return Ok(at);
         }
     }
-    Ok(vcs.head_revision(repo)?)
+    Ok(crate::vcs::head_commit(vcs, repo)?)
 }
 
 /// Copy, byte for byte, an enabled integration's managed or generated file
@@ -1827,7 +1830,7 @@ fn judge_intent(
     entries: &[crate::member_branch::BranchEntry],
     report: &mut crate::diagnosis::Report,
 ) -> anyhow::Result<Option<Intent>> {
-    let head = vcs.head_revision(source_project)?;
+    let head = crate::vcs::head_commit(vcs, source_project)?;
     let mut intent = match branch {
         BranchChoice::Minted | BranchChoice::New(_) => {
             let text = match branch {
@@ -2580,8 +2583,8 @@ fn report_parent_leftovers(
     workweave_dir: &Path,
 ) {
     let mut held: Vec<String> = Vec::new();
-    for name in project_vcs
-        .dirty_file_names(source_project)
+    for name in crate::vcs::read_view(project_vcs, source_project)
+        .map(|view| view.reported_paths())
         .unwrap_or_default()
     {
         held.push(format!("{}/{name}", project_rel_path(project)));
@@ -2589,7 +2592,11 @@ fn report_parent_leftovers(
     for (path, entry) in manifest.iter_entries() {
         let vcs = vcs_for(entry.vcs_type);
         let dir = source_root.join(path.as_path());
-        if vcs.open(&dir).is_ok() && vcs.has_uncommitted_changes(&dir).unwrap_or(false) {
+        if vcs.open(&dir).is_ok()
+            && crate::vcs::read_view(&*vcs, &dir)
+                .map(|view| view.reports_edits())
+                .unwrap_or(false)
+        {
             held.push(format!("{path} (uncommitted changes)"));
         }
     }
@@ -2765,14 +2772,14 @@ fn reuse_existing_workweave(
     for (repo_path, entry) in manifest.iter_entries() {
         let vcs = vcs_for(entry.vcs_type);
         let dest = workweave_dir.join(repo_path.as_path());
-        if dest.exists() && vcs.has_uncommitted_changes(&dest)? {
+        if dest.exists() && crate::vcs::read_view(&*vcs, &dest).map(|view| view.reports_edits())? {
             differing.push(format!("{}: uncommitted changes", repo_path.as_str()));
         }
     }
     let project_vcs = project_vcs();
     let seat_project = project_dir(workweave_dir, project);
     if project_vcs.open(&seat_project).is_ok()
-        && project_vcs.has_uncommitted_changes(&seat_project)?
+        && crate::vcs::read_view(&*project_vcs, &seat_project).map(|view| view.reports_edits())?
     {
         differing.push(format!(
             "{}: uncommitted changes",
@@ -2864,7 +2871,7 @@ fn spelling_differences(
         BranchChoice::Minted => Some(EphemeralRefName::mint(request.flat).to_string()),
         BranchChoice::New(text) | BranchChoice::Open(text) => Some(text.clone()),
         BranchChoice::Detach(rev) => {
-            let head = vcs.head_revision(seat_project)?;
+            let head = crate::vcs::head_commit(vcs, seat_project)?;
             let wanted = vcs
                 .open(&source_project)
                 .and_then(|checkout| {
@@ -2914,7 +2921,7 @@ fn spelling_differences(
         }
     }
     if let Some(at) = request.at {
-        let seat_head = vcs.head_revision(seat_project)?;
+        let seat_head = crate::vcs::head_commit(vcs, seat_project)?;
         let reaches = vcs
             .open(&source_project)
             .and_then(|checkout| checkout.resolve(&crate::vcs::Spelled::by_operator(at)))
@@ -3137,10 +3144,8 @@ fn dirty_checkouts(
 ) -> anyhow::Result<Vec<DirtyCheckout>> {
     let mut dirty = Vec::new();
     let mut judge = |repo: String, in_manifest: bool, dir: PathBuf, vcs: Option<Box<dyn Vcs>>| {
-        let files = vcs
-            .as_deref()
-            .unwrap_or(project_vcs)
-            .dirty_file_names(&dir)
+        let files = crate::vcs::read_view(vcs.as_deref().unwrap_or(project_vcs), &dir)
+            .map(|view| view.reported_paths())
             .map_err(|e| format!("{e:#}"));
         if !matches!(&files, Ok(names) if names.is_empty()) {
             dirty.push(DirtyCheckout {
@@ -3548,7 +3553,7 @@ fn baseline_tips_in_store(
         if !vcs.open(&candidate).is_ok() || store_behind(vcs, &candidate) != store {
             continue;
         }
-        if let Ok(tip) = vcs.head_revision(&candidate) {
+        if let Ok(tip) = crate::vcs::head_commit(vcs, &candidate) {
             tips.push(tip);
         }
     }
@@ -3943,9 +3948,10 @@ fn judge_detached_commits(
         if !worktree.exists() || !vcs.open(&worktree).is_ok() {
             return Ok(());
         }
-        let crate::vcs::HeadObservation::Detached { at } = vcs.observe_head(&worktree)? else {
+        let crate::vcs::On::Detached { at } = crate::vcs::read_view(vcs, &worktree)?.on else {
             return Ok(());
         };
+        let at = crate::vcs::ResolvedRevisionId::from(at);
         let stray =
             vcs.reached_by_no_branch(&worktree, &at, crate::vcs::RemoteTracking::Counted)?;
         if stray.is_empty() {
@@ -4548,7 +4554,7 @@ pub fn list_workweaves(
     Ok(list_workweave_dirs_for_project(ws_root, project)?
         .into_iter()
         .map(|(name, path)| {
-            let branch = match vcs.head_attachment(&project_dir(&path, project)) {
+            let branch = match crate::vcs::head_attachment(&*vcs, &project_dir(&path, project)) {
                 Ok(crate::vcs::HeadAttachment::Attached(attached)) => Some(attached.to_string()),
                 Ok(crate::vcs::HeadAttachment::Unborn(unborn)) => {
                     Some(unborn.name().as_str().to_owned())
@@ -4988,7 +4994,7 @@ mod tests {
     fn rollback_destroys_a_ref_this_create_authored() {
         let (_tmp, primary, project, store) = weave();
         let name = minted(&project);
-        let at = git_vcs().head_revision(&store).unwrap();
+        let at = crate::vcs::head_commit(&*git_vcs(), &store).unwrap();
         let found = FoundBranch::minted(store.clone(), &name, at);
 
         let dest = primary.join("wt");
@@ -5029,7 +5035,7 @@ mod tests {
         let found = FoundBranch::minted(
             store.clone(),
             &name,
-            git_vcs().head_revision(&store).unwrap(),
+            crate::vcs::head_commit(&*git_vcs(), &store).unwrap(),
         );
         let dest = primary.join("wt");
         let origin = git_vcs().create_worktree_on(&found, &dest).unwrap();
@@ -5055,7 +5061,7 @@ mod tests {
     fn rollback_reports_a_ref_that_moved_instead_of_destroying_it() {
         let (_tmp, primary, project, store) = weave();
         let name = minted(&project);
-        let at = git_vcs().head_revision(&store).unwrap();
+        let at = crate::vcs::head_commit(&*git_vcs(), &store).unwrap();
         let found = FoundBranch::minted(store.clone(), &name, at);
 
         let dest = primary.join("wt");

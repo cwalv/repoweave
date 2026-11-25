@@ -75,7 +75,7 @@ fn create_worktree_in_workweave(
         return Ok(());
     }
 
-    let start = match vcs.head_revision(canonical_clone) {
+    let start = match crate::vcs::head_commit(vcs, canonical_clone) {
         Ok(start) => start,
         Err(_) => {
             eprintln!(
@@ -538,12 +538,12 @@ pub(crate) fn first_pin(
     clone: &Path,
     entry: &RepoEntry,
 ) -> anyhow::Result<Option<crate::vcs::ResolvedRevisionId>> {
-    let attached = match vcs.head_attachment(clone)? {
+    let attached = match crate::vcs::head_attachment(vcs, clone)? {
         HeadAttachment::Unborn(_) => return Ok(None),
         HeadAttachment::Attached(attached) => Some(attached),
         HeadAttachment::Detached(_) => None,
     };
-    let head = vcs.head_revision(clone)?;
+    let head = crate::vcs::head_commit(vcs, clone)?;
     let declared = crate::vcs::RawRefName::new(entry.branch.local_counterpart().as_str());
     let sits_on_declared = attached
         .is_some_and(|attached| attached.is_named(&crate::vcs::LocalRefName::of_branch(&declared)));
@@ -1907,7 +1907,7 @@ pub fn run_add_new(
             }
         }
 
-        let created_on = match vcs.head_attachment(&dest)? {
+        let created_on = match crate::vcs::head_attachment(&*vcs, &dest)? {
             HeadAttachment::Unborn(u) => TrackingRef::parse(u.name().clone()),
             HeadAttachment::Attached(a) => TrackingRef::try_from(&a),
             HeadAttachment::Detached(_) => match cloned_from {

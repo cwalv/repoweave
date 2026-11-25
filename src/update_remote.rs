@@ -413,7 +413,7 @@ fn update_for_project(
                         &crate::op_state::SavepointKey::Op(op.id.clone()),
                     )
                 })
-                .or_else(|| vcs.head_revision(checkout.path()).ok());
+                .or_else(|| crate::vcs::head_commit(&*vcs, checkout.path()).ok());
             let (expected, declared) = aligner.wanted(entry.role, entry);
             WorkItem {
                 repo_path: rp.clone(),
@@ -480,9 +480,7 @@ fn update_for_project(
     let outcomes: Vec<RepoOutcome> = run_in_parallel(&work_items, jobs, |idx, item| {
         if settled.as_refs.contains(&idx) || selection.branch_only(&item.repo_path, item.entry.role)
         {
-            let head = item
-                .vcs
-                .head_revision(item.checkout.path())
+            let head = crate::vcs::named_head(&*item.vcs, item.checkout.path())
                 .map(|head| head.display_str().to_owned())
                 .map_err(|e| format!("{}: {e:#}", item.repo_path))?;
             return Ok((head, None));
@@ -490,9 +488,7 @@ fn update_for_project(
         let resolved = match &fetched[idx] {
             Ok(Some(resolved)) => resolved,
             Ok(None) => {
-                return item
-                    .vcs
-                    .head_revision(item.checkout.path())
+                return crate::vcs::named_head(&*item.vcs, item.checkout.path())
                     .map(|head| (head.display_str().to_owned(), None))
                     .map_err(|e| format!("{}: {e:#}", item.repo_path));
             }
@@ -978,8 +974,7 @@ fn advance_one(item: &WorkItem, resolved: &ResolvedRevisionId) -> Result<String,
     advance_checkout(item, resolved)?;
 
     // Capture the new SHA after checkout for JSON reporting.
-    let new_sha = vcs
-        .head_revision(repo_dir)
+    let new_sha = crate::vcs::named_head(vcs, repo_dir)
         .ok()
         .map(|r| r.display_str().to_owned())
         .unwrap_or_else(|| resolved.to_string());
@@ -1004,7 +999,7 @@ fn advance_checkout(item: &WorkItem, target: &ResolvedRevisionId) -> Result<(), 
     let in_workweave = item.checkout.is_workweave_slot() && !item.feature;
     let describe = |e: VcsError| format!("{}: {e:#}", repo_path.as_str());
 
-    let attached = match vcs.head_attachment(repo_dir).map_err(describe)? {
+    let attached = match crate::vcs::head_attachment(vcs, repo_dir).map_err(describe)? {
         HeadAttachment::Detached(was) => {
             if was.at() == target {
                 return Ok(());
@@ -1023,7 +1018,7 @@ fn advance_checkout(item: &WorkItem, target: &ResolvedRevisionId) -> Result<(), 
         HeadAttachment::Attached(a) => a,
     };
 
-    let head = vcs.head_revision(repo_dir).map_err(describe)?;
+    let head = crate::vcs::head_commit(vcs, repo_dir).map_err(describe)?;
     let store = vcs.open_store(repo_dir).map_err(describe)?;
     let history = store.history();
     let holds_target = history
@@ -1124,11 +1119,11 @@ fn site_of(item: &WorkItem) -> Option<(Site, ResolvedRevisionId)> {
     }
     let vcs = item.vcs.as_ref();
     let any_attached = item.checkout.is_workweave_slot() && !item.feature;
-    match vcs.head_attachment(dir) {
+    match crate::vcs::head_attachment(vcs, dir) {
         Ok(HeadAttachment::Attached(attached))
             if any_attached || attached.is_named(&item.expected) =>
         {
-            vcs.head_revision(dir)
+            crate::vcs::head_commit(vcs, dir)
                 .ok()
                 .map(|head| (Site::Checkout(attached), head))
         }
@@ -1208,7 +1203,8 @@ fn declared_elsewhere(
         return Ok(Elsewhere::default());
     }
     let pvcs = crate::vcs::project_vcs();
-    let HeadAttachment::Attached(attached) = pvcs.head_attachment(project_dir)? else {
+    let HeadAttachment::Attached(attached) = crate::vcs::head_attachment(&*pvcs, project_dir)?
+    else {
         crate::refuse!(
             InapplicableFlag,
             "`{}` names a branch a commit of the project branch's unpushed range declares, and \
@@ -1217,7 +1213,7 @@ fn declared_elsewhere(
         );
     };
     let raw = RawRefName::new(attached.to_string());
-    let tip = pvcs.head_revision(project_dir)?;
+    let tip = crate::vcs::head_commit(&*pvcs, project_dir)?;
     let url_remote = pvcs.project_url_remote(project_dir)?;
     let declared = crate::push::declared_by_unpushed_range(
         pvcs.as_ref(),
@@ -1557,7 +1553,9 @@ fn settle_diverged(
                 Site::Refs(branch) => branch.clone(),
             };
             let tracked = match d.site {
-                Site::Checkout(_) => vcs.tracked_dirty_file_names(dir).unwrap_or_default(),
+                Site::Checkout(_) => crate::vcs::read_view(vcs, dir)
+                    .map(|view| view.tracked_paths())
+                    .unwrap_or_default(),
                 Site::Refs(_) => Vec::new(),
             };
             crate::merge_upstream::judge_dependents(
@@ -1594,7 +1592,9 @@ fn settle_diverged(
             match &d.site {
                 Site::Checkout(_) if merging_its_tip => {}
                 Site::Checkout(_) => {
-                    let tracked = vcs.tracked_dirty_file_names(dir).unwrap_or_default();
+                    let tracked = crate::vcs::read_view(vcs, dir)
+                        .map(|view| view.tracked_paths())
+                        .unwrap_or_default();
                     report.extend(crate::diagnosis::judge_edits(
                         vcs,
                         &item.repo_path,

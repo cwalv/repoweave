@@ -178,7 +178,7 @@ fn there_is_no_ref_name_type_without_a_notion() {
 fn an_attached_ref_cannot_be_constructed_by_hand() {
     assert_fails_with(
         "E0451",
-        "the only producer of a witness is Vcs::head_attachment",
+        "the only producer of a witness is vcs::head_attachment",
         r#"
         use repoweave::vcs::{AttachedRef, RawRefName};
         use std::path::PathBuf;

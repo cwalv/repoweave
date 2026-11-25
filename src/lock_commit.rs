@@ -192,7 +192,7 @@ pub(crate) fn run(
         if !vcs.open(&located.dir).is_ok() {
             continue;
         }
-        let dirty = vcs.tracked_dirty_file_names(&located.dir)?;
+        let dirty = crate::vcs::read_view(&*vcs, &located.dir).map(|view| view.tracked_paths())?;
         if let Some(judging) = (!dirty.is_empty())
             .then(|| {
                 crate::diagnosis::dirty_beside_drift(

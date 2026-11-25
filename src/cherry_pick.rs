@@ -681,19 +681,19 @@ fn plan(here: &Here<'_>, args: &Args) -> anyhow::Result<Plan> {
     let p0s = pins_of(parent.as_ref().and_then(|p| lock_at(vcs, dir, p)).as_ref());
     let p1s = pins_of(lock_at(vcs, dir, &commit).as_ref());
 
-    let head = vcs.head_revision(dir)?.id().clone();
+    let head = crate::vcs::head_commit(vcs, dir)?.id().clone();
     let ours = Manifest::from_path(&dir.join(Manifest::FILE_NAME))?;
     let our_lock = lock_at(vcs, dir, &head);
     let our_pins = pins_of(our_lock.as_ref());
 
     let authored = crate::activate::owned_paths(ctx.active_path(), &here.project, &ours);
-    let dirty: Vec<String> = vcs
-        .tracked_dirty_file_names(dir)?
+    let dirty: Vec<String> = crate::vcs::read_view(vcs, dir)
+        .map(|view| view.tracked_paths())?
         .into_iter()
         .filter(|path| !authored.contains(path))
         .collect();
     let lock_files = [Manifest::FILE_NAME, LockFile::FILE_NAME];
-    if vcs.mid_operation(dir).is_none()
+    if crate::vcs::mid_operation(vcs, dir).is_none()
         && !dirty.is_empty()
         && dirty.iter().all(|p| lock_files.contains(&p.as_str()))
     {
@@ -1024,7 +1024,7 @@ fn plan_copies(
     report: &mut Report,
 ) -> anyhow::Result<Option<PlannedCopies>> {
     let (path, mdir, mvcs) = (member.path, member.dir, member.vcs);
-    let head = mvcs.head_revision(mdir)?;
+    let head = crate::vcs::head_commit(mvcs, mdir)?;
     let range = mvcs.pushed_range(mdir, &rev(p1), Some(&rev(p0)))?;
     let mut copy = Vec::new();
     let mut left_out = Vec::new();
@@ -1111,10 +1111,13 @@ fn plan_copies(
         mvcs,
         path,
         mdir,
-        mvcs.tracked_dirty_file_names(mdir)?,
+        crate::vcs::read_view(mvcs, mdir).map(|view| view.tracked_paths())?,
         None,
     ));
-    if !matches!(mvcs.head_attachment(mdir)?, HeadAttachment::Attached(_)) {
+    if !matches!(
+        crate::vcs::head_attachment(mvcs, mdir)?,
+        HeadAttachment::Attached(_)
+    ) {
         return Err(crate::untokened!(
             Owed,
             "{path}: its checkout is on no branch here, so there is no branch to copy onto"
@@ -1171,7 +1174,7 @@ fn judge_excepted(
         mvcs,
         path,
         &mdir,
-        mvcs.tracked_dirty_file_names(&mdir)?,
+        crate::vcs::read_view(mvcs, &mdir).map(|view| view.tracked_paths())?,
         None,
     ) {
         report.add(busy);
@@ -1188,7 +1191,7 @@ fn judge_excepted(
         report.add(off);
         return Ok(None);
     }
-    let tip = mvcs.head_revision(&mdir)?;
+    let tip = crate::vcs::head_commit(mvcs, &mdir)?;
     if let Some(pin) = pin {
         let pinned = rev(pin);
         let forward = mvcs
@@ -1488,9 +1491,9 @@ fn recheck(here: &Here<'_>, ours: &Manifest, record: &mut PickRecord) -> anyhow:
             ));
         }
         crate::sync::hold_on_drift(vcs, path, &dir, Judging::member, OpVerb::CherryPick)?;
-        let head = vcs.head_revision(&dir)?.id().clone();
+        let head = crate::vcs::head_commit(vcs, &dir)?.id().clone();
         let next = pick.remaining().first();
-        if let Some(stopped) = vcs.mid_operation(&dir) {
+        if let Some(stopped) = crate::vcs::mid_operation(vcs, &dir) {
             let copying_next =
                 pick.copying && next.is_some() && vcs.copy_in_flight(&dir)?.as_ref() == next;
             if copying_next && head != *pick.expected() {
@@ -1526,7 +1529,7 @@ fn recheck(here: &Here<'_>, ours: &Manifest, record: &mut PickRecord) -> anyhow:
         {
             return Err(busy.refused());
         }
-        record.head = vcs.head_revision(&here.dir)?.id().clone();
+        record.head = crate::vcs::head_commit(vcs, &here.dir)?.id().clone();
     }
     if !record.excepted.is_empty() {
         let aligner = Aligner::open(here.ctx.active_path(), &here.project, Accounting::default())?;
@@ -1596,10 +1599,10 @@ fn ensure_savepoints(
         if vcs.resolve_savepoint(&dir, &key).is_some() {
             continue;
         }
-        let head = vcs.head_revision(&dir)?.id().clone();
+        let head = crate::vcs::head_commit(&*vcs, &dir)?.id().clone();
         let on = crate::branch::checked_out(vcs.as_ref(), &dir)?;
         let off_branch = branch.is_some_and(|b| on.as_deref() != Some(b));
-        if head != *start || off_branch || vcs.mid_operation(&dir).is_some() {
+        if head != *start || off_branch || crate::vcs::mid_operation(&*vcs, &dir).is_some() {
             return Err(crate::untokened!(
                 Owed,
                 "{repo}: the op's savepoint of it is gone and it has moved since the port began, so \
@@ -1711,7 +1714,7 @@ fn copy_members(
         while let Some(next) = record.members[i].remaining().first().cloned() {
             let pick = &record.members[i];
             let expected = pick.expected().clone();
-            let head = vcs.head_revision(&dir)?.id().clone();
+            let head = crate::vcs::head_commit(vcs, &dir)?.id().clone();
             let in_flight = vcs.copy_in_flight(&dir)?;
             let finished = match in_flight {
                 None if head != expected => started_copy(vcs, &dir, pick, &head)?,
@@ -1722,7 +1725,7 @@ fn copy_members(
                     .map_err(|e| held(path.as_str(), next.short(), &e))?
             } else if let Some(copy) = finished {
                 Copied::Commit(copy)
-            } else if vcs.mid_operation(&dir).is_none() {
+            } else if crate::vcs::mid_operation(vcs, &dir).is_none() {
                 record.members[i].copying = true;
                 save(op, record)?;
                 let copied = vcs
@@ -1778,7 +1781,7 @@ fn copy_members(
 fn set_aside_authored(here: &Here<'_>, ours: &Manifest) -> anyhow::Result<()> {
     let vcs = here.vcs.as_ref();
     let authored = crate::activate::owned_paths(here.ctx.active_path(), &here.project, ours);
-    for path in vcs.tracked_dirty_file_names(&here.dir)? {
+    for path in crate::vcs::read_view(vcs, &here.dir).map(|view| view.tracked_paths())? {
         if !authored.contains(&path) {
             continue;
         }
@@ -1808,10 +1811,12 @@ fn start_project_copy(
     let label = here.label();
     let commit = record.rev.clone();
     if record.project_started {
-        let head = vcs.head_revision(dir)?.id().clone();
+        let head = crate::vcs::head_commit(vcs, dir)?.id().clone();
         match vcs.copy_in_flight(dir)? {
             Some(copying) if copying == commit && head == record.head => {
-                return Ok(ProjectCopy::Conflicted(vcs.unmerged_paths(dir)?));
+                return Ok(ProjectCopy::Conflicted(
+                    crate::vcs::read_view(vcs, dir).map(|view| view.unresolved_paths())?,
+                ));
             }
             Some(_) => {
                 let busy = crate::diagnosis::judge_edits(vcs, &label, dir, Vec::new(), None)
@@ -1824,8 +1829,8 @@ fn start_project_copy(
             None => {
                 let authored =
                     crate::activate::owned_paths(here.ctx.active_path(), &here.project, ours);
-                let dirty: Vec<String> = vcs
-                    .tracked_dirty_file_names(dir)?
+                let dirty: Vec<String> = crate::vcs::read_view(vcs, dir)
+                    .map(|view| view.tracked_paths())?
                     .into_iter()
                     .filter(|path| !authored.contains(path))
                     .collect();
@@ -2072,7 +2077,7 @@ fn commit_project(
         return Ok(None);
     }
     crate::test_pause::point("cherry-pick-project-committed");
-    let tip = vcs.head_revision(dir)?.id().clone();
+    let tip = crate::vcs::head_commit(vcs, dir)?.id().clone();
     let before = pins_of(held_lock.as_ref());
     for (key, to) in &record.carried {
         let RepoKey::Member(path) = key else {

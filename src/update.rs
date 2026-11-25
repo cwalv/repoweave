@@ -662,7 +662,7 @@ fn materialize_workweave_members(
             Some(pin) => pin.version.as_str().to_owned(),
             None if symlinked => {
                 let canonical = ctx.primary_path().join(repo_path.as_path());
-                match vcs.head_revision(&canonical) {
+                match crate::vcs::head_commit(&*vcs, &canonical) {
                     Ok(head) => head.id().as_str().to_owned(),
                     Err(e) => {
                         failures.push(format!("{repo_path}: {e:#}"));
@@ -837,7 +837,7 @@ pub(crate) fn bring_members(
                 Reporter::serial()
             };
             let member = workspace_root.join(repo_path.as_path());
-            let before = vcs.head_revision(&member).ok();
+            let before = crate::vcs::head_commit(&**vcs, &member).ok();
             let step = bring_one(
                 verb,
                 vcs.as_ref(),
@@ -874,8 +874,8 @@ pub(crate) fn bring_members(
                 }
                 other => (other, None),
             };
-            let moved_or_created =
-                matches!(step, MemberStep::Ok { .. }) && before != vcs.head_revision(&member).ok();
+            let moved_or_created = matches!(step, MemberStep::Ok { .. })
+                && before != crate::vcs::head_commit(&**vcs, &member).ok();
 
             (step, files, moved_or_created)
         });
@@ -1083,7 +1083,7 @@ fn align_checkouts(
             dir,
             vcs: vcs.as_ref(),
         };
-        let before = vcs.head_revision(dir).ok();
+        let before = crate::vcs::head_commit(&**vcs, dir).ok();
         let applied = aligner
             .plan(&member, lock.as_ref())
             .and_then(|plan| aligner.apply(&member, &plan, rp));
@@ -1094,7 +1094,7 @@ fn align_checkouts(
             }
             _ => Ok(None),
         };
-        let moved = before != vcs.head_revision(dir).ok();
+        let moved = before != crate::vcs::head_commit(&**vcs, dir).ok();
         (applied, files, moved)
     });
     let mut run = AlignRun::default();

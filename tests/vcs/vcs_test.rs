@@ -34,7 +34,9 @@ fn init_repo() -> TempDir {
 fn has_uncommitted_changes_clean_repo() {
     let dir = init_repo();
     let vcs = git_vcs();
-    assert!(!vcs.has_uncommitted_changes(dir.path()).unwrap());
+    assert!(!repoweave::vcs::read_view(&*vcs, dir.path())
+        .map(|view| view.reported().next().is_some())
+        .unwrap());
 }
 
 #[test]
@@ -46,7 +48,9 @@ fn has_uncommitted_changes_staged_changes() {
     common::git_in(p, &["add", "new.txt"]);
 
     let vcs = git_vcs();
-    assert!(vcs.has_uncommitted_changes(p).unwrap());
+    assert!(repoweave::vcs::read_view(&*vcs, p)
+        .map(|view| view.reported().next().is_some())
+        .unwrap());
 }
 
 #[test]
@@ -58,7 +62,9 @@ fn has_uncommitted_changes_unstaged_modification() {
     fs::write(p.join("README.md"), "modified").unwrap();
 
     let vcs = git_vcs();
-    assert!(vcs.has_uncommitted_changes(p).unwrap());
+    assert!(repoweave::vcs::read_view(&*vcs, p)
+        .map(|view| view.reported().next().is_some())
+        .unwrap());
 }
 
 #[test]
@@ -69,46 +75,56 @@ fn has_uncommitted_changes_untracked_file() {
     fs::write(p.join("untracked.txt"), "hello").unwrap();
 
     let vcs = git_vcs();
-    assert!(vcs.has_uncommitted_changes(p).unwrap());
+    assert!(repoweave::vcs::read_view(&*vcs, p)
+        .map(|view| view.reported().next().is_some())
+        .unwrap());
 }
 
 // ============================================================================
-// tag_at_head
+// display names
 // ============================================================================
 
-#[test]
-fn tag_at_head_no_tag() {
-    let dir = init_repo();
+fn display_name_of_head(p: &std::path::Path) -> Option<String> {
     let vcs = git_vcs();
-    assert_eq!(vcs.tag_at_head(dir.path()).unwrap(), None);
+    let head = repoweave::vcs::head_commit(&*vcs, p).unwrap();
+    vcs.open(p)
+        .unwrap()
+        .store()
+        .display_names(std::slice::from_ref(head.id()))
+        .unwrap()
+        .remove(head.id())
 }
 
 #[test]
-fn tag_at_head_lightweight_tag() {
+fn display_name_no_tag() {
+    let dir = init_repo();
+    assert_eq!(display_name_of_head(dir.path()), None);
+}
+
+#[test]
+fn display_name_lightweight_tag() {
     let dir = init_repo();
     let p = dir.path();
 
     common::git_in(p, &["tag", "v0.1.0"]);
 
-    let vcs = git_vcs();
-    let tag = vcs.tag_at_head(p).unwrap();
-    assert_eq!(tag.as_ref().map(|t| t.as_str()), Some("v0.1.0"));
+    let tag = display_name_of_head(p);
+    assert_eq!(tag.as_deref(), Some("v0.1.0"));
 }
 
 #[test]
-fn tag_at_head_annotated_tag() {
+fn display_name_annotated_tag() {
     let dir = init_repo();
     let p = dir.path();
 
     common::git_in(p, &["tag", "-a", "v1.0.0", "-m", "release v1.0.0"]);
 
-    let vcs = git_vcs();
-    let tag = vcs.tag_at_head(p).unwrap();
-    assert_eq!(tag.as_ref().map(|t| t.as_str()), Some("v1.0.0"));
+    let tag = display_name_of_head(p);
+    assert_eq!(tag.as_deref(), Some("v1.0.0"));
 }
 
 #[test]
-fn tag_at_head_tag_not_at_head() {
+fn display_name_tag_not_at_head() {
     let dir = init_repo();
     let p = dir.path();
 
@@ -119,21 +135,19 @@ fn tag_at_head_tag_not_at_head() {
     common::git_in(p, &["add", "."]);
     common::git_in(p, &["commit", "-m", "second commit"]);
 
-    let vcs = git_vcs();
-    assert_eq!(vcs.tag_at_head(p).unwrap(), None);
+    assert_eq!(display_name_of_head(p), None);
 }
 
 #[test]
-fn tag_at_head_multiple_tags() {
+fn display_name_multiple_tags() {
     let dir = init_repo();
     let p = dir.path();
 
     common::git_in(p, &["tag", "v1.0.0"]);
     common::git_in(p, &["tag", "release-1"]);
 
-    let vcs = git_vcs();
-    let tag = vcs.tag_at_head(p).unwrap();
-    let tag_str = tag.as_ref().map(|t| t.as_str());
+    let tag = display_name_of_head(p);
+    let tag_str = tag.as_deref();
     // When multiple tags point at HEAD, we get one of them.
     assert!(
         tag_str == Some("v1.0.0") || tag_str == Some("release-1"),
@@ -149,26 +163,24 @@ fn a_tag_in_the_retired_savepoint_prefix_is_an_ordinary_tag() {
 
     common::git_in(p, &["tag", "savepoint/2024-01-01-abc"]);
 
-    let vcs = git_vcs();
     assert_eq!(
-        vcs.tag_at_head(p).unwrap().as_ref().map(|t| t.as_str()),
+        display_name_of_head(p).as_deref(),
         Some("savepoint/2024-01-01-abc")
     );
 }
 
 #[test]
-fn tag_at_head_skips_pre_op_only() {
+fn display_name_skips_pre_op_only() {
     let dir = init_repo();
     let p = dir.path();
 
     common::git_in(p, &["tag", "rwv/pre-op/op-xyz"]);
 
-    let vcs = git_vcs();
-    assert_eq!(vcs.tag_at_head(p).unwrap(), None);
+    assert_eq!(display_name_of_head(p), None);
 }
 
 #[test]
-fn tag_at_head_prefers_release_over_transient() {
+fn display_name_prefers_release_over_transient() {
     // Release-shape tag `v9.9.9` alongside transient savepoint tag — release wins.
     let dir = init_repo();
     let p = dir.path();
@@ -176,13 +188,12 @@ fn tag_at_head_prefers_release_over_transient() {
     common::git_in(p, &["tag", "rwv/pre-op/old"]);
     common::git_in(p, &["tag", "v9.9.9"]);
 
-    let vcs = git_vcs();
-    let tag = vcs.tag_at_head(p).unwrap();
-    assert_eq!(tag.as_ref().map(|t| t.as_str()), Some("v9.9.9"));
+    let tag = display_name_of_head(p);
+    assert_eq!(tag.as_deref(), Some("v9.9.9"));
 }
 
 #[test]
-fn tag_at_head_prefers_release_over_lightweight() {
+fn display_name_prefers_release_over_lightweight() {
     // When both a release-shape tag and an arbitrary tag point at HEAD, the
     // release tag is preferred regardless of git's ordering.
     let dir = init_repo();
@@ -191,31 +202,27 @@ fn tag_at_head_prefers_release_over_lightweight() {
     common::git_in(p, &["tag", "aaa-arbitrary"]);
     common::git_in(p, &["tag", "v1.2.3"]);
 
-    let vcs = git_vcs();
-    let tag = vcs.tag_at_head(p).unwrap();
-    assert_eq!(tag.as_ref().map(|t| t.as_str()), Some("v1.2.3"));
+    let tag = display_name_of_head(p);
+    assert_eq!(tag.as_deref(), Some("v1.2.3"));
 }
 
 #[test]
-fn head_revision_skips_savepoint_tag_display() {
-    // Acceptance scenario (a): only transient savepoint tags at HEAD →
-    // head_revision's display form falls back to the SHA, so generate_lock
-    // writes the SHA in `rwv.lock`.
+fn a_named_head_skips_a_savepoint_tag() {
+    // Only transient savepoint tags at HEAD: the display form falls back to
+    // the SHA.
     let dir = init_repo();
     let p = dir.path();
 
     common::git_in(p, &["tag", "rwv/pre-op/op-1"]);
 
     let vcs = git_vcs();
-    let head = vcs.head_revision(p).unwrap();
-    // canonical is the SHA, display falls back to canonical (no tag chosen).
+    let head = repoweave::vcs::named_head(&*vcs, p).unwrap();
     assert_eq!(head.display_str(), head.id().as_str());
     assert_eq!(head.display_str().len(), 40);
 }
 
 #[test]
-fn head_revision_picks_release_tag_when_mixed() {
-    // Acceptance scenario (b): release tag + transient tag → release tag wins.
+fn a_named_head_picks_the_release_tag_over_a_transient_one() {
     let dir = init_repo();
     let p = dir.path();
 
@@ -223,7 +230,7 @@ fn head_revision_picks_release_tag_when_mixed() {
     common::git_in(p, &["tag", "v9.9.9"]);
 
     let vcs = git_vcs();
-    let head = vcs.head_revision(p).unwrap();
+    let head = repoweave::vcs::named_head(&*vcs, p).unwrap();
     assert_eq!(head.display_str(), "v9.9.9");
 }
 
@@ -241,7 +248,7 @@ fn revision_id_tag_form_equals_sha_form_after_resolve() {
     common::git_in(p, &["tag", "v1.0.0"]);
 
     let vcs = git_vcs();
-    let head_sha_form = vcs.head_revision(p).unwrap();
+    let head_sha_form = repoweave::vcs::head_commit(&*vcs, p).unwrap();
     let tag_form_resolved = resolve(p, "v1.0.0").unwrap();
     assert_eq!(tag_form_resolved, head_sha_form);
 }
@@ -255,7 +262,9 @@ fn has_uncommitted_changes_deleted_tracked_file() {
     fs::remove_file(p.join("README.md")).unwrap();
 
     let vcs = git_vcs();
-    assert!(vcs.has_uncommitted_changes(p).unwrap());
+    assert!(repoweave::vcs::read_view(&*vcs, p)
+        .map(|view| view.reported().next().is_some())
+        .unwrap());
 }
 
 #[test]
@@ -272,7 +281,9 @@ fn has_uncommitted_changes_gitignored_file() {
 
     let vcs = git_vcs();
     // Ignored files should NOT count as uncommitted changes.
-    assert!(!vcs.has_uncommitted_changes(p).unwrap());
+    assert!(!repoweave::vcs::read_view(&*vcs, p)
+        .map(|view| view.reported().next().is_some())
+        .unwrap());
 }
 
 #[test]
@@ -284,7 +295,9 @@ fn has_uncommitted_changes_staged_deletion() {
     common::git_in(p, &["rm", "README.md"]);
 
     let vcs = git_vcs();
-    assert!(vcs.has_uncommitted_changes(p).unwrap());
+    assert!(repoweave::vcs::read_view(&*vcs, p)
+        .map(|view| view.reported().next().is_some())
+        .unwrap());
 }
 
 // ============================================================================
@@ -298,7 +311,9 @@ fn dirty_file_names_lists_tracked_and_untracked() {
     fs::write(p.join("README.md"), "modified").unwrap();
     fs::write(p.join("scratch.txt"), "new").unwrap();
 
-    let mut names = git_vcs().dirty_file_names(p).unwrap();
+    let mut names = repoweave::vcs::read_view(&*git_vcs(), p)
+        .map(|view| view.reported_paths())
+        .unwrap();
     names.sort();
     assert_eq!(names, vec!["README.md", "scratch.txt"]);
 }
@@ -311,7 +326,9 @@ fn tracked_dirty_file_names_excludes_untracked() {
     fs::write(p.join("scratch.txt"), "new").unwrap();
 
     assert_eq!(
-        git_vcs().tracked_dirty_file_names(p).unwrap(),
+        repoweave::vcs::read_view(&*git_vcs(), p)
+            .map(|view| view.tracked_paths())
+            .unwrap(),
         ["README.md"]
     );
 }
@@ -321,8 +338,14 @@ fn dirty_file_names_empty_on_clean_repo() {
     let dir = init_repo();
     let p = dir.path();
 
-    assert!(git_vcs().dirty_file_names(p).unwrap().is_empty());
-    assert!(git_vcs().tracked_dirty_file_names(p).unwrap().is_empty());
+    assert!(repoweave::vcs::read_view(&*git_vcs(), p)
+        .map(|view| view.reported_paths())
+        .unwrap()
+        .is_empty());
+    assert!(repoweave::vcs::read_view(&*git_vcs(), p)
+        .map(|view| view.tracked_paths())
+        .unwrap()
+        .is_empty());
 }
 
 #[test]
@@ -601,7 +624,7 @@ fn resolve_revision_then_equal_to_head_revision() {
 
     let vcs = git_vcs();
     let lock_entry = resolve(p, "v0.3.4").unwrap();
-    let head = vcs.head_revision(p).unwrap();
+    let head = repoweave::vcs::head_commit(&*vcs, p).unwrap();
     assert_eq!(
         lock_entry, head,
         "tag-form lock and SHA HEAD should compare equal once both resolved"
@@ -609,16 +632,17 @@ fn resolve_revision_then_equal_to_head_revision() {
 }
 
 #[test]
-fn head_revision_preserves_tag_at_head_as_display() {
+fn the_head_commit_is_an_id_and_its_tag_is_a_display_name() {
     let dir = init_repo();
     let p = dir.path();
     common::git_in(p, &["tag", "v0.3.4"]);
 
     let vcs = git_vcs();
-    let head = vcs.head_revision(p).unwrap();
+    let head = repoweave::vcs::head_commit(&*vcs, p).unwrap();
     let head_sha = common::git_in(p, &["rev-parse", "HEAD"]);
     assert_eq!(head.id().as_str(), &head_sha);
-    assert_eq!(head.display_str(), "v0.3.4");
+    assert_eq!(head.display_str(), head_sha);
+    assert_eq!(display_name_of_head(p).as_deref(), Some("v0.3.4"));
 }
 
 // ============================================================================
@@ -656,7 +680,7 @@ fn raw_revision_id_tag_resolves_to_head_sha() {
     // The resolution boundary in miniature: given a repo whose HEAD is at
     // a tag `v1.0.0`, a `RawRevisionId::new("v1.0.0")` fed through
     // Resolving produces a `ResolvedRevisionId` whose
-    // canonical SHA matches `Vcs::head_revision`.
+    // canonical SHA matches `vcs::head_commit`.
     use repoweave::vcs::RawRevisionId;
     let dir = init_repo();
     let p = dir.path();
@@ -665,7 +689,7 @@ fn raw_revision_id_tag_resolves_to_head_sha() {
     let raw = RawRevisionId::new("v1.0.0");
     let vcs = git_vcs();
     let resolved = resolve(p, raw.as_str()).unwrap();
-    let head = vcs.head_revision(p).unwrap();
+    let head = repoweave::vcs::head_commit(&*vcs, p).unwrap();
     assert_eq!(resolved, head);
     // Display preserves the tag form for human-readable output / lock writes.
     assert_eq!(resolved.display_str(), "v1.0.0");
@@ -1665,7 +1689,7 @@ fn rebase_conflict_on_non_lock_file_returns_rebase_conflict_and_leaves_mid_op() 
         "expected RebaseConflict, got {err:?}"
     );
     // Repo is left mid-rebase so `git rebase --continue` works.
-    let mid_op = repoweave::git::git_vcs().mid_operation(p);
+    let mid_op = repoweave::vcs::mid_operation(&*repoweave::git::git_vcs(), p);
     assert_eq!(
         mid_op,
         Some(MidOperation::Conflict(ConflictOp::Rebase)),
@@ -1734,7 +1758,7 @@ fn rebase_auto_resolves_lock_collision_when_replay_exclusion_set() {
     );
     // And the repo should not be left in a mid-op state.
     assert!(
-        repoweave::git::git_vcs().mid_operation(p).is_none(),
+        repoweave::vcs::mid_operation(&*repoweave::git::git_vcs(), p).is_none(),
         "successful rebase must leave repo in a clean state"
     );
 }
@@ -1787,7 +1811,7 @@ fn rebase_stopped_commit_detail_returns_sha_and_subject() {
     );
     assert!(result.is_err(), "expected conflict on rebase");
     assert_eq!(
-        git_vcs().mid_operation(p),
+        repoweave::vcs::mid_operation(&*git_vcs(), p),
         Some(MidOperation::Conflict(ConflictOp::Rebase)),
         "repo must be mid-rebase after conflicting rebase"
     );
@@ -1818,7 +1842,7 @@ fn rebase_stopped_commit_detail_falls_back_when_no_rebase_in_progress() {
 
     // Repo is clean (init_repo leaves it in a normal state).
     assert!(
-        git_vcs().mid_operation(p).is_none(),
+        repoweave::vcs::mid_operation(&*git_vcs(), p).is_none(),
         "repo should not be mid-rebase after init"
     );
 
@@ -1849,7 +1873,7 @@ fn rebase_continue_on_clean_repo_returns_error_not_silent_noop() {
     let p = dir.path();
 
     assert!(
-        git_vcs().mid_operation(p).is_none(),
+        repoweave::vcs::mid_operation(&*git_vcs(), p).is_none(),
         "fixture precondition: repo must not be mid-rebase"
     );
 
@@ -1919,7 +1943,7 @@ fn rebase_continue_with_unstaged_conflicts_bails_and_leaves_mid_rebase() {
         "first rebase must conflict; got {first:?}"
     );
     assert_eq!(
-        git_vcs().mid_operation(p),
+        repoweave::vcs::mid_operation(&*git_vcs(), p),
         Some(MidOperation::Conflict(ConflictOp::Rebase)),
         "fixture precondition: repo must be mid-rebase"
     );
@@ -1937,7 +1961,7 @@ fn rebase_continue_with_unstaged_conflicts_bails_and_leaves_mid_rebase() {
         "expected RebaseConflict, got {cont:?}"
     );
     assert_eq!(
-        git_vcs().mid_operation(p),
+        repoweave::vcs::mid_operation(&*git_vcs(), p),
         Some(MidOperation::Conflict(ConflictOp::Rebase)),
         "repo must still be mid-rebase after a failed continue so the \
          operator can stage-and-retry"
@@ -2013,7 +2037,7 @@ fn rebase_continue_after_staging_completes_and_resolves_lock_pick_via_inline_fla
         "expected first rebase to conflict on shared; got {first:?}"
     );
     assert_eq!(
-        git_vcs().mid_operation(p),
+        repoweave::vcs::mid_operation(&*git_vcs(), p),
         Some(MidOperation::Conflict(ConflictOp::Rebase)),
         "repo must be mid-rebase after F1 conflict"
     );
@@ -2031,7 +2055,7 @@ fn rebase_continue_after_staging_completes_and_resolves_lock_pick_via_inline_fla
 
     // Repo is no longer mid-rebase.
     assert!(
-        git_vcs().mid_operation(p).is_none(),
+        repoweave::vcs::mid_operation(&*git_vcs(), p).is_none(),
         "rebase must be complete after successful continue"
     );
 

@@ -353,7 +353,7 @@ fn take_in_project_branch(
         member_changes: Vec::new(),
     };
 
-    let attached = match vcs.head_attachment(&dir)? {
+    let attached = match crate::vcs::head_attachment(&*vcs, &dir)? {
         HeadAttachment::Attached(attached) => attached,
         HeadAttachment::Detached(_) | HeadAttachment::Unborn(_) => {
             say(format!("{path}: on no branch, so nothing to take in"));
@@ -375,7 +375,7 @@ fn take_in_project_branch(
         say(format!("{path}: '{attached}' has no upstream to take in"));
         return Ok(taken);
     };
-    let head = vcs.head_revision(&dir)?;
+    let head = crate::vcs::head_commit(&*vcs, &dir)?;
     let operand = RepoOperand::Project(project.clone());
     let store = vcs.open_store(&dir)?;
     let relation = store.history().relation(head.id(), upstream.id())?;
@@ -596,7 +596,7 @@ fn reset_project(
     let vcs = project_vcs();
     let path = project_rel_path(project);
     let branch = RawRefName::new(attached.to_string());
-    let tracked = vcs.tracked_dirty_file_names(dir)?;
+    let tracked = crate::vcs::read_view(&*vcs, dir).map(|view| view.tracked_paths())?;
     let mut report = Report::default();
     crate::merge_upstream::judge_dependents(
         vcs.as_ref(),
@@ -671,7 +671,7 @@ fn merge_project(
     let op = match &how.resumed {
         Some((op, _)) => op,
         None => {
-            let tracked = vcs.tracked_dirty_file_names(dir)?;
+            let tracked = crate::vcs::read_view(&*vcs, dir).map(|view| view.tracked_paths())?;
             let mut report = Report::default();
             report.extend(judge_edits(vcs.as_ref(), &path, dir, tracked, None));
             if let (Some(lineage), Some((merged, merging))) = (

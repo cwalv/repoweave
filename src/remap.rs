@@ -519,7 +519,9 @@ pub(crate) fn remap_rebased_project(
     let Some(project) = rebases.iter().find(|r| r.repo == RepoKey::Project) else {
         return Ok(None);
     };
-    let crate::vcs::HeadAttachment::Attached(on) = project_vcs.head_attachment(project_dir)? else {
+    let crate::vcs::HeadAttachment::Attached(on) =
+        crate::vcs::head_attachment(project_vcs, project_dir)?
+    else {
         return Err(crate::untokened!(
             EnvironmentPassthrough,
             "{}: left its branch '{}' after its rebase",
@@ -527,7 +529,9 @@ pub(crate) fn remap_rebased_project(
             project.branch
         ));
     };
-    let tip = project_vcs.head_revision(project_dir)?.id().clone();
+    let tip = crate::vcs::head_commit(project_vcs, project_dir)?
+        .id()
+        .clone();
     let replayed = recorded(
         project_vcs,
         project_dir,
@@ -659,8 +663,7 @@ mod tests {
         .unwrap();
         git(dir, &["add", "."]);
         git(dir, &["commit", "-qm", "lock"]);
-        crate::git::git_vcs()
-            .head_revision(dir)
+        crate::vcs::head_commit(&*crate::git::git_vcs(), dir)
             .unwrap()
             .id()
             .clone()

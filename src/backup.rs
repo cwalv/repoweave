@@ -45,15 +45,15 @@ struct BackupRepo {
 pub(crate) fn members_manifest(project_dir: &std::path::Path) -> anyhow::Result<Manifest> {
     let vcs = project_vcs();
     let unmerged = vcs.open(project_dir).is_ok()
-        && vcs
-            .unmerged_paths(project_dir)?
+        && crate::vcs::read_view(&*vcs, project_dir)
+            .map(|view| view.unresolved_paths())?
             .iter()
             .any(|path| path == Manifest::FILE_NAME);
     let working = Manifest::from_path(&project_dir.join(Manifest::FILE_NAME));
     if !unmerged && (working.is_ok() || !vcs.open(project_dir).is_ok()) {
         return working;
     }
-    let head = vcs.head_revision(project_dir)?;
+    let head = crate::vcs::head_commit(&*vcs, project_dir)?;
     let text = vcs
         .open_store(project_dir)?
         .history()
@@ -779,7 +779,7 @@ mod tests {
         git(&app, &["commit", "-q", "--allow-empty", "-m", "old"]);
         let vcs = crate::git::git_vcs();
         let feat = crate::vcs::RawRefName::new("feat");
-        let old = vcs.head_revision(&app).unwrap();
+        let old = crate::vcs::head_commit(&*vcs, &app).unwrap();
         let backup_old = || {
             vcs.create_backup(
                 &app,
@@ -798,7 +798,7 @@ mod tests {
             &app,
             &["commit", "-q", "--amend", "--allow-empty", "-m", "new"],
         );
-        let new = vcs.head_revision(&app).unwrap();
+        let new = crate::vcs::head_commit(&*vcs, &app).unwrap();
         init(&proj);
         std::fs::write(proj.join("rwv.toml"), "").unwrap();
         git(&proj, &["add", "rwv.toml"]);

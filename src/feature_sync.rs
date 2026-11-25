@@ -734,7 +734,7 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
                 .refused());
         }
     };
-    let head = vcs.head_revision(dir)?.id().clone();
+    let head = crate::vcs::head_commit(vcs, dir)?.id().clone();
     let ours = Manifest::from_path(&dir.join(Manifest::FILE_NAME))?;
     let our_lock = lock_at(vcs, dir, &head);
     if !resets.contains(&RepoOperand::Project(sync.project.clone())) {
@@ -864,7 +864,7 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
         }
     }
 
-    let attached = match vcs.head_attachment(dir)? {
+    let attached = match crate::vcs::head_attachment(vcs, dir)? {
         HeadAttachment::Attached(attached) => attached,
         _ => {
             return Err(crate::untokened!(
@@ -930,8 +930,8 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
     };
     if project_act != Act::Nothing {
         let authored = crate::activate::owned_paths(sync.ctx.active_path(), &sync.project, &ours);
-        let dirty: Vec<String> = vcs
-            .tracked_dirty_file_names(dir)?
+        let dirty: Vec<String> = crate::vcs::read_view(vcs, dir)
+            .map(|view| view.tracked_paths())?
             .into_iter()
             .filter(|path| !authored.contains(path))
             .collect();
@@ -944,13 +944,18 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
     let carried_along = |act: &Act| matches!(act, Act::Follow(_) | Act::Rebase(_));
     let mut moved = Vec::new();
     if carried_along(&project_act) {
-        moved.push((RepoKey::Project, vcs.head_revision(dir)?.id().clone()));
+        moved.push((
+            RepoKey::Project,
+            crate::vcs::head_commit(vcs, dir)?.id().clone(),
+        ));
     }
     for member in &members {
         if carried_along(&member.act) {
             moved.push((
                 RepoKey::Member(member.path.clone()),
-                member.vcs.head_revision(&member.dir)?.id().clone(),
+                crate::vcs::head_commit(&*member.vcs, &member.dir)?
+                    .id()
+                    .clone(),
             ));
         }
     }
@@ -1005,7 +1010,9 @@ fn judge_reset_site(
         vcs,
         label,
         dir,
-        vcs.dirty_file_names(dir).unwrap_or_default(),
+        crate::vcs::read_view(vcs, dir)
+            .map(|view| view.reported_paths())
+            .unwrap_or_default(),
         None,
     ));
     Ok(())
@@ -1107,7 +1114,7 @@ fn judge_push_branch(
     else {
         return Ok(());
     };
-    let local = vcs.head_revision(dir)?;
+    let local = crate::vcs::head_commit(vcs, dir)?;
     let scoped = |state: State| {
         let judging = state
             .of(repo)
@@ -1190,11 +1197,11 @@ fn plan_member(
     if !matches!(entry.role, Role::Owned | Role::Fork) {
         return Ok(None);
     }
-    let attached = match vcs.head_attachment(&dir)? {
+    let attached = match crate::vcs::head_attachment(&*vcs, &dir)? {
         HeadAttachment::Attached(attached) => attached,
         _ => return Ok(None),
     };
-    let head = vcs.head_revision(&dir)?.id().clone();
+    let head = crate::vcs::head_commit(&*vcs, &dir)?.id().clone();
     let mut member = Member {
         path: path.clone(),
         dir,
@@ -1545,7 +1552,7 @@ fn judge_member_moves(
         vcs,
         &member.path,
         dir,
-        vcs.tracked_dirty_file_names(dir)?,
+        crate::vcs::read_view(vcs, dir).map(|view| view.tracked_paths())?,
         None,
     ));
     let branch = RawRefName::new(on.to_string());
@@ -1655,11 +1662,11 @@ fn act(
 
     let resets_project = resets.iter().any(|r| matches!(r, RepoOperand::Project(_)));
     let vcs = sync.vcs.as_ref();
-    let head = vcs.head_revision(&sync.dir)?.id().clone();
+    let head = crate::vcs::head_commit(vcs, &sync.dir)?.id().clone();
     let project_merges = sync.merging()
         || take_in.merged.contains(&RepoKey::Project)
         || (!resets_project
-            && vcs.mid_op(&sync.dir).is_none()
+            && crate::vcs::mid_op(vcs, &sync.dir).is_none()
             && !vcs
                 .open_store(&sync.dir)?
                 .history()
@@ -1839,7 +1846,9 @@ fn conflict_refusal(
     vcs: &dyn Vcs,
     op: ConflictOp,
 ) -> anyhow::Error {
-    let paths = vcs.unmerged_paths(dir).unwrap_or_default();
+    let paths = crate::vcs::read_view(vcs, dir)
+        .map(|view| view.unresolved_paths())
+        .unwrap_or_default();
     let workspace = sync.ctx.active_path();
     let resume = crate::op_state::resume_command_at(OpVerb::Sync, workspace);
     let entries = if dir == sync.dir {
@@ -1923,14 +1932,14 @@ fn take_member(
     reported: &mut Reported,
 ) -> anyhow::Result<CommitId> {
     let workspace = &op.workspace;
-    if matches!(vcs.mid_op(dir), Some(ConflictOp::Rebase)) {
+    if matches!(crate::vcs::mid_op(vcs, dir), Some(ConflictOp::Rebase)) {
         vcs.rebase_continue(dir, DerivedContentPolicy::keep_target_side())
             .map_err(|e| rebase_refusal(sync, path.as_str(), dir, vcs, e))?;
         if let Some(replayed) = vcs.resolve_savepoint(dir, &SavepointKey::Op(op.id.clone())) {
             report_dropped_derived(path.as_str(), dir, vcs, &rev(source), &replayed);
         }
     }
-    let attached = match vcs.head_attachment(dir)? {
+    let attached = match crate::vcs::head_attachment(vcs, dir)? {
         HeadAttachment::Attached(attached) => attached,
         _ => {
             return Err(crate::untokened!(
@@ -1939,7 +1948,7 @@ fn take_member(
             ))
         }
     };
-    let head = vcs.head_revision(dir)?;
+    let head = crate::vcs::head_commit(vcs, dir)?;
     let branch = RawRefName::new(attached.to_string());
     let src = rev(source);
     if reset {
@@ -2105,7 +2114,7 @@ fn take_member(
     vcs.rebase(dir, &src, &src, DerivedContentPolicy::keep_target_side())
         .map_err(|e| rebase_refusal(sync, path.as_str(), dir, vcs, e))?;
     report_dropped_derived(path.as_str(), dir, vcs, &src, &head);
-    let tip = vcs.head_revision(dir)?.id().clone();
+    let tip = crate::vcs::head_commit(vcs, dir)?.id().clone();
     say(output, &format!("{path}: rebased onto {}", source.short()));
     Ok(tip)
 }
@@ -2119,8 +2128,7 @@ fn report_dropped_derived(
     onto: &ResolvedRevisionId,
     replayed: &ResolvedRevisionId,
 ) {
-    let dropped = vcs
-        .head_revision(dir)
+    let dropped = crate::vcs::head_commit(vcs, dir)
         .and_then(|landed| vcs.derived_content_dropped_by_replay(dir, onto, replayed, &landed));
     match dropped {
         Ok(dropped) if dropped.is_empty() => {}
@@ -2229,12 +2237,12 @@ fn take_project(
     let vcs = sync.vcs.as_ref();
     let dir = &sync.dir;
     let label = sync.label();
-    if matches!(vcs.mid_op(dir), Some(ConflictOp::Rebase)) {
+    if matches!(crate::vcs::mid_op(vcs, dir), Some(ConflictOp::Rebase)) {
         vcs.rebase_continue(dir, DerivedContentPolicy::rewritten_after())
             .map_err(|e| rebase_refusal(sync, &label, dir, vcs, e))?;
         return Ok(());
     }
-    let attached = match vcs.head_attachment(dir)? {
+    let attached = match crate::vcs::head_attachment(vcs, dir)? {
         HeadAttachment::Attached(attached) => attached,
         _ => {
             crate::project_merge::settle_replayed_manifest(
@@ -2388,7 +2396,7 @@ impl Reach for MemberReach<'_> {
 fn set_aside_authored(sync: &Sync<'_>, manifest: &Manifest) -> anyhow::Result<()> {
     let vcs = sync.vcs.as_ref();
     let authored = crate::activate::owned_paths(sync.ctx.active_path(), &sync.project, manifest);
-    for path in vcs.tracked_dirty_file_names(&sync.dir)? {
+    for path in crate::vcs::read_view(vcs, &sync.dir).map(|view| view.tracked_paths())? {
         if !authored.contains(&path) {
             continue;
         }
@@ -2481,7 +2489,7 @@ fn relock(
         sync.ctx.active_path(),
         &manifest,
         &journaled_rebases(sync)?,
-        &held(vcs.head_revision(dir)?.id()).pins,
+        &held(crate::vcs::head_commit(vcs, dir)?.id()).pins,
         &pins,
         sync.ctx.active_path(),
     )?;
@@ -2579,7 +2587,7 @@ fn delivered_materialized_inputs(sync: &Sync<'_>, key: &SavepointKey) -> Vec<(Re
         let Some(pre) = vcs.resolve_savepoint(dir, key) else {
             return Vec::new();
         };
-        match vcs.head_revision(dir) {
+        match crate::vcs::head_commit(vcs, dir) {
             Ok(head) if head != pre => vcs
                 .open_store(dir)
                 .and_then(|store| store.history().changed_paths(pre.id(), head.id()))
@@ -2771,7 +2779,7 @@ impl FeatureLineage {
             if !vcs.open(&dir).is_ok() {
                 continue;
             }
-            let local = vcs.head_revision(&dir)?.id().clone();
+            let local = crate::vcs::head_commit(&*vcs, &dir)?.id().clone();
             report.extend(self.judge_merge_upstream(
                 merged,
                 &member.path,

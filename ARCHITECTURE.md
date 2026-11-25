@@ -541,10 +541,10 @@ requires.** The proof is a value that cannot be forged:
 
 - **Observation witnesses.** `AttachedRef`, `UnbornRef` and
   `DetachedHead` have no public constructor. The only code that
-  builds them is the default body of `Vcs::head_attachment`, which
-  wraps the implementable half, `observe_head` returning
-  `HeadObservation`. Splitting the observable enum from the witness
-  enum is what makes the witnesses unforgeable. `verify_attachment`
+  builds them is `vcs::head_attachment`, which reads the checkout's
+  view (`CheckoutOps::view`) and turns its `on` into a witness.
+  Keeping the view a plain value and the witness a value only that
+  function builds is what makes the witnesses unforgeable. `verify_attachment`
   re-observes and fails with `VcsError::StaleRefWitness` if the world moved.
 - **Destroy proofs.** `DestroyProof` is an opaque struct over a private enum:
   a branch deletion is representable only with a proof that every commit on the
@@ -591,10 +591,10 @@ states what each capability requires of a second backend):
 | Facts computed from ancestry | `relation`, `reached_by_remote`, `reached_by_no_branch`, `unpushed_commits`, `unpushed_beyond`, `pushed_range`, `held_by_no_remote`, `patch_equivalents`, `merge_bases`, `merge_base_against`, `first_parent_chain`, `on_first_parents`, `ancestry`, `commits_beyond`, `commits_excluding`, `commits_changing`, `stray_commits`, `log` |
 | Commits and refs with no working tree | `write_commit`, `files_at`, `file_versions`, `advance_branch_ref`, `advance_records`, `records_branch`, `records_tip`, `publish_records`, `record_conflict` |
 | History-changing operations | `rebase`, `replayed`, `record_replayed`, `copy_replayed`, `take_rewritten`, `forget_replays`, `merge_as_refs`, `commit_merge`, `start_merge`, `end_merge`, `copy_commit`, `continue_copy`, `copied_from`, `copied_into`, `conflict_picks`, `conflict_sides`, `tree_merges` |
-| Operations in progress | `mid_operation`, `branch_under_rebase`, `rebase_in_flight`, `merge_in_flight`, `copy_in_flight`, `merging_commits`, `cancel_in_flight_op`, `ending_stopped` |
+| Operations in progress | `branch_under_rebase`, `rebase_in_flight`, `merge_in_flight`, `copy_in_flight`, `merging_commits`, `cancel_in_flight_op`, `ending_stopped` |
 | Savepoints and backups per ref | `create_ref_savepoint`, `ref_savepoints`, `drop_ref_savepoint`, `plan_ref_restore`, `execute_ref_restore`, `plan_checkout_restore`, `execute_checkout_restore`, `create_backup`, `write_backup`, `list_backups`, `drop_backup`, `keep_in_slot`, `backup_edits`, `backup_unpreserved_head`, `show_kept` |
 | Checkouts and stores | `store_of`, `private_dir`, `main_checkout`, `checkouts_of_branch`, `checkout_recorded_elsewhere`, `record_checkout_moved`, `nested_stores`, `stores_kept_for`, `registered_branch`, `holds_only_what_it_fetched`, `materialize_worktree_detached` |
-| Working copy | `carry_edits_onto`, `check_out_branch`, `set_edits_aside`, `set_back`, `snapshot_edits`, `copy_uncommitted`, `uncompared_paths`, `unmerged_paths` |
+| Working copy | `carry_edits_onto`, `check_out_branch`, `set_edits_aside`, `set_back`, `snapshot_edits`, `copy_uncommitted`, `uncompared_paths` |
 | Lock driver | `lock_driver_setup`, `declare_lock_driver_in`, `define_lock_driver`, `lock_driver_declaration_file` |
 | Operator text | `hint`, printed as "VCS action (git: ...)" |
 | Tool readiness | `minimum_release`, `tool_readiness` |

@@ -1255,14 +1255,14 @@ pub fn assert_log_ordering(repo: &std::path::Path, commit_messages: &[&str]) {
 //
 // Two things make this a primitive rather than another local helper:
 //
-//  1. **It asks the production classifier.** `Vcs::head_attachment` is the
+//  1. **It asks the production classifier.** `vcs::head_attachment` is the
 //     code under test's own answer, so a test cannot pass because the test
 //     and the product disagree about what "on a branch" means.
 //  2. **It does not ask git for a short name.** Every hand-rolled version of
 //     this in the suite ran `git symbolic-ref --short HEAD`, and `--short`
 //     answers the shortest *unambiguous* name: with a tag named `main` in the
 //     repo it returns `heads/main`, which does not round-trip through
-//     `refs/heads/<name>`. `observe_head` avoids `--short` deliberately, and
+//     `refs/heads/<name>`. A checkout's view avoids `--short` deliberately, and
 //     a test that reintroduces it is asserting against a different function
 //     than the one that ships.
 //
@@ -1279,7 +1279,7 @@ pub fn assert_log_ordering(repo: &std::path::Path, commit_messages: &[&str]) {
 /// would conflate a fixture bug with a real detached HEAD.
 pub fn checkout_ref(repo: &std::path::Path) -> Option<String> {
     use repoweave::vcs::HeadAttachment;
-    match repoweave::git::git_vcs().head_attachment(repo) {
+    match repoweave::vcs::head_attachment(&*repoweave::git::git_vcs(), repo) {
         Ok(HeadAttachment::Attached(a)) => Some(a.to_string()),
         Ok(HeadAttachment::Unborn(u)) => Some(u.name().as_str().to_owned()),
         Ok(HeadAttachment::Detached(_)) => None,

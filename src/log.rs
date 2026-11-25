@@ -328,7 +328,7 @@ fn read_repo(
             repo.display()
         ));
     }
-    let head = vcs.head_revision(repo);
+    let head = crate::vcs::head_commit(vcs, repo);
     section.repo.head = head.as_ref().ok().map(|h| h.id().clone());
     match measure {
         Measure::Range(range) => match log_range(vcs, repo, range) {
@@ -415,7 +415,7 @@ fn log_range(
     let mut endpoints = Vec::new();
     let mut side = |spelled: &str| -> Result<CommitId, VcsError> {
         if spelled.is_empty() {
-            return Ok(vcs.head_revision(repo)?.id().clone());
+            return Ok(checkout.view()?.head(repo)?.id().clone());
         }
         let id = checkout
             .resolve(&Spelled::by_operator(spelled))?
@@ -526,8 +526,7 @@ mod tests {
         std::fs::write(repo.join(name), name).unwrap();
         git(repo, &["add", "."]);
         git(repo, &["commit", "-m", name]);
-        crate::git::git_vcs()
-            .head_revision(repo)
+        crate::vcs::head_commit(&*crate::git::git_vcs(), repo)
             .unwrap()
             .id()
             .clone()

@@ -81,7 +81,7 @@ fn build_commit_message(
 /// from the workspace (weave or workweave).
 ///
 /// Returns a [`ResolvedLockFile`] (not a raw [`LockFile`]) because each
-/// entry's version comes from [`crate::vcs::Vcs::head_revision`], which
+/// entry's version comes from [`crate::vcs::named_head`], which
 /// already carries the canonical SHA — there is no parse step in this
 /// path that could leave the value unresolved.
 ///
@@ -102,7 +102,8 @@ pub fn generate_lock(
             let checkout =
                 crate::workspace::member_checkout_dir(repo_path, workspace_root, workweave_dir);
             let vcs = vcs_for(entry.vcs_type);
-            let tracked = vcs.tracked_dirty_file_names(checkout.path())?;
+            let tracked =
+                crate::vcs::read_view(&*vcs, checkout.path()).map(|view| view.tracked_paths())?;
             if let Some(judging) = (!tracked.is_empty())
                 .then(|| {
                     crate::diagnosis::dirty_beside_drift(
@@ -138,23 +139,21 @@ pub fn generate_lock(
         // who detached on purpose.
         //
         // Unborn deliberately warns about nothing: an unborn HEAD cannot be
-        // pinned at all, and `head_revision` refuses it by name two lines
+        // pinned at all, and `named_head` refuses it by name two lines
         // down (that refusal is keyed off this same classification). Warning
         // about the branch first would print advice ahead of the error that
         // says the commit does not exist.
-        let detached = match vcs
-            .head_attachment(repo_dir)
+        let detached = match crate::vcs::head_attachment(&*vcs, repo_dir)
             .map_err(|e| crate::untokened!(EnvironmentPassthrough, "{}: {:#}", repo_path, e))?
         {
             HeadAttachment::Attached(_) | HeadAttachment::Unborn(_) => None,
             HeadAttachment::Detached(d) => Some(d),
         };
 
-        // Unborn HEAD: `head_revision` returns a `CommandFailed` whose stderr
+        // Unborn HEAD: `named_head` returns a `CommandFailed` whose stderr
         // contains "unborn HEAD" — return it as-is; the message already names
         // the repo path and the fix.
-        let version = vcs
-            .head_revision(repo_dir)
+        let version = crate::vcs::named_head(&*vcs, repo_dir)
             .map_err(|e| crate::untokened!(EnvironmentPassthrough, "{}: {:#}", repo_path, e))?;
 
         // Detached HEAD: warn but do not refuse. Lock runs inside automation
@@ -332,8 +331,8 @@ pub(crate) fn unrelated_edits(
     project_dir: &Path,
     authored: &BTreeSet<String>,
 ) -> anyhow::Result<Vec<String>> {
-    Ok(vcs
-        .tracked_dirty_file_names(project_dir)
+    Ok(crate::vcs::read_view(vcs, project_dir)
+        .map(|view| view.tracked_paths())
         .context("failed to read project repo status")?
         .into_iter()
         .filter(|path| {
@@ -398,8 +397,8 @@ fn commit_lock_file(
     let project_dir = pending.project_dir.as_path();
     // Files omitted from the dirty set — absent, or ignored by operator
     // policy — are omitted from the commit.
-    let dirty = vcs
-        .dirty_file_names(project_dir)
+    let dirty = crate::vcs::read_view(vcs, project_dir)
+        .map(|view| view.reported_paths())
         .context("failed to read project repo status")?;
     let carried: Vec<String> = authored_among(project_dir, &dirty, authored, true)
         .into_iter()
@@ -432,7 +431,7 @@ fn commit_lock_file(
 }
 
 fn committed_lock(vcs: &dyn Vcs, project_dir: &Path) -> Option<LockFile> {
-    let head = vcs.head_revision(project_dir).ok()?;
+    let head = crate::vcs::head_commit(vcs, project_dir).ok()?;
     let text = vcs
         .open_store(project_dir)
         .ok()?
@@ -639,7 +638,7 @@ fn judge_member(
     let mut lines: Vec<Judged> = Vec::new();
 
     if !relocking.dirty {
-        let tracked = vcs.tracked_dirty_file_names(dir)?;
+        let tracked = crate::vcs::read_view(&*vcs, dir).map(|view| view.tracked_paths())?;
         if let Some(judging) = (!tracked.is_empty())
             .then(|| crate::diagnosis::dirty_beside_drift(vcs.as_ref(), path, dir, tracked))
             .flatten()
@@ -654,7 +653,7 @@ fn judge_member(
         }
     }
 
-    let placed = match (relocking.unaligned, vcs.head_revision(dir)) {
+    let placed = match (relocking.unaligned, crate::vcs::head_commit(&*vcs, dir)) {
         (Unaligned::Placed, Ok(head)) => Some(
             aligner
                 .plan(&member, Some(&with_pins(manifest, old, [(path, &head)])))
@@ -675,12 +674,11 @@ fn judge_member(
     let was = old
         .and_then(|lock| lock.get_entry(path))
         .map(|e| e.version.clone());
-    if let HeadAttachment::Unborn(_) = vcs.head_attachment(dir)? {
+    if let HeadAttachment::Unborn(_) = crate::vcs::head_attachment(&*vcs, dir)? {
         lines.extend(Aligner::pin_note(&member, &plan, path));
         return Ok(Judgment::kept(lines));
     }
-    let head = vcs
-        .head_revision(dir)
+    let head = crate::vcs::named_head(&*vcs, dir)
         .map_err(|e| crate::untokened!(EnvironmentPassthrough, "{path}: {e:#}"))?;
 
     let how = match &plan.pin {

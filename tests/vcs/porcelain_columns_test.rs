@@ -46,7 +46,9 @@ fn an_unstaged_modification_is_not_reported_as_staged() {
         "an edit that was never `git add`ed is not staged"
     );
     assert!(
-        vcs.has_uncommitted_changes(repo).expect("read status"),
+        repoweave::vcs::read_view(&*vcs, repo)
+            .map(|view| view.reported().next().is_some())
+            .expect("read status"),
         "the repo is still dirty — the point is which column says so"
     );
 
@@ -55,7 +57,9 @@ fn an_unstaged_modification_is_not_reported_as_staged() {
     // disagree about where the path starts, so it is pinned rather than
     // reasoned about: the path must come back whole and unprefixed.
     assert_eq!(
-        vcs.dirty_file_names(repo).expect("read dirty names"),
+        repoweave::vcs::read_view(&*vcs, repo)
+            .map(|view| view.reported_paths())
+            .expect("read dirty names"),
         vec!["tracked.txt".to_owned()],
         "the dirt listing reports the path itself, not a status-shifted slice"
     );
@@ -96,12 +100,15 @@ fn an_untracked_file_is_dirty_but_not_staged() {
         "an untracked file has never been staged"
     );
     assert_eq!(
-        vcs.dirty_file_names(repo).expect("read dirty names"),
+        repoweave::vcs::read_view(&*vcs, repo)
+            .map(|view| view.reported_paths())
+            .expect("read dirty names"),
         vec!["scratch.txt".to_owned()],
         "but it is dirt, and the untracked-inclusive listing reports it"
     );
     assert_eq!(
-        vcs.tracked_dirty_file_names(repo)
+        repoweave::vcs::read_view(&*vcs, repo)
+            .map(|view| view.tracked_paths())
             .expect("read tracked dirty names"),
         Vec::<String>::new(),
         "and the tracked-only listing does not"
@@ -120,8 +127,11 @@ fn a_staged_rename_reads_differently_to_each_listing() {
     let vcs = repoweave::git::git_vcs();
     for listing in [
         vcs.staged_paths(repo).expect("read staged paths"),
-        vcs.dirty_file_names(repo).expect("read dirty names"),
-        vcs.tracked_dirty_file_names(repo)
+        repoweave::vcs::read_view(&*vcs, repo)
+            .map(|view| view.reported_paths())
+            .expect("read dirty names"),
+        repoweave::vcs::read_view(&*vcs, repo)
+            .map(|view| view.tracked_paths())
             .expect("read tracked dirty names"),
     ] {
         let mut names = listing.clone();
@@ -143,8 +153,8 @@ fn a_dirty_path_comes_back_unquoted() {
     std::fs::write(repo.join("caf\u{e9}.txt"), "new\n").unwrap();
 
     assert_eq!(
-        repoweave::git::git_vcs()
-            .dirty_file_names(repo)
+        repoweave::vcs::read_view(&*repoweave::git::git_vcs(), repo)
+            .map(|view| view.reported_paths())
             .expect("read dirty names"),
         vec!["caf\u{e9}.txt".to_owned()],
     );

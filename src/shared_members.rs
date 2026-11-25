@@ -117,7 +117,8 @@ fn refuse(
             None => None,
         };
         let edits = || -> anyhow::Result<_> {
-            let dirty = held.vcs.tracked_dirty_file_names(&held.dir)?;
+            let dirty =
+                crate::vcs::read_view(&*held.vcs, &held.dir).map(|view| view.tracked_paths())?;
             Ok(judge_edits(
                 held.vcs.as_ref(),
                 &held.path,

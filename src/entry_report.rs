@@ -101,7 +101,8 @@ pub(crate) fn entries_of(manifest: &Manifest) -> BTreeMap<String, RepoEntry> {
 
 /// The entries the project branch's push branch carries, as last fetched.
 fn published(vcs: &dyn Vcs, project_dir: &Path) -> Option<BTreeMap<String, RepoEntry>> {
-    let HeadAttachment::Attached(attached) = vcs.head_attachment(project_dir).ok()? else {
+    let HeadAttachment::Attached(attached) = crate::vcs::head_attachment(vcs, project_dir).ok()?
+    else {
         return None;
     };
     let url_remote = vcs.project_url_remote(project_dir).ok()?;

@@ -74,7 +74,7 @@ fn commit(repo: &Path, file: &str, content: &str) -> ResolvedRevisionId {
     std::fs::write(repo.join(file), content).unwrap();
     common::git_in(repo, &["add", "."]);
     common::git_in(repo, &["commit", "-m", file]);
-    git_vcs().head_revision(repo).unwrap()
+    repoweave::vcs::head_commit(&*git_vcs(), repo).unwrap()
 }
 
 /// The branch HEAD is on, as git itself reports it — the independent
@@ -98,7 +98,7 @@ fn git_says_branch(repo: &Path) -> Option<String> {
 fn head_attachment_reports_the_branch_a_checkout_is_on() {
     let repo = repo_with_commit();
 
-    let observed = git_vcs().head_attachment(repo.path()).unwrap();
+    let observed = repoweave::vcs::head_attachment(&*git_vcs(), repo.path()).unwrap();
 
     match &observed {
         HeadAttachment::Attached(a) => {
@@ -119,7 +119,7 @@ fn head_attachment_reports_the_branch_a_checkout_is_on() {
 fn head_attachment_reports_unborn_separately_from_attached() {
     let repo = empty_repo();
 
-    match git_vcs().head_attachment(repo.path()).unwrap() {
+    match repoweave::vcs::head_attachment(&*git_vcs(), repo.path()).unwrap() {
         HeadAttachment::Unborn(u) => {
             // `symbolic-ref` succeeds here, so the state is reportable
             // rather than merely diagnosable.
@@ -133,10 +133,10 @@ fn head_attachment_reports_unborn_separately_from_attached() {
 #[test]
 fn head_attachment_reports_detached_separately_from_unborn() {
     let repo = repo_with_commit();
-    let tip = git_vcs().head_revision(repo.path()).unwrap();
+    let tip = repoweave::vcs::head_commit(&*git_vcs(), repo.path()).unwrap();
     common::git_in(repo.path(), &["checkout", "--detach", tip.id().as_str()]);
 
-    match git_vcs().head_attachment(repo.path()).unwrap() {
+    match repoweave::vcs::head_attachment(&*git_vcs(), repo.path()).unwrap() {
         HeadAttachment::Detached(d) => {
             assert_eq!(d.at(), &tip);
             assert_eq!(d.repo(), repo.path());
@@ -164,7 +164,7 @@ fn head_attachment_names_the_branch_not_the_shortest_unambiguous_ref() {
         "fixture really is ambiguous; without this the test proves nothing"
     );
 
-    let observed = git_vcs().head_attachment(repo.path()).unwrap();
+    let observed = repoweave::vcs::head_attachment(&*git_vcs(), repo.path()).unwrap();
 
     assert_eq!(observed.to_string(), "on branch 'main'");
     let HeadAttachment::Attached(a) = &observed else {
@@ -190,7 +190,7 @@ fn a_symbolic_head_that_names_no_branch_is_an_error_not_an_attachment() {
     let repo = repo_with_commit();
     common::git_in(repo.path(), &["symbolic-ref", "HEAD", "refs/foo/bar"]);
 
-    let err = git_vcs().head_attachment(repo.path()).unwrap_err();
+    let err = repoweave::vcs::head_attachment(&*git_vcs(), repo.path()).unwrap_err();
     assert_eq!(err.kind(), VcsErrorKind::CommandFailed);
     assert!(
         err.to_string().contains("refs/foo/bar"),
@@ -205,7 +205,7 @@ fn head_attachment_on_a_non_repo_is_not_a_detached_head() {
     // git in it at all.
     let dir = common::tempdir().unwrap();
 
-    match git_vcs().head_attachment(dir.path()) {
+    match repoweave::vcs::head_attachment(&*git_vcs(), dir.path()) {
         Err(VcsError::NotARepo(p)) => assert_eq!(p, dir.path()),
         other => panic!("expected NotARepo, got {other:?}"),
     }
@@ -216,19 +216,15 @@ fn head_attachment_kinds_are_distinguishable_in_json_output() {
     // Doctor / push / lock all report through the `--json` surface; the
     // point of the split is lost if the wire form re-collapses it.
     let dir = common::tempdir().unwrap();
-    let err = git_vcs().head_attachment(dir.path()).unwrap_err();
+    let err = repoweave::vcs::head_attachment(&*git_vcs(), dir.path()).unwrap_err();
     assert_eq!(err.kind(), VcsErrorKind::NotARepo);
 }
 
 #[test]
-fn head_revision_still_names_the_unborn_branch_it_no_longer_detects_itself() {
-    // The unborn detection moved to `head_attachment`, where the question
-    // about HEAD's state is asked. `head_revision` asks a different question
-    // ("what commit is HEAD") and renders the classification rather than
-    // re-deriving it, so the operator-facing message is unchanged.
+fn the_head_commit_of_an_unborn_branch_is_refused_naming_the_branch() {
     let repo = empty_repo();
 
-    let err = git_vcs().head_revision(repo.path()).unwrap_err();
+    let err = repoweave::vcs::head_commit(&*git_vcs(), repo.path()).unwrap_err();
     let text = err.to_string();
     assert!(
         text.contains("unborn HEAD") && text.contains("on branch 'main'"),
@@ -243,23 +239,28 @@ fn head_revision_still_names_the_unborn_branch_it_no_longer_detects_itself() {
 #[test]
 fn advance_attached_ref_moves_the_ref_the_checkout_is_on() {
     let repo = repo_with_commit();
-    let base = git_vcs().head_revision(repo.path()).unwrap();
+    let base = repoweave::vcs::head_commit(&*git_vcs(), repo.path()).unwrap();
 
     // Build a target commit on a side branch, then come back to main.
     common::git_in(repo.path(), &["checkout", "-b", "side"]);
     let target = commit(repo.path(), "two", "2");
     common::git_in(repo.path(), &["checkout", "main"]);
 
-    let HeadAttachment::Attached(witness) = git_vcs().head_attachment(repo.path()).unwrap() else {
+    let HeadAttachment::Attached(witness) =
+        repoweave::vcs::head_attachment(&*git_vcs(), repo.path()).unwrap()
+    else {
         panic!("fixture should be attached");
     };
     git_vcs().advance_attached_ref(&witness, &target).unwrap();
 
     // Which ref is this checkout on? Still `main` — a MOVE does not change
     // the attachment, which is the whole of R1.
-    let after = git_vcs().head_attachment(repo.path()).unwrap();
+    let after = repoweave::vcs::head_attachment(&*git_vcs(), repo.path()).unwrap();
     assert_eq!(after.to_string(), "on branch 'main'");
-    assert_eq!(git_vcs().head_revision(repo.path()).unwrap(), target);
+    assert_eq!(
+        repoweave::vcs::head_commit(&*git_vcs(), repo.path()).unwrap(),
+        target
+    );
     assert_ne!(target, base);
 }
 
@@ -270,7 +271,9 @@ fn advance_attached_ref_refuses_a_witness_whose_repo_moved_under_it() {
     let target = commit(repo.path(), "two", "2");
     common::git_in(repo.path(), &["checkout", "main"]);
 
-    let HeadAttachment::Attached(witness) = git_vcs().head_attachment(repo.path()).unwrap() else {
+    let HeadAttachment::Attached(witness) =
+        repoweave::vcs::head_attachment(&*git_vcs(), repo.path()).unwrap()
+    else {
         panic!("fixture should be attached");
     };
 
@@ -295,12 +298,14 @@ fn advance_attached_ref_refuses_a_witness_whose_repo_moved_under_it() {
 #[test]
 fn advance_attached_ref_refuses_a_witness_for_a_repo_that_became_detached() {
     let repo = repo_with_commit();
-    let base = git_vcs().head_revision(repo.path()).unwrap();
+    let base = repoweave::vcs::head_commit(&*git_vcs(), repo.path()).unwrap();
     common::git_in(repo.path(), &["checkout", "-b", "side"]);
     let target = commit(repo.path(), "two", "2");
     common::git_in(repo.path(), &["checkout", "main"]);
 
-    let HeadAttachment::Attached(witness) = git_vcs().head_attachment(repo.path()).unwrap() else {
+    let HeadAttachment::Attached(witness) =
+        repoweave::vcs::head_attachment(&*git_vcs(), repo.path()).unwrap()
+    else {
         panic!("fixture should be attached");
     };
     common::git_in(repo.path(), &["checkout", "--detach", base.id().as_str()]);
@@ -312,7 +317,7 @@ fn advance_attached_ref_refuses_a_witness_for_a_repo_that_became_detached() {
         .unwrap_err();
     assert_eq!(err.kind(), VcsErrorKind::StaleRefWitness);
     assert_eq!(
-        git_vcs().head_revision(repo.path()).unwrap(),
+        repoweave::vcs::head_commit(&*git_vcs(), repo.path()).unwrap(),
         base,
         "the refusal is a refusal: nothing moved"
     );
@@ -330,7 +335,8 @@ fn a_witness_from_one_repo_cannot_move_another() {
     let b_target = commit(repo_b.path(), "two", "2");
     common::git_in(repo_b.path(), &["checkout", "main"]);
 
-    let HeadAttachment::Attached(witness_a) = git_vcs().head_attachment(repo_a.path()).unwrap()
+    let HeadAttachment::Attached(witness_a) =
+        repoweave::vcs::head_attachment(&*git_vcs(), repo_a.path()).unwrap()
     else {
         panic!("fixture should be attached");
     };
@@ -341,33 +347,40 @@ fn a_witness_from_one_repo_cannot_move_another() {
         .advance_attached_ref(&witness_a, &b_target)
         .is_err());
     assert_eq!(
-        git_vcs()
-            .head_attachment(repo_b.path())
+        repoweave::vcs::head_attachment(&*git_vcs(), repo_b.path())
             .unwrap()
             .to_string(),
         "on branch 'main'"
     );
-    assert_ne!(git_vcs().head_revision(repo_b.path()).unwrap(), b_target);
+    assert_ne!(
+        repoweave::vcs::head_commit(&*git_vcs(), repo_b.path()).unwrap(),
+        b_target
+    );
 }
 
 #[test]
 fn advance_attached_ref_refuses_a_non_fast_forward() {
     let repo = repo_with_commit();
-    let base = git_vcs().head_revision(repo.path()).unwrap();
+    let base = repoweave::vcs::head_commit(&*git_vcs(), repo.path()).unwrap();
     common::git_in(repo.path(), &["checkout", "-b", "side"]);
     common::git_in(repo.path(), &["reset", "--hard", base.id().as_str()]);
     let divergent = commit(repo.path(), "side-only", "s");
     common::git_in(repo.path(), &["checkout", "main"]);
     let _ = commit(repo.path(), "main-only", "m");
-    let main_tip = git_vcs().head_revision(repo.path()).unwrap();
+    let main_tip = repoweave::vcs::head_commit(&*git_vcs(), repo.path()).unwrap();
 
-    let HeadAttachment::Attached(witness) = git_vcs().head_attachment(repo.path()).unwrap() else {
+    let HeadAttachment::Attached(witness) =
+        repoweave::vcs::head_attachment(&*git_vcs(), repo.path()).unwrap()
+    else {
         panic!("fixture should be attached");
     };
     assert!(git_vcs()
         .advance_attached_ref(&witness, &divergent)
         .is_err());
-    assert_eq!(git_vcs().head_revision(repo.path()).unwrap(), main_tip);
+    assert_eq!(
+        repoweave::vcs::head_commit(&*git_vcs(), repo.path()).unwrap(),
+        main_tip
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -377,17 +390,19 @@ fn advance_attached_ref_refuses_a_non_fast_forward() {
 #[test]
 fn advance_detached_head_moves_a_detached_head() {
     let repo = repo_with_commit();
-    let base = git_vcs().head_revision(repo.path()).unwrap();
+    let base = repoweave::vcs::head_commit(&*git_vcs(), repo.path()).unwrap();
     let target = commit(repo.path(), "two", "2");
     common::git_in(repo.path(), &["checkout", "--detach", base.id().as_str()]);
 
-    let HeadAttachment::Detached(witness) = git_vcs().head_attachment(repo.path()).unwrap() else {
+    let HeadAttachment::Detached(witness) =
+        repoweave::vcs::head_attachment(&*git_vcs(), repo.path()).unwrap()
+    else {
         panic!("fixture should be detached");
     };
     git_vcs().advance_detached_head(&witness, &target).unwrap();
 
     // Still detached: moving a detached HEAD is a MOVE, not an ATTACH.
-    match git_vcs().head_attachment(repo.path()).unwrap() {
+    match repoweave::vcs::head_attachment(&*git_vcs(), repo.path()).unwrap() {
         HeadAttachment::Detached(d) => assert_eq!(d.at(), &target),
         other => panic!("expected Detached, got {other:?}"),
     }
@@ -399,7 +414,7 @@ fn advance_detached_head_refuses_a_repo_stopped_mid_bisect() {
     // operator is mid-bisect". Only the first is rwv's to move, and the
     // shipped detection did not look for a bisect at all.
     let repo = repo_with_commit();
-    let base = git_vcs().head_revision(repo.path()).unwrap();
+    let base = repoweave::vcs::head_commit(&*git_vcs(), repo.path()).unwrap();
     let mid = commit(repo.path(), "two", "2");
     let tip = commit(repo.path(), "three", "3");
 
@@ -407,8 +422,10 @@ fn advance_detached_head_refuses_a_repo_stopped_mid_bisect() {
     common::git_in(repo.path(), &["bisect", "bad", tip.id().as_str()]);
     common::git_in(repo.path(), &["bisect", "good", base.id().as_str()]);
 
-    let bisect_position = git_vcs().head_revision(repo.path()).unwrap();
-    let HeadAttachment::Detached(witness) = git_vcs().head_attachment(repo.path()).unwrap() else {
+    let bisect_position = repoweave::vcs::head_commit(&*git_vcs(), repo.path()).unwrap();
+    let HeadAttachment::Detached(witness) =
+        repoweave::vcs::head_attachment(&*git_vcs(), repo.path()).unwrap()
+    else {
         panic!("a bisect leaves HEAD detached");
     };
 
@@ -424,7 +441,7 @@ fn advance_detached_head_refuses_a_repo_stopped_mid_bisect() {
         other => panic!("expected MidOperation, got {other:?}"),
     }
     assert_eq!(
-        git_vcs().head_revision(repo.path()).unwrap(),
+        repoweave::vcs::head_commit(&*git_vcs(), repo.path()).unwrap(),
         bisect_position,
         "the operator's bisect position survives the refusal"
     );
@@ -433,7 +450,7 @@ fn advance_detached_head_refuses_a_repo_stopped_mid_bisect() {
 #[test]
 fn mid_operation_sees_a_bisect_that_mid_op_cannot() {
     let repo = repo_with_commit();
-    let base = git_vcs().head_revision(repo.path()).unwrap();
+    let base = repoweave::vcs::head_commit(&*git_vcs(), repo.path()).unwrap();
     let _ = commit(repo.path(), "two", "2");
     let tip = commit(repo.path(), "three", "3");
     common::git_in(repo.path(), &["bisect", "start"]);
@@ -441,11 +458,11 @@ fn mid_operation_sees_a_bisect_that_mid_op_cannot() {
     common::git_in(repo.path(), &["bisect", "good", base.id().as_str()]);
 
     assert_eq!(
-        git_vcs().mid_operation(repo.path()),
+        repoweave::vcs::mid_operation(&*git_vcs(), repo.path()),
         Some(MidOperation::Bisect)
     );
     assert!(
-        git_vcs().mid_op(repo.path()).is_none(),
+        repoweave::vcs::mid_op(&*git_vcs(), repo.path()).is_none(),
         "a bisect has no conflict-resume path, so it is not a ConflictOp — \
          which is exactly why the precondition needs its own accessor"
     );
@@ -454,17 +471,22 @@ fn mid_operation_sees_a_bisect_that_mid_op_cannot() {
 #[test]
 fn mid_operation_is_none_in_a_clean_repo() {
     let repo = repo_with_commit();
-    assert_eq!(git_vcs().mid_operation(repo.path()), None);
+    assert_eq!(
+        repoweave::vcs::mid_operation(&*git_vcs(), repo.path()),
+        None
+    );
 }
 
 #[test]
 fn advance_detached_head_refuses_a_stale_witness() {
     let repo = repo_with_commit();
-    let base = git_vcs().head_revision(repo.path()).unwrap();
+    let base = repoweave::vcs::head_commit(&*git_vcs(), repo.path()).unwrap();
     let target = commit(repo.path(), "two", "2");
     common::git_in(repo.path(), &["checkout", "--detach", base.id().as_str()]);
 
-    let HeadAttachment::Detached(witness) = git_vcs().head_attachment(repo.path()).unwrap() else {
+    let HeadAttachment::Detached(witness) =
+        repoweave::vcs::head_attachment(&*git_vcs(), repo.path()).unwrap()
+    else {
         panic!("fixture should be detached");
     };
     // Someone reattaches between observation and consumption.
@@ -475,7 +497,9 @@ fn advance_detached_head_refuses_a_stale_witness() {
         .unwrap_err();
     assert_eq!(err.kind(), VcsErrorKind::StaleRefWitness);
     assert_eq!(
-        git_vcs().head_attachment(repo.path()).unwrap().to_string(),
+        repoweave::vcs::head_attachment(&*git_vcs(), repo.path())
+            .unwrap()
+            .to_string(),
         "on branch 'main'"
     );
 }
@@ -816,7 +840,7 @@ fn key(op: &str) -> SavepointKey {
 #[test]
 fn savepoint_resolution_still_round_trips_through_the_checked_constructor() {
     let repo = repo_with_commit();
-    let head = git_vcs().head_revision(repo.path()).unwrap();
+    let head = repoweave::vcs::head_commit(&*git_vcs(), repo.path()).unwrap();
 
     let captured = git_vcs()
         .create_savepoint(repo.path(), &key("op-1"))
@@ -835,7 +859,7 @@ fn savepoint_resolution_still_round_trips_through_the_checked_constructor() {
 #[test]
 fn a_savepoint_ref_is_proof_the_savepoint_exists() {
     let repo = repo_with_commit();
-    let head = git_vcs().head_revision(repo.path()).unwrap();
+    let head = repoweave::vcs::head_commit(&*git_vcs(), repo.path()).unwrap();
 
     let savepoint = git_vcs()
         .create_savepoint_ref(repo.path(), &key("op-2"))

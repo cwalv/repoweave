@@ -80,7 +80,7 @@ pub(crate) fn project_files(
     dir: &Path,
     at: &ResolvedRevisionId,
 ) -> anyhow::Result<(anyhow::Result<Manifest>, Option<LockFile>)> {
-    if &vcs.head_revision(dir)? == at {
+    if &crate::vcs::head_commit(vcs, dir)? == at {
         let lock_path = LockFile::path_in(dir);
         let lock = match lock_path.exists() {
             true => Some(LockFile::from_state(&lock_path)?),
@@ -124,7 +124,7 @@ pub(crate) fn committed_files(
 /// checkout: tracked files with changes, and `rwv.toml` or `rwv.lock` where
 /// untracked.
 pub(crate) fn uncommitted_names(vcs: &dyn Vcs, dir: &Path) -> anyhow::Result<Vec<String>> {
-    let mut names = vcs.tracked_dirty_file_names(dir)?;
+    let mut names = crate::vcs::read_view(vcs, dir).map(|view| view.tracked_paths())?;
     for name in [Manifest::FILE_NAME, LockFile::FILE_NAME] {
         if dir.join(name).exists() && !vcs.is_tracked(dir, Path::new(name))? {
             names.push(name.to_owned());
@@ -160,15 +160,15 @@ impl ProjectMove<'_> {
             .filter(|name| !files.contains(name))
             .collect();
         if let Some(to) = self.destination {
-            let from = vcs.head_revision(self.dir)?;
+            let from = crate::vcs::head_commit(vcs, self.dir)?;
             let changed = vcs
                 .open_store(self.dir)?
                 .history()
                 .changed_paths(from.id(), to.id())?;
             dirty.retain(|name| changed.contains(name));
-            let tracked = vcs.tracked_dirty_file_names(self.dir)?;
-            let untracked: Vec<String> = vcs
-                .dirty_file_names(self.dir)?
+            let tracked = crate::vcs::read_view(vcs, self.dir).map(|view| view.tracked_paths())?;
+            let untracked: Vec<String> = crate::vcs::read_view(vcs, self.dir)
+                .map(|view| view.reported_paths())?
                 .into_iter()
                 .filter(|name| !tracked.contains(name))
                 .collect();
@@ -257,7 +257,7 @@ fn judge_members_at(
     report: &mut Report,
 ) -> anyhow::Result<()> {
     let (manifest, lock) = project_files(vcs, dir, at)?;
-    let manifest = match vcs.head_revision(dir)? == *at {
+    let manifest = match crate::vcs::head_commit(vcs, dir)? == *at {
         true => manifest,
         false => {
             crate::cherry_pick::refuse_unparseable_at(vcs, label(project), dir, at.id(), manifest)?
@@ -321,7 +321,9 @@ fn refused_move(
     dir: &Path,
     error: VcsError,
 ) -> anyhow::Error {
-    let dirty = vcs.dirty_file_names(dir).unwrap_or_default();
+    let dirty = crate::vcs::read_view(vcs, dir)
+        .map(|view| view.reported_paths())
+        .unwrap_or_default();
     match crate::diagnosis::judge_edits(vcs, label(project), dir, dirty, None) {
         Some(judged) => judged.refused(),
         None => anyhow::Error::new(error),
@@ -437,7 +439,7 @@ pub(crate) fn judge_creation(
     let new = parse(branch)?;
     let current = checked_out(vcs, dir)?;
     let detached = current.is_none();
-    let head = vcs.head_revision(dir)?;
+    let head = crate::vcs::head_commit(vcs, dir)?;
 
     let target = match (spelling, &current) {
         (Some(Spelling::Declared), _) => None,
@@ -725,7 +727,7 @@ fn report_names(
     } else {
         project_files(vcs, dir, start)?
     };
-    let manifest = if from_commits || vcs.head_revision(dir)? != *start {
+    let manifest = if from_commits || crate::vcs::head_commit(vcs, dir)? != *start {
         crate::cherry_pick::refuse_unparseable_at(vcs, label(project), dir, start.id(), manifest)??
     } else {
         manifest?
@@ -964,7 +966,7 @@ pub fn run_switch(ctx: &WorkspaceContext, request: Switch) -> anyhow::Result<()>
         let departure = Departure::of_move(vcs, &dir, &destination)?;
         localize_opened(vcs, &dir, &opening)?;
         vcs.reattach_head(
-            vcs.head_attachment(&dir)?,
+            crate::vcs::head_attachment(vcs, &dir)?,
             &LocalRefName::of_branch(&raw),
             &departure,
         )
@@ -1010,9 +1012,9 @@ fn no_branch_here(
         report.add(no_such_branch(vcs, project, dir, branch, verb));
     }
     for (path, member_dir, member_vcs, copy) in members {
-        let unpushed = match member_vcs.observe_head(&member_dir) {
-            Ok(crate::vcs::HeadObservation::Detached { at }) => member_vcs
-                .stray_commits(&member_dir, &at, None, None)
+        let unpushed = match crate::vcs::read_view(&*member_vcs, &member_dir).map(|view| view.on) {
+            Ok(crate::vcs::On::Detached { at }) => member_vcs
+                .stray_commits(&member_dir, &ResolvedRevisionId::from(at), None, None)
                 .map(|commits| !commits.is_empty())
                 .unwrap_or(true),
             _ => false,
@@ -1075,7 +1077,7 @@ fn switch_detached(
     report.into_result()?;
 
     let departure = Departure::of_move(vcs, dir, &destination)?;
-    match vcs.head_attachment(dir)? {
+    match crate::vcs::head_attachment(vcs, dir)? {
         HeadAttachment::Attached(on) => vcs.detach_head(&on, &destination, &departure),
         HeadAttachment::Detached(was) => vcs.advance_detached_head(&was, &destination),
         HeadAttachment::Unborn(_) => Err(VcsError::CommandFailed {

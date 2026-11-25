@@ -5,7 +5,6 @@
 
 use super::{git_command, Argv, DERIVED_CONTENT_DRIVER_NAME};
 use crate::path_spelling::printed_path;
-use crate::vcs::Vcs;
 use crate::vcs::{CommitId, Refusable, SetBack, UncomparedPaths, VcsError};
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};

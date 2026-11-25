@@ -425,7 +425,7 @@ fn refuse_in_the_way(stack: &Stack, repos: &Repos<'_>, verb: OpVerb) -> anyhow::
         for (repo, tip) in &carry.tips {
             let dir = repos.dir(repo);
             let vcs = repos.vcs(repo)?;
-            let head = vcs.head_revision(&dir)?;
+            let head = crate::vcs::head_commit(&*vcs, &dir)?;
             for changed in vcs
                 .open_store(&dir)?
                 .history()
@@ -571,7 +571,9 @@ impl Carrier<'_> {
                 crate::manifest_conflict::resolution_hint(
                     vcs,
                     ConflictOp::Rebase,
-                    &vcs.unmerged_paths(dir).unwrap_or_default(),
+                    &crate::vcs::read_view(vcs, dir)
+                        .map(|view| view.unresolved_paths())
+                        .unwrap_or_default(),
                     &[entries.clone()]
                         .into_iter()
                         .filter(|e| !e.is_empty())
@@ -613,7 +615,7 @@ impl Carrier<'_> {
             let dir = self.repos.dir(&carrying.repo);
             let vcs = self.repos.vcs(&carrying.repo)?;
             if !matches!(
-                vcs.head_attachment(&dir)?,
+                crate::vcs::head_attachment(&*vcs, &dir)?,
                 crate::vcs::HeadAttachment::Attached(_)
             ) {
                 self.back_on(carrying)?;
@@ -622,7 +624,7 @@ impl Carrier<'_> {
         for carrying in record.carries().filter(|c| c.composed.is_none()) {
             let dir = self.repos.dir(&carrying.repo);
             let vcs = self.repos.vcs(&carrying.repo)?;
-            if matches!(vcs.mid_op(&dir), Some(ConflictOp::Rebase)) {
+            if matches!(crate::vcs::mid_op(&*vcs, &dir), Some(ConflictOp::Rebase)) {
                 vcs.rebase_continue(&dir, policy(&carrying.repo))
                     .map_err(|e| match e {
                         VcsError::RebaseConflict { .. } => {
@@ -632,12 +634,12 @@ impl Carrier<'_> {
                     })?;
             }
             if matches!(
-                vcs.head_attachment(&dir)?,
+                crate::vcs::head_attachment(&*vcs, &dir)?,
                 crate::vcs::HeadAttachment::Attached(_)
             ) {
                 continue;
             }
-            let head = vcs.head_revision(&dir)?.id().clone();
+            let head = crate::vcs::head_commit(&*vcs, &dir)?.id().clone();
             if vcs
                 .open_store(&dir)?
                 .history()
@@ -658,7 +660,8 @@ impl Carrier<'_> {
         let dir = self.repos.dir(&carrying.repo);
         let vcs = self.repos.vcs(&carrying.repo)?;
         let branch = carrying.checkout_on.clone();
-        if let crate::vcs::HeadAttachment::Attached(on) = vcs.head_attachment(&dir)? {
+        if let crate::vcs::HeadAttachment::Attached(on) = crate::vcs::head_attachment(&*vcs, &dir)?
+        {
             if on.to_string() == branch {
                 return Ok(());
             }
@@ -989,7 +992,8 @@ impl Carrier<'_> {
     ) -> anyhow::Result<CommitId> {
         let dir = self.repos.dir(repo);
         let vcs = self.repos.vcs(repo)?;
-        let crate::vcs::HeadAttachment::Attached(on) = vcs.head_attachment(&dir)? else {
+        let crate::vcs::HeadAttachment::Attached(on) = crate::vcs::head_attachment(&*vcs, &dir)?
+        else {
             return Err(crate::untokened!(
                 EnvironmentPassthrough,
                 "{}: is on no branch, so no dependent is carried in it",
@@ -1019,7 +1023,7 @@ impl Carrier<'_> {
                 return Err(self.failed(repo, carry.dependent.as_str(), &dir, &e));
             }
         }
-        let head = vcs.head_revision(&dir)?.id().clone();
+        let head = crate::vcs::head_commit(&*vcs, &dir)?.id().clone();
         let tip = self.composed(&carrying, head, rebases)?;
         self.back_on(&carrying)?;
         Ok(tip)

@@ -7,16 +7,16 @@ use crate::vcs::{
     AbsentRemote, Annotation, AttachedRef, Backup, BackupMark, BackupName, BackupSource,
     BackupWitness, BranchChange, BranchTip, CommitId, CommitSummary, ConflictOp, ContentIdentity,
     Copied, DerivedContentPolicy, DerivedContentResolution, DestroyProof, DiffBeyond,
-    DiscardOutcome, FileChange, HeadAttachment, HeadObservation, HeldAlone, HeldKind, Holds,
-    InTheWay, LeftBehind, ListedBackup, LocalRefName, LockDriverPart, LockDriverSetup, MemberBirth,
-    MidOperation, NamedBranch, PathStanding, PinOutcome, PruningFetch, PublishRef, RangeCommit,
-    RawRefName, RawRevisionId, RecordedSubmodule, RecordedUrl, RecordsAdvance, RecordsPublish,
-    RecordsSite, RefMerge, RefOrigin, RefRestoreOutcome, RefSavepoint, RefreshScope, RefreshWrite,
-    RegistrationPrune, RemoteBranchCopies, RemoteBranchMove, RemoteDefaultBranch, RemoteHandle,
-    RemoteNameTaken, RemoteRef, RemoteTip, RemoteTracking, Replace, Replayed, ResolvedRevisionId,
-    SavepointListing, Site, SubmoduleBirth, SubmoduleCheckout, SubmoduleFollow, ToolReadiness,
-    TrackedFile, TrackedFileKind, TreeMerges, UnconfirmedRemote, Unrecorded, Upstream, UrlRemote,
-    Vcs, VcsAction, VcsError, VerifiedRestoreOutcome, WorkspacePopulation,
+    DiscardOutcome, FileChange, HeadAttachment, HeldAlone, HeldKind, Holds, InTheWay, ListedBackup,
+    LocalRefName, LockDriverPart, LockDriverSetup, MemberBirth, MidOperation, NamedBranch, On,
+    PathStanding, PinOutcome, PruningFetch, PublishRef, RangeCommit, RawRefName, RawRevisionId,
+    RecordedSubmodule, RecordedUrl, RecordsAdvance, RecordsPublish, RecordsSite, RefMerge,
+    RefOrigin, RefRestoreOutcome, RefSavepoint, RefreshScope, RefreshWrite, RegistrationPrune,
+    RemoteBranchCopies, RemoteBranchMove, RemoteDefaultBranch, RemoteHandle, RemoteNameTaken,
+    RemoteRef, RemoteTip, RemoteTracking, Replace, Replayed, ResolvedRevisionId, SavepointListing,
+    Site, SubmoduleBirth, SubmoduleCheckout, SubmoduleFollow, ToolReadiness, TrackedFile,
+    TrackedFileKind, TreeMerges, UnconfirmedRemote, Upstream, UrlRemote, Vcs, VcsAction, VcsError,
+    VerifiedRestoreOutcome, WorkspacePopulation,
 };
 use crate::vcs::{Attribution, CheckoutRestorePlan, Integrates, OwnStep, RefRestorePlan};
 use crate::vcs::{Checkout, Identity, Registration, Store};
@@ -41,6 +41,7 @@ mod replay;
 mod restore_plan_tests;
 mod rwv_ref;
 mod scratch;
+mod view;
 
 use argv::{Argv, GitArg, GitCommand, NotUtf8};
 use rwv_ref::RwvRef;
@@ -699,46 +700,6 @@ pub(crate) fn is_linked_worktree(checkout: &Path) -> bool {
 // Drift probes: where a checkout's branch moved from, and each path against it
 // ---------------------------------------------------------------------------
 
-/// [`Vcs::left_behind_at`] for git.
-///
-/// A worktree's `HEAD` reflog gains an entry for each move made in that
-/// worktree, `update-ref` of its checked-out branch included, and none for a
-/// move of the same branch made from another worktree; the newest entry's
-/// commit is where the worktree last put HEAD.
-///
-/// An index with no entries holds nothing of the moved-from tip. Where it has
-/// no file at all, git's two-way merge treats the merge as an initial checkout
-/// and writes every path both trees hold, over whatever is on disk there.
-fn left_behind_at(repo: &Path) -> Result<LeftBehind, VcsError> {
-    let HeadAttachment::Attached(_) = GitVcs.head_attachment(repo)? else {
-        return Ok(LeftBehind::No);
-    };
-    let recorded = match newest_head_log_entry(repo)? {
-        Some(recorded) => recorded,
-        None => match merge_began_at(repo)? {
-            Some(began) => began,
-            None => return Ok(LeftBehind::No),
-        },
-    };
-    let head = GitVcs.head_revision(repo)?;
-    if *head.id() == recorded || !index_has_entries(repo)? {
-        return Ok(LeftBehind::No);
-    }
-    match GitVcs::descends(repo, recorded.as_str(), head.id().as_str()).unwrap_or(false) {
-        true => Ok(LeftBehind::At(recorded)),
-        false => Ok(LeftBehind::Rewritten(recorded)),
-    }
-}
-
-/// The tip a merge in progress began from, which `git merge` keeps in
-/// `ORIG_HEAD` while `MERGE_HEAD` stands.
-fn merge_began_at(repo: &Path) -> Result<Option<CommitId>, VcsError> {
-    if GitVcs::merge_head(repo)?.is_none() {
-        return Ok(None);
-    }
-    Ok(GitVcs::ref_tip(repo, "ORIG_HEAD")?.map(|tip| tip.id().clone()))
-}
-
 /// Whether the worktree's own `HEAD` log holds an entry. On the files ref
 /// storage a worktree whose `logs/HEAD` file does not exist has `HEAD@{now}`
 /// and `log -g HEAD` read the checked-out branch's shared log instead, so the
@@ -789,25 +750,6 @@ fn newest_head_log_entry(repo: &Path) -> Result<Option<CommitId>, VcsError> {
         repo,
     )?;
     Ok(CommitId::parse(&newest).ok())
-}
-
-/// [`Vcs::checkout_unrecorded`] for git.
-fn checkout_unrecorded(repo: &Path) -> Result<Option<Unrecorded>, VcsError> {
-    let HeadAttachment::Attached(_) = GitVcs.head_attachment(repo)? else {
-        return Ok(None);
-    };
-    if head_log_has_entry(repo)? {
-        return Ok(None);
-    }
-    let setting = GitVcs::run_trimmed_or_absent(
-        ["config", "--get", "core.logAllRefUpdates"],
-        repo,
-        Absent::ConfigKey,
-    )?;
-    Ok(Some(match setting.as_deref() {
-        Some("false" | "no" | "off" | "0") => Unrecorded::RecordingOff,
-        _ => Unrecorded::Expired,
-    }))
 }
 
 /// Whether the checkout's index lists any path. Only the first byte of the
@@ -1556,7 +1498,9 @@ fn record_checkout_at_head(repo: &Path, head: &CommitId) -> Result<(), VcsError>
 ///
 /// `None` when the probe itself failed — the caller cannot read that as clean.
 pub fn repo_is_dirty(repo: &Path) -> Option<bool> {
-    GitVcs.has_uncommitted_changes(repo).ok()
+    crate::vcs::read_view(&GitVcs, repo)
+        .ok()
+        .map(|view| view.reports_edits())
 }
 
 /// The only way to obtain a git backend from outside this module.
@@ -2299,7 +2243,7 @@ impl GitVcs {
     /// Detect if a repo is in a mid-operation VCS state (mid-rebase, mid-merge, etc.).
     ///
     /// A bisect counts. It has no conflict-resume path, so it never
-    /// appears in [`Vcs::mid_op`] — but it is operator state living in
+    /// appears in [`crate::vcs::mid_op`] — but it is operator state living in
     /// HEAD's *position*, and repositioning HEAD out from under it loses
     /// the bisect with nothing to resume from. That is the state the
     /// detached-MOVE precondition exists to see.
@@ -2466,17 +2410,24 @@ fn is_transient_tag(tag: &str) -> bool {
         .any(|namespace| tag.starts_with(namespace.prefix().trim_start_matches("refs/")))
 }
 
-/// True for release-shape tags (e.g., `v1.2.3`, `v0.3.4-rc1`). Used as a
-/// tiebreaker when multiple non-transient tags point at HEAD so a release
-/// tag wins over an arbitrary lightweight tag.
-///
-/// The rule itself lives at the seam
-/// ([`crate::vcs::is_release_shape_name`]) because `TrackingRef::parse`
-/// asks the same question for the opposite purpose — rejecting a
-/// `branch` that names a release rather than a channel. One definition,
-/// two callers.
-fn is_release_shape_tag(tag: &str) -> bool {
-    crate::vcs::is_release_shape_name(tag)
+impl GitVcs {
+    fn head_revision(&self, repo: &Path) -> Result<ResolvedRevisionId, VcsError> {
+        let args = ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"];
+        match Self::run_trimmed_or_absent(args, repo, Absent::Revision)? {
+            Some(sha) => Ok(ResolvedRevisionId::from(commit_id_printed(
+                &sha, &args, repo,
+            )?)),
+            None => crate::vcs::read_view(self, repo)?.head(repo),
+        }
+    }
+
+    fn head_attachment(&self, repo: &Path) -> Result<HeadAttachment, VcsError> {
+        crate::vcs::head_attachment(self, repo)
+    }
+
+    fn mid_op(&self, repo: &Path) -> Option<ConflictOp> {
+        Self::mid_op_state(repo).and_then(MidOperation::conflict)
+    }
 }
 
 impl Vcs for GitVcs {
@@ -2868,40 +2819,6 @@ impl Vcs for GitVcs {
         ))
     }
 
-    fn head_revision(&self, repo: &Path) -> Result<ResolvedRevisionId, VcsError> {
-        let args = ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"];
-        match Self::run_trimmed_or_absent(args, repo, Absent::Revision)? {
-            None => {
-                // git cannot resolve HEAD. Whether that is because the repo
-                // has no commits yet is a question about HEAD's state, so it
-                // is asked where such questions are answered — this arm only
-                // renders the result. (`head_attachment` distinguishes unborn
-                // from detached from broken; anything other than unborn
-                // leaves the hint unnamed, exactly as before.)
-                let branch_hint = match self.head_attachment(repo) {
-                    Ok(HeadAttachment::Unborn(u)) => u.name().to_string(),
-                    _ => "(unknown)".to_owned(),
-                };
-                Err(VcsError::CommandFailed {
-                    args: args.map(str::to_owned).to_vec(),
-                    repo: repo.to_path_buf(),
-                    stderr: format!(
-                        "unborn HEAD (no commits yet, on branch '{branch_hint}'): \
-                         make an initial commit, then pin it with `rwv member pin`"
-                    ),
-                })
-            }
-            Some(sha) => {
-                // A tag at HEAD becomes the display form, so human-readable output
-                // can name it (e.g. `v0.3.4`) without an extra resolve step. It is
-                // never what a lock records.
-                let display = self.tag_at_head(repo)?.map(|t| t.as_str().to_string());
-                let id = commit_id_printed(&sha, &args, repo)?;
-                Ok(ResolvedRevisionId::from_canonical(id, display))
-            }
-        }
-    }
-
     fn remove_worktree(&self, repo: &Path, worktree_path: &Path) -> Result<(), VcsError> {
         let worktree = GitArg::from_path(worktree_path, "worktree path")?;
         Self::run_awaiting_peers(
@@ -2919,19 +2836,6 @@ impl Vcs for GitVcs {
             .map(printed_path)
             .collect();
         Ok(paths)
-    }
-
-    fn has_uncommitted_changes(&self, repo: &Path) -> Result<bool, VcsError> {
-        // One record per dirty entry, untracked included; none means clean.
-        Ok(!Self::porcelain_status(repo, StatusReach::Untracked)?.is_empty())
-    }
-
-    fn dirty_file_names(&self, repo: &Path) -> Result<Vec<String>, VcsError> {
-        Self::dirty_file_names_inner(repo, StatusReach::Untracked)
-    }
-
-    fn tracked_dirty_file_names(&self, repo: &Path) -> Result<Vec<String>, VcsError> {
-        Self::dirty_file_names_inner(repo, StatusReach::Tracked)
     }
 
     fn ignored_file_names(&self, repo: &Path) -> Result<Vec<String>, VcsError> {
@@ -3010,19 +2914,6 @@ impl Vcs for GitVcs {
             _ => return Ok(DiscardOutcome::HoldsUncapturedChange),
         }
         Ok(DiscardOutcome::Discarded)
-    }
-    fn has_staged_changes(&self, repo: &Path) -> Result<bool, VcsError> {
-        // Exit 0 means no difference between index and HEAD, so a non-zero
-        // exit is the positive answer and not a failure to report.
-        let out = git_command()
-            .args(["diff", "--cached", "--quiet"])
-            .current_dir(repo)
-            .output()
-            .map_err(|e| VcsError::Io {
-                ctx: "failed to spawn git diff --cached --quiet".to_owned(),
-                source: e,
-            })?;
-        Ok(!out.status.success())
     }
     fn staged_paths(&self, repo: &Path) -> Result<Vec<String>, VcsError> {
         Ok(Self::porcelain_status(repo, StatusReach::Tracked)?
@@ -3108,36 +2999,6 @@ impl Vcs for GitVcs {
                 .is_some_and(|hash| hash == blob),
             None => false,
         })
-    }
-
-    fn tag_at_head(&self, repo: &Path) -> Result<Option<RawRefName>, VcsError> {
-        // `git tag --points-at HEAD` lists tags that resolve to HEAD.
-        //
-        // Filter out transient/internal tags (savepoints and pre-op refs) so
-        // they're never chosen as the symbolic name when writing a lock. If
-        // only transient tags point at HEAD, we return `None` so callers fall
-        // back to the canonical SHA.
-        //
-        // Among remaining tags, prefer release-shape tags (e.g., `v1.2.3`)
-        // over arbitrary lightweight tags, so a workspace with both
-        // `v9.9.9` and `tmp-foo` writes `v9.9.9`.
-        let output = Self::run_trimmed(["tag", "--points-at", "HEAD"], repo)?;
-        let candidates: Vec<&str> = output
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty())
-            .filter(|t| !is_transient_tag(t))
-            .collect();
-        if candidates.is_empty() {
-            return Ok(None);
-        }
-        // Prefer a release-shape tag; otherwise fall back to the first.
-        let chosen = candidates
-            .iter()
-            .find(|t| is_release_shape_tag(t))
-            .copied()
-            .unwrap_or(candidates[0]);
-        Ok(Some(RawRefName::new(chosen)))
     }
 
     fn conflict_resolution_hint(&self, op: ConflictOp) -> String {
@@ -3544,11 +3405,9 @@ impl Vcs for GitVcs {
         key: &SavepointKey,
     ) -> Result<ResolvedRevisionId, VcsError> {
         let head = self.head_revision(repo)?;
-        let saved = match self.observe_head(repo)? {
-            HeadObservation::Attached { name } => SavedCheckout::On(name),
-            HeadObservation::Detached { .. } | HeadObservation::Unborn { .. } => {
-                SavedCheckout::Detached
-            }
+        let saved = match crate::vcs::read_view(self, repo)?.on {
+            On::Branch { name, tip: Some(_) } => SavedCheckout::On(name),
+            On::Detached { .. } | On::Branch { tip: None, .. } => SavedCheckout::Detached,
         };
         self.drop_checkout_savepoint(repo, key)?;
         Self::run(
@@ -3739,9 +3598,9 @@ impl Vcs for GitVcs {
         };
         let held = CheckoutHolds {
             stopped: self.mid_op(repo),
-            on: match self.observe_head(repo)? {
-                HeadObservation::Attached { name } => Some(name),
-                HeadObservation::Detached { .. } | HeadObservation::Unborn { .. } => None,
+            on: match crate::vcs::read_view(self, repo)?.on {
+                On::Branch { name, tip: Some(_) } => Some(name),
+                On::Detached { .. } | On::Branch { tip: None, .. } => None,
             },
             head: self.head_revision(repo)?.id().clone(),
             edits_cleared: false,
@@ -4024,14 +3883,6 @@ impl Vcs for GitVcs {
             .status();
     }
 
-    fn left_behind_at(&self, repo: &Path) -> Result<LeftBehind, VcsError> {
-        left_behind_at(repo)
-    }
-
-    fn checkout_unrecorded(&self, repo: &Path) -> Result<Option<Unrecorded>, VcsError> {
-        checkout_unrecorded(repo)
-    }
-
     fn path_standings(
         &self,
         repo: &Path,
@@ -4097,12 +3948,12 @@ impl Vcs for GitVcs {
         carry_edits::staged_against_head(repo, "--ita-visible-in-index")
     }
 
-    fn staged_versions_against_head(&self, repo: &Path) -> Result<Vec<String>, VcsError> {
-        carry_edits::staged_against_head(repo, "--ita-invisible-in-index")
-    }
-
     fn index_lock(&self, repo: &Path) -> Result<Option<PathBuf>, VcsError> {
         carry_edits::index_lock(repo)
+    }
+
+    fn staged_versions_against_head(&self, repo: &Path) -> Result<Vec<String>, VcsError> {
+        carry_edits::staged_against_head(repo, "--ita-invisible-in-index")
     }
 
     fn record_checkout_at_head(&self, repo: &Path, head: &CommitId) -> Result<(), VcsError> {
@@ -4116,8 +3967,8 @@ impl Vcs for GitVcs {
             .filter_map(|line| line.split_once(' '))
             .map(|(sha, name)| (name.to_owned(), sha.to_owned()))
             .collect();
-        if let HeadObservation::Detached { at } = self.observe_head(repo)? {
-            tips.push(("HEAD".to_owned(), at.id().as_str().to_owned()));
+        if let On::Detached { at } = crate::vcs::read_view(self, repo)?.on {
+            tips.push(("HEAD".to_owned(), at.as_str().to_owned()));
         }
         let shas: BTreeSet<&str> = tips.iter().map(|(_, sha)| sha.as_str()).collect();
         let held = Self::objects_held(other, &shas)?;
@@ -4475,59 +4326,13 @@ impl Vcs for GitVcs {
     // =======================================================================
 
     fn head_backup_source(&self, repo: &Path) -> Result<crate::vcs::BackupSource, VcsError> {
-        Ok(match self.observe_head(repo)? {
-            HeadObservation::Attached { name } | HeadObservation::Unborn { name } => {
-                crate::vcs::BackupSource::Branch(name)
-            }
-            HeadObservation::Detached { .. } => match Self::rebasing(repo)? {
+        Ok(match crate::vcs::read_view(self, repo)?.on {
+            On::Branch { name, .. } => crate::vcs::BackupSource::Branch(name),
+            On::Detached { .. } => match Self::rebasing(repo)? {
                 Some(branch) => crate::vcs::BackupSource::Branch(branch),
                 None => crate::vcs::BackupSource::DetachedHead,
             },
         })
-    }
-
-    fn observe_head(&self, repo: &Path) -> Result<HeadObservation, VcsError> {
-        // "Not a repo" is an error, not a state. The shipped `current_ref`
-        // folded it into the same `Ok(None)` as "detached", which is how
-        // `rwv push` came to report a detached HEAD for a directory with no
-        // git in it at all.
-        handle::open(repo)?;
-        // The full ref, then strip the namespace here. `--short` would ask
-        // git for the shortest *unambiguous* name instead of the branch
-        // name: with a tag of the same name present it answers `heads/main`
-        // for the branch `main`, and that value is not a branch name — it
-        // does not round-trip through `refs/heads/<name>`, so a witness
-        // carrying it would report an existing branch as missing.
-        match Self::run_trimmed(["symbolic-ref", "HEAD"], repo) {
-            Ok(full) => {
-                let name = Self::local_branch_name_from_full_ref(full.trim(), repo)?;
-                // HEAD is symbolic. Whether the branch has commits is a
-                // second question: `symbolic-ref` succeeds on an unborn
-                // branch, and `rev-parse HEAD` is what tells the two apart.
-                // (This is the check `head_revision` had to grow inline; it
-                // belongs here, where the question is actually asked.)
-                match Self::run(["rev-parse", "--verify", "HEAD^{commit}"], repo) {
-                    Ok(_) => Ok(HeadObservation::Attached { name }),
-                    Err(_) => Ok(HeadObservation::Unborn { name }),
-                }
-            }
-            Err(symbolic_err) => {
-                // HEAD is not symbolic — or the ref database is unreadable.
-                // Resolving HEAD tells us which: a detached HEAD resolves,
-                // a broken refdb does not, and the latter is an error.
-                match Self::run_trimmed(["rev-parse", "--verify", "HEAD^{commit}"], repo) {
-                    Ok(sha) => match ResolvedRevisionId::from_rev_parse_output(&sha) {
-                        Some(at) => Ok(HeadObservation::Detached { at }),
-                        None => Err(VcsError::CommandFailed {
-                            args: vec!["rev-parse".to_owned(), "HEAD^{commit}".to_owned()],
-                            repo: repo.to_path_buf(),
-                            stderr: format!("HEAD resolved to a non-canonical value: {sha:?}"),
-                        }),
-                    },
-                    Err(_) => Err(symbolic_err),
-                }
-            }
-        }
     }
 
     fn resolve_local_branch_tip(
@@ -4545,10 +4350,6 @@ impl Vcs for GitVcs {
             Err(VcsError::CommandFailed { .. }) => Ok(None),
             Err(e) => Err(e),
         }
-    }
-
-    fn mid_operation(&self, repo: &Path) -> Option<MidOperation> {
-        Self::mid_op_state(repo)
     }
 
     fn materialize_worktree_on_ref(
@@ -4949,7 +4750,7 @@ impl Vcs for GitVcs {
         remote: &RemoteHandle,
     ) -> Result<Option<RemoteDefaultBranch>, VcsError> {
         // A non-repo is an error; an unset symref is an absence. Keeping
-        // those apart is the same move `observe_head` makes, applied to the
+        // those apart is the same move a checkout's view makes reading HEAD, applied to the
         // other side of the L1 publish gate.
         handle::open(repo)?;
         match Self::run_trimmed(["symbolic-ref", &remote_tracking(remote, "HEAD")], repo) {
@@ -5127,10 +4928,6 @@ impl Vcs for GitVcs {
         keys: &[&str],
     ) -> Result<String, VcsError> {
         Self::commit_message_without(repo, commit, keys)
-    }
-
-    fn unmerged_paths(&self, checkout: &Path) -> Result<Vec<String>, VcsError> {
-        Self::unmerged(checkout)
     }
 
     fn uncompared_paths(
@@ -5942,9 +5739,9 @@ impl GitVcs {
         let Some(on) = on else {
             return Ok(true);
         };
-        Ok(match self.observe_head(repo)? {
-            HeadObservation::Attached { name } => on.as_ref() == Some(&name),
-            HeadObservation::Detached { .. } | HeadObservation::Unborn { .. } => on.is_none(),
+        Ok(match crate::vcs::read_view(self, repo)?.on {
+            On::Branch { name, tip: Some(_) } => on.as_ref() == Some(&name),
+            On::Detached { .. } | On::Branch { tip: None, .. } => on.is_none(),
         })
     }
 
@@ -6304,15 +6101,6 @@ impl GitVcs {
             });
         }
         Ok(entries)
-    }
-
-    /// Every path `git status --porcelain` reports, with a rename naming
-    /// both its source and its destination.
-    fn dirty_file_names_inner(repo: &Path, reach: StatusReach) -> Result<Vec<String>, VcsError> {
-        Ok(Self::porcelain_status(repo, reach)?
-            .into_iter()
-            .flat_map(|entry| std::iter::once(entry.path).chain(entry.renamed_from))
-            .collect())
     }
 }
 
@@ -7151,7 +6939,7 @@ impl WorkspacePopulation for GitVcs {
             let branch = full.strip_prefix(LOCAL_BRANCH_NAMESPACE).unwrap_or(&full);
             return left(format!("it is on branch {branch}"));
         }
-        if !self.dirty_file_names(&dest)?.is_empty() {
+        if crate::vcs::read_view(self, &dest)?.reports_edits() {
             return left("it holds edits".to_owned());
         }
         if Self::run_trimmed(["for-each-ref", "--count=1", "--contains", &head], &dest)?.is_empty()
@@ -9331,7 +9119,8 @@ mod population_tests {
         git(&w, &["read-tree", "HEAD"]);
         git(&w, &["update-index", "-q", "--refresh"]);
         assert!(
-            !GIT.tracked_dirty_file_names(&w)
+            !crate::vcs::read_view(&GIT, &w)
+                .map(|view| view.tracked_paths())
                 .unwrap()
                 .contains(&"auto.txt".to_owned()),
             "git no longer reads a CRLF rewrite of a text=auto file as unchanged"
@@ -9447,7 +9236,10 @@ mod population_tests {
 
         population().finish_checkout(&dest).unwrap();
 
-        assert!(GIT.tracked_dirty_file_names(&dest).unwrap().is_empty());
+        assert!(crate::vcs::read_view(&GIT, &dest)
+            .map(|view| view.tracked_paths())
+            .unwrap()
+            .is_empty());
         assert_eq!(git(&dest, &["symbolic-ref", "HEAD"]), "refs/heads/w");
         assert_eq!(git(&dest, &["rev-parse", "HEAD"]), head(repo).id().as_str());
         for name in ["a.txt", "b.txt", "run.sh"] {
@@ -11035,10 +10827,16 @@ mod floor_tests {
 }
 
 #[cfg(test)]
+fn standing(dir: &Path) -> crate::vcs::Standing {
+    crate::vcs::read_view(&GitVcs, dir).unwrap().standing
+}
+
+#[cfg(test)]
 mod name_reading_tests {
     //! Paths git would quote without `-z` — a space, a tab, a quote, a
     //! non-ASCII letter — read back as the paths they are.
     use super::*;
+    use crate::vcs::Standing;
 
     #[cfg(not(windows))]
     const AWKWARD: &str = "dir with space/tab\there \"quoted\" é.txt";
@@ -11133,7 +10931,7 @@ mod name_reading_tests {
         );
         git(&repo, &["update-ref", "refs/heads/feat", "main"]);
 
-        let LeftBehind::At(left) = left_behind_at(&worktree).unwrap() else {
+        let Standing::Behind { files_at: left } = standing(&worktree) else {
             panic!("the move reads as one under the checkout");
         };
         assert_eq!(left, base);
@@ -11174,6 +10972,7 @@ mod drift_tests {
     //! the same store moves. Text is compared after line endings are
     //! normalized, so an ambient `core.autocrlf` changes nothing here.
     use super::*;
+    use crate::vcs::Standing;
 
     fn git(dir: &Path, args: &[&str]) -> String {
         let out = git_command_in_test()
@@ -11326,7 +11125,7 @@ mod drift_tests {
             &["rev-parse", "--path-format=absolute", "--git-path", "index"],
         );
         std::fs::remove_file(index).unwrap();
-        assert_eq!(left_behind_at(&d.worktree).unwrap(), LeftBehind::No);
+        assert!(matches!(standing(&d.worktree), Standing::Current { .. }));
     }
 
     #[test]
@@ -11429,7 +11228,7 @@ mod drift_tests {
         let d = Drift::new();
         let before = id(&d.worktree, "HEAD");
         d.move_from_outside("a2\n");
-        assert_eq!(left_behind_at(&d.worktree).unwrap(), LeftBehind::At(before));
+        assert_eq!(standing(&d.worktree), Standing::Behind { files_at: before });
     }
 
     #[test]
@@ -11437,7 +11236,7 @@ mod drift_tests {
         let d = Drift::new();
         std::fs::write(d.worktree.join("a.txt"), "own\n").unwrap();
         git(&d.worktree, &["commit", "-q", "-am", "own"]);
-        assert_eq!(left_behind_at(&d.worktree).unwrap(), LeftBehind::No);
+        assert_eq!(standing(&d.worktree), Standing::Current { recorded: true });
     }
 
     #[test]
@@ -11447,7 +11246,7 @@ mod drift_tests {
         git(&d.worktree, &["commit", "-q", "-am", "own"]);
         git(&d.worktree, &["reset", "-q", "--soft", "HEAD~1"]);
         git(&d.worktree, &["reset", "-q", "HEAD@{1}"]);
-        assert_eq!(left_behind_at(&d.worktree).unwrap(), LeftBehind::No);
+        assert_eq!(standing(&d.worktree), Standing::Current { recorded: true });
     }
 
     #[test]
@@ -11455,7 +11254,7 @@ mod drift_tests {
         let d = Drift::new();
         git(&d.worktree, &["checkout", "-q", "--detach"]);
         d.move_from_outside("a2\n");
-        assert_eq!(left_behind_at(&d.worktree).unwrap(), LeftBehind::No);
+        assert_eq!(standing(&d.worktree), Standing::Current { recorded: true });
     }
 
     #[test]
@@ -11466,10 +11265,7 @@ mod drift_tests {
         git(&d.worktree, &["commit", "-q", "-am", "own"]);
         let own = id(&d.worktree, "HEAD");
         git(&d.store, &["update-ref", "refs/heads/feat", start.as_str()]);
-        assert_eq!(
-            left_behind_at(&d.worktree).unwrap(),
-            LeftBehind::Rewritten(own)
-        );
+        assert_eq!(standing(&d.worktree), Standing::Behind { files_at: own });
     }
 
     /// The ref storages the installed git can create a repository in.
@@ -11489,16 +11285,18 @@ mod drift_tests {
         for init in ref_storages() {
             let d = Drift::initialized(init);
             d.move_from_outside("a2\n");
-            assert_eq!(checkout_unrecorded(&d.worktree).unwrap(), None, "{init:?}");
+            assert!(
+                matches!(standing(&d.worktree), Standing::Behind { .. }),
+                "{init:?}"
+            );
 
             git(&d.worktree, &["reflog", "expire", "--expire=now", "HEAD"]);
 
             assert_eq!(
-                checkout_unrecorded(&d.worktree).unwrap(),
-                Some(Unrecorded::Expired),
+                standing(&d.worktree),
+                Standing::Unknown(crate::vcs::Unknown::RecordLost),
                 "{init:?}"
             );
-            assert_eq!(left_behind_at(&d.worktree).unwrap(), LeftBehind::No);
         }
     }
 
@@ -11516,10 +11314,7 @@ mod drift_tests {
             &["update-ref", "refs/heads/feat", rewritten.as_str()],
         );
         git(&d.store, &["checkout", "-q", "main"]);
-        assert_eq!(
-            left_behind_at(&d.worktree).unwrap(),
-            LeftBehind::Rewritten(stood)
-        );
+        assert_eq!(standing(&d.worktree), Standing::Behind { files_at: stood });
     }
 
     #[test]
@@ -11527,7 +11322,7 @@ mod drift_tests {
         let d = Drift::new();
         let head = d.move_from_outside("a2\n");
         record_checkout_at_head(&d.worktree, &head).unwrap();
-        assert_eq!(left_behind_at(&d.worktree).unwrap(), LeftBehind::No);
+        assert_eq!(standing(&d.worktree), Standing::Current { recorded: true });
         assert_eq!(
             git(&d.store, &["rev-parse", "feat"]),
             git(&d.worktree, &["rev-parse", "HEAD"])

@@ -194,7 +194,13 @@ fn commit_unguarded(
     annotations: Vec<Annotation>,
 ) -> anyhow::Result<bool> {
     let mut recorded = match lock {
-        Some(lock) => repins(vcs, dir, vcs.head_revision(dir).ok(), lock, naming),
+        Some(lock) => repins(
+            vcs,
+            dir,
+            crate::vcs::head_commit(vcs, dir).ok(),
+            lock,
+            naming,
+        ),
         None => Vec::new(),
     };
     recorded.extend(annotations);

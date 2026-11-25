@@ -2,9 +2,10 @@ use super::history::GitHistory;
 use super::{git_dir_link, store_path_in, GitDirLink, GitVcs};
 use crate::path_spelling::{printed_path, CanonicalPath};
 use crate::vcs::{
-    Checkout, CheckoutOps, CommitId, History, Spelled, Store, StoreId, StoreOps, VcsError,
+    Checkout, CheckoutOps, CheckoutView, CommitId, History, Spelled, Store, StoreId, StoreOps,
+    VcsError,
 };
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
@@ -50,6 +51,46 @@ impl StoreOps for GitStore {
     fn history(&self) -> &dyn History {
         &self.history
     }
+
+    fn display_names(&self, at: &[CommitId]) -> Result<BTreeMap<CommitId, String>, VcsError> {
+        if at.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let listing = GitVcs::run_trimmed(
+            [
+                "for-each-ref",
+                "--format=%(objectname) %(*objectname) %(refname:strip=2)",
+                "refs/tags",
+            ],
+            &self.run_in,
+        )?;
+        let mut candidates: BTreeMap<CommitId, Vec<&str>> = BTreeMap::new();
+        for line in listing.lines() {
+            let mut fields = line.splitn(3, ' ');
+            let (Some(object), Some(peeled), Some(name)) =
+                (fields.next(), fields.next(), fields.next())
+            else {
+                continue;
+            };
+            let Ok(commit) = CommitId::parse(if peeled.is_empty() { object } else { peeled })
+            else {
+                continue;
+            };
+            if at.contains(&commit) && !super::is_transient_tag(name) {
+                candidates.entry(commit).or_default().push(name);
+            }
+        }
+        Ok(candidates
+            .into_iter()
+            .map(|(commit, names)| {
+                let chosen = names
+                    .iter()
+                    .find(|name| crate::vcs::is_release_shape_name(name))
+                    .unwrap_or(&names[0]);
+                (commit, (*chosen).to_owned())
+            })
+            .collect())
+    }
 }
 
 #[derive(Debug)]
@@ -85,6 +126,14 @@ impl CheckoutOps for GitCheckout {
 
     fn resolve(&self, spelled: &Spelled) -> Result<Option<CommitId>, VcsError> {
         GitHistory::resolve(&self.dir, spelled)
+    }
+
+    fn view(&self) -> Result<CheckoutView, VcsError> {
+        super::view::read(&super::view::Layout {
+            dir: &self.dir,
+            private_dir: self.private_dir()?,
+            common_dir: self.store.shared_dir(),
+        })
     }
 }
 

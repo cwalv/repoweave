@@ -510,7 +510,7 @@ fn judge_source_members(
         }
     }
     let ours = Manifest::from_path(&dir.join(Manifest::FILE_NAME))?;
-    let head = vcs.head_revision(&dir)?.id().clone();
+    let head = crate::vcs::head_commit(vcs, &dir)?.id().clone();
     let our_lock = lock_at(vcs, &dir, &head);
     let aligner = crate::alignment::Aligner::open(
         source_root,
@@ -940,7 +940,7 @@ pub fn judge(
     let vcs = vcs.as_ref();
     let dir = project_dir(source_root, &landing.project);
     let label = project_rel_path(&landing.project);
-    let head = vcs.head_revision(&dir)?.id().clone();
+    let head = crate::vcs::head_commit(vcs, &dir)?.id().clone();
     let Some(theirs) = manifest_at(vcs, &dir, &landing.target_tip) else {
         report.add(unparseable_target(landing, vcs, &dir, &label));
         return Ok(Plan::default());
@@ -1292,7 +1292,7 @@ fn composed(
     else {
         return None;
     };
-    let head = vcs.head_revision(dir).ok()?;
+    let head = crate::vcs::head_commit(vcs, dir).ok()?;
     vcs.open_store(dir)
         .and_then(|store| store.history().is_ancestor(head.id(), tip.id()))
         .ok()
@@ -1452,10 +1452,13 @@ pub fn rejudge_resolved(resumed: &Resumed<'_>, source_root: &Path) -> anyhow::Re
     let dir = project_dir(source_root, resumed.project);
     let label = project_rel_path(resumed.project);
     let resume = crate::op_state::resume_command_at(resumed.verb, source_root);
-    if !vcs.unmerged_paths(&dir)?.is_empty() {
+    if !crate::vcs::read_view(vcs, &dir)
+        .map(|view| view.unresolved_paths())?
+        .is_empty()
+    {
         return Ok(Rejudged::Unresolved);
     }
-    let head = vcs.head_revision(&dir)?.id().clone();
+    let head = crate::vcs::head_commit(vcs, &dir)?.id().clone();
     let Some(theirs) = manifest_at(vcs, &dir, resumed.target_tip) else {
         return Err(State::UnparseableProjectAt
             .of(&label)
@@ -2012,7 +2015,10 @@ fn judge_member(
         dir,
         vcs,
     } = *member;
-    if !matches!(vcs.head_attachment(dir)?, HeadAttachment::Attached(_)) {
+    if !matches!(
+        crate::vcs::head_attachment(vcs, dir)?,
+        HeadAttachment::Attached(_)
+    ) {
         return Ok(());
     }
     let Some(their_entry) = sides.theirs.get_entry(path) else {
@@ -2030,7 +2036,7 @@ fn judge_member(
     };
     let declared_changed = as_mode == Mode::Declared
         && their_entry.branch.local_counterpart().as_str() != receiving.as_str();
-    let head = vcs.head_revision(dir)?.id().clone();
+    let head = crate::vcs::head_commit(vcs, dir)?.id().clone();
     let pin = pin_of(sides.their_lock.as_ref(), path);
     let store = vcs.open_store(dir)?;
     let history = store.history();
@@ -2440,7 +2446,7 @@ fn judge_receiving_checkout(
     if !vcs.open(&there).is_ok() {
         return Ok(Moves::InCheckout);
     }
-    let sits_on = match vcs.head_attachment(&there)? {
+    let sits_on = match crate::vcs::head_attachment(vcs, &there)? {
         HeadAttachment::Attached(on) if on.to_string() == receiving.as_str() => {
             return Ok(Moves::InCheckout);
         }

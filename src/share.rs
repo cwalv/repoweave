@@ -220,7 +220,7 @@ pub(crate) fn reshare(
         .iter()
         .filter(|f| intact.contains(&f.path))
         .collect();
-    let at = vcs.head_revision(member)?;
+    let at = crate::vcs::head_commit(vcs, member)?;
     let placed = place(
         population,
         member,
@@ -331,7 +331,7 @@ fn sources(vcs: &dyn Vcs, dest: &Path, at: &ResolvedRevisionId) -> Vec<Source> {
         .into_iter()
         .filter(|w| w.is_dir() && !same(w, dest))
         .map(|w| {
-            let elsewhere = vcs.head_revision(&w).map_or(true, |head| head != *at);
+            let elsewhere = crate::vcs::head_commit(vcs, &w).map_or(true, |head| head != *at);
             let secondary = !primary.as_deref().is_some_and(|p| same(p, &w));
             (elsewhere, secondary, w)
         })
@@ -501,7 +501,7 @@ pub(crate) fn populate_submodules(
         vcs.open_store(member)
             .ok()
             .map(|store| store.shared_dir().to_path_buf()),
-        vcs.head_revision(member),
+        crate::vcs::head_commit(vcs, member),
     ) else {
         return done;
     };
@@ -850,8 +850,7 @@ fn submodule_sources(
         })
         .filter(|source| vcs.open(&source.path).is_ok())
         .map(|source| {
-            let elsewhere = vcs
-                .head_revision(&source.path)
+            let elsewhere = crate::vcs::head_commit(vcs, &source.path)
                 .map_or(true, |head| *head.id() != submodule.commit);
             (elsewhere, source)
         })
@@ -1072,7 +1071,7 @@ mod tests {
         }
 
         fn head(&self) -> ResolvedRevisionId {
-            git_vcs().head_revision(&self.store).unwrap()
+            crate::vcs::head_commit(&*git_vcs(), &self.store).unwrap()
         }
 
         /// A workspace git checked out itself.

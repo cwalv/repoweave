@@ -65,7 +65,7 @@ pub(crate) fn committed_manifest(
 }
 
 fn committed_text(vcs: &dyn Vcs, project_dir: &Path) -> Option<String> {
-    let head = vcs.head_revision(project_dir).ok()?;
+    let head = crate::vcs::head_commit(vcs, project_dir).ok()?;
     vcs.open_store(project_dir)
         .ok()?
         .history()
@@ -74,7 +74,7 @@ fn committed_text(vcs: &dyn Vcs, project_dir: &Path) -> Option<String> {
 }
 
 fn committed_lock(vcs: &dyn Vcs, project_dir: &Path) -> Option<LockFile> {
-    let head = vcs.head_revision(project_dir).ok()?;
+    let head = crate::vcs::head_commit(vcs, project_dir).ok()?;
     let text = vcs
         .open_store(project_dir)
         .ok()?
@@ -130,8 +130,8 @@ pub(crate) fn commit(change: &MemberCommit<'_>) -> anyhow::Result<bool> {
     }
 
     if carries_only_this_change {
-        let dirty = vcs
-            .dirty_file_names(dir)
+        let dirty = crate::vcs::read_view(vcs, dir)
+            .map(|view| view.reported_paths())
             .context("failed to read project repo status")?;
         let carried = crate::lock::authored_among(dir, &dirty, change.authored, false);
         if !carried.is_empty() {

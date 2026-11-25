@@ -1359,7 +1359,7 @@ fn dropped_derived_content(
     let Some(pre_replay_tip) = pre_replay_tip else {
         return Vec::new();
     };
-    let Ok(landed) = vcs.head_revision(repo) else {
+    let Ok(landed) = crate::vcs::head_commit(vcs, repo) else {
         return Vec::new();
     };
     vcs.derived_content_dropped_by_replay(repo, target, pre_replay_tip, &landed)
@@ -1425,7 +1425,7 @@ fn sync_one_repo(
     // `apply_strategy` so the `rebase_continue` path drives the rebase
     // forward; the head-equality / AlreadyAhead short-circuits assume a
     // repo not in a mid-op state.
-    if matches!(vcs.mid_op(repo), Some(ConflictOp::Rebase)) {
+    if matches!(crate::vcs::mid_op(vcs, repo), Some(ConflictOp::Rebase)) {
         return match apply_strategy(vcs, repo, target) {
             Ok(()) => RepoSyncOutcome::Converged {
                 derived_content_dropped: dropped_derived_content(vcs, repo, target, pre_replay_tip),
@@ -1472,7 +1472,7 @@ pub(crate) fn compose_merge(
         Staged::OnFirstParents => Ok(false),
         Staged::FastForwarded | Staged::Committed => Ok(true),
         Staged::Merge => {
-            let head = vcs.head_revision(repo)?;
+            let head = crate::vcs::head_commit(vcs, repo)?;
             crate::repin::commit_merge(
                 vcs,
                 repo,
@@ -1508,7 +1508,7 @@ enum Staged {
 /// out there, or finish staging one a conflict stopped once nothing is left
 /// unmerged; a conflict stops it.
 fn stage_merge(vcs: &dyn Vcs, repo: &Path, onto: &ResolvedRevisionId) -> Result<Staged, VcsError> {
-    let head = vcs.head_revision(repo)?;
+    let head = crate::vcs::head_commit(vcs, repo)?;
     let conflicted = || VcsError::RebaseConflict {
         repo: repo.to_path_buf(),
         op: ConflictOp::Merge,
@@ -1526,7 +1526,10 @@ fn stage_merge(vcs: &dyn Vcs, repo: &Path, onto: &ResolvedRevisionId) -> Result<
         return Ok(Staged::OnFirstParents);
     }
     if in_flight {
-        if !vcs.unmerged_paths(repo)?.is_empty() {
+        if !crate::vcs::read_view(vcs, repo)
+            .map(|view| view.unresolved_paths())?
+            .is_empty()
+        {
             return Err(conflicted());
         }
         return Ok(Staged::Merge);
@@ -1581,7 +1584,7 @@ fn apply_strategy(
     // in progress. A mid-op that is not a rebase is not rwv's, and `rebase`
     // fails loudly on it. Both arms state the same derived-content policy, so
     // a resume resolves the tail of one operation by the rules of its head.
-    match vcs.mid_op(repo) {
+    match crate::vcs::mid_op(vcs, repo) {
         Some(ConflictOp::Rebase) => {
             vcs.rebase_continue(repo, DerivedContentPolicy::keep_target_side())
                 .map_err(StrategyError::from_vcs)?;
@@ -1759,7 +1762,9 @@ fn phase1_or_phase3_failure_message(
         Some(op) => {
             let hint = fill_files(
                 vcs.conflict_resolution_hint(op),
-                &vcs.unmerged_paths(cwd_project_dir).unwrap_or_default(),
+                &crate::vcs::read_view(vcs, cwd_project_dir)
+                    .map(|view| view.unresolved_paths())
+                    .unwrap_or_default(),
             );
             format!(
                 "{verb} failed in {phase_label} (see error above).\n\
@@ -1811,7 +1816,9 @@ fn per_conflict_bail_message(
     let hint = crate::manifest_conflict::resolution_hint(
         vcs,
         op,
-        &vcs.unmerged_paths(repo).unwrap_or_default(),
+        &crate::vcs::read_view(vcs, repo)
+            .map(|view| view.unresolved_paths())
+            .unwrap_or_default(),
         entries,
     );
     let resume = op_state::resume_command_at(verb, owner);
@@ -2323,8 +2330,8 @@ pub(crate) fn plan_checkout_removal(
         return Ok(CheckoutRemoval(Removal::Absent));
     }
     let mut report = Report::default();
-    let dirty = vcs
-        .dirty_file_names(&dest)
+    let dirty = crate::vcs::read_view(vcs, &dest)
+        .map(|view| view.reported_paths())
         .with_context(|| format!("{repo_path}: {dropped}, but its status could not be read"))
         .map_err(|e| crate::refusal::refusing(RefusalKind::UnreadableStatus, e))?;
     let removes_store = matches!(ctx.checkout, Checkout::Primary { .. });
@@ -2366,8 +2373,8 @@ pub(crate) fn plan_checkout_removal(
             // Diverged-from-canonical check: refuse if local commits would be lost.
             let canonical = ctx.primary_path().join(repo_path.as_path());
             if canonical.exists() {
-                let wt_head = vcs.head_revision(&dest).ok();
-                let canon_head = vcs.head_revision(&canonical).ok();
+                let wt_head = crate::vcs::head_commit(vcs, &dest).ok();
+                let canon_head = crate::vcs::head_commit(vcs, &canonical).ok();
                 if let (Some(w), Some(c)) = (wt_head, canon_head) {
                     if w != c {
                         // Allow when w is ancestor of c (no unique commits in workweave).
@@ -2375,8 +2382,10 @@ pub(crate) fn plan_checkout_removal(
                             .open_store(&dest)
                             .and_then(|store| store.history().is_ancestor(w.id(), c.id()))
                             .unwrap_or(false);
-                        let on_a_branch =
-                            matches!(vcs.head_attachment(&dest), Ok(HeadAttachment::Attached(_)));
+                        let on_a_branch = matches!(
+                            crate::vcs::head_attachment(vcs, &dest),
+                            Ok(HeadAttachment::Attached(_))
+                        );
                         if !is_ancestor && !on_a_branch {
                             crate::refuse!(RefusalKind::DroppedRepoHasUniqueCommits,
                                 "{repo_path}: {dropped} but worktree has commits not in canonical clone; {}",
@@ -2554,8 +2563,8 @@ fn judge_stores(
         if !vcs.open(store).is_ok() {
             continue;
         }
-        let files = vcs
-            .dirty_file_names(store)
+        let files = crate::vcs::read_view(vcs, store)
+            .map(|view| view.reported_paths())
             .with_context(|| {
                 format!(
                     "{repo}: {situation}, but the status of {} could not be read",
@@ -3307,10 +3316,10 @@ impl OpContext<'_> {
         let Some(onto) = self.take_in.receiving.get(repo).map(|r| r.tip.clone()) else {
             return Ok(Integration::Rebase);
         };
-        if vcs.mid_op(dir).is_some() {
+        if crate::vcs::mid_op(vcs, dir).is_some() {
             return Ok(Integration::Rebase);
         }
-        let head = vcs.head_revision(dir)?.id().clone();
+        let head = crate::vcs::head_commit(vcs, dir)?.id().clone();
         let relation = vcs.open_store(dir)?.history().relation(&head, &onto)?;
         if relation.is_contained() {
             return Ok(Integration::Rebase);
@@ -4830,7 +4839,7 @@ fn guard_and_mark<'a>(
             };
             let vcs = vcs_for(entry.vcs_type);
             let dir = workspace.join(path.as_path());
-            let head = vcs.head_revision(&dir)?;
+            let head = crate::vcs::head_commit(&*vcs, &dir)?;
             if head.id() != &receiving.tip {
                 rewound_in_place.push(format!(
                     "{}: now at {}, not at {}, where the landing read it",
@@ -4879,8 +4888,7 @@ fn guard_and_mark<'a>(
     let mut take_in = op_state::TakeInRecord {
         sync_from: Some(op_state::SyncFrom::Target(landing.target.to_string())),
         source_tip: Some(
-            project_vcs
-                .head_revision(&cwd_project_dir)
+            crate::vcs::head_commit(&*project_vcs, &cwd_project_dir)
                 .context("failed to read the source's project HEAD")?
                 .id()
                 .clone(),
@@ -5561,7 +5569,7 @@ fn target_moved(
         if !vcs.open(&dir).is_ok() {
             continue;
         }
-        let Ok(head) = vcs.head_revision(&dir) else {
+        let Ok(head) = crate::vcs::head_commit(&*vcs, &dir) else {
             continue;
         };
         if let Some(off) = off_its_branch(vcs.as_ref(), &dir, &receiving.branch)? {
@@ -5606,7 +5614,7 @@ fn target_moved(
 /// a landing fast-forwards there. A checkout on no branch is the move's own
 /// refusal, which a switch back to `branch` clears.
 fn off_its_branch(vcs: &dyn Vcs, dir: &Path, branch: &str) -> anyhow::Result<Option<String>> {
-    Ok(match vcs.head_attachment(dir)? {
+    Ok(match crate::vcs::head_attachment(vcs, dir)? {
         HeadAttachment::Attached(on) if on.to_string() != branch => {
             Some(format!("on '{on}', not on '{branch}'"))
         }
@@ -5831,7 +5839,10 @@ fn judge_edits_beside_drift(
         .filter(|file| !reading.refreshes(file))
         .collect();
     let held = !reading.moved_and_edited().is_empty();
-    let conflicted = held && vcs.unmerged_paths(&at.dir).is_ok_and(|u| !u.is_empty());
+    let conflicted = held
+        && crate::vcs::read_view(&*vcs, &at.dir)
+            .map(|view| view.unresolved_paths())
+            .is_ok_and(|u| !u.is_empty());
     match drifted {
         Some(drifted) if !conflicted && (reading.is_refreshable() || held) => {
             drifted.push(DriftedCheckout {
@@ -5983,7 +5994,8 @@ fn settle_drift(
 /// A repo's tracked dirt, or a status that could not be read standing in as
 /// dirt, so the scan fails closed rather than moving over an unknown state.
 fn tracked_or_unreadable(vcs: &dyn Vcs, repo: &Path) -> Vec<String> {
-    vcs.tracked_dirty_file_names(repo)
+    crate::vcs::read_view(vcs, repo)
+        .map(|view| view.tracked_paths())
         .unwrap_or_else(|_| vec!["(status unreadable)".to_string()])
 }
 
@@ -6144,7 +6156,7 @@ fn classify_lock_relations(
         if !repo_abs.exists() {
             continue;
         }
-        let tip = vcs.head_revision(&repo_abs).ok();
+        let tip = crate::vcs::head_commit(&*vcs, &repo_abs).ok();
         // A repo whose lock entry failed to resolve is reported via
         // `unresolvable` (a corrupt-lock error), not as a `no-lock` relation —
         // skip it here to avoid a double-report.
@@ -6184,9 +6196,9 @@ pub(crate) fn hold_on_drift(
         return Ok(());
     }
     let mut report = Report::default();
-    if let Some(stopped) = vcs.mid_op(dir) {
+    if let Some(stopped) = crate::vcs::mid_op(vcs, dir) {
         let (crate::vcs::LeftBehind::At(from) | crate::vcs::LeftBehind::Rewritten(from)) =
-            vcs.left_behind_at(dir)?
+            crate::check::left_behind(vcs, dir, &crate::vcs::read_view(vcs, dir)?)?
         else {
             return Ok(());
         };
@@ -6217,7 +6229,7 @@ pub(crate) fn moved_under_stop(
             "its branch moved from {} to {} outside this checkout while the {stopped} here \
              was in progress, and concluding the {stopped} would record that move's reverse",
             from.short(),
-            vcs.head_revision(dir)?.id().short()
+            crate::vcs::head_commit(vcs, dir)?.id().short()
         ))
         .bind_list("<abort>", ["rwv", "abort"])
         .only_forms(&[crate::diagnosis::Form::AbortOperation]);
@@ -6320,9 +6332,7 @@ fn run_replay(ctx: &OpContext<'_>) -> anyhow::Result<()> {
 
     // CWD project tip — read before any side effects so Phase 1' has the
     // pre-op starting state for its `cwd_tip == source_tip` short-circuit.
-    let cwd_project_tip = ctx
-        .project_vcs
-        .head_revision(&ctx.cwd_project_dir)
+    let cwd_project_tip = crate::vcs::head_commit(&*ctx.project_vcs, &ctx.cwd_project_dir)
         .context("failed to read CWD project HEAD")?;
 
     // === Phase 1' (project repo) — strategy on the project repo ===
@@ -6354,10 +6364,8 @@ fn run_replay(ctx: &OpContext<'_>) -> anyhow::Result<()> {
     if let Err(e) = phase1_outcome {
         // Only teach the VCS-native resume when the project repo is actually
         // left mid-op: a non-conflict rebase error leaves no in-flight VCS op.
-        let live_conflict = ctx
-            .project_vcs
-            .mid_op(&ctx.cwd_project_dir)
-            .map(composed_conflict);
+        let live_conflict =
+            crate::vcs::mid_op(&*ctx.project_vcs, &ctx.cwd_project_dir).map(composed_conflict);
         if live_conflict.is_some() {
             return Err(e);
         }
@@ -6441,7 +6449,7 @@ fn run_replay(ctx: &OpContext<'_>) -> anyhow::Result<()> {
         }
         let target = ResolvedRevisionId::from(source.clone());
         let baseline = ReplayBaseline::SourceLockEntry;
-        let containment = match vcs.head_revision(&abs) {
+        let containment = match crate::vcs::head_commit(&*vcs, &abs) {
             Ok(head) => Containment::observe(vcs.as_ref(), &abs, &head, &target),
             Err(e) => {
                 any_failure = true;
@@ -6540,8 +6548,10 @@ fn run_replay(ctx: &OpContext<'_>) -> anyhow::Result<()> {
                 Some(ConflictedRepo {
                     vcs: t.vcs.as_ref(),
                     checkout: t.abs.clone(),
-                    op: composed_conflict(t.vcs.mid_op(&t.abs)?),
-                    files: t.vcs.unmerged_paths(&t.abs).unwrap_or_default(),
+                    op: composed_conflict(crate::vcs::mid_op(&*t.vcs, &t.abs)?),
+                    files: crate::vcs::read_view(&*t.vcs, &t.abs)
+                        .map(|view| view.unresolved_paths())
+                        .unwrap_or_default(),
                 })
             })
             .collect();
@@ -6647,10 +6657,10 @@ fn keep_before_rebase(
     onto: &ResolvedRevisionId,
     repo: RepoKey,
 ) -> anyhow::Result<()> {
-    if vcs.mid_op(dir).is_some() {
+    if crate::vcs::mid_op(vcs, dir).is_some() {
         return Ok(());
     }
-    let head = vcs.head_revision(dir)?;
+    let head = crate::vcs::head_commit(vcs, dir)?;
     let relation = vcs
         .open_store(dir)?
         .history()
@@ -6658,7 +6668,7 @@ fn keep_before_rebase(
     if relation.contains_other() || relation.is_contained() {
         return Ok(());
     }
-    let HeadAttachment::Attached(attached) = vcs.head_attachment(dir)? else {
+    let HeadAttachment::Attached(attached) = crate::vcs::head_attachment(vcs, dir)? else {
         return Ok(());
     };
     let branch = crate::vcs::RawRefName::new(attached.to_string());
@@ -6700,11 +6710,11 @@ fn follow_receiving(
     abs: &Path,
     source: &CommitId,
 ) -> anyhow::Result<()> {
-    let head = vcs.head_revision(abs)?;
+    let head = crate::vcs::head_commit(vcs, abs)?;
     if head.id() == source {
         return Ok(());
     }
-    let HeadAttachment::Attached(attached) = vcs.head_attachment(abs)? else {
+    let HeadAttachment::Attached(attached) = crate::vcs::head_attachment(vcs, abs)? else {
         return Err(crate::untokened!(
             EnvironmentPassthrough,
             "{repo_path}: left its branch during the landing"
@@ -6808,8 +6818,7 @@ fn pin_source_snapshot(
 ) -> anyhow::Result<SourceSnapshot> {
     let source_project_tip = match project_tip {
         Some(tip) => tip,
-        None => source_vcs
-            .head_revision(source_project_dir)
+        None => crate::vcs::head_commit(source_vcs, source_project_dir)
             .context("failed to read source project HEAD")?,
     };
 
@@ -6922,7 +6931,7 @@ fn read_member_tips(
         if !abs.exists() {
             continue;
         }
-        if let Ok(tip) = vcs_for(entry.vcs_type).head_revision(&abs) {
+        if let Ok(tip) = crate::vcs::head_commit(&*vcs_for(entry.vcs_type), &abs) {
             out.insert(repo_path.clone(), tip);
         }
     }
@@ -7039,7 +7048,7 @@ fn run_relock(ctx: &OpContext<'_>) -> anyhow::Result<()> {
 /// on.
 fn landing_feature(ctx: &OpContext<'_>) -> anyhow::Result<crate::records::BranchName> {
     let vcs = ctx.project_vcs.as_ref();
-    let name = match vcs.head_attachment(&ctx.cwd_project_dir)? {
+    let name = match crate::vcs::head_attachment(vcs, &ctx.cwd_project_dir)? {
         HeadAttachment::Attached(on) => on.to_string(),
         _ => op_state::read_owner(&ctx.owner_workspace_dir)?
             .and_then(|owner| owner.take_in)
@@ -7150,7 +7159,7 @@ fn relock_landing(ctx: &OpContext<'_>, manifest: &Manifest) -> anyhow::Result<()
             continue;
         }
         let checkout = ctx.cwd_workspace_dir.join(path.as_path());
-        if let Ok(tip) = vcs_for(entry.vcs_type).head_revision(&checkout) {
+        if let Ok(tip) = crate::vcs::head_commit(&*vcs_for(entry.vcs_type), &checkout) {
             member_merges.insert(path.clone(), tip.id().clone());
         }
     }
@@ -7254,7 +7263,7 @@ fn relock_landing(ctx: &OpContext<'_>, manifest: &Manifest) -> anyhow::Result<()
             )?;
         }
     }
-    let head = vcs.head_revision(dir)?;
+    let head = crate::vcs::head_commit(vcs, dir)?;
     let staged_merge = vcs.merge_in_flight(dir)?.as_ref() == Some(target)
         || (vcs
             .open_store(dir)?
@@ -7351,11 +7360,11 @@ fn record_converged_tips(ctx: &OpContext<'_>, cwd_project: &Project) -> anyhow::
         if !abs.exists() {
             continue;
         }
-        if let Ok(rev) = vcs_for(entry.vcs_type).head_revision(&abs) {
+        if let Ok(rev) = crate::vcs::head_commit(&*vcs_for(entry.vcs_type), &abs) {
             converged.insert(RepoKey::Member(repo_path.clone()), rev.id().clone());
         }
     }
-    if let Ok(rev) = ctx.project_vcs.head_revision(&ctx.cwd_project_dir) {
+    if let Ok(rev) = crate::vcs::head_commit(&*ctx.project_vcs, &ctx.cwd_project_dir) {
         converged.insert(RepoKey::Project, rev.id().clone());
     }
     owner.converged_tips = converged;
@@ -7735,7 +7744,7 @@ fn switch_primary_to_target(ctx: &OpContext<'_>, target_branch: &str) -> anyhow:
     let vcs = ctx.project_vcs.as_ref();
     let dir = &ctx.cwd_project_dir;
     let raw = crate::vcs::RawRefName::new(target_branch);
-    let attachment = vcs.head_attachment(dir)?;
+    let attachment = crate::vcs::head_attachment(vcs, dir)?;
     if matches!(&attachment, HeadAttachment::Attached(on) if on.to_string() == target_branch) {
         return Ok(());
     }
@@ -7844,7 +7853,7 @@ fn upstream_taken_in(
     };
     let vcs = ctx.project_vcs.as_ref();
     let (dir, before) = match &ctx.dest_project_dir {
-        Some(dir) => (dir, vcs.head_revision(dir)?.id().clone()),
+        Some(dir) => (dir, crate::vcs::head_commit(vcs, dir)?.id().clone()),
         None => match vcs
             .resolve_local_branch_tip(&ctx.cwd_project_dir, &crate::vcs::RawRefName::new(branch))?
         {
@@ -8160,8 +8169,8 @@ fn standing(vcs: &dyn Vcs, dir: &Path) -> Option<Standing> {
     if !vcs.open(dir).is_ok() {
         return None;
     }
-    let at = vcs.head_revision(dir).ok()?.id().clone();
-    let on = match vcs.head_attachment(dir).ok()? {
+    let at = crate::vcs::head_commit(vcs, dir).ok()?.id().clone();
+    let on = match crate::vcs::head_attachment(vcs, dir).ok()? {
         HeadAttachment::Attached(on) => Some(on.to_string()),
         _ => None,
     };
@@ -8359,7 +8368,7 @@ fn unjournal_unless_at(
 }
 
 fn landing_reached(vcs: &dyn Vcs, dir: &Path, landing_at: &CommitId) -> bool {
-    vcs.head_revision(dir).is_ok_and(|head| {
+    crate::vcs::head_commit(vcs, dir).is_ok_and(|head| {
         vcs.open_store(dir)
             .and_then(|store| store.history().is_ancestor(landing_at, head.id()))
             .unwrap_or(true)
@@ -8521,7 +8530,7 @@ fn retire_feature_in_primary(ctx: &OpContext<'_>) -> anyhow::Result<()> {
     let target = landed_into(ctx, project)?;
     align_after_landing(ctx, &ctx.cwd_ctx, false);
     if matches!(
-        vcs.head_attachment(&ctx.cwd_project_dir)?,
+        crate::vcs::head_attachment(vcs, &ctx.cwd_project_dir)?,
         HeadAttachment::Attached(on) if on.to_string() == feature.as_str()
     ) {
         if ctx.handler.emit_text() {
@@ -8837,7 +8846,10 @@ fn apply_project_strategy(
     // A project repo stopped mid-rebase sits at `source_tip` or past it, which
     // the short-circuits below would read as done; the rebase in progress is
     // driven forward instead.
-    let mid_rebase = matches!(vcs.mid_op(cwd_project_dir), Some(ConflictOp::Rebase));
+    let mid_rebase = matches!(
+        crate::vcs::mid_op(vcs, cwd_project_dir),
+        Some(ConflictOp::Rebase)
+    );
     if !mid_rebase
         && (cwd_tip == source_tip
             || vcs
@@ -9126,7 +9138,7 @@ pub fn run_discard_unreadable_record(ctx: &WorkspaceContext) -> anyhow::Result<(
                 if !vcs.open(&repo).is_ok() {
                     continue;
                 }
-                if let Some(stopped) = vcs.mid_operation(&repo) {
+                if let Some(stopped) = crate::vcs::mid_operation(&*vcs, &repo) {
                     left.push(format!(
                         "  {}: left stopped in a {}; `{}` ends it",
                         repo.display(),
@@ -9210,9 +9222,8 @@ fn project_to_abort(dir: &Path, name: ProjectName, key: &SavepointKey) -> anyhow
     let vcs = project_vcs();
     let vcs = vcs.as_ref();
     let read = vcs.open(dir).is_ok().then(|| {
-        let at_head = vcs
-            .mid_operation(dir)
-            .and_then(|_| vcs.head_revision(dir).ok())
+        let at_head = crate::vcs::mid_operation(vcs, dir)
+            .and_then(|_| crate::vcs::head_commit(vcs, dir).ok())
             .and_then(|head| {
                 let text = vcs
                     .open_store(dir)
@@ -9631,7 +9642,7 @@ fn name_unreached_rebased_backups(record: &op_state::OwnerRecord, owner: &Path, 
         else {
             continue;
         };
-        let Ok(head) = vcs.head_revision(&dir) else {
+        let Ok(head) = crate::vcs::head_commit(&*vcs, &dir) else {
             continue;
         };
         outln!(
@@ -10182,7 +10193,7 @@ fn plan_abort_workspace(
         let named = RepoOperand::of(&repo_key, &project.name);
         let unmoved_target =
             matches!(side, AbortSide::LandTarget) && !moved_in_target.contains(&repo_key);
-        let head = vcs.head_revision(&abs).ok();
+        let head = crate::vcs::head_commit(&*vcs, &abs).ok();
         if let Some(head) = &head {
             moved_from.insert(abs.clone(), head.clone());
         }
@@ -10194,7 +10205,7 @@ fn plan_abort_workspace(
             on_target: matches!(side, AbortSide::LandTarget),
         };
         if unmoved_target {
-            let stopped = at.vcs.mid_op(&abs);
+            let stopped = crate::vcs::mid_op(&*at.vcs, &abs);
             plan.steps.push(AbortStep::LeaveCheckout {
                 at,
                 key: restore_key.clone(),
@@ -10380,11 +10391,11 @@ fn plan_made(record: &op_state::OwnerRecord, target_dir: &Path, label: &str, pla
 
 /// What in `dir` no commit holds, which removing the checkout would lose.
 fn made_holds(vcs: &dyn Vcs, dir: &Path) -> Result<Option<InTheWay>, VcsError> {
-    Ok(if vcs.mid_op(dir).is_some() {
+    Ok(if crate::vcs::mid_op(vcs, dir).is_some() {
         Some(InTheWay::Unresolved)
     } else if !vcs.ignored_file_names(dir)?.is_empty() {
         Some(InTheWay::Ignored)
-    } else if vcs.has_uncommitted_changes(dir)? {
+    } else if crate::vcs::read_view(vcs, dir).map(|view| view.reports_edits())? {
         Some(InTheWay::Edits)
     } else {
         None
@@ -10401,14 +10412,14 @@ fn left_off_its_branch(
     wrote: &CommitId,
     key: &SavepointKey,
 ) -> bool {
-    if vcs.mid_op(dir).is_some() {
+    if crate::vcs::mid_op(vcs, dir).is_some() {
         return false;
     }
     let on_branch = matches!(
-        vcs.observe_head(dir),
-        Ok(crate::vcs::HeadObservation::Attached { name }) if name.as_str() == branch
+        crate::vcs::read_view(vcs, dir).map(|view| view.on),
+        Ok(crate::vcs::On::Branch { name, tip: Some(_) }) if name.as_str() == branch
     );
-    let Ok(head) = vcs.head_revision(dir) else {
+    let Ok(head) = crate::vcs::head_commit(vcs, dir) else {
         return false;
     };
     !on_branch
@@ -10845,7 +10856,9 @@ fn judge_target(
         else {
             continue;
         };
-        let now = vcs.head_revision(&dir).ok().map(|head| head.id().clone());
+        let now = crate::vcs::head_commit(&*vcs, &dir)
+            .ok()
+            .map(|head| head.id().clone());
         let as_left = now.as_ref() == Some(wrote) || now.as_ref() == Some(saved.id());
         let write = TargetWrite {
             repo: repo.clone(),
@@ -10902,11 +10915,15 @@ fn pins_a_restore_strands(
         .receiving
         .get(&RepoKey::Project)
         .map(|receiving| receiving.branch.clone());
-    let source_branch =
-        match vcs.observe_head(&project_dir(record.source.as_path(), &record.project)) {
-            Ok(crate::vcs::HeadObservation::Attached { name }) => Some(name.as_str().to_owned()),
-            _ => None,
-        };
+    let source_branch = match crate::vcs::read_view(
+        &*vcs,
+        &project_dir(record.source.as_path(), &record.project),
+    )
+    .map(|view| view.on)
+    {
+        Ok(crate::vcs::On::Branch { name, tip: Some(_) }) => Some(name.as_str().to_owned()),
+        _ => None,
+    };
     let carried: Vec<&str> = take_in
         .carries()
         .filter(|carry| carry.repo == RepoKey::Project)
@@ -10945,8 +10962,8 @@ fn pins_a_restore_strands(
             restored_to,
         )];
         let source_checkout = record.source.as_path().join(path.as_path());
-        if let (Ok(crate::vcs::HeadObservation::Attached { name }), Some(saved)) = (
-            vcs.observe_head(&source_checkout),
+        if let (Ok(crate::vcs::On::Branch { name, tip: Some(_) }), Some(saved)) = (
+            crate::vcs::read_view(&*vcs, &source_checkout).map(|view| view.on),
             vcs.resolve_savepoint(&source_checkout, &key),
         ) {
             if let Some(now) = tip(&write.dir, &name) {
@@ -12326,7 +12343,7 @@ fn report_abort_outcome(
                 kept.iter().map(|kept| &kept.backup().name).collect();
             let base = match savepoint {
                 Some(saved) => Ok(saved.clone()),
-                None => vcs.head_revision(repo_abs).map(|head| head.id().clone()),
+                None => crate::vcs::head_commit(vcs, repo_abs).map(|head| head.id().clone()),
             };
             match base {
                 Ok(base) => outln!("{}", kept_line(vcs, label, &what, repo_abs, &names, &base)),
@@ -12660,9 +12677,8 @@ fn ff_advance_repo(
     }
     // Verify that target_repo's HEAD is an ancestor of (or equal to) cwd_tip.
     // If not, this is a concurrent-modification scenario — bail.
-    let target_tip = vcs
-        .head_revision(target_repo)
-        .context("failed to read target HEAD")?;
+    let target_tip =
+        crate::vcs::head_commit(vcs, target_repo).context("failed to read target HEAD")?;
 
     if target_tip == *cwd_tip {
         return Ok(FfAdvance {
@@ -12685,10 +12701,9 @@ fn ff_advance_repo(
     // without one, and the only producer is a `head_attachment` read of this
     // repo. `Unborn` is a third state rather than a second spelling of
     // detached — unreachable here, because a branch with no commits
-    // fails the `head_revision` read above, but it is answered rather than
+    // fails the `head_commit` read above, but it is answered rather than
     // folded in so the arm cannot be quietly re-collapsed.
-    let on = match vcs
-        .head_attachment(target_repo)
+    let on = match crate::vcs::head_attachment(vcs, target_repo)
         .context("failed to read target HEAD ref")?
     {
         HeadAttachment::Attached(a) => a,
@@ -12787,7 +12802,7 @@ fn ff_advance_repo(
                 paths.join("\n  "),
             );
         }
-        let now = vcs.head_revision(target_repo).ok();
+        let now = crate::vcs::head_commit(vcs, target_repo).ok();
         if matches!(e, VcsError::StaleRefWitness { .. }) || now.as_ref() != Some(&target_tip) {
             let how = match off_its_branch(vcs, target_repo, branch)? {
                 Some(off) => off,
@@ -12813,9 +12828,7 @@ fn ff_advance_repo(
 fn savepoint_standing(vcs: &dyn Vcs, repo: &Path, key: &crate::op_state::SavepointKey) -> String {
     let mut parts = Vec::new();
     if let Some(tip) = vcs.resolve_savepoint(repo, key) {
-        let here = vcs
-            .head_revision(repo)
-            .is_ok_and(|head| head.id() == tip.id());
+        let here = crate::vcs::head_commit(vcs, repo).is_ok_and(|head| head.id() == tip.id());
         parts.push(format!(
             "the checkout {} {}",
             if here {
@@ -12891,7 +12904,10 @@ mod tests {
 
         assert!(compose_merge(vcs.as_ref(), &repo, &onto).unwrap());
 
-        assert_eq!(vcs.head_revision(&repo).unwrap().id().as_str(), merged);
+        assert_eq!(
+            crate::vcs::head_commit(&*vcs, &repo).unwrap().id().as_str(),
+            merged
+        );
         assert_eq!(vcs.merge_in_flight(&repo).unwrap(), None);
     }
 
@@ -12900,7 +12916,10 @@ mod tests {
         let tmp = crate::tempdir().unwrap();
         let repo = tmp.path().join("r");
         init_repo(&repo);
-        let base = git_vcs().head_revision(&repo).unwrap().id().clone();
+        let base = crate::vcs::head_commit(&*git_vcs(), &repo)
+            .unwrap()
+            .id()
+            .clone();
         git(&repo, &["checkout", "-b", "feat"]);
         let first = commit(&repo, "f1");
         git(&repo, &["checkout", "main"]);
@@ -12977,7 +12996,7 @@ mod tests {
         std::fs::write(dir.join(name), name).unwrap();
         git(dir, &["add", "."]);
         git(dir, &["commit", "-m", name]);
-        git_vcs().head_revision(dir).unwrap()
+        crate::vcs::head_commit(&*git_vcs(), dir).unwrap()
     }
 
     // -----------------------------------------------------------------------
@@ -13000,7 +13019,7 @@ mod tests {
             std::fs::write(repo.join(Manifest::FILE_NAME), manifest).unwrap();
             git(&repo, &["add", "."]);
             git(&repo, &["commit", "-m", "manifest"]);
-            git_vcs().head_revision(&repo).unwrap()
+            crate::vcs::head_commit(&*git_vcs(), &repo).unwrap()
         };
         let old = at(&entry("version"));
         let current = at(&entry("branch"));
@@ -13041,7 +13060,7 @@ mod tests {
         let tmp = crate::tempdir().unwrap();
         let repo = tmp.path().join("r");
         init_repo(&repo);
-        let base = git_vcs().head_revision(&repo).unwrap();
+        let base = crate::vcs::head_commit(&*git_vcs(), &repo).unwrap();
         let ahead = commit(&repo, "a");
 
         let vcs = git_vcs();
@@ -13121,7 +13140,7 @@ mod tests {
         let tmp = crate::tempdir().unwrap();
         let repo = tmp.path().join("r");
         init_repo(&repo);
-        let head = git_vcs().head_revision(&repo).unwrap();
+        let head = crate::vcs::head_commit(&*git_vcs(), &repo).unwrap();
         let absent = ResolvedRevisionId::from_canonical(
             crate::vcs::CommitId::parse("0000000000000000000000000000000000000001").unwrap(),
             None,
@@ -13267,7 +13286,7 @@ mod tests {
         let tmp = crate::tempdir().unwrap();
         let repo = tmp.path().join("r");
         init_repo(&repo);
-        let target = git_vcs().head_revision(&repo).unwrap();
+        let target = crate::vcs::head_commit(&*git_vcs(), &repo).unwrap();
 
         // On disk HEAD IS the target, which a fresh read would call NoOp.
         let outcome = sync_one_repo(
@@ -13300,7 +13319,7 @@ mod tests {
         let tmp = crate::tempdir().unwrap();
         let repo = tmp.path().join("r");
         init_repo(&repo);
-        let target = git_vcs().head_revision(&repo).unwrap();
+        let target = crate::vcs::head_commit(&*git_vcs(), &repo).unwrap();
         let moved = commit(&repo, "later");
 
         // On disk HEAD is now PAST the target, which a fresh read would call
@@ -13324,7 +13343,7 @@ mod tests {
             "the carried verdict must decide the outcome; got: {outcome}"
         );
         assert_eq!(
-            git_vcs().head_revision(&repo).unwrap(),
+            crate::vcs::head_commit(&*git_vcs(), &repo).unwrap(),
             moved,
             "a no-op outcome must have moved nothing"
         );
@@ -14180,7 +14199,7 @@ mod tests {
             checkout.join(".git").is_dir(),
             "the fixture must be a standalone clone, not a linked workspace"
         );
-        let tip = git_vcs().head_revision(&checkout).unwrap();
+        let tip = crate::vcs::head_commit(&*git_vcs(), &checkout).unwrap();
 
         let err = prune_dropped_repo(git_vcs().as_ref(), &ctx, &dropped())
             .expect_err("a checkout that IS the store is not a working tree to delete");
@@ -14195,7 +14214,7 @@ mod tests {
             "a refused prune must leave the store on disk"
         );
         assert_eq!(
-            git_vcs().head_revision(&checkout).unwrap(),
+            crate::vcs::head_commit(&*git_vcs(), &checkout).unwrap(),
             tip,
             "the object database must survive the refused prune intact"
         );
@@ -14229,7 +14248,7 @@ mod tests {
             "the dropped repo's working tree must actually be removed"
         );
         assert!(
-            git_vcs().head_revision(&store).is_ok(),
+            crate::vcs::head_commit(&*git_vcs(), &store).is_ok(),
             "the store the checkout linked into must be left intact"
         );
     }
@@ -14749,7 +14768,7 @@ mod tests {
         std::fs::write(dir.join("shared.txt"), "main version\n").unwrap();
         git(dir, &["add", "."]);
         git(dir, &["commit", "-m", "main: regenerate"]);
-        let main_tip = git_vcs().head_revision(dir).unwrap();
+        let main_tip = crate::vcs::head_commit(&*git_vcs(), dir).unwrap();
 
         git(dir, &["checkout", "-b", "feat", &base]);
         main_tip
@@ -14824,7 +14843,7 @@ mod tests {
             "an authored conflict must stop the replay whatever the policy"
         );
         assert_eq!(
-            git_vcs().mid_op(&repo),
+            crate::vcs::mid_op(&*git_vcs(), &repo),
             Some(ConflictOp::Rebase),
             "the replay must be left resumable"
         );
@@ -14839,7 +14858,7 @@ mod tests {
             .expect("the resumed replay must carry through the declared path");
 
         assert!(
-            git_vcs().mid_op(&repo).is_none(),
+            crate::vcs::mid_op(&*git_vcs(), &repo).is_none(),
             "the replay must be complete after a successful resume"
         );
         assert_eq!(

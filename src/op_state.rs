@@ -1682,7 +1682,7 @@ fn migrations_before_discard(dir: &Path) -> Vec<String> {
     let earlier_manifest = crate::workspace::discover_projects(dir)
         .iter()
         .map(|project| crate::workspace::project_dir(dir, project))
-        .filter(|project_dir| vcs.mid_operation(project_dir).is_none())
+        .filter(|project_dir| crate::vcs::mid_operation(&*vcs, project_dir).is_none())
         .filter_map(|project_dir| {
             std::fs::read_to_string(project_dir.join(crate::manifest::Manifest::FILE_NAME)).ok()
         })

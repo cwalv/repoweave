@@ -652,7 +652,7 @@ fn check_flags_unreadable_head() {
 
     // Point HEAD at a ref that doesn't exist: `git rev-parse --git-dir`
     // (used by `Vcs::open`) still succeeds so the repo is on-disk, but
-    // `git rev-parse HEAD` (used by `head_revision`) fails — exactly the
+    // `git rev-parse HEAD` (the commit a checkout's view reads) fails — exactly the
     // mid-rebase / "unreadable HEAD" failure mode B4 targets.
     let head_file = root.join(repo_path).join(".git/HEAD");
     std::fs::write(&head_file, "ref: refs/heads/nonexistent\n").unwrap();

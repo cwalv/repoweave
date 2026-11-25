@@ -112,7 +112,7 @@ fn commit(repo: &Path, files: &[(&str, &[u8])]) -> ResolvedRevisionId {
     }
     common::git_in(repo, &["add", "."]);
     common::git_in(repo, &["commit", "-q", "-m", "commit"]);
-    git_vcs().head_revision(repo).unwrap()
+    repoweave::vcs::head_commit(&*git_vcs(), repo).unwrap()
 }
 
 fn population(vcs: &dyn Vcs) -> &dyn WorkspacePopulation {
@@ -358,7 +358,7 @@ fn population_leaves_every_placed_file_as_it_was_placed() {
     common::git_in(&w.store, &["update-index", "--chmod=+x", "run.sh"]);
     common::git_in(&w.store, &["commit", "-q", "-m", "executable"]);
     let vcs = git_vcs();
-    let at = vcs.head_revision(&w.store).unwrap();
+    let at = repoweave::vcs::head_commit(&*vcs, &w.store).unwrap();
     let source = w.checked_out("source", &at);
     set_writable(&source.join("read-only.txt"), false);
     let target = w.unpopulated(vcs.as_ref(), "target", &at);
@@ -667,7 +667,7 @@ fn measure_status_after_a_shared_files_ctime_moves() {
     }
     common::git_in(&w.store, &["add", "."]);
     common::git_in(&w.store, &["commit", "-q", "-m", "bulk"]);
-    let at = git_vcs().head_revision(&w.store).unwrap();
+    let at = repoweave::vcs::head_commit(&*git_vcs(), &w.store).unwrap();
     let source = w.checked_out("source", &at);
     stat_clean_and_settled(&source);
     let tracked: Vec<String> = common::git_in(&source, &["ls-files"])

@@ -1,0 +1,619 @@
+use super::{git_command, newest_head_log_entry, Absent, GitVcs};
+use crate::vcs::{
+    Busy, BusyBy, CheckoutView, CommitId, ConflictKind, Edit, EditKind, On, RawRefName, Standing,
+    Stopped, StoppedKind, Unknown, VcsError,
+};
+use std::path::Path;
+
+/// The paths a checkout's view reads, resolved when its handle was opened.
+pub(super) struct Layout<'a> {
+    pub dir: &'a Path,
+    pub private_dir: &'a Path,
+    pub common_dir: &'a Path,
+}
+
+pub(super) fn read(at: &Layout) -> Result<CheckoutView, VcsError> {
+    let reftable = at.common_dir.join("reftable").is_dir();
+    let stopped = stopped(at, reftable)?;
+    let status = status(at.dir)?;
+    let on = match symbolic_head(at, reftable)? {
+        Some(name) => On::Branch {
+            name,
+            tip: status.head.clone(),
+        },
+        None => On::Detached {
+            at: status.head.clone().ok_or_else(|| VcsError::CommandFailed {
+                args: vec!["status".to_owned(), "--porcelain=v2".to_owned()],
+                repo: at.dir.to_path_buf(),
+                stderr: "HEAD names no branch and no commit".to_owned(),
+            })?,
+        },
+    };
+    let replaying = matches!(&stopped, Some(s) if s.kind == StoppedKind::Replay);
+    let mut edits = status.edits(replaying);
+    for path in not_compared(at.dir)? {
+        if !edits.iter().any(|edit| edit.path == path) {
+            edits.push(Edit {
+                path,
+                kind: EditKind::NotCompared,
+            });
+        }
+    }
+    let standing = standing(at, reftable, &on, &stopped, &edits)?;
+    Ok(CheckoutView {
+        on,
+        standing,
+        edits,
+        stopped,
+        interrupted: None,
+        busy: busy(at.private_dir),
+    })
+}
+
+fn symbolic_head(at: &Layout, reftable: bool) -> Result<Option<RawRefName>, VcsError> {
+    let full = if reftable {
+        GitVcs::run_trimmed_or_absent(["symbolic-ref", "-q", "HEAD"], at.dir, Absent::Revision)?
+    } else {
+        let head = at.private_dir.join("HEAD");
+        let text = std::fs::read_to_string(&head).map_err(|source| VcsError::Io {
+            ctx: format!("failed to read {}", head.display()),
+            source,
+        })?;
+        text.trim()
+            .strip_prefix("ref:")
+            .map(|r| r.trim().to_owned())
+    };
+    full.map(|full| GitVcs::local_branch_name_from_full_ref(&full, at.dir))
+        .transpose()
+}
+
+struct Status {
+    head: Option<CommitId>,
+    records: Vec<Record>,
+}
+
+enum Record {
+    Ordinary {
+        xy: [u8; 2],
+        path: String,
+    },
+    Moved {
+        xy: [u8; 2],
+        path: String,
+        from: String,
+    },
+    Unmerged {
+        xy: [u8; 2],
+        nested: bool,
+        path: String,
+    },
+    Untracked(String),
+}
+
+/// Decoded lossily: a path git cannot spell in UTF-8 still stands as an
+/// edit, and that must not become an error.
+fn lossy(dir: &Path, args: &[&str]) -> Result<String, VcsError> {
+    let out = git_command()
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .map_err(|e| VcsError::Io {
+            ctx: format!("failed to spawn git {args:?}"),
+            source: e,
+        })?;
+    if !out.status.success() {
+        return Err(VcsError::CommandFailed {
+            args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+            repo: dir.to_path_buf(),
+            stderr: String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+        });
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+fn status(dir: &Path) -> Result<Status, VcsError> {
+    let stdout = lossy(
+        dir,
+        &[
+            "--no-optional-locks",
+            "status",
+            "--porcelain=v2",
+            "--branch",
+            "-z",
+            "--untracked-files=all",
+        ],
+    )?;
+    let mut fields = stdout.split('\0').filter(|field| !field.is_empty());
+    let mut head = None;
+    let mut records = Vec::new();
+    while let Some(field) = fields.next() {
+        let xy = |columns: &str| -> [u8; 2] {
+            let b = columns.as_bytes();
+            [
+                b.first().copied().unwrap_or(b'.'),
+                b.get(1).copied().unwrap_or(b'.'),
+            ]
+        };
+        if let Some(oid) = field.strip_prefix("# branch.oid ") {
+            head = CommitId::parse(oid).ok();
+        } else if let Some(rest) = field.strip_prefix("1 ") {
+            let parts: Vec<&str> = rest.splitn(8, ' ').collect();
+            if let [columns, .., path] = parts[..] {
+                records.push(Record::Ordinary {
+                    xy: xy(columns),
+                    path: path.to_owned(),
+                });
+            }
+        } else if let Some(rest) = field.strip_prefix("2 ") {
+            let parts: Vec<&str> = rest.splitn(9, ' ').collect();
+            let from = fields.next().unwrap_or_default().to_owned();
+            if let [columns, .., path] = parts[..] {
+                records.push(Record::Moved {
+                    xy: xy(columns),
+                    path: path.to_owned(),
+                    from,
+                });
+            }
+        } else if let Some(rest) = field.strip_prefix("u ") {
+            let parts: Vec<&str> = rest.splitn(10, ' ').collect();
+            if let [columns, sub, .., path] = parts[..] {
+                records.push(Record::Unmerged {
+                    xy: xy(columns),
+                    nested: sub.starts_with('S'),
+                    path: path.to_owned(),
+                });
+            }
+        } else if let Some(path) = field.strip_prefix("? ") {
+            records.push(Record::Untracked(path.to_owned()));
+        }
+    }
+    Ok(Status { head, records })
+}
+
+impl Status {
+    fn edits(&self, replaying: bool) -> Vec<Edit> {
+        let mut edits = Vec::new();
+        for record in &self.records {
+            match record {
+                Record::Ordinary { xy, path } => edits.push(Edit {
+                    path: path.clone(),
+                    kind: changed(*xy),
+                }),
+                Record::Moved { xy, path, from } => {
+                    edits.push(Edit {
+                        path: path.clone(),
+                        kind: EditKind::Added,
+                    });
+                    if xy.contains(&b'R') {
+                        edits.push(Edit {
+                            path: from.clone(),
+                            kind: EditKind::Removed,
+                        });
+                    }
+                }
+                Record::Unmerged { xy, nested, path } => edits.push(Edit {
+                    path: path.clone(),
+                    kind: EditKind::Unresolved(conflict(*xy, *nested, replaying)),
+                }),
+                Record::Untracked(path) => edits.push(Edit {
+                    path: path.clone(),
+                    kind: EditKind::Untracked,
+                }),
+            }
+        }
+        edits
+    }
+}
+
+fn changed(xy: [u8; 2]) -> EditKind {
+    if xy.contains(&b'A') {
+        EditKind::Added
+    } else if xy.contains(&b'D') {
+        EditKind::Removed
+    } else {
+        EditKind::Changed
+    }
+}
+
+/// Git's two sides are the commit HEAD stood on and the one merged in; a
+/// rebase stands on the commit replayed onto, so the checkout's own side is
+/// git's "theirs" there.
+fn conflict(xy: [u8; 2], nested: bool, replaying: bool) -> ConflictKind {
+    if nested {
+        return ConflictKind::Nested;
+    }
+    let (deleted_by_head_side, deleted_by_other_side) = match replaying {
+        false => (ConflictKind::DeletedByYou, ConflictKind::DeletedByIncoming),
+        true => (ConflictKind::DeletedByIncoming, ConflictKind::DeletedByYou),
+    };
+    match &xy {
+        b"UU" => ConflictKind::Content,
+        b"AA" => ConflictKind::AddedBoth,
+        b"DU" => deleted_by_head_side,
+        b"UD" => deleted_by_other_side,
+        b"DD" => ConflictKind::Other("both deleted".to_owned()),
+        b"AU" => ConflictKind::Other("added by us".to_owned()),
+        b"UA" => ConflictKind::Other("added by them".to_owned()),
+        other => ConflictKind::Other(String::from_utf8_lossy(other).into_owned()),
+    }
+}
+
+/// Index entries git is told not to compare with their files: marked
+/// assume-unchanged, or skip-worktree with a file standing at the path.
+fn not_compared(dir: &Path) -> Result<Vec<String>, VcsError> {
+    let listing = lossy(dir, &["ls-files", "-v", "-z"])?;
+    Ok(listing
+        .split('\0')
+        .filter_map(|record| {
+            let (tag, path) = record.split_once(' ')?;
+            let assumed = tag.chars().all(|c| c.is_ascii_lowercase());
+            let skipped = tag.eq_ignore_ascii_case("s");
+            (assumed || (skipped && dir.join(path).symlink_metadata().is_ok()))
+                .then(|| path.to_owned())
+        })
+        .collect())
+}
+
+fn stopped(at: &Layout, reftable: bool) -> Result<Option<Stopped>, VcsError> {
+    let private = |name: &str| at.private_dir.join(name);
+    let (kind, label, moves_when_done) =
+        if private("rebase-merge").exists() || private("rebase-apply").exists() {
+            let head_name = ["rebase-merge/head-name", "rebase-apply/head-name"]
+                .into_iter()
+                .find_map(|state| std::fs::read_to_string(private(state)).ok());
+            let branch = head_name
+                .and_then(|name| GitVcs::local_branch_name_from_full_ref(name.trim(), at.dir).ok());
+            (StoppedKind::Replay, "rebase", branch)
+        } else if private("MERGE_HEAD").exists() {
+            (StoppedKind::Merge, "merge", symbolic_head(at, reftable)?)
+        } else if private("CHERRY_PICK_HEAD").exists() {
+            (
+                StoppedKind::Copy,
+                "cherry-pick",
+                symbolic_head(at, reftable)?,
+            )
+        } else if private("REVERT_HEAD").exists() {
+            (StoppedKind::Undo, "revert", symbolic_head(at, reftable)?)
+        } else if private("BISECT_LOG").exists() {
+            let start = std::fs::read_to_string(private("BISECT_START")).unwrap_or_default();
+            let start = start.trim();
+            let branch = (!start.is_empty() && CommitId::parse(start).is_err())
+                .then(|| RawRefName::new(start));
+            (StoppedKind::Search, "bisect", branch)
+        } else {
+            return Ok(None);
+        };
+    Ok(Some(Stopped {
+        kind,
+        label: label.to_owned(),
+        moves_when_done,
+        record: None,
+        hold: None,
+        cut_short: false,
+    }))
+}
+
+/// The checkout's own record of its moves is the newest entry of its `HEAD`
+/// log, which every move made in this checkout appends to and a move of its
+/// branch made from another checkout does not.
+fn standing(
+    at: &Layout,
+    reftable: bool,
+    on: &On,
+    stopped: &Option<Stopped>,
+    edits: &[Edit],
+) -> Result<Standing, VcsError> {
+    let (On::Branch {
+        tip: Some(head), ..
+    }
+    | On::Detached { at: head }) = on
+    else {
+        return Ok(Standing::Current { recorded: true });
+    };
+    let newest = match reftable {
+        true => newest_head_log_entry(at.dir)?,
+        false => newest_logged(&at.private_dir.join("logs").join("HEAD")),
+    };
+    let merging = matches!(stopped, Some(s) if s.kind == StoppedKind::Merge);
+    let recorded = match newest {
+        Some(newest) => Some(newest),
+        None if merging => std::fs::read_to_string(at.private_dir.join("ORIG_HEAD"))
+            .ok()
+            .and_then(|id| CommitId::parse(id.trim()).ok()),
+        None => None,
+    };
+    match recorded {
+        Some(files_at) if files_at == *head => Ok(Standing::Current { recorded: true }),
+        Some(files_at) => match super::index_has_entries(at.dir)? {
+            true => Ok(Standing::Behind { files_at }),
+            false => Ok(Standing::Current { recorded: true }),
+        },
+        None if !edits.iter().any(|edit| edit.kind != EditKind::Untracked) => {
+            Ok(Standing::Current { recorded: false })
+        }
+        None => Ok(Standing::Unknown(match recording_off(at.dir)? {
+            true => Unknown::RecordingOff,
+            false => Unknown::RecordLost,
+        })),
+    }
+}
+
+fn newest_logged(log: &Path) -> Option<CommitId> {
+    let text = std::fs::read_to_string(log).ok()?;
+    let newest = text.lines().rev().find(|line| !line.trim().is_empty())?;
+    CommitId::parse(newest.split(' ').nth(1)?).ok()
+}
+
+fn recording_off(dir: &Path) -> Result<bool, VcsError> {
+    let setting = GitVcs::run_trimmed_or_absent(
+        ["config", "--get", "core.logAllRefUpdates"],
+        dir,
+        Absent::ConfigKey,
+    )?;
+    Ok(matches!(
+        setting.as_deref(),
+        Some("false" | "no" | "off" | "0")
+    ))
+}
+
+fn busy(private_dir: &Path) -> Option<Busy> {
+    let mark = private_dir.join("index.lock");
+    let meta = mark.symlink_metadata().ok()?;
+    Some(Busy {
+        by: BusyBy::VcsMark,
+        since: meta.modified().ok(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{git_command_in_test, GitVcs};
+    use crate::vcs::{
+        BusyBy, CheckoutView, ConflictKind, EditKind, On, Standing, StoppedKind, Unknown, Vcs,
+    };
+    use std::path::{Path, PathBuf};
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let out = git_command_in_test()
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    }
+
+    fn git_may_fail(dir: &Path, args: &[&str]) {
+        git_command_in_test()
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+    }
+
+    fn repo(root: &Path) -> PathBuf {
+        let dir = root.join("repo");
+        std::fs::create_dir(&dir).unwrap();
+        git(&dir, &["init", "-q", "--initial-branch=main"]);
+        for name in ["a.txt", "b.txt", "c.txt"] {
+            std::fs::write(dir.join(name), format!("{name}\n")).unwrap();
+        }
+        git(&dir, &["add", "."]);
+        git(&dir, &["commit", "-q", "-m", "base"]);
+        dir
+    }
+
+    fn view(dir: &Path) -> CheckoutView {
+        GitVcs.open(dir).unwrap().view().unwrap()
+    }
+
+    fn kind_of(view: &CheckoutView, path: &str) -> Option<EditKind> {
+        view.edits
+            .iter()
+            .find(|edit| edit.path == path)
+            .map(|edit| edit.kind.clone())
+    }
+
+    #[test]
+    fn a_clean_checkout_on_a_branch_reads_current_with_no_edits() {
+        let tmp = crate::tempdir().unwrap();
+        let dir = repo(tmp.path());
+        let read = view(&dir);
+        assert_eq!(
+            read.on,
+            On::Branch {
+                name: crate::vcs::RawRefName::new("main"),
+                tip: Some(crate::vcs::CommitId::parse(&git(&dir, &["rev-parse", "HEAD"])).unwrap()),
+            }
+        );
+        assert_eq!(read.standing, Standing::Current { recorded: true });
+        assert!(read.edits.is_empty());
+        assert_eq!(
+            (read.stopped, read.interrupted, read.busy),
+            (None, None, None)
+        );
+    }
+
+    #[test]
+    fn each_edit_reads_as_its_kind() {
+        let tmp = crate::tempdir().unwrap();
+        let dir = repo(tmp.path());
+        std::fs::write(dir.join("a.txt"), "changed\n").unwrap();
+        std::fs::remove_file(dir.join("b.txt")).unwrap();
+        git(&dir, &["mv", "c.txt", "moved.txt"]);
+        std::fs::write(dir.join("new.txt"), "new\n").unwrap();
+        git(&dir, &["add", "new.txt"]);
+        std::fs::create_dir(dir.join("loose")).unwrap();
+        std::fs::write(dir.join("loose/u.txt"), "u\n").unwrap();
+        let read = view(&dir);
+        assert_eq!(kind_of(&read, "a.txt"), Some(EditKind::Changed));
+        assert_eq!(kind_of(&read, "b.txt"), Some(EditKind::Removed));
+        assert_eq!(kind_of(&read, "moved.txt"), Some(EditKind::Added));
+        assert_eq!(kind_of(&read, "c.txt"), Some(EditKind::Removed));
+        assert_eq!(kind_of(&read, "new.txt"), Some(EditKind::Added));
+        assert_eq!(kind_of(&read, "loose/u.txt"), Some(EditKind::Untracked));
+        assert_eq!(read.tracked_paths().len(), read.reported_paths().len() - 1);
+    }
+
+    #[test]
+    fn a_path_git_is_told_not_to_compare_is_an_edit_no_dirt_check_reports() {
+        let tmp = crate::tempdir().unwrap();
+        let dir = repo(tmp.path());
+        git(&dir, &["update-index", "--assume-unchanged", "a.txt"]);
+        git(&dir, &["update-index", "--skip-worktree", "b.txt"]);
+        git(&dir, &["update-index", "--skip-worktree", "c.txt"]);
+        std::fs::remove_file(dir.join("c.txt")).unwrap();
+        let read = view(&dir);
+        assert_eq!(kind_of(&read, "a.txt"), Some(EditKind::NotCompared));
+        assert_eq!(kind_of(&read, "b.txt"), Some(EditKind::NotCompared));
+        assert_eq!(kind_of(&read, "c.txt"), None);
+        assert!(!read.reports_edits());
+    }
+
+    #[test]
+    fn a_view_read_writes_nothing_into_the_index() {
+        let tmp = crate::tempdir().unwrap();
+        let dir = repo(tmp.path());
+        let index = dir.join(".git/index");
+        let before = std::fs::read(&index).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        std::fs::write(dir.join("a.txt"), "a.txt\n").unwrap();
+        view(&dir);
+        assert_eq!(std::fs::read(&index).unwrap(), before);
+    }
+
+    #[test]
+    fn a_branch_with_no_commit_reads_with_no_tip_and_a_detached_head_by_its_commit() {
+        let tmp = crate::tempdir().unwrap();
+        let empty = tmp.path().join("empty");
+        std::fs::create_dir(&empty).unwrap();
+        git(&empty, &["init", "-q", "--initial-branch=main"]);
+        assert_eq!(
+            view(&empty).on,
+            On::Branch {
+                name: crate::vcs::RawRefName::new("main"),
+                tip: None
+            }
+        );
+        let dir = repo(tmp.path());
+        git(&dir, &["checkout", "-q", "--detach"]);
+        assert!(matches!(view(&dir).on, On::Detached { .. }));
+        git(&dir, &["checkout", "-q", "-b", "(detached)"]);
+        assert!(matches!(&view(&dir).on, On::Branch { name, .. } if name.as_str() == "(detached)"));
+    }
+
+    fn conflicted(tmp: &Path) -> PathBuf {
+        let dir = repo(tmp);
+        git(&dir, &["checkout", "-q", "-b", "side"]);
+        std::fs::write(dir.join("a.txt"), "side\n").unwrap();
+        git(&dir, &["rm", "-q", "b.txt"]);
+        git(&dir, &["commit", "-q", "-am", "side"]);
+        git(&dir, &["checkout", "-q", "main"]);
+        std::fs::write(dir.join("a.txt"), "main\n").unwrap();
+        std::fs::write(dir.join("b.txt"), "main\n").unwrap();
+        git(&dir, &["commit", "-q", "-am", "main"]);
+        dir
+    }
+
+    #[test]
+    fn a_stopped_merge_names_its_conflicts_from_the_checkouts_side() {
+        let tmp = crate::tempdir().unwrap();
+        let dir = conflicted(tmp.path());
+        git_may_fail(&dir, &["merge", "-q", "side"]);
+        let read = view(&dir);
+        let stopped = read.stopped.clone().unwrap();
+        assert_eq!(stopped.kind, StoppedKind::Merge);
+        assert_eq!(stopped.moves_when_done.unwrap().as_str(), "main");
+        assert_eq!(
+            kind_of(&read, "a.txt"),
+            Some(EditKind::Unresolved(ConflictKind::Content))
+        );
+        assert_eq!(
+            kind_of(&read, "b.txt"),
+            Some(EditKind::Unresolved(ConflictKind::DeletedByIncoming))
+        );
+        assert_eq!(read.unresolved_paths().len(), 2);
+    }
+
+    #[test]
+    fn a_stopped_replay_names_the_branch_it_moves_and_turns_the_sides() {
+        let tmp = crate::tempdir().unwrap();
+        let dir = conflicted(tmp.path());
+        git(&dir, &["checkout", "-q", "side"]);
+        git_may_fail(&dir, &["rebase", "-q", "main"]);
+        let read = view(&dir);
+        let stopped = read.stopped.clone().unwrap();
+        assert_eq!(stopped.kind, StoppedKind::Replay);
+        assert_eq!(stopped.moves_when_done.unwrap().as_str(), "side");
+        assert!(matches!(read.on, On::Detached { .. }));
+        assert_eq!(
+            kind_of(&read, "b.txt"),
+            Some(EditKind::Unresolved(ConflictKind::DeletedByYou))
+        );
+    }
+
+    #[test]
+    fn a_search_names_the_branch_it_returns_to() {
+        let tmp = crate::tempdir().unwrap();
+        let dir = repo(tmp.path());
+        git(&dir, &["bisect", "start"]);
+        let stopped = view(&dir).stopped.unwrap();
+        assert_eq!(stopped.kind, StoppedKind::Search);
+        assert_eq!(stopped.moves_when_done.unwrap().as_str(), "main");
+    }
+
+    #[test]
+    fn the_vcs_in_use_mark_reads_busy() {
+        let tmp = crate::tempdir().unwrap();
+        let dir = repo(tmp.path());
+        std::fs::write(dir.join(".git/index.lock"), "").unwrap();
+        assert_eq!(view(&dir).busy.unwrap().by, BusyBy::VcsMark);
+    }
+
+    #[test]
+    fn standing_follows_the_checkouts_own_record_of_its_moves() {
+        let tmp = crate::tempdir().unwrap();
+        let dir = repo(tmp.path());
+        let stood = crate::vcs::CommitId::parse(&git(&dir, &["rev-parse", "HEAD"])).unwrap();
+        let linked = tmp.path().join("linked");
+        git(
+            &dir,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                linked.to_str().unwrap(),
+                "-b",
+                "feat",
+            ],
+        );
+        std::fs::write(dir.join("a.txt"), "moved\n").unwrap();
+        git(&dir, &["commit", "-q", "-am", "moved"]);
+        git(&dir, &["update-ref", "refs/heads/feat", "main"]);
+        assert_eq!(view(&linked).standing, Standing::Behind { files_at: stood });
+
+        git(&linked, &["reflog", "expire", "--expire=now", "--all"]);
+        assert_eq!(
+            view(&linked).standing,
+            Standing::Unknown(Unknown::RecordLost)
+        );
+        git(&linked, &["reset", "-q", "--hard"]);
+        git(&linked, &["reflog", "expire", "--expire=now", "--all"]);
+        assert_eq!(
+            view(&linked).standing,
+            Standing::Current { recorded: false }
+        );
+        git(&dir, &["config", "core.logAllRefUpdates", "false"]);
+        std::fs::write(linked.join("a.txt"), "edit\n").unwrap();
+        assert_eq!(
+            view(&linked).standing,
+            Standing::Unknown(Unknown::RecordingOff)
+        );
+    }
+}

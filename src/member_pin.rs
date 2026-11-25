@@ -39,14 +39,14 @@ pub(crate) fn pin_refusals(
         );
     }
     let moving_detached_head = matches!(
-        member.vcs.head_attachment(member.dir)?,
+        crate::vcs::head_attachment(member.vcs, member.dir)?,
         HeadAttachment::Detached(_)
     );
     if aligns {
         for line in aligner.blocked(member, &plan, member.path)? {
             let held_for_backup = moving_detached_head
                 && line.state() == State::AlignmentDetachedUnpushed
-                && member.vcs.mid_operation(member.dir).is_none();
+                && crate::vcs::mid_operation(member.vcs, member.dir).is_none();
             if !held_for_backup {
                 lines.push(line);
             }
@@ -233,7 +233,7 @@ fn report_standing(
     vcs: &dyn crate::vcs::Vcs,
     pin: &crate::vcs::ResolvedRevisionId,
 ) -> anyhow::Result<()> {
-    let head = vcs.head_revision(dir)?;
+    let head = crate::vcs::head_commit(vcs, dir)?;
     let live = crate::pins::live_pins(ctx.primary_path())?;
     let held = live.get(path).map(Vec::as_slice).unwrap_or_default();
     let standing = crate::pins::standing(vcs, dir, &head, pin, held)?;

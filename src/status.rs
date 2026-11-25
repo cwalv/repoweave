@@ -270,7 +270,7 @@ pub(crate) fn compute_relation(
 
 /// The name of the ref `repo_abs`'s checkout is on, for the `branch` column.
 ///
-/// Status asks [`Vcs::head_attachment`] only what a checkout is on: it never
+/// Status asks [`crate::vcs::head_attachment`] only what a checkout is on: it never
 /// writes a ref, so it wants no witness.
 ///
 /// What each arm means:
@@ -288,7 +288,7 @@ pub(crate) fn compute_relation(
 ///   schema change.
 fn checkout_branch(vcs: &dyn Vcs, repo_abs: &Path) -> Option<String> {
     use crate::vcs::HeadAttachment;
-    match vcs.head_attachment(repo_abs) {
+    match crate::vcs::head_attachment(vcs, repo_abs) {
         Ok(HeadAttachment::Attached(a)) => Some(a.to_string()),
         Ok(HeadAttachment::Unborn(u)) => Some(u.name().as_str().to_owned()),
         Ok(HeadAttachment::Detached(_)) | Err(_) => None,
@@ -463,9 +463,9 @@ pub fn run_status(
 
                 let branch = checkout_branch(vcs.as_ref(), &repo_abs);
 
-                let tip = vcs.head_revision(&repo_abs).ok();
+                let tip = crate::vcs::named_head(&*vcs, &repo_abs).ok();
 
-                let mid_op = vcs.mid_operation(&repo_abs);
+                let mid_op = crate::vcs::mid_operation(&*vcs, &repo_abs);
 
                 judged.add(
                     crate::diagnosis::State::PinUnreachable
@@ -483,8 +483,7 @@ pub fn run_status(
 
                 let parent = recorded_parent.as_ref().map(|parent_path| {
                     let parent_repo_abs = parent_path.join(repo_path.as_path());
-                    let parent_tip = vcs
-                        .head_revision(&parent_repo_abs)
+                    let parent_tip = crate::vcs::named_head(&*vcs, &parent_repo_abs)
                         .ok()
                         .map(|r| r.id().clone());
                     ParentInfo {
@@ -516,7 +515,7 @@ pub fn run_status(
                 judged.add(line);
             }
             let set_back = matches!(vcs.set_back_from(&repo_abs), Ok(Some(_)));
-            let mid_operation = vcs.mid_operation(&repo_abs).is_some();
+            let mid_operation = crate::vcs::mid_operation(&*vcs, &repo_abs).is_some();
             let held = (!mid_operation && !set_back)
                 .then(|| crate::diagnosis::drift_held(vcs.as_ref(), repo_path, &repo_abs))
                 .flatten();
@@ -562,7 +561,7 @@ pub fn run_status(
 
             let branch = checkout_branch(vcs.as_ref(), &repo_abs);
 
-            let tip = vcs.head_revision(&repo_abs).ok();
+            let tip = crate::vcs::named_head(&*vcs, &repo_abs).ok();
 
             let lock_sha = lock
                 .as_ref()
@@ -633,15 +632,14 @@ pub fn run_status(
                 judged.extend(judging);
             }
 
-            let mid_op = vcs.mid_operation(&repo_abs);
+            let mid_op = crate::vcs::mid_operation(&*vcs, &repo_abs);
 
             // Per-repo parent tip: resolve THIS repo's HEAD in the parent's
             // checkout of the same repo path. Read from the recorded parent
             // path, not a reconstructed branch name.
             let parent = recorded_parent.as_ref().map(|parent_path| {
                 let parent_repo_abs = parent_path.join(repo_path.as_path());
-                let parent_tip = vcs
-                    .head_revision(&parent_repo_abs)
+                let parent_tip = crate::vcs::named_head(&*vcs, &parent_repo_abs)
                     .ok()
                     .map(|r| r.id().clone());
                 ParentInfo {
@@ -880,7 +878,7 @@ fn judge_push_branch(
     entry: &crate::manifest::RepoEntry,
 ) -> Option<crate::diagnosis::Judged> {
     use crate::vcs::HeadAttachment;
-    let Ok(HeadAttachment::Attached(attached)) = vcs.head_attachment(repo_abs) else {
+    let Ok(HeadAttachment::Attached(attached)) = crate::vcs::head_attachment(vcs, repo_abs) else {
         return None;
     };
     let url_remote = crate::url_remote::present(vcs, repo_abs, &entry.url).ok()?;

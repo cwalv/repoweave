@@ -4672,7 +4672,7 @@ fn judge_edits_settling(
     elsewhere: Option<&Path>,
     settle: bool,
 ) -> Option<Judged> {
-    let mut judging = match vcs.mid_operation(dir) {
+    let mut judging = match crate::vcs::mid_operation(vcs, dir) {
         Some(op) => State::EditsMidOperation.of(repo).subject(op.operation()),
         None => match vcs.set_back_from(dir) {
             Ok(Some(back)) => set_back(vcs, repo, dir, &back, None, None),
@@ -4695,7 +4695,7 @@ pub fn dirty(vcs: &dyn Vcs, repo: impl fmt::Display, dir: &Path, files: Vec<Stri
     if let Ok(Some(back)) = vcs.set_back_from(dir) {
         return set_back(vcs, repo, dir, &back, None, None);
     }
-    if let Ok(conflicted) = vcs.unmerged_paths(dir) {
+    if let Ok(conflicted) = crate::vcs::read_view(vcs, dir).map(|view| view.unresolved_paths()) {
         if !conflicted.is_empty() {
             return unresolved(repo, conflicted);
         }
@@ -4712,7 +4712,9 @@ pub fn dirty(vcs: &dyn Vcs, repo: impl fmt::Display, dir: &Path, files: Vec<Stri
             .bind_list("<paths>", &files)
             .listing(files);
     }
-    let tracked = vcs.tracked_dirty_file_names(dir).unwrap_or_default();
+    let tracked = crate::vcs::read_view(vcs, dir)
+        .map(|view| view.tracked_paths())
+        .unwrap_or_default();
     let mut judging = State::EditsDirty.of(repo);
     judging.untracked = files.iter().any(|file| !tracked.contains(file));
     judging.listing(files)
@@ -4731,11 +4733,10 @@ fn submodules_behind(vcs: &dyn Vcs, dir: &Path) -> Vec<String> {
         .filter(|submodule| {
             let checkout = dir.join(&submodule.path);
             vcs.open(&checkout).is_ok()
-                && vcs
-                    .head_revision(&checkout)
+                && crate::vcs::head_commit(vcs, &checkout)
                     .is_ok_and(|head| *head.id() != submodule.commit)
-                && vcs
-                    .dirty_file_names(&checkout)
+                && crate::vcs::read_view(vcs, &checkout)
+                    .map(|view| view.reported_paths())
                     .is_ok_and(|edits| edits.is_empty())
         })
         .map(|submodule| submodule.path)
@@ -4755,7 +4756,9 @@ pub fn dirty_beside_drift(
 ) -> Option<Judging> {
     let repo = repo.to_string();
     let held = matches!(vcs.set_back_from(dir), Ok(Some(_)))
-        || vcs.unmerged_paths(dir).is_ok_and(|u| !u.is_empty());
+        || crate::vcs::read_view(vcs, dir)
+            .map(|view| view.unresolved_paths())
+            .is_ok_and(|u| !u.is_empty());
     let reading = match crate::check::read_drift(vcs, dir) {
         Ok(reading) if !held && reading.moved_and_edited().is_empty() => reading,
         Err(e) if !held && vcs.open(dir).is_ok() => return Some(drift_unread(vcs, repo, dir, &e)),
@@ -4814,10 +4817,12 @@ pub fn dirty_beside_drift(
 /// the verb would carry or commit, or where a file is conflicted. Edits of the
 /// operator's own are the verb's to handle.
 pub fn drift_held(vcs: &dyn Vcs, repo: impl fmt::Display, dir: &Path) -> Option<Judging> {
-    if !vcs.open(dir).is_ok() || vcs.head_revision(dir).is_err() {
+    if !vcs.open(dir).is_ok() || crate::vcs::head_commit(vcs, dir).is_err() {
         return None;
     }
-    let files = vcs.tracked_dirty_file_names(dir).unwrap_or_default();
+    let files = crate::vcs::read_view(vcs, dir)
+        .map(|view| view.tracked_paths())
+        .unwrap_or_default();
     dirty_beside_drift(vcs, repo, dir, files).filter(|judging| {
         matches!(
             judging.judged_state(),
@@ -4910,7 +4915,12 @@ pub fn judge_unresolved(
     dir: &Path,
     elsewhere: Option<&Path>,
 ) -> Judged {
-    let mut judging = unresolved(repo, vcs.unmerged_paths(dir).unwrap_or_default());
+    let mut judging = unresolved(
+        repo,
+        crate::vcs::read_view(vcs, dir)
+            .map(|view| view.unresolved_paths())
+            .unwrap_or_default(),
+    );
     if let Some(workspace) = elsewhere {
         judging = judging.elsewhere(workspace);
     }

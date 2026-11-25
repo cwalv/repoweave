@@ -2278,7 +2278,7 @@ pub struct ResolvedLockEntry {
 /// There is no [`serde::Deserialize`] impl on purpose — the only way to
 /// obtain a `ResolvedLockFile` is via [`LockFile::resolve_versions`] (or
 /// via [`crate::lock::generate_lock`], which constructs entries from
-/// [`crate::vcs::Vcs::head_revision`] return values that are already
+/// [`crate::vcs::head_commit`] return values that are already
 /// canonical-SHA-form). This makes the parse/resolve boundary visible in
 /// the type system.
 ///

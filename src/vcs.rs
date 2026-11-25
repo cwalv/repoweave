@@ -19,9 +19,15 @@ mod handle;
 mod history;
 #[cfg(test)]
 pub(crate) mod testing;
+mod view;
 
 pub use handle::{Checkout, CheckoutOps, Identity, Store, StoreId, StoreOps};
 pub use history::{Annotation, CommitInfo, History, Range, Relation, Spelled, SpelledBy};
+pub use view::{
+    head_attachment, head_commit, mid_op, mid_operation, named_head, read_view, Busy, BusyBy,
+    CheckoutView, ConflictKind, Edit, EditKind, Hold, Holder, Interrupted, On, Operation, Progress,
+    Standing, StepFailed, Stopped, StoppedKind, Unknown,
+};
 
 /// The key a backend keeps what one write left behind under.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -1960,7 +1966,7 @@ fn is_sha_shaped(s: &str) -> bool {
 ///
 /// Two callers, deliberately sharing one definition: [`TrackingRef::parse`]
 /// rejects names of this shape (`branch` is a declaration, not a pin), and
-/// git's [`Vcs::tag_at_head`] uses it as a tiebreaker so a release
+/// git's [`StoreOps::display_names`] uses it as a tiebreaker so a release
 /// tag wins over an arbitrary lightweight tag. Both are asking
 /// "does this read as a release tag"; one answer.
 pub(crate) fn is_release_shape_name(s: &str) -> bool {
@@ -2350,7 +2356,7 @@ impl fmt::Display for FoundBranch {
 /// # Compile-time invariant
 ///
 /// A witness cannot be forged: the fields are private and the only
-/// producer is [`Vcs::head_attachment`].
+/// producer is [`head_attachment`], from a view it reads.
 ///
 /// ```compile_fail
 /// use repoweave::vcs::{AttachedRef, RawRefName};
@@ -2575,32 +2581,6 @@ impl fmt::Display for PublishRef {
 // "No current branch" is not one state
 // ---------------------------------------------------------------------------
 
-/// What a VCS reports about HEAD, before the model interprets it.
-///
-/// The VCS-specific half of [`Vcs::head_attachment`]. Splitting it this way
-/// is what makes the witnesses unforgeable: an impl reports an observation,
-/// and the *only* code that turns an observation into an [`AttachedRef`] /
-/// [`UnbornRef`] / [`DetachedHead`] is `head_attachment`'s body in this
-/// module, where those types' private fields are visible.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum HeadObservation {
-    /// HEAD is symbolic and the branch it names has at least one commit.
-    Attached {
-        /// The branch HEAD points at.
-        name: RawRefName,
-    },
-    /// HEAD is symbolic and the branch it names has no commits yet.
-    Unborn {
-        /// The branch HEAD points at.
-        name: RawRefName,
-    },
-    /// HEAD names a commit directly.
-    Detached {
-        /// The commit HEAD names.
-        at: ResolvedRevisionId,
-    },
-}
-
 /// How current a clone's copies of its remote's branches are known to be.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RemoteBranchCopies {
@@ -2618,7 +2598,7 @@ pub enum RemoteBranchCopies {
 /// detached HEAD" for a directory that was not a repo. Two of the four are
 /// errors rather than
 /// states ([`VcsError::NotARepo`], [`VcsError::CommandFailed`]), so
-/// [`Vcs::head_attachment`] is total over the remaining three and every
+/// [`head_attachment`] is total over the remaining three and every
 /// caller's `match` is exhaustive. The value that meant all four does not
 /// exist.
 /// What one of a path's index entry or file holds, against `HEAD` and the
@@ -3240,15 +3220,6 @@ pub enum LeftBehind {
     Rewritten(CommitId),
 }
 
-/// Why a checkout holds no record of where it stood.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Unrecorded {
-    /// The VCS recorded where the checkout stood and no longer holds it.
-    Expired,
-    /// The VCS is configured never to record it.
-    RecordingOff,
-}
-
 /// Operations repoweave needs from a version control system.
 ///
 /// Implementations exist for git (and eventually jj, sl, hg). Each method
@@ -3433,51 +3404,13 @@ pub trait Vcs: Send + Sync {
         branch: &RemoteRef,
     ) -> Result<ResolvedRevisionId, VcsError>;
 
-    /// Resolve the current HEAD to a revision ID.
-    ///
-    /// The returned `ResolvedRevisionId` carries the canonical commit SHA. When a
-    /// tag points at HEAD, the implementation may also populate `display`
-    /// to preserve the tag-form for human-readable output.
-    fn head_revision(&self, repo: &Path) -> Result<ResolvedRevisionId, VcsError>;
-
     /// Remove a worktree previously created at `worktree_path`.
     fn remove_worktree(&self, repo: &Path, worktree_path: &Path) -> Result<(), VcsError>;
 
     /// List worktrees for a repo, returning their paths.
     fn list_worktrees(&self, repo: &Path) -> Result<Vec<PathBuf>, VcsError>;
 
-    /// Return `true` if the working tree has uncommitted changes.
-    ///
-    /// This includes staged but uncommitted changes, unstaged modifications,
-    /// and untracked files.
-    fn has_uncommitted_changes(&self, repo: &Path) -> Result<bool, VcsError>;
-
-    /// Return every path the VCS's status reports as changed in `repo` — the
-    /// same population [`Vcs::has_uncommitted_changes`] collapses to a
-    /// `bool`. Empty when status reports nothing.
-    ///
-    /// A rename names both its source and its destination. A path whose
-    /// edits the VCS has been told not to look at is absent, so this answers
-    /// "is anything reported dirty", never "does this one file hold its
-    /// committed bytes"; that is [`Vcs::holds_committed_content`].
-    ///
-    /// Paths are repo-relative, in the implementation's own order.
-    ///
-    /// For git: parses `git status --porcelain -z`. A file marked
-    /// assume-unchanged or skip-worktree is not reported.
-    fn dirty_file_names(&self, repo: &Path) -> Result<Vec<String>, VcsError>;
-
-    /// [`Vcs::dirty_file_names`] with untracked files excluded.
-    ///
-    /// The source-side cleanliness signal a replay-based landing refuses on:
-    /// tracked dirt would go stale under the replay, untracked scratch
-    /// survives it untouched.
-    ///
-    /// For git: parses
-    /// `git status --porcelain -z --untracked-files=no`.
-    fn tracked_dirty_file_names(&self, repo: &Path) -> Result<Vec<String>, VcsError>;
-
-    /// The paths the VCS's ignore rules hide from [`Vcs::dirty_file_names`]:
+    /// The paths the VCS's ignore rules hide from a checkout view's edits:
     /// files no commit records that status does not report. Together the two
     /// are everything deleting the workspace would lose that its history would
     /// not give back.
@@ -3565,15 +3498,6 @@ pub trait Vcs: Send + Sync {
         captured: &[u8],
     ) -> Result<DiscardOutcome, VcsError>;
 
-    /// Return `true` when something is marked for the next commit.
-    ///
-    /// The question a caller asks before committing, so an empty commit is
-    /// refused rather than created.
-    ///
-    /// For git: runs
-    /// `git diff --cached --quiet` and reads its exit status.
-    fn has_staged_changes(&self, repo: &Path) -> Result<bool, VcsError>;
-
     /// Return every path marked for the next commit.
     ///
     /// A caller that must refuse to bundle unrelated work compares this
@@ -3595,7 +3519,7 @@ pub trait Vcs: Send + Sync {
 
     /// Record everything staged as a new commit with `message`.
     ///
-    /// Fails when nothing is staged; call [`Vcs::has_staged_changes`] first.
+    /// Fails when nothing is staged.
     ///
     /// For git: runs
     /// `git commit -m <message>`.
@@ -3622,12 +3546,6 @@ pub trait Vcs: Send + Sync {
     ///
     /// For git: `git var GIT_COMMITTER_IDENT` succeeds.
     fn has_commit_identity(&self, dir: &Path) -> Result<bool, VcsError>;
-
-    /// Return the tag name pointing at HEAD, if any.
-    ///
-    /// When multiple tags point at HEAD the implementation may return any one
-    /// of them. Returns `None` when no tag points at the current HEAD commit.
-    fn tag_at_head(&self, repo: &Path) -> Result<Option<RawRefName>, VcsError>;
 
     /// Human-readable hint text for the VCS-level steps to resolve a conflict
     /// and stage the result. Embedded verbatim in sync's conflict-bail messages.
@@ -3798,7 +3716,7 @@ pub trait Vcs: Send + Sync {
     ///
     /// [`rebase`]: Vcs::rebase
     /// [`rebase_continue`]: Vcs::rebase_continue
-    /// [`mid_op`]: Vcs::mid_op
+    /// [`mid_op`]: crate::vcs::mid_op
     fn rebase_continue(&self, repo: &Path, derived: DerivedContentPolicy) -> Result<(), VcsError>;
 
     /// Declared derived paths the range `base..source` changed whose
@@ -4056,17 +3974,6 @@ pub trait Vcs: Send + Sync {
     /// `None` when none is in progress.
     fn cancel_returns_to(&self, repo: &Path) -> Result<Option<ResolvedRevisionId>, VcsError>;
 
-    /// Return the in-flight operation with a conflict-resume path that
-    /// `repo` is currently mid-way through, if any.
-    ///
-    /// A bisect has no such path and is not reported here; see
-    /// [`mid_operation`].
-    ///
-    /// [`mid_operation`]: Vcs::mid_operation
-    fn mid_op(&self, repo: &Path) -> Option<ConflictOp> {
-        self.mid_operation(repo).and_then(MidOperation::conflict)
-    }
-
     /// Cancel any in-flight VCS operation in `repo` that has a resume path.
     /// No-op when the repo is in a clean state.
     ///
@@ -4076,7 +3983,7 @@ pub trait Vcs: Send + Sync {
     /// before the surrounding flow (e.g. `rwv abort`) does its own
     /// recovery.
     ///
-    /// [`mid_op`]: Vcs::mid_op
+    /// [`mid_op`]: crate::vcs::mid_op
     fn cancel_in_flight_op(&self, repo: &Path);
 
     /// Everything `repo`'s store holds whose commits no remote-tracking
@@ -4199,32 +4106,6 @@ pub trait Vcs: Send + Sync {
     /// if the fetch was needed but didn't run.
     fn fetch_objects_from(&self, dst_repo: &Path, src_repo: &Path);
 
-    /// Where `repo`'s checkout last recorded itself, when the branch it has
-    /// checked out has since moved from there by a move the checkout did not
-    /// make: [`LeftBehind::At`] for a move forward, [`LeftBehind::Rewritten`]
-    /// for one to a commit that does not contain it. [`LeftBehind::No`] when
-    /// HEAD is where the checkout last put it, when HEAD is not on a branch,
-    /// when the index lists no path, and when nothing records where the
-    /// checkout was.
-    ///
-    /// For git: the newest entry of the worktree's own `HEAD` reflog, which
-    /// every move made in that worktree appends to and a move made from
-    /// another worktree does not.
-    fn left_behind_at(&self, _repo: &Path) -> Result<LeftBehind, VcsError> {
-        Ok(LeftBehind::No)
-    }
-
-    /// Whether `repo` is on a branch and its checkout holds no record at all
-    /// of where it last stood, so [`Vcs::left_behind_at`]'s `None` says
-    /// nothing about whether the branch moved.
-    ///
-    /// For git: the worktree's `HEAD` reflog has no entry, as after git's
-    /// expiry of an idle checkout's log or a hand expiry, or because
-    /// `core.logAllRefUpdates=false` has kept one from ever being written.
-    fn checkout_unrecorded(&self, _repo: &Path) -> Result<Option<Unrecorded>, VcsError> {
-        Ok(None)
-    }
-
     /// Each path whose index entry or file differs from `HEAD`, with what
     /// each holds measured against `HEAD` and against `left` — where the
     /// checkout's branch moved from, or `None` when it did not move under the
@@ -4324,7 +4205,7 @@ pub trait Vcs: Send + Sync {
     }
 
     /// Record in the checkout's own history that it stands at `head`, so
-    /// [`Vcs::left_behind_at`] answers `None` until the branch next moves
+    /// its view's standing reads current until the branch next moves
     /// under it. Fails, recording nothing, where HEAD no longer names `head`.
     fn record_checkout_at_head(&self, _repo: &Path, _head: &CommitId) -> Result<(), VcsError> {
         Ok(())
@@ -4513,40 +4394,6 @@ pub trait Vcs: Send + Sync {
 
     // ---- observation -------------------------------------------------------
 
-    /// Report what `repo`'s HEAD is, without interpreting it.
-    ///
-    /// The VCS-specific half of [`head_attachment`]. Implementations must
-    /// distinguish "not a repo" ([`VcsError::NotARepo`]) from "the ref
-    /// database is unreadable" ([`VcsError::CommandFailed`]) — collapsing
-    /// either into a state is the defect this split exists to remove.
-    ///
-    /// [`head_attachment`]: Vcs::head_attachment
-    fn observe_head(&self, repo: &Path) -> Result<HeadObservation, VcsError>;
-
-    /// What HEAD is in `repo`. Total over the three states, with the two
-    /// non-states as typed errors.
-    ///
-    /// Provided, not implementable per-VCS: this body is the only place
-    /// [`AttachedRef`], [`UnbornRef`], and [`DetachedHead`] are ever
-    /// constructed, which is what makes a witness proof of an observation
-    /// rather than a struct anyone can fill in.
-    fn head_attachment(&self, repo: &Path) -> Result<HeadAttachment, VcsError> {
-        Ok(match self.observe_head(repo)? {
-            HeadObservation::Attached { name } => HeadAttachment::Attached(AttachedRef {
-                repo: repo.to_path_buf(),
-                name,
-            }),
-            HeadObservation::Unborn { name } => HeadAttachment::Unborn(UnbornRef {
-                repo: repo.to_path_buf(),
-                name,
-            }),
-            HeadObservation::Detached { at } => HeadAttachment::Detached(DetachedHead {
-                repo: repo.to_path_buf(),
-                at,
-            }),
-        })
-    }
-
     /// Re-observe a witness's repo and confirm the attachment still holds.
     ///
     /// Returns [`VcsError::StaleRefWitness`] when the repo has moved on —
@@ -4555,7 +4402,10 @@ pub trait Vcs: Send + Sync {
     /// first, so "the attachment I planned against is the attachment I am
     /// acting on" is checked rather than assumed.
     fn verify_attachment(&self, witness: &AttachedRef) -> Result<(), VcsError> {
-        let observed = self.head_attachment(witness.repo())?;
+        let observed = self
+            .open(witness.repo())?
+            .view()?
+            .attachment(witness.repo());
         match &observed {
             HeadAttachment::Attached(now) if now == witness => Ok(()),
             _ => Err(VcsError::StaleRefWitness {
@@ -4576,20 +4426,6 @@ pub trait Vcs: Send + Sync {
         repo: &Path,
         name: &RawRefName,
     ) -> Result<Option<ResolvedRevisionId>, VcsError>;
-
-    /// The in-flight operation `repo` is mid-way through, or `None` when it
-    /// is in a clean state.
-    ///
-    /// For git: mid-rebase (`rebase-merge/` or `rebase-apply/` present),
-    /// mid-merge (`MERGE_HEAD`), mid-cherry-pick (`CHERRY_PICK_HEAD`) or
-    /// mid-bisect (`BISECT_LOG`).
-    ///
-    /// Broader than [`mid_op`]: that one reports only the operations with a
-    /// conflict-resume path, and returns `None` for a bisect, which is
-    /// exactly the state the detached-MOVE precondition has to see.
-    ///
-    /// [`mid_op`]: Vcs::mid_op
-    fn mid_operation(&self, repo: &Path) -> Option<MidOperation>;
 
     /// The line that ends `stopped`, the operation `repo` is stopped in,
     /// leaving the checkout where the operation began.
@@ -4700,13 +4536,14 @@ pub trait Vcs: Send + Sync {
         was: &DetachedHead,
         to: &ResolvedRevisionId,
     ) -> Result<(), VcsError> {
-        if let Some(operation) = self.mid_operation(was.repo()) {
+        let view = self.open(was.repo())?.view()?;
+        if let Some(operation) = view.stopped.as_ref().and_then(Stopped::mid_operation) {
             return Err(VcsError::MidOperation {
                 repo: was.repo().to_path_buf(),
                 operation,
             });
         }
-        let observed = self.head_attachment(was.repo())?;
+        let observed = view.attachment(was.repo());
         match &observed {
             HeadAttachment::Detached(now) if now == was => {}
             _ => {
@@ -4809,7 +4646,7 @@ pub trait Vcs: Send + Sync {
     ) -> Result<(), VcsError> {
         let _ = departure;
         let repo = from.repo().to_path_buf();
-        let observed = self.head_attachment(&repo)?;
+        let observed = self.open(&repo)?.view()?.attachment(&repo);
         if observed != from {
             return Err(VcsError::StaleRefWitness {
                 repo,
@@ -5110,9 +4947,10 @@ pub trait Vcs: Send + Sync {
     /// Keep what a detached HEAD holds as a backup when no branch reaches it;
     /// `None` when HEAD is attached or a branch holds its commits.
     fn backup_unpreserved_head(&self, repo: &Path) -> Result<Option<BackupWitness>, VcsError> {
-        let HeadObservation::Detached { at } = self.observe_head(repo)? else {
+        let On::Detached { at } = self.open(repo)?.view()?.on else {
             return Ok(None);
         };
+        let at = ResolvedRevisionId::from(at);
         if self
             .reached_by_no_branch(repo, &at, RemoteTracking::Counted)?
             .is_empty()
@@ -5125,11 +4963,9 @@ pub trait Vcs: Send + Sync {
 
     /// What a backup of `repo`'s HEAD is a backup of.
     fn head_backup_source(&self, repo: &Path) -> Result<BackupSource, VcsError> {
-        Ok(match self.observe_head(repo)? {
-            HeadObservation::Attached { name } | HeadObservation::Unborn { name } => {
-                BackupSource::Branch(name)
-            }
-            HeadObservation::Detached { .. } => BackupSource::DetachedHead,
+        Ok(match self.open(repo)?.view()?.on {
+            On::Branch { name, .. } => BackupSource::Branch(name),
+            On::Detached { .. } => BackupSource::DetachedHead,
         })
     }
 
@@ -5289,9 +5125,6 @@ pub trait Vcs: Send + Sync {
         keys: &[&str],
     ) -> Result<String, VcsError>;
 
-    /// The paths of `checkout` a merge left conflicted and nothing has staged.
-    fn unmerged_paths(&self, checkout: &Path) -> Result<Vec<String>, VcsError>;
-
     /// Of `paths` in `checkout`, those the VCS does not compare with what it
     /// records, so a backup of the working copy would not keep them.
     fn uncompared_paths(
@@ -5413,7 +5246,7 @@ pub trait Vcs: Send + Sync {
         to: &ResolvedRevisionId,
         kept: &BackupWitness,
     ) -> Result<(), VcsError> {
-        let head = self.head_revision(on.repo())?;
+        let head = self.open(on.repo())?.view()?.head(on.repo())?;
         if kept.repo() != on.repo() || kept.backup().tip != head {
             return Err(VcsError::StaleRefWitness {
                 repo: on.repo().to_path_buf(),
@@ -5490,7 +5323,7 @@ pub trait WorkspacePopulation: Send + Sync {
     /// answer.
     ///
     /// For git: hashes each candidate unfiltered and compares the index's
-    /// blob. [`Vcs::tracked_dirty_file_names`] cannot stand in: git compares
+    /// blob. A checkout view's edits cannot stand in: git compares
     /// after normalizing line endings, so a placed CRLF file in a `text=auto`
     /// path reads as unchanged.
     fn files_holding_recorded_content(

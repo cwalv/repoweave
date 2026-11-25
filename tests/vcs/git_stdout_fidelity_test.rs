@@ -27,9 +27,9 @@ fn a_changed_path_keeps_its_leading_whitespace() {
     let repo = tmp.path();
     repo_with_one_commit(repo);
     let vcs = repoweave::git::git_vcs();
-    let from = vcs.head_revision(repo).unwrap();
+    let from = repoweave::vcs::head_commit(&*vcs, repo).unwrap();
     commit_edit_to_leading_space_file(repo);
-    let to = vcs.head_revision(repo).unwrap();
+    let to = repoweave::vcs::head_commit(&*vcs, repo).unwrap();
 
     assert_eq!(
         vcs.open_store(repo)
@@ -47,7 +47,7 @@ fn a_moved_member_reshares_the_file_whose_name_begins_with_whitespace() {
     let repo = tmp.path();
     repo_with_one_commit(repo);
     let vcs = repoweave::git::git_vcs();
-    let from = vcs.head_revision(repo).unwrap();
+    let from = repoweave::vcs::head_commit(&*vcs, repo).unwrap();
     commit_edit_to_leading_space_file(repo);
 
     let settled =

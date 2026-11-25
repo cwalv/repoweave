@@ -245,6 +245,10 @@ impl crate::vcs::StoreOps for FakeStore {
     fn history(&self) -> &dyn crate::vcs::History {
         &self.history
     }
+
+    fn display_names(&self, _at: &[CommitId]) -> Result<BTreeMap<CommitId, String>, VcsError> {
+        unsupported("display_names")
+    }
 }
 
 #[derive(Debug)]
@@ -419,28 +423,12 @@ impl Vcs for FakeVcs {
         unsupported("resolve_branch_on_remote")
     }
 
-    fn head_revision(&self, _repo: &Path) -> Result<ResolvedRevisionId, VcsError> {
-        unsupported("head_revision")
-    }
-
     fn remove_worktree(&self, _repo: &Path, _worktree_path: &Path) -> Result<(), VcsError> {
         unsupported("remove_worktree")
     }
 
     fn list_worktrees(&self, _repo: &Path) -> Result<Vec<PathBuf>, VcsError> {
         unsupported("list_worktrees")
-    }
-
-    fn has_uncommitted_changes(&self, _repo: &Path) -> Result<bool, VcsError> {
-        unsupported("has_uncommitted_changes")
-    }
-
-    fn dirty_file_names(&self, _repo: &Path) -> Result<Vec<String>, VcsError> {
-        unsupported("dirty_file_names")
-    }
-
-    fn tracked_dirty_file_names(&self, _repo: &Path) -> Result<Vec<String>, VcsError> {
-        unsupported("tracked_dirty_file_names")
     }
 
     fn ignored_file_names(&self, _repo: &Path) -> Result<Vec<String>, VcsError> {
@@ -482,10 +470,6 @@ impl Vcs for FakeVcs {
         unsupported("discard_captured_change")
     }
 
-    fn has_staged_changes(&self, _repo: &Path) -> Result<bool, VcsError> {
-        unsupported("has_staged_changes")
-    }
-
     fn staged_paths(&self, _repo: &Path) -> Result<Vec<String>, VcsError> {
         unsupported("staged_paths")
     }
@@ -510,10 +494,6 @@ impl Vcs for FakeVcs {
 
     fn has_commit_identity(&self, _dir: &Path) -> Result<bool, VcsError> {
         unsupported("has_commit_identity")
-    }
-
-    fn tag_at_head(&self, _repo: &Path) -> Result<Option<RawRefName>, VcsError> {
-        unsupported("tag_at_head")
     }
 
     fn conflict_resolution_hint(&self, _op: ConflictOp) -> String {
@@ -966,10 +946,6 @@ impl Vcs for FakeVcs {
         unsupported("message_without")
     }
 
-    fn unmerged_paths(&self, _checkout: &Path) -> Result<Vec<String>, VcsError> {
-        unsupported("unmerged_paths")
-    }
-
     fn conflict_sides(
         &self,
         _checkout: &Path,
@@ -1356,14 +1332,6 @@ impl Vcs for FakeVcs {
         unsupported("diff_beyond")
     }
 
-    fn observe_head(&self, _repo: &Path) -> Result<HeadObservation, VcsError> {
-        unsupported("observe_head")
-    }
-
-    fn mid_operation(&self, _repo: &Path) -> Option<MidOperation> {
-        unsupported("mid_operation")
-    }
-
     fn clone_attached_at(
         &self,
         _url: &CloneUrl,
@@ -1599,9 +1567,9 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "`head_revision`")]
+    #[should_panic(expected = "`ignored_file_names`")]
     fn an_unmodeled_method_names_itself() {
-        let _ = FakeVcs::new().head_revision(Path::new("/store"));
+        let _ = FakeVcs::new().ignored_file_names(Path::new("/store"));
     }
 
     /// The re-entrant call is what the hazard is about; the assertion before it

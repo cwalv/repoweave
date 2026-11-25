@@ -3432,18 +3432,20 @@ pub(crate) fn fix_pre_schema_manifest(
             Manifest::FILE_NAME
         )));
     };
-    let committed = vcs.head_revision(project_dir).ok().and_then(|head| {
-        vcs.open_store(project_dir)
-            .and_then(|store| store.history().text(head.id(), Manifest::FILE_NAME))
-            .ok()
-            .flatten()
-    });
+    let committed = crate::vcs::head_commit(vcs, project_dir)
+        .ok()
+        .and_then(|head| {
+            vcs.open_store(project_dir)
+                .and_then(|store| store.history().text(head.id(), Manifest::FILE_NAME))
+                .ok()
+                .flatten()
+        });
     let committed_rewritten = match committed {
         Some(text) => crate::manifest::rewrite_pre_schema_keys(&text)?,
         None => None,
     };
     if let Some(committed_rewritten) = &committed_rewritten {
-        if let Some(op) = vcs.mid_operation(project_dir) {
+        if let Some(op) = crate::vcs::mid_operation(vcs, project_dir) {
             return Ok(PreSchemaFix::Withheld(format!(
                 "a {} is in progress in the project repo; finish or abort it first",
                 op.operation()
@@ -3865,7 +3867,7 @@ fn copy_of_another(dir: &Path, checkout: &Path) -> Option<(PathBuf, CopyState)> 
     let mut pending = vec![dir.to_path_buf()];
     while let Some(here) = pending.pop() {
         if vcs.open(&here).is_ok() {
-            match vcs.dirty_file_names(&here) {
+            match crate::vcs::read_view(&*vcs, &here).map(|view| view.reported_paths()) {
                 Ok(paths) => held.extend(paths),
                 Err(_) => held.push(format!("{} (status unreadable)", here.display())),
             }
@@ -5321,8 +5323,7 @@ fn scan_workspace_alignment(
         if matches!(vcs.set_back_from(&project_dir), Ok(Some(_))) {
             return;
         }
-        let listed = vcs
-            .head_revision(&project_dir)
+        let listed = crate::vcs::head_commit(&*vcs, &project_dir)
             .ok()
             .and_then(|head| vcs.stray_commits(&project_dir, &head, None, None).ok())
             .unwrap_or_default()
@@ -5350,7 +5351,7 @@ fn scan_workspace_alignment(
             continue;
         }
         let member_vcs = crate::vcs::vcs_for(entry.vcs_type);
-        if member_vcs.mid_operation(&dir).is_some() {
+        if crate::vcs::mid_operation(&*member_vcs, &dir).is_some() {
             continue;
         }
         let standalone = workspace != ws_root
@@ -5695,7 +5696,9 @@ fn scan_pins(
             }
             let dir = world.workspace_dir.join(repo.as_path());
             let vcs = crate::vcs::vcs_for(entry.vcs_type);
-            if matches!(vcs.set_back_from(&dir), Ok(Some(_))) || vcs.mid_operation(&dir).is_some() {
+            if matches!(vcs.set_back_from(&dir), Ok(Some(_)))
+                || crate::vcs::mid_operation(&*vcs, &dir).is_some()
+            {
                 continue;
             }
             let live =
@@ -5952,7 +5955,7 @@ fn scan_member_gaps(
             let revision = match pinned {
                 Some(rev) => Some(rev),
                 None if symlinked => canonical_is_repo
-                    .then(|| vcs.head_revision(&canonical).ok())
+                    .then(|| crate::vcs::head_commit(&*vcs, &canonical).ok())
                     .flatten()
                     .map(|rev| rev.id().as_str().to_owned()),
                 None => continue,
@@ -6062,7 +6065,7 @@ fn repair_member_gaps(
         let abandoned = match (gap.local, gap.slot, abandon_lost_pins) {
             (true, _, _) => None,
             (false, GapSlot::DanglingLink, Some(_)) => {
-                match vcs.head_revision(&ctx.primary_path().join(gap.repo.as_path())) {
+                match crate::vcs::head_commit(&*vcs, &ctx.primary_path().join(gap.repo.as_path())) {
                     Ok(head) => Some(head),
                     Err(e) => {
                         fix_errors.push(format!(
@@ -8627,6 +8630,35 @@ impl DriftReading {
     }
 }
 
+/// Where `view`'s branch moved from, when it moved under the checkout:
+/// forward, or to a commit that does not contain where the files stood. A
+/// checkout on no branch is not behind.
+pub(crate) fn left_behind(
+    vcs: &dyn crate::vcs::Vcs,
+    repo: &Path,
+    view: &crate::vcs::CheckoutView,
+) -> Result<LeftBehind, VcsError> {
+    let (
+        crate::vcs::On::Branch {
+            tip: Some(head), ..
+        },
+        crate::vcs::Standing::Behind { files_at },
+    ) = (&view.on, &view.standing)
+    else {
+        return Ok(LeftBehind::No);
+    };
+    Ok(
+        match vcs
+            .open_store(repo)?
+            .history()
+            .is_ancestor(files_at, head)?
+        {
+            true => LeftBehind::At(files_at.clone()),
+            false => LeftBehind::Rewritten(files_at.clone()),
+        },
+    )
+}
+
 /// Read `repo`'s checkout: where its branch moved from, when it moved under
 /// it, and each differing path classified against that.
 ///
@@ -8647,9 +8679,10 @@ impl DriftReading {
 pub fn read_drift(vcs: &dyn crate::vcs::Vcs, repo: &Path) -> Result<DriftReading, VcsError> {
     // Refreshing an index entry ends a merge, cherry-pick or revert in
     // progress, so a checkout stopped in one has no drift to refresh.
-    let behind = match vcs.mid_operation(repo) {
+    let view = crate::vcs::read_view(vcs, repo)?;
+    let behind = match view.stopped {
         Some(_) => LeftBehind::No,
-        None => vcs.left_behind_at(repo)?,
+        None => left_behind(vcs, repo, &view)?,
     };
     let left = match &behind {
         LeftBehind::At(left) => Some(left.clone()),
@@ -8664,15 +8697,23 @@ pub fn read_drift(vcs: &dyn crate::vcs::Vcs, repo: &Path) -> Result<DriftReading
             return Err(VcsError::BranchRewritten {
                 repo: repo.to_path_buf(),
                 stood_at,
-                head: vcs.head_revision(repo)?.id().clone(),
+                head: crate::vcs::head_commit(vcs, repo)?.id().clone(),
             });
         }
     }
-    if left.is_none() && vcs.mid_operation(repo).is_none() && differs {
-        if let Some(why) = vcs.checkout_unrecorded(repo)? {
+    let attached = matches!(view.on, crate::vcs::On::Branch { tip: Some(_), .. });
+    if left.is_none() && view.stopped.is_none() && differs && attached {
+        let why = match view.standing {
+            crate::vcs::Standing::Unknown(why) => Some(why),
+            crate::vcs::Standing::Current { recorded: false } => {
+                Some(crate::vcs::Unknown::RecordLost)
+            }
+            _ => None,
+        };
+        if let Some(why) = why {
             return Err(VcsError::CheckoutUnrecorded {
                 repo: repo.to_path_buf(),
-                recording_off: (why == crate::vcs::Unrecorded::RecordingOff).then(|| {
+                recording_off: (why == crate::vcs::Unknown::RecordingOff).then(|| {
                     format!(
                         "VCS action ({}: `{}`)",
                         vcs.identity().name,
@@ -8703,7 +8744,7 @@ pub fn read_drift(vcs: &dyn crate::vcs::Vcs, repo: &Path) -> Result<DriftReading
         }
     }
     let head = match left {
-        Some(_) => Some(vcs.head_revision(repo)?.id().clone()),
+        Some(_) => Some(crate::vcs::head_commit(vcs, repo)?.id().clone()),
         None => None,
     };
     let paths = standings
@@ -8919,7 +8960,7 @@ pub fn refresh_drift(
         Err(e) => return Err(e),
     };
     if (&now.left, &now.head) != (&reading.left, &reading.head) {
-        let why = match vcs.head_revision(repo)?.id() == moved_to {
+        let why = match crate::vcs::head_commit(vcs, repo)?.id() == moved_to {
             true => LeftWhy::Changed,
             false => LeftWhy::MovedAgain,
         };
@@ -8949,7 +8990,7 @@ pub fn refresh_drift(
         ));
     }
     crate::test_pause::point("drift-write");
-    if vcs.head_revision(repo)?.id() != moved_to {
+    if crate::vcs::head_commit(vcs, repo)?.id() != moved_to {
         return Ok(left_in_place(first, LeftWhy::MovedAgain));
     }
     let declined = |write: RefreshWrite, paths: &[String]| -> Result<Option<LeftWhy>, VcsError> {
@@ -8958,7 +8999,7 @@ pub fn refresh_drift(
             RefreshWrite::Unresolved => Some(LeftWhy::Unresolved),
             RefreshWrite::Declined { vcs_said } => {
                 let after = read_drift(vcs, repo)?;
-                Some(if vcs.head_revision(repo)?.id() != moved_to {
+                Some(if crate::vcs::head_commit(vcs, repo)?.id() != moved_to {
                     LeftWhy::MovedAgain
                 } else if after.left == reading.left && paths.iter().all(|p| after.refreshes(p)) {
                     LeftWhy::Failed(vcs_said)
@@ -9322,7 +9363,7 @@ fn carry(
             return Ok(refused(said));
         }
     };
-    let conflicted = vcs.unmerged_paths(repo)?;
+    let conflicted = crate::vcs::read_view(vcs, repo).map(|view| view.unresolved_paths())?;
     let mut standing = vcs.staged_paths(repo)?;
     standing.extend(vcs.unstaged_paths(repo)?);
     let (clean, took_incoming): (Vec<String>, Vec<String>) = held
@@ -9334,7 +9375,7 @@ fn carry(
         backup,
         backup_tip,
         moved_from: back.at.clone(),
-        moved_to: vcs.head_revision(repo)?.id().clone(),
+        moved_to: crate::vcs::head_commit(vcs, repo)?.id().clone(),
         clean,
         took_incoming,
         conflicted,
@@ -9504,7 +9545,7 @@ pub fn run_check_locked(ctx: &crate::workspace::WorkspaceContext) -> anyhow::Res
                 );
             }
 
-            let actual = match vcs.head_revision(&repo_abs) {
+            let actual = match crate::vcs::head_commit(&*vcs, &repo_abs) {
                 Ok(rev) => rev,
                 Err(_) => {
                     outln!(
@@ -9966,7 +10007,10 @@ fn settle_held_drift(
             Some(home) => judging.elsewhere(home),
             None => judging,
         };
-        if vcs.unmerged_paths(repo_abs).is_ok_and(|u| !u.is_empty()) {
+        if crate::vcs::read_view(vcs, repo_abs)
+            .map(|view| view.unresolved_paths())
+            .is_ok_and(|u| !u.is_empty())
+        {
             held.refused.add(crate::diagnosis::judge_unresolved(
                 vcs,
                 location,
@@ -10014,7 +10058,9 @@ fn drift_findings_standing(
         .merged
         .iter()
         .map(|at| {
-            let conflicted = vcs.unmerged_paths(at).is_ok_and(|u| !u.is_empty());
+            let conflicted = crate::vcs::read_view(vcs, at)
+                .map(|view| view.unresolved_paths())
+                .is_ok_and(|u| !u.is_empty());
             (
                 at.clone(),
                 read_drift(vcs, at)
@@ -11461,7 +11507,7 @@ fn load_doctor_world(
                 continue;
             }
         };
-        match vcs.head_revision(&abs) {
+        match crate::vcs::named_head(&*vcs, &abs) {
             Ok(rev) => {
                 head_revisions.insert(repo_path.clone(), rev);
             }
@@ -11747,7 +11793,7 @@ struct ReportLine {
 /// an operation of its own: its HEAD and edits are that operation's until it
 /// ends.
 fn stopped_in_recorded_operation(vcs: &dyn crate::vcs::Vcs, dir: &Path) -> bool {
-    vcs.mid_operation(dir).is_some()
+    crate::vcs::mid_operation(vcs, dir).is_some()
         && crate::workspace::WorkspaceContext::resolve_unbound(dir)
             .ok()
             .is_some_and(|ctx| {

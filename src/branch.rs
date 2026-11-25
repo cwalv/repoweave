@@ -17,7 +17,7 @@ use crate::records::{
 };
 use crate::refusal::{refusal, RefusalKind};
 use crate::vcs::{
-    project_vcs, short_revision, vcs_for, HeadObservation, LocalRefName, RawRefName, RemoteHandle,
+    project_vcs, short_revision, vcs_for, LocalRefName, RawRefName, RemoteHandle,
     ResolvedRevisionId, Upstream, Vcs,
 };
 use crate::workspace::{project_rel_path, WorkspaceContext};
@@ -61,12 +61,10 @@ pub(crate) fn named(
 }
 
 pub(crate) fn checked_out(vcs: &dyn Vcs, dir: &Path) -> anyhow::Result<Option<String>> {
-    Ok(match vcs.observe_head(dir)? {
-        HeadObservation::Attached { name } | HeadObservation::Unborn { name } => {
-            Some(name.as_str().to_owned())
-        }
-        HeadObservation::Detached { .. } => None,
-    })
+    Ok(crate::vcs::read_view(vcs, dir)?
+        .on
+        .branch()
+        .map(|name| name.as_str().to_owned()))
 }
 
 fn writer_text(store: &Store<'_>, branch: &BranchName) -> anyhow::Result<String> {
@@ -805,7 +803,7 @@ fn branch_off_declared(
             .create_branch_and_attach(&repo.dir, new, tip, &departure()?)?,
         (false, false) => repo.vcs.create_branch(&repo.dir, new, tip, None)?,
         (true, true) => repo.vcs.reattach_head(
-            repo.vcs.head_attachment(&repo.dir)?,
+            crate::vcs::head_attachment(&*repo.vcs, &repo.dir)?,
             &LocalRefName::of_branch(new),
             &departure()?,
         )?,

@@ -388,8 +388,7 @@ fn resolve(
 ) -> anyhow::Result<Pushed> {
     let (project, workweave_dir) = crate::lock::scope(ctx)?;
     let dir = project_dir(ctx.active_path(), &project);
-    let attachment = pvcs
-        .head_attachment(&dir)
+    let attachment = crate::vcs::head_attachment(pvcs, &dir)
         .with_context(|| format!("failed to read current branch for {project}"))?;
     let current = match &attachment {
         HeadAttachment::Attached(attached) => attached.to_string(),

@@ -2,8 +2,9 @@
 //!
 //! A handle remembers paths, never anything read through them.
 
-use super::{CommitId, History, Spelled, ToolReadiness, VcsError};
+use super::{CheckoutView, CommitId, History, Spelled, ToolReadiness, VcsError};
 use crate::path_spelling::CanonicalPath;
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -58,6 +59,11 @@ pub trait StoreOps: Send + Sync + std::fmt::Debug {
     fn home(&self) -> Result<Option<&Path>, VcsError>;
 
     fn history(&self) -> &dyn History;
+
+    /// The names display text shows for each of `at`, where the store has
+    /// one: a commit with none is absent. Of several names on one commit, a
+    /// name shaped like a release wins. Read when asked, never kept.
+    fn display_names(&self, at: &[CommitId]) -> Result<BTreeMap<CommitId, String>, VcsError>;
 }
 
 /// One working copy of a store.
@@ -79,6 +85,9 @@ pub trait CheckoutOps: Send + Sync + std::fmt::Debug {
     /// Refuses [`VcsError::AmbiguousRevision`] where the spelling names
     /// different commits by different meanings, naming each.
     fn resolve(&self, spelled: &Spelled) -> Result<Option<CommitId>, VcsError>;
+
+    /// What the checkout holds now.
+    fn view(&self) -> Result<CheckoutView, VcsError>;
 }
 
 pub type Store = Arc<dyn StoreOps>;

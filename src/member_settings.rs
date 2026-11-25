@@ -86,8 +86,8 @@ pub fn run_set_role(
     let member = ctx.active_path().join(repo_path.as_path());
     let checked_out = !member.is_symlink() && vcs.open(&member).is_ok();
     if role == Role::Reference && checked_out {
-        let dirty = vcs
-            .tracked_dirty_file_names(&member)
+        let dirty = crate::vcs::read_view(&*vcs, &member)
+            .map(|view| view.tracked_paths())
             .with_context(|| format!("failed to read the status of '{repo_path}'"))?;
         if let Some(judging) = (!dirty.is_empty())
             .then(|| crate::diagnosis::dirty_beside_drift(vcs.as_ref(), &repo_path, &member, dirty))

@@ -107,7 +107,7 @@ repository can be asked without naming git's mechanism.
    It is byte-exact, and it is the verifier: every placed file is checked with
    it. Git: hash each candidate with `hash-object --no-filters` and compare the
    index's blob — exact because an identity exists only where the checkout is
-   the blob's bytes. `Vcs::tracked_dirty_file_names` cannot do this job: git
+   the blob's bytes. A checkout view's edits cannot do this job: git
    compares after normalizing line endings, so a CRLF file placed in a
    `text=auto` path reads as clean, and after `read-tree` the index records no
    size, so `update-index --refresh` falls through to that normalizing compare

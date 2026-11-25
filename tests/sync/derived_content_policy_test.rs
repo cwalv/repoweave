@@ -131,7 +131,7 @@ fn keeping_the_target_side_resolves_a_declared_path_without_stopping() {
         "the target side's version must be the one left standing"
     );
     assert!(
-        git_vcs().mid_operation(p).is_none(),
+        repoweave::vcs::mid_operation(&*git_vcs(), p).is_none(),
         "nothing may be left in flight: the resolution is mechanical, not something to finish"
     );
     // The replayed commit had nothing left to record once its only change
@@ -161,7 +161,7 @@ fn the_same_replay_without_the_policy_stops_on_the_same_path() {
         "expected the ordinary textual-merge conflict, got {err:?}"
     );
     assert_eq!(
-        git_vcs().mid_operation(p),
+        repoweave::vcs::mid_operation(&*git_vcs(), p),
         Some(MidOperation::Conflict(ConflictOp::Rebase)),
         "an unresolved conflict must leave the repo where the operator can act on it"
     );
@@ -262,7 +262,7 @@ fn a_resumed_replay_resolves_the_declared_path_it_reaches() {
         "the operator's own resolution must be what lands"
     );
     assert!(
-        git_vcs().mid_operation(p).is_none(),
+        repoweave::vcs::mid_operation(&*git_vcs(), p).is_none(),
         "the replay must have run to completion"
     );
 }

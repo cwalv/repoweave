@@ -154,7 +154,7 @@ pub fn settle_moved(
     let role = role_held(member, role);
     let files = match from {
         Some(from) => {
-            let to = vcs.head_revision(member)?;
+            let to = crate::vcs::head_commit(vcs, member)?;
             if *from == to {
                 None
             } else {

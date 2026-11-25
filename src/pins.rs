@@ -186,7 +186,9 @@ fn listing(commits: &[CommitSummary]) -> Vec<String> {
 /// The tip of the branch the checkout is on at the remote it publishes to, as
 /// last fetched.
 fn push_branch_tip(vcs: &dyn Vcs, dir: &Path) -> Option<ResolvedRevisionId> {
-    let crate::vcs::HeadAttachment::Attached(attached) = vcs.head_attachment(dir).ok()? else {
+    let crate::vcs::HeadAttachment::Attached(attached) =
+        crate::vcs::head_attachment(vcs, dir).ok()?
+    else {
         return None;
     };
     let target = vcs.push_target(&attached, None).ok()??;
@@ -447,8 +449,7 @@ pub(crate) fn off_remote(
                 }
             }
             Holding::Declared => {
-                let reached_by_head = vcs
-                    .head_revision(dir)
+                let reached_by_head = crate::vcs::head_commit(vcs, dir)
                     .ok()
                     .and_then(|head| {
                         vcs.open_store(dir)

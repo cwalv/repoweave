@@ -92,7 +92,7 @@ pub(crate) fn judge_relink(
     verb: &'static str,
     refusals: &mut Report,
 ) -> anyhow::Result<Relinking> {
-    let HeadAttachment::Attached(attached) = vcs.head_attachment(dir)? else {
+    let HeadAttachment::Attached(attached) = crate::vcs::head_attachment(vcs, dir)? else {
         return Ok(Relinking::Stays);
     };
     judge_relink_of(
