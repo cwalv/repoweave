@@ -43,6 +43,7 @@ mod pick;
 mod records;
 mod replay;
 mod restore_backup;
+mod restore;
 #[cfg(test)]
 mod restore_plan_tests;
 mod rwv_ref;

@@ -20,8 +20,9 @@ mod backup_read;
 mod bring;
 mod handle;
 mod history;
-mod reach;
 mod integrate;
+mod reach;
+mod restore;
 mod store_view;
 #[cfg(test)]
 pub(crate) mod testing;
@@ -39,12 +40,16 @@ pub use bring::{
 };
 pub use handle::{Checkout, CheckoutOps, Identity, Store, StoreId, StoreOps};
 pub use history::{Annotation, CommitInfo, History, Range, Relation, Spelled, SpelledBy};
+pub use integrate::{
+    Authorship, Conclude, Integrated, Integration, MergeOrder, Merged, MessageFrom, NewCommit,
+    Resumed, Rewrites, TreeFrom, VcsStop,
+};
 pub use reach::{
     held_by_no_remote, reached_by_no_branch, reached_by_remote, refs_unreachable_from,
     stray_commits, summaries, unpushed_on,
 };
-pub use integrate::{
-    Conclude, Integrated, Integration, MergeOrder, Merged, Resumed, Rewrites, VcsStop,
+pub use restore::{
+    LineOutcome, RestoreConsent, RestoreLine, RestorePlan, RestoreTarget, RestoreWhat, Restored,
 };
 pub use store_view::{
     create_branch, destroy, retake_in_from, BranchFacts, BranchMove, Effect, Expect, Kept,

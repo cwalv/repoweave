@@ -1,0 +1,114 @@
+//! Abort's write: every checkout and branch an operation moved, put back
+//! to the savepoint it filed, keeping first whatever that discards.
+
+use super::{
+    BackupWitness, BusyBy, Checkout, CheckoutView, CommitId, Effect, Operation, RawRefName,
+    RecordKey, StoppedKind,
+};
+use crate::op_state::SavepointKey;
+use std::path::PathBuf;
+
+/// One thing abort puts back, with what the operation's journal and records
+/// say it wrote there.
+#[derive(Debug, Clone)]
+pub struct RestoreTarget {
+    pub what: RestoreWhat,
+    /// Every tip the journal's intents and the records name as this
+    /// operation's: a target standing at one of them is the operation's to
+    /// move back, at any other it is foreign.
+    pub wrote: Vec<CommitId>,
+    /// A stop standing here is the operation's own when its record key is
+    /// this one; only such a stop is cancelled.
+    pub own_stop: Option<RecordKey>,
+}
+
+#[derive(Debug, Clone)]
+pub enum RestoreWhat {
+    Checkout {
+        checkout: Checkout,
+        seen: CheckoutView,
+    },
+    Branch(RawRefName),
+}
+
+/// What restoring each target would do, read without writing. Only
+/// [`StoreOps::plan_restore`](super::StoreOps::plan_restore) makes one.
+#[derive(Debug, Clone)]
+pub struct RestorePlan {
+    pub(crate) key: SavepointKey,
+    pub lines: Vec<(RestoreWhat, RestoreLine)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RestoreLine {
+    /// At its savepoint already.
+    Untouched,
+    NoSavepoint,
+    CheckoutGone,
+    /// At a tip the operation wrote: moved back, the tip it leaves kept.
+    MoveBack {
+        from: CommitId,
+        to: CommitId,
+    },
+    /// On another branch, or detached where it was attached or the reverse:
+    /// put back where the savepoint was taken, the branch it leaves
+    /// unmoved; `then` is that checkout's own line.
+    SwitchBack {
+        off: Option<RawRefName>,
+        then: Box<RestoreLine>,
+    },
+    /// The operation's own stop: the operation's tip and edits kept, then
+    /// the VCS's cancel; `then` is the line of where it returns.
+    Cancel {
+        stopped: StoppedKind,
+        then: Box<RestoreLine>,
+    },
+    /// A stop that is not the operation's: left as it is.
+    LeaveStopped {
+        stopped: StoppedKind,
+    },
+    /// At a tip neither the savepoint nor the operation names: left.
+    Foreign {
+        at: Option<CommitId>,
+    },
+    /// Off the branch its savepoint names, which is gone or held by another
+    /// checkout: left.
+    CannotSwitchBack {
+        branch: RawRefName,
+        held_at: Vec<PathBuf>,
+    },
+    /// An rwv write there was cut short: `recover` first.
+    Interrupted {
+        operation: Operation,
+    },
+    /// A live call or the VCS holds it: abort refuses this target.
+    Busy(BusyBy),
+}
+
+/// What abort may destroy beyond the plan's own lines.
+#[derive(Debug, Clone, Default)]
+pub struct RestoreConsent {
+    /// Checkouts whose stop, not the operation's own, the operator gave up
+    /// by name: cancelled as an own stop is.
+    pub cancel_stopped: Vec<PathBuf>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Restored {
+    pub lines: Vec<(RestoreWhat, LineOutcome)>,
+    /// Each restored checkout's view after.
+    pub views: Vec<(PathBuf, CheckoutView)>,
+    pub effect: Effect,
+    pub kept: Vec<BackupWitness>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LineOutcome {
+    /// Carried out as planned.
+    Done(RestoreLine),
+    /// The target no longer held what its line expected: nothing written.
+    Changed { now: Option<CommitId> },
+    /// The VCS refused its own cancel, saying `why`; what was kept first is
+    /// in `kept`.
+    CancelRefused { why: String },
+}

@@ -171,20 +171,31 @@ pub trait StoreOps: Send + Sync + std::fmt::Debug {
     /// Remove what stands under `key`.
     fn release(&self, key: &RecordKey) -> Result<Effect, VcsError>;
 
-    /// A commit of `tree` with `parents`, `message` and `notes`, moving no
-    /// ref: a branch takes it by [`StoreOps::move_branch`].
-    fn commit_tree(
+    /// What restoring each target to its savepoint under `key` would do,
+    /// read without writing.
+    fn plan_restore(
         &self,
-        tree: &crate::vcs::TreeId,
-        parents: &[CommitId],
-        message: &str,
-        notes: &[Annotation],
-    ) -> Result<CommitId, VcsError>;
+        key: &SavepointKey,
+        targets: Vec<crate::vcs::RestoreTarget>,
+    ) -> Result<crate::vcs::RestorePlan, VcsError>;
+
+    /// Carry out `plan`: each target re-read, written only where it still
+    /// holds what its line expects, under its checkout's bracket, keeping
+    /// first whatever a line discards.
+    fn restore(
+        &self,
+        plan: crate::vcs::RestorePlan,
+        consent: &crate::vcs::RestoreConsent,
+    ) -> Result<crate::vcs::Restored, VcsError>;
+
+    /// Write `commit`, moving no ref: a branch takes it by
+    /// [`StoreOps::move_branch`] or a bring.
+    fn write_commit(&self, commit: crate::vcs::NewCommit<'_>) -> Result<CommitId, VcsError>;
 
     /// Compose a rewrite core made of an integration's result into the
     /// record under `key`: each `(was, now)` replaces a commit the record
-    /// names as written, and `tip` becomes the result's tip. Refuses a
-    /// `was` the record does not name.
+    /// names as an image or as written, and `tip` becomes the result's tip.
+    /// Refuses a `was` the record does not name.
     fn compose_rewrites(
         &self,
         key: &RecordKey,

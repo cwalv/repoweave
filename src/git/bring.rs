@@ -290,6 +290,7 @@ pub(super) fn plan(at: At<'_>, seen: &CheckoutView, to: BringTo) -> Result<Bring
     }
     startable(dir, seen)?;
     match &to {
+        BringTo::Rewritten { .. } => super::integrate::plan_rewritten(at, seen, to),
         BringTo::BranchTip { edits } => plan_branch_tip(dir, seen, to.clone(), *edits),
         BringTo::Advance { to: target } => {
             let On::Branch { tip: Some(tip), .. } = &seen.on else {
@@ -506,6 +507,7 @@ pub(super) fn bring(
             edits: EditsPolicy::Carry,
         } => return bring_carry(at, plan),
         BringTo::TakeFilesAsEdits => return take_files_as_edits(at, plan),
+        BringTo::Rewritten { .. } => return super::integrate::bring_rewritten(at, plan, key),
         BringTo::BranchTip {
             edits: EditsPolicy::SetAside,
         } => {}
@@ -605,7 +607,7 @@ pub(super) fn bring(
             },
         ),
         BringTo::Detach { at, .. } => (Operation::Detach, Intent::Detach { at: at.clone() }),
-        BringTo::TakeFilesAsEdits => unreachable!("handled above"),
+        BringTo::TakeFilesAsEdits | BringTo::Rewritten { .. } => unreachable!("handled above"),
     };
     let files = match operation {
         Operation::BringUp => residue_files(dir, &s, &plan.writes)?,

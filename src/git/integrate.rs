@@ -972,24 +972,33 @@ pub(super) fn finished_outside(dir: &Path) -> Result<Option<Outcome>, VcsError> 
     }
 }
 
-pub(super) fn commit_tree(
+pub(super) fn write_commit(
     run_in: &Path,
-    tree: &crate::vcs::TreeId,
-    parents: &[CommitId],
-    message: &str,
-    notes: &[Annotation],
+    commit: crate::vcs::NewCommit<'_>,
 ) -> Result<CommitId, VcsError> {
-    let message = super::with_trailers(message, notes);
-    let mut args = vec!["commit-tree".to_owned(), tree.as_str().to_owned()];
-    for p in parents {
-        args.extend(["-p".to_owned(), p.as_str().to_owned()]);
-    }
-    args.extend(["-m".to_owned(), message]);
-    let id = GitVcs::run_trimmed(args.iter().map(String::as_str).collect::<Vec<_>>(), run_in)?;
-    CommitId::parse(&id).map_err(|_| VcsError::Unreadable {
-        repo: run_in.to_path_buf(),
-        detail: format!("commit-tree printed {id}"),
-    })
+    let _ = (run_in, commit);
+    todo!("write_commit")
+}
+
+/// The plan of `BringTo::Rewritten`.
+pub(super) fn plan_rewritten(
+    at: At<'_>,
+    seen: &CheckoutView,
+    to: crate::vcs::BringTo,
+) -> Result<crate::vcs::BringPlan, VcsError> {
+    let _ = (at, seen, to);
+    todo!("plan a rewritten bring")
+}
+
+/// `bring(BringTo::Rewritten)`: the branch and the files to the rewrite in
+/// one bracketed step.
+pub(super) fn bring_rewritten(
+    at: At<'_>,
+    plan: crate::vcs::BringPlan,
+    key: Option<&RecordKey>,
+) -> Result<crate::vcs::Brought, VcsError> {
+    let _ = (at, plan, key);
+    todo!("bring a rewritten tip")
 }
 
 pub(super) fn compose_rewrites(
@@ -1007,7 +1016,12 @@ pub(super) fn compose_rewrites(
         return Err(refused(run_in, Why::Moved, None));
     };
     for (was, now) in rewrites {
-        if !held.written.contains(was) {
+        let named = held.written.contains(was)
+            || held
+                .map
+                .iter()
+                .any(|(_, image)| image.as_ref() == Some(was));
+        if !named {
             return Err(refused(run_in, Why::Moved, None));
         }
         for w in held.written.iter_mut().filter(|w| *w == was) {

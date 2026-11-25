@@ -26,6 +26,10 @@ pub enum BringTo {
     /// Record that the files stand on the tip, so every difference reads as
     /// an edit.
     TakeFilesAsEdits,
+    /// The branch the checkout is on, moved to `to`, a rewrite of its tip
+    /// that the record under `key` names, with the files brought along in
+    /// the same step.
+    Rewritten { to: CommitId, key: super::RecordKey },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

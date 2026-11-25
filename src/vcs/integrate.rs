@@ -129,6 +129,44 @@ pub struct VcsStop {
     pub cut_short: bool,
 }
 
+/// A commit to write with no checkout: what its tree, message and authorship
+/// are made from.
+#[derive(Debug, Clone)]
+pub struct NewCommit<'a> {
+    pub tree: TreeFrom<'a>,
+    pub parents: Vec<CommitId>,
+    pub message: MessageFrom<'a>,
+    pub authorship: Authorship,
+}
+
+#[derive(Debug, Clone)]
+pub enum TreeFrom<'a> {
+    Tree(super::TreeId),
+    /// The tree of `of`, with each path in `changes` replaced or removed.
+    Changed {
+        of: CommitId,
+        changes: &'a [super::FileChange],
+    },
+}
+
+#[derive(Debug, Clone)]
+pub enum MessageFrom<'a> {
+    New(String),
+    /// The message of `of`, its annotations under `key` replaced by `notes`.
+    Like {
+        of: CommitId,
+        key: &'a str,
+        notes: &'a [Annotation],
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Authorship {
+    Now,
+    /// The author and date of this commit.
+    Of(CommitId),
+}
+
 /// A merge of two commits read from their objects alone, written into no
 /// checkout.
 #[derive(Debug, Clone, PartialEq, Eq)]

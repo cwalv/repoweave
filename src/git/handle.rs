@@ -175,14 +175,27 @@ impl StoreOps for GitStore {
         super::bring::release(&self.run_in(), key)
     }
 
-    fn commit_tree(
+    fn plan_restore(
         &self,
-        tree: &crate::vcs::TreeId,
-        parents: &[crate::vcs::CommitId],
-        message: &str,
-        notes: &[crate::vcs::Annotation],
+        key: &SavepointKey,
+        targets: Vec<crate::vcs::RestoreTarget>,
+    ) -> Result<crate::vcs::RestorePlan, VcsError> {
+        super::restore::plan(&self.run_in(), key, targets)
+    }
+
+    fn restore(
+        &self,
+        plan: crate::vcs::RestorePlan,
+        consent: &crate::vcs::RestoreConsent,
+    ) -> Result<crate::vcs::Restored, VcsError> {
+        super::restore::restore(&self.run_in(), plan, consent)
+    }
+
+    fn write_commit(
+        &self,
+        commit: crate::vcs::NewCommit<'_>,
     ) -> Result<crate::vcs::CommitId, VcsError> {
-        super::integrate::commit_tree(&self.run_in(), tree, parents, message, notes)
+        super::integrate::write_commit(&self.run_in(), commit)
     }
 
     fn compose_rewrites(

@@ -412,14 +412,24 @@ impl crate::vcs::StoreOps for FakeStore {
         unsupported("release")
     }
 
-    fn commit_tree(
+    fn plan_restore(
         &self,
-        _tree: &crate::vcs::TreeId,
-        _parents: &[CommitId],
-        _message: &str,
-        _notes: &[crate::vcs::Annotation],
-    ) -> Result<CommitId, VcsError> {
-        unsupported("commit_tree")
+        _key: &SavepointKey,
+        _targets: Vec<crate::vcs::RestoreTarget>,
+    ) -> Result<crate::vcs::RestorePlan, VcsError> {
+        unsupported("plan_restore")
+    }
+
+    fn restore(
+        &self,
+        _plan: crate::vcs::RestorePlan,
+        _consent: &crate::vcs::RestoreConsent,
+    ) -> Result<crate::vcs::Restored, VcsError> {
+        unsupported("restore")
+    }
+
+    fn write_commit(&self, _commit: crate::vcs::NewCommit<'_>) -> Result<CommitId, VcsError> {
+        unsupported("write_commit")
     }
 
     fn compose_rewrites(
