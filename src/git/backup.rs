@@ -18,6 +18,7 @@ const DETACHED_HEAD: &str = "HEAD";
 const REBASED_PREFIX: &str = "rebased-";
 const SUPERSEDED_PREFIX: &str = "superseded-";
 const SET_ASIDE_PREFIX: &str = "set-aside-";
+const KEPT_BEFORE_RESTORE_PREFIX: &str = "kept-before-restore-";
 const ABORTED_SLOT: &str = "aborted";
 const ABORTED_WORKING_COPY_SLOT: &str = "aborted-working-copy";
 const EDITS_MESSAGE: &str = "rwv backup of uncommitted edits";
@@ -38,6 +39,7 @@ fn id_text(mark: Option<BackupMark>, hex: &str) -> String {
         Some(BackupMark::Rebased) => format!("{REBASED_PREFIX}{hex}"),
         Some(BackupMark::Superseded) => format!("{SUPERSEDED_PREFIX}{hex}"),
         Some(BackupMark::SetAside) => format!("{SET_ASIDE_PREFIX}{hex}"),
+        Some(BackupMark::KeptBeforeRestore) => format!("{KEPT_BEFORE_RESTORE_PREFIX}{hex}"),
         Some(BackupMark::Aborted) => ABORTED_SLOT.to_owned(),
         Some(BackupMark::AbortedWorkingCopy) => ABORTED_WORKING_COPY_SLOT.to_owned(),
     }
@@ -48,6 +50,15 @@ fn slot(mark: Option<BackupMark>) -> bool {
         mark,
         Some(BackupMark::Aborted | BackupMark::AbortedWorkingCopy)
     )
+}
+
+/// The mark a backup's name carries.
+pub(super) fn mark_of_name(name: &BackupName) -> Option<BackupMark> {
+    let (_, id) = name
+        .as_str()
+        .rsplit_once('/')
+        .unwrap_or(("", name.as_str()));
+    mark_of(id)
 }
 
 fn mark_of(id: &str) -> Option<BackupMark> {
@@ -61,6 +72,8 @@ fn mark_of(id: &str) -> Option<BackupMark> {
         Some(BackupMark::Superseded)
     } else if id.starts_with(SET_ASIDE_PREFIX) {
         Some(BackupMark::SetAside)
+    } else if id.starts_with(KEPT_BEFORE_RESTORE_PREFIX) {
+        Some(BackupMark::KeptBeforeRestore)
     } else {
         None
     }

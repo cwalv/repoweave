@@ -1439,6 +1439,7 @@ pub(super) fn recover(
                 tree,
                 message,
             } => resolve_commit(at, bracket, &marker, &parent, &tree, &message),
+            Intent::RestoreBackup { .. } => super::restore_backup::resolve(at, bracket, &marker),
         },
     }
 }
@@ -1969,20 +1970,23 @@ fn checkout_record(dir: &Path, id: crate::vcs::RecordId) -> Result<Option<OpReco
         return Ok(None);
     }
     let done = match &record.body {
-        super::checkout_record::RecordBody::SetAside { backup, stands_on } => Outcome::Brought {
-            stands_on: stands_on.clone(),
-            wrote: Vec::new(),
-            edits: EditsOutcome::SetAside {
-                backup: BackupName::new(backup.as_str()),
-            },
-        },
+        super::checkout_record::RecordBody::SetAside { backup, stands_on } => {
+            Some(Outcome::Brought {
+                stands_on: stands_on.clone(),
+                wrote: Vec::new(),
+                edits: EditsOutcome::SetAside {
+                    backup: BackupName::new(backup.as_str()),
+                },
+            })
+        }
+        super::checkout_record::RecordBody::RestoredBackup { .. } => None,
     };
     Ok(Some(OpRecord {
         key: RecordKey::Checkout {
             dir: dir.to_path_buf(),
             id,
         },
-        done: record.stop.is_none().then_some(done),
+        done: done.filter(|_| record.stop.is_none()),
         stop: record
             .stop
             .as_ref()

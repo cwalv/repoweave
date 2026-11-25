@@ -15,12 +15,14 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::add_remove::find_project;
+use crate::cli::consent::DroppingKeptVersionsConsent;
 use crate::diagnosis::State;
 use crate::manifest::{Manifest, ProjectName, RepoOperand, RepoPath};
 use crate::parallel::OutputMode;
 use crate::pins::{live_pins, LivePin};
 use crate::vcs::{
-    project_vcs, vcs_for, Backup, BackupMark, CommitId, ListedBackup, RemoteTracking, Vcs, VcsError,
+    project_vcs, vcs_for, Backup, BackupHeld, BackupKept, BackupMark, BackupWitness, CommitId,
+    DestroyProof, HeldState, ListedBackup, Operation, RemoteTracking, Vcs, VcsError,
 };
 use crate::workspace::{project_dir, WorkspaceContext};
 
@@ -321,11 +323,66 @@ fn apply_pin_rule(
     ))
 }
 
-fn drop_backups(repo: &BackupRepo, dropping: &[&Backup]) -> anyhow::Result<()> {
-    for backup in dropping {
-        repo.vcs
-            .open_store(&repo.dir)
-            .and_then(|store| store.drop_backup(backup))
+/// A backup a listing of `dir` read just now, as the witness a drop takes.
+fn witness(
+    vcs: &dyn Vcs,
+    dir: &std::path::Path,
+    backup: &Backup,
+) -> Result<BackupWitness, VcsError> {
+    Ok(BackupWitness::listed(
+        vcs.open_store(dir)?.id().clone(),
+        backup.clone(),
+    ))
+}
+
+/// Drop `backup` of `dir` on the proof `prove` mints from its witness.
+pub(crate) fn drop_proved(
+    vcs: &dyn Vcs,
+    dir: &std::path::Path,
+    backup: &Backup,
+    prove: impl FnOnce(BackupWitness) -> Result<Result<DestroyProof, BackupKept>, VcsError>,
+) -> Result<Result<(), BackupKept>, VcsError> {
+    match prove(witness(vcs, dir, backup)?)? {
+        Ok(proof) => crate::vcs::destroy(vcs, proof).map(|_| Ok(())),
+        Err(kept) => Ok(Err(kept)),
+    }
+}
+
+/// What a checkout naming a backup is doing with it, and the step that
+/// frees it.
+fn held_by(operand: &RepoOperand, name: &str, held: &BackupHeld) -> String {
+    let at = held.by.display();
+    match &held.state {
+        HeldState::Interrupted(Operation::RestoreBackup) => format!(
+            "a restore of backup {name} was cut short in {at}; run the same \
+             `rwv backup restore` there again to finish it"
+        ),
+        HeldState::Interrupted(op) => format!(
+            "{} was cut short in {at} and names backup {name}; finish it, or walk away \
+             from it with `rwv backup restore {operand} {name} --whole` there",
+            crate::wire_token::wire_token(op)
+        ),
+        HeldState::Stopped(_) => format!(
+            "a stop in {at} waits on backup {name}; clear what it waits on and finish \
+             it, or walk away from it with `rwv backup restore {operand} {name} --whole` there"
+        ),
+    }
+}
+
+fn kept_line(operand: &RepoOperand, name: &str, kept: &BackupKept) -> Option<String> {
+    match kept {
+        BackupKept::Held(held) => Some(held_by(operand, name, held)),
+        BackupKept::SoleHome => Some(format!(
+            "backup {name} is the only home of versions rwv kept for you (see them with \
+             `rwv backup show {operand} {name}`)"
+        )),
+        BackupKept::NotRedundant | BackupKept::NotRebased | BackupKept::Gone => None,
+    }
+}
+
+fn drop_backups(repo: &BackupRepo, dropping: Vec<(&Backup, DestroyProof)>) -> anyhow::Result<()> {
+    for (backup, proof) in dropping {
+        crate::vcs::destroy(repo.vcs.as_ref(), proof)
             .with_context(|| format!("{}: could not drop {}", repo.operand, backup.name))?;
         outln!(
             "dropped {}: {} (held {})",
@@ -352,10 +409,13 @@ pub enum Dropping {
 }
 
 /// `rwv backup drop <repo> <name>...` and `rwv backup drop <repo> --all`.
+/// A backup a checkout names is never dropped; one that is the only home of
+/// a version rwv kept is dropped only under `kept_versions`.
 pub fn run_drop(
     ctx: &WorkspaceContext,
     repo: &RepoOperand,
     dropping: &Dropping,
+    kept_versions: Option<DroppingKeptVersionsConsent>,
 ) -> anyhow::Result<()> {
     let (project, _) = repos_of_project(ctx)?;
     let target = repo_named(ctx, &project, repo)?;
@@ -383,17 +443,41 @@ pub fn run_drop(
     if chosen.is_empty() {
         return Ok(());
     }
+    let mut proved = Vec::new();
+    let mut refused = Vec::new();
+    for backup in &chosen {
+        let w = witness(target.vcs.as_ref(), &target.dir, backup)?;
+        match DestroyProof::named_backup(target.vcs.as_ref(), &target.dir, w, kept_versions)? {
+            Ok(proof) => proved.push((*backup, proof)),
+            Err(kept) => refused.extend(kept_line(&target.operand, backup.name.as_str(), &kept)),
+        }
+    }
+    if !refused.is_empty() {
+        let sole = chosen.len() > proved.len() && kept_versions.is_none();
+        return Err(crate::untokened!(
+            Owed,
+            "{}: dropped nothing:\n  {}{}",
+            target.operand,
+            refused.join("\n  "),
+            if sole {
+                "\na backup that is the only home of kept versions drops only under \
+                 --dropping-kept-versions"
+            } else {
+                ""
+            }
+        ));
+    }
     let pins = live_pins(ctx.primary_path())?;
     let refusal = apply_pin_rule(&target, &chosen, &pins)?;
     refuse_if_any(refusal.into_iter().collect())?;
-    drop_backups(&target, &chosen)
+    drop_backups(&target, proved)
 }
 
 /// `rwv backup prune`: after a pruning fetch, every redundant backup of every
 /// repo.
 pub fn run_prune(ctx: &WorkspaceContext) -> anyhow::Result<()> {
     let (_, repos) = repos_of_project(ctx)?;
-    let mut judged: Vec<(&BackupRepo, Vec<ListedBackup>)> = Vec::new();
+    let mut judged: Vec<(&BackupRepo, Vec<ListedBackup>, RemoteTracking)> = Vec::new();
     let mut taken = crate::diagnosis::Report::default();
     let mut planned = Vec::with_capacity(repos.len());
     for repo in &repos {
@@ -442,23 +526,41 @@ pub fn run_prune(ctx: &WorkspaceContext) -> anyhow::Result<()> {
             .filter(ListedBackup::redundant)
             .collect();
         if !redundant.is_empty() {
-            judged.push((repo, redundant));
+            judged.push((repo, redundant, counted));
         }
     }
     if judged.is_empty() {
         outln!("nothing to prune");
         return Ok(());
     }
+    let mut proved: Vec<(&BackupRepo, Vec<(&Backup, DestroyProof)>)> = Vec::new();
+    for (repo, redundant, counted) in &judged {
+        let mut dropping = Vec::new();
+        for listed in redundant {
+            let w = witness(repo.vcs.as_ref(), &repo.dir, &listed.backup)?;
+            match DestroyProof::redundant_backup(repo.vcs.as_ref(), &repo.dir, w, *counted)? {
+                Ok(proof) => dropping.push((&listed.backup, proof)),
+                Err(kept) => {
+                    if let Some(line) = kept_line(&repo.operand, listed.backup.name.as_str(), &kept)
+                    {
+                        outln!("kept {}: {line}", repo.operand);
+                    }
+                }
+            }
+        }
+        if !dropping.is_empty() {
+            proved.push((repo, dropping));
+        }
+    }
     let pins = live_pins(ctx.primary_path())?;
     let mut refusals = Vec::new();
-    for (repo, redundant) in &judged {
-        let dropping: Vec<&Backup> = redundant.iter().map(|l| &l.backup).collect();
-        refusals.extend(apply_pin_rule(repo, &dropping, &pins)?);
+    for (repo, dropping) in &proved {
+        let backups: Vec<&Backup> = dropping.iter().map(|(b, _)| *b).collect();
+        refusals.extend(apply_pin_rule(repo, &backups, &pins)?);
     }
     refuse_if_any(refusals)?;
-    for (repo, redundant) in &judged {
-        let dropping: Vec<&Backup> = redundant.iter().map(|l| &l.backup).collect();
-        drop_backups(repo, &dropping)?;
+    for (repo, dropping) in proved {
+        drop_backups(repo, dropping)?;
     }
     Ok(())
 }
@@ -583,14 +685,17 @@ pub(crate) fn drop_rebased<'a>(
             .unwrap_or_default();
         match crate::pins::stranded_by_dropping(vcs.as_ref(), &dir, held, &[&found]) {
             Ok(stranded) if stranded.is_empty() => {
-                if let Err(e) = vcs
-                    .open_store(&dir)
-                    .and_then(|store| store.drop_backup(&found))
-                {
-                    eprintln!(
+                match drop_proved(vcs.as_ref(), &dir, &found, |w| {
+                    DestroyProof::spent_rebased_backup(vcs.as_ref(), &dir, w)
+                }) {
+                    Ok(Ok(())) => {}
+                    Ok(Err(kept)) => {
+                        eprintln!("rwv: kept the rebased backup {}: {kept:?}", found.name)
+                    }
+                    Err(e) => eprintln!(
                         "rwv: could not drop the rebased backup {}: {e:#}",
                         found.name
-                    );
+                    ),
                 }
             }
             Ok(_) => eprintln!(
@@ -626,15 +731,17 @@ pub(crate) fn drop_republished(
     for entry in listed {
         let backup = entry.backup;
         if rebased_of(&backup, branch, replaced) {
-            match vcs
-                .open_store(dir)
-                .and_then(|store| store.drop_backup(&backup))
-            {
-                Ok(_) => eprintln!(
+            match drop_proved(vcs, dir, &backup, |w| {
+                DestroyProof::spent_rebased_backup(vcs, dir, w)
+            }) {
+                Ok(Ok(())) => eprintln!(
                     "dropped the rebased backup {} (held {}): the republish replaced it",
                     backup.name,
                     replaced.short()
                 ),
+                Ok(Err(kept)) => {
+                    eprintln!("rwv: kept the rebased backup {}: {kept:?}", backup.name)
+                }
                 Err(e) => eprintln!(
                     "rwv: could not drop the rebased backup {}: {e:#}",
                     backup.name
@@ -665,15 +772,17 @@ pub(crate) fn drop_rebased_of_branch(
             continue;
         }
         match crate::pins::stranded_by_dropping(vcs, dir, held, &[&backup]) {
-            Ok(stranded) if stranded.is_empty() => match vcs
-                .open_store(dir)
-                .and_then(|store| store.drop_backup(&backup))
-            {
-                Ok(_) => eprintln!(
+            Ok(stranded) if stranded.is_empty() => match drop_proved(vcs, dir, &backup, |w| {
+                DestroyProof::spent_rebased_backup(vcs, dir, w)
+            }) {
+                Ok(Ok(())) => eprintln!(
                     "dropped the rebased backup {} (held {}): no republish can use it",
                     backup.name,
                     backup.tip.id().short()
                 ),
+                Ok(Err(kept)) => {
+                    eprintln!("rwv: kept the rebased backup {}: {kept:?}", backup.name)
+                }
                 Err(e) => eprintln!(
                     "rwv: could not drop the rebased backup {}: {e:#}",
                     backup.name

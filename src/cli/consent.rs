@@ -178,6 +178,22 @@ impl AbandonLostPinsConsent {
     }
 }
 
+/// Proof that the operator consented to `rwv backup drop` dropping a backup
+/// that is the only home of a version rwv kept for them. Minted from
+/// `--dropping-kept-versions`.
+///
+/// `Copy`: see [`DiscardUnlandedConsent`]'s doc comment.
+#[derive(Debug, Clone, Copy)]
+pub struct DroppingKeptVersionsConsent(());
+
+impl DroppingKeptVersionsConsent {
+    /// Mint from the parsed `--dropping-kept-versions` value: `Some` iff the
+    /// operator passed it.
+    pub(in crate::cli) fn from_flag(dropping: bool) -> Option<Self> {
+        dropping.then_some(Self(()))
+    }
+}
+
 /// Proof that the operator consented to `rwv doctor --fix` merging edits
 /// onto a branch's moved tip, writing the merged files over the working copy
 /// once it is kept as a backup. Minted from `--merge-edited-drift`.

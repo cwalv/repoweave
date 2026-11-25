@@ -9820,9 +9820,9 @@ fn drop_reached_rebased_backups(workspace: &Path, project: &ProjectName) {
         for listed in listed.into_iter().filter(|listed| {
             listed.redundant() && listed.backup.mark == Some(crate::vcs::BackupMark::Rebased)
         }) {
-            let _ = vcs
-                .open_store(dir)
-                .and_then(|store| store.drop_backup(&listed.backup));
+            let _ = crate::backup::drop_proved(vcs.as_ref(), dir, &listed.backup, |w| {
+                crate::vcs::DestroyProof::spent_rebased_backup(vcs.as_ref(), dir, w)
+            });
         }
     }
 }

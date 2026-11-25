@@ -3,8 +3,8 @@ use super::{git_dir_link, store_path_in, GitDirLink, GitVcs};
 use crate::op_state::SavepointKey;
 use crate::path_spelling::{printed_path, CanonicalPath};
 use crate::vcs::{
-    Backup, BackupMark, BackupSource, BackupWitness, BranchMove, CheckoutView, CommitId, Effect,
-    History, Publish, RawRefName, SavepointDrop, SavepointFiling, Spelled, StoreView, Upstream,
+    BackupMark, BackupSource, BackupWitness, BranchMove, CheckoutView, CommitId, Effect, History,
+    Publish, RawRefName, SavepointDrop, SavepointFiling, Spelled, StoreView, Upstream,
 };
 use crate::vcs::{Checkout, CheckoutOps, Store, StoreId, StoreOps, VcsError};
 use std::collections::{BTreeMap, HashMap};
@@ -120,12 +120,19 @@ impl StoreOps for GitStore {
         Ok((BackupWitness::written(self.id.clone(), entry), effect))
     }
 
-    fn drop_backup(&self, backup: &Backup) -> Result<Effect, VcsError> {
-        GitVcs::drop_backup_ref(&self.run_in(), backup)?;
-        Ok(Effect::Backup {
-            entry: backup.clone(),
-            kept: false,
-        })
+    fn drop_backup(
+        &self,
+        w: BackupWitness,
+        proof: &crate::vcs::DestroyProof,
+    ) -> Result<Effect, VcsError> {
+        super::restore_backup::drop_backup(&self.run_in(), &self.id, w, proof)
+    }
+
+    fn guard_backups(
+        &self,
+        names: &[crate::vcs::BackupName],
+    ) -> Result<Vec<crate::vcs::BackupGuard>, VcsError> {
+        super::restore_backup::guard_backups(&self.run_in(), names)
     }
 
     fn file_savepoints(
@@ -290,6 +297,28 @@ impl CheckoutOps for GitCheckout {
         how: crate::vcs::RecoverHow,
     ) -> Result<crate::vcs::Recovered, VcsError> {
         super::bring::recover(self.at()?, seen, how)
+    }
+
+    fn conflicts(&self, seen: &CheckoutView) -> Result<Vec<crate::vcs::Conflict>, VcsError> {
+        super::restore_backup::conflicts(self.at()?, seen)
+    }
+
+    fn read_backup(
+        &self,
+        seen: &CheckoutView,
+        name: &crate::vcs::BackupName,
+        read: crate::vcs::BackupRead,
+    ) -> Result<crate::vcs::BackupReading, VcsError> {
+        super::restore_backup::read_backup(self.at()?, seen, name, read)
+    }
+
+    fn restore_backup(
+        &self,
+        seen: &CheckoutView,
+        name: &crate::vcs::BackupName,
+        what: crate::vcs::BackupRestore,
+    ) -> Result<crate::vcs::RestoredBackup, VcsError> {
+        super::restore_backup::restore_backup(self.at()?, seen, name, what)
     }
 }
 

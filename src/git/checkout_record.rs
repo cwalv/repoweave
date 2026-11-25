@@ -21,7 +21,15 @@ pub(super) struct CheckoutRecord {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub(super) enum RecordBody {
-    SetAside { backup: String, stands_on: CommitId },
+    SetAside {
+        backup: String,
+        stands_on: CommitId,
+    },
+    /// A `Whole` restore set the checkout back: detached where the backup
+    /// was taken, the branch in the stop.
+    RestoredBackup {
+        backup: String,
+    },
 }
 
 /// [`Hold`] as the record stores it.

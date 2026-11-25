@@ -705,15 +705,22 @@ impl GitVcs {
         run_in: &Path,
         proof: DestroyProof,
     ) -> Result<Effect, VcsError> {
-        let branch = proof.branch().clone();
-        let tip = proof.tip().id().clone();
+        let Some(subject) = proof.branch_subject() else {
+            return Err(VcsError::CommandFailed {
+                args: vec!["update-ref".to_owned(), "-d".to_owned()],
+                repo: run_in.to_path_buf(),
+                stderr: format!("the proof is about {}, not a branch", proof.describe()),
+            });
+        };
+        let branch = subject.branch.clone();
+        let tip = subject.tip.id().clone();
         let refname = local_branch(branch.as_str());
         let refused = |stderr: String| VcsError::CommandFailed {
             args: vec!["update-ref".to_owned(), "-d".to_owned(), refname.clone()],
             repo: run_in.to_path_buf(),
             stderr,
         };
-        if proof.site() != &Site::Local || handle::open_store(proof.store())?.id() != store {
+        if subject.site != &Site::Local || handle::open_store(proof.store())?.id() != store {
             return Err(refused(format!(
                 "the proof is about {}, not this store's local branch",
                 proof.describe()
@@ -754,7 +761,14 @@ impl GitVcs {
                 (remote, r.name(), lease, refspec)
             }
             Publish::Gone(proof) => {
-                let Site::Remote(remote) = proof.site() else {
+                let Some(subject) = proof.branch_subject() else {
+                    return Err(VcsError::CommandFailed {
+                        args: vec!["push".to_owned()],
+                        repo: run_in.to_path_buf(),
+                        stderr: format!("the proof is about {}, not a branch", proof.describe()),
+                    });
+                };
+                let Site::Remote(remote) = subject.site else {
                     return Err(VcsError::CommandFailed {
                         args: vec!["push".to_owned()],
                         repo: run_in.to_path_buf(),
@@ -771,9 +785,9 @@ impl GitVcs {
                         ),
                     });
                 }
-                let branch = local_branch(proof.branch().as_str());
-                let lease = format!("--force-with-lease={branch}:{}", proof.tip().id());
-                (remote, proof.branch(), Some(lease), format!(":{branch}"))
+                let branch = local_branch(subject.branch.as_str());
+                let lease = format!("--force-with-lease={branch}:{}", subject.tip.id());
+                (remote, subject.branch, Some(lease), format!(":{branch}"))
             }
         };
         let mut args: Vec<&str> = vec!["push"];
@@ -1325,12 +1339,20 @@ mod tests {
         assert_eq!(view.kept.backups, [kept.backup().clone()]);
         let (moved, _) = store(&main).keep(&slot, &b, aborted).unwrap();
         assert_eq!(moved.backup().name, kept.backup().name);
-        assert!(store(&main).drop_backup(kept.backup()).is_err());
+        let named = |w: crate::vcs::BackupWitness| {
+            crate::vcs::DestroyProof::named_backup(&GitVcs, &main, w, None).unwrap()
+        };
+        assert_eq!(
+            named(kept.clone()).unwrap_err(),
+            crate::vcs::BackupKept::Gone
+        );
+        let proof = named(moved.clone()).unwrap();
+        assert!(store(&main).drop_backup(kept.clone(), &proof).is_err());
         assert_eq!(
             GitVcs::store_view(&main).unwrap().kept.backups,
             [moved.backup().clone()]
         );
-        let dropped = store(&main).drop_backup(moved.backup()).unwrap();
+        let dropped = store(&main).drop_backup(moved.clone(), &proof).unwrap();
         view.apply(&dropped);
         assert_eq!(view.kept.backups, []);
         assert_eq!(GitVcs::store_view(&main).unwrap().kept.backups, []);

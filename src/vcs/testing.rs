@@ -287,27 +287,28 @@ impl crate::vcs::StoreOps for FakeStore {
             unsupported("move_branch to a tip")
         };
         self.state.enter(VcsCall::DeleteBranch)?;
-        let key = FakeState::key(proof.store(), proof.branch());
+        let subject = proof.branch_subject().expect("a branch's proof");
+        let key = FakeState::key(proof.store(), subject.branch);
         let mut branches = self.state.branches.lock().unwrap();
-        let expected = proof.tip().id();
+        let expected = subject.tip.id();
         match branches.get(&key) {
             Some(tip) if tip.id() != expected => Err(VcsError::CommandFailed {
                 args: vec![
                     "delete".to_owned(),
-                    format!("refs/heads/{}", proof.branch()),
+                    format!("refs/heads/{}", subject.branch),
                     expected.to_string(),
                 ],
                 repo: proof.store().to_path_buf(),
                 stderr: format!(
                     "cannot lock ref 'refs/heads/{}': is at {} but expected {expected}",
-                    proof.branch(),
+                    subject.branch,
                     tip.id()
                 ),
             }),
             _ => {
                 branches.remove(&key);
                 Ok(crate::vcs::Effect::Branch {
-                    name: proof.branch().clone(),
+                    name: subject.branch.clone(),
                     from: Some(expected.clone()),
                     to: None,
                 })
@@ -342,8 +343,19 @@ impl crate::vcs::StoreOps for FakeStore {
         unsupported("keep")
     }
 
-    fn drop_backup(&self, _backup: &Backup) -> Result<crate::vcs::Effect, VcsError> {
+    fn drop_backup(
+        &self,
+        _w: crate::vcs::BackupWitness,
+        _proof: &crate::vcs::DestroyProof,
+    ) -> Result<crate::vcs::Effect, VcsError> {
         unsupported("drop_backup")
+    }
+
+    fn guard_backups(
+        &self,
+        _names: &[crate::vcs::BackupName],
+    ) -> Result<Vec<crate::vcs::BackupGuard>, VcsError> {
+        unsupported("guard_backups")
     }
 
     fn file_savepoints(

@@ -1681,6 +1681,7 @@ pub fn run() -> anyhow::Result<()> {
                 repo,
                 names,
                 all,
+                dropping_kept_versions,
                 project,
             } => {
                 let project_override =
@@ -1691,7 +1692,14 @@ pub fn run() -> anyhow::Result<()> {
                 } else {
                     crate::backup::Dropping::Named(names)
                 };
-                crate::backup::run_drop(&ctx, &repo, &dropping)?;
+                crate::backup::run_drop(
+                    &ctx,
+                    &repo,
+                    &dropping,
+                    crate::cli::consent::DroppingKeptVersionsConsent::from_flag(
+                        dropping_kept_versions,
+                    ),
+                )?;
             }
             BackupAction::Prune { project } => {
                 let project_override =

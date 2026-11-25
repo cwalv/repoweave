@@ -740,6 +740,9 @@ pub enum BackupAction {
         /// Drop every backup of the repo instead of naming them
         #[arg(long)]
         all: bool,
+        /// Drop a backup that is the only home of versions rwv kept for you (set-aside edits, a carry's kept versions). A backup a checkout's interrupted or stopped operation names is never dropped
+        #[arg(long)]
+        dropping_kept_versions: bool,
         /// Operate on this project instead of the active project (does not change `.rwv-active`)
         #[arg(long)]
         project: Option<String>,

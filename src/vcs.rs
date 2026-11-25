@@ -4,7 +4,7 @@
 //! the specific tool (git, jj, sl, hg) so core logic doesn't hardcode git.
 
 use crate::alignment::Departure;
-use crate::cli::consent::{DiscardUnlandedConsent, Lease};
+use crate::cli::consent::{DiscardUnlandedConsent, DroppingKeptVersionsConsent, Lease};
 use crate::naming::FlatAddress;
 use crate::op_state::SavepointKey;
 use crate::registry::CloneUrl;
@@ -15,6 +15,7 @@ use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 
+mod backup_read;
 mod bring;
 mod handle;
 mod history;
@@ -24,6 +25,10 @@ mod store_view;
 pub(crate) mod testing;
 mod view;
 
+pub use backup_read::{
+    BackupGuard, BackupHeld, BackupPath, BackupRead, BackupReading, BackupRestore, BackupVersion,
+    Differs, HeldState, LeftWhy, RestoredBackup,
+};
 pub use bring::{
     BringPlan, BringTo, Brought, Carried, CommitWhat, Committed, Conflict, EditsOutcome,
     EditsPolicy, Held, HeldWhy, KeptVersion, Now, OpRecord, Outcome, RecoverHow, Recovered,
@@ -1687,6 +1692,8 @@ pub enum BackupMark {
     /// The checkout's one slot for the working copy `rwv abort` last
     /// discarded on it; the next abort that discards one there overwrites it.
     AbortedWorkingCopy,
+    /// What stood in a checkout before `rwv backup restore` wrote over it.
+    KeptBeforeRestore,
     /// Edits a bring set aside, until taken back.
     SetAside,
 }
@@ -2059,6 +2066,11 @@ pub struct BackupWitness {
 
 impl BackupWitness {
     pub(crate) fn written(store: StoreId, backup: Backup) -> Self {
+        Self { store, backup }
+    }
+
+    /// A backup a listing of `store` read just now.
+    pub(crate) fn listed(store: StoreId, backup: Backup) -> Self {
         Self { store, backup }
     }
 
@@ -3008,14 +3020,18 @@ pub enum Site {
     Remote(RemoteHandle),
 }
 
-/// Why a branch may be destroyed now: every commit on it is reached by a ref
-/// that outlives it (**landed**), or a backup of it was made first.
+/// Why a branch or a backup may be destroyed now. A branch: every commit on
+/// it is reached by a ref that outlives it (**landed**), or a backup of it
+/// was made first. A backup: no checkout's marker or record names it, and it
+/// is redundant, or named by the operator (with their consent where it is
+/// the only home of a version rwv kept for them), or one of rwv's own
+/// rebased backups whose use is over.
 ///
-/// The proof names the branch, the store it lives in and the tip it was
-/// proved about, and a deletion ([`BranchMove::Gone`], [`Publish::Gone`])
-/// takes nothing else, so there is no way to spell "delete this branch I
-/// recognized". A branch that has moved
-/// since the proof was made is not deleted.
+/// The proof names what it is about, the store it lives in and the tip it
+/// was proved about, and a deletion ([`BranchMove::Gone`], [`Publish::Gone`],
+/// [`StoreOps::drop_backup`]) takes nothing else, so there is no way to spell
+/// "delete this branch I recognized". What has moved since the proof was
+/// made is not deleted.
 ///
 /// An opaque struct over a private enum, not a `pub enum`: Rust cannot make a
 /// public enum's variant constructors private, so a public enum would let any
@@ -3023,17 +3039,57 @@ pub enum Site {
 /// check it certifies. The constructors below **run** the check.
 #[derive(Debug)]
 pub struct DestroyProof {
-    site: Site,
     store: PathBuf,
-    branch: RawRefName,
-    tip: ResolvedRevisionId,
-    ground: Ground,
+    subject: Subject,
+}
+
+#[derive(Debug)]
+enum Subject {
+    Branch {
+        site: Site,
+        branch: RawRefName,
+        tip: ResolvedRevisionId,
+        ground: Ground,
+    },
+    Backup {
+        backup: BackupWitness,
+        ground: BackupGround,
+    },
 }
 
 #[derive(Debug)]
 enum Ground {
     Landed { onto: ResolvedRevisionId },
     BackedUp { backup: BackupWitness },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BackupGround {
+    Redundant,
+    Named,
+    SpentRebased,
+}
+
+/// The branch a branch proof is about.
+pub(crate) struct BranchSubject<'a> {
+    pub(crate) site: &'a Site,
+    pub(crate) branch: &'a RawRefName,
+    pub(crate) tip: &'a ResolvedRevisionId,
+}
+
+/// Why a backup was not proved droppable.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BackupKept {
+    /// A checkout's marker or record names it.
+    Held(BackupHeld),
+    /// It is the only home of a version rwv kept for the operator.
+    SoleHome,
+    /// It holds a commit no branch or remote-tracking branch reaches.
+    NotRedundant,
+    /// It is not one of rwv's own rebased backups.
+    NotRebased,
+    /// No backup of that name holds that tip any more.
+    Gone,
 }
 
 impl DestroyProof {
@@ -3054,6 +3110,24 @@ impl DestroyProof {
         }
     }
 
+    fn of_branch(
+        store: &Path,
+        site: Site,
+        branch: &RawRefName,
+        tip: ResolvedRevisionId,
+        ground: Ground,
+    ) -> Self {
+        Self {
+            store: store.to_path_buf(),
+            subject: Subject::Branch {
+                site,
+                branch: branch.clone(),
+                tip,
+                ground,
+            },
+        }
+    }
+
     /// `Some` iff the branch exists at `site` and its tip is an ancestor of
     /// one of `onto`: every commit on it is reached by a name that outlives it.
     pub fn landed(
@@ -3069,15 +3143,15 @@ impl DestroyProof {
         let history = vcs.open_store(store)?;
         for target in onto {
             if history.history().is_ancestor(tip.id(), target.id())? {
-                return Ok(Some(Self {
+                return Ok(Some(Self::of_branch(
+                    store,
                     site,
-                    store: store.to_path_buf(),
-                    branch: branch.clone(),
+                    branch,
                     tip,
-                    ground: Ground::Landed {
+                    Ground::Landed {
                         onto: target.clone(),
                     },
-                }));
+                )));
             }
         }
         Ok(None)
@@ -3119,45 +3193,168 @@ impl DestroyProof {
         let (backup, _) =
             vcs.open_store(store)?
                 .keep(&BackupSource::Branch(branch.clone()), tip.id(), None)?;
-        Ok(Self {
+        Ok(Self::of_branch(
+            store,
             site,
-            store: store.to_path_buf(),
-            branch: branch.clone(),
+            branch,
             tip,
-            ground: Ground::BackedUp { backup },
+            Ground::BackedUp { backup },
+        ))
+    }
+
+    fn backup_guarded(
+        vcs: &dyn Vcs,
+        store: &Path,
+        backup: &BackupWitness,
+    ) -> Result<Result<BackupGuard, BackupKept>, VcsError> {
+        let opened = vcs.open_store(store)?;
+        if opened.id() != backup.store() {
+            return Ok(Err(BackupKept::Gone));
+        }
+        let held = opened
+            .view()?
+            .kept
+            .backups
+            .iter()
+            .any(|b| b.name == backup.backup().name && b.tip.id() == backup.backup().tip.id());
+        if !held {
+            return Ok(Err(BackupKept::Gone));
+        }
+        let guard = opened
+            .guard_backups(std::slice::from_ref(&backup.backup().name))?
+            .into_iter()
+            .next()
+            .expect("one guard per name asked");
+        Ok(match &guard.held {
+            Some(by) => Err(BackupKept::Held(by.clone())),
+            None => Ok(guard),
         })
     }
 
-    pub(crate) fn site(&self) -> &Site {
-        &self.site
+    fn of_backup(store: &Path, backup: BackupWitness, ground: BackupGround) -> Self {
+        Self {
+            store: store.to_path_buf(),
+            subject: Subject::Backup { backup, ground },
+        }
+    }
+
+    /// A branch or remote-tracking branch (as `counted` says) reaches
+    /// everything the backup holds, nothing names it, and it is the only
+    /// home of no kept version.
+    pub fn redundant_backup(
+        vcs: &dyn Vcs,
+        store: &Path,
+        backup: BackupWitness,
+        counted: RemoteTracking,
+    ) -> Result<Result<Self, BackupKept>, VcsError> {
+        let guard = match Self::backup_guarded(vcs, store, &backup)? {
+            Ok(guard) => guard,
+            Err(kept) => return Ok(Err(kept)),
+        };
+        if guard.sole_home {
+            return Ok(Err(BackupKept::SoleHome));
+        }
+        if !vcs
+            .reached_by_no_branch(store, &backup.backup().tip, counted)?
+            .is_empty()
+        {
+            return Ok(Err(BackupKept::NotRedundant));
+        }
+        Ok(Ok(Self::of_backup(store, backup, BackupGround::Redundant)))
+    }
+
+    /// The operator named the backup. Nothing may name it, and where it is
+    /// the only home of a kept version the operator consented to that.
+    pub fn named_backup(
+        vcs: &dyn Vcs,
+        store: &Path,
+        backup: BackupWitness,
+        kept_versions: Option<DroppingKeptVersionsConsent>,
+    ) -> Result<Result<Self, BackupKept>, VcsError> {
+        let guard = match Self::backup_guarded(vcs, store, &backup)? {
+            Ok(guard) => guard,
+            Err(kept) => return Ok(Err(kept)),
+        };
+        if guard.sole_home && kept_versions.is_none() {
+            return Ok(Err(BackupKept::SoleHome));
+        }
+        Ok(Ok(Self::of_backup(store, backup, BackupGround::Named)))
+    }
+
+    /// One of rwv's own rebased backups whose use, by the caller's account,
+    /// is over. Nothing may name it.
+    pub fn spent_rebased_backup(
+        vcs: &dyn Vcs,
+        store: &Path,
+        backup: BackupWitness,
+    ) -> Result<Result<Self, BackupKept>, VcsError> {
+        if backup.backup().mark != Some(BackupMark::Rebased) {
+            return Ok(Err(BackupKept::NotRebased));
+        }
+        let guard = match Self::backup_guarded(vcs, store, &backup)? {
+            Ok(guard) => guard,
+            Err(kept) => return Ok(Err(kept)),
+        };
+        if guard.sole_home {
+            return Ok(Err(BackupKept::SoleHome));
+        }
+        Ok(Ok(Self::of_backup(
+            store,
+            backup,
+            BackupGround::SpentRebased,
+        )))
     }
 
     pub(crate) fn store(&self) -> &Path {
         &self.store
     }
 
-    pub(crate) fn branch(&self) -> &RawRefName {
-        &self.branch
+    /// The branch the proof is about, `None` for a backup's proof.
+    pub(crate) fn branch_subject(&self) -> Option<BranchSubject<'_>> {
+        match &self.subject {
+            Subject::Branch {
+                site, branch, tip, ..
+            } => Some(BranchSubject { site, branch, tip }),
+            Subject::Backup { .. } => None,
+        }
     }
 
-    pub(crate) fn tip(&self) -> &ResolvedRevisionId {
-        &self.tip
+    /// The backup the proof is about, `None` for a branch's proof.
+    pub(crate) fn backup_subject(&self) -> Option<&BackupWitness> {
+        match &self.subject {
+            Subject::Backup { backup, .. } => Some(backup),
+            Subject::Branch { .. } => None,
+        }
     }
 
-    /// The backup this proof rests on, when it rests on one.
+    /// The backup a branch's proof rests on, when it rests on one.
     pub fn backup(&self) -> Option<&BackupWitness> {
-        match &self.ground {
-            Ground::BackedUp { backup } => Some(backup),
-            Ground::Landed { .. } => None,
+        match &self.subject {
+            Subject::Branch {
+                ground: Ground::BackedUp { backup },
+                ..
+            } => Some(backup),
+            Subject::Branch { .. } | Subject::Backup { .. } => None,
         }
     }
 
     pub fn describe(&self) -> String {
-        match &self.ground {
-            Ground::Landed { onto } => format!("landed on {}", onto.display_str()),
-            Ground::BackedUp { backup } => {
-                format!("kept as backup {}", backup.backup().name)
-            }
+        match &self.subject {
+            Subject::Branch { ground, .. } => match ground {
+                Ground::Landed { onto } => format!("landed on {}", onto.display_str()),
+                Ground::BackedUp { backup } => {
+                    format!("kept as backup {}", backup.backup().name)
+                }
+            },
+            Subject::Backup { backup, ground } => format!(
+                "backup {}, {}",
+                backup.backup().name,
+                match ground {
+                    BackupGround::Redundant => "redundant",
+                    BackupGround::Named => "named by the operator",
+                    BackupGround::SpentRebased => "a rebased backup no longer used",
+                }
+            ),
         }
     }
 }

@@ -292,12 +292,15 @@ impl<V: Vcs + ?Sized> ReadStore for V {
     }
 }
 
-/// Delete the branch `proof` names, at the site it names.
+/// Delete the branch or backup `proof` names, at the site it names.
 pub fn destroy(vcs: &dyn Vcs, proof: DestroyProof) -> Result<Effect, VcsError> {
     let store = vcs.open_store(proof.store())?;
-    match proof.site() {
-        Site::Local => store.move_branch(BranchMove::Gone(proof)),
-        Site::Remote(_) => store.push(Publish::Gone(proof)),
+    if let Some(backup) = proof.backup_subject() {
+        return store.drop_backup(backup.clone(), &proof);
+    }
+    match proof.branch_subject().map(|b| b.site) {
+        Some(Site::Remote(_)) => store.push(Publish::Gone(proof)),
+        Some(Site::Local) | None => store.move_branch(BranchMove::Gone(proof)),
     }
 }
 

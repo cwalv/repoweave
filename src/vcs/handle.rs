@@ -3,13 +3,14 @@
 //! A handle remembers paths, never anything read through them.
 
 use super::{
-    AbsentRemote, Backup, BackupMark, BackupSource, BackupWitness, BranchMove, CheckoutView,
-    CommitId, Effect, History, PruningFetch, Publish, RawRefName, RemoteHandle, SavepointDrop,
+    AbsentRemote, BackupMark, BackupSource, BackupWitness, BranchMove, CheckoutView, CommitId,
+    Effect, History, PruningFetch, Publish, RawRefName, RemoteHandle, SavepointDrop,
     SavepointFiling, Spelled, StoreView, Superseded, ToolReadiness, Unclaimed, Upstream, VcsError,
 };
 use super::{
-    Annotation, BringPlan, BringTo, Brought, CommitWhat, Committed, OpRecord, RecordKey,
-    RecoverHow, Recovered,
+    Annotation, BackupGuard, BackupName, BackupRead, BackupReading, BackupRestore, BringPlan,
+    BringTo, Brought, CommitWhat, Committed, Conflict, DestroyProof, OpRecord, RecordKey,
+    RecoverHow, Recovered, RestoredBackup,
 };
 use crate::op_state::SavepointKey;
 use crate::path_spelling::CanonicalPath;
@@ -117,9 +118,16 @@ pub trait StoreOps: Send + Sync + std::fmt::Debug {
         mark: Option<BackupMark>,
     ) -> Result<(BackupWitness, Effect), VcsError>;
 
-    /// Drop `backup` only while it still holds the tip it was read at. The
-    /// pin rule is the caller's to apply first.
-    fn drop_backup(&self, backup: &Backup) -> Result<Effect, VcsError>;
+    /// Drop the backup `w` names, only while it still holds the tip it was
+    /// read at and `proof` is about it. Refuses `HeldBy` while a checkout's
+    /// marker or record names it, whatever the proof. The pin rule is the
+    /// caller's to apply first.
+    fn drop_backup(&self, w: BackupWitness, proof: &DestroyProof) -> Result<Effect, VcsError>;
+
+    /// For each of `names`, which checkout's marker or record names it, and
+    /// whether it is the only home of a version rwv kept for the operator.
+    /// Reads every checkout's marker and record.
+    fn guard_backups(&self, names: &[BackupName]) -> Result<Vec<BackupGuard>, VcsError>;
 
     /// File each of `filing` under `key`, all or none; a checkout's savepoint
     /// replaces the one filed for it before. The effect is every savepoint
@@ -211,6 +219,29 @@ pub trait CheckoutOps: Send + Sync + std::fmt::Debug {
     /// Finish or put back the interrupted write `seen` shows, or with
     /// [`RecoverHow::Abandon`] leave the checkout as it stands.
     fn recover(&self, seen: &CheckoutView, how: RecoverHow) -> Result<Recovered, VcsError>;
+
+    /// The conflicts the checkout records, each with its sides.
+    fn conflicts(&self, seen: &CheckoutView) -> Result<Vec<Conflict>, VcsError>;
+
+    /// The paths backup `name` holds and how each differs from what stands,
+    /// or one version as this checkout would write it. Writes nothing.
+    fn read_backup(
+        &self,
+        seen: &CheckoutView,
+        name: &BackupName,
+        read: BackupRead,
+    ) -> Result<BackupReading, VcsError>;
+
+    /// Put back what `what` names from backup `name`, first keeping what
+    /// stands as a backup, never writing a path changed since that keep.
+    /// `Whole` of the backup an interrupted or stopped operation took is
+    /// that operation's walk-away.
+    fn restore_backup(
+        &self,
+        seen: &CheckoutView,
+        name: &BackupName,
+        what: BackupRestore,
+    ) -> Result<RestoredBackup, VcsError>;
 }
 
 pub type Store = Arc<dyn StoreOps>;
