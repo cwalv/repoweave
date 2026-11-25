@@ -6225,7 +6225,7 @@ pub struct StateHygieneOpStateTarget {
 /// **Classification policy:**
 ///
 /// - **stale-worktree-registration**: produced by
-///   [`crate::vcs::Vcs::list_stale_worktree_registrations`]. `--fix` (in `run_check`)
+///   the gone entries of [`crate::vcs::StoreView::checkouts`]. `--fix` (in `run_check`)
 ///   runs [`crate::vcs::Vcs::prune_stale_worktree_registration`]; this scanner
 ///   only reports.
 /// - **stale-op-state**: an in-tree `.rwv-op` file (any one). Reported
