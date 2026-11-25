@@ -5,7 +5,7 @@
 //! there is one, so backing up the same tip twice names one ref. A tip whose
 //! abbreviation another commit already holds takes a longer one.
 
-use super::{git_command, Argv, GitVcs, RwvRef, Scratch};
+use super::{GitVcs, RwvRef};
 use crate::vcs::{
     Backup, BackupMark, BackupName, BackupSource, CommitId, CommitSummary, RemoteTracking,
     ResolvedRevisionId, VcsError,
@@ -21,10 +21,6 @@ const SET_ASIDE_PREFIX: &str = "set-aside-";
 const KEPT_BEFORE_RESTORE_PREFIX: &str = "kept-before-restore-";
 const ABORTED_SLOT: &str = "aborted";
 const ABORTED_WORKING_COPY_SLOT: &str = "aborted-working-copy";
-const EDITS_MESSAGE: &str = "rwv backup of uncommitted edits";
-/// The second parent of an edits backup whose index held content the
-/// working tree no longer does: the index as it stood.
-const STAGED_MESSAGE: &str = "rwv backup of staged changes";
 
 fn source_component(source: &BackupSource) -> &str {
     match source {
@@ -344,93 +340,16 @@ impl GitVcs {
     }
 
     /// [`Self::snapshot_working_tree`], the ignored paths `forced` names
-    /// included.
+    /// included: the whole state, kept as `whole_state` keeps one, `None`
+    /// where nothing differs from HEAD.
     pub(super) fn snapshot_working_tree_forcing(
         repo: &Path,
         forced: &[String],
     ) -> Result<Option<ResolvedRevisionId>, VcsError> {
-        let scratch = Scratch::take(repo)?;
-        let head = Self::ref_tip(repo, "HEAD")?;
-        Self::snapshot_into(repo, &scratch.path("backup-index"), head.as_ref(), forced)
-    }
-
-    fn snapshot_into(
-        repo: &Path,
-        index_path: &str,
-        head: Option<&ResolvedRevisionId>,
-        forced: &[String],
-    ) -> Result<Option<ResolvedRevisionId>, VcsError> {
-        let in_index = |args: &[&str]| -> Result<String, VcsError> {
-            let output = git_command()
-                .args(Argv::from(args.iter().copied()))
-                .env("GIT_INDEX_FILE", index_path)
-                .current_dir(repo)
-                .output()
-                .map_err(|e| VcsError::Io {
-                    ctx: format!("failed to spawn git {args:?}"),
-                    source: e,
-                })?;
-            if !output.status.success() {
-                return Err(failed(
-                    args,
-                    repo,
-                    String::from_utf8_lossy(&output.stderr).into_owned(),
-                ));
-            }
-            Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
-        };
-        let real_index = Self::run_trimmed(
-            ["rev-parse", "--path-format=absolute", "--git-path", "index"],
-            repo,
-        )?;
-        let staged = match super::scratch::copy_index(Path::new(&real_index), Path::new(index_path))
-        {
-            Ok(()) => in_index(&["write-tree"]).ok(),
-            Err(_) => None,
-        };
-        if head.is_some() {
-            in_index(&["read-tree", "HEAD"])?;
-        }
-        in_index(&["add", "-A"])?;
-        if !forced.is_empty() {
-            let mut add = vec!["add", "-f", "--"];
-            add.extend(forced.iter().map(String::as_str));
-            in_index(&add)?;
-        }
-        let tree = in_index(&["write-tree"])?;
-        if let Some(head) = head {
-            let head_tree = Self::run_trimmed(["rev-parse", "HEAD^{tree}"], repo)?;
-            let staged = staged.filter(|staged| *staged != head_tree && *staged != tree);
-            if head_tree == tree && staged.is_none() {
-                return Ok(None);
-            }
-            let staged_commit = match &staged {
-                Some(staged) => Some(Self::run_trimmed(
-                    [
-                        "commit-tree",
-                        staged,
-                        "-p",
-                        head.id().as_str(),
-                        "-m",
-                        STAGED_MESSAGE,
-                    ],
-                    repo,
-                )?),
-                None => None,
-            };
-            let mut args = vec!["commit-tree", &tree, "-p", head.id().as_str()];
-            if let Some(staged_commit) = &staged_commit {
-                args.extend(["-p", staged_commit.as_str()]);
-            }
-            args.extend(["-m", EDITS_MESSAGE]);
-            let commit = Self::run_trimmed(args, repo)?;
-            return Ok(ResolvedRevisionId::from_rev_parse_output(&commit));
-        }
-        if in_index(&["ls-files"])?.is_empty() {
-            return Ok(None);
-        }
-        let commit = Self::run_trimmed(["commit-tree", &tree, "-m", EDITS_MESSAGE], repo)?;
-        Ok(ResolvedRevisionId::from_rev_parse_output(&commit))
+        let head = Self::ref_tip(repo, "HEAD")?.map(|h| h.id().clone());
+        let now = super::whole_state::snapshot(repo, forced)?;
+        let kept = super::whole_state::commit(repo, head.as_ref(), &now, None)?;
+        Ok((!kept.clean).then(|| ResolvedRevisionId::from(kept.commit)))
     }
 }
 
@@ -442,7 +361,7 @@ mod tests {
     use crate::vcs::{ListedBackup, ReadStore};
 
     fn git(dir: &Path, args: &[&str]) -> String {
-        let out = git_command()
+        let out = super::super::git_command()
             .args(args)
             .current_dir(dir)
             .output()
