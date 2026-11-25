@@ -38,6 +38,7 @@ mod conflict_markers;
 mod handle;
 mod history;
 mod integrate;
+pub(crate) use integrate::INTEGRATION_FILE;
 mod merge;
 mod pick;
 mod records;

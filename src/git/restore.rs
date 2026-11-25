@@ -303,11 +303,12 @@ fn keep_whole(
     dir: &Path,
     now: &crate::vcs::CheckoutView,
     lands_at: Option<&CommitId>,
+    cleared: &[String],
     kept: &mut Vec<BackupWitness>,
 ) -> Result<(), VcsError> {
     let head = head_of(dir);
     let head_moves = head.is_some() && head.as_ref() != lands_at;
-    if now.edits.is_empty() && !head_moves {
+    if now.edits.is_empty() && !head_moves && cleared.is_empty() {
         return Ok(());
     }
     let (backup, _) = super::whole_state::keep_whole_state_now(
@@ -315,7 +316,7 @@ fn keep_whole(
         &source_of(dir)?,
         Some(BackupMark::AbortedWorkingCopy),
         head.as_ref(),
-        &[],
+        cleared,
     )?;
     let store = StoreId::of(&super::bring::common_dir_of(dir)?)?;
     kept.push(BackupWitness::written(store, backup));
@@ -334,7 +335,7 @@ fn run_line(
 ) -> Result<VerifiedRestoreOutcome, VcsError> {
     let (to, cancel) = savepoint_and_cancel(plan);
     if !cancel {
-        keep_whole(dir, now, Some(&to), kept)?;
+        keep_whole(dir, now, Some(&to), &[], kept)?;
     }
     crate::test_pause::point("restore-backup");
     bracket.mark(Marker::new(
@@ -386,7 +387,8 @@ fn steps(
         } => {
             let lands_at = GitVcs.cancel_returns_to(dir)?.map(|r| r.id().clone());
             let now = super::bring::view_of(dir)?;
-            keep_whole(dir, &now, lands_at.as_ref(), kept)?;
+            let cleared = clear_first.as_deref().unwrap_or_default();
+            keep_whole(dir, &now, lands_at.as_ref(), cleared, kept)?;
             if let Some(paths) = clear_first {
                 GitVcs::run(["reset", "--hard", "HEAD"], dir)?;
                 for path in paths {
@@ -527,12 +529,12 @@ pub(super) fn resolve(
     if let Some(op) = GitVcs.mid_op(dir) {
         let lands_at = GitVcs.cancel_returns_to(dir)?.map(|r| r.id().clone());
         let now = super::bring::view_of(dir)?;
-        keep_whole(dir, &now, lands_at.as_ref(), &mut kept)?;
+        keep_whole(dir, &now, lands_at.as_ref(), &[], &mut kept)?;
         GitVcs.cancel_stopped(dir, op)?;
     }
-    let head = head_of(dir);
-    let on = GitVcs::run_trimmed(["symbolic-ref", "-q", "--short", "HEAD"], dir).ok();
-    let back = on.as_deref() == branch.map(|b| b.as_str()) && head.as_ref() == Some(to);
+    let now = super::bring::view_of(dir)?;
+    let head = now.on.commit().cloned();
+    let back = now.on.branch() == branch && head.as_ref() == Some(to);
     let known = head.is_some() && (head == marker.start.tip || head.as_ref() == Some(to));
     if !back {
         if !known {
@@ -545,8 +547,7 @@ pub(super) fn resolve(
                 }),
             });
         }
-        let now = super::bring::view_of(dir)?;
-        keep_whole(dir, &now, Some(to), &mut kept)?;
+        keep_whole(dir, &now, Some(to), &[], &mut kept)?;
         let attribution = Attribution {
             integrates: Integrates::Yes,
             own_steps: &[],

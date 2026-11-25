@@ -59,6 +59,10 @@ pub enum StateFile {
     CheckoutMarker,
     /// Replaced, by a writer holding [`StateFile::CheckoutHold`].
     CheckoutRecord,
+    /// Replaced by the integration rwv started in a checkout, as it advances,
+    /// and removed when that integration ends. It lives in the checkout's own
+    /// private directory, beside the VCS's state.
+    Integration,
 }
 
 /// Files in rwv's namespace that rwv reads and rewrites but does not own: an
@@ -70,7 +74,7 @@ pub const OPERATOR_AUTHORED: [&str; 2] = [
 ];
 
 impl StateFile {
-    pub const ALL: [StateFile; 16] = [
+    pub const ALL: [StateFile; 17] = [
         StateFile::OwnedDigests,
         StateFile::ActiveProject,
         StateFile::WorkweaveMarker,
@@ -87,6 +91,7 @@ impl StateFile {
         StateFile::CheckoutHold,
         StateFile::CheckoutMarker,
         StateFile::CheckoutRecord,
+        StateFile::Integration,
     ];
 
     pub fn file_name(self) -> &'static str {
@@ -107,6 +112,7 @@ impl StateFile {
             StateFile::CheckoutHold => crate::git::HOLD_FILE,
             StateFile::CheckoutMarker => crate::git::MARKER_FILE,
             StateFile::CheckoutRecord => crate::git::RECORD_FILE,
+            StateFile::Integration => crate::git::INTEGRATION_FILE,
         }
     }
 

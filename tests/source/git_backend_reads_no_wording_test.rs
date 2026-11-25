@@ -12,8 +12,13 @@
 //! argument of. A chain that matches a pattern against the text, compares it,
 //! or asks whether git wrote anything at all is a decision on git's words.
 //!
+//! A call is matched to a definition by name and receiver alone: a method
+//! call to the first function of that name taking `self`, a bare call to the
+//! first one taking none, a path call to the first of either.
+//!
 //! Residue: text that reaches a decision another way (a struct field, a
-//! closure capture, a function outside the backend) is not followed.
+//! closure capture, a function outside the backend) is not followed, nor is
+//! a call whose name and receiver also match another function first.
 
 use crate::common;
 
@@ -384,26 +389,37 @@ fn parameter_receiving(sources: &[Source], code: &[u8], at: usize) -> Option<Str
         .find(|&i| !is_ident(code[i]))
         .map_or(0, |i| i + 1);
     let callee = String::from_utf8_lossy(&code[name_start..before]).into_owned();
+    let called_on = back_ws(code, name_start);
+    let method = called_on > 0 && code[called_on - 1] == b'.';
+    let free = !method && !(called_on > 1 && &code[called_on - 2..called_on] == b"::");
     let args = &code[open + 1..close_of(code, open) - 1];
     let index = top_level_commas(args)
         .into_iter()
         .filter(|&comma| comma < at - open - 1)
         .count();
     sources.iter().find_map(|source| {
-        let definition = occurrences(&source.code, &format!("fn {callee}"))
+        occurrences(&source.code, &format!("fn {callee}"))
             .into_iter()
-            .next()?;
-        let open = (definition..source.code.len()).find(|&i| source.code[i] == b'(')?;
-        let params = &source.code[open + 1..close_of(&source.code, open) - 1];
-        let params: Vec<String> = split_top_level(params)
-            .into_iter()
-            .filter(|p| !p.contains("self"))
-            .collect();
-        let param = params.get(index)?;
-        let name = param.split(':').next()?.trim();
-        let name = name.strip_prefix("mut ").unwrap_or(name);
-        name.bytes().all(is_ident).then(|| name.to_owned())
+            .find_map(|definition| {
+                let open = (definition..source.code.len()).find(|&i| source.code[i] == b'(')?;
+                let params = &source.code[open + 1..close_of(&source.code, open) - 1];
+                let params = split_top_level(params);
+                let takes_self = params.iter().any(|p| p.contains("self"));
+                if (method && !takes_self) || (free && takes_self) {
+                    return None;
+                }
+                let params: Vec<String> =
+                    params.into_iter().filter(|p| !p.contains("self")).collect();
+                receiving(&params, index)
+            })
     })
+}
+
+fn receiving(params: &[String], index: usize) -> Option<String> {
+    let param = params.get(index)?;
+    let name = param.split(':').next()?.trim();
+    let name = name.strip_prefix("mut ").unwrap_or(name);
+    name.bytes().all(is_ident).then(|| name.to_owned())
 }
 
 fn top_level_commas(code: &[u8]) -> Vec<usize> {
@@ -568,12 +584,16 @@ fn each_shape_of_reading_git_words_is_seen() {
     if text.lines().any(|l| l.starts_with("error:")) {}
     if String::from_utf8_lossy(&out.stderr).trim() == "fatal" {}
     if is_revision_not_found(&stderr) {}
+    if self.said_conflict(&stderr) {}
 }
 fn is_revision_not_found(message: &str) -> bool {
     message.contains("unknown revision")
 }
+fn said_conflict(&self, said: &str) -> bool {
+    said.contains("CONFLICT")
+}
 "#;
-    assert_eq!(readings_in(code), [2, 3, 4, 6, 7, 11]);
+    assert_eq!(readings_in(code), [2, 3, 4, 6, 7, 12, 15]);
 }
 
 #[test]
@@ -591,6 +611,13 @@ fn carrying_or_showing_git_words_is_not_a_reading() {
 }
 fn failed(args: &[&str], repo: &Path, stderr: String) -> VcsError {
     VcsError::command_failed(args, repo, stderr)
+}
+fn stopped(bracket: Bracket, repo: &Path, stderr: String) -> VcsError {
+    if repo.ends_with("checkout") {}
+    bracket.failed(Vec::new(), stderr)
+}
+fn failed(self, paths: Vec<String>, said: String) -> VcsError {
+    VcsError::Step { paths, said }
 }
 "#;
     assert_eq!(readings_in(code), Vec::<usize>::new());

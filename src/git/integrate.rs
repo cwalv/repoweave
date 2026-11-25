@@ -5,6 +5,7 @@ use super::argv::GitCommand;
 use super::bracket::{Bracket, Intent, Marker, Standpoint};
 use super::bring::At;
 use super::GitVcs;
+use crate::state_file::StateFile;
 use crate::vcs::{
     Annotation, CheckoutView, CommitId, Committed, Conclude, Conflict, ConflictKind,
     DerivedContentPolicy, EditKind, Effect, Held, HeldWhy, Integrated, Integration, MergeOrder, On,
@@ -17,7 +18,7 @@ use std::path::Path;
 /// The checkout's own note, kept beside the VCS's state while an
 /// integration rwv started stands there: which key it records under, and
 /// what it needs to read what it rewrote.
-const STATE: &str = "rwv-integration";
+pub(crate) const INTEGRATION_FILE: &str = "rwv-integration";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
@@ -38,38 +39,39 @@ pub(super) struct State {
 }
 
 pub(super) fn read_state(private_dir: &Path) -> Result<Option<State>, VcsError> {
-    let path = private_dir.join(STATE);
-    match std::fs::read(&path) {
+    let path = StateFile::Integration.in_dir(private_dir);
+    match path.read() {
         Ok(bytes) => serde_json::from_slice(&bytes)
             .map(Some)
             .map_err(|e| VcsError::Unreadable {
                 repo: private_dir.to_path_buf(),
-                detail: format!("{} does not read: {e}", path.display()),
+                detail: format!("{path} does not read: {e:#}"),
             }),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(source) => Err(VcsError::Io {
-            ctx: format!("failed to read {}", path.display()),
+            ctx: format!("failed to read {path}"),
             source,
         }),
     }
 }
 
 fn write_state(private_dir: &Path, state: &State) -> Result<(), VcsError> {
-    let path = private_dir.join(STATE);
+    let path = StateFile::Integration.in_dir(private_dir);
     let bytes = serde_json::to_vec(state).expect("a state serializes");
-    crate::durable_file::replace(&path, &bytes).map_err(|e| VcsError::Io {
-        ctx: format!("failed to write {}", path.display()),
-        source: std::io::Error::other(e.to_string()),
+    path.publish(&bytes).map_err(|e| VcsError::Io {
+        ctx: format!("failed to write {path}"),
+        source: std::io::Error::other(format!("{e:#}")),
     })
 }
 
 fn remove_state(dir: &Path, private_dir: &Path) -> Result<(), VcsError> {
-    match std::fs::remove_file(private_dir.join(STATE)) {
+    let path = StateFile::Integration.in_dir(private_dir);
+    match path.remove() {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(source) => {
             return Err(VcsError::Io {
-                ctx: format!("failed to remove {STATE} in {}", private_dir.display()),
+                ctx: format!("failed to remove {path}"),
                 source,
             })
         }
@@ -1213,7 +1215,7 @@ mod tests {
     /// `main`: base then `m`; `topic` (checked out): base then `t1`, `t2`.
     /// With `clash`, `m` and `t1` both change `f`.
     fn fixture(clash: bool) -> (tempfile::TempDir, CommitId) {
-        let t = tempfile::tempdir().unwrap();
+        let t = crate::tempdir().unwrap();
         let d = t.path();
         git(d, &["init", "-q", "-b", "main"]);
         git(d, &["config", "user.name", "t"]);
@@ -1616,7 +1618,7 @@ mod tests {
 
     #[test]
     fn abort_cancelling_a_cut_short_replay_keeps_the_resolution_it_had_committed() {
-        let t = tempfile::tempdir().unwrap();
+        let t = crate::tempdir().unwrap();
         let d = t.path();
         git(d, &["init", "-q", "-b", "main"]);
         git(d, &["config", "user.name", "t"]);
@@ -1705,6 +1707,79 @@ mod tests {
     }
 
     #[test]
+    fn abort_keeps_an_ignored_file_in_its_cancels_way_before_clearing_it() {
+        let (t, base) = fixture(true);
+        let d = t.path();
+        commit_file(d, "g", "topic\n", "t3");
+        let c = open(d);
+        let op = crate::op_state::OpId::new_now();
+        let sp = crate::op_state::SavepointKey::Op(op.clone());
+        let k = RecordKey::Op { op, n: 1 };
+        c.store()
+            .file_savepoints(
+                &sp,
+                &[crate::vcs::SavepointFiling::Checkout {
+                    dir: d.to_path_buf(),
+                }],
+            )
+            .unwrap();
+        let seen = c.view().unwrap();
+        let stopped = c
+            .integrate(
+                &seen,
+                Integration::Replay {
+                    onto: id(d, "main"),
+                    from: base,
+                    derived: DerivedContentPolicy::keep_target_side(),
+                    key: k.clone(),
+                },
+            )
+            .unwrap();
+        assert!(matches!(stopped, Integrated::Stopped { .. }), "{stopped:?}");
+        let exclude = git(d, &["rev-parse", "--git-path", "info/exclude"]);
+        std::fs::write(d.join(exclude), "g\n").unwrap();
+        std::fs::write(d.join("g"), "only copy\n").unwrap();
+        let seen = c.view().unwrap();
+        let plan = c
+            .store()
+            .plan_restore(
+                &sp,
+                vec![crate::vcs::RestoreTarget {
+                    what: crate::vcs::RestoreWhat::Checkout {
+                        checkout: c.clone(),
+                        seen: Box::new(seen),
+                    },
+                    wrote: Vec::new(),
+                    own_stop: Some(k.clone()),
+                }],
+            )
+            .unwrap();
+        assert!(
+            matches!(&plan.lines[0].1, crate::vcs::RestoreLine::Cancel { .. }),
+            "{:?}",
+            plan.lines
+        );
+        c.store()
+            .restore(plan, &crate::vcs::RestoreConsent::default())
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(d.join("g")).unwrap(), "topic\n");
+        let kept = git(
+            d,
+            &["for-each-ref", "--format=%(objectname)", "refs/rwv/backup/"],
+        );
+        assert!(
+            kept.lines().any(|b| {
+                Command::new("git")
+                    .args(["show", &format!("{b}:g")])
+                    .current_dir(d)
+                    .output()
+                    .is_ok_and(|o| o.stdout == b"only copy\n")
+            }),
+            "no backup holds the cleared file: {kept:?}"
+        );
+    }
+
+    #[test]
     fn a_rewritten_bring_takes_the_branch_and_files_to_the_rewrite_the_record_names_only() {
         let (t, base) = fixture(false);
         let d = t.path();
@@ -1749,7 +1824,7 @@ mod tests {
 
     #[test]
     fn a_replay_onto_a_history_with_nothing_in_common_reads_its_derived_paths() {
-        let t = tempfile::tempdir().unwrap();
+        let t = crate::tempdir().unwrap();
         let d = t.path();
         git(d, &["init", "-q", "-b", "main"]);
         git(d, &["config", "user.name", "t"]);
