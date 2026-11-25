@@ -1757,7 +1757,8 @@ fn a_refresh_killed_with_its_index_copy_written_leaves_nothing_after_the_next() 
 
 /// Every kind of scratch file a verb makes in the git dir goes through one
 /// owner: a verb killed holding one leaves only what the next verb's call
-/// sweeps, and a verb still running keeps its own.
+/// sweeps, and a verb still running keeps its own while another verb, kept
+/// out of the checkout by the running one's hold, runs beside it.
 #[test]
 fn a_killed_verbs_scratch_is_swept_by_the_next_call_and_a_running_ones_is_left() {
     let f = fixture();
@@ -1775,20 +1776,25 @@ fn a_killed_verbs_scratch_is_swept_by_the_next_call_and_a_running_ones_is_left()
     assert!(!killed.is_empty(), "the kill leaves its owner file");
 
     let running = held_lock("running");
-    let mut seen = drift_scratch(&project);
-    seen.retain(|name| !killed.contains(name));
-    assert!(!seen.is_empty(), "the second verb holds its own owner file");
-    let third = held_lock("third");
     let left = drift_scratch(&project);
     assert!(
         killed.iter().all(|name| !left.contains(name)),
         "{killed:?} {left:?}"
     );
+    let seen = left;
+    assert!(!seen.is_empty(), "the second verb holds its own owner file");
+    let beside = common::cli::run(&["lock", "--commit"], &f.ww);
+    assert!(
+        !beside.status.success(),
+        "{}",
+        common::cli::describe(&beside)
+    );
+    let left = drift_scratch(&project);
     assert!(
         seen.iter().all(|name| left.contains(name)),
         "{seen:?} {left:?}"
     );
-    drop((running, third));
+    drop(running);
 }
 
 /// Where the filesystem has no advisory locks the refresh still runs: the
@@ -1944,21 +1950,23 @@ fn an_edit_staged_between_the_writes_is_the_only_one_held() {
     );
 }
 
-/// A second verb run while the first stands between its two writes reads
-/// the checkout as drift and finishes the refresh; the first then finishes
-/// too.
+/// A second verb run while the first stands between its two writes finds
+/// the checkout held by a live rwv call and writes nothing there; the first
+/// then finishes its own refresh.
 #[test]
-fn a_verb_run_between_another_refreshs_writes_finishes_it() {
+fn a_verb_run_between_another_refreshs_writes_leaves_the_checkout_to_it() {
     let f = fixture();
     move_of_every_shape(&f);
     let held = held_landing(&f, "bringup-files");
+    let before = common::git_in(&f.ww_lib, &["status", "--porcelain"]);
 
     let out = common::cli::run(&["doctor", "--fix"], &f.ww);
 
     let said = common::cli::describe(&out);
+    assert!(!said.contains("refreshed drift"), "{said}");
     assert_eq!(
         common::git_in(&f.ww_lib, &["status", "--porcelain"]),
-        "",
+        before,
         "{said}"
     );
     let out = held.release();
@@ -2600,8 +2608,22 @@ fn a_file_moved_and_edited_below_a_link_is_offered_the_move_aside_first() {
     );
 }
 
+/// The newest backup the set-aside kept in `repo`, by its ref.
+fn set_aside_backup(repo: &Path) -> String {
+    common::git_in(
+        repo,
+        &[
+            "for-each-ref",
+            "--sort=-creatordate",
+            "--count=1",
+            "--format=%(refname)",
+            "refs/rwv/backup/**/set-aside-*",
+        ],
+    )
+}
+
 /// A link both moved and edited stays a link under the set-aside: the
-/// moved tip's link stands, and the stash merges the operator's back.
+/// moved tip's link stands, and the set-aside backup keeps the operator's.
 #[cfg(unix)]
 #[test]
 fn a_link_moved_and_edited_stays_a_link_when_set_aside() {
@@ -2630,8 +2652,11 @@ fn a_link_moved_and_edited_stays_a_link_when_set_aside() {
         "",
         "{said}"
     );
-    assert!(
-        common::git_in(&f.ww_lib, &["stash", "show", "-p"]).contains("+c"),
+    let backup = set_aside_backup(&f.ww_lib);
+    assert!(!backup.is_empty(), "{said}");
+    assert_eq!(
+        common::git_in(&f.ww_lib, &["cat-file", "-p", &format!("{backup}:link")]),
+        "c",
         "{said}"
     );
 }
@@ -3600,13 +3625,13 @@ fn a_refresh_killed_between_its_writes_then_a_second_move_offers_no_commit() {
 }
 
 /// A refresh killed once its files are written, then a second move that
-/// puts a file back to the content it had before the first: the move from
-/// the first tip to the second no longer touches that file, so the first
-/// move's content it still holds reads as an edit made here, offered a
-/// commit like any other. That is the one shape a stop between the writes
-/// leaves that reads as the operator's own edit.
+/// puts a file back to the content it had before the first: the killed
+/// refresh can no longer be finished, since its branch is neither where it
+/// started nor where it was bringing the checkout, so the next verb writes
+/// nothing there and every version stands: the first move's content the
+/// file holds, and the second move's other files as they were left.
 #[test]
-fn a_file_the_second_move_puts_back_after_a_killed_refresh_reads_as_an_edit() {
+fn a_file_the_second_move_puts_back_after_a_killed_refresh_is_left_as_it_stands() {
     let f = fixture();
     commit_file(&f.ww_lib, "z.txt", "z\n", "z");
     f.move_with("ww/project", |elsewhere| {
@@ -3622,10 +3647,8 @@ fn a_file_the_second_move_puts_back_after_a_killed_refresh_reads_as_an_edit() {
     without_the_killed_landing(&f);
     let out = common::cli::run(&["lock"], &f.ww);
 
-    let stderr = common::cli::refused(&out, State::EditsDirty);
-    assert!(stderr.contains("refreshed drift"), "{stderr}");
-    assert_eq!(edits_listing(&stderr), vec!["z.txt".to_owned()], "{stderr}");
-    assert!(stderr.contains("commit"), "{stderr}");
+    let stderr = common::cli::refused(&out, State::EditsDriftLeftInPlace);
+    assert!(!stderr.contains("refreshed drift"), "{stderr}");
     assert_eq!(read(&f.ww_lib.join("z.txt")).as_deref(), Some("z2\n"));
     assert_eq!(
         read(&f.ww_lib.join("notes.txt")).as_deref(),
@@ -3777,8 +3800,9 @@ fn a_set_back_checkout_never_names_a_stash_made_against_another_tip() {
     assert!(!said.contains("stash apply"), "{said}");
 }
 
-/// The set-aside stashes the listed files alone: an edit to a file the move
-/// did not change stays in the working tree and is not in the stash.
+/// The set-aside takes the listed files out alone: an edit to a file the
+/// move did not change stays in the working tree, and the whole-state backup
+/// holds the listed file's edit.
 #[test]
 fn a_set_aside_keeps_an_unrelated_edit_in_place() {
     let f = fixture();
@@ -3795,9 +3819,11 @@ fn a_set_aside_keeps_an_unrelated_edit_in_place() {
         Some("unrelated\n"),
         "{said}"
     );
+    let backup = set_aside_backup(&f.ww_lib);
     assert_eq!(
-        common::git_in(&f.ww_lib, &["stash", "show", "--name-only"]),
-        "notes.txt"
+        common::git_in(&f.ww_lib, &["show", &format!("{backup}:notes.txt")]),
+        "mine",
+        "{said}"
     );
     assert_eq!(
         read(&f.ww_lib.join("notes.txt")).as_deref(),

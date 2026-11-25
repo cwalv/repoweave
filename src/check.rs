@@ -9000,14 +9000,7 @@ pub fn refresh_drift(
                     .iter()
                     .any(|h| h.why == crate::vcs::HeldWhy::TakenInPart) =>
             {
-                return Err(VcsError::MoveTakenInPart {
-                    repo: repo.to_path_buf(),
-                    paths: held
-                        .into_iter()
-                        .filter(|h| h.why == crate::vcs::HeldWhy::TakenInPart)
-                        .map(|h| h.path)
-                        .collect(),
-                })
+                left_in_place(LeftWhy::Changed)
             }
             crate::vcs::Why::EditsHeld(held) => DriftRefresh {
                 held: held.into_iter().map(|h| h.path).collect(),
