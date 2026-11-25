@@ -1027,8 +1027,11 @@ fn report_pins_held_by_no_branch(
         let mut unheld = Vec::new();
         for (pin, project_commits) in pinned_by {
             let at = ResolvedRevisionId::from(pin.clone());
-            let unreached =
-                vcs.reached_by_no_branch(&member.dir, &at, crate::vcs::RemoteTracking::Counted)?;
+            let unreached = crate::vcs::reached_by_no_branch(
+                &vcs.open_store(&member.dir)?,
+                at.id(),
+                crate::vcs::RemoteTracking::Counted,
+            )?;
             if !unreached.iter().any(|commit| commit.id == pin) {
                 continue;
             }
@@ -1408,6 +1411,15 @@ fn holds_commits_beyond_target_pin(
         .is_contained())
 }
 
+/// `commits` as a range lists them, oldest first: never a commit before one of
+/// its parents.
+pub(crate) fn oldest_first(
+    mut commits: Vec<crate::vcs::CommitInfo>,
+) -> Vec<crate::vcs::CommitInfo> {
+    commits.reverse();
+    commits
+}
+
 /// The commits a push of the project branch publishes, oldest first.
 /// The commits of the project branch `raw`, at `tip`, that its push branch
 /// lacks.
@@ -1417,7 +1429,7 @@ fn unpushed_project_range(
     raw: &RawRefName,
     tip: &ResolvedRevisionId,
     project_url_remote: Option<&RemoteHandle>,
-) -> anyhow::Result<Vec<crate::vcs::RangeCommit>> {
+) -> anyhow::Result<Vec<crate::vcs::CommitInfo>> {
     let (standing, target) =
         crate::push_branch::standing_of_branch(pvcs, project_dir, raw, project_url_remote)?;
     let on_target = match (&standing, &target) {
@@ -1429,7 +1441,11 @@ fn unpushed_project_range(
             .find(|copy| &copy.remote == target)
             .map(|copy| copy.tip),
     };
-    Ok(pvcs.pushed_range(project_dir, tip, on_target.as_ref())?)
+    let store = pvcs.open_store(project_dir)?;
+    let range = store
+        .view()?
+        .published_by(tip.id(), on_target.as_ref().map(ResolvedRevisionId::id));
+    Ok(oldest_first(store.history().commits(&range)?))
 }
 
 /// Each commit of the project branch `raw` its push branch lacks, oldest
@@ -1812,7 +1828,11 @@ fn judge_range(
             .find(|copy| &copy.remote == target)
             .map(|copy| copy.tip),
     };
-    let range = pvcs.pushed_range(&pushed.project_dir, &tip, pushed_tip.as_ref())?;
+    let store = pvcs.open_store(&pushed.project_dir)?;
+    let range = store
+        .view()?
+        .published_by(tip.id(), pushed_tip.as_ref().map(ResolvedRevisionId::id));
+    let range = oldest_first(store.history().commits(&range)?);
     if !range.iter().any(|commit| commit.parents.len() > 1) {
         return Ok(());
     }
@@ -2296,7 +2316,11 @@ fn gate_reachability(
         };
         let reached_by = |remote: Option<&RemoteHandle>| {
             remote.is_some_and(|remote| {
-                vcs.reached_by_remote(&member.dir, &pin, remote)
+                vcs.open_store(&member.dir)
+                    .and_then(|store| {
+                        let view = store.view()?;
+                        crate::vcs::reached_by_remote(&store, &view, pin.id(), remote)
+                    })
                     .unwrap_or(false)
             })
         };

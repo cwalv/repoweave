@@ -762,7 +762,7 @@ fn judge_rename_of(
         .relation(tip.id(), copy.tip.id())?
         .is_diverged()
     {
-        let unpushed = repo.vcs.unpushed_commits(&repo.dir, &old_raw)?;
+        let unpushed = crate::vcs::unpushed_on(&repo.vcs.open_store(&repo.dir)?, &old_raw)?;
         report.add(
             repo.judging(State::PushBranchDiverged)
                 .subject(format!("{old} and {}/{new}", copy.remote))

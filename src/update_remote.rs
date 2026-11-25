@@ -1356,7 +1356,7 @@ fn judge_conflicting_as_refs(
     let vcs = item.vcs.as_ref();
     let dir = item.checkout.path();
     let declared = RawRefName::new(item.expected.as_str());
-    let unpushed = vcs.unpushed_commits(dir, &e.branch)?;
+    let unpushed = crate::vcs::unpushed_on(&vcs.open_store(dir)?, &e.branch)?;
     let declared_tip = vcs
         .store_view(dir)
         .map(|view| view.resolved_tip(&declared))?;

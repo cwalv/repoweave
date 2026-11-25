@@ -1489,7 +1489,13 @@ fn refuse_unless_replaceable(
     }
 
     if canonical_is_clone {
-        let unreached = vcs.refs_unreachable_from(standalone, canonical)?;
+        let unreached: Vec<String> = crate::vcs::refs_unreachable_from(
+            &vcs.open_store(standalone)?,
+            &vcs.open_store(canonical)?,
+        )?
+        .iter()
+        .map(ToString::to_string)
+        .collect();
         if !unreached.is_empty() {
             reasons.push(format!(
                 "these refs hold commits no ref of the canonical clone at {} reaches; land \
@@ -3392,15 +3398,18 @@ fn refuse_if_checkouts_host_foreign_worktrees(
             return;
         }
         let holding = match vcs
-            .store_view(checkout)
-            .map(|view| view.branches.keys().cloned().collect::<Vec<_>>())
+            .open_store(checkout)
+            .and_then(|store| Ok((store.view()?, store)))
         {
-            Ok(branches) => branches
+            Ok((view, store)) => view
+                .branches
                 .iter()
-                .filter_map(|branch| match vcs.unpushed_commits(checkout, branch) {
-                    Ok(commits) if commits.is_empty() => None,
-                    Ok(commits) => Some(format!("{branch} ({} commit(s))", commits.len())),
-                    Err(_) => Some(format!("{branch} (could not be read)")),
+                .filter_map(|(branch, facts)| {
+                    match store.history().commits(&view.unpushed(&facts.tip)) {
+                        Ok(commits) if commits.is_empty() => None,
+                        Ok(commits) => Some(format!("{branch} ({} commit(s))", commits.len())),
+                        Err(_) => Some(format!("{branch} (could not be read)")),
+                    }
                 })
                 .collect::<Vec<_>>(),
             Err(_) => vec!["its branches could not be listed".to_owned()],
@@ -3963,9 +3972,11 @@ fn judge_detached_commits(
         let crate::vcs::On::Detached { at } = crate::vcs::read_view(vcs, &worktree)?.on else {
             return Ok(());
         };
-        let at = crate::vcs::ResolvedRevisionId::from(at);
-        let stray =
-            vcs.reached_by_no_branch(&worktree, &at, crate::vcs::RemoteTracking::Counted)?;
+        let stray = crate::vcs::reached_by_no_branch(
+            &vcs.open_store(&worktree)?,
+            &at,
+            crate::vcs::RemoteTracking::Counted,
+        )?;
         if stray.is_empty() {
             return Ok(());
         }

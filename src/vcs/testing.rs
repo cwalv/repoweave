@@ -760,27 +760,8 @@ impl Vcs for FakeVcs {
         String::new()
     }
 
-    fn reached_by_no_branch(
-        &self,
-        _repo: &Path,
-        _tip: &ResolvedRevisionId,
-        _remote_tracking: RemoteTracking,
-    ) -> Result<Vec<CommitSummary>, VcsError> {
-        unsupported("reached_by_no_branch")
-    }
-
     fn snapshot_edits(&self, _repo: &Path) -> Result<Option<ResolvedRevisionId>, VcsError> {
         unsupported("snapshot_edits")
-    }
-
-    fn stray_commits(
-        &self,
-        _repo: &Path,
-        _tip: &ResolvedRevisionId,
-        _leaving: Option<&RawRefName>,
-        _onto: Option<&ResolvedRevisionId>,
-    ) -> Result<Vec<CommitSummary>, VcsError> {
-        unsupported("stray_commits")
     }
 
     fn materialize_worktree_detached(
@@ -967,10 +948,6 @@ impl Vcs for FakeVcs {
         unsupported("cancel_in_flight_op")
     }
 
-    fn held_by_no_remote(&self, _repo: &Path) -> Result<Vec<HeldAlone>, VcsError> {
-        unsupported("held_by_no_remote")
-    }
-
     fn holds_only_what_it_fetched(&self, _repo: &Path) -> Result<bool, VcsError> {
         unsupported("holds_only_what_it_fetched")
     }
@@ -999,42 +976,12 @@ impl Vcs for FakeVcs {
         unsupported("registration")
     }
 
-    fn pushed_range(
-        &self,
-        _repo: &Path,
-        _tip: &ResolvedRevisionId,
-        _pushed: Option<&ResolvedRevisionId>,
-    ) -> Result<Vec<RangeCommit>, VcsError> {
-        unsupported("pushed_range")
-    }
-
     fn fetch_objects_from(&self, _dst_repo: &Path, _src_repo: &Path) {
         unsupported("fetch_objects_from")
     }
 
     fn upstream_tip(&self, _on: &AttachedRef) -> Result<Option<ResolvedRevisionId>, VcsError> {
         unsupported("upstream_tip")
-    }
-
-    fn superseded_tips(&self, _repo: &Path) -> Result<Vec<CommitId>, VcsError> {
-        unsupported("superseded_tips")
-    }
-
-    fn unpushed_commits(
-        &self,
-        _repo: &Path,
-        _branch: &RawRefName,
-    ) -> Result<Vec<CommitSummary>, VcsError> {
-        unsupported("unpushed_commits")
-    }
-
-    fn unpushed_beyond(
-        &self,
-        _repo: &Path,
-        _tip: &ResolvedRevisionId,
-        _base: &ResolvedRevisionId,
-    ) -> Result<Vec<CommitSummary>, VcsError> {
-        unsupported("unpushed_beyond")
     }
 
     fn upstream(&self, _on: &AttachedRef) -> Result<Option<Upstream>, VcsError> {
@@ -1081,15 +1028,6 @@ impl Vcs for FakeVcs {
         unsupported("record_project_url_remote")
     }
 
-    fn reached_by_remote(
-        &self,
-        _repo: &Path,
-        _commit: &ResolvedRevisionId,
-        _remote: &RemoteHandle,
-    ) -> Result<bool, VcsError> {
-        unsupported("reached_by_remote")
-    }
-
     fn carry_edits_onto(
         &self,
         _repo: &Path,
@@ -1122,10 +1060,6 @@ impl Vcs for FakeVcs {
         _branch: &str,
     ) -> Result<Vec<CommitId>, VcsError> {
         Ok(Vec::new())
-    }
-
-    fn refs_unreachable_from(&self, _repo: &Path, _other: &Path) -> Result<Vec<String>, VcsError> {
-        unsupported("refs_unreachable_from")
     }
 
     fn prune_stale_worktree_registration(

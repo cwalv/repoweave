@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 
 mod handle;
 mod history;
+mod reach;
 mod store_view;
 #[cfg(test)]
 pub(crate) mod testing;
@@ -24,10 +25,14 @@ mod view;
 
 pub use handle::{Checkout, CheckoutOps, Identity, Store, StoreId, StoreOps};
 pub use history::{Annotation, CommitInfo, History, Range, Relation, Spelled, SpelledBy};
+pub use reach::{
+    held_by_no_remote, reached_by_no_branch, reached_by_remote, refs_unreachable_from,
+    stray_commits, summaries, unpushed_on,
+};
 pub use store_view::{
     create_branch, destroy, retake_in_from, BranchFacts, BranchMove, Effect, Expect, Kept,
-    MoveWarrant, Publish, ReadStore, Registered, RemoteFacts, SavepointDrop, SavepointEntry,
-    SavepointFiling, StoreView,
+    MoveWarrant, Named, OtherKind, OtherRef, Publish, ReadStore, Registered, RemoteFacts,
+    SavepointDrop, SavepointEntry, SavepointFiling, StoreView,
 };
 pub use view::{
     head_attachment, head_commit, mid_op, mid_operation, named_head, read_view, Busy, BusyBy,
@@ -1579,16 +1584,18 @@ impl ListedBackup {
 
 /// Something a repository's store holds whose commits no remote-tracking
 /// branch reaches: removing the store removes them.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct HeldAlone {
     pub kind: HeldKind,
     /// The name the backend gives it; empty for edits set aside.
     pub name: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum HeldKind {
     Branch,
+    /// A remote's copy of a branch, as last fetched.
+    RemoteCopy,
     Tag,
     Backup,
     /// Uncommitted edits the VCS keeps aside from the working copy.
@@ -1605,6 +1612,7 @@ impl fmt::Display for HeldAlone {
         let name = &self.name;
         match self.kind {
             HeldKind::Branch => write!(f, "branch {name}"),
+            HeldKind::RemoteCopy => write!(f, "remote branch {name}"),
             HeldKind::Tag => write!(f, "tag {name}"),
             HeldKind::Backup => write!(f, "backup {name}"),
             HeldKind::SetAsideEdits => f.write_str("edits set aside"),
@@ -3331,15 +3339,6 @@ pub trait Vcs: Send + Sync {
     fn record_project_url_remote(&self, repo: &Path, remote: &RemoteHandle)
         -> Result<(), VcsError>;
 
-    /// Whether a remote-tracking branch of `remote` reaches `commit`, as last
-    /// fetched.
-    fn reached_by_remote(
-        &self,
-        repo: &Path,
-        commit: &ResolvedRevisionId,
-        remote: &RemoteHandle,
-    ) -> Result<bool, VcsError>;
-
     /// Remove a worktree previously created at `worktree_path`.
     fn remove_worktree(&self, repo: &Path, worktree_path: &Path) -> Result<(), VcsError>;
 
@@ -3853,22 +3852,9 @@ pub trait Vcs: Send + Sync {
     /// [`mid_op`]: crate::vcs::mid_op
     fn cancel_in_flight_op(&self, repo: &Path);
 
-    /// Everything `repo`'s store holds whose commits no remote-tracking
-    /// branch of a remote it has reaches: each ref outside those, and a
-    /// checkout's HEAD on no branch. Empty when every commit the store holds
-    /// is on a remote as last fetched. A remote-tracking branch of a remote
-    /// the store no longer has is a ref like any other.
-    ///
-    /// For git: `git rev-list --all --not` the configured remotes'
-    /// remote-tracking refs, then every ref and a detached HEAD whose tip
-    /// that lists; a ref on a tree or blob counts where `rev-list --objects`
-    /// of those refs does not list it. Where that walk lists commits and none
-    /// of those is named, as for a commit only another worktree's detached
-    /// HEAD holds, one entry names how many and the newest.
-    fn held_by_no_remote(&self, repo: &Path) -> Result<Vec<HeldAlone>, VcsError>;
-
     /// Whether everything `repo`'s store holds came from its remotes and
-    /// nothing was made in it: [`Vcs::held_by_no_remote`] is empty, it holds
+    /// nothing was made in it: [`held_by_no_remote`](crate::vcs::held_by_no_remote)
+    /// is empty, it holds
     /// no ref but branches and remote-tracking branches (no tag, nothing set
     /// aside, no backup or savepoint), and its
     /// record of where its checkout stood reaches back to the store's first
@@ -3919,48 +3905,6 @@ pub trait Vcs: Send + Sync {
     /// For git: the checkout's worktree registration, and its `HEAD`.
     fn registration(&self, store: &Path, checkout: &Path)
         -> Result<Option<Registration>, VcsError>;
-
-    /// The tip each superseded-tip backup of `repo` keeps.
-    ///
-    /// For git: `git rev-parse --glob=refs/rwv/backup/*/superseded-*`.
-    fn superseded_tips(&self, repo: &Path) -> Result<Vec<CommitId>, VcsError>;
-
-    /// The commits of `branch` that no remote-tracking branch reaches and no
-    /// superseded tip reaches, newest first: its unpushed commits.
-    ///
-    /// For git: `git log refs/heads/<branch> --not --remotes
-    /// --glob=refs/rwv/backup/*/superseded-*`.
-    fn unpushed_commits(
-        &self,
-        repo: &Path,
-        branch: &RawRefName,
-    ) -> Result<Vec<CommitSummary>, VcsError>;
-
-    /// The commits `tip` reaches that `base` does not, and that no
-    /// remote-tracking branch and no superseded tip reaches either, newest
-    /// first.
-    ///
-    /// For git: `git log <tip> --not <base> --remotes
-    /// --glob=refs/rwv/backup/*/superseded-*`.
-    fn unpushed_beyond(
-        &self,
-        repo: &Path,
-        tip: &ResolvedRevisionId,
-        base: &ResolvedRevisionId,
-    ) -> Result<Vec<CommitSummary>, VcsError>;
-
-    /// The commits a push of `tip` would publish, oldest first, each with its
-    /// parents: those the push branch `pushed` lacks, or, where the branch has
-    /// no push branch, those no remote-tracking branch reaches.
-    ///
-    /// For git: `git rev-list --parents --reverse --topo-order <tip> --not
-    /// <pushed>` or `--not --remotes`.
-    fn pushed_range(
-        &self,
-        repo: &Path,
-        tip: &ResolvedRevisionId,
-        pushed: Option<&ResolvedRevisionId>,
-    ) -> Result<Vec<RangeCommit>, VcsError>;
 
     /// Fetch objects from `src_repo` into `dst_repo` so SHAs reachable in
     /// `src_repo` are reachable in `dst_repo`.
@@ -4077,20 +4021,6 @@ pub trait Vcs: Send + Sync {
     fn record_checkout_at_head(&self, _repo: &Path, _head: &CommitId) -> Result<(), VcsError> {
         Ok(())
     }
-
-    /// Every ref of the repository at `repo`, and its HEAD when detached,
-    /// whose tip no ref of the repository at `other` reaches: history `other`
-    /// lacks outright, or holds only where nothing names it. Empty when
-    /// `other` reaches all of `repo`'s named history.
-    ///
-    /// Names are spelled as the VCS spells them in full (`refs/heads/main`,
-    /// `refs/stash`, `HEAD`), sorted.
-    ///
-    /// For git: lists `git for-each-ref` and a detached `HEAD` in `repo`,
-    /// asks `other` which tips it holds with `git cat-file --batch-check`,
-    /// and which of those its refs reach with `git rev-list <tip>... --not
-    /// --all`.
-    fn refs_unreachable_from(&self, repo: &Path, other: &Path) -> Result<Vec<String>, VcsError>;
 
     /// Where the store of the linked checkout at `checkout` records it, when
     /// that is not where it stands: a checkout whose directory was moved
@@ -4238,18 +4168,6 @@ pub trait Vcs: Send + Sync {
     ///
     /// For git: `git -C <repo> <op> --abort`, `git -C <repo> bisect reset`.
     fn ending_stopped(&self, repo: &Path, stopped: MidOperation) -> String;
-
-    /// The commits `tip` reaches that neither `onto`, nor any branch other
-    /// than `leaving`, nor any remote-tracking branch, nor any backup
-    /// reaches, newest first: what leaving `leaving` for `onto` would leave
-    /// on no other ref.
-    fn stray_commits(
-        &self,
-        repo: &Path,
-        tip: &ResolvedRevisionId,
-        leaving: Option<&RawRefName>,
-        onto: Option<&ResolvedRevisionId>,
-    ) -> Result<Vec<CommitSummary>, VcsError>;
 
     /// Materialize a worktree of `store` at `dest`, detached at `at`.
     fn materialize_worktree_detached(
@@ -4517,14 +4435,6 @@ pub trait Vcs: Send + Sync {
     /// among them.
     fn show_kept(&self, checkout: &Path, base: &CommitId, kept: &[&BackupName]) -> String;
 
-    /// The commits `tip` reaches that no branch reaches, newest first.
-    fn reached_by_no_branch(
-        &self,
-        repo: &Path,
-        tip: &ResolvedRevisionId,
-        remote_tracking: RemoteTracking,
-    ) -> Result<Vec<CommitSummary>, VcsError>;
-
     /// A commit on HEAD holding `repo`'s uncommitted edits as the working
     /// tree stands (untracked files included, ignored ones not), and, where
     /// the index holds content the working tree does not, the index as its
@@ -4574,8 +4484,7 @@ pub trait Vcs: Send + Sync {
             return Ok(None);
         };
         let at = ResolvedRevisionId::from(at);
-        if self
-            .reached_by_no_branch(repo, &at, RemoteTracking::Counted)?
+        if reached_by_no_branch(&self.open_store(repo)?, at.id(), RemoteTracking::Counted)?
             .is_empty()
         {
             return Ok(None);

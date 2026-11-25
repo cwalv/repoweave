@@ -5332,7 +5332,10 @@ fn scan_workspace_alignment(
         }
         let listed = crate::vcs::head_commit(&*vcs, &project_dir)
             .ok()
-            .and_then(|head| vcs.stray_commits(&project_dir, &head, None, None).ok())
+            .and_then(|head| {
+                let store = vcs.open_store(&project_dir).ok()?;
+                crate::vcs::stray_commits(&store, head.id(), None, None).ok()
+            })
             .unwrap_or_default()
             .iter()
             .map(|c| {
@@ -6997,9 +7000,12 @@ fn unreached_savepoint_tips(
     }
     let mut unreached = Vec::new();
     for (source, tip) in tips {
-        if !vcs
-            .reached_by_no_branch(repo, &tip, crate::vcs::RemoteTracking::Counted)?
-            .is_empty()
+        if !crate::vcs::reached_by_no_branch(
+            &vcs.open_store(repo)?,
+            tip.id(),
+            crate::vcs::RemoteTracking::Counted,
+        )?
+        .is_empty()
         {
             unreached.push((source, tip));
         }
@@ -7077,9 +7083,12 @@ pub fn fix_state_hygiene(
             let Some(tip) = vcs.unrecognized_savepoint_tip(repo_abs, ref_name)? else {
                 return Ok(false);
             };
-            if !vcs
-                .reached_by_no_branch(repo_abs, &tip, crate::vcs::RemoteTracking::Counted)?
-                .is_empty()
+            if !crate::vcs::reached_by_no_branch(
+                &vcs.open_store(repo_abs)?,
+                tip.id(),
+                crate::vcs::RemoteTracking::Counted,
+            )?
+            .is_empty()
             {
                 vcs.open_store(repo_abs)
                     .and_then(|store| {

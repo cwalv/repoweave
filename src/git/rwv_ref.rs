@@ -52,11 +52,6 @@ impl RwvRef {
     pub(super) fn prefix(self) -> String {
         format!("{}/", self.namespace())
     }
-
-    /// The `--glob` argument that selects every ref in the namespace.
-    pub(super) fn glob(self) -> String {
-        format!("--glob={}/*", self.namespace())
-    }
 }
 
 #[cfg(test)]

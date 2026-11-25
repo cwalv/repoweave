@@ -7,10 +7,9 @@
 
 use super::{git_command, Argv, GitVcs, RwvRef, Scratch};
 use crate::vcs::{
-    Backup, BackupMark, BackupName, BackupSource, CommitId, CommitSummary, HeldAlone, HeldKind,
-    RemoteTracking, ResolvedRevisionId, VcsError,
+    Backup, BackupMark, BackupName, BackupSource, CommitId, CommitSummary, RemoteTracking,
+    ResolvedRevisionId, VcsError,
 };
-use std::collections::HashSet;
 use std::path::Path;
 
 const REMOTE_TRACKING_ROOT: &str = "refs/remotes/";
@@ -61,15 +60,6 @@ fn mark_of(id: &str) -> Option<BackupMark> {
     } else {
         None
     }
-}
-
-/// The `--glob` argument that selects the backups of tips a fetch found
-/// rewritten away: the commits the remote once held.
-pub(super) fn superseded_glob() -> String {
-    format!(
-        "--glob={}/*/{SUPERSEDED_PREFIX}*",
-        RwvRef::Backup.namespace()
-    )
 }
 
 fn backup_ref(name: &BackupName) -> String {
@@ -210,107 +200,28 @@ impl GitVcs {
             .collect()
     }
 
-    pub(super) fn held_by_no_remote_tracking(repo: &Path) -> Result<Vec<HeldAlone>, VcsError> {
-        let remotes = Self::run(["remote"], repo)?;
-        let tracking: Vec<String> = remotes
-            .lines()
-            .map(str::trim)
-            .filter(|r| !r.is_empty())
-            .map(|r| format!("{REMOTE_TRACKING_ROOT}{r}/"))
-            .collect();
-        let remote_globs: Vec<String> = tracking
-            .iter()
-            .map(|root| format!("--glob={root}*"))
-            .collect();
+    /// Whether every commit any ref or checkout of the store reaches is one a
+    /// configured remote's branches reach, as last fetched.
+    fn reaches_only_fetched(repo: &Path) -> Result<bool, VcsError> {
         let mut walk = vec![
             "rev-list".to_owned(),
+            "--max-count=1".to_owned(),
             "--all".to_owned(),
             "--not".to_owned(),
         ];
-        walk.extend(remote_globs.iter().cloned());
-        walk.push("--".to_owned());
-        let unreached = Self::run(walk, repo)?;
-        let unreached_in_order: Vec<&str> = unreached.lines().filter(|l| !l.is_empty()).collect();
-        let unreached: HashSet<&str> = unreached_in_order.iter().copied().collect();
-        let listing = Self::run(
-            [
-                "for-each-ref",
-                "--format=%(refname)%09%(objectname)%09%(objecttype)%09%(*objectname)%09%(*objecttype)",
-            ],
-            repo,
-        )?;
-        let mut held = Vec::new();
-        let mut tips = HashSet::new();
-        let mut not_commits = Vec::new();
-        for line in listing.lines() {
-            let fields: Vec<&str> = line.split('\t').collect();
-            let [refname, object, kind, peeled, peeled_kind] = fields[..] else {
-                continue;
-            };
-            let (tip, kind) = match peeled.is_empty() {
-                true => (object, kind),
-                false => (peeled, peeled_kind),
-            };
-            if tracking
-                .iter()
-                .any(|root| refname.starts_with(root.as_str()))
-            {
-                continue;
-            }
-            if kind != "commit" {
-                not_commits.push((refname, tip));
-            } else if unreached.contains(tip) {
-                tips.insert(tip.to_owned());
-                held.push(super::held_ref(refname));
-            }
-        }
-        if !not_commits.is_empty() {
-            let mut reach = vec!["rev-list".to_owned(), "--objects".to_owned()];
-            reach.extend(remote_globs.iter().cloned());
-            reach.push("--".to_owned());
-            let reached = match remote_globs.is_empty() {
-                true => String::new(),
-                false => Self::run(reach, repo)?,
-            };
-            let reached: HashSet<&str> = reached
+        walk.extend(
+            Self::run(["remote"], repo)?
                 .lines()
-                .filter_map(|l| l.split(' ').next())
-                .collect();
-            held.extend(
-                not_commits
-                    .into_iter()
-                    .filter(|(_, tip)| !reached.contains(tip))
-                    .map(|(refname, _)| super::held_ref(refname)),
-            );
-        }
-        let detached = Self::run(["symbolic-ref", "-q", "HEAD"], repo).is_err();
-        if detached {
-            let head = Self::run(["rev-parse", "--verify", "-q", "HEAD"], repo).unwrap_or_default();
-            let head = head.trim();
-            if unreached.contains(head) && !tips.contains(head) {
-                held.push(HeldAlone {
-                    kind: HeldKind::CheckedOut,
-                    name: head.chars().take(ID_WIDTH).collect(),
-                });
-            }
-        }
-        if held.is_empty() {
-            if let Some(newest) = unreached_in_order.first() {
-                held.push(HeldAlone {
-                    kind: HeldKind::Other,
-                    name: format!(
-                        "{} commit(s) only another checkout of it holds, newest {}",
-                        unreached_in_order.len(),
-                        newest.chars().take(ID_WIDTH).collect::<String>()
-                    ),
-                });
-            }
-        }
-        Ok(held)
+                .map(str::trim)
+                .filter(|r| !r.is_empty())
+                .map(|r| format!("--glob={REMOTE_TRACKING_ROOT}{r}/*")),
+        );
+        walk.push("--".to_owned());
+        Ok(Self::run(walk, repo)?.trim().is_empty())
     }
 
     pub(super) fn holds_only_what_it_fetched_at(repo: &Path) -> Result<bool, VcsError> {
-        if !Self::held_by_no_remote_tracking(repo)?.is_empty() {
+        if !Self::reaches_only_fetched(repo)? {
             return Ok(false);
         }
         let refs = Self::run(["for-each-ref", "--format=%(refname)"], repo)?;

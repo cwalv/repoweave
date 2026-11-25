@@ -203,7 +203,10 @@ fn unpushed_on_old_branch(
     let vcs = crate::vcs::vcs_for(change.was.vcs_type);
     let dir = member_dir(ctx, &change.path);
     let old = RawRefName::new(change.was.branch.local_counterpart().as_str());
-    let unpushed = vcs.unpushed_commits(&dir, &old).unwrap_or_default();
+    let unpushed = vcs
+        .open_store(&dir)
+        .and_then(|store| crate::vcs::unpushed_on(&store, &old))
+        .unwrap_or_default();
     let new = RawRefName::new(change.now.branch.local_counterpart().as_str());
     let tips = (
         vcs.store_view(&dir)

@@ -728,7 +728,7 @@ pub fn project_detached(
         .checkout(project_dir));
     }
     let head = crate::vcs::head_commit(&*vcs, project_dir)?;
-    let held = vcs.stray_commits(project_dir, &head, None, None)?;
+    let held = crate::vcs::stray_commits(&vcs.open_store(project_dir)?, head.id(), None, None)?;
     let choice = if held.is_empty() {
         crate::diagnosis::ChoiceId::C30
     } else {
@@ -1070,9 +1070,12 @@ impl Aligner {
             HeadAttachment::Attached(a) => {
                 let tip = crate::vcs::head_commit(m.vcs, m.dir)?;
                 let leaving = RawRefName::new(a.to_string());
-                let mut stray = m
-                    .vcs
-                    .stray_commits(m.dir, &tip, Some(&leaving), onto.as_ref())?;
+                let mut stray = crate::vcs::stray_commits(
+                    &m.vcs.open_store(m.dir)?,
+                    tip.id(),
+                    Some(&leaving),
+                    onto.as_ref().map(ResolvedRevisionId::id),
+                )?;
                 let wanted = self.wanted(m.entry.role, m.entry).0;
                 if let (false, Some(wanted_tip)) = (
                     stray.is_empty(),
@@ -1105,7 +1108,8 @@ impl Aligner {
                 stray: Vec::new(),
             },
             HeadAttachment::Detached(d) => {
-                let unpushed = m.vcs.stray_commits(m.dir, d.at(), None, None)?;
+                let unpushed =
+                    crate::vcs::stray_commits(&m.vcs.open_store(m.dir)?, d.at().id(), None, None)?;
                 if unpushed.is_empty() {
                     Off::DetachedElsewhere
                 } else {

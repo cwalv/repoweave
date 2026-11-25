@@ -180,15 +180,16 @@ impl GitHistory {
         if !range.touching.is_empty() {
             args.push("--full-history");
         }
-        args.extend(range.to.iter().map(CommitId::as_str));
-        if !range.excluding.is_empty() {
-            args.push("--not");
-            args.extend(range.excluding.iter().map(CommitId::as_str));
-        }
-        args.push("--");
+        args.extend(["--stdin", "--"]);
         args.extend(range.touching.iter().map(String::as_str));
+        let revisions: String = range
+            .to
+            .iter()
+            .map(|id| format!("{id}\n"))
+            .chain(range.excluding.iter().map(|id| format!("^{id}\n")))
+            .collect();
         let ids: Vec<&CommitId> = range.to.iter().chain(&range.excluding).collect();
-        let out = self.run(&args, &ids, &[])?;
+        let out = self.run(&args, &ids, revisions.as_bytes())?;
         let out = String::from_utf8_lossy(&out);
         out.split('\0')
             .filter(|record| !record.trim().is_empty())

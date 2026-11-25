@@ -84,7 +84,7 @@ pub(crate) fn standing_of_branch(
             ));
         }
     }
-    let unpushed = || vcs.unpushed_commits(repo, branch);
+    let unpushed = || crate::vcs::unpushed_on(&vcs.open_store(repo)?, branch);
     let copies = vcs.store_view(repo).map(|view| view.copies_of(branch))?;
     let standing = match copies.iter().find(|copy| copy.remote == target) {
         None if upstream
@@ -126,7 +126,7 @@ pub(crate) fn standing_of_branch(
                             to: vec![tip.id().clone()],
                             excluding: [pushed.tip.id().clone()]
                                 .into_iter()
-                                .chain(vcs.superseded_tips(repo)?)
+                                .chain(store.view()?.superseded_tips())
                                 .collect(),
                             ..Range::default()
                         })?

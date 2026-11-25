@@ -2611,15 +2611,20 @@ fn judge_stores(
     if !unanswered.is_empty() && discard.is_none() {
         let as_last_fetched = stores
             .iter()
-            .map(|(nested, store)| match vcs.held_by_no_remote(store) {
-                Ok(found) => Ok(found
-                    .into_iter()
-                    .map(|held| Held {
-                        nested: nested.clone(),
-                        held,
-                    })
-                    .collect::<Vec<_>>()),
-                Err(e) => Err(e),
+            .map(|(nested, store)| {
+                match vcs
+                    .open_store(store)
+                    .and_then(|store| crate::vcs::held_by_no_remote(&store))
+                {
+                    Ok(found) => Ok(found
+                        .into_iter()
+                        .map(|held| Held {
+                            nested: nested.clone(),
+                            held,
+                        })
+                        .collect::<Vec<_>>()),
+                    Err(e) => Err(e),
+                }
             })
             .collect::<Result<Vec<_>, _>>()
             .map(|found| found.into_iter().flatten().collect::<Vec<_>>());
@@ -2645,7 +2650,8 @@ fn judge_stores(
     let mut held = Vec::new();
     for (nested, store) in stores {
         let found = vcs
-            .held_by_no_remote(store)
+            .open_store(store)
+            .and_then(|store| crate::vcs::held_by_no_remote(&store))
             .with_context(|| {
                 format!(
                     "{repo}: {situation}, but what its stores hold that no remote has could not \
@@ -10588,9 +10594,12 @@ fn keep_unreached(
     named: &RepoOperand,
 ) -> anyhow::Result<()> {
     let saved = ResolvedRevisionId::from(saved.clone());
-    if vcs
-        .reached_by_no_branch(dir, &saved, crate::vcs::RemoteTracking::Counted)?
-        .is_empty()
+    if crate::vcs::reached_by_no_branch(
+        &vcs.open_store(dir)?,
+        saved.id(),
+        crate::vcs::RemoteTracking::Counted,
+    )?
+    .is_empty()
     {
         return Ok(());
     }
@@ -14209,7 +14218,7 @@ mod tests {
         let err = prune_dropped_repo(git_vcs().as_ref(), &ctx, &dropped())
             .expect_err("no remote the store has reaches the commit");
         assert!(
-            format!("{err:#}").contains("refs/remotes/fork/x"),
+            format!("{err:#}").contains("remote branch fork/x"),
             "got:\n{err:#}"
         );
         assert_eq!(
@@ -14240,7 +14249,7 @@ mod tests {
     }
 
     #[test]
-    fn prune_dropped_repo_counts_a_tag_on_an_object_no_remote_has() {
+    fn prune_dropped_repo_counts_every_tag_on_an_object_that_is_no_commit() {
         let tmp = crate::tempdir().unwrap();
         let (ctx, store, _project) = primary_with_cloned_store(tmp.path());
         let blob = git(&store, &["hash-object", "-w", "f"]);
@@ -14251,10 +14260,27 @@ mod tests {
         git(&store, &["tag", "blobtag", &precious]);
 
         let err = prune_dropped_repo(git_vcs().as_ref(), &ctx, &dropped())
-            .expect_err("a tag on an object only this store has holds it alone");
+            .expect_err("a tag on an object that is no commit is held whatever a remote holds");
         let msg = format!("{err:#}");
-        assert!(msg.contains("tag blobtag"), "got:\n{msg}");
-        assert!(!msg.contains("pushed-blob"), "got:\n{msg}");
+        let short = |id: &str| id[..12].to_owned();
+        assert!(
+            msg.contains(&format!(
+                "tag blobtag (naming the blob {}",
+                short(&precious)
+            )),
+            "got:\n{msg}"
+        );
+        assert!(
+            msg.contains(&format!(
+                "tag pushed-blob (naming the blob {}",
+                short(&blob)
+            )),
+            "a blob a remote's commit holds is still named: got:\n{msg}"
+        );
+        assert!(
+            msg.contains("delete with the VCS what you do not keep"),
+            "got:\n{msg}"
+        );
     }
 
     // -----------------------------------------------------------------------

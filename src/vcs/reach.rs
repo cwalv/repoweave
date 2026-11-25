@@ -1,0 +1,373 @@
+//! Which refs reach a commit: each question a [`Range`] whose `excluding` a
+//! [`StoreView`] fills, asked of a store's [`History`](super::History).
+
+use super::{
+    BackupMark, CommitId, CommitInfo, CommitSummary, HeldAlone, HeldKind, Named, OtherKind, Range,
+    RawRefName, RemoteHandle, RemoteTracking, SavepointEntry, Store, StoreView, VcsError,
+};
+use std::collections::{BTreeSet, HashSet};
+
+impl StoreView {
+    /// The tip of every remote's copy of every branch, as last fetched.
+    pub fn remote_tips(&self) -> Vec<CommitId> {
+        self.remotes
+            .iter()
+            .flat_map(|remote| remote.copies.values().cloned())
+            .collect()
+    }
+
+    /// The tips of remote branches a fetch found rewritten, each kept as a
+    /// backup.
+    pub fn superseded_tips(&self) -> Vec<CommitId> {
+        self.kept
+            .backups
+            .iter()
+            .filter(|b| b.mark == Some(BackupMark::Superseded))
+            .map(|b| b.tip.id().clone())
+            .collect()
+    }
+
+    /// The commits `tip` reaches that no remote's copy of a branch and no
+    /// superseded tip reaches: what is not yet pushed.
+    pub fn unpushed(&self, tip: &CommitId) -> Range {
+        Range {
+            to: vec![tip.clone()],
+            excluding: self
+                .remote_tips()
+                .into_iter()
+                .chain(self.superseded_tips())
+                .collect(),
+            ..Range::default()
+        }
+    }
+
+    /// [`StoreView::unpushed`], less what `base` reaches.
+    pub fn unpushed_beyond(&self, tip: &CommitId, base: &CommitId) -> Range {
+        let mut range = self.unpushed(tip);
+        range.excluding.push(base.clone());
+        range
+    }
+
+    /// The commits `tip` reaches that no local branch reaches, nor, where
+    /// they count, any remote's copy of one.
+    pub fn reached_by_no_branch(&self, tip: &CommitId, remote_tracking: RemoteTracking) -> Range {
+        let mut excluding: Vec<CommitId> = self.branches.values().map(|b| b.tip.clone()).collect();
+        if remote_tracking == RemoteTracking::Counted {
+            excluding.extend(self.remote_tips());
+        }
+        Range {
+            to: vec![tip.clone()],
+            excluding,
+            ..Range::default()
+        }
+    }
+
+    /// The commits `tip` reaches that neither `onto`, nor any branch other
+    /// than `leaving`, nor any remote's copy of one, nor any backup reaches:
+    /// what leaving `leaving` for `onto` would leave on no other ref.
+    pub fn stray(
+        &self,
+        tip: &CommitId,
+        leaving: Option<&RawRefName>,
+        onto: Option<&CommitId>,
+    ) -> Range {
+        let branches = self
+            .branches
+            .iter()
+            .filter(|(name, _)| Some(*name) != leaving)
+            .map(|(_, facts)| facts.tip.clone());
+        let backups = self.kept.backups.iter().map(|b| b.tip.id().clone());
+        Range {
+            to: vec![tip.clone()],
+            excluding: branches
+                .chain(self.remote_tips())
+                .chain(backups)
+                .chain(onto.cloned())
+                .collect(),
+            ..Range::default()
+        }
+    }
+
+    /// The commits a push of `tip` publishes: those `pushed` lacks, or, where
+    /// there is no `pushed`, those no remote's copy of a branch reaches.
+    pub fn published_by(&self, tip: &CommitId, pushed: Option<&CommitId>) -> Range {
+        Range {
+            to: vec![tip.clone()],
+            excluding: match pushed {
+                Some(pushed) => vec![pushed.clone()],
+                None => self.remote_tips(),
+            },
+            ..Range::default()
+        }
+    }
+
+    /// The commits `tip` reaches that no copy of a branch on `remote`
+    /// reaches; `None` where `remote` holds no branch, so none reaches it.
+    pub fn beyond_remote(&self, tip: &CommitId, remote: &RemoteHandle) -> Option<Range> {
+        let copies: Vec<CommitId> = self.remote(remote)?.copies.values().cloned().collect();
+        (!copies.is_empty()).then(|| Range {
+            to: vec![tip.clone()],
+            excluding: copies,
+            ..Range::default()
+        })
+    }
+
+    /// Every ref, and every checkout on no branch, with what it names.
+    fn every_ref(&self) -> Vec<(HeldAlone, Named)> {
+        let held = |kind, name: &str| HeldAlone {
+            kind,
+            name: name.to_owned(),
+        };
+        let mut refs = Vec::new();
+        for (name, facts) in &self.branches {
+            refs.push((
+                held(HeldKind::Branch, name.as_str()),
+                Named::Commit(facts.tip.clone()),
+            ));
+        }
+        for remote in &self.remotes {
+            for (name, tip) in &remote.copies {
+                refs.push((
+                    held(HeldKind::RemoteCopy, &format!("{}/{name}", remote.handle)),
+                    Named::Commit(tip.clone()),
+                ));
+            }
+        }
+        for backup in &self.kept.backups {
+            refs.push((
+                held(HeldKind::Backup, backup.name.as_str()),
+                Named::Commit(backup.tip.id().clone()),
+            ));
+        }
+        for (key, entries) in &self.kept.savepoints {
+            for entry in entries {
+                let tip = match entry {
+                    SavepointEntry::Checkout { tip, .. }
+                    | SavepointEntry::Unnamed { tip }
+                    | SavepointEntry::Branch { tip, .. } => tip,
+                };
+                refs.push((
+                    held(HeldKind::Savepoint, &key.to_string()),
+                    Named::Commit(tip.clone()),
+                ));
+            }
+        }
+        for (name, tip) in &self.kept.unclaimed {
+            refs.push((held(HeldKind::Other, name), Named::Commit(tip.clone())));
+        }
+        for other in self.others.values() {
+            let kind = match other.kind {
+                OtherKind::Tag => HeldKind::Tag,
+                OtherKind::SetAsideEdits => HeldKind::SetAsideEdits,
+                OtherKind::Other => HeldKind::Other,
+            };
+            let name = match &other.names {
+                Named::Commit(_) => other.name.clone(),
+                Named::Object { id, kind } => {
+                    let short: String = id.chars().take(CommitId::SHORT_WIDTH).collect();
+                    let named = match other.name.is_empty() {
+                        true => String::new(),
+                        false => format!("{} ", other.name),
+                    };
+                    format!("{named}(naming the {kind} {short}, not a commit)")
+                }
+            };
+            refs.push((HeldAlone { kind, name }, other.names.clone()));
+        }
+        for checkout in &self.checkouts {
+            if let Some(at) = &checkout.at {
+                refs.push((
+                    held(HeldKind::CheckedOut, at.short()),
+                    Named::Commit(at.clone()),
+                ));
+            }
+        }
+        refs
+    }
+}
+
+pub fn summaries(commits: Vec<CommitInfo>) -> Vec<CommitSummary> {
+    commits
+        .into_iter()
+        .map(|c| CommitSummary {
+            id: c.id,
+            subject: c.summary,
+        })
+        .collect()
+}
+
+/// [`StoreView::stray`], read from `store` as it stands.
+pub fn stray_commits(
+    store: &Store,
+    tip: &CommitId,
+    leaving: Option<&RawRefName>,
+    onto: Option<&CommitId>,
+) -> Result<Vec<CommitSummary>, VcsError> {
+    let range = store.view()?.stray(tip, leaving, onto);
+    Ok(summaries(store.history().commits(&range)?))
+}
+
+/// [`StoreView::reached_by_no_branch`], read from `store` as it stands.
+pub fn reached_by_no_branch(
+    store: &Store,
+    tip: &CommitId,
+    remote_tracking: RemoteTracking,
+) -> Result<Vec<CommitSummary>, VcsError> {
+    let range = store.view()?.reached_by_no_branch(tip, remote_tracking);
+    Ok(summaries(store.history().commits(&range)?))
+}
+
+/// Whether a copy of a branch on `remote` reaches `commit`, as last fetched.
+pub fn reached_by_remote(
+    store: &Store,
+    view: &StoreView,
+    commit: &CommitId,
+    remote: &RemoteHandle,
+) -> Result<bool, VcsError> {
+    match view.beyond_remote(commit, remote) {
+        None => Ok(false),
+        Some(range) => Ok(store.history().commits(&range)?.is_empty()),
+    }
+}
+
+/// The commits of `branch` no remote's copy of a branch and no superseded
+/// tip reaches, newest first; none where `branch` does not exist.
+pub fn unpushed_on(store: &Store, branch: &RawRefName) -> Result<Vec<CommitSummary>, VcsError> {
+    let view = store.view()?;
+    let Some(tip) = view.tip(branch) else {
+        return Ok(Vec::new());
+    };
+    Ok(summaries(store.history().commits(&view.unpushed(tip))?))
+}
+
+/// Everything `store` holds whose commits no branch of a remote it records a
+/// url for reaches, as last fetched: each ref outside those remotes' copies,
+/// and each checkout on no branch. A ref naming an object that is no commit
+/// counts whatever the remotes hold. Empty when every commit the store holds
+/// is on a remote.
+pub fn held_by_no_remote(store: &Store) -> Result<Vec<HeldAlone>, VcsError> {
+    let view = store.view()?;
+    let fetched = view.remotes.iter().filter(|r| !r.urls.is_empty());
+    let counted: Vec<CommitId> = fetched
+        .clone()
+        .flat_map(|r| r.copies.values().cloned())
+        .collect();
+    let counted_names: HashSet<String> = fetched
+        .flat_map(|r| r.copies.keys().map(move |b| format!("{}/{b}", r.handle)))
+        .collect();
+    let candidates: Vec<(HeldAlone, Named)> = view
+        .every_ref()
+        .into_iter()
+        .filter(|(held, _)| {
+            held.kind != HeldKind::RemoteCopy || !counted_names.contains(&held.name)
+        })
+        .collect();
+    let unreached = unreached(store, &candidates, counted)?;
+    let held_tips: HashSet<&CommitId> = candidates
+        .iter()
+        .filter(|(held, _)| held.kind != HeldKind::CheckedOut)
+        .filter_map(|(_, named)| match named {
+            Named::Commit(tip) if unreached.contains(tip) => Some(tip),
+            _ => None,
+        })
+        .collect();
+    let mut seen = HashSet::new();
+    Ok(candidates
+        .iter()
+        .filter(|(held, named)| match named {
+            Named::Object { .. } => true,
+            Named::Commit(tip) => {
+                unreached.contains(tip)
+                    && (held.kind != HeldKind::CheckedOut || !held_tips.contains(tip))
+            }
+        })
+        .map(|(held, _)| held.clone())
+        .filter(|held| seen.insert(held.clone()))
+        .collect())
+}
+
+fn unreached(
+    store: &Store,
+    refs: &[(HeldAlone, Named)],
+    excluding: Vec<CommitId>,
+) -> Result<HashSet<CommitId>, VcsError> {
+    let to: BTreeSet<CommitId> = refs
+        .iter()
+        .filter_map(|(_, named)| match named {
+            Named::Commit(tip) => Some(tip.clone()),
+            Named::Object { .. } => None,
+        })
+        .collect();
+    if to.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let range = Range {
+        to: to.into_iter().collect(),
+        excluding,
+        ..Range::default()
+    };
+    Ok(store
+        .history()
+        .commits(&range)?
+        .into_iter()
+        .map(|c| c.id)
+        .collect())
+}
+
+/// Every ref of `store`, and every checkout of it on no branch, naming what
+/// no ref of `other` reaches: history `other` lacks outright, or holds only
+/// where nothing names it. Empty when `other` reaches all of `store`'s named
+/// history. Sorted as shown.
+pub fn refs_unreachable_from(store: &Store, other: &Store) -> Result<Vec<HeldAlone>, VcsError> {
+    let mine = store.view()?.every_ref();
+    let theirs = other.view()?.every_ref();
+    let their_objects: HashSet<&String> = theirs
+        .iter()
+        .filter_map(|(_, named)| match named {
+            Named::Object { id, .. } => Some(id),
+            Named::Commit(_) => None,
+        })
+        .collect();
+    let excluding: Vec<CommitId> = theirs
+        .iter()
+        .filter_map(|(_, named)| match named {
+            Named::Commit(tip) => Some(tip.clone()),
+            Named::Object { .. } => None,
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let mut asked: Vec<(HeldAlone, Named)> = mine.clone();
+    let mut absent: HashSet<CommitId> = HashSet::new();
+    let unreached = loop {
+        match unreached(other, &asked, excluding.clone()) {
+            Ok(unreached) => break unreached,
+            Err(VcsError::NotInStore { id, .. }) => {
+                let lacking = asked.iter().find_map(|(_, named)| match named {
+                    Named::Commit(tip) if tip.as_str() == id => Some(tip.clone()),
+                    _ => None,
+                });
+                let Some(lacking) = lacking else {
+                    return Err(VcsError::NotInStore {
+                        repo: other.shared_dir().to_path_buf(),
+                        id,
+                    });
+                };
+                asked.retain(|(_, named)| named != &Named::Commit(lacking.clone()));
+                absent.insert(lacking);
+            }
+            Err(e) => return Err(e),
+        }
+    };
+    let mut names: Vec<HeldAlone> = mine
+        .into_iter()
+        .filter(|(_, named)| match named {
+            Named::Commit(tip) => absent.contains(tip) || unreached.contains(tip),
+            Named::Object { id, .. } => !their_objects.contains(id),
+        })
+        .map(|(held, _)| held)
+        .collect();
+    names.sort_by_key(ToString::to_string);
+    names.dedup();
+    Ok(names)
+}

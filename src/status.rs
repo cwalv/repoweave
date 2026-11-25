@@ -856,7 +856,7 @@ fn operator_branches_of(
         {
             continue;
         }
-        let unpushed = vcs.unpushed_commits(repo_abs, &name)?;
+        let unpushed = crate::vcs::unpushed_on(&vcs.open_store(repo_abs)?, &name)?;
         if unpushed.is_empty() {
             continue;
         }

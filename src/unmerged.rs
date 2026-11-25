@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use crate::lock_merge::{Held, Reach};
 use crate::manifest::{LockFile, Manifest, RepoPath};
-use crate::vcs::{CommitId, RangeCommit, Vcs};
+use crate::vcs::{CommitId, CommitInfo, Vcs};
 
 /// A member checkout the analysis asks about ancestry in.
 pub(crate) struct Member<'a> {
@@ -134,7 +134,7 @@ pub(crate) fn analyze(
     project_vcs: &dyn Vcs,
     project_dir: &Path,
     members: &[Member<'_>],
-    range: &[RangeCommit],
+    range: &[CommitInfo],
     tip: &CommitId,
 ) -> anyhow::Result<Vec<Finding>> {
     let mut reader = Reader {
@@ -220,7 +220,7 @@ struct Search {
 fn waiver(
     reader: &mut Reader<'_>,
     member: &Member<'_>,
-    range: &[RangeCommit],
+    range: &[CommitInfo],
     index: usize,
     pins: &(CommitId, CommitId),
 ) -> anyhow::Result<Search> {

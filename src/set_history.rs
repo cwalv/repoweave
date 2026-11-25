@@ -245,10 +245,13 @@ pub(crate) fn merge_in_range(
     tip: &crate::vcs::CommitId,
     onto: &crate::vcs::CommitId,
 ) -> Result<Option<crate::vcs::CommitId>, crate::vcs::VcsError> {
-    let rev = |c: &crate::vcs::CommitId| crate::vcs::ResolvedRevisionId::from(c.clone());
-    let range = vcs.pushed_range(dir, &rev(tip), Some(&rev(onto)))?;
-    Ok(range
+    let range = crate::vcs::Range::beyond(tip, onto);
+    Ok(vcs
+        .open_store(dir)?
+        .history()
+        .commits(&range)?
         .into_iter()
+        .rev()
         .find(|c| c.parents.len() > 1)
         .map(|c| c.id))
 }

@@ -12,14 +12,46 @@ use crate::op_state::SavepointKey;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-/// A store's branches, remotes, checkouts and kept refs, as read at one
-/// moment. Every field is always present; an empty collection means none.
+/// A store's branches, remotes, checkouts, kept refs and every other ref, as
+/// read at one moment. Every field is always present; an empty collection
+/// means none.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StoreView {
     pub branches: BTreeMap<RawRefName, BranchFacts>,
     pub remotes: Vec<RemoteFacts>,
     pub checkouts: Vec<Registered>,
     pub kept: Kept,
+    /// Every ref none of the other fields holds, by the name the backend
+    /// spells it with in full.
+    pub others: BTreeMap<String, OtherRef>,
+}
+
+/// A ref that is no branch, no remote's copy of one, and nothing rwv keeps.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OtherRef {
+    pub kind: OtherKind,
+    /// Its name as the backend shows it to an operator.
+    pub name: String,
+    pub names: Named,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OtherKind {
+    Tag,
+    /// Uncommitted edits the VCS keeps aside from the working copy.
+    SetAsideEdits,
+    Other,
+}
+
+/// What a ref names, through any tag it names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Named {
+    Commit(CommitId),
+    /// An object that is no commit, by the backend's id and word for its kind.
+    Object {
+        id: String,
+        kind: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,6 +81,8 @@ pub struct Registered {
     /// The branch it has checked out, or the branch an operation stopped
     /// there moves when it ends.
     pub holds: Option<RawRefName>,
+    /// The commit it stands on where it is on no branch.
+    pub at: Option<CommitId>,
     /// Its directory no longer exists; the store still counts it.
     pub gone: bool,
     /// The checkout the store lives in.
@@ -60,8 +94,8 @@ pub struct Kept {
     pub savepoints: BTreeMap<SavepointKey, Vec<SavepointEntry>>,
     pub backups: Vec<Backup>,
     /// Refs in rwv's namespace that no key or backup names, spelled as the
-    /// backend spells a reference. rwv filed none of them.
-    pub unclaimed: Vec<String>,
+    /// backend spells a reference, with their tips. rwv filed none of them.
+    pub unclaimed: BTreeMap<String, CommitId>,
 }
 
 /// One thing a savepoint saved.
@@ -213,13 +247,18 @@ impl<V: Vcs + ?Sized> ReadStore for V {
         repo: &Path,
         remote_tracking: RemoteTracking,
     ) -> Result<Vec<ListedBackup>, VcsError> {
-        self.store_view(repo)?
-            .kept
+        let store = self.open_store(repo)?;
+        let view = store.view()?;
+        view.kept
             .backups
-            .into_iter()
+            .iter()
             .map(|backup| {
-                let held = self.reached_by_no_branch(repo, &backup.tip, remote_tracking)?;
-                Ok(ListedBackup { backup, held })
+                let range = view.reached_by_no_branch(backup.tip.id(), remote_tracking);
+                let held = super::summaries(store.history().commits(&range)?);
+                Ok(ListedBackup {
+                    backup: backup.clone(),
+                    held,
+                })
             })
             .collect()
     }
@@ -565,7 +604,7 @@ impl StoreView {
     pub fn savepoint_listing(&self) -> SavepointListing {
         SavepointListing {
             keys: self.kept.savepoints.keys().cloned().collect(),
-            unrecognized: self.kept.unclaimed.clone(),
+            unrecognized: self.kept.unclaimed.keys().cloned().collect(),
         }
     }
 
@@ -607,6 +646,7 @@ mod tests {
         view.checkouts.push(Registered {
             dir: PathBuf::from("/w"),
             holds: Some(name("main")),
+            at: None,
             gone: false,
             home: true,
         });

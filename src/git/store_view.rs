@@ -6,9 +6,9 @@ use crate::op_state::SavepointKey;
 use crate::path_spelling::printed_path;
 use crate::vcs::{
     BackupSource, BranchFacts, BranchMove, CommitId, DestroyProof, Effect, Expect, Kept,
-    MoveWarrant, On, Publish, RawRefName, Registered, RemoteFacts, RemoteHandle, RemoteTracking,
-    Replace, SavepointDrop, SavepointEntry, SavepointFiling, Site, StoreId, StoreView, Upstream,
-    Vcs, VcsError,
+    MoveWarrant, Named, On, OtherKind, OtherRef, Publish, RawRefName, Registered, RemoteFacts,
+    RemoteHandle, RemoteTracking, Replace, SavepointDrop, SavepointEntry, SavepointFiling, Site,
+    StoreId, StoreView, Upstream, VcsError,
 };
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -46,24 +46,30 @@ impl GitVcs {
         let mut kept = Kept::default();
         let savepoint_prefix = RwvRef::PreOp.prefix();
         let backup_prefix = RwvRef::Backup.prefix();
+        let rwv_root = format!("{}/", super::rwv_ref::ROOT);
+        let mut unclassified: Vec<(String, String)> = Vec::new();
         let listing = Self::run(
             [
                 "for-each-ref",
-                "--format=%(objectname) %(symref) %(refname)",
-                LOCAL_BRANCH_NAMESPACE,
-                REMOTE_TRACKING_ROOT,
-                &format!("{}/", super::rwv_ref::ROOT),
+                "--format=%(objectname) %(symref)|%(refname)",
             ],
             run_in,
         )?;
         for line in listing.lines().filter(|l| !l.is_empty()) {
-            let mut parts = line.splitn(3, ' ');
-            let (Some(oid), Some(symref), Some(refname)) =
-                (parts.next(), parts.next(), parts.next())
-            else {
+            let Some((fields, refname)) = line.split_once('|') else {
+                return Err(unreadable(run_in, line));
+            };
+            let Some((oid, symref)) = fields.split_once(' ') else {
                 return Err(unreadable(run_in, line));
             };
             if !symref.is_empty() {
+                continue;
+            }
+            let classified = refname.starts_with(LOCAL_BRANCH_NAMESPACE)
+                || refname.starts_with(REMOTE_TRACKING_ROOT)
+                || refname.starts_with(&rwv_root);
+            if !classified {
+                unclassified.push((refname.to_owned(), oid.to_owned()));
                 continue;
             }
             let Ok(tip) = CommitId::parse(oid) else {
@@ -88,6 +94,7 @@ impl GitVcs {
                     .or_else(|| tracked.split_once('/'))
                     .filter(|(_, branch)| !branch.is_empty())
                 else {
+                    unclassified.push((refname.to_owned(), oid.to_owned()));
                     continue;
                 };
                 if !remotes.iter().any(|r| r.handle.name() == remote) {
@@ -103,12 +110,14 @@ impl GitVcs {
             } else if let Some(below) = refname.strip_prefix(&backup_prefix) {
                 kept.backups.push(Self::backup_named(below, tip));
             } else if let Some(below) = refname.strip_prefix(&savepoint_prefix) {
-                match savepoint_entry(below, tip) {
+                match savepoint_entry(below, tip.clone()) {
                     Some((key, entry)) => kept.savepoints.entry(key).or_default().push(entry),
-                    None => kept.unclaimed.push(refname.to_owned()),
+                    None => {
+                        kept.unclaimed.insert(refname.to_owned(), tip);
+                    }
                 }
             } else {
-                kept.unclaimed.push(refname.to_owned());
+                kept.unclaimed.insert(refname.to_owned(), tip);
             }
         }
         Ok(StoreView {
@@ -116,7 +125,56 @@ impl GitVcs {
             remotes,
             checkouts: Self::registered(run_in)?,
             kept,
+            others: Self::others(run_in, unclassified)?,
         })
+    }
+
+    /// What each of `refs` names, through any tag, read in one batch: an object
+    /// the store lacks is named as missing, never refused, so one broken ref
+    /// does not hide the store.
+    fn others(
+        run_in: &Path,
+        refs: Vec<(String, String)>,
+    ) -> Result<BTreeMap<String, OtherRef>, VcsError> {
+        if refs.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let asked: String = refs
+            .iter()
+            .map(|(_, oid)| format!("{oid}^{{}}\n"))
+            .collect();
+        let answers = Self::run_with_stdin(
+            ["cat-file", "--batch-check=%(objectname) %(objecttype)"],
+            run_in,
+            asked.as_bytes(),
+        )?;
+        let mut answers = answers.lines();
+        refs.into_iter()
+            .map(|(refname, oid)| {
+                let answer = answers.next().unwrap_or_default();
+                let names = match answer.split_once(' ') {
+                    Some((id, "commit")) => {
+                        Named::Commit(CommitId::parse(id).map_err(|_| unreadable(run_in, answer))?)
+                    }
+                    Some((id, kind)) if !answer.ends_with(" missing") => Named::Object {
+                        id: id.to_owned(),
+                        kind: kind.to_owned(),
+                    },
+                    _ => Named::Object {
+                        id: oid,
+                        kind: "missing object".to_owned(),
+                    },
+                };
+                let (kind, name) = if let Some(name) = refname.strip_prefix("refs/tags/") {
+                    (OtherKind::Tag, name.to_owned())
+                } else if refname == "refs/stash" {
+                    (OtherKind::SetAsideEdits, String::new())
+                } else {
+                    (OtherKind::Other, refname.clone())
+                };
+                Ok((refname, OtherRef { kind, name, names }))
+            })
+            .collect()
     }
 
     fn settings(run_in: &Path) -> Result<Settings, VcsError> {
@@ -170,11 +228,17 @@ impl GitVcs {
         for (n, block) in listing.split("\n\n").enumerate() {
             let mut dir = None;
             let mut holds = None;
+            let mut head = None;
+            let mut detached = false;
             let mut gone = false;
             let mut bare = false;
             for line in block.lines() {
                 if let Some(path) = line.strip_prefix("worktree ") {
                     dir = Some(printed_path(path));
+                } else if let Some(oid) = line.strip_prefix("HEAD ") {
+                    head = CommitId::parse(oid).ok();
+                } else if line == "detached" {
+                    detached = true;
                 } else if let Some(name) = line
                     .strip_prefix("branch ")
                     .and_then(|full| full.strip_prefix(LOCAL_BRANCH_NAMESPACE))
@@ -206,6 +270,7 @@ impl GitVcs {
             checkouts.push(Registered {
                 dir,
                 holds,
+                at: head.filter(|_| detached),
                 gone,
                 home: n == 0,
             });
@@ -420,9 +485,12 @@ impl GitVcs {
         if which == SavepointDrop::KeepUnreached {
             for f in &dropping {
                 let tip = f.at.clone().into();
-                if GitVcs
-                    .reached_by_no_branch(run_in, &tip, RemoteTracking::Counted)?
-                    .is_empty()
+                if Self::commits_reached_by_no_branch(
+                    &Self::work_dir_for_store(run_in),
+                    &tip,
+                    RemoteTracking::Counted,
+                )?
+                .is_empty()
                 {
                     continue;
                 }
@@ -874,7 +942,7 @@ mod tests {
         assert_eq!(backup.source, BackupSource::Branch(name("main")));
         assert_eq!(backup.name.as_str(), "main/rebased-0123");
         assert_eq!(
-            view.kept.unclaimed,
+            view.kept.unclaimed.keys().collect::<Vec<_>>(),
             [
                 "refs/rwv/pre-abort/x",
                 "refs/rwv/pre-op/not.a.key/checkout/main"

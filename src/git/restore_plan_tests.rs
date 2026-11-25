@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::op_state::SavepointKey;
-use crate::vcs::{Attribution, ReadStore, Vcs, VerifiedRestoreOutcome};
+use crate::vcs::{Attribution, ReadStore, RemoteTracking, Vcs, VerifiedRestoreOutcome};
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = git_command()

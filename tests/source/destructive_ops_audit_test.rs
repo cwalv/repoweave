@@ -130,7 +130,7 @@ const ALLOWLIST: &[Allowed] = &[
             the object database and the worktree administration of every \
             live workweave checkout of that repo with it. Behind the \
             scan of what the store holds that no remote has \
-            (Vcs::held_by_no_remote: every ref outside the remote-tracking \
+            (vcs::held_by_no_remote: every ref outside the remote-tracking \
             ones, and a detached HEAD, whose commits no remote-tracking \
             branch reaches) AND, in FRONT of the delete, R4 via \
             judge_store_checkouts — no worktree still registered against \

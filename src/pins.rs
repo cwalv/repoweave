@@ -131,7 +131,9 @@ pub(crate) fn standing(
             Relation::Diverged { .. } | Relation::Unrelated => Standing::Diverged,
             Relation::Ahead(count) => {
                 let count = count as usize;
-                let unpushed = vcs.unpushed_beyond(dir, head, pin)?;
+                let store = vcs.open_store(dir)?;
+                let range = store.view()?.unpushed_beyond(head.id(), pin.id());
+                let unpushed = crate::vcs::summaries(store.history().commits(&range)?);
                 let any_unpushed = !unpushed.is_empty();
                 let mut unpinned = Vec::new();
                 let mut held_by = BTreeSet::new();
@@ -386,8 +388,10 @@ fn reached_by_any_remote(
     dir: &Path,
     commit: &ResolvedRevisionId,
 ) -> anyhow::Result<bool> {
-    for recorded in vcs.store_view(dir).map(|view| view.recorded_urls())? {
-        if vcs.reached_by_remote(dir, commit, &recorded.remote)? {
+    let store = vcs.open_store(dir)?;
+    let view = store.view()?;
+    for recorded in view.recorded_urls() {
+        if crate::vcs::reached_by_remote(&store, &view, commit.id(), &recorded.remote)? {
             return Ok(true);
         }
     }

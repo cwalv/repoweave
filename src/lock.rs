@@ -1019,7 +1019,10 @@ fn report_recorded(
                 }) else {
                     continue;
                 };
-                let Ok(unpushed) = vcs.unpushed_beyond(&one.dir, &one.to, &was) else {
+                let Ok(unpushed) = vcs.open_store(&one.dir).and_then(|store| {
+                    let range = store.view()?.unpushed_beyond(one.to.id(), was.id());
+                    store.history().commits(&range)
+                }) else {
                     continue;
                 };
                 if unpushed.is_empty() {

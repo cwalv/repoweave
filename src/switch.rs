@@ -690,7 +690,7 @@ fn diverged_start(
     else {
         return Ok(());
     };
-    let unpushed = vcs.unpushed_commits(dir, target)?;
+    let unpushed = crate::vcs::unpushed_on(&vcs.open_store(dir)?, target)?;
     report.add(
         State::PushBranchDiverged
             .of(label(project))
@@ -1018,7 +1018,8 @@ fn no_branch_here(
     for (path, member_dir, member_vcs, copy) in members {
         let unpushed = match crate::vcs::read_view(&*member_vcs, &member_dir).map(|view| view.on) {
             Ok(crate::vcs::On::Detached { at }) => member_vcs
-                .stray_commits(&member_dir, &ResolvedRevisionId::from(at), None, None)
+                .open_store(&member_dir)
+                .and_then(|store| crate::vcs::stray_commits(&store, &at, None, None))
                 .map(|commits| !commits.is_empty())
                 .unwrap_or(true),
             _ => false,

@@ -5,17 +5,16 @@ use crate::path_spelling::{printed_path, CanonicalPath};
 use crate::registry::{CloneUrl, RecordedRemote};
 use crate::vcs::{
     AbsentRemote, Annotation, AttachedRef, BackupMark, BackupName, BackupSource, BackupWitness,
-    BranchChange, CommitId, CommitSummary, ConflictOp, ContentIdentity, Copied,
-    DerivedContentPolicy, DerivedContentResolution, DiffBeyond, DiscardOutcome, FileChange,
-    HeadAttachment, HeldAlone, HeldKind, Holds, InTheWay, LocalRefName, LockDriverPart,
-    LockDriverSetup, MemberBirth, MidOperation, On, PathStanding, PinOutcome, PruningFetch,
-    RangeCommit, RawRefName, RawRevisionId, RecordedSubmodule, RecordsAdvance, RecordsPublish,
-    RecordsSite, RefMerge, RefOrigin, RefRestoreOutcome, RefSavepoint, RefreshScope, RefreshWrite,
-    RegistrationPrune, RemoteBranchCopies, RemoteBranchMove, RemoteDefaultBranch, RemoteHandle,
-    RemoteNameTaken, RemoteRef, RemoteTracking, Replayed, ResolvedRevisionId, SubmoduleBirth,
-    SubmoduleCheckout, SubmoduleFollow, ToolReadiness, TrackedFile, TrackedFileKind, TreeMerges,
-    UnconfirmedRemote, Upstream, UrlRemote, Vcs, VcsAction, VcsError, VerifiedRestoreOutcome,
-    WorkspacePopulation,
+    BranchChange, CommitId, ConflictOp, ContentIdentity, Copied, DerivedContentPolicy,
+    DerivedContentResolution, DiffBeyond, DiscardOutcome, FileChange, HeadAttachment, Holds,
+    InTheWay, LocalRefName, LockDriverPart, LockDriverSetup, MemberBirth, MidOperation, On,
+    PathStanding, PinOutcome, PruningFetch, RawRefName, RawRevisionId, RecordedSubmodule,
+    RecordsAdvance, RecordsPublish, RecordsSite, RefMerge, RefOrigin, RefRestoreOutcome,
+    RefSavepoint, RefreshScope, RefreshWrite, RegistrationPrune, RemoteBranchCopies,
+    RemoteBranchMove, RemoteDefaultBranch, RemoteHandle, RemoteNameTaken, RemoteRef, Replayed,
+    ResolvedRevisionId, SubmoduleBirth, SubmoduleCheckout, SubmoduleFollow, ToolReadiness,
+    TrackedFile, TrackedFileKind, TreeMerges, UnconfirmedRemote, Upstream, UrlRemote, Vcs,
+    VcsAction, VcsError, VerifiedRestoreOutcome, WorkspacePopulation,
 };
 use crate::vcs::{Attribution, CheckoutRestorePlan, Integrates, OwnStep, RefRestorePlan};
 use crate::vcs::{Checkout, Identity, Registration, SavepointDrop, Store};
@@ -2675,28 +2674,6 @@ impl Vcs for GitVcs {
         Ok(())
     }
 
-    fn reached_by_remote(
-        &self,
-        repo: &Path,
-        commit: &ResolvedRevisionId,
-        remote: &RemoteHandle,
-    ) -> Result<bool, VcsError> {
-        let namespace = remote_tracking_namespace(remote);
-        let listing = Self::run_trimmed(
-            [
-                "for-each-ref",
-                "--contains",
-                commit.id().as_str(),
-                "--format=%(refname)",
-                namespace.as_str(),
-            ],
-            repo,
-        )?;
-        Ok(listing
-            .lines()
-            .any(|r| !r.trim().is_empty() && !r.ends_with("/HEAD")))
-    }
-
     fn upstream_tip(&self, on: &AttachedRef) -> Result<Option<ResolvedRevisionId>, VcsError> {
         self.verify_attachment(on)?;
         let args = ["rev-parse", "--verify", "--quiet", "@{upstream}^{commit}"];
@@ -3471,10 +3448,6 @@ impl Vcs for GitVcs {
         let _ = Self::run(abort_args, repo);
     }
 
-    fn held_by_no_remote(&self, repo: &Path) -> Result<Vec<HeldAlone>, VcsError> {
-        Self::held_by_no_remote_tracking(&Self::work_dir_for_store(repo))
-    }
-
     fn holds_only_what_it_fetched(&self, repo: &Path) -> Result<bool, VcsError> {
         Self::holds_only_what_it_fetched_at(&Self::work_dir_for_store(repo))
     }
@@ -3562,109 +3535,6 @@ impl Vcs for GitVcs {
             }
             None => Vec::new(),
         })
-    }
-
-    fn superseded_tips(&self, repo: &Path) -> Result<Vec<CommitId>, VcsError> {
-        let glob = backup::superseded_glob();
-        let args = ["rev-parse", glob.as_str()];
-        Self::run_trimmed(args, repo)?
-            .lines()
-            .filter(|line| !line.is_empty())
-            .map(|line| commit_id_printed(line, &args, repo))
-            .collect()
-    }
-
-    fn unpushed_commits(
-        &self,
-        repo: &Path,
-        branch: &RawRefName,
-    ) -> Result<Vec<CommitSummary>, VcsError> {
-        let tip = local_branch(branch.as_str());
-        let superseded = backup::superseded_glob();
-        let args = [
-            "log",
-            "--pretty=format:%H%x00%s",
-            tip.as_str(),
-            "--not",
-            "--remotes",
-            superseded.as_str(),
-            "--",
-        ];
-        Self::run_trimmed(args, repo)?
-            .lines()
-            .filter(|l| !l.is_empty())
-            .map(|line| {
-                let (id, subject) = line.split_once('\0').unwrap_or((line, ""));
-                Ok(CommitSummary {
-                    id: commit_id_printed(id, &args, repo)?,
-                    subject: subject.to_owned(),
-                })
-            })
-            .collect()
-    }
-
-    fn unpushed_beyond(
-        &self,
-        repo: &Path,
-        tip: &ResolvedRevisionId,
-        base: &ResolvedRevisionId,
-    ) -> Result<Vec<CommitSummary>, VcsError> {
-        let superseded = backup::superseded_glob();
-        let args = [
-            "log",
-            "--pretty=format:%H%x00%s",
-            tip.id().as_str(),
-            "--not",
-            base.id().as_str(),
-            "--remotes",
-            superseded.as_str(),
-            "--",
-        ];
-        Self::run_trimmed(args, repo)?
-            .lines()
-            .filter(|l| !l.is_empty())
-            .map(|line| {
-                let (id, subject) = line.split_once('\0').unwrap_or((line, ""));
-                Ok(CommitSummary {
-                    id: commit_id_printed(id, &args, repo)?,
-                    subject: subject.to_owned(),
-                })
-            })
-            .collect()
-    }
-
-    fn pushed_range(
-        &self,
-        repo: &Path,
-        tip: &ResolvedRevisionId,
-        pushed: Option<&ResolvedRevisionId>,
-    ) -> Result<Vec<RangeCommit>, VcsError> {
-        let mut args = vec![
-            "rev-list",
-            "--parents",
-            "--reverse",
-            "--topo-order",
-            tip.id().as_str(),
-            "--not",
-        ];
-        match pushed {
-            Some(pushed) => args.push(pushed.id().as_str()),
-            None => args.push("--remotes"),
-        }
-        Self::run_trimmed(&args[..], repo)?
-            .lines()
-            .filter(|l| !l.is_empty())
-            .map(|line| {
-                let mut ids = line
-                    .split_whitespace()
-                    .map(|id| commit_id_printed(id, &args[..], repo));
-                let id = ids.next().expect("a listed line names its commit")?;
-                Ok(RangeCommit {
-                    id,
-                    parents: ids.collect::<Result<_, _>>()?,
-                })
-            })
-            .collect()
     }
 
     fn fetch_objects_from(&self, dst_repo: &Path, src_repo: &Path) {
@@ -3760,46 +3630,6 @@ impl Vcs for GitVcs {
 
     fn record_checkout_at_head(&self, repo: &Path, head: &CommitId) -> Result<(), VcsError> {
         record_checkout_at_head(repo, head)
-    }
-
-    fn refs_unreachable_from(&self, repo: &Path, other: &Path) -> Result<Vec<String>, VcsError> {
-        let listing = Self::run(["for-each-ref", "--format=%(objectname) %(refname)"], repo)?;
-        let mut tips: Vec<(String, String)> = listing
-            .lines()
-            .filter_map(|line| line.split_once(' '))
-            .map(|(sha, name)| (name.to_owned(), sha.to_owned()))
-            .collect();
-        if let On::Detached { at } = crate::vcs::read_view(self, repo)?.on {
-            tips.push(("HEAD".to_owned(), at.as_str().to_owned()));
-        }
-        let shas: BTreeSet<&str> = tips.iter().map(|(_, sha)| sha.as_str()).collect();
-        let held = Self::objects_held(other, &shas)?;
-        let mut unreached: BTreeSet<&str> = shas.difference(&held).copied().collect();
-        let held: Vec<&str> = held.into_iter().collect();
-        // Batched so the argument list stays under Windows' command-line
-        // limit; a batch with no output is a batch `other` reaches entirely.
-        for batch in held.chunks(200) {
-            let mut args = vec!["rev-list", "--max-count=1"];
-            args.extend_from_slice(batch);
-            args.extend(["--not", "--all"]);
-            if Self::run_trimmed(&args, other)?.is_empty() {
-                continue;
-            }
-            for &sha in batch {
-                let ahead =
-                    Self::run_trimmed(["rev-list", "--max-count=1", sha, "--not", "--all"], other)?;
-                if !ahead.is_empty() {
-                    unreached.insert(sha);
-                }
-            }
-        }
-        let mut names: Vec<String> = tips
-            .iter()
-            .filter(|(_, sha)| unreached.contains(sha.as_str()))
-            .map(|(name, _)| name.clone())
-            .collect();
-        names.sort();
-        Ok(names)
     }
 
     fn checkout_recorded_elsewhere(&self, checkout: &Path) -> Option<PathBuf> {
@@ -3949,15 +3779,6 @@ impl Vcs for GitVcs {
 
     fn show_kept(&self, checkout: &Path, base: &CommitId, kept: &[&BackupName]) -> String {
         Self::show_kept_command(checkout, base, kept)
-    }
-
-    fn reached_by_no_branch(
-        &self,
-        repo: &Path,
-        tip: &ResolvedRevisionId,
-        remote_tracking: RemoteTracking,
-    ) -> Result<Vec<CommitSummary>, VcsError> {
-        Self::commits_reached_by_no_branch(&Self::work_dir_for_store(repo), tip, remote_tracking)
     }
 
     fn snapshot_edits(&self, repo: &Path) -> Result<Option<ResolvedRevisionId>, VcsError> {
@@ -4200,42 +4021,6 @@ impl Vcs for GitVcs {
         }
         Self::run(["checkout", "--no-guess", name.as_str(), "--"], repo)?;
         Ok(())
-    }
-
-    fn stray_commits(
-        &self,
-        repo: &Path,
-        tip: &ResolvedRevisionId,
-        leaving: Option<&RawRefName>,
-        onto: Option<&ResolvedRevisionId>,
-    ) -> Result<Vec<CommitSummary>, VcsError> {
-        let backups = RwvRef::Backup.glob();
-        let mut args: Vec<String> = vec![
-            "log".to_owned(),
-            "--pretty=format:%H%x00%s".to_owned(),
-            tip.id().as_str().to_owned(),
-            "--not".to_owned(),
-        ];
-        if let Some(leaving) = leaving {
-            args.push(format!("--exclude={}", leaving.as_str()));
-        }
-        args.extend(["--branches".to_owned(), "--remotes".to_owned(), backups]);
-        if let Some(onto) = onto {
-            args.push(onto.id().as_str().to_owned());
-        }
-        args.push("--".to_owned());
-        let argv: Vec<&str> = args.iter().map(String::as_str).collect();
-        Self::run_trimmed(argv.as_slice(), repo)?
-            .lines()
-            .filter(|l| !l.is_empty())
-            .map(|line| {
-                let (id, subject) = line.split_once('\0').unwrap_or((line, ""));
-                Ok(CommitSummary {
-                    id: commit_id_printed(id, &argv, repo)?,
-                    subject: subject.to_owned(),
-                })
-            })
-            .collect()
     }
 
     fn materialize_worktree_detached(
@@ -4525,29 +4310,6 @@ impl Vcs for GitVcs {
         original: &CommitId,
     ) -> Result<(), VcsError> {
         Self::update_branch_ref(repo, branch, moved_to, original)
-    }
-}
-
-/// What `refname` holds, as [`Vcs::held_by_no_remote`] names it.
-pub(super) fn held_ref(refname: &str) -> HeldAlone {
-    let named = |kind, name: &str| HeldAlone {
-        kind,
-        name: name.to_owned(),
-    };
-    let backups = RwvRef::Backup.prefix();
-    let savepoints = RwvRef::PreOp.prefix();
-    if let Some(name) = refname.strip_prefix(LOCAL_BRANCH_NAMESPACE) {
-        named(HeldKind::Branch, name)
-    } else if let Some(name) = refname.strip_prefix("refs/tags/") {
-        named(HeldKind::Tag, name)
-    } else if let Some(name) = refname.strip_prefix(backups.as_str()) {
-        named(HeldKind::Backup, name)
-    } else if let Some(name) = refname.strip_prefix(savepoints.as_str()) {
-        named(HeldKind::Savepoint, name)
-    } else if refname == "refs/stash" {
-        named(HeldKind::SetAsideEdits, "")
-    } else {
-        named(HeldKind::Other, refname)
     }
 }
 
@@ -6019,27 +5781,6 @@ impl GitVcs {
         })
     }
 
-    /// The objects among `ids` the repository at `repo` holds, of any type.
-    fn objects_held<'a>(
-        repo: &Path,
-        ids: &BTreeSet<&'a str>,
-    ) -> Result<BTreeSet<&'a str>, VcsError> {
-        if ids.is_empty() {
-            return Ok(BTreeSet::new());
-        }
-        let input: String = ids.iter().map(|id| format!("{id}\n")).collect();
-        let report = Self::run_with_stdin(["cat-file", "--batch-check"], repo, input.as_bytes())?;
-        let missing: BTreeSet<&str> = report
-            .lines()
-            .filter_map(|line| line.strip_suffix(" missing"))
-            .collect();
-        Ok(ids
-            .iter()
-            .copied()
-            .filter(|id| !missing.contains(id))
-            .collect())
-    }
-
     fn index_entries(workspace: &Path) -> Result<Vec<IndexEntry>, VcsError> {
         let listing = Self::run_with_stdin(["ls-files", "--stage", "-z"], workspace, &[])?;
         let malformed = |record: &str| VcsError::CommandFailed {
@@ -6754,6 +6495,7 @@ mod branch_model_tests {
     use crate::manifest::{RepoOperand, RepoPath};
     use crate::op_state::OpId;
     use crate::vcs::ReadStore;
+    use crate::vcs::RemoteTracking;
     use crate::vcs::{
         DestroyProof, FoundBranch, PublishRef, RawRefName, Replace, Site, TrackingRef, VcsErrorKind,
     };
@@ -9650,11 +9392,16 @@ mod remote_role_tests {
         let fork = handle(&repo, "fork");
         let other = handle(&repo, "other");
 
-        assert!(GitVcs.reached_by_remote(&repo, &pushed, &fork).unwrap());
-        assert!(!GitVcs.reached_by_remote(&repo, &pushed, &other).unwrap());
+        let reached = |at: &ResolvedRevisionId, remote: &RemoteHandle| {
+            let store = handle::open_store(&repo).unwrap();
+            let view = store.view().unwrap();
+            crate::vcs::reached_by_remote(&store, &view, at.id(), remote).unwrap()
+        };
+        assert!(reached(&pushed, &fork));
+        assert!(!reached(&pushed, &other));
 
         let local = commit(&repo, "two");
-        assert!(!GitVcs.reached_by_remote(&repo, &local, &fork).unwrap());
+        assert!(!reached(&local, &fork));
     }
 
     #[test]
@@ -9664,7 +9411,8 @@ mod remote_role_tests {
         commit(&repo, "own");
         let branch = RawRefName::new("feature");
 
-        let unpushed = GitVcs.unpushed_commits(&repo, &branch).unwrap();
+        let unpushed =
+            crate::vcs::unpushed_on(&handle::open_store(&repo).unwrap(), &branch).unwrap();
         assert_eq!(
             unpushed
                 .iter()
@@ -9674,7 +9422,11 @@ mod remote_role_tests {
         );
 
         git(&repo, &["push", "fork", "feature"]);
-        assert!(GitVcs.unpushed_commits(&repo, &branch).unwrap().is_empty());
+        assert!(
+            crate::vcs::unpushed_on(&handle::open_store(&repo).unwrap(), &branch)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
@@ -9698,10 +9450,12 @@ mod remote_role_tests {
         git(&repo, &["fetch", "--prune", "fork"]);
 
         assert!(
-            GitVcs
-                .unpushed_commits(&repo, &RawRefName::new("feature"))
-                .unwrap()
-                .is_empty(),
+            crate::vcs::unpushed_on(
+                &handle::open_store(&repo).unwrap(),
+                &RawRefName::new("feature")
+            )
+            .unwrap()
+            .is_empty(),
             "the commit was published once: the record says so"
         );
     }

@@ -1026,7 +1026,11 @@ fn plan_copies(
 ) -> anyhow::Result<Option<PlannedCopies>> {
     let (path, mdir, mvcs) = (member.path, member.dir, member.vcs);
     let head = crate::vcs::head_commit(mvcs, mdir)?;
-    let range = mvcs.pushed_range(mdir, &rev(p1), Some(&rev(p0)))?;
+    let range = crate::push::oldest_first(
+        mvcs.open_store(mdir)?
+            .history()
+            .commits(&crate::vcs::Range::beyond(p1, p0))?,
+    );
     let mut copy = Vec::new();
     let mut left_out = Vec::new();
     for one in &range {

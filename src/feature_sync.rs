@@ -1059,7 +1059,7 @@ pub(crate) fn diverged_standing(
     upstream: &ResolvedRevisionId,
     receiving: &[CommitId],
 ) -> Result<Diverged, VcsError> {
-    let unpushed = vcs.unpushed_commits(dir, branch)?;
+    let unpushed = crate::vcs::unpushed_on(&vcs.open_store(dir)?, branch)?;
     if !unpushed.is_empty() {
         return Ok(Diverged::Unpushed(unpushed));
     }
@@ -1077,7 +1077,7 @@ pub(crate) fn diverged_standing(
     {
         return Ok(Diverged::Landed);
     }
-    let mut excluding = vcs.superseded_tips(dir)?;
+    let mut excluding = vcs.open_store(dir)?.view()?.superseded_tips();
     excluding.push(upstream.id().clone());
     let rewritten = Range {
         to: vec![local.id().clone()],
