@@ -29,6 +29,7 @@ use std::process::Stdio;
 mod argv;
 mod backup;
 mod carry_edits;
+mod carry_plan;
 mod conflict_markers;
 mod merge;
 mod pick;
