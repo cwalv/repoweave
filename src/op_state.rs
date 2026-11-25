@@ -1,7 +1,7 @@
 //! Op-state files: multi-workspace operation tracking for the verbs that stop
 //! and resume (`sync`, `land`, `pull`, `update --remote`, `cherry-pick`).
 //!
-//! # Schema v8 (no back-compat with v7)
+//! # Schema v9 (no back-compat with v8)
 //!
 //! A record carries its `schema`. One that carries another, or none, or that
 //! does not read whole, is refused by every reader, naming the rwv that wrote
@@ -79,8 +79,11 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
+/// The backend of each repo an op journaled.
+pub type Backends = BTreeMap<RepoKey, crate::manifest::VcsType>;
+
 /// The schema every record this release writes carries.
-pub(crate) const OP_RECORD_SCHEMA: u32 = 8;
+pub(crate) const OP_RECORD_SCHEMA: u32 = 9;
 
 /// Name of the owner op-state file at the initiating workspace.
 pub(crate) const OP_STATE_FILE: &str = ".rwv-op";
@@ -362,8 +365,6 @@ pub struct TakeInRecord {
     pub no_materialize: bool,
     /// Each repo's upstream tip as the op's fetch left it.
     pub upstream_tips: BTreeMap<RepoKey, CommitId>,
-    /// Each branch the op moved as a ref, where it was and where it went.
-    pub ref_moves: Vec<RefMove>,
     /// The branch a `sync` takes in: its target, or `--from`'s branch.
     #[serde(default)]
     pub sync_from: Option<SyncFrom>,
@@ -390,30 +391,6 @@ pub struct TakeInRecord {
     /// them, which aligning `T`'s workspace then moves.
     #[serde(default)]
     pub realigned: Vec<RepoKey>,
-    /// Each checkout of `T`'s workspace a landing moves, by its fast-forward
-    /// or by aligning that workspace after it, written before it moves and
-    /// taken back where it did not move.
-    #[serde(default)]
-    pub moved_in_target: Vec<RepoKey>,
-    /// The tip each checkout `moved_in_target` names is moved to.
-    #[serde(default)]
-    pub wrote_in_target: BTreeMap<RepoKey, CommitId>,
-    /// Each member checkout of `T`'s workspace a landing makes, by its
-    /// fast-forward or by aligning that workspace, written before it is
-    /// made.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub made_in_target: Vec<crate::manifest::RepoPath>,
-    /// Each checkout a landing fast-forwards in place in a third workspace,
-    /// written before it moves and taken back where it did not move.
-    #[serde(default)]
-    pub moved_in_place: Vec<InPlaceMove>,
-    /// Each branch a landing moves as a ref, and the tip it moves it to,
-    /// written before it moves.
-    #[serde(default)]
-    pub moved_refs: Vec<RefWrite>,
-    /// Each branch a landing created, and where.
-    #[serde(default)]
-    pub created_refs: Vec<CreatedRef>,
     /// For each declared-branch change a landing makes, the commits the
     /// target's pin reaches that the new receiving branch lacks.
     #[serde(default)]
@@ -422,6 +399,12 @@ pub struct TakeInRecord {
     /// reports it again.
     #[serde(default)]
     pub reports: Vec<LandingReport>,
+    /// Each step the op journaled before the seam call that performs it, in
+    /// the order journaled.
+    pub(crate) steps: Vec<Step>,
+    /// The number the next journaled step takes: a step's number is never
+    /// reused within its op, journaled again or not.
+    pub(crate) next_step: u32,
     /// What a `cherry-pick` ports, and how far it got.
     #[serde(default)]
     pub pick: Option<PickRecord>,
@@ -434,10 +417,6 @@ pub struct TakeInRecord {
     /// branch does not reach.
     #[serde(default)]
     pub backups: Vec<KeptBackup>,
-    /// Each merge the op started, by its repo and the commit it merges in,
-    /// written before it starts.
-    #[serde(default)]
-    pub merges: Vec<Merging>,
     /// `rwv abort` began restoring: written before it moves anything, so a
     /// refused or interrupted abort leaves a record only `rwv abort` takes up.
     #[serde(default)]
@@ -447,10 +426,6 @@ pub struct TakeInRecord {
     /// landing that released it there. A retire killed leaves it unset.
     #[serde(default)]
     pub retire_stopped: bool,
-    /// Each rebase the op starts, written before it starts, so the replay can
-    /// be read back from the commits once it ends, by this process or by hand.
-    #[serde(default)]
-    pub rebases: Vec<Rebasing>,
     /// The project rebase whose replayed tip's `rwv.toml` the operator
     /// settled at the stop where it differed from the merge of the values:
     /// that tip is not judged again.
@@ -460,11 +435,152 @@ pub struct TakeInRecord {
     /// entered and cleared once a continue takes it past.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub manifest_stop: Option<ManifestStop>,
-    /// Each dependent's branch the op carries onto its target's new tip,
-    /// written before its replay starts, with the tip the replay composed
-    /// once it ends; the branch itself moves only once every carry composed.
-    #[serde(default)]
-    pub carries: Vec<Carrying>,
+}
+
+/// One step of an op: what it sets out to make true, journaled before the
+/// seam call that makes it, under the number that keys its record.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Step {
+    pub n: u32,
+    pub intent: Intent,
+}
+
+impl Step {
+    pub fn key(&self, op: &OpId) -> crate::vcs::RecordKey {
+        crate::vcs::RecordKey::Op {
+            op: op.clone(),
+            n: self.n,
+        }
+    }
+}
+
+/// What a step sets out to make true.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Intent {
+    /// Replay a branch's commits onto another commit.
+    Replay(Rebasing),
+    /// Merge a commit into a checkout.
+    Merge(Merging),
+    /// Replay a dependent's branch onto its target's new tip.
+    Carry(Carrying),
+    /// Move a branch no checkout holds.
+    MoveRef(RefMove),
+    /// Move a receiving branch no checkout holds, as a landing does.
+    WriteRef(RefWrite),
+    /// Create a branch no checkout holds.
+    CreateRef(CreatedRef),
+    /// Advance a checkout of a third workspace in place.
+    AdvanceInPlace(InPlaceMove),
+    /// Advance a checkout of the target's workspace.
+    AdvanceInTarget { repo: RepoKey, to: CommitId },
+    /// Make a member checkout in the target's workspace.
+    MakeInTarget { path: crate::manifest::RepoPath },
+}
+
+impl TakeInRecord {
+    pub fn steps(&self) -> &[Step] {
+        &self.steps
+    }
+
+    /// Journal `intent` as the op's next step.
+    pub fn journal(&mut self, intent: Intent) {
+        self.steps.push(Step {
+            n: self.next_step,
+            intent,
+        });
+        self.next_step += 1;
+    }
+
+    /// Drop each step whose intent `drop` names.
+    pub fn unjournal(&mut self, mut drop: impl FnMut(&Intent) -> bool) {
+        self.steps.retain(|step| !drop(&step.intent));
+    }
+
+    pub fn rebases(&self) -> impl Iterator<Item = &Rebasing> {
+        self.intents(|intent| match intent {
+            Intent::Replay(rebasing) => Some(rebasing),
+            _ => None,
+        })
+    }
+
+    pub fn merges(&self) -> impl Iterator<Item = &Merging> {
+        self.intents(|intent| match intent {
+            Intent::Merge(merging) => Some(merging),
+            _ => None,
+        })
+    }
+
+    pub fn carries(&self) -> impl Iterator<Item = &Carrying> {
+        self.intents(|intent| match intent {
+            Intent::Carry(carrying) => Some(carrying),
+            _ => None,
+        })
+    }
+
+    pub fn carries_mut(&mut self) -> impl Iterator<Item = &mut Carrying> {
+        self.steps
+            .iter_mut()
+            .filter_map(|step| match &mut step.intent {
+                Intent::Carry(carrying) => Some(carrying),
+                _ => None,
+            })
+    }
+
+    pub fn ref_moves(&self) -> impl Iterator<Item = &RefMove> {
+        self.intents(|intent| match intent {
+            Intent::MoveRef(moved) => Some(moved),
+            _ => None,
+        })
+    }
+
+    pub fn moved_refs(&self) -> impl Iterator<Item = &RefWrite> {
+        self.intents(|intent| match intent {
+            Intent::WriteRef(write) => Some(write),
+            _ => None,
+        })
+    }
+
+    pub fn created_refs(&self) -> impl Iterator<Item = &CreatedRef> {
+        self.intents(|intent| match intent {
+            Intent::CreateRef(created) => Some(created),
+            _ => None,
+        })
+    }
+
+    pub fn moved_in_place(&self) -> impl Iterator<Item = &InPlaceMove> {
+        self.intents(|intent| match intent {
+            Intent::AdvanceInPlace(moved) => Some(moved),
+            _ => None,
+        })
+    }
+
+    /// Each checkout of `T`'s workspace the landing moves, and the tip it
+    /// moves it to.
+    pub fn moved_in_target(&self) -> Vec<(RepoKey, CommitId)> {
+        self.steps
+            .iter()
+            .filter_map(|step| match &step.intent {
+                Intent::AdvanceInTarget { repo, to } => Some((repo.clone(), to.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub fn made_in_target(&self) -> impl Iterator<Item = &crate::manifest::RepoPath> {
+        self.intents(|intent| match intent {
+            Intent::MakeInTarget { path } => Some(path),
+            _ => None,
+        })
+    }
+
+    fn intents<'a, T: 'a>(
+        &'a self,
+        of: impl Fn(&'a Intent) -> Option<&'a T> + 'a,
+    ) -> impl Iterator<Item = &'a T> + 'a {
+        self.steps.iter().filter_map(move |step| of(&step.intent))
+    }
 }
 
 /// A stop at which `rwv.toml` is unmerged in the project checkout, and its
@@ -474,6 +590,17 @@ pub struct TakeInRecord {
 pub struct ManifestStop {
     pub kind: ManifestStopKind,
     pub working: String,
+    pub sides: StopSides,
+}
+
+/// The sides of `rwv.toml` a stop at it settles between, as the stop read
+/// them on entering it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub enum StopSides {
+    Read(crate::vcs::ConflictSides),
+    /// A side that is not text, and why.
+    NotText(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -621,17 +748,15 @@ pub enum LandingReport {
         pins: Vec<PinTakenIn>,
         entries: Vec<EntryTakenIn>,
     },
-    /// Shared-ref drift refreshed in the checkout at `checkout` before its
-    /// edits were judged: its branch moved from `moved_from` to `moved_to`
-    /// outside it, and `files` and `recorded_only` (what the VCS records alone) still held `moved_from`'s
-    /// content.
+    /// The checkout at `checkout` brought up before its edits were judged:
+    /// its branch moved from `from` to `to` outside it, and the bring wrote
+    /// `to`'s content to the paths `wrote`, which still held `from`'s.
     Refreshed {
         repo: RepoKey,
         checkout: PathBuf,
-        moved_from: CommitId,
-        moved_to: CommitId,
-        files: Vec<String>,
-        recorded_only: Vec<String>,
+        from: CommitId,
+        to: CommitId,
+        wrote: Vec<String>,
     },
     /// The commits `repo`'s new pin holds beyond the pin `target` held, which
     /// the landing pins into `target` with the feature's work.
@@ -664,10 +789,15 @@ impl TakeInRecord {
     /// Whether the landing has begun writing the target: any checkout, ref
     /// or branch is journaled.
     pub fn wrote_target(&self) -> bool {
-        !self.moved_in_target.is_empty()
-            || !self.moved_in_place.is_empty()
-            || !self.moved_refs.is_empty()
-            || !self.created_refs.is_empty()
+        self.steps.iter().any(|step| {
+            matches!(
+                step.intent,
+                Intent::AdvanceInTarget { .. }
+                    | Intent::AdvanceInPlace(_)
+                    | Intent::WriteRef(_)
+                    | Intent::CreateRef(_)
+            )
+        })
     }
 
     /// Each workspace a landing fast-forwards a checkout of in place, outside
@@ -698,9 +828,16 @@ impl TakeInRecord {
             .map(move |(repo, _)| {
                 (
                     repo,
-                    self.moved_in_place
+                    self.steps
                         .iter()
-                        .find(|moved| moved.workspace == workspace && moved.repo == *repo)
+                        .find_map(|step| match &step.intent {
+                            Intent::AdvanceInPlace(moved)
+                                if moved.workspace == workspace && moved.repo == *repo =>
+                            {
+                                Some(moved)
+                            }
+                            _ => None,
+                        })
                         .and_then(|moved| moved.wrote.as_ref()),
                 )
             })
@@ -941,6 +1078,10 @@ pub struct OwnerRecord {
     /// Each repo's tip as the replay left it, written at relock; empty
     /// before.
     pub converged_tips: BTreeMap<RepoKey, CommitId>,
+    /// The backend of each repo the op may move, as its project declares it,
+    /// so `--continue` and `rwv abort` open each repo with the backend the op
+    /// did.
+    pub backends: Backends,
     /// RFC3339 UTC timestamp when the op started.
     pub started_at: String,
     /// The verb's plan and the journal of what it moved.
@@ -972,6 +1113,7 @@ struct WireOwnerRecord {
     retire: bool,
     phase: OpPhase,
     converged_tips: BTreeMap<RepoKey, CommitId>,
+    backends: Backends,
     started_at: String,
     take_in: Option<TakeInRecord>,
 }
@@ -988,6 +1130,7 @@ impl From<WireOwnerRecord> for OwnerRecord {
             retire: w.retire,
             phase: w.phase,
             converged_tips: w.converged_tips,
+            backends: w.backends,
             started_at: w.started_at,
             take_in: w.take_in,
         }
@@ -1008,6 +1151,7 @@ impl From<OwnerRecord> for WireOwnerRecord {
             retire: r.retire,
             phase: r.phase,
             converged_tips: r.converged_tips,
+            backends: r.backends,
             started_at: r.started_at,
             take_in: r.take_in,
         }
@@ -1035,6 +1179,7 @@ impl OwnerRecord {
             retire: false,
             phase: OpPhase::Replay,
             converged_tips: BTreeMap::new(),
+            backends: BTreeMap::from([(RepoKey::Project, crate::manifest::VcsType::Git)]),
             started_at: utc_now_rfc3339(),
             take_in: None,
         }
@@ -1070,8 +1215,7 @@ impl OwnerRecord {
             )
             .chain(
                 take_in
-                    .carries
-                    .iter()
+                    .carries()
                     .map(|carry| (carry.repo.clone(), carry.branch.clone())),
             )
             .collect()
@@ -1098,6 +1242,7 @@ impl OwnerRecord {
             retire,
             phase: OpPhase::Replay,
             converged_tips: BTreeMap::new(),
+            backends: BTreeMap::from([(RepoKey::Project, crate::manifest::VcsType::Git)]),
             started_at: utc_now_rfc3339(),
             take_in: None,
         }
@@ -1122,8 +1267,29 @@ impl OwnerRecord {
             retire: false,
             phase: OpPhase::Replay,
             converged_tips: BTreeMap::new(),
+            backends: BTreeMap::from([(RepoKey::Project, crate::manifest::VcsType::Git)]),
             started_at: utc_now_rfc3339(),
             take_in: Some(take_in),
+        }
+    }
+
+    /// Journal the backend `manifest` declares for each of its members.
+    pub fn journal_backends(&mut self, manifest: &crate::manifest::Manifest) {
+        for (path, entry) in manifest.iter_entries() {
+            self.backends
+                .insert(RepoKey::Member(path.clone()), entry.vcs_type);
+        }
+    }
+
+    /// The backend the op journaled for `repo`.
+    pub fn backend(&self, repo: &RepoKey) -> anyhow::Result<Box<dyn crate::vcs::Vcs>> {
+        match self.backends.get(repo) {
+            Some(vcs_type) => Ok(crate::vcs::vcs_for(*vcs_type)),
+            None => Err(crate::untokened!(
+                InternalInvariant,
+                "the op record {} names no backend for {repo}",
+                self.id
+            )),
         }
     }
 
@@ -1149,9 +1315,9 @@ impl OwnerRecord {
     pub fn operates_in(&self) -> std::collections::BTreeSet<RepoKey> {
         let mut repos = std::collections::BTreeSet::new();
         if let Some(take_in) = &self.take_in {
-            repos.extend(take_in.merges.iter().map(|m| m.repo.clone()));
-            repos.extend(take_in.rebases.iter().map(|r| r.repo.clone()));
-            repos.extend(take_in.carries.iter().map(|c| c.repo.clone()));
+            repos.extend(take_in.merges().map(|m| m.repo.clone()));
+            repos.extend(take_in.rebases().map(|r| r.repo.clone()));
+            repos.extend(take_in.carries().map(|c| c.repo.clone()));
         }
         if matches!(self.verb, OpVerb::Pull | OpVerb::UpdateRemote) {
             return repos;
@@ -1203,7 +1369,7 @@ impl OwnerRecord {
                 source: source.clone(),
             });
         }
-        for merge in &take_in.merges {
+        for merge in take_in.merges() {
             steps
                 .entry(merge.repo.clone())
                 .or_default()
@@ -1211,7 +1377,7 @@ impl OwnerRecord {
                     source: merge.source.clone(),
                 });
         }
-        for rebase in &take_in.rebases {
+        for rebase in take_in.rebases() {
             steps
                 .entry(rebase.repo.clone())
                 .or_default()
@@ -1221,7 +1387,7 @@ impl OwnerRecord {
                     onto: rebase.onto.clone(),
                 });
         }
-        for carry in &take_in.carries {
+        for carry in take_in.carries() {
             steps
                 .entry(carry.repo.clone())
                 .or_default()
@@ -1690,10 +1856,10 @@ pub fn journal_merging(
         source: source.clone(),
     };
     if let Some(take_in) = record.take_in.as_mut() {
-        if take_in.merges.contains(&merging) {
+        if take_in.merges().any(|merge| *merge == merging) {
             return Ok(());
         }
-        take_in.merges.push(merging);
+        take_in.journal(Intent::Merge(merging));
     }
     write_owner(workspace_dir, &record)
 }
@@ -1733,7 +1899,7 @@ pub fn journal_ref_move(workspace_dir: &Path, moved: RefMove) -> anyhow::Result<
         )
     })?;
     if let Some(take_in) = record.take_in.as_mut() {
-        take_in.ref_moves.push(moved);
+        take_in.journal(Intent::MoveRef(moved));
     }
     write_owner(workspace_dir, &record)
 }
@@ -1748,7 +1914,7 @@ pub fn journal_created_ref(workspace_dir: &Path, created: CreatedRef) -> anyhow:
         )
     })?;
     if let Some(take_in) = record.take_in.as_mut() {
-        take_in.created_refs.push(created);
+        take_in.journal(Intent::CreateRef(created));
     }
     write_owner(workspace_dir, &record)
 }
@@ -1785,8 +1951,7 @@ pub fn created_by(
         .and_then(|record| record.take_in)
         .is_some_and(|take_in| {
             take_in
-                .created_refs
-                .iter()
+                .created_refs()
                 .any(|made| &made.repo == repo && made.branch == branch.as_str())
         }))
 }
@@ -1819,10 +1984,10 @@ pub fn journal_rebasing(workspace_dir: &Path, rebasing: Rebasing) -> anyhow::Res
         )
     })?;
     if let Some(take_in) = record.take_in.as_mut() {
-        take_in
-            .rebases
-            .retain(|r| !(r.repo == rebasing.repo && r.branch == rebasing.branch));
-        take_in.rebases.push(rebasing);
+        take_in.unjournal(|intent| {
+            matches!(intent, Intent::Replay(r) if r.repo == rebasing.repo && r.branch == rebasing.branch)
+        });
+        take_in.journal(Intent::Replay(rebasing));
     }
     write_owner(workspace_dir, &record)
 }
@@ -1876,8 +2041,8 @@ pub fn journal_carrying(workspace_dir: &Path, carrying: Carrying) -> anyhow::Res
     })?;
     if let Some(take_in) = record.take_in.as_mut() {
         if carrying.repo != RepoKey::Project {
-            let moves = &take_in.ref_moves;
-            for project in take_in.carries.iter_mut().filter(|c| {
+            let moves: Vec<RefMove> = take_in.ref_moves().cloned().collect();
+            for project in take_in.carries_mut().filter(|c| {
                 c.repo == RepoKey::Project
                     && c.branch == carrying.branch
                     && !moves.iter().any(|m| {
@@ -1889,13 +2054,19 @@ pub fn journal_carrying(workspace_dir: &Path, carrying: Carrying) -> anyhow::Res
                 project.composed = None;
             }
         }
-        match take_in
-            .carries
-            .iter_mut()
-            .find(|c| c.repo == carrying.repo && c.branch == carrying.branch)
-        {
-            Some(held) => *held = carrying,
-            None => take_in.carries.push(carrying),
+        let held = take_in
+            .carries()
+            .any(|c| c.repo == carrying.repo && c.branch == carrying.branch);
+        match held {
+            true => {
+                for held in take_in
+                    .carries_mut()
+                    .filter(|c| c.repo == carrying.repo && c.branch == carrying.branch)
+                {
+                    *held = carrying.clone();
+                }
+            }
+            false => take_in.journal(Intent::Carry(carrying)),
         }
     }
     write_owner(workspace_dir, &record)
@@ -2671,7 +2842,8 @@ mod tests {
             "{{{schema_fields}\"id\": \"1\", \"verb\": \"sync\", \"history\": null, \
              \"project\": \"p\", \"source\": {d}, \"target\": {d}, \
              \"retire\": false, \"phase\": \"replay\", \
-             \"converged_tips\": {{}}, \"started_at\": \"2026-01-01T00:00:00Z\", \
+             \"converged_tips\": {{}}, \"backends\": {{\"(project)\": \"git\"}}, \
+             \"started_at\": \"2026-01-01T00:00:00Z\", \
              \"take_in\": null}}",
             d = serde_json::Value::from(dir.display().to_string())
         );
@@ -2700,6 +2872,34 @@ mod tests {
                 "{refused:#}"
             );
         }
+    }
+
+    #[test]
+    fn a_record_of_the_released_eighth_schema_is_refused_naming_its_writer_and_the_discard() {
+        let tmp = crate::tempdir().unwrap();
+        let d = serde_json::Value::from(tmp.path().display().to_string());
+        std::fs::write(
+            tmp.path().join(OP_STATE_FILE),
+            format!(
+                "{{\"schema\": 8, \"release\": \"0.26.1\", \"id\": \"1\", \"verb\": \"sync\", \
+                 \"history\": null, \"project\": \"p\", \"source\": {d}, \"target\": {d}, \
+                 \"retire\": false, \"phase\": \"replay\", \"converged_tips\": {{}}, \
+                 \"started_at\": \"2026-01-01T00:00:00Z\", \"take_in\": null}}"
+            ),
+        )
+        .unwrap();
+        let refused = read_owner(tmp.path()).unwrap_err();
+        assert_eq!(
+            crate::refusal::kind_of(&refused),
+            Some(RefusalKind::UnreadableOpRecord)
+        );
+        let message = format!("{refused:#}");
+        assert!(
+            message.contains("0.26.1")
+                && message.contains("record schema 8")
+                && message.contains(&discard_unreadable_record_at(tmp.path())),
+            "{message}"
+        );
     }
 
     #[test]
@@ -2736,7 +2936,7 @@ mod tests {
     /// file, then `vcs.rs`, then `manifest.rs`; a type declared in another
     /// module is read by its name alone, and a hand-written serde impl is not
     /// read at all, so a change inside one is not seen here.
-    const PINNED_SHAPE: (u32, &str) = (8, "db353d6ba9f401db");
+    const PINNED_SHAPE: (u32, &str) = (9, "8b75833d4c8036ad");
 
     fn declaration_of<'a>(source: &'a [&'a str], name: &str) -> Option<Vec<&'a str>> {
         let start = source.iter().position(|line| {
@@ -3001,7 +3201,7 @@ mod tests {
         let (source, target) = (place("src"), place("tgt"));
         let record = format!(
             r#"{{
-  "schema": 8,
+  "schema": 9,
   "release": "{release}",
   "id": "1779769917405921588",
   "verb": "land",
@@ -3015,6 +3215,10 @@ mod tests {
     "(project)": "{d}",
     "github/acme/api": "{a}",
     "github/acme/web": "{b}"
+  }},
+  "backends": {{
+    "(project)": "git",
+    "github/acme/api": "git"
   }},
   "started_at": "2026-06-10T21:14:03Z",
   "take_in": null
@@ -3200,7 +3404,7 @@ mod tests {
   "retire": false,
   "phase": "replay",
   "converged_tips": {},
-  "started_at": "2026-06-01T00:00:00Z", "schema": 8, "release": "0.0.0", "take_in": null
+  "backends": {"(project)": "git"}, "started_at": "2026-06-01T00:00:00Z", "schema": 9, "release": "0.0.0", "take_in": null
 }
 "#;
         std::fs::write(dir.join(OP_STATE_FILE), json).unwrap();
@@ -3229,7 +3433,7 @@ mod tests {
   "retire": false,
   "phase": "replay",
   "converged_tips": {},
-  "started_at": "2026-06-01T00:00:00Z", "schema": 8, "release": "0.0.0", "take_in": null
+  "backends": {"(project)": "git"}, "started_at": "2026-06-01T00:00:00Z", "schema": 9, "release": "0.0.0", "take_in": null
 }
 "#;
         std::fs::write(dir.join(OP_STATE_FILE), json).unwrap();
@@ -3252,7 +3456,7 @@ mod tests {
   "retire": false,
   "phase": "replay",
   "converged_tips": {{}},
-  "started_at": "2026-06-01T00:00:00Z", "schema": 8, "release": "0.0.0", "take_in": null
+  "backends": {{"(project)": "git"}}, "started_at": "2026-06-01T00:00:00Z", "schema": 9, "release": "0.0.0", "take_in": null
 }}
 "#
         )
@@ -3305,7 +3509,7 @@ mod tests {
   "target": "/cwd/ws",
   "retire": false,
   "phase": "replay",
-  "started_at": "2026-06-01T00:00:00Z", "schema": 8, "release": "0.0.0", "take_in": null
+  "backends": {"(project)": "git"}, "started_at": "2026-06-01T00:00:00Z", "schema": 9, "release": "0.0.0", "take_in": null
 }
 "#;
         std::fs::write(dir.join(OP_STATE_FILE), json).unwrap();
@@ -3363,7 +3567,7 @@ mod tests {
                 r#"{{"id": "1", "verb": "sync", "history": null, "project": "web-app",
                 "source": "/src/ws", "target": "/cwd/ws", "retire": false, "phase": "replay",
                 "converged_tips": {converged},
-                "started_at": "2026-06-01T00:00:00Z", "schema": 8, "release": "0.0.0", "take_in": null}}"#
+                "backends": {{"(project)": "git"}}, "started_at": "2026-06-01T00:00:00Z", "schema": 9, "release": "0.0.0", "take_in": null}}"#
             );
             std::fs::write(dir.join(OP_STATE_FILE), json).unwrap();
             let err = read_owner(dir).expect_err("a tag name is not a commit id");
@@ -4201,8 +4405,10 @@ mod tests {
                 },
             },
         );
-        take_in.moved_in_target.push(repo.clone());
-        take_in.wrote_in_target.insert(repo.clone(), tip.clone());
+        take_in.journal(Intent::AdvanceInTarget {
+            repo: repo.clone(),
+            to: tip.clone(),
+        });
 
         assert_eq!(
             take_in.in_place_moves(&workspace).collect::<Vec<_>>(),
@@ -4210,11 +4416,11 @@ mod tests {
             "a checkout of the target's workspace is not a move in place"
         );
 
-        take_in.moved_in_place.push(InPlaceMove {
+        take_in.journal(Intent::AdvanceInPlace(InPlaceMove {
             workspace: workspace.clone(),
             repo: repo.clone(),
             wrote: Some(tip.clone()),
-        });
+        }));
         assert_eq!(
             take_in.in_place_moves(&workspace).collect::<Vec<_>>(),
             vec![(&repo, Some(&tip))]

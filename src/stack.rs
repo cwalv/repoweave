@@ -34,14 +34,20 @@ impl Repos<'_> {
         }
     }
 
-    fn vcs(&self, repo: &RepoKey) -> Box<dyn Vcs> {
-        match repo {
-            RepoKey::Project => crate::vcs::project_vcs(),
-            RepoKey::Member(path) => self
-                .manifest
-                .get_entry(path)
-                .map(|entry| vcs_for(entry.vcs_type))
-                .unwrap_or_else(crate::vcs::probe_vcs),
+    fn vcs(&self, repo: &RepoKey) -> anyhow::Result<Box<dyn Vcs>> {
+        let RepoKey::Member(path) = repo else {
+            return Ok(crate::vcs::project_vcs());
+        };
+        if let Some(entry) = self.manifest.get_entry(path) {
+            return Ok(vcs_for(entry.vcs_type));
+        }
+        match crate::manifest::VcsType::opening(&self.dir(repo))? {
+            Some(vcs_type) => Ok(vcs_for(vcs_type)),
+            None => Err(crate::untokened!(
+                Owed,
+                "{} is no checkout, so no dependent of it can be carried",
+                self.label(repo)
+            )),
         }
     }
 
@@ -122,7 +128,7 @@ pub(crate) fn walk(
     let before_carry =
         |repo: &RepoKey, dependent: &BranchName, now: &CommitId| -> anyhow::Result<CommitId> {
             let dir = repos.dir(repo);
-            let vcs = repos.vcs(repo);
+            let vcs = repos.vcs(repo)?;
             for c in carried
                 .iter()
                 .filter(|c| &c.repo == repo && c.branch == dependent.as_str())
@@ -141,7 +147,7 @@ pub(crate) fn walk(
         return Ok(stack);
     }
     let project_dir = repos.dir(&RepoKey::Project);
-    let project_vcs = repos.vcs(&RepoKey::Project);
+    let project_vcs = repos.vcs(&RepoKey::Project)?;
     let view = crate::records::Store::open(project_vcs.as_ref(), &project_dir)?.view()?;
     let mut seen: BTreeSet<String> = BTreeSet::from([w.as_str().to_owned()]);
     let mut queue: VecDeque<(BranchName, Vec<(RepoKey, CommitId)>)> =
@@ -185,7 +191,7 @@ pub(crate) fn walk(
             let mut tips = Vec::new();
             for (repo, old) in &parent_moved {
                 let dir = repos.dir(repo);
-                let vcs = repos.vcs(repo);
+                let vcs = repos.vcs(repo)?;
                 let Some(now) = vcs.resolve_local_branch_tip(&dir, &name)? else {
                     continue;
                 };
@@ -245,7 +251,7 @@ fn holds_remote_copies(
     let mut tips = parent_moved.to_vec();
     if !tips.iter().any(|(repo, _)| repo == &RepoKey::Project) {
         let dir = repos.dir(&RepoKey::Project);
-        let vcs = repos.vcs(&RepoKey::Project);
+        let vcs = repos.vcs(&RepoKey::Project)?;
         match vcs.resolve_local_branch_tip(&dir, &RawRefName::new(parent.as_str()))? {
             Some(tip) => tips.push((RepoKey::Project, tip.id().clone())),
             None => return Ok(false),
@@ -253,7 +259,7 @@ fn holds_remote_copies(
     }
     for (repo, old) in &tips {
         let dir = repos.dir(repo);
-        let vcs = repos.vcs(repo);
+        let vcs = repos.vcs(repo)?;
         for copy in vcs.remote_copies(&dir, dependent)? {
             if remotes.iter().any(|r| r == copy.remote.name())
                 && !vcs.is_ancestor(&dir, &copy.tip, &rev(old))?
@@ -305,7 +311,7 @@ pub(crate) fn judge(
     report: &mut Report,
 ) -> anyhow::Result<()> {
     let project_dir = repos.dir(&RepoKey::Project);
-    let vcs = repos.vcs(&RepoKey::Project);
+    let vcs = repos.vcs(&RepoKey::Project)?;
     let label = repos.label(&RepoKey::Project);
     for uncarried in &stack.uncarried {
         let dependent = uncarried.dependent.as_str();
@@ -401,7 +407,7 @@ fn judge_protection(
                 .bind("<T>", t)
                 .only(&[ChoiceId::C12])
                 .by_verb(verb)
-                .judge(repos.vcs(&RepoKey::Project).as_ref()),
+                .judge(repos.vcs(&RepoKey::Project)?.as_ref()),
         );
     }
     Ok(())
@@ -415,7 +421,7 @@ fn refuse_in_the_way(stack: &Stack, repos: &Repos<'_>, verb: OpVerb) -> anyhow::
     for carry in &stack.carried {
         for (repo, tip) in &carry.tips {
             let dir = repos.dir(repo);
-            let vcs = repos.vcs(repo);
+            let vcs = repos.vcs(repo)?;
             let head = vcs.head_revision(&dir)?;
             for changed in vcs.changed_paths_between(&dir, &head, &rev(tip))? {
                 let changed = Path::new(&changed);
@@ -591,9 +597,9 @@ impl Carrier<'_> {
     /// back on `w`'s branch. Run before anything reads the checkouts.
     pub(crate) fn finish_stopped(&self) -> anyhow::Result<()> {
         let record = take_in(self.workspace)?;
-        for carrying in record.carries.iter().filter(|c| c.composed.is_some()) {
+        for carrying in record.carries().filter(|c| c.composed.is_some()) {
             let dir = self.repos.dir(&carrying.repo);
-            let vcs = self.repos.vcs(&carrying.repo);
+            let vcs = self.repos.vcs(&carrying.repo)?;
             if !matches!(
                 vcs.head_attachment(&dir)?,
                 crate::vcs::HeadAttachment::Attached(_)
@@ -601,9 +607,9 @@ impl Carrier<'_> {
                 self.back_on(carrying)?;
             }
         }
-        for carrying in record.carries.iter().filter(|c| c.composed.is_none()) {
+        for carrying in record.carries().filter(|c| c.composed.is_none()) {
             let dir = self.repos.dir(&carrying.repo);
-            let vcs = self.repos.vcs(&carrying.repo);
+            let vcs = self.repos.vcs(&carrying.repo)?;
             if matches!(vcs.mid_op(&dir), Some(ConflictOp::Rebase)) {
                 vcs.rebase_continue(&dir, policy(&carrying.repo))
                     .map_err(|e| match e {
@@ -621,7 +627,11 @@ impl Carrier<'_> {
             }
             let head = vcs.head_revision(&dir)?.id().clone();
             if vcs.is_ancestor(&dir, &rev(&carrying.onto), &rev(&head))? {
-                self.composed(carrying, head, &record.rebases)?;
+                self.composed(
+                    carrying,
+                    head,
+                    &record.rebases().cloned().collect::<Vec<_>>(),
+                )?;
             }
             self.back_on(carrying)?;
         }
@@ -630,7 +640,7 @@ impl Carrier<'_> {
 
     fn back_on(&self, carrying: &Carrying) -> anyhow::Result<()> {
         let dir = self.repos.dir(&carrying.repo);
-        let vcs = self.repos.vcs(&carrying.repo);
+        let vcs = self.repos.vcs(&carrying.repo)?;
         let branch = carrying.checkout_on.clone();
         if let crate::vcs::HeadAttachment::Attached(on) = vcs.head_attachment(&dir)? {
             if on.to_string() == branch {
@@ -651,7 +661,7 @@ impl Carrier<'_> {
         rebases: &[Rebasing],
     ) -> anyhow::Result<CommitId> {
         let dir = self.repos.dir(&carrying.repo);
-        let vcs = self.repos.vcs(&carrying.repo);
+        let vcs = self.repos.vcs(&carrying.repo)?;
         let mut tip = head;
         let mut pins = Vec::new();
         let replayed = crate::remap::recorded(
@@ -667,7 +677,7 @@ impl Carrier<'_> {
             },
         )?;
         if carrying.repo == RepoKey::Project {
-            let carries = take_in(self.workspace)?.carries;
+            let carries: Vec<Carrying> = take_in(self.workspace)?.carries().cloned().collect();
             let replays = crate::remap::member_replays(
                 self.repos.root,
                 self.repos.manifest,
@@ -723,9 +733,9 @@ impl Carrier<'_> {
         let record = take_in(self.workspace)?;
         let mut new_tips: BTreeMap<(String, RepoKey), (CommitId, CommitId)> = BTreeMap::new();
         let mut moved = Vec::new();
-        for rebase in record.rebases.iter() {
+        for rebase in record.rebases() {
             let dir = self.repos.dir(&rebase.repo);
-            let vcs = self.repos.vcs(&rebase.repo);
+            let vcs = self.repos.vcs(&rebase.repo)?;
             let Some(now) =
                 vcs.resolve_local_branch_tip(&dir, &RawRefName::new(rebase.branch.clone()))?
             else {
@@ -737,15 +747,19 @@ impl Carrier<'_> {
                 (rebase.from.clone(), now.id().clone()),
             );
         }
-        let stack = walk(&self.repos, self.w, &moved, &record.carries)?;
+        let stack = walk(
+            &self.repos,
+            self.w,
+            &moved,
+            &record.carries().cloned().collect::<Vec<_>>(),
+        )?;
         let mut report = Report::default();
         let verb = match self.verb {
             OpVerb::Land => "land",
             _ => "sync",
         };
         let claimed: Vec<&str> = record
-            .carries
-            .iter()
+            .carries()
             .map(|carrying| carrying.branch.as_str())
             .collect();
         judge(
@@ -759,7 +773,7 @@ impl Carrier<'_> {
         report.into_result()?;
         refuse_in_the_way(&stack, &self.repos, self.verb)?;
         let project_dir = self.repos.dir(&RepoKey::Project);
-        let project_vcs = self.repos.vcs(&RepoKey::Project);
+        let project_vcs = self.repos.vcs(&RepoKey::Project)?;
         for carry in &stack.carried {
             crate::landing_claim::LandingClaim::take(
                 project_vcs.as_ref(),
@@ -776,13 +790,12 @@ impl Carrier<'_> {
             tips.sort_by_key(|(repo, _)| *repo == RepoKey::Project);
             let mut differs = None;
             for (repo, from) in &tips {
-                let moved = record.carries.iter().find_map(|c| {
+                let moved = record.carries().find_map(|c| {
                     let to = c.composed.as_ref()?;
                     (&c.repo == repo
                         && c.branch == carry.dependent.as_str()
                         && record
-                            .ref_moves
-                            .iter()
+                            .ref_moves()
                             .any(|m| &m.repo == repo && m.branch == c.branch && &m.to == to))
                     .then(|| to.clone())
                 });
@@ -804,7 +817,7 @@ impl Carrier<'_> {
                 else {
                     continue;
                 };
-                let carries = take_in(self.workspace)?.carries;
+                let carries: Vec<Carrying> = take_in(self.workspace)?.carries().cloned().collect();
                 let journaled = carries
                     .iter()
                     .find(|c| &c.repo == repo && c.branch == carry.dependent.as_str());
@@ -836,7 +849,14 @@ impl Carrier<'_> {
                         sibling.composed.clone().unwrap_or_else(|| from.clone())
                     }
                     _ => {
-                        let tip = self.compose(repo, carry, from, &base, &onto, &record.rebases)?;
+                        let tip = self.compose(
+                            repo,
+                            carry,
+                            from,
+                            &base,
+                            &onto,
+                            &record.rebases().cloned().collect::<Vec<_>>(),
+                        )?;
                         crate::test_pause::point("carry-composed");
                         tip
                     }
@@ -870,7 +890,7 @@ impl Carrier<'_> {
         tip: &CommitId,
     ) -> anyhow::Result<Option<String>> {
         let dir = self.repos.dir(&RepoKey::Project);
-        let vcs = self.repos.vcs(&RepoKey::Project);
+        let vcs = self.repos.vcs(&RepoKey::Project)?;
         let sides = if base == onto {
             match crate::manifest_conflict::sides_to_check(vcs.as_ref(), &dir, from, onto)? {
                 Some(sides) => sides,
@@ -894,7 +914,7 @@ impl Carrier<'_> {
     /// The line says why and how to carry it by hand.
     fn hold(&self, carry: &Carry, entry: &str) -> anyhow::Result<String> {
         for carrying in take_in(self.workspace)?
-            .carries
+            .carries()
             .into_iter()
             .filter(|c| c.branch == carry.dependent.as_str())
         {
@@ -902,7 +922,7 @@ impl Carrier<'_> {
                 self.workspace,
                 Carrying {
                     composed: None,
-                    ..carrying
+                    ..carrying.clone()
                 },
             )?;
         }
@@ -935,7 +955,7 @@ impl Carrier<'_> {
             return Ok(None);
         }
         let dir = self.repos.dir(repo);
-        let vcs = self.repos.vcs(repo);
+        let vcs = self.repos.vcs(repo)?;
         let Some(tip) = vcs.resolve_local_branch_tip(&dir, &RawRefName::new(parent.as_str()))?
         else {
             return Ok(None);
@@ -953,7 +973,7 @@ impl Carrier<'_> {
         rebases: &[Rebasing],
     ) -> anyhow::Result<CommitId> {
         let dir = self.repos.dir(repo);
-        let vcs = self.repos.vcs(repo);
+        let vcs = self.repos.vcs(repo)?;
         let crate::vcs::HeadAttachment::Attached(on) = vcs.head_attachment(&dir)? else {
             return Err(crate::untokened!(
                 EnvironmentPassthrough,
@@ -996,7 +1016,7 @@ impl Carrier<'_> {
         carrying: &Carrying,
         to: &CommitId,
     ) -> Option<Carried> {
-        record.ref_moves.iter().find(|m| {
+        record.ref_moves().find(|m| {
             m.repo == carrying.repo
                 && m.branch == carrying.branch
                 && m.from == carrying.from
@@ -1030,12 +1050,12 @@ impl Carrier<'_> {
         let mut carried = Vec::new();
         let mut raced = Vec::new();
         let mut opened = Stack::default();
-        for carrying in &record.carries {
+        for carrying in record.carries() {
             let Some(to) = &carrying.composed else {
                 continue;
             };
             let dir = self.repos.dir(&carrying.repo);
-            let vcs = self.repos.vcs(&carrying.repo);
+            let vcs = self.repos.vcs(&carrying.repo)?;
             let branch = RawRefName::new(carrying.branch.clone());
             let now = vcs
                 .resolve_local_branch_tip(&dir, &branch)?
@@ -1083,7 +1103,7 @@ impl Carrier<'_> {
             }
         }
         if !opened.uncarried.is_empty() {
-            let claimed: Vec<&str> = record.carries.iter().map(|c| c.branch.as_str()).collect();
+            let claimed: Vec<&str> = record.carries().map(|c| c.branch.as_str()).collect();
             let mut report = Report::default();
             judge(
                 &opened,
@@ -1104,13 +1124,13 @@ impl Carrier<'_> {
                     .subject("a dependent's branch the carry moves moved after the carry read it")
                     .listing(raced)
                     .by_verb(verb)
-                    .judge(self.repos.vcs(&RepoKey::Project).as_ref()),
+                    .judge(self.repos.vcs(&RepoKey::Project)?.as_ref()),
             );
             report.into_result()?;
         }
         for (carrying, to) in moving {
             let dir = self.repos.dir(&carrying.repo);
-            let vcs = self.repos.vcs(&carrying.repo);
+            let vcs = self.repos.vcs(&carrying.repo)?;
             let branch = RawRefName::new(carrying.branch.clone());
             let kept = vcs.create_backup(
                 &dir,

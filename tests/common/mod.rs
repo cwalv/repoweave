@@ -1666,14 +1666,11 @@ pub fn land_plan_json(source: &std::path::Path, target: &std::path::Path, projec
         tip: repoweave::vcs::CommitId::parse(&git_in(dir, &["rev-parse", "HEAD"])).unwrap(),
         moves: repoweave::op_state::Moves::InCheckout,
     };
-    let mut plan = repoweave::op_state::TakeInRecord {
-        sync_from: Some(repoweave::op_state::SyncFrom::Target(branch)),
-        source_tip: Some(
-            repoweave::vcs::CommitId::parse(&git_in(&source_project, &["rev-parse", "HEAD"]))
-                .unwrap(),
-        ),
-        ..Default::default()
-    };
+    let mut plan = repoweave::op_state::TakeInRecord::default();
+    plan.sync_from = Some(repoweave::op_state::SyncFrom::Target(branch));
+    plan.source_tip = Some(
+        repoweave::vcs::CommitId::parse(&git_in(&source_project, &["rev-parse", "HEAD"])).unwrap(),
+    );
     plan.receiving.insert(
         repoweave::manifest::RepoKey::Project,
         receiving(&target_project),
@@ -1708,6 +1705,25 @@ pub fn land_plan_json_after_advancing(
 ) -> String {
     let mut plan: repoweave::op_state::TakeInRecord =
         serde_json::from_str(&land_plan_json(source, target, project)).unwrap();
-    plan.moved_in_target = plan.receiving.keys().cloned().collect();
+    let planned: Vec<_> = plan.receiving.keys().cloned().collect();
+    journal_advanced(&mut plan, planned, &std::collections::BTreeMap::new());
     serde_json::to_string(&plan).unwrap()
+}
+
+/// Journal each of `repos` as a checkout of the target's workspace the
+/// landing advanced, to its tip in `tips`, else to its receiving branch's
+/// tip as the plan read it.
+pub fn journal_advanced(
+    plan: &mut repoweave::op_state::TakeInRecord,
+    repos: Vec<repoweave::manifest::RepoKey>,
+    tips: &std::collections::BTreeMap<repoweave::manifest::RepoKey, repoweave::vcs::CommitId>,
+) {
+    for repo in repos {
+        let to = tips
+            .get(&repo)
+            .or_else(|| plan.receiving.get(&repo).map(|receiving| &receiving.tip))
+            .expect("a journaled advance names a tip")
+            .clone();
+        plan.journal(repoweave::op_state::Intent::AdvanceInTarget { repo, to });
+    }
 }

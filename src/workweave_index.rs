@@ -3,7 +3,7 @@
 //! under.
 //!
 //! The index is kept with the project clone, in the directory the clone's
-//! worktrees share (`Vcs::store_of`), so a workweave reaches it from its own
+//! worktrees share (`StoreOps::shared_dir`), so a workweave reaches it from its own
 //! project checkout as the primary does and `git clean` in the primary's
 //! project checkout cannot reach it. It is machine-local: nothing here is
 //! committed or published.
@@ -145,9 +145,9 @@ fn store_dir(primary_root: &Path, project: &ProjectName) -> Option<PathBuf> {
     clone
         .same_directory(&dir)
         .then(|| {
-            vcs.open(&dir)
+            vcs.open_store(&dir)
                 .ok()
-                .map(|c| c.store().shared_dir().to_path_buf())
+                .map(|store| store.shared_dir().to_path_buf())
         })
         .flatten()
 }
@@ -780,9 +780,9 @@ mod tests {
         ]);
 
         let from_linked = vcs
-            .open(&linked)
+            .open_store(&linked)
             .ok()
-            .map(|c| c.store().shared_dir().to_path_buf())
+            .map(|store| store.shared_dir().to_path_buf())
             .unwrap();
         assert_eq!(
             CanonicalPath::existing(&from_linked).unwrap(),

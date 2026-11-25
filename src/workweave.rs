@@ -1418,9 +1418,9 @@ fn refuse_unless_replaceable(
     }
 
     let canonical_is_clone = match vcs
-        .open(canonical)
+        .open_store(canonical)
         .ok()
-        .map(|c| c.store().shared_dir().to_path_buf())
+        .map(|store| store.shared_dir().to_path_buf())
     {
         None => {
             reasons.push(format!(
@@ -2990,21 +2990,23 @@ pub fn collect_dirty_paths(
     workweave_dir: &Path,
     project: &ProjectName,
     manifest: &Manifest,
-) -> Vec<String> {
-    dirty_checkouts(project_vcs, workweave_dir, project, manifest)
-        .into_iter()
-        .map(|dirty| {
-            let label = if dirty.in_manifest {
-                dirty.repo
-            } else {
-                format!("{} (not a manifest member)", dirty.repo)
-            };
-            match dirty.files {
-                Ok(_) => label,
-                Err(why) => format!("{label}: status check failed: {why}"),
-            }
-        })
-        .collect()
+) -> anyhow::Result<Vec<String>> {
+    Ok(
+        dirty_checkouts(project_vcs, workweave_dir, project, manifest)?
+            .into_iter()
+            .map(|dirty| {
+                let label = if dirty.in_manifest {
+                    dirty.repo
+                } else {
+                    format!("{} (not a manifest member)", dirty.repo)
+                };
+                match dirty.files {
+                    Ok(_) => label,
+                    Err(why) => format!("{label}: status check failed: {why}"),
+                }
+            })
+            .collect(),
+    )
 }
 
 /// [`collect_dirty_paths`]'s checkouts, judged: one `edits` line each, its
@@ -3017,12 +3019,12 @@ pub fn judge_dirty_checkouts(
     project: &ProjectName,
     manifest: &Manifest,
     deleting: Option<&WorkweaveName>,
-) -> crate::diagnosis::Report {
+) -> anyhow::Result<crate::diagnosis::Report> {
     let mut report = crate::diagnosis::Report::default();
-    for busy in judge_mid_operation_checkouts(project_vcs, workweave_dir, project, manifest) {
+    for busy in judge_mid_operation_checkouts(project_vcs, workweave_dir, project, manifest)? {
         report.add(busy);
     }
-    for dirty in dirty_checkouts(project_vcs, workweave_dir, project, manifest) {
+    for dirty in dirty_checkouts(project_vcs, workweave_dir, project, manifest)? {
         if report.lines().iter().any(|line| line.repo() == dirty.repo) {
             continue;
         }
@@ -3060,7 +3062,7 @@ pub fn judge_dirty_checkouts(
         }
         report.add(judging.judge(vcs));
     }
-    report
+    Ok(report)
 }
 
 /// Each checkout in a workweave stopped in a VCS operation, judged: only that
@@ -3070,7 +3072,7 @@ pub fn judge_mid_operation_checkouts(
     workweave_dir: &Path,
     project: &ProjectName,
     manifest: &Manifest,
-) -> Vec<crate::diagnosis::Judged> {
+) -> anyhow::Result<Vec<crate::diagnosis::Judged>> {
     let mut busy = Vec::new();
     let project_wt = project_dir(workweave_dir, project);
     if project_vcs.open(&project_wt).is_ok() {
@@ -3082,7 +3084,7 @@ pub fn judge_mid_operation_checkouts(
             None,
         ));
     }
-    for checkout in member_depth_checkouts(workweave_dir, manifest) {
+    for checkout in member_depth_checkouts(workweave_dir, manifest)? {
         let wt = workweave_dir.join(checkout.repo_path.as_path());
         if checkout.vcs.open(&wt).is_ok() {
             busy.extend(crate::diagnosis::judge_edits(
@@ -3094,7 +3096,7 @@ pub fn judge_mid_operation_checkouts(
             ));
         }
     }
-    busy
+    Ok(busy)
 }
 
 /// A checkout in a workweave holding uncommitted changes: its path, whether
@@ -3114,7 +3116,7 @@ fn dirty_checkouts(
     workweave_dir: &Path,
     project: &ProjectName,
     manifest: &Manifest,
-) -> Vec<DirtyCheckout> {
+) -> anyhow::Result<Vec<DirtyCheckout>> {
     let mut dirty = Vec::new();
     let mut judge = |repo: String, in_manifest: bool, dir: PathBuf, vcs: Option<Box<dyn Vcs>>| {
         let files = vcs
@@ -3138,7 +3140,7 @@ fn dirty_checkouts(
         judge(project_rel_path(project), true, project_wt, None);
     }
 
-    for checkout in member_depth_checkouts(workweave_dir, manifest) {
+    for checkout in member_depth_checkouts(workweave_dir, manifest)? {
         let wt = workweave_dir.join(checkout.repo_path.as_path());
         if wt.exists() {
             judge(
@@ -3150,7 +3152,7 @@ fn dirty_checkouts(
         }
     }
 
-    dirty
+    Ok(dirty)
 }
 
 /// A slot at member depth in a workweave that removing the workweave would
@@ -3177,25 +3179,35 @@ impl MemberDepthCheckout {
 /// taken. Removing the workweave directory takes the latter with it, so every
 /// check and cleanup of a removal treats them as it treats members. A
 /// symlinked slot is not a checkout of this workweave and is left out.
-fn member_depth_checkouts(workweave_dir: &Path, manifest: &Manifest) -> Vec<MemberDepthCheckout> {
-    let members = manifest
+fn member_depth_checkouts(
+    workweave_dir: &Path,
+    manifest: &Manifest,
+) -> anyhow::Result<Vec<MemberDepthCheckout>> {
+    let mut checkouts: Vec<MemberDepthCheckout> = manifest
         .iter_entries()
         .map(|(repo_path, entry)| MemberDepthCheckout {
             repo_path: repo_path.clone(),
             vcs: vcs_for(entry.vcs_type),
             in_manifest: true,
+        })
+        .collect();
+    for repo_path in crate::workspace::scan_member_depth_repos(workweave_dir)
+        .into_iter()
+        .filter(|repo_path| !manifest.contains_repo(repo_path))
+        .filter(|repo_path| !is_symlinked_member(&workweave_dir.join(repo_path.as_path())))
+    {
+        let Some(vcs_type) =
+            crate::manifest::VcsType::opening(&workweave_dir.join(repo_path.as_path()))?
+        else {
+            continue;
+        };
+        checkouts.push(MemberDepthCheckout {
+            repo_path,
+            vcs: vcs_for(vcs_type),
+            in_manifest: false,
         });
-    let outside =
-        crate::workspace::scan_member_depth_repos(workweave_dir, crate::vcs::probe_vcs().as_ref())
-            .into_iter()
-            .filter(|repo_path| !manifest.contains_repo(repo_path))
-            .filter(|repo_path| !is_symlinked_member(&workweave_dir.join(repo_path.as_path())))
-            .map(|repo_path| MemberDepthCheckout {
-                repo_path,
-                vcs: crate::vcs::probe_vcs(),
-                in_manifest: false,
-            });
-    members.chain(outside).collect()
+    }
+    Ok(checkouts)
 }
 
 /// Merge baselines for a workweave: workspace roots whose lineage counts as
@@ -3370,7 +3382,7 @@ fn refuse_if_checkouts_host_foreign_worktrees(
     let project_wt = project_dir(workweave_dir, project);
     check(project_vcs, &project_wt, project_rel_path(project));
 
-    for checkout in member_depth_checkouts(workweave_dir, manifest) {
+    for checkout in member_depth_checkouts(workweave_dir, manifest)? {
         check(
             checkout.vcs.as_ref(),
             &workweave_dir.join(checkout.repo_path.as_path()),
@@ -3857,7 +3869,7 @@ fn keep_work_before_discarding(
             project_vcs,
         ));
     }
-    for checkout in member_depth_checkouts(workweave_dir, manifest) {
+    for checkout in member_depth_checkouts(workweave_dir, manifest)? {
         let worktree = workweave_dir.join(checkout.repo_path.as_path());
         if worktree.exists() {
             checkouts.push((
@@ -3939,7 +3951,7 @@ fn judge_detached_commits(
         project_rel_path(project),
         workweave_dir.join(project_rel_dir(project)),
     )?;
-    for checkout in member_depth_checkouts(workweave_dir, manifest) {
+    for checkout in member_depth_checkouts(workweave_dir, manifest)? {
         judge(
             checkout.vcs.as_ref(),
             checkout.label(),
@@ -4125,7 +4137,7 @@ fn judge_nested_stores(
         project_vcs(),
     )];
     checkouts.extend(
-        member_depth_checkouts(workweave_dir, manifest)
+        member_depth_checkouts(workweave_dir, manifest)?
             .into_iter()
             .map(|checkout| {
                 (
@@ -4283,7 +4295,7 @@ fn delete_workweave_inner_at(
     let mut refusals = crate::diagnosis::Report::default();
     if discard_uncommitted.is_some() && workweave_dir.exists() {
         for line in
-            judge_mid_operation_checkouts(project_vcs.as_ref(), &workweave_dir, project, &manifest)
+            judge_mid_operation_checkouts(project_vcs.as_ref(), &workweave_dir, project, &manifest)?
         {
             refusals.add(line);
         }
@@ -4295,7 +4307,7 @@ fn delete_workweave_inner_at(
             project,
             &manifest,
             matches!(deleter, Deleter::Operator).then_some(name),
-        )
+        )?
         .lines()
         {
             refusals.add(line.clone());
@@ -4387,7 +4399,7 @@ fn delete_workweave_inner_at(
     // Remove worktrees for each repo, collecting errors.
     let mut errors: Vec<String> = Vec::new();
 
-    for checkout in member_depth_checkouts(&workweave_dir, &manifest) {
+    for checkout in member_depth_checkouts(&workweave_dir, &manifest)? {
         let (repo_path, vcs) = (&checkout.repo_path, &checkout.vcs);
         let worktree_path = workweave_dir.join(repo_path.as_path());
 

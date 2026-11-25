@@ -62,9 +62,9 @@ impl FetchClaim {
 
     fn acquire(vcs: &dyn Vcs, repo: &Path) -> anyhow::Result<Self> {
         let store = vcs
-            .open(repo)
+            .open_store(repo)
             .ok()
-            .map(|c| c.store().shared_dir().to_path_buf())
+            .map(|store| store.shared_dir().to_path_buf())
             .with_context(|| format!("{} has no object store to fetch into", repo.display()))?;
         let path = StateFile::FetchClaim.in_dir(&store);
         match path.claim() {

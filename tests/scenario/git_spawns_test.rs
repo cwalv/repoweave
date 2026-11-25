@@ -62,9 +62,8 @@ fn the_trace_holds_each_git_a_command_starts_and_every_rwv_appends_to_it() {
     let sb = two_workweaves();
     let status = traced(&sb, &ww("w1"), &["status"], &sb.root.join("status"));
     assert!(
-        status
-            .iter()
-            .any(|line| line == "rev-parse --show-toplevel"),
+        status.iter().any(|line| line
+            == "rev-parse --path-format=absolute --show-toplevel --git-dir --git-common-dir"),
         "rwv status asks where each checkout's top level is; traced:\n{}",
         status.join("\n")
     );

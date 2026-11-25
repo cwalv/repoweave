@@ -693,11 +693,43 @@ impl<'de> Deserialize<'de> for Role {
 // ---------------------------------------------------------------------------
 
 /// The version control system backing a repo.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum VcsType {
     Git,
     // Future: Jj, Sl, Hg
+}
+
+impl VcsType {
+    pub const ALL: [Self; 1] = [Self::Git];
+
+    /// The backend whose checkout `dir` is, for a directory nothing
+    /// declares: `None` where no backend opens it, and a refusal where more
+    /// than one does, since picking one would guess.
+    pub fn opening(dir: &std::path::Path) -> anyhow::Result<Option<Self>> {
+        let opened: Vec<Self> = Self::ALL
+            .into_iter()
+            .filter(|vcs_type| crate::vcs::vcs_for(*vcs_type).open(dir).is_ok())
+            .collect();
+        Self::the_one(dir, &opened)
+    }
+
+    fn the_one(dir: &std::path::Path, opened: &[Self]) -> anyhow::Result<Option<Self>> {
+        match opened {
+            [] => Ok(None),
+            [one] => Ok(Some(*one)),
+            many => Err(crate::untokened!(
+                Owed,
+                "{} is a checkout of {} at once, and nothing declares which it is: declare \
+                 its `type` in the project's rwv.toml",
+                dir.display(),
+                many.iter()
+                    .map(|vcs_type| crate::wire_token::wire_token(vcs_type))
+                    .collect::<Vec<_>>()
+                    .join(" and ")
+            )),
+        }
+    }
 }
 
 /// A single repo entry in an `rwv.toml` manifest.
@@ -2428,10 +2460,10 @@ impl LockFile {
     pub fn resolve_versions(
         self,
         workspace_dir: &Path,
-    ) -> (ResolvedLockFile, Vec<(RepoPath, RawRevisionId)>) {
+    ) -> (ResolvedLockFile, Vec<(RepoPath, RawRevisionId, VcsType)>) {
         let LockFile { repositories } = self;
         let mut resolved = BTreeMap::new();
-        let mut failures: Vec<(RepoPath, RawRevisionId)> = Vec::new();
+        let mut failures: Vec<(RepoPath, RawRevisionId, VcsType)> = Vec::new();
         for (repo_path, entry) in repositories {
             let repo_abs = workspace_dir.join(repo_path.as_path());
             let LockEntry {
@@ -2455,7 +2487,7 @@ impl LockFile {
                         },
                     );
                 }
-                Err(_) => failures.push((repo_path, version)),
+                Err(_) => failures.push((repo_path, version, vcs_type)),
             }
         }
         (
@@ -4510,5 +4542,26 @@ files = ["turbo.json", { path = ".beads", from = "primary" }]
         // A key with no resemblance to any accepted spelling should not match.
         assert_eq!(nearest_manifest_key("xyzzy"), None);
         assert_eq!(nearest_manifest_key("metadata"), None);
+    }
+}
+
+#[cfg(test)]
+mod vcs_type_tests {
+    use super::VcsType;
+    use std::path::Path;
+
+    #[test]
+    fn a_directory_two_backends_open_is_refused_rather_than_given_to_either() {
+        let dir = Path::new("/colocated");
+        assert_eq!(VcsType::the_one(dir, &[]).unwrap(), None);
+        assert_eq!(
+            VcsType::the_one(dir, &[VcsType::Git]).unwrap(),
+            Some(VcsType::Git)
+        );
+        let refused = VcsType::the_one(dir, &[VcsType::Git, VcsType::Git]).unwrap_err();
+        assert!(
+            format!("{refused:#}").contains("nothing declares"),
+            "{refused:#}"
+        );
     }
 }

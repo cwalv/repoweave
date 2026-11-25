@@ -563,8 +563,7 @@ fn json_carries_what_was_refreshed() {
         "{json:#}"
     );
     assert_eq!(entry["moved_to"], moved.as_str(), "{json:#}");
-    assert_eq!(entry["files"], serde_json::json!(["notes.txt"]), "{json:#}");
-    assert_eq!(entry["recorded_only"], serde_json::json!([]), "{json:#}");
+    assert_eq!(entry["wrote"], serde_json::json!(["notes.txt"]), "{json:#}");
 }
 
 // ---------------------------------------------------------------------------
@@ -1224,8 +1223,7 @@ fn a_file_already_holding_heads_content_has_its_index_entry_reset() {
 
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
     assert!(
-        stderr.contains("what the VCS records for these paths was reset")
-            && stderr.contains("notes.txt"),
+        stderr.contains("these paths held") && stderr.contains("notes.txt"),
         "{stderr}"
     );
     assert_eq!(common::git_in(&f.ww_lib, &["status", "--porcelain"]), "");
@@ -4604,10 +4602,7 @@ fn a_staged_only_return_of_one_file_after_a_hand_refresh_has_its_entry_reset() {
 
     let said = common::cli::describe(&out);
     assert!(out.status.success(), "{said}");
-    assert!(
-        said.contains("what the VCS records for these paths was reset"),
-        "{said}"
-    );
+    assert!(said.contains("these paths held"), "{said}");
     assert_eq!(common::git_in(&f.ww_lib, &["status", "--porcelain"]), "");
     assert_eq!(
         read(&f.ww_lib.join("spare.txt")).as_deref(),

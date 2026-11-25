@@ -235,7 +235,7 @@ mod tests {
 
     #[test]
     fn checkouts_of_one_store_share_one_store_handle_and_know_its_home() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = crate::tempdir().unwrap();
         let (main, linked) = clone_with_linked(tmp.path());
         let a = open(&main).unwrap();
         let b = open(&linked).unwrap();
@@ -250,7 +250,7 @@ mod tests {
 
     #[test]
     fn a_store_reached_through_two_spellings_is_one_store() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = crate::tempdir().unwrap();
         let (main, _) = clone_with_linked(tmp.path());
         let held = open(&main).unwrap();
         let other_spelling = tmp.path().join("main").join("..").join("main");
@@ -260,7 +260,7 @@ mod tests {
 
     #[test]
     fn a_directory_inside_a_checkout_is_not_one() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = crate::tempdir().unwrap();
         let (main, _) = clone_with_linked(tmp.path());
         let inner = main.join("sub");
         std::fs::create_dir(&inner).unwrap();
@@ -269,7 +269,7 @@ mod tests {
 
     #[test]
     fn an_empty_git_directory_reads_as_unreadable_never_as_the_enclosing_checkout() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = crate::tempdir().unwrap();
         let (main, _) = clone_with_linked(tmp.path());
         let inner = main.join("sub");
         std::fs::create_dir_all(inner.join(".git")).unwrap();
@@ -278,7 +278,7 @@ mod tests {
 
     #[test]
     fn a_linked_checkout_whose_pointer_changed_refuses_as_replaced() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = crate::tempdir().unwrap();
         let (main, linked) = clone_with_linked(tmp.path());
         let other = tmp.path().join("other");
         git(

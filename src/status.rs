@@ -454,7 +454,7 @@ pub fn run_status(
             // Clone dir exists — check whether the locked SHA is unreachable
             // in the local object store.  `resolve_versions` puts such entries
             // in `failures`; they are absent from the resolved lock map.
-            if lock_resolve_failures.iter().any(|(p, _)| p == repo_path) {
+            if lock_resolve_failures.iter().any(|(p, _, _)| p == repo_path) {
                 // The raw lock has an entry for this repo (it was in
                 // `failures`) but the SHA cannot be resolved on disk.
                 let raw_lock_entry = lock.as_ref().and_then(|(raw, _)| raw.get_entry(repo_path));

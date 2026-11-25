@@ -98,9 +98,9 @@ pub struct LandingClaim {
 
 fn claims_dir(vcs: &dyn Vcs, project_dir: &Path) -> anyhow::Result<std::path::PathBuf> {
     let store = vcs
-        .open(project_dir)
+        .open_store(project_dir)
         .ok()
-        .map(|c| c.store().shared_dir().to_path_buf())
+        .map(|store| store.shared_dir().to_path_buf())
         .with_context(|| {
             format!(
                 "{} has no object store to hold a landing claim in",
@@ -388,9 +388,9 @@ fn claim_dirs(dir: &Path) -> anyhow::Result<Vec<std::path::PathBuf>> {
 /// its op.
 pub fn refuse_without_exclusive_publish(vcs: &dyn Vcs, project_dir: &Path) -> anyhow::Result<()> {
     match vcs
-        .open(project_dir)
+        .open_store(project_dir)
         .ok()
-        .map(|c| c.store().shared_dir().to_path_buf())
+        .map(|store| store.shared_dir().to_path_buf())
     {
         Some(store) => crate::durable_file::refuse_without_exclusive_publish(&store),
         None => Ok(()),

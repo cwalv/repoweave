@@ -211,10 +211,9 @@ made here, and a commit is offered for it: `git diff` shows the first move's
 change, and `git restore` on that file returns it to HEAD. Only a refresh that leaves nothing stale is recorded in the checkout's
 own reflog as standing at HEAD, so the refreshed checkout no longer reads as
 moved under: a staged deletion, return to the old content or mode, or revert
-made after the refresh is an edit like any other. Each refreshed file and each
-reset index entry is reported: under `--json`, a path whose file and index entry were
-reset is in `files`, and one whose index entry alone was reset, its file already holding
-the content, is in `recorded_only`.
+made after the refresh is an edit like any other. Each refreshed path is
+reported: under `--json`, every path the refresh wrote, its file or its index
+entry, is in `wrote`.
 
 A write rwv does not make leaves the stale paths as they stood, still drift,
 with nothing recorded, and names them as *drift left in place* with the

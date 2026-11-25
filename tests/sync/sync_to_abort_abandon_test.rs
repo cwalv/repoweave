@@ -145,18 +145,30 @@ fn plant_sync_to_owner_record(
 ) {
     let mut plan: repoweave::op_state::TakeInRecord =
         serde_json::from_str(&common::land_plan_json(owner, target, "web-app")).unwrap();
-    plan.moved_in_target = vec![
-        repoweave::manifest::RepoKey::Member(
-            repoweave::manifest::RepoPath::new(SERVER_PATH).unwrap(),
+    let server = repoweave::manifest::RepoKey::Member(
+        repoweave::manifest::RepoPath::new(SERVER_PATH).unwrap(),
+    );
+    let tips = std::collections::BTreeMap::from([
+        (
+            server.clone(),
+            repoweave::vcs::CommitId::parse(landed_server).unwrap(),
         ),
-        repoweave::manifest::RepoKey::Project,
-    ];
+        (
+            repoweave::manifest::RepoKey::Project,
+            repoweave::vcs::CommitId::parse(landed_project).unwrap(),
+        ),
+    ]);
+    common::journal_advanced(
+        &mut plan,
+        vec![server, repoweave::manifest::RepoKey::Project],
+        &tips,
+    );
     let body = format!(
         "{{\"id\": \"{op_id}\", \"verb\": \"land\", \"history\": null, \"project\": \"web-app\", \
          \"source\": \"{src}\", \"target\": \"{tgt}\", \"retire\": false, \
          \"phase\": \"advance-target\", \
          \"converged_tips\": {{\"{SERVER_PATH}\": \"{landed_server}\", \"(project)\": \"{landed_project}\"}}, \
-         \"started_at\": \"2026-06-10T00:00:00Z\", \"schema\": 8, \"release\": \"0.0.0\", \"take_in\": {plan}}}",
+         \"backends\": {{\"(project)\": \"git\", \"github/example/server\": \"git\"}}, \"started_at\": \"2026-06-10T00:00:00Z\", \"schema\": 9, \"release\": \"0.0.0\", \"take_in\": {plan}}}",
         src = common::json_escaped(owner),
         tgt = common::json_escaped(target),
         plan = serde_json::to_string(&plan).unwrap(),
@@ -255,17 +267,18 @@ fn plant_crashed_sync_to(primary: &Workspace, ww: &Workspace, op_id: &str) -> (S
 // Both copies kept, each under its own side's reference
 // ---------------------------------------------------------------------------
 
-/// Tips the landing did not write on BOTH copies of one repo: each is kept as
-/// a backup named for that side's own branch, the owner's `ww/main`, the
-/// target's `main`, in the one shared refdb. If the sides were confused, one
-/// side's branch would be moved off a tip no backup of its own held.
+/// Tips the landing did not write on BOTH copies of one repo: the target's
+/// branch moved since the landing left it, so the whole abort refuses as
+/// `foreign-tip` and neither copy moves; `--leave-target` then restores the
+/// owner's copy, its foreign tip kept as a backup named for the owner's own
+/// branch `ww/main`, and leaves the target's copy where it stands.
 #[test]
-fn abort_keeps_both_copies_tips_with_a_backup_each() {
+fn a_target_moved_since_refuses_the_abort_and_leave_target_restores_the_owner_side() {
     let tmp = common::tempdir().unwrap();
     let (primary, ww) = make_shared_workspaces(tmp.path());
     let op_id = "land-abandon-both";
 
-    let (ww_server_sp, primary_server_sp) = plant_crashed_sync_to(&primary, &ww, op_id);
+    let (ww_server_sp, _primary_server_sp) = plant_crashed_sync_to(&primary, &ww, op_id);
     let src_foreign = make_commit(&ww.server_dir, "src.txt", "src\n", "foreign: on owner");
     let tgt_foreign = make_commit(
         &primary.server_dir,
@@ -275,27 +288,41 @@ fn abort_keeps_both_copies_tips_with_a_backup_each() {
     );
     assert_ne!(src_foreign, tgt_foreign, "fixture: copies diverge");
 
-    let output = rwv()
+    let refused = rwv()
         .arg("abort")
         .current_dir(&ww.root)
         .assert()
-        .success()
+        .failure()
         .get_output()
         .clone();
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(stderr.contains("foreign-tip"), "{stderr}");
+    assert!(
+        stderr.contains("nothing of either side is restored"),
+        "{stderr}"
+    );
+    assert_eq!(
+        common::git_in(&ww.server_dir, &["rev-parse", "HEAD"]),
+        src_foreign
+    );
+    assert_eq!(
+        common::git_in(&primary.server_dir, &["rev-parse", "HEAD"]),
+        tgt_foreign
+    );
+    assert_eq!(
+        refs_under(&primary.server_dir, BACKUP),
+        Vec::<(String, String)>::new()
+    );
+    assert!(
+        ww.root.join(".rwv-op").exists(),
+        "a refused abort keeps the op"
+    );
 
-    assert!(
-        stdout.contains(&format!(
-            "  {SERVER_PATH}: what abort discarded is kept as backup"
-        )),
-        "the owner-side copy's tip must be kept.\nstdout:\n{stdout}"
-    );
-    assert!(
-        stdout.contains(&format!(
-            "[target] {SERVER_PATH}: what abort discarded is kept as backup"
-        )),
-        "the target-side copy's tip must be kept.\nstdout:\n{stdout}"
-    );
+    rwv()
+        .args(["abort", "--leave-target"])
+        .current_dir(&ww.root)
+        .assert()
+        .success();
     assert_eq!(
         common::git_in(&ww.server_dir, &["rev-parse", "HEAD"]),
         ww_server_sp,
@@ -303,27 +330,18 @@ fn abort_keeps_both_copies_tips_with_a_backup_each() {
     );
     assert_eq!(
         common::git_in(&primary.server_dir, &["rev-parse", "HEAD"]),
-        primary_server_sp,
-        "target-side branch must be restored to the target-side savepoint"
+        tgt_foreign,
+        "the target is left as it stands"
     );
-    let owner_backup = backup_of(&ww.server_dir, "ww/main", &src_foreign)
+    backup_of(&ww.server_dir, "ww/main", &src_foreign)
         .expect("the owner-side tip is kept under the owner's branch");
-    let target_backup = backup_of(&primary.server_dir, "main", &tgt_foreign)
-        .expect("the target-side tip is kept under the target's branch");
-    assert_ne!(owner_backup, target_backup);
-    assert_eq!(
-        refs_under(&primary.server_dir, BACKUP).len(),
-        2,
-        "one backup per side, and nothing else"
-    );
-    assert_eq!(refs_under(&primary.server_dir, PRE_ABORT), vec![]);
     assert!(
         !ww.root.join(".rwv-op").exists(),
-        "owner record must be cleared by a clean abort"
+        "owner record must be cleared"
     );
     assert!(
         !primary.root.join(".rwv-op-lease").exists(),
-        "target lease must be cleared by a clean abort"
+        "target lease must be cleared"
     );
 }
 

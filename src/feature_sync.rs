@@ -312,18 +312,17 @@ fn branch_left_by_a_stop(workspace: &Path) -> anyhow::Result<Option<String>> {
     else {
         return Ok(None);
     };
-    Ok(take_in
-        .carries
-        .iter()
+    let left = take_in
+        .carries()
         .find(|c| c.repo == RepoKey::Project && c.composed.is_none())
         .map(|c| c.checkout_on.clone())
         .or_else(|| {
             take_in
-                .rebases
-                .iter()
+                .rebases()
                 .find(|r| r.repo == RepoKey::Project)
                 .map(|r| r.branch.clone())
-        }))
+        });
+    Ok(left)
 }
 
 fn feature_target(
@@ -1718,7 +1717,12 @@ fn act(
             repos.push((store, vcs_for(entry.vcs_type)));
         }
     }
-    let kept = crate::op_state::read_owner(&op.workspace)?
+    let owner = crate::op_state::read_owner(&op.workspace)?;
+    let backends = owner
+        .as_ref()
+        .map(|owner| owner.backends.clone())
+        .unwrap_or_default();
+    let kept = owner
         .and_then(|owner| owner.take_in)
         .map(|take_in| take_in.backups)
         .unwrap_or_default();
@@ -1728,6 +1732,7 @@ fn act(
         sync.ctx.primary_path(),
         sync.ctx.active_path(),
         &sync.project,
+        &backends,
         kept.iter().filter(|k| !k.outlives_op),
     );
     align(sync, reported, output)?;
@@ -2211,7 +2216,7 @@ fn take_project(
 fn remap(sync: &Sync<'_>, op: &Op, output: OutputMode, fix: Option<&str>) -> anyhow::Result<()> {
     let rebases = crate::op_state::read_owner(&op.workspace)?
         .and_then(|owner| owner.take_in)
-        .map(|take_in| take_in.rebases)
+        .map(|take_in| take_in.rebases().cloned().collect::<Vec<_>>())
         .unwrap_or_default();
     let remapped = crate::remap::remap_rebased_project(
         sync.vcs.as_ref(),
@@ -2287,7 +2292,7 @@ fn set_aside_authored(sync: &Sync<'_>, manifest: &Manifest) -> anyhow::Result<()
 fn journaled_rebases(sync: &Sync<'_>) -> anyhow::Result<Vec<crate::op_state::Rebasing>> {
     Ok(crate::op_state::read_owner(sync.ctx.active_path())?
         .and_then(|owner| owner.take_in)
-        .map(|take_in| take_in.rebases)
+        .map(|take_in| take_in.rebases().cloned().collect::<Vec<_>>())
         .unwrap_or_default())
 }
 

@@ -142,7 +142,7 @@ fn plant_owner_record_rebasing(
         "{{\"id\": \"{op_id}\", \"verb\": \"sync\", \"history\": null, \"project\": \"web-app\", \
          \"source\": \"{root}\", \"target\": \"{root}\", \"retire\": false, \"phase\": \"{phase}\", \
          \"converged_tips\": {{{tips_json}}}, \
-         \"started_at\": \"2026-05-27T10:00:00Z\", \"schema\": 8, \"release\": \"0.0.0\", \"take_in\": {take_in}}}",
+         \"backends\": {{\"(project)\": \"git\", \"github/chatly/server\": \"git\"}}, \"started_at\": \"2026-05-27T10:00:00Z\", \"schema\": 9, \"release\": \"0.0.0\", \"take_in\": {take_in}}}",
         root = common::json_escaped(workspace),
         take_in = sync_plan(rebases),
     );
@@ -151,11 +151,11 @@ fn plant_owner_record_rebasing(
 
 fn sync_plan(rebases: Vec<repoweave::op_state::Rebasing>) -> String {
     let planned = repoweave::vcs::CommitId::parse(&"0".repeat(40)).unwrap();
-    let mut plan = repoweave::op_state::TakeInRecord {
-        sync_from: Some(repoweave::op_state::SyncFrom::Target("main".to_owned())),
-        rebases,
-        ..Default::default()
-    };
+    let mut plan = repoweave::op_state::TakeInRecord::default();
+    plan.sync_from = Some(repoweave::op_state::SyncFrom::Target("main".to_owned()));
+    for rebasing in rebases {
+        plan.journal(repoweave::op_state::Intent::Replay(rebasing));
+    }
     for key in [
         repoweave::manifest::RepoKey::Project,
         repoweave::manifest::RepoKey::Member(

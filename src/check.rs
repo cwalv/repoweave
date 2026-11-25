@@ -5034,7 +5034,7 @@ fn split_attribute_line(line: &str) -> Option<(&str, &str)> {
 ///   - every workweave checkout `<workweave>/R` (call its store WW_i).
 ///
 /// It then classifies each pair by comparing canonical-store paths
-/// resolved through [`crate::vcs::Vcs::store_of`] (intent:
+/// resolved through [`crate::vcs::StoreOps::shared_dir`] (intent:
 /// "which object DAG does this workspace belong to?"). The four sub-kinds
 /// from the spec map to:
 ///
@@ -5080,9 +5080,9 @@ pub fn scan_clone_topology(
     for repo in repo_paths {
         let canonical_slot = ws_root.join(repo.as_path());
         let canonical_store_raw = vcs
-            .open(&canonical_slot)
+            .open_store(&canonical_slot)
             .ok()
-            .map(|c| c.store().shared_dir().to_path_buf());
+            .map(|store| store.shared_dir().to_path_buf());
 
         // Expected canonical store path: `<canonical_slot>/.git`. Compare via
         // canonicalize to absorb any trailing-slash / symlink differences.
@@ -5132,9 +5132,9 @@ pub fn scan_clone_topology(
             }
 
             let ww_store_raw = match vcs
-                .open(&ww_checkout)
+                .open_store(&ww_checkout)
                 .ok()
-                .map(|c| c.store().shared_dir().to_path_buf())
+                .map(|store| store.shared_dir().to_path_buf())
             {
                 Some(p) => p,
                 None => continue, // not a workspace there; skip silently
@@ -5350,9 +5350,9 @@ fn scan_workspace_alignment(
         }
         let standalone = workspace != ws_root
             && member_vcs
-                .open(&dir)
+                .open_store(&dir)
                 .ok()
-                .map(|c| c.store().shared_dir().to_path_buf())
+                .map(|store| store.shared_dir().to_path_buf())
                 .is_some_and(|store| crate::workweave::is_own_store(&store, &dir));
         if standalone {
             continue;
@@ -5457,9 +5457,9 @@ fn partition_uninitialized(
         .and_then(|population| population.recorded_submodules(worktree).ok())
         .unwrap_or_default();
     let store = vcs
-        .open(worktree)
+        .open_store(worktree)
         .ok()
-        .map(|c| c.store().shared_dir().to_path_buf());
+        .map(|store| store.shared_dir().to_path_buf());
     let mut fetched = Vec::new();
     let mut unfetched = Vec::new();
     for path in empty_paths {
@@ -6140,9 +6140,9 @@ fn repair_standalone_members(
             }
             let vcs = crate::vcs::vcs_for(entry.vcs_type);
             let standalone = vcs
-                .open(&slot)
+                .open_store(&slot)
                 .ok()
-                .map(|c| c.store().shared_dir().to_path_buf())
+                .map(|store| store.shared_dir().to_path_buf())
                 .is_some_and(|store| crate::workweave::is_own_store(&store, &slot));
             if !standalone {
                 continue;
@@ -6296,9 +6296,9 @@ pub fn scan_state_hygiene(
             continue;
         }
         let store = vcs
-            .open(&repo.abs)
+            .open_store(&repo.abs)
             .ok()
-            .map(|c| c.store().shared_dir().to_path_buf())
+            .map(|store| store.shared_dir().to_path_buf())
             .unwrap_or_else(|| repo.abs.clone());
 
         if let Ok(stale_paths) = vcs.list_stale_worktree_registrations(&repo.abs) {
@@ -8726,8 +8726,7 @@ pub fn read_drift(vcs: &dyn crate::vcs::Vcs, repo: &Path) -> Result<DriftReading
 pub struct Refreshed {
     pub moved_from: CommitId,
     pub moved_to: CommitId,
-    pub files: Vec<String>,
-    pub recorded_only: Vec<String>,
+    pub wrote: Vec<String>,
 }
 
 impl Refreshed {
@@ -8738,19 +8737,12 @@ impl Refreshed {
             self.moved_from.short(),
             self.moved_to.short()
         );
-        if !self.files.is_empty() {
+        if !self.wrote.is_empty() {
             said.push_str(&format!(
-                "; these files, and what the VCS records for them, held {}'s content and now hold {}'s: {}",
+                "; these paths held {}'s content and now hold {}'s: {}",
                 self.moved_from.short(),
                 self.moved_to.short(),
-                self.files.join(", ")
-            ));
-        }
-        if !self.recorded_only.is_empty() {
-            said.push_str(&format!(
-                "; what the VCS records for these paths was reset to {}'s, whose content the files already held: {}",
-                self.moved_to.short(),
-                self.recorded_only.join(", ")
+                self.wrote.join(", ")
             ));
         }
         said
@@ -8758,10 +8750,7 @@ impl Refreshed {
 
     /// Whether `path`'s index entry or file was replaced.
     pub fn replaced(&self, path: &str) -> bool {
-        self.files
-            .iter()
-            .chain(&self.recorded_only)
-            .any(|p| p == path)
+        self.wrote.iter().any(|p| p == path)
     }
 }
 
@@ -8994,8 +8983,7 @@ pub fn refresh_drift(
         refreshed: Some(Refreshed {
             moved_from: moved_from.clone(),
             moved_to: moved_to.clone(),
-            files,
-            recorded_only,
+            wrote: entries,
         }),
         left_in_place: None,
         unrecorded: vcs
@@ -9461,7 +9449,7 @@ pub fn worktree_canonical_clone_missing(repo: &Path) -> Option<PathBuf> {
 /// in when passed). Handlers must not re-resolve.
 pub fn run_check_locked(ctx: &crate::workspace::WorkspaceContext) -> anyhow::Result<Verdict> {
     use crate::manifest::Project;
-    use crate::vcs::{probe_vcs, vcs_for};
+    use crate::vcs::vcs_for;
     use crate::workspace::Checkout;
 
     let workspace_dir = ctx.active_path().to_path_buf();
@@ -9497,17 +9485,13 @@ pub fn run_check_locked(ctx: &crate::workspace::WorkspaceContext) -> anyhow::Res
         // `resolve_versions`) still get a diagnostic.
         let raw_entries = raw_lock.repo_map().clone();
         let (resolved, failures) = raw_lock.resolve_versions(&workspace_dir);
-        let unresolved: std::collections::BTreeMap<RepoPath, crate::vcs::RawRevisionId> =
-            failures.into_iter().collect();
+        let unresolved: std::collections::BTreeMap<RepoPath, crate::vcs::RawRevisionId> = failures
+            .into_iter()
+            .map(|(path, raw, _)| (path, raw))
+            .collect();
 
         for (repo_path, raw_entry) in &raw_entries {
-            // The lock names paths; the manifest names backends. A lock entry
-            // with no manifest entry has no declared backend to resolve from.
-            let vcs = project
-                .manifest
-                .get_entry(repo_path)
-                .map(|e| vcs_for(e.vcs_type))
-                .unwrap_or_else(probe_vcs);
+            let vcs = vcs_for(raw_entry.vcs_type);
             let repo_abs = workspace_dir.join(repo_path.as_path());
 
             if !raw_entry.version.is_commit_id() {
@@ -10081,9 +10065,9 @@ fn unreachable_claim_findings(
     use crate::state_file::StateFile;
     let mut files = vec![StateFile::OwnedDigestsClaim.in_dir(repo).reported()];
     if let Some(store) = vcs
-        .open(repo)
+        .open_store(repo)
         .ok()
-        .map(|c| c.store().shared_dir().to_path_buf())
+        .map(|store| store.shared_dir().to_path_buf())
     {
         if reported.insert((store.clone(), "short-claims".to_owned())) {
             files.push(StateFile::FetchClaim.in_dir(&store).reported());
@@ -11456,13 +11440,24 @@ fn load_doctor_world(
 
     let workspace_dir = ctx.active_path().to_path_buf();
     let session = WorkspaceSession::new(&workspace_dir);
-    let vcs = crate::vcs::probe_vcs();
     let active_project: Option<crate::manifest::ProjectName> = ctx.active_project().cloned();
 
     let mut head_revisions = BTreeMap::new();
     let mut head_read_failures: Vec<(RepoPath, String)> = Vec::new();
+    let mut detected: BTreeMap<RepoPath, crate::manifest::VcsType> = BTreeMap::new();
     for repo_path in session.repos_on_disk() {
         let abs = workspace_dir.join(repo_path.as_path());
+        let vcs = match crate::manifest::VcsType::opening(&abs) {
+            Ok(Some(vcs_type)) => {
+                detected.insert(repo_path.clone(), vcs_type);
+                crate::vcs::vcs_for(vcs_type)
+            }
+            Ok(None) => continue,
+            Err(e) => {
+                head_read_failures.push((repo_path.clone(), format!("{e:#}")));
+                continue;
+            }
+        };
         match vcs.head_revision(&abs) {
             Ok(rev) => {
                 head_revisions.insert(repo_path.clone(), rev);
@@ -11517,7 +11512,7 @@ fn load_doctor_world(
                 // `head_revisions` entry, which reads as healthy.
                 if let Some(raw_lock) = project.lock.clone() {
                     let (resolved, failures) = raw_lock.resolve_versions(&workspace_dir);
-                    for (unresolved, _raw_rev) in failures {
+                    for (unresolved, _raw_rev, _) in failures {
                         if !crate::workweave::is_dangling_link(
                             &workspace_dir.join(unresolved.as_path()),
                         ) {
@@ -11547,8 +11542,7 @@ fn load_doctor_world(
     // if it belongs to *no* project, which a partial load cannot establish.
     let check_orphans = scope == Scope::Weave || active_project.is_none();
 
-    let unknown_segment_repos =
-        crate::workspace::scan_unknown_segment_repos(&workspace_dir, vcs.as_ref());
+    let unknown_segment_repos = crate::workspace::scan_unknown_segment_repos(&workspace_dir);
 
     let clones_at_placement = projects
         .iter()
@@ -11584,6 +11578,42 @@ fn load_doctor_world(
         check_orphans,
     };
 
+    let declared: BTreeMap<&RepoPath, crate::manifest::VcsType> = input
+        .projects
+        .iter()
+        .flat_map(|project| project.manifest.iter_entries())
+        .map(|(path, entry)| (path, entry.vcs_type))
+        .collect();
+    let backend_of: BTreeMap<&RepoPath, crate::manifest::VcsType> = input
+        .repos_on_disk
+        .iter()
+        .filter_map(|path| {
+            declared
+                .get(path)
+                .or_else(|| detected.get(path))
+                .map(|vcs_type| (path, *vcs_type))
+        })
+        .collect();
+    let kinds: std::collections::BTreeSet<crate::manifest::VcsType> =
+        backend_of.values().copied().collect();
+    let vcs = match kinds.into_iter().collect::<Vec<_>>()[..] {
+        [] => crate::vcs::project_vcs(),
+        [one] => crate::vcs::vcs_for(one),
+        _ => {
+            return Err(crate::untokened!(
+                Owed,
+                "doctor reads every repo of this weave with one backend, and they differ: {}",
+                backend_of
+                    .iter()
+                    .map(|(path, vcs_type)| format!(
+                        "{path} ({})",
+                        crate::wire_token::wire_token(vcs_type)
+                    ))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ))
+        }
+    };
     Ok(DoctorWorld {
         workspace_dir,
         session,

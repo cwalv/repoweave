@@ -233,12 +233,16 @@ impl Vcs for FakeVcs {
         })
     }
 
-    fn open(&self, _dir: &Path) -> Result<crate::vcs::Checkout, VcsError> {
-        unsupported("open")
+    /// No path this double is given is a checkout of a store: its refs live
+    /// in a map keyed by the path a caller hands it, not in a store two paths
+    /// could share, which is what keeps a branch keyed to the path under test.
+    fn open(&self, dir: &Path) -> Result<crate::vcs::Checkout, VcsError> {
+        Err(VcsError::NotARepo(dir.to_path_buf()))
     }
 
-    fn open_store(&self, _at: &Path) -> Result<crate::vcs::Store, VcsError> {
-        unsupported("open_store")
+    /// As [`FakeVcs::open`]: no path holds a store.
+    fn open_store(&self, at: &Path) -> Result<crate::vcs::Store, VcsError> {
+        Err(VcsError::NotARepo(at.to_path_buf()))
     }
 
     fn is_ancestor(

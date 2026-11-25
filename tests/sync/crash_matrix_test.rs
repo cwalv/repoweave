@@ -288,28 +288,34 @@ fn plant_owner_record(workspace: &Path, rec: &OwnerRecordFixture) {
          \"source\": \"{src}\", \"target\": \"{tgt}\", \"retire\": {retire}, \
          \"phase\": \"{phase}\", \
          \"converged_tips\": {{{converged_json}}}, \
-         \"started_at\": \"2026-06-10T00:00:00Z\", \"schema\": 8, \"release\": \"0.0.0\", \"take_in\": {take_in}}}",
+         \"backends\": {{\"(project)\": \"git\", \"github/example/server\": \"git\"}}, \"started_at\": \"2026-06-10T00:00:00Z\", \"schema\": 9, \"release\": \"0.0.0\", \"take_in\": {take_in}}}",
         take_in = if rec.verb_str == "land" {
             let mut plan: repoweave::op_state::TakeInRecord = serde_json::from_str(
                 &common::land_plan_json(workspace, Path::new(&rec.target), "web-app"),
             )
             .unwrap();
-            plan.moved_in_target = rec.moved_in_target.clone().unwrap_or_else(|| {
+            let key_of = |key: &str| match key {
+                "(project)" => repoweave::manifest::RepoKey::Project,
+                path => repoweave::manifest::RepoKey::Member(
+                    repoweave::manifest::RepoPath::new(path).unwrap(),
+                ),
+            };
+            let tips: std::collections::BTreeMap<_, _> = rec
+                .converged_tips
+                .iter()
+                .map(|(key, tip)| (key_of(key), repoweave::vcs::CommitId::parse(tip).unwrap()))
+                .collect();
+            let advanced = rec.moved_in_target.clone().unwrap_or_else(|| {
                 if matches!(rec.phase, "advance-target" | "retire") {
-                    rec.converged_tips
-                        .iter()
-                        .map(|(key, _)| match key.as_str() {
-                            "(project)" => repoweave::manifest::RepoKey::Project,
-                            path => repoweave::manifest::RepoKey::Member(
-                                repoweave::manifest::RepoPath::new(path).unwrap(),
-                            ),
-                        })
-                        .collect()
+                    tips.keys().cloned().collect()
                 } else {
                     Vec::new()
                 }
             });
-            plan.rebases = rec.rebases.clone();
+            common::journal_advanced(&mut plan, advanced, &tips);
+            for rebasing in &rec.rebases {
+                plan.journal(repoweave::op_state::Intent::Replay(rebasing.clone()));
+            }
             serde_json::to_string(&plan).unwrap()
         } else {
             "null".to_owned()
@@ -1985,22 +1991,53 @@ fn landed_then_moved_again(journaled: bool) -> (Workspace, Workspace, String, te
     (primary, ww, moved_again, tmp)
 }
 
-/// A target member the landing moved that moved again since is put back,
-/// the tip it moved to kept as a backup first, and the op ends.
+/// A target member the landing moved that something else moved again since
+/// refuses the whole abort as `foreign-tip`, restoring nothing on either
+/// side; `--leave-target` then restores the source and leaves the target
+/// where it stands.
 #[test]
-fn abort_keeps_a_target_repo_the_landing_moved_that_moved_again() {
+fn abort_refuses_a_target_repo_the_landing_moved_that_moved_again_and_leave_target_ends_it() {
     let (primary, ww, moved_again, _tmp) = landed_then_moved_again(true);
-    run_abort_ok(&ww.root, "landed then moved again");
-    assert_ne!(
+    let ww_server_before = common::git_in(&ww.server_dir, &["rev-parse", "HEAD"]);
+    let refused = rwv()
+        .args(["abort"])
+        .current_dir(&ww.root)
+        .output()
+        .expect("rwv abort failed to spawn");
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(!refused.status.success(), "{stderr}");
+    assert!(stderr.contains("foreign-tip"), "{stderr}");
+    assert!(
+        stderr.contains("nothing of either side is restored"),
+        "{stderr}"
+    );
+    assert_eq!(
         common::git_in(&primary.server_dir, &["rev-parse", "HEAD"]),
         moved_again
     );
     assert_eq!(
-        common::git_in(
-            &primary.server_dir,
-            &["for-each-ref", "--format=%(objectname)", "refs/rwv/backup/"]
-        ),
-        moved_again
+        common::git_in(&ww.server_dir, &["rev-parse", "HEAD"]),
+        ww_server_before
+    );
+    assert!(
+        ww.root.join(".rwv-op").exists(),
+        "a refused abort keeps the op"
+    );
+
+    let left = rwv()
+        .args(["abort", "--leave-target"])
+        .current_dir(&ww.root)
+        .output()
+        .expect("rwv abort failed to spawn");
+    assert!(
+        left.status.success(),
+        "{}",
+        String::from_utf8_lossy(&left.stderr)
+    );
+    assert_eq!(
+        common::git_in(&primary.server_dir, &["rev-parse", "HEAD"]),
+        moved_again,
+        "the target is left as it stands"
     );
     assert!(!ww.root.join(".rwv-op").exists(), "the abort ends the op");
 }
@@ -2542,7 +2579,7 @@ fn cell7_record(primary: &Workspace, ww: &Workspace, op_id: &str) -> String {
         "{{\"id\": \"{op_id}\", \"verb\": \"sync\", \"history\": null, \"project\": \"web-app\", \
          \"source\": \"{src}\", \"target\": \"{tgt}\", \"retire\": false, \
          \"phase\": \"replay\", \
-         \"started_at\": \"2026-06-10T00:00:00Z\", \"schema\": 8, \"release\": \"0.0.0\", \"take_in\": null}}",
+         \"backends\": {{\"(project)\": \"git\", \"github/example/server\": \"git\"}}, \"started_at\": \"2026-06-10T00:00:00Z\", \"schema\": 9, \"release\": \"0.0.0\", \"take_in\": null}}",
         src = common::json_escaped(&primary.root),
         tgt = common::json_escaped(&ww.root),
     )

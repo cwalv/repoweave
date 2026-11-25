@@ -842,7 +842,7 @@ impl ProjectMerge<'_> {
         };
         Ok(op_state::read_owner(self.ctx.active_path())?
             .and_then(|owner| owner.take_in)
-            .is_some_and(|take_in| take_in.merges.contains(&merging)))
+            .is_some_and(|take_in| take_in.merges().any(|held| held == &merging)))
     }
 
     fn report(&self, findings: &[PinFinding]) {
@@ -1222,14 +1222,14 @@ fn project_rebase(workspace: &Path) -> anyhow::Result<Option<(op_state::Rebasing
     let Some(take_in) = op_state::read_owner(workspace)?.and_then(|owner| owner.take_in) else {
         return Ok(None);
     };
-    Ok(take_in
-        .rebases
-        .into_iter()
+    let found = take_in
+        .rebases()
         .find(|rebase| rebase.repo == crate::manifest::RepoKey::Project)
         .map(|rebase| {
-            let settled = take_in.tip_settled.as_ref() == Some(&rebase);
-            (rebase, settled)
-        }))
+            let settled = take_in.tip_settled.as_ref() == Some(rebase);
+            (rebase.clone(), settled)
+        });
+    Ok(found)
 }
 
 pub(crate) fn manifest_text_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Option<String> {

@@ -21,6 +21,20 @@ pub(crate) mod testing;
 
 pub use handle::{Checkout, CheckoutOps, Identity, Store, StoreId, StoreOps};
 
+/// The key a backend keeps what one write left behind under.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum RecordKey {
+    /// Made by step `n` of the core operation `op`.
+    Op { op: crate::op_state::OpId, n: u32 },
+    /// Made by a write no core operation keys: it lives and dies with the
+    /// checkout at `dir`.
+    Checkout { dir: PathBuf, id: RecordId },
+}
+
+/// Which of one checkout's records a [`RecordKey::Checkout`] names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct RecordId(pub u64);
+
 /// A store's record of one linked checkout.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Registration {
@@ -515,7 +529,8 @@ pub enum InTheWay {
 /// the common ancestor's, the side of the branch checked out ("yours") and
 /// the side it takes in ("incoming"), each `None` where that side has no
 /// such file. In a replay, yours is the branch being replayed.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ConflictSides {
     pub base: Option<String>,
     pub yours: Option<String>,
@@ -735,19 +750,6 @@ pub(crate) fn project_vcs() -> Box<dyn Vcs> {
     crate::git::git_vcs()
 }
 
-/// Resolve the backend for a repo path that has no manifest entry behind it.
-///
-/// Two situations reach here and they are the same situation from opposite
-/// ends: repo discovery and the `rwv doctor` sweeps run *before* any manifest,
-/// producing the set an entry could name; a path dropped from the lock has an
-/// entry that is already gone. Neither has a `VcsType` to resolve from, so
-/// both probe, and they probe for git. A second backend makes this a
-/// probe-every-backend problem rather than a single handle, and that is the
-/// limit this function exists to name.
-pub(crate) fn probe_vcs() -> Box<dyn Vcs> {
-    crate::git::git_vcs()
-}
-
 /// Typed errors returned by [`Vcs`] trait methods.
 ///
 /// Specific variants (`NotARepo`, `RevisionNotFound`, ...) let callers
@@ -873,8 +875,8 @@ pub enum VcsError {
 #[serde(rename_all = "kebab-case")]
 pub enum VcsErrorKind {
     NotARepo,
-    Unreadable,
-    Replaced,
+    CheckoutUnreadable,
+    CheckoutReplaced,
     RevisionNotFound,
     RebaseConflict,
     StaleRefWitness,
@@ -891,8 +893,8 @@ pub enum VcsErrorKind {
 impl VcsErrorKind {
     pub const ALL: [Self; 14] = [
         Self::NotARepo,
-        Self::Unreadable,
-        Self::Replaced,
+        Self::CheckoutUnreadable,
+        Self::CheckoutReplaced,
         Self::RevisionNotFound,
         Self::RebaseConflict,
         Self::StaleRefWitness,
@@ -917,8 +919,8 @@ impl VcsError {
     pub fn kind(&self) -> VcsErrorKind {
         match self {
             Self::NotARepo(_) => VcsErrorKind::NotARepo,
-            Self::Unreadable { .. } => VcsErrorKind::Unreadable,
-            Self::Replaced { .. } => VcsErrorKind::Replaced,
+            Self::Unreadable { .. } => VcsErrorKind::CheckoutUnreadable,
+            Self::Replaced { .. } => VcsErrorKind::CheckoutReplaced,
             Self::RevisionNotFound { .. } => VcsErrorKind::RevisionNotFound,
             Self::RebaseConflict { .. } => VcsErrorKind::RebaseConflict,
             Self::StaleRefWitness { .. } => VcsErrorKind::StaleRefWitness,
@@ -946,11 +948,11 @@ pub enum VcsErrorOutput {
     NotARepo {
         path: crate::path_spelling::WirePath,
     },
-    Unreadable {
+    CheckoutUnreadable {
         repo: crate::path_spelling::WirePath,
         detail: String,
     },
-    Replaced {
+    CheckoutReplaced {
         repo: crate::path_spelling::WirePath,
     },
     RevisionNotFound {
@@ -1012,11 +1014,11 @@ impl From<&VcsError> for VcsErrorOutput {
             VcsError::NotARepo(p) => Self::NotARepo {
                 path: crate::path_spelling::WirePath::of(p),
             },
-            VcsError::Unreadable { repo, detail } => Self::Unreadable {
+            VcsError::Unreadable { repo, detail } => Self::CheckoutUnreadable {
                 repo: crate::path_spelling::WirePath::of(repo),
                 detail: detail.clone(),
             },
-            VcsError::Replaced { repo } => Self::Replaced {
+            VcsError::Replaced { repo } => Self::CheckoutReplaced {
                 repo: crate::path_spelling::WirePath::of(repo),
             },
             VcsError::RevisionNotFound { repo, rev } => Self::RevisionNotFound {

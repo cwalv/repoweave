@@ -1376,11 +1376,11 @@ fn every_vcs_error() -> Vec<VcsErrorOutput> {
     let repo = wire(ABS);
     let mut errors = vec![
         VcsErrorOutput::NotARepo { path: repo.clone() },
-        VcsErrorOutput::Unreadable {
+        VcsErrorOutput::CheckoutUnreadable {
             repo: repo.clone(),
             detail: "unreadable".to_owned(),
         },
-        VcsErrorOutput::Replaced { repo: repo.clone() },
+        VcsErrorOutput::CheckoutReplaced { repo: repo.clone() },
         VcsErrorOutput::RevisionNotFound {
             repo: repo.clone(),
             rev: sha('a'),
@@ -1451,8 +1451,8 @@ fn every_vcs_error() -> Vec<VcsErrorOutput> {
 fn vcs_error_tag(e: &VcsErrorOutput) -> &'static str {
     match e {
         VcsErrorOutput::NotARepo { .. } => "not-a-repo",
-        VcsErrorOutput::Unreadable { .. } => "unreadable",
-        VcsErrorOutput::Replaced { .. } => "replaced",
+        VcsErrorOutput::CheckoutUnreadable { .. } => "checkout-unreadable",
+        VcsErrorOutput::CheckoutReplaced { .. } => "checkout-replaced",
         VcsErrorOutput::RevisionNotFound { .. } => "revision-not-found",
         VcsErrorOutput::RebaseConflict { .. } => "rebase-conflict",
         VcsErrorOutput::StaleRefWitness { .. } => "stale-ref-witness",
@@ -2051,8 +2051,7 @@ fn landing_reports() -> Vec<LandingReportOutput> {
             )),
             moved_from: id('a'),
             moved_to: id('b'),
-            files: vec!["notes.txt".to_owned()],
-            recorded_only: vec!["README.md".to_owned()],
+            wrote: vec!["notes.txt".to_owned(), "README.md".to_owned()],
         },
     ]
 }

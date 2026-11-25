@@ -924,26 +924,19 @@
           }
         },
         {
-          "description": "A checkout, in either workspace, whose branch something outside it moved forward from `moved_from` to `moved_to`: before judging its edits the landing gave `files` (the file and what the VCS records for it) and `recorded_only` (what the VCS records alone, the file already holding it) `moved_to`'s content, since they still held `moved_from`'s. A refused landing refreshes only a checkout whose own edits it refused.",
+          "description": "A checkout, in either workspace, whose branch something outside it moved forward from `moved_from` to `moved_to`: before judging its edits the landing gave the paths `wrote` `moved_to`'s content, since they still held `moved_from`'s. A refused landing refreshes only a checkout whose own edits it refused.",
           "type": "object",
           "required": [
             "absolute_path",
-            "files",
             "kind",
             "moved_from",
             "moved_to",
             "path",
-            "recorded_only"
+            "wrote"
           ],
           "properties": {
             "absolute_path": {
               "$ref": "#/definitions/WirePath"
-            },
-            "files": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
             },
             "kind": {
               "type": "string",
@@ -960,7 +953,7 @@
             "path": {
               "type": "string"
             },
-            "recorded_only": {
+            "wrote": {
               "type": "array",
               "items": {
                 "type": "string"
@@ -1623,6 +1616,46 @@
               ]
             },
             "path": {
+              "$ref": "#/definitions/WirePath"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "detail",
+            "kind",
+            "repo"
+          ],
+          "properties": {
+            "detail": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "checkout-unreadable"
+              ]
+            },
+            "repo": {
+              "$ref": "#/definitions/WirePath"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "kind",
+            "repo"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "checkout-replaced"
+              ]
+            },
+            "repo": {
               "$ref": "#/definitions/WirePath"
             }
           }

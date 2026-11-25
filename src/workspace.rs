@@ -30,7 +30,6 @@ use crate::path_spelling::{native_relative, CanonicalPath};
 use crate::refusal::RefusalKind;
 use crate::registry::builtin_registry_names;
 use crate::state_file::{StateFile, StatePath};
-use crate::vcs::Vcs;
 use anyhow::Context;
 use saphyr::{LoadableYamlNode, YamlOwned};
 use schemars::JsonSchema;
@@ -822,7 +821,7 @@ fn manifest_placements(root: &Path) -> ManifestPlacements {
 ///
 /// A repo whose path no [`RepoPath`] can hold — a name that is not Unicode,
 /// or a `\` inside a Unix name — is left out: no manifest can list it.
-fn repos_under_segment(root: &Path, segment: &str, vcs: &dyn Vcs) -> Vec<RepoPath> {
+fn repos_under_segment(root: &Path, segment: &str) -> Vec<RepoPath> {
     let mut repos = Vec::new();
 
     let reg_dir = root.join(segment);
@@ -844,7 +843,7 @@ fn repos_under_segment(root: &Path, segment: &str, vcs: &dyn Vcs) -> Vec<RepoPat
             if !repo_path.is_dir() {
                 continue;
             }
-            if !vcs.open(&repo_path).is_ok() {
+            if !is_checkout(&repo_path) {
                 continue;
             }
             repos.extend(RepoPath::below(root, &repo_path).ok());
@@ -852,6 +851,12 @@ fn repos_under_segment(root: &Path, segment: &str, vcs: &dyn Vcs) -> Vec<RepoPat
     }
 
     repos
+}
+
+/// Whether some backend opens `dir`: a directory several open is a checkout
+/// all the same, whichever it is.
+fn is_checkout(dir: &Path) -> bool {
+    !matches!(crate::manifest::VcsType::opening(dir), Ok(None))
 }
 
 /// VCS repos on disk under `root`, as paths relative to `root`: every repo
@@ -862,16 +867,16 @@ fn repos_under_segment(root: &Path, segment: &str, vcs: &dyn Vcs) -> Vec<RepoPat
 /// The walk set is derived from `root` rather than passed in: a caller
 /// holding a narrower set than the manifests name is the shape that hides
 /// members from every disk-keyed scan at once.
-pub fn scan_repos_on_disk(root: &Path, vcs: &dyn Vcs) -> Vec<RepoPath> {
+pub fn scan_repos_on_disk(root: &Path) -> Vec<RepoPath> {
     let placements = manifest_placements(root);
     let walked = placements
         .segments
         .iter()
-        .flat_map(|segment| repos_under_segment(root, segment, vcs));
+        .flat_map(|segment| repos_under_segment(root, segment));
     let named = placements
         .members
         .iter()
-        .filter(|member| vcs.open(&root.join(member.as_path())).is_ok())
+        .filter(|member| is_checkout(&root.join(member.as_path())))
         .cloned();
     walked
         .chain(named)
@@ -887,10 +892,10 @@ pub fn scan_repos_on_disk(root: &Path, vcs: &dyn Vcs) -> Vec<RepoPath> {
 /// its lock and HEAD never compared against anything.
 ///
 /// `target/` and `node_modules/` are excluded by name rather than by
-/// `vcs.open().is_ok()`, the test [`scan_repos_on_disk`] applies: cargo build
+/// whether a backend opens them, the test [`scan_repos_on_disk`] applies: cargo build
 /// output and installed npm/pnpm packages both reach `root`'s member depth
 /// (`Cargo.toml` and `package.json` surface there), and a package manager can
-/// still plant something `vcs.open().is_ok()` accepts underneath — a git-sourced
+/// still plant something a backend opens underneath — a git-sourced
 /// dependency installed with its own committed `.git`, or a workspace-linked
 /// package placed as a symlink. `projects/` is excluded by the same by-name
 /// rule: a project repo legitimately holds its own nested checkouts (a
@@ -901,7 +906,7 @@ pub fn scan_repos_on_disk(root: &Path, vcs: &dyn Vcs) -> Vec<RepoPath> {
 ///
 /// Empty while any project manifest fails to parse: that manifest may name
 /// the segment, so no directory can be called unnamed.
-pub fn scan_unknown_segment_repos(root: &Path, vcs: &dyn Vcs) -> Vec<RepoPath> {
+pub fn scan_unknown_segment_repos(root: &Path) -> Vec<RepoPath> {
     let placements = manifest_placements(root);
     if placements.any_unparseable {
         return Vec::new();
@@ -909,7 +914,7 @@ pub fn scan_unknown_segment_repos(root: &Path, vcs: &dyn Vcs) -> Vec<RepoPath> {
     candidate_segments(root)
         .into_iter()
         .filter(|name| !placements.segments.contains(name))
-        .flat_map(|segment| repos_under_segment(root, &segment, vcs))
+        .flat_map(|segment| repos_under_segment(root, &segment))
         .collect()
 }
 
@@ -917,10 +922,10 @@ pub fn scan_unknown_segment_repos(root: &Path, vcs: &dyn Vcs) -> Vec<RepoPath> {
 /// whether or not a manifest names it: [`scan_repos_on_disk`] and
 /// [`scan_unknown_segment_repos`] together, read without consulting any
 /// manifest, so one that fails to parse hides nothing.
-pub(crate) fn scan_member_depth_repos(root: &Path, vcs: &dyn Vcs) -> Vec<RepoPath> {
+pub(crate) fn scan_member_depth_repos(root: &Path) -> Vec<RepoPath> {
     candidate_segments(root)
         .into_iter()
-        .flat_map(|segment| repos_under_segment(root, &segment, vcs))
+        .flat_map(|segment| repos_under_segment(root, &segment))
         .collect()
 }
 
@@ -1104,8 +1109,7 @@ impl WorkspaceSession {
     /// Build a `WorkspaceSession` by scanning `root` once for the repos on
     /// disk and once for the projects under `projects/`.
     pub fn new(root: &Path) -> Self {
-        let vcs = crate::vcs::probe_vcs();
-        let repos_on_disk = scan_repos_on_disk(root, vcs.as_ref());
+        let repos_on_disk = scan_repos_on_disk(root);
         let project_paths = discover_projects(root);
         let container_kind =
             observe_root(root).map_or(ContainerKind::Primary, |observed| observed.container_kind());

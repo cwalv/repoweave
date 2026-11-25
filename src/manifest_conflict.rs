@@ -8,7 +8,7 @@
 
 use crate::manifest::Manifest;
 use crate::op_state::OpVerb;
-use crate::op_state::{ManifestStop, ManifestStopKind};
+use crate::op_state::{ManifestStop, ManifestStopKind, StopSides};
 use crate::vcs::{CommitId, ConflictSides, ResolvedRevisionId, Vcs, VcsAction};
 use anyhow::Context;
 use std::path::Path;
@@ -307,31 +307,30 @@ pub(crate) fn reading(
     if !unmerged(vcs, dir)? {
         return Ok(None);
     }
-    let recorded = match vcs.conflict_sides(dir, Manifest::FILE_NAME) {
-        Ok(Some(recorded)) => recorded,
-        Ok(None) => return Ok(None),
-        Err(e) => {
-            return Ok(Some(Reading::Unreadable {
-                what: format!(
-                    "rwv.toml's sides do not read as text ({e:#}), so no side of it can be taken"
-                ),
-            }))
-        }
-    };
-    let sides = match read(&recorded) {
-        Ok(sides) => sides,
-        Err((side, why)) => {
-            return Ok(Some(Reading::Unreadable {
-                what: format!("rwv.toml's {side} side does not read as a manifest ({why})"),
-            }))
-        }
-    };
     let Some(stop) = stop else {
         return Ok(Some(Reading::Unreadable {
             what: "the stop at rwv.toml was not recorded, so no side of it can be taken; to take \
                    one, abort the operation and run it again"
                 .to_owned(),
         }));
+    };
+    let recorded = match &stop.sides {
+        StopSides::Read(recorded) => recorded,
+        StopSides::NotText(why) => {
+            return Ok(Some(Reading::Unreadable {
+                what: format!(
+                    "rwv.toml's sides do not read as text ({why}), so no side of it can be taken"
+                ),
+            }))
+        }
+    };
+    let sides = match read(recorded) {
+        Ok(sides) => sides,
+        Err((side, why)) => {
+            return Ok(Some(Reading::Unreadable {
+                what: format!("rwv.toml's {side} side does not read as a manifest ({why})"),
+            }))
+        }
     };
     if stop.kind == ManifestStopKind::Checked {
         return Ok(Some(Reading::Checked {
@@ -476,6 +475,7 @@ fn stop_checked(
         Some(ManifestStop {
             kind: ManifestStopKind::Checked,
             working,
+            sides: StopSides::Read(sides.clone()),
         }),
     )
 }
@@ -903,16 +903,13 @@ fn in_flight_is_the_operations(
     let project = crate::manifest::RepoKey::Project;
     Ok(record.take_in.as_ref().is_some_and(|take_in| {
         take_in
-            .merges
-            .iter()
+            .merges()
             .any(|m| m.repo == project && m.source == incoming)
             || take_in
-                .rebases
-                .iter()
+                .rebases()
                 .any(|r| r.repo == project && r.onto == incoming)
             || take_in
-                .carries
-                .iter()
+                .carries()
                 .any(|c| c.repo == project && c.onto == incoming)
     }))
 }
@@ -986,11 +983,10 @@ fn carried_branch(workspace: &Path) -> Option<String> {
     crate::op_state::read_owner(workspace)
         .ok()??
         .take_in?
-        .carries
-        .into_iter()
-        .rev()
-        .find(|c| c.repo == crate::manifest::RepoKey::Project && c.composed.is_none())
-        .map(|c| c.branch)
+        .carries()
+        .filter(|c| c.repo == crate::manifest::RepoKey::Project && c.composed.is_none())
+        .last()
+        .map(|c| c.branch.clone())
 }
 
 fn unmerged(vcs: &dyn Vcs, dir: &Path) -> anyhow::Result<bool> {
@@ -1007,9 +1003,15 @@ fn entered(vcs: &dyn Vcs, dir: &Path, workspace: &Path) -> anyhow::Result<Option
     let mut stop = journaled_stop(workspace)?;
     if stop.is_none() {
         if let Ok(working) = std::fs::read_to_string(dir.join(Manifest::FILE_NAME)) {
+            let sides = match vcs.conflict_sides(dir, Manifest::FILE_NAME) {
+                Ok(Some(sides)) => StopSides::Read(sides),
+                Ok(None) => return Ok(None),
+                Err(e) => StopSides::NotText(format!("{e:#}")),
+            };
             let conflicted = ManifestStop {
                 kind: ManifestStopKind::Conflicted,
                 working,
+                sides,
             };
             crate::op_state::journal_manifest_stop(workspace, Some(conflicted.clone()))?;
             stop = Some(conflicted);
@@ -1436,6 +1438,11 @@ mod tests {
         let stop = ManifestStop {
             kind: ManifestStopKind::Conflicted,
             working: String::new(),
+            sides: match vcs.conflict_sides(tmp.path(), Manifest::FILE_NAME) {
+                Ok(Some(sides)) => StopSides::Read(sides),
+                Ok(None) => panic!("rwv.toml is not unmerged"),
+                Err(e) => StopSides::NotText(format!("{e:#}")),
+            },
         };
         let reading = reading(vcs.as_ref(), tmp.path(), Some(&stop)).unwrap();
         let lines = reading_lines(
@@ -1499,11 +1506,16 @@ mod tests {
         ]));
         assert!(git(&["checkout", "-q", "main"]));
         assert!(!git(&["merge", "-q", "--no-edit", "incoming"]));
+        let vcs = crate::git::git_vcs();
         let stop = ManifestStop {
             kind: ManifestStopKind::Conflicted,
             working: std::fs::read_to_string(repo.join(Manifest::FILE_NAME)).unwrap(),
+            sides: StopSides::Read(
+                vcs.conflict_sides(repo, Manifest::FILE_NAME)
+                    .unwrap()
+                    .unwrap(),
+            ),
         };
-        let vcs = crate::git::git_vcs();
         let Some(Reading::Conflicted { conflicts, taking }) =
             reading(vcs.as_ref(), repo, Some(&stop)).unwrap()
         else {

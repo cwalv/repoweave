@@ -651,7 +651,7 @@ fn check_flags_unreadable_head() {
     );
 
     // Point HEAD at a ref that doesn't exist: `git rev-parse --git-dir`
-    // (used by `is_repo`) still succeeds so the repo is on-disk, but
+    // (used by `Vcs::open`) still succeeds so the repo is on-disk, but
     // `git rev-parse HEAD` (used by `head_revision`) fails — exactly the
     // mid-rebase / "unreadable HEAD" failure mode B4 targets.
     let head_file = root.join(repo_path).join(".git/HEAD");

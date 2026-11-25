@@ -421,7 +421,7 @@ fn abort_restores_a_reference_member_like_any_other() {
         "{{\"id\": \"{op_id}\", \"verb\": \"land\", \"history\": null, \"project\": \"{PROJECT}\", \
          \"source\": \"{root}\", \"target\": \"{target}\", \"retire\": false, \"phase\": \"replay\", \
          \"converged_tips\": {{}}, \
-         \"started_at\": \"2026-05-27T10:00:00Z\", \"schema\": 8, \"release\": \"0.0.0\", \"take_in\": null}}",
+         \"backends\": {{\"(project)\": \"git\", \"github/org/owned\": \"git\", \"github/org/reference\": \"git\"}}, \"started_at\": \"2026-05-27T10:00:00Z\", \"schema\": 9, \"release\": \"0.0.0\", \"take_in\": null}}",
         root = common::json_escaped(&ww.root),
         target = common::json_escaped(&primary.root),
     );

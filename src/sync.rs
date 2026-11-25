@@ -790,18 +790,15 @@ pub enum LandingReportOutput {
     },
     /// A checkout, in either workspace, whose branch something outside it
     /// moved forward from `moved_from` to `moved_to`: before judging its
-    /// edits the landing gave `files` (the file and what the VCS records for it)
-    /// and `recorded_only` (what the VCS records alone, the file already
-    /// holding it) `moved_to`'s content, since they still held
-    /// `moved_from`'s. A refused landing refreshes only a checkout
-    /// whose own edits it refused.
+    /// edits the landing gave the paths `wrote` `moved_to`'s content, since
+    /// they still held `moved_from`'s. A refused landing refreshes only a
+    /// checkout whose own edits it refused.
     Refreshed {
         path: String,
         absolute_path: crate::path_spelling::WirePath,
         moved_from: CommitId,
         moved_to: CommitId,
-        files: Vec<String>,
-        recorded_only: Vec<String>,
+        wrote: Vec<String>,
     },
     /// The commits `path`'s new pin in the branch `into` holds beyond the pin
     /// `into` held, pinned there with the feature's work.
@@ -942,17 +939,15 @@ impl LandingReportOutput {
             op_state::LandingReport::Refreshed {
                 repo,
                 checkout,
-                moved_from,
-                moved_to,
-                files,
-                recorded_only,
+                from,
+                to,
+                wrote,
             } => Self::Refreshed {
                 path: repo.to_string(),
                 absolute_path: crate::path_spelling::WirePath::of(checkout),
-                moved_from: moved_from.clone(),
-                moved_to: moved_to.clone(),
-                files: files.clone(),
-                recorded_only: recorded_only.clone(),
+                moved_from: from.clone(),
+                moved_to: to.clone(),
+                wrote: wrote.clone(),
             },
             op_state::LandingReport::HistoryPinAbsent { repo, lock, pin } => {
                 Self::HistoryPinAbsent {
@@ -1109,16 +1104,14 @@ fn emit_landing_report(handler: &dyn OutputHandler, report: &op_state::LandingRe
             op_state::LandingReport::Refreshed {
                 repo,
                 checkout,
-                moved_from,
-                moved_to,
-                files,
-                recorded_only,
+                from,
+                to,
+                wrote,
             } => {
                 let refreshed = crate::check::Refreshed {
-                    moved_from: moved_from.clone(),
-                    moved_to: moved_to.clone(),
-                    files: files.clone(),
-                    recorded_only: recorded_only.clone(),
+                    moved_from: from.clone(),
+                    moved_to: to.clone(),
+                    wrote: wrote.clone(),
                 };
                 eprintln!(
                     "rwv land: {repo} at {}: {}",
@@ -2056,9 +2049,9 @@ fn checkout_judging(
             .bind("<ww>", &workweave.name)
             .bind_place("<other>", dir.as_path()),
         None if vcs
-            .open(checkout)
+            .open_store(checkout)
             .ok()
-            .map(|c| c.store().shared_dir().to_path_buf())
+            .map(|store| store.shared_dir().to_path_buf())
             .is_some_and(|own| at.contains(&CanonicalPath::of(own.as_path()))) =>
         {
             State::CheckoutInAnotherWorkspace
@@ -3120,6 +3113,8 @@ struct OpContext<'a> {
     /// `fork` member's receiving-branch tip it is composed onto, `T`'s tip,
     /// the source's tip, and the member tips its lock was behind.
     take_in: op_state::TakeInRecord,
+    /// The backend the op journaled for each repo.
+    backends: op_state::Backends,
     retire: bool,
     /// Set when retire removed the workweave and the deletion rule kept
     /// branches of it.
@@ -3863,12 +3858,9 @@ fn judge_source_relations(
     verb: &'static str,
     report: &mut Report,
 ) {
-    for (repo_path, raw) in &class.unresolvable {
+    for (repo_path, raw, vcs_type) in &class.unresolvable {
         let dir = root.join(repo_path.as_path());
-        let vcs = manifest
-            .get_entry(repo_path)
-            .map(|e| vcs_for(e.vcs_type))
-            .unwrap_or_else(crate::vcs::probe_vcs);
+        let vcs = vcs_for(*vcs_type);
         report.add(
             State::PinUnreachable
                 .of(repo_path)
@@ -3885,10 +3877,10 @@ fn judge_source_relations(
     }
     for r in &class.relations {
         let dir = root.join(r.repo_path.as_path());
-        let vcs = manifest
-            .get_entry(&r.repo_path)
-            .map(|e| vcs_for(e.vcs_type))
-            .unwrap_or_else(crate::vcs::probe_vcs);
+        let Some(entry) = manifest.get_entry(&r.repo_path) else {
+            continue;
+        };
+        let vcs = vcs_for(entry.vcs_type);
         let state = match r.relation {
             LockRelation::Ok | LockRelation::Ahead | LockRelation::Missing => continue,
             LockRelation::Behind | LockRelation::Diverged => State::PinBackwards,
@@ -3950,25 +3942,19 @@ pub(crate) fn judge_source_pins(
     let mut class =
         classify_lock_relations(root, &source.manifest, resolved.as_ref(), unresolvable);
     class.relations.retain(|r| !named.contains(&r.repo_path));
-    class.unresolvable.retain(|(path, _)| !named.contains(path));
+    class
+        .unresolvable
+        .retain(|(path, _, _)| !named.contains(path));
     judge_source_relations(&class, root, &source.manifest, verb, report);
 }
 
 /// Each pin of a lock `T`'s landing reads, `T`'s tip's or its workspace's,
 /// that this clone lacks: the landing would compose against it or leave it
 /// pinned, so it refuses (`pin` unreachable).
-fn judge_unreachable_target_pins(
-    class: &LockClassification,
-    root: &Path,
-    manifest: &Manifest,
-    report: &mut Report,
-) {
-    for (repo_path, raw) in &class.unresolvable {
+fn judge_unreachable_target_pins(class: &LockClassification, root: &Path, report: &mut Report) {
+    for (repo_path, raw, vcs_type) in &class.unresolvable {
         let dir = root.join(repo_path.as_path());
-        let vcs = manifest
-            .get_entry(repo_path)
-            .map(|e| vcs_for(e.vcs_type))
-            .unwrap_or_else(crate::vcs::probe_vcs);
+        let vcs = vcs_for(*vcs_type);
         report.add(
             State::PinUnreachable
                 .of(repo_path)
@@ -4000,7 +3986,7 @@ fn judge_target_pins(
     report: &mut Report,
 ) -> anyhow::Result<()> {
     let live = crate::pins::live_pins(primary)?;
-    judge_unreachable_target_pins(class, root, manifest, report);
+    judge_unreachable_target_pins(class, root, report);
     for r in class
         .relations
         .iter()
@@ -4099,7 +4085,7 @@ fn run_preconditions_after_acquire(
             &cwd_project.manifest,
             drifted,
             &mut report,
-        );
+        )?;
     }
     let primary = cwd_ctx.primary_path();
     let (read_in, read_root, classify) = match dest {
@@ -4131,8 +4117,8 @@ fn run_preconditions_after_acquire(
         }
     };
     let tip_manifest = manifest_at_revision(project_vcs, read_in, &snapshot.source_project_tip);
-    if let (Some(tip_class), Ok(tip_manifest)) = (snapshot.source_class.as_ref(), &tip_manifest) {
-        judge_unreachable_target_pins(tip_class, read_root, tip_manifest, &mut report);
+    if let (Some(tip_class), Ok(_)) = (snapshot.source_class.as_ref(), &tip_manifest) {
+        judge_unreachable_target_pins(tip_class, read_root, &mut report);
     }
     let cwd_workspace_name_str = workspace_name(cwd_ctx)?;
     let cwd_class = {
@@ -4556,6 +4542,10 @@ fn guard_and_mark<'a>(
             .collect(),
         ..op_state::TakeInRecord::default()
     });
+    let source_manifest = cwd_project_dir.join(Manifest::FILE_NAME);
+    if source_manifest.exists() {
+        initial_record.journal_backends(&Manifest::from_path(&source_manifest)?);
+    }
     let started_as = landing_as_started(&cwd_workspace_dir, &initial_record);
     crate::landing_claim::refuse_without_exclusive_publish(
         project_vcs().as_ref(),
@@ -4946,6 +4936,12 @@ fn guard_and_mark<'a>(
     let mut record = op_state::read_owner(&owner_workspace_dir)?
         .context("the op record vanished as the landing began")?;
     record.take_in = Some(take_in.clone());
+    for project_dir in std::iter::once(&cwd_project_dir).chain(dest_project_dir.as_ref()) {
+        let manifest_path = project_dir.join(Manifest::FILE_NAME);
+        if manifest_path.exists() {
+            record.journal_backends(&Manifest::from_path(&manifest_path)?);
+        }
+    }
     op_state::write_owner(&owner_workspace_dir, &record)
         .context("failed to record the landing's plan")?;
 
@@ -4960,6 +4956,7 @@ fn guard_and_mark<'a>(
         cwd_project_dir,
         cwd_project_name,
         take_in,
+        backends: record.backends.clone(),
         retire,
         started_as,
         retire_left: std::sync::atomic::AtomicBool::new(false),
@@ -5139,6 +5136,7 @@ fn load_continuing_context<'a>(
                 &owner_workspace_dir,
                 &SavepointKey::LandTarget(op_id.clone()),
                 &take_in,
+                &record.backends,
                 composed,
                 &started_as,
             )? {
@@ -5276,6 +5274,7 @@ fn load_continuing_context<'a>(
         cwd_project_dir,
         cwd_project_name,
         take_in,
+        backends: record.backends.clone(),
         retire: record.retire,
         started_as,
         retire_left: std::sync::atomic::AtomicBool::new(false),
@@ -5342,8 +5341,7 @@ fn rejudge_entries(
     let settled = if matches!(record.phase, op_state::OpPhase::Retire) {
         Some("it has already landed into it")
     } else if take_in
-        .carries
-        .iter()
+        .carries()
         .any(|c| c.repo == RepoKey::Project && c.composed.is_none())
     {
         Some(
@@ -5426,6 +5424,7 @@ fn target_moved(
     source_workspace: &Path,
     read: &SavepointKey,
     take_in: &op_state::TakeInRecord,
+    backends: &op_state::Backends,
     composed: Option<&std::collections::BTreeMap<RepoKey, CommitId>>,
     started_as: &[String],
 ) -> anyhow::Result<Option<crate::diagnosis::Judged>> {
@@ -5458,7 +5457,7 @@ fn target_moved(
             let (vcs, dir) = match key {
                 RepoKey::Project => (project_vcs(), Some(project_dir(source_workspace, project))),
                 RepoKey::Member(path) => {
-                    let vcs = crate::vcs::probe_vcs();
+                    let vcs = record_backend(backends, key)?;
                     let dir = stores.dir(vcs.as_ref(), path);
                     (vcs, dir)
                 }
@@ -5527,7 +5526,10 @@ fn target_moved(
         };
         let (dir, vcs) = match key {
             RepoKey::Project => (project_dir(workspace, project), project_vcs()),
-            RepoKey::Member(path) => (workspace.join(path.as_path()), crate::vcs::probe_vcs()),
+            RepoKey::Member(path) => (
+                workspace.join(path.as_path()),
+                record_backend(backends, key)?,
+            ),
         };
         if !vcs.open(&dir).is_ok() {
             continue;
@@ -5664,9 +5666,9 @@ pub(crate) fn judge_retiring_checkouts(
     manifest: &Manifest,
     drifted: &[DriftedCheckout],
     report: &mut Report,
-) {
+) -> anyhow::Result<()> {
     let Checkout::Workweave { dir, project, .. } = &cwd_ctx.checkout else {
-        return;
+        return Ok(());
     };
     let dirty = crate::workweave::judge_dirty_checkouts(
         project_vcs,
@@ -5674,7 +5676,7 @@ pub(crate) fn judge_retiring_checkouts(
         project,
         manifest,
         None,
-    );
+    )?;
     let project_repo = project_rel_path(project);
     for line in dirty.lines() {
         let judged = report.lines().iter().any(|l| l.repo() == line.repo())
@@ -5690,6 +5692,7 @@ pub(crate) fn judge_retiring_checkouts(
             report.add(line.clone());
         }
     }
+    Ok(())
 }
 
 /// land dirty-target preflight: refuse if a repo of the target workspace that
@@ -5866,10 +5869,9 @@ fn settle_drift(
             reports.push(op_state::LandingReport::Refreshed {
                 repo: at.key.clone(),
                 checkout: at.dir.clone(),
-                moved_from: refreshed.moved_from,
-                moved_to: refreshed.moved_to,
-                files: refreshed.files,
-                recorded_only: refreshed.recorded_only,
+                from: refreshed.moved_from,
+                to: refreshed.moved_to,
+                wrote: refreshed.wrote,
             });
         }
         let elsewhere = |judging: crate::diagnosis::Judging| match &at.elsewhere {
@@ -6078,7 +6080,11 @@ struct RepoRelation {
 /// (naming the unknown revision), preserving the old lock-freshness diagnostic.
 struct LockClassification {
     relations: Vec<RepoRelation>,
-    unresolvable: Vec<(RepoPath, crate::vcs::RawRevisionId)>,
+    unresolvable: Vec<(
+        RepoPath,
+        crate::vcs::RawRevisionId,
+        crate::manifest::VcsType,
+    )>,
 }
 
 /// Classify every manifest repo's committed lock SHA against its on-disk HEAD.
@@ -6094,7 +6100,11 @@ fn classify_lock_relations(
     workspace_dir: &Path,
     manifest: &Manifest,
     resolved_lock: Option<&crate::manifest::ResolvedLockFile>,
-    unresolvable: Vec<(RepoPath, crate::vcs::RawRevisionId)>,
+    unresolvable: Vec<(
+        RepoPath,
+        crate::vcs::RawRevisionId,
+        crate::manifest::VcsType,
+    )>,
 ) -> LockClassification {
     let mut out = Vec::new();
     for (repo_path, entry) in manifest.iter_entries() {
@@ -6107,7 +6117,7 @@ fn classify_lock_relations(
         // A repo whose lock entry failed to resolve is reported via
         // `unresolvable` (a corrupt-lock error), not as a `no-lock` relation —
         // skip it here to avoid a double-report.
-        if unresolvable.iter().any(|(p, _)| p == repo_path) {
+        if unresolvable.iter().any(|(p, _, _)| p == repo_path) {
             continue;
         }
         let lock_sha = resolved_lock
@@ -6390,22 +6400,14 @@ fn run_replay(ctx: &OpContext<'_>) -> anyhow::Result<()> {
             }
             continue;
         }
+        let vcs = match replayed.manifest.get_entry(repo_path) {
+            Some(entry) => vcs_for(entry.vcs_type),
+            None => record_backend(&ctx.backends, &RepoKey::Member(repo_path.clone()))?,
+        };
         if matches!(receiving.moves, op_state::Moves::Follows { .. }) {
-            let vcs = replayed
-                .manifest
-                .get_entry(repo_path)
-                .map(|e| vcs_for(e.vcs_type))
-                .unwrap_or_else(crate::vcs::probe_vcs);
             follow_receiving(ctx, vcs.as_ref(), repo_path, &abs, source)?;
             continue;
         }
-        // The lock names paths; the manifest names backends. A lock entry
-        // with no manifest entry has no declared backend to resolve from.
-        let vcs = replayed
-            .manifest
-            .get_entry(repo_path)
-            .map(|e| vcs_for(e.vcs_type))
-            .unwrap_or_else(crate::vcs::probe_vcs);
         let target = ResolvedRevisionId::from(source.clone());
         let baseline = ReplayBaseline::SourceLockEntry;
         let containment = match vcs.head_revision(&abs) {
@@ -6575,7 +6577,7 @@ fn run_replay(ctx: &OpContext<'_>) -> anyhow::Result<()> {
 fn remap_landing(ctx: &OpContext<'_>, fix: Option<&str>) -> anyhow::Result<()> {
     let rebases = op_state::read_owner(&ctx.owner_workspace_dir)?
         .and_then(|owner| owner.take_in)
-        .map(|take_in| take_in.rebases)
+        .map(|take_in| take_in.rebases().cloned().collect::<Vec<_>>())
         .unwrap_or_default();
     let Some(remapped) = crate::remap::remap_rebased_project(
         ctx.project_vcs.as_ref(),
@@ -6999,11 +7001,10 @@ fn landing_feature(ctx: &OpContext<'_>) -> anyhow::Result<crate::records::Branch
             .and_then(|owner| owner.take_in)
             .and_then(|take_in| {
                 take_in
-                    .rebases
-                    .into_iter()
+                    .rebases()
                     .find(|r| r.repo == RepoKey::Project)
+                    .map(|r| r.branch.clone())
             })
-            .map(|r| r.branch)
             .ok_or_else(|| {
                 crate::untokened!(
                     EnvironmentPassthrough,
@@ -7275,7 +7276,7 @@ fn rebased_jumps(
 ) -> anyhow::Result<Vec<crate::repin::Repin>> {
     let rebases = op_state::read_owner(&ctx.owner_workspace_dir)?
         .and_then(|owner| owner.take_in)
-        .map(|take_in| take_in.rebases)
+        .map(|take_in| take_in.rebases().cloned().collect::<Vec<_>>())
         .unwrap_or_default();
     crate::remap::rebase_jumps(
         &ctx.cwd_workspace_dir,
@@ -7367,6 +7368,7 @@ fn run_advance_target(ctx: &OpContext<'_>) -> anyhow::Result<()> {
         &ctx.cwd_workspace_dir,
         &ctx.target_savepoint_key(),
         &ctx.take_in,
+        &ctx.backends,
         Some(&composed),
         &ctx.started_as,
     )? {
@@ -7997,30 +7999,40 @@ fn journal_in_place(
     to: &CommitId,
 ) -> anyhow::Result<()> {
     journal(ctx, |take_in| {
-        take_in
-            .moved_in_place
-            .retain(|moved| !(moved.workspace == workspace && moved.repo == *key));
-        take_in.moved_in_place.push(op_state::InPlaceMove {
+        take_in.unjournal(|intent| {
+            matches!(intent, op_state::Intent::AdvanceInPlace(moved)
+                if moved.workspace == workspace && moved.repo == *key)
+        });
+        take_in.journal(op_state::Intent::AdvanceInPlace(op_state::InPlaceMove {
             workspace: workspace.to_path_buf(),
             repo: key.clone(),
             wrote: Some(to.clone()),
-        });
+        }));
     })
 }
 
 fn journal_fast_forward(ctx: &OpContext<'_>, key: &RepoKey, to: &CommitId) -> anyhow::Result<()> {
     journal(ctx, |take_in| {
-        if !take_in.moved_in_target.contains(key) {
-            take_in.moved_in_target.push(key.clone());
+        if take_in
+            .moved_in_target()
+            .contains(&(key.clone(), to.clone()))
+        {
+            return;
         }
-        take_in.wrote_in_target.insert(key.clone(), to.clone());
+        take_in.unjournal(|intent| {
+            matches!(intent, op_state::Intent::AdvanceInTarget { repo, .. } if repo == key)
+        });
+        take_in.journal(op_state::Intent::AdvanceInTarget {
+            repo: key.clone(),
+            to: to.clone(),
+        });
     })
 }
 
 fn journal_made(ctx: &OpContext<'_>, path: &RepoPath) -> anyhow::Result<()> {
     journal(ctx, |take_in| {
-        if !take_in.made_in_target.contains(path) {
-            take_in.made_in_target.push(path.clone());
+        if !take_in.made_in_target().any(|held| held == path) {
+            take_in.journal(op_state::Intent::MakeInTarget { path: path.clone() });
         }
     })
 }
@@ -8063,6 +8075,10 @@ fn journal_alignment(
             dest_project_dir.display()
         )));
     };
+    let mut owner = op_state::read_owner(&ctx.owner_workspace_dir)?
+        .context("the op record vanished as the landing aligned its target")?;
+    owner.journal_backends(&landed.manifest);
+    op_state::write_owner(&ctx.owner_workspace_dir, &owner)?;
     let others =
         crate::shared_members::held_by_presented(dest_workspace_dir, &ctx.cwd_project_name);
     let mut aligning = Vec::new();
@@ -8117,6 +8133,9 @@ fn unjournal_unmoved(
     dest_workspace_dir: &Path,
     aligning: &[(RepoKey, Option<Standing>)],
 ) -> anyhow::Result<()> {
+    let backends = op_state::read_owner(&ctx.owner_workspace_dir)?
+        .map(|owner| owner.backends)
+        .unwrap_or_default();
     for (repo, before) in aligning {
         let RepoKey::Member(path) = repo else {
             continue;
@@ -8129,7 +8148,7 @@ fn unjournal_unmoved(
         {
             continue;
         }
-        let vcs = crate::vcs::probe_vcs();
+        let vcs = record_backend(&backends, repo)?;
         let now = standing(vcs.as_ref(), &dest_workspace_dir.join(path.as_path()));
         if &now == before {
             unjournal(ctx, repo)?;
@@ -8147,14 +8166,15 @@ fn journal_ref_move(
     to: &CommitId,
 ) -> anyhow::Result<()> {
     journal(ctx, |take_in| {
-        take_in
-            .moved_refs
-            .retain(|moved| !(moved.repo == *key && moved.branch == branch));
-        take_in.moved_refs.push(op_state::RefWrite {
+        take_in.unjournal(|intent| {
+            matches!(intent, op_state::Intent::WriteRef(moved)
+                if moved.repo == *key && moved.branch == branch)
+        });
+        take_in.journal(op_state::Intent::WriteRef(op_state::RefWrite {
             repo: key.clone(),
             branch: branch.to_owned(),
             to: to.clone(),
-        });
+        }));
     })
 }
 
@@ -8162,9 +8182,10 @@ fn journal_ref_move(
 /// where it stopped before moving it.
 fn unjournal_ref(ctx: &OpContext<'_>, key: &RepoKey, branch: &str) -> anyhow::Result<()> {
     journal(ctx, |take_in| {
-        take_in
-            .moved_refs
-            .retain(|moved| !(moved.repo == *key && moved.branch == branch));
+        take_in.unjournal(|intent| {
+            matches!(intent, op_state::Intent::WriteRef(moved)
+                if moved.repo == *key && moved.branch == branch)
+        });
     })
 }
 
@@ -8303,9 +8324,10 @@ fn landing_reached(vcs: &dyn Vcs, dir: &Path, landing_at: &CommitId) -> bool {
 
 fn unjournal_in_place(ctx: &OpContext<'_>, workspace: &Path, key: &RepoKey) -> anyhow::Result<()> {
     journal(ctx, |take_in| {
-        take_in
-            .moved_in_place
-            .retain(|moved| !(moved.workspace == workspace && moved.repo == *key));
+        take_in.unjournal(|intent| {
+            matches!(intent, op_state::Intent::AdvanceInPlace(moved)
+                if moved.workspace == workspace && moved.repo == *key)
+        });
     })
 }
 
@@ -8313,8 +8335,9 @@ fn unjournal_in_place(ctx: &OpContext<'_>, workspace: &Path, key: &RepoKey) -> a
 /// workspace, where it stopped before moving it.
 fn unjournal(ctx: &OpContext<'_>, key: &RepoKey) -> anyhow::Result<()> {
     journal(ctx, |take_in| {
-        take_in.moved_in_target.retain(|moved| moved != key);
-        take_in.wrote_in_target.remove(key);
+        take_in.unjournal(|intent| {
+            matches!(intent, op_state::Intent::AdvanceInTarget { repo, .. } if repo == key)
+        });
     })
 }
 
@@ -8611,17 +8634,23 @@ fn forget_replays_in(workspace: &Path, project: &crate::manifest::ProjectName) {
 /// Drop the `rebased` backups the landing journaled, once it has landed,
 /// through the primary's clones, which outlive a retired workweave.
 fn drop_rebased_backups(ctx: &OpContext<'_>) {
-    let kept = op_state::read_owner(&ctx.owner_workspace_dir)
+    let Some(owner) = op_state::read_owner(&ctx.owner_workspace_dir)
         .ok()
         .flatten()
-        .and_then(|owner| owner.take_in)
-        .map(|take_in| take_in.backups)
+    else {
+        return;
+    };
+    let kept = owner
+        .take_in
+        .as_ref()
+        .map(|take_in| take_in.backups.clone())
         .unwrap_or_default();
     let primary = ctx.cwd_ctx.primary_path();
     crate::backup::drop_rebased(
         primary,
         primary,
         &ctx.cwd_project_name,
+        &owner.backends,
         kept.iter().filter(|k| !k.outlives_op),
     );
 }
@@ -8661,7 +8690,7 @@ fn retire_workweave_after_landing(
         project,
         &manifest,
         None,
-    );
+    )?;
     dirty.note(format!(
         "--retire: the landing is done and the workweave was not deleted; once these \
          are clean, `{resume}` re-runs the retire check; or {abort}",
@@ -9058,9 +9087,9 @@ pub fn run_discard_unreadable_record(ctx: &WorkspaceContext) -> anyhow::Result<(
                     ));
                 }
                 let store = vcs
-                    .open(&repo)
+                    .open_store(&repo)
                     .ok()
-                    .map(|c| c.store().shared_dir().to_path_buf())
+                    .map(|store| store.shared_dir().to_path_buf())
                     .unwrap_or_else(|| repo.clone());
                 if !stores.insert(store) {
                     continue;
@@ -9198,10 +9227,16 @@ fn abort_op(
         .flatten()
         .filter(|other| other != workspace);
     let op_id = header.id.clone();
-    let moved_in_target: &[RepoKey] = record
+    let moved_in_target: Vec<RepoKey> = record
         .take_in
         .as_ref()
-        .map(|take_in| take_in.moved_in_target.as_slice())
+        .map(|take_in| {
+            take_in
+                .moved_in_target()
+                .into_iter()
+                .map(|(repo, _)| repo)
+                .collect()
+        })
         .unwrap_or_default();
 
     // Both of the op's workspaces are enumerated under the op's own project,
@@ -9268,7 +9303,7 @@ fn abort_op(
             AbortSide::of(workspace, &header),
             "",
             &op_id,
-            moved_in_target,
+            &moved_in_target,
             &operates_in,
             &own_steps,
             &mut plan,
@@ -9299,7 +9334,7 @@ fn abort_op(
                                 side,
                                 side.label(),
                                 &op_id,
-                                moved_in_target,
+                                &moved_in_target,
                                 &operates_in,
                                 &own_steps,
                                 &mut plan,
@@ -9338,13 +9373,13 @@ fn abort_op(
                 .as_ref()
                 .map(|take_in| {
                     take_in
-                        .ref_moves
-                        .iter()
+                        .ref_moves()
                         .filter(|m| !carried_move(take_in, m))
                         .cloned()
                         .collect()
                 })
                 .unwrap_or_default(),
+            &record.backends,
             &op_project_name,
         );
         let carried = plan_carried(
@@ -9525,7 +9560,13 @@ fn name_unreached_rebased_backups(record: &op_state::OwnerRecord, owner: &Path, 
     for made in &take_in.backups {
         let (dir, vcs) = match &made.repo {
             RepoKey::Project => (project_dir(owner, &record.project), project_vcs()),
-            RepoKey::Member(path) => (owner.join(path.as_path()), crate::vcs::probe_vcs()),
+            RepoKey::Member(path) => match record.backend(&made.repo) {
+                Ok(vcs) => (owner.join(path.as_path()), vcs),
+                Err(e) => {
+                    eprintln!("  {path}: backup {} is not named: {e:#}", made.name);
+                    continue;
+                }
+            },
         };
         if !vcs.open(&dir).is_ok() {
             continue;
@@ -9578,11 +9619,22 @@ fn kept_line(
     )
 }
 
+fn record_backend(backends: &op_state::Backends, repo: &RepoKey) -> anyhow::Result<Box<dyn Vcs>> {
+    match backends.get(repo) {
+        Some(vcs_type) => Ok(vcs_for(*vcs_type)),
+        None => Err(crate::untokened!(
+            InternalInvariant,
+            "the op record names no backend for {repo}"
+        )),
+    }
+}
+
 /// Put back each branch the op moved as a ref outside a landing's target.
 fn restore_op_ref_moves(
     workspace_dir: &Path,
     project_dir: &Path,
     ref_moves: &[op_state::RefMove],
+    backends: &op_state::Backends,
     project: &ProjectName,
     tally: &mut AbortTally,
     write: bool,
@@ -9592,7 +9644,7 @@ fn restore_op_ref_moves(
     } else {
         crate::merge_upstream::judge_ref_moves
     };
-    for left in walk(workspace_dir, Some(project_dir), ref_moves) {
+    for left in walk(workspace_dir, Some(project_dir), ref_moves, backends) {
         match left {
             crate::merge_upstream::RefMoveLeft::Kept {
                 repo,
@@ -9601,10 +9653,13 @@ fn restore_op_ref_moves(
                 to,
                 backup,
             } => {
+                let Ok(vcs) = record_backend(backends, &repo) else {
+                    continue;
+                };
                 outln!(
                     "{}",
                     kept_line(
-                        crate::vcs::probe_vcs().as_ref(),
+                        vcs.as_ref(),
                         &RepoOperand::of(&repo, project).to_string(),
                         &format!("'{branch}' restored to {}", to.short()),
                         &dir,
@@ -9622,7 +9677,11 @@ fn restore_op_ref_moves(
                 error,
             } => {
                 let named = RepoOperand::of(&repo, project);
-                let vcs = crate::vcs::probe_vcs();
+                let Ok(vcs) = record_backend(backends, &repo) else {
+                    tally.any_foreign = true;
+                    eprintln!("  {named}: the op journaled no backend for it, so '{branch}' is left where it is");
+                    continue;
+                };
                 let checkout = dir.display().to_string();
                 tally.any_foreign = true;
                 if !held_at.is_empty() {
@@ -9769,6 +9828,7 @@ pub(crate) enum AbortStep {
         workspace: PathBuf,
         project_dir: PathBuf,
         moves: Vec<op_state::RefMove>,
+        backends: op_state::Backends,
         project: ProjectName,
         blocked: bool,
     },
@@ -9780,6 +9840,7 @@ pub(crate) enum AbortStep {
         project_dir: PathBuf,
         project: ProjectName,
         moves: Vec<op_state::RefMove>,
+        backends: op_state::Backends,
         standing: Vec<MovedCarry>,
         blocked: bool,
     },
@@ -9787,7 +9848,7 @@ pub(crate) enum AbortStep {
         project: ProjectName,
         created: Vec<op_state::CreatedRef>,
         wrote: Option<std::collections::BTreeMap<RepoKey, CommitId>>,
-        dirs: std::collections::BTreeMap<RepoPath, PathBuf>,
+        dirs: std::collections::BTreeMap<RepoPath, (PathBuf, crate::manifest::VcsType)>,
         /// The checkouts the plan switches off a branch before this runs.
         freed: Vec<PathBuf>,
         /// The branches it would leave, each with why.
@@ -9873,14 +9934,17 @@ impl AbortPlan {
         workspace: &Path,
         project_dir: &Path,
         moves: Vec<op_state::RefMove>,
+        backends: &op_state::Backends,
         project: &ProjectName,
     ) {
-        let blocked = !crate::merge_upstream::judge_ref_moves(workspace, Some(project_dir), &moves)
-            .is_empty();
+        let blocked =
+            !crate::merge_upstream::judge_ref_moves(workspace, Some(project_dir), &moves, backends)
+                .is_empty();
         self.steps.push(AbortStep::OpRefMoves {
             workspace: workspace.to_path_buf(),
             project_dir: project_dir.to_path_buf(),
             moves,
+            backends: backends.clone(),
             project: project.clone(),
             blocked,
         });
@@ -10152,9 +10216,15 @@ fn plan_in_place(
                 continue;
             };
             let dir = workspace.join(path.as_path());
-            let vcs = crate::vcs::probe_vcs();
             let named = RepoOperand::of(repo_key, project);
             let label = format!("[{}] {named}", workspace.display());
+            let vcs = match record.backend(repo_key) {
+                Ok(vcs) => vcs,
+                Err(e) => {
+                    plan.unread(true, label, format!("{e:#}"));
+                    continue;
+                }
+            };
             if !vcs.open(&dir).is_ok() {
                 if let Some(wrote) = wrote {
                     plan_in_place_as_ref(
@@ -10217,9 +10287,15 @@ fn plan_made(record: &op_state::OwnerRecord, target_dir: &Path, label: &str, pla
     let Some(take_in) = &record.take_in else {
         return;
     };
-    for path in &take_in.made_in_target {
+    for path in take_in.made_in_target() {
         let dir = target_dir.join(path.as_path());
-        let vcs = crate::vcs::probe_vcs();
+        let vcs = match record.backend(&RepoKey::Member(path.clone())) {
+            Ok(vcs) => vcs,
+            Err(e) => {
+                plan.unread(true, format!("{label} {path}"), format!("{e:#}"));
+                continue;
+            }
+        };
         if !vcs.open(&dir).is_ok() {
             continue;
         }
@@ -10379,12 +10455,12 @@ fn keep_unreached(
 /// manifest lists now, those it listed when the op took its savepoint, and
 /// those the op's record plans or composed.
 #[derive(Default)]
-struct OpMembers(std::collections::BTreeMap<RepoPath, Option<crate::manifest::VcsType>>);
+struct OpMembers(std::collections::BTreeMap<RepoPath, crate::manifest::VcsType>);
 
 impl OpMembers {
     fn take_manifest(&mut self, manifest: &Manifest) {
         for (path, entry) in manifest.iter_entries() {
-            self.0.insert(path.clone(), Some(entry.vcs_type));
+            self.0.insert(path.clone(), entry.vcs_type);
         }
     }
 
@@ -10400,20 +10476,15 @@ impl OpMembers {
     }
 
     fn take_record(&mut self, record: &op_state::OwnerRecord) {
-        let planned = record
-            .take_in
-            .iter()
-            .flat_map(|take_in| take_in.receiving.keys());
-        let composed = record.converged_tips.keys();
-        for key in planned.chain(composed) {
+        for (key, vcs_type) in &record.backends {
             if let RepoKey::Member(path) = key {
-                self.0.entry(path.clone()).or_insert(None);
+                self.0.entry(path.clone()).or_insert(*vcs_type);
             }
         }
     }
 
-    fn vcs(vcs_type: Option<crate::manifest::VcsType>) -> Box<dyn Vcs> {
-        vcs_type.map_or_else(crate::vcs::probe_vcs, vcs_for)
+    fn vcs(vcs_type: crate::manifest::VcsType) -> Box<dyn Vcs> {
+        vcs_for(vcs_type)
     }
 }
 
@@ -10598,7 +10669,6 @@ fn judge_target(
     let Some(take_in) = &record.take_in else {
         return standing;
     };
-    let vcs = crate::vcs::probe_vcs();
     let ours: Vec<&CanonicalPath> = std::iter::once(&record.source)
         .chain(record.target.as_ref())
         .collect();
@@ -10608,19 +10678,24 @@ fn judge_target(
         .map(|ws| project_dir(ws, &record.project))
         .find(|dir| project_vcs().open(dir).is_ok());
     for (repo, receiving) in &take_in.receiving {
+        let Ok(vcs) = record.backend(repo) else {
+            continue;
+        };
         let created = take_in
-            .created_refs
-            .iter()
+            .created_refs()
             .find(|made| made.repo == *repo && made.branch == receiving.branch);
         let as_ref = take_in
-            .moved_refs
-            .iter()
+            .moved_refs()
             .find(|moved| moved.repo == *repo && moved.branch == receiving.branch);
         let wrote = match (as_ref, created, &receiving.moves) {
             (Some(moved), _, _) => moved.to.clone(),
             (None, Some(made), _) => made.at.clone(),
-            (None, None, op_state::Moves::InCheckout) => match take_in.wrote_in_target.get(repo) {
-                Some(wrote) => wrote.clone(),
+            (None, None, op_state::Moves::InCheckout) => match take_in
+                .moved_in_target()
+                .into_iter()
+                .find(|(moved, _)| moved == repo)
+            {
+                Some((_, wrote)) => wrote,
                 None => continue,
             },
             (None, None, op_state::Moves::InPlace { workspace }) => {
@@ -10698,14 +10773,18 @@ fn judge_target(
         return standing;
     };
     let key = SavepointKey::LandTarget(record.id.clone());
-    for repo in take_in
-        .moved_in_target
-        .iter()
-        .filter(|repo| !take_in.receiving.contains_key(repo))
+    for (repo, wrote) in take_in
+        .moved_in_target()
+        .into_iter()
+        .filter(|(repo, _)| !take_in.receiving.contains_key(repo))
     {
-        let (RepoKey::Member(path), Some(wrote)) = (repo, take_in.wrote_in_target.get(repo)) else {
+        let RepoKey::Member(path) = &repo else {
             continue;
         };
+        let Ok(vcs) = record.backend(&repo) else {
+            continue;
+        };
+        let wrote = &wrote;
         let dir = target.as_path().join(path.as_path());
         let Some(saved) = vcs
             .open(&dir)
@@ -10748,7 +10827,7 @@ fn pins_a_restore_strands(
     primary: &Path,
 ) -> Vec<(usize, Vec<String>)> {
     use crate::branch_ref::BranchRef;
-    let vcs = crate::vcs::probe_vcs();
+    let vcs = project_vcs();
     let restores = |write: &TargetWrite| {
         write.branch.is_some()
             && write.now.is_some()
@@ -10778,8 +10857,7 @@ fn pins_a_restore_strands(
             _ => None,
         };
     let carried: Vec<&str> = take_in
-        .carries
-        .iter()
+        .carries()
         .filter(|carry| carry.repo == RepoKey::Project)
         .map(|carry| carry.branch.as_str())
         .collect();
@@ -10824,11 +10902,7 @@ fn pins_a_restore_strands(
                 changes.push((BranchRef::Local(name), now, Some(saved)));
             }
         }
-        for moved in take_in
-            .ref_moves
-            .iter()
-            .filter(|moved| moved.repo == write.repo)
-        {
+        for moved in take_in.ref_moves().filter(|moved| moved.repo == write.repo) {
             let name = crate::vcs::RawRefName::new(moved.branch.clone());
             if let Some(now) = tip(&write.dir, &name) {
                 changes.push((
@@ -10917,20 +10991,20 @@ fn plan_carried(
             .as_ref()
             .map(|take_in| {
                 take_in
-                    .ref_moves
-                    .iter()
+                    .ref_moves()
                     .filter(|m| carried_move(take_in, m))
                     .cloned()
                     .collect()
             })
             .unwrap_or_default(),
+        backends: record.backends.clone(),
         standing,
         blocked,
     }
 }
 
 fn carried_move(take_in: &op_state::TakeInRecord, moved: &op_state::RefMove) -> bool {
-    take_in.carries.iter().any(|c| {
+    take_in.carries().any(|c| {
         c.repo == moved.repo && c.branch == moved.branch && c.composed.as_ref() == Some(&moved.to)
     })
 }
@@ -10975,15 +11049,13 @@ fn judge_carried(
     let Some(take_in) = &record.take_in else {
         return Vec::new();
     };
-    let vcs = crate::vcs::probe_vcs();
     take_in
-        .carries
-        .iter()
+        .carries()
         .filter_map(|carry| {
             let to = carry.composed.as_ref()?;
+            let vcs = record.backend(&carry.repo).ok()?;
             let moved = take_in
-                .ref_moves
-                .iter()
+                .ref_moves()
                 .find(|m| m.repo == carry.repo && m.branch == carry.branch && &m.to == to)?;
             let dir = match &carry.repo {
                 RepoKey::Project => project_dir(source.as_path(), &record.project),
@@ -11034,10 +11106,19 @@ fn judge_carried(
 
 /// Report each carried dependent abort cannot put back as it stands, with
 /// the fix that clears it, into `tally`.
-fn report_carried(standing: &[MovedCarry], project: &ProjectName, tally: &mut AbortTally) {
-    let vcs = crate::vcs::probe_vcs();
+fn report_carried(
+    standing: &[MovedCarry],
+    backends: &op_state::Backends,
+    project: &ProjectName,
+    tally: &mut AbortTally,
+) {
     for one in standing.iter().filter(|one| one.blocks()) {
         let named = RepoOperand::of(&one.carry.repo, project);
+        let Ok(vcs) = record_backend(backends, &one.carry.repo) else {
+            eprintln!("  {named}: the op journaled no backend for it");
+            tally.any_foreign = true;
+            continue;
+        };
         let branch = &one.carry.branch;
         tally.any_foreign = true;
         if !one.held_at.is_empty() {
@@ -11086,13 +11167,16 @@ fn refuse_abort(
     project: &ProjectName,
     target_label: &str,
 ) -> anyhow::Result<()> {
-    let vcs = crate::vcs::probe_vcs();
+    let backends = record
+        .map(|record| record.backends.clone())
+        .unwrap_or_default();
     let unit = standing.filter(|s| !s.restorable());
     let target_foreign = unit.is_some() || plan.blocks(true);
     let source_blocked = plan.blocks(false);
     let mut lines = Vec::new();
     if let Some(standing) = unit {
         for moved in &standing.moved {
+            let vcs = record_backend(&backends, &moved.repo)?;
             let label = moved.label(target_label, project);
             let what = moved.what();
             let Some(now) = &moved.now else {
@@ -11142,6 +11226,7 @@ fn refuse_abort(
             }
         }
         for held in &standing.held {
+            let vcs = record_backend(&backends, &held.repo)?;
             let at = held
                 .held_at
                 .iter()
@@ -11335,10 +11420,17 @@ fn leave_target(
     stores: &MemberStores,
     tally: &mut AbortTally,
 ) {
-    let vcs = crate::vcs::probe_vcs();
     let project = &record.project;
     for write in standing.writes() {
         let named = RepoOperand::of(&write.repo, project);
+        let vcs = match record.backend(&write.repo) {
+            Ok(vcs) => vcs,
+            Err(e) => {
+                eprintln!("  {named}: {e:#}");
+                tally.any_failure = true;
+                continue;
+            }
+        };
         if !write.held_at.is_empty() || write.now.as_ref() != Some(&write.wrote) {
             outln!(
                 "  {}: {} is left as it stands{}",
@@ -11364,17 +11456,19 @@ fn leave_target(
     let mut members = OpMembers::default();
     members.take_record(record);
     if let Some(take_in) = &record.take_in {
-        for repo in &take_in.moved_in_target {
+        for (repo, _) in &take_in.moved_in_target() {
             if let RepoKey::Member(path) = repo {
-                members.0.entry(path.clone()).or_insert(None);
+                if let Some(vcs_type) = record.backends.get(repo) {
+                    members.0.entry(path.clone()).or_insert(*vcs_type);
+                }
             }
         }
     }
     let target_key = SavepointKey::LandTarget(record.id.clone());
-    let mut dirs: Vec<PathBuf> = stores
+    let mut dirs: Vec<(PathBuf, crate::manifest::VcsType)> = stores
         .workspaces
         .iter()
-        .map(|ws| project_dir(ws, project))
+        .map(|ws| (project_dir(ws, project), crate::manifest::VcsType::Git))
         .collect();
     for (path, vcs_type) in &members.0 {
         let member_vcs = OpMembers::vcs(*vcs_type);
@@ -11383,7 +11477,8 @@ fn leave_target(
                 .target
                 .iter()
                 .map(|t| t.as_path().join(path.as_path()))
-                .chain(stores.dir(member_vcs.as_ref(), path)),
+                .chain(stores.dir(member_vcs.as_ref(), path))
+                .map(|dir| (dir, *vcs_type)),
         );
     }
     let in_place_key = SavepointKey::LandInPlace(record.id.clone());
@@ -11393,16 +11488,17 @@ fn leave_target(
             .iter()
             .filter_map(|(repo, receiving)| match (repo, &receiving.moves) {
                 (RepoKey::Member(path), op_state::Moves::InPlace { workspace }) => {
-                    Some(workspace.join(path.as_path()))
+                    Some((workspace.join(path.as_path()), *record.backends.get(repo)?))
                 }
                 _ => None,
             })
     });
-    for (dir, key) in dirs
+    for ((dir, vcs_type), key) in dirs
         .into_iter()
         .map(|dir| (dir, &target_key))
         .chain(in_place.map(|dir| (dir, &in_place_key)))
     {
+        let vcs = vcs_for(vcs_type);
         if vcs.open(&dir).is_ok() {
             vcs.drop_savepoint(&dir, key);
         }
@@ -11422,7 +11518,7 @@ fn plan_landing_refs(
     let journaled = record
         .take_in
         .as_ref()
-        .map(|take_in| take_in.moved_refs.as_slice())
+        .map(|take_in| take_in.moved_refs().cloned().collect::<Vec<_>>())
         .unwrap_or_default();
     let project_repo = stores
         .workspaces
@@ -11453,10 +11549,13 @@ fn plan_landing_refs(
                 label: named.to_string(),
                 named: named.clone(),
                 dir: dir.clone(),
-                vcs: OpMembers::vcs(match &repo_key {
-                    RepoKey::Member(path) => members.0.get(path).copied().flatten(),
-                    RepoKey::Project => None,
-                }),
+                vcs: match &repo_key {
+                    RepoKey::Member(path) => match members.0.get(path) {
+                        Some(vcs_type) => OpMembers::vcs(*vcs_type),
+                        None => continue,
+                    },
+                    RepoKey::Project => project_vcs(),
+                },
                 on_target: true,
             };
             let written = journaled
@@ -11489,26 +11588,28 @@ fn plan_landing_refs(
     let created: Vec<op_state::CreatedRef> = record
         .take_in
         .as_ref()
-        .map(|take_in| take_in.created_refs.clone())
+        .map(|take_in| take_in.created_refs().cloned().collect())
         .unwrap_or_default();
     let removed = plan.made_removed();
-    let dirs: std::collections::BTreeMap<RepoPath, PathBuf> = created
+    let dirs: std::collections::BTreeMap<RepoPath, (PathBuf, crate::manifest::VcsType)> = created
         .iter()
         .filter_map(|made| match &made.repo {
-            RepoKey::Member(path) => stores
-                .dir_outside(
-                    OpMembers::vcs(members.0.get(path).copied().flatten()).as_ref(),
-                    path,
-                    &removed,
-                )
-                .map(|dir| (path.clone(), dir)),
+            RepoKey::Member(path) => {
+                let vcs_type = *members.0.get(path)?;
+                stores
+                    .dir_outside(OpMembers::vcs(vcs_type).as_ref(), path, &removed)
+                    .map(|dir| (path.clone(), (dir, vcs_type)))
+            }
             RepoKey::Project => None,
         })
         .collect();
     let freed = plan.switched();
     let wrote = Some(record.converged_tips.clone()).filter(|tips| !tips.is_empty());
     let left = crate::land::undo_created(
-        |path| dirs.get(path).cloned(),
+        |path| {
+            dirs.get(path)
+                .map(|(dir, vcs_type)| (dir.clone(), vcs_for(*vcs_type)))
+        },
         &created,
         wrote.as_ref(),
         &freed,
@@ -11816,19 +11917,40 @@ fn run_step(
             workspace,
             project_dir,
             moves,
+            backends,
             project,
             ..
-        } => restore_op_ref_moves(&workspace, &project_dir, &moves, &project, tally, write),
+        } => restore_op_ref_moves(
+            &workspace,
+            &project_dir,
+            &moves,
+            &backends,
+            &project,
+            tally,
+            write,
+        ),
         AbortStep::Carried {
-            standing, project, ..
-        } if !write => report_carried(&standing, &project, tally),
+            standing,
+            backends,
+            project,
+            ..
+        } if !write => report_carried(&standing, &backends, &project, tally),
         AbortStep::Carried {
             workspace,
             project_dir,
             moves,
+            backends,
             project,
             ..
-        } => restore_op_ref_moves(&workspace, &project_dir, &moves, &project, tally, true),
+        } => restore_op_ref_moves(
+            &workspace,
+            &project_dir,
+            &moves,
+            &backends,
+            &project,
+            tally,
+            true,
+        ),
         AbortStep::UndoCreated {
             project,
             created,
@@ -11839,7 +11961,10 @@ fn run_step(
         } => {
             let left = if write {
                 crate::land::undo_created(
-                    |path| dirs.get(path).cloned(),
+                    |path| {
+                        dirs.get(path)
+                            .map(|(dir, vcs_type)| (dir.clone(), vcs_for(*vcs_type)))
+                    },
                     &created,
                     wrote.as_ref(),
                     &[],
@@ -11848,7 +11973,6 @@ fn run_step(
             } else {
                 left
             };
-            let vcs = crate::vcs::probe_vcs();
             for (repo, branch, why) in left {
                 let named = RepoOperand::of(&repo, &project);
                 eprintln!(
@@ -11858,12 +11982,13 @@ fn run_step(
                 let RepoKey::Member(path) = &repo else {
                     continue;
                 };
-                let held: Vec<PathBuf> = dirs
-                    .get(path)
-                    .and_then(|dir| {
-                        vcs.checkouts_of_branch(dir, &crate::vcs::RawRefName::new(branch.clone()))
-                            .ok()
-                    })
+                let Some((dir, vcs_type)) = dirs.get(path) else {
+                    continue;
+                };
+                let vcs = vcs_for(*vcs_type);
+                let held: Vec<PathBuf> = vcs
+                    .checkouts_of_branch(dir, &crate::vcs::RawRefName::new(branch.clone()))
+                    .ok()
                     .unwrap_or_default()
                     .into_iter()
                     .filter(|held| {
@@ -12985,7 +13110,7 @@ mod tests {
             label: "github/acme/server".to_owned(),
             named: RepoOperand::Member(RepoPath::new("github/acme/server").unwrap()),
             dir: PathBuf::from("/nowhere"),
-            vcs: crate::vcs::probe_vcs(),
+            vcs: crate::git::git_vcs(),
             on_target: true,
         }
     }

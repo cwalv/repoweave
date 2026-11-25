@@ -20,7 +20,7 @@ fn plant_repo(dir: &Path) {
 }
 
 fn scanned(ws: &Path) -> Vec<String> {
-    scan_repos_on_disk(ws, repoweave::git::git_vcs().as_ref())
+    scan_repos_on_disk(ws)
         .iter()
         .map(RepoPath::to_string)
         .collect()

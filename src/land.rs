@@ -475,7 +475,7 @@ fn judge_source(
         let manifest = Manifest::from_path(
             &project_dir(ctx.active_path(), project).join(Manifest::FILE_NAME),
         )?;
-        crate::sync::judge_retiring_checkouts(project_vcs().as_ref(), ctx, &manifest, &[], report);
+        crate::sync::judge_retiring_checkouts(project_vcs().as_ref(), ctx, &manifest, &[], report)?;
     }
     Ok(())
 }
@@ -2481,13 +2481,12 @@ pub(crate) enum Undo<'a> {
 
 /// Delete each branch in `created`, or judge each as `how` says.
 pub(crate) fn undo_created(
-    dir_of: impl Fn(&RepoPath) -> Option<PathBuf>,
+    dir_of: impl Fn(&RepoPath) -> Option<(PathBuf, Box<dyn Vcs>)>,
     created: &[CreatedRef],
     wrote: Option<&BTreeMap<RepoKey, CommitId>>,
     freed: &[PathBuf],
     how: Undo<'_>,
 ) -> Vec<(RepoKey, String, String)> {
-    let vcs = crate::vcs::probe_vcs();
     let mut left = Vec::new();
     for made in created.iter().rev() {
         let RepoKey::Member(path) = &made.repo else {
@@ -2495,7 +2494,7 @@ pub(crate) fn undo_created(
         };
         let branch = RawRefName::new(made.branch.clone());
         let undone = match dir_of(path) {
-            Some(dir) => undo_one(
+            Some((dir, vcs)) => undo_one(
                 vcs.as_ref(),
                 &dir,
                 &branch,
@@ -2744,7 +2743,7 @@ mod undo_created_tests {
         }];
         let judge = |restored: &RestoredTips| {
             undo_created(
-                |_| Some(dir.to_path_buf()),
+                |_| Some((dir.to_path_buf(), crate::git::git_vcs())),
                 &created,
                 None,
                 &[],

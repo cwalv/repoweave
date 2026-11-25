@@ -964,9 +964,9 @@ fn adopt_placement(
 
 fn shares_store(vcs: &dyn Vcs, a: &Path, b: &Path) -> bool {
     let store = |p: &Path| {
-        vcs.open(p)
+        vcs.open_store(p)
             .ok()
-            .map(|c| c.store().shared_dir().to_path_buf())
+            .map(|store| store.shared_dir().to_path_buf())
             .and_then(|s| CanonicalPath::existing(&s).ok())
     };
     matches!((store(a), store(b)), (Some(x), Some(y)) if x == y)

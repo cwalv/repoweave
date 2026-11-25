@@ -113,14 +113,25 @@ fn repo_named(
         }
         RepoOperand::Member(path) => {
             let dir = ctx.primary_path().join(path.as_path());
-            let vcs = crate::vcs::probe_vcs();
-            if !vcs.open(&dir).is_ok() {
+            let declared = Manifest::from_path(
+                &project_dir(ctx.primary_path(), project).join(Manifest::FILE_NAME),
+            )
+            .ok()
+            .and_then(|manifest| manifest.get_entry(path).map(|entry| entry.vcs_type));
+            let vcs_type = match declared {
+                Some(vcs_type) => Some(vcs_type),
+                None => crate::manifest::VcsType::opening(&dir)?,
+            };
+            let Some(vcs) = vcs_type
+                .map(crate::vcs::vcs_for)
+                .filter(|vcs| vcs.open(&dir).is_ok())
+            else {
                 return Err(crate::untokened!(
                     Owed,
                     "`{operand}` is no repo in this weave; `rwv backup list` names the repos \
                  that hold backups"
                 ));
-            }
+            };
             Ok(BackupRepo {
                 operand: operand.clone(),
                 member: Some(path.clone()),
@@ -502,6 +513,7 @@ pub(crate) fn drop_rebased<'a>(
     primary: &std::path::Path,
     root: &std::path::Path,
     project: &ProjectName,
+    backends: &std::collections::BTreeMap<crate::manifest::RepoKey, crate::manifest::VcsType>,
     kept: impl Iterator<Item = &'a crate::op_state::KeptBackup>,
 ) {
     let kept: Vec<_> = kept.collect();
@@ -523,11 +535,20 @@ pub(crate) fn drop_rebased<'a>(
     for one in kept {
         let (dir, vcs, member) = match &one.repo {
             crate::manifest::RepoKey::Project => (project_dir(root, project), project_vcs(), None),
-            crate::manifest::RepoKey::Member(path) => (
-                root.join(path.as_path()),
-                crate::vcs::probe_vcs(),
-                Some(path),
-            ),
+            crate::manifest::RepoKey::Member(path) => {
+                let Some(vcs_type) = backends.get(&one.repo) else {
+                    eprintln!(
+                        "rwv: kept the rebased backup {}: the op journaled no backend for {path}",
+                        one.name
+                    );
+                    continue;
+                };
+                (
+                    root.join(path.as_path()),
+                    crate::vcs::vcs_for(*vcs_type),
+                    Some(path),
+                )
+            }
         };
         let Ok(listed) = vcs.list_backups(&dir, RemoteTracking::Counted) else {
             eprintln!(
@@ -779,6 +800,10 @@ mod tests {
         git(&proj, &["add", "rwv.toml"]);
         lock_pinning(&proj, old.id());
         let project = ProjectName::new("proj").unwrap();
+        let backends = std::collections::BTreeMap::from([(
+            crate::manifest::RepoKey::Member(RepoPath::new("app").unwrap()),
+            crate::manifest::VcsType::Git,
+        )]);
         let kept = crate::op_state::KeptBackup {
             repo: crate::manifest::RepoKey::Member(RepoPath::new("app").unwrap()),
             name: name.clone(),
@@ -791,13 +816,13 @@ mod tests {
                 .unwrap_or_default()
         };
 
-        drop_rebased(root, root, &project, std::iter::once(&kept));
+        drop_rebased(root, root, &project, &backends, std::iter::once(&kept));
         assert_eq!(rebased_backups(vcs.as_ref(), &app), vec![name.clone()]);
         drop_rebased_of_branch(vcs.as_ref(), &app, &feat, &app_pins(root));
         assert_eq!(rebased_backups(vcs.as_ref(), &app), vec![name.clone()]);
 
         lock_pinning(&proj, new.id());
-        drop_rebased(root, root, &project, std::iter::once(&kept));
+        drop_rebased(root, root, &project, &backends, std::iter::once(&kept));
         assert!(rebased_backups(vcs.as_ref(), &app).is_empty());
         backup_old();
         drop_rebased_of_branch(vcs.as_ref(), &app, &feat, &app_pins(root));

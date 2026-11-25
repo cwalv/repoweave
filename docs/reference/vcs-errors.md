@@ -63,6 +63,29 @@ edits made in the checkout. It judges neither, and offers no commit.
 the checkout at `head`, which ends this. Take back only your own files from
 what was set aside afterwards. (For git, `git stash push`.)
 
+### `checkout-replaced`
+
+**Condition.** A checkout rwv opened no longer links to the state it was
+opened with: something replaced it while rwv held it.
+
+**What it means.** Another process repointed or recreated the checkout between
+rwv opening it and using it. rwv does not act on a checkout it cannot tell
+from the one it read.
+
+**Exits.** Run the rwv command again; it opens the checkout afresh.
+
+### `checkout-unreadable`
+
+**Condition.** A directory is meant to be a checkout, and its records do not
+read.
+
+**What it means.** The directory has a VCS entry (for git, `.git`), but the VCS
+either cannot read it or answers for an enclosing checkout instead: an empty or
+damaged `.git` directory, or a `.git` file naming a directory that is gone.
+
+**Exits.** Repair the entry, or remove it and let `rwv update` clone the member
+again; then run the rwv command again.
+
 ### `checkout-unrecorded`
 
 **Condition.** A checkout on a branch differs from its HEAD and the VCS holds no

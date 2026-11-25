@@ -2293,7 +2293,7 @@ impl GitVcs {
     /// The directory to run ref-level git commands in for a canonical
     /// store path.
     ///
-    /// `store_of` reports the store itself (`<clone>/.git`), not the working
+    /// A store's shared directory is the store itself (`<clone>/.git`), not the working
     /// directory. git will accept a `.git` directory as its cwd, but the
     /// behavior differs subtly between porcelain commands, so normalize to
     /// the clone root and leave anything else alone.

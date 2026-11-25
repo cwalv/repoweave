@@ -498,9 +498,9 @@ pub(crate) fn populate_submodules(
         return done;
     };
     let (Some(store), Ok(at)) = (
-        vcs.open(member)
+        vcs.open_store(member)
             .ok()
-            .map(|c| c.store().shared_dir().to_path_buf()),
+            .map(|store| store.shared_dir().to_path_buf()),
         vcs.head_revision(member),
     ) else {
         return done;
@@ -554,9 +554,9 @@ pub(crate) fn follow_submodules(vcs: &dyn Vcs, member: &Path) -> SubmoduleFollow
     let mut done = SubmoduleFollowing::default();
     let (Some(population), Some(store)) = (
         vcs.population(),
-        vcs.open(member)
+        vcs.open_store(member)
             .ok()
-            .map(|c| c.store().shared_dir().to_path_buf()),
+            .map(|store| store.shared_dir().to_path_buf()),
     ) else {
         return done;
     };
@@ -735,9 +735,9 @@ fn fetch_level(
     done: &mut SubmoduleFetch,
 ) {
     let Some(module_data) = vcs
-        .open(workspace)
+        .open_store(workspace)
         .ok()
-        .map(|c| c.store().shared_dir().to_path_buf())
+        .map(|store| store.shared_dir().to_path_buf())
     else {
         return;
     };

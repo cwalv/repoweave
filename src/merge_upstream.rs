@@ -87,6 +87,9 @@ impl Op {
         let id = OpId::new_now();
         let mut record = OwnerRecord::new_take_in(&id, verb, project.clone(), workspace, take_in);
         record.history = history;
+        let manifest_path = crate::workspace::project_dir(workspace, project)
+            .join(crate::manifest::Manifest::FILE_NAME);
+        record.journal_backends(&crate::manifest::Manifest::from_path(&manifest_path)?);
         let touched = TouchedWorkspaces::of(verb, workspace, Some(workspace));
         let held: AcquiredOp = op_state::acquire_op(&touched, &record)?;
         let key = SavepointKey::Op(id.clone());
@@ -316,8 +319,9 @@ pub(crate) fn restore_ref_moves(
     workspace: &Path,
     project_dir: Option<&Path>,
     moves: &[RefMove],
+    backends: &crate::op_state::Backends,
 ) -> Vec<RefMoveLeft> {
-    walk_ref_moves(workspace, project_dir, moves, true)
+    walk_ref_moves(workspace, project_dir, moves, backends, true)
 }
 
 /// What [`restore_ref_moves`] would leave, each as it would report it,
@@ -326,17 +330,18 @@ pub(crate) fn judge_ref_moves(
     workspace: &Path,
     project_dir: Option<&Path>,
     moves: &[RefMove],
+    backends: &crate::op_state::Backends,
 ) -> Vec<RefMoveLeft> {
-    walk_ref_moves(workspace, project_dir, moves, false)
+    walk_ref_moves(workspace, project_dir, moves, backends, false)
 }
 
 fn walk_ref_moves(
     workspace: &Path,
     project_dir: Option<&Path>,
     moves: &[RefMove],
+    backends: &crate::op_state::Backends,
     write: bool,
 ) -> Vec<RefMoveLeft> {
-    let vcs = crate::vcs::probe_vcs();
     let mut left = Vec::new();
     let mut put_back: std::collections::BTreeMap<(PathBuf, String), CommitId> =
         std::collections::BTreeMap::new();
@@ -349,6 +354,17 @@ fn walk_ref_moves(
             (RepoKey::Project, None) => continue,
         };
         let branch = RawRefName::new(moved.branch.clone());
+        let Some(vcs) = backends.get(&moved.repo).map(|t| crate::vcs::vcs_for(*t)) else {
+            left.push(RefMoveLeft::Foreign {
+                repo: moved.repo.clone(),
+                branch: moved.branch.clone(),
+                dir,
+                now: None,
+                held_at: Vec::new(),
+                error: Some(VcsError::NotARepo(workspace.join(moved.repo.to_string()))),
+            });
+            continue;
+        };
         let key = (dir.clone(), moved.branch.clone());
         let now = match put_back.get(&key) {
             Some(tip) => Some(tip.clone()),
@@ -476,8 +492,18 @@ mod tests {
         (tmp, moved, dir)
     }
 
+    fn backends() -> crate::op_state::Backends {
+        crate::op_state::Backends::from([
+            (RepoKey::Project, crate::manifest::VcsType::Git),
+            (
+                RepoKey::Member(crate::manifest::RepoPath::new("m").unwrap()),
+                crate::manifest::VcsType::Git,
+            ),
+        ])
+    }
+
     fn slot_tip(dir: &Path) -> Option<CommitId> {
-        crate::vcs::probe_vcs()
+        crate::git::git_vcs()
             .list_backups(dir, crate::vcs::RemoteTracking::Counted)
             .unwrap()
             .into_iter()
@@ -488,7 +514,7 @@ mod tests {
     #[test]
     fn a_branch_the_op_moved_as_a_ref_is_put_back_its_tip_kept_in_the_branch_slot() {
         let (tmp, moved, dir) = member_with_a_moved_branch();
-        let left = restore_ref_moves(tmp.path(), None, std::slice::from_ref(&moved));
+        let left = restore_ref_moves(tmp.path(), None, std::slice::from_ref(&moved), &backends());
         assert!(matches!(&left[..], [RefMoveLeft::Kept { .. }]), "{left:?}");
         assert_eq!(slot_tip(&dir).as_ref(), Some(&moved.to));
         assert_eq!(git(&dir, &["rev-parse", "main"]), moved.from.as_str());
@@ -498,7 +524,7 @@ mod tests {
     fn a_branch_whose_tip_another_branch_reaches_is_put_back_keeping_nothing() {
         let (tmp, moved, dir) = member_with_a_moved_branch();
         git(&dir, &["branch", "other", moved.to.as_str()]);
-        let left = restore_ref_moves(tmp.path(), None, std::slice::from_ref(&moved));
+        let left = restore_ref_moves(tmp.path(), None, std::slice::from_ref(&moved), &backends());
         assert!(left.is_empty(), "{left:?}");
         assert_eq!(slot_tip(&dir), None);
         assert_eq!(git(&dir, &["rev-parse", "main"]), moved.from.as_str());
@@ -510,7 +536,7 @@ mod tests {
         git(&dir, &["checkout", "-q", "main"]);
         let later = commit(&dir, "three");
         git(&dir, &["checkout", "-q", "--detach"]);
-        let left = restore_ref_moves(tmp.path(), None, std::slice::from_ref(&moved));
+        let left = restore_ref_moves(tmp.path(), None, std::slice::from_ref(&moved), &backends());
         assert!(matches!(&left[..], [RefMoveLeft::Kept { .. }]), "{left:?}");
         assert_eq!(slot_tip(&dir), Some(later));
         assert_eq!(git(&dir, &["rev-parse", "main"]), moved.from.as_str());
@@ -528,11 +554,11 @@ mod tests {
             ..first.clone()
         };
         let moves = [first.clone(), second];
-        assert!(judge_ref_moves(tmp.path(), None, &moves).is_empty());
-        let left = restore_ref_moves(tmp.path(), None, &moves);
+        assert!(judge_ref_moves(tmp.path(), None, &moves, &backends()).is_empty());
+        let left = restore_ref_moves(tmp.path(), None, &moves, &backends());
         assert!(matches!(&left[..], [RefMoveLeft::Kept { .. }]), "{left:?}");
         assert_eq!(slot_tip(&dir).as_ref(), Some(&moves[1].to));
         assert_eq!(git(&dir, &["rev-parse", "main"]), first.from.as_str());
-        assert!(judge_ref_moves(tmp.path(), None, &moves).is_empty());
+        assert!(judge_ref_moves(tmp.path(), None, &moves, &backends()).is_empty());
     }
 }

@@ -858,14 +858,15 @@ fn abort_succeeds_when_rwv_lock_contains_conflict_markers() {
     let onto = common::git_in(project_dir, &["rev-parse", "HEAD"]);
     let before_conflict = common::git_in(project_dir, &["rev-parse", &format!("{sha2}~1")]);
     let id = |sha: &str| repoweave::vcs::CommitId::parse(sha).unwrap();
-    owner.take_in.get_or_insert_with(Default::default).rebases =
-        vec![repoweave::op_state::Rebasing {
+    owner.take_in.get_or_insert_with(Default::default).journal(
+        repoweave::op_state::Intent::Replay(repoweave::op_state::Rebasing {
             repo: repoweave::manifest::RepoKey::Project,
             branch: "main".to_owned(),
             base: id(&before_conflict),
             from: id(&sha2),
             onto: id(&onto),
-        }];
+        }),
+    );
     repoweave::op_state::write_owner(&ws.root, &owner).unwrap();
 
     // Step 3: return to main, start rebase of diverge onto main — this will conflict.
