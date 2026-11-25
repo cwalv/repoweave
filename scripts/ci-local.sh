@@ -291,35 +291,52 @@ cross_check() {
     fi
 }
 
-# A compiler cache server cargo starts on demand inherits the TMPDIR of the run
-# that starts it and keeps it after the run removes it, so every later compile
-# on the host fails to make a temp dir. Starting the server here, under the
-# outer TMPDIR, makes that the one it inherits; one already running is left
-# alone. The server serves every seat on the host, so it starts in a session of
-# its own with its cwd at `/`: stopping this gate by its process group then
-# leaves it running. It never exits when idle: a server that did would be
-# replaced by the first compile of a later run, under that run's TMPDIR, and
-# every compile after that run ended would fail. Each stage starts it again, a
-# no-op while one runs. Where no setsid exists it starts as it would otherwise.
-start_compiler_cache_server() {
-    case "${RUSTC_WRAPPER:-}" in
-        sccache | */sccache)
-            if command -v setsid >/dev/null 2>&1; then
-                (cd / && export SCCACHE_IDLE_TIMEOUT=0 && setsid "$RUSTC_WRAPPER" --start-server >/dev/null 2>&1 </dev/null) || true
-            elif command -v perl >/dev/null 2>&1; then
-                (cd / && export SCCACHE_IDLE_TIMEOUT=0 && perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' "$RUSTC_WRAPPER" --start-server >/dev/null 2>&1 </dev/null) || true
-            else
-                (cd / && export SCCACHE_IDLE_TIMEOUT=0 && "$RUSTC_WRAPPER" --start-server >/dev/null 2>&1 </dev/null) || true
-            fi
-            ;;
-    esac
+# A compiler cache server a compile starts on demand inherits that compile's
+# TMPDIR and keeps it after the run removes it, so every later compile on the
+# host fails to make a temp dir. So no compile of a run reaches the cache
+# directly: each goes through a wrapper that first starts the server under the
+# outer TMPDIR, a no-op while one runs, and a server that left mid-run is
+# replaced by one holding the outer TMPDIR. The server serves every seat on the
+# host, so it starts in a session of its own with its cwd at `/`: stopping a
+# gate by its process group leaves it running. It idles out after four hours,
+# not ten minutes, so an idle exit during a run is practically out of reach and
+# it still goes away overnight. Where no setsid exists it starts as it would
+# otherwise.
+write_cache_wrapper() {
+    cat >"$1" <<'WRAPPER'
+#!/bin/sh
+(
+    cd / || exit 0
+    export TMPDIR="$RWV_CACHE_TMPDIR" SCCACHE_IDLE_TIMEOUT=14400
+    if command -v setsid >/dev/null 2>&1; then
+        setsid "$RWV_CACHE_BIN" --start-server
+    elif command -v perl >/dev/null 2>&1; then
+        perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' "$RWV_CACHE_BIN" --start-server
+    else
+        "$RWV_CACHE_BIN" --start-server
+    fi
+) >/dev/null 2>&1 </dev/null || true
+if [ "${1:-}" = --ensure-only ]; then
+    exit 0
+fi
+exec "$RWV_CACHE_BIN" "$@"
+WRAPPER
+    chmod +x "$1"
 }
 
 with_symlinked_tmpdir() {
-    local base gate_tmp status=0
-    start_compiler_cache_server
+    local base gate_tmp status=0 wrapped=0 original_wrapper="${RUSTC_WRAPPER:-}"
     base="${TMPDIR:-/tmp}"
     gate_tmp="$(mktemp -d "${base%/}/rwv-gate-tmp.XXXXXX")"
+    case "$original_wrapper" in
+        sccache | */sccache)
+            wrapped=1
+            write_cache_wrapper "$gate_tmp/cache-wrapper"
+            export RWV_CACHE_BIN="$original_wrapper" RWV_CACHE_TMPDIR="$base"
+            "$gate_tmp/cache-wrapper" --ensure-only
+            export RUSTC_WRAPPER="$gate_tmp/cache-wrapper"
+            ;;
+    esac
     mkdir "$gate_tmp/real"
     if ln -s "$gate_tmp/real" "$gate_tmp/link" 2>/dev/null && [ -L "$gate_tmp/link" ]; then
         printf 'TMPDIR=%s (a symlink to %s), RUST_TEST_THREADS=%s\n' "$gate_tmp/link" "$gate_tmp/real" "$RUST_TEST_THREADS"
@@ -328,6 +345,9 @@ with_symlinked_tmpdir() {
         printf 'RUST_TEST_THREADS=%s\n' "$RUST_TEST_THREADS"
         printf 'NOTICE: this host made no symlink, so TMPDIR is not behind one: a test comparing a path rwv resolved with one spelled from the raw temp root is unchecked here\n' >&2
         "$@" || status=$?
+    fi
+    if [ "$wrapped" = 1 ]; then
+        export RUSTC_WRAPPER="$original_wrapper"
     fi
     chmod -R u+rwx "$gate_tmp" 2>/dev/null || true
     rm -rf "$gate_tmp" || printf 'warning: could not remove %s\n' "$gate_tmp" >&2

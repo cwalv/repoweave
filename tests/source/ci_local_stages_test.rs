@@ -1191,8 +1191,56 @@ fn a_compiler_cache_server_starts_in_its_own_session_away_from_the_gate() {
     assert_eq!(fields[0], fields[1], "the server must lead its own session");
     assert_eq!(fields[2], "/", "the server must start with cwd at /");
     assert_eq!(
-        fields[3], "0",
-        "the server must never exit when idle, or a later run's compile replaces it"
+        fields[3], "14400",
+        "the server must idle out in hours, not the default ten minutes"
+    );
+}
+
+/// A compile of the run reaches the cache only through a wrapper that starts
+/// the server under the outer `TMPDIR` first, so a server that left mid-run is
+/// never replaced by one holding the run's inner `TMPDIR`.
+#[test]
+fn every_compile_of_a_run_first_ensures_the_cache_server_under_the_outer_tmpdir() {
+    let fixture = fixture_repo();
+    let handed = common::tempdir().expect("tempdir");
+    let log_dir = common::tempdir().expect("tempdir");
+    let log = log_dir.path().join("server");
+    let stub = stub_bin_dir();
+    common::write_executable(
+        &stub.path().join("cargo"),
+        "#!/bin/sh\n\"$RUSTC_WRAPPER\" rustc -V\n",
+    );
+    common::write_executable(
+        &stub.path().join("sccache"),
+        "#!/bin/sh\nprintf '%s | %s\\n' \"$*\" \"$TMPDIR\" >> \"$CI_LOCAL_TEST_SERVER_LOG\"\n",
+    );
+    let out = run_ci_local(
+        fixture.path(),
+        stub.path(),
+        &["--stages=test"],
+        &[
+            ("TMPDIR", handed.path().to_str().unwrap()),
+            ("RUSTC_WRAPPER", "sccache"),
+            ("CI_LOCAL_TEST_SERVER_LOG", log.to_str().unwrap()),
+            ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ],
+    );
+    assert!(out.status.success(), "{}", stderr_of(&out));
+    let outer = handed.path().display().to_string();
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    let lines: Vec<&str> = logged.lines().collect();
+    assert_eq!(
+        lines[..2],
+        [
+            format!("--start-server | {outer}"),
+            format!("--start-server | {outer}")
+        ],
+        "the gate and the compile must each start the server under the outer TMPDIR: {logged:?}"
+    );
+    let compile = lines.last().unwrap();
+    assert!(
+        compile.starts_with("rustc -V | ") && compile.contains("rwv-gate-tmp."),
+        "the compile itself must run under the run's own TMPDIR: {logged:?}"
     );
 }
 
