@@ -9,14 +9,6 @@
 //! Nothing here writes the checkout, its index, HEAD or any ref: only objects
 //! no ref names, and files in the call's own scratch.
 
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the carry's writes are the only caller, and they are built on this"
-    )
-)]
-
 pub(super) mod write;
 
 use super::records::{commit_id, FALLBACK_IDENTITY};

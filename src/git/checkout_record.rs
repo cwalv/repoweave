@@ -25,6 +25,11 @@ pub(super) enum RecordBody {
         backup: String,
         stands_on: CommitId,
     },
+    Carry {
+        branch: String,
+        at: String,
+        carries: Vec<super::carry_plan::write::CarryDone>,
+    },
     /// A `Whole` restore set the checkout back: detached at `at`, where the
     /// backup was taken, off `branch`.
     RestoredBackup {

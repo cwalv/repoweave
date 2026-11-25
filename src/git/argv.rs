@@ -213,13 +213,6 @@ impl GitCommand {
         self
     }
 
-    pub(super) fn words(&self) -> Vec<String> {
-        self.command
-            .get_args()
-            .map(|a| a.to_string_lossy().into_owned())
-            .collect()
-    }
-
     pub(super) fn env(&mut self, key: &str, value: &str) -> &mut GitCommand {
         self.command.env(key, value);
         self

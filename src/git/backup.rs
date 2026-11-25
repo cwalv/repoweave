@@ -18,6 +18,7 @@ const DETACHED_HEAD: &str = "HEAD";
 const REBASED_PREFIX: &str = "rebased-";
 const SUPERSEDED_PREFIX: &str = "superseded-";
 const SET_ASIDE_PREFIX: &str = "set-aside-";
+const CARRY_PREFIX: &str = "carry-";
 const KEPT_BEFORE_RESTORE_PREFIX: &str = "kept-before-restore-";
 const ABORTED_SLOT: &str = "aborted";
 const ABORTED_WORKING_COPY_SLOT: &str = "aborted-working-copy";
@@ -35,6 +36,7 @@ fn id_text(mark: Option<BackupMark>, hex: &str) -> String {
         Some(BackupMark::Rebased) => format!("{REBASED_PREFIX}{hex}"),
         Some(BackupMark::Superseded) => format!("{SUPERSEDED_PREFIX}{hex}"),
         Some(BackupMark::SetAside) => format!("{SET_ASIDE_PREFIX}{hex}"),
+        Some(BackupMark::Carry) => format!("{CARRY_PREFIX}{hex}"),
         Some(BackupMark::KeptBeforeRestore) => format!("{KEPT_BEFORE_RESTORE_PREFIX}{hex}"),
         Some(BackupMark::Aborted) => ABORTED_SLOT.to_owned(),
         Some(BackupMark::AbortedWorkingCopy) => ABORTED_WORKING_COPY_SLOT.to_owned(),
@@ -68,6 +70,8 @@ fn mark_of(id: &str) -> Option<BackupMark> {
         Some(BackupMark::Superseded)
     } else if id.starts_with(SET_ASIDE_PREFIX) {
         Some(BackupMark::SetAside)
+    } else if id.starts_with(CARRY_PREFIX) {
+        Some(BackupMark::Carry)
     } else if id.starts_with(KEPT_BEFORE_RESTORE_PREFIX) {
         Some(BackupMark::KeptBeforeRestore)
     } else {

@@ -109,6 +109,9 @@ pub struct Kept {
     /// Refs in rwv's namespace that no key or backup names, spelled as the
     /// backend spells a reference. rwv filed none of them.
     pub unclaimed: Vec<Unclaimed>,
+    /// What each checkout's own record holds under its key: a stop that
+    /// waits, or an outcome no verb has printed yet.
+    pub records: Vec<super::RecordKey>,
 }
 
 /// A reference in rwv's namespace that no key or backup names, spelled as

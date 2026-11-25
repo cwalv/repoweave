@@ -94,8 +94,6 @@ pub(in crate::git) trait Frame {
     fn run_writer(&mut self, command: GitCommand) -> Result<Output, VcsError>;
 }
 
-const RECORD_FILE: &str = "rwv-record";
-
 /// [`Frame`] over the checkout's bracket, the checkout record a file beside
 /// its marker.
 pub(in crate::git) struct BracketFrame {
@@ -172,41 +170,65 @@ impl Frame for BracketFrame {
 }
 
 pub(in crate::git) fn read_record(private_dir: &Path) -> Result<Option<Record>, VcsError> {
-    let path = private_dir.join(RECORD_FILE);
-    match std::fs::read(&path) {
-        Ok(bytes) => serde_json::from_slice(&bytes)
-            .map(Some)
-            .map_err(|e| VcsError::Unreadable {
-                repo: private_dir.to_path_buf(),
-                detail: format!("{} does not read: {e}", path.display()),
-            }),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(VcsError::Io {
-            ctx: format!("failed to read {}", path.display()),
-            source: e,
-        }),
-    }
+    use crate::git::checkout_record::{read, RecordBody, StoredHold};
+    let Some(rec) = read(private_dir)? else {
+        return Ok(None);
+    };
+    let RecordBody::Carry {
+        branch,
+        at,
+        carries,
+    } = rec.body
+    else {
+        return Ok(None);
+    };
+    let stop = rec.stop.map(|s| match s {
+        StoredHold::ConflictsBeforeMovingOn { to } => Stop::ConflictsBeforeMovingOn {
+            to: to.as_str().to_owned(),
+        },
+        StoredHold::BranchGone => Stop::BranchGone,
+        StoredHold::BranchElsewhere(dir) => Stop::BranchElsewhere { dir },
+        StoredHold::SetBack { .. } => Stop::SetBack,
+    });
+    Ok(Some(Record {
+        stop,
+        branch,
+        at,
+        carries,
+    }))
 }
 
 fn write_record(private_dir: &Path, record: &Record) -> Result<(), VcsError> {
-    let path = private_dir.join(RECORD_FILE);
-    let bytes = serde_json::to_vec(record).expect("a record serializes");
-    crate::durable_file::replace(&path, &bytes).map_err(|e| VcsError::Io {
-        ctx: format!("failed to write {}", path.display()),
-        source: std::io::Error::other(format!("{e:#}")),
-    })
-}
-
-pub(in crate::git) fn release_record(private_dir: &Path) -> Result<(), VcsError> {
-    let path = private_dir.join(RECORD_FILE);
-    match crate::durable_file::remove_named(&path) {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(VcsError::Io {
-            ctx: format!("failed to remove {}", path.display()),
-            source: e,
+    use crate::git::checkout_record::{
+        fresh_id, read, write, CheckoutRecord, RecordBody, StoredHold,
+    };
+    let id = match read(private_dir)? {
+        Some(rec) if matches!(rec.body, RecordBody::Carry { .. }) => rec.id,
+        _ => fresh_id(),
+    };
+    let stop = match &record.stop {
+        None | Some(Stop::Done) => None,
+        Some(Stop::ConflictsBeforeMovingOn { to }) => {
+            Some(StoredHold::ConflictsBeforeMovingOn { to: commit(to)? })
+        }
+        Some(Stop::BranchGone) => Some(StoredHold::BranchGone),
+        Some(Stop::BranchElsewhere { dir }) => Some(StoredHold::BranchElsewhere(dir.clone())),
+        Some(Stop::SetBack) => Some(StoredHold::SetBack {
+            branch: crate::vcs::RawRefName::new(record.branch.clone()),
         }),
-    }
+    };
+    write(
+        private_dir,
+        &CheckoutRecord {
+            id,
+            stop,
+            body: RecordBody::Carry {
+                branch: record.branch.clone(),
+                at: record.at.clone(),
+                carries: record.carries.clone(),
+            },
+        },
+    )
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -389,7 +411,7 @@ fn files_and_index(
         marker.finish_backup = Some(k2);
         frame.mark(marker)?;
     }
-    write_index(checkout, &scratch, plan, &now, lock)?;
+    write_index(&scratch, plan, &now, lock)?;
     scratch.remove();
     crate::test_pause::point("carry-index-written");
     Ok(None)
@@ -1310,7 +1332,6 @@ fn finish_backup(
 }
 
 fn write_index(
-    checkout: &Path,
     scratch: &CarryScratch,
     plan: &Plan,
     classified: &[Classified],
