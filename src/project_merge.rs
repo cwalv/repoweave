@@ -16,11 +16,9 @@ use crate::refusal::RefusalKind;
 use crate::vcs::DerivedContentPolicy;
 use crate::vcs::ReadStore;
 use crate::vcs::{
-    project_vcs, vcs_for, CommitId, RawRefName, RefMerge, ResolvedRevisionId, TreeMerge, Vcs,
-    VcsError,
+    project_vcs, vcs_for, CommitId, RawRefName, RefMerge, ResolvedRevisionId, Vcs, VcsError,
 };
 use crate::workspace::{project_dir, WorkspaceContext};
-use anyhow::Context;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -68,35 +66,31 @@ fn both_changed(
 }
 
 /// The members a merge of `sides` would merge, read without touching the
-/// checkout; `None` where the backend cannot merge trees or the merged
-/// `rwv.toml` does not come out clean.
+/// checkout; `None` where the merged `rwv.toml` does not come out clean.
 pub(crate) fn member_merges_planned(
     vcs: &dyn Vcs,
     root: &Path,
     dir: &Path,
     sides: &Sides,
+    derived: &DerivedContentPolicy,
 ) -> anyhow::Result<Option<(Manifest, Vec<MemberMerge>)>> {
-    let Some(trees) = vcs.tree_merges() else {
+    let store = vcs.open_store(dir)?;
+    let history = store.history();
+    let merged = history.merge(&sides.first, &sides.second, derived)?;
+    if !merged
+        .conflicts
+        .iter()
+        .all(|path| path == LockFile::FILE_NAME)
+    {
         return Ok(None);
-    };
-    let tree = match trees.merge_tree(dir, &sides.first, &sides.second)? {
-        TreeMerge::Clean(tree) => tree,
-        TreeMerge::Conflicted { tree, paths }
-            if paths.iter().all(|path| path == LockFile::FILE_NAME) =>
-        {
-            tree
-        }
-        TreeMerge::Conflicted { .. } => return Ok(None),
-    };
-    let Some(text) = trees.file_in_tree(dir, &tree, Manifest::FILE_NAME)? else {
+    }
+    let Some(text) = history.text(&merged.tree, Manifest::FILE_NAME)? else {
         return Ok(None);
     };
     let Ok(manifest) = Manifest::from_toml_str(&text) else {
         return Ok(None);
     };
-    let base = vcs
-        .open_store(dir)?
-        .history()
+    let base = history
         .merge_bases(&sides.first, &sides.second)?
         .into_iter()
         .next();
@@ -133,12 +127,7 @@ enum Merged {
 impl Merged {
     fn file(&self, vcs: &dyn Vcs, dir: &Path, path: &str) -> anyhow::Result<Option<String>> {
         match self {
-            Self::Tree(tree) => {
-                let trees = vcs
-                    .tree_merges()
-                    .context("a merged tree is read where the backend merges trees")?;
-                Ok(trees.file_in_tree(dir, tree, path)?)
-            }
+            Self::Tree(tree) => Ok(vcs.open_store(dir)?.history().text(tree, path)?),
             Self::Index => Ok(vcs.staged_file(dir, path)?),
         }
     }
@@ -377,7 +366,7 @@ pub(crate) fn merge_branch_as_refs(
         return Ok(Joined::Moved(source.clone()));
     }
     let (first, second) = parents(order, &at, source);
-    match vcs.merge_as_refs(dir, &first, &second, message, derived, source)? {
+    match vcs.merge_as_refs(dir, &first, &second, message, derived)? {
         RefMerge::Merged(commit) => {
             moved(&commit)?;
             vcs.open_store(dir)?
@@ -557,7 +546,7 @@ impl ProjectMerge<'_> {
                     vcs.start_merge(
                         &dir,
                         sides.incoming(self.head),
-                        DerivedContentPolicy::keep_incoming_side(),
+                        DerivedContentPolicy::keep_incoming(sides.incoming(self.head).clone()),
                     )?;
                 }
                 return Err(unparseable_result(
@@ -642,7 +631,7 @@ impl ProjectMerge<'_> {
             let paths = vcs.start_merge(
                 &dir,
                 sides.incoming(self.head),
-                DerivedContentPolicy::keep_incoming_side(),
+                DerivedContentPolicy::keep_incoming(sides.incoming(self.head).clone()),
             )?;
             if !paths.iter().all(|path| path == LockFile::FILE_NAME) {
                 return Err(crate::untokened!(
@@ -752,33 +741,29 @@ impl ProjectMerge<'_> {
             report.add(edits);
             report.into_result()?;
         }
-        if let Some(trees) = vcs.tree_merges() {
-            let tree = match trees.merge_tree(dir, &sides.first, &sides.second)? {
-                TreeMerge::Clean(tree) => Some(tree),
-                TreeMerge::Conflicted { tree, paths }
-                    if paths.iter().all(|path| path == LockFile::FILE_NAME) =>
-                {
-                    Some(tree)
-                }
-                TreeMerge::Conflicted { .. } => None,
+        let held = sides.held(self.head);
+        let incoming = sides.incoming(self.head);
+        let tree = vcs.open_store(dir)?.history().merge(
+            held,
+            incoming,
+            &DerivedContentPolicy::keep_incoming(incoming.clone()),
+        )?;
+        if tree
+            .conflicts
+            .iter()
+            .all(|path| path == LockFile::FILE_NAME)
+        {
+            let merged = Merged::Tree(tree.tree);
+            let text = merged
+                .file(vcs, dir, Manifest::FILE_NAME)?
+                .unwrap_or_default();
+            let differs = match crate::manifest_conflict::sides_to_check(vcs, dir, held, incoming)?
+            {
+                Some(recorded) => crate::manifest_conflict::text_merge_differs(&recorded, &text)?,
+                None => false,
             };
-            if let Some(tree) = tree {
-                let merged = Merged::Tree(tree);
-                let held = sides.held(self.head);
-                let incoming = sides.incoming(self.head);
-                let text = merged
-                    .file(vcs, dir, Manifest::FILE_NAME)?
-                    .unwrap_or_default();
-                let differs =
-                    match crate::manifest_conflict::sides_to_check(vcs, dir, held, incoming)? {
-                        Some(recorded) => {
-                            crate::manifest_conflict::text_merge_differs(&recorded, &text)?
-                        }
-                        None => false,
-                    };
-                if !differs {
-                    return Ok(merged);
-                }
+            if !differs {
+                return Ok(merged);
             }
         }
         op_state::journal_merging(
@@ -790,7 +775,7 @@ impl ProjectMerge<'_> {
             .start_merge(
                 dir,
                 sides.incoming(self.head),
-                DerivedContentPolicy::keep_incoming_side(),
+                DerivedContentPolicy::keep_incoming(sides.incoming(self.head).clone()),
             )?
             .into_iter()
             .filter(|path| path != LockFile::FILE_NAME)
@@ -837,7 +822,7 @@ impl ProjectMerge<'_> {
                 theirs,
                 Order::HeadFirst,
                 &message,
-                DerivedContentPolicy::keep_incoming_side(),
+                DerivedContentPolicy::keep_incoming(theirs.clone()),
             ) {
                 Ok(Joined::Merged(tip)) => {
                     merged.insert(path.clone(), tip);
@@ -1285,21 +1270,4 @@ fn unparseable_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Option<(anyho
     Manifest::from_toml_str(&text)
         .err()
         .map(|error| (error, text))
-}
-
-#[cfg(test)]
-mod backend_without_tree_merges_tests {
-    use super::*;
-
-    #[test]
-    fn member_merges_are_not_planned_from_a_tree_where_the_backend_has_none() {
-        let vcs = crate::vcs::testing::FakeVcs::new();
-        assert!(vcs.tree_merges().is_none());
-        let sides = Sides {
-            first: CommitId::parse(&"a".repeat(40)).unwrap(),
-            second: CommitId::parse(&"b".repeat(40)).unwrap(),
-        };
-        let planned = member_merges_planned(&vcs, Path::new("/ws"), Path::new("/ws/p"), &sides);
-        assert!(planned.unwrap().is_none());
-    }
 }

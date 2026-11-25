@@ -1553,7 +1553,11 @@ fn stage_merge(vcs: &dyn Vcs, repo: &Path, onto: &ResolvedRevisionId) -> Result<
         return Ok(Staged::FastForwarded);
     }
     if !vcs
-        .start_merge(repo, onto.id(), DerivedContentPolicy::keep_incoming_side())?
+        .start_merge(
+            repo,
+            onto.id(),
+            DerivedContentPolicy::keep_incoming(onto.id().clone()),
+        )?
         .is_empty()
     {
         return Err(conflicted());

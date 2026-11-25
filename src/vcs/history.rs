@@ -4,7 +4,7 @@
 //! store, so an answer is true wherever it was read. A backend may keep an
 //! answer for the life of its [`Store`](super::Store).
 
-use super::{CommitId, CommittedFile, PatchEquivalents, VcsError};
+use super::{CommitId, CommittedFile, DerivedContentPolicy, PatchEquivalents, TreeId, VcsError};
 use std::borrow::Cow;
 
 pub trait History: Send + Sync {
@@ -19,9 +19,9 @@ pub trait History: Send + Sync {
     /// a parent of.
     fn commits(&self, range: &Range) -> Result<Vec<CommitInfo>, VcsError>;
 
-    /// The bytes of `path` as committed at `at`; `None` where `at` holds no
-    /// file there.
-    fn file(&self, at: &CommitId, path: &str) -> Result<Option<Vec<u8>>, VcsError>;
+    /// The bytes of `path` in the tree `at` names; `None` where that tree
+    /// holds no file there.
+    fn file(&self, at: ContentAt<'_>, path: &str) -> Result<Option<Vec<u8>>, VcsError>;
 
     /// Every file of `at`'s tree.
     fn files(&self, at: &CommitId) -> Result<Vec<CommittedFile>, VcsError>;
@@ -33,8 +33,15 @@ pub trait History: Send + Sync {
 
     /// The merge of `theirs` into `ours`, read from their objects alone:
     /// the merged tree, written as an object and into no checkout, and the
-    /// paths that conflict.
-    fn merge(&self, ours: &CommitId, theirs: &CommitId) -> Result<super::Merged, VcsError>;
+    /// paths that conflict. A path `ours` declares derived resolves as
+    /// `derived` says, the same as a merge of `theirs` in a checkout of
+    /// `ours` resolves it.
+    fn merge(
+        &self,
+        ours: &CommitId,
+        theirs: &CommitId,
+        derived: &DerivedContentPolicy,
+    ) -> Result<super::Merged, VcsError>;
 
     /// Which of `of` carry a change equivalent to a commit of `among`, each
     /// paired with it; which carry none; and the commit of `among` whose
@@ -46,6 +53,35 @@ pub trait History: Send + Sync {
         of: &[CommitId],
         among: &Range,
     ) -> Result<PatchEquivalents, VcsError>;
+}
+
+/// The tree a file is read in: a commit's, or one no commit need name, such
+/// as the tree [`History::merge`] wrote.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContentAt<'a> {
+    Commit(&'a CommitId),
+    Tree(&'a TreeId),
+}
+
+impl<'a> From<&'a CommitId> for ContentAt<'a> {
+    fn from(commit: &'a CommitId) -> Self {
+        Self::Commit(commit)
+    }
+}
+
+impl<'a> From<&'a TreeId> for ContentAt<'a> {
+    fn from(tree: &'a TreeId) -> Self {
+        Self::Tree(tree)
+    }
+}
+
+impl std::fmt::Display for ContentAt<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Commit(commit) => f.write_str(commit.short()),
+            Self::Tree(tree) => write!(f, "tree {}", tree.as_str()),
+        }
+    }
 }
 
 /// How one commit stands to another by ancestry, with the number of commits
@@ -276,12 +312,17 @@ impl dyn History + '_ {
     }
 
     /// [`History::file`] as text.
-    pub fn text(&self, at: &CommitId, path: &str) -> Result<Option<String>, VcsError> {
+    pub fn text<'a>(
+        &self,
+        at: impl Into<ContentAt<'a>>,
+        path: &str,
+    ) -> Result<Option<String>, VcsError> {
+        let at = at.into();
         self.file(at, path)?
             .map(|bytes| {
                 String::from_utf8(bytes).map_err(|_| {
                     VcsError::io(
-                        format!("{path} at {} is not UTF-8", at.short()),
+                        format!("{path} at {at} is not UTF-8"),
                         std::io::Error::from(std::io::ErrorKind::InvalidData),
                     )
                 })

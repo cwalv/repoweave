@@ -278,7 +278,10 @@ fn read_weave_branch(
     };
     let store = vcs.open_store(project_repo)?;
     let history = store.history();
-    if history.file(tip.id(), Manifest::FILE_NAME)?.is_none() {
+    if history
+        .file(tip.id().into(), Manifest::FILE_NAME)?
+        .is_none()
+    {
         return Ok(None);
     }
     let lock = match history.text(tip.id(), LockFile::FILE_NAME)? {

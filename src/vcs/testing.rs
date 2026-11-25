@@ -480,7 +480,11 @@ impl crate::vcs::History for FakeHistory {
         unsupported("commits")
     }
 
-    fn file(&self, _at: &CommitId, _path: &str) -> Result<Option<Vec<u8>>, VcsError> {
+    fn file(
+        &self,
+        _at: crate::vcs::ContentAt<'_>,
+        _path: &str,
+    ) -> Result<Option<Vec<u8>>, VcsError> {
         unsupported("file")
     }
 
@@ -492,7 +496,12 @@ impl crate::vcs::History for FakeHistory {
         unsupported("changed_paths")
     }
 
-    fn merge(&self, _ours: &CommitId, _theirs: &CommitId) -> Result<crate::vcs::Merged, VcsError> {
+    fn merge(
+        &self,
+        _ours: &CommitId,
+        _theirs: &CommitId,
+        _derived: &crate::vcs::DerivedContentPolicy,
+    ) -> Result<crate::vcs::Merged, VcsError> {
         unsupported("merge")
     }
 
@@ -984,7 +993,6 @@ impl Vcs for FakeVcs {
         _second: &CommitId,
         _message: &str,
         _derived: crate::vcs::DerivedContentPolicy,
-        _incoming: &CommitId,
     ) -> Result<crate::vcs::RefMerge, VcsError> {
         unsupported("merge_as_refs")
     }

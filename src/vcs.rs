@@ -39,7 +39,9 @@ pub use bring::{
     Recovered, Refusal, Version, Why,
 };
 pub use handle::{Checkout, CheckoutOps, Identity, Store, StoreId, StoreOps};
-pub use history::{Annotation, CommitInfo, History, Range, Relation, Spelled, SpelledBy};
+pub use history::{
+    Annotation, CommitInfo, ContentAt, History, Range, Relation, Spelled, SpelledBy,
+};
 pub use integrate::{
     Authorship, Conclude, Integrated, Integration, MergeOrder, Merged, MessageFrom, NewCommit,
     Resumed, Rewrites, TreeFrom, VcsStop,
@@ -2023,40 +2025,11 @@ impl TreeId {
     }
 }
 
-/// How a merge computed as a tree ended.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TreeMerge {
-    Clean(TreeId),
-    Conflicted { tree: TreeId, paths: Vec<String> },
-}
-
 /// How a merge computed with no checkout and no ref moved ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RefMerge {
     Merged(CommitId),
     Conflicted { paths: Vec<String> },
-}
-
-/// Merges a backend computes as trees, without a checkout. A backend answers
-/// these through [`Vcs::tree_merges`] or not at all; where it does not, the
-/// merge runs in a checkout, stopped before its commit.
-pub trait TreeMerges: Send + Sync {
-    /// The merge of `second` into `first`, as a tree; a conflict names its
-    /// paths and writes nothing a checkout could keep.
-    fn merge_tree(
-        &self,
-        repo: &Path,
-        first: &CommitId,
-        second: &CommitId,
-    ) -> Result<TreeMerge, VcsError>;
-
-    /// The content of `path` in `tree`, `None` where the tree has none.
-    fn file_in_tree(
-        &self,
-        repo: &Path,
-        tree: &TreeId,
-        path: &str,
-    ) -> Result<Option<String>, VcsError>;
 }
 
 /// Where the records branch is read: this repo's own, or a remote's as last
@@ -3505,7 +3478,7 @@ impl DestroyProof {
 /// // E0603/E0616: the resolution vocabulary is private to `vcs`.
 /// let _ = DerivedContentPolicy(repoweave::vcs::DerivedContentResolution::KeepTargetSide);
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DerivedContentPolicy(DerivedContentResolution);
 
 /// The closed set of resolutions rwv defines for derived content.
@@ -3513,7 +3486,7 @@ pub struct DerivedContentPolicy(DerivedContentResolution);
 /// Crate-internal: a VCS impl matches on it to translate, and the match is
 /// exhaustive, so adding a resolution is a compile error in every impl until
 /// that impl says what the new one means.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum DerivedContentResolution {
     /// rwv supplies nothing. A declaration that names a resolver finds none
@@ -3529,11 +3502,12 @@ pub(crate) enum DerivedContentResolution {
     /// commit that ends up empty, for a caller that writes the declared paths
     /// of every replayed commit itself afterward.
     KeepTargetSideKeepingEmpty,
-    /// A declared path keeps the version of the side a merge brings in,
-    /// for a merge whose checkout holds the work and whose incoming side is
-    /// the one receiving it, so the result is the one a rebase onto that side
-    /// reaches.
-    KeepIncomingSide,
+    /// A declared path keeps the version of `incoming`, one of the two
+    /// commits a merge joins, for a merge whose checkout holds the work and
+    /// whose incoming side is the one receiving it, so the result is the one
+    /// a rebase onto that side reaches. An operation that joins no such
+    /// commit refuses it.
+    KeepIncoming { incoming: CommitId },
 }
 
 impl DerivedContentPolicy {
@@ -3575,13 +3549,13 @@ impl DerivedContentPolicy {
         Self(DerivedContentResolution::KeepTargetSideKeepingEmpty)
     }
 
-    /// Declared derived paths keep the version of the side a merge brings
-    /// in. For a merge made in the checkout of the work being integrated, with
-    /// the receiving side incoming: it resolves a path both sides regenerated
-    /// to the receiving side, as [`DerivedContentPolicy::keep_target_side`]
-    /// does for a rebase onto it.
-    pub fn keep_incoming_side() -> Self {
-        Self(DerivedContentResolution::KeepIncomingSide)
+    /// Declared derived paths keep the version of `incoming`, the side a
+    /// merge brings in. For a merge made in the checkout of the work being
+    /// integrated, with the receiving side incoming: it resolves a path both
+    /// sides regenerated to the receiving side, as
+    /// [`DerivedContentPolicy::keep_target_side`] does for a rebase onto it.
+    pub fn keep_incoming(incoming: CommitId) -> Self {
+        Self(DerivedContentResolution::KeepIncoming { incoming })
     }
 
     /// Which resolution this policy names, for a [`Vcs`] impl to translate.
@@ -3589,8 +3563,8 @@ impl DerivedContentPolicy {
     /// `pub(crate)`: the vocabulary belongs to the seam and its impls. A
     /// caller chooses a policy, hands it to an operation, and never asks
     /// what is inside it.
-    pub(crate) fn resolution(self) -> DerivedContentResolution {
-        self.0
+    pub(crate) fn resolution(&self) -> &DerivedContentResolution {
+        &self.0
     }
 }
 
@@ -4937,12 +4911,6 @@ pub trait Vcs: Send + Sync {
         None
     }
 
-    /// The merges this backend computes as trees, or `None` where it has no
-    /// way to.
-    fn tree_merges(&self) -> Option<&dyn TreeMerges> {
-        None
-    }
-
     /// Merge `other` into the checkout, leaving the result staged and
     /// uncommitted, and list the paths left conflicted (none: a clean merge,
     /// ready for [`Vcs::commit_merge`]). A merge already in flight refuses.
@@ -5088,12 +5056,9 @@ pub trait Vcs: Send + Sync {
 
     /// The merge of `second` into `first` as a commit, with no checkout and no
     /// ref moved. `derived` resolves a declared path both sides changed as it
-    /// does in [`Vcs::start_merge`], where `incoming`, one of `first` and
-    /// `second`, is the side that call brings in and the other is the side held
-    /// in the checkout: the same content resolves the same way whether or not a
-    /// checkout holds the branch. A backend that cannot apply the policy
-    /// without a checkout runs the merge in a scratch one, so a path it would
-    /// have resolved never reads as a conflict.
+    /// does in [`Vcs::start_merge`] in a checkout of the side it does not
+    /// name as incoming: the same content resolves the same way whether or
+    /// not a checkout holds the branch.
     fn merge_as_refs(
         &self,
         repo: &Path,
@@ -5101,7 +5066,6 @@ pub trait Vcs: Send + Sync {
         second: &CommitId,
         message: &str,
         derived: DerivedContentPolicy,
-        incoming: &CommitId,
     ) -> Result<RefMerge, VcsError>;
 
     /// Put the local branch `branch` back at `original`, where an operation
@@ -5473,11 +5437,11 @@ mod tests {
         // every call site still read correctly.
         assert_eq!(
             DerivedContentPolicy::keep_target_side().resolution(),
-            DerivedContentResolution::KeepTargetSide
+            &DerivedContentResolution::KeepTargetSide
         );
         assert_eq!(
             DerivedContentPolicy::vcs_default().resolution(),
-            DerivedContentResolution::VcsDefault
+            &DerivedContentResolution::VcsDefault
         );
     }
 

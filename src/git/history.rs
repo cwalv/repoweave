@@ -1,8 +1,8 @@
 use super::records::failed;
 use super::{git_command, Argv};
 use crate::vcs::{
-    Annotation, CommitId, CommitInfo, CommittedFile, History, PatchEquivalents, Range, Relation,
-    Spelled, VcsError,
+    Annotation, CommitId, CommitInfo, CommittedFile, ContentAt, DerivedContentPolicy, History,
+    PatchEquivalents, Range, Relation, Spelled, VcsError,
 };
 use std::collections::{BTreeSet, HashMap};
 use std::io::Write;
@@ -17,7 +17,7 @@ struct Memo {
     relations: HashMap<(CommitId, CommitId), Relation>,
     merge_bases: HashMap<(CommitId, CommitId), Vec<CommitId>>,
     commits: HashMap<Range, Vec<CommitInfo>>,
-    files: HashMap<(CommitId, String), Option<Vec<u8>>>,
+    files: HashMap<(String, String), Option<Vec<u8>>>,
     trees: HashMap<CommitId, Vec<CommittedFile>>,
     changed: HashMap<(CommitId, CommitId), Vec<String>>,
     equivalents: HashMap<(Vec<CommitId>, Range), PatchEquivalents>,
@@ -233,28 +233,32 @@ impl GitHistory {
         })
     }
 
-    fn read_file(&self, at: &CommitId, path: &str) -> Result<Option<Vec<u8>>, VcsError> {
+    fn read_file(&self, at: ContentAt<'_>, path: &str) -> Result<Option<Vec<u8>>, VcsError> {
         let args = ["cat-file", "--batch"];
-        let asked = format!("{at}^{{commit}}\n{at}:{path}\n");
-        let out = self.run(&args, &[at], asked.as_bytes())?;
+        let (name, kind, ids) = match at {
+            ContentAt::Commit(commit) => (commit.as_str(), "commit", vec![commit]),
+            ContentAt::Tree(tree) => (tree.as_str(), "tree", Vec::new()),
+        };
+        let asked = format!("{name}^{{{kind}}}\n{name}:{path}\n");
+        let out = self.run(&args, &ids, asked.as_bytes())?;
         let mut objects = Objects::new(&out);
         if objects.next(&args, &self.run_in)?.is_none() {
             return Err(VcsError::NotInStore {
                 repo: self.run_in.clone(),
-                id: at.to_string(),
+                id: name.to_owned(),
             });
         }
         match objects.next(&args, &self.run_in)? {
             Some((header, body)) => {
                 Ok((header.split(' ').nth(1) == Some("blob")).then(|| body.to_vec()))
             }
-            None => self.lost_entry(at, path).map(|()| None),
+            None => self.lost_entry(name, path).map(|()| None),
         }
     }
 
     /// `NotInStore` for the object `path` names in `at`'s tree when the tree
     /// names one: its tree holds it and the store does not.
-    fn lost_entry(&self, at: &CommitId, path: &str) -> Result<(), VcsError> {
+    fn lost_entry(&self, at: &str, path: &str) -> Result<(), VcsError> {
         let entry = format!("{at}:{path}");
         let args = [
             "rev-parse",
@@ -530,10 +534,14 @@ impl History for GitHistory {
         )
     }
 
-    fn file(&self, at: &CommitId, path: &str) -> Result<Option<Vec<u8>>, VcsError> {
+    fn file(&self, at: ContentAt<'_>, path: &str) -> Result<Option<Vec<u8>>, VcsError> {
+        let name = match at {
+            ContentAt::Commit(commit) => commit.as_str(),
+            ContentAt::Tree(tree) => tree.as_str(),
+        };
         self.remembered(
             |m| &mut m.files,
-            (at.clone(), path.to_owned()),
+            (name.to_owned(), path.to_owned()),
             || self.read_file(at, path),
         )
     }
@@ -542,19 +550,14 @@ impl History for GitHistory {
         self.remembered(|m| &mut m.trees, at.clone(), || self.read_files(at))
     }
 
-    fn merge(&self, ours: &CommitId, theirs: &CommitId) -> Result<crate::vcs::Merged, VcsError> {
-        Ok(
-            match super::GitVcs::merge_tree_resolving(&self.run_in, ours, theirs, None)? {
-                crate::vcs::TreeMerge::Clean(tree) => crate::vcs::Merged {
-                    tree,
-                    conflicts: Vec::new(),
-                },
-                crate::vcs::TreeMerge::Conflicted { tree, paths } => crate::vcs::Merged {
-                    tree,
-                    conflicts: paths,
-                },
-            },
-        )
+    fn merge(
+        &self,
+        ours: &CommitId,
+        theirs: &CommitId,
+        derived: &DerivedContentPolicy,
+    ) -> Result<crate::vcs::Merged, VcsError> {
+        let kept = super::merge_keeps(&self.run_in, derived, ours, theirs)?;
+        super::GitVcs::merge_tree_resolving(&self.run_in, ours, theirs, kept)
     }
 
     fn changed_paths(&self, from: &CommitId, to: &CommitId) -> Result<Vec<String>, VcsError> {
@@ -726,7 +729,7 @@ mod tests {
                 Err(VcsError::NotInStore { ref id, .. }) if id == foreign.as_str()
             ));
             assert!(matches!(
-                history.file(&foreign, "f"),
+                history.file(ContentAt::Commit(&foreign), "f"),
                 Err(VcsError::NotInStore { .. })
             ));
         }
@@ -735,7 +738,10 @@ mod tests {
             history.relation(&foreign, &base).unwrap(),
             Relation::Unrelated
         );
-        assert_eq!(history.file(&foreign, "f").unwrap(), Some(b"x".to_vec()));
+        assert_eq!(
+            history.file(ContentAt::Commit(&foreign), "f").unwrap(),
+            Some(b"x".to_vec())
+        );
     }
 
     trait MkDir {
@@ -759,10 +765,19 @@ mod tests {
         let at = commit(&dir, "f", "top\n", "two files");
         let store = store(&dir);
         let history = store.history();
-        assert_eq!(history.file(&at, "f").unwrap(), Some(b"top\n".to_vec()));
-        assert_eq!(history.file(&at, "d/inner").unwrap(), Some(b"in".to_vec()));
-        assert_eq!(history.file(&at, "d").unwrap(), None);
-        assert_eq!(history.file(&at, "absent").unwrap(), None);
+        assert_eq!(
+            history.file(ContentAt::Commit(&at), "f").unwrap(),
+            Some(b"top\n".to_vec())
+        );
+        assert_eq!(
+            history.file(ContentAt::Commit(&at), "d/inner").unwrap(),
+            Some(b"in".to_vec())
+        );
+        assert_eq!(history.file(ContentAt::Commit(&at), "d").unwrap(), None);
+        assert_eq!(
+            history.file(ContentAt::Commit(&at), "absent").unwrap(),
+            None
+        );
         let mut files: Vec<(String, Vec<u8>)> = history
             .files(&at)
             .unwrap()
@@ -932,7 +947,7 @@ mod tests {
             ],
         );
         let history = GitHistory::new(&shallow, &shallow.join(".git"));
-        history.file(&tip, "f").unwrap();
+        history.file(ContentAt::Commit(&tip), "f").unwrap();
         assert!(history.memo.lock().unwrap().files.is_empty());
     }
 

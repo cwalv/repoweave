@@ -1707,8 +1707,7 @@ fn settle_diverged(
                         tip.id(),
                         d.local.id(),
                         "probe",
-                        crate::vcs::DerivedContentPolicy::keep_incoming_side(),
-                        tip.id(),
+                        crate::vcs::DerivedContentPolicy::keep_incoming(tip.id().clone()),
                     )? {
                         report.note(format!(
                             "{}: '{}' is checked out nowhere and its merge conflicts in {}; a \
@@ -1773,8 +1772,7 @@ fn settle_diverged(
             e.upstream.id(),
             e.local.id(),
             "probe",
-            crate::vcs::DerivedContentPolicy::keep_incoming_side(),
-            e.upstream.id(),
+            crate::vcs::DerivedContentPolicy::keep_incoming(e.upstream.id().clone()),
         )? {
             report.add(judge_conflicting_as_refs(
                 item,
@@ -1902,7 +1900,7 @@ fn settle_diverged(
             tip.id(),
             Order::SourceFirst,
             &message,
-            crate::vcs::DerivedContentPolicy::keep_incoming_side(),
+            crate::vcs::DerivedContentPolicy::keep_incoming(tip.id().clone()),
         ) {
             Ok(joined) => {
                 if joined.tip().is_some() {
@@ -1961,7 +1959,7 @@ fn settle_diverged(
             e.upstream.id(),
             Order::SourceFirst,
             &message,
-            crate::vcs::DerivedContentPolicy::keep_incoming_side(),
+            crate::vcs::DerivedContentPolicy::keep_incoming(e.upstream.id().clone()),
         ) {
             Ok(_) => eprintln!(
                 "rwv update --remote: {}: merged the upstream {} into '{}'",

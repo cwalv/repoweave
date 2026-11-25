@@ -1019,12 +1019,17 @@ fn rwvs_own_merges_settle_the_lock_without_running_the_driver() {
     let (dir, feat) = diverged_lock_with_a_recording_driver();
     let p = dir.path();
     let main = repoweave::vcs::CommitId::parse(&common::git_in(p, &["rev-parse", "HEAD"])).unwrap();
-    if let Some(trees) = git_vcs().tree_merges() {
-        assert!(matches!(
-            trees.merge_tree(p, &main, &feat).unwrap(),
-            repoweave::vcs::TreeMerge::Clean(_)
-        ));
-    }
+    let merged = git_vcs()
+        .open_store(p)
+        .unwrap()
+        .history()
+        .merge(
+            &main,
+            &feat,
+            &repoweave::vcs::DerivedContentPolicy::vcs_default(),
+        )
+        .unwrap();
+    assert!(merged.conflicts.is_empty(), "{merged:?}");
     let conflicted = git_vcs()
         .start_merge(
             p,
@@ -1075,6 +1080,45 @@ fn diverged_in_a_bare_repo_declaring_a_derived_path(
 }
 
 #[test]
+fn a_declared_derived_path_both_sides_changed_merges_the_same_with_and_without_a_checkout() {
+    use repoweave::vcs::DerivedContentPolicy;
+    let (dir, bare, [main, feat]) = diverged_in_a_bare_repo_declaring_a_derived_path();
+    let work = dir.path().join("work");
+    let base =
+        repoweave::vcs::CommitId::parse(&common::git_in(&work, &["rev-parse", "main~1"])).unwrap();
+    for (policy, want) in [
+        (DerivedContentPolicy::keep_incoming(feat.clone()), "feat\n"),
+        (DerivedContentPolicy::keep_incoming(main.clone()), "main\n"),
+        (DerivedContentPolicy::keep_target_side(), "main\n"),
+    ] {
+        let store = git_vcs().open_store(&bare).unwrap();
+        let merged = store.history().merge(&main, &feat, &policy).unwrap();
+        assert_eq!(merged.conflicts, Vec::<String>::new(), "{policy:?}");
+        let without = store.history().text(&merged.tree, "DERIVED").unwrap();
+        let conflicted = git_vcs().start_merge(&work, &feat, policy.clone()).unwrap();
+        assert_eq!(conflicted, Vec::<String>::new(), "{policy:?}");
+        let with = git_vcs().staged_file(&work, "DERIVED").unwrap();
+        common::git_in(&work, &["merge", "--abort"]);
+        assert_eq!(
+            without.as_deref(),
+            Some(want),
+            "{policy:?} without a checkout"
+        );
+        assert_eq!(with.as_deref(), Some(want), "{policy:?} in a checkout");
+    }
+    let neither = DerivedContentPolicy::keep_incoming(base);
+    let store = git_vcs().open_store(&bare).unwrap();
+    assert!(matches!(
+        store.history().merge(&main, &feat, &neither),
+        Err(repoweave::vcs::VcsError::Refused { .. })
+    ));
+    assert!(matches!(
+        git_vcs().start_merge(&work, &feat, neither),
+        Err(repoweave::vcs::VcsError::Refused { .. })
+    ));
+}
+
+#[test]
 fn a_merge_as_refs_resolves_a_declared_derived_path_to_the_incoming_side() {
     let (_dir, bare, [main, feat]) = diverged_in_a_bare_repo_declaring_a_derived_path();
     for (first, second, incoming, want) in [
@@ -1089,8 +1133,7 @@ fn a_merge_as_refs_resolves_a_declared_derived_path_to_the_incoming_side() {
                 first,
                 second,
                 "merge",
-                repoweave::vcs::DerivedContentPolicy::keep_incoming_side(),
-                incoming,
+                repoweave::vcs::DerivedContentPolicy::keep_incoming(incoming.clone()),
             )
             .unwrap();
         let repoweave::vcs::RefMerge::Merged(commit) = merged else {
@@ -1119,7 +1162,6 @@ fn a_merge_as_refs_under_the_default_policy_still_conflicts_on_a_derived_path() 
             &feat,
             "merge",
             repoweave::vcs::DerivedContentPolicy::vcs_default(),
-            &feat,
         )
         .unwrap();
     assert!(
@@ -1158,8 +1200,7 @@ fn a_merge_as_refs_still_conflicts_on_an_undeclared_path_and_writes_no_ref() {
             &main,
             &feat,
             "merge",
-            repoweave::vcs::DerivedContentPolicy::keep_incoming_side(),
-            &feat,
+            repoweave::vcs::DerivedContentPolicy::keep_incoming(feat.clone()),
         )
         .unwrap();
     assert_eq!(
@@ -1218,8 +1259,7 @@ fn a_merge_as_refs_reads_attributes_from_the_kept_commit_even_when_it_holds_none
             &held,
             &feat,
             "merge",
-            repoweave::vcs::DerivedContentPolicy::keep_incoming_side(),
-            &feat,
+            repoweave::vcs::DerivedContentPolicy::keep_incoming(feat.clone()),
         )
         .unwrap();
     assert_eq!(
@@ -1246,8 +1286,7 @@ fn a_merge_as_refs_in_a_checkout_reads_attributes_from_the_kept_commit_not_its_f
             &held,
             &feat,
             "merge",
-            repoweave::vcs::DerivedContentPolicy::keep_incoming_side(),
-            &feat,
+            repoweave::vcs::DerivedContentPolicy::keep_incoming(feat.clone()),
         )
         .unwrap();
     assert_eq!(

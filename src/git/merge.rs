@@ -3,62 +3,27 @@
 
 use super::records::{commit_id, failed, FALLBACK_IDENTITY};
 use super::{
-    derived_content_git_args, git_command, local_branch, lock_driver_held_args,
-    nul_terminated_fields, GitVcs,
+    derived_content_git_args, git_command, local_branch, lock_driver_held_args, merge_keeps,
+    nul_terminated_fields, GitVcs, Kept,
 };
-use crate::vcs::{
-    CommitId, DerivedContentPolicy, DerivedContentResolution, RawRefName, RefMerge, TreeId,
-    TreeMerge, TreeMerges, VcsError,
-};
+use crate::vcs::{CommitId, DerivedContentPolicy, Merged, RawRefName, RefMerge, TreeId, VcsError};
 use std::path::Path;
 
-impl TreeMerges for GitVcs {
-    fn merge_tree(
-        &self,
-        repo: &Path,
-        first: &CommitId,
-        second: &CommitId,
-    ) -> Result<TreeMerge, VcsError> {
-        Self::merge_tree_resolving(repo, first, second, None)
-    }
-
-    fn file_in_tree(
-        &self,
-        repo: &Path,
-        tree: &TreeId,
-        path: &str,
-    ) -> Result<Option<String>, VcsError> {
-        let named = Self::run(
-            ["ls-tree", "--name-only", "-z", tree.as_str(), "--", path],
-            repo,
-        )?;
-        if !nul_terminated_fields(&named)
-            .iter()
-            .any(|name| name == path)
-        {
-            return Ok(None);
-        }
-        Self::run(
-            ["cat-file", "blob", &format!("{}:{path}", tree.as_str())],
-            repo,
-        )
-        .map(Some)
-    }
-}
-
 impl GitVcs {
+    /// `merge-tree` of `theirs` into `ours`, with `kept` in force for the
+    /// paths `ours` declares derived.
     pub(super) fn merge_tree_resolving(
         repo: &Path,
-        first: &CommitId,
-        second: &CommitId,
-        resolving: Option<(DerivedContentPolicy, &CommitId)>,
-    ) -> Result<TreeMerge, VcsError> {
+        ours: &CommitId,
+        theirs: &CommitId,
+        kept: Option<Kept>,
+    ) -> Result<Merged, VcsError> {
         let mut args = vec!["merge-tree", "--write-tree", "--name-only", "-z"];
-        args.extend([first.as_str(), second.as_str()]);
-        let (held, attributes_from) = match resolving {
-            Some((derived, attributes_from)) => (
-                derived_content_git_args(derived),
-                Some(format!("--attr-source={}", attributes_from.as_str())),
+        args.extend([ours.as_str(), theirs.as_str()]);
+        let (held, attributes_from) = match kept {
+            Some(_) => (
+                derived_content_git_args(kept),
+                Some(format!("--attr-source={}", ours.as_str())),
             ),
             None => (lock_driver_held_args().to_vec(), None),
         };
@@ -88,14 +53,15 @@ impl GitVcs {
             .next()
             .filter(|tree| !tree.is_empty())
             .ok_or_else(|| failed(&args, repo, "merge-tree printed no tree".to_owned()))?;
-        if !conflicted {
-            return Ok(TreeMerge::Clean(TreeId::from_object_name(&tree)));
-        }
-        let mut paths: Vec<String> = fields.take_while(|field| !field.is_empty()).collect();
-        paths.dedup();
-        Ok(TreeMerge::Conflicted {
+        let mut conflicts: Vec<String> = if conflicted {
+            fields.take_while(|field| !field.is_empty()).collect()
+        } else {
+            Vec::new()
+        };
+        conflicts.dedup();
+        Ok(Merged {
             tree: TreeId::from_object_name(&tree),
-            paths,
+            conflicts,
         })
     }
 
@@ -111,9 +77,10 @@ impl GitVcs {
             "--no-edit",
             other.as_str(),
         ];
-        let held = match derived.resolution() {
-            DerivedContentResolution::VcsDefault => lock_driver_held_args().to_vec(),
-            _ => derived_content_git_args(derived),
+        let head = Self::head_commit(checkout)?;
+        let held = match merge_keeps(checkout, &derived, &head, other)? {
+            None => lock_driver_held_args().to_vec(),
+            kept => derived_content_git_args(kept),
         };
         let output = git_command()
             .args(held)
@@ -245,23 +212,29 @@ impl GitVcs {
         second: &CommitId,
         message: &str,
         derived: DerivedContentPolicy,
-        incoming: &CommitId,
     ) -> Result<RefMerge, VcsError> {
-        let held = if incoming == first { second } else { first };
-        let resolving = !matches!(derived.resolution(), DerivedContentResolution::VcsDefault);
-        let resolution = resolving.then_some((derived, held));
-        Ok(
-            match Self::merge_tree_resolving(repo, held, incoming, resolution)? {
-                TreeMerge::Clean(tree) => RefMerge::Merged(Self::commit_tree_of(
-                    repo,
-                    tree.as_str(),
-                    first,
-                    second,
-                    message,
-                )?),
-                TreeMerge::Conflicted { paths, .. } => RefMerge::Conflicted { paths },
-            },
-        )
+        let (ours, theirs) = match derived.resolution() {
+            crate::vcs::DerivedContentResolution::KeepIncoming { incoming }
+                if incoming == first =>
+            {
+                (second, first)
+            }
+            _ => (first, second),
+        };
+        let kept = merge_keeps(repo, &derived, ours, theirs)?;
+        let merged = Self::merge_tree_resolving(repo, ours, theirs, kept)?;
+        if !merged.conflicts.is_empty() {
+            return Ok(RefMerge::Conflicted {
+                paths: merged.conflicts,
+            });
+        }
+        Ok(RefMerge::Merged(Self::commit_tree_of(
+            repo,
+            merged.tree.as_str(),
+            first,
+            second,
+            message,
+        )?))
     }
 
     pub(super) fn update_branch_ref(

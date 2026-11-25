@@ -13,7 +13,7 @@ use crate::vcs::{
     RefRestoreOutcome, RefSavepoint, RefreshScope, RefreshWrite, RegistrationPrune,
     RemoteBranchCopies, RemoteBranchMove, RemoteDefaultBranch, RemoteHandle, RemoteNameTaken,
     RemoteRef, Replayed, ResolvedRevisionId, Spelling, StoppedKind, SubmoduleBirth,
-    SubmoduleCheckout, SubmoduleFollow, ToolReadiness, TrackedFile, TrackedFileKind, TreeMerges,
+    SubmoduleCheckout, SubmoduleFollow, ToolReadiness, TrackedFile, TrackedFileKind,
     UnconfirmedRemote, Upstream, UrlRemote, Vcs, VcsAction, VcsError, VerifiedRestoreOutcome,
     WorkspacePopulation,
 };
@@ -460,35 +460,76 @@ fn lock_driver_held_args() -> [String; 2] {
     ]
 }
 
-/// Translate a [`DerivedContentPolicy`] into the leading `git` arguments
-/// that put it in force for a single invocation.
-///
-/// [`DerivedContentResolution::KeepTargetSide`] defines the derived-content
-/// driver, and holds the lock merge driver, at `true`: the shell command that
-/// exits 0 without touching the file, leaving the version already on the side
-/// being replayed onto. A commit touching only such paths replays as an empty
-/// patch. [`DerivedContentResolution::VcsDefault`] contributes no arguments,
-/// so the repo's own config decides.
-fn derived_content_git_args(policy: DerivedContentPolicy) -> Vec<String> {
-    match policy.resolution() {
+/// Which version of a declared derived path both sides changed one git
+/// invocation keeps: `Ours` the side merged into or replayed onto (`%A`),
+/// `Theirs` the side merged in (`%B`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kept {
+    Ours,
+    Theirs,
+}
+
+/// The leading `git` arguments that put `kept` in force for one invocation:
+/// the derived-content driver defined inline as a side pick, and the lock
+/// merge driver held at `true`. `None` contributes nothing, so the repo's own
+/// config decides.
+fn derived_content_git_args(kept: Option<Kept>) -> Vec<String> {
+    let Some(kept) = kept else {
+        return Vec::new();
+    };
+    let driver = match kept {
+        Kept::Ours => "true",
+        Kept::Theirs => "cp %B %A",
+    };
+    let mut args = vec![
+        "-c".to_owned(),
+        format!("{DERIVED_CONTENT_DRIVER_CONFIG_KEY}={driver}"),
+    ];
+    args.extend(lock_driver_held_args());
+    args
+}
+
+/// What `derived` keeps in a merge of `theirs` into `ours`, refusing an
+/// incoming commit that is neither.
+fn merge_keeps(
+    repo: &Path,
+    derived: &DerivedContentPolicy,
+    ours: &CommitId,
+    theirs: &CommitId,
+) -> Result<Option<Kept>, VcsError> {
+    match derived.resolution() {
+        DerivedContentResolution::VcsDefault => Ok(None),
         DerivedContentResolution::KeepTargetSide
-        | DerivedContentResolution::KeepTargetSideKeepingEmpty => {
-            let mut args = vec![
-                "-c".to_owned(),
-                format!("{DERIVED_CONTENT_DRIVER_CONFIG_KEY}=true"),
-            ];
-            args.extend(lock_driver_held_args());
-            args
+        | DerivedContentResolution::KeepTargetSideKeepingEmpty => Ok(Some(Kept::Ours)),
+        DerivedContentResolution::KeepIncoming { incoming } if incoming == theirs => {
+            Ok(Some(Kept::Theirs))
         }
-        DerivedContentResolution::KeepIncomingSide => {
-            let mut args = vec![
-                "-c".to_owned(),
-                format!("{DERIVED_CONTENT_DRIVER_CONFIG_KEY}=cp %B %A"),
-            ];
-            args.extend(lock_driver_held_args());
-            args
+        DerivedContentResolution::KeepIncoming { incoming } if incoming == ours => {
+            Ok(Some(Kept::Ours))
         }
-        DerivedContentResolution::VcsDefault => Vec::new(),
+        DerivedContentResolution::KeepIncoming { .. } => Err(unsupported(repo)),
+    }
+}
+
+/// What `derived` keeps in a replay, which brings in no one commit for
+/// `KeepIncoming` to name.
+fn replay_keeps(repo: &Path, derived: &DerivedContentPolicy) -> Result<Option<Kept>, VcsError> {
+    match derived.resolution() {
+        DerivedContentResolution::VcsDefault => Ok(None),
+        DerivedContentResolution::KeepTargetSide
+        | DerivedContentResolution::KeepTargetSideKeepingEmpty => Ok(Some(Kept::Ours)),
+        DerivedContentResolution::KeepIncoming { .. } => Err(unsupported(repo)),
+    }
+}
+
+fn unsupported(repo: &Path) -> VcsError {
+    VcsError::Refused {
+        repo: repo.to_path_buf(),
+        refusal: Box::new(crate::vcs::Refusal {
+            why: crate::vcs::Why::Unsupported,
+            now: None,
+            effect: None,
+        }),
     }
 }
 
@@ -509,8 +550,8 @@ const REBASE_PINNED_CONFIG: [&str; 6] = [
     "rebase.rescheduleFailedExec=false",
 ];
 
-fn rebase_config_args(policy: DerivedContentPolicy) -> Vec<String> {
-    let mut args = derived_content_git_args(policy);
+fn rebase_config_args(kept: Option<Kept>) -> Vec<String> {
+    let mut args = derived_content_git_args(kept);
     for pinned in REBASE_PINNED_CONFIG {
         args.push("-c".to_owned());
         args.push(pinned.to_owned());
@@ -3042,7 +3083,7 @@ impl Vcs for GitVcs {
             onto.id().as_str(),
             upstream.id().as_str(),
         ];
-        let mut args = rebase_config_args(derived);
+        let mut args = rebase_config_args(replay_keeps(repo, &derived)?);
         args.extend(rebase_args[..5].iter().map(|a| (*a).to_owned()));
         args.extend(["--exec".to_owned(), record]);
         args.extend(rebase_args[5..].iter().map(|a| (*a).to_owned()));
@@ -3151,7 +3192,7 @@ impl Vcs for GitVcs {
             ));
         }
 
-        let mut args = rebase_config_args(derived);
+        let mut args = rebase_config_args(replay_keeps(repo, &derived)?);
         args.push("rebase".to_owned());
         args.push("--continue".to_owned());
 
@@ -4087,10 +4128,6 @@ impl Vcs for GitVcs {
         Some(self)
     }
 
-    fn tree_merges(&self) -> Option<&dyn TreeMerges> {
-        Some(self as &dyn TreeMerges)
-    }
-
     fn start_merge(
         &self,
         checkout: &Path,
@@ -4273,9 +4310,8 @@ impl Vcs for GitVcs {
         second: &CommitId,
         message: &str,
         derived: DerivedContentPolicy,
-        incoming: &CommitId,
     ) -> Result<RefMerge, VcsError> {
-        self.merge_commit_as_refs(repo, first, second, message, derived, incoming)
+        self.merge_commit_as_refs(repo, first, second, message, derived)
     }
 
     fn restore_branch_ref(
@@ -7721,7 +7757,7 @@ mod derived_content_tests {
 
     #[test]
     fn keeping_the_target_side_defines_both_drivers_inline_as_a_side_pick() {
-        let args = derived_content_git_args(DerivedContentPolicy::keep_target_side());
+        let args = derived_content_git_args(Some(Kept::Ours));
         let pairs: Vec<&[String]> = args.chunks(2).collect();
         assert!(
             pairs.iter().all(|pair| pair.len() == 2 && pair[0] == "-c"),
@@ -7762,7 +7798,7 @@ mod derived_content_tests {
 
     #[test]
     fn the_vcs_default_supplies_nothing() {
-        let args = derived_content_git_args(DerivedContentPolicy::vcs_default());
+        let args = derived_content_git_args(None);
         assert!(
             args.is_empty(),
             "no resolver may be defined by an invocation that was told not to; got {args:?}"
@@ -7774,14 +7810,11 @@ mod derived_content_tests {
         // Both policies produce arguments that are *prefixes* — they say what
         // is in force, never what the operation is. A resolution that
         // smuggled a rebase flag in would silently change the replay.
-        for policy in [
-            DerivedContentPolicy::keep_target_side(),
-            DerivedContentPolicy::vcs_default(),
-        ] {
-            for arg in derived_content_git_args(policy) {
+        for kept in [Some(Kept::Ours), Some(Kept::Theirs), None] {
+            for arg in derived_content_git_args(kept) {
                 assert!(
                     arg == "-c" || arg.contains('='),
-                    "policy {policy:?} contributed a non-configuration argument: {arg:?}"
+                    "{kept:?} contributed a non-configuration argument: {arg:?}"
                 );
             }
         }
@@ -9497,9 +9530,9 @@ mod wording_tests {
             history.text(head.id(), "f").unwrap().as_deref(),
             Some("content\n")
         );
-        assert_eq!(history.file(head.id(), "missing").unwrap(), None);
+        assert_eq!(history.file(head.id().into(), "missing").unwrap(), None);
 
-        let no_revision = history.file(absent_commit().id(), "f");
+        let no_revision = history.file(absent_commit().id().into(), "f");
         assert!(
             matches!(no_revision, Err(VcsError::NotInStore { .. })),
             "{no_revision:?}"
@@ -9517,7 +9550,7 @@ mod wording_tests {
             .open_store(&repo)
             .unwrap()
             .history()
-            .file(head.id(), "f")
+            .file(head.id().into(), "f")
             .map(|_| ());
         assert!(
             matches!(&lost, Err(VcsError::NotInStore { id, .. }) if *id == blob),
@@ -10143,7 +10176,11 @@ mod name_reading_tests {
                 .as_str(),
         );
 
-        let content = GitVcs.file_in_tree(&repo, &tree, AWKWARD).unwrap();
+        let content = handle::open_store(&repo)
+            .unwrap()
+            .history()
+            .text(&tree, AWKWARD)
+            .unwrap();
 
         assert_eq!(content.as_deref(), Some("ours\n"));
     }

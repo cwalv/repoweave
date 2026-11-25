@@ -693,6 +693,7 @@ fn merge_project(
                     ctx.active_path(),
                     dir,
                     &sides,
+                    &crate::vcs::DerivedContentPolicy::keep_incoming(sides.first.clone()),
                 )?,
             ) {
                 lineage.judge_member_merges(

@@ -187,7 +187,7 @@ pub(super) fn integrate(
         } => {
             state.onto = Some(onto.clone());
             state.from = Some(from.clone());
-            state.derived = Some(*derived);
+            state.derived = Some(derived.clone());
             Intent::Replay {
                 branch: branch.clone(),
                 start: start.clone(),
@@ -206,7 +206,7 @@ pub(super) fn integrate(
         } => {
             state.operation = Operation::Merge;
             state.sources = vec![with.clone()];
-            state.derived = Some(*derived);
+            state.derived = Some(derived.clone());
             state.conclude = *conclude;
             state.order = Some(*order);
             state.message = Some(super::with_trailers(message, notes));
@@ -252,7 +252,9 @@ pub(super) fn integrate(
             };
             let (record, todo) = GitVcs::start_replay_record(dir, &start, onto)?;
             command
-                .args(super::rebase_config_args(*derived))
+                .args(super::rebase_config_args(super::replay_keeps(
+                    dir, derived,
+                )?))
                 .args([
                     "rebase",
                     "--interactive",
@@ -272,7 +274,7 @@ pub(super) fn integrate(
             conclude,
             ..
         } => {
-            command.args(merge_held_args(*derived));
+            command.args(merge_held_args(dir, derived, &start, with)?);
             let message = state.message.clone().unwrap_or_default();
             match order {
                 MergeOrder::HeadFirst => {
@@ -329,11 +331,16 @@ pub(super) fn integrate(
     conclude_step(at, bracket, seen, state, out.status.success(), said)
 }
 
-fn merge_held_args(derived: DerivedContentPolicy) -> Vec<String> {
-    match derived.resolution() {
-        crate::vcs::DerivedContentResolution::VcsDefault => super::lock_driver_held_args().to_vec(),
-        _ => super::derived_content_git_args(derived),
-    }
+fn merge_held_args(
+    dir: &Path,
+    derived: &DerivedContentPolicy,
+    ours: &CommitId,
+    theirs: &CommitId,
+) -> Result<Vec<String>, VcsError> {
+    Ok(match super::merge_keeps(dir, derived, ours, theirs)? {
+        None => super::lock_driver_held_args().to_vec(),
+        kept => super::derived_content_git_args(kept),
+    })
 }
 
 /// Test builds only: the `--exec` line `RWV_TEST_KILL_VCS=<op>:between:<k>`
@@ -707,9 +714,10 @@ fn continue_command(at: At<'_>, state: &State) -> Result<GitCommand, VcsError> {
     match state.operation {
         Operation::Replay => {
             command
-                .args(super::rebase_config_args(
-                    state.derived.expect("a replay keeps its policy"),
-                ))
+                .args(super::rebase_config_args(super::replay_keeps(
+                    at.dir,
+                    state.derived.as_ref().expect("a replay keeps its policy"),
+                )?))
                 .args(["rebase", "--continue"]);
         }
         Operation::Merge => {
