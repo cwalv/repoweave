@@ -17,6 +17,8 @@
     )
 )]
 
+pub(super) mod write;
+
 use super::records::{commit_id, FALLBACK_IDENTITY};
 use super::scratch::Scratch;
 use super::{git_command, GitVcs, DERIVED_CONTENT_DRIVER_CONFIG_KEY, DERIVED_CONTENT_DRIVER_NAME};

@@ -13,6 +13,10 @@
 const COMMAND_STACK_BYTES: usize = 8 << 20;
 
 fn main() -> std::process::ExitCode {
+    #[cfg(feature = "test-pause")]
+    if let Some(code) = repoweave::git::as_test_pause_filter() {
+        return code;
+    }
     std::thread::Builder::new()
         .stack_size(COMMAND_STACK_BYTES)
         .spawn(repoweave::cli::dispatch::run_and_report)
