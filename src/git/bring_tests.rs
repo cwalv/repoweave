@@ -618,3 +618,34 @@ fn a_git_whose_naming_fails_never_runs_git() {
         "git ran although the marker never named it"
     );
 }
+
+#[test]
+fn a_bring_up_over_a_file_the_move_turns_into_a_directory_writes_it_whole() {
+    let f = fixture();
+    std::fs::remove_file(f.home.join("b.txt")).unwrap();
+    std::fs::create_dir(f.home.join("b.txt")).unwrap();
+    std::fs::write(f.home.join("b.txt/inner.txt"), "inner\n").unwrap();
+    git(&f.home, &["add", "-A"]);
+    git(&f.home, &["commit", "-q", "-m", "dir"]);
+    let third = id(&f.home, "HEAD");
+    git(&f.home, &["update-ref", "refs/heads/feat", third.as_str()]);
+    let seen = view(&f.linked);
+    let c = open(&f.linked);
+    let plan = c
+        .plan_bring(
+            &seen,
+            BringTo::BranchTip {
+                edits: EditsPolicy::Refuse,
+            },
+        )
+        .unwrap();
+    assert!(plan.held.is_empty(), "{:?}", plan.held);
+    let brought = c
+        .bring(plan, None)
+        .unwrap_or_else(|e| panic!("{e:#}: {:?}", view(&f.linked).interrupted));
+    assert!(brought.view.edits.is_empty(), "{:?}", brought.view.edits);
+    assert_eq!(
+        std::fs::read_to_string(f.linked.join("b.txt/inner.txt")).unwrap(),
+        "inner\n"
+    );
+}

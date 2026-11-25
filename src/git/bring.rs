@@ -235,10 +235,10 @@ fn classify_behind(dir: &Path, files_at: &CommitId) -> Result<(Vec<String>, Vec<
             continue;
         }
         let why = match (s.index, s.file) {
-            _ if !s.compared => Some(HeldWhy::InTheWay),
             (Holds::LeftTip, Holds::Head) => None,
             (Holds::LeftTip, Holds::LeftTip) if partial_take => Some(HeldWhy::TakenInPart),
             (Holds::LeftTip, Holds::LeftTip) => None,
+            _ if !s.compared => Some(HeldWhy::InTheWay),
             _ => Some(HeldWhy::EditedAndMoved),
         };
         match why {
