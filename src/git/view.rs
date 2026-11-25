@@ -353,10 +353,14 @@ fn standing(
     }
 }
 
+/// An entry whose new id is all zeros records the ref's removal, not a
+/// commit the files were brought to, so it is passed over as `log -g` does.
 fn newest_logged(log: &Path) -> Option<CommitId> {
     let text = std::fs::read_to_string(log).ok()?;
-    let newest = text.lines().rev().find(|line| !line.trim().is_empty())?;
-    CommitId::parse(newest.split(' ').nth(1)?).ok()
+    text.lines()
+        .rev()
+        .filter_map(|line| CommitId::parse(line.split(' ').nth(1)?).ok())
+        .find(|id| !id.as_str().bytes().all(|b| b == b'0'))
 }
 
 fn recording_off(dir: &Path) -> Result<bool, VcsError> {
@@ -589,6 +593,24 @@ mod tests {
         let dir = repo(tmp.path());
         std::fs::write(dir.join(".git/index.lock"), "").unwrap();
         assert_eq!(view(&dir).busy.unwrap().by, BusyBy::VcsMark);
+    }
+
+    #[test]
+    fn a_logged_removal_of_heads_branch_is_not_where_the_files_stand() {
+        let tmp = crate::tempdir().unwrap();
+        let dir = repo(tmp.path());
+        git(&dir, &["branch", "-m", "main", "renamed"]);
+        let log = dir.join(".git").join("logs").join("HEAD");
+        let text = std::fs::read_to_string(&log).unwrap();
+        let mut lines: Vec<&str> = text.lines().collect();
+        lines.pop();
+        assert!(lines
+            .last()
+            .unwrap()
+            .contains(" 0000000000000000000000000000000000000000 "));
+        std::fs::write(&log, lines.join("\n") + "\n").unwrap();
+        std::fs::write(dir.join("a.txt"), "edit\n").unwrap();
+        assert_eq!(view(&dir).standing, Standing::Current { recorded: true });
     }
 
     #[test]
