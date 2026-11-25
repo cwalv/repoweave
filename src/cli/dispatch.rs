@@ -1472,8 +1472,12 @@ pub fn run() -> anyhow::Result<()> {
                     scope,
                     abandon_lost_pins,
                     claim_releases,
-                    edited_drift,
-                    consent::AbandonInterruptedConsent::from_flag(abandon_interrupted),
+                    consent::DriftConsents {
+                        edited: edited_drift,
+                        abandon_interrupted: consent::AbandonInterruptedConsent::from_flag(
+                            abandon_interrupted,
+                        ),
+                    },
                     kind_filter.as_ref(),
                 )?
             };

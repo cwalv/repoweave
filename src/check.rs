@@ -11412,19 +11412,21 @@ pub fn run_check(
     scope: Scope,
     abandon_lost_pins: Option<crate::cli::consent::AbandonLostPinsConsent>,
     claim_releases: crate::cli::consent::ClaimReleases,
-    edited_drift: Option<crate::cli::consent::EditedDriftConsent>,
-    abandon_interrupted: Option<crate::cli::consent::AbandonInterruptedConsent>,
+    drift: crate::cli::consent::DriftConsents,
     kind_filter: Option<&KindFilter>,
 ) -> anyhow::Result<Verdict> {
     use crate::integration::Severity;
 
     let mut fix_errors: Vec<String> = Vec::new();
     let mut held = HeldDrift {
-        resolving: edited_drift
+        resolving: drift
+            .edited
             .filter(|_| repair == Repair::Apply)
             .map(crate::cli::consent::EditedDriftConsent::resolution),
         refused: crate::diagnosis::Report::default(),
-        abandoning: abandon_interrupted.filter(|_| repair == Repair::Apply),
+        abandoning: drift
+            .abandon_interrupted
+            .filter(|_| repair == Repair::Apply),
         merge_found: false,
         unread: false,
         refreshed: false,

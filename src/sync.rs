@@ -7846,14 +7846,15 @@ fn switch_primary_to_target(ctx: &OpContext<'_>, target_branch: &str) -> anyhow:
             )
         })?;
     let switched = crate::alignment::Departure::of_move(vcs, dir, &tip).and_then(|departure| {
-        Ok(match attachment {
+        match attachment {
             head @ HeadAttachment::Unborn(_) => {
-                vcs.reattach_head(head, &crate::vcs::LocalRefName::of_branch(&raw), &departure)?
+                vcs.reattach_head(head, &crate::vcs::LocalRefName::of_branch(&raw), &departure)?;
             }
             HeadAttachment::Attached(_) | HeadAttachment::Detached(_) => {
-                crate::vcs::switch_now(vcs, dir, &raw, &tip, departure).map(drop)?
+                crate::vcs::switch_now(vcs, dir, &raw, &tip, departure)?;
             }
-        })
+        }
+        Ok(())
     });
     if let Err(e) = switched {
         return Err(crate::untokened!(

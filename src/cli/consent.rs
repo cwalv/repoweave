@@ -228,6 +228,14 @@ impl AbandonInterruptedConsent {
     }
 }
 
+/// What `--fix` may do to a checkout's drift beyond refreshing it, each
+/// minted from its flag.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DriftConsents {
+    pub edited: Option<EditedDriftConsent>,
+    pub abandon_interrupted: Option<AbandonInterruptedConsent>,
+}
+
 /// Which of the two resolutions of edited drift the operator consented to.
 #[derive(Debug, Clone, Copy)]
 pub enum EditedDriftConsent {
