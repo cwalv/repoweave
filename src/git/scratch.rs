@@ -20,7 +20,9 @@ pub(super) struct Scratch {
 
 impl Scratch {
     pub(super) fn take(repo: &Path) -> Result<Self, VcsError> {
-        let stem = format!("{PREFIX}{}", std::process::id());
+        static TAKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = TAKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let stem = format!("{PREFIX}{}-{n}", std::process::id());
         let owner = printed_path(GitVcs::run_trimmed(
             ["rev-parse", "--path-format=absolute", "--git-path", &stem],
             repo,
@@ -71,16 +73,25 @@ pub(super) fn copy_index(index: &Path, copy: &Path) -> std::io::Result<()> {
     to.set_modified(written)
 }
 
+/// `<PREFIX><pid>-<n>`: each take in a process names its own owner, so a
+/// take nested in another, or on another thread, never waits on its own
+/// process.
 fn is_owner_name(name: &str) -> bool {
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
     name.strip_prefix(PREFIX)
-        .is_some_and(|pid| !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|rest| rest.split_once('-'))
+        .is_some_and(|(pid, n)| digits(pid) && digits(n))
 }
 
 /// Create `owner` and lock it. A sweep that found the file between its
 /// creation and the lock may have removed it, so the lock counts only on the
 /// file still standing.
 fn hold_owner(owner: &Path) -> std::io::Result<std::fs::File> {
-    let deadline = std::time::Instant::now() + crate::durable_file::CLAIM_WAIT;
+    hold_owner_within(owner, crate::durable_file::CLAIM_WAIT)
+}
+
+fn hold_owner_within(owner: &Path, wait: std::time::Duration) -> std::io::Result<std::fs::File> {
+    let deadline = std::time::Instant::now() + wait;
     loop {
         let mut file = std::fs::OpenOptions::new()
             .write(true)
@@ -93,11 +104,20 @@ fn hold_owner(owner: &Path) -> std::io::Result<std::fs::File> {
                     return Err(std::io::Error::other(format!(
                         "{} was replaced under its lock at every attempt for {}s",
                         owner.display(),
-                        crate::durable_file::CLAIM_WAIT.as_secs()
+                        wait.as_secs()
                     )));
                 }
             }
-            Hold::Busy => std::thread::sleep(crate::durable_file::CLAIM_POLL),
+            Hold::Busy => {
+                if std::time::Instant::now() >= deadline {
+                    return Err(std::io::Error::other(format!(
+                        "{} stayed locked by another holder for {}s",
+                        owner.display(),
+                        wait.as_secs()
+                    )));
+                }
+                std::thread::sleep(crate::durable_file::CLAIM_POLL)
+            }
             Hold::Taken | Hold::Unavailable => {
                 std::io::Write::write_all(&mut file, liveness::holder_body().as_bytes())?;
                 return Ok(file);
@@ -205,11 +225,11 @@ mod tests {
     }
 
     fn plant(dir: &Path, pid: u32) -> (PathBuf, PathBuf) {
-        let owner = dir.join(format!("{PREFIX}{pid}"));
+        let owner = dir.join(format!("{PREFIX}{pid}-0"));
         std::fs::write(&owner, liveness::holder_body()).unwrap();
-        let index = dir.join(format!("{PREFIX}{pid}-index"));
+        let index = dir.join(format!("{PREFIX}{pid}-0-index"));
         std::fs::write(&index, "").unwrap();
-        let checkout = dir.join(format!("{PREFIX}{pid}-merge"));
+        let checkout = dir.join(format!("{PREFIX}{pid}-0-merge"));
         std::fs::create_dir(&checkout).unwrap();
         std::fs::write(checkout.join("file"), "").unwrap();
         (owner, checkout)
@@ -234,13 +254,42 @@ mod tests {
 
         assert!(!dead_owner.exists() && !dead_checkout.exists());
         assert!(live_owner.exists() && live_checkout.exists());
-        assert!(git_dir
-            .join(format!("{PREFIX}{}", std::process::id()))
-            .exists());
+        let own = git_dir.join(&scratch.stem);
+        assert!(own.exists());
         drop(scratch);
-        assert!(!git_dir
-            .join(format!("{PREFIX}{}", std::process::id()))
-            .exists());
+        assert!(!own.exists());
+    }
+
+    /// Giving every take of a process the pid alone as its stem reddens
+    /// this test: the inner take waits on the outer's lock.
+    #[test]
+    fn a_take_nested_in_another_in_one_process_takes_its_own_owner() {
+        let tmp = repo();
+        let outer = Scratch::take(tmp.path()).unwrap();
+        let inner = Scratch::take(tmp.path()).unwrap();
+        assert_ne!(outer.stem, inner.stem);
+        let git_dir = tmp.path().join(".git");
+        drop(inner);
+        assert!(
+            git_dir.join(&outer.stem).exists(),
+            "the inner take swept the outer's"
+        );
+    }
+
+    /// Dropping the deadline from the `Busy` arm of `hold_owner_within`
+    /// makes this test hang.
+    #[test]
+    fn an_owner_another_holds_past_the_wait_is_an_error() {
+        let tmp = repo();
+        let owner = tmp.path().join(".git").join(format!("{PREFIX}4000003-0"));
+        std::fs::write(&owner, "").unwrap();
+        let held = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&owner)
+            .unwrap();
+        assert!(matches!(liveness::try_hold(&held, &owner), Hold::Taken));
+        let e = hold_owner_within(&owner, std::time::Duration::from_millis(50)).unwrap_err();
+        assert!(e.to_string().contains("stayed locked"), "{e}");
     }
 
     #[test]
@@ -277,7 +326,9 @@ mod tests {
 
     #[test]
     fn names_that_are_not_an_owner_are_never_swept() {
-        assert!(is_owner_name("rwv-scratch-123"));
+        assert!(is_owner_name("rwv-scratch-123-4"));
+        assert!(!is_owner_name("rwv-scratch-123"));
+        assert!(!is_owner_name("rwv-scratch-123-4-index"));
         assert!(!is_owner_name("rwv-scratch-123-index"));
         assert!(!is_owner_name("rwv-scratch-"));
         assert!(!is_owner_name("rwv-replayed-123"));

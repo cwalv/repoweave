@@ -3224,6 +3224,14 @@ const SWEPT: &[(&str, &[&[&str]])] = &[
     ("backup list", &[&["backup", "list"]]),
     ("backup drop", &[&["backup", "drop", LIB, "--all"]]),
     ("backup prune", &[&["backup", "prune"]]),
+    ("backup show", &[&["backup", "show", LIB, "main/none"]]),
+    (
+        "backup restore",
+        &[
+            &["backup", "restore", LIB, "main/none"],
+            &["backup", "restore", LIB, "main/none", "--whole"],
+        ],
+    ),
     ("sync", &[&["sync"]]),
     ("land", &[&["land"]]),
     ("cherry-pick", &[&["cherry-pick", "HEAD"]]),
