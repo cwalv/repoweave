@@ -295,10 +295,20 @@ cross_check() {
 # that starts it and keeps it after the run removes it, so every later compile
 # on the host fails to make a temp dir. Starting the server here, under the
 # outer TMPDIR, makes that the one it inherits; one already running is left
-# alone.
+# alone. The server serves every seat on the host, so it starts in a session of
+# its own with its cwd at `/`: stopping this gate by its process group then
+# leaves it running. Where no setsid exists it starts as it would otherwise.
 start_compiler_cache_server() {
     case "${RUSTC_WRAPPER:-}" in
-        sccache | */sccache) "$RUSTC_WRAPPER" --start-server >/dev/null 2>&1 || true ;;
+        sccache | */sccache)
+            if command -v setsid >/dev/null 2>&1; then
+                (cd / && setsid "$RUSTC_WRAPPER" --start-server >/dev/null 2>&1 </dev/null) || true
+            elif command -v perl >/dev/null 2>&1; then
+                (cd / && perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' "$RUSTC_WRAPPER" --start-server >/dev/null 2>&1 </dev/null) || true
+            else
+                (cd / && "$RUSTC_WRAPPER" --start-server >/dev/null 2>&1 </dev/null) || true
+            fi
+            ;;
     esac
 }
 

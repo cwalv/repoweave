@@ -1161,6 +1161,37 @@ fn a_compiler_cache_server_is_started_under_the_handed_tmpdir_not_the_per_run_on
     );
 }
 
+/// The server serves every seat on the host, so stopping one gate by its
+/// process group must not reach it: it starts as its own session leader, away
+/// from any seat's directory.
+#[test]
+fn a_compiler_cache_server_starts_in_its_own_session_away_from_the_gate() {
+    let fixture = fixture_repo();
+    let log_dir = common::tempdir().expect("tempdir");
+    let log = log_dir.path().join("server");
+    let stub = stub_bin_dir();
+    common::write_executable(
+        &stub.path().join("sccache"),
+        "#!/bin/sh\nprintf '%s %s %s\\n' \"$$\" \"$(ps -o sid= -p $$ | tr -d ' ')\" \"$(pwd)\" >> \"$CI_LOCAL_TEST_SERVER_LOG\"\n",
+    );
+    let out = run_ci_local(
+        fixture.path(),
+        stub.path(),
+        &["--stages=test"],
+        &[
+            ("RUSTC_WRAPPER", "sccache"),
+            ("CI_LOCAL_TEST_SERVER_LOG", log.to_str().unwrap()),
+            ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ],
+    );
+    assert!(out.status.success(), "{}", stderr_of(&out));
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    let fields: Vec<&str> = logged.split_whitespace().collect();
+    assert_eq!(fields.len(), 3, "one start expected, saw {logged:?}");
+    assert_eq!(fields[0], fields[1], "the server must lead its own session");
+    assert_eq!(fields[2], "/", "the server must start with cwd at /");
+}
+
 const FLOOR_HEADER: &str =
     "==> cargo test --release --no-fail-fast --features test-pause (against the oldest git rwv runs on)";
 
