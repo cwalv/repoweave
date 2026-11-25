@@ -616,7 +616,7 @@ fn write_files(
         match std::fs::remove_file(dir.join(&p)) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(bracket_failed(bracket, vec![p], e.to_string())),
+            Err(e) => return Err(bracket_failed(bracket, vec![p], format!("{e:#}"))),
         }
     }
     Ok(())
@@ -1162,7 +1162,7 @@ pub(super) fn drop_backup(
     });
     if !same || w.store() != id {
         return Err(VcsError::CommandFailed {
-            args: vec!["update-ref".to_owned(), "-d".to_owned()],
+            args: vec!["drop_backup".to_owned()],
             repo: store.to_path_buf(),
             stderr: format!(
                 "the proof is about {}, not backup {} of this store",
@@ -1199,7 +1199,7 @@ mod tests {
     }
 
     fn repo_with(mark: Option<BackupMark>) -> (tempfile::TempDir, BackupWitness) {
-        let d = tempfile::tempdir().unwrap();
+        let d = crate::tempdir().unwrap();
         let p = d.path();
         git(p, &["init", "-q", "-b", "main"]);
         std::fs::write(p.join("a"), "a\n").unwrap();

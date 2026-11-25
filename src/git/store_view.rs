@@ -707,7 +707,7 @@ impl GitVcs {
     ) -> Result<Effect, VcsError> {
         let Some(subject) = proof.branch_subject() else {
             return Err(VcsError::CommandFailed {
-                args: vec!["update-ref".to_owned(), "-d".to_owned()],
+                args: vec!["delete_local".to_owned()],
                 repo: run_in.to_path_buf(),
                 stderr: format!("the proof is about {}, not a branch", proof.describe()),
             });

@@ -200,10 +200,9 @@ fn a_destroy_proof_cannot_be_written_by_literal() {
         use repoweave::vcs::{DestroyProof, RawRefName, Site};
         use std::path::PathBuf;
         pub fn forge() -> DestroyProof {
+            let _ = (Site::Local, RawRefName::new("main"));
             DestroyProof {
-                site: Site::Local,
                 store: PathBuf::from("/tmp/store"),
-                branch: RawRefName::new("main"),
             }
         }
         "#,
@@ -223,7 +222,7 @@ fn a_destroy_proof_has_no_readable_fields() {
         r#"
         use repoweave::vcs::DestroyProof;
         pub fn peek(proof: &DestroyProof) {
-            let _ = &proof.tip;
+            let _ = &proof.subject;
         }
         "#,
     );

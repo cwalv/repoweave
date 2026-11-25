@@ -382,6 +382,30 @@ const ALLOWLIST: &[Allowed] = &[
             checkout's, which may only have moved.",
     },
     Allowed {
+        file: "git/restore_backup.rs",
+        pattern: "\"update-ref\"",
+        count: 1,
+        callers: &[],
+        justification: "A whole restore's W3: HEAD detached at the commit the backup's \
+            files stood on, by a compare-and-swap naming the tip the restore found \
+            (its marker's start), so a HEAD moved since refuses. It runs after the \
+            restore kept what stood as a kept-before-restore backup, which holds \
+            the files, the next-commit record and the commit HEAD left; the \
+            operator asked for it by name with --whole.",
+    },
+    Allowed {
+        file: "git/restore_backup.rs",
+        pattern: "remove_file",
+        count: 3,
+        callers: &[],
+        justification: "(1) tree_from: rwv's own scratch index, in the call's scratch, \
+            before it is filled. (2) write_files: a file the backup holds as absent, \
+            removed only where it still holds what the keep-first backup recorded \
+            (classify), so it is in that backup; a file changed since is left. \
+            (3) write_records: the index.lock this call created exclusively, removed \
+            when the locked write ends without renaming it over the index.",
+    },
+    Allowed {
         file: "git/store_view.rs",
         pattern: "--force-with-lease=",
         count: 2,

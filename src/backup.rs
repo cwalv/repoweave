@@ -456,10 +456,7 @@ pub fn run_show(
                 outln!("{}  {how}{carried}", p.path);
             }
         }
-        BackupReading::Bytes(Some(bytes)) => {
-            use std::io::Write;
-            std::io::stdout().write_all(&bytes)?;
-        }
+        BackupReading::Bytes(Some(bytes)) => crate::stdout::write_bytes(&bytes)?,
         BackupReading::Bytes(None) => {
             let path = version.map(|(p, _)| p).unwrap_or_default();
             return Err(crate::untokened!(
