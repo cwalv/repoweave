@@ -33,6 +33,55 @@ pub(crate) fn try_hold(file: &File, at: &Path) -> Hold {
     }
 }
 
+/// [`try_hold`] shared: two shared holders never make each other busy, and
+/// an exclusive holder makes a shared one busy.
+pub(crate) fn try_hold_shared(file: &File, at: &Path) -> Hold {
+    if crate::test_pause::withheld_at("advisory-lock", at) {
+        return Hold::Unavailable;
+    }
+    match try_lock_shared(file) {
+        Ok(()) => Hold::Taken,
+        Err(std::fs::TryLockError::WouldBlock) => Hold::Busy,
+        Err(std::fs::TryLockError::Error(_)) => Hold::Unavailable,
+    }
+}
+
+#[cfg(not(windows))]
+fn try_lock_shared(file: &File) -> Result<(), std::fs::TryLockError> {
+    file.try_lock_shared()
+}
+
+#[cfg(windows)]
+fn try_lock_shared(file: &File) -> Result<(), std::fs::TryLockError> {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::{ERROR_LOCK_VIOLATION, HANDLE};
+    use windows::Win32::Storage::FileSystem::{LockFileEx, LOCKFILE_FAIL_IMMEDIATELY};
+    use windows::Win32::System::IO::OVERLAPPED;
+    const HOLD_BYTE: u64 = 1 << 62;
+    let mut at = OVERLAPPED::default();
+    at.Anonymous.Anonymous.Offset = HOLD_BYTE as u32;
+    at.Anonymous.Anonymous.OffsetHigh = (HOLD_BYTE >> 32) as u32;
+    // SAFETY: the handle is open and `at` outlives the call.
+    match unsafe {
+        LockFileEx(
+            HANDLE(file.as_raw_handle()),
+            LOCKFILE_FAIL_IMMEDIATELY,
+            None,
+            1,
+            0,
+            &mut at,
+        )
+    }
+    .map_err(crate::durable_file::win32_io_error)
+    {
+        Ok(()) => Ok(()),
+        Err(e) if e.raw_os_error() == Some(ERROR_LOCK_VIOLATION.0 as i32) => {
+            Err(std::fs::TryLockError::WouldBlock)
+        }
+        Err(e) => Err(std::fs::TryLockError::Error(e)),
+    }
+}
+
 #[cfg(not(windows))]
 fn try_lock(file: &File) -> Result<(), std::fs::TryLockError> {
     file.try_lock()

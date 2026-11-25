@@ -132,13 +132,13 @@ pub struct Interrupted {
     pub failed: Option<StepFailed>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Progress {
     pub written: u32,
     pub planned: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct StepFailed {
     pub paths: Vec<String>,
     /// Shown to the operator as the VCS's own words, never matched.
@@ -173,7 +173,8 @@ pub struct Holder {
     pub reachable: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum Operation {
     BringUp,
     Advance,

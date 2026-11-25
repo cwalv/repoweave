@@ -388,6 +388,17 @@ impl crate::vcs::StoreOps for FakeStore {
     ) -> Result<(RemoteHandle, crate::vcs::Effect), VcsError> {
         unsupported("add_remote")
     }
+
+    fn record(
+        &self,
+        _key: &crate::vcs::RecordKey,
+    ) -> Result<Option<crate::vcs::OpRecord>, VcsError> {
+        unsupported("record")
+    }
+
+    fn release(&self, _key: &crate::vcs::RecordKey) -> Result<crate::vcs::Effect, VcsError> {
+        unsupported("release")
+    }
 }
 
 fn unsupported(method: &str) -> ! {

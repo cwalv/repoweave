@@ -40,13 +40,14 @@ pub(super) fn read(at: &Layout) -> Result<CheckoutView, VcsError> {
         }
     }
     let standing = standing(at, reftable, &on, &stopped, &edits)?;
+    let (interrupted, rwv_busy) = super::bracket::observe(at.private_dir);
     Ok(CheckoutView {
         on,
         standing,
         edits,
         stopped,
-        interrupted: None,
-        busy: busy(at.private_dir),
+        interrupted,
+        busy: rwv_busy.or_else(|| busy(at.private_dir)),
     })
 }
 

@@ -15,6 +15,7 @@ use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 
+mod bring;
 mod handle;
 mod history;
 mod reach;
@@ -23,6 +24,11 @@ mod store_view;
 pub(crate) mod testing;
 mod view;
 
+pub use bring::{
+    BringPlan, BringTo, Brought, Carried, CommitWhat, Committed, Conflict, EditsOutcome,
+    EditsPolicy, Held, HeldWhy, KeptVersion, Now, OpRecord, Outcome, RecoverHow, Recovered,
+    Refusal, Version, Why,
+};
 pub use handle::{Checkout, CheckoutOps, Identity, Store, StoreId, StoreOps};
 pub use history::{Annotation, CommitInfo, History, Range, Relation, Spelled, SpelledBy};
 pub use reach::{
@@ -41,7 +47,8 @@ pub use view::{
 };
 
 /// The key a backend keeps what one write left behind under.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum RecordKey {
     /// Made by step `n` of the core operation `op`.
     Op { op: crate::op_state::OpId, n: u32 },
@@ -51,7 +58,7 @@ pub enum RecordKey {
 }
 
 /// Which of one checkout's records a [`RecordKey::Checkout`] names.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct RecordId(pub u64);
 
 /// A store's record of one linked checkout.
@@ -877,6 +884,12 @@ pub enum VcsError {
     /// does not show, and `paths` still hold the commit it moved from, which
     /// cannot be told from a return to that commit.
     MoveTakenInPart { repo: PathBuf, paths: Vec<String> },
+    /// A write on the checkout at `repo` refused; nothing was written unless
+    /// the refusal's effect says what was.
+    Refused {
+        repo: PathBuf,
+        refusal: Box<Refusal>,
+    },
     /// I/O failure spawning or reading process output.
     Io { ctx: String, source: io::Error },
     /// Underlying VCS command failed for a reason not modeled above.
@@ -907,12 +920,13 @@ pub enum VcsErrorKind {
     CheckoutUnrecorded,
     BranchRewritten,
     MoveTakenInPart,
+    Refused,
     Io,
     CommandFailed,
 }
 
 impl VcsErrorKind {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::NotARepo,
         Self::CheckoutUnreadable,
         Self::CheckoutReplaced,
@@ -927,6 +941,7 @@ impl VcsErrorKind {
         Self::CheckoutUnrecorded,
         Self::BranchRewritten,
         Self::MoveTakenInPart,
+        Self::Refused,
         Self::Io,
         Self::CommandFailed,
     ];
@@ -955,6 +970,7 @@ impl VcsError {
             Self::CheckoutUnrecorded { .. } => VcsErrorKind::CheckoutUnrecorded,
             Self::BranchRewritten { .. } => VcsErrorKind::BranchRewritten,
             Self::MoveTakenInPart { .. } => VcsErrorKind::MoveTakenInPart,
+            Self::Refused { .. } => VcsErrorKind::Refused,
             Self::Io { .. } => VcsErrorKind::Io,
             Self::CommandFailed { .. } => VcsErrorKind::CommandFailed,
         }
@@ -1026,6 +1042,10 @@ pub enum VcsErrorOutput {
     MoveTakenInPart {
         repo: crate::path_spelling::WirePath,
         paths: Vec<String>,
+    },
+    Refused {
+        repo: crate::path_spelling::WirePath,
+        why: String,
     },
     Io {
         ctx: String,
@@ -1116,6 +1136,10 @@ impl From<&VcsError> for VcsErrorOutput {
             VcsError::MoveTakenInPart { repo, paths } => Self::MoveTakenInPart {
                 repo: crate::path_spelling::WirePath::of(repo),
                 paths: paths.clone(),
+            },
+            VcsError::Refused { repo, refusal } => Self::Refused {
+                repo: crate::path_spelling::WirePath::of(repo),
+                why: refusal.why.to_string(),
             },
             VcsError::Io { ctx, source } => Self::Io {
                 ctx: ctx.clone(),
@@ -1243,6 +1267,9 @@ impl fmt::Display for VcsError {
                 repo.display(),
                 paths.join(", ")
             ),
+            Self::Refused { repo, refusal } => {
+                write!(f, "rwv did not write {}: {}", repo.display(), refusal.why)
+            }
             Self::Io { ctx, source } => write!(f, "{ctx}: {source}"),
             Self::CommandFailed { args, repo, stderr } => write!(
                 f,

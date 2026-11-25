@@ -1,0 +1,775 @@
+//! The kill bracket: a checkout's hold, the marker of rwv's own write in
+//! progress there, and the VCS processes that write starts.
+//!
+//! A write takes the hold ([`CheckoutHold::take`]), re-reads and compares,
+//! publishes its [`Marker`] ([`Bracket::mark`]), runs its steps (each VCS
+//! process through [`Bracket::git`], whose process group or job the marker
+//! names before git runs), records its result, and removes the marker
+//! ([`Bracket::unmark`]). The hold is released when the [`Bracket`] drops, and
+//! by the kernel when the process dies. A marker with no live holder and no
+//! running group is an interruption ([`observe`]).
+
+use super::argv::{Argv, GitCommand};
+use crate::liveness;
+use crate::vcs::{
+    Busy, BusyBy, CheckoutView, CommitId, Holder, Interrupted, Operation, Progress, RawRefName,
+    RecordKey, RecoverHow, Refusal, StepFailed, VcsError, Why,
+};
+use serde::{Deserialize, Serialize};
+use std::fs::File;
+use std::path::{Path, PathBuf};
+use std::process::Output;
+use std::time::{Duration, Instant, SystemTime};
+
+const HOLD_FILE: &str = "rwv-hold";
+const MARKER_FILE: &str = "rwv-marker";
+const POLL: Duration = Duration::from_millis(20);
+
+/// Where a checkout stood: on a branch, or detached where `on` is `None`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Standpoint {
+    pub(super) on: Option<RawRefName>,
+    pub(super) tip: Option<CommitId>,
+}
+
+impl Standpoint {
+    pub(super) fn of(view: &CheckoutView) -> Self {
+        Self {
+            on: view.on.branch().cloned(),
+            tip: view.on.commit().cloned(),
+        }
+    }
+}
+
+/// What a bracketed write set out to do, with what it needs to finish it or
+/// put it back. Each operation's own steps read and write their variant.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub(super) enum Intent {
+    BringUp {
+        files_at: CommitId,
+        tip: CommitId,
+        paths: Vec<String>,
+    },
+    Advance {
+        branch: RawRefName,
+        from: CommitId,
+        to: CommitId,
+    },
+    Switch {
+        branch: RawRefName,
+        tip: CommitId,
+        created: bool,
+    },
+    Detach {
+        at: CommitId,
+    },
+    SetAside {
+        backup: String,
+        paths: Vec<String>,
+        files_at: CommitId,
+        tip: CommitId,
+        set_back: Option<RawRefName>,
+    },
+    Commit {
+        parent: CommitId,
+        tree: String,
+        message: String,
+    },
+}
+
+/// rwv's record, in a checkout's private state, of its own write in progress
+/// there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Marker {
+    pub(super) operation: Operation,
+    pub(super) key: Option<RecordKey>,
+    /// [`liveness::holder_body`] of the process that wrote it last.
+    pub(super) holder: String,
+    pub(super) since: SystemTime,
+    pub(super) start: Standpoint,
+    pub(super) intent: Intent,
+    /// How many of the operation's steps after the marker are done.
+    pub(super) phase: u8,
+    pub(super) progress: Option<Progress>,
+    /// The process group (Unix) or process (Windows) of the VCS process the
+    /// write runs, named before that process runs the VCS.
+    pub(super) group: Option<u32>,
+    pub(super) recovering: Option<RecoverHow>,
+    pub(super) failed: Option<StepFailed>,
+}
+
+impl Marker {
+    pub(super) fn new(
+        operation: Operation,
+        key: Option<RecordKey>,
+        start: Standpoint,
+        intent: Intent,
+    ) -> Self {
+        Self {
+            operation,
+            key,
+            holder: liveness::holder_body(),
+            since: SystemTime::now(),
+            start,
+            intent,
+            phase: 0,
+            progress: None,
+            group: None,
+            recovering: None,
+            failed: None,
+        }
+    }
+
+    fn holder(&self) -> Holder {
+        let mut words = self.holder.split_whitespace();
+        let pid = match (words.next(), words.next()) {
+            (Some("pid"), Some(pid)) => pid.parse().unwrap_or(0),
+            _ => 0,
+        };
+        let host = match (words.next(), words.next()) {
+            (Some("host"), Some(host)) => host.to_owned(),
+            _ => String::new(),
+        };
+        Holder {
+            pid,
+            host,
+            reachable: true,
+        }
+    }
+
+    fn interrupted(&self) -> Interrupted {
+        Interrupted {
+            operation: self.operation,
+            key: self.key.clone(),
+            since: Some(self.since),
+            progress: self.progress,
+            failed: self.failed.clone(),
+        }
+    }
+}
+
+fn marker_path(private_dir: &Path) -> PathBuf {
+    private_dir.join(MARKER_FILE)
+}
+
+fn io(ctx: impl Into<String>, source: std::io::Error) -> VcsError {
+    VcsError::Io {
+        ctx: ctx.into(),
+        source,
+    }
+}
+
+pub(super) fn read_marker(private_dir: &Path) -> Result<Option<Marker>, VcsError> {
+    let path = marker_path(private_dir);
+    match std::fs::read(&path) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map(Some)
+            .map_err(|e| VcsError::Unreadable {
+                repo: private_dir.to_path_buf(),
+                detail: format!("{} does not read: {e}", path.display()),
+            }),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(io(format!("failed to read {}", path.display()), e)),
+    }
+}
+
+fn write_marker(private_dir: &Path, marker: &Marker) -> Result<(), VcsError> {
+    let path = marker_path(private_dir);
+    let bytes = serde_json::to_vec(marker).expect("a marker serializes");
+    crate::durable_file::replace(&path, &bytes).map_err(|e| VcsError::Io {
+        ctx: format!("failed to write {}", path.display()),
+        source: std::io::Error::other(format!("{e:#}")),
+    })
+}
+
+fn remove_marker(private_dir: &Path) -> Result<(), VcsError> {
+    let path = marker_path(private_dir);
+    match crate::durable_file::remove_named(&path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(io(format!("failed to remove {}", path.display()), e)),
+    }
+}
+
+fn refused(dir: &Path, why: Why) -> VcsError {
+    VcsError::Refused {
+        repo: dir.to_path_buf(),
+        refusal: Box::new(Refusal {
+            why,
+            now: None,
+            effect: None,
+        }),
+    }
+}
+
+/// A checkout's hold, kept exclusive for as long as this value lives.
+#[derive(Debug)]
+pub(super) struct CheckoutHold {
+    _file: File,
+    /// The filesystem keeps no advisory locks, so exclusion rests on the
+    /// marker naming a live holder.
+    by_body: bool,
+}
+
+impl CheckoutHold {
+    /// Take the hold, waiting on a live holder within the claim budget, then
+    /// refusing `Busy`.
+    pub(super) fn take(dir: &Path, private_dir: &Path) -> Result<Self, VcsError> {
+        let path = private_dir.join(HOLD_FILE);
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&path)
+            .map_err(|e| io(format!("failed to open {}", path.display()), e))?;
+        let deadline = Instant::now() + crate::durable_file::CLAIM_WAIT;
+        loop {
+            let busy = match liveness::try_hold(&file, &path) {
+                liveness::Hold::Taken => {
+                    return Ok(Self {
+                        _file: file,
+                        by_body: false,
+                    })
+                }
+                liveness::Hold::Busy => busy_by_holder(private_dir),
+                liveness::Hold::Unavailable => match read_marker(private_dir)? {
+                    Some(m) if !liveness::holder_is_gone(&m.holder) => Some(BusyBy::Rwv {
+                        operation: m.operation,
+                        holder: Holder {
+                            reachable: liveness::unreachable_holder(&marker_path(private_dir))
+                                .is_none(),
+                            ..m.holder()
+                        },
+                    }),
+                    _ => {
+                        return Ok(Self {
+                            _file: file,
+                            by_body: true,
+                        })
+                    }
+                },
+            };
+            if Instant::now() >= deadline {
+                return Err(match busy {
+                    Some(by) => refused(dir, Why::Busy(by)),
+                    None => VcsError::Refused {
+                        repo: dir.to_path_buf(),
+                        refusal: Box::new(Refusal {
+                            why: Why::Busy(BusyBy::Rwv {
+                                operation: Operation::BringUp,
+                                holder: Holder {
+                                    pid: 0,
+                                    host: String::new(),
+                                    reachable: true,
+                                },
+                            }),
+                            now: None,
+                            effect: None,
+                        }),
+                    },
+                });
+            }
+            std::thread::sleep(POLL);
+        }
+    }
+}
+
+fn busy_by_holder(private_dir: &Path) -> Option<BusyBy> {
+    read_marker(private_dir)
+        .ok()
+        .flatten()
+        .map(|m| BusyBy::Rwv {
+            operation: m.operation,
+            holder: m.holder(),
+        })
+}
+
+/// What a reader learns of rwv's own writes in a checkout: busy while a live
+/// call holds it or the VCS process a dead call started still runs,
+/// interrupted once neither does.
+pub(super) fn observe(private_dir: &Path) -> (Option<Interrupted>, Option<Busy>) {
+    let Ok(Some(marker)) = read_marker(private_dir) else {
+        return (None, None);
+    };
+    let path = private_dir.join(HOLD_FILE);
+    let live = match std::fs::OpenOptions::new().write(true).open(&path) {
+        Err(_) => false,
+        Ok(file) => match try_hold_shared(&file, &path) {
+            liveness::Hold::Busy => true,
+            liveness::Hold::Taken => false,
+            liveness::Hold::Unavailable => !liveness::holder_is_gone(&marker.holder),
+        },
+    };
+    if live {
+        let reachable = liveness::unreachable_holder(&marker_path(private_dir)).is_none();
+        return (
+            None,
+            Some(Busy {
+                by: BusyBy::Rwv {
+                    operation: marker.operation,
+                    holder: Holder {
+                        reachable,
+                        ..marker.holder()
+                    },
+                },
+                since: Some(marker.since),
+            }),
+        );
+    }
+    if let Some(group) = marker.group.filter(|g| group_leader_runs(*g)) {
+        return (
+            None,
+            Some(Busy {
+                by: BusyBy::LeftRunning {
+                    operation: marker.operation,
+                    process: group,
+                },
+                since: Some(marker.since),
+            }),
+        );
+    }
+    (Some(marker.interrupted()), None)
+}
+
+fn try_hold_shared(file: &File, path: &Path) -> liveness::Hold {
+    liveness::try_hold_shared(file, path)
+}
+
+/// Whether the process that leads group `pgid` still runs and still leads it.
+#[cfg(unix)]
+pub(super) fn group_leader_runs(pgid: u32) -> bool {
+    let Ok(pid) = i32::try_from(pgid) else {
+        return false;
+    };
+    let pid = nix::unistd::Pid::from_raw(pid);
+    nix::unistd::getpgid(Some(pid)) == Ok(pid)
+}
+
+/// On Windows the VCS process runs in a job that dies with rwv, so nothing it
+/// started outlives a killed rwv: the hold alone decides.
+#[cfg(not(unix))]
+pub(super) fn group_leader_runs(_pgid: u32) -> bool {
+    false
+}
+
+/// A write in progress in one checkout: its hold, and its marker once
+/// published.
+#[derive(Debug)]
+pub(super) struct Bracket {
+    dir: PathBuf,
+    private_dir: PathBuf,
+    hold: CheckoutHold,
+    marker: Option<Marker>,
+}
+
+impl Bracket {
+    /// The frame's hold and compare: take the hold, re-read the checkout,
+    /// and refuse `Moved` with what stands where `same` says it differs from
+    /// `seen`, `Interrupted` where a marker stands, `Busy` where the VCS
+    /// marks it in use.
+    pub(super) fn open(
+        dir: &Path,
+        private_dir: &Path,
+        seen: &CheckoutView,
+        read: impl Fn() -> Result<CheckoutView, VcsError>,
+        same: impl Fn(&CheckoutView, &CheckoutView) -> bool,
+    ) -> Result<(Self, CheckoutView), VcsError> {
+        let hold = CheckoutHold::take(dir, private_dir)?;
+        let bracket = Self {
+            dir: dir.to_path_buf(),
+            private_dir: private_dir.to_path_buf(),
+            hold,
+            marker: None,
+        };
+        let now = read()?;
+        if read_marker(private_dir)?.is_some() {
+            return Err(bracket.refuse(Why::Interrupted, now));
+        }
+        if let Some(busy) = &now.busy {
+            let why = Why::Busy(busy.by.clone());
+            return Err(bracket.refuse(why, now));
+        }
+        if !same(seen, &now) {
+            return Err(bracket.refuse(Why::Moved, now));
+        }
+        Ok((bracket, now))
+    }
+
+    /// Take over the marker standing in the checkout, for `recover`: refuses
+    /// `Busy` while the VCS process it names still runs.
+    pub(super) fn take_over(
+        dir: &Path,
+        private_dir: &Path,
+        how: RecoverHow,
+    ) -> Result<Option<(Self, Marker)>, VcsError> {
+        let hold = CheckoutHold::take(dir, private_dir)?;
+        let Some(mut marker) = read_marker(private_dir)? else {
+            return Ok(None);
+        };
+        if let Some(group) = marker.group.filter(|g| group_leader_runs(*g)) {
+            return Err(refused(
+                dir,
+                Why::Busy(BusyBy::LeftRunning {
+                    operation: marker.operation,
+                    process: group,
+                }),
+            ));
+        }
+        marker.holder = liveness::holder_body();
+        marker.recovering = Some(how);
+        marker.group = None;
+        let mut bracket = Self {
+            dir: dir.to_path_buf(),
+            private_dir: private_dir.to_path_buf(),
+            hold,
+            marker: None,
+        };
+        bracket.publish(marker.clone())?;
+        crate::test_pause::point("recover-marked");
+        Ok(Some((bracket, marker)))
+    }
+
+    pub(super) fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    pub(super) fn marker(&self) -> Option<&Marker> {
+        self.marker.as_ref()
+    }
+
+    /// Publish the marker. Everything it names must already be reachable
+    /// from a ref in the store's shared namespace.
+    pub(super) fn mark(&mut self, marker: Marker) -> Result<(), VcsError> {
+        if self.hold.by_body {
+            let path = marker_path(&self.private_dir);
+            let bytes = serde_json::to_vec(&marker).expect("a marker serializes");
+            match crate::durable_file::create_new(&path, &bytes) {
+                Ok(()) => {
+                    self.marker = Some(marker);
+                    return Ok(());
+                }
+                Err(_) => return Err(refused(&self.dir, Why::Interrupted)),
+            }
+        }
+        self.publish(marker)
+    }
+
+    fn publish(&mut self, marker: Marker) -> Result<(), VcsError> {
+        write_marker(&self.private_dir, &marker)?;
+        self.marker = Some(marker);
+        Ok(())
+    }
+
+    /// Change the published marker: one durable replace.
+    pub(super) fn update(&mut self, change: impl FnOnce(&mut Marker)) -> Result<(), VcsError> {
+        let mut marker = self.marker.clone().expect("a marker is published");
+        change(&mut marker);
+        self.publish(marker)
+    }
+
+    /// Record that `phase` steps after the marker are done.
+    pub(super) fn reached(&mut self, phase: u8) -> Result<(), VcsError> {
+        self.update(|m| m.phase = phase)
+    }
+
+    /// Run git in the checkout as a process the marker names before it runs
+    /// git, so a kill of rwv alone leaves it named.
+    pub(super) fn git(&mut self, args: impl Into<Argv>) -> Result<Output, VcsError> {
+        self.git_in(args, None)
+    }
+
+    pub(super) fn git_with_input(
+        &mut self,
+        args: impl Into<Argv>,
+        input: &[u8],
+    ) -> Result<Output, VcsError> {
+        self.git_in(args, Some(input))
+    }
+
+    fn git_in(&mut self, args: impl Into<Argv>, input: Option<&[u8]>) -> Result<Output, VcsError> {
+        let argv: Argv = args.into();
+        let words = argv.words().to_vec();
+        let mut command = super::git_command();
+        command.args(argv).current_dir(&self.dir);
+        let dir = self.dir.clone();
+        let out = led::run(command, input, |group| {
+            self.update(|m| m.group = Some(group))
+        })
+        .map_err(|e| match e {
+            led::Failed::Io(source) => io(
+                format!("failed to run git {} in {}", words.join(" "), dir.display()),
+                source,
+            ),
+            led::Failed::Vcs(e) => e,
+        })?;
+        self.update(|m| m.group = None)?;
+        Ok(out)
+    }
+
+    /// The step failed and its undo could not be made: the marker records
+    /// the failure and stays, and the checkout reads interrupted.
+    pub(super) fn failed(mut self, paths: Vec<String>, vcs_said: String) -> VcsError {
+        let failed = StepFailed { paths, vcs_said };
+        if let Err(e) = self.update(|m| m.failed = Some(failed)) {
+            return e;
+        }
+        let dir = self.dir.clone();
+        drop(self);
+        refused(&dir, Why::Interrupted)
+    }
+
+    /// Remove the marker; the hold goes when the bracket drops.
+    pub(super) fn unmark(mut self) -> Result<(), VcsError> {
+        remove_marker(&self.private_dir)?;
+        self.marker = None;
+        Ok(())
+    }
+
+    /// Refuse with what stands, removing the marker this bracket published.
+    pub(super) fn refuse(self, why: Why, now: CheckoutView) -> VcsError {
+        if self.marker.is_some() {
+            if let Err(e) = remove_marker(&self.private_dir) {
+                return e;
+            }
+        }
+        VcsError::Refused {
+            repo: self.dir.clone(),
+            refusal: Box::new(Refusal {
+                why,
+                now: Some(crate::vcs::Now::Checkout(Box::new(now))),
+                effect: None,
+            }),
+        }
+    }
+}
+
+/// VCS processes that lead their own group (Unix) or run in their own job
+/// (Windows), named to the caller before they run the VCS.
+mod led {
+    use super::GitCommand;
+    use crate::vcs::VcsError;
+    use std::process::Output;
+
+    pub(super) enum Failed {
+        Io(std::io::Error),
+        Vcs(VcsError),
+    }
+
+    impl From<std::io::Error> for Failed {
+        fn from(e: std::io::Error) -> Self {
+            Self::Io(e)
+        }
+    }
+
+    /// Run `command`, calling `named` with its group before it runs git.
+    ///
+    /// On Unix the child leads a new process group and blocks in a shell
+    /// reading a pipe; `named` runs, then one byte lets it exec git. If rwv
+    /// dies first, the pipe reads end of file and the child exits without
+    /// running git.
+    #[cfg(unix)]
+    pub(super) fn run(
+        command: GitCommand,
+        input: Option<&[u8]>,
+        named: impl FnOnce(u32) -> Result<(), VcsError>,
+    ) -> Result<Output, Failed> {
+        use std::io::Write;
+        use std::os::fd::AsRawFd;
+        use std::os::unix::process::CommandExt;
+        use std::process::Stdio;
+
+        let (read_end, mut write_end) = std::io::pipe()?;
+        let mut command = command.into_wrapped(HANDSHAKE);
+        let read_fd = read_end.as_raw_fd();
+        command
+            .process_group(0)
+            .stdin(if input.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        // SAFETY: dup2 is async-signal-safe, and the closure touches nothing
+        // else between fork and exec.
+        unsafe {
+            command.pre_exec(move || {
+                if nix::libc::dup2(read_fd, HANDSHAKE_FD) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let mut child = command.spawn()?;
+        drop(read_end);
+        if let Err(e) = named(child.id()) {
+            drop(write_end);
+            let _ = child.wait();
+            return Err(Failed::Vcs(e));
+        }
+        write_end.write_all(b"\n")?;
+        drop(write_end);
+        if let Some(bytes) = input {
+            let mut stdin = child.stdin.take().expect("stdin is piped");
+            let bytes = bytes.to_vec();
+            let feeder = std::thread::spawn(move || stdin.write_all(&bytes));
+            let out = child.wait_with_output()?;
+            let _ = feeder.join();
+            return Ok(out);
+        }
+        Ok(child.wait_with_output()?)
+    }
+
+    #[cfg(unix)]
+    const HANDSHAKE_FD: i32 = 3;
+
+    /// Waits for one line on fd 3, then runs git with fd 3 closed. Exits 125
+    /// without running git if the line never comes.
+    #[cfg(unix)]
+    const HANDSHAKE: &str = "IFS= read -r _ <&3 || exit 125; exec 3<&-; exec git \"$@\"";
+
+    /// On Windows the child runs in a job of its own that is killed when the
+    /// job's last handle closes, so a kill of rwv ends it and what it started;
+    /// a process that asks to break away from the job (a daemon) may. When the
+    /// child exits normally the limit is cleared before the handle closes, so
+    /// what it left running legitimately survives.
+    #[cfg(windows)]
+    pub(super) fn run(
+        command: GitCommand,
+        input: Option<&[u8]>,
+        named: impl FnOnce(u32) -> Result<(), VcsError>,
+    ) -> Result<Output, Failed> {
+        use std::io::Write;
+        use std::process::Stdio;
+        let mut command = command.into_suspended();
+        command
+            .stdin(if input.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = command.spawn()?;
+        let job = match job::Job::around(&child) {
+            Ok(job) => job,
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(Failed::Io(e));
+            }
+        };
+        if let Err(e) = named(child.id()) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(Failed::Vcs(e));
+        }
+        job.resume(&child)?;
+        let out = if let Some(bytes) = input {
+            let mut stdin = child.stdin.take().expect("stdin is piped");
+            let bytes = bytes.to_vec();
+            let feeder = std::thread::spawn(move || stdin.write_all(&bytes));
+            let out = child.wait_with_output()?;
+            let _ = feeder.join();
+            out
+        } else {
+            child.wait_with_output()?
+        };
+        job.release();
+        Ok(out)
+    }
+
+    #[cfg(windows)]
+    mod job {
+        use std::os::windows::io::AsRawHandle;
+        use windows::Win32::Foundation::{CloseHandle, HANDLE};
+        use windows::Win32::System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, Thread32First, Thread32Next, TH32CS_SNAPTHREAD, THREADENTRY32,
+        };
+        use windows::Win32::System::JobObjects::{
+            AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+            SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT,
+            JOB_OBJECT_LIMIT_BREAKAWAY_OK, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        };
+        use windows::Win32::System::Threading::{OpenThread, ResumeThread, THREAD_SUSPEND_RESUME};
+
+        pub(super) struct Job(HANDLE);
+
+        fn limit(job: HANDLE, flags: JOB_OBJECT_LIMIT) -> windows::core::Result<()> {
+            let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            info.BasicLimitInformation.LimitFlags = flags;
+            // SAFETY: `info` is the structure the class names and outlives the call.
+            unsafe {
+                SetInformationJobObject(
+                    job,
+                    JobObjectExtendedLimitInformation,
+                    (&raw const info).cast(),
+                    std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+                )
+            }
+        }
+
+        impl Job {
+            pub(super) fn around(child: &std::process::Child) -> std::io::Result<Self> {
+                let err = |e: windows::core::Error| std::io::Error::other(e.to_string());
+                // SAFETY: no pointers; the handle is owned by the returned Job.
+                let job = Job(unsafe { CreateJobObjectW(None, None) }.map_err(err)?);
+                limit(
+                    job.0,
+                    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK,
+                )
+                .map_err(err)?;
+                // SAFETY: both handles are open for the call.
+                unsafe { AssignProcessToJobObject(job.0, HANDLE(child.as_raw_handle())) }
+                    .map_err(err)?;
+                Ok(job)
+            }
+
+            pub(super) fn resume(&self, child: &std::process::Child) -> std::io::Result<()> {
+                let err = |e: windows::core::Error| std::io::Error::other(e.to_string());
+                // SAFETY: the snapshot handle is closed below.
+                let snapshot =
+                    unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) }.map_err(err)?;
+                let mut entry = THREADENTRY32 {
+                    dwSize: std::mem::size_of::<THREADENTRY32>() as u32,
+                    ..Default::default()
+                };
+                // SAFETY: `entry` is sized as the call requires.
+                let mut more = unsafe { Thread32First(snapshot, &mut entry) }.is_ok();
+                while more {
+                    if entry.th32OwnerProcessID == child.id() {
+                        // SAFETY: the thread handle is closed right after.
+                        if let Ok(thread) =
+                            unsafe { OpenThread(THREAD_SUSPEND_RESUME, false, entry.th32ThreadID) }
+                        {
+                            // SAFETY: `thread` is open.
+                            unsafe {
+                                ResumeThread(thread);
+                                let _ = CloseHandle(thread);
+                            }
+                        }
+                    }
+                    // SAFETY: as above.
+                    more = unsafe { Thread32Next(snapshot, &mut entry) }.is_ok();
+                }
+                // SAFETY: opened above, closed once.
+                let _ = unsafe { CloseHandle(snapshot) };
+                Ok(())
+            }
+
+            pub(super) fn release(self) {
+                let _ = limit(self.0, JOB_OBJECT_LIMIT(0));
+            }
+        }
+
+        impl Drop for Job {
+            fn drop(&mut self) {
+                // SAFETY: the handle is owned and closed once.
+                let _ = unsafe { CloseHandle(self.0) };
+            }
+        }
+    }
+}

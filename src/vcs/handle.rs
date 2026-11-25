@@ -7,6 +7,10 @@ use super::{
     CommitId, Effect, History, PruningFetch, Publish, RawRefName, RemoteHandle, SavepointDrop,
     SavepointFiling, Spelled, StoreView, Superseded, ToolReadiness, Unclaimed, Upstream, VcsError,
 };
+use super::{
+    Annotation, BringPlan, BringTo, Brought, CommitWhat, Committed, OpRecord, RecordKey,
+    RecoverHow, Recovered,
+};
 use crate::op_state::SavepointKey;
 use crate::path_spelling::CanonicalPath;
 use std::collections::BTreeMap;
@@ -151,6 +155,13 @@ pub trait StoreOps: Send + Sync + std::fmt::Debug {
 
     /// Add the remote [`super::Vcs::url_remote`] found absent.
     fn add_remote(&self, absent: &AbsentRemote) -> Result<(RemoteHandle, Effect), VcsError>;
+
+    /// What one of this seam's writes left under `key`, `None` where nothing
+    /// stands under it: unknown, never "nothing was done".
+    fn record(&self, key: &RecordKey) -> Result<Option<OpRecord>, VcsError>;
+
+    /// Remove what stands under `key`.
+    fn release(&self, key: &RecordKey) -> Result<Effect, VcsError>;
 }
 
 /// One working copy of a store.
@@ -175,6 +186,31 @@ pub trait CheckoutOps: Send + Sync + std::fmt::Debug {
 
     /// What the checkout holds now.
     fn view(&self) -> Result<CheckoutView, VcsError>;
+
+    /// What [`CheckoutOps::bring`] would write from `seen`, writing nothing.
+    /// Refuses only a state no bring could start from.
+    fn plan_bring(&self, seen: &CheckoutView, to: BringTo) -> Result<BringPlan, VcsError>;
+
+    /// Carry out `plan` under the checkout's hold and kill bracket, refusing
+    /// `Moved` where the checkout or its branch is not where the plan read
+    /// them. With a `key`, the outcome is written under it before the call
+    /// returns.
+    fn bring(&self, plan: BringPlan, key: Option<&RecordKey>) -> Result<Brought, VcsError>;
+
+    /// Commit `what` onto the tip `seen` shows, with the VCS's own commit
+    /// command and its hooks.
+    fn commit(
+        &self,
+        seen: &CheckoutView,
+        what: CommitWhat,
+        message: &str,
+        notes: &[Annotation],
+        key: Option<&RecordKey>,
+    ) -> Result<Committed, VcsError>;
+
+    /// Finish or put back the interrupted write `seen` shows, or with
+    /// [`RecoverHow::Abandon`] leave the checkout as it stands.
+    fn recover(&self, seen: &CheckoutView, how: RecoverHow) -> Result<Recovered, VcsError>;
 }
 
 pub type Store = Arc<dyn StoreOps>;

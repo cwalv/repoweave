@@ -157,6 +157,17 @@ impl StoreOps for GitStore {
         GitVcs::drop_unclaimed(&self.run_in(), unclaimed)
     }
 
+    fn record(
+        &self,
+        key: &crate::vcs::RecordKey,
+    ) -> Result<Option<crate::vcs::OpRecord>, VcsError> {
+        super::bring::record(&self.run_in(), key)
+    }
+
+    fn release(&self, key: &crate::vcs::RecordKey) -> Result<Effect, VcsError> {
+        super::bring::release(&self.run_in(), key)
+    }
+
     fn add_remote(
         &self,
         absent: &crate::vcs::AbsentRemote,
@@ -234,6 +245,49 @@ impl CheckoutOps for GitCheckout {
             private_dir: self.private_dir()?,
             common_dir: self.store.shared_dir(),
         })
+    }
+
+    fn plan_bring(
+        &self,
+        seen: &CheckoutView,
+        to: crate::vcs::BringTo,
+    ) -> Result<crate::vcs::BringPlan, VcsError> {
+        super::bring::plan(&self.dir, self.private_dir()?, seen, to)
+    }
+
+    fn bring(
+        &self,
+        plan: crate::vcs::BringPlan,
+        key: Option<&crate::vcs::RecordKey>,
+    ) -> Result<crate::vcs::Brought, VcsError> {
+        super::bring::bring(&self.dir, self.private_dir()?, plan, key)
+    }
+
+    fn commit(
+        &self,
+        seen: &CheckoutView,
+        what: crate::vcs::CommitWhat,
+        message: &str,
+        notes: &[crate::vcs::Annotation],
+        key: Option<&crate::vcs::RecordKey>,
+    ) -> Result<crate::vcs::Committed, VcsError> {
+        super::bring::commit(
+            &self.dir,
+            self.private_dir()?,
+            seen,
+            what,
+            message,
+            notes,
+            key,
+        )
+    }
+
+    fn recover(
+        &self,
+        seen: &CheckoutView,
+        how: crate::vcs::RecoverHow,
+    ) -> Result<crate::vcs::Recovered, VcsError> {
+        super::bring::recover(&self.dir, self.private_dir()?, seen, how)
     }
 }
 

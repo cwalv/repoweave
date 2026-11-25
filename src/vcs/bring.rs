@@ -1,0 +1,293 @@
+//! Moving a checkout, committing in it, and recovering one of rwv's own
+//! writes that a kill or a failed step cut short.
+
+use super::{
+    BackupName, BackupWitness, BusyBy, CheckoutView, CommitId, Effect, FoundBranch, Hold,
+    RawRefName, RecordKey, StoreView, Unknown,
+};
+use crate::alignment::Departure;
+use std::path::PathBuf;
+
+/// Where a bring puts the checkout.
+#[derive(Debug, Clone)]
+pub enum BringTo {
+    /// A `Behind` checkout, a set-back one, or under `SetAside` an `Unknown`
+    /// one: onto its branch's tip.
+    BranchTip { edits: EditsPolicy },
+    /// The branch the checkout is on, and its files, forward to `to`.
+    Advance { to: CommitId },
+    /// Stand on another branch, created at its start where it is absent.
+    Switch {
+        branch: FoundBranch,
+        departure: Departure,
+    },
+    /// Stand on `at`, off any branch.
+    Detach { at: CommitId, departure: Departure },
+    /// Record that the files stand on the tip, so every difference reads as
+    /// an edit.
+    TakeFilesAsEdits,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditsPolicy {
+    Refuse,
+    Carry,
+    SetAside,
+}
+
+/// What a bring would write, read without writing. Only
+/// [`CheckoutOps::plan_bring`](super::CheckoutOps::plan_bring) makes one.
+#[derive(Debug, Clone)]
+pub struct BringPlan {
+    pub(crate) seen: CheckoutView,
+    pub(crate) to: BringTo,
+    pub(crate) from: Option<CommitId>,
+    pub(crate) target: Option<CommitId>,
+    pub writes: Vec<String>,
+    /// Paths the bring would not write as planned; under
+    /// [`EditsPolicy::Refuse`] a plan holding any is refused by the bring.
+    pub held: Vec<Held>,
+}
+
+impl BringPlan {
+    pub fn to(&self) -> &BringTo {
+        &self.to
+    }
+
+    /// The commit the files stand on now, as the plan read it.
+    pub fn from(&self) -> Option<&CommitId> {
+        self.from.as_ref()
+    }
+
+    /// The commit the files stand on after the bring.
+    pub fn target(&self) -> Option<&CommitId> {
+        self.target.as_ref()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Held {
+    pub path: String,
+    pub why: HeldWhy,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeldWhy {
+    EditedAndMoved,
+    InTheWay,
+    NotCompared,
+    Unresolved,
+    TakenInPart,
+}
+
+#[derive(Debug, Clone)]
+pub struct Brought {
+    pub view: CheckoutView,
+    pub effect: Effect,
+    pub wrote: Vec<String>,
+    pub edits: EditsOutcome,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EditsOutcome {
+    None,
+    /// One entry per carry; several when the branch moved on.
+    Carried {
+        carries: Vec<Carried>,
+        held: Option<Hold>,
+    },
+    SetAside {
+        backup: BackupName,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Carried {
+    pub branch: RawRefName,
+    /// The commit the edits were made on.
+    pub from: CommitId,
+    /// The commit they were carried onto.
+    pub stands_on: CommitId,
+    pub conflicts: Vec<super::Conflict>,
+    pub kept_in_backup: Vec<KeptVersion>,
+    /// The whole state before this carry.
+    pub backup: BackupName,
+    /// What a finish replaced.
+    pub finish_backup: Option<BackupName>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptVersion {
+    pub path: String,
+    pub version: Version,
+    pub derived: bool,
+}
+
+/// The file, or the version recorded for the next commit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Version {
+    Working,
+    NextCommit,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CommitWhat {
+    Paths(Vec<String>),
+    AllEdits,
+}
+
+#[derive(Debug, Clone)]
+pub struct Committed {
+    pub id: CommitId,
+    pub view: CheckoutView,
+    pub effect: Effect,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RecoverHow {
+    /// Finish the interrupted write, or put it back where it cannot finish.
+    Resolve,
+    /// Leave the checkout as it stands, keeping what the marker names.
+    Abandon,
+}
+
+#[derive(Debug, Clone)]
+pub enum Recovered {
+    Finished {
+        view: CheckoutView,
+        effect: Effect,
+        outcome: Option<EditsOutcome>,
+        kept: Vec<BackupWitness>,
+    },
+    /// Nothing of the write stood; the verb plans again.
+    NothingWritten { view: CheckoutView },
+    /// A stop recorded, or the VCS's own step cut short and left for the
+    /// operator.
+    LeftStopped { view: CheckoutView, effect: Effect },
+    Abandoned {
+        view: CheckoutView,
+        kept: Vec<BackupWitness>,
+    },
+}
+
+impl Recovered {
+    pub fn view(&self) -> &CheckoutView {
+        match self {
+            Self::Finished { view, .. }
+            | Self::NothingWritten { view }
+            | Self::LeftStopped { view, .. }
+            | Self::Abandoned { view, .. } => view,
+        }
+    }
+}
+
+/// A conflict in rwv's terms: `yours` the branch the checkout is on,
+/// `incoming` the side taken in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Conflict {
+    pub path: String,
+    pub kind: super::ConflictKind,
+    pub base: Option<String>,
+    pub yours: Option<String>,
+    pub incoming: Option<String>,
+}
+
+/// What one of this seam's writes left under a [`RecordKey`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpRecord {
+    pub key: RecordKey,
+    pub done: Option<Outcome>,
+    pub stop: Option<Hold>,
+}
+
+/// What a finished write did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    Brought {
+        stands_on: CommitId,
+        wrote: Vec<String>,
+        edits: EditsOutcome,
+    },
+    Committed {
+        id: CommitId,
+    },
+}
+
+/// A write that refused. Nothing was written unless `effect` says what was.
+#[derive(Debug, Clone)]
+pub struct Refusal {
+    pub why: Why,
+    /// What the backend read when it refused, for core to use in place of
+    /// its own view.
+    pub now: Option<Now>,
+    pub effect: Option<Effect>,
+}
+
+#[derive(Debug, Clone)]
+pub enum Now {
+    Checkout(Box<CheckoutView>),
+    Store(Box<StoreView>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Why {
+    /// What the write depends on is not what the caller saw.
+    Moved,
+    HeldBy(PathBuf),
+    Stopped,
+    Interrupted,
+    Busy(BusyBy),
+    EditsHeld(Vec<Held>),
+    NotFastForward,
+    HookRefused,
+    StandingUnknown(Unknown),
+    Rewritten {
+        files_at: CommitId,
+        tip: CommitId,
+    },
+    Replaced,
+    Unsupported,
+}
+
+impl std::fmt::Display for Why {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Moved => f.write_str("it moved since it was read"),
+            Self::HeldBy(dir) => write!(f, "the checkout at {} holds the branch", dir.display()),
+            Self::Stopped => f.write_str("an operation is stopped there"),
+            Self::Interrupted => f.write_str("an rwv write there was interrupted"),
+            Self::Busy(BusyBy::Rwv { operation, holder }) => write!(
+                f,
+                "another rwv call ({operation:?}, pid {} on {}) is writing it",
+                holder.pid, holder.host
+            ),
+            Self::Busy(BusyBy::LeftRunning { operation, process }) => write!(
+                f,
+                "the VCS process {process} a killed rwv call ({operation:?}) started still runs"
+            ),
+            Self::Busy(BusyBy::VcsMark) => f.write_str("the VCS marks it in use"),
+            Self::EditsHeld(held) => {
+                let paths: Vec<&str> = held.iter().map(|h| h.path.as_str()).collect();
+                write!(
+                    f,
+                    "edits stand on paths it would write: {}",
+                    paths.join(", ")
+                )
+            }
+            Self::NotFastForward => f.write_str("the move is not a fast-forward"),
+            Self::HookRefused => f.write_str("a hook refused it"),
+            Self::StandingUnknown(_) => {
+                f.write_str("edits there cannot be told from a past move's residue")
+            }
+            Self::Rewritten { files_at, tip } => write!(
+                f,
+                "its branch moved from {} to {}, which does not contain it",
+                files_at.short(),
+                tip.short()
+            ),
+            Self::Replaced => f.write_str("the checkout was replaced"),
+            Self::Unsupported => f.write_str("the VCS has no such move"),
+        }
+    }
+}

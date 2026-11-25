@@ -249,6 +249,39 @@ impl GitCommand {
         self.command.spawn()
     }
 
+    /// The command run by `/bin/sh -c script git <args>`, in the same
+    /// directory and environment, so `script` decides when and whether git
+    /// runs.
+    #[cfg(unix)]
+    pub(super) fn into_wrapped(self, script: &str) -> Command {
+        (self.on_start)(&self.command);
+        let mut sh = Command::new("/bin/sh");
+        sh.arg("-c")
+            .arg(script)
+            .arg("git")
+            .args(self.command.get_args());
+        for (key, value) in self.command.get_envs() {
+            match value {
+                Some(value) => sh.env(key, value),
+                None => sh.env_remove(key),
+            };
+        }
+        if let Some(dir) = self.command.get_current_dir() {
+            sh.current_dir(dir);
+        }
+        sh
+    }
+
+    /// The command, created with its first thread suspended.
+    #[cfg(windows)]
+    pub(super) fn into_suspended(mut self) -> Command {
+        use std::os::windows::process::CommandExt;
+        const CREATE_SUSPENDED: u32 = 0x0000_0004;
+        (self.on_start)(&self.command);
+        self.command.creation_flags(CREATE_SUSPENDED);
+        self.command
+    }
+
     /// The `Command` itself, which takes any argument. Only a test fixture
     /// that builds the state the code under test reads has a use for it.
     #[cfg(test)]
