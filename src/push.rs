@@ -2307,7 +2307,7 @@ fn gate_reachability(
             }
             Role::Dependency | Role::Reference => reached_by(url_remote),
         };
-        let reached = reached || pending.get(path).is_some_and(|tip| reaches(tip));
+        let reached = reached || pending.get(path).is_some_and(&reaches);
         if reached {
             continue;
         }

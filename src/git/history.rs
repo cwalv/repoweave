@@ -801,7 +801,7 @@ mod tests {
             ["one", "two"]
         );
         assert_eq!(listed[1].copied_from.as_ref(), Some(&picked));
-        assert_eq!(listed[1].parents, [base.clone()]);
+        assert_eq!(listed[1].parents, std::slice::from_ref(&base));
         let touching = Range {
             to: vec![tip.clone()],
             touching: vec!["f".to_owned()],
