@@ -54,12 +54,12 @@ impl Operation {
             | Operation::Commit
             | Operation::RestoreBackup
             | Operation::CreateCheckout
-            | Operation::RemoveCheckout => true,
-            Operation::Replay
+            | Operation::RemoveCheckout
+            | Operation::Replay
             | Operation::Merge
             | Operation::Copy
             | Operation::Resume
-            | Operation::Restore => false,
+            | Operation::Restore => true,
         }
     }
 }

@@ -7,6 +7,7 @@ pub mod bracket;
 pub mod carry;
 pub mod content;
 pub mod explore;
+pub mod integrate;
 pub mod linked;
 pub mod recovers;
 pub mod restore;

@@ -42,6 +42,7 @@ how many reached states violate:
 | `WRONG-WRITE` | a recover moved a branch or HEAD it did not move; or (two seats) a seat wrote on a state it had seen change |
 | `STALE-MARKER` | an operation's own marker stands once its record is gone, so neither its `--continue` nor its abort can finish it, only `rwv doctor --fix` |
 | `DUPLICATE-BACKUP` | a set-aside rerun after a kill before its marker took a second backup of a state a backup of the same operation already holds: a rerun over the same state finds and reuses it, and one over a changed state takes a new one, which then holds what it takes out |
+| `RECORD-UNTRUTHFUL` | an integration's record says `complete` with a rewrite map that names a pick's image wrongly, or core relocked a repo whose record does not account for its tip (stopped, interrupted, or `complete: false` without `--take-as-finished`) |
 | `RECOVERY-FAILS` | from a state no rwv call holds, following the advice (finish, walk away, abandon after `Moved`, remove the VCS's own mark, recreate or free the branch, resolve conflicts) does not reach a checkout with no marker, record or mark: it loses a version, cycles, or finds no advised step |
 
 `PARITY-GUARD-WINDOW` is counted and does not fail a run: a seat's VCS write
@@ -113,6 +114,23 @@ A violation prints the shortest trace from an initial state, and for
   none, up to four calls; the release run exhausts them in under a
   millisecond. `recovers_keyless` in `src/vcs.rs` is held to it by
   `model_link_test`.
+- `integrate.rs`: `Replay`, `Merge` and `Copy` (`integrate`), `Resume`
+  and abort's `Restore`, inside one core operation over one or two repos:
+  the journal, the savepoints, each repo's integrate under its bracket,
+  `resume` of a stop, `recover` of an interrupted call, the relock and the
+  release, and abort's lines (untouched, move back keeping the tip left,
+  cancel keeping a whole-state backup first, foreign left). The VCS
+  process is modelled step by step (apply, commit, the replay's `--exec`
+  line moved to git's done list, its append), so a kill falls between or
+  inside its steps: rwv and its group, rwv alone with git running on, inside
+  a pick's write (a partial result), or while git holds `index.lock`. The
+  operator resolves conflicts, retypes a resolution while rwv runs
+  (`--concurrent`), and with the `--hand` budget continues, cancels or
+  skips by hand, adds a commit to the replay's plan or deletes its record
+  file; with `--moves` moves a branch to a tip of their own. The advised
+  recovery is checked twice from every state no rwv call holds: following
+  `--continue` (with `--take-as-finished` and `--abandon-interrupted` where
+  a refusal names them) and following `rwv abort`.
 - `seats.rs`: two seats landing into one checkout beside the operator's own
   git commands, each under the checkout's hold with a re-read and compare
   before the VCS write.
@@ -218,7 +236,7 @@ systemd-run --user --scope -q -p MemoryMax=8G -p MemorySwapMax=0 \
 example rather than a binary target so that the repository holds one package
 with binaries, which `cargo install --git` of it needs.
 
-`rwv-model --help` lists the models and their bounds: typed edits
+`rwv-model --help` lists the models and their bounds (the integrate explorer's are its own: repos, picks, conflict masks, kills, hand commands, moves): typed edits
 (`--edits`), other-checkout moves (`--seat`), resets and HEAD moves
 (`--resets`), carries (`--carries`), walk-aways (`--walkaways`), kills
 (`--kills`), whether the operator acts while rwv runs (`--concurrent`), and
@@ -240,7 +258,12 @@ walk-away writing next-commit entries without comparing them with its
 keep-first backup; a recover that ignores `Moved`; a seat with no compare;
 a call finishing a write whatever key it holds; an operation finishing a
 keyless write; a verb finishing a keyless write of another row; the moving
-verbs, or `rwv lock --commit`, leaving one of their own row).
+verbs, or `rwv lock --commit`, leaving one of their own row;
+`recover` continuing a VCS operation cut short; a verb continuing a
+cut-short stop in the run that found it; abort moving back without keeping
+the tip left, cancelling without its whole-state backup, or moving a tip it
+did not write; a fold that reads a missing pick pair as dropped; a relock
+of a result the record does not account for).
 Each mutant must be caught; a mutant the set stops catching means the model
 stopped checking that property.
 
@@ -290,6 +313,21 @@ cap: set-aside at edits 2, moves 1, kills 3 takes 27.9M states and 6.4 GB.
 - Windows' job objects, filesystems without advisory locks, and leader-pid
   reuse.
 - One file per linked checkout.
-- `Replay`, `Merge`, `Copy`, `Resume` and `Restore`: their tables are in
-  `tables.rs` and linked to the code's pause points, and no explorer in this
-  tree drives them.
+- An integration's contents are one conflicting path; picks are at most
+  two per repo, and a merge is one. A merge's or copy's empty pick, a
+  rename, a VCS step that fails without a kill (a hook, a refused
+  fast-forward), and an operator's own commit made during a stop are not
+  modelled.
+- A kill of git's process group after git moved a replay's `--exec` line
+  to its done list and before the line's append leaves that pick's pair
+  unrecorded, since a continue does not run the line again: the record
+  then reads `complete: false` with no operator action, and the relock
+  refuses, naming `--take-as-finished` and `rwv abort`. It is explored and
+  safe (nothing is lost or misrecorded); it costs only the operator's
+  choice.
+- The integrate explorer's release bounds and what raising them costs:
+  two repos at two kills is about 16 million states and 1.7 GB for a
+  replay with one hand command and one move; each further kill multiplies
+  the space by roughly ten, which passes the 8 GB cap, so three kills are
+  explored on one repo only. Operator retyping while rwv runs
+  (`--concurrent`) is explored at one kill on one repo.

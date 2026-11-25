@@ -8,7 +8,7 @@
 //! a usage error.
 
 use rwv_model::explore::{explore, Limits, Outcome};
-use rwv_model::{bracket, carry, linked, restore, seats};
+use rwv_model::{bracket, carry, integrate, linked, restore, seats};
 
 const USAGE: &str = "usage:
   rwv-model carry [--concurrent] [--edits N] [--seat N] [--resets N] [--carries N]
@@ -32,6 +32,12 @@ const USAGE: &str = "usage:
                   [--mut-no-keep-first] [--mut-conflicted-unrefused] [--mut-writes-not-compared]
                   [--mut-no-group-rule] [--mut-recover-ignores-moved] [COMMON]
                   WHAT: working | next-commit | merge | merge-next-commit | whole | whole-detached
+  rwv-model integrate OPERATION [--repos N] [--picks N] [--conflicts MASK] [--kills N]
+                  [--hand N] [--moves N] [--concurrent] [--mut-recover-continues]
+                  [--mut-continue-past-cut-short] [--mut-no-group-rule] [--mut-restore-drops-tip]
+                  [--mut-cancel-unkept] [--mut-fold-missing-as-dropped] [--mut-relock-incomplete]
+                  [--mut-abort-moves-foreign] [COMMON]
+                  OPERATION: replay | merge | copy
   rwv-model seats [--ops N] [--no-compare] [--no-reread]
   rwv-model recovers [--calls N] [--mut-any-key] [--mut-op-finishes-keyless]
                   [--mut-keyless-move-refused] [--mut-keyless-commit-refused]
@@ -64,6 +70,7 @@ fn expectation(kind: Option<&str>) -> Result<Option<&'static str>, String> {
     const KINDS: &[&str] = &[
         "LOSS",
         "DUPLICATE-K",
+        "RECORD-UNTRUTHFUL",
         "PLANNED-UNTRUTHFUL",
         "RECOVERY-FAILS",
         "RACE",
@@ -221,6 +228,37 @@ fn restore_cfg(a: &Args) -> Result<restore::Cfg, String> {
     })
 }
 
+fn integrate_cfg(a: &Args) -> Result<integrate::Cfg, String> {
+    let op =
+        a.0.get(1)
+            .and_then(|o| integrate::Op::parse(o))
+            .ok_or_else(|| "integrate wants an operation".to_string())?;
+    let small = |f: &str, d: u64| a.num(f, d).map(|v| v.min(u8::MAX as u64) as u8);
+    Ok(integrate::Cfg {
+        op,
+        repos: small("--repos", 1)?.clamp(1, 2),
+        picks: small("--picks", 2)?,
+        conflicts: match a.value("--conflicts") {
+            None => None,
+            Some(_) => Some(small("--conflicts", 0)?),
+        },
+        kills: small("--kills", 1)?,
+        hand: small("--hand", 1)?,
+        moves: small("--moves", 0)?,
+        concurrent: a.has("--concurrent"),
+        mutants: integrate::Mutants {
+            recover_continues: a.has("--mut-recover-continues"),
+            continue_past_cut_short: a.has("--mut-continue-past-cut-short"),
+            no_group_rule: a.has("--mut-no-group-rule"),
+            restore_drops_tip: a.has("--mut-restore-drops-tip"),
+            cancel_unkept: a.has("--mut-cancel-unkept"),
+            fold_missing_as_dropped: a.has("--mut-fold-missing-as-dropped"),
+            relock_incomplete: a.has("--mut-relock-incomplete"),
+            abort_moves_foreign: a.has("--mut-abort-moves-foreign"),
+        },
+    })
+}
+
 fn explore_one(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String> {
     let limits = Limits {
         max_states: a.num("--max-states", 20_000_000)? as usize,
@@ -267,6 +305,11 @@ fn explore_one(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String
             };
             println!("recovers {cfg:?}");
             explore(&rwv_model::recovers::RecoversModel::new(cfg), &limits)
+        }
+        Some("integrate") => {
+            let cfg = integrate_cfg(a)?;
+            println!("integrate {cfg:?}");
+            explore(&integrate::IntegrateModel::new(cfg), &limits)
         }
         Some("seats") => {
             let cfg = seats::Cfg {
@@ -529,6 +572,20 @@ const RELEASE: &[&str] = &[
     "bracket set-aside --edits 0 --moves 0 --kills 1 --mut-backup-unkeyed --expect DUPLICATE-BACKUP",
     "bracket set-aside --edits 1 --moves 1 --kills 1 --concurrent --check-reduction",
     "bracket advance --edits 2 --moves 1 --kills 2 --concurrent --check-reduction",
+    "integrate replay --repos 2 --kills 2 --hand 1 --moves 1 --max-states 30000000",
+    "integrate copy --repos 2 --kills 2 --hand 1 --moves 1 --max-states 30000000",
+    "integrate merge --repos 2 --kills 2 --hand 1 --moves 1 --max-states 30000000",
+    "integrate replay --kills 3 --hand 2 --moves 1 --max-states 30000000",
+    "integrate replay --kills 1 --hand 1 --moves 1 --concurrent --max-states 30000000",
+    "integrate copy --kills 1 --hand 1 --moves 1 --concurrent --max-states 30000000",
+    "integrate replay --kills 1 --hand 0 --mut-recover-continues --expect WRONG-WRITE",
+    "integrate replay --kills 1 --hand 0 --mut-continue-past-cut-short --expect WRONG-WRITE",
+    "integrate replay --kills 1 --hand 0 --mut-no-group-rule --expect RACE",
+    "integrate replay --kills 0 --hand 0 --mut-restore-drops-tip --expect LOSS",
+    "integrate copy --kills 1 --hand 0 --mut-cancel-unkept --expect LOSS",
+    "integrate replay --kills 1 --hand 0 --mut-fold-missing-as-dropped --expect RECORD-UNTRUTHFUL",
+    "integrate replay --kills 0 --hand 1 --mut-relock-incomplete --expect RECORD-UNTRUTHFUL",
+    "integrate replay --kills 0 --hand 0 --moves 1 --mut-abort-moves-foreign --expect WRONG-WRITE",
     "seats --ops 4",
     "seats --ops 2 --no-compare --expect WRONG-WRITE",
 ];
@@ -539,6 +596,7 @@ const SMOKE: &[&str] = &[
     "carry --edits 2 --concurrent --init0 0 --init1 0 --mut-k2-before-c6 --expect LOSS",
     "bracket bring-up --edits 1 --concurrent",
     "restore whole --edits 1 --init0 30 --init1 51 --concurrent",
+    "integrate replay --repos 2 --picks 1 --kills 1 --hand 1",
     "seats --ops 2",
 ];
 
