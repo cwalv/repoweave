@@ -1208,7 +1208,7 @@ fn finish_backup(checkout: &Path, plan: &Plan) -> Result<String, VcsError> {
         Some(BackupMark::Carry),
         files_at.as_ref(),
         &now,
-        Some(&plan.id),
+        None,
     )?;
     Ok(backup.name.as_str().to_owned())
 }
