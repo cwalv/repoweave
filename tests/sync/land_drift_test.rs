@@ -1335,7 +1335,7 @@ fn an_edit_saved_as_the_refresh_starts_is_kept_and_landing_again_holds_the_check
         std::fs::write(elsewhere.join("new.txt"), "new\n").unwrap();
     });
     let target = source_head(&f);
-    let held = held_landing(&f, "drift-write");
+    let held = held_landing(&f, "bringup-marked");
     std::fs::write(f.ww_lib.join("notes.txt"), "mine\n").unwrap();
 
     let out = held.release();
@@ -1394,7 +1394,7 @@ fn put_where_the_move_adds_a_file_as_the_refresh_starts(
         std::fs::write(elsewhere.join(path), "committed\n").unwrap();
         common::git_in(elsewhere, &["add", "-f", path]);
     });
-    let held = held_landing(&f, "drift-write");
+    let held = held_landing(&f, "bringup-marked");
     put(&f.ww_lib);
     let before = path_state(&f.ww_lib, &[path]);
 
@@ -1464,7 +1464,7 @@ fn an_untracked_file_put_where_the_move_adds_one_as_the_refresh_starts_is_kept()
 fn a_file_deleted_as_the_refresh_starts_stays_deleted() {
     let f = fixture();
     f.move_from_elsewhere("ww/project", "notes.txt", "three\n");
-    let held = held_landing(&f, "drift-write");
+    let held = held_landing(&f, "bringup-marked");
     std::fs::remove_file(f.ww_lib.join("notes.txt")).unwrap();
 
     let out = held.release();
@@ -1500,7 +1500,7 @@ fn a_write_that_fails_is_named_and_landing_again_refreshes() {
             "index.lock",
         ],
     );
-    let held = held_landing(&f, "drift-write");
+    let held = held_landing(&f, "bringup-marked");
     std::fs::write(&lock, "").unwrap();
 
     let out = held.release();
@@ -1530,7 +1530,7 @@ fn a_write_that_fails_is_named_and_landing_again_refreshes() {
 fn a_second_move_as_the_refresh_starts_is_left_for_the_next_landing() {
     let f = fixture();
     f.move_from_elsewhere("ww/project", "notes.txt", "three\n");
-    let held = held_landing(&f, "drift-write");
+    let held = held_landing(&f, "bringup-marked");
     f.move_with("ww/project", |elsewhere| {
         std::fs::write(elsewhere.join("notes.txt"), "four\n").unwrap();
         std::fs::write(elsewhere.join("README.md"), "moved again\n").unwrap();
@@ -1623,7 +1623,7 @@ fn a_declined_file_write_leaves_the_index_entries_and_records_nothing() {
         std::fs::write(elsewhere.join("spare.txt"), "spare moved\n").unwrap();
     });
     std::fs::write(f.ww_lib.join("spare.txt"), "spare moved\n").unwrap();
-    let held = held_landing(&f, "drift-write");
+    let held = held_landing(&f, "bringup-marked");
     std::fs::write(f.ww_lib.join("notes.txt"), "mine\n").unwrap();
 
     let out = held.release();
@@ -1704,7 +1704,7 @@ fn holds_every_shape(f: &Fixture) -> bool {
 fn a_refresh_killed_between_its_writes_still_reads_as_drift() {
     let f = fixture();
     move_of_every_shape(&f);
-    let held = held_landing(&f, "drift-write-records");
+    let held = held_landing(&f, "bringup-files");
     drop(held);
     assert!(holds_every_shape(&f), "the files were written first");
     assert_eq!(
@@ -1896,7 +1896,7 @@ fn an_index_lock_taken_between_the_writes_reads_as_drift() {
             "index.lock",
         ],
     );
-    let held = held_landing(&f, "drift-write-records");
+    let held = held_landing(&f, "bringup-files");
     std::fs::write(&lock, "").unwrap();
 
     let out = held.release();
@@ -1923,7 +1923,7 @@ fn an_index_lock_taken_between_the_writes_reads_as_drift() {
 fn an_edit_staged_between_the_writes_is_the_only_one_held() {
     let f = fixture();
     move_of_every_shape(&f);
-    let held = held_landing(&f, "drift-write-records");
+    let held = held_landing(&f, "bringup-files");
     std::fs::write(f.ww_lib.join("notes.txt"), "operator staged this\n").unwrap();
     common::git_in(&f.ww_lib, &["add", "notes.txt"]);
 
@@ -1951,7 +1951,7 @@ fn an_edit_staged_between_the_writes_is_the_only_one_held() {
 fn a_verb_run_between_another_refreshs_writes_finishes_it() {
     let f = fixture();
     move_of_every_shape(&f);
-    let held = held_landing(&f, "drift-write-records");
+    let held = held_landing(&f, "bringup-files");
 
     let out = common::cli::run(&["doctor", "--fix"], &f.ww);
 
@@ -1974,7 +1974,7 @@ fn an_edit_beside_drift_left_in_place_is_offered_no_commit() {
     let f = fixture();
     std::fs::write(f.ww_lib.join("README.md"), "edited\n").unwrap();
     f.move_from_elsewhere("ww/project", "notes.txt", "three\n");
-    let held = held_landing(&f, "drift-write");
+    let held = held_landing(&f, "bringup-marked");
     std::fs::write(f.ww_lib.join("notes.txt"), "mine\n").unwrap();
 
     let out = held.release();
@@ -2098,7 +2098,7 @@ fn doctor_fix_names_a_declined_write_and_running_it_again_holds_the_checkout() {
     });
     let mut doctor = common::rwv_std();
     doctor.args(["doctor", "--fix"]).current_dir(&f.ww);
-    let held = common::pause::Paused::spawn(doctor, "drift-write", &f.scratch.join("pause"))
+    let held = common::pause::Paused::spawn(doctor, "bringup-marked", &f.scratch.join("pause"))
         .unwrap_or_else(|e| panic!("the fix reaches its write: {e}"));
     std::fs::write(f.ww_lib.join("notes.txt"), "mine\n").unwrap();
 
@@ -3568,7 +3568,7 @@ fn a_refresh_killed_between_its_writes_then_a_second_move_offers_no_commit() {
         std::fs::write(elsewhere.join("notes.txt"), "three\n").unwrap();
         std::fs::write(elsewhere.join("u.txt"), "a2\nm\nm\nm\nb\n").unwrap();
     });
-    drop(held_landing(&f, "drift-write-records"));
+    drop(held_landing(&f, "bringup-files"));
     assert_eq!(
         read(&f.ww_lib.join("u.txt")).as_deref(),
         Some("a2\nm\nm\nm\nb\n")
@@ -3613,7 +3613,7 @@ fn a_file_the_second_move_puts_back_after_a_killed_refresh_reads_as_an_edit() {
         std::fs::write(elsewhere.join("notes.txt"), "three\n").unwrap();
         std::fs::write(elsewhere.join("z.txt"), "z2\n").unwrap();
     });
-    drop(held_landing(&f, "drift-write-records"));
+    drop(held_landing(&f, "bringup-files"));
     assert_eq!(read(&f.ww_lib.join("z.txt")).as_deref(), Some("z2\n"));
     f.move_with("ww/project", |elsewhere| {
         std::fs::write(elsewhere.join("z.txt"), "z\n").unwrap();
@@ -4518,7 +4518,7 @@ fn a_killed_refresh_where_the_checkout_reads_no_exec_bit_is_finished() {
     use std::os::unix::fs::PermissionsExt;
     let f = fixture_with_lib_config(&[("core.fileMode", "false")]);
     move_notes(&f);
-    drop(held_landing(&f, "drift-write-records"));
+    drop(held_landing(&f, "bringup-files"));
     for file in ["notes.txt", "new.txt"] {
         let path = f.ww_lib.join(file);
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -4557,7 +4557,7 @@ fn index_entry(repo: &Path, path: &str) -> String {
 fn a_hand_add_of_one_file_after_a_refresh_killed_between_its_writes_is_finished_by_the_next_verb() {
     let f = fixture();
     move_changing_two_and_adding_one(&f);
-    drop(held_landing(&f, "drift-write-records"));
+    drop(held_landing(&f, "bringup-files"));
     common::git_in(&f.ww_lib, &["add", "notes.txt"]);
     assert_eq!(
         read(&f.ww_lib.join("spare.txt")).as_deref(),

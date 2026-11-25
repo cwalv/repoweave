@@ -8939,6 +8939,9 @@ pub fn refresh_drift(
     repo: &Path,
     reading: &DriftReading,
 ) -> Result<DriftRefresh, VcsError> {
+    if let Some(finished) = finish_an_interrupted_bring_up(vcs, repo, reading)? {
+        return Ok(finished);
+    }
     let (Some(moved_from), Some(moved_to)) = (&reading.left, &reading.head) else {
         return Ok(DriftRefresh::default());
     };
@@ -8985,6 +8988,13 @@ pub fn refresh_drift(
             ..DriftRefresh::default()
         }),
         Err(VcsError::Refused { refusal, .. }) => Ok(match refusal.why {
+            crate::vcs::Why::EditsHeld(held)
+                if held
+                    .iter()
+                    .all(|h| h.why == crate::vcs::HeldWhy::Unresolved) =>
+            {
+                left_in_place(LeftWhy::Unresolved)
+            }
             crate::vcs::Why::EditsHeld(held) => DriftRefresh {
                 held: held.into_iter().map(|h| h.path).collect(),
                 ..DriftRefresh::default()
@@ -9006,6 +9016,67 @@ pub fn refresh_drift(
         Err(VcsError::UntrackedCollision { .. }) => Ok(left_in_place(LeftWhy::Changed)),
         Err(e) => Err(e),
     }
+}
+
+/// A keyless bring-up a kill or a failed step cut short in `repo` is
+/// finished by the next refresh there, as its own: every path still at the
+/// moved-from tip is written, and one holding anything else is left and
+/// kept in a reported backup.
+fn finish_an_interrupted_bring_up(
+    vcs: &dyn crate::vcs::Vcs,
+    repo: &Path,
+    reading: &DriftReading,
+) -> Result<Option<DriftRefresh>, VcsError> {
+    let checkout = vcs.open(repo)?;
+    let now = checkout.view()?;
+    let Some(interrupted) = &now.interrupted else {
+        return Ok(None);
+    };
+    if interrupted.key.is_some() || interrupted.operation != crate::vcs::Operation::BringUp {
+        return Ok(None);
+    }
+    let recovered = match checkout.recover(&now, crate::vcs::RecoverHow::Resolve) {
+        Ok(recovered) => recovered,
+        Err(VcsError::Refused { .. }) => {
+            return Ok(Some(DriftRefresh {
+                left_in_place: Some(LeftInPlace {
+                    paths: reading.stale_files(),
+                    why: LeftWhy::Changed,
+                }),
+                ..DriftRefresh::default()
+            }))
+        }
+        Err(e) => return Err(e),
+    };
+    let crate::vcs::Recovered::Finished { view, kept, .. } = recovered else {
+        return Ok(Some(DriftRefresh::default()));
+    };
+    for backup in &kept {
+        eprintln!(
+            "rwv: {}: a refresh cut short there is finished; what it found changed is kept as \
+             backup {} (`rwv backup list`)",
+            repo.display(),
+            backup.backup().name
+        );
+    }
+    let moved_to = view.on.commit().cloned();
+    let moved_from = reading.left.clone();
+    Ok(Some(DriftRefresh {
+        refreshed: moved_from
+            .zip(moved_to)
+            .map(|(moved_from, moved_to)| Refreshed {
+                moved_from,
+                moved_to,
+                wrote: reading
+                    .stale_files()
+                    .into_iter()
+                    .chain(reading.stale_records())
+                    .collect::<BTreeSet<String>>()
+                    .into_iter()
+                    .collect(),
+            }),
+        ..DriftRefresh::default()
+    }))
 }
 
 /// Whether something other than a directory stands in place of one of

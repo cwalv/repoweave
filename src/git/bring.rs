@@ -532,11 +532,15 @@ pub(super) fn bring(
         BringTo::Detach { at, .. } => (Operation::Detach, Intent::Detach { at: at.clone() }),
         BringTo::TakeFilesAsEdits => unreachable!("handled above"),
     };
+    let files = match operation {
+        Operation::BringUp => residue_files(dir, &s, &plan.writes)?,
+        _ => Vec::new(),
+    };
     bracket.mark(Marker::new(operation, key.cloned(), start, intent))?;
     match operation {
         Operation::BringUp => {
             crate::test_pause::point("bringup-marked");
-            bring_up_steps(&mut bracket, &s, &t, &plan.writes, 0)?;
+            bring_up_steps(&mut bracket, &s, &t, &plan.writes, &files)?;
         }
         Operation::Advance => {
             crate::test_pause::point("advance-marked");
@@ -622,42 +626,60 @@ fn effect_between(dir: &Path, before: &CheckoutView, after: &CheckoutView) -> Ef
 
 /// U1 to U3 of a bring-up from `phase` on: the files of the planned paths,
 /// their next-commit entries, then the appended standing.
+/// Of a bring-up's `paths`, those whose file still holds the moved-from
+/// tip `s`: the files its first write replaces.
+fn residue_files(dir: &Path, s: &CommitId, paths: &[String]) -> Result<Vec<String>, VcsError> {
+    let standings = path_standings(dir, Some(s))?;
+    Ok(paths
+        .iter()
+        .filter(|p| {
+            standings
+                .iter()
+                .any(|x| &x.path == *p && x.file == Holds::LeftTip)
+        })
+        .cloned()
+        .collect())
+}
+
 fn bring_up_steps(
     bracket: &mut Bracket,
     s: &CommitId,
     t: &CommitId,
     paths: &[String],
-    phase: u8,
+    files: &[String],
 ) -> Result<(), VcsError> {
     let dir = bracket.dir().to_path_buf();
-    let files: Vec<String> = paths
-        .iter()
-        .filter(|p| {
-            path_standings(&dir, Some(s))
-                .ok()
-                .and_then(|all| all.into_iter().find(|x| &x.path == *p))
-                .is_some_and(|x| x.file == Holds::LeftTip)
-        })
-        .cloned()
-        .collect();
-    if phase < 1 {
-        match refresh_paths_if_left(&dir, s, t, &files, RefreshScope::FilesOnly)? {
-            RefreshWrite::Written => {}
-            RefreshWrite::Declined { vcs_said } => {
-                return Err(bracket_failed(bracket, files, vcs_said))
+    let files = files.to_vec();
+    {
+        let declined = match refresh_paths_if_left(&dir, s, t, &files, RefreshScope::FilesOnly)? {
+            RefreshWrite::Written => None,
+            RefreshWrite::Declined { vcs_said } => Some((Why::Moved, vcs_said)),
+            RefreshWrite::Unresolved => Some((
+                Why::EditsHeld(
+                    files
+                        .iter()
+                        .map(|p| Held {
+                            path: p.clone(),
+                            why: HeldWhy::Unresolved,
+                        })
+                        .collect(),
+                ),
+                "unresolved conflicts".to_owned(),
+            )),
+        };
+        if let Some((why, vcs_said)) = declined {
+            let at_t = entries_at(&dir, t.as_str(), &files)?;
+            let wrote_any = files.iter().any(|p| file_holds(&dir, p, at_t.get(p)));
+            if wrote_any {
+                return Err(bracket_failed(bracket, files, vcs_said));
             }
-            RefreshWrite::Unresolved => {
-                return Err(bracket_failed(
-                    bracket,
-                    files,
-                    "unresolved conflicts".into(),
-                ))
-            }
+            bracket.withdraw()?;
+            return Err(refused(&dir, why, None));
         }
         bracket.reached(1)?;
         crate::test_pause::point("bringup-files");
     }
-    if phase < 2 {
+    {
         match refresh_paths_if_left(&dir, s, t, paths, RefreshScope::RecordOnly)? {
             RefreshWrite::Written => {}
             RefreshWrite::Declined { vcs_said } => {
@@ -966,10 +988,24 @@ fn object_of(entry: &str) -> &str {
 /// Whether the file at `path` holds what `entry` records, absent where
 /// `entry` is.
 fn file_holds(dir: &Path, path: &str, entry: Option<&String>) -> bool {
-    match entry {
-        None => std::fs::symlink_metadata(dir.join(path)).is_err(),
-        Some(entry) => super::files_holding(dir, &[(path, object_of(entry))]).contains(path),
+    let on_disk = std::fs::symlink_metadata(dir.join(path));
+    let Some(entry) = entry else {
+        return on_disk.is_err();
+    };
+    let Ok(meta) = on_disk else {
+        return false;
+    };
+    if entry.starts_with("120000 ") && meta.is_symlink() {
+        let Ok(target) = std::fs::read_link(dir.join(path)) else {
+            return false;
+        };
+        return GitVcs::run_bytes_in(&["cat-file", "blob", object_of(entry)], dir, &[], &[])
+            .is_ok_and(|recorded| recorded == target.as_os_str().as_encoded_bytes());
     }
+    if entry.starts_with("160000 ") {
+        return meta.is_dir();
+    }
+    meta.is_file() && super::files_holding(dir, &[(path, object_of(entry))]).contains(path)
 }
 
 /// Write `rev`'s entry, or its absence, as each of `paths`' file and
