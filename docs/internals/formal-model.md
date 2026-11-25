@@ -91,10 +91,13 @@ explorer's program counters run exactly the steps of its tables.
 
 Each explorer maps its program counter to its table's step by an exhaustive
 `match` with no wildcard arm, so a step added to the model has to be named.
-The code's own types are bound to the model's the same way: a function in
-`model_link_test.rs` matches each variant of a code enum to a model variant
-with no wildcard arm, and one in the other direction, so a variant added on
-either side fails to compile until it is mapped.
+The code's own types are bound to the model's the same way: a test module
+beside the code's type (`model_link` in `src/git/carry_plan.rs`, for the
+carry's write-rule standings and rules) matches each code variant to a model
+variant with no wildcard arm, and each model variant back, so a variant
+added on either side fails to compile until it is mapped. The module sits
+beside the type because the code's types are private to the crate, and a
+unit test sees them where `tests/` does not.
 
 ## Running it
 

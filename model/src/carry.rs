@@ -253,36 +253,36 @@ fn make_plan(s: &S, o: Commit, n: Commit) -> Plan {
 }
 
 #[derive(PartialEq, Clone, Copy, Debug)]
-enum Class {
+pub enum Standing {
     Input,
     Target,
     Changed,
 }
 
-fn file_class(pl: &Plan, p: usize, f: &C) -> Class {
+fn file_class(pl: &Plan, p: usize, f: &C) -> Standing {
     if *f == pl.tw[p] {
-        Class::Input
+        Standing::Input
     } else if *f == pl.ft[p] {
-        Class::Target
+        Standing::Target
     } else {
-        Class::Changed
+        Standing::Changed
     }
 }
 
-fn index_class(pl: &Plan, p: usize, ix: &Idx) -> Class {
+fn index_class(pl: &Plan, p: usize, ix: &Idx) -> Standing {
     if *ix == Idx::Stage0(pl.ti[p].clone()) {
-        Class::Input
+        Standing::Input
     } else if *ix == pl.it[p] {
-        Class::Target
+        Standing::Target
     } else if matches!(pl.ft[p], C::Markers(_)) && *ix == Idx::Stage0(pl.ft[p].clone()) {
-        Class::Input
+        Standing::Input
     } else {
-        Class::Changed
+        Standing::Changed
     }
 }
 
 #[derive(PartialEq, Clone, Copy, Debug)]
-enum Rule {
+pub enum Rule {
     Unplanned,
     WriteAtInput,
     Resolved,
@@ -295,11 +295,11 @@ fn rule(pl: &Plan, s: &S, p: usize) -> Rule {
     }
     let fc = file_class(pl, p, &s.f[p]);
     let ic = index_class(pl, p, &s.ix[p]);
-    if fc != Class::Changed && ic != Class::Changed {
+    if fc != Standing::Changed && ic != Standing::Changed {
         return Rule::WriteAtInput;
     }
     if matches!(pl.it[p], Idx::Unmerged(..))
-        && fc != Class::Input
+        && fc != Standing::Input
         && s.ix[p] == Idx::Stage0(s.f[p].clone())
         && s.f[p] != pl.ft[p]
     {
@@ -309,7 +309,7 @@ fn rule(pl: &Plan, s: &S, p: usize) -> Rule {
 }
 
 fn stopped_carry_stages(pl: &Plan, s: &S, p: usize) -> Idx {
-    let only_index = file_class(pl, p, &s.f[p]) != Class::Changed;
+    let only_index = file_class(pl, p, &s.f[p]) != Standing::Changed;
     let stage1 = if only_index {
         pl.ti[p].clone()
     } else {
@@ -327,7 +327,7 @@ fn stopped_carry_stages(pl: &Plan, s: &S, p: usize) -> Idx {
 
 fn file_write_due(pl: &Plan, s: &S, p: usize) -> bool {
     rule(pl, s, p) == Rule::WriteAtInput
-        && file_class(pl, p, &s.f[p]) == Class::Input
+        && file_class(pl, p, &s.f[p]) == Standing::Input
         && pl.ft[p] != s.f[p]
 }
 
@@ -335,8 +335,8 @@ fn all_at_target(pl: &Plan, s: &S) -> bool {
     (0..P).all(|p| match rule(pl, s, p) {
         Rule::Unplanned | Rule::Resolved => true,
         Rule::WriteAtInput => {
-            (file_class(pl, p, &s.f[p]) != Class::Input || pl.ft[p] == pl.tw[p])
-                && (index_class(pl, p, &s.ix[p]) != Class::Input
+            (file_class(pl, p, &s.f[p]) != Standing::Input || pl.ft[p] == pl.tw[p])
+                && (index_class(pl, p, &s.ix[p]) != Standing::Input
                     || Idx::Stage0(pl.ti[p].clone()) == pl.it[p])
         }
         Rule::StoppedCarryConflict => s.ix[p] == stopped_carry_stages(pl, s, p),
@@ -765,7 +765,7 @@ fn step(s: &mut S, cfg: &Cfg) -> String {
             for (p, r) in rules.iter().enumerate() {
                 match r {
                     Rule::WriteAtInput => {
-                        if index_class(&pl, p, &s.ix[p]) == Class::Input {
+                        if index_class(&pl, p, &s.ix[p]) == Standing::Input {
                             s.ix[p] = pl.it[p].clone();
                             s.rwv_wrote |= index_bit(p);
                         }

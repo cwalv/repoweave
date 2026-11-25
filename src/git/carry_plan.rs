@@ -2649,3 +2649,64 @@ mod tests {
         assert!(!tree.contains_key("ignored"));
     }
 }
+
+#[cfg(test)]
+mod model_link {
+    use super::{Rule, Standing};
+    use rwv_model::carry as model;
+
+    fn model_standing(s: Standing) -> model::Standing {
+        match s {
+            Standing::AtInput => model::Standing::Input,
+            Standing::AtTarget => model::Standing::Target,
+            Standing::Changed => model::Standing::Changed,
+        }
+    }
+
+    fn code_standing(s: model::Standing) -> Standing {
+        match s {
+            model::Standing::Input => Standing::AtInput,
+            model::Standing::Target => Standing::AtTarget,
+            model::Standing::Changed => Standing::Changed,
+        }
+    }
+
+    fn model_rule(r: &Rule) -> model::Rule {
+        match r {
+            Rule::Write => model::Rule::WriteAtInput,
+            Rule::Resolved => model::Rule::Resolved,
+            Rule::ChangedAfterStop { .. } => model::Rule::StoppedCarryConflict,
+        }
+    }
+
+    /// The model also classifies a path the carry does not plan, which the
+    /// code never classifies.
+    fn code_rule(r: model::Rule) -> Option<Rule> {
+        match r {
+            model::Rule::Unplanned => None,
+            model::Rule::WriteAtInput => Some(Rule::Write),
+            model::Rule::Resolved => Some(Rule::Resolved),
+            model::Rule::StoppedCarryConflict => Some(Rule::ChangedAfterStop {
+                before: None,
+                carried: None,
+                standing: None,
+            }),
+        }
+    }
+
+    #[test]
+    fn the_write_rules_classes_and_rules_map_one_to_one_onto_the_models() {
+        for s in [Standing::AtInput, Standing::AtTarget, Standing::Changed] {
+            assert_eq!(code_standing(model_standing(s)), s);
+        }
+        for r in [
+            model::Rule::WriteAtInput,
+            model::Rule::Resolved,
+            model::Rule::StoppedCarryConflict,
+        ] {
+            let code = code_rule(r).expect("a planned path's rule");
+            assert_eq!(model_rule(&code), r);
+        }
+        assert_eq!(code_rule(model::Rule::Unplanned), None);
+    }
+}
