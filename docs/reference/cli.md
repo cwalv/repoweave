@@ -624,13 +624,31 @@ Refuses as `no-op-recorded` if no operation is in progress. An op record this rw
 
 ### `rwv backup`
 
-List, drop or prune the backups rwv keeps. A **backup** is a ref an rwv verb makes before any step that would leave a commit or an uncommitted edit unpreserved: `rwv workweave delete --discard-unlanded` and `--discard-uncommitted`, and `rwv branch delete --discard-unlanded`, make one first, `rwv abort` keeps the tip it resets a branch from and the working copy it discards in one slot per branch and per checkout (`<branch>/aborted`, `<branch>/aborted-working-copy`), which the next abort overwrites, and `rwv doctor --fix` turns a savepoint no operation owns any more into one. A backup is named `<branch>/<id>`, `<branch>` being the branch it backs up (`HEAD` for a detached HEAD), and stays until it is dropped. Each subcommand acts on the repos of the active project, its project repo (`projects/<name>`) and its members, and takes `--project <name>` to act on another project's (does not change `.rwv-active`). `drop` and `prune` refuse while an operation is in progress; `list` does not.
+List, show, restore, drop or prune the backups rwv keeps. A **backup** is a ref an rwv verb makes before any step that would leave a commit or an uncommitted edit unpreserved: `rwv workweave delete --discard-unlanded` and `--discard-uncommitted`, and `rwv branch delete --discard-unlanded`, make one first, `rwv abort` keeps the tip it resets a branch from and the working copy it discards in one slot per branch and per checkout (`<branch>/aborted`, `<branch>/aborted-working-copy`), which the next abort overwrites, and `rwv doctor --fix` turns a savepoint no operation owns any more into one. A backup of edits holds the whole state of the checkout: every file, untracked ones included and ignored ones not, and every version recorded for the next commit, conflicts and intent-to-add entries included. A backup is named `<branch>/<id>`, `<branch>` being the branch it backs up (`HEAD` for a detached HEAD), and stays until it is dropped. Each subcommand acts on the repos of the active project, its project repo (`projects/<name>`) and its members, and takes `--project <name>` to act on another project's (does not change `.rwv-active`). `drop` and `prune` refuse while an operation is in progress; `list` does not.
 
 ### `rwv backup list [--json]`
 
 List each repo's backups, one line each: the name, the commit it holds, its mark where it has one (`[rebased]`, `[superseded]`, and `[aborted]` or `[aborted-working-copy]` for abort's slots), and `[redundant]` where a branch or remote-tracking branch reaches everything it holds. Under each, the commits no branch reaches, newest first (20 at most in text; `--json` carries them all). A repo with no backup is left out. The repos are the project repo and the members `rwv.toml` declares; while a merge or replay has left `rwv.toml` unmerged, the members its checked-out commit declares. Reads refs as last fetched and contacts no remote.
 
-`--json` emits the envelope `{"$schema": "...", "repos": [...]}`. Each repo record has `path` (as `rwv backup drop` names the repo) and `backups`; each backup has `name`, `tip`, `mark` (`rebased`, `superseded`, `aborted` or `aborted-working-copy`, absent otherwise), `redundant` and `held` (`sha`, `short`, `subject`). See [JSON envelope convention](#--json-envelope-convention).
+`--json` emits the envelope `{"$schema": "...", "repos": [...]}`. Each repo record has `path` (as `rwv backup drop` names the repo) and `backups`; each backup has `name`, `tip`, `mark` (`rebased`, `superseded`, `set-aside`, `kept-before-restore`, `aborted` or `aborted-working-copy`, absent otherwise), `redundant` and `held` (`sha`, `short`, `subject`). See [JSON envelope convention](#--json-envelope-convention).
+
+`--project <name>` acts on that project instead of the active one.
+
+### `rwv backup show <repo> <name>`
+### `rwv backup show <repo> <name> [--next-commit | --carried] -- <path>`
+
+Without a path, list the paths backup `<name>` holds that differ from what stands in this workspace's checkout of `<repo>`, each with how: the file differs, the next-commit version differs, both, absent here, or absent in the backup. With a path (relative to the repo's top), print one version of it as this checkout would write it: the file, the version recorded for the next commit with `--next-commit`, or a carry's planned result with `--carried` (a carry's backup only). A backup holding the path as absent says so and prints nothing. Writes nothing.
+
+### `rwv backup restore <repo> <name> [--next-commit] [--merge] [--resolve] [-- <paths>...]`
+### `rwv backup restore <repo> <name> --whole`
+
+Put back versions backup `<name>` holds in this workspace's checkout of `<repo>`. It first keeps what stands as a new backup (`kept-before-restore`), which it names, then writes. Without `--next-commit` it writes each file and leaves the next-commit record alone; with it, the next-commit versions, leaving the files. Without paths, every path whose version the backup holds and that differs, and every tracked path the backup holds as absent; never a file the backup knows nothing about. `--merge` merges each version onto what stands, with the commit the backup's files stood on as the base, and leaves a conflict as a conflict.
+
+A path that changed after the restore kept what stood, by an edit or a version recorded for the next commit while it ran, is left and named, never overwritten; so is a file the VCS does not compare with its entry. A path that stands conflicted is refused unless named with `--resolve` (a merge restores it only once it is resolved). Refused while an operation of the VCS's own is stopped in the checkout, or one of rwv's is cut short there.
+
+`--whole` puts back every file and next-commit version, removes every next-commit entry the backup lacks, and stands the checkout detached at the commit its files stood on. A backup taken on a branch leaves the checkout set back from that branch, which `rwv status` reports; one taken detached leaves a plain detached checkout. `--whole` of the backup a cut-short or stopped operation keeps is the way to walk away from it, in any of its states. While a stop that waits stands, `--whole` of another backup is refused.
+
+A restore killed part-way reads as cut short, and the same `rwv backup restore` run again finishes it; meanwhile its backups are not dropped.
 
 `--project <name>` acts on that project instead of the active one.
 
@@ -639,13 +657,15 @@ List each repo's backups, one line each: the name, the commit it holds, its mark
 
 Drop the named backups of one repo, or with `--all` every backup of that repo, printing each tip as it goes. A bare `rwv backup drop <repo>` names neither and is a usage error that drops nothing; `--all` with names is one too. `<repo>` is the workspace-relative path of a member, or `projects/<name>` for the project repo; no form drops across repos. A name `rwv backup list` does not show is reported and skipped, so a drop interrupted partway is finished by running it again.
 
+Refused, dropping nothing, for a backup a checkout's cut-short or stopped operation names: the refusal names the checkout and the step that frees it. A backup that is the only home of versions rwv kept for you (edits set aside, a carry's kept versions) drops only under `--dropping-kept-versions`.
+
 Refused under the **pin rule** (`pin` `would be unreachable`) when it would leave a commit some project's live lock pins reached by no branch, remote-tracking branch or backup. A pin is live in every project of the weave, not only the active one: it is the commit a member's pin names in the `rwv.lock` at the tip of any local or remote-tracking branch of any project's repo. The refusal names the commits and the locks, and nothing is dropped. Dropping a backup that holds commits nothing else reaches loses them; the drop prints what it dropped, and that is the whole record.
 
 `--project <name>` acts on that project instead of the active one.
 
 ### `rwv backup prune`
 
-Fetch every remote of every repo of the project with pruning, then drop each backup a branch or remote-tracking branch reaches in full (`[redundant]` in the list), abort's slots among them. A remote that cannot be fetched is named and its remote-tracking branches are not counted, so a backup is dropped only on what a confirmed fetch or a local branch vouches for. Obeys the pin rule as `drop` does. Prints `nothing to prune` when no backup is redundant. A backup holding commits no branch reaches is never pruned; only `drop` removes it.
+Fetch every remote of every repo of the project with pruning, then drop each backup a branch or remote-tracking branch reaches in full (`[redundant]` in the list), abort's slots among them. A remote that cannot be fetched is named and its remote-tracking branches are not counted, so a backup is dropped only on what a confirmed fetch or a local branch vouches for. Obeys the pin rule as `drop` does. Prints `nothing to prune` when no backup is redundant. A backup holding commits no branch reaches is never pruned; only `drop` removes it. Nor is a backup a checkout's operation names, or one that is the only home of versions rwv kept for you: each is listed as kept, with why.
 
 `--project <name>` acts on that project instead of the active one.
 
