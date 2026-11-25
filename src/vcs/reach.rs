@@ -512,6 +512,16 @@ mod tests {
             held[0].to_string(),
             format!("the checked-out commit {}", alone.short())
         );
+
+        git(&dir, &["branch", "kept"]);
+        assert_eq!(
+            held_by_no_remote(&store).unwrap(),
+            [HeldAlone {
+                kind: HeldKind::Branch,
+                name: "kept".to_owned(),
+            }],
+            "a checkout at a held branch's tip is not named again"
+        );
     }
 
     #[test]
