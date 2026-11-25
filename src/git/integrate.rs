@@ -427,9 +427,20 @@ fn conclude_step(
         Some(b) => now.on.branch() == Some(b),
         None => matches!(now.on, On::Detached { .. }),
     };
-    if !ok && tip.as_ref() == Some(&state.start) {
+    if !ok && on_it && tip.as_ref() == Some(&state.start) {
         remove_state(dir, at.private_dir)?;
-        return Err(bracket.failed(Vec::new(), said));
+        let mut bracket = bracket;
+        bracket.withdraw()?;
+        return Err(VcsError::CommandFailed {
+            args: vec![match state.operation {
+                Operation::Replay => "rebase",
+                Operation::Merge => "merge",
+                _ => "cherry-pick",
+            }
+            .to_owned()],
+            repo: dir.to_path_buf(),
+            stderr: said,
+        });
     }
     let Some(tip) = tip.filter(|_| on_it) else {
         let now = at.view()?;
@@ -723,7 +734,9 @@ fn continue_command(at: At<'_>, state: &State) -> Result<GitCommand, VcsError> {
         Operation::Merge => {
             command.args(["merge", "--continue"]);
         }
-        _ if GitVcs::index_matches_head(at.dir)? => {
+        _ if at.private_dir.join("CHERRY_PICK_HEAD").exists()
+            && GitVcs::index_matches_head(at.dir)? =>
+        {
             command.args(["cherry-pick", "--skip"]);
         }
         _ => {
@@ -1712,6 +1725,230 @@ mod tests {
                 .success()
         });
         assert!(holds_typed, "kept {kept:?}; restored {:?}", restored.lines);
+    }
+
+    /// `how` stopped under an op's savepoint, then `by_hand`, then that op's
+    /// abort: the plan's one line, the branch's start, and, once restored,
+    /// whether a backup holds `f` as typed.
+    fn abort_at_an_own_stop(
+        d: &Path,
+        branch: &str,
+        how: impl FnOnce(&Path, RecordKey) -> Integration,
+        by_hand: impl FnOnce(&Path),
+    ) -> (crate::vcs::RestoreLine, CommitId, bool) {
+        let c = open(d);
+        let op = crate::op_state::OpId::new_now();
+        let sp = crate::op_state::SavepointKey::Op(op.clone());
+        let k = RecordKey::Op { op, n: 1 };
+        c.store()
+            .file_savepoints(
+                &sp,
+                &[crate::vcs::SavepointFiling::Checkout {
+                    dir: d.to_path_buf(),
+                }],
+            )
+            .unwrap();
+        let start = id(d, branch);
+        let seen = c.view().unwrap();
+        c.integrate(&seen, how(d, k.clone())).unwrap();
+        by_hand(d);
+        let seen = c.view().unwrap();
+        let plan = c
+            .store()
+            .plan_restore(
+                &sp,
+                vec![crate::vcs::RestoreTarget {
+                    what: crate::vcs::RestoreWhat::Checkout {
+                        checkout: c.clone(),
+                        seen: Box::new(seen),
+                    },
+                    wrote: Vec::new(),
+                    own_stop: Some(k),
+                }],
+            )
+            .unwrap();
+        let line = plan.lines[0].1.clone();
+        c.store()
+            .restore(plan, &crate::vcs::RestoreConsent::default())
+            .unwrap();
+        let kept = git(
+            d,
+            &["for-each-ref", "--format=%(objectname)", "refs/rwv/backup/"],
+        );
+        let typed = kept.lines().any(|b| {
+            Command::new("git")
+                .args(["log", "--format=%H", b])
+                .current_dir(d)
+                .output()
+                .unwrap()
+                .stdout
+                .split(|c| *c == b'\n')
+                .filter(|l| !l.is_empty())
+                .any(|commit| {
+                    Command::new("git")
+                        .args(["show", &format!("{}:f", String::from_utf8_lossy(commit))])
+                        .current_dir(d)
+                        .output()
+                        .is_ok_and(|o| o.stdout == b"typed\n")
+                })
+        });
+        (line, start, typed)
+    }
+
+    fn replay(d: &Path, key: RecordKey) -> Integration {
+        Integration::Replay {
+            onto: id(d, "main"),
+            from: id(d, "main~1"),
+            derived: DerivedContentPolicy::keep_target_side(),
+            key,
+        }
+    }
+
+    fn type_f(d: &Path, commit: &[&str]) {
+        std::fs::write(d.join("f"), "typed\n").unwrap();
+        git(d, &["add", "f"]);
+        git(d, commit);
+    }
+
+    #[test]
+    fn abort_at_an_own_stop_keeps_and_resets_a_commit_typed_there() {
+        let (t, _) = fixture(true);
+        let d = t.path();
+        let (line, start, typed) = abort_at_an_own_stop(d, "topic", replay, |d| {
+            type_f(d, &["commit", "-q", "-m", "typed at the stop"])
+        });
+        assert!(
+            matches!(line, crate::vcs::RestoreLine::Cancel { .. }),
+            "{line:?}"
+        );
+        assert_eq!(id(d, "HEAD"), start);
+        assert_eq!(id(d, "topic"), start);
+        assert!(typed, "the commit typed at the stop is kept");
+    }
+
+    #[test]
+    fn abort_at_an_own_stop_keeps_and_resets_an_amend_made_there() {
+        let (t, _) = fixture(true);
+        let d = t.path();
+        let (line, start, typed) = abort_at_an_own_stop(d, "topic", replay, |d| {
+            type_f(d, &["commit", "-q", "--amend", "--no-edit"])
+        });
+        assert!(
+            matches!(line, crate::vcs::RestoreLine::Cancel { .. }),
+            "{line:?}"
+        );
+        assert_eq!(id(d, "topic"), start);
+        assert!(typed, "the amend made at the stop is kept");
+    }
+
+    #[test]
+    fn abort_at_an_own_stop_keeps_and_resets_a_copy_typed_there() {
+        let (t, _) = fixture(true);
+        let d = t.path();
+        let (t1, t2) = (id(d, "topic~1"), id(d, "topic"));
+        git(d, &["switch", "-q", "main"]);
+        let copy = |_: &Path, key| Integration::Copy {
+            commits: vec![t1, t2],
+            mainline: None,
+            conclude: Conclude::ByVcs,
+            key,
+        };
+        let (line, start, typed) = abort_at_an_own_stop(d, "main", copy, |d| {
+            type_f(d, &["commit", "-q", "-m", "typed at the stop"])
+        });
+        assert!(
+            matches!(line, crate::vcs::RestoreLine::Cancel { .. }),
+            "{line:?}"
+        );
+        assert_eq!(id(d, "main"), start);
+        assert!(typed, "the commit typed at the stop is kept");
+    }
+
+    #[test]
+    fn abort_leaves_a_commit_made_after_the_integration_ended_as_foreign() {
+        let (t, _) = fixture(false);
+        let d = t.path();
+        let (line, _, _) = abort_at_an_own_stop(d, "topic", replay, |d| {
+            type_f(d, &["commit", "-q", "-m", "typed after"])
+        });
+        assert!(
+            matches!(line, crate::vcs::RestoreLine::Foreign { .. }),
+            "{line:?}"
+        );
+        assert_eq!(git(d, &["show", "topic:f"]), "typed");
+    }
+
+    #[test]
+    fn resume_takes_a_commit_the_operator_made_at_the_replays_stop() {
+        let (t, _) = fixture(true);
+        let d = t.path();
+        let c = open(d);
+        let k = key(1);
+        let stopped = c
+            .integrate(&c.view().unwrap(), replay(d, k.clone()))
+            .unwrap();
+        assert!(matches!(stopped, Integrated::Stopped { .. }), "{stopped:?}");
+        type_f(d, &["commit", "-q", "-m", "typed at the stop"]);
+        let hand = id(d, "HEAD");
+        let resumed = c.resume(&c.view().unwrap()).unwrap();
+        assert!(
+            matches!(resumed, Resumed::Integration(Integrated::Done { .. })),
+            "{resumed:?}"
+        );
+        assert!(git(d, &["log", "--format=%H", "topic"]).contains(hand.as_str()));
+    }
+
+    #[test]
+    fn resume_takes_a_commit_the_operator_made_at_the_copys_stop() {
+        let (t, _) = fixture(true);
+        let d = t.path();
+        let (t1, t2) = (id(d, "topic~1"), id(d, "topic"));
+        git(d, &["switch", "-q", "main"]);
+        let c = open(d);
+        let k = key(1);
+        let how = Integration::Copy {
+            commits: vec![t1, t2],
+            mainline: None,
+            conclude: Conclude::ByVcs,
+            key: k.clone(),
+        };
+        let stopped = c.integrate(&c.view().unwrap(), how).unwrap();
+        assert!(matches!(stopped, Integrated::Stopped { .. }), "{stopped:?}");
+        type_f(d, &["commit", "-q", "-m", "typed at the stop"]);
+        let hand = id(d, "HEAD");
+        let resumed = c.resume(&c.view().unwrap()).unwrap();
+        assert!(
+            matches!(resumed, Resumed::Integration(Integrated::Done { .. })),
+            "{resumed:?}"
+        );
+        assert_eq!(id(d, "main~1"), hand);
+    }
+
+    #[test]
+    fn a_replay_git_refuses_to_start_withdraws_its_marker_and_leaves_the_branch() {
+        let (t, _) = fixture(false);
+        let d = t.path();
+        let hooks = git(d, &["rev-parse", "--git-path", "hooks"]);
+        let hook = d.join(hooks).join("pre-rebase");
+        std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+        #[cfg(unix)]
+        std::fs::set_permissions(
+            &hook,
+            <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o755),
+        )
+        .unwrap();
+        let start = id(d, "topic");
+        let c = open(d);
+        let refused = c.integrate(&c.view().unwrap(), replay(d, key(1)));
+        assert!(
+            matches!(refused, Err(VcsError::CommandFailed { .. })),
+            "{refused:?}"
+        );
+        let now = c.view().unwrap();
+        assert!(now.interrupted.is_none(), "{now:?}");
+        assert!(now.stopped.is_none(), "{now:?}");
+        assert_eq!(now.on.branch().map(|b| b.as_str()), Some("topic"));
+        assert_eq!(id(d, "topic"), start);
     }
 
     #[test]

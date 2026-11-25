@@ -270,7 +270,25 @@ pub(super) fn marker(private_dir: &Path) -> Option<StoppedKind> {
     } else if has("BISECT_LOG") {
         Some(StoppedKind::Search)
     } else {
-        None
+        sequenced(private_dir)
+    }
+}
+
+/// A cherry-pick or revert of several commits whose stop the operator
+/// committed: git keeps its sequence, and the operation stands until it is
+/// continued or cancelled.
+fn sequenced(private_dir: &Path) -> Option<StoppedKind> {
+    let todo = std::fs::read_to_string(private_dir.join("sequencer").join("todo")).ok()?;
+    let command = todo
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty() && !line.starts_with('#'))?
+        .split_whitespace()
+        .next()?;
+    match command {
+        "pick" | "p" => Some(StoppedKind::Copy),
+        "revert" | "r" => Some(StoppedKind::Undo),
+        _ => None,
     }
 }
 

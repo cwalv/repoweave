@@ -408,6 +408,15 @@ fn steps(
                     });
                 }
             }
+            if let (Some(lands_at), Some(head)) = (&lands_at, head_of(dir)) {
+                if head != *lands_at {
+                    let back = CheckoutRestorePlan::Reset {
+                        from: head,
+                        savepoint: lands_at.clone(),
+                    };
+                    steps(dir, bracket, key, &back, kept)?;
+                }
+            }
             crate::test_pause::point("restore-files");
             let then = steps(dir, bracket, key, then, kept)?;
             Ok(VerifiedRestoreOutcome::Canceled {
