@@ -614,6 +614,49 @@ const ALLOWLIST: &[Allowed] = &[
 
 
     Allowed {
+        file: "git/carry_plan/write.rs",
+        pattern: "\"read-tree\", \"-m\"",
+        count: 1,
+        callers: &[],
+        justification: "write_files: the carry's file writes, `read-tree -m -u` \
+            on a private index from the snapshot of the files to the planned \
+            files. git compares every file it writes with the snapshot first \
+            and refuses the whole write where one changed; a finish builds \
+            both trees with every file not at its input as it stands, so only \
+            files still holding what the backup K keeps are written.",
+    },
+    Allowed {
+        file: "git/carry_plan/write.rs",
+        pattern: "\"update-ref\"",
+        count: 2,
+        callers: &[],
+        justification: "(1) keep_backup: drops the carry backup ref it just \
+            created, by its old value, when an object the backup names was \
+            pruned before the ref anchored it; the planning starts over. \
+            (2) set_head: HEAD detached with --no-deref at the commit the \
+            files hold (set back) or at the tip they were carried onto; no \
+            branch moves, and the marker names the carry before it runs.",
+    },
+    Allowed {
+        file: "git/carry_plan/write.rs",
+        pattern: "remove_dir_all",
+        count: 2,
+        callers: &[],
+        justification: "The carry's own scratch directory in the checkout's \
+            git dir, which only rwv writes: removed by a fresh run before it \
+            starts and by the call's last step.",
+    },
+    Allowed {
+        file: "git/carry_plan/write.rs",
+        pattern: "remove_file",
+        count: 2,
+        callers: &[],
+        justification: "(1) the test-only smudge filter's counter file. \
+            (2) IndexLock's drop: the `index.lock` the carry itself created \
+            exclusively and has not renamed over the index, after a step \
+            between them failed.",
+    },
+    Allowed {
         file: "git/backup.rs",
         pattern: "\"update-ref\"",
         count: 3,
