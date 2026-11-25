@@ -394,6 +394,12 @@ fn backup_corpus() -> Vec<(&'static str, Value)> {
                                 Some(BackupMark::AbortedWorkingCopy),
                                 false,
                             ),
+                            backup(
+                                "proj--anon/set-aside-333333333333",
+                                '3',
+                                Some(BackupMark::SetAside),
+                                false,
+                            ),
                         ],
                     },
                     RepoBackupsOutput {
@@ -1250,6 +1256,10 @@ fn status_backups() -> Vec<repoweave::backup::RepoBackupsOutput> {
             backup(
                 "main/aborted-working-copy",
                 Some(repoweave::vcs::BackupMark::AbortedWorkingCopy),
+            ),
+            backup(
+                "main/set-aside-333333333333",
+                Some(repoweave::vcs::BackupMark::SetAside),
             ),
         ],
     }]

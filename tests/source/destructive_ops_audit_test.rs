@@ -542,6 +542,50 @@ const ALLOWLIST: &[Allowed] = &[
             are stale.",
     },
     Allowed {
+        file: "git/bring.rs",
+        pattern: "\"read-tree\", \"-m\"",
+        count: 1,
+        callers: &[],
+        justification: "set_aside_steps' move: the checking two-way merge \
+            `read-tree -m -u <files_at> <tip>` on the checkout's own index, \
+            under the checkout's hold and marker, after the set-aside paths \
+            were kept in a whole-state backup and taken out. git refuses, \
+            writing nothing, where any file differs from its entry on a path \
+            the move changes, so an edit made after the backup is never \
+            overwritten; no --reset.",
+    },
+    Allowed {
+        file: "git/bring.rs",
+        pattern: "\"update-ref\"",
+        count: 7,
+        callers: &[],
+        justification: "(1) append_standing and (2) take_files_as_edits: a \
+            HEAD reflog entry by a compare-and-swap whose old and new values \
+            are both the tip, so it moves no ref and fails where HEAD names \
+            anything else. (3) resolve_move's advance: moves the branch \
+            from the start the marker recorded to the target it intended, by \
+            compare-and-swap, only after recover found HEAD at that start. \
+            (4) resolve_move's switch: creates the target branch where \
+            absent, refusing an existing one (empty old value). (5) \
+            resolve_move's detach: points HEAD, with --no-deref, at the \
+            commit the marker intended, after recover found HEAD at the \
+            marker's start. (6) write_record: creates the op-keyed record \
+            under refs/rwv/records. (7) release: deletes it once its \
+            operation has read it.",
+    },
+    Allowed {
+        file: "git/bring.rs",
+        pattern: "remove_file",
+        count: 1,
+        callers: &[],
+        justification: "write_paths_from: removes the file of a path whose \
+            entry the commit it writes from lacks, only for paths the caller \
+            classified as holding the start's content (a recover's finish, \
+            a set-aside's take-out of a path that still holds what the \
+            whole-state backup recorded); any other file is left and kept \
+            in a reported backup.",
+    },
+    Allowed {
         file: "git/carry_edits.rs",
         pattern: "\"update-ref\"",
         count: 1,
