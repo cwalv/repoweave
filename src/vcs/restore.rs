@@ -26,7 +26,7 @@ pub struct RestoreTarget {
 pub enum RestoreWhat {
     Checkout {
         checkout: Checkout,
-        seen: CheckoutView,
+        seen: Box<CheckoutView>,
     },
     Branch(RawRefName),
 }

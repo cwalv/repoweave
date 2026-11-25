@@ -149,7 +149,10 @@ pub enum CommitWhat {
 
 #[derive(Debug, Clone)]
 pub struct Committed {
-    pub id: CommitId,
+    /// The commit made; `None` only where `CommitWhat::Composed` concluded
+    /// a copy that held no change: no commit is made and the record reads
+    /// the copy as dropped.
+    pub id: Option<CommitId>,
     pub view: CheckoutView,
     pub effect: Effect,
 }

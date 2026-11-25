@@ -2520,8 +2520,9 @@ impl GitVcs {
 }
 
 impl GitVcs {
-    /// The derived paths `base..source` changed that `landed` does not
-    /// reproduce: what a replay resolved to the target side.
+    /// The derived paths the trees of `base` and `source` differ on that
+    /// `landed` does not reproduce: what a replay of `base..source` resolved
+    /// to the target side.
     fn dropped_derived(
         repo: &Path,
         base: &CommitId,
@@ -3206,7 +3207,16 @@ impl Vcs for GitVcs {
         source: &ResolvedRevisionId,
         landed: &ResolvedRevisionId,
     ) -> Result<Vec<String>, VcsError> {
-        Self::dropped_derived(repo, base.id(), source.id(), landed.id())
+        let fork = Self::run_trimmed(
+            ["merge-base", base.id().as_str(), source.id().as_str()],
+            repo,
+        )
+        .ok()
+        .and_then(|id| CommitId::parse(&id).ok());
+        match fork {
+            Some(fork) => Self::dropped_derived(repo, &fork, source.id(), landed.id()),
+            None => Ok(Vec::new()),
+        }
     }
 
     fn lock_driver_setup(&self, repo: &Path) -> Result<LockDriverSetup, VcsError> {

@@ -1491,7 +1491,11 @@ pub(super) fn commit(
     bracket.unmark()?;
     let view = at.view()?;
     let effect = effect_between(at.dir, seen, &view);
-    Ok(Committed { id, view, effect })
+    Ok(Committed {
+        id: Some(id),
+        view,
+        effect,
+    })
 }
 
 pub(super) fn recover(
@@ -2144,6 +2148,18 @@ fn write_stored(
     let commit = GitVcs::run_trimmed(args, dir)?;
     GitVcs::run(["update-ref", &name, &commit], dir)?;
     Ok(())
+}
+
+pub(super) fn common_dir_of(dir: &Path) -> Result<std::path::PathBuf, VcsError> {
+    Ok(crate::path_spelling::printed_path(GitVcs::run_trimmed(
+        ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        dir,
+    )?))
+}
+
+/// The view of the checkout at `dir`, read through its handle.
+pub(super) fn view_of(dir: &Path) -> Result<CheckoutView, VcsError> {
+    super::handle::open(dir)?.view()
 }
 
 pub(super) fn private_dir_of(dir: &Path) -> Result<std::path::PathBuf, VcsError> {

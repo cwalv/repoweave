@@ -294,6 +294,9 @@ pub(super) fn integrate(
         Integration::Copy {
             commits, mainline, ..
         } => {
+            if state.conclude == Conclude::ByCore {
+                command.args(super::lock_driver_held_args());
+            }
             command.args(["cherry-pick", "-x", "--allow-empty-message"]);
             if state.conclude == Conclude::ByCore {
                 command.args(["--no-commit"]);
@@ -315,6 +318,11 @@ pub(super) fn integrate(
     let said = String::from_utf8_lossy(&out.stderr).into_owned();
     if out.status.code().is_none() {
         return Err(bracket.failed(Vec::new(), said));
+    }
+    if let (Integration::Copy { commits, .. }, Conclude::ByCore) = (&how, state.conclude) {
+        if let Some(last) = commits.last() {
+            GitVcs::run(["update-ref", "CHERRY_PICK_HEAD", last.as_str()], dir)?;
+        }
     }
     conclude_step(at, bracket, seen, state, out.status.success(), said)
 }
@@ -633,8 +641,8 @@ pub(super) fn resume(at: At<'_>, seen: &CheckoutView) -> Result<Resumed, VcsErro
     if stopped.kind == StoppedKind::Carry {
         return Err(refused(dir, Why::Unsupported, Some(seen.clone())));
     }
-    let Some(state) = read_state(at.private_dir)?
-        .filter(|s| stopped_kind(s.operation) == stopped.kind && s.conclude == Conclude::ByVcs)
+    let Some(state) =
+        read_state(at.private_dir)?.filter(|s| stopped_kind(s.operation) == stopped.kind)
     else {
         return Err(refused(dir, Why::Unsupported, Some(seen.clone())));
     };
@@ -644,6 +652,13 @@ pub(super) fn resume(at: At<'_>, seen: &CheckoutView) -> Result<Resumed, VcsErro
             view: seen.clone(),
             effect: Effect::Many(Vec::new()),
             conflicts,
+        }));
+    }
+    if state.conclude == Conclude::ByCore {
+        super::bring::write_stop(dir, &state.key, stopped.kind, false, &state.start, true)?;
+        return Ok(Resumed::Integration(Integrated::Composed {
+            view: seen.clone(),
+            effect: Effect::Many(Vec::new()),
         }));
     }
     let (mut bracket, _now) = Bracket::open(
@@ -749,6 +764,34 @@ pub(super) fn conclude(
         },
     ))?;
     crate::test_pause::point("resume-marked");
+    let staged = GitVcs::run_trimmed(["write-tree"], dir)?;
+    let start_tree = GitVcs::run_trimmed(
+        ["rev-parse", &format!("{}^{{tree}}", state.start.as_str())],
+        dir,
+    )?;
+    if state.operation == Operation::Copy && staged == start_tree {
+        crate::test_pause::point("resume-ran");
+        GitVcs::run(["cherry-pick", "--quit"], dir).ok();
+        GitVcs::run(["update-ref", "-d", "CHERRY_PICK_HEAD"], dir).ok();
+        let outcome = Outcome::Integrated {
+            tip: state.start.clone(),
+            rewrites: Rewrites {
+                map: state.sources.iter().map(|s| (s.clone(), None)).collect(),
+                written: Vec::new(),
+                complete: true,
+            },
+            derived_resolved: Vec::new(),
+        };
+        super::bring::write_record(dir, &state.key, &outcome)?;
+        remove_state(dir, at.private_dir)?;
+        bracket.unmark()?;
+        let view = at.view()?;
+        return Ok(Committed {
+            id: None,
+            view,
+            effect: Effect::Many(Vec::new()),
+        });
+    }
     let message = super::with_trailers(message, notes);
     let id = commit_standing(dir, &mut bracket, &state, message)?;
     crate::test_pause::point("resume-ran");
@@ -760,7 +803,11 @@ pub(super) fn conclude(
     bracket.unmark()?;
     let view = at.view()?;
     let effect = effect_of(seen, &state, Some(id.clone()));
-    Ok(Committed { id, view, effect })
+    Ok(Committed {
+        id: Some(id),
+        view,
+        effect,
+    })
 }
 
 /// Commit what stands in the next-commit record as the merge or copy
@@ -857,8 +904,8 @@ pub(super) fn resolve(
         | Intent::Merge { branch, start, .. }
         | Intent::Copy { branch, start, .. }
         | Intent::Resume { branch, start, .. } => (branch.clone(), start.clone()),
-        Intent::Restore { .. } => {
-            return Err(refused(dir, Why::Unsupported, None));
+        Intent::Restore { branch, to, .. } => {
+            return super::restore::resolve(dir, bracket, marker, branch.as_ref(), to);
         }
         _ => unreachable!("resolve is reached only by an integration's intents"),
     };
@@ -1383,8 +1430,9 @@ mod tests {
         let made = c
             .commit(&view, CommitWhat::Composed, "merged", &[], Some(&k))
             .unwrap();
-        assert_eq!(parents_of(d, &made.id).unwrap(), vec![start, with]);
-        assert_eq!(id(d, "topic"), made.id);
+        let made_id = made.id.clone().unwrap();
+        assert_eq!(parents_of(d, &made_id).unwrap(), vec![start, with]);
+        assert_eq!(id(d, "topic"), made_id);
         assert!(made.view.stopped.is_none(), "{:?}", made.view.stopped);
         assert_eq!(git(d, &["show", "topic:lock"]), "relocked");
         assert!(integrated(&c, &k).1.complete);
@@ -1618,7 +1666,7 @@ mod tests {
                 vec![crate::vcs::RestoreTarget {
                     what: crate::vcs::RestoreWhat::Checkout {
                         checkout: c.clone(),
-                        seen,
+                        seen: Box::new(seen),
                     },
                     wrote: Vec::new(),
                     own_stop: Some(k.clone()),
@@ -1727,5 +1775,134 @@ mod tests {
             }) => assert!(derived_resolved.is_empty()),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn recover_finishes_a_restore_killed_after_its_marker_back_to_the_savepoint() {
+        let (t, base) = fixture(false);
+        let d = t.path();
+        let c = open(d);
+        let start = id(d, "topic");
+        git(d, &["config", "user.name", "t"]);
+        let seen = c.view().unwrap();
+        let marker = Marker::new(
+            Operation::Restore,
+            None,
+            Standpoint::of(&seen),
+            Intent::Restore {
+                branch: Some(crate::vcs::RawRefName::new("topic")),
+                to: base.clone(),
+                cancel: false,
+            },
+        );
+        let private = super::super::bring::private_dir_of(d).unwrap();
+        std::fs::write(
+            private.join("rwv-marker"),
+            serde_json::to_vec(&marker).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(d.join("t2"), "typed after the kill\n").unwrap();
+        let view = c.view().unwrap();
+        assert!(view.interrupted.is_some());
+        let r = c.recover(&view, RecoverHow::Resolve).unwrap();
+        let Recovered::Finished { kept, .. } = r else {
+            panic!("{r:?}")
+        };
+        assert_eq!(id(d, "topic"), base);
+        assert!(c.view().unwrap().interrupted.is_none());
+        assert!(!kept.is_empty(), "the tip left and the edit are kept");
+        let held = git(
+            d,
+            &["for-each-ref", "--format=%(objectname)", "refs/rwv/backup/"],
+        );
+        let typed = held
+            .lines()
+            .any(|b| git(d, &["show", &format!("{b}:t2")]) == "typed after the kill");
+        assert!(typed, "{held}");
+        let tip_kept = held.lines().any(|b| {
+            Command::new("git")
+                .args(["merge-base", "--is-ancestor", start.as_str(), b])
+                .current_dir(d)
+                .status()
+                .unwrap()
+                .success()
+        });
+        assert!(tip_kept, "{held}");
+    }
+
+    #[test]
+    fn a_core_concluded_merge_resumed_after_its_conflict_is_left_for_core_to_conclude() {
+        let (t, _) = fixture(true);
+        let d = t.path();
+        let c = open(d);
+        let k = key(12);
+        let start = id(d, "topic");
+        let with = id(d, "main");
+        let stopped = c
+            .integrate(
+                &c.view().unwrap(),
+                merge(
+                    with.clone(),
+                    MergeOrder::IncomingFirst,
+                    Conclude::ByCore,
+                    &k,
+                ),
+            )
+            .unwrap();
+        assert!(matches!(stopped, Integrated::Stopped { .. }), "{stopped:?}");
+        std::fs::write(d.join("f"), "resolved\n").unwrap();
+        git(d, &["add", "f"]);
+        let resumed = c.resume(&c.view().unwrap()).unwrap();
+        assert!(
+            matches!(resumed, Resumed::Integration(Integrated::Composed { .. })),
+            "{resumed:?}"
+        );
+        assert_eq!(
+            id(d, "topic"),
+            start,
+            "resume committed a result core concludes"
+        );
+        let made = c
+            .commit(&c.view().unwrap(), CommitWhat::Composed, "m", &[], Some(&k))
+            .unwrap();
+        let made = made.id.unwrap();
+        assert_eq!(parents_of(d, &made).unwrap(), vec![with, start]);
+    }
+
+    #[test]
+    fn a_core_concluded_copy_that_holds_no_change_concludes_with_no_commit_as_dropped() {
+        let (t, base) = fixture(false);
+        let d = t.path();
+        git(d, &["switch", "-q", "-c", "other", base.as_str()]);
+        commit_file(d, "t2", "two\n", "same as t2");
+        let same = id(d, "HEAD");
+        git(d, &["switch", "-q", "topic"]);
+        let start = id(d, "topic");
+        let c = open(d);
+        let k = key(13);
+        let composed = c
+            .integrate(
+                &c.view().unwrap(),
+                Integration::Copy {
+                    commits: vec![same.clone()],
+                    mainline: None,
+                    conclude: Conclude::ByCore,
+                    key: k.clone(),
+                },
+            )
+            .unwrap();
+        assert!(
+            matches!(composed, Integrated::Composed { .. }),
+            "{composed:?}"
+        );
+        let made = c
+            .commit(&c.view().unwrap(), CommitWhat::Composed, "x", &[], Some(&k))
+            .unwrap();
+        assert_eq!(made.id, None);
+        assert_eq!(id(d, "topic"), start);
+        assert!(made.view.stopped.is_none(), "{:?}", made.view.stopped);
+        let (tip, rewrites) = integrated(&c, &k);
+        assert_eq!(tip, start);
+        assert_eq!(rewrites.map, vec![(same, None)]);
     }
 }
