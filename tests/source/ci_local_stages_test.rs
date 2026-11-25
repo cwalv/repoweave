@@ -1684,7 +1684,9 @@ fn the_model_check_stage_runs_the_model_only_inside_a_capped_scope() {
         capped[0],
         "3600 cargo test --release --locked --manifest-path model/Cargo.toml"
     );
-    let model = fixture.path().join("target/model-check/release/rwv-model");
+    let model = fixture
+        .path()
+        .join("target/model-check/release/examples/rwv-model");
     assert_eq!(capped[1], format!("3600 {} release", model.display()));
     assert!(
         stdout

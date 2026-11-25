@@ -103,12 +103,14 @@ magnitude per bound, `--max-states` is the only bound inside the process, and
 an uncapped run of the first version of this model took a host down:
 
 ```sh
-cargo build --release --manifest-path model/Cargo.toml
+cargo build --release --manifest-path model/Cargo.toml --examples
 systemd-run --user --scope -q -p MemoryMax=8G -p MemorySwapMax=0 \
-  timeout --kill-after=30 900 target/release/rwv-model carry --edits 1 --max-states 10000000
+  timeout --kill-after=30 900 target/release/examples/rwv-model carry --edits 1 --max-states 10000000
 ```
 
-(In a weave the binary is under the weave root's `target/`.)
+(In a weave it is under the weave root's `target/`.) The command line is an
+example rather than a binary target so that the repository holds one package
+with binaries, which `cargo install --git` of it needs.
 
 `rwv-model --help` lists the models and their bounds: typed edits
 (`--edits`), other-checkout moves (`--seat`), resets and HEAD moves

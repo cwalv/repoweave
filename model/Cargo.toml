@@ -5,9 +5,13 @@ edition = "2021"
 description = "Bounded exhaustive model of rwv's bracketed checkout writes, their kills and their recovery"
 license = "MIT"
 publish = false
+# An example, not a [[bin]]: `cargo install --git` of this repository needs it
+# to hold one package with binaries.
+autobins = false
 
-[[bin]]
+[[example]]
 name = "rwv-model"
 path = "src/main.rs"
+test = true
 
 [dependencies]

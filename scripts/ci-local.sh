@@ -458,7 +458,7 @@ if run_stage model-check; then
     CARGO_TARGET_DIR="$model_target" cargo clippy --release --locked --manifest-path model/Cargo.toml --all-targets -- -D warnings
     capped=(systemd-run --user --scope -q -p MemoryMax=8G -p MemorySwapMax=0 timeout --kill-after=30 "$model_bound")
     CARGO_TARGET_DIR="$model_target" "${capped[@]}" cargo test --release --locked --manifest-path model/Cargo.toml
-    "${capped[@]}" "$model_target/release/rwv-model" release
+    "${capped[@]}" "$model_target/release/examples/rwv-model" release
 fi
 
 ran_stages=()
