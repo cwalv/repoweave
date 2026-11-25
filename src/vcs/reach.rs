@@ -458,7 +458,7 @@ mod tests {
         let view = store.view().unwrap();
         assert_eq!(
             ids(&store, &view.stray(&own, Some(&leaving), None)),
-            [own.clone()]
+            std::slice::from_ref(&own)
         );
         assert!(ids(&store, &view.stray(&own, None, None)).is_empty());
         assert!(ids(&store, &view.stray(&own, Some(&leaving), Some(&own))).is_empty());
