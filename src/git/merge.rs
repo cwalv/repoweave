@@ -47,7 +47,7 @@ impl TreeMerges for GitVcs {
 }
 
 impl GitVcs {
-    fn merge_tree_resolving(
+    pub(super) fn merge_tree_resolving(
         repo: &Path,
         first: &CommitId,
         second: &CommitId,

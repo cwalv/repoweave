@@ -329,5 +329,12 @@ cap: set-aside at edits 2, moves 1, kills 3 takes 27.9M states and 6.4 GB.
   two repos at two kills is about 16 million states and 1.7 GB for a
   replay with one hand command and one move; each further kill multiplies
   the space by roughly ten, which passes the 8 GB cap, so three kills are
-  explored on one repo only. Operator retyping while rwv runs
+  explored on one repo only. Two repos at two kills with two hand
+  commands hit the 60-million-state bound at 6.9 GB in 410 seconds, with
+  no violation among the states it reached; it is not exhausted. Two
+  reductions would bring it under the cap and are not built: the two
+  repos are symmetric while neither has been journaled (sorting their
+  states before fingerprinting merges each pair of mirror states), and a
+  replay's two picks differ only by their conflict bit, so canonicalising
+  the masks of picks not yet applied merges more. Operator retyping while rwv runs
   (`--concurrent`) is explored at one kill on one repo.

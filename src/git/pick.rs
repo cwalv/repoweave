@@ -136,7 +136,7 @@ impl GitVcs {
         Ok(kept.join("\n").trim_end().to_owned())
     }
 
-    fn index_matches_head(checkout: &Path) -> Result<bool, VcsError> {
+    pub(super) fn index_matches_head(checkout: &Path) -> Result<bool, VcsError> {
         let args = ["diff-index", "--cached", "--quiet", "HEAD", "--"];
         let output = git_command()
             .args(args)

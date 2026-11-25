@@ -101,6 +101,9 @@ pub struct Stopped {
     pub record: Option<RecordKey>,
     pub hold: Option<Hold>,
     pub cut_short: bool,
+    /// The commit the operation stopped while taking in, where the VCS
+    /// names one.
+    pub at: Option<CommitId>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

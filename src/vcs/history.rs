@@ -31,6 +31,11 @@ pub trait History: Send + Sync {
     /// back between them is absent.
     fn changed_paths(&self, from: &CommitId, to: &CommitId) -> Result<Vec<String>, VcsError>;
 
+    /// The merge of `theirs` into `ours`, read from their objects alone:
+    /// the merged tree, written as an object and into no checkout, and the
+    /// paths that conflict.
+    fn merge(&self, ours: &CommitId, theirs: &CommitId) -> Result<super::Merged, VcsError>;
+
     /// Which of `of` carry a change equivalent to a commit of `among`, each
     /// paired with it; which carry none; and the commit of `among` whose
     /// change equals the change of `of` taken together, from the first

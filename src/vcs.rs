@@ -43,7 +43,9 @@ pub use reach::{
     held_by_no_remote, reached_by_no_branch, reached_by_remote, refs_unreachable_from,
     stray_commits, summaries, unpushed_on,
 };
-pub use integrate::{Integrated, Integration, Resumed, Rewrites, VcsStop};
+pub use integrate::{
+    Conclude, Integrated, Integration, MergeOrder, Merged, Resumed, Rewrites, VcsStop,
+};
 pub use store_view::{
     create_branch, destroy, retake_in_from, BranchFacts, BranchMove, Effect, Expect, Kept,
     MoveWarrant, Named, OtherKind, OtherRef, Publish, ReadStore, Registered, RemoteFacts,
@@ -3497,7 +3499,7 @@ impl DestroyProof {
 /// // E0603/E0616: the resolution vocabulary is private to `vcs`.
 /// let _ = DerivedContentPolicy(repoweave::vcs::DerivedContentResolution::KeepTargetSide);
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DerivedContentPolicy(DerivedContentResolution);
 
 /// The closed set of resolutions rwv defines for derived content.
@@ -3505,7 +3507,8 @@ pub struct DerivedContentPolicy(DerivedContentResolution);
 /// Crate-internal: a VCS impl matches on it to translate, and the match is
 /// exhaustive, so adding a resolution is a compile error in every impl until
 /// that impl says what the new one means.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub(crate) enum DerivedContentResolution {
     /// rwv supplies nothing. A declaration that names a resolver finds none
     /// defined *by this operation*, and the VCS resolves the path the way it

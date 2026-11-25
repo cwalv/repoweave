@@ -1,7 +1,7 @@
 use super::{git_command, newest_head_log_entry, Absent, GitVcs};
 use crate::vcs::{
-    Busy, BusyBy, CheckoutView, CommitId, ConflictKind, Edit, EditKind, On, RawRefName, Standing,
-    Stopped, StoppedKind, Unknown, VcsError,
+    Busy, BusyBy, CheckoutView, CommitId, ConflictKind, Edit, EditKind, On, Operation, RawRefName,
+    Standing, Stopped, StoppedKind, Unknown, VcsError,
 };
 use std::path::Path;
 
@@ -300,13 +300,33 @@ fn stopped(at: &Layout, reftable: bool) -> Result<Option<Stopped>, VcsError> {
         }
         StoppedKind::Carry | StoppedKind::Other => return Ok(None),
     };
+    let ours = super::integrate::read_state(at.private_dir)?.filter(|s| {
+        matches!(
+            (s.operation, kind),
+            (Operation::Replay, StoppedKind::Replay)
+                | (Operation::Merge, StoppedKind::Merge)
+                | (Operation::Copy, StoppedKind::Copy)
+        )
+    });
+    let stopped_at = match kind {
+        StoppedKind::Replay => "rebase-merge/stopped-sha",
+        StoppedKind::Merge => "MERGE_HEAD",
+        StoppedKind::Copy => "CHERRY_PICK_HEAD",
+        StoppedKind::Undo => "REVERT_HEAD",
+        StoppedKind::Search | StoppedKind::Carry | StoppedKind::Other => "",
+    };
+    let at_commit = (!stopped_at.is_empty())
+        .then(|| std::fs::read_to_string(private(stopped_at)).ok())
+        .flatten()
+        .and_then(|text| CommitId::parse(text.trim()).ok());
     Ok(Some(Stopped {
         kind,
         label: label.to_owned(),
         moves_when_done,
-        record: None,
+        record: ours.as_ref().map(|s| s.key.clone()),
         hold: None,
-        cut_short: false,
+        cut_short: ours.is_some_and(|s| s.cut_short),
+        at: at_commit,
     }))
 }
 

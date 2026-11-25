@@ -411,6 +411,25 @@ impl crate::vcs::StoreOps for FakeStore {
     fn release(&self, _key: &crate::vcs::RecordKey) -> Result<crate::vcs::Effect, VcsError> {
         unsupported("release")
     }
+
+    fn commit_tree(
+        &self,
+        _tree: &crate::vcs::TreeId,
+        _parents: &[CommitId],
+        _message: &str,
+        _notes: &[crate::vcs::Annotation],
+    ) -> Result<CommitId, VcsError> {
+        unsupported("commit_tree")
+    }
+
+    fn compose_rewrites(
+        &self,
+        _key: &crate::vcs::RecordKey,
+        _rewrites: &[(CommitId, CommitId)],
+        _tip: &CommitId,
+    ) -> Result<crate::vcs::Effect, VcsError> {
+        unsupported("compose_rewrites")
+    }
 }
 
 fn unsupported(method: &str) -> ! {
@@ -461,6 +480,10 @@ impl crate::vcs::History for FakeHistory {
 
     fn changed_paths(&self, _from: &CommitId, _to: &CommitId) -> Result<Vec<String>, VcsError> {
         unsupported("changed_paths")
+    }
+
+    fn merge(&self, _ours: &CommitId, _theirs: &CommitId) -> Result<crate::vcs::Merged, VcsError> {
+        unsupported("merge")
     }
 
     fn patch_equivalents(

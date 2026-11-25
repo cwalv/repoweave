@@ -2,33 +2,64 @@
 //! commit, merging another commit in, copying commits onto it) and
 //! continuing the VCS's own operation where one stopped.
 
-use super::{Brought, CheckoutView, CommitId, Conflict, DerivedContentPolicy, Effect, RecordKey};
+use super::{
+    Annotation, Brought, CheckoutView, CommitId, Conflict, DerivedContentPolicy, Effect, RecordKey,
+};
 
-/// What to take into the branch the checkout is on. Every kind moves that
-/// branch only, and leaves what it rewrote in the record under its key.
+/// What to take into the branch the checkout is on, or, on a detached
+/// checkout, into HEAD. Every kind moves that one pointer only, and leaves
+/// what it rewrote in the record under its key.
 #[derive(Debug, Clone)]
 pub enum Integration {
-    /// The commits of `from..` the branch's tip, replayed onto `onto`.
+    /// The commits of `from..` the tip, replayed onto `onto`.
     Replay {
         onto: CommitId,
         from: CommitId,
         derived: DerivedContentPolicy,
         key: RecordKey,
     },
-    /// `with` merged in, as one commit with `message`.
+    /// `with` merged in as one new commit with `message` and `notes`, in
+    /// the parent order `order` names. It never fast-forwards, in either
+    /// order: a branch behind `with` is advanced by a bring before it.
     Merge {
         with: CommitId,
+        order: MergeOrder,
         message: String,
+        notes: Vec<Annotation>,
         derived: DerivedContentPolicy,
+        conclude: Conclude,
         key: RecordKey,
     },
-    /// Each of `commits`, in order, copied onto the branch; a merge commit
+    /// Each of `commits`, in order, copied onto the tip; a merge commit
     /// against its parent number `mainline`, from 1.
     Copy {
         commits: Vec<CommitId>,
         mainline: Option<usize>,
+        conclude: Conclude,
         key: RecordKey,
     },
+}
+
+/// Which parent of a merge comes first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MergeOrder {
+    /// The checkout's tip first, `with` second.
+    HeadFirst,
+    /// `with` first, the checkout's tip second.
+    IncomingFirst,
+}
+
+/// Who makes the commit that ends a merge or a copy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Conclude {
+    /// The VCS's own operation commits it.
+    ByVcs,
+    /// The result is left in the files and the next-commit record,
+    /// [`Integrated::Composed`]; core writes what it composes into it and
+    /// concludes it with `commit(.., CommitWhat::Composed, .., key)`.
+    ByCore,
 }
 
 impl Integration {
@@ -51,12 +82,20 @@ pub enum Integrated {
         effect: Effect,
         conflicts: Vec<Conflict>,
     },
+    /// A [`Conclude::ByCore`] integration that applied clean: nothing is
+    /// committed yet.
+    Composed {
+        view: CheckoutView,
+        effect: Effect,
+    },
 }
 
 impl Integrated {
     pub fn view(&self) -> &CheckoutView {
         match self {
-            Self::Done { view, .. } | Self::Stopped { view, .. } => view,
+            Self::Done { view, .. } | Self::Stopped { view, .. } | Self::Composed { view, .. } => {
+                view
+            }
         }
     }
 }
@@ -74,6 +113,9 @@ pub enum Resumed {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Rewrites {
     pub map: Vec<(CommitId, Option<CommitId>)>,
+    /// Every commit the integration wrote, oldest first, images and the
+    /// commits no commit became alike.
+    pub written: Vec<CommitId>,
     pub complete: bool,
 }
 
@@ -85,4 +127,13 @@ pub struct VcsStop {
     /// Left by `recover` after a kill inside one of the VCS's steps: what
     /// stands may be a step's partial write.
     pub cut_short: bool,
+}
+
+/// A merge of two commits read from their objects alone, written into no
+/// checkout.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Merged {
+    pub tree: super::TreeId,
+    /// The paths left conflicted; empty for a clean merge.
+    pub conflicts: Vec<String>,
 }

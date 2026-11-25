@@ -137,6 +137,10 @@ pub enum Version {
 pub enum CommitWhat {
     Paths(Vec<String>),
     AllEdits,
+    /// Conclude the [`Conclude::ByCore`](super::Conclude::ByCore) merge or
+    /// copy standing under the same key, with what stands in the
+    /// next-commit record.
+    Composed,
 }
 
 #[derive(Debug, Clone)]
@@ -219,6 +223,9 @@ pub enum Outcome {
     Integrated {
         tip: CommitId,
         rewrites: super::Rewrites,
+        /// Paths of derived content the integration resolved to the
+        /// incoming side, dropping the branch's own version.
+        derived_resolved: Vec<String>,
     },
 }
 

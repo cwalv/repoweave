@@ -2518,6 +2518,61 @@ impl GitVcs {
     }
 }
 
+impl GitVcs {
+    /// The derived paths `base..source` changed that `landed` does not
+    /// reproduce: what a replay resolved to the target side.
+    fn dropped_derived(
+        repo: &Path,
+        base: &CommitId,
+        source: &CommitId,
+        landed: &CommitId,
+    ) -> Result<Vec<String>, VcsError> {
+        let fork_point_to_source = format!("{}...{}", base.as_str(), source.as_str());
+        let changed_by_range = nul_terminated_fields(&Self::run(
+            ["diff", "--name-only", "-z", &fork_point_to_source],
+            repo,
+        )?);
+        if changed_by_range.is_empty() {
+            return Ok(Vec::new());
+        }
+        let not_reproduced: std::collections::BTreeSet<String> = nul_terminated_fields(&Self::run(
+            [
+                "diff",
+                "--name-only",
+                "-z",
+                landed.as_str(),
+                source.as_str(),
+            ],
+            repo,
+        )?)
+        .into_iter()
+        .collect();
+
+        let candidates: Vec<String> = changed_by_range
+            .into_iter()
+            .filter(|p| not_reproduced.contains(p))
+            .collect();
+        if candidates.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let mut args: Vec<&str> = vec!["check-attr", "-z", "merge", "--"];
+        args.extend(candidates.iter().map(String::as_str));
+        let attrs = Self::run(&args, repo)?;
+
+        // `check-attr -z` emits a flat NUL-separated stream of
+        // (path, attribute, value) triples, one per queried path.
+        let fields = nul_terminated_fields(&attrs);
+        Ok(fields
+            .chunks_exact(3)
+            .filter(|triple| {
+                triple[2] == DERIVED_CONTENT_DRIVER_NAME || triple[2] == RWV_MERGE_DRIVER_NAME
+            })
+            .map(|triple| triple[0].clone())
+            .collect())
+    }
+}
+
 impl Vcs for GitVcs {
     fn identity(&self) -> &Identity {
         static IDENTITY: std::sync::OnceLock<Identity> = std::sync::OnceLock::new();
@@ -3151,49 +3206,7 @@ impl Vcs for GitVcs {
         source: &ResolvedRevisionId,
         landed: &ResolvedRevisionId,
     ) -> Result<Vec<String>, VcsError> {
-        let fork_point_to_source = format!("{}...{}", base.id().as_str(), source.id().as_str());
-        let changed_by_range = nul_terminated_fields(&Self::run(
-            ["diff", "--name-only", "-z", &fork_point_to_source],
-            repo,
-        )?);
-        if changed_by_range.is_empty() {
-            return Ok(Vec::new());
-        }
-        let not_reproduced: std::collections::BTreeSet<String> = nul_terminated_fields(&Self::run(
-            [
-                "diff",
-                "--name-only",
-                "-z",
-                landed.id().as_str(),
-                source.id().as_str(),
-            ],
-            repo,
-        )?)
-        .into_iter()
-        .collect();
-
-        let candidates: Vec<String> = changed_by_range
-            .into_iter()
-            .filter(|p| not_reproduced.contains(p))
-            .collect();
-        if candidates.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        let mut args: Vec<&str> = vec!["check-attr", "-z", "merge", "--"];
-        args.extend(candidates.iter().map(String::as_str));
-        let attrs = Self::run(&args, repo)?;
-
-        // `check-attr -z` emits a flat NUL-separated stream of
-        // (path, attribute, value) triples, one per queried path.
-        let fields = nul_terminated_fields(&attrs);
-        Ok(fields
-            .chunks_exact(3)
-            .filter(|triple| {
-                triple[2] == DERIVED_CONTENT_DRIVER_NAME || triple[2] == RWV_MERGE_DRIVER_NAME
-            })
-            .map(|triple| triple[0].clone())
-            .collect())
+        Self::dropped_derived(repo, base.id(), source.id(), landed.id())
     }
 
     fn lock_driver_setup(&self, repo: &Path) -> Result<LockDriverSetup, VcsError> {

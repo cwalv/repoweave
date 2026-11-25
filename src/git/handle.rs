@@ -175,6 +175,25 @@ impl StoreOps for GitStore {
         super::bring::release(&self.run_in(), key)
     }
 
+    fn commit_tree(
+        &self,
+        tree: &crate::vcs::TreeId,
+        parents: &[crate::vcs::CommitId],
+        message: &str,
+        notes: &[crate::vcs::Annotation],
+    ) -> Result<crate::vcs::CommitId, VcsError> {
+        super::integrate::commit_tree(&self.run_in(), tree, parents, message, notes)
+    }
+
+    fn compose_rewrites(
+        &self,
+        key: &crate::vcs::RecordKey,
+        rewrites: &[(crate::vcs::CommitId, crate::vcs::CommitId)],
+        tip: &crate::vcs::CommitId,
+    ) -> Result<Effect, VcsError> {
+        super::integrate::compose_rewrites(&self.run_in(), key, rewrites, tip)
+    }
+
     fn add_remote(
         &self,
         absent: &crate::vcs::AbsentRemote,

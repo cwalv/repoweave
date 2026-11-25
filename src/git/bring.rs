@@ -1278,6 +1278,13 @@ pub(super) fn commit(
     key: Option<&RecordKey>,
 ) -> Result<Committed, VcsError> {
     let dir = at.dir;
+    match (&what, super::integrate::composed_stands(at, seen)?) {
+        (CommitWhat::Composed, _) => {
+            return super::integrate::conclude(at, seen, message, notes, key)
+        }
+        (_, true) => return Err(refused(dir, Why::Stopped, Some(seen.clone()))),
+        (_, false) => {}
+    }
     startable(dir, seen)?;
     let On::Branch { tip: parent, .. } = &seen.on else {
         return Err(refused(dir, Why::Moved, Some(seen.clone())));
@@ -1337,6 +1344,7 @@ pub(super) fn commit(
             in_index(&["add", "-u"])?;
             Vec::new()
         }
+        CommitWhat::Composed => unreachable!("a composed result is concluded before this"),
     };
     let tree = String::from_utf8_lossy(&in_index(&["write-tree"])?)
         .trim()
@@ -1372,6 +1380,7 @@ pub(super) fn commit(
             args.push("-a".to_owned());
             bracket.git(args)?
         }
+        CommitWhat::Composed => unreachable!("a composed result is concluded before this"),
     };
     drop(scratch);
     if !out.status.success() {
@@ -1940,8 +1949,26 @@ enum StoredOutcome {
     Integrated {
         tip: CommitId,
         map: Vec<(CommitId, Option<CommitId>)>,
+        written: Vec<CommitId>,
         complete: bool,
+        derived_resolved: Vec<String>,
     },
+    /// The VCS's own operation an integration left stopped in the checkout
+    /// at `dir`; `composed` where it waits for core to conclude it.
+    Stopped {
+        dir: std::path::PathBuf,
+        kind: StoredKind,
+        cut_short: bool,
+        composed: bool,
+    },
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy)]
+#[serde(rename_all = "kebab-case")]
+enum StoredKind {
+    Replay,
+    Merge,
+    Copy,
 }
 
 /// The outcome under an op key: a commit whose tree holds it and whose
@@ -1967,16 +1994,58 @@ pub(super) fn write_record(dir: &Path, key: &RecordKey, outcome: &Outcome) -> Re
             stands_on.clone(),
         ),
         Outcome::Committed { id } => (StoredOutcome::Committed { id: id.clone() }, id.clone()),
-        Outcome::Integrated { tip, rewrites } => (
+        Outcome::Integrated {
+            tip,
+            rewrites,
+            derived_resolved,
+        } => (
             StoredOutcome::Integrated {
                 tip: tip.clone(),
                 map: rewrites.map.clone(),
+                written: rewrites.written.clone(),
                 complete: rewrites.complete,
+                derived_resolved: derived_resolved.clone(),
             },
             tip.clone(),
         ),
     };
-    let json = serde_json::to_vec(&stored).expect("an outcome serializes");
+    write_stored(dir, &name, &stored, &keeps)
+}
+
+/// Record under `key` that the VCS's own operation an integration began at
+/// `start` stands stopped in the checkout at `dir`.
+pub(super) fn write_stop(
+    dir: &Path,
+    key: &RecordKey,
+    kind: crate::vcs::StoppedKind,
+    cut_short: bool,
+    start: &CommitId,
+    composed: bool,
+) -> Result<(), VcsError> {
+    let Some(name) = record_ref(key) else {
+        return Ok(());
+    };
+    let kind = match kind {
+        crate::vcs::StoppedKind::Merge => StoredKind::Merge,
+        crate::vcs::StoppedKind::Copy => StoredKind::Copy,
+        _ => StoredKind::Replay,
+    };
+    let stored = StoredOutcome::Stopped {
+        dir: dir.to_path_buf(),
+        kind,
+        cut_short,
+        composed,
+    };
+    write_stored(dir, &name, &stored, start)
+}
+
+fn write_stored(
+    dir: &Path,
+    name: &str,
+    stored: &StoredOutcome,
+    keeps: &CommitId,
+) -> Result<(), VcsError> {
+    let json = serde_json::to_vec(stored).expect("an outcome serializes");
     let blob = GitVcs::run_with_stdin(["hash-object", "-w", "--stdin"], dir, &json)?;
     let tree = GitVcs::run_with_stdin(
         ["mktree"],
@@ -2003,7 +2072,7 @@ pub(super) fn write_record(dir: &Path, key: &RecordKey, outcome: &Outcome) -> Re
     Ok(())
 }
 
-fn private_dir_of(dir: &Path) -> Result<std::path::PathBuf, VcsError> {
+pub(super) fn private_dir_of(dir: &Path) -> Result<std::path::PathBuf, VcsError> {
     Ok(crate::path_spelling::printed_path(GitVcs::run_trimmed(
         ["rev-parse", "--absolute-git-dir"],
         dir,
@@ -2088,10 +2157,42 @@ pub(super) fn record(store: &Path, key: &RecordKey) -> Result<Option<OpRecord>, 
             },
         },
         StoredOutcome::Committed { id } => Outcome::Committed { id },
-        StoredOutcome::Integrated { tip, map, complete } => Outcome::Integrated {
+        StoredOutcome::Integrated {
             tip,
-            rewrites: crate::vcs::Rewrites { map, complete },
+            map,
+            written,
+            complete,
+            derived_resolved,
+        } => Outcome::Integrated {
+            tip,
+            rewrites: crate::vcs::Rewrites {
+                map,
+                written,
+                complete,
+            },
+            derived_resolved,
         },
+        StoredOutcome::Stopped {
+            dir,
+            kind,
+            cut_short,
+            ..
+        } => {
+            let finished = super::integrate::finished_outside(&dir)?;
+            let kind = match kind {
+                StoredKind::Replay => crate::vcs::StoppedKind::Replay,
+                StoredKind::Merge => crate::vcs::StoppedKind::Merge,
+                StoredKind::Copy => crate::vcs::StoppedKind::Copy,
+            };
+            return Ok(Some(OpRecord {
+                key: key.clone(),
+                vcs_stop: finished
+                    .is_none()
+                    .then_some(crate::vcs::VcsStop { kind, cut_short }),
+                done: finished,
+                stop: None,
+            }));
+        }
     };
     Ok(Some(OpRecord {
         key: key.clone(),

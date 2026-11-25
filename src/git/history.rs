@@ -542,6 +542,21 @@ impl History for GitHistory {
         self.remembered(|m| &mut m.trees, at.clone(), || self.read_files(at))
     }
 
+    fn merge(&self, ours: &CommitId, theirs: &CommitId) -> Result<crate::vcs::Merged, VcsError> {
+        Ok(
+            match super::GitVcs::merge_tree_resolving(&self.run_in, ours, theirs, None)? {
+                crate::vcs::TreeMerge::Clean(tree) => crate::vcs::Merged {
+                    tree,
+                    conflicts: Vec::new(),
+                },
+                crate::vcs::TreeMerge::Conflicted { tree, paths } => crate::vcs::Merged {
+                    tree,
+                    conflicts: paths,
+                },
+            },
+        )
+    }
+
     fn changed_paths(&self, from: &CommitId, to: &CommitId) -> Result<Vec<String>, VcsError> {
         self.remembered(
             |m| &mut m.changed,

@@ -170,6 +170,27 @@ pub trait StoreOps: Send + Sync + std::fmt::Debug {
 
     /// Remove what stands under `key`.
     fn release(&self, key: &RecordKey) -> Result<Effect, VcsError>;
+
+    /// A commit of `tree` with `parents`, `message` and `notes`, moving no
+    /// ref: a branch takes it by [`StoreOps::move_branch`].
+    fn commit_tree(
+        &self,
+        tree: &crate::vcs::TreeId,
+        parents: &[CommitId],
+        message: &str,
+        notes: &[Annotation],
+    ) -> Result<CommitId, VcsError>;
+
+    /// Compose a rewrite core made of an integration's result into the
+    /// record under `key`: each `(was, now)` replaces a commit the record
+    /// names as written, and `tip` becomes the result's tip. Refuses a
+    /// `was` the record does not name.
+    fn compose_rewrites(
+        &self,
+        key: &RecordKey,
+        rewrites: &[(CommitId, CommitId)],
+        tip: &CommitId,
+    ) -> Result<Effect, VcsError>;
 }
 
 /// One working copy of a store.

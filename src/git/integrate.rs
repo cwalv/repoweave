@@ -1,29 +1,1384 @@
-//! `integrate` and `resume` on a git checkout, under the kill bracket.
+//! `integrate` and `resume` on a git checkout, under the kill bracket, and
+//! what `recover` does with one of them a kill cut short.
 
-use super::bracket::{Bracket, Marker};
+use super::argv::GitCommand;
+use super::bracket::{Bracket, Intent, Marker, Standpoint};
 use super::bring::At;
-use crate::vcs::{CheckoutView, Integrated, Integration, Recovered, Resumed, VcsError};
+use super::GitVcs;
+use crate::vcs::{
+    Annotation, CheckoutView, CommitId, Committed, Conclude, Conflict, ConflictKind,
+    DerivedContentPolicy, EditKind, Effect, Held, HeldWhy, Integrated, Integration, MergeOrder, On,
+    Operation, Outcome, RawRefName, RecordKey, Recovered, Resumed, Rewrites, StoppedKind, VcsError,
+    Why,
+};
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+
+/// The checkout's own note, kept beside the VCS's state while an
+/// integration rwv started stands there: which key it records under, and
+/// what it needs to read what it rewrote.
+const STATE: &str = "rwv-integration";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub(super) struct State {
+    pub(super) key: RecordKey,
+    pub(super) operation: Operation,
+    /// The branch it moves; `None` on a detached checkout.
+    pub(super) branch: Option<RawRefName>,
+    pub(super) start: CommitId,
+    pub(super) onto: Option<CommitId>,
+    pub(super) from: Option<CommitId>,
+    pub(super) sources: Vec<CommitId>,
+    pub(super) derived: Option<DerivedContentPolicy>,
+    pub(super) conclude: Conclude,
+    pub(super) order: Option<MergeOrder>,
+    pub(super) message: Option<String>,
+    pub(super) cut_short: bool,
+}
+
+pub(super) fn read_state(private_dir: &Path) -> Result<Option<State>, VcsError> {
+    let path = private_dir.join(STATE);
+    match std::fs::read(&path) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map(Some)
+            .map_err(|e| VcsError::Unreadable {
+                repo: private_dir.to_path_buf(),
+                detail: format!("{} does not read: {e}", path.display()),
+            }),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(source) => Err(VcsError::Io {
+            ctx: format!("failed to read {}", path.display()),
+            source,
+        }),
+    }
+}
+
+fn write_state(private_dir: &Path, state: &State) -> Result<(), VcsError> {
+    let path = private_dir.join(STATE);
+    let bytes = serde_json::to_vec(state).expect("a state serializes");
+    crate::durable_file::replace(&path, &bytes).map_err(|e| VcsError::Io {
+        ctx: format!("failed to write {}", path.display()),
+        source: std::io::Error::other(e.to_string()),
+    })
+}
+
+fn remove_state(dir: &Path, private_dir: &Path) -> Result<(), VcsError> {
+    match std::fs::remove_file(private_dir.join(STATE)) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(source) => {
+            return Err(VcsError::Io {
+                ctx: format!("failed to remove {STATE} in {}", private_dir.display()),
+                source,
+            })
+        }
+    }
+    GitVcs::remove_replay_records(dir)
+}
+
+fn refused(dir: &Path, why: Why, now: Option<CheckoutView>) -> VcsError {
+    VcsError::Refused {
+        repo: dir.to_path_buf(),
+        refusal: Box::new(crate::vcs::Refusal {
+            why,
+            now: now.map(|v| crate::vcs::Now::Checkout(Box::new(v))),
+            effect: None,
+        }),
+    }
+}
+
+fn stopped_kind(operation: Operation) -> StoppedKind {
+    match operation {
+        Operation::Merge => StoppedKind::Merge,
+        Operation::Copy => StoppedKind::Copy,
+        _ => StoppedKind::Replay,
+    }
+}
+
+fn tip_of(dir: &Path, branch: Option<&RawRefName>) -> Result<Option<CommitId>, VcsError> {
+    let spelled = match branch {
+        Some(b) => format!("refs/heads/{b}^{{commit}}"),
+        None => "HEAD^{commit}".to_owned(),
+    };
+    Ok(
+        GitVcs::run_trimmed(["rev-parse", "--verify", "--quiet", &spelled], dir)
+            .ok()
+            .and_then(|s| CommitId::parse(&s).ok()),
+    )
+}
+
+fn effect_of(before: &CheckoutView, state: &State, tip: Option<CommitId>) -> Effect {
+    match &state.branch {
+        Some(name) if tip.as_ref() != Some(&state.start) => Effect::Many(vec![Effect::Branch {
+            name: name.clone(),
+            from: before.on.commit().cloned(),
+            to: tip,
+        }]),
+        _ => Effect::Many(Vec::new()),
+    }
+}
 
 pub(super) fn integrate(
     at: At<'_>,
     seen: &CheckoutView,
     how: Integration,
 ) -> Result<Integrated, VcsError> {
-    let _ = (at, seen, how);
-    todo!("integrate")
+    let dir = at.dir;
+    if seen.interrupted.is_some() {
+        return Err(refused(dir, Why::Interrupted, Some(seen.clone())));
+    }
+    if let Some(busy) = &seen.busy {
+        return Err(refused(dir, Why::Busy(busy.by.clone()), Some(seen.clone())));
+    }
+    if seen.stopped.is_some() {
+        return Err(refused(dir, Why::Stopped, Some(seen.clone())));
+    }
+    let (branch, start) = match &seen.on {
+        On::Branch {
+            name,
+            tip: Some(tip),
+        } => (Some(name.clone()), tip.clone()),
+        On::Detached { at: tip, .. } => (None, tip.clone()),
+        _ => return Err(refused(dir, Why::Moved, Some(seen.clone()))),
+    };
+    let held: Vec<Held> = seen
+        .edits
+        .iter()
+        .filter(|e| !matches!(e.kind, EditKind::Untracked))
+        .map(|e| Held {
+            path: e.path.clone(),
+            why: HeldWhy::EditedAndMoved,
+        })
+        .collect();
+    if !held.is_empty() {
+        return Err(refused(dir, Why::EditsHeld(held), Some(seen.clone())));
+    }
+    let (mut bracket, _now) = Bracket::open(
+        dir,
+        at.private_dir,
+        seen,
+        || at.view(),
+        |seen, now| seen.on == now.on && now.stopped.is_none(),
+    )?;
+    let key = how.key().clone();
+    let mut state = State {
+        key: key.clone(),
+        operation: Operation::Replay,
+        branch: branch.clone(),
+        start: start.clone(),
+        onto: None,
+        from: None,
+        sources: Vec::new(),
+        derived: None,
+        conclude: Conclude::ByVcs,
+        order: None,
+        message: None,
+        cut_short: false,
+    };
+    let intent = match &how {
+        Integration::Replay {
+            onto,
+            from,
+            derived,
+            ..
+        } => {
+            state.onto = Some(onto.clone());
+            state.from = Some(from.clone());
+            state.derived = Some(*derived);
+            Intent::Replay {
+                branch: branch.clone(),
+                start: start.clone(),
+                onto: onto.clone(),
+                from: from.clone(),
+            }
+        }
+        Integration::Merge {
+            with,
+            order,
+            message,
+            notes,
+            derived,
+            conclude,
+            ..
+        } => {
+            state.operation = Operation::Merge;
+            state.sources = vec![with.clone()];
+            state.derived = Some(*derived);
+            state.conclude = *conclude;
+            state.order = Some(*order);
+            state.message = Some(super::with_trailers(message, notes));
+            Intent::Merge {
+                branch: branch.clone(),
+                start: start.clone(),
+                with: with.clone(),
+            }
+        }
+        Integration::Copy {
+            commits, conclude, ..
+        } => {
+            state.operation = Operation::Copy;
+            state.sources = commits.clone();
+            state.conclude = *conclude;
+            Intent::Copy {
+                branch: branch.clone(),
+                start: start.clone(),
+                commits: commits.clone(),
+            }
+        }
+    };
+    bracket.mark(Marker::new(
+        state.operation,
+        Some(key),
+        Standpoint::of(seen),
+        intent,
+    ))?;
+    crate::test_pause::point("integrate-marked");
+    write_state(at.private_dir, &state)?;
+    let mut command = GitCommand::new();
+    command.current_dir(dir);
+    match &how {
+        Integration::Replay {
+            onto,
+            from,
+            derived,
+            ..
+        } => {
+            let empty = match derived.resolution() {
+                crate::vcs::DerivedContentResolution::KeepTargetSideKeepingEmpty => "--empty=keep",
+                _ => "--empty=drop",
+            };
+            let (record, todo) = GitVcs::start_replay_record(dir, &start, onto)?;
+            command
+                .args(super::rebase_config_args(*derived))
+                .args([
+                    "rebase",
+                    "--interactive",
+                    "--force-rebase",
+                    "--no-keep-empty",
+                    empty,
+                ])
+                .args(["--exec".to_owned(), record])
+                .args(test_kill_lines(Operation::Replay))
+                .args(["--onto", onto.as_str(), from.as_str()])
+                .env("GIT_SEQUENCE_EDITOR", &todo);
+        }
+        Integration::Merge {
+            with,
+            order,
+            derived,
+            conclude,
+            ..
+        } => {
+            command.args(merge_held_args(*derived));
+            let message = state.message.clone().unwrap_or_default();
+            match order {
+                MergeOrder::HeadFirst => {
+                    command.args(["merge", "--no-ff", "--no-edit", "-m", &message]);
+                    if *conclude == Conclude::ByCore {
+                        command.args(["--no-commit"]);
+                    }
+                    command.args([with.as_str()]);
+                }
+                MergeOrder::IncomingFirst => {
+                    command.args([
+                        "merge",
+                        "--no-ff",
+                        "--no-commit",
+                        "--no-edit",
+                        with.as_str(),
+                    ]);
+                }
+            }
+        }
+        Integration::Copy {
+            commits, mainline, ..
+        } => {
+            command.args(["cherry-pick", "-x", "--allow-empty-message"]);
+            if state.conclude == Conclude::ByCore {
+                command.args(["--no-commit"]);
+            }
+            if let Some(n) = mainline {
+                command.args(["-m".to_owned(), n.to_string()]);
+            }
+            command.args(
+                commits
+                    .iter()
+                    .map(|c| c.as_str().to_owned())
+                    .collect::<Vec<_>>(),
+            );
+        }
+    }
+    command.env("GIT_EDITOR", "true");
+    let out = bracket.run(command, None)?;
+    crate::test_pause::point("integrate-ran");
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    if out.status.code().is_none() {
+        return Err(bracket.failed(Vec::new(), said));
+    }
+    conclude_step(at, bracket, seen, state, out.status.success(), said)
+}
+
+fn merge_held_args(derived: DerivedContentPolicy) -> Vec<String> {
+    match derived.resolution() {
+        crate::vcs::DerivedContentResolution::VcsDefault => super::lock_driver_held_args().to_vec(),
+        _ => super::derived_content_git_args(derived),
+    }
+}
+
+/// Test builds only: the `--exec` line `RWV_TEST_KILL_VCS=<op>:between:<k>`
+/// names, which kills the rebase after its k-th pick.
+fn test_kill_lines(operation: Operation) -> Vec<String> {
+    if !cfg!(feature = "test-pause") || operation != Operation::Replay {
+        return Vec::new();
+    }
+    let Ok(spec) = std::env::var("RWV_TEST_KILL_VCS") else {
+        return Vec::new();
+    };
+    let mut parts = spec.split(':');
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some("replay"), Some("between"), Some(k)) if k.parse::<u32>().is_ok() => vec![
+            "--exec".to_owned(),
+            format!(
+                "n=$(grep -c '^exec' \"$(git rev-parse --git-path rebase-merge/done)\"); \
+                 [ $((n / 2)) -eq {k} ] && kill -9 $PPID; :"
+            ),
+        ],
+        _ => Vec::new(),
+    }
+}
+
+/// R then U of an integrate or a resume, once the VCS process exited.
+fn conclude_step(
+    at: At<'_>,
+    bracket: Bracket,
+    before: &CheckoutView,
+    mut state: State,
+    ok: bool,
+    said: String,
+) -> Result<Integrated, VcsError> {
+    let dir = at.dir;
+    skip_empty_copies(at, &state)?;
+    let now = at.view()?;
+    if let Some(stopped) = &now.stopped {
+        let conflicts = conflicts_of(dir, &now)?;
+        if conflicts.is_empty()
+            && state.conclude == Conclude::ByCore
+            && stopped.kind != StoppedKind::Replay
+        {
+            state.cut_short = false;
+            write_state(at.private_dir, &state)?;
+            super::bring::write_stop(
+                dir,
+                &state.key,
+                StoppedKind::Merge,
+                false,
+                &state.start,
+                true,
+            )?;
+            crate::test_pause::point("integrate-recorded");
+            bracket.unmark()?;
+            let view = at.view()?;
+            let effect = effect_of(before, &state, tip_of(dir, state.branch.as_ref())?);
+            return Ok(Integrated::Composed { view, effect });
+        }
+        if conflicts.is_empty()
+            && state.operation == Operation::Merge
+            && state.order == Some(MergeOrder::IncomingFirst)
+        {
+            let mut bracket = bracket;
+            let message = state.message.clone().unwrap_or_default();
+            let id = commit_standing(dir, &mut bracket, &state, message)?;
+            GitVcs::run(["merge", "--quit"], dir).ok();
+            return done(at, bracket, before, &state, id);
+        }
+        state.cut_short = false;
+        write_state(at.private_dir, &state)?;
+        super::bring::write_stop(dir, &state.key, stopped.kind, false, &state.start, false)?;
+        crate::test_pause::point("integrate-recorded");
+        bracket.unmark()?;
+        let view = at.view()?;
+        let effect = effect_of(before, &state, tip_of(dir, state.branch.as_ref())?);
+        return Ok(Integrated::Stopped {
+            view,
+            effect,
+            conflicts,
+        });
+    }
+    let tip = tip_of(dir, state.branch.as_ref())?;
+    let on_it = match &state.branch {
+        Some(b) => now.on.branch() == Some(b),
+        None => matches!(now.on, On::Detached { .. }),
+    };
+    if !ok && tip.as_ref() == Some(&state.start) {
+        remove_state(dir, at.private_dir)?;
+        return Err(bracket.failed(Vec::new(), said));
+    }
+    let Some(tip) = tip.filter(|_| on_it) else {
+        let now = at.view()?;
+        return Err(bracket.refuse(Why::Moved, now));
+    };
+    done(at, bracket, before, &state, tip)
+}
+
+fn done(
+    at: At<'_>,
+    bracket: Bracket,
+    before: &CheckoutView,
+    state: &State,
+    tip: CommitId,
+) -> Result<Integrated, VcsError> {
+    let outcome = finished_outcome(at.dir, state, &tip)?;
+    super::bring::write_record(at.dir, &state.key, &outcome)?;
+    crate::test_pause::point("integrate-recorded");
+    remove_state(at.dir, at.private_dir)?;
+    bracket.unmark()?;
+    let view = at.view()?;
+    let effect = effect_of(before, state, Some(tip));
+    Ok(Integrated::Done { view, effect })
+}
+
+/// A copy git stopped because its result holds no change is skipped: the
+/// record reads it as dropped.
+fn skip_empty_copies(at: At<'_>, state: &State) -> Result<(), VcsError> {
+    if state.operation != Operation::Copy || state.conclude == Conclude::ByCore {
+        return Ok(());
+    }
+    for _ in 0..=state.sources.len() {
+        let now = at.view()?;
+        let empty = now
+            .stopped
+            .as_ref()
+            .is_some_and(|s| s.kind == StoppedKind::Copy)
+            && conflicts_of(at.dir, &now)?.is_empty()
+            && GitVcs::index_matches_head(at.dir)?;
+        if !empty {
+            break;
+        }
+        let mut command = GitCommand::new();
+        command
+            .current_dir(at.dir)
+            .args(["cherry-pick", "--skip"])
+            .env("GIT_EDITOR", "true");
+        command.output().map_err(|source| VcsError::Io {
+            ctx: "failed to run git cherry-pick --skip".to_owned(),
+            source,
+        })?;
+    }
+    Ok(())
+}
+
+/// The outcome of an integration whose VCS operation is gone and whose
+/// pointer stands at `tip`.
+fn finished_outcome(dir: &Path, state: &State, tip: &CommitId) -> Result<Outcome, VcsError> {
+    let (rewrites, derived_resolved) = match state.operation {
+        Operation::Replay => {
+            let onto = state.onto.clone().expect("a replay names its onto");
+            let from = state.from.clone().expect("a replay names its from");
+            let rewrites = match GitVcs::recorded_replay(dir, &from, &state.start, &onto, tip)? {
+                Some(r) => Rewrites {
+                    map: r.images,
+                    written: r.written,
+                    complete: true,
+                },
+                None => Rewrites {
+                    map: Vec::new(),
+                    written: commits_between(dir, &onto, tip)?,
+                    complete: false,
+                },
+            };
+            let derived = GitVcs::dropped_derived(dir, &from, &state.start, tip)?;
+            (rewrites, derived)
+        }
+        Operation::Merge => {
+            let parents = parents_of(dir, tip)?;
+            let with = state
+                .sources
+                .first()
+                .cloned()
+                .expect("a merge names its with");
+            let expected = match state.order {
+                Some(MergeOrder::IncomingFirst) => vec![with, state.start.clone()],
+                _ => vec![state.start.clone(), with],
+            };
+            (
+                Rewrites {
+                    map: Vec::new(),
+                    written: vec![tip.clone()],
+                    complete: parents == expected,
+                },
+                Vec::new(),
+            )
+        }
+        _ => {
+            let written = commits_between(dir, &state.start, tip)?;
+            let mut map = Vec::new();
+            let mut claimed = 0;
+            for source in &state.sources {
+                let copy = written
+                    .iter()
+                    .find(|w| copied_from(dir, w).ok().flatten().as_ref() == Some(source))
+                    .cloned();
+                claimed += usize::from(copy.is_some());
+                map.push((source.clone(), copy));
+            }
+            let complete = claimed == written.len();
+            (
+                Rewrites {
+                    map,
+                    written,
+                    complete,
+                },
+                Vec::new(),
+            )
+        }
+    };
+    Ok(Outcome::Integrated {
+        tip: tip.clone(),
+        rewrites,
+        derived_resolved,
+    })
+}
+
+fn commits_between(dir: &Path, from: &CommitId, to: &CommitId) -> Result<Vec<CommitId>, VcsError> {
+    let range = format!("{}..{}", from.as_str(), to.as_str());
+    GitVcs::run(["rev-list", "--reverse", "--topo-order", &range], dir)?
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| {
+            CommitId::parse(l.trim()).map_err(|_| VcsError::Unreadable {
+                repo: dir.to_path_buf(),
+                detail: format!("rev-list printed {l}"),
+            })
+        })
+        .collect()
+}
+
+fn parents_of(dir: &Path, c: &CommitId) -> Result<Vec<CommitId>, VcsError> {
+    Ok(
+        GitVcs::run_trimmed(["rev-list", "--parents", "-n", "1", c.as_str()], dir)?
+            .split_whitespace()
+            .skip(1)
+            .filter_map(|p| CommitId::parse(p).ok())
+            .collect(),
+    )
+}
+
+fn copied_from(dir: &Path, c: &CommitId) -> Result<Option<CommitId>, VcsError> {
+    let body = GitVcs::run(["log", "-1", "--format=%B", c.as_str()], dir)?;
+    Ok(body.lines().rev().find_map(|l| {
+        l.trim()
+            .strip_prefix("(cherry picked from commit ")
+            .and_then(|r| r.strip_suffix(')'))
+            .and_then(|id| CommitId::parse(id).ok())
+    }))
+}
+
+/// The conflicts standing in `now`, sides in rwv's terms: `yours` the
+/// branch's, `incoming` what is taken in. A rebase's stages are the other
+/// way round, and are turned.
+fn conflicts_of(dir: &Path, now: &CheckoutView) -> Result<Vec<Conflict>, VcsError> {
+    let replaying = now
+        .stopped
+        .as_ref()
+        .is_some_and(|s| s.kind == StoppedKind::Replay);
+    let staged = GitVcs::run(["ls-files", "-u", "-z"], dir)?;
+    let mut stages: std::collections::BTreeMap<String, [Option<String>; 3]> = Default::default();
+    for entry in staged.split('\0').filter(|e| !e.is_empty()) {
+        let Some((meta, path)) = entry.split_once('\t') else {
+            continue;
+        };
+        let mut words = meta.split_whitespace();
+        let (_, blob, stage) = (words.next(), words.next(), words.next());
+        if let (Some(blob), Some(Ok(n @ 1..=3))) = (blob, stage.map(str::parse::<usize>)) {
+            stages.entry(path.to_owned()).or_default()[n - 1] = Some(blob.to_owned());
+        }
+    }
+    Ok(now
+        .edits
+        .iter()
+        .filter_map(|e| match &e.kind {
+            EditKind::Unresolved(kind) => Some((e.path.clone(), kind.clone())),
+            _ => None,
+        })
+        .map(|(path, kind): (String, ConflictKind)| {
+            let [base, two, three] = stages.remove(&path).unwrap_or_default();
+            let (yours, incoming) = if replaying {
+                (three, two)
+            } else {
+                (two, three)
+            };
+            Conflict {
+                path,
+                kind,
+                base,
+                yours,
+                incoming,
+            }
+        })
+        .collect())
 }
 
 pub(super) fn resume(at: At<'_>, seen: &CheckoutView) -> Result<Resumed, VcsError> {
-    let _ = (at, seen);
-    todo!("resume")
+    let dir = at.dir;
+    let Some(stopped) = &seen.stopped else {
+        return Err(refused(dir, Why::Moved, Some(seen.clone())));
+    };
+    if seen.interrupted.is_some() {
+        return Err(refused(dir, Why::Interrupted, Some(seen.clone())));
+    }
+    if let Some(busy) = &seen.busy {
+        return Err(refused(dir, Why::Busy(busy.by.clone()), Some(seen.clone())));
+    }
+    if stopped.kind == StoppedKind::Carry {
+        return Err(refused(dir, Why::Unsupported, Some(seen.clone())));
+    }
+    let Some(state) = read_state(at.private_dir)?
+        .filter(|s| stopped_kind(s.operation) == stopped.kind && s.conclude == Conclude::ByVcs)
+    else {
+        return Err(refused(dir, Why::Unsupported, Some(seen.clone())));
+    };
+    let conflicts = conflicts_of(dir, seen)?;
+    if !conflicts.is_empty() {
+        return Ok(Resumed::Integration(Integrated::Stopped {
+            view: seen.clone(),
+            effect: Effect::Many(Vec::new()),
+            conflicts,
+        }));
+    }
+    let (mut bracket, _now) = Bracket::open(
+        dir,
+        at.private_dir,
+        seen,
+        || at.view(),
+        |seen, now| {
+            seen.on == now.on
+                && seen.stopped.as_ref().map(|s| s.kind) == now.stopped.as_ref().map(|s| s.kind)
+        },
+    )?;
+    bracket.mark(Marker::new(
+        Operation::Resume,
+        Some(state.key.clone()),
+        Standpoint::of(seen),
+        Intent::Resume {
+            branch: state.branch.clone(),
+            start: state.start.clone(),
+            kind: state.operation,
+        },
+    ))?;
+    crate::test_pause::point("resume-marked");
+    if state.operation == Operation::Merge && state.order == Some(MergeOrder::IncomingFirst) {
+        let message = state.message.clone().unwrap_or_default();
+        let id = commit_standing(dir, &mut bracket, &state, message)?;
+        crate::test_pause::point("resume-ran");
+        GitVcs::run(["merge", "--quit"], dir).ok();
+        return done(at, bracket, seen, &state, id).map(Resumed::Integration);
+    }
+    let out = bracket.run(continue_command(at, &state)?, None)?;
+    crate::test_pause::point("resume-ran");
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    if out.status.code().is_none() {
+        return Err(bracket.failed(Vec::new(), said));
+    }
+    let before = at.view()?;
+    conclude_step(at, bracket, &before, state, true, said).map(Resumed::Integration)
 }
 
-/// `recover(Resolve)` of an interrupted integrate, resume or restore.
+fn continue_command(at: At<'_>, state: &State) -> Result<GitCommand, VcsError> {
+    let mut command = GitCommand::new();
+    command.current_dir(at.dir).env("GIT_EDITOR", "true");
+    match state.operation {
+        Operation::Replay => {
+            command
+                .args(super::rebase_config_args(
+                    state.derived.expect("a replay keeps its policy"),
+                ))
+                .args(["rebase", "--continue"]);
+        }
+        Operation::Merge => {
+            command.args(["merge", "--continue"]);
+        }
+        _ if GitVcs::index_matches_head(at.dir)? => {
+            command.args(["cherry-pick", "--skip"]);
+        }
+        _ => {
+            command.args(["cherry-pick", "--continue"]);
+        }
+    }
+    Ok(command)
+}
+
+/// `commit(.., CommitWhat::Composed, .., key)`: conclude the merge or copy
+/// a `Conclude::ByCore` integration left under `key`, with what stands in
+/// the next-commit record.
+pub(super) fn conclude(
+    at: At<'_>,
+    seen: &CheckoutView,
+    message: &str,
+    notes: &[Annotation],
+    key: Option<&RecordKey>,
+) -> Result<Committed, VcsError> {
+    let dir = at.dir;
+    let state = read_state(at.private_dir)?;
+    let composed = state.as_ref().filter(|s| {
+        s.conclude == Conclude::ByCore
+            && Some(&s.key) == key
+            && seen
+                .stopped
+                .as_ref()
+                .is_some_and(|st| st.kind == stopped_kind(s.operation))
+    });
+    let Some(state) = composed.cloned() else {
+        return Err(refused(dir, Why::Stopped, Some(seen.clone())));
+    };
+    let (mut bracket, _now) = Bracket::open(
+        dir,
+        at.private_dir,
+        seen,
+        || at.view(),
+        |seen, now| seen.on == now.on && seen.stopped == now.stopped,
+    )?;
+    bracket.mark(Marker::new(
+        Operation::Resume,
+        Some(state.key.clone()),
+        Standpoint::of(seen),
+        Intent::Resume {
+            branch: state.branch.clone(),
+            start: state.start.clone(),
+            kind: state.operation,
+        },
+    ))?;
+    crate::test_pause::point("resume-marked");
+    let message = super::with_trailers(message, notes);
+    let id = commit_standing(dir, &mut bracket, &state, message)?;
+    crate::test_pause::point("resume-ran");
+    GitVcs::run(["merge", "--quit"], dir).ok();
+    GitVcs::run(["cherry-pick", "--quit"], dir).ok();
+    let outcome = finished_outcome(dir, &state, &id)?;
+    super::bring::write_record(dir, &state.key, &outcome)?;
+    remove_state(dir, at.private_dir)?;
+    bracket.unmark()?;
+    let view = at.view()?;
+    let effect = effect_of(seen, &state, Some(id.clone()));
+    Ok(Committed { id, view, effect })
+}
+
+/// Commit what stands in the next-commit record as the merge or copy
+/// `state` began, with its parents in their order, and move the pointer to
+/// it from where the integration began.
+fn commit_standing(
+    dir: &Path,
+    bracket: &mut Bracket,
+    state: &State,
+    message: String,
+) -> Result<CommitId, VcsError> {
+    let tree = GitVcs::run_trimmed(["write-tree"], dir)?;
+    let parents: Vec<CommitId> = match (state.operation, state.order) {
+        (Operation::Merge, Some(MergeOrder::IncomingFirst)) => {
+            vec![state.sources[0].clone(), state.start.clone()]
+        }
+        (Operation::Merge, _) => vec![state.start.clone(), state.sources[0].clone()],
+        _ => vec![state.start.clone()],
+    };
+    let mut args = vec!["commit-tree".to_owned(), tree];
+    for p in &parents {
+        args.extend(["-p".to_owned(), p.as_str().to_owned()]);
+    }
+    args.extend(["-m".to_owned(), message]);
+    let mut command = GitCommand::new();
+    command.current_dir(dir).args(args);
+    let out = bracket.run(command, None)?;
+    if !out.status.success() {
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        return Err(VcsError::CommandFailed {
+            args: vec!["commit".to_owned()],
+            repo: dir.to_path_buf(),
+            stderr: said,
+        });
+    }
+    let id = CommitId::parse(String::from_utf8_lossy(&out.stdout).trim()).map_err(|_| {
+        VcsError::Unreadable {
+            repo: dir.to_path_buf(),
+            detail: "commit-tree printed no commit".to_owned(),
+        }
+    })?;
+    let mut finish = GitCommand::new();
+    finish.current_dir(dir);
+    match &state.branch {
+        Some(b) => finish.args([
+            "update-ref",
+            "-m",
+            "rwv: concluded",
+            &format!("refs/heads/{b}"),
+            id.as_str(),
+            state.start.as_str(),
+        ]),
+        None => finish.args([
+            "update-ref",
+            "--no-deref",
+            "-m",
+            "rwv: concluded",
+            "HEAD",
+            id.as_str(),
+            state.start.as_str(),
+        ]),
+    };
+    let out = bracket.run(finish, None)?;
+    if !out.status.success() {
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        return Err(VcsError::CommandFailed {
+            args: vec!["commit".to_owned()],
+            repo: dir.to_path_buf(),
+            stderr: said,
+        });
+    }
+    Ok(id)
+}
+
+/// Whether `seen` stands in a `Conclude::ByCore` integration's composed
+/// result, which only `CommitWhat::Composed` concludes.
+pub(super) fn composed_stands(at: At<'_>, seen: &CheckoutView) -> Result<bool, VcsError> {
+    Ok(seen.stopped.is_some()
+        && read_state(at.private_dir)?.is_some_and(|s| s.conclude == Conclude::ByCore))
+}
+
+/// `recover(Resolve)` of an interrupted integrate or resume: a VCS
+/// operation still standing is recorded as a stop, cut short where no
+/// conflict stands, and never continued; one gone is finished or, at its
+/// start, nothing.
 pub(super) fn resolve(
     at: At<'_>,
     bracket: Bracket,
     marker: &Marker,
 ) -> Result<Recovered, VcsError> {
-    let _ = (at, bracket, marker);
-    todo!("recover an integration")
+    let dir = at.dir;
+    let (branch, start) = match &marker.intent {
+        Intent::Replay { branch, start, .. }
+        | Intent::Merge { branch, start, .. }
+        | Intent::Copy { branch, start, .. }
+        | Intent::Resume { branch, start, .. } => (branch.clone(), start.clone()),
+        Intent::Restore { .. } => {
+            return Err(refused(dir, Why::Unsupported, None));
+        }
+        _ => unreachable!("resolve is reached only by an integration's intents"),
+    };
+    let Some(key) = marker.key.clone() else {
+        return Err(refused(dir, Why::Moved, None));
+    };
+    let mut state = match read_state(at.private_dir)? {
+        Some(s) => s,
+        None => state_from(marker, &key),
+    };
+    let now = at.view()?;
+    if let Some(stopped) = &now.stopped {
+        let cut = conflicts_of(dir, &now)?.is_empty() && state.conclude == Conclude::ByVcs;
+        state.cut_short = cut;
+        write_state(at.private_dir, &state)?;
+        super::bring::write_stop(dir, &key, stopped.kind, cut, &start, false)?;
+        bracket.unmark()?;
+        let view = at.view()?;
+        return Ok(Recovered::LeftStopped {
+            view,
+            effect: Effect::Many(Vec::new()),
+        });
+    }
+    let tip = tip_of(dir, branch.as_ref())?;
+    let on_it = match &branch {
+        Some(b) => now.on.branch() == Some(b),
+        None => matches!(now.on, On::Detached { .. }),
+    };
+    if !on_it {
+        return Err(refused(dir, Why::Moved, Some(now)));
+    }
+    if tip.as_ref() == Some(&start) {
+        if marker.operation != Operation::Resume {
+            remove_state(dir, at.private_dir)?;
+        }
+        bracket.unmark()?;
+        return Ok(Recovered::NothingWritten { view: at.view()? });
+    }
+    let Some(tip) = tip else {
+        return Err(refused(dir, Why::Moved, Some(now)));
+    };
+    let outcome = finished_outcome(dir, &state, &tip)?;
+    super::bring::write_record(dir, &key, &outcome)?;
+    remove_state(dir, at.private_dir)?;
+    bracket.unmark()?;
+    Ok(Recovered::Finished {
+        view: at.view()?,
+        effect: Effect::Many(Vec::new()),
+        outcome: None,
+        kept: Vec::new(),
+    })
+}
+
+fn state_from(marker: &Marker, key: &RecordKey) -> State {
+    let mut state = State {
+        key: key.clone(),
+        operation: marker.operation,
+        branch: None,
+        start: marker
+            .start
+            .tip
+            .clone()
+            .expect("an integration starts on a commit"),
+        onto: None,
+        from: None,
+        sources: Vec::new(),
+        derived: None,
+        conclude: Conclude::ByVcs,
+        order: None,
+        message: None,
+        cut_short: false,
+    };
+    match &marker.intent {
+        Intent::Replay {
+            branch, onto, from, ..
+        } => {
+            state.branch = branch.clone();
+            state.onto = Some(onto.clone());
+            state.from = Some(from.clone());
+        }
+        Intent::Merge { branch, with, .. } => {
+            state.branch = branch.clone();
+            state.sources = vec![with.clone()];
+        }
+        Intent::Copy {
+            branch, commits, ..
+        } => {
+            state.branch = branch.clone();
+            state.sources = commits.clone();
+        }
+        _ => {}
+    }
+    state
+}
+
+/// What `record(key)` reads for a stop whose checkout no longer stands in
+/// it: the operator finished it with the VCS directly, and the record
+/// folds what the VCS's own plan kept recording; or cancelled it, which
+/// reads as no outcome.
+pub(super) fn finished_outside(dir: &Path) -> Result<Option<Outcome>, VcsError> {
+    let private_dir = super::bring::private_dir_of(dir)?;
+    let Some(state) = read_state(&private_dir)? else {
+        return Ok(None);
+    };
+    if super::view::marker(&private_dir).is_some() {
+        return Ok(None);
+    }
+    match tip_of(dir, state.branch.as_ref())? {
+        Some(tip) if tip != state.start => finished_outcome(dir, &state, &tip).map(Some),
+        _ => Ok(None),
+    }
+}
+
+pub(super) fn commit_tree(
+    run_in: &Path,
+    tree: &crate::vcs::TreeId,
+    parents: &[CommitId],
+    message: &str,
+    notes: &[Annotation],
+) -> Result<CommitId, VcsError> {
+    let message = super::with_trailers(message, notes);
+    let mut args = vec!["commit-tree".to_owned(), tree.as_str().to_owned()];
+    for p in parents {
+        args.extend(["-p".to_owned(), p.as_str().to_owned()]);
+    }
+    args.extend(["-m".to_owned(), message]);
+    let id = GitVcs::run_trimmed(args.iter().map(String::as_str).collect::<Vec<_>>(), run_in)?;
+    CommitId::parse(&id).map_err(|_| VcsError::Unreadable {
+        repo: run_in.to_path_buf(),
+        detail: format!("commit-tree printed {id}"),
+    })
+}
+
+pub(super) fn compose_rewrites(
+    run_in: &Path,
+    key: &RecordKey,
+    rewrites: &[(CommitId, CommitId)],
+    tip: &CommitId,
+) -> Result<Effect, VcsError> {
+    let Some(Outcome::Integrated {
+        rewrites: mut held,
+        derived_resolved,
+        ..
+    }) = super::bring::record(run_in, key)?.and_then(|r| r.done)
+    else {
+        return Err(refused(run_in, Why::Moved, None));
+    };
+    for (was, now) in rewrites {
+        if !held.written.contains(was) {
+            return Err(refused(run_in, Why::Moved, None));
+        }
+        for w in held.written.iter_mut().filter(|w| *w == was) {
+            *w = now.clone();
+        }
+        for (_, image) in held.map.iter_mut() {
+            if image.as_ref() == Some(was) {
+                *image = Some(now.clone());
+            }
+        }
+    }
+    super::bring::write_record(
+        run_in,
+        key,
+        &Outcome::Integrated {
+            tip: tip.clone(),
+            rewrites: held,
+            derived_resolved,
+        },
+    )?;
+    Ok(Effect::Record {
+        key: key.clone(),
+        kept: true,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vcs::{Checkout, CommitWhat, RecoverHow};
+    use std::process::Command;
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    }
+
+    fn id(dir: &Path, rev: &str) -> CommitId {
+        CommitId::parse(&git(dir, &["rev-parse", rev])).unwrap()
+    }
+
+    fn commit_file(dir: &Path, path: &str, text: &str, message: &str) {
+        std::fs::write(dir.join(path), text).unwrap();
+        git(dir, &["add", path]);
+        git(dir, &["commit", "-q", "-m", message]);
+    }
+
+    /// `main`: base then `m`; `topic` (checked out): base then `t1`, `t2`.
+    /// With `clash`, `m` and `t1` both change `f`.
+    fn fixture(clash: bool) -> (tempfile::TempDir, CommitId) {
+        let t = tempfile::tempdir().unwrap();
+        let d = t.path();
+        git(d, &["init", "-q", "-b", "main"]);
+        git(d, &["config", "user.name", "t"]);
+        git(d, &["config", "user.email", "t@t"]);
+        commit_file(d, "f", "base\n", "base");
+        let base = id(d, "HEAD");
+        commit_file(d, if clash { "f" } else { "m" }, "main\n", "m");
+        git(d, &["switch", "-q", "-c", "topic", base.as_str()]);
+        commit_file(d, if clash { "f" } else { "t1" }, "topic\n", "t1");
+        commit_file(d, "t2", "two\n", "t2");
+        (t, base)
+    }
+
+    fn key(n: u32) -> RecordKey {
+        RecordKey::Op {
+            op: crate::op_state::OpId::new_now(),
+            n,
+        }
+    }
+
+    fn open(d: &Path) -> Checkout {
+        super::super::handle::open(d).unwrap()
+    }
+
+    fn integrated(c: &Checkout, k: &RecordKey) -> (CommitId, Rewrites) {
+        match c.store().record(k).unwrap().and_then(|r| r.done) {
+            Some(Outcome::Integrated { tip, rewrites, .. }) => (tip, rewrites),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_clean_replay_moves_the_branch_and_records_each_picks_image() {
+        let (t, base) = fixture(false);
+        let d = t.path();
+        let c = open(d);
+        let k = key(1);
+        let seen = c.view().unwrap();
+        let done = c
+            .integrate(
+                &seen,
+                Integration::Replay {
+                    onto: id(d, "main"),
+                    from: base,
+                    derived: DerivedContentPolicy::keep_target_side(),
+                    key: k.clone(),
+                },
+            )
+            .unwrap();
+        assert!(matches!(done, Integrated::Done { .. }));
+        let (tip, rewrites) = integrated(&c, &k);
+        assert_eq!(tip, id(d, "topic"));
+        assert!(rewrites.complete);
+        assert_eq!(rewrites.map.len(), 2);
+        assert_eq!(rewrites.written.len(), 2);
+        assert!(read_state(&super::super::bring::private_dir_of(d).unwrap())
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn a_replay_that_conflicts_stops_under_its_key_and_resume_finishes_it() {
+        let (t, base) = fixture(true);
+        let d = t.path();
+        let c = open(d);
+        let k = key(2);
+        let seen = c.view().unwrap();
+        let stopped = c
+            .integrate(
+                &seen,
+                Integration::Replay {
+                    onto: id(d, "main"),
+                    from: base,
+                    derived: DerivedContentPolicy::keep_target_side(),
+                    key: k.clone(),
+                },
+            )
+            .unwrap();
+        let Integrated::Stopped {
+            view, conflicts, ..
+        } = stopped
+        else {
+            panic!("{stopped:?}")
+        };
+        assert_eq!(conflicts.len(), 1);
+        let st = view.stopped.clone().unwrap();
+        assert_eq!(st.record.as_ref(), Some(&k));
+        assert!(!st.cut_short);
+        let rec = c.store().record(&k).unwrap().unwrap();
+        assert_eq!(
+            rec.vcs_stop,
+            Some(crate::vcs::VcsStop {
+                kind: StoppedKind::Replay,
+                cut_short: false
+            })
+        );
+        let again = c.resume(&view).unwrap();
+        assert!(matches!(
+            again,
+            Resumed::Integration(Integrated::Stopped { .. })
+        ));
+        std::fs::write(d.join("f"), "resolved\n").unwrap();
+        git(d, &["add", "f"]);
+        let view = c.view().unwrap();
+        let done = c.resume(&view).unwrap();
+        assert!(matches!(
+            done,
+            Resumed::Integration(Integrated::Done { .. })
+        ));
+        let (tip, rewrites) = integrated(&c, &k);
+        assert_eq!(tip, id(d, "topic"));
+        assert!(rewrites.complete, "{rewrites:?}");
+    }
+
+    #[test]
+    fn a_replay_finished_with_git_directly_reads_as_finished_from_its_record() {
+        let (t, base) = fixture(true);
+        let d = t.path();
+        let c = open(d);
+        let k = key(3);
+        let seen = c.view().unwrap();
+        c.integrate(
+            &seen,
+            Integration::Replay {
+                onto: id(d, "main"),
+                from: base,
+                derived: DerivedContentPolicy::keep_target_side(),
+                key: k.clone(),
+            },
+        )
+        .unwrap();
+        std::fs::write(d.join("f"), "resolved\n").unwrap();
+        git(d, &["add", "f"]);
+        let out = Command::new("git")
+            .args(["-c", "core.editor=true", "rebase", "--continue"])
+            .current_dir(d)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let rec = c.store().record(&k).unwrap().unwrap();
+        assert_eq!(rec.vcs_stop, None);
+        let (tip, rewrites) = integrated(&c, &k);
+        assert_eq!(tip, id(d, "topic"));
+        assert!(rewrites.complete, "{rewrites:?}");
+    }
+
+    fn merge(with: CommitId, order: MergeOrder, conclude: Conclude, k: &RecordKey) -> Integration {
+        Integration::Merge {
+            with,
+            order,
+            message: "merge".to_owned(),
+            notes: Vec::new(),
+            derived: DerivedContentPolicy::keep_target_side(),
+            conclude,
+            key: k.clone(),
+        }
+    }
+
+    #[test]
+    fn a_merge_puts_its_parents_in_the_order_it_names_and_never_fast_forwards() {
+        for order in [MergeOrder::HeadFirst, MergeOrder::IncomingFirst] {
+            let (t, _) = fixture(false);
+            let d = t.path();
+            let c = open(d);
+            let k = key(4);
+            let start = id(d, "topic");
+            let with = id(d, "main");
+            let seen = c.view().unwrap();
+            let done = c
+                .integrate(&seen, merge(with.clone(), order, Conclude::ByVcs, &k))
+                .unwrap();
+            assert!(matches!(done, Integrated::Done { .. }), "{order:?}");
+            let parents = parents_of(d, &id(d, "topic")).unwrap();
+            let expected = match order {
+                MergeOrder::HeadFirst => vec![start, with],
+                MergeOrder::IncomingFirst => vec![with, start],
+            };
+            assert_eq!(parents, expected, "{order:?}");
+            assert!(integrated(&c, &k).1.complete);
+        }
+    }
+
+    #[test]
+    fn a_merge_concluded_by_core_refuses_any_commit_but_its_own_conclusion() {
+        let (t, _) = fixture(false);
+        let d = t.path();
+        let c = open(d);
+        let k = key(5);
+        let start = id(d, "topic");
+        let with = id(d, "main");
+        let seen = c.view().unwrap();
+        let composed = c
+            .integrate(
+                &seen,
+                merge(with.clone(), MergeOrder::HeadFirst, Conclude::ByCore, &k),
+            )
+            .unwrap();
+        let Integrated::Composed { view, .. } = composed else {
+            panic!("{composed:?}")
+        };
+        assert_eq!(id(d, "topic"), start);
+        std::fs::write(d.join("lock"), "relocked\n").unwrap();
+        git(d, &["add", "lock"]);
+        let view = c.view().unwrap_or(view);
+        let plain = c.commit(&view, CommitWhat::AllEdits, "x", &[], Some(&k));
+        assert!(
+            matches!(&plain, Err(VcsError::Refused { refusal, .. }) if refusal.why == Why::Stopped),
+            "{plain:?}"
+        );
+        let other = c.commit(&view, CommitWhat::Composed, "x", &[], Some(&key(6)));
+        assert!(
+            matches!(&other, Err(VcsError::Refused { refusal, .. }) if refusal.why == Why::Stopped),
+            "{other:?}"
+        );
+        let made = c
+            .commit(&view, CommitWhat::Composed, "merged", &[], Some(&k))
+            .unwrap();
+        assert_eq!(parents_of(d, &made.id).unwrap(), vec![start, with]);
+        assert_eq!(id(d, "topic"), made.id);
+        assert!(made.view.stopped.is_none(), "{:?}", made.view.stopped);
+        assert_eq!(git(d, &["show", "topic:lock"]), "relocked");
+        assert!(integrated(&c, &k).1.complete);
+    }
+
+    #[test]
+    fn a_copy_maps_each_commit_to_its_copy_and_reads_an_empty_one_as_dropped() {
+        let (t, base) = fixture(false);
+        let d = t.path();
+        git(d, &["switch", "-q", "-c", "other", base.as_str()]);
+        commit_file(d, "t2", "two\n", "same as t2");
+        let same = id(d, "HEAD");
+        commit_file(d, "o", "o\n", "o");
+        let o = id(d, "HEAD");
+        git(d, &["switch", "-q", "topic"]);
+        let c = open(d);
+        let k = key(7);
+        let seen = c.view().unwrap();
+        let done = c
+            .integrate(
+                &seen,
+                Integration::Copy {
+                    commits: vec![same.clone(), o.clone()],
+                    mainline: None,
+                    conclude: Conclude::ByVcs,
+                    key: k.clone(),
+                },
+            )
+            .unwrap();
+        assert!(matches!(done, Integrated::Done { .. }), "{done:?}");
+        let (tip, rewrites) = integrated(&c, &k);
+        assert_eq!(tip, id(d, "topic"));
+        assert_eq!(rewrites.map, vec![(same, None), (o, Some(tip))]);
+        assert!(rewrites.complete);
+    }
+
+    #[test]
+    fn recover_records_a_replay_git_left_mid_way_as_cut_short_and_never_continues_it() {
+        let (t, base) = fixture(false);
+        let d = t.path();
+        let c = open(d);
+        let k = key(8);
+        let start = id(d, "topic");
+        let seen = c.view().unwrap();
+        let private = super::super::bring::private_dir_of(d).unwrap();
+        let marker = Marker::new(
+            Operation::Replay,
+            Some(k.clone()),
+            Standpoint::of(&seen),
+            Intent::Replay {
+                branch: Some(crate::vcs::RawRefName::new("topic")),
+                start: start.clone(),
+                onto: id(d, "main"),
+                from: base.clone(),
+            },
+        );
+        git(
+            d,
+            &[
+                "-c",
+                "sequence.editor=sed -i 1abreak",
+                "rebase",
+                "-i",
+                "--onto",
+                "main",
+                base.as_str(),
+            ],
+        );
+        std::fs::write(
+            private.join("rwv-marker"),
+            serde_json::to_vec(&marker).unwrap(),
+        )
+        .unwrap();
+        let view = c.view().unwrap();
+        assert!(view.interrupted.is_some(), "{view:?}");
+        let recovered = c.recover(&view, RecoverHow::Resolve).unwrap();
+        assert!(matches!(recovered, Recovered::LeftStopped { .. }));
+        let view = c.view().unwrap();
+        let st = view.stopped.clone().unwrap();
+        assert!(st.cut_short);
+        assert_eq!(st.record, Some(k.clone()));
+        assert_eq!(id(d, "topic"), start, "recover continued the replay");
+        assert_eq!(
+            c.store().record(&k).unwrap().unwrap().vcs_stop,
+            Some(crate::vcs::VcsStop {
+                kind: StoppedKind::Replay,
+                cut_short: true
+            })
+        );
+    }
 }
