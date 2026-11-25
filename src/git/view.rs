@@ -327,7 +327,13 @@ fn recorded_stop(at: &Layout, on: &On) -> Result<Option<Stopped>, VcsError> {
         RecordBody::Carry { branch, at, .. } => {
             (StoppedKind::Carry, "carry", branch.clone(), at.clone())
         }
-        RecordBody::SetAside { .. } | RecordBody::RestoredBackup { .. } => return Ok(None),
+        RecordBody::RestoredBackup { at, branch, .. } => (
+            StoppedKind::Carry,
+            "carry",
+            branch.as_str().to_owned(),
+            at.as_str().to_owned(),
+        ),
+        RecordBody::SetAside { .. } => return Ok(None),
     };
     if !matches!(on, On::Detached { at } if at.as_str() == stands) {
         return Ok(None);
@@ -689,5 +695,65 @@ mod tests {
             view(&linked).standing,
             Standing::Unknown(Unknown::RecordingOff)
         );
+    }
+
+    fn record_set_back(dir: &Path, body: super::super::checkout_record::RecordBody) {
+        use super::super::checkout_record::{fresh_id, write, CheckoutRecord, StoredHold};
+        let private = PathBuf::from(git(dir, &["rev-parse", "--absolute-git-dir"]));
+        write(
+            &private,
+            &CheckoutRecord {
+                id: fresh_id(),
+                stop: Some(StoredHold::SetBack {
+                    branch: crate::vcs::RawRefName::new("main"),
+                }),
+                body,
+            },
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_walk_away_reads_as_a_carry_set_back_while_the_checkout_stands_where_it_left_it() {
+        use super::super::checkout_record::RecordBody;
+        let tmp = crate::tempdir().unwrap();
+        let dir = repo(tmp.path());
+        let at = git(&dir, &["rev-parse", "HEAD"]);
+        git(&dir, &["checkout", "-q", "--detach"]);
+        record_set_back(
+            &dir,
+            RecordBody::RestoredBackup {
+                backup: "main/carry-x".into(),
+                at: crate::vcs::CommitId::parse(&at).unwrap(),
+                branch: crate::vcs::RawRefName::new("main"),
+            },
+        );
+        let stopped = view(&dir).stopped.expect("set back");
+        assert_eq!(stopped.kind, StoppedKind::Carry);
+        assert_eq!(stopped.hold, Some(crate::vcs::Hold::SetBack));
+        assert_eq!(stopped.moves_when_done.unwrap().as_str(), "main");
+        std::fs::write(dir.join("a.txt"), "on\n").unwrap();
+        git(&dir, &["commit", "-q", "-am", "moved on"]);
+        assert_eq!(view(&dir).stopped, None, "moved since: ended outside");
+    }
+
+    #[test]
+    fn a_carry_held_detached_at_its_tip_reads_as_stopped_with_its_hold() {
+        use super::super::checkout_record::RecordBody;
+        let tmp = crate::tempdir().unwrap();
+        let dir = repo(tmp.path());
+        let at = git(&dir, &["rev-parse", "HEAD"]);
+        git(&dir, &["checkout", "-q", "--detach"]);
+        record_set_back(
+            &dir,
+            RecordBody::Carry {
+                branch: "main".into(),
+                at,
+                carries: Vec::new(),
+            },
+        );
+        let stopped = view(&dir).stopped.expect("held");
+        assert_eq!(stopped.kind, StoppedKind::Carry);
+        assert_eq!(stopped.hold, Some(crate::vcs::Hold::SetBack));
     }
 }
