@@ -371,3 +371,167 @@ pub fn refs_unreachable_from(store: &Store, other: &Store) -> Result<Vec<HeldAlo
     names.dedup();
     Ok(names)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::{Path, PathBuf};
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let out = crate::git::git_command_in_test()
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    }
+
+    fn commit(dir: &Path, message: &str) -> CommitId {
+        std::fs::write(dir.join("f"), message).unwrap();
+        git(dir, &["add", "f"]);
+        git(dir, &["commit", "-q", "-m", message]);
+        CommitId::parse(&git(dir, &["rev-parse", "HEAD"])).unwrap()
+    }
+
+    /// A clone of a remote holding one pushed commit on `main`.
+    fn clone(root: &Path) -> PathBuf {
+        let origin = root.join("origin");
+        std::fs::create_dir(&origin).unwrap();
+        git(&origin, &["init", "-q", "--initial-branch=main"]);
+        commit(&origin, "pushed");
+        let dir = root.join("clone");
+        git(
+            root,
+            &[
+                "clone",
+                "-q",
+                origin.to_str().unwrap(),
+                dir.to_str().unwrap(),
+            ],
+        );
+        dir
+    }
+
+    fn store(dir: &Path) -> Store {
+        crate::git::git_vcs().open_store(dir).unwrap()
+    }
+
+    fn ids(store: &Store, range: &Range) -> Vec<CommitId> {
+        store
+            .history()
+            .commits(range)
+            .unwrap()
+            .into_iter()
+            .map(|c| c.id)
+            .collect()
+    }
+
+    #[test]
+    fn unpushed_beyond_a_base_leaves_out_what_the_base_reaches() {
+        let tmp = crate::tempdir().unwrap();
+        let dir = clone(tmp.path());
+        let base = commit(&dir, "base");
+        let one = commit(&dir, "one");
+        let store = store(&dir);
+        let view = store.view().unwrap();
+        assert_eq!(
+            ids(&store, &view.unpushed(&one)),
+            [one.clone(), base.clone()]
+        );
+        assert_eq!(ids(&store, &view.unpushed_beyond(&one, &base)), [one]);
+    }
+
+    #[test]
+    fn stray_commits_are_those_no_other_branch_no_backup_and_not_onto_reach() {
+        let tmp = crate::tempdir().unwrap();
+        let dir = clone(tmp.path());
+        git(&dir, &["switch", "-q", "-c", "leaving"]);
+        let own = commit(&dir, "own");
+        let leaving = RawRefName::new("leaving");
+        let store = store(&dir);
+        let view = store.view().unwrap();
+        assert_eq!(
+            ids(&store, &view.stray(&own, Some(&leaving), None)),
+            [own.clone()]
+        );
+        assert!(ids(&store, &view.stray(&own, None, None)).is_empty());
+        assert!(ids(&store, &view.stray(&own, Some(&leaving), Some(&own))).is_empty());
+
+        git(
+            &dir,
+            &["update-ref", "refs/rwv/backup/leaving/0123", own.as_str()],
+        );
+        let view = store.view().unwrap();
+        assert!(
+            ids(&store, &view.stray(&own, Some(&leaving), None)).is_empty(),
+            "a backup keeps what it reaches"
+        );
+    }
+
+    #[test]
+    fn a_push_publishes_what_the_push_branch_lacks_else_what_no_remote_branch_reaches() {
+        let tmp = crate::tempdir().unwrap();
+        let dir = clone(tmp.path());
+        let pushed = CommitId::parse(&git(&dir, &["rev-parse", "HEAD"])).unwrap();
+        let one = commit(&dir, "one");
+        let two = commit(&dir, "two");
+        let store = store(&dir);
+        let view = store.view().unwrap();
+        assert_eq!(
+            ids(&store, &view.published_by(&two, None)),
+            [two.clone(), one.clone()]
+        );
+        assert_eq!(ids(&store, &view.published_by(&two, Some(&one))), [two]);
+        assert!(ids(&store, &view.published_by(&pushed, None)).is_empty());
+    }
+
+    #[test]
+    fn a_checkout_on_no_branch_at_a_commit_no_remote_has_is_held_by_no_remote() {
+        let tmp = crate::tempdir().unwrap();
+        let dir = clone(tmp.path());
+        let store = store(&dir);
+        assert!(held_by_no_remote(&store).unwrap().is_empty());
+
+        git(&dir, &["switch", "-q", "--detach"]);
+        let alone = commit(&dir, "alone");
+        let held = held_by_no_remote(&store).unwrap();
+        assert_eq!(
+            held,
+            [HeldAlone {
+                kind: HeldKind::CheckedOut,
+                name: alone.short().to_owned(),
+            }]
+        );
+        assert_eq!(
+            held[0].to_string(),
+            format!("the checked-out commit {}", alone.short())
+        );
+    }
+
+    #[test]
+    fn a_tip_the_other_store_lacks_is_named_never_refused() {
+        let tmp = crate::tempdir().unwrap();
+        let dir = clone(tmp.path());
+        let origin = tmp.path().join("origin");
+        assert!(refs_unreachable_from(&store(&dir), &store(&origin))
+            .unwrap()
+            .iter()
+            .all(|held| held.kind == HeldKind::RemoteCopy));
+
+        git(&dir, &["switch", "-q", "-c", "own"]);
+        commit(&dir, "own");
+        git(&dir, &["tag", "v1"]);
+        let named: Vec<String> = refs_unreachable_from(&store(&dir), &store(&origin))
+            .unwrap()
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(named, ["branch own", "tag v1"]);
+    }
+}
