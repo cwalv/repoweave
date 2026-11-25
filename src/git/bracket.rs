@@ -613,7 +613,12 @@ mod led {
         // else between fork and exec.
         unsafe {
             command.pre_exec(move || {
-                if nix::libc::dup2(read_fd, HANDSHAKE_FD) < 0 {
+                let handed = if read_fd == HANDSHAKE_FD {
+                    nix::libc::fcntl(read_fd, nix::libc::F_SETFD, 0)
+                } else {
+                    nix::libc::dup2(read_fd, HANDSHAKE_FD)
+                };
+                if handed < 0 {
                     return Err(std::io::Error::last_os_error());
                 }
                 Ok(())
@@ -639,13 +644,16 @@ mod led {
         Ok(child.wait_with_output()?)
     }
 
+    /// A descriptor `dup2` onto which closes nothing the child needs: a
+    /// `dup2` onto 0 to 2 would replace its standard streams, and a number
+    /// above 9 is not one every `sh` redirects.
     #[cfg(unix)]
-    const HANDSHAKE_FD: i32 = 3;
+    const HANDSHAKE_FD: i32 = 9;
 
-    /// Waits for one line on fd 3, then runs git with fd 3 closed. Exits 125
+    /// Waits for one line on fd 9, then runs git with fd 9 closed. Exits 125
     /// without running git if the line never comes.
     #[cfg(unix)]
-    const HANDSHAKE: &str = "IFS= read -r _ <&3 || exit 125; exec 3<&-; exec git \"$@\"";
+    const HANDSHAKE: &str = "IFS= read -r _ <&9 || exit 125; exec 9<&-; exec git \"$@\"";
 
     /// On Windows the child runs in a job of its own that is killed when the
     /// job's last handle closes, so a kill of rwv ends it and what it started;

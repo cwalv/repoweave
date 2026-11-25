@@ -324,6 +324,19 @@ fn plan_branch_tip(
                 ));
             }
             let (writes, held) = classify_behind(dir, files_at)?;
+            if policy == EditsPolicy::SetAside {
+                let (out, kept): (Vec<Held>, Vec<Held>) = held
+                    .into_iter()
+                    .partition(|h| !matches!(h.why, HeldWhy::NotCompared | HeldWhy::InTheWay));
+                return Ok(plan_with(
+                    seen,
+                    to,
+                    Some(files_at.clone()),
+                    Some(tip.clone()),
+                    out.into_iter().map(|h| h.path).collect(),
+                    kept,
+                ));
+            }
             Ok(plan_with(
                 seen,
                 to,
@@ -1692,3 +1705,7 @@ pub(super) fn release(store: &Path, key: &RecordKey) -> Result<Effect, VcsError>
         kept: false,
     })
 }
+
+#[cfg(test)]
+#[path = "bring_tests.rs"]
+mod tests;
