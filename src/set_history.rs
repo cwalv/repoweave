@@ -231,12 +231,38 @@ pub(crate) fn governing(
             let judging =
                 scoped(State::HistoryUnset).subject("the target records no history for it");
             let judging = match feature_chain_root(&judging) {
-                Some(root) => {
-                    let judging = match root.history {
-                        Some(history) => judging.bind("<h>", history),
-                        None => judging,
-                    };
-                    judging
+                Some(root) => match (root.history, root.unset_links.is_empty()) {
+                    (Some(history), false) => {
+                        let repo = judging
+                            .bound("<m>")
+                            .map(|m| format!(" --repo {m}"))
+                            .unwrap_or_default();
+                        let lines = root
+                            .unset_links
+                            .iter()
+                            .map(|(_, workspace)| {
+                                crate::diagnosis::in_workspace(
+                                    &format!("rwv branch set-history {history}{repo}"),
+                                    workspace,
+                                )
+                            })
+                            .collect();
+                        judging
+                            .bind("<h>", history)
+                            .with_chain_lines(lines)
+                            .only_forms(&[
+                                Form::C23OneRun,
+                                if member {
+                                    Form::C23ChainSetHistoryRepo
+                                } else {
+                                    Form::C23ChainSetHistory
+                                },
+                            ])
+                    }
+                    (Some(history), true) => {
+                        judging.bind("<h>", history).only_forms(&[Form::C23OneRun])
+                    }
+                    (None, _) => judging
                         .on_chain_root(&root.branch, root.workspace)
                         .only_forms(&[
                             Form::C23OneRun,
@@ -245,8 +271,8 @@ pub(crate) fn governing(
                             } else {
                                 Form::C23RootSetHistory
                             },
-                        ])
-                }
+                        ]),
+                },
                 None => {
                     judging
                         .on_target(vcs)
@@ -262,6 +288,7 @@ struct ChainRoot {
     branch: String,
     history: Option<History>,
     workspace: Option<std::path::PathBuf>,
+    unset_links: Vec<(String, std::path::PathBuf)>,
 }
 
 /// Where the judged target is a feature, the branch its chain of landing
@@ -277,6 +304,32 @@ fn feature_chain_root(judging: &crate::diagnosis::Judging) -> Option<ChainRoot> 
     )
 }
 
+fn history_on(
+    vcs: &dyn crate::vcs::Vcs,
+    dir: &std::path::Path,
+    branch: &str,
+    member: Option<&str>,
+) -> Option<History> {
+    use crate::vcs::ReadStore;
+    let tip = vcs
+        .store_view(dir)
+        .ok()?
+        .named_branches()
+        .into_iter()
+        .find(|b| b.local && b.name == branch)?
+        .tip;
+    let manifest = crate::vcs::text_at(vcs, dir, &tip, Manifest::FILE_NAME)
+        .and_then(|text| Manifest::from_toml_str(&text).ok())?;
+    match member {
+        Some(member) => manifest
+            .iter_entries()
+            .find(|(path, _)| path.as_str() == member)
+            .and_then(|(_, entry)| entry.history)
+            .or(manifest.history),
+        None => manifest.history,
+    }
+}
+
 fn chain_root(
     vcs: &dyn crate::vcs::Vcs,
     records_dir: &std::path::Path,
@@ -284,37 +337,38 @@ fn chain_root(
     member: Option<&str>,
 ) -> Option<ChainRoot> {
     use crate::records::{Lookup, Record, Store};
-    use crate::vcs::ReadStore;
     let view = Store::open(vcs, records_dir).ok()?.view().ok()?;
     let mut at = crate::records::BranchName::parse(vcs, target).ok()?;
     if !matches!(view.lookup(&at), Lookup::Value(Record::Feature { .. })) {
         return None;
     }
+    let mut links = vec![at.clone()];
     while let Lookup::Value(Record::Feature { target, .. }) = view.lookup(&at) {
         at = target;
+        if matches!(view.lookup(&at), Lookup::Value(Record::Feature { .. })) {
+            links.push(at.clone());
+        }
     }
-    let tip = vcs
-        .store_view(records_dir)
-        .ok()?
-        .named_branches()
-        .into_iter()
-        .find(|b| b.local && b.name == at.as_str())
-        .map(|b| b.tip);
-    let manifest = tip
-        .and_then(|tip| crate::vcs::text_at(vcs, records_dir, &tip, Manifest::FILE_NAME))
-        .and_then(|text| Manifest::from_toml_str(&text).ok());
-    let history = manifest.and_then(|m| match member {
-        Some(member) => m
-            .iter_entries()
-            .find(|(path, _)| path.as_str() == member)
-            .and_then(|(_, entry)| entry.history)
-            .or(m.history),
-        None => m.history,
-    });
+    let history = history_on(vcs, records_dir, at.as_str(), member);
+    let unset_links = match history {
+        Some(_) => links
+            .iter()
+            .rev()
+            .filter(|link| history_on(vcs, records_dir, link.as_str(), member).is_none())
+            .filter_map(|link| {
+                Some((
+                    link.as_str().to_owned(),
+                    crate::diagnosis::workspace_holding(vcs, records_dir, link.as_str())?,
+                ))
+            })
+            .collect(),
+        None => Vec::new(),
+    };
     Some(ChainRoot {
         branch: at.as_str().to_owned(),
         history,
         workspace: crate::diagnosis::workspace_holding(vcs, records_dir, at.as_str()),
+        unset_links,
     })
 }
 
@@ -339,14 +393,20 @@ pub(crate) fn unset_history_advisory(
     if Manifest::from_toml_str(&text).ok()?.history.is_some() {
         return None;
     }
-    let on_root = match root.history {
-        Some(history) => format!("{} records {history}", root.branch),
-        None => format!("{} records none", root.branch),
+    let fix = match root.history {
+        Some(history) => format!(
+            "{} records {history}: record it on each link of the chain that records nothing, \
+             root side first, with `rwv branch set-history {history}`",
+            root.branch
+        ),
+        None => format!(
+            "{} records none: record it there with `rwv branch set-history <h>`",
+            root.branch
+        ),
     };
     Some(format!(
         "target-recorded: {target} records no history, so a landing or sync that needs more \
-         than a fast-forward refuses; give `--history <h>` for one run, or record it on the \
-         chain's root ({on_root}) with `rwv branch set-history <h>`"
+         than a fast-forward refuses; give `--history <h>` for one run, or {fix}"
     ))
 }
 

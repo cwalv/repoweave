@@ -1741,6 +1741,8 @@ impl State {
                     Form::C23OneRun,
                     Form::C23RootSetHistory,
                     Form::C23RootSetHistoryRepo,
+                    Form::C23ChainSetHistory,
+                    Form::C23ChainSetHistoryRepo,
                     Form::C23SetHistory,
                     Form::C23SetHistoryRepo,
                     Form::C23Rerun,
@@ -1933,6 +1935,7 @@ impl State {
             target_workspace: None,
             root_workspace: None,
             late: Vec::new(),
+            chain_lines: Vec::new(),
             untracked: false,
             removes_store: false,
             without_at: Vec::new(),
@@ -1982,6 +1985,7 @@ pub enum ChoiceId {
     C23,
     C23OneRun,
     C23Root,
+    C23Chain,
     C24,
     C25,
     C26,
@@ -2182,6 +2186,14 @@ impl ChoiceId {
                 phrase: "record it for good where the chain `<T>` lands into ends, on `<R>`; \
                          this does not unblock this run, which `--history` does, since `<T>` \
                          takes the record in only by `rwv sync`",
+                keeps_work: "records only",
+            },
+            Self::C23Chain => &ChoiceRow {
+                id: Some("C23c"),
+                phrase: "record `<h>` for good on each link of the chain `<T>` lands into that \
+                         records nothing, root side first, so each landing compares `<h>` with \
+                         `<h>`; this does not unblock this run, which `--history` does, since a \
+                         link takes the record in only by `rwv sync`",
                 keeps_work: "records only",
             },
             Self::C24 => &ChoiceRow {
@@ -2637,6 +2649,8 @@ pub enum Form {
     C23OneRun,
     C23RootSetHistory,
     C23RootSetHistoryRepo,
+    C23ChainSetHistory,
+    C23ChainSetHistoryRepo,
     C24,
     C25,
     C25AtCherryPick,
@@ -2731,7 +2745,7 @@ impl FormRow {
 }
 
 impl Form {
-    pub const ALL: [Form; 131] = [
+    pub const ALL: [Form; 133] = [
         Self::C1Pull,
         Self::C1UpdateRemote,
         Self::C1UpdateRemoteCommit,
@@ -2796,6 +2810,8 @@ impl Form {
         Self::C23OneRun,
         Self::C23RootSetHistory,
         Self::C23RootSetHistoryRepo,
+        Self::C23ChainSetHistory,
+        Self::C23ChainSetHistoryRepo,
         Self::C24,
         Self::C25,
         Self::C25AtCherryPick,
@@ -3265,6 +3281,18 @@ impl Form {
                 choice: C::C23Root,
                 steps: &[Rwv("rwv branch set-history <h> --repo <m>")],
                 at: W::OnChainRoot,
+                shipped: true,
+            },
+            Self::C23ChainSetHistory => &FormRow {
+                choice: C::C23Chain,
+                steps: &[Rwv("rwv branch set-history <h>")],
+                at: W::Any,
+                shipped: true,
+            },
+            Self::C23ChainSetHistoryRepo => &FormRow {
+                choice: C::C23Chain,
+                steps: &[Rwv("rwv branch set-history <h> --repo <m>")],
+                at: W::Any,
                 shipped: true,
             },
             Self::C24 => &FormRow {
@@ -3847,6 +3875,7 @@ pub struct Judging {
     target_workspace: Option<PathBuf>,
     root_workspace: Option<PathBuf>,
     late: Vec<Form>,
+    chain_lines: Vec<String>,
     untracked: bool,
     removes_store: bool,
     without_at: Vec<Where>,
@@ -4031,6 +4060,13 @@ impl Judging {
         self
     }
 
+    /// The commands the chain choices print, each addressed to the workspace
+    /// it runs in, where more than one workspace takes part.
+    pub fn with_chain_lines(mut self, lines: Vec<String>) -> Self {
+        self.chain_lines = lines;
+        self
+    }
+
     /// Print these forms after the others, where the judging knows they send
     /// the operator back.
     pub fn last(mut self, forms: &[Form]) -> Self {
@@ -4174,15 +4210,18 @@ impl Judging {
                 choice: form.row().choice,
                 phrase: form.phrase(&self.bindings),
                 at: form.row().at.at(&self.places),
-                run: form
-                    .lines(vcs, self.verb)
-                    .iter()
-                    .map(|line| for_spelled_project(fill(line, &self.bindings)))
-                    .map(|line| match self.addressed_to(*form) {
-                        Some(workspace) => in_workspace(&line, workspace),
-                        None => line,
-                    })
-                    .collect(),
+                run: if self.chain_lines.is_empty() || form.row().choice != ChoiceId::C23Chain {
+                    form.lines(vcs, self.verb)
+                } else {
+                    self.chain_lines.clone()
+                }
+                .iter()
+                .map(|line| for_spelled_project(fill(line, &self.bindings)))
+                .map(|line| match self.addressed_to(*form) {
+                    Some(workspace) => in_workspace(&line, workspace),
+                    None => line,
+                })
+                .collect(),
             })
             .collect();
         Judged {
@@ -4210,7 +4249,7 @@ pub(crate) fn workspace_holding(vcs: &dyn Vcs, dir: &Path, branch: &str) -> Opti
 }
 
 /// `line`, an `rwv` command, spelled to run in `workspace` from anywhere.
-fn in_workspace(line: &str, workspace: &Path) -> String {
+pub(crate) fn in_workspace(line: &str, workspace: &Path) -> String {
     match line.strip_prefix("rwv ") {
         Some(rest) => {
             let shown = workspace.display().to_string();

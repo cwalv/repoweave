@@ -94,10 +94,31 @@ fn landing_into_an_unset_feature_leads_with_history_for_one_run_and_names_the_ro
     );
 }
 
+/// Runs every printed `rwv -C <dir> branch set-history ...` choice and
+/// requires each to change something: a choice that does nothing is never
+/// offered.
+fn run_printed_recordings(text: &str, from: &Path) -> usize {
+    let mut ran = 0;
+    for line in text.lines().map(str::trim) {
+        let Some(rest) = line.strip_prefix("rwv ") else {
+            continue;
+        };
+        if !rest.contains("branch set-history") {
+            continue;
+        }
+        let args: Vec<&str> = rest.split_whitespace().collect();
+        let out = common::cli::succeed(&args, from);
+        let said = common::cli::describe(&out);
+        assert!(!said.contains("nothing to change"), "{line}: {said}");
+        ran += 1;
+    }
+    ran
+}
+
 #[test]
-fn a_value_the_root_records_replaces_the_placeholder_in_both_choices() {
+fn a_root_that_records_a_value_gets_it_recorded_on_each_unset_link_root_side_first() {
     let c = Chain::new();
-    let (_home, e) = c.home_and_e();
+    let (home, e) = c.home_and_e();
     c.create("E1", &e);
     c.create("E2", &e);
     common::cli::succeed(&["branch", "set-history", "linear"], c.primary());
@@ -109,14 +130,45 @@ fn a_value_the_root_records_replaces_the_placeholder_in_both_choices() {
     let text = refusal_text(&out, State::HistoryUnset);
 
     assert!(text.contains("rerun with --history linear"), "{text}");
+    let at_home = text
+        .find(&format!(
+            "rwv -C {} branch set-history linear",
+            home.display()
+        ))
+        .expect(&text);
+    let at_e = text
+        .find(&format!("rwv -C {} branch set-history linear", e.display()))
+        .expect(&text);
+    assert!(at_home < at_e, "{text}");
+    assert!(
+        !text.contains(&format!("rwv -C {}", c.primary().display())),
+        "the root already records it: {text}"
+    );
+    assert!(!text.contains("<h>"), "{text}");
+    assert_eq!(run_printed_recordings(&text, &e), 2, "{text}");
+}
+
+#[test]
+fn a_chain_whose_root_records_nothing_gets_it_recorded_on_the_root() {
+    let c = Chain::new();
+    let (_home, e) = c.home_and_e();
+    c.create("E1", &e);
+    c.create("E2", &e);
+    c.commit(&c.seat("E1"), "one");
+    c.commit(&c.seat("E2"), "two");
+    common::cli::succeed(&["land"], &c.seat("E1"));
+
+    let out = common::cli::run(&["land"], &c.seat("E2"));
+    let text = refusal_text(&out, State::HistoryUnset);
+
     assert!(
         text.contains(&format!(
-            "rwv -C {} branch set-history linear",
+            "rwv -C {} branch set-history <h>",
             c.primary().display()
         )),
         "{text}"
     );
-    assert!(!text.contains("<h>"), "{text}");
+    assert!(!text.contains("each link"), "{text}");
 }
 
 #[test]
@@ -182,4 +234,18 @@ fn creating_a_feature_under_a_feature_that_records_history_says_nothing_of_it() 
 
     assert!(out.contains("target-recorded: p--E lands"), "{out}");
     assert!(!out.contains("records no history"), "{out}");
+}
+
+#[test]
+fn the_advisory_under_a_root_that_records_a_value_names_the_links_not_the_root() {
+    let c = Chain::new();
+    c.create("home", c.primary());
+    common::cli::succeed(&["branch", "set-history", "linear"], c.primary());
+
+    let out = c.create("E", &c.seat("home"));
+
+    assert!(
+        out.contains("main records linear: record it on each link of the chain"),
+        "{out}"
+    );
 }
