@@ -181,6 +181,7 @@ pub struct Holder {
 pub enum Operation {
     BringUp,
     Advance,
+    Rewritten,
     Switch,
     Detach,
     Carry,

@@ -19,6 +19,7 @@ use crate::tables::{self, Operation};
 pub enum Op {
     BringUp,
     Advance,
+    Rewritten,
     Switch,
     Detach,
     SetAside,
@@ -26,9 +27,10 @@ pub enum Op {
 }
 
 impl Op {
-    pub const ALL: [Op; 6] = [
+    pub const ALL: [Op; 7] = [
         Op::BringUp,
         Op::Advance,
+        Op::Rewritten,
         Op::Switch,
         Op::Detach,
         Op::SetAside,
@@ -39,6 +41,7 @@ impl Op {
         Some(match s {
             "bring-up" => Op::BringUp,
             "advance" => Op::Advance,
+            "rewritten" => Op::Rewritten,
             "switch" => Op::Switch,
             "detach" => Op::Detach,
             "set-aside" => Op::SetAside,
@@ -51,6 +54,7 @@ impl Op {
         match self {
             Op::BringUp => Operation::BringUp,
             Op::Advance => Operation::Advance,
+            Op::Rewritten => Operation::Rewritten,
             Op::Switch => Operation::Switch,
             Op::Detach => Operation::Detach,
             Op::SetAside => Operation::SetAside,
@@ -108,14 +112,22 @@ pub fn table_step(op: Op, pc: Pc) -> Option<&'static str> {
         (Op::BringUp, Pc::Index) => Some("U2"),
         (Op::BringUp, Pc::Pointer) => Some("U3"),
         (Op::Advance, Pc::Files(_) | Pc::Index | Pc::Pointer) => Some("A1"),
-        (Op::Switch | Op::Detach, Pc::Files(_) | Pc::Index | Pc::Pointer) => Some("W1"),
+        (Op::Rewritten | Op::Switch | Op::Detach, Pc::Files(_) | Pc::Index | Pc::Pointer) => {
+            Some("W1")
+        }
         (Op::SetAside, Pc::Files(_) | Pc::Index) => Some("A2"),
         (Op::SetAside, Pc::Pointer) => Some("A3"),
         (Op::Commit, Pc::CommitMade) => Some("C1"),
         (_, Pc::Result) => Some("R"),
         (_, Pc::Unmark) => Some("U"),
         (
-            Op::BringUp | Op::Advance | Op::Switch | Op::Detach | Op::SetAside | Op::Commit,
+            Op::BringUp
+            | Op::Advance
+            | Op::Rewritten
+            | Op::Switch
+            | Op::Detach
+            | Op::SetAside
+            | Op::Commit,
             Pc::Start
             | Pc::SetAsideBackup
             | Pc::TakeOut(_)
@@ -134,7 +146,10 @@ pub fn table_step(op: Op, pc: Pc) -> Option<&'static str> {
 /// alone at one of them leaves that process to finish the rest.
 fn same_git_process(op: Op, a: Pc, b: Pc) -> bool {
     let group = |pc: Pc| match (op, pc) {
-        (Op::Advance | Op::Switch | Op::Detach, Pc::Files(_) | Pc::Index | Pc::Pointer) => 1,
+        (
+            Op::Advance | Op::Rewritten | Op::Switch | Op::Detach,
+            Pc::Files(_) | Pc::Index | Pc::Pointer,
+        ) => 1,
         (Op::SetAside, Pc::Files(_) | Pc::Index) => 2,
         (Op::BringUp, Pc::Files(_)) => 3,
         (Op::Commit, Pc::CommitMade) => 4,
@@ -248,7 +263,9 @@ fn finish_index(s: &mut S, p: usize, cfg: &Cfg) -> String {
 fn first_steps(op: Op) -> Pc {
     match op {
         Op::SetAside => Pc::SetAsideBackup,
-        Op::BringUp | Op::Advance | Op::Switch | Op::Detach | Op::Commit => Pc::Mark,
+        Op::BringUp | Op::Advance | Op::Rewritten | Op::Switch | Op::Detach | Op::Commit => {
+            Pc::Mark
+        }
     }
 }
 
@@ -256,7 +273,7 @@ fn after_mark(op: Op) -> Pc {
     match op {
         Op::SetAside => Pc::TakeOut(0),
         Op::Commit => Pc::CommitMade,
-        Op::BringUp | Op::Advance | Op::Switch | Op::Detach => Pc::Files(0),
+        Op::BringUp | Op::Advance | Op::Rewritten | Op::Switch | Op::Detach => Pc::Files(0),
     }
 }
 
@@ -272,7 +289,9 @@ fn after_files(i: u8) -> Pc {
 fn pointer_ends(op: Op) -> (Commit, Commit) {
     match op {
         Op::BringUp => (Commit::N, Commit::N),
-        Op::Advance | Op::Switch | Op::Detach | Op::SetAside | Op::Commit => (Commit::O, Commit::N),
+        Op::Advance | Op::Rewritten | Op::Switch | Op::Detach | Op::SetAside | Op::Commit => {
+            (Commit::O, Commit::N)
+        }
     }
 }
 
@@ -353,11 +372,12 @@ fn step(s: &mut S, cfg: &Cfg) -> String {
         }
         Pc::Files(i) => {
             let p = i as usize;
-            let checking_refuses =
-                matches!(op, Op::Advance | Op::Switch | Op::Detach | Op::SetAside)
-                    && i == 0
-                    && matches!(pr.verb, Verb::Run | Verb::LeftRunningGit)
-                    && (0..P).any(|q| s.f[q] != start_c(q) || s.ix[q] != Idx::Stage0(start_c(q)));
+            let checking_refuses = matches!(
+                op,
+                Op::Advance | Op::Rewritten | Op::Switch | Op::Detach | Op::SetAside
+            ) && i == 0
+                && matches!(pr.verb, Verb::Run | Verb::LeftRunningGit)
+                && (0..P).any(|q| s.f[q] != start_c(q) || s.ix[q] != Idx::Stage0(start_c(q)));
             if checking_refuses {
                 let nothing_written = op != Op::SetAside && pr.verb == Verb::Run;
                 if nothing_written {
@@ -463,7 +483,7 @@ fn recover(s: &mut S, cfg: &Cfg) -> String {
                 "the commit the marker names: Finished".into()
             }
         }
-        Op::Advance | Op::Switch | Op::Detach if s.pointer == to => {
+        Op::Advance | Op::Rewritten | Op::Switch | Op::Detach if s.pointer == to => {
             goto(s, Pc::Result);
             "pointer at T: Finished".into()
         }
@@ -471,7 +491,7 @@ fn recover(s: &mut S, cfg: &Cfg) -> String {
             goto(s, Pc::TakeOut(0));
             "finish from the take-out".into()
         }
-        Op::BringUp | Op::Advance | Op::Switch | Op::Detach => {
+        Op::BringUp | Op::Advance | Op::Rewritten | Op::Switch | Op::Detach => {
             goto(s, Pc::Files(0));
             "finish per path".into()
         }
@@ -743,7 +763,7 @@ impl Model for BracketModel {
         let clean_f: [C; P] = std::array::from_fn(start_c);
         let clean_i: [Idx; P] = std::array::from_fn(|p| Idx::Stage0(start_c(p)));
         match self.cfg.op {
-            Op::BringUp | Op::Advance | Op::Switch | Op::Detach => {
+            Op::BringUp | Op::Advance | Op::Rewritten | Op::Switch | Op::Detach => {
                 vec![self.initial_one(clean_f, clean_i, "clean at S".into())]
             }
             Op::Commit => {

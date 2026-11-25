@@ -202,7 +202,7 @@ fn the_models_explorers_run_every_step_of_their_tables() {
         .into_iter()
         .filter(|o| o.explored())
         .collect();
-    assert_eq!(explored.len(), 15, "{explored:?}");
+    assert_eq!(explored.len(), 16, "{explored:?}");
 }
 
 #[test]

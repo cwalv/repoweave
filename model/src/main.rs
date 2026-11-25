@@ -20,7 +20,7 @@ const USAGE: &str = "usage:
   rwv-model bracket OPERATION [--concurrent] [--edits N] [--moves N] [--kills N] [--reruns N]
                   [--mut-finish-overwrites] [--mut-backup-unkeyed]
                   [--mut-no-group-rule] [--mut-recover-ignores-moved] [COMMON]
-                  OPERATION: bring-up | advance | switch | detach | set-aside | commit
+                  OPERATION: bring-up | advance | rewritten | switch | detach | set-aside | commit
   rwv-model linked PLAN [--left nothing|other-op|unkeyed] [--concurrent] [--edits N] [--kills N]
                   [--mut-unkeyed-recovered] [--mut-abort-abandons] [--mut-delete-despite-failure]
                   [--mut-abort-skips-own] [--mut-create-after-drop] [--mut-abort-leaves-removed]

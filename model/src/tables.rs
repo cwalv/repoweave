@@ -7,6 +7,7 @@
 pub enum Operation {
     BringUp,
     Advance,
+    Rewritten,
     Switch,
     Detach,
     SetAside,
@@ -23,9 +24,10 @@ pub enum Operation {
 }
 
 impl Operation {
-    pub const ALL: [Operation; 15] = [
+    pub const ALL: [Operation; 16] = [
         Operation::BringUp,
         Operation::Advance,
+        Operation::Rewritten,
         Operation::Switch,
         Operation::Detach,
         Operation::SetAside,
@@ -47,6 +49,7 @@ impl Operation {
         match self {
             Operation::BringUp
             | Operation::Advance
+            | Operation::Rewritten
             | Operation::Switch
             | Operation::Detach
             | Operation::SetAside
@@ -112,6 +115,12 @@ const ADVANCE: &[Step] = &[
 const SWITCH: &[Step] = &[
     at("M", "switch-marked"),
     at("W1", "switch-moved"),
+    RESULT_UNMARK[0],
+    RESULT_UNMARK[1],
+];
+const REWRITTEN: &[Step] = &[
+    at("M", "rewritten-marked"),
+    at("W1", "rewritten-moved"),
     RESULT_UNMARK[0],
     RESULT_UNMARK[1],
 ];
@@ -205,6 +214,7 @@ pub fn steps(op: Operation) -> &'static [Step] {
     match op {
         Operation::BringUp => BRING_UP,
         Operation::Advance => ADVANCE,
+        Operation::Rewritten => REWRITTEN,
         Operation::Switch => SWITCH,
         Operation::Detach => DETACH,
         Operation::SetAside => SET_ASIDE,

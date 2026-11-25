@@ -290,7 +290,31 @@ pub(super) fn plan(at: At<'_>, seen: &CheckoutView, to: BringTo) -> Result<Bring
     }
     startable(dir, seen)?;
     match &to {
-        BringTo::Rewritten { .. } => super::integrate::plan_rewritten(at, seen, to),
+        BringTo::Rewritten { to: target, key } => {
+            let On::Branch { tip: Some(tip), .. } = &seen.on else {
+                return Err(refused(dir, Why::Unsupported, Some(seen.clone())));
+            };
+            if !matches!(seen.standing, Standing::Current { .. }) {
+                return Err(refused(dir, Why::Moved, Some(seen.clone())));
+            }
+            let named = matches!(
+                record(at.common_dir, key)?.and_then(|r| r.done),
+                Some(Outcome::Integrated { tip: ref t, .. }) if t == target
+            );
+            if !named {
+                return Err(refused(dir, Why::Moved, Some(seen.clone())));
+            }
+            let writes = changed_between(dir, tip, target)?;
+            let held = edits_on(seen, &writes);
+            Ok(plan_with(
+                seen,
+                to.clone(),
+                Some(tip.clone()),
+                Some(target.clone()),
+                writes,
+                held,
+            ))
+        }
         BringTo::BranchTip { edits } => plan_branch_tip(dir, seen, to.clone(), *edits),
         BringTo::Advance { to: target } => {
             let On::Branch { tip: Some(tip), .. } = &seen.on else {
@@ -507,7 +531,6 @@ pub(super) fn bring(
             edits: EditsPolicy::Carry,
         } => return bring_carry(at, plan),
         BringTo::TakeFilesAsEdits => return take_files_as_edits(at, plan),
-        BringTo::Rewritten { .. } => return super::integrate::bring_rewritten(at, plan, key),
         BringTo::BranchTip {
             edits: EditsPolicy::SetAside,
         } => {}
@@ -515,6 +538,7 @@ pub(super) fn bring(
             edits: EditsPolicy::Refuse,
         }
         | BringTo::Advance { .. }
+        | BringTo::Rewritten { .. }
         | BringTo::Switch { .. }
         | BringTo::Detach { .. } => {
             let blocking: Vec<Held> = plan.held.clone();
@@ -607,7 +631,20 @@ pub(super) fn bring(
             },
         ),
         BringTo::Detach { at, .. } => (Operation::Detach, Intent::Detach { at: at.clone() }),
-        BringTo::TakeFilesAsEdits | BringTo::Rewritten { .. } => unreachable!("handled above"),
+        BringTo::Rewritten { .. } => (
+            Operation::Rewritten,
+            Intent::Advance {
+                branch: plan
+                    .seen
+                    .on
+                    .branch()
+                    .cloned()
+                    .expect("a rewritten bring is on a branch"),
+                from: s.clone(),
+                to: t.clone(),
+            },
+        ),
+        BringTo::TakeFilesAsEdits => unreachable!("handled above"),
     };
     let files = match operation {
         Operation::BringUp => residue_files(dir, &s, &plan.writes)?,
@@ -632,6 +669,11 @@ pub(super) fn bring(
             }
             crate::test_pause::point("switch-moved");
         }
+        Operation::Rewritten => {
+            crate::test_pause::point("rewritten-marked");
+            rewritten_step(&mut bracket, &plan.seen, &s, &t)?;
+            crate::test_pause::point("rewritten-moved");
+        }
         Operation::Detach => {
             crate::test_pause::point("detach-marked");
             switch_step(&mut bracket, &plan.to)?;
@@ -647,6 +689,7 @@ pub(super) fn bring(
         wrote: plan.writes.clone(),
         edits: EditsOutcome::None,
     };
+    let key = key.filter(|_| operation != Operation::Rewritten);
     finish_call(at, bracket, key, outcome, &plan.seen, plan.writes)
 }
 
@@ -673,6 +716,35 @@ fn attach_step(bracket: &mut Bracket, branch: &RawRefName) -> Result<(), VcsErro
     }
     let said = vcs_said(&out);
     undo_or_fail(bracket, said)
+}
+
+/// The files by the checking two-way form from `s` to `t`, then the branch
+/// by compare-and-swap from `s`: a rewrite of the tip, not a fast-forward.
+fn rewritten_step(
+    bracket: &mut Bracket,
+    seen: &CheckoutView,
+    s: &CommitId,
+    t: &CommitId,
+) -> Result<(), VcsError> {
+    let out = bracket.git(["read-tree", "-m", "-u", s.as_str(), t.as_str()])?;
+    if !out.status.success() {
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        return undo_or_fail(bracket, said);
+    }
+    let branch = seen.on.branch().expect("a rewritten bring is on a branch");
+    let out = bracket.git([
+        "update-ref",
+        "-m",
+        "rwv: rewritten",
+        &format!("refs/heads/{branch}"),
+        t.as_str(),
+        s.as_str(),
+    ])?;
+    if !out.status.success() {
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        return Err(bracket_failed(bracket, Vec::new(), said));
+    }
+    append_standing(bracket, t, "rwv: rewritten")
 }
 
 fn plan_again(at: At<'_>, now: &CheckoutView, to: &BringTo) -> Option<BringPlan> {

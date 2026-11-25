@@ -68,7 +68,7 @@ A violation prints the shortest trace from an initial state, and for
   `restore_backup(Whole)` under one marker with its keep-first backup and its
   per-path compares, `--abandon-interrupted`, plain `rwv doctor --fix`, and
   the git process a kill of rwv alone leaves writing files.
-- `bracket.rs`: `BringUp`, `Advance`, `Switch`, `Detach`, `SetAside` and
+- `bracket.rs`: `BringUp`, `Advance`, `Rewritten` (whose step has `Advance`'s shape: one VCS process moving the branch and the files by compare-and-swap), `Switch`, `Detach`, `SetAside` and
   `Commit`, each with its steps, the per-path finish
   rule (at the start write the target, at the target done, otherwise leave it
   and keep it in the finish's backup), the compare-and-swap of what the

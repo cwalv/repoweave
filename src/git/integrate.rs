@@ -1076,27 +1076,6 @@ fn raw_commit(dir: &Path, c: &CommitId) -> Result<(String, Vec<u8>), VcsError> {
     ))
 }
 
-/// The plan of `BringTo::Rewritten`.
-pub(super) fn plan_rewritten(
-    at: At<'_>,
-    seen: &CheckoutView,
-    to: crate::vcs::BringTo,
-) -> Result<crate::vcs::BringPlan, VcsError> {
-    let _ = (at, seen, to);
-    todo!("plan a rewritten bring")
-}
-
-/// `bring(BringTo::Rewritten)`: the branch and the files to the rewrite in
-/// one bracketed step.
-pub(super) fn bring_rewritten(
-    at: At<'_>,
-    plan: crate::vcs::BringPlan,
-    key: Option<&RecordKey>,
-) -> Result<crate::vcs::Brought, VcsError> {
-    let _ = (at, plan, key);
-    todo!("bring a rewritten tip")
-}
-
 pub(super) fn compose_rewrites(
     run_in: &Path,
     key: &RecordKey,
@@ -1670,5 +1649,48 @@ mod tests {
                 .success()
         });
         assert!(holds_typed, "kept {kept:?}; restored {:?}", restored.lines);
+    }
+
+    #[test]
+    fn a_rewritten_bring_takes_the_branch_and_files_to_the_rewrite_the_record_names_only() {
+        let (t, base) = fixture(false);
+        let d = t.path();
+        let k = key(10);
+        let c = replayed(d, &base, &k);
+        let (tip, _) = integrated(&c, &k);
+        let changes = [crate::vcs::FileChange {
+            path: "t2".to_owned(),
+            content: Some(b"repinned\n".to_vec()),
+        }];
+        let rewrite = c
+            .store()
+            .write_commit(crate::vcs::NewCommit {
+                tree: crate::vcs::TreeFrom::Changed {
+                    of: tip.clone(),
+                    changes: &changes,
+                },
+                parents: vec![id(d, "topic~1")],
+                message: crate::vcs::MessageFrom::New("t2".to_owned()),
+                authorship: crate::vcs::Authorship::Of(tip.clone()),
+            })
+            .unwrap();
+        let to = crate::vcs::BringTo::Rewritten {
+            to: rewrite.clone(),
+            key: k.clone(),
+        };
+        let early = c.plan_bring(&c.view().unwrap(), to.clone());
+        assert!(
+            matches!(&early, Err(VcsError::Refused { refusal, .. }) if refusal.why == Why::Moved),
+            "{early:?}"
+        );
+        c.store()
+            .compose_rewrites(&k, &[(tip.clone(), Some(rewrite.clone()))], &rewrite)
+            .unwrap();
+        let plan = c.plan_bring(&c.view().unwrap(), to).unwrap();
+        let brought = c.bring(plan, Some(&k)).unwrap();
+        assert_eq!(id(d, "topic"), rewrite);
+        assert_eq!(std::fs::read_to_string(d.join("t2")).unwrap(), "repinned\n");
+        assert!(brought.view.edits.is_empty(), "{:?}", brought.view.edits);
+        assert_eq!(integrated(&c, &k).0, rewrite, "the bring keeps the record");
     }
 }
