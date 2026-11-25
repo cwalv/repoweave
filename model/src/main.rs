@@ -158,7 +158,12 @@ fn contracts(a: &Args) -> Result<Result<usize, String>, String> {
     match dispatch(a, Run::Contracts(max))? {
         Ran::Contracts(r) => {
             if let Ok(n) = &r {
-                println!("\nCONTRACTS held on {n} states of the unreduced space");
+                let bound = if *n >= max {
+                    " (the bound: not every state)"
+                } else {
+                    ""
+                };
+                println!("\nCONTRACTS held on {n} states of the unreduced space{bound}");
             }
             Ok(r)
         }
