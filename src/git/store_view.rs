@@ -139,32 +139,37 @@ impl GitVcs {
         if refs.is_empty() {
             return Ok(BTreeMap::new());
         }
-        let asked: String = refs
-            .iter()
-            .map(|(_, oid)| format!("{oid}^{{}}\n"))
-            .collect();
+        let objects: std::collections::BTreeSet<&str> =
+            refs.iter().map(|(_, oid)| oid.as_str()).collect();
+        let asked: String = objects.iter().map(|oid| format!("{oid}^{{}}\n")).collect();
         let answers = Self::run_with_stdin(
             ["cat-file", "--batch-check=%(objectname) %(objecttype)"],
             run_in,
             asked.as_bytes(),
         )?;
-        let mut answers = answers.lines();
+        let mut named: BTreeMap<String, Named> = BTreeMap::new();
+        for (oid, answer) in objects.iter().zip(answers.lines()) {
+            let names = match answer.split_once(' ') {
+                Some((id, "commit")) => {
+                    Named::Commit(CommitId::parse(id).map_err(|_| unreadable(run_in, answer))?)
+                }
+                Some((id, kind)) if !answer.ends_with(" missing") => Named::Object {
+                    id: id.to_owned(),
+                    kind: kind.to_owned(),
+                },
+                _ => Named::Object {
+                    id: (*oid).to_owned(),
+                    kind: "missing object".to_owned(),
+                },
+            };
+            named.insert((*oid).to_owned(), names);
+        }
         refs.into_iter()
             .map(|(refname, oid)| {
-                let answer = answers.next().unwrap_or_default();
-                let names = match answer.split_once(' ') {
-                    Some((id, "commit")) => {
-                        Named::Commit(CommitId::parse(id).map_err(|_| unreadable(run_in, answer))?)
-                    }
-                    Some((id, kind)) if !answer.ends_with(" missing") => Named::Object {
-                        id: id.to_owned(),
-                        kind: kind.to_owned(),
-                    },
-                    _ => Named::Object {
-                        id: oid,
-                        kind: "missing object".to_owned(),
-                    },
-                };
+                let names = named.get(&oid).cloned().unwrap_or(Named::Object {
+                    id: oid,
+                    kind: "missing object".to_owned(),
+                });
                 let (kind, name) = if let Some(name) = refname.strip_prefix("refs/tags/") {
                     (OtherKind::Tag, name.to_owned())
                 } else if refname == "refs/stash" {
@@ -752,6 +757,50 @@ mod tests {
 
     fn name(text: &str) -> RawRefName {
         RawRefName::new(text)
+    }
+
+    #[test]
+    fn a_view_names_what_every_other_ref_names_and_a_detached_checkout_s_commit() {
+        let tmp = crate::tempdir().unwrap();
+        let main = tmp.path().join("main");
+        std::fs::create_dir(&main).unwrap();
+        git(&main, &["init", "-q", "--initial-branch=main"]);
+        git(&main, &["commit", "-q", "--allow-empty", "-m", "a"]);
+        let a = id(&git(&main, &["rev-parse", "HEAD"]));
+        let tree = git(&main, &["rev-parse", "HEAD^{tree}"]);
+        git(&main, &["tag", "-a", "-m", "annotated", "v1"]);
+        git(&main, &["tag", "on-tree", &tree]);
+        git(&main, &["update-ref", "refs/notes/x", a.as_str()]);
+        std::fs::write(
+            main.join(".git/refs/tags/dangling"),
+            "1111111111111111111111111111111111111111\n",
+        )
+        .unwrap();
+        git(&main, &["switch", "-q", "--detach"]);
+
+        let view = GitVcs::store_view(&main).unwrap();
+
+        let named = |r: &str| view.others[r].names.clone();
+        assert_eq!(named("refs/tags/v1"), Named::Commit(a.clone()));
+        assert_eq!(view.others["refs/tags/v1"].kind, OtherKind::Tag);
+        assert_eq!(view.others["refs/tags/v1"].name, "v1");
+        assert_eq!(
+            named("refs/tags/on-tree"),
+            Named::Object {
+                id: tree,
+                kind: "tree".to_owned()
+            }
+        );
+        assert_eq!(view.others["refs/notes/x"].kind, OtherKind::Other);
+        assert_eq!(
+            named("refs/tags/dangling"),
+            Named::Object {
+                id: "1111111111111111111111111111111111111111".to_owned(),
+                kind: "missing object".to_owned()
+            },
+            "a ref to an object the store lacks is named, never a failed read"
+        );
+        assert_eq!(view.checkouts[0].at, Some(a));
     }
 
     #[test]

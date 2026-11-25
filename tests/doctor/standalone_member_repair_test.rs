@@ -358,7 +358,7 @@ fn refuses_while_the_clone_holds_commits_the_canonical_clone_lacks() {
     assert_refused_and_untouched(
         &weave,
         "hold commits no ref of the canonical clone",
-        "refs/heads/main",
+        "branch main",
     );
 }
 
@@ -387,7 +387,7 @@ fn refuses_while_the_canonical_clone_holds_the_commits_but_no_ref_reaches_them()
     assert_refused_and_untouched(
         &weave,
         "hold commits no ref of the canonical clone",
-        "refs/heads/main",
+        "branch main",
     );
 }
 

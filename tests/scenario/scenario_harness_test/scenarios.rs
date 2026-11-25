@@ -1346,9 +1346,8 @@ pub fn removal_counts_a_commit_only_a_detached_worktree_of_a_submodule_holds(
         ),
         removal
             .expect(Exit::refuses_kind(RefusalKind::DroppedRepoHasUniqueCommits))
-            .claim(Claim::OutputContains(
-                "1 commit(s) only another checkout of it holds",
-            ))
+            .claim(Claim::OutputContains("the checked-out commit"))
+            .claim(Claim::OutputContains("in submodule sub"))
             .claim(Claim::DirStands(Machine::A, stands)),
     ]);
     scenario(
