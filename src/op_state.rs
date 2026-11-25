@@ -2875,6 +2875,43 @@ mod tests {
     }
 
     #[test]
+    fn a_repo_the_op_journaled_no_backend_for_is_refused_never_probed() {
+        let record = OwnerRecord::new_take_in(
+            &"1".parse().unwrap(),
+            OpVerb::Pull,
+            test_project(),
+            Path::new("/ws"),
+            TakeInRecord::default(),
+        );
+        assert!(record.backend(&RepoKey::Project).is_ok());
+        let refused = record.backend(&member("github/acme/api")).err().unwrap();
+        assert!(
+            format!("{refused:#}").contains("names no backend for github/acme/api"),
+            "{refused:#}"
+        );
+    }
+
+    #[test]
+    fn a_step_number_is_never_reused_within_its_op() {
+        let mut take_in = TakeInRecord::default();
+        let advance = |to: char| Intent::AdvanceInTarget {
+            repo: member("github/acme/api"),
+            to: tip(to),
+        };
+        take_in.journal(advance('a'));
+        take_in.unjournal(|_| true);
+        take_in.journal(advance('b'));
+        take_in.journal(advance('c'));
+        let numbers: Vec<u32> = take_in.steps().iter().map(|step| step.n).collect();
+        assert_eq!(numbers, [1, 2]);
+        let op: OpId = "7".parse().unwrap();
+        assert_eq!(
+            take_in.steps()[0].key(&op),
+            crate::vcs::RecordKey::Op { op, n: 1 }
+        );
+    }
+
+    #[test]
     fn a_record_of_the_released_eighth_schema_is_refused_naming_its_writer_and_the_discard() {
         let tmp = crate::tempdir().unwrap();
         let d = serde_json::Value::from(tmp.path().display().to_string());
