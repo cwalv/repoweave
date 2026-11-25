@@ -276,6 +276,17 @@ const ALLOWLIST: &[Allowed] = &[
             is kept as a backup in the same function.",
     },
     Allowed {
+        file: "git/carry_plan.rs",
+        pattern: "remove_file",
+        count: 1,
+        callers: &[],
+        justification: "Private::fresh: removes a file at a name the call's \
+            own Scratch gave it, in the checkout's private git directory, \
+            before building a private index there. The name is the owning \
+            process's scratch stem, so no other call's file, the checkout's \
+            index and its working files are never reached.",
+    },
+    Allowed {
         file: "git/scratch.rs",
         pattern: "remove_file",
         count: 2,
