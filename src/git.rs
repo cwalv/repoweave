@@ -75,6 +75,19 @@ impl From<NotUtf8> for VcsError {
     }
 }
 
+/// Run as the carry's test-only smudge filter when the environment names
+/// one, so a test can pause the carry's file writes at the k-th file.
+#[cfg(feature = "test-pause")]
+pub fn as_test_pause_filter() -> Option<std::process::ExitCode> {
+    let counter = std::env::var_os(carry_plan::write::TEST_PAUSE_FILTER_COUNTER)?;
+    Some(
+        match carry_plan::write::test_pause_filter(std::path::Path::new(&counter)) {
+            Ok(()) => std::process::ExitCode::SUCCESS,
+            Err(_) => std::process::ExitCode::FAILURE,
+        },
+    )
+}
+
 /// [`git_command`] for a `#[cfg(test)]` module that drives a real repo to set
 /// up a fixture.
 ///
@@ -2859,15 +2872,7 @@ impl Vcs for GitVcs {
             VcsAction::StashUntracked => "git -C <checkout> stash push --include-untracked",
             VcsAction::StashIgnored => "git -C <checkout> stash push --all",
             VcsAction::Status => "git -C <checkout> status",
-            VcsAction::ShowFromBackup => "git -C <checkout> show <tip>:<file>",
-            VcsAction::ShowStagedFromBackup => "git -C <checkout> show <tip>^2:<file>",
-            VcsAction::ShowEditsInBackup => "git -C <checkout> diff <base> <tip> -- <paths>",
-            VcsAction::RestoreEditsFromBackup => {
-                "git -C <checkout> restore --source <tip> -- <paths>"
-            }
-            VcsAction::DropKeptByVcs => "git -C <checkout> stash drop <kept>",
             VcsAction::Unstage => "git -C <checkout> restore --staged -- <paths>",
-            VcsAction::TakeBackSetAside => "git -C <checkout> stash apply <set-aside>",
             VcsAction::FollowSubmodule => {
                 "git -C <checkout> submodule update --checkout -- <paths>"
             }
@@ -3551,48 +3556,6 @@ impl Vcs for GitVcs {
         scope: RefreshScope,
     ) -> Result<RefreshWrite, VcsError> {
         refresh_paths_if_left(repo, left, head, paths, scope)
-    }
-
-    fn set_back(&self, repo: &Path, at: &CommitId) -> Result<(), VcsError> {
-        carry_edits::set_back(repo, at)
-    }
-
-    fn set_back_from(&self, repo: &Path) -> Result<Option<crate::vcs::SetBack>, VcsError> {
-        carry_edits::set_back_from(repo)
-    }
-
-    fn carry_edits_onto(
-        &self,
-        repo: &Path,
-        branch: &str,
-    ) -> Result<crate::vcs::Refusable<Option<crate::vcs::KeptByVcs>>, VcsError> {
-        carry_edits::carry_edits_onto(repo, branch)
-    }
-
-    fn check_out_branch(
-        &self,
-        repo: &Path,
-        branch: &str,
-    ) -> Result<crate::vcs::Refusable<()>, VcsError> {
-        carry_edits::check_out_branch(repo, branch)
-    }
-
-    fn set_edits_aside(
-        &self,
-        repo: &Path,
-        paths: &[String],
-        branch: &str,
-    ) -> Result<crate::vcs::Refusable<CommitId>, VcsError> {
-        carry_edits::set_edits_aside(repo, paths, branch)
-    }
-
-    fn set_aside_from(
-        &self,
-        repo: &Path,
-        at: &CommitId,
-        branch: &str,
-    ) -> Result<Vec<CommitId>, VcsError> {
-        carry_edits::set_aside_from(repo, at, branch)
     }
 
     fn staged_against_head(&self, repo: &Path) -> Result<Vec<String>, VcsError> {

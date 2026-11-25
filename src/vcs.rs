@@ -604,13 +604,7 @@ pub enum VcsAction {
     StashIgnored,
     Status,
     MarkResolved,
-    ShowFromBackup,
-    ShowStagedFromBackup,
-    ShowEditsInBackup,
-    RestoreEditsFromBackup,
-    DropKeptByVcs,
     Unstage,
-    TakeBackSetAside,
     FollowSubmodule,
     CompareMarked,
     CompareOutside,
@@ -633,7 +627,7 @@ pub enum VcsAction {
 }
 
 impl VcsAction {
-    pub const ALL: [VcsAction; 33] = [
+    pub const ALL: [VcsAction; 27] = [
         Self::AddAll,
         Self::Commit,
         Self::Stash,
@@ -641,13 +635,7 @@ impl VcsAction {
         Self::StashIgnored,
         Self::Status,
         Self::MarkResolved,
-        Self::ShowFromBackup,
-        Self::ShowStagedFromBackup,
-        Self::ShowEditsInBackup,
-        Self::RestoreEditsFromBackup,
-        Self::DropKeptByVcs,
         Self::Unstage,
-        Self::TakeBackSetAside,
         Self::FollowSubmodule,
         Self::CompareMarked,
         Self::CompareOutside,
@@ -1696,6 +1684,9 @@ pub enum BackupMark {
     KeptBeforeRestore,
     /// Edits a bring set aside, until taken back.
     SetAside,
+    /// The whole state before a carry, naming its plan; or what a carry's
+    /// finish replaced.
+    Carry,
 }
 
 /// What a backup backs up.
@@ -2859,21 +2850,72 @@ pub enum RefreshWrite {
     Unresolved,
 }
 
-/// Edits the VCS kept in a record of its own, shared by every checkout of
-/// the clone, while it merged them onto a branch.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct KeptByVcs {
-    pub id: CommitId,
-    /// The name the VCS's own command takes it by, as its list stood then.
-    pub name: String,
-}
-
-/// A checkout rwv pointed at the tip its files hold, off the branch it was
-/// on, so that only the edits differ from its HEAD.
+/// A checkout rwv left set back: detached at the tip its files hold, off
+/// the branch it was on, so that only the edits differ from its HEAD.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SetBack {
     pub at: CommitId,
     pub branch: String,
+}
+
+impl SetBack {
+    /// The set-back a view shows: a carry stopped set back, standing
+    /// detached where its record says.
+    pub fn of(view: &CheckoutView) -> Option<SetBack> {
+        let stopped = view.stopped.as_ref()?;
+        if stopped.kind != StoppedKind::Carry || stopped.hold != Some(Hold::SetBack) {
+            return None;
+        }
+        let On::Detached { at } = &view.on else {
+            return None;
+        };
+        Some(SetBack {
+            at: at.clone(),
+            branch: stopped.moves_when_done.as_ref()?.as_str().to_owned(),
+        })
+    }
+}
+
+/// Whether a carry holds the checkout at `dir` off its branch: set back, or
+/// cut short part-way.
+pub fn carry_holds(vcs: &dyn Vcs, dir: &Path) -> bool {
+    matches!(set_back_in(vcs, dir), Ok(Some(_))) || carry_interrupted(vcs, dir)
+}
+
+/// Whether a carry's write in the checkout at `dir` was cut short.
+pub fn carry_interrupted(vcs: &dyn Vcs, dir: &Path) -> bool {
+    read_view(vcs, dir).is_ok_and(|view| {
+        view.interrupted
+            .is_some_and(|i| i.operation == Operation::Carry)
+    })
+}
+
+/// The backup an interrupted carry in the checkout at `dir` names, and the
+/// view it was read from.
+pub fn carry_backup_in(vcs: &dyn Vcs, dir: &Path) -> Result<Option<BackupName>, VcsError> {
+    let store = vcs.open_store(dir)?;
+    let names: Vec<BackupName> = store
+        .view()?
+        .kept
+        .backups
+        .into_iter()
+        .map(|b| b.name)
+        .collect();
+    let here = crate::path_spelling::CanonicalPath::of(dir);
+    Ok(store
+        .guard_backups(&names)?
+        .into_iter()
+        .find(|g| {
+            g.held.as_ref().is_some_and(|h| {
+                h.state == HeldState::Interrupted(Operation::Carry) && here.same_directory(&h.by)
+            })
+        })
+        .map(|g| g.name))
+}
+
+/// Where the checkout at `dir` stands set back, read afresh.
+pub fn set_back_in(vcs: &dyn Vcs, dir: &Path) -> Result<Option<SetBack>, VcsError> {
+    read_view(vcs, dir).map(|view| SetBack::of(&view))
 }
 
 /// What a VCS command did that the VCS may refuse: its result, or its own
@@ -4318,57 +4360,6 @@ pub trait Vcs: Send + Sync {
     ) -> Result<RefreshWrite, VcsError> {
         Ok(RefreshWrite::Written)
     }
-
-    /// Point `repo`'s HEAD at `at`, the tip its files hold, off the branch it
-    /// is on, recording which branch it left; index and files are untouched,
-    /// so only the edits differ from HEAD afterwards.
-    fn set_back(&self, _repo: &Path, _at: &CommitId) -> Result<(), VcsError> {
-        Ok(())
-    }
-
-    /// Where [`Vcs::set_back`] left `repo`, while HEAD is still there.
-    fn set_back_from(&self, _repo: &Path) -> Result<Option<SetBack>, VcsError> {
-        Ok(None)
-    }
-
-    /// Put `repo` on `branch`, merging every edit against HEAD onto the
-    /// branch's tip as the VCS merges local changes on a checkout; a path
-    /// that does not merge is left conflicted, and a path declared derived
-    /// takes the branch's content. The VCS refuses, writing nothing, where
-    /// something in the checkout stops it, a change recorded for the next
-    /// commit included. Where the VCS kept the edits in a record of its own
-    /// while it merged them, that record.
-    fn carry_edits_onto(
-        &self,
-        repo: &Path,
-        branch: &str,
-    ) -> Result<Refusable<Option<KeptByVcs>>, VcsError>;
-
-    /// Put `repo` on `branch` as a plain checkout does, carrying the edits
-    /// left in place where the branch's tip does not change their paths; the
-    /// VCS refuses, writing nothing, where it would have to merge one.
-    fn check_out_branch(&self, repo: &Path, branch: &str) -> Result<Refusable<()>, VcsError>;
-
-    /// Keep the edits to `paths` against HEAD, index and working copy, as
-    /// the VCS's own set-aside record named for `branch`, and take them out
-    /// of the checkout; the record's id.
-    fn set_edits_aside(
-        &self,
-        repo: &Path,
-        paths: &[String],
-        branch: &str,
-    ) -> Result<Refusable<CommitId>, VcsError>;
-
-    /// The records [`Vcs::set_edits_aside`] made in `repo` of edits against
-    /// `at` set aside from `branch`, still kept, oldest first. A branch is
-    /// checked out in one workspace at a time, so another workspace's record
-    /// is never among them.
-    fn set_aside_from(
-        &self,
-        repo: &Path,
-        at: &CommitId,
-        branch: &str,
-    ) -> Result<Vec<CommitId>, VcsError>;
 
     /// The paths whose index entry differs from HEAD's, an entry only
     /// intended for adding included.

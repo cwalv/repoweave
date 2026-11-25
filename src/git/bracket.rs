@@ -89,6 +89,7 @@ pub(super) enum Intent {
         target: CommitId,
         whole: Option<WholeEnd>,
     },
+    Carry(super::carry_plan::write::CarryIntent),
 }
 
 /// Where a `Whole` restore leaves HEAD, and the branch its set-back record

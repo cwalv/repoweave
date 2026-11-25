@@ -2,6 +2,7 @@
 //! bracket.
 
 use super::bracket::{Bracket, CheckoutHold, Intent, Marker, Standpoint};
+use super::carry_plan::write::{self, BracketFrame};
 use super::{path_standings, refresh_paths_if_left, GitVcs, Scratch};
 use crate::vcs::{
     Annotation, BackupMark, BackupName, BackupSource, BackupWitness, BringPlan, BringTo, Brought,
@@ -9,8 +10,10 @@ use crate::vcs::{
     Held, HeldWhy, Holds, On, OpRecord, Operation, Outcome, RawRefName, RecordKey, RecoverHow,
     Recovered, RefreshScope, RefreshWrite, Refusal, Standing, StoreId, VcsError, Why,
 };
+use crate::vcs::{BusyBy, Carried, Conflict, ConflictKind, Hold, KeptVersion, Version};
 use std::collections::BTreeSet;
 use std::path::Path;
+use std::path::PathBuf;
 
 /// The directories a write in one checkout reads and writes.
 #[derive(Debug, Clone, Copy)]
@@ -103,21 +106,24 @@ fn branch_tip(dir: &Path, branch: &RawRefName) -> Result<Option<CommitId>, VcsEr
     .and_then(|sha| CommitId::parse(sha.trim()).ok()))
 }
 
-/// Refuses a state no bring could start from.
-/// The branch a checkout set back stands detached from, as its record names
+/// The branch a checkout set back stands detached from, as its view shows
 /// it.
-fn set_back_of(at: At<'_>, seen: &CheckoutView) -> Result<Option<RawRefName>, VcsError> {
-    if !matches!(seen.on, On::Detached { .. }) {
-        return Ok(None);
+fn set_back_of(seen: &CheckoutView) -> Option<RawRefName> {
+    if !matches!(seen.on, On::Detached { .. }) || !set_back(seen) {
+        return None;
     }
-    Ok(
-        super::checkout_record::read(at.private_dir)?.and_then(|r| match r.stop {
-            Some(super::checkout_record::StoredHold::SetBack { branch }) => Some(branch),
-            _ => None,
-        }),
-    )
+    seen.stopped.as_ref()?.moves_when_done.clone()
 }
 
+/// A checkout standing set back: the detached form of `Behind`, which a
+/// bring to its branch's tip takes.
+fn set_back(seen: &CheckoutView) -> bool {
+    seen.stopped
+        .as_ref()
+        .is_some_and(|s| s.hold == Some(crate::vcs::Hold::SetBack))
+}
+
+/// Refuses a state no bring could start from.
 fn startable(dir: &Path, seen: &CheckoutView) -> Result<(), VcsError> {
     if seen.interrupted.is_some() {
         return Err(refused(dir, Why::Interrupted, Some(seen.clone())));
@@ -269,11 +275,21 @@ fn classify_behind(dir: &Path, files_at: &CommitId) -> Result<(Vec<String>, Vec<
 
 pub(super) fn plan(at: At<'_>, seen: &CheckoutView, to: BringTo) -> Result<BringPlan, VcsError> {
     let dir = at.dir;
-    if let (BringTo::BranchTip { edits }, Some(branch)) = (&to, set_back_of(at, seen)?) {
+    if let (BringTo::BranchTip { edits }, Some(branch)) = (&to, set_back_of(seen)) {
         let mut unstopped = seen.clone();
         unstopped.stopped = None;
         startable(dir, &unstopped)?;
+        if *edits == EditsPolicy::Carry {
+            return plan_carry(at, seen);
+        }
         return plan_set_back(dir, seen, to.clone(), *edits, branch);
+    }
+    if let BringTo::BranchTip {
+        edits: EditsPolicy::Carry,
+    } = &to
+    {
+        startable(dir, seen)?;
+        return plan_carry(at, seen);
     }
     startable(dir, seen)?;
     match &to {
@@ -491,7 +507,7 @@ pub(super) fn bring(
     match &plan.to {
         BringTo::BranchTip {
             edits: EditsPolicy::Carry,
-        } => return Err(refused(dir, Why::Unsupported, None)),
+        } => return bring_carry(at, plan),
         BringTo::TakeFilesAsEdits => return take_files_as_edits(at, plan),
         BringTo::BranchTip {
             edits: EditsPolicy::SetAside,
@@ -981,14 +997,28 @@ fn set_aside(at: At<'_>, plan: BringPlan, key: Option<&RecordKey>) -> Result<Bro
         (None, Standing::Behind { files_at }) => files_at.clone(),
         (None, Standing::Current { .. } | Standing::Unknown(_)) => t.clone(),
     };
-    let (entry, whole) = super::whole_state::keep_whole_state_now(
+    let source = BackupSource::Branch(branch.clone());
+    let now_state = super::whole_state::snapshot(dir, &[])?;
+    let (entry, snapshot) = match super::whole_state::already_kept(
         dir,
-        &BackupSource::Branch(branch.clone()),
-        Some(BackupMark::SetAside),
-        Some(&files_at),
-        &[],
-    )?;
-    let snapshot = whole.commit;
+        &source,
+        BackupMark::SetAside,
+        &files_at,
+        &now_state,
+    )? {
+        Some(kept) => kept,
+        None => {
+            let (entry, whole) = super::whole_state::keep_whole_state(
+                dir,
+                &source,
+                Some(BackupMark::SetAside),
+                Some(&files_at),
+                &now_state,
+                super::whole_state::Beside::Nothing,
+            )?;
+            (entry, whole.commit)
+        }
+    };
     let backup = BackupWitness::written(at.store()?, entry);
     crate::test_pause::point("setaside-backup");
     let move_from = if is_ancestor(dir, &s, &t)? {
@@ -1444,6 +1474,7 @@ pub(super) fn recover(
                 message,
             } => resolve_commit(at, bracket, &marker, &parent, &tree, &message),
             Intent::RestoreBackup { .. } => super::restore_backup::resolve(at, bracket, &marker),
+            Intent::Carry(intent) => recover_carry(at, bracket, &marker, intent),
         },
     }
 }
@@ -1984,6 +2015,20 @@ fn checkout_record(dir: &Path, id: crate::vcs::RecordId) -> Result<Option<OpReco
             })
         }
         super::checkout_record::RecordBody::RestoredBackup { .. } => None,
+        super::checkout_record::RecordBody::Carry { at, carries, .. } => Some(Outcome::Brought {
+            stands_on: CommitId::parse(at).map_err(|_| VcsError::Unreadable {
+                repo: dir.to_path_buf(),
+                detail: format!("the carry's record names {at}, not a commit"),
+            })?,
+            wrote: Vec::new(),
+            edits: EditsOutcome::Carried {
+                carries: write::report(dir, carries)?
+                    .into_iter()
+                    .map(seam_carried)
+                    .collect(),
+                held: None,
+            },
+        }),
     };
     Ok(Some(OpRecord {
         key: RecordKey::Checkout {
@@ -2047,6 +2092,304 @@ pub(super) fn release(store: &Path, key: &RecordKey) -> Result<Effect, VcsError>
         key: key.clone(),
         kept: false,
     })
+}
+
+/// The carry's plan: every path it would write, and what it would not write
+/// as planned. Nothing is written.
+fn plan_carry(at: At<'_>, seen: &CheckoutView) -> Result<BringPlan, VcsError> {
+    let dir = at.dir;
+    let start = carry_start(at.private_dir, seen)?;
+    let refused = |why| refusal(dir, why, seen);
+    let planned = match super::carry_plan::plan(dir, &start.branch, &start.from)? {
+        Ok(planned) => planned,
+        Err(r) => return Err(refused(carry_refusal(r))),
+    };
+    let onto = planned.plan.onto.clone();
+    let held = planned.held.iter().map(seam_held).collect();
+    Ok(BringPlan {
+        seen: seen.clone(),
+        to: BringTo::BranchTip {
+            edits: EditsPolicy::Carry,
+        },
+        from: Some(start.from),
+        target: Some(onto),
+        writes: planned.plan.paths.iter().map(|p| p.path.clone()).collect(),
+        held,
+        set_back: set_back_of(seen),
+    })
+}
+
+/// `bring(BranchTip { Carry })`: the carry under the checkout's bracket.
+/// `read` reads the checkout as it stands.
+fn bring_carry(at: At<'_>, plan: BringPlan) -> Result<Brought, VcsError> {
+    let (dir, private_dir) = (at.dir, at.private_dir);
+    let read = || at.view();
+    let (bracket, now) = Bracket::open(dir, private_dir, &plan.seen, read, |a, b| {
+        a.on == b.on && a.standing == b.standing
+    })?;
+    let start = carry_start(private_dir, &now)?;
+    let mut frame = BracketFrame::new(bracket, private_dir, Standpoint::of(&now));
+    let ended = write::carry(&mut frame, dir, start)?;
+    drop(frame);
+    brought(dir, ended, read)
+}
+
+/// `recover` of an interrupted carry, its marker taken over.
+fn recover_carry(
+    at: At<'_>,
+    bracket: Bracket,
+    marker: &Marker,
+    intent: write::CarryIntent,
+) -> Result<Recovered, VcsError> {
+    let (dir, private_dir) = (at.dir, at.private_dir);
+    let read = || at.view();
+    let record = write::read_record(private_dir)?;
+    let mut frame = BracketFrame::new(bracket, private_dir, marker.start.clone());
+    let finished = write::finish(&mut frame, dir, intent, record)?;
+    drop(frame);
+    Ok(match finished {
+        write::Finished::Ended(ended) => {
+            let b = brought(dir, ended, read)?;
+            Recovered::Finished {
+                view: b.view,
+                effect: b.effect,
+                outcome: Some(b.edits),
+                kept: Vec::new(),
+            }
+        }
+        write::Finished::NothingWritten => Recovered::NothingWritten { view: read()? },
+        write::Finished::LeftSetBack => Recovered::LeftStopped {
+            view: read()?,
+            effect: no_effect(dir),
+        },
+        write::Finished::Moved => return Err(refusal(dir, Why::Moved, &read()?)),
+        write::Finished::NotInStore => {
+            return Err(VcsError::Unreadable {
+                repo: dir.to_path_buf(),
+                detail: "the carry's backup or plan is not in the store".into(),
+            })
+        }
+    })
+}
+
+/// `resume(Continue)` of a carry stopped with a hold.
+#[expect(dead_code, reason = "the seam's resume calls it")]
+pub(super) fn resume_carry(at: At<'_>, seen: &CheckoutView) -> Result<Brought, VcsError> {
+    let (dir, private_dir) = (at.dir, at.private_dir);
+    let read = || at.view();
+    let (bracket, now) = Bracket::open(dir, private_dir, seen, read, |a, b| a.on == b.on)?;
+    let Some(record) = write::read_record(private_dir)?.filter(|r| {
+        matches!(
+            r.stop,
+            Some(write::Stop::ConflictsBeforeMovingOn { .. })
+                | Some(write::Stop::BranchGone)
+                | Some(write::Stop::BranchElsewhere { .. })
+        )
+    }) else {
+        return Err(bracket.refuse(Why::Unsupported, now));
+    };
+    if write::unresolved(dir)? {
+        return Err(bracket.refuse(Why::Stopped, now));
+    }
+    let mut frame = BracketFrame::new(bracket, private_dir, Standpoint::of(&now));
+    let ended = write::resume(&mut frame, dir, record)?;
+    drop(frame);
+    brought(dir, ended, read)
+}
+
+/// Where a carry starts on `view`: a `Behind` checkout's branch and the
+/// commit its files stand on, or a set-back checkout's recorded branch and
+/// the commit it stands detached at.
+fn carry_start(private_dir: &Path, view: &CheckoutView) -> Result<write::Start, VcsError> {
+    match (&view.on, &view.standing) {
+        (On::Branch { name, .. }, Standing::Behind { files_at }) => Ok(write::Start {
+            branch: name.as_str().to_owned(),
+            from: files_at.clone(),
+            carries: Vec::new(),
+        }),
+        (On::Detached { at }, _) => match write::read_record(private_dir)? {
+            Some(record)
+                if record.stop == Some(write::Stop::SetBack) && record.at == at.as_str() =>
+            {
+                Ok(write::Start {
+                    branch: record.branch,
+                    from: at.clone(),
+                    carries: record.carries,
+                })
+            }
+            None if set_back(view) => Ok(write::Start {
+                branch: view
+                    .stopped
+                    .as_ref()
+                    .and_then(|s| s.moves_when_done.as_ref())
+                    .map(|b| b.as_str().to_owned())
+                    .unwrap_or_default(),
+                from: at.clone(),
+                carries: Vec::new(),
+            }),
+            _ => Err(VcsError::Refused {
+                repo: private_dir.to_path_buf(),
+                refusal: Box::new(Refusal {
+                    why: Why::Unsupported,
+                    now: None,
+                    effect: None,
+                }),
+            }),
+        },
+        _ => Err(VcsError::Refused {
+            repo: private_dir.to_path_buf(),
+            refusal: Box::new(Refusal {
+                why: Why::Unsupported,
+                now: None,
+                effect: None,
+            }),
+        }),
+    }
+}
+
+fn carry_refusal(r: super::carry_plan::Refusal) -> Why {
+    use super::carry_plan::Refusal as R;
+    match r {
+        R::Unresolved(paths) => Why::EditsHeld(
+            paths
+                .into_iter()
+                .map(|path| Held {
+                    path,
+                    why: HeldWhy::Unresolved,
+                })
+                .collect(),
+        ),
+        R::BranchGone => Why::Moved,
+        R::BranchElsewhere(dir) => Why::HeldBy(dir),
+        R::Locked => Why::Busy(BusyBy::VcsMark),
+    }
+}
+
+fn seam_held(h: &super::carry_plan::Held) -> Held {
+    Held {
+        path: h.path.clone(),
+        why: match h.why {
+            super::carry_plan::HeldWhy::InTheWay => HeldWhy::InTheWay,
+            super::carry_plan::HeldWhy::NotCompared => HeldWhy::NotCompared,
+        },
+    }
+}
+
+fn refusal(dir: &Path, why: Why, now: &CheckoutView) -> VcsError {
+    refused(dir, why, Some(now.clone()))
+}
+
+fn no_effect(_dir: &Path) -> Effect {
+    Effect::none()
+}
+
+fn brought(
+    dir: &Path,
+    ended: write::Ended,
+    read: impl Fn() -> Result<CheckoutView, VcsError>,
+) -> Result<Brought, VcsError> {
+    let (carries, held) = match ended {
+        write::Ended::Done(carries) => (carries, None),
+        write::Ended::Stopped { stop, carries } => (carries, Some(seam_hold(stop)?)),
+        write::Ended::Refused(r) => return Err(refusal(dir, carry_refusal(r), &read()?)),
+        write::Ended::Held(h) => {
+            return Err(refusal(
+                dir,
+                Why::EditsHeld(h.iter().map(seam_held).collect()),
+                &read()?,
+            ))
+        }
+        write::Ended::Failed(_) => return Err(refusal(dir, Why::Interrupted, &read()?)),
+        write::Ended::Busy => return Err(refusal(dir, Why::Busy(BusyBy::VcsMark), &read()?)),
+    };
+    let wrote = carries
+        .iter()
+        .flat_map(|c| c.conflicts.iter().map(|x| x.path.clone()))
+        .collect();
+    let view = read()?;
+    let effect = match super::checkout_record::read(&private_dir_of(dir)?)? {
+        Some(record) => Effect::Record {
+            key: RecordKey::Checkout {
+                dir: dir.to_path_buf(),
+                id: record.id,
+            },
+            kept: true,
+        },
+        None => no_effect(dir),
+    };
+    Ok(Brought {
+        view,
+        effect,
+        wrote,
+        edits: EditsOutcome::Carried {
+            carries: carries.into_iter().map(seam_carried).collect(),
+            held,
+        },
+    })
+}
+
+fn seam_hold(stop: write::Stop) -> Result<Hold, VcsError> {
+    Ok(match stop {
+        write::Stop::ConflictsBeforeMovingOn { to } => Hold::ConflictsBeforeMovingOn {
+            to: CommitId::parse(&to).map_err(|_| VcsError::Unreadable {
+                repo: PathBuf::new(),
+                detail: format!("{to} is not a commit id"),
+            })?,
+        },
+        write::Stop::BranchGone => Hold::BranchGone,
+        write::Stop::BranchElsewhere { dir } => Hold::BranchElsewhere(dir),
+        write::Stop::SetBack => Hold::SetBack,
+        write::Stop::Done => unreachable!("a done carry is no stop"),
+    })
+}
+
+fn seam_carried(c: write::Carried) -> Carried {
+    Carried {
+        branch: RawRefName::new(c.branch),
+        from: c.from,
+        stands_on: c.stands_on,
+        conflicts: c
+            .conflicts
+            .into_iter()
+            .map(|x| Conflict {
+                path: x.path,
+                kind: match x.kind {
+                    write::Kind::ChangedAfterStop => ConflictKind::ChangedAfterStop,
+                    write::Kind::Planned(k) => seam_conflict_kind(k),
+                },
+                base: None,
+                yours: None,
+                incoming: None,
+            })
+            .collect(),
+        kept_in_backup: c
+            .kept_in_backup
+            .into_iter()
+            .map(|k| KeptVersion {
+                path: k.path,
+                version: match k.version {
+                    super::carry_plan::Version::Working => Version::Working,
+                    super::carry_plan::Version::NextCommit => Version::NextCommit,
+                },
+                derived: k.derived,
+            })
+            .collect(),
+        backup: BackupName::new(c.backup),
+        finish_backup: c.finish_backup.map(BackupName::new),
+    }
+}
+
+fn seam_conflict_kind(k: super::carry_plan::ConflictKind) -> ConflictKind {
+    use super::carry_plan::ConflictKind as K;
+    match k {
+        K::Content => ConflictKind::Content,
+        K::AddedBoth => ConflictKind::AddedBoth,
+        K::DeletedByYou => ConflictKind::DeletedByYou,
+        K::DeletedByIncoming => ConflictKind::DeletedByIncoming,
+        K::NextCommitOnly => ConflictKind::NextCommitOnly,
+        K::Nested => ConflictKind::Nested,
+        K::Other(word) => ConflictKind::Other(word),
+    }
 }
 
 #[cfg(test)]
