@@ -1640,6 +1640,7 @@ mod tests {
         recovering: bool,
         kill_at: Option<&'static str>,
         kill_at_record: bool,
+        kill_at_files: bool,
         on_attaching: Option<Box<dyn FnMut()>>,
     }
 
@@ -1693,6 +1694,9 @@ mod tests {
             Ok(())
         }
         fn run_writer(&mut self, mut command: GitCommand) -> Result<Output, VcsError> {
+            if self.kill_at_files {
+                return Err(killed());
+            }
             command.output().map_err(|e| VcsError::Io {
                 ctx: "git".into(),
                 source: e,
@@ -1987,6 +1991,29 @@ mod tests {
         assert!(matches!(ended, Ended::Failed(_)), "{ended:?}");
         assert!(frame.marker.is_some(), "the marker stays");
         assert_eq!(fx.read("f1"), "a\nb\nc\nd\nE\n");
+    }
+
+    #[test]
+    fn a_kill_before_the_file_writes_is_finished_onto_the_branch() {
+        let fx = fixture();
+        fx.move_branch("f1", Some("A\nb\nc\nd\ne\n"));
+        fx.write("f1", "a\nb\nc\nd\nE\n");
+        let mut frame = TestFrame {
+            kill_at_files: true,
+            ..TestFrame::default()
+        };
+        assert!(carry(&mut frame, &fx.c, fx.start()).is_err());
+        let intent = frame.marker.clone().unwrap();
+        assert!(matches!(intent.phase, Phase::Writing { .. }));
+        assert_eq!(fx.head(), fx.o.as_str());
+        let mut finishing = resumed(&frame);
+        let finished = finish(&mut finishing, &fx.c, intent, None).unwrap();
+        assert!(
+            matches!(finished, Finished::Ended(Ended::Done(_))),
+            "{finished:?}"
+        );
+        assert_eq!(fx.head(), "refs/heads/B");
+        assert_eq!(fx.read("f1"), "A\nb\nc\nd\nE\n");
     }
 
     #[test]

@@ -10795,8 +10795,9 @@ pub fn moved_and_edited_unresolved_then_moved_again() -> Scenario {
 
 /// A seat holds a file both moved and edited beside an edit to a file the
 /// move did not touch: the landing lists that edit with no choice of its
-/// own. The branch then moves again after the merge has read the checkout
-/// and before it writes: the merge carries the edits onto the newest tip.
+/// own. The branch then moves again after the carry has planned and before
+/// it writes: the carry finishes onto the tip it planned and moves on to the
+/// newest one in the same run.
 pub fn moved_and_edited_moved_again_before_the_write() -> Scenario {
     let me = ww("me");
     scenario(
@@ -10833,7 +10834,7 @@ pub fn moved_and_edited_moved_again_before_the_write() -> Scenario {
             Step::rwv_paused(
                 &me,
                 &["doctor", "--fix", "--merge-edited-drift"],
-                "drift-merge-set-back",
+                "carry-writing",
                 "merging",
             ),
             Step::hand_commit(
@@ -10848,7 +10849,7 @@ pub fn moved_and_edited_moved_again_before_the_write() -> Scenario {
             Step::release("merging")
                 .expect(Exit::Succeeds)
                 .claim(Claim::OutputContains("kept as backup"))
-                .claim(Claim::OutputContains("were merged onto")),
+                .claim(Claim::OutputContains("the edits were carried onto")),
             Step::git(&me, Repo::Lib, &["grep", "-q", "six", "--", "edited.txt"]),
             Step::git(&me, Repo::Lib, &["grep", "-q", "mine", "--", "other.txt"]),
             Step::git(&me, Repo::Lib, &["grep", "-q", "ONE", "--", "edited.txt"]),
@@ -10910,24 +10911,32 @@ pub fn plain_drift_changed_before_a_verb_refreshes() -> Scenario {
 /// Where `moved_and_edited_interrupted` stops the merge or set-aside.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MergeKilledAt {
-    /// The merge, once the checkout is set back and before git carries the
-    /// edits on.
-    MergeSetBack,
+    /// The carry, once its marker says it is writing and before any file
+    /// is written.
+    CarryWriting,
 }
 
-/// The merge or set-aside is killed once it has pointed the checkout at the
-/// tip its files hold. Every verb judging the checkout then names it `set
-/// back`, offering no commit; `git status` there shows the edits alone; and
-/// the printed merge carries them onto the branch: the conflicted file holds
-/// one set of markers, and its `theirs` side is the edit.
+/// The carry or set-aside is killed once it has pointed the checkout at the
+/// tip its files hold. Every verb judging the checkout then names it, the
+/// carry `carry interrupted` and the set-aside `set back`, offering no
+/// commit; `git status` there shows the edits alone; and the printed merge
+/// carries them onto the branch: the conflicted file holds one set of
+/// markers, and its `theirs` side is the edit.
 pub fn moved_and_edited_interrupted(at_point: MergeKilledAt) -> Scenario {
     let me = ww("me");
     let flag = match at_point {
-        MergeKilledAt::MergeSetBack => "--merge-edited-drift",
+        MergeKilledAt::CarryWriting => "--merge-edited-drift",
+    };
+    let (point, judged, named) = match at_point {
+        MergeKilledAt::CarryWriting => (
+            "carry-writing",
+            State::EditsCarryInterrupted,
+            "the carry's backup is",
+        ),
     };
     scenario(
         match at_point {
-            MergeKilledAt::MergeSetBack => "moved and edited, merge killed once set back",
+            MergeKilledAt::CarryWriting => "moved and edited, carry killed while writing",
         },
         vec![
             create("me"),
@@ -10955,31 +10964,25 @@ pub fn moved_and_edited_interrupted(at_point: MergeKilledAt) -> Scenario {
             Step::rwv(&me, &["lock", "--dirty", "--commit"]).expect(Exit::Succeeds),
             Step::hand_edit(&me, Repo::Lib, "edited.txt", "three", "mine"),
             Step::hand_edit(&me, Repo::Lib, "other.txt", "one", "ONE"),
-            Step::rwv_paused(
-                &me,
-                &["doctor", "--fix", flag],
-                "drift-merge-set-back",
-                "merging",
-            ),
+            Step::rwv_paused(&me, &["doctor", "--fix", flag], point, "merging"),
             Step::kill("merging"),
             Step::git(&me, Repo::Lib, &["status", "--porcelain"])
                 .claim(Claim::OutputContains(" M edited.txt"))
                 .claim(Claim::OutputContains(" M other.txt"))
                 .claim(Claim::OutputLacks("stale.txt")),
             Step::rwv(&me, &["land"])
-                .expect(Exit::refuses(Repo::Lib, State::EditsSetBack))
-                .claim(Claim::OutputContains("off branch proj--me"))
+                .expect(Exit::refuses(Repo::Lib, judged))
+                .claim(Claim::OutputContains(named))
                 .claim(Claim::OutputContains(
                     "rwv doctor --fix --merge-edited-drift",
                 ))
                 .claim(Claim::OutputLacks("commit")),
-            Step::rwv(&me, &["lock"]).expect(Exit::refuses(Repo::Lib, State::EditsSetBack)),
-            Step::rwv(&me, &["doctor", "--fix"])
-                .expect(Exit::refuses(Repo::Lib, State::EditsSetBack)),
+            Step::rwv(&me, &["lock"]).expect(Exit::refuses(Repo::Lib, judged)),
+            Step::rwv(&me, &["doctor", "--fix"]).expect(Exit::refuses(Repo::Lib, judged)),
             Step::rwv_printed(&me, "rwv doctor --fix --merge-edited-drift")
                 .expect(Exit::Succeeds)
                 .claim(Claim::OutputContains("kept as backup"))
-                .claim(Claim::OutputContains("left conflicted")),
+                .claim(Claim::OutputContains("edited.txt did not merge")),
             Step::git(
                 &me,
                 Repo::Lib,
@@ -11042,7 +11045,7 @@ pub fn moved_and_edited_second_reading() -> Scenario {
             Step::rwv_paused(
                 &me,
                 &["doctor", "--fix", "--merge-edited-drift"],
-                "drift-merge-set-back",
+                "carry-writing",
                 "merging",
             ),
             Step::hand_edit(
@@ -11059,9 +11062,10 @@ pub fn moved_and_edited_second_reading() -> Scenario {
                 "two",
                 "a line saved during the run",
             ),
-            Step::release("merging")
+            Step::release("merging").expect(Exit::refuses(Repo::Lib, State::EditsCarryInterrupted)),
+            Step::rwv(&me, &["doctor", "--fix", "--merge-edited-drift"])
                 .expect(Exit::Succeeds)
-                .claim(Claim::OutputContains("left conflicted")),
+                .claim(Claim::OutputContains("changed after the carry stopped")),
             Step::git(
                 &me,
                 Repo::Lib,
@@ -11084,7 +11088,8 @@ pub fn moved_and_edited_second_reading() -> Scenario {
                     "edited.txt",
                 ],
             ),
-            Step::git(&me, Repo::Lib, &["grep", "-q", "FIVE", "--", "edited.txt"]),
+            Step::git(&me, Repo::Lib, &["show", ":2:edited.txt"])
+                .claim(Claim::OutputContains("FIVE")),
         ],
     )
 }

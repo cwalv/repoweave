@@ -2124,7 +2124,7 @@ every_scenario!(
     plain_drift_judged_by(scenarios::HeldVerb::Doctor),
     plain_drift_judged_by(scenarios::HeldVerb::WorkweaveDelete),
     plain_drift_changed_before_a_verb_refreshes,
-    moved_and_edited_interrupted(scenarios::MergeKilledAt::MergeSetBack),
+    moved_and_edited_interrupted(scenarios::MergeKilledAt::CarryWriting),
     drift_staged_return_after_a_hand_refresh,
     drift_staged_return_with_an_edit_is_kept,
     cross_repo_pr,
@@ -7088,7 +7088,7 @@ fn a_conflict_left_by_a_merge_is_judged_unresolved_first_even_once_the_branch_mo
 }
 
 #[test]
-fn a_branch_moved_again_before_the_merge_writes_leaves_everything_and_the_next_run_merges() {
+fn a_branch_moved_again_while_the_carry_writes_is_carried_onto_in_the_same_run() {
     runner::run(scenarios::moved_and_edited_moved_again_before_the_write())
         .assert_fully_decided_green();
 }
@@ -7100,15 +7100,15 @@ fn the_edited_drift_flags_leave_another_workspaces_checkout_and_print_its_line()
 }
 
 #[test]
-fn a_merge_killed_once_set_back_is_named_set_back_and_the_flag_finishes_it() {
+fn a_carry_killed_while_writing_is_named_interrupted_and_the_flag_finishes_it() {
     runner::run(scenarios::moved_and_edited_interrupted(
-        scenarios::MergeKilledAt::MergeSetBack,
+        scenarios::MergeKilledAt::CarryWriting,
     ))
     .assert_fully_decided_green();
 }
 
 #[test]
-fn a_merge_of_edited_drift_whose_second_reading_differs_writes_nothing() {
+fn a_save_made_while_the_carry_writes_stands_as_a_conflict_with_the_carried_version() {
     runner::run(scenarios::moved_and_edited_second_reading()).assert_fully_decided_green();
 }
 
