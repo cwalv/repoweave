@@ -490,10 +490,19 @@ impl Bracket {
     }
 
     fn git_in(&mut self, args: impl Into<Argv>, input: Option<&[u8]>) -> Result<Output, VcsError> {
-        let argv: Argv = args.into();
-        let words = argv.words().to_vec();
         let mut command = super::git_command();
-        command.args(argv).current_dir(&self.dir);
+        command.args(args).current_dir(&self.dir);
+        self.run(command, input)
+    }
+
+    /// Run `command`, a git the caller has set up (its environment
+    /// included), as [`Bracket::git`] runs one.
+    pub(super) fn run(
+        &mut self,
+        command: GitCommand,
+        input: Option<&[u8]>,
+    ) -> Result<Output, VcsError> {
+        let words = command.words();
         let dir = self.dir.clone();
         let out = led::run(command, input, |group| {
             self.update(|m| m.group = Some(group))
@@ -519,6 +528,13 @@ impl Bracket {
         let dir = self.dir.clone();
         drop(self);
         refused(&dir, Why::Interrupted)
+    }
+
+    /// Remove the marker of a step that wrote nothing, keeping the hold.
+    pub(super) fn withdraw(&mut self) -> Result<(), VcsError> {
+        remove_marker(&self.private_dir)?;
+        self.marker = None;
+        Ok(())
     }
 
     /// Remove the marker; the hold goes when the bracket drops.

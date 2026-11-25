@@ -200,6 +200,14 @@ impl GitCommand {
         self
     }
 
+    /// The arguments given so far, as text for an operator's message.
+    pub(super) fn words(&self) -> Vec<String> {
+        self.command
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect()
+    }
+
     pub(super) fn args(&mut self, args: impl Into<Argv>) -> &mut GitCommand {
         self.command.args(args.into().words());
         self

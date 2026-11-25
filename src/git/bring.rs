@@ -1,63 +1,1694 @@
 //! `bring`, `commit` and `recover` on a git checkout, each under the kill
 //! bracket.
 
-use super::bracket::{Bracket, Marker};
+use super::bracket::{Bracket, CheckoutHold, Intent, Marker, Standpoint};
+use super::{path_standings, refresh_paths_if_left, GitVcs, Scratch};
 use crate::vcs::{
-    Annotation, BringPlan, BringTo, Brought, CheckoutView, CommitWhat, Committed, OpRecord,
-    RecordKey, RecoverHow, Recovered, VcsError,
+    Annotation, BackupMark, BackupName, BackupSource, BackupWitness, BringPlan, BringTo, Brought,
+    CheckoutView, CommitId, CommitWhat, Committed, EditKind, EditsOutcome, EditsPolicy, Effect,
+    Held, HeldWhy, Holds, On, OpRecord, Operation, Outcome, RawRefName, RecordKey, RecoverHow,
+    Recovered, RefreshScope, RefreshWrite, Refusal, Standing, StoreId, VcsError, Why,
 };
+use std::collections::BTreeSet;
 use std::path::Path;
 
-pub(super) fn plan(
-    dir: &Path,
-    private_dir: &Path,
+/// The directories a write in one checkout reads and writes.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct At<'a> {
+    pub(super) dir: &'a Path,
+    pub(super) private_dir: &'a Path,
+    pub(super) common_dir: &'a Path,
+}
+
+impl At<'_> {
+    pub(super) fn view(&self) -> Result<CheckoutView, VcsError> {
+        super::view::read(&super::view::Layout {
+            dir: self.dir,
+            private_dir: self.private_dir,
+            common_dir: self.common_dir,
+        })
+    }
+
+    fn store(&self) -> Result<StoreId, VcsError> {
+        StoreId::of(self.common_dir)
+    }
+}
+
+fn refused(dir: &Path, why: Why, now: Option<CheckoutView>) -> VcsError {
+    VcsError::Refused {
+        repo: dir.to_path_buf(),
+        refusal: Box::new(Refusal {
+            why,
+            now: now.map(|v| crate::vcs::Now::Checkout(Box::new(v))),
+            effect: None,
+        }),
+    }
+}
+
+fn is_ancestor(dir: &Path, a: &CommitId, b: &CommitId) -> Result<bool, VcsError> {
+    let out = super::git_command()
+        .args(["merge-base", "--is-ancestor", a.as_str(), b.as_str()])
+        .current_dir(dir)
+        .output()
+        .map_err(|e| VcsError::Io {
+            ctx: "failed to spawn git merge-base".to_owned(),
+            source: e,
+        })?;
+    match out.status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => Err(VcsError::CommandFailed {
+            args: vec!["merge-base".into(), "--is-ancestor".into()],
+            repo: dir.to_path_buf(),
+            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+        }),
+    }
+}
+
+/// The paths whose entries differ between `a` and `b`.
+fn changed_between(dir: &Path, a: &CommitId, b: &CommitId) -> Result<Vec<String>, VcsError> {
+    if a == b {
+        return Ok(Vec::new());
+    }
+    super::text_fields(
+        &[
+            "diff-tree",
+            "-r",
+            "-z",
+            "--no-renames",
+            "--name-only",
+            a.as_str(),
+            b.as_str(),
+        ],
+        dir,
+    )
+}
+
+fn branch_tip(dir: &Path, branch: &RawRefName) -> Result<Option<CommitId>, VcsError> {
+    Ok(GitVcs::run_or_absent(
+        [
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("refs/heads/{branch}^{{commit}}"),
+        ],
+        dir,
+        super::Absent::Revision,
+    )?
+    .and_then(|sha| CommitId::parse(sha.trim()).ok()))
+}
+
+/// Refuses a state no bring could start from.
+fn startable(dir: &Path, seen: &CheckoutView) -> Result<(), VcsError> {
+    if seen.interrupted.is_some() {
+        return Err(refused(dir, Why::Interrupted, Some(seen.clone())));
+    }
+    if let Some(busy) = &seen.busy {
+        return Err(refused(dir, Why::Busy(busy.by.clone()), Some(seen.clone())));
+    }
+    if seen.stopped.is_some() {
+        return Err(refused(dir, Why::Stopped, Some(seen.clone())));
+    }
+    Ok(())
+}
+
+/// The edits standing on `paths`, each held for the reason its kind gives.
+fn edits_on(seen: &CheckoutView, paths: &[String]) -> Vec<Held> {
+    seen.edits
+        .iter()
+        .filter(|e| paths.iter().any(|p| *p == e.path))
+        .map(|e| Held {
+            path: e.path.clone(),
+            why: match e.kind {
+                EditKind::Unresolved(_) => HeldWhy::Unresolved,
+                EditKind::NotCompared => HeldWhy::NotCompared,
+                EditKind::Untracked => HeldWhy::InTheWay,
+                EditKind::Changed | EditKind::Added | EditKind::Removed => HeldWhy::EditedAndMoved,
+            },
+        })
+        .collect()
+}
+
+/// The paths whose tracked content differs from the commit the checkout
+/// stands on, untracked files apart.
+fn tracked_differences(seen: &CheckoutView) -> Vec<String> {
+    seen.edits
+        .iter()
+        .filter(|e| e.kind != EditKind::Untracked)
+        .map(|e| e.path.clone())
+        .collect()
+}
+
+fn plan_with(
     seen: &CheckoutView,
     to: BringTo,
+    from: Option<CommitId>,
+    target: Option<CommitId>,
+    writes: Vec<String>,
+    held: Vec<Held>,
+) -> BringPlan {
+    BringPlan {
+        seen: seen.clone(),
+        to,
+        from,
+        target,
+        writes,
+        held,
+    }
+}
+
+/// A `Behind` checkout's moved paths, classified against where its files
+/// stood: the residue it writes, and what it holds.
+fn classify_behind(dir: &Path, files_at: &CommitId) -> Result<(Vec<String>, Vec<Held>), VcsError> {
+    let standings = path_standings(dir, Some(files_at))?;
+    let partial_take = standings.iter().any(|s| s.moved && s.index == Holds::Head);
+    let mut writes = Vec::new();
+    let mut held = Vec::new();
+    for s in &standings {
+        if !s.moved || (s.index, s.file) == (Holds::Head, Holds::Head) {
+            continue;
+        }
+        let why = match (s.index, s.file) {
+            _ if !s.compared => Some(HeldWhy::InTheWay),
+            (Holds::LeftTip, Holds::Head) => None,
+            (Holds::LeftTip, Holds::LeftTip) if partial_take => Some(HeldWhy::TakenInPart),
+            (Holds::LeftTip, Holds::LeftTip) => None,
+            _ => Some(HeldWhy::EditedAndMoved),
+        };
+        match why {
+            None => writes.push(s.path.clone()),
+            Some(why) => held.push(Held {
+                path: s.path.clone(),
+                why,
+            }),
+        }
+    }
+    Ok((writes, held))
+}
+
+pub(super) fn plan(at: At<'_>, seen: &CheckoutView, to: BringTo) -> Result<BringPlan, VcsError> {
+    let dir = at.dir;
+    startable(dir, seen)?;
+    match &to {
+        BringTo::BranchTip { edits } => plan_branch_tip(dir, seen, to.clone(), *edits),
+        BringTo::Advance { to: target } => {
+            let On::Branch { tip: Some(tip), .. } = &seen.on else {
+                return Err(refused(dir, Why::Unsupported, Some(seen.clone())));
+            };
+            if !matches!(seen.standing, Standing::Current { .. }) {
+                return Err(refused(dir, Why::Moved, Some(seen.clone())));
+            }
+            if !is_ancestor(dir, tip, target)? {
+                return Err(refused(dir, Why::NotFastForward, Some(seen.clone())));
+            }
+            let writes = changed_between(dir, tip, target)?;
+            let held = edits_on(seen, &writes);
+            Ok(plan_with(
+                seen,
+                to.clone(),
+                Some(tip.clone()),
+                Some(target.clone()),
+                writes,
+                held,
+            ))
+        }
+        BringTo::Switch { branch, .. } => {
+            let start = seen
+                .on
+                .commit()
+                .cloned()
+                .ok_or_else(|| refused(dir, Why::Unsupported, Some(seen.clone())))?;
+            let target = match branch_tip(dir, branch.name())? {
+                Some(tip) => tip,
+                None => branch.start().id().clone(),
+            };
+            let writes = changed_between(dir, &start, &target)?;
+            let held = edits_on(seen, &writes);
+            Ok(plan_with(
+                seen,
+                to.clone(),
+                Some(start),
+                Some(target),
+                writes,
+                held,
+            ))
+        }
+        BringTo::Detach { at: target, .. } => {
+            let start = seen
+                .on
+                .commit()
+                .cloned()
+                .ok_or_else(|| refused(dir, Why::Unsupported, Some(seen.clone())))?;
+            let writes = changed_between(dir, &start, target)?;
+            let held = edits_on(seen, &writes);
+            Ok(plan_with(
+                seen,
+                to.clone(),
+                Some(start),
+                Some(target.clone()),
+                writes,
+                held,
+            ))
+        }
+        BringTo::TakeFilesAsEdits => {
+            let On::Branch { tip: Some(tip), .. } = &seen.on else {
+                return Err(refused(dir, Why::Unsupported, Some(seen.clone())));
+            };
+            match seen.standing {
+                Standing::Current { recorded: false } | Standing::Unknown(_) => Ok(plan_with(
+                    seen,
+                    to.clone(),
+                    Some(tip.clone()),
+                    Some(tip.clone()),
+                    Vec::new(),
+                    Vec::new(),
+                )),
+                _ => Err(refused(dir, Why::Moved, Some(seen.clone()))),
+            }
+        }
+    }
+}
+
+fn plan_branch_tip(
+    dir: &Path,
+    seen: &CheckoutView,
+    to: BringTo,
+    policy: EditsPolicy,
 ) -> Result<BringPlan, VcsError> {
-    let _ = (dir, private_dir, seen, to);
-    todo!("plan_bring")
+    let On::Branch { tip: Some(tip), .. } = &seen.on else {
+        return Err(refused(dir, Why::Unsupported, Some(seen.clone())));
+    };
+    match (&seen.standing, policy) {
+        (Standing::Current { .. }, _) => Ok(plan_with(
+            seen,
+            to,
+            Some(tip.clone()),
+            Some(tip.clone()),
+            Vec::new(),
+            Vec::new(),
+        )),
+        (Standing::Unknown(why), EditsPolicy::Refuse | EditsPolicy::Carry) => {
+            Err(refused(dir, Why::StandingUnknown(*why), Some(seen.clone())))
+        }
+        (Standing::Unknown(_), EditsPolicy::SetAside) => {
+            let differ = tracked_differences(seen);
+            Ok(plan_with(
+                seen,
+                to,
+                Some(tip.clone()),
+                Some(tip.clone()),
+                differ.clone(),
+                set_aside_held(seen, &differ),
+            ))
+        }
+        (Standing::Behind { files_at }, _) => {
+            if !is_ancestor(dir, files_at, tip)? {
+                if policy != EditsPolicy::SetAside {
+                    return Err(refused(
+                        dir,
+                        Why::Rewritten {
+                            files_at: files_at.clone(),
+                            tip: tip.clone(),
+                        },
+                        Some(seen.clone()),
+                    ));
+                }
+                let differ = tracked_differences(seen);
+                return Ok(plan_with(
+                    seen,
+                    to,
+                    Some(files_at.clone()),
+                    Some(tip.clone()),
+                    differ.clone(),
+                    set_aside_held(seen, &differ),
+                ));
+            }
+            let (writes, held) = classify_behind(dir, files_at)?;
+            Ok(plan_with(
+                seen,
+                to,
+                Some(files_at.clone()),
+                Some(tip.clone()),
+                writes,
+                held,
+            ))
+        }
+    }
+}
+
+/// Under `SetAside` every tracked difference is taken out; only what stands
+/// in the way of the move is held.
+fn set_aside_held(seen: &CheckoutView, differ: &[String]) -> Vec<Held> {
+    edits_on(seen, differ)
+        .into_iter()
+        .filter(|h| matches!(h.why, HeldWhy::NotCompared | HeldWhy::InTheWay))
+        .collect()
+}
+
+fn same_plan(a: &BringPlan, b: &BringPlan) -> bool {
+    a.from == b.from && a.target == b.target && a.writes == b.writes && a.held == b.held
 }
 
 pub(super) fn bring(
-    dir: &Path,
-    private_dir: &Path,
+    at: At<'_>,
     plan: BringPlan,
     key: Option<&RecordKey>,
 ) -> Result<Brought, VcsError> {
-    let _ = (dir, private_dir, plan, key);
-    todo!("bring")
+    let dir = at.dir;
+    match &plan.to {
+        BringTo::BranchTip {
+            edits: EditsPolicy::Carry,
+        } => return Err(refused(dir, Why::Unsupported, None)),
+        BringTo::TakeFilesAsEdits => return take_files_as_edits(at, plan),
+        BringTo::BranchTip {
+            edits: EditsPolicy::SetAside,
+        } => {}
+        BringTo::BranchTip {
+            edits: EditsPolicy::Refuse,
+        }
+        | BringTo::Advance { .. }
+        | BringTo::Switch { .. }
+        | BringTo::Detach { .. } => {
+            let blocking: Vec<Held> = plan.held.clone();
+            if !blocking.is_empty() {
+                return Err(refused(
+                    dir,
+                    Why::EditsHeld(blocking),
+                    Some(plan.seen.clone()),
+                ));
+            }
+        }
+    }
+    if let BringTo::BranchTip {
+        edits: EditsPolicy::SetAside,
+    } = &plan.to
+    {
+        if !plan.held.is_empty() {
+            return Err(refused(
+                dir,
+                Why::EditsHeld(plan.held.clone()),
+                Some(plan.seen.clone()),
+            ));
+        }
+        return set_aside(at, plan, key);
+    }
+    if plan.from == plan.target
+        && matches!(plan.to, BringTo::BranchTip { .. } | BringTo::Advance { .. })
+    {
+        let view = at.view()?;
+        return Ok(Brought {
+            view,
+            effect: Effect::Many(Vec::new()),
+            wrote: Vec::new(),
+            edits: EditsOutcome::None,
+        });
+    }
+    let to = plan.to.clone();
+    let (mut bracket, _now) = Bracket::open(
+        dir,
+        at.private_dir,
+        &plan.seen,
+        || at.view(),
+        |seen, now| {
+            seen.on == now.on
+                && seen.standing == now.standing
+                && plan_again(at, now, &to).is_some_and(|again| same_plan(&plan, &again))
+        },
+    )?;
+    let (s, t) = (
+        plan.from.clone().expect("a planned move has a start"),
+        plan.target.clone().expect("a planned move has a target"),
+    );
+    let start = Standpoint::of(&plan.seen);
+    let (operation, intent) = match &plan.to {
+        BringTo::BranchTip { .. } => (
+            Operation::BringUp,
+            Intent::BringUp {
+                files_at: s.clone(),
+                tip: t.clone(),
+                paths: plan.writes.clone(),
+            },
+        ),
+        BringTo::Advance { .. } => (
+            Operation::Advance,
+            Intent::Advance {
+                branch: plan
+                    .seen
+                    .on
+                    .branch()
+                    .cloned()
+                    .expect("advance is on a branch"),
+                from: s.clone(),
+                to: t.clone(),
+            },
+        ),
+        BringTo::Switch { branch, .. } => (
+            Operation::Switch,
+            Intent::Switch {
+                branch: branch.name().clone(),
+                tip: t.clone(),
+                created: branch_tip(dir, branch.name())?.is_none(),
+            },
+        ),
+        BringTo::Detach { at, .. } => (Operation::Detach, Intent::Detach { at: at.clone() }),
+        BringTo::TakeFilesAsEdits => unreachable!("handled above"),
+    };
+    bracket.mark(Marker::new(operation, key.cloned(), start, intent))?;
+    match operation {
+        Operation::BringUp => {
+            crate::test_pause::point("bringup-marked");
+            bring_up_steps(&mut bracket, &s, &t, &plan.writes, 0)?;
+        }
+        Operation::Advance => {
+            crate::test_pause::point("advance-marked");
+            advance_step(&mut bracket, &t)?;
+            crate::test_pause::point("advance-moved");
+        }
+        Operation::Switch => {
+            crate::test_pause::point("switch-marked");
+            switch_step(&mut bracket, &plan.to)?;
+            crate::test_pause::point("switch-moved");
+        }
+        Operation::Detach => {
+            crate::test_pause::point("detach-marked");
+            switch_step(&mut bracket, &plan.to)?;
+            crate::test_pause::point("detach-moved");
+        }
+        _ => unreachable!("a non-carry bring"),
+    }
+    let outcome = Outcome::Brought {
+        stands_on: t.clone(),
+        wrote: plan.writes.clone(),
+        edits: EditsOutcome::None,
+    };
+    finish_call(at, bracket, key, outcome, &plan.seen, plan.writes)
+}
+
+fn plan_again(at: At<'_>, now: &CheckoutView, to: &BringTo) -> Option<BringPlan> {
+    plan(at, now, to.clone()).ok()
+}
+
+/// R and U: the outcome under the key, the marker removed, the view after.
+fn finish_call(
+    at: At<'_>,
+    bracket: Bracket,
+    key: Option<&RecordKey>,
+    outcome: Outcome,
+    seen: &CheckoutView,
+    wrote: Vec<String>,
+) -> Result<Brought, VcsError> {
+    if let Some(key) = key {
+        write_record(at.dir, key, &outcome)?;
+    }
+    bracket.unmark()?;
+    let view = at.view()?;
+    let effect = effect_between(at.dir, seen, &view);
+    let edits = match outcome {
+        Outcome::Brought { edits, .. } => edits,
+        Outcome::Committed { .. } => EditsOutcome::None,
+    };
+    Ok(Brought {
+        view,
+        effect,
+        wrote,
+        edits,
+    })
+}
+
+/// The store effect of a checkout moving from `before` to `after`: the
+/// branch it moved, and the branch it holds.
+fn effect_between(dir: &Path, before: &CheckoutView, after: &CheckoutView) -> Effect {
+    let mut effects = Vec::new();
+    if let On::Branch { name, tip } = &after.on {
+        let was = match &before.on {
+            On::Branch { name: b, tip } if b == name => tip.clone(),
+            _ => None,
+        };
+        if was != *tip && matches!(&before.on, On::Branch { name: b, .. } if b == name) {
+            effects.push(Effect::Branch {
+                name: name.clone(),
+                from: was,
+                to: tip.clone(),
+            });
+        }
+    }
+    if before.on.branch() != after.on.branch() {
+        effects.push(Effect::Holds {
+            dir: dir.to_path_buf(),
+            branch: after.on.branch().cloned(),
+        });
+    }
+    Effect::Many(effects)
+}
+
+/// U1 to U3 of a bring-up from `phase` on: the files of the planned paths,
+/// their next-commit entries, then the appended standing.
+fn bring_up_steps(
+    bracket: &mut Bracket,
+    s: &CommitId,
+    t: &CommitId,
+    paths: &[String],
+    phase: u8,
+) -> Result<(), VcsError> {
+    let dir = bracket.dir().to_path_buf();
+    let files: Vec<String> = paths
+        .iter()
+        .filter(|p| {
+            path_standings(&dir, Some(s))
+                .ok()
+                .and_then(|all| all.into_iter().find(|x| &x.path == *p))
+                .is_some_and(|x| x.file == Holds::LeftTip)
+        })
+        .cloned()
+        .collect();
+    if phase < 1 {
+        match refresh_paths_if_left(&dir, s, t, &files, RefreshScope::FilesOnly)? {
+            RefreshWrite::Written => {}
+            RefreshWrite::Declined { vcs_said } => {
+                return Err(bracket_failed(bracket, files, vcs_said))
+            }
+            RefreshWrite::Unresolved => {
+                return Err(bracket_failed(
+                    bracket,
+                    files,
+                    "unresolved conflicts".into(),
+                ))
+            }
+        }
+        bracket.reached(1)?;
+        crate::test_pause::point("bringup-files");
+    }
+    if phase < 2 {
+        match refresh_paths_if_left(&dir, s, t, paths, RefreshScope::RecordOnly)? {
+            RefreshWrite::Written => {}
+            RefreshWrite::Declined { vcs_said } => {
+                return Err(bracket_failed(bracket, paths.to_vec(), vcs_said))
+            }
+            RefreshWrite::Unresolved => {
+                return Err(bracket_failed(
+                    bracket,
+                    paths.to_vec(),
+                    "unresolved conflicts".into(),
+                ))
+            }
+        }
+        bracket.reached(2)?;
+        crate::test_pause::point("bringup-index");
+    }
+    append_standing(bracket, t, "rwv: brought up")?;
+    bracket.reached(3)?;
+    crate::test_pause::point("bringup-recorded");
+    Ok(())
+}
+
+/// A step failed without a kill: the marker records it, since the writes
+/// before it cannot be undone in one write.
+fn bracket_failed(bracket: &mut Bracket, paths: Vec<String>, vcs_said: String) -> VcsError {
+    let failed = crate::vcs::StepFailed { paths, vcs_said };
+    let dir = bracket.dir().to_path_buf();
+    match bracket.update(|m| m.failed = Some(failed)) {
+        Ok(()) => refused(&dir, Why::Interrupted, None),
+        Err(e) => e,
+    }
+}
+
+/// An entry in HEAD's log at `t`, by an update whose old and new values are
+/// both `t`: it moves nothing, and refuses where HEAD names anything else.
+fn append_standing(bracket: &mut Bracket, t: &CommitId, message: &str) -> Result<(), VcsError> {
+    let out = bracket.git([
+        "update-ref",
+        "--create-reflog",
+        "-m",
+        message,
+        "HEAD",
+        t.as_str(),
+        t.as_str(),
+    ])?;
+    if !out.status.success() {
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        return Err(bracket_failed(bracket, Vec::new(), said));
+    }
+    Ok(())
+}
+
+fn advance_step(bracket: &mut Bracket, t: &CommitId) -> Result<(), VcsError> {
+    let out = bracket.git([
+        "-c",
+        "advice.diverging=false",
+        "merge",
+        "--ff-only",
+        "--no-edit",
+        t.as_str(),
+    ])?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    undo_or_fail(bracket, said)
+}
+
+/// After a failed VCS step: where nothing it was to write stands written,
+/// unmark and refuse; otherwise the marker keeps the failure.
+fn undo_or_fail(bracket: &mut Bracket, said: String) -> Result<(), VcsError> {
+    let marker = bracket.marker().cloned().expect("marked");
+    let dir = bracket.dir().to_path_buf();
+    let head = GitVcs::run_trimmed(["rev-parse", "--verify", "-q", "HEAD"], &dir)
+        .ok()
+        .and_then(|h| CommitId::parse(&h).ok());
+    let unchanged = head == marker.start.tip
+        && super::text_fields(&["diff-index", "-z", "--name-only", "HEAD"], &dir)
+            .is_ok_and(|changed| changed.is_empty() || index_lock_free(&dir));
+    if unchanged && !index_lock_held(&dir) {
+        bracket.withdraw()?;
+        return Err(refused(&dir, Why::Moved, None));
+    }
+    Err(bracket_failed(bracket, Vec::new(), said))
+}
+
+fn index_lock_held(dir: &Path) -> bool {
+    super::carry_edits::index_lock(dir).is_ok_and(|l| l.is_some())
+}
+
+fn index_lock_free(dir: &Path) -> bool {
+    !index_lock_held(dir)
+}
+
+fn switch_step(bracket: &mut Bracket, to: &BringTo) -> Result<(), VcsError> {
+    let out = match to {
+        BringTo::Switch { branch, .. } => {
+            let name = branch.name().as_str().to_owned();
+            if branch_tip(bracket.dir(), branch.name())?.is_some() {
+                bracket.git(["switch", "--no-guess", &name])?
+            } else {
+                let start = branch.start().id().as_str().to_owned();
+                bracket.git(["switch", "--no-guess", "--no-track", "-c", &name, &start])?
+            }
+        }
+        BringTo::Detach { at, .. } => bracket.git(["switch", "--detach", at.as_str()])?,
+        _ => unreachable!("a switch or a detach"),
+    };
+    if out.status.success() {
+        return Ok(());
+    }
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    undo_or_fail(bracket, said)
+}
+
+fn take_files_as_edits(at: At<'_>, plan: BringPlan) -> Result<Brought, VcsError> {
+    let dir = at.dir;
+    let _hold = CheckoutHold::take(dir, at.private_dir)?;
+    let now = at.view()?;
+    if now.on != plan.seen.on {
+        return Err(refused(dir, Why::Moved, Some(now)));
+    }
+    let clean = !now.edits.iter().any(|e| e.kind != EditKind::Untracked);
+    let flagged = matches!(plan.seen.standing, Standing::Unknown(_));
+    if !clean && !flagged {
+        return Err(refused(dir, Why::Moved, Some(now)));
+    }
+    let t = plan.target.clone().expect("planned on a tip");
+    GitVcs::run(
+        [
+            "update-ref",
+            "--create-reflog",
+            "-m",
+            "rwv: recorded",
+            "HEAD",
+            t.as_str(),
+            t.as_str(),
+        ],
+        dir,
+    )?;
+    let view = at.view()?;
+    Ok(Brought {
+        view,
+        effect: Effect::Many(Vec::new()),
+        wrote: Vec::new(),
+        edits: EditsOutcome::None,
+    })
+}
+
+/// S0, M, A1 to A3: a whole-state backup, then each set-aside path taken
+/// out where it still holds what the backup recorded, then the move.
+fn set_aside(at: At<'_>, plan: BringPlan, key: Option<&RecordKey>) -> Result<Brought, VcsError> {
+    let dir = at.dir;
+    let to = plan.to.clone();
+    let (mut bracket, now) = Bracket::open(
+        dir,
+        at.private_dir,
+        &plan.seen,
+        || at.view(),
+        |seen, now| {
+            seen.on == now.on
+                && seen.standing == now.standing
+                && plan_again(at, now, &to).is_some_and(|again| same_plan(&plan, &again))
+        },
+    )?;
+    let branch = now
+        .on
+        .branch()
+        .cloned()
+        .expect("a set-aside is on a branch");
+    let (s, t) = (
+        plan.from.clone().expect("planned"),
+        plan.target.clone().expect("planned"),
+    );
+    let mut kept = Vec::new();
+    if !is_ancestor(dir, &s, &t)? && !reached_by_a_branch(dir, &s)? {
+        kept.push(keep(at, &branch, &s, None)?);
+    }
+    let snapshot = GitVcs::snapshot_working_tree(dir)?
+        .map(|r| r.id().clone())
+        .unwrap_or_else(|| t.clone());
+    let backup = keep(at, &branch, &snapshot, Some(BackupMark::SetAside))?;
+    crate::test_pause::point("setaside-backup");
+    let move_from = if is_ancestor(dir, &s, &t)? {
+        s.clone()
+    } else {
+        t.clone()
+    };
+    bracket.mark(Marker::new(
+        Operation::SetAside,
+        key.cloned(),
+        Standpoint::of(&plan.seen),
+        Intent::SetAside {
+            backup: backup.backup().name.as_str().to_owned(),
+            paths: plan.writes.clone(),
+            files_at: move_from.clone(),
+            tip: t.clone(),
+            set_back: None,
+        },
+    ))?;
+    crate::test_pause::point("setaside-marked");
+    set_aside_steps(&mut bracket, &snapshot, &move_from, &t, &plan.writes, 0)?;
+    if key.is_none() {
+        super::checkout_record::write(
+            at.private_dir,
+            &super::checkout_record::CheckoutRecord {
+                id: super::checkout_record::fresh_id(),
+                stop: None,
+                body: super::checkout_record::RecordBody::SetAside {
+                    backup: backup.backup().name.as_str().to_owned(),
+                    stands_on: t.clone(),
+                },
+            },
+        )?;
+    }
+    let outcome = Outcome::Brought {
+        stands_on: t,
+        wrote: plan.writes.clone(),
+        edits: EditsOutcome::SetAside {
+            backup: backup.backup().name.clone(),
+        },
+    };
+    finish_call(at, bracket, key, outcome, &plan.seen, plan.writes)
+}
+
+fn reached_by_a_branch(dir: &Path, c: &CommitId) -> Result<bool, VcsError> {
+    let listing = GitVcs::run(
+        [
+            "for-each-ref",
+            "--contains",
+            c.as_str(),
+            "--format=x",
+            "refs/heads",
+        ],
+        dir,
+    )?;
+    Ok(!listing.trim().is_empty())
+}
+
+fn keep(
+    at: At<'_>,
+    branch: &RawRefName,
+    tip: &CommitId,
+    mark: Option<BackupMark>,
+) -> Result<BackupWitness, VcsError> {
+    let entry = GitVcs::write_backup_ref(
+        at.dir,
+        &BackupSource::Branch(branch.clone()),
+        &tip.clone().into(),
+        mark,
+    )?;
+    Ok(BackupWitness::written(at.store()?, entry))
+}
+
+/// The entry `rev` records for each of `paths`, absent where it has none.
+fn entries_at(
+    dir: &Path,
+    rev: &str,
+    paths: &[String],
+) -> Result<std::collections::BTreeMap<String, String>, VcsError> {
+    let wanted: BTreeSet<&str> = paths.iter().map(String::as_str).collect();
+    Ok(
+        super::text_fields(&["ls-tree", "-r", "-z", "--full-tree", rev], dir)?
+            .into_iter()
+            .filter_map(|record| {
+                let (entry, path) = record.split_once('\t')?;
+                wanted
+                    .contains(path)
+                    .then(|| (path.to_owned(), entry.to_owned()))
+            })
+            .collect(),
+    )
+}
+
+/// The next-commit entry of each of `paths`, absent where there is none.
+fn index_entries(
+    dir: &Path,
+    paths: &[String],
+) -> Result<std::collections::BTreeMap<String, String>, VcsError> {
+    let mut args = vec!["ls-files", "-s", "-z", "--full-name", "--"];
+    args.extend(paths.iter().map(String::as_str));
+    Ok(super::text_fields(&args, dir)?
+        .into_iter()
+        .filter_map(|record| {
+            let (entry, path) = record.split_once('\t')?;
+            let mut f = entry.split(' ');
+            let (mode, object) = (f.next()?, f.next()?);
+            Some((path.to_owned(), format!("{mode} blob {object}")))
+        })
+        .collect())
+}
+
+fn object_of(entry: &str) -> &str {
+    entry.split(' ').nth(2).unwrap_or("")
+}
+
+/// Whether the file at `path` holds what `entry` records, absent where
+/// `entry` is.
+fn file_holds(dir: &Path, path: &str, entry: Option<&String>) -> bool {
+    match entry {
+        None => std::fs::symlink_metadata(dir.join(path)).is_err(),
+        Some(entry) => super::files_holding(dir, &[(path, object_of(entry))]).contains(path),
+    }
+}
+
+/// Write `rev`'s entry, or its absence, as each of `paths`' file and
+/// next-commit entry: one locked index write, then the files from it.
+fn write_paths_from(bracket: &mut Bracket, rev: &str, paths: &[String]) -> Result<(), VcsError> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let dir = bracket.dir().to_path_buf();
+    let entries = entries_at(&dir, rev, paths)?;
+    let zero = "0".repeat(40);
+    let mut info = Vec::new();
+    for path in paths {
+        match entries.get(path) {
+            Some(entry) => {
+                let mut f = entry.split(' ');
+                let (mode, object) = (f.next().unwrap_or(""), f.nth(1).unwrap_or(""));
+                info.extend_from_slice(format!("{mode} {object}\t{path}\0").as_bytes());
+            }
+            None => info.extend_from_slice(format!("0 {zero}\t{path}\0").as_bytes()),
+        }
+    }
+    let out = bracket.git_with_input(["update-index", "-z", "--index-info"], &info)?;
+    if !out.status.success() {
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        return Err(bracket_failed(bracket, paths.to_vec(), said));
+    }
+    let present: Vec<&String> = paths.iter().filter(|p| entries.contains_key(*p)).collect();
+    if !present.is_empty() {
+        let mut args = vec![
+            "checkout-index".to_owned(),
+            "-f".to_owned(),
+            "--".to_owned(),
+        ];
+        args.extend(present.iter().map(|p| (*p).clone()));
+        let out = bracket.git(args)?;
+        if !out.status.success() {
+            let said = String::from_utf8_lossy(&out.stderr).into_owned();
+            return Err(bracket_failed(bracket, paths.to_vec(), said));
+        }
+    }
+    for path in paths.iter().filter(|p| !entries.contains_key(*p)) {
+        let _ = std::fs::remove_file(dir.join(path));
+    }
+    Ok(())
+}
+
+fn set_aside_steps(
+    bracket: &mut Bracket,
+    backup: &CommitId,
+    s: &CommitId,
+    t: &CommitId,
+    paths: &[String],
+    phase: u8,
+) -> Result<(), VcsError> {
+    let dir = bracket.dir().to_path_buf();
+    if phase < 1 {
+        let recorded = entries_at(&dir, backup.as_str(), paths)?;
+        let staged = index_entries(&dir, paths)?;
+        let out: Vec<String> = paths
+            .iter()
+            .filter(|p| {
+                file_holds(&dir, p, recorded.get(*p))
+                    && staged.get(*p).map(|e| object_of(e).to_owned())
+                        == recorded.get(*p).map(|e| object_of(e).to_owned())
+            })
+            .cloned()
+            .collect();
+        write_paths_from(bracket, s.as_str(), &out)?;
+        bracket.reached(1)?;
+        crate::test_pause::point("setaside-taken-out");
+    }
+    if phase < 2 {
+        if s != t {
+            let out = bracket.git(["read-tree", "-m", "-u", s.as_str(), t.as_str()])?;
+            if !out.status.success() {
+                let said = String::from_utf8_lossy(&out.stderr).into_owned();
+                return Err(bracket_failed(bracket, paths.to_vec(), said));
+            }
+        }
+        bracket.reached(2)?;
+        crate::test_pause::point("setaside-moved");
+    }
+    append_standing(bracket, t, "rwv: set aside and brought up")?;
+    bracket.reached(3)?;
+    crate::test_pause::point("setaside-recorded");
+    Ok(())
 }
 
 pub(super) fn commit(
-    dir: &Path,
-    private_dir: &Path,
+    at: At<'_>,
     seen: &CheckoutView,
     what: CommitWhat,
     message: &str,
     notes: &[Annotation],
     key: Option<&RecordKey>,
 ) -> Result<Committed, VcsError> {
-    let _ = (dir, private_dir, seen, what, message, notes, key);
-    todo!("commit")
+    let dir = at.dir;
+    startable(dir, seen)?;
+    let On::Branch {
+        tip: Some(parent), ..
+    } = &seen.on
+    else {
+        return Err(refused(dir, Why::Moved, Some(seen.clone())));
+    };
+    if !matches!(seen.standing, Standing::Current { .. }) {
+        return Err(refused(dir, Why::Moved, Some(seen.clone())));
+    }
+    let (mut bracket, _now) = Bracket::open(
+        dir,
+        at.private_dir,
+        seen,
+        || at.view(),
+        |seen, now| seen.on == now.on,
+    )?;
+    let message = super::with_trailers(message, notes);
+    let scratch = Scratch::take(dir)?;
+    let index = scratch.path("commit-index");
+    let real = GitVcs::run_trimmed(
+        ["rev-parse", "--path-format=absolute", "--git-path", "index"],
+        dir,
+    )?;
+    super::scratch::copy_index(Path::new(&real), Path::new(&index)).map_err(|e| VcsError::Io {
+        ctx: format!("failed to copy the index {real}"),
+        source: e,
+    })?;
+    let in_index =
+        |args: &[&str]| GitVcs::run_bytes_in(args, dir, &[], &[("GIT_INDEX_FILE", index.as_str())]);
+    let paths: Vec<String> = match &what {
+        CommitWhat::Paths(paths) => {
+            in_index(&["read-tree", "HEAD"])?;
+            let mut add = vec!["add", "-A", "--"];
+            add.extend(paths.iter().map(String::as_str));
+            in_index(&add)?;
+            paths.clone()
+        }
+        CommitWhat::AllEdits => {
+            in_index(&["add", "-u"])?;
+            Vec::new()
+        }
+    };
+    let tree = String::from_utf8_lossy(&in_index(&["write-tree"])?)
+        .trim()
+        .to_owned();
+    bracket.mark(Marker::new(
+        Operation::Commit,
+        key.cloned(),
+        Standpoint::of(seen),
+        Intent::Commit {
+            parent: parent.clone(),
+            tree,
+            message: message.clone(),
+        },
+    ))?;
+    crate::test_pause::point("commit-marked");
+    let mut args = vec![
+        "commit".to_owned(),
+        "-q".to_owned(),
+        "-m".to_owned(),
+        message,
+    ];
+    match &what {
+        CommitWhat::Paths(_) => {
+            args.push("--only".to_owned());
+            args.push("--".to_owned());
+            args.extend(paths);
+        }
+        CommitWhat::AllEdits => args.push("-a".to_owned()),
+    }
+    let out = bracket.git(args)?;
+    drop(scratch);
+    if !out.status.success() {
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        let tip = branch_tip(dir, seen.on.branch().expect("on a branch"))?;
+        if tip.as_ref() == Some(parent) {
+            let now = at.view()?;
+            return Err(bracket.refuse(Why::HookRefused, now));
+        }
+        return Err(bracket.failed(Vec::new(), said));
+    }
+    crate::test_pause::point("commit-made");
+    let now = at.view()?;
+    let id = now.on.commit().cloned().expect("a commit was made");
+    let parent_now = GitVcs::run_trimmed(["rev-parse", &format!("{}^", id.as_str())], dir)?;
+    if parent_now != parent.as_str() {
+        let effect = effect_between(at.dir, seen, &now);
+        let _ = bracket.unmark();
+        return Err(VcsError::Refused {
+            repo: dir.to_path_buf(),
+            refusal: Box::new(Refusal {
+                why: Why::Moved,
+                now: Some(crate::vcs::Now::Checkout(Box::new(now))),
+                effect: Some(effect),
+            }),
+        });
+    }
+    if let Some(key) = key {
+        write_record(dir, key, &Outcome::Committed { id: id.clone() })?;
+    }
+    bracket.unmark()?;
+    let view = at.view()?;
+    let effect = effect_between(at.dir, seen, &view);
+    Ok(Committed { id, view, effect })
 }
 
 pub(super) fn recover(
-    dir: &Path,
-    private_dir: &Path,
+    at: At<'_>,
     seen: &CheckoutView,
     how: RecoverHow,
 ) -> Result<Recovered, VcsError> {
-    let _ = (dir, private_dir, seen, how);
-    let _: Option<(Bracket, Marker)> = None;
-    todo!("recover")
+    let dir = at.dir;
+    if seen.interrupted.is_none() {
+        return Err(refused(dir, Why::Moved, Some(seen.clone())));
+    }
+    let Some((bracket, marker)) = Bracket::take_over(dir, at.private_dir, how)? else {
+        return Ok(Recovered::NothingWritten { view: at.view()? });
+    };
+    if index_lock_held(dir) {
+        return Err(refused(dir, Why::Busy(crate::vcs::BusyBy::VcsMark), None));
+    }
+    match how {
+        RecoverHow::Abandon => abandon(at, bracket, &marker),
+        RecoverHow::Resolve => match marker.intent.clone() {
+            Intent::BringUp {
+                files_at,
+                tip,
+                paths,
+            } => resolve_bring_up(at, bracket, &marker, &files_at, &tip, &paths),
+            Intent::Advance { branch, from, to } => {
+                resolve_move(at, bracket, &marker, Move::Advance { branch, from, to })
+            }
+            Intent::Switch { branch, tip, .. } => resolve_move(
+                at,
+                bracket,
+                &marker,
+                Move::Switch {
+                    from: marker.start.clone(),
+                    branch,
+                    tip,
+                },
+            ),
+            Intent::Detach { at: to } => resolve_move(
+                at,
+                bracket,
+                &marker,
+                Move::Detach {
+                    from: marker.start.clone(),
+                    to,
+                },
+            ),
+            Intent::SetAside {
+                backup,
+                paths,
+                files_at,
+                tip,
+                ..
+            } => resolve_set_aside(at, bracket, &marker, &backup, &files_at, &tip, &paths),
+            Intent::Commit {
+                parent,
+                tree,
+                message,
+            } => resolve_commit(at, bracket, &marker, &parent, &tree, &message),
+        },
+    }
+}
+
+fn head_now(dir: &Path) -> (Option<RawRefName>, Option<CommitId>) {
+    let on = GitVcs::run_trimmed(["symbolic-ref", "-q", "HEAD"], dir)
+        .ok()
+        .and_then(|r| r.strip_prefix("refs/heads/").map(RawRefName::new));
+    let tip = GitVcs::run_trimmed(["rev-parse", "--verify", "-q", "HEAD"], dir)
+        .ok()
+        .and_then(|h| CommitId::parse(&h).ok());
+    (on, tip)
+}
+
+fn finished(
+    at: At<'_>,
+    bracket: Bracket,
+    marker: &Marker,
+    outcome: Outcome,
+    kept: Vec<BackupWitness>,
+) -> Result<Recovered, VcsError> {
+    if let Some(key) = &marker.key {
+        write_record(at.dir, key, &outcome)?;
+    }
+    bracket.unmark()?;
+    let view = at.view()?;
+    let edits = match outcome {
+        Outcome::Brought { edits, .. } => Some(edits),
+        Outcome::Committed { .. } => None,
+    };
+    Ok(Recovered::Finished {
+        effect: Effect::Many(Vec::new()),
+        view,
+        outcome: edits,
+        kept,
+    })
+}
+
+fn moved(dir: &Path) -> VcsError {
+    refused(dir, Why::Moved, None)
+}
+
+/// Keep the whole state of the checkout as a backup, where it differs from
+/// HEAD.
+fn keep_whole_state(at: At<'_>, marker: &Marker) -> Result<Vec<BackupWitness>, VcsError> {
+    let Some(snapshot) = GitVcs::snapshot_working_tree(at.dir)? else {
+        return Ok(Vec::new());
+    };
+    let source = match &marker.start.on {
+        Some(b) => BackupSource::Branch(b.clone()),
+        None => BackupSource::DetachedHead,
+    };
+    let entry = GitVcs::write_backup_ref(at.dir, &source, &snapshot, None)?;
+    Ok(vec![BackupWitness::written(at.store()?, entry)])
+}
+
+/// The per-path finish from `s` to `t` with HEAD at `head`: a file or entry
+/// at `s` is written to `t`, one at `t` is done, and any other is left and
+/// kept. Returns whether anything was left.
+fn finish_paths(
+    bracket: &mut Bracket,
+    s: &CommitId,
+    t: &CommitId,
+    paths: &[String],
+) -> Result<bool, VcsError> {
+    let dir = bracket.dir().to_path_buf();
+    let at_s = entries_at(&dir, s.as_str(), paths)?;
+    let at_t = entries_at(&dir, t.as_str(), paths)?;
+    let staged = index_entries(&dir, paths)?;
+    let obj = |e: Option<&String>| e.map(|e| object_of(e).to_owned());
+    let mut write = Vec::new();
+    let mut left = false;
+    for p in paths {
+        let file_s = file_holds(&dir, p, at_s.get(p));
+        let file_t = file_holds(&dir, p, at_t.get(p));
+        let idx = obj(staged.get(p));
+        let idx_s = idx == obj(at_s.get(p));
+        let idx_t = idx == obj(at_t.get(p));
+        match (file_s || file_t, idx_s || idx_t) {
+            (true, true) if file_t && idx_t => {}
+            (true, true) => write.push(p.clone()),
+            _ => left = true,
+        }
+    }
+    write_paths_from(bracket, t.as_str(), &write)?;
+    Ok(left)
+}
+
+fn resolve_bring_up(
+    at: At<'_>,
+    mut bracket: Bracket,
+    marker: &Marker,
+    s: &CommitId,
+    t: &CommitId,
+    paths: &[String],
+) -> Result<Recovered, VcsError> {
+    let (on, tip) = head_now(at.dir);
+    if on != marker.start.on || tip.as_ref() != Some(t) {
+        return Err(moved(at.dir));
+    }
+    let kept = if finish_paths_would_leave(at.dir, s, t, paths)? {
+        keep_whole_state(at, marker)?
+    } else {
+        Vec::new()
+    };
+    finish_paths(&mut bracket, s, t, paths)?;
+    append_standing(&mut bracket, t, "rwv: brought up")?;
+    let outcome = Outcome::Brought {
+        stands_on: t.clone(),
+        wrote: paths.to_vec(),
+        edits: EditsOutcome::None,
+    };
+    finished(at, bracket, marker, outcome, kept)
+}
+
+fn finish_paths_would_leave(
+    dir: &Path,
+    s: &CommitId,
+    t: &CommitId,
+    paths: &[String],
+) -> Result<bool, VcsError> {
+    let at_s = entries_at(dir, s.as_str(), paths)?;
+    let at_t = entries_at(dir, t.as_str(), paths)?;
+    let staged = index_entries(dir, paths)?;
+    let obj = |e: Option<&String>| e.map(|e| object_of(e).to_owned());
+    Ok(paths.iter().any(|p| {
+        let file_ok = file_holds(dir, p, at_s.get(p)) || file_holds(dir, p, at_t.get(p));
+        let idx = obj(staged.get(p));
+        let idx_ok = idx == obj(at_s.get(p)) || idx == obj(at_t.get(p));
+        !(file_ok && idx_ok)
+    }))
+}
+
+enum Move {
+    Advance {
+        branch: RawRefName,
+        from: CommitId,
+        to: CommitId,
+    },
+    Switch {
+        from: Standpoint,
+        branch: RawRefName,
+        tip: CommitId,
+    },
+    Detach {
+        from: Standpoint,
+        to: CommitId,
+    },
+}
+
+fn resolve_move(
+    at: At<'_>,
+    mut bracket: Bracket,
+    marker: &Marker,
+    m: Move,
+) -> Result<Recovered, VcsError> {
+    let dir = at.dir;
+    let (on, tip) = head_now(dir);
+    let (s, t, at_end, at_start) = match &m {
+        Move::Advance { branch, from, to } => (
+            from.clone(),
+            to.clone(),
+            on.as_ref() == Some(branch) && tip.as_ref() == Some(to),
+            on.as_ref() == Some(branch) && tip.as_ref() == Some(from),
+        ),
+        Move::Switch {
+            from,
+            branch,
+            tip: t,
+        } => (
+            from.tip.clone().expect("a switch starts on a commit"),
+            t.clone(),
+            on.as_ref() == Some(branch),
+            on == from.on && tip == from.tip,
+        ),
+        Move::Detach { from, to } => (
+            from.tip.clone().expect("a detach starts on a commit"),
+            to.clone(),
+            on.is_none() && tip.as_ref() == Some(to),
+            on == from.on && tip == from.tip,
+        ),
+    };
+    let paths = changed_between(dir, &s, &t)?;
+    if at_end {
+        let outcome = Outcome::Brought {
+            stands_on: t,
+            wrote: paths,
+            edits: EditsOutcome::None,
+        };
+        return finished(at, bracket, marker, outcome, Vec::new());
+    }
+    if !at_start {
+        return Err(moved(dir));
+    }
+    let nothing_written = paths.is_empty() || !finish_paths_would_differ_from_s(dir, &s, &paths)?;
+    if nothing_written && marker.phase == 0 {
+        bracket.unmark()?;
+        return Ok(Recovered::NothingWritten { view: at.view()? });
+    }
+    let kept = if finish_paths_would_leave(dir, &s, &t, &paths)? {
+        keep_whole_state(at, marker)?
+    } else {
+        Vec::new()
+    };
+    finish_paths(&mut bracket, &s, &t, &paths)?;
+    let out = match &m {
+        Move::Advance { branch, from, to } => bracket.git([
+            "update-ref",
+            "-m",
+            "rwv: advanced",
+            &format!("refs/heads/{branch}"),
+            to.as_str(),
+            from.as_str(),
+        ])?,
+        Move::Switch { branch, tip: t, .. } => {
+            if branch_tip(dir, branch)?.is_none() {
+                let out = bracket.git([
+                    "update-ref",
+                    "-m",
+                    "rwv: switched",
+                    &format!("refs/heads/{branch}"),
+                    t.as_str(),
+                    "",
+                ])?;
+                if !out.status.success() {
+                    return Err(
+                        bracket.failed(Vec::new(), String::from_utf8_lossy(&out.stderr).into())
+                    );
+                }
+            }
+            bracket.git([
+                "symbolic-ref",
+                "-m",
+                "rwv: switched",
+                "HEAD",
+                &format!("refs/heads/{branch}"),
+            ])?
+        }
+        Move::Detach { to, .. } => bracket.git([
+            "update-ref",
+            "--no-deref",
+            "-m",
+            "rwv: detached",
+            "HEAD",
+            to.as_str(),
+        ])?,
+    };
+    if !out.status.success() {
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        return Err(bracket.failed(Vec::new(), said));
+    }
+    if matches!(m, Move::Advance { .. }) {
+        append_standing(&mut bracket, &t, "rwv: advanced")?;
+    }
+    let outcome = Outcome::Brought {
+        stands_on: t,
+        wrote: paths,
+        edits: EditsOutcome::None,
+    };
+    finished(at, bracket, marker, outcome, kept)
+}
+
+fn finish_paths_would_differ_from_s(
+    dir: &Path,
+    s: &CommitId,
+    paths: &[String],
+) -> Result<bool, VcsError> {
+    let at_s = entries_at(dir, s.as_str(), paths)?;
+    let staged = index_entries(dir, paths)?;
+    Ok(paths.iter().any(|p| {
+        !file_holds(dir, p, at_s.get(p))
+            || staged.get(p).map(|e| object_of(e).to_owned())
+                != at_s.get(p).map(|e| object_of(e).to_owned())
+    }))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn resolve_set_aside(
+    at: At<'_>,
+    mut bracket: Bracket,
+    marker: &Marker,
+    backup: &str,
+    s: &CommitId,
+    t: &CommitId,
+    paths: &[String],
+) -> Result<Recovered, VcsError> {
+    let dir = at.dir;
+    let (on, tip) = head_now(dir);
+    if on != marker.start.on || tip.as_ref() != Some(t) {
+        return Err(moved(dir));
+    }
+    let backup_tip = GitVcs::run_trimmed(
+        [
+            "rev-parse",
+            "--verify",
+            "-q",
+            &format!("{}/{backup}^{{commit}}", super::RwvRef::Backup.namespace()),
+        ],
+        dir,
+    )
+    .ok()
+    .and_then(|h| CommitId::parse(&h).ok())
+    .ok_or_else(|| VcsError::NotInStore {
+        repo: dir.to_path_buf(),
+        id: backup.to_owned(),
+    })?;
+    let phase = marker.phase;
+    let kept = if phase >= 1 && finish_paths_would_leave(dir, s, t, &changed_between(dir, s, t)?)? {
+        keep_whole_state(at, marker)?
+    } else {
+        Vec::new()
+    };
+    if phase >= 1 {
+        let moved_paths = changed_between(dir, s, t)?;
+        finish_paths(&mut bracket, s, t, &moved_paths)?;
+        bracket.reached(2)?;
+        append_standing(&mut bracket, t, "rwv: set aside and brought up")?;
+    } else {
+        set_aside_steps(&mut bracket, &backup_tip, s, t, paths, 0)?;
+    }
+    let outcome = Outcome::Brought {
+        stands_on: t.clone(),
+        wrote: paths.to_vec(),
+        edits: EditsOutcome::SetAside {
+            backup: BackupName::new(backup),
+        },
+    };
+    finished(at, bracket, marker, outcome, kept)
+}
+
+fn resolve_commit(
+    at: At<'_>,
+    bracket: Bracket,
+    marker: &Marker,
+    parent: &CommitId,
+    tree: &str,
+    message: &str,
+) -> Result<Recovered, VcsError> {
+    let dir = at.dir;
+    let (on, tip) = head_now(dir);
+    if on != marker.start.on {
+        return Err(moved(dir));
+    }
+    let Some(tip) = tip else {
+        return Err(moved(dir));
+    };
+    if &tip == parent {
+        bracket.unmark()?;
+        return Ok(Recovered::NothingWritten { view: at.view()? });
+    }
+    let made = GitVcs::run(["cat-file", "commit", tip.as_str()], dir)?;
+    let (header, body) = made.split_once("\n\n").unwrap_or((&made, ""));
+    let tree_ok = header.lines().any(|l| l == format!("tree {tree}"));
+    let parent_ok = header
+        .lines()
+        .filter(|l| l.starts_with("parent "))
+        .eq([format!("parent {}", parent.as_str())]
+            .iter()
+            .map(String::as_str));
+    if !(tree_ok && parent_ok && body.trim_end() == message.trim_end()) {
+        return Err(moved(dir));
+    }
+    finished(
+        at,
+        bracket,
+        marker,
+        Outcome::Committed { id: tip },
+        Vec::new(),
+    )
+}
+
+fn abandon(at: At<'_>, bracket: Bracket, marker: &Marker) -> Result<Recovered, VcsError> {
+    let mut kept = keep_whole_state(at, marker)?;
+    if let Some(start) = &marker.start.tip {
+        if !reached_by_a_branch(at.dir, start)? {
+            let source = match &marker.start.on {
+                Some(b) => BackupSource::Branch(b.clone()),
+                None => BackupSource::DetachedHead,
+            };
+            let entry = GitVcs::write_backup_ref(at.dir, &source, &start.clone().into(), None)?;
+            kept.push(BackupWitness::written(at.store()?, entry));
+        }
+    }
+    bracket.unmark()?;
+    Ok(Recovered::Abandoned {
+        view: at.view()?,
+        kept,
+    })
+}
+
+const RECORDS: &str = "refs/rwv/records";
+
+fn record_ref(key: &RecordKey) -> Option<String> {
+    match key {
+        RecordKey::Op { op, n } => Some(format!("{RECORDS}/{op}/{n}")),
+        RecordKey::Checkout { .. } => None,
+    }
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+enum StoredOutcome {
+    Brought {
+        stands_on: CommitId,
+        wrote: Vec<String>,
+        set_aside: Option<String>,
+    },
+    Committed {
+        id: CommitId,
+    },
+}
+
+/// The outcome under an op key: a commit whose tree holds it and whose
+/// parent keeps the commit it names reachable.
+fn write_record(dir: &Path, key: &RecordKey, outcome: &Outcome) -> Result<(), VcsError> {
+    let Some(name) = record_ref(key) else {
+        return Ok(());
+    };
+    let (stored, keeps) = match outcome {
+        Outcome::Brought {
+            stands_on,
+            wrote,
+            edits,
+        } => (
+            StoredOutcome::Brought {
+                stands_on: stands_on.clone(),
+                wrote: wrote.clone(),
+                set_aside: match edits {
+                    EditsOutcome::SetAside { backup } => Some(backup.as_str().to_owned()),
+                    _ => None,
+                },
+            },
+            stands_on.clone(),
+        ),
+        Outcome::Committed { id } => (StoredOutcome::Committed { id: id.clone() }, id.clone()),
+    };
+    let json = serde_json::to_vec(&stored).expect("an outcome serializes");
+    let blob = GitVcs::run_with_stdin(["hash-object", "-w", "--stdin"], dir, &json)?;
+    let tree = GitVcs::run_with_stdin(
+        ["mktree"],
+        dir,
+        format!("100644 blob {}\toutcome\n", blob.trim()).as_bytes(),
+    )?;
+    let commit = GitVcs::run_trimmed(
+        [
+            "-c",
+            "user.name=rwv",
+            "-c",
+            "user.email=rwv@localhost",
+            "commit-tree",
+            tree.trim(),
+            "-p",
+            keeps.as_str(),
+            "-m",
+            "rwv record",
+        ],
+        dir,
+    )?;
+    GitVcs::run(["update-ref", &name, &commit], dir)?;
+    Ok(())
+}
+
+fn private_dir_of(dir: &Path) -> Result<std::path::PathBuf, VcsError> {
+    Ok(crate::path_spelling::printed_path(GitVcs::run_trimmed(
+        ["rev-parse", "--absolute-git-dir"],
+        dir,
+    )?))
+}
+
+fn checkout_record(dir: &Path, id: crate::vcs::RecordId) -> Result<Option<OpRecord>, VcsError> {
+    let Some(record) = super::checkout_record::read(&private_dir_of(dir)?)? else {
+        return Ok(None);
+    };
+    if record.id != id {
+        return Ok(None);
+    }
+    let done = match &record.body {
+        super::checkout_record::RecordBody::SetAside { backup, stands_on } => Outcome::Brought {
+            stands_on: stands_on.clone(),
+            wrote: Vec::new(),
+            edits: EditsOutcome::SetAside {
+                backup: BackupName::new(backup.as_str()),
+            },
+        },
+    };
+    Ok(Some(OpRecord {
+        key: RecordKey::Checkout {
+            dir: dir.to_path_buf(),
+            id,
+        },
+        done: record.stop.is_none().then_some(done),
+        stop: record
+            .stop
+            .as_ref()
+            .map(super::checkout_record::StoredHold::hold),
+    }))
 }
 
 pub(super) fn record(store: &Path, key: &RecordKey) -> Result<Option<OpRecord>, VcsError> {
-    let _ = (store, key);
-    todo!("record")
+    if let RecordKey::Checkout { dir, id } = key {
+        return checkout_record(dir, *id);
+    }
+    let Some(name) = record_ref(key) else {
+        return Ok(None);
+    };
+    let Ok(text) = GitVcs::run(["cat-file", "blob", &format!("{name}:outcome")], store) else {
+        return Ok(None);
+    };
+    let stored: StoredOutcome = serde_json::from_str(&text).map_err(|e| VcsError::Unreadable {
+        repo: store.to_path_buf(),
+        detail: format!("{name} does not read: {e}"),
+    })?;
+    let done = match stored {
+        StoredOutcome::Brought {
+            stands_on,
+            wrote,
+            set_aside,
+        } => Outcome::Brought {
+            stands_on,
+            wrote,
+            edits: match set_aside {
+                Some(b) => EditsOutcome::SetAside {
+                    backup: BackupName::new(b),
+                },
+                None => EditsOutcome::None,
+            },
+        },
+        StoredOutcome::Committed { id } => Outcome::Committed { id },
+    };
+    Ok(Some(OpRecord {
+        key: key.clone(),
+        done: Some(done),
+        stop: None,
+    }))
 }
 
-pub(super) fn release(store: &Path, key: &RecordKey) -> Result<crate::vcs::Effect, VcsError> {
-    let _ = (store, key);
-    todo!("release")
+pub(super) fn release(store: &Path, key: &RecordKey) -> Result<Effect, VcsError> {
+    if let RecordKey::Checkout { dir, id } = key {
+        super::checkout_record::release(&private_dir_of(dir)?, *id)?;
+    }
+    if let Some(name) = record_ref(key) {
+        let _ = GitVcs::run(["update-ref", "-d", &name], store);
+    }
+    Ok(Effect::Record {
+        key: key.clone(),
+        kept: false,
+    })
 }

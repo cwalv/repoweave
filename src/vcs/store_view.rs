@@ -218,6 +218,11 @@ pub enum Effect {
         copies: BTreeMap<RawRefName, Option<CommitId>>,
     },
     RemoteAdded(RemoteFacts),
+    /// The checkout at `dir` now holds `branch`, or none.
+    Holds {
+        dir: PathBuf,
+        branch: Option<RawRefName>,
+    },
     Registration {
         reg: Registered,
         present: bool,
@@ -233,6 +238,10 @@ pub enum Effect {
     },
     /// The reference is gone from rwv's namespace.
     UnclaimedDropped(String),
+    Record {
+        key: super::RecordKey,
+        kept: bool,
+    },
     Many(Vec<Effect>),
 }
 
@@ -377,6 +386,14 @@ impl StoreView {
                 self.remotes.retain(|r| r.handle != facts.handle);
                 self.remotes.push(facts.clone());
             }
+            Effect::Holds { dir, branch } => {
+                for reg in &mut self.checkouts {
+                    if crate::path_spelling::CanonicalPath::of(&reg.dir).same_directory(dir) {
+                        reg.holds = branch.clone();
+                    }
+                }
+            }
+            Effect::Record { .. } => {}
             Effect::Registration { reg, present } => {
                 self.checkouts.retain(|r| r.dir != reg.dir);
                 if *present {

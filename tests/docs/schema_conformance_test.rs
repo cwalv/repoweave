@@ -1436,6 +1436,10 @@ fn every_vcs_error() -> Vec<VcsErrorOutput> {
             repo: repo.clone(),
             paths: vec!["src/main.rs".to_owned()],
         },
+        VcsErrorOutput::Refused {
+            repo: repo.clone(),
+            why: "it moved since it was read".to_owned(),
+        },
         VcsErrorOutput::Io {
             ctx: "read HEAD".to_owned(),
             message: "permission denied".to_owned(),
@@ -1473,6 +1477,7 @@ fn vcs_error_tag(e: &VcsErrorOutput) -> &'static str {
         VcsErrorOutput::CheckoutUnrecorded { .. } => "checkout-unrecorded",
         VcsErrorOutput::BranchRewritten { .. } => "branch-rewritten",
         VcsErrorOutput::MoveTakenInPart { .. } => "move-taken-in-part",
+        VcsErrorOutput::Refused { .. } => "refused",
         VcsErrorOutput::Io { .. } => "io",
         VcsErrorOutput::CommandFailed { .. } => "command-failed",
     }

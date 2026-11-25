@@ -213,6 +213,16 @@ struct GitCheckout {
     is_home: bool,
 }
 
+impl GitCheckout {
+    fn at(&self) -> Result<super::bring::At<'_>, VcsError> {
+        Ok(super::bring::At {
+            dir: &self.dir,
+            private_dir: self.private_dir()?,
+            common_dir: self.store.shared_dir(),
+        })
+    }
+}
+
 impl CheckoutOps for GitCheckout {
     fn dir(&self) -> &Path {
         &self.dir
@@ -252,7 +262,7 @@ impl CheckoutOps for GitCheckout {
         seen: &CheckoutView,
         to: crate::vcs::BringTo,
     ) -> Result<crate::vcs::BringPlan, VcsError> {
-        super::bring::plan(&self.dir, self.private_dir()?, seen, to)
+        super::bring::plan(self.at()?, seen, to)
     }
 
     fn bring(
@@ -260,7 +270,7 @@ impl CheckoutOps for GitCheckout {
         plan: crate::vcs::BringPlan,
         key: Option<&crate::vcs::RecordKey>,
     ) -> Result<crate::vcs::Brought, VcsError> {
-        super::bring::bring(&self.dir, self.private_dir()?, plan, key)
+        super::bring::bring(self.at()?, plan, key)
     }
 
     fn commit(
@@ -271,15 +281,7 @@ impl CheckoutOps for GitCheckout {
         notes: &[crate::vcs::Annotation],
         key: Option<&crate::vcs::RecordKey>,
     ) -> Result<crate::vcs::Committed, VcsError> {
-        super::bring::commit(
-            &self.dir,
-            self.private_dir()?,
-            seen,
-            what,
-            message,
-            notes,
-            key,
-        )
+        super::bring::commit(self.at()?, seen, what, message, notes, key)
     }
 
     fn recover(
@@ -287,7 +289,7 @@ impl CheckoutOps for GitCheckout {
         seen: &CheckoutView,
         how: crate::vcs::RecoverHow,
     ) -> Result<crate::vcs::Recovered, VcsError> {
-        super::bring::recover(&self.dir, self.private_dir()?, seen, how)
+        super::bring::recover(self.at()?, seen, how)
     }
 }
 

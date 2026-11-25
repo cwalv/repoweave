@@ -17,6 +17,7 @@ const ID_WIDTH: usize = 12;
 const DETACHED_HEAD: &str = "HEAD";
 const REBASED_PREFIX: &str = "rebased-";
 const SUPERSEDED_PREFIX: &str = "superseded-";
+const SET_ASIDE_PREFIX: &str = "set-aside-";
 const ABORTED_SLOT: &str = "aborted";
 const ABORTED_WORKING_COPY_SLOT: &str = "aborted-working-copy";
 const EDITS_MESSAGE: &str = "rwv backup of uncommitted edits";
@@ -36,6 +37,7 @@ fn id_text(mark: Option<BackupMark>, hex: &str) -> String {
         None => hex.to_owned(),
         Some(BackupMark::Rebased) => format!("{REBASED_PREFIX}{hex}"),
         Some(BackupMark::Superseded) => format!("{SUPERSEDED_PREFIX}{hex}"),
+        Some(BackupMark::SetAside) => format!("{SET_ASIDE_PREFIX}{hex}"),
         Some(BackupMark::Aborted) => ABORTED_SLOT.to_owned(),
         Some(BackupMark::AbortedWorkingCopy) => ABORTED_WORKING_COPY_SLOT.to_owned(),
     }
@@ -57,6 +59,8 @@ fn mark_of(id: &str) -> Option<BackupMark> {
         Some(BackupMark::Rebased)
     } else if id.starts_with(SUPERSEDED_PREFIX) {
         Some(BackupMark::Superseded)
+    } else if id.starts_with(SET_ASIDE_PREFIX) {
+        Some(BackupMark::SetAside)
     } else {
         None
     }

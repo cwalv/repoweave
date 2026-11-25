@@ -30,6 +30,7 @@ mod bracket;
 mod bring;
 mod carry_edits;
 mod carry_plan;
+mod checkout_record;
 mod conflict_markers;
 mod handle;
 mod history;

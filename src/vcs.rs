@@ -1552,6 +1552,8 @@ pub enum BackupMark {
     /// The checkout's one slot for the working copy `rwv abort` last
     /// discarded on it; the next abort that discards one there overwrites it.
     AbortedWorkingCopy,
+    /// Edits a bring set aside, until taken back.
+    SetAside,
 }
 
 /// What a backup backs up.

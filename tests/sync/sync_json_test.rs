@@ -578,6 +578,14 @@ fn every_vcs_error() -> Vec<VcsError> {
             repo: repo(),
             paths: vec!["f".into()],
         },
+        VcsError::Refused {
+            repo: repo(),
+            refusal: Box::new(repoweave::vcs::Refusal {
+                why: repoweave::vcs::Why::Moved,
+                now: None,
+                effect: None,
+            }),
+        },
         VcsError::Io {
             ctx: "spawn".into(),
             source: std::io::Error::other("boom"),
@@ -604,6 +612,7 @@ fn every_vcs_error() -> Vec<VcsError> {
             | VcsError::CheckoutUnrecorded { .. }
             | VcsError::BranchRewritten { .. }
             | VcsError::MoveTakenInPart { .. }
+            | VcsError::Refused { .. }
             | VcsError::Io { .. }
             | VcsError::CommandFailed { .. } => {}
         }
