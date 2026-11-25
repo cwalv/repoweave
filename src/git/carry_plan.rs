@@ -140,8 +140,8 @@ pub(super) struct Held {
 pub(super) struct Planned {
     pub(super) plan: Plan,
     pub(super) held: Vec<Held>,
-    pub(super) intent_to_add: Vec<String>,
-    pub(super) working_copy: String,
+    /// The whole state the plan was made from, for the backup K to keep.
+    pub(super) whole: super::whole_state::Snapshot,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -260,12 +260,29 @@ pub(super) fn plan(
         &paths,
         identity,
     )?;
-    let intent_to_add = index
+    let intent_entries: Vec<&IndexEntry> = index
         .entries
         .iter()
         .filter(|e| e.stage == 0 && !trees.index.contains_key(&e.path))
-        .map(|e| e.path.clone())
         .collect();
+    let intent_tree = if intent_entries.is_empty() {
+        None
+    } else {
+        let listed = private.fresh("carry-intent");
+        let mut info = Vec::new();
+        for e in &intent_entries {
+            info.extend_from_slice(
+                format!("{} {} 0\t{}", e.entry.mode, e.entry.oid, e.path).as_bytes(),
+            );
+            info.push(0);
+        }
+        private.run(
+            &listed,
+            &["update-index", "-z", "--index-info"],
+            Some(&info),
+        )?;
+        Some(private.write_tree(&listed)?)
+    };
     Ok(Ok(Planned {
         plan: Plan {
             id,
@@ -277,8 +294,12 @@ pub(super) fn plan(
             paths,
         },
         held,
-        intent_to_add,
-        working_copy: snapshots.working_copy_tree,
+        whole: super::whole_state::Snapshot {
+            working: snapshots.working_copy_tree,
+            next_commit: snapshots.index_tree,
+            stages: [None, None, None],
+            intent_to_add: intent_tree,
+        },
     }))
 }
 
@@ -1796,6 +1817,15 @@ mod tests {
         }
     }
 
+    fn intent_of(fx: &Fx, planned: &Planned) -> BTreeSet<String> {
+        planned
+            .whole
+            .intent_to_add
+            .as_ref()
+            .map(|tree| tree_listing(&fx.c, tree).unwrap().into_keys().collect())
+            .unwrap_or_default()
+    }
+
     fn path<'a>(planned: &'a Planned, name: &str) -> &'a PlannedPath {
         planned
             .plan
@@ -1989,7 +2019,7 @@ mod tests {
         };
         assert_eq!(fx.entry(&planned.plan.work_snapshot, "f1"), edit);
         assert_eq!(
-            tree_listing(&fx.c, &planned.working_copy).unwrap()["f1"],
+            tree_listing(&fx.c, &planned.whole.working).unwrap()["f1"],
             edit
         );
     }
@@ -2102,7 +2132,10 @@ mod tests {
         let planned = fx.plan();
 
         assert!(!is_planned(&planned, "newfile"));
-        assert_eq!(planned.intent_to_add, vec!["newfile".to_owned()]);
+        assert_eq!(
+            intent_of(&fx, &planned),
+            BTreeSet::from(["newfile".to_owned()])
+        );
     }
 
     #[test]
@@ -2637,7 +2670,7 @@ mod tests {
         write(&fx.c, "added", "mine\n");
         git(&fx.c, &["add", "-N", "added"]);
         let planned = fx.plan();
-        let intent: BTreeSet<String> = planned.intent_to_add.iter().cloned().collect();
+        let intent = intent_of(&fx, &planned);
 
         let named = classify(&fx.c, &planned.plan, &intent).unwrap();
         let unnamed = classify(&fx.c, &planned.plan, &BTreeSet::new()).unwrap();
@@ -2657,7 +2690,7 @@ mod tests {
 
         let planned = fx.plan();
 
-        let tree = tree_listing(&fx.c, &planned.working_copy).unwrap();
+        let tree = tree_listing(&fx.c, &planned.whole.working).unwrap();
         assert_eq!(tree.get("untracked"), Some(&fx.blob("u\n")));
         assert_eq!(tree.get("f2"), Some(&fx.blob("two edited\n")));
         assert!(!tree.contains_key("ignored"));

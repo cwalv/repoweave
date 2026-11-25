@@ -8,13 +8,13 @@
 //! checkout's bracket.
 
 use super::{
-    branch_in_use_elsewhere, branch_tip, classify, commit_tree, exists_exact, failed, git_path,
-    identity, nul_fields, plan, read_plan, run, run_status, tree_listing, Classified, ConflictKind,
-    Entry, Held, IndexListing, Plan, Refusal, Rule, Standing, Version,
+    branch_in_use_elsewhere, branch_tip, classify, exists_exact, failed, git_path, nul_fields,
+    plan, read_plan, run, run_status, tree_listing, Classified, ConflictKind, Entry, Held,
+    IndexListing, Plan, Refusal, Rule, Standing, Version,
 };
 use crate::git::argv::GitCommand;
 use crate::git::bracket::{Bracket, Intent, Marker, Standpoint};
-use crate::vcs::{CommitId, Operation, Progress, StepFailed, VcsError};
+use crate::vcs::{BackupMark, BackupSource, CommitId, Operation, Progress, StepFailed, VcsError};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::io::Write as _;
@@ -23,10 +23,6 @@ use std::process::{Output, Stdio};
 
 const SET_BACK: &str = "rwv: set back to the tip its files hold, from ";
 const ATTACHED: &str = "rwv: carried the edits onto ";
-const BACKUP_SUBJECT: &str = "rwv carry backup";
-const INDEX_SUBJECT: &str = "rwv carry backup: next-commit record";
-const FINISH_SUBJECT: &str = "rwv carry finish backup";
-pub(in crate::git) const BACKUP_PREFIX: &str = "carry-";
 const SCRATCH: &str = "rwv-carry";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -407,7 +403,7 @@ fn files_and_index(
         .iter()
         .any(|c| matches!(c.rule, Rule::ChangedAfterStop { .. }))
     {
-        let k2 = finish_backup(checkout, &scratch, plan, &now)?;
+        let k2 = finish_backup(checkout, plan)?;
         marker.finish_backup = Some(k2);
         frame.mark(marker)?;
     }
@@ -793,37 +789,16 @@ fn standing_stopped_carry_conflict(
 /// names was pruned before the ref anchored it, the ref then dropped.
 fn keep_backup(checkout: &Path, planned: &super::Planned) -> Result<Option<String>, VcsError> {
     let plan = &planned.plan;
-    let identity = identity(checkout)?;
-    let mut message = format!("{INDEX_SUBJECT}\n");
-    if !planned.intent_to_add.is_empty() {
-        message.push('\n');
-        for path in &planned.intent_to_add {
-            message.push_str(&format!("intent-to-add {}\n", super::quoted(path)));
-        }
-    }
-    let index_tree = format!("{}^{{tree}}", plan.index_snapshot.as_str());
-    let index_tree = run(checkout, &["rev-parse", &index_tree], &[], None)?;
-    let index_commit = commit_tree(
+    let (backup, kept) = crate::git::whole_state::keep_whole_state(
         checkout,
-        index_tree.trim(),
-        &[&plan.from],
-        &message,
-        identity,
+        &branch_source(&plan.branch),
+        Some(BackupMark::Carry),
+        Some(&plan.from),
+        &planned.whole,
+        Some(&plan.id),
     )?;
-    let backup = commit_tree(
-        checkout,
-        &planned.working_copy,
-        &[&plan.from, &index_commit, &plan.id],
-        &format!(
-            "{BACKUP_SUBJECT}\n\nbranch {}\nonto {}\n",
-            plan.branch,
-            plan.onto.as_str()
-        ),
-        identity,
-    )?;
-    let name = create_backup_ref(checkout, &plan.branch, &backup)?;
     for object in [
-        &backup,
+        &kept.commit,
         &plan.id,
         &plan.work_snapshot,
         &plan.index_snapshot,
@@ -836,43 +811,21 @@ fn keep_backup(checkout: &Path, planned: &super::Planned) -> Result<Option<Strin
             None,
         )?;
         if code != Some(0) {
-            let refname = format!("{}/{name}", crate::git::RwvRef::Backup.namespace());
+            let refname = format!("{}/{}", crate::git::RwvRef::Backup.namespace(), backup.name);
             run(
                 checkout,
-                &["update-ref", "-d", &refname, backup.as_str()],
+                &["update-ref", "-d", &refname, kept.commit.as_str()],
                 &[],
                 None,
             )?;
             return Ok(None);
         }
     }
-    Ok(Some(name))
+    Ok(Some(backup.name.as_str().to_owned()))
 }
 
-/// `refs/rwv/backup/<branch>/carry-<id>`, created where no ref of that name
-/// stands; the backup's name below the namespace.
-fn create_backup_ref(checkout: &Path, branch: &str, tip: &CommitId) -> Result<String, VcsError> {
-    let full = tip.as_str();
-    for width in 12..=full.len() {
-        let name = format!("{branch}/{BACKUP_PREFIX}{}", &full[..width]);
-        let refname = format!("{}/{name}", crate::git::RwvRef::Backup.namespace());
-        let args = ["update-ref", refname.as_str(), full, ""];
-        let (code, _, stderr) = run_status(checkout, &args, &[], None)?;
-        if code == Some(0) {
-            return Ok(name);
-        }
-        if backup_ref_tip(checkout, &name)?.as_ref() == Some(tip) {
-            return Ok(name);
-        }
-        if backup_ref_tip(checkout, &name)?.is_none() {
-            return Err(failed(&args, checkout, stderr));
-        }
-    }
-    Err(failed(
-        &["update-ref"],
-        checkout,
-        format!("no unused backup name for {full}"),
-    ))
+fn branch_source(branch: &str) -> BackupSource {
+    BackupSource::Branch(crate::vcs::RawRefName::new(branch))
 }
 
 fn backup_ref_tip(checkout: &Path, name: &str) -> Result<Option<CommitId>, VcsError> {
@@ -894,17 +847,10 @@ fn intent_to_add(checkout: &Path, backup: &str) -> Result<BTreeSet<String>, VcsE
     let Some(tip) = backup_ref_tip(checkout, backup)? else {
         return Ok(BTreeSet::new());
     };
-    let message = run(
-        checkout,
-        &["log", "-1", "--format=%B", &format!("{}^2", tip.as_str())],
-        &[],
-        None,
-    )?;
-    Ok(message
-        .lines()
-        .filter_map(|l| l.strip_prefix("intent-to-add "))
-        .filter_map(super::unquoted)
-        .collect())
+    let Some(tree) = crate::git::whole_state::read(checkout, &tip)?.intent_to_add else {
+        return Ok(BTreeSet::new());
+    };
+    Ok(tree_listing(checkout, &tree)?.into_keys().collect())
 }
 
 // ---------------------------------------------------------------------------
@@ -1250,85 +1196,21 @@ impl Drop for IndexLock {
     }
 }
 
-/// K2: what C6 is about to replace, as a whole-state backup: the files of
-/// the stopped-carry paths as they stand, and every entry of the record.
-fn finish_backup(
-    checkout: &Path,
-    scratch: &CarryScratch,
-    plan: &Plan,
-    classified: &[Classified],
-) -> Result<String, VcsError> {
-    let identity = identity(checkout)?;
-    let listing = IndexListing::read(checkout, &["ls-files", "-s", "-v", "-z"], &[])?;
-    let stage_tree = |stage: u8| -> Result<String, VcsError> {
-        let index = scratch.fresh("finish-stage");
-        let mut info = Vec::new();
-        for e in listing.entries.iter().filter(|e| e.stage == stage) {
-            info.extend_from_slice(
-                format!("{} {}\t{}", e.entry.mode, e.entry.oid, e.path).as_bytes(),
-            );
-            info.push(0);
-        }
-        scratch.run(&index, &["read-tree", "--empty"], None)?;
-        if !info.is_empty() {
-            scratch.run(&index, &["update-index", "-z", "--index-info"], Some(&info))?;
-        }
-        Ok(
-            String::from_utf8_lossy(&scratch.run(&index, &["write-tree"], None)?)
-                .trim()
-                .to_owned(),
-        )
-    };
-    let mut stage_parents = Vec::new();
-    for stage in 1..=3u8 {
-        if listing.entries.iter().any(|e| e.stage == stage) {
-            let tree = stage_tree(stage)?;
-            stage_parents.push(commit_tree(
-                checkout,
-                &tree,
-                &[],
-                &format!("{FINISH_SUBJECT}: stage {stage}"),
-                identity,
-            )?);
-        }
-    }
-    let record_tree = stage_tree(0)?;
-    let parents: Vec<&CommitId> = stage_parents.iter().collect();
-    let record = commit_tree(
+/// K2: what C6 is about to replace, as a whole-state backup taken under
+/// its `index.lock`: the record with its stages, and the files as they
+/// stand.
+fn finish_backup(checkout: &Path, plan: &Plan) -> Result<String, VcsError> {
+    let files_at = Head::read(checkout)?.commit(checkout)?;
+    let now = crate::git::whole_state::snapshot(checkout, &[])?;
+    let (backup, _) = crate::git::whole_state::keep_whole_state(
         checkout,
-        &record_tree,
-        &parents,
-        &format!("{FINISH_SUBJECT}: next-commit record"),
-        identity,
+        &branch_source(&plan.branch),
+        Some(BackupMark::Carry),
+        files_at.as_ref(),
+        &now,
+        Some(&plan.id),
     )?;
-    let files = scratch.fresh("finish-files");
-    scratch.run(&files, &["read-tree", &record_tree], None)?;
-    let changed: Vec<&str> = classified
-        .iter()
-        .filter(|c| matches!(c.rule, Rule::ChangedAfterStop { .. }))
-        .filter(|c| c.file.is_some() && exists_exact(checkout, &c.path))
-        .map(|c| c.path.as_str())
-        .collect();
-    if !changed.is_empty() {
-        let mut args = vec!["--literal-pathspecs", "add", "-f", "--sparse", "--"];
-        args.extend(changed);
-        scratch.run(&files, &args, None)?;
-    }
-    let files_tree = String::from_utf8_lossy(&scratch.run(&files, &["write-tree"], None)?)
-        .trim()
-        .to_owned();
-    let head = Head::read(checkout)?.commit(checkout)?;
-    let mut parents: Vec<&CommitId> = head.iter().collect();
-    parents.push(&record);
-    parents.push(&plan.id);
-    let backup = commit_tree(
-        checkout,
-        &files_tree,
-        &parents,
-        &format!("{FINISH_SUBJECT}\n\nbranch {}\n", plan.branch),
-        identity,
-    )?;
-    create_backup_ref(checkout, &plan.branch, &backup)
+    Ok(backup.name.as_str().to_owned())
 }
 
 fn write_index(
