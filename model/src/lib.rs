@@ -1,0 +1,11 @@
+//! A bounded exhaustive model of rwv's bracketed checkout writes: their
+//! steps, the kills between and inside them, `recover`, and the walk-away.
+//! The binary explores it; the repoweave suite links the step tables to the
+//! code.
+
+pub mod bracket;
+pub mod carry;
+pub mod content;
+pub mod explore;
+pub mod seats;
+pub mod tables;

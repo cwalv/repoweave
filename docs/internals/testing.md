@@ -465,8 +465,16 @@ against the oldest git release rwv runs on, built on first use into a cache
 outside the repository ([git-floor.md](git-floor.md)); CI runs it as its own
 job.
 
-`--tier=release` is every default stage, `kill-matrix` and `git-floor`, the
-gate to run before a release. The source test that `POINTS` matches
+Nor is the formal model. `scripts/ci-local.sh --stages=model-check` builds
+`model/`, then runs its tests and its release set inside a systemd scope capped
+at 8G of memory with no swap, and refuses where `systemd-run` is absent
+([formal-model.md](formal-model.md)). Run it before a release and when a
+change touches an operation's step table, pause points or recovery.
+`tests/source/model_link_test.rs`, in the `test` stage, holds the model's
+step tables to the pause points the code passes.
+
+`--tier=release` is every default stage, `kill-matrix`, `git-floor` and
+`model-check`, the gate to run before a release. The source test that `POINTS` matches
 the source, and the test that every point a shape passes has a cell or a
 `same_as` entry, stay in the `test` stage.
 

@@ -1,0 +1,165 @@
+# The formal model of the bracketed writes
+
+> **Implementation, not interface.** Nothing in this document is a stable
+> surface: the structures described here may change without notice, and
+> operating on them directly — with shell tools, file edits, or git commands
+> against rwv-managed state — is not supported. Operations on or between
+> workweaves go through rwv verbs. If you need an operation no verb provides,
+> that is a UX gap: file it rather than working around it at the file level.
+
+**Audience:** someone writing or changing the step table of an operation that
+writes a checkout in more than one VCS write, its pause points, its kill
+recovery or its walk-away; and someone running the release tier.
+
+## What it is
+
+`model/` is the package `rwv-model` (`publish = false`): a bounded,
+exhaustive, breadth-first explorer of what a checkout can hold while rwv
+writes it, when rwv is killed between or inside any two writes, when the
+operator edits, stages, resets or commits at any moment (before, during and
+after the call), when another checkout moves or takes the branch, and when
+the operator then follows the advice rwv gives. Contents are symbolic: a
+version the operator typed is a token the model follows into the checkout,
+the next-commit record, the backups and the plans, so "is any typed version
+lost" is a set question on every reachable state.
+
+It is plain Rust with no dependencies. A library checker was tried and
+dropped: its liveness check was unsound on cycles, and the recovery questions
+here are about cycles (a recover that re-reaches a state it started from). A
+separate specification language would link to the code only by name. A Rust
+model links by type.
+
+## What it checks
+
+Each module models one family of operations, and each run reports, per kind,
+how many reached states violate:
+
+| Kind | Meaning |
+|---|---|
+| `LOSS` | a version the operator typed stands in neither the checkout nor any backup, plan or commit rwv keeps; or (two seats) a seat's write made a commit unreachable |
+| `PLANNED-UNTRUTHFUL` | a carry's marker says `Planned` (nothing written) while a write the carry or its walk-away made still stands, so a recover would treat rwv's writes as the operator's edits |
+| `RACE` | a call writes a checkout while the git process a killed rwv started there still runs |
+| `WRONG-WRITE` | a recover moved a branch or HEAD it did not move; or (two seats) a seat wrote on a state it had seen change |
+| `RECOVERY-FAILS` | from a state no rwv call holds, following the advice (finish, walk away, abandon after `Moved`, remove the VCS's own mark, recreate or free the branch, resolve conflicts) does not reach a checkout with no marker, record or mark: it loses a version, cycles, or finds no advised step |
+
+`PARITY-GUARD-WINDOW` is counted and does not fail a run: a seat's VCS write
+acting on a state that changed after its last compare, which two git
+commands racing in one checkout also do.
+
+A violation prints the shortest trace from an initial state, and for
+`RECOVERY-FAILS` the advised recovery that failed.
+
+## Modules
+
+- `content.rs`: the symbolic contents, the three-way merge over them, and
+  the operator's starting edits (seven per path, from untouched to a staged
+  version that conflicts beside a working one that does not).
+- `tables.rs`: every bracketed operation's step table, each step with the
+  test pause point that follows it, and which operations an explorer
+  drives (`Operation::explored`).
+- `carry.rs`: the carry (`bring(BranchTip { Carry })`) on two paths: C0 to
+  C10 with the write rule, the backup K and the finish backup K2 taken inside
+  C6 after its locked read, the marker's phases, `recover(Resolve)` by phase,
+  the attach and its verify, moving on to a branch that moved again inside
+  the same call, the checkout record and its stops, the walk-away
+  `restore_backup(Whole)` under one marker with its keep-first backup and its
+  per-path compares, `--abandon-interrupted`, plain `rwv doctor --fix`, and
+  the git process a kill of rwv alone leaves writing files.
+- `bracket.rs`: `BringUp`, `Advance`, `Switch` (whose table `Detach`
+  shares), `SetAside` and `Commit`, each with its steps, the per-path finish
+  rule (at the start write the target, at the target done, otherwise leave it
+  and keep it in the finish's backup), the compare-and-swap of what the
+  operation moves, the git process that outlives a kill of rwv, `Moved` and
+  `Abandon`.
+- `seats.rs`: two seats landing into one checkout beside the operator's own
+  git commands, each under the checkout's hold with a re-read and compare
+  before the VCS write.
+- `explore.rs`: the explorer. States are kept as 64-bit fingerprints: two
+  states that hash alike merge, so a run can miss a state but never reports
+  one that does not exist.
+
+## The link to the code
+
+`tests/source/model_link_test.rs` runs in every gate. Once the code passes any
+pause point an operation's table names, it must pass exactly the points that
+table names, read from the literals handed to `test_pause::point` under
+`src/`. A step added, renamed or dropped on either side reddens there. Points
+the tables name that unrelated code already passes are listed in that test
+with the operation they collide with, so the collision is resolved in the
+open when that operation's code lands; the test also holds that each
+explorer's program counters run exactly the steps of its tables.
+
+Each explorer maps its program counter to its table's step by an exhaustive
+`match` with no wildcard arm, so a step added to the model has to be named.
+The code's own types are bound to the model's the same way: a function in
+`model_link_test.rs` matches each variant of a code enum to a model variant
+with no wildcard arm, and one in the other direction, so a variant added on
+either side fails to compile until it is mapped.
+
+## Running it
+
+Only inside a memory-capped scope with no swap. The space grows by orders of
+magnitude per bound, `--max-states` is the only bound inside the process, and
+an uncapped run of the first version of this model took a host down:
+
+```sh
+cargo build --release --manifest-path model/Cargo.toml
+systemd-run --user --scope -q -p MemoryMax=8G -p MemorySwapMax=0 \
+  timeout --kill-after=30 900 target/release/rwv-model carry --edits 1 --max-states 10000000
+```
+
+(In a weave the binary is under the weave root's `target/`.)
+
+`rwv-model --help` lists the models and their bounds: typed edits
+(`--edits`), other-checkout moves (`--seat`), resets and HEAD moves
+(`--resets`), carries (`--carries`), walk-aways (`--walkaways`), kills
+(`--kills`), whether the operator acts while rwv runs (`--concurrent`), and
+the starting edits of each path (`--init0`, `--init1`, indices into
+`content::initial_edits`; `--each-init` explores every pair on its own and
+sums the outcomes, which costs the same time as one run over all of them and
+a fraction of the memory, since their spaces barely overlap). `--expect KIND`
+turns a run into a check that
+the kind is found, and stops at the first. `--sample N` prints every N-th
+state reached, which is how to find which part of a space is large.
+
+`rwv-model release` runs the release set and `rwv-model smoke` a set of a few
+seconds. The release set holds every explored operation at bounds that
+exhaust inside the cap, and one mutant per property: a copy of the model
+with one decision reverted (K2 decided before C6's read; no process-group
+rule; the walk-away marking `Planned` first; a finish that overwrites; the
+walk-away writing next-commit entries without comparing them with its
+keep-first backup; a recover that ignores `Moved`; a seat with no compare).
+Each mutant must be caught; a mutant the set stops catching means the model
+stopped checking that property.
+
+`scripts/ci-local.sh --stages=model-check` (and `--tier=release`) builds the
+package, then runs its tests and `rwv-model release` inside the capped scope
+under `MODEL_CHECK_TIMEOUT_SECS`, and refuses where `systemd-run` is not on
+`PATH`.
+
+## Using it for a new step table
+
+Write the operation's table in `tables.rs` first, then its steps in the
+explorer that owns its family (`bracket.rs` for a non-carry checkout write),
+mapping each program counter to its table step, and add its configuration and
+a mutant of its central decision to the release set. Explore with small
+bounds first (`--edits 0`, `--kills 1`, one starting edit pair), then grow.
+Each violation's trace is the review input: a `LOSS` or `RECOVERY-FAILS`
+there is a design finding about the table, not about the model, until shown
+otherwise.
+
+## What it does not model
+
+- Contents are tokens, so a re-merge that produces the right token by a
+  wrong route is not caught (re-planning a writing carry instead of
+  finishing it is not caught).
+- A kill inside a ref write leaving `<ref>.lock` (C1, C3, C8b); C5v's
+  check; paths created or removed by a carry; the in-the-way check.
+- Two rwv processes on one checkout: the hold excludes them by
+  construction, so the model has one live call at a time; the git a killed
+  rwv leaves running is the second actor.
+- Windows' job objects, filesystems without advisory locks, and leader-pid
+  reuse.
+- `Replay`, `Merge`, `Copy`, `Resume`, `Restore`, `CreateCheckout` and
+  `RemoveCheckout`: their tables are in `tables.rs` and linked to the code's
+  pause points, and no explorer drives them.

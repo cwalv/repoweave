@@ -120,6 +120,10 @@ windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security", 
 
 [dev-dependencies]
 tempfile = "3"
+# The formal model of the bracketed checkout writes. A dev-dependency so the
+# suite holds its step tables against the code's in every gate; the model's
+# exhaustive run is the release tier's model-check stage.
+rwv-model = { path = "model" }
 assert_cmd = "2"
 predicates = "3"
 

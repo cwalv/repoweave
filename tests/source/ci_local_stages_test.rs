@@ -69,12 +69,23 @@ if [ \"$*\" = \"target list --installed\" ]; then\n\
 fi\n\
 exit 0\n";
 
-/// A directory holding stub `cargo` and `rustup` binaries that log their
-/// argv and exit 0. Prepend it to `PATH` so `scripts/ci-local.sh` never
-/// reaches a real build or depends on this host's installed targets.
+/// Logs its argv and runs nothing, so no stage reaches a real model run; it
+/// exits `$CI_LOCAL_TEST_MODEL_EXIT`, 0 by default.
+const STUB_SYSTEMD_RUN: &str = "#!/bin/sh\n\
+printf 'STUB_SYSTEMD_RUN: %s\\n' \"$*\"\n\
+exit \"${CI_LOCAL_TEST_MODEL_EXIT:-0}\"\n";
+
+/// A directory holding stub `cargo`, `rustup` and `systemd-run` binaries
+/// that log their argv. Prepend it to `PATH` so `scripts/ci-local.sh` never
+/// reaches a real build or model run, or depends on this host's installed
+/// targets.
 fn stub_bin_dir() -> tempfile::TempDir {
     let dir = common::tempdir().expect("tempdir");
-    for (name, body) in [("cargo", STUB_CARGO), ("rustup", STUB_RUSTUP)] {
+    for (name, body) in [
+        ("cargo", STUB_CARGO),
+        ("rustup", STUB_RUSTUP),
+        ("systemd-run", STUB_SYSTEMD_RUN),
+    ] {
         let path = dir.path().join(name);
         common::write_executable(&path, body);
     }
@@ -1413,7 +1424,7 @@ fn each_tier_names_itself_and_its_stages_on_the_terminal_line() {
         ),
         (
             "release",
-            "All checks passed (tier: release; stages: check,windows,apple,test,test-ambient-autocrlf,no-test-pause,clippy,doc,fmt,drift,kill-matrix,git-floor).",
+            "All checks passed (tier: release; stages: check,windows,apple,test,test-ambient-autocrlf,no-test-pause,clippy,doc,fmt,drift,kill-matrix,git-floor,model-check).",
         ),
     ] {
         let fixture = fixture_repo();
@@ -1604,6 +1615,148 @@ fn the_kill_matrix_stage_alone_turns_the_cells_on() {
     assert!(
         stage.contains("env RWV_KILL_MATRIX=run cargo test"),
         "{stage}"
+    );
+}
+
+const MODEL_CHECK_HEADER: &str = "==> model-check: rwv-model release";
+
+const CAPPED_SCOPE: &str = "STUB_SYSTEMD_RUN: --user --scope -q -p MemoryMax=8G -p MemorySwapMax=0 timeout --kill-after=30 ";
+
+/// An exhaustive run of the model costs minutes and gigabytes, so no default
+/// run and no tier but release reaches it.
+#[test]
+fn only_the_named_stage_and_the_release_tier_run_the_model_check() {
+    let stub = stub_bin_dir();
+    for (args, runs) in [
+        (&[][..], false),
+        (&["--tier=seat"][..], false),
+        (&["--tier=landing"][..], false),
+        (&["--tier=release"][..], true),
+        (&["--stages=model-check"][..], true),
+    ] {
+        let fixture = fixture_repo();
+        let (_scripts, ci_local) = ci_local_beside_a_stub_floor_script();
+        let out = run_script(
+            &ci_local,
+            fixture.path(),
+            stub.path(),
+            args,
+            &[("CI_LOCAL_TEST_WINDOWS_TARGET_INSTALLED", "1")],
+        );
+        assert!(out.status.success(), "{args:?}: {}", stderr_of(&out));
+        assert_eq!(
+            stdout_of(&out).contains(MODEL_CHECK_HEADER),
+            runs,
+            "{args:?}:\n{}",
+            stdout_of(&out)
+        );
+    }
+}
+
+/// The checker and the model's own tests run only inside a scope capped at
+/// 8G with no swap and under a timeout; the cargo runs outside it build and
+/// lint.
+#[test]
+fn the_model_check_stage_runs_the_model_only_inside_a_capped_scope() {
+    let fixture = fixture_repo();
+    let stub = stub_bin_dir();
+    let out = run_ci_local(fixture.path(), stub.path(), &["--stages=model-check"], &[]);
+    assert!(out.status.success(), "{}", stderr_of(&out));
+    let stdout = stdout_of(&out);
+    let outside: Vec<&str> = stdout
+        .lines()
+        .filter_map(|l| l.strip_prefix("STUB_CARGO: "))
+        .collect();
+    assert_eq!(
+        outside,
+        [
+            "build --release --locked --manifest-path model/Cargo.toml --all-targets",
+            "clippy --release --locked --manifest-path model/Cargo.toml --all-targets -- -D warnings",
+        ],
+        "{stdout}"
+    );
+    let capped: Vec<&str> = stdout
+        .lines()
+        .filter_map(|l| l.strip_prefix(CAPPED_SCOPE))
+        .collect();
+    assert_eq!(capped.len(), 2, "{stdout}");
+    assert_eq!(
+        capped[0],
+        "3600 cargo test --release --locked --manifest-path model/Cargo.toml"
+    );
+    let model = fixture.path().join("target/model-check/release/rwv-model");
+    assert_eq!(capped[1], format!("3600 {} release", model.display()));
+    assert!(
+        stdout
+            .trim_end()
+            .ends_with("All checks passed (stages: model-check)."),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn a_red_model_check_fails_the_run() {
+    let fixture = fixture_repo();
+    let stub = stub_bin_dir();
+    let out = run_ci_local(
+        fixture.path(),
+        stub.path(),
+        &["--stages=model-check"],
+        &[("CI_LOCAL_TEST_MODEL_EXIT", "1")],
+    );
+    assert!(!out.status.success(), "{}", stdout_of(&out));
+    assert!(
+        !stdout_of(&out).contains("All checks passed"),
+        "{}",
+        stdout_of(&out)
+    );
+}
+
+/// Where no systemd-run is found the stage refuses: it neither runs the
+/// model uncapped nor skips with the run still green.
+#[test]
+fn the_model_check_stage_refuses_where_systemd_run_is_absent() {
+    let fixture = fixture_repo();
+    let stub = stub_bin_dir();
+    let bin = common::tempdir().expect("tempdir");
+    for tool in ["bash", "mktemp", "sleep", "cat", "rm", "getconf", "dirname"] {
+        let found = Command::new("sh")
+            .args(["-c", "command -v \"$1\"", "sh", tool])
+            .output()
+            .expect("sh runs");
+        let real = String::from_utf8_lossy(&found.stdout).trim().to_owned();
+        assert!(
+            found.status.success() && !real.is_empty(),
+            "{tool} is not on PATH"
+        );
+        std::os::unix::fs::symlink(&real, bin.path().join(tool)).unwrap();
+    }
+    for stubbed in ["cargo", "rustup"] {
+        std::os::unix::fs::symlink(stub.path().join(stubbed), bin.path().join(stubbed)).unwrap();
+    }
+    let out = Command::new(ci_local_sh())
+        .arg("--stages=model-check")
+        .current_dir(fixture.path())
+        .env_clear()
+        .env("PATH", bin.path())
+        .env("TMPDIR", std::env::temp_dir())
+        .output()
+        .expect("ci-local.sh runs");
+    assert!(!out.status.success(), "{}", stdout_of(&out));
+    assert!(
+        stderr_of(&out).contains("model-check: systemd-run is not on PATH"),
+        "{}",
+        stderr_of(&out)
+    );
+    assert!(
+        !stdout_of(&out).contains("STUB_CARGO"),
+        "{}",
+        stdout_of(&out)
+    );
+    assert!(
+        !stdout_of(&out).contains("All checks passed"),
+        "{}",
+        stdout_of(&out)
     );
 }
 

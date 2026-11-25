@@ -4,12 +4,12 @@
 # and contributors running checks locally. Anything that diverges between local
 # and CI belongs here so it stays in sync.
 #
-# Usage: scripts/ci-local.sh [--tier=seat|landing|release | --stages=check,windows,apple,test,test-ambient-autocrlf,no-test-pause,clippy,doc,fmt,drift,kill-matrix,windows-wine,git-floor] [--test-shard=K/N]
+# Usage: scripts/ci-local.sh [--tier=seat|landing|release | --stages=check,windows,apple,test,test-ambient-autocrlf,no-test-pause,clippy,doc,fmt,drift,kill-matrix,windows-wine,git-floor,model-check] [--test-shard=K/N]
 #
-# With no argument, runs all stages in the order above but the last three — the
+# With no argument, runs all stages in the order above but the last four — the
 # full gate, which CI, the release gate and the pre-push hook invoke.
 # kill-matrix runs only when named, or by --tier=release, which is every default
-# stage, kill-matrix and git-floor: kill-matrix runs tests/kill_matrix's cells,
+# stage, kill-matrix, git-floor and model-check: kill-matrix runs tests/kill_matrix's cells,
 # each verb killed at each pause point it passes and then continued and
 # aborted, which take about a quarter of an hour. Run it before a release and when a change touches an
 # operation's steps, pause points or abort. The test stages do not run those
@@ -20,7 +20,11 @@
 # rather than to the code. git-floor runs only when named, or by --tier=release:
 # it runs the suite against the oldest git release rwv runs on, which
 # scripts/git-floor.sh downloads and builds into a cache outside the repository
-# on first use.
+# on first use. model-check runs only when named, or by --tier=release: it runs
+# the formal model in model/ over its release set, inside a systemd scope capped
+# at 8G of memory with no swap and under MODEL_CHECK_TIMEOUT_SECS (default
+# 3600), and refuses where systemd-run is not on PATH: an exhaustive run grows by
+# orders of magnitude per bound, and uncapped it can take the host down with it.
 #
 # --tier=seat runs the default stages a change is most likely to redden and
 # the ones whose output it must commit, for iterating on that change in its
@@ -159,7 +163,7 @@ fi
 export RUST_TEST_THREADS
 
 ALL_STAGES=(check windows apple test test-ambient-autocrlf no-test-pause clippy doc fmt drift)
-OPT_IN_STAGES=(kill-matrix windows-wine git-floor)
+OPT_IN_STAGES=(kill-matrix windows-wine git-floor model-check)
 KNOWN_STAGES=("${ALL_STAGES[@]}" "${OPT_IN_STAGES[@]}")
 SEAT_STAGES=(check test no-test-pause clippy doc fmt drift)
 TIERS=(seat landing release)
@@ -183,7 +187,7 @@ for s in "${ALL_STAGES[@]}"; do
     is_one_of "$s" "${SEAT_STAGES[@]}" || LANDING_STAGES+=("$s")
 done
 
-RELEASE_STAGES=("${ALL_STAGES[@]}" kill-matrix git-floor)
+RELEASE_STAGES=("${ALL_STAGES[@]}" kill-matrix git-floor model-check)
 
 usage() {
     printf 'Usage: %s [--tier=%s | --stages=%s] [--test-shard=K/N]\n' "$0" "$(IFS='|'; echo "${TIERS[*]}")" "$(join_by_comma "${ALL_STAGES[@]}")" >&2
@@ -440,6 +444,21 @@ if run_stage git-floor; then
     else
         with_symlinked_tmpdir env PATH="$floor_bin:$PATH" "$SHARD_SCRIPT" "$test_shard" --release --no-fail-fast --features test-pause
     fi
+fi
+
+if run_stage model-check; then
+    header "model-check: rwv-model release, in a systemd scope capped at MemoryMax=8G, MemorySwapMax=0"
+    if ! command -v systemd-run >/dev/null 2>&1; then
+        printf 'model-check: systemd-run is not on PATH. The model checker runs only inside a memory-capped systemd scope, so this stage refuses rather than run it uncapped or skip it; run it on a host with systemd.\n' >&2
+        exit 1
+    fi
+    model_bound="${MODEL_CHECK_TIMEOUT_SECS:-3600}"
+    model_target="$(pwd)/target/model-check"
+    CARGO_TARGET_DIR="$model_target" cargo build --release --locked --manifest-path model/Cargo.toml --all-targets
+    CARGO_TARGET_DIR="$model_target" cargo clippy --release --locked --manifest-path model/Cargo.toml --all-targets -- -D warnings
+    capped=(systemd-run --user --scope -q -p MemoryMax=8G -p MemorySwapMax=0 timeout --kill-after=30 "$model_bound")
+    CARGO_TARGET_DIR="$model_target" "${capped[@]}" cargo test --release --locked --manifest-path model/Cargo.toml
+    "${capped[@]}" "$model_target/release/rwv-model" release
 fi
 
 ran_stages=()

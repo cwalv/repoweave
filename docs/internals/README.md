@@ -104,6 +104,10 @@ backstop unnecessary.
   release, the one check that refuses below it, the commands newer than it
   and the capability detection that holds them, and the git-floor stage that
   runs the suite at it.
+- [formal-model](./formal-model.md) — the bounded exhaustive model of the
+  bracketed checkout writes in `model/`: what it checks, its modules, its link
+  to the code's step tables, how to run it inside a memory cap, and what it
+  does not model.
 
 ## Where else to look
 

@@ -1,0 +1,298 @@
+//! `rwv-model <model> [flags]` explores one configuration; `rwv-model
+//! release` and `rwv-model smoke` run the fixed sets. Run it only inside a
+//! memory-capped scope: the state space grows by orders of magnitude per
+//! bound, and `--max-states` is the only bound inside the process.
+//!
+//! Exit status: 0 every run met its expectation (a run with no expectation
+//! met it only by exhausting its space with no violation), 1 one did not, 64
+//! a usage error.
+
+use rwv_model::explore::{explore, Limits, Outcome};
+use rwv_model::{bracket, carry, seats};
+
+const USAGE: &str = "usage:
+  rwv-model carry [--concurrent] [--edits N] [--seat N] [--resets N] [--carries N]
+                  [--walkaways N] [--kills N]
+                  [--init0 I] [--init1 I] [--mut-k2-before-c6] [--mut-no-group-rule]
+                  [--mut-walkaway-marks-planned] [--mut-finish-overwrites]
+                  [--mut-restore-index-unchecked] [COMMON]
+  rwv-model bracket OPERATION [--concurrent] [--edits N] [--moves N] [--kills N] [--mut-finish-overwrites]
+                  [--mut-no-group-rule] [--mut-recover-ignores-moved] [COMMON]
+                  OPERATION: bring-up | advance | switch | set-aside | commit
+  rwv-model seats [--ops N] [--no-compare] [--no-reread]
+  rwv-model release | smoke
+COMMON: [--max-states N] [--traces N] [--expect KIND] [--sample N] [--each-init]";
+
+struct Args(Vec<String>);
+
+impl Args {
+    fn has(&self, f: &str) -> bool {
+        self.0.iter().any(|a| a == f)
+    }
+    fn value(&self, f: &str) -> Option<&str> {
+        let i = self.0.iter().position(|a| a == f)?;
+        self.0.get(i + 1).map(String::as_str)
+    }
+    fn num(&self, f: &str, default: u64) -> Result<u64, String> {
+        match self.value(f) {
+            None => Ok(default),
+            Some(v) => v
+                .parse()
+                .map_err(|_| format!("{f} wants a number, not {v}")),
+        }
+    }
+}
+
+fn expectation(kind: Option<&str>) -> Result<Option<&'static str>, String> {
+    const KINDS: [&str; 5] = [
+        "LOSS",
+        "PLANNED-UNTRUTHFUL",
+        "RECOVERY-FAILS",
+        "RACE",
+        "WRONG-WRITE",
+    ];
+    match kind {
+        None => Ok(None),
+        Some(k) => KINDS
+            .iter()
+            .find(|x| **x == k)
+            .copied()
+            .map(Some)
+            .ok_or_else(|| format!("--expect takes one of {KINDS:?}, not {k}")),
+    }
+}
+
+fn judged(o: &Outcome, expect: Option<&'static str>) -> (bool, String) {
+    match expect {
+        Some(k) if o.violations.contains_key(k) => (true, format!("PASS (found {k})")),
+        Some(k) => (false, format!("FAIL (expected {k}, found none)")),
+        None if o.bound_hit => (false, "BOUND (not exhausted)".into()),
+        None if o.violations.is_empty() => (true, "PASS".into()),
+        None => (false, "FAIL".into()),
+    }
+}
+
+fn carry_cfg(a: &Args) -> Result<carry::Cfg, String> {
+    let small = |f: &str, d: u64| a.num(f, d).map(|v| v.min(u8::MAX as u64) as u8);
+    let init = |f: &str| {
+        a.value(f)
+            .map(|v| v.parse::<usize>().map_err(|_| format!("{f}: {v}")))
+    };
+    Ok(carry::Cfg {
+        concurrent: a.has("--concurrent"),
+        edits: small("--edits", 1)?,
+        seat: small("--seat", 0)?,
+        resets: small("--resets", 0)?,
+        carries: small("--carries", 2)?,
+        walkaways: small("--walkaways", 1)?,
+        kills: small("--kills", 2)?,
+        init: (init("--init0").transpose()?, init("--init1").transpose()?),
+        mutants: carry::Mutants {
+            k2_before_c6: a.has("--mut-k2-before-c6"),
+            no_group_rule: a.has("--mut-no-group-rule"),
+            walkaway_marks_planned: a.has("--mut-walkaway-marks-planned"),
+            finish_overwrites: a.has("--mut-finish-overwrites"),
+            restore_index_unchecked: a.has("--mut-restore-index-unchecked"),
+        },
+    })
+}
+
+fn bracket_cfg(a: &Args) -> Result<bracket::Cfg, String> {
+    let op =
+        a.0.get(1)
+            .and_then(|o| bracket::Op::parse(o))
+            .ok_or_else(|| "bracket wants an operation".to_string())?;
+    let small = |f: &str, d: u64| a.num(f, d).map(|v| v.min(u8::MAX as u64) as u8);
+    Ok(bracket::Cfg {
+        op,
+        concurrent: a.has("--concurrent"),
+        edits: small("--edits", 1)?,
+        moves: small("--moves", 1)?,
+        kills: small("--kills", 2)?,
+        mutants: bracket::Mutants {
+            finish_overwrites: a.has("--mut-finish-overwrites"),
+            no_group_rule: a.has("--mut-no-group-rule"),
+            recover_ignores_moved: a.has("--mut-recover-ignores-moved"),
+        },
+    })
+}
+
+fn explore_one(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String> {
+    let limits = Limits {
+        max_states: a.num("--max-states", 20_000_000)? as usize,
+        traces_per_key: a.num("--traces", 2)? as usize,
+        stop_at: expect,
+        sample: match a.value("--sample") {
+            None => None,
+            Some(_) => Some(a.num("--sample", 1)?.max(1) as usize),
+        },
+    };
+    Ok(match a.0.first().map(String::as_str) {
+        Some("carry") => {
+            let cfg = carry_cfg(a)?;
+            println!("carry {cfg:?}");
+            explore(&carry::CarryModel::new(cfg), &limits)
+        }
+        Some("bracket") => {
+            let cfg = bracket_cfg(a)?;
+            println!("bracket {cfg:?}");
+            explore(&bracket::BracketModel::new(cfg), &limits)
+        }
+        Some("seats") => {
+            let cfg = seats::Cfg {
+                compare: !a.has("--no-compare"),
+                reread_after_wait: !a.has("--no-reread"),
+                ops: a.num("--ops", 2)? as u8,
+            };
+            println!("seats {cfg:?}");
+            explore(&seats::SeatsModel { cfg }, &limits)
+        }
+        _ => return Err("unknown model".into()),
+    })
+}
+
+/// With `--each-init`, every pair of starting edits (or every pair with the
+/// one fixed by `--init0` or `--init1`) is explored on its own and the
+/// outcomes summed: the space of one pair barely overlaps
+/// another's, so this costs the same time and a fraction of the memory.
+fn run_one(a: &Args) -> Result<bool, String> {
+    let expect = expectation(a.value("--expect"))?;
+    let outcome = if a.has("--each-init") {
+        let n = rwv_model::content::initial_edits().len();
+        let fixed = |f: &str| -> Result<Vec<usize>, String> {
+            match a.value(f) {
+                None => Ok((0..n).collect()),
+                Some(v) => v.parse().map(|i| vec![i]).map_err(|_| format!("{f}: {v}")),
+            }
+        };
+        let base: Vec<String> =
+            a.0.iter()
+                .enumerate()
+                .filter(|(i, x)| {
+                    *x != "--each-init"
+                        && !matches!(x.as_str(), "--init0" | "--init1")
+                        && !(*i > 0 && matches!(a.0[i - 1].as_str(), "--init0" | "--init1"))
+                })
+                .map(|(_, x)| x.clone())
+                .collect();
+        let mut total: Option<Outcome> = None;
+        for i0 in fixed("--init0")? {
+            for i1 in fixed("--init1")? {
+                let mut argv = base.clone();
+                argv.extend([
+                    "--init0".into(),
+                    i0.to_string(),
+                    "--init1".into(),
+                    i1.to_string(),
+                ]);
+                let o = explore_one(&Args(argv), expect)?;
+                println!("  pair {i0}/{i1}: {}", o.line());
+                total = Some(match total {
+                    None => o,
+                    Some(t) => t.plus(o),
+                });
+                if expect
+                    .is_some_and(|k| total.as_ref().is_some_and(|t| t.violations.contains_key(k)))
+                {
+                    break;
+                }
+            }
+        }
+        total.ok_or("no starting edits")?
+    } else {
+        explore_one(a, expect)?
+    };
+    let (ok, verdict) = judged(&outcome, expect);
+    println!("\nRESULT {} {verdict}", outcome.line());
+    Ok(ok)
+}
+
+/// The fixed sets: each line is a configuration and its expectation. The
+/// mutants are the model's own non-vacuity: each must be caught.
+fn set(name: &str) -> Option<&'static [&'static str]> {
+    match name {
+        "release" => Some(RELEASE),
+        "smoke" => Some(SMOKE),
+        _ => None,
+    }
+}
+
+const RELEASE: &[&str] = &[
+    "carry --each-init --edits 1 --kills 2 --max-states 8000000",
+    "carry --each-init --edits 0 --seat 1 --kills 2 --max-states 8000000",
+    "carry --each-init --edits 0 --resets 1 --kills 2 --max-states 8000000",
+    "carry --each-init --edits 1 --seat 1 --resets 1 --kills 1 --max-states 8000000",
+    "carry --each-init --edits 1 --concurrent --kills 1 --max-states 8000000",
+    "carry --each-init --init0 0 --edits 1 --seat 1 --concurrent --kills 1 --max-states 8000000",
+    "carry --edits 2 --concurrent --kills 1 --init0 0 --init1 0 --max-states 8000000",
+    "carry --edits 2 --concurrent --init0 0 --init1 0 --mut-k2-before-c6 --expect LOSS",
+    "carry --edits 1 --concurrent --mut-no-group-rule --expect RACE",
+    "carry --edits 0 --mut-walkaway-marks-planned --expect PLANNED-UNTRUTHFUL",
+    "carry --edits 1 --mut-finish-overwrites --expect LOSS",
+    "carry --edits 2 --concurrent --init0 0 --init1 0 --mut-restore-index-unchecked --expect LOSS",
+    "bracket bring-up --edits 2 --moves 1 --concurrent",
+    "bracket advance --edits 2 --moves 1 --concurrent",
+    "bracket switch --edits 2 --moves 1 --concurrent",
+    "bracket set-aside --edits 1 --moves 1 --concurrent --max-states 8000000",
+    "bracket commit --edits 2 --moves 1 --concurrent",
+    "bracket bring-up --edits 1 --concurrent --mut-finish-overwrites --expect LOSS",
+    "bracket advance --edits 1 --concurrent --mut-no-group-rule --expect RACE",
+    "bracket advance --edits 1 --moves 1 --mut-recover-ignores-moved --expect WRONG-WRITE",
+    "seats --ops 4",
+    "seats --ops 2 --no-compare --expect WRONG-WRITE",
+];
+
+const SMOKE: &[&str] = &[
+    "carry --edits 1 --init0 3 --init1 1",
+    "carry --edits 2 --concurrent --init0 0 --init1 0 --mut-k2-before-c6 --expect LOSS",
+    "bracket bring-up --edits 1 --concurrent",
+    "seats --ops 2",
+];
+
+fn main() {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    let code = match argv.first().map(String::as_str) {
+        None | Some("--help") | Some("-h") => {
+            println!("{USAGE}");
+            if argv.is_empty() {
+                64
+            } else {
+                0
+            }
+        }
+        Some(name) if set(name).is_some() => {
+            let mut failed = Vec::new();
+            for line in set(name).unwrap_or_default() {
+                println!("\n##### {line}");
+                let a = Args(line.split_whitespace().map(String::from).collect());
+                match run_one(&a) {
+                    Ok(true) => {}
+                    Ok(false) => failed.push(*line),
+                    Err(e) => {
+                        eprintln!("{e}");
+                        failed.push(*line);
+                    }
+                }
+            }
+            if failed.is_empty() {
+                println!("\nMODEL-CHECK {name}: every configuration met its expectation");
+                0
+            } else {
+                println!("\nMODEL-CHECK {name}: {} failed:", failed.len());
+                for f in failed {
+                    println!("  {f}");
+                }
+                1
+            }
+        }
+        Some(_) => match run_one(&Args(argv)) {
+            Ok(true) => 0,
+            Ok(false) => 1,
+            Err(e) => {
+                eprintln!("{e}\n{USAGE}");
+                64
+            }
+        },
+    };
+    std::process::exit(code);
+}

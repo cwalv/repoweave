@@ -44,6 +44,7 @@ mod lock_write_route_census_test;
 mod manifest_file_name_single_mint_test;
 mod member_cargo_lock_drift_test;
 mod mid_operation_single_mint_test;
+mod model_link_test;
 mod naming_is_a_leaf_test;
 mod operand_base_seal_test;
 mod origin_dir_single_read_test;
