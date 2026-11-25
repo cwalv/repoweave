@@ -79,7 +79,7 @@ fn mark_of(id: &str) -> Option<BackupMark> {
     }
 }
 
-fn backup_ref(name: &BackupName) -> String {
+pub(super) fn backup_ref(name: &BackupName) -> String {
     format!("{}/{name}", RwvRef::Backup.namespace())
 }
 

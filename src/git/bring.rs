@@ -693,7 +693,7 @@ fn finish_call(
 
 /// The store effect of a checkout moving from `before` to `after`: the
 /// branch it moved, and the branch it holds.
-fn effect_between(dir: &Path, before: &CheckoutView, after: &CheckoutView) -> Effect {
+pub(super) fn effect_between(dir: &Path, before: &CheckoutView, after: &CheckoutView) -> Effect {
     let mut effects = Vec::new();
     if let On::Branch { name, tip } = &after.on {
         let was = match &before.on {
@@ -810,7 +810,11 @@ fn bring_up_steps(
 
 /// A step failed without a kill: the marker records it, since the writes
 /// before it cannot be undone in one write.
-fn bracket_failed(bracket: &mut Bracket, paths: Vec<String>, vcs_said: String) -> VcsError {
+pub(super) fn bracket_failed(
+    bracket: &mut Bracket,
+    paths: Vec<String>,
+    vcs_said: String,
+) -> VcsError {
     let failed = crate::vcs::StepFailed { paths, vcs_said };
     let dir = bracket.dir().to_path_buf();
     match bracket.update(|m| m.failed = Some(failed)) {

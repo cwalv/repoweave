@@ -984,16 +984,16 @@ fn on_disk(checkout: &Path, path: &str) -> PathBuf {
 // The merges
 // ---------------------------------------------------------------------------
 
-struct Merged {
-    tree: String,
-    stages: BTreeMap<String, Vec<Staged>>,
+pub(super) struct Merged {
+    pub(super) tree: String,
+    pub(super) stages: BTreeMap<String, Vec<Staged>>,
     conflict_types: BTreeMap<String, Vec<String>>,
 }
 
 /// `edits` merged onto `onto`, `from` the base: the branch is the first side,
 /// so a derived path keeps its version, and the attributes are the branch's.
 /// Run at the checkout's top level, as `checkout -m` runs its merge.
-fn merge(
+pub(super) fn merge(
     checkout: &Path,
     from: &CommitId,
     onto: &CommitId,
