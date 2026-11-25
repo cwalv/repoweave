@@ -13,8 +13,7 @@ use crate::path_spelling::{CanonicalPath, WirePath};
 use crate::refusal::{refusal, RefusalKind};
 use crate::vcs::ReadStore;
 use crate::vcs::{
-    CommitId, Holds, LeftBehind, PathStanding, RawRevisionId, RefreshScope, RefreshWrite,
-    ResolvedRevisionId, VcsError,
+    CommitId, Holds, LeftBehind, PathStanding, RawRevisionId, ResolvedRevisionId, VcsError,
 };
 use crate::workspace::{project_dir, project_rel_path, projects_dir, PointerContent, Resolution};
 use anyhow::Context;
@@ -8953,108 +8952,60 @@ pub fn refresh_drift(
     if !reading.is_refreshable() {
         return Ok(DriftRefresh::default());
     }
-    let left_in_place = |paths: BTreeSet<String>, why: LeftWhy| DriftRefresh {
+    let stale: Vec<String> = reading
+        .stale_files()
+        .into_iter()
+        .chain(reading.stale_records())
+        .collect::<BTreeSet<String>>()
+        .into_iter()
+        .collect();
+    let left_in_place = |why: LeftWhy| DriftRefresh {
         left_in_place: Some(LeftInPlace {
-            paths: paths.into_iter().collect(),
+            paths: stale.clone(),
             why,
         }),
         ..DriftRefresh::default()
     };
-    let read_stale = |r: &DriftReading| -> BTreeSet<String> {
-        r.stale_files()
-            .into_iter()
-            .chain(r.stale_records())
-            .collect()
-    };
-    let first = read_stale(reading);
     crate::test_pause::point("drift-read");
-    let now = match read_drift(vcs, repo) {
-        Ok(now) => now,
-        Err(VcsError::MoveTakenInPart { .. } | VcsError::BranchRewritten { .. }) => {
-            return Ok(left_in_place(first, LeftWhy::Changed));
-        }
-        Err(e) => return Err(e),
-    };
-    if (&now.left, &now.head) != (&reading.left, &reading.head) {
-        let why = match crate::vcs::head_commit(vcs, repo)?.id() == moved_to {
-            true => LeftWhy::Changed,
-            false => LeftWhy::MovedAgain,
-        };
-        return Ok(left_in_place(
-            first.union(&read_stale(&now)).cloned().collect(),
-            why,
-        ));
-    }
-    let agreed = |of: fn(&DriftReading) -> Vec<String>| -> Vec<String> {
-        let again: BTreeSet<String> = of(&now).into_iter().collect();
-        of(reading)
-            .into_iter()
-            .filter(|p| again.contains(p))
-            .collect()
-    };
-    let files = agreed(DriftReading::stale_files);
-    let recorded_only = agreed(DriftReading::stale_records);
-    let disagreed: BTreeSet<String> = first
-        .union(&read_stale(&now))
-        .filter(|p| !files.contains(p) && !recorded_only.contains(p))
-        .cloned()
-        .collect();
-    if !disagreed.is_empty() {
-        return Ok(left_in_place(
-            first.union(&disagreed).cloned().collect(),
-            LeftWhy::Changed,
-        ));
-    }
-    crate::test_pause::point("drift-write");
-    if crate::vcs::head_commit(vcs, repo)?.id() != moved_to {
-        return Ok(left_in_place(first, LeftWhy::MovedAgain));
-    }
-    let declined = |write: RefreshWrite, paths: &[String]| -> Result<Option<LeftWhy>, VcsError> {
-        Ok(match write {
-            RefreshWrite::Written => None,
-            RefreshWrite::Unresolved => Some(LeftWhy::Unresolved),
-            RefreshWrite::Declined { vcs_said } => {
-                let after = read_drift(vcs, repo)?;
-                Some(if crate::vcs::head_commit(vcs, repo)?.id() != moved_to {
-                    LeftWhy::MovedAgain
-                } else if after.left == reading.left && paths.iter().all(|p| after.refreshes(p)) {
-                    LeftWhy::Failed(vcs_said)
-                } else {
-                    LeftWhy::Changed
-                })
-            }
-        })
-    };
-    let written =
-        vcs.refresh_paths_if_left(repo, moved_from, moved_to, &files, RefreshScope::FilesOnly)?;
-    if let Some(why) = declined(written, &files)? {
-        return Ok(left_in_place(first, why));
-    }
-    crate::test_pause::point("drift-write-records");
-    let entries: Vec<String> = files.iter().chain(&recorded_only).cloned().collect();
-    let written = vcs.refresh_paths_if_left(
+    let brought = crate::vcs::bring_now(
+        vcs,
         repo,
-        moved_from,
-        moved_to,
-        &entries,
-        RefreshScope::RecordOnly,
-    )?;
-    if let Some(why) = declined(written, &entries)? {
-        return Ok(left_in_place(first, why));
-    }
-    Ok(DriftRefresh {
-        refreshed: Some(Refreshed {
-            moved_from: moved_from.clone(),
-            moved_to: moved_to.clone(),
-            wrote: entries,
+        crate::vcs::BringTo::BranchTip {
+            edits: crate::vcs::EditsPolicy::Refuse,
+        },
+        None,
+    );
+    match brought {
+        Ok(brought) => Ok(DriftRefresh {
+            refreshed: Some(Refreshed {
+                moved_from: moved_from.clone(),
+                moved_to: moved_to.clone(),
+                wrote: brought.wrote,
+            }),
+            ..DriftRefresh::default()
         }),
-        left_in_place: None,
-        unrecorded: vcs
-            .record_checkout_at_head(repo, moved_to)
-            .err()
-            .map(|e| format!("{e:#}")),
-        held: Vec::new(),
-    })
+        Err(VcsError::Refused { refusal, .. }) => Ok(match refusal.why {
+            crate::vcs::Why::EditsHeld(held) => DriftRefresh {
+                held: held.into_iter().map(|h| h.path).collect(),
+                ..DriftRefresh::default()
+            },
+            crate::vcs::Why::Interrupted => {
+                let said = crate::vcs::read_view(vcs, repo)
+                    .ok()
+                    .and_then(|v| v.interrupted)
+                    .and_then(|i| i.failed)
+                    .map(|f| f.vcs_said)
+                    .unwrap_or_default();
+                left_in_place(LeftWhy::Failed(said))
+            }
+            _ => match crate::vcs::head_commit(vcs, repo)?.id() == moved_to {
+                true => left_in_place(LeftWhy::Changed),
+                false => left_in_place(LeftWhy::MovedAgain),
+            },
+        }),
+        Err(VcsError::UntrackedCollision { .. }) => Ok(left_in_place(LeftWhy::Changed)),
+        Err(e) => Err(e),
+    }
 }
 
 /// Whether something other than a directory stands in place of one of
@@ -9269,7 +9220,9 @@ pub fn merge_edited_drift(
     crate::test_pause::point("drift-merge-read");
     let kept = match resolution {
         crate::vcs::EditResolution::Merge => vcs.backup_edits(repo)?,
-        crate::vcs::EditResolution::SetAside => None,
+        crate::vcs::EditResolution::SetAside => {
+            return set_aside_drift(vcs, repo, moved_from, &held)
+        }
     };
     vcs.set_back(repo, moved_from)?;
     crate::test_pause::point("drift-merge-set-back");
@@ -9281,6 +9234,52 @@ pub fn merge_edited_drift(
             stderr: "HEAD did not stay where it was pointed".to_owned(),
         })?;
     carry(vcs, repo, &back, resolution, &held, kept)
+}
+
+/// Set the edits on `held` aside in a backup and bring the checkout to its
+/// branch's tip.
+fn set_aside_drift(
+    vcs: &dyn crate::vcs::Vcs,
+    repo: &Path,
+    moved_from: &CommitId,
+    held: &[String],
+) -> Result<EditedDriftMerge, VcsError> {
+    let brought = crate::vcs::bring_now(
+        vcs,
+        repo,
+        crate::vcs::BringTo::BranchTip {
+            edits: crate::vcs::EditsPolicy::SetAside,
+        },
+        None,
+    )?;
+    let set_aside = match &brought.edits {
+        crate::vcs::EditsOutcome::SetAside { backup } => vcs
+            .store_view(repo)?
+            .kept
+            .backups
+            .iter()
+            .find(|b| &b.name == backup)
+            .map(|b| b.tip.id().clone()),
+        _ => None,
+    };
+    Ok(EditedDriftMerge::Carried {
+        backup: None,
+        backup_tip: None,
+        moved_from: moved_from.clone(),
+        moved_to: brought
+            .view
+            .on
+            .commit()
+            .cloned()
+            .unwrap_or_else(|| moved_from.clone()),
+        clean: Vec::new(),
+        took_incoming: held.to_vec(),
+        conflicted: Vec::new(),
+        set_aside,
+        earlier: Vec::new(),
+        kept_by_vcs: None,
+        held: held.to_vec(),
+    })
 }
 
 /// [`merge_edited_drift`] resumed in a checkout it left set back: every
