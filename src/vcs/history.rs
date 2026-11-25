@@ -143,7 +143,7 @@ pub struct Annotation {
 }
 
 /// A revision as someone spelled it, and who: the only way a name becomes a
-/// commit is [`StoreOps::resolve`](super::StoreOps::resolve) of one of these.
+/// commit is [`CheckoutOps::resolve`](super::CheckoutOps::resolve) of one of these.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Spelled {
     text: String,

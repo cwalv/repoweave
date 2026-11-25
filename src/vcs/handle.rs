@@ -85,7 +85,7 @@ pub type Store = Arc<dyn StoreOps>;
 pub type Checkout = Arc<dyn CheckoutOps>;
 
 impl dyn CheckoutOps + '_ {
-    /// [`StoreOps::resolve`], keeping the spelling to show where it differs
+    /// [`CheckoutOps::resolve`], keeping the spelling to show where it differs
     /// from the id.
     pub fn resolve_spelled(
         &self,
