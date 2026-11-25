@@ -37,6 +37,15 @@ pub enum RestoreWhat {
 pub struct RestorePlan {
     pub(crate) key: SavepointKey,
     pub lines: Vec<(RestoreWhat, RestoreLine)>,
+    pub(crate) steps: Vec<RestoreStep>,
+}
+
+/// What the backend carries out for one line.
+#[derive(Debug, Clone)]
+pub(crate) enum RestoreStep {
+    Checkout(super::CheckoutRestorePlan),
+    Branch(super::RefSavepoint, super::RefRestorePlan),
+    Nothing,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

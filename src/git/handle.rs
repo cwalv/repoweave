@@ -201,7 +201,7 @@ impl StoreOps for GitStore {
     fn compose_rewrites(
         &self,
         key: &crate::vcs::RecordKey,
-        rewrites: &[(crate::vcs::CommitId, crate::vcs::CommitId)],
+        rewrites: &[(crate::vcs::CommitId, Option<crate::vcs::CommitId>)],
         tip: &crate::vcs::CommitId,
     ) -> Result<Effect, VcsError> {
         super::integrate::compose_rewrites(&self.run_in(), key, rewrites, tip)

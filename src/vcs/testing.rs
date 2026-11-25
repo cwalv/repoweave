@@ -435,7 +435,7 @@ impl crate::vcs::StoreOps for FakeStore {
     fn compose_rewrites(
         &self,
         _key: &crate::vcs::RecordKey,
-        _rewrites: &[(CommitId, CommitId)],
+        _rewrites: &[(CommitId, Option<CommitId>)],
         _tip: &CommitId,
     ) -> Result<crate::vcs::Effect, VcsError> {
         unsupported("compose_rewrites")

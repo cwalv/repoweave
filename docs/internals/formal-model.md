@@ -326,8 +326,8 @@ cap: set-aside at edits 2, moves 1, kills 3 takes 27.9M states and 6.4 GB.
   safe (nothing is lost or misrecorded); it costs only the operator's
   choice.
 - The integrate explorer's release bounds and what raising them costs:
-  two repos at two kills is about 16 million states and 1.7 GB for a
-  replay with one hand command and one move; each further kill multiplies
+  two repos at two kills is about 13 million states for a replay with
+  one hand command and one move; each further kill multiplies
   the space by roughly ten, which passes the 8 GB cap, so three kills are
   explored on one repo only. Two repos at two kills with two hand
   commands hit the 60-million-state bound at 6.9 GB in 410 seconds, with
@@ -337,4 +337,6 @@ cap: set-aside at edits 2, moves 1, kills 3 takes 27.9M states and 6.4 GB.
   states before fingerprinting merges each pair of mirror states), and a
   replay's two picks differ only by their conflict bit, so canonicalising
   the masks of picks not yet applied merges more. Operator retyping while rwv runs
-  (`--concurrent`) is explored at one kill on one repo.
+  (`--concurrent`) is explored at one kill: on two repos it exhausts at
+  31 million states and 2.5 GB in about 200 seconds, so the release set runs
+  it on one repo.

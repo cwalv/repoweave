@@ -194,12 +194,13 @@ pub trait StoreOps: Send + Sync + std::fmt::Debug {
 
     /// Compose a rewrite core made of an integration's result into the
     /// record under `key`: each `(was, now)` replaces a commit the record
-    /// names as an image or as written, and `tip` becomes the result's tip.
-    /// Refuses a `was` the record does not name.
+    /// names as an image or as written; `now` is `None` where core dropped
+    /// it, which reads as dropped and leaves `written`. `tip` becomes the
+    /// result's tip. Refuses a `was` the record does not name.
     fn compose_rewrites(
         &self,
         key: &RecordKey,
-        rewrites: &[(CommitId, CommitId)],
+        rewrites: &[(CommitId, Option<CommitId>)],
         tip: &CommitId,
     ) -> Result<Effect, VcsError>;
 }

@@ -976,8 +976,104 @@ pub(super) fn write_commit(
     run_in: &Path,
     commit: crate::vcs::NewCommit<'_>,
 ) -> Result<CommitId, VcsError> {
-    let _ = (run_in, commit);
-    todo!("write_commit")
+    use crate::vcs::{Authorship, MessageFrom, TreeFrom};
+    let scratch = super::Scratch::take(run_in)?;
+    let index = scratch.path("write-commit-index");
+    let in_index = |args: &[&str], input: &[u8]| {
+        GitVcs::run_bytes_in(args, run_in, input, &[("GIT_INDEX_FILE", index.as_str())])
+            .map(|out| String::from_utf8_lossy(&out).trim().to_owned())
+    };
+    let tree = match commit.tree {
+        TreeFrom::Tree(id) => id.as_str().to_owned(),
+        TreeFrom::Changed { of, changes } => {
+            in_index(&["read-tree", of.as_str()], &[])?;
+            let mut info: Vec<u8> = Vec::new();
+            for change in changes {
+                match &change.content {
+                    Some(content) => {
+                        let blob = GitVcs::run_with_stdin(
+                            ["hash-object", "-w", "--stdin"],
+                            run_in,
+                            content,
+                        )?;
+                        info.extend_from_slice(
+                            format!("100644 {}\t{}", blob.trim(), change.path).as_bytes(),
+                        );
+                    }
+                    None => {
+                        let zero = "0".repeat(of.as_str().len());
+                        info.extend_from_slice(format!("0 {zero}\t{}", change.path).as_bytes());
+                    }
+                }
+                info.push(0);
+            }
+            if !info.is_empty() {
+                in_index(&["update-index", "-z", "--index-info"], &info)?;
+            }
+            in_index(&["write-tree"], &[])?
+        }
+    };
+    let (message, encoding) = match commit.message {
+        MessageFrom::New(text) => (text.into_bytes(), "UTF-8".to_owned()),
+        MessageFrom::Like { of, key, notes } => {
+            let (headers, body) = raw_commit(run_in, &of)?;
+            let encoding = headers
+                .lines()
+                .find_map(|l| l.strip_prefix("encoding "))
+                .unwrap_or("UTF-8")
+                .to_owned();
+            (super::with_trailers_replaced(&body, key, notes), encoding)
+        }
+    };
+    let mut env: Vec<(String, String)> = Vec::new();
+    if let Authorship::Of(of) = &commit.authorship {
+        let (headers, _) = raw_commit(run_in, of)?;
+        let author = headers
+            .lines()
+            .find_map(|l| l.strip_prefix("author "))
+            .and_then(|a| a.rsplit_once("> "))
+            .ok_or_else(|| VcsError::Unreadable {
+                repo: run_in.to_path_buf(),
+                detail: format!("{of} has an unreadable author"),
+            })?;
+        let (ident, date) = author;
+        let (name, email) = ident.rsplit_once(" <").unwrap_or((ident, ""));
+        env.push(("GIT_AUTHOR_NAME".to_owned(), name.to_owned()));
+        env.push(("GIT_AUTHOR_EMAIL".to_owned(), email.to_owned()));
+        env.push(("GIT_AUTHOR_DATE".to_owned(), date.to_owned()));
+    }
+    if !GitVcs::has_identity(run_in)? {
+        env.extend(
+            super::records::FALLBACK_IDENTITY
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned())),
+        );
+    }
+    let setting = format!("i18n.commitEncoding={encoding}");
+    let mut args: Vec<String> = vec!["-c".into(), setting, "commit-tree".into(), tree];
+    for p in &commit.parents {
+        args.extend(["-p".to_owned(), p.as_str().to_owned()]);
+    }
+    args.extend(["-F".to_owned(), "-".to_owned()]);
+    if GitVcs::signs_commits(run_in)? {
+        args.push("-S".to_owned());
+    }
+    let argv: Vec<&str> = args.iter().map(String::as_str).collect();
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let written = GitVcs::run_bytes_in(&argv, run_in, &message, &env)?;
+    super::records::commit_id(&String::from_utf8_lossy(&written), &argv, run_in)
+}
+
+fn raw_commit(dir: &Path, c: &CommitId) -> Result<(String, Vec<u8>), VcsError> {
+    let raw = GitVcs::run_bytes_in(&["cat-file", "commit", c.as_str()], dir, &[], &[])?;
+    let (head, body) = raw
+        .windows(2)
+        .position(|pair| pair == b"\n\n")
+        .map_or((raw.len(), raw.len()), |at| (at, at + 2));
+    Ok((
+        String::from_utf8_lossy(&raw[..head]).into_owned(),
+        raw[body..].to_vec(),
+    ))
 }
 
 /// The plan of `BringTo::Rewritten`.
@@ -1004,7 +1100,7 @@ pub(super) fn bring_rewritten(
 pub(super) fn compose_rewrites(
     run_in: &Path,
     key: &RecordKey,
-    rewrites: &[(CommitId, CommitId)],
+    rewrites: &[(CommitId, Option<CommitId>)],
     tip: &CommitId,
 ) -> Result<Effect, VcsError> {
     let Some(Outcome::Integrated {
@@ -1024,12 +1120,17 @@ pub(super) fn compose_rewrites(
         if !named {
             return Err(refused(run_in, Why::Moved, None));
         }
-        for w in held.written.iter_mut().filter(|w| *w == was) {
-            *w = now.clone();
+        match now {
+            Some(now) => {
+                for w in held.written.iter_mut().filter(|w| *w == was) {
+                    *w = now.clone();
+                }
+            }
+            None => held.written.retain(|w| w != was),
         }
         for (_, image) in held.map.iter_mut() {
             if image.as_ref() == Some(was) {
-                *image = Some(now.clone());
+                *image = now.clone();
             }
         }
     }
@@ -1394,5 +1495,180 @@ mod tests {
                 cut_short: true
             })
         );
+    }
+
+    fn replayed(d: &Path, base: &CommitId, k: &RecordKey) -> Checkout {
+        let c = open(d);
+        let seen = c.view().unwrap();
+        c.integrate(
+            &seen,
+            Integration::Replay {
+                onto: id(d, "main"),
+                from: base.clone(),
+                derived: DerivedContentPolicy::keep_target_side(),
+                key: k.clone(),
+            },
+        )
+        .unwrap();
+        c
+    }
+
+    #[test]
+    fn a_rewrite_core_drops_leaves_the_records_images_and_written_commits() {
+        let (t, base) = fixture(false);
+        let d = t.path();
+        let k = key(9);
+        let c = replayed(d, &base, &k);
+        let (tip, before) = integrated(&c, &k);
+        let first = before.written[0].clone();
+        c.store()
+            .compose_rewrites(&k, &[(tip.clone(), None)], &first)
+            .unwrap();
+        let (now_tip, after) = integrated(&c, &k);
+        assert_eq!(now_tip, first);
+        assert_eq!(after.written, vec![first.clone()]);
+        assert_eq!(after.map[1].1, None, "{after:?}");
+        assert_eq!(after.map[0].1, Some(first));
+        let stranger = id(d, "main");
+        let refused = c
+            .store()
+            .compose_rewrites(&k, &[(stranger.clone(), Some(stranger))], &tip);
+        assert!(
+            matches!(refused, Err(VcsError::Refused { .. })),
+            "{refused:?}"
+        );
+    }
+
+    #[test]
+    fn a_written_commit_takes_a_changed_tree_and_anothers_message_and_author() {
+        let (t, _) = fixture(false);
+        let d = t.path();
+        let of = id(d, "topic");
+        let c = open(d);
+        let changes = [crate::vcs::FileChange {
+            path: "t2".to_owned(),
+            content: Some(b"changed\n".to_vec()),
+        }];
+        let notes = [Annotation {
+            key: "Rwv-Pin".into(),
+            value: "x".into(),
+        }];
+        let made = c
+            .store()
+            .write_commit(crate::vcs::NewCommit {
+                tree: crate::vcs::TreeFrom::Changed {
+                    of: of.clone(),
+                    changes: &changes,
+                },
+                parents: vec![id(d, "topic~1")],
+                message: crate::vcs::MessageFrom::Like {
+                    of: of.clone(),
+                    key: "Rwv-Pin",
+                    notes: &notes,
+                },
+                authorship: crate::vcs::Authorship::Of(of.clone()),
+            })
+            .unwrap();
+        assert_eq!(
+            git(d, &["show", &format!("{}:t2", made.as_str())]),
+            "changed"
+        );
+        assert_eq!(git(d, &["log", "-1", "--format=%s", made.as_str()]), "t2");
+        assert!(git(d, &["log", "-1", "--format=%B", made.as_str()]).contains("Rwv-Pin: x"));
+        assert_eq!(
+            git(d, &["log", "-1", "--format=%an %ad", made.as_str()]),
+            git(d, &["log", "-1", "--format=%an %ad", of.as_str()])
+        );
+        assert_eq!(id(d, "topic"), of, "write_commit moves no ref");
+    }
+
+    #[test]
+    fn abort_cancelling_a_cut_short_replay_keeps_the_resolution_it_had_committed() {
+        let t = tempfile::tempdir().unwrap();
+        let d = t.path();
+        git(d, &["init", "-q", "-b", "main"]);
+        git(d, &["config", "user.name", "t"]);
+        git(d, &["config", "user.email", "t@t"]);
+        commit_file(d, "f", "base\n", "base");
+        commit_file(d, "g", "base\n", "base g");
+        let base = id(d, "HEAD");
+        commit_file(d, "f", "main\n", "m");
+        commit_file(d, "g", "main\n", "mg");
+        git(d, &["switch", "-q", "-c", "topic", base.as_str()]);
+        commit_file(d, "f", "topic\n", "t1");
+        commit_file(d, "g", "topic\n", "t2");
+        let start = id(d, "topic");
+        let c = open(d);
+        let op = crate::op_state::OpId::new_now();
+        let sp = crate::op_state::SavepointKey::Op(op.clone());
+        let k = RecordKey::Op { op, n: 1 };
+        c.store()
+            .file_savepoints(
+                &sp,
+                &[crate::vcs::SavepointFiling::Checkout {
+                    dir: d.to_path_buf(),
+                }],
+            )
+            .unwrap();
+        let seen = c.view().unwrap();
+        c.integrate(
+            &seen,
+            Integration::Replay {
+                onto: id(d, "main"),
+                from: base,
+                derived: DerivedContentPolicy::keep_target_side(),
+                key: k.clone(),
+            },
+        )
+        .unwrap();
+        std::fs::write(d.join("f"), "TYPED\n").unwrap();
+        git(d, &["add", "f"]);
+        let stopped = c.resume(&c.view().unwrap()).unwrap();
+        assert!(matches!(
+            stopped,
+            Resumed::Integration(Integrated::Stopped { .. })
+        ));
+        let typed = id(d, "HEAD");
+        git(d, &["reset", "-q", "--hard", "HEAD"]);
+        let seen = c.view().unwrap();
+        assert!(seen.edits.is_empty(), "{:?}", seen.edits);
+        let plan = c
+            .store()
+            .plan_restore(
+                &sp,
+                vec![crate::vcs::RestoreTarget {
+                    what: crate::vcs::RestoreWhat::Checkout {
+                        checkout: c.clone(),
+                        seen,
+                    },
+                    wrote: Vec::new(),
+                    own_stop: Some(k.clone()),
+                }],
+            )
+            .unwrap();
+        assert!(
+            matches!(plan.lines[0].1, crate::vcs::RestoreLine::Cancel { .. }),
+            "{:?}",
+            plan.lines
+        );
+        let restored = c
+            .store()
+            .restore(plan, &crate::vcs::RestoreConsent::default())
+            .unwrap();
+        assert_eq!(id(d, "topic"), start);
+        assert!(c.view().unwrap().stopped.is_none());
+        let kept = git(
+            d,
+            &["for-each-ref", "--format=%(objectname)", "refs/rwv/backup/"],
+        );
+        let holds_typed = kept.lines().any(|b| {
+            Command::new("git")
+                .args(["merge-base", "--is-ancestor", typed.as_str(), b])
+                .current_dir(d)
+                .status()
+                .unwrap()
+                .success()
+        });
+        assert!(holds_typed, "kept {kept:?}; restored {:?}", restored.lines);
     }
 }
