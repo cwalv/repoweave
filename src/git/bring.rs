@@ -104,6 +104,20 @@ fn branch_tip(dir: &Path, branch: &RawRefName) -> Result<Option<CommitId>, VcsEr
 }
 
 /// Refuses a state no bring could start from.
+/// The branch a checkout set back stands detached from, as its record names
+/// it.
+fn set_back_of(at: At<'_>, seen: &CheckoutView) -> Result<Option<RawRefName>, VcsError> {
+    if !matches!(seen.on, On::Detached { .. }) {
+        return Ok(None);
+    }
+    Ok(
+        super::checkout_record::read(at.private_dir)?.and_then(|r| match r.stop {
+            Some(super::checkout_record::StoredHold::SetBack { branch }) => Some(branch),
+            _ => None,
+        }),
+    )
+}
+
 fn startable(dir: &Path, seen: &CheckoutView) -> Result<(), VcsError> {
     if seen.interrupted.is_some() {
         return Err(refused(dir, Why::Interrupted, Some(seen.clone())));
@@ -218,6 +232,7 @@ fn plan_with(
         to,
         from,
         target,
+        set_back: None,
         writes,
         held,
     }
@@ -254,6 +269,12 @@ fn classify_behind(dir: &Path, files_at: &CommitId) -> Result<(Vec<String>, Vec<
 
 pub(super) fn plan(at: At<'_>, seen: &CheckoutView, to: BringTo) -> Result<BringPlan, VcsError> {
     let dir = at.dir;
+    if let (BringTo::BranchTip { edits }, Some(branch)) = (&to, set_back_of(at, seen)?) {
+        let mut unstopped = seen.clone();
+        unstopped.stopped = None;
+        startable(dir, &unstopped)?;
+        return plan_set_back(dir, seen, to.clone(), *edits, branch);
+    }
     startable(dir, seen)?;
     match &to {
         BringTo::BranchTip { edits } => plan_branch_tip(dir, seen, to.clone(), *edits),
@@ -333,6 +354,39 @@ pub(super) fn plan(at: At<'_>, seen: &CheckoutView, to: BringTo) -> Result<Bring
             }
         }
     }
+}
+
+/// `BranchTip` from a set-back checkout: it stands detached where its files
+/// are, so every difference is an edit, and the bring ends attached to
+/// `branch`.
+fn plan_set_back(
+    dir: &Path,
+    seen: &CheckoutView,
+    to: BringTo,
+    policy: EditsPolicy,
+    branch: RawRefName,
+) -> Result<BringPlan, VcsError> {
+    let On::Detached { at: files_at } = &seen.on else {
+        return Err(refused(dir, Why::Moved, Some(seen.clone())));
+    };
+    let Some(tip) = branch_tip(dir, &branch)? else {
+        return Err(refused(dir, Why::Unsupported, Some(seen.clone())));
+    };
+    let mut plan = match policy {
+        EditsPolicy::SetAside => {
+            let differ = tracked_differences(seen);
+            let held = set_aside_held(seen, &differ);
+            plan_with(seen, to, Some(files_at.clone()), Some(tip), differ, held)
+        }
+        EditsPolicy::Refuse => {
+            let writes = changed_between(dir, files_at, &tip)?;
+            let held = blocking(dir, seen, files_at, &writes)?;
+            plan_with(seen, to, Some(files_at.clone()), Some(tip), writes, held)
+        }
+        EditsPolicy::Carry => return Err(refused(dir, Why::Unsupported, Some(seen.clone()))),
+    };
+    plan.set_back = Some(branch);
+    Ok(plan)
 }
 
 fn plan_branch_tip(
@@ -500,6 +554,14 @@ pub(super) fn bring(
     );
     let start = Standpoint::of(&plan.seen);
     let (operation, intent) = match &plan.to {
+        BringTo::BranchTip { .. } if plan.set_back.is_some() => (
+            Operation::Switch,
+            Intent::Switch {
+                branch: plan.set_back.clone().expect("a set-back names its branch"),
+                tip: t.clone(),
+                created: false,
+            },
+        ),
         BringTo::BranchTip { .. } => (
             Operation::BringUp,
             Intent::BringUp {
@@ -549,7 +611,10 @@ pub(super) fn bring(
         }
         Operation::Switch => {
             crate::test_pause::point("switch-marked");
-            switch_step(&mut bracket, &plan.to)?;
+            match &plan.set_back {
+                Some(branch) => attach_step(&mut bracket, branch)?,
+                None => switch_step(&mut bracket, &plan.to)?,
+            }
             crate::test_pause::point("switch-moved");
         }
         Operation::Detach => {
@@ -559,12 +624,40 @@ pub(super) fn bring(
         }
         _ => unreachable!("a non-carry bring"),
     }
+    if plan.set_back.is_some() {
+        release_set_back(at)?;
+    }
     let outcome = Outcome::Brought {
         stands_on: t.clone(),
         wrote: plan.writes.clone(),
         edits: EditsOutcome::None,
     };
     finish_call(at, bracket, key, outcome, &plan.seen, plan.writes)
+}
+
+/// Remove a set-back checkout's record once the bring that attaches it has.
+fn release_set_back(at: At<'_>) -> Result<(), VcsError> {
+    if let Some(record) = super::checkout_record::read(at.private_dir)? {
+        if matches!(
+            record.stop,
+            Some(super::checkout_record::StoredHold::SetBack { .. })
+        ) {
+            super::checkout_record::release(at.private_dir, record.id)?;
+        }
+    }
+    Ok(())
+}
+
+/// `git switch` from a detached HEAD onto `branch`, carrying every edit the
+/// move does not touch; git refuses, writing nothing, where one is in the
+/// way.
+fn attach_step(bracket: &mut Bracket, branch: &RawRefName) -> Result<(), VcsError> {
+    let out = bracket.git(["switch", "--no-guess", branch.as_str()])?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let said = vcs_said(&out);
+    undo_or_fail(bracket, said)
 }
 
 fn plan_again(at: At<'_>, now: &CheckoutView, to: &BringTo) -> Option<BringPlan> {
@@ -866,11 +959,14 @@ fn set_aside(at: At<'_>, plan: BringPlan, key: Option<&RecordKey>) -> Result<Bro
                 && plan_again(at, now, &to).is_some_and(|again| same_plan(&plan, &again))
         },
     )?;
-    let branch = now
-        .on
-        .branch()
-        .cloned()
-        .expect("a set-aside is on a branch");
+    let branch = match &plan.set_back {
+        Some(branch) => branch.clone(),
+        None => now
+            .on
+            .branch()
+            .cloned()
+            .expect("a set-aside is on a branch"),
+    };
     let (s, t) = (
         plan.from.clone().expect("planned"),
         plan.target.clone().expect("planned"),
@@ -879,9 +975,10 @@ fn set_aside(at: At<'_>, plan: BringPlan, key: Option<&RecordKey>) -> Result<Bro
     if !is_ancestor(dir, &s, &t)? && !reached_by_a_branch(dir, &s)? {
         kept.push(keep(at, &branch, &s, None)?);
     }
-    let files_at = match &now.standing {
-        Standing::Behind { files_at } => files_at.clone(),
-        Standing::Current { .. } | Standing::Unknown(_) => t.clone(),
+    let files_at = match (&plan.set_back, &now.standing) {
+        (Some(_), _) => s.clone(),
+        (None, Standing::Behind { files_at }) => files_at.clone(),
+        (None, Standing::Current { .. } | Standing::Unknown(_)) => t.clone(),
     };
     let (entry, whole) = super::whole_state::keep_whole_state_now(
         dir,
@@ -907,11 +1004,21 @@ fn set_aside(at: At<'_>, plan: BringPlan, key: Option<&RecordKey>) -> Result<Bro
             paths: plan.writes.clone(),
             files_at: move_from.clone(),
             tip: t.clone(),
-            set_back: None,
+            set_back: plan.set_back.clone(),
         },
     ))?;
     crate::test_pause::point("setaside-marked");
-    set_aside_steps(&mut bracket, &snapshot, &move_from, &t, &plan.writes, 0)?;
+    set_aside_steps(
+        &mut bracket,
+        &snapshot,
+        &move_from,
+        &t,
+        &plan.writes,
+        plan.set_back.as_ref(),
+    )?;
+    if plan.set_back.is_some() {
+        release_set_back(at)?;
+    }
     if key.is_none() {
         super::checkout_record::write(
             at.private_dir,
@@ -1080,10 +1187,10 @@ fn set_aside_steps(
     s: &CommitId,
     t: &CommitId,
     paths: &[String],
-    phase: u8,
+    set_back: Option<&RawRefName>,
 ) -> Result<(), VcsError> {
     let dir = bracket.dir().to_path_buf();
-    if phase < 1 {
+    {
         let held = super::whole_state::read(&dir, backup)?;
         let working = entries_at(&dir, &held.working, paths)?;
         let next = entries_at(&dir, &held.next_commit, paths)?;
@@ -1101,7 +1208,7 @@ fn set_aside_steps(
         bracket.reached(1)?;
         crate::test_pause::point("setaside-taken-out");
     }
-    if phase < 2 {
+    {
         if s != t {
             super::refresh_stat_data(&dir);
             let out = bracket.git(["read-tree", "-m", "-u", s.as_str(), t.as_str()])?;
@@ -1113,7 +1220,22 @@ fn set_aside_steps(
         bracket.reached(2)?;
         crate::test_pause::point("setaside-moved");
     }
-    append_standing(bracket, t, "rwv: set aside and brought up")?;
+    match set_back {
+        None => append_standing(bracket, t, "rwv: set aside and brought up")?,
+        Some(branch) => {
+            let out = bracket.git([
+                "symbolic-ref",
+                "-m",
+                "rwv: set aside and brought up",
+                "HEAD",
+                &format!("refs/heads/{branch}"),
+            ])?;
+            if !out.status.success() {
+                let said = vcs_said(&out);
+                return Err(bracket_failed(bracket, Vec::new(), said));
+            }
+        }
+    }
     bracket.reached(3)?;
     crate::test_pause::point("setaside-recorded");
     Ok(())
@@ -1634,7 +1756,26 @@ fn resolve_set_aside(
 ) -> Result<Recovered, VcsError> {
     let dir = at.dir;
     let (on, tip) = head_now(dir);
-    if on != marker.start.on || tip.as_ref() != Some(t) {
+    let set_back = match &marker.intent {
+        Intent::SetAside { set_back, .. } => set_back.clone(),
+        _ => None,
+    };
+    if let Some(branch) = &set_back {
+        if on.as_ref() == Some(branch) {
+            release_set_back(at)?;
+            let outcome = Outcome::Brought {
+                stands_on: t.clone(),
+                wrote: paths.to_vec(),
+                edits: EditsOutcome::SetAside {
+                    backup: BackupName::new(backup),
+                },
+            };
+            return finished(at, bracket, marker, outcome, Vec::new());
+        }
+        if on.is_some() || tip.as_ref() != Some(s) {
+            return Err(moved(dir));
+        }
+    } else if on != marker.start.on || tip.as_ref() != Some(t) {
         return Err(moved(dir));
     }
     let backup_tip = GitVcs::run_trimmed(
@@ -1658,13 +1799,16 @@ fn resolve_set_aside(
     } else {
         Vec::new()
     };
-    if phase >= 1 {
+    if phase >= 1 && set_back.is_none() {
         let moved_paths = changed_between(dir, s, t)?;
         finish_paths(&mut bracket, s, t, &moved_paths)?;
         bracket.reached(2)?;
         append_standing(&mut bracket, t, "rwv: set aside and brought up")?;
     } else {
-        set_aside_steps(&mut bracket, &backup_tip, s, t, paths, 0)?;
+        set_aside_steps(&mut bracket, &backup_tip, s, t, paths, set_back.as_ref())?;
+        if set_back.is_some() {
+            release_set_back(at)?;
+        }
     }
     let outcome = Outcome::Brought {
         stands_on: t.clone(),
@@ -2549,5 +2693,100 @@ mod tests {
             std::fs::read_to_string(f.linked.join("b.txt/inner.txt")).unwrap(),
             "inner\n"
         );
+    }
+
+    fn set_back(f: &Fixture) {
+        git(&f.linked, &["switch", "-q", "--detach", f.first.as_str()]);
+        git(
+            &f.home,
+            &["update-ref", "refs/heads/feat", f.second.as_str()],
+        );
+        super::super::checkout_record::write(
+            &private(&f.linked),
+            &super::super::checkout_record::CheckoutRecord {
+                id: crate::vcs::RecordId(7),
+                stop: Some(super::super::checkout_record::StoredHold::SetBack {
+                    branch: crate::vcs::RawRefName::new("feat"),
+                }),
+                body: super::super::checkout_record::RecordBody::SetAside {
+                    backup: String::new(),
+                    stands_on: f.first.clone(),
+                },
+            },
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_set_aside_from_a_set_back_checkout_attaches_it_to_its_branch_and_releases_the_record() {
+        let f = fixture();
+        set_back(&f);
+        std::fs::write(f.linked.join("a.txt"), "mine\n").unwrap();
+        let c = open(&f.linked);
+        let plan = c
+            .plan_bring(
+                &view(&f.linked),
+                BringTo::BranchTip {
+                    edits: EditsPolicy::SetAside,
+                },
+            )
+            .unwrap();
+        let brought = c
+            .bring(plan, None)
+            .unwrap_or_else(|e| panic!("{e:#}: {:?}", view(&f.linked).interrupted));
+        assert_eq!(brought.view.on.branch().map(|b| b.as_str()), Some("feat"));
+        assert_eq!(brought.view.on.commit(), Some(&f.second));
+        assert!(brought.view.edits.is_empty(), "{:?}", brought.view.edits);
+        let EditsOutcome::SetAside { backup } = &brought.edits else {
+            panic!("{:?}", brought.edits);
+        };
+        assert_eq!(
+            git(
+                &f.home,
+                &[
+                    "show",
+                    &format!("refs/rwv/backup/{}:a.txt", backup.as_str())
+                ]
+            ),
+            "mine"
+        );
+        let record = super::super::checkout_record::read(&private(&f.linked)).unwrap();
+        assert!(
+            !matches!(
+                record.and_then(|r| r.stop),
+                Some(super::super::checkout_record::StoredHold::SetBack { .. })
+            ),
+            "the set-back record is released"
+        );
+    }
+
+    #[test]
+    fn a_bring_up_from_a_set_back_checkout_attaches_it_carrying_an_edit_the_move_does_not_touch() {
+        let f = fixture();
+        set_back(&f);
+        std::fs::write(f.linked.join("b.txt"), "b-mine\n").unwrap();
+        let c = open(&f.linked);
+        let plan = c
+            .plan_bring(
+                &view(&f.linked),
+                BringTo::BranchTip {
+                    edits: EditsPolicy::Refuse,
+                },
+            )
+            .unwrap();
+        assert!(plan.held.is_empty(), "{:?}", plan.held);
+        let brought = c.bring(plan, None).unwrap();
+        assert_eq!(brought.view.on.branch().map(|b| b.as_str()), Some("feat"));
+        assert_eq!(
+            std::fs::read_to_string(f.linked.join("b.txt")).unwrap(),
+            "b-mine\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(f.linked.join("a.txt")).unwrap(),
+            "a2\n"
+        );
+        assert!(super::super::checkout_record::read(&private(&f.linked))
+            .unwrap()
+            .is_none());
     }
 }

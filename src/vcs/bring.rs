@@ -43,6 +43,9 @@ pub struct BringPlan {
     pub(crate) to: BringTo,
     pub(crate) from: Option<CommitId>,
     pub(crate) target: Option<CommitId>,
+    /// The branch a set-back checkout's record names, which the bring
+    /// attaches it to.
+    pub(crate) set_back: Option<RawRefName>,
     pub writes: Vec<String>,
     /// Paths the bring would not write as planned; under
     /// [`EditsPolicy::Refuse`] a plan holding any is refused by the bring.
