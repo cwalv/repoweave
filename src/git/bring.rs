@@ -116,7 +116,7 @@ fn startable(dir: &Path, seen: &CheckoutView) -> Result<(), VcsError> {
 fn edits_on(seen: &CheckoutView, paths: &[String]) -> Vec<Held> {
     seen.edits
         .iter()
-        .filter(|e| paths.iter().any(|p| *p == e.path))
+        .filter(|e| paths.contains(&e.path))
         .map(|e| Held {
             path: e.path.clone(),
             why: match e.kind {
@@ -770,10 +770,19 @@ fn set_aside(at: At<'_>, plan: BringPlan, key: Option<&RecordKey>) -> Result<Bro
     if !is_ancestor(dir, &s, &t)? && !reached_by_a_branch(dir, &s)? {
         kept.push(keep(at, &branch, &s, None)?);
     }
-    let snapshot = GitVcs::snapshot_working_tree(dir)?
-        .map(|r| r.id().clone())
-        .unwrap_or_else(|| t.clone());
-    let backup = keep(at, &branch, &snapshot, Some(BackupMark::SetAside))?;
+    let files_at = match &now.standing {
+        Standing::Behind { files_at } => files_at.clone(),
+        Standing::Current { .. } | Standing::Unknown(_) => t.clone(),
+    };
+    let (entry, whole) = super::whole_state::keep_whole_state_now(
+        dir,
+        &BackupSource::Branch(branch.clone()),
+        Some(BackupMark::SetAside),
+        Some(&files_at),
+        &[],
+    )?;
+    let snapshot = whole.commit;
+    let backup = BackupWitness::written(at.store()?, entry);
     crate::test_pause::point("setaside-backup");
     let move_from = if is_ancestor(dir, &s, &t)? {
         s.clone()
@@ -952,14 +961,16 @@ fn set_aside_steps(
 ) -> Result<(), VcsError> {
     let dir = bracket.dir().to_path_buf();
     if phase < 1 {
-        let recorded = entries_at(&dir, backup.as_str(), paths)?;
+        let held = super::whole_state::read(&dir, backup)?;
+        let working = entries_at(&dir, &held.working, paths)?;
+        let next = entries_at(&dir, &held.next_commit, paths)?;
         let staged = index_entries(&dir, paths)?;
         let out: Vec<String> = paths
             .iter()
             .filter(|p| {
-                file_holds(&dir, p, recorded.get(*p))
+                file_holds(&dir, p, working.get(*p))
                     && staged.get(*p).map(|e| object_of(e).to_owned())
-                        == recorded.get(*p).map(|e| object_of(e).to_owned())
+                        == next.get(*p).map(|e| object_of(e).to_owned())
             })
             .cloned()
             .collect();
@@ -969,6 +980,7 @@ fn set_aside_steps(
     }
     if phase < 2 {
         if s != t {
+            super::refresh_stat_data(&dir);
             let out = bracket.git(["read-tree", "-m", "-u", s.as_str(), t.as_str()])?;
             if !out.status.success() {
                 let said = String::from_utf8_lossy(&out.stderr).into_owned();
@@ -1202,14 +1214,13 @@ fn moved(dir: &Path) -> VcsError {
 /// Keep the whole state of the checkout as a backup, where it differs from
 /// HEAD.
 fn keep_whole_state(at: At<'_>, marker: &Marker) -> Result<Vec<BackupWitness>, VcsError> {
-    let Some(snapshot) = GitVcs::snapshot_working_tree(at.dir)? else {
-        return Ok(Vec::new());
-    };
     let source = match &marker.start.on {
         Some(b) => BackupSource::Branch(b.clone()),
         None => BackupSource::DetachedHead,
     };
-    let entry = GitVcs::write_backup_ref(at.dir, &source, &snapshot, None)?;
+    let (_, head) = head_now(at.dir);
+    let (entry, _) =
+        super::whole_state::keep_whole_state_now(at.dir, &source, None, head.as_ref(), &[])?;
     Ok(vec![BackupWitness::written(at.store()?, entry)])
 }
 
