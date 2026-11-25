@@ -694,7 +694,7 @@ fn finish_call(
     let effect = effect_between(at.dir, seen, &view);
     let edits = match outcome {
         Outcome::Brought { edits, .. } => edits,
-        Outcome::Committed { .. } => EditsOutcome::None,
+        Outcome::Committed { .. } | Outcome::Integrated { .. } => EditsOutcome::None,
     };
     Ok(Brought {
         view,
@@ -1470,6 +1470,11 @@ pub(super) fn recover(
             } => resolve_commit(at, bracket, &marker, &parent, &tree, &message),
             Intent::RestoreBackup { .. } => super::restore_backup::resolve(at, bracket, &marker),
             Intent::Carry(intent) => recover_carry(at, bracket, &marker, intent),
+            Intent::Replay { .. }
+            | Intent::Merge { .. }
+            | Intent::Copy { .. }
+            | Intent::Resume { .. }
+            | Intent::Restore { .. } => super::integrate::resolve(at, bracket, &marker),
         },
     }
 }
@@ -1498,7 +1503,7 @@ fn finished(
     let view = at.view()?;
     let edits = match outcome {
         Outcome::Brought { edits, .. } => Some(edits),
-        Outcome::Committed { .. } => None,
+        Outcome::Committed { .. } | Outcome::Integrated { .. } => None,
     };
     Ok(Recovered::Finished {
         effect: Effect::Many(Vec::new()),
@@ -1932,11 +1937,16 @@ enum StoredOutcome {
     Committed {
         id: CommitId,
     },
+    Integrated {
+        tip: CommitId,
+        map: Vec<(CommitId, Option<CommitId>)>,
+        complete: bool,
+    },
 }
 
 /// The outcome under an op key: a commit whose tree holds it and whose
 /// parent keeps the commit it names reachable.
-fn write_record(dir: &Path, key: &RecordKey, outcome: &Outcome) -> Result<(), VcsError> {
+pub(super) fn write_record(dir: &Path, key: &RecordKey, outcome: &Outcome) -> Result<(), VcsError> {
     let Some(name) = record_ref(key) else {
         return Ok(());
     };
@@ -1957,6 +1967,14 @@ fn write_record(dir: &Path, key: &RecordKey, outcome: &Outcome) -> Result<(), Vc
             stands_on.clone(),
         ),
         Outcome::Committed { id } => (StoredOutcome::Committed { id: id.clone() }, id.clone()),
+        Outcome::Integrated { tip, rewrites } => (
+            StoredOutcome::Integrated {
+                tip: tip.clone(),
+                map: rewrites.map.clone(),
+                complete: rewrites.complete,
+            },
+            tip.clone(),
+        ),
     };
     let json = serde_json::to_vec(&stored).expect("an outcome serializes");
     let blob = GitVcs::run_with_stdin(["hash-object", "-w", "--stdin"], dir, &json)?;
@@ -2037,6 +2055,7 @@ fn checkout_record(dir: &Path, id: crate::vcs::RecordId) -> Result<Option<OpReco
             .stop
             .as_ref()
             .map(super::checkout_record::StoredHold::hold),
+        vcs_stop: None,
     }))
 }
 
@@ -2069,11 +2088,16 @@ pub(super) fn record(store: &Path, key: &RecordKey) -> Result<Option<OpRecord>, 
             },
         },
         StoredOutcome::Committed { id } => Outcome::Committed { id },
+        StoredOutcome::Integrated { tip, map, complete } => Outcome::Integrated {
+            tip,
+            rewrites: crate::vcs::Rewrites { map, complete },
+        },
     };
     Ok(Some(OpRecord {
         key: key.clone(),
         done: Some(done),
         stop: None,
+        vcs_stop: None,
     }))
 }
 

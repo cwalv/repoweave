@@ -325,6 +325,18 @@ impl CheckoutOps for GitCheckout {
     ) -> Result<crate::vcs::RestoredBackup, VcsError> {
         super::restore_backup::restore_backup(self.at()?, seen, name, what)
     }
+
+    fn integrate(
+        &self,
+        seen: &CheckoutView,
+        how: crate::vcs::Integration,
+    ) -> Result<crate::vcs::Integrated, VcsError> {
+        super::integrate::integrate(self.at()?, seen, how)
+    }
+
+    fn resume(&self, seen: &CheckoutView) -> Result<crate::vcs::Resumed, VcsError> {
+        super::integrate::resume(self.at()?, seen)
+    }
 }
 
 /// One `GitStore` per store directory while any handle holds it, so every

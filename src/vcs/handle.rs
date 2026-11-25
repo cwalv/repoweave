@@ -248,6 +248,18 @@ pub trait CheckoutOps: Send + Sync + std::fmt::Debug {
         name: &BackupName,
         what: BackupRestore,
     ) -> Result<RestoredBackup, VcsError>;
+
+    /// Take `how` into the branch the checkout `seen` shows is on, under
+    /// the kill bracket. What it rewrote goes into the record under its key.
+    fn integrate(
+        &self,
+        seen: &CheckoutView,
+        how: crate::vcs::Integration,
+    ) -> Result<crate::vcs::Integrated, VcsError>;
+
+    /// Continue the stopped operation `seen` shows: the VCS's own, or a
+    /// carry's stop that waits on a hold.
+    fn resume(&self, seen: &CheckoutView) -> Result<crate::vcs::Resumed, VcsError>;
 }
 
 pub type Store = Arc<dyn StoreOps>;

@@ -88,6 +88,36 @@ pub(super) enum Intent {
         target: CommitId,
         whole: Option<WholeEnd>,
     },
+    Replay {
+        branch: RawRefName,
+        start: CommitId,
+        onto: CommitId,
+        from: CommitId,
+    },
+    Merge {
+        branch: RawRefName,
+        start: CommitId,
+        with: CommitId,
+    },
+    Copy {
+        branch: RawRefName,
+        start: CommitId,
+        commits: Vec<CommitId>,
+    },
+    /// Continuing the VCS's own operation an integration under `key`
+    /// stopped, which began at `start` on `branch`.
+    Resume {
+        branch: RawRefName,
+        start: CommitId,
+        kind: Operation,
+    },
+    /// Abort's write of one checkout back to its savepoint `to`; with
+    /// `cancel`, by the VCS's own cancel of the operation stopped there.
+    Restore {
+        branch: Option<RawRefName>,
+        to: CommitId,
+        cancel: bool,
+    },
     Carry(super::carry_plan::write::CarryIntent),
 }
 

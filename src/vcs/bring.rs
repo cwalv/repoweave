@@ -202,6 +202,7 @@ pub struct OpRecord {
     pub key: RecordKey,
     pub done: Option<Outcome>,
     pub stop: Option<Hold>,
+    pub vcs_stop: Option<super::VcsStop>,
 }
 
 /// What a finished write did.
@@ -214,6 +215,10 @@ pub enum Outcome {
     },
     Committed {
         id: CommitId,
+    },
+    Integrated {
+        tip: CommitId,
+        rewrites: super::Rewrites,
     },
 }
 

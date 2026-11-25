@@ -21,6 +21,7 @@ mod bring;
 mod handle;
 mod history;
 mod reach;
+mod integrate;
 mod store_view;
 #[cfg(test)]
 pub(crate) mod testing;
@@ -42,6 +43,7 @@ pub use reach::{
     held_by_no_remote, reached_by_no_branch, reached_by_remote, refs_unreachable_from,
     stray_commits, summaries, unpushed_on,
 };
+pub use integrate::{Integrated, Integration, Resumed, Rewrites, VcsStop};
 pub use store_view::{
     create_branch, destroy, retake_in_from, BranchFacts, BranchMove, Effect, Expect, Kept,
     MoveWarrant, Named, OtherKind, OtherRef, Publish, ReadStore, Registered, RemoteFacts,

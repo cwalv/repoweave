@@ -37,6 +37,7 @@ mod checkout_record;
 mod conflict_markers;
 mod handle;
 mod history;
+mod integrate;
 mod merge;
 mod pick;
 mod records;
