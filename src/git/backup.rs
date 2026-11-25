@@ -469,8 +469,9 @@ impl GitVcs {
             ["rev-parse", "--path-format=absolute", "--git-path", "index"],
             repo,
         )?;
-        let staged = match std::fs::copy(&real_index, index_path) {
-            Ok(_) => in_index(&["write-tree"]).ok(),
+        let staged = match super::scratch::copy_index(Path::new(&real_index), Path::new(index_path))
+        {
+            Ok(()) => in_index(&["write-tree"]).ok(),
             Err(_) => None,
         };
         if head.is_some() {
@@ -608,6 +609,23 @@ mod tests {
 
     fn listed(p: &Path) -> Vec<ListedBackup> {
         GitVcs.list_backups(p, RemoteTracking::Counted).unwrap()
+    }
+
+    #[test]
+    fn a_snapshot_before_any_commit_holds_an_edit_saved_in_the_second_its_entry_was_recorded() {
+        let tmp = crate::tempdir().unwrap();
+        let p = tmp.path();
+        git(p, &["init", "-b", "main"]);
+        std::fs::write(p.join("f"), "staged\n").unwrap();
+        git(p, &["add", "f"]);
+        crate::git::scratch::edit_within_the_second_its_entry_was_recorded(p, "f");
+
+        let snapshot = GitVcs::snapshot_working_tree(p).unwrap().unwrap();
+
+        assert_eq!(
+            git(p, &["rev-parse", &format!("{}:f", snapshot.id().as_str())]),
+            git(p, &["hash-object", "f"])
+        );
     }
 
     #[test]

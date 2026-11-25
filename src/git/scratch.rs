@@ -56,6 +56,21 @@ impl Scratch {
     }
 }
 
+/// Copy the index at `index` to `copy`, stamped with `index`'s own
+/// modification time. Git takes a file whose size and whole-second times match
+/// its entry as unchanged without reading it, unless the entry is no older
+/// than the index file; a copy stamped when it was made is newer than every
+/// entry, so a same-size edit saved in the second its entry was recorded would
+/// read as unchanged through it. Git replaces an index by rename, so the time
+/// read from the open file belongs to the bytes copied.
+pub(super) fn copy_index(index: &Path, copy: &Path) -> std::io::Result<()> {
+    let mut from = std::fs::File::open(index)?;
+    let written = from.metadata()?.modified()?;
+    let mut to = std::fs::File::create(copy)?;
+    std::io::copy(&mut from, &mut to)?;
+    to.set_modified(written)
+}
+
 fn is_owner_name(name: &str) -> bool {
     name.strip_prefix(PREFIX)
         .is_some_and(|pid| !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()))
@@ -124,6 +139,56 @@ fn remove_scratch(repo: &Path, dir: &Path, stem: &str) {
     }
 }
 
+/// Edit `path` in `checkout` as a save landing in the second git recorded its
+/// entry does: same size, same whole-second times, under an index no newer
+/// than the entry. Change time cannot be set, so the checkout stops trusting
+/// it, as git does where a filesystem does not keep one.
+#[cfg(test)]
+pub(super) fn edit_within_the_second_its_entry_was_recorded(checkout: &Path, path: &str) {
+    let git = |args: &[&str]| {
+        let out = super::git_command_in_test()
+            .args(args)
+            .current_dir(checkout)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    let one_second = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+    let stamp = |file: &Path| {
+        std::fs::File::options()
+            .write(true)
+            .open(file)
+            .unwrap()
+            .set_modified(one_second)
+            .unwrap()
+    };
+    let file = checkout.join(path);
+    let index = PathBuf::from(git(&[
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-path",
+        "index",
+    ]));
+    git(&["config", "core.trustctime", "false"]);
+    stamp(&file);
+    git(&["update-index", "--refresh"]);
+    stamp(&index);
+    let mut bytes = std::fs::read(&file).unwrap();
+    bytes[0] = if bytes[0] == b'#' { b'%' } else { b'#' };
+    std::fs::write(&file, bytes).unwrap();
+    stamp(&file);
+    assert_eq!(
+        git(&["diff-files", "--name-only"]),
+        path,
+        "git itself reads the edit"
+    );
+    assert_eq!(
+        std::fs::metadata(&index).unwrap().modified().unwrap(),
+        one_second
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -176,6 +241,38 @@ mod tests {
         assert!(!git_dir
             .join(format!("{PREFIX}{}", std::process::id()))
             .exists());
+    }
+
+    #[test]
+    fn a_copy_of_an_index_keeps_the_time_the_index_was_written() {
+        let tmp = repo();
+        let index = tmp.path().join(".git/index");
+        std::fs::write(tmp.path().join("f"), "1").unwrap();
+        let status = std::process::Command::new("git")
+            .args(["add", "f"])
+            .current_dir(tmp.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let long_ago = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+        std::fs::File::options()
+            .write(true)
+            .open(&index)
+            .unwrap()
+            .set_modified(long_ago)
+            .unwrap();
+        let copy = tmp.path().join(".git/copy");
+
+        copy_index(&index, &copy).unwrap();
+
+        assert_eq!(
+            std::fs::read(&copy).unwrap(),
+            std::fs::read(&index).unwrap()
+        );
+        assert_eq!(
+            std::fs::metadata(&copy).unwrap().modified().unwrap(),
+            long_ago
+        );
     }
 
     #[test]

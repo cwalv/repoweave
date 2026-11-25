@@ -1369,7 +1369,7 @@ fn refresh_paths_if_left(
             repo,
         )?);
         let files_index = scratch.path("files");
-        std::fs::copy(&own, &files_index).map_err(|e| VcsError::Io {
+        scratch::copy_index(&own, Path::new(&files_index)).map_err(|e| VcsError::Io {
             ctx: format!(
                 "failed to copy the index {} to {files_index}",
                 own.display()

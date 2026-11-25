@@ -834,8 +834,8 @@ impl<'a> Private<'a> {
     fn copy_of_index(&self, name: &str) -> Result<String, VcsError> {
         let index = git_path(self.checkout, "index")?;
         let copy = self.scratch.path(name);
-        match std::fs::copy(&index, &copy) {
-            Ok(_) => {}
+        match super::scratch::copy_index(&index, Path::new(&copy)) {
+            Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => {
                 return Err(VcsError::Io {
@@ -1978,6 +1978,26 @@ mod tests {
 
         assert!(!is_planned(&planned, "f2"));
         assert_eq!(path(&planned, "f1").conflict, Some(ConflictKind::Content));
+    }
+
+    #[test]
+    fn an_edit_saved_in_the_second_its_entry_was_recorded_is_planned() {
+        let fx = fixture(BASE);
+        fx.move_branch(&[MOVED]);
+        crate::git::scratch::edit_within_the_second_its_entry_was_recorded(&fx.c, "f1");
+
+        let planned = fx.plan();
+
+        assert_eq!(path(&planned, "f1").conflict, Some(ConflictKind::Content));
+        let edit = Entry {
+            mode: "100644".to_owned(),
+            oid: git(&fx.c, &["hash-object", "f1"]),
+        };
+        assert_eq!(fx.entry(&planned.plan.work_snapshot, "f1"), edit);
+        assert_eq!(
+            tree_listing(&fx.c, &planned.working_copy).unwrap()["f1"],
+            edit
+        );
     }
 
     #[test]
