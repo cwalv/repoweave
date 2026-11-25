@@ -8347,7 +8347,11 @@ fn report_target_ahead(ctx: &OpContext<'_>) -> anyhow::Result<()> {
         .dest_project_dir
         .as_ref()
         .unwrap_or(&ctx.cwd_project_dir);
-    let url_remote = vcs.project_url_remote(dir).ok().flatten();
+    let url_remote = vcs
+        .store_view(dir)
+        .map(|view| view.project_url_remote())
+        .ok()
+        .flatten();
     let Ok((standing, _)) = crate::push_branch::standing_of_branch(
         vcs,
         dir,

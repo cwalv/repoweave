@@ -106,7 +106,10 @@ fn published(vcs: &dyn Vcs, project_dir: &Path) -> Option<BTreeMap<String, RepoE
     else {
         return None;
     };
-    let url_remote = vcs.project_url_remote(project_dir).ok()?;
+    let url_remote = vcs
+        .store_view(project_dir)
+        .map(|view| view.project_url_remote())
+        .ok()?;
     let target = vcs.push_target(&attached, url_remote.as_ref()).ok()??;
     let tip = vcs.push_branch(&attached, &target).ok()??;
     let text = vcs

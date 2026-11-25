@@ -7,11 +7,11 @@ use crate::path_spelling::printed_path;
 use crate::vcs::{
     BackupSource, BranchFacts, BranchMove, CommitId, DestroyProof, Effect, Expect, Kept,
     MoveWarrant, Named, On, OtherKind, OtherRef, Publish, RawRefName, Registered, RemoteFacts,
-    RemoteHandle, RemoteTracking, Replace, SavepointDrop, SavepointEntry, SavepointFiling, Site,
-    StoreId, StoreView, Upstream, VcsError,
+    RemoteHandle, RemoteRoles, RemoteTracking, Replace, SavepointDrop, SavepointEntry,
+    SavepointFiling, Site, StoreId, StoreView, Unclaimed, Upstream, VcsError,
 };
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const REMOTE_TRACKING_ROOT: &str = "refs/remotes/";
 
@@ -27,6 +27,8 @@ struct Settings {
     branches: BTreeMap<String, BranchSettings>,
     remotes: BTreeMap<String, Vec<String>>,
     push_default: Option<String>,
+    default_remote: Option<String>,
+    url_remote: Option<String>,
 }
 
 impl GitVcs {
@@ -85,6 +87,10 @@ impl GitVcs {
                         publishes_to: own
                             .and_then(|b| b.push_remote.clone())
                             .or_else(|| settings.push_default.clone())
+                            .or_else(|| {
+                                own.filter(|b| b.merge.is_none())
+                                    .and_then(|b| b.remote.clone())
+                            })
                             .filter(|name| name != ".")
                             .map(RemoteHandle::new),
                     },
@@ -112,20 +118,35 @@ impl GitVcs {
             } else if let Some(below) = refname.strip_prefix(&savepoint_prefix) {
                 match savepoint_entry(below, tip.clone()) {
                     Some((key, entry)) => kept.savepoints.entry(key).or_default().push(entry),
-                    None => {
-                        kept.unclaimed.insert(refname.to_owned(), tip);
-                    }
+                    None => kept.unclaimed.push(Unclaimed {
+                        spelled: refname.to_owned(),
+                        tip: Some(tip),
+                    }),
                 }
             } else {
-                kept.unclaimed.insert(refname.to_owned(), tip);
+                kept.unclaimed.push(Unclaimed {
+                    spelled: refname.to_owned(),
+                    tip: Some(tip),
+                });
             }
         }
+        Self::commits_only(run_in, &mut kept.unclaimed)?;
+        let configured = |name: &Option<String>| {
+            name.as_ref()
+                .filter(|name| settings.remotes.contains_key(*name))
+                .map(RemoteHandle::new)
+        };
+        let roles = RemoteRoles {
+            new_branches_from: configured(&settings.default_remote),
+            url_remote: configured(&settings.url_remote),
+        };
         Ok(StoreView {
             branches,
             remotes,
             checkouts: Self::registered(run_in)?,
             kept,
             others: Self::others(run_in, unclassified)?,
+            roles,
         })
     }
 
@@ -185,7 +206,12 @@ impl GitVcs {
     fn settings(run_in: &Path) -> Result<Settings, VcsError> {
         let mut settings = Settings::default();
         let Some(listing) = Self::run_or_absent(
-            ["config", "-z", "--get-regexp", r"^(branch|remote)\."],
+            [
+                "config",
+                "-z",
+                "--get-regexp",
+                r"^(branch\.|remote\.|checkout\.defaultremote$|rwv\.url-remote$)",
+            ],
             run_in,
             Absent::ConfigKey,
         )?
@@ -194,9 +220,20 @@ impl GitVcs {
         };
         for record in listing.split_terminator('\0') {
             let (key, value) = record.split_once('\n').unwrap_or((record, ""));
-            if key == "remote.pushdefault" {
-                settings.push_default = Some(value.to_owned());
-                continue;
+            match key {
+                "remote.pushdefault" => {
+                    settings.push_default = Some(value.to_owned());
+                    continue;
+                }
+                "checkout.defaultremote" => {
+                    settings.default_remote = Some(value.to_owned());
+                    continue;
+                }
+                "rwv.url-remote" => {
+                    settings.url_remote = Some(value.to_owned());
+                    continue;
+                }
+                _ => {}
             }
             let Some((section, rest)) = key.split_once('.') else {
                 continue;
@@ -224,6 +261,46 @@ impl GitVcs {
             }
         }
         Ok(settings)
+    }
+
+    /// Clear the tip of each unclaimed reference that names no commit the
+    /// store holds.
+    fn commits_only(run_in: &Path, unclaimed: &mut [Unclaimed]) -> Result<(), VcsError> {
+        if unclaimed.is_empty() {
+            return Ok(());
+        }
+        let asked: String = unclaimed
+            .iter()
+            .filter_map(|u| u.tip.as_ref())
+            .map(|tip| format!("{tip}\n"))
+            .collect();
+        let answer = Self::run_with_stdin(
+            ["cat-file", "--batch-check=%(objectname) %(objecttype)"],
+            run_in,
+            asked.as_bytes(),
+        )?;
+        let commits: Vec<&str> = answer
+            .lines()
+            .filter_map(|line| line.strip_suffix(" commit"))
+            .collect();
+        for u in unclaimed {
+            if u.tip
+                .as_ref()
+                .is_some_and(|tip| !commits.contains(&tip.as_str()))
+            {
+                u.tip = None;
+            }
+        }
+        Ok(())
+    }
+
+    /// Every standing checkout that holds `branch`.
+    pub(super) fn holders(run_in: &Path, branch: &RawRefName) -> Result<Vec<PathBuf>, VcsError> {
+        Ok(Self::registered(run_in)?
+            .into_iter()
+            .filter(|reg| !reg.gone && reg.holds.as_ref() == Some(branch))
+            .map(|reg| reg.dir)
+            .collect())
     }
 
     fn registered(run_in: &Path) -> Result<Vec<Registered>, VcsError> {
@@ -259,9 +336,8 @@ impl GitVcs {
                 continue;
             };
             if n == 0 && git_dir_link(&dir).is_none() {
-                match separate_home(&dir, run_in) {
-                    Some(home) => dir = home,
-                    None => continue,
+                if let Some(home) = separate_home(&dir, run_in) {
+                    dir = home;
                 }
             }
             if holds.is_none() && !gone {
@@ -331,7 +407,7 @@ impl GitVcs {
             }
         };
         if from.is_some() {
-            if let Some(holder) = GitVcs.checkouts_of_branch(run_in, &branch)?.first() {
+            if let Some(holder) = GitVcs::holders(run_in, &branch)?.first() {
                 return Err(refused(format!(
                     "branch '{}' is checked out at {}",
                     branch,
@@ -433,30 +509,62 @@ impl GitVcs {
 
 impl GitVcs {
     pub(super) fn file_savepoints(
+        store: &StoreId,
         run_in: &Path,
         key: &SavepointKey,
         filing: &[SavepointFiling],
     ) -> Result<Effect, VcsError> {
         let filed = Self::savepoints_under(run_in, key)?;
+        let refused = |stderr: String| VcsError::CommandFailed {
+            args: vec!["update-ref".to_owned(), "--stdin".to_owned()],
+            repo: run_in.to_path_buf(),
+            stderr,
+        };
         let mut transaction = String::new();
         for filing in filing {
             match filing {
                 SavepointFiling::Checkout { dir } => {
+                    if handle::open_store(dir)?.id() != store {
+                        return Err(refused(format!(
+                            "{} is not a checkout of this store",
+                            dir.display()
+                        )));
+                    }
                     let view = crate::vcs::read_view(&GitVcs, dir)?;
                     let head = view.head(dir)?;
                     let saved = match view.on {
-                        On::Branch { name, tip: Some(_) } => SavedCheckout::On(name),
+                        On::Branch { name, tip: Some(_) } => {
+                            transaction +=
+                                &format!("verify {} {}\n", local_branch(name.as_str()), head.id());
+                            SavedCheckout::On(name)
+                        }
                         On::Detached { .. } | On::Branch { tip: None, .. } => {
                             SavedCheckout::Detached
                         }
                     };
+                    let name = saved.ref_name(key);
+                    let mut old = "0".repeat(head.id().as_str().len());
                     for before in filed
                         .iter()
                         .filter(|f| matches!(f.saved, Saved::Checkout(_)))
                     {
+                        if before.ref_name == name {
+                            old = before.at.to_string();
+                            continue;
+                        }
+                        let nested = |a: &str, b: &str| {
+                            a.strip_prefix(b).is_some_and(|rest| rest.starts_with('/'))
+                        };
+                        if nested(&name, &before.ref_name) || nested(&before.ref_name, &name) {
+                            return Err(refused(format!(
+                                "the checkout's savepoint {} would replace {}, and one name \
+                                 nests inside the other; drop the savepoints under {key} first",
+                                name, before.ref_name
+                            )));
+                        }
                         transaction += &format!("delete {} {}\n", before.ref_name, before.at);
                     }
-                    transaction += &format!("update {} {}\n", saved.ref_name(key), head.id());
+                    transaction += &format!("update {name} {} {old}\n", head.id());
                 }
                 SavepointFiling::Branch { name, tip } => {
                     transaction += &format!("verify {} {tip}\n", local_branch(name.as_str()));
@@ -537,7 +645,6 @@ impl GitVcs {
                     on: None,
                     tip: f.at,
                 },
-                Saved::Checkout(SavedCheckout::Unnamed) => SavepointEntry::Unnamed { tip: f.at },
                 Saved::Ref(name) => SavepointEntry::Branch { name, tip: f.at },
             })
             .collect())
@@ -545,6 +652,51 @@ impl GitVcs {
 }
 
 impl GitVcs {
+    pub(super) fn drop_unclaimed(run_in: &Path, unclaimed: &Unclaimed) -> Result<Effect, VcsError> {
+        let refused = |stderr: String| VcsError::CommandFailed {
+            args: vec![
+                "update-ref".to_owned(),
+                "-d".to_owned(),
+                unclaimed.spelled.clone(),
+            ],
+            repo: run_in.to_path_buf(),
+            stderr,
+        };
+        if !unclaimed
+            .spelled
+            .starts_with(&format!("{}/", super::rwv_ref::ROOT))
+        {
+            return Err(refused(format!(
+                "{} is outside rwv's namespace",
+                unclaimed.spelled
+            )));
+        }
+        let Some(tip) = &unclaimed.tip else {
+            return Err(refused(format!(
+                "{} names no commit, so no backup can keep what it holds",
+                unclaimed.spelled
+            )));
+        };
+        let mut effects = Vec::new();
+        let at = tip.clone().into();
+        if !Self::commits_reached_by_no_branch(
+            &Self::work_dir_for_store(run_in),
+            &at,
+            RemoteTracking::Counted,
+        )?
+        .is_empty()
+        {
+            let entry = Self::write_backup_ref(run_in, &BackupSource::DetachedHead, &at, None)?;
+            effects.push(Effect::Backup { entry, kept: true });
+        }
+        Self::run(
+            ["update-ref", "-d", &unclaimed.spelled, tip.as_str()],
+            run_in,
+        )?;
+        effects.push(Effect::UnclaimedDropped(unclaimed.spelled.clone()));
+        Ok(Effect::Many(effects))
+    }
+
     fn delete_local(
         store: &StoreId,
         run_in: &Path,
@@ -564,7 +716,7 @@ impl GitVcs {
                 proof.describe()
             )));
         }
-        if let Some(holder) = GitVcs.checkouts_of_branch(run_in, &branch)?.first() {
+        if let Some(holder) = GitVcs::holders(run_in, &branch)?.first() {
             return Err(refused(format!(
                 "branch '{branch}' is checked out at {}",
                 holder.display()
@@ -585,7 +737,7 @@ impl GitVcs {
     }
 
     pub(super) fn push(store: &StoreId, run_in: &Path, p: Publish) -> Result<Effect, VcsError> {
-        let (remote, branch, lease, refspec, now) = match &p {
+        let (remote, branch, lease, refspec) = match &p {
             Publish::Tip { remote, r, replace } => {
                 let branch = local_branch(r.name().as_str());
                 let lease = match replace {
@@ -596,13 +748,7 @@ impl GitVcs {
                     )),
                 };
                 let refspec = format!("{}:{branch}", r.commit().id().as_str());
-                (
-                    remote,
-                    r.name(),
-                    lease,
-                    refspec,
-                    Some(r.commit().id().clone()),
-                )
+                (remote, r.name(), lease, refspec)
             }
             Publish::Gone(proof) => {
                 let Site::Remote(remote) = proof.site() else {
@@ -624,13 +770,7 @@ impl GitVcs {
                 }
                 let branch = local_branch(proof.branch().as_str());
                 let lease = format!("--force-with-lease={branch}:{}", proof.tip().id());
-                (
-                    remote,
-                    proof.branch(),
-                    Some(lease),
-                    format!(":{branch}"),
-                    None,
-                )
+                (remote, proof.branch(), Some(lease), format!(":{branch}"))
             }
         };
         let mut args: Vec<&str> = vec!["push"];
@@ -638,9 +778,10 @@ impl GitVcs {
         args.push(remote.name());
         args.push(&refspec);
         Self::run(&args, run_in)?;
+        let copy = Self::ref_tip(run_in, &super::remote_tracking(remote, branch.as_str()))?;
         Ok(Effect::Copies {
             remote: remote.clone(),
-            copies: BTreeMap::from([(branch.clone(), now)]),
+            copies: BTreeMap::from([(branch.clone(), copy.map(|tip| tip.id().clone()))]),
         })
     }
 }
@@ -682,17 +823,14 @@ pub(super) fn split_remote<'a>(
 }
 
 fn savepoint_entry(below: &str, tip: CommitId) -> Option<(SavepointKey, SavepointEntry)> {
-    let (key, saved) = match below.split_once('/') {
-        Some((key, rest)) => (key, Saved::parse(rest)?),
-        None => (below, Saved::Checkout(SavedCheckout::Unnamed)),
-    };
+    let (key, rest) = below.split_once('/')?;
+    let saved = Saved::parse(rest)?;
     let entry = match saved {
         Saved::Checkout(SavedCheckout::On(branch)) => SavepointEntry::Checkout {
             on: Some(branch),
             tip,
         },
         Saved::Checkout(SavedCheckout::Detached) => SavepointEntry::Checkout { on: None, tip },
-        Saved::Checkout(SavedCheckout::Unnamed) => SavepointEntry::Unnamed { tip },
         Saved::Ref(name) => SavepointEntry::Branch { name, tip },
     };
     Some((key.parse().ok()?, entry))
@@ -700,7 +838,8 @@ fn savepoint_entry(below: &str, tip: CommitId) -> Option<(SavepointKey, Savepoin
 
 /// git names a store kept apart from its home (`init --separate-git-dir`) as
 /// its own main worktree, wherever it runs; only a checkout whose `.git` names
-/// that store can say it is the home.
+/// that store can say it is the home. Read from any other checkout, the home
+/// is listed at the store's directory, still holding its branch.
 fn separate_home(store: &Path, run_in: &Path) -> Option<std::path::PathBuf> {
     let Some(GitDirLink::Linked(named)) = git_dir_link(run_in) else {
         return None;
@@ -733,7 +872,6 @@ mod tests {
     use super::*;
     use crate::path_spelling::CanonicalPath;
     use crate::vcs::{BackupMark, BackupSource, SavepointDrop, SavepointFiling};
-    use std::path::PathBuf;
     use std::process::Command;
 
     fn git(dir: &Path, args: &[&str]) -> String {
@@ -935,6 +1073,49 @@ mod tests {
     }
 
     #[test]
+    fn a_separate_git_dir_home_read_from_a_linked_checkout_still_holds_its_branch() {
+        let tmp = crate::tempdir().unwrap();
+        let store_dir = tmp.path().join("store.git");
+        let home = tmp.path().join("home");
+        git(
+            tmp.path(),
+            &[
+                "init",
+                "-q",
+                "--initial-branch=main",
+                &format!("--separate-git-dir={}", store_dir.display()),
+                home.to_str().unwrap(),
+            ],
+        );
+        git(&home, &["commit", "-q", "--allow-empty", "-m", "a"]);
+        git(&home, &["commit", "-q", "--allow-empty", "-m", "b"]);
+        let b = id(&git(&home, &["rev-parse", "HEAD"]));
+        let a = id(&git(&home, &["rev-parse", "HEAD~"]));
+        git(&home, &["reset", "-q", "--hard", a.as_str()]);
+        let linked = tmp.path().join("linked");
+        git(
+            &home,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "side",
+                linked.to_str().unwrap(),
+            ],
+        );
+
+        let view = GitVcs::store_view(&linked).unwrap();
+
+        assert_eq!(view.holders(&name("main")).len(), 1, "{view:?}");
+        assert!(view.checkouts.iter().any(|reg| reg.home));
+        let err = store(&linked)
+            .move_branch(mv("main", Expect::Tip(a), &b, MoveWarrant::FastForward))
+            .unwrap_err();
+        assert!(format!("{err}").contains("checked out"), "{err}");
+    }
+
+    #[test]
     fn a_view_reads_savepoints_by_key_backups_by_name_and_refs_rwv_did_not_file() {
         let tmp = crate::tempdir().unwrap();
         let main = tmp.path().join("main");
@@ -958,6 +1139,12 @@ mod tests {
             &["update-ref", "refs/rwv/backup/main/rebased-0123", &a],
         );
         git(&main, &["update-ref", "refs/rwv/pre-abort/x", &a]);
+        git(
+            &main,
+            &["update-ref", "refs/rwv/pre-op/20261125T000000Z-fedcba", &a],
+        );
+        let tree = git(&main, &["rev-parse", "HEAD^{tree}"]);
+        git(&main, &["update-ref", "refs/rwv/pre-op/tree", &tree]);
         git(
             &main,
             &["update-ref", "refs/rwv/pre-op/not.a.key/checkout/main", &a],
@@ -991,10 +1178,16 @@ mod tests {
         assert_eq!(backup.source, BackupSource::Branch(name("main")));
         assert_eq!(backup.name.as_str(), "main/rebased-0123");
         assert_eq!(
-            view.kept.unclaimed.keys().collect::<Vec<_>>(),
+            view.kept
+                .unclaimed
+                .iter()
+                .map(|u| (u.spelled.as_str(), u.tip.as_ref()))
+                .collect::<Vec<_>>(),
             [
-                "refs/rwv/pre-abort/x",
-                "refs/rwv/pre-op/not.a.key/checkout/main"
+                ("refs/rwv/pre-abort/x", Some(&a)),
+                ("refs/rwv/pre-op/20261125T000000Z-fedcba", Some(&a)),
+                ("refs/rwv/pre-op/not.a.key/checkout/main", Some(&a)),
+                ("refs/rwv/pre-op/tree", None),
             ]
         );
     }
@@ -1218,6 +1411,106 @@ mod tests {
         assert_eq!(view, GitVcs::store_view(&clone).unwrap());
     }
 
+    #[test]
+    fn an_unclaimed_ref_is_dropped_only_at_its_read_tip_keeping_what_only_it_reaches() {
+        let (_tmp, main, a, _b) = store_with(&[]);
+        git(&main, &["commit", "-q", "--allow-empty", "-m", "c"]);
+        let c = id(&git(&main, &["rev-parse", "HEAD"]));
+        git(&main, &["reset", "-q", "--hard", a.as_str()]);
+        git(&main, &["update-ref", "refs/rwv/pre-op/stray", c.as_str()]);
+        let mut view = GitVcs::store_view(&main).unwrap();
+        let stray = view.kept.unclaimed[0].clone();
+        assert_eq!(stray.tip.as_ref(), Some(&c));
+
+        git(&main, &["update-ref", "refs/rwv/pre-op/stray", a.as_str()]);
+        assert!(store(&main).drop_unclaimed(&stray).is_err());
+        git(&main, &["update-ref", "refs/rwv/pre-op/stray", c.as_str()]);
+
+        let dropped = store(&main).drop_unclaimed(&stray).unwrap();
+        view.apply(&dropped);
+        let now = GitVcs::store_view(&main).unwrap();
+        assert_eq!(view, now);
+        assert_eq!(now.kept.unclaimed, []);
+        assert_eq!(
+            now.kept
+                .backups
+                .iter()
+                .map(|k| k.tip.id())
+                .collect::<Vec<_>>(),
+            [&c]
+        );
+    }
+
+    #[test]
+    fn a_push_says_what_the_store_s_copy_became_after_it() {
+        let (tmp, upstream, a, b) = store_with(&["side"]);
+        let clone = tmp.path().join("clone");
+        git(
+            tmp.path(),
+            &[
+                "clone",
+                "-q",
+                upstream.to_str().unwrap(),
+                clone.to_str().unwrap(),
+            ],
+        );
+        git(&clone, &["branch", "-q", "out", b.as_str()]);
+        let origin = RemoteHandle::new("origin");
+        let mut view = GitVcs::store_view(&clone).unwrap();
+        let out = crate::vcs::PublishRef::judged(
+            &crate::vcs::LocalRefName::of_branch(&name("out")),
+            b.clone().into(),
+        );
+        let pushed = store(&clone)
+            .push(crate::vcs::Publish::Tip {
+                remote: origin.clone(),
+                r: out,
+                replace: Replace::FastForwardOnly,
+            })
+            .unwrap();
+        view.apply(&pushed);
+        assert_eq!(view, GitVcs::store_view(&clone).unwrap());
+        assert_eq!(view.copy(&origin, &name("out")), Some(&b));
+
+        let proof = crate::vcs::DestroyProof::landed(
+            &GitVcs,
+            &clone,
+            Site::Remote(origin.clone()),
+            &name("side"),
+            &[a.clone().into()],
+        )
+        .unwrap()
+        .unwrap();
+        let gone = store(&clone)
+            .push(crate::vcs::Publish::Gone(proof))
+            .unwrap();
+        view.apply(&gone);
+        assert_eq!(view, GitVcs::store_view(&clone).unwrap());
+        assert_eq!(view.copy(&origin, &name("side")), None);
+
+        git(&clone, &["config", "--unset-all", "remote.origin.fetch"]);
+        git(&clone, &["branch", "-q", "unseen", a.as_str()]);
+        let mut view = GitVcs::store_view(&clone).unwrap();
+        let unseen = crate::vcs::PublishRef::judged(
+            &crate::vcs::LocalRefName::of_branch(&name("unseen")),
+            a.clone().into(),
+        );
+        let pushed = store(&clone)
+            .push(crate::vcs::Publish::Tip {
+                remote: origin.clone(),
+                r: unseen,
+                replace: Replace::FastForwardOnly,
+            })
+            .unwrap();
+        view.apply(&pushed);
+        assert_eq!(
+            view.copy(&origin, &name("unseen")),
+            None,
+            "no fetch refspec tracks it"
+        );
+        assert_eq!(view, GitVcs::store_view(&clone).unwrap());
+    }
+
     fn op_key(op: &str) -> SavepointKey {
         SavepointKey::Op(op.parse().unwrap())
     }
@@ -1258,7 +1551,9 @@ mod tests {
             }
         );
         git(&main, &["switch", "-q", "--detach", a.as_str()]);
-        store(&main).file_savepoints(&key, &[checkout]).unwrap();
+        store(&main)
+            .file_savepoints(&key, std::slice::from_ref(&checkout))
+            .unwrap();
         let view = GitVcs::store_view(&main).unwrap();
         assert_eq!(
             view.kept.savepoints[&key],
@@ -1272,6 +1567,50 @@ mod tests {
                     tip: a.clone(),
                 },
             ]
+        );
+        git(&main, &["switch", "-q", "main"]);
+        store(&main)
+            .file_savepoints(&key, std::slice::from_ref(&checkout))
+            .unwrap();
+        git(&main, &["commit", "-q", "--allow-empty", "-m", "c"]);
+        let c = id(&git(&main, &["rev-parse", "HEAD"]));
+        store(&main)
+            .file_savepoints(&key, std::slice::from_ref(&checkout))
+            .unwrap();
+        assert_eq!(
+            GitVcs::store_view(&main).unwrap().saved_checkout(&key),
+            Some((Some(&name("main")), &c)),
+            "a re-file on the same branch replaces the savepoint in place"
+        );
+        git(&main, &["switch", "-q", "-c", "x"]);
+        store(&main)
+            .file_savepoints(&key, std::slice::from_ref(&checkout))
+            .unwrap();
+        git(&main, &["switch", "-q", "main"]);
+        git(&main, &["branch", "-q", "-D", "x"]);
+        git(&main, &["switch", "-q", "-c", "x/nested"]);
+        let err = store(&main).file_savepoints(&key, &[checkout]).unwrap_err();
+        assert!(format!("{err}").contains("nests"), "{err}");
+        assert_eq!(
+            GitVcs::store_view(&main).unwrap().saved_checkout(&key),
+            Some((Some(&name("x")), &c))
+        );
+    }
+
+    #[test]
+    fn a_checkout_s_filing_refuses_a_checkout_of_another_store() {
+        let (_tmp, main, _a, _b) = store_with(&[]);
+        let (_other_tmp, other, _, _) = store_with(&[]);
+        let err = store(&main)
+            .file_savepoints(&op_key("op-1"), &[SavepointFiling::Checkout { dir: other }])
+            .unwrap_err();
+        assert!(
+            format!("{err}").contains("not a checkout of this store"),
+            "{err}"
+        );
+        assert_eq!(
+            GitVcs::store_view(&main).unwrap().kept.savepoints,
+            BTreeMap::new()
         );
     }
 

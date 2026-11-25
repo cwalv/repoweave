@@ -20,6 +20,7 @@ use crate::refusal::RefusalKind;
 use crate::selector::RepoFilter;
 use crate::skipped::SkippedEffect;
 use crate::update::{update_members, MemberOutcomeOutput};
+use crate::vcs::ReadStore;
 use crate::vcs::{
     project_vcs, vcs_for, AttachedRef, HeadAttachment, Range, RawRefName, ResolvedRevisionId,
     Spelled, Vcs,
@@ -426,7 +427,11 @@ fn take_in_project_branch(
                 .checkout(&dir)
                 .bind("<repo>", &path)
                 .subject(format!("{ahead} ahead, {behind} behind"));
-            let url_remote = vcs.project_url_remote(&dir).ok().flatten();
+            let url_remote = vcs
+                .store_view(&dir)
+                .map(|view| view.project_url_remote())
+                .ok()
+                .flatten();
             if !crate::push_branch::upstream_is_push_branch(
                 vcs.as_ref(),
                 &dir,

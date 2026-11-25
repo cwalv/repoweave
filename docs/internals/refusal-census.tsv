@@ -323,6 +323,7 @@ src/sync.rs	target moved mid-operation	tests/sync/crash_matrix_test.rs	2
 src/sync.rs	unreadable-op-lease	-	1
 src/sync.rs	unreadable-status	-	2
 src/sync.rs	untracked-collision	-	1
+src/update.rs	(untokened:environment-passthrough)	-	1
 src/update.rs	partial-run-aborted	tests/docs/refusal_arrival_test.rs	3
 src/update_remote.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	3
 src/update_remote.rs	partial-run-aborted	tests/docs/refusal_arrival_test.rs	2

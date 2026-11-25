@@ -1405,19 +1405,23 @@ fn make_pin_local(
             )));
         }
     };
-    let fetched = crate::fetch_claim::FetchClaim::hold(vcs, store, |claim| {
-        claim.fetch_pruning(
-            vcs,
-            store,
-            Some(std::slice::from_ref(&url_remote)),
-            crate::vcs::Superseded::Forgotten,
-        )
-    });
-    if let Err(e) = fetched {
-        return MemberStep::Failed(e.context(format!(
+    let failed = |cause: anyhow::Error| {
+        MemberStep::Failed(cause.context(format!(
             "{}: failed to fetch {url_remote} into the canonical clone",
             repo_path.as_str(),
-        )));
+        )))
+    };
+    match crate::fetch::pruning_fetch_of(vcs, store, std::slice::from_ref(&url_remote)) {
+        Err(e) => return failed(e),
+        Ok(fetched) => {
+            if let Some(unconfirmed) = fetched.unconfirmed.first() {
+                return failed(crate::untokened!(
+                    EnvironmentPassthrough,
+                    "{}",
+                    unconfirmed.cause
+                ));
+            }
+        }
     }
     let found = resolve_pin(vcs, store, pin).and_then(|found| {
         found.ok_or_else(|| VcsError::RevisionNotFound {

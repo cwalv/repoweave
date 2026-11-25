@@ -204,7 +204,7 @@ fn resolve_pin_target(
     let Ok(tracking) = crate::vcs::TrackingRef::parse(crate::vcs::RawRefName::new(rev)) else {
         return Ok(None);
     };
-    let Some(remote) = vcs.project_url_remote(dir)? else {
+    let Some(remote) = vcs.store_view(dir).map(|view| view.project_url_remote())? else {
         return Ok(None);
     };
     let branch = crate::vcs::RawRefName::new(tracking.on_remote().branch());

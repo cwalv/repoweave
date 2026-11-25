@@ -409,3 +409,19 @@ fn update_in_a_workweave_with_no_lock_writes_none() {
          workweave's worktrees"
     );
 }
+
+#[test]
+fn a_fetch_that_fails_is_reported_as_the_fetch_not_as_a_pin_the_remote_lacks() {
+    let tmp = common::tempdir().unwrap();
+    let (weave, seat) = make_weave(tmp.path());
+    add_a_member_pinned_past_its_canonical_clone(&weave, &seat);
+    let upstream = weave.tmp.join("upstream-late.git");
+    std::fs::rename(&upstream, weave.tmp.join("moved-away.git")).unwrap();
+
+    let updated = update_in(&seat);
+
+    let said = describe(&updated);
+    assert!(!updated.status.success(), "{said}");
+    assert!(said.contains("failed to fetch"), "{said}");
+    assert!(!said.contains("either"), "{said}");
+}

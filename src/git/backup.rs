@@ -128,7 +128,8 @@ impl GitVcs {
             let refname = backup_ref(&name);
             match Self::ref_tip(&repo, &refname)? {
                 None => {
-                    Self::run(["update-ref", &refname, full], &repo)?;
+                    let absent = "0".repeat(full.len());
+                    Self::run(["update-ref", &refname, full, &absent], &repo)?;
                     return Ok(Backup {
                         name,
                         tip: tip.clone(),

@@ -539,7 +539,9 @@ pub(crate) fn find_e(
                 let Some(url_remote) = url_remote else {
                     return Ok(None);
                 };
-                let home = vcs.home_remote(dir, &url_remote)?;
+                let home = vcs
+                    .store_view(dir)
+                    .map(|view| view.home_remote(&url_remote))?;
                 Ok(several.iter().find(|copy| copy.remote == home).cloned())
             }
         }

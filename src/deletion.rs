@@ -351,7 +351,10 @@ impl<'a> Rule<'a> {
             names_in_target: vec![RawRefName::new(request.target.as_str())],
         }];
         let project_repo = &repos[0];
-        let url_remote = project_repo.vcs.project_url_remote(&project_repo.dir)?;
+        let url_remote = project_repo
+            .vcs
+            .store_view(&project_repo.dir)
+            .map(|view| view.project_url_remote())?;
         repos[0].url_remote = url_remote;
 
         let home = repos[0].url_remote.clone();

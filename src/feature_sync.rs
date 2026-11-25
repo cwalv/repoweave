@@ -691,7 +691,11 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
     let dir = &sync.dir;
     let label = sync.label();
     let mut report = Report::default();
-    let url_remote = vcs.project_url_remote(dir).ok().flatten();
+    let url_remote = vcs
+        .store_view(dir)
+        .map(|view| view.project_url_remote())
+        .ok()
+        .flatten();
     let source_branch = RawRefName::new(sync.source_name());
     let source = match newer(vcs, dir, &source_branch, url_remote.as_ref())? {
         Ok(Some(tip)) => tip.id().clone(),
@@ -2701,7 +2705,11 @@ pub(crate) fn reset_offer(
     else {
         return None;
     };
-    let url_remote = vcs.project_url_remote(&dir).ok().flatten();
+    let url_remote = vcs
+        .store_view(&dir)
+        .map(|view| view.project_url_remote())
+        .ok()
+        .flatten();
     let tip = newer(
         vcs.as_ref(),
         &dir,
@@ -2774,7 +2782,11 @@ pub(crate) fn feature_lineage(
     else {
         return Ok(None);
     };
-    let url_remote = vcs.project_url_remote(&dir).ok().flatten();
+    let url_remote = vcs
+        .store_view(&dir)
+        .map(|view| view.project_url_remote())
+        .ok()
+        .flatten();
     let Ok(Some(tip)) = newer(
         vcs.as_ref(),
         &dir,

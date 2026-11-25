@@ -5,7 +5,7 @@
 use super::{
     AbsentRemote, Backup, BackupMark, BackupSource, BackupWitness, BranchMove, CheckoutView,
     CommitId, Effect, History, PruningFetch, Publish, RawRefName, RemoteHandle, SavepointDrop,
-    SavepointFiling, Spelled, StoreView, Superseded, ToolReadiness, Upstream, VcsError,
+    SavepointFiling, Spelled, StoreView, Superseded, ToolReadiness, Unclaimed, Upstream, VcsError,
 };
 use crate::op_state::SavepointKey;
 use crate::path_spelling::CanonicalPath;
@@ -143,6 +143,11 @@ pub trait StoreOps: Send + Sync + std::fmt::Debug {
         only: Option<&[RemoteHandle]>,
         superseded: Superseded,
     ) -> Result<(PruningFetch, Effect), VcsError>;
+
+    /// Drop a reference in rwv's namespace that no key or backup names, only
+    /// while it holds the tip it was read at, keeping that tip first as a
+    /// backup where nothing else reaches it.
+    fn drop_unclaimed(&self, unclaimed: &Unclaimed) -> Result<Effect, VcsError>;
 
     /// Add the remote [`super::Vcs::url_remote`] found absent.
     fn add_remote(&self, absent: &AbsentRemote) -> Result<(RemoteHandle, Effect), VcsError>;

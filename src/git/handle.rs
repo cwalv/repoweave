@@ -133,7 +133,7 @@ impl StoreOps for GitStore {
         key: &SavepointKey,
         filing: &[SavepointFiling],
     ) -> Result<Effect, VcsError> {
-        GitVcs::file_savepoints(&self.run_in(), key, filing)
+        GitVcs::file_savepoints(&self.id, &self.run_in(), key, filing)
     }
 
     fn drop_savepoints(
@@ -151,6 +151,10 @@ impl StoreOps for GitStore {
         superseded: crate::vcs::Superseded,
     ) -> Result<(crate::vcs::PruningFetch, Effect), VcsError> {
         GitVcs::fetch_pruning(&self.run_in(), only, superseded)
+    }
+
+    fn drop_unclaimed(&self, unclaimed: &crate::vcs::Unclaimed) -> Result<Effect, VcsError> {
+        GitVcs::drop_unclaimed(&self.run_in(), unclaimed)
     }
 
     fn add_remote(

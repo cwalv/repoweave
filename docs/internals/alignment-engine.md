@@ -100,7 +100,7 @@ no branch backward: the engine fast-forwards or detaches, never resets.
 
 1. a `Found::Foreign` branch is left, judged as `push-branch` foreign
    upstream;
-2. a `Found::LocalGivenUpstream` branch is given its upstream (`Vcs::set_upstream`);
+2. a `Found::LocalGivenUpstream` branch is given its upstream (`StoreOps::set_takes_in_from`);
 3. a member already in its plan is finished in place;
 4. `Aligner::blocked` returns the lines for what holds the member back: tracked
    edits the move would overwrite (a verb that carries edits, `switch` and

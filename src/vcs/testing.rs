@@ -375,6 +375,13 @@ impl crate::vcs::StoreOps for FakeStore {
         unsupported("fetch")
     }
 
+    fn drop_unclaimed(
+        &self,
+        _unclaimed: &crate::vcs::Unclaimed,
+    ) -> Result<crate::vcs::Effect, VcsError> {
+        unsupported("drop_unclaimed")
+    }
+
     fn add_remote(
         &self,
         _absent: &crate::vcs::AbsentRemote,
@@ -936,14 +943,6 @@ impl Vcs for FakeVcs {
         unsupported("restore_branch_ref")
     }
 
-    fn branch_push_targets(
-        &self,
-        _repo: &Path,
-        _url_remote: Option<&RemoteHandle>,
-    ) -> Result<Vec<RemoteHandle>, VcsError> {
-        unsupported("branch_push_targets")
-    }
-
     fn cancel_in_flight_op(&self, _repo: &Path) {
         unsupported("cancel_in_flight_op")
     }
@@ -1004,20 +1003,8 @@ impl Vcs for FakeVcs {
         unsupported("push_branch")
     }
 
-    fn home_remote(
-        &self,
-        _repo: &Path,
-        _url_remote: &RemoteHandle,
-    ) -> Result<RemoteHandle, VcsError> {
-        unsupported("home_remote")
-    }
-
     fn url_remote(&self, _repo: &Path, _url: &CloneUrl) -> Result<UrlRemote, VcsError> {
         unsupported("url_remote")
-    }
-
-    fn project_url_remote(&self, _repo: &Path) -> Result<Option<RemoteHandle>, VcsError> {
-        unsupported("project_url_remote")
     }
 
     fn record_project_url_remote(
@@ -1098,18 +1085,6 @@ impl Vcs for FakeVcs {
         _create_at: Option<&ResolvedRevisionId>,
     ) -> Result<(), VcsError> {
         unsupported("register_worktree_in_place")
-    }
-
-    fn unrecognized_savepoint_tip(
-        &self,
-        _repo: &Path,
-        _reference: &str,
-    ) -> Result<Option<ResolvedRevisionId>, VcsError> {
-        unsupported("unrecognized_savepoint_tip")
-    }
-
-    fn drop_unrecognized_savepoint(&self, _repo: &Path, _reference: &str) -> Result<(), VcsError> {
-        unsupported("drop_unrecognized_savepoint")
     }
 
     fn rebase_stopped_commit_detail(&self, _repo: &Path) -> String {

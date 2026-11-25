@@ -696,7 +696,7 @@ fn raw_revision_id_tag_resolves_to_head_sha() {
 }
 
 // ============================================================================
-// Vcs::resolve_branch_on_remote
+// A remote's copy of a branch, as the store view reads it
 // ============================================================================
 
 /// Build a workspace with two repos: a "remote" with one commit on `main`,
@@ -756,17 +756,6 @@ fn a_remote_copy_is_read_from_the_remote_it_is_asked_of() {
     assert_eq!(resolved.id().as_str(), &expected_sha);
     assert_eq!(resolved.display_str(), "other/main");
 }
-
-// ============================================================================
-// Publish
-// ============================================================================
-//
-// The `push_with_role` unit tests that lived here moved into `src/git.rs`'s
-// `branch_model_tests` module when `push_with_role` was deleted.
-// They could not stay: `push_ref`, its replacement,
-// takes a `PublishRef`, and the only constructor for one is `pub(crate)` —
-// an integration test cannot mint the value, which is the seal doing its
-// job. `repo_with_bare_remote` went with them.
 
 #[test]
 fn a_branch_the_remote_lacks_has_no_remote_copy() {

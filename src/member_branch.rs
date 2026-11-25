@@ -588,7 +588,7 @@ fn target_pin(
         return Ok(TargetPin::Lacks);
     };
     let raw = RawRefName::new(target.as_str());
-    let home = vcs.project_url_remote(dir)?;
+    let home = vcs.store_view(dir).map(|view| view.project_url_remote())?;
     let tip = match crate::push_branch::newer_of_branch_and_upstream(vcs, dir, &raw, home.as_ref())?
     {
         crate::push_branch::NewerOfBranchAndUpstream::Tip(tip) => tip,

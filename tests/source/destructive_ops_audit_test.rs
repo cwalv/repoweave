@@ -506,7 +506,7 @@ const ALLOWLIST: &[Allowed] = &[
     Allowed {
         file: "git.rs",
         pattern: "\"update-ref\"",
-        count: 3,
+        count: 2,
         callers: &[],
         justification: "(3) create_unpopulated_submodule(): \
             detaches HEAD, with --no-deref, in a submodule repository the \
@@ -516,11 +516,7 @@ const ALLOWLIST: &[Allowed] = &[
             (7) record_checkout_at_head: a HEAD reflog entry at the HEAD the \
             refresh read, by a compare-and-swap whose old and new values are \
             both that commit, so it moves no ref; a branch moved since makes \
-            it fail rather than move back or record the newer tip. (8) \
-            drop_unrecognized_savepoint: removes one reference under the \
-            savepoint namespace no key names, reached only from the doctor \
-            fix that first keeps what it points at as a backup when no \
-            branch reaches it.",
+            it fail rather than move back or record the newer tip.",
     },
     Allowed {
         file: "git.rs",
@@ -637,7 +633,7 @@ const ALLOWLIST: &[Allowed] = &[
     Allowed {
         file: "git/store_view.rs",
         pattern: "\"update-ref\"",
-        count: 6,
+        count: 9,
         callers: &[],
         justification: "(1) move_branch: moves a local branch by a \
             compare-and-swap naming the tip the caller planned against (the \
@@ -661,7 +657,14 @@ const ALLOWLIST: &[Allowed] = &[
             backed_up under DiscardUnlandedConsent). It refuses a proof \
             about a remote or another store, and a branch checked out in \
             any worktree. (6) the same command spelled in the argument list \
-            of the error those refusals return; it is not a call.",
+            of the error those refusals return; it is not a call. (7) \
+            drop_unclaimed: `update-ref -d <ref> <tip>` of one reference \
+            under refs/rwv/ that no key or backup names, a compare-and-swap \
+            at the tip the view read, after keeping that tip as a backup \
+            when no branch reaches it; it refuses a reference outside \
+            refs/rwv/ or one naming no commit. (8) the same command spelled \
+            in the argument list of that refusal; it is not a call. (9) the \
+            same for file_savepoints' refusals.",
     },
     Allowed {
         file: "check.rs",

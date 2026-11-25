@@ -32,7 +32,7 @@ pub use reach::{
 pub use store_view::{
     create_branch, destroy, retake_in_from, BranchFacts, BranchMove, Effect, Expect, Kept,
     MoveWarrant, Named, OtherKind, OtherRef, Publish, ReadStore, Registered, RemoteFacts,
-    SavepointDrop, SavepointEntry, SavepointFiling, StoreView,
+    RemoteRoles, SavepointDrop, SavepointEntry, SavepointFiling, StoreView, Unclaimed,
 };
 pub use view::{
     head_attachment, head_commit, mid_op, mid_operation, named_head, read_view, Busy, BusyBy,
@@ -3314,11 +3314,6 @@ pub trait Vcs: Send + Sync {
         target: &RemoteHandle,
     ) -> Result<Option<ResolvedRevisionId>, VcsError>;
 
-    /// Where a new branch is taken from: the remote the operator configured
-    /// for it, else `url_remote` (git: `checkout.defaultRemote`).
-    fn home_remote(&self, repo: &Path, url_remote: &RemoteHandle)
-        -> Result<RemoteHandle, VcsError>;
-
     /// The remote that has `url`. Nothing is written: an absent remote comes
     /// back as the one [`StoreOps::add_remote`] would add, so a verb judges
     /// every repo before it changes one.
@@ -3328,11 +3323,6 @@ pub trait Vcs: Send + Sync {
     /// segment, `origin` for a repo with no remote yet), and a name that
     /// holds another url is [`UrlRemote::NameTaken`].
     fn url_remote(&self, repo: &Path, url: &CloneUrl) -> Result<UrlRemote, VcsError>;
-
-    /// The project repo's url remote: the one `record_project_url_remote`
-    /// recorded; else its only remote; else `None`. A recorded remote the repo
-    /// no longer has counts as none recorded.
-    fn project_url_remote(&self, repo: &Path) -> Result<Option<RemoteHandle>, VcsError>;
 
     /// Record `remote` as the project repo's url remote, in the repo's own
     /// configuration (git: `rwv.url-remote` in the local config).
@@ -4077,19 +4067,6 @@ pub trait Vcs: Send + Sync {
         create_at: Option<&ResolvedRevisionId>,
     ) -> Result<(), VcsError>;
 
-    /// The commit the unrecognized savepoint reference `reference` (as
-    /// [`SavepointListing::unrecognized`] spells it) points at, `None` where
-    /// it points at nothing a backup can keep.
-    fn unrecognized_savepoint_tip(
-        &self,
-        repo: &Path,
-        reference: &str,
-    ) -> Result<Option<ResolvedRevisionId>, VcsError>;
-
-    /// Remove the unrecognized savepoint reference `reference` from the
-    /// savepoint namespace.
-    fn drop_unrecognized_savepoint(&self, repo: &Path, reference: &str) -> Result<(), VcsError>;
-
     /// Return a human-readable detail string identifying the commit that
     /// stopped an in-flight rebase in `repo`, for use in conflict-bail messages.
     ///
@@ -4128,16 +4105,6 @@ pub trait Vcs: Send + Sync {
     // takes the proof its kind needs: a witness for a MOVE, a consent token
     // for an ATTACH that is not a birth, a `DestroyProof` for a DESTROY.
     // Store-level destroys are not ref operations and have no method here.
-    //
-    // These REPLACED `checkout` / `delete_branch` / `current_ref` /
-    // `restore_savepoint`, which no longer exist. They were deleted only once
-    // every call site had been restated in terms of this surface — and that
-    // restatement was the audit: a site that could not say which replacement
-    // it meant was a site nobody had classified. The rest of the pre-model
-    // surface went with them: `create_worktree` (superseded by
-    // `create_worktree_on` / `materialize_worktree_on_ref`), `push_with_role`
-    // (by `push_ref`), and `list_branches_with_prefix` (by
-    // `list_branch_names_with_prefix`).
 
     // ---- observation -------------------------------------------------------
 
@@ -4548,14 +4515,6 @@ pub trait Vcs: Send + Sync {
         changes: &[FileChange],
         message: &str,
     ) -> Result<CommitId, VcsError>;
-
-    /// Every remote some local branch of `repo` publishes to, `url_remote`
-    /// standing in for a branch the VCS records no other remote for.
-    fn branch_push_targets(
-        &self,
-        repo: &Path,
-        url_remote: Option<&RemoteHandle>,
-    ) -> Result<Vec<RemoteHandle>, VcsError>;
 
     // ---- population -------------------------------------------------------
 

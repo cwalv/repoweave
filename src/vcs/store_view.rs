@@ -24,6 +24,18 @@ pub struct StoreView {
     /// Every ref none of the other fields holds, by the name the backend
     /// spells it with in full.
     pub others: BTreeMap<String, OtherRef>,
+    pub roles: RemoteRoles,
+}
+
+/// Remotes the store was told to use for a role, each one the store has.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RemoteRoles {
+    /// Where a new branch is taken from, as the operator configured it (git:
+    /// `checkout.defaultRemote`).
+    pub new_branches_from: Option<RemoteHandle>,
+    /// The project repo's url remote, as the verb that made it recorded it
+    /// (git: `rwv.url-remote`).
+    pub url_remote: Option<RemoteHandle>,
 }
 
 /// A ref that is no branch, no remote's copy of one, and nothing rwv keeps.
@@ -60,7 +72,8 @@ pub struct BranchFacts {
     pub takes_in_from: Option<Upstream>,
     /// The remote the VCS was told to publish the branch to, apart from the
     /// one it takes in from (git: `branch.<b>.pushRemote`, else
-    /// `remote.pushDefault`); `None` where it was told none.
+    /// `remote.pushDefault`, else a `branch.<b>.remote` naming no branch to
+    /// take in); `None` where it was told none.
     pub publishes_to: Option<RemoteHandle>,
 }
 
@@ -94,8 +107,16 @@ pub struct Kept {
     pub savepoints: BTreeMap<SavepointKey, Vec<SavepointEntry>>,
     pub backups: Vec<Backup>,
     /// Refs in rwv's namespace that no key or backup names, spelled as the
-    /// backend spells a reference, with their tips. rwv filed none of them.
-    pub unclaimed: BTreeMap<String, CommitId>,
+    /// backend spells a reference. rwv filed none of them.
+    pub unclaimed: Vec<Unclaimed>,
+}
+
+/// A reference in rwv's namespace that no key or backup names, spelled as
+/// the backend spells a reference; `tip` is `None` where it names no commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unclaimed {
+    pub spelled: String,
+    pub tip: Option<CommitId>,
 }
 
 /// One thing a savepoint saved.
@@ -104,10 +125,6 @@ pub enum SavepointEntry {
     /// Where a checkout stood: on `on`, or detached where `on` is `None`.
     Checkout {
         on: Option<RawRefName>,
-        tip: CommitId,
-    },
-    /// A checkout filed by a release that named no branch.
-    Unnamed {
         tip: CommitId,
     },
     Branch {
@@ -214,6 +231,8 @@ pub enum Effect {
         entry: Backup,
         kept: bool,
     },
+    /// The reference is gone from rwv's namespace.
+    UnclaimedDropped(String),
     Many(Vec<Effect>),
 }
 
@@ -378,6 +397,9 @@ impl StoreView {
                     self.kept.backups.push(entry.clone());
                 }
             }
+            Effect::UnclaimedDropped(spelled) => {
+                self.kept.unclaimed.retain(|u| &u.spelled != spelled);
+            }
             Effect::Many(effects) => {
                 for effect in effects {
                     self.apply(effect);
@@ -425,6 +447,43 @@ impl StoreView {
             .and_then(|facts| facts.publishes_to.clone())
             .or_else(|| Some(facts?.takes_in_from.as_ref()?.remote.clone()))
             .or_else(|| fallback.cloned())
+    }
+
+    /// Where a new branch is taken from: the remote the operator configured
+    /// for it, else `url_remote`.
+    pub fn home_remote(&self, url_remote: &RemoteHandle) -> RemoteHandle {
+        self.roles
+            .new_branches_from
+            .clone()
+            .unwrap_or_else(|| url_remote.clone())
+    }
+
+    /// The project repo's url remote: the one recorded for it, else its only
+    /// remote, else `None`.
+    pub fn project_url_remote(&self) -> Option<RemoteHandle> {
+        let configured: Vec<&RemoteFacts> =
+            self.remotes.iter().filter(|r| !r.urls.is_empty()).collect();
+        self.roles
+            .url_remote
+            .clone()
+            .or_else(|| match configured.as_slice() {
+                [only] => Some(only.handle.clone()),
+                _ => None,
+            })
+    }
+
+    /// Every remote a branch publishes to, `url_remote` standing in for a
+    /// branch told of none, each once.
+    pub fn branch_push_targets(&self, url_remote: Option<&RemoteHandle>) -> Vec<RemoteHandle> {
+        let mut targets = Vec::new();
+        for branch in self.branches.keys() {
+            if let Some(target) = self.push_target(branch, url_remote) {
+                if !targets.contains(&target) {
+                    targets.push(target);
+                }
+            }
+        }
+        targets
     }
 
     /// Each remote's copy of `branch`, as last fetched.
@@ -570,7 +629,6 @@ impl StoreView {
             .iter()
             .find_map(|entry| match entry {
                 SavepointEntry::Checkout { on, tip } => Some((on.as_ref(), tip)),
-                SavepointEntry::Unnamed { tip } => Some((None, tip)),
                 SavepointEntry::Branch { .. } => None,
             })
     }
@@ -604,7 +662,12 @@ impl StoreView {
     pub fn savepoint_listing(&self) -> SavepointListing {
         SavepointListing {
             keys: self.kept.savepoints.keys().cloned().collect(),
-            unrecognized: self.kept.unclaimed.keys().cloned().collect(),
+            unrecognized: self
+                .kept
+                .unclaimed
+                .iter()
+                .map(|u| u.spelled.clone())
+                .collect(),
         }
     }
 

@@ -622,9 +622,10 @@ impl<'a> Store<'a> {
     /// The store of `repo`, reading the records remotes: the project repo's
     /// url remote and every remote a branch of it publishes to.
     pub fn open(vcs: &'a dyn Vcs, repo: &'a Path) -> Result<Self, VcsError> {
-        let url = vcs.project_url_remote(repo)?;
+        let view = vcs.store_view(repo)?;
+        let url = view.project_url_remote();
         let mut remotes: Vec<RemoteHandle> = url.iter().cloned().collect();
-        for target in vcs.branch_push_targets(repo, url.as_ref())? {
+        for target in view.branch_push_targets(url.as_ref()) {
             if !remotes.contains(&target) {
                 remotes.push(target);
             }

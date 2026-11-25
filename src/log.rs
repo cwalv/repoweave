@@ -305,7 +305,7 @@ fn branch_tip(
     let Ok(tracking) = TrackingRef::parse(raw) else {
         return Ok(None);
     };
-    let Some(url_remote) = vcs.project_url_remote(repo)? else {
+    let Some(url_remote) = vcs.store_view(repo).map(|view| view.project_url_remote())? else {
         return Ok(None);
     };
     let branch = RawRefName::new(tracking.on_remote().branch());

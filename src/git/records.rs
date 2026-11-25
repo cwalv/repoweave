@@ -6,7 +6,7 @@ use super::{git_command, remote_tracking, Absent, Argv, GitVcs, Scratch, LOCAL_B
 use crate::vcs::{
     CommitId, FileChange, RecordsAdvance, RecordsPublish, RecordsSite, RemoteHandle, VcsError,
 };
-use std::collections::BTreeMap;
+
 use std::io::Write;
 use std::path::Path;
 use std::process::Stdio;
@@ -19,8 +19,6 @@ pub(super) const FALLBACK_IDENTITY: [(&str, &str); 4] = [
     ("GIT_COMMITTER_NAME", "rwv"),
     ("GIT_COMMITTER_EMAIL", "rwv@localhost"),
 ];
-
-type RemoteSettings = (Option<String>, Option<String>);
 
 pub(super) fn failed(args: &[&str], repo: &Path, stderr: String) -> VcsError {
     VcsError::CommandFailed {
@@ -327,72 +325,5 @@ impl GitVcs {
                 source: e,
             })?;
         Ok(output.status.success())
-    }
-
-    fn branch_remote_settings(repo: &Path) -> Result<BTreeMap<String, RemoteSettings>, VcsError> {
-        let listing = Self::run_or_absent(
-            [
-                "config",
-                "--get-regexp",
-                r"^branch\..*\.(pushremote|remote)$",
-            ],
-            repo,
-            Absent::ConfigKey,
-        )?
-        .unwrap_or_default();
-        let mut settings: BTreeMap<String, RemoteSettings> = BTreeMap::new();
-        for line in listing.lines() {
-            let Some((key, value)) = line.split_once(' ') else {
-                continue;
-            };
-            let Some((branch, variable)) = key
-                .strip_prefix("branch.")
-                .and_then(|rest| rest.rsplit_once('.'))
-            else {
-                continue;
-            };
-            let entry = settings.entry(branch.to_owned()).or_default();
-            match variable {
-                "pushremote" => entry.0 = Some(value.to_owned()),
-                "remote" => entry.1 = Some(value.to_owned()),
-                _ => {}
-            }
-        }
-        Ok(settings)
-    }
-
-    pub(super) fn push_target_remotes(
-        repo: &Path,
-        url_remote: Option<&RemoteHandle>,
-    ) -> Result<Vec<RemoteHandle>, VcsError> {
-        let listing = Self::run_trimmed(
-            [
-                "for-each-ref",
-                "--format=%(refname:lstrip=2)",
-                LOCAL_BRANCH_NAMESPACE,
-            ],
-            repo,
-        )?;
-        let push_default = Self::config_get(repo, "remote.pushDefault")?;
-        let settings = Self::branch_remote_settings(repo)?;
-        let mut targets: Vec<RemoteHandle> = Vec::new();
-        let mut note = |handle: RemoteHandle| {
-            if !targets.contains(&handle) {
-                targets.push(handle);
-            }
-        };
-        for branch in listing.lines().map(str::trim).filter(|l| !l.is_empty()) {
-            let (push_remote, remote) = settings.get(branch).cloned().unwrap_or_default();
-            let named = [push_remote, push_default.clone(), remote]
-                .into_iter()
-                .flatten()
-                .find(|name| name != ".");
-            match (named, url_remote) {
-                (Some(name), _) => note(RemoteHandle::new(name)),
-                (None, Some(url)) => note(url.clone()),
-                (None, None) => {}
-            }
-        }
-        Ok(targets)
     }
 }

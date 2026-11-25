@@ -4745,7 +4745,10 @@ fn url_on_default_branch(
     if !vcs.open(&dir).is_ok() {
         return None;
     }
-    let remote = vcs.project_url_remote(&dir).ok()??;
+    let remote = vcs
+        .store_view(&dir)
+        .map(|view| view.project_url_remote())
+        .ok()??;
     let default = vcs.remote_default_branch(&dir, &remote).ok()??;
     let branch = crate::vcs::TrackingRef::try_from(&default).ok()?;
     let raw = crate::vcs::RawRefName::new(branch.local_counterpart().as_str());
@@ -7080,29 +7083,22 @@ pub fn fix_state_hygiene(
             Ok(true)
         }
         CheckViolation::UnrecognizedSavepointRef { ref_name, .. } => {
-            let Some(tip) = vcs.unrecognized_savepoint_tip(repo_abs, ref_name)? else {
+            let store = vcs.open_store(repo_abs)?;
+            let Some(unclaimed) = store
+                .view()?
+                .kept
+                .unclaimed
+                .into_iter()
+                .find(|u| &u.spelled == ref_name && u.tip.is_some())
+            else {
                 return Ok(false);
             };
-            if !crate::vcs::reached_by_no_branch(
-                &vcs.open_store(repo_abs)?,
-                tip.id(),
-                crate::vcs::RemoteTracking::Counted,
-            )?
-            .is_empty()
-            {
-                vcs.open_store(repo_abs)
-                    .and_then(|store| {
-                        store.keep(&crate::vcs::BackupSource::DetachedHead, tip.id(), None)
-                    })
-                    .map(|(kept, _)| kept)
-                    .with_context(|| {
-                        format!(
-                            "could not keep {ref_name} as a backup in {}",
-                            repo_abs.display()
-                        )
-                    })?;
-            }
-            vcs.drop_unrecognized_savepoint(repo_abs, ref_name)?;
+            store.drop_unclaimed(&unclaimed).with_context(|| {
+                format!(
+                    "could not keep {ref_name} as a backup and drop it in {}",
+                    repo_abs.display()
+                )
+            })?;
             Ok(true)
         }
         CheckViolation::DeadOpLease { workspace_dir, .. } => {

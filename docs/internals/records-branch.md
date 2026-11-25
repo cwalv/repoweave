@@ -53,7 +53,7 @@ their entry-by-entry merge in memory:
 
 - the **records remotes** are the project repo's url remote and every remote a
   branch of the project repo pushes to (`Store::open`, with
-  `Vcs::project_url_remote` and `Vcs::branch_push_targets`); a remote added
+  `StoreView::project_url_remote` and `StoreView::branch_push_targets`); a remote added
   only to fetch a colleague's branches contributes nothing;
 - the heads are reduced to the ones no other head reaches (`History::relation`),
   and merged pairwise against the best common ancestor of a head and the

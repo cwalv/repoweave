@@ -135,7 +135,7 @@ workspace: rebases and conflicting merges in its checkouts, the rest as commits
 no ref names in the shared object store. Every composed tip is written to the
 op record (`converged_tips`) before advance-target; advance-target
 fast-forwards `U` and `T` to those tips, as refs by compare-and-swap where no
-checkout holds them (`Vcs::advance_branch_ref`), else in the checkout that has
+checkout holds them (`StoreOps::move_branch`), else in the checkout that has
 them, which must be clean.
 
 A compare-and-swap that loses, a ref found gone, or a receiving branch newly

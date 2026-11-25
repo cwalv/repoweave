@@ -595,7 +595,9 @@ fn moving_repos(
     old: &RawRefName,
 ) -> anyhow::Result<Vec<Moving>> {
     let project_vcs = project_vcs();
-    let url_remote = project_vcs.project_url_remote(dir)?;
+    let url_remote = project_vcs
+        .store_view(dir)
+        .map(|view| view.project_url_remote())?;
     let mut repos = vec![Moving {
         label: label(project),
         dir: dir.to_path_buf(),

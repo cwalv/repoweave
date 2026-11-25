@@ -150,7 +150,7 @@ the check and the placement yields a repaired file, never a wrong one.
 ### Sources
 
 Every other workspace of the same repository is a candidate, found through
-`Vcs::list_worktrees`: the primary's checkout and every workweave's. They are tried
+the `StoreView`'s `checkouts`: the primary's checkout and every workweave's. They are tried
 in order — workspaces already at the target revision, then the primary, then
 the rest — and the walk stops once every wanted file is covered. A file is
 taken from a source only if `files_holding_recorded_content` reports the

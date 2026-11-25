@@ -329,7 +329,7 @@ fn an_unborn_ref_cannot_be_moved_like_an_attached_one() {
 
 #[test]
 fn a_listed_name_cannot_be_deleted() {
-    // `list_branch_names_with_prefix` returns raw observed names, so the
+    // `StoreView::names_starting` returns raw observed names, so the
     // prefix-glob loop that destroyed a whole set can only report.
     assert_fails_n_times(
         "E0308",

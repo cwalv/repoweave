@@ -360,7 +360,11 @@ pub fn read_target(
     let vcs = vcs.as_ref();
     let label = project_rel_path(&project);
     let target_ref = RawRefName::new(target.as_str());
-    let url_remote = vcs.project_url_remote(&dir).ok().flatten();
+    let url_remote = vcs
+        .store_view(&dir)
+        .map(|view| view.project_url_remote())
+        .ok()
+        .flatten();
     use crate::push_branch::NewerOfBranchAndUpstream as Newer;
     let target_tip = match crate::push_branch::newer_of_branch_and_upstream(
         vcs,

@@ -142,9 +142,9 @@ impl StoreView {
         for (key, entries) in &self.kept.savepoints {
             for entry in entries {
                 let tip = match entry {
-                    SavepointEntry::Checkout { tip, .. }
-                    | SavepointEntry::Unnamed { tip }
-                    | SavepointEntry::Branch { tip, .. } => tip,
+                    SavepointEntry::Checkout { tip, .. } | SavepointEntry::Branch { tip, .. } => {
+                        tip
+                    }
                 };
                 refs.push((
                     held(HeldKind::Savepoint, &key.to_string()),
@@ -152,8 +152,13 @@ impl StoreView {
                 ));
             }
         }
-        for (name, tip) in &self.kept.unclaimed {
-            refs.push((held(HeldKind::Other, name), Named::Commit(tip.clone())));
+        for unclaimed in &self.kept.unclaimed {
+            if let Some(tip) = &unclaimed.tip {
+                refs.push((
+                    held(HeldKind::Other, &unclaimed.spelled),
+                    Named::Commit(tip.clone()),
+                ));
+            }
         }
         for other in self.others.values() {
             let kind = match other.kind {

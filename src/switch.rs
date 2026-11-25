@@ -287,9 +287,11 @@ fn remote_copy(
     Ok(match copies.as_slice() {
         [] => None,
         [only] => Some(only.clone()),
-        several => match vcs.project_url_remote(dir)? {
+        several => match vcs.store_view(dir).map(|view| view.project_url_remote())? {
             Some(url_remote) => {
-                let home = vcs.home_remote(dir, &url_remote)?;
+                let home = vcs
+                    .store_view(dir)
+                    .map(|view| view.home_remote(&url_remote))?;
                 several.iter().find(|copy| copy.remote == home).cloned()
             }
             None => None,
@@ -494,7 +496,7 @@ pub(crate) fn judge_creation(
         },
         Start::Head => Some(head.clone()),
         Start::TargetTip(target_raw) => {
-            let home = vcs.project_url_remote(dir)?;
+            let home = vcs.store_view(dir).map(|view| view.project_url_remote())?;
             match crate::push_branch::newer_of_branch_and_upstream(
                 vcs,
                 dir,
@@ -684,7 +686,7 @@ fn diverged_start(
     verb: &'static str,
     report: &mut Report,
 ) -> anyhow::Result<()> {
-    let home = vcs.project_url_remote(dir)?;
+    let home = vcs.store_view(dir).map(|view| view.project_url_remote())?;
     let crate::push_branch::NewerOfBranchAndUpstream::Diverged { upstream, .. } =
         crate::push_branch::newer_of_branch_and_upstream(vcs, dir, target, home.as_ref())?
     else {

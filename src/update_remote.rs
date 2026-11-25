@@ -770,18 +770,8 @@ fn fetch_and_resolve(item: &WorkItem, reporter: &Reporter<'_>, use_reporter: boo
         ));
     };
 
-    // The pruning fetch of every remote, the url remote added first.
-    //
-    // `--prune` removes remote-tracking refs that no longer exist on the
-    // remote. Without it, a branch deleted or renamed upstream leaves a
-    // stale `origin/<branch>` ref that `resolve_branch_on_remote` would
-    // resolve forever, silently diverging from the real upstream state
-    // (R18 GAP). Pruning is safe: remote-tracking refs are derived state;
-    // the lock pins bare SHAs, so pruned refs never lose reachable objects.
-    //
-    // Shallow-clone note: `git fetch --prune` works correctly for shallow
-    // clones (per git-fetch(1)); git does not refuse or warn on shallow
-    // repos for the `--prune` flag. No special handling needed.
+    // A pruning fetch, so a branch deleted upstream leaves no remote copy
+    // that would still resolve.
     if use_reporter {
         reporter.out(&format!(
             "rwv update --remote: fetching {}",
@@ -808,32 +798,18 @@ fn fetch_and_resolve(item: &WorkItem, reporter: &Reporter<'_>, use_reporter: boo
         return feature_upstream_tip(item).map_err(|e| format!("{}: {e:#}", repo_path.as_str()));
     }
 
-    // Resolve the branch HEAD on the conventional remote. The VCS layer
-    // owns the naming policy, so this is one call rather than a fallback
-    // chain. No bare-branch fallback — missing-remote produces a clear
-    // error rather than silently resolving to the local branch tip.
-    //
-    // When `--prune` above removed a stale remote-tracking ref for
-    // `branch`, this resolution will now correctly fail rather than
-    // resolving against a ghost ref. The error below names the state and
-    // the two actionable exits so the operator knows what to do.
-    let on_remote = vcs
-        .store_view(repo_dir)
-        .ok()
+    // No fallback to the local branch: a branch the remote lacks is an error.
+    let view = vcs.store_view(repo_dir).ok();
+    let on_remote = view
+        .as_ref()
         .and_then(|view| view.on_remote(&planned.remote, &RawRefName::new(branch.branch())));
     match on_remote {
         Some(tip) => Ok(Some(tip)),
         None => {
             let local = RawRefName::new(entry.branch.local_counterpart().as_str());
-            let unpublished = matches!(
-                vcs.store_view(repo_dir)
-                    .map(|view| view.resolved_tip(&local)),
-                Ok(Some(_))
-            ) && matches!(
-                vcs.store_view(repo_dir)
-                    .map(|view| view.takes_in_from(&local).cloned()),
-                Ok(None)
-            );
+            let unpublished = view.as_ref().is_some_and(|view| {
+                view.resolved_tip(&local).is_some() && view.takes_in_from(&local).is_none()
+            });
             match unpublished {
                 true => Ok(None),
                 false => Err(format!(
@@ -1144,13 +1120,11 @@ fn site_of(item: &WorkItem) -> Option<(Site, ResolvedRevisionId)> {
         }
         _ => {
             let branch = RawRefName::new(item.expected.as_str());
-            match (
-                vcs.store_view(dir).map(|view| view.resolved_tip(&branch)),
-                vcs.store_view(dir).map(|view| view.holders(&branch)),
-            ) {
-                (Ok(Some(local)), Ok(held)) if held.is_empty() => Some((Site::Refs(branch), local)),
-                _ => None,
-            }
+            let view = vcs.store_view(dir).ok()?;
+            let local = view.resolved_tip(&branch)?;
+            view.holders(&branch)
+                .is_empty()
+                .then_some((Site::Refs(branch), local))
         }
     }
 }
@@ -1229,7 +1203,9 @@ fn declared_elsewhere(
     };
     let raw = RawRefName::new(attached.to_string());
     let tip = crate::vcs::head_commit(&*pvcs, project_dir)?;
-    let url_remote = pvcs.project_url_remote(project_dir)?;
+    let url_remote = pvcs
+        .store_view(project_dir)
+        .map(|view| view.project_url_remote())?;
     let declared = crate::push::declared_by_unpushed_range(
         pvcs.as_ref(),
         project_dir,

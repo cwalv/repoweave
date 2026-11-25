@@ -320,7 +320,8 @@ pub fn run_push(ctx: &WorkspaceContext, request: PushRequest<'_>) -> anyhow::Res
         .map_err(|e| json_refusal(&nothing_reported, e))?;
 
     let project_url_remote = pvcs
-        .project_url_remote(&pushed.project_dir)
+        .store_view(&pushed.project_dir)
+        .map(|view| view.project_url_remote())
         .with_context(|| format!("failed to read the remotes of {}", pushed.project))?;
 
     let fetched = fetch_all(

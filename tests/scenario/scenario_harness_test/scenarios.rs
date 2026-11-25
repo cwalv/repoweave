@@ -1716,9 +1716,9 @@ pub enum StoreHolds {
     TaggedCommit,
 }
 
-/// tombstone-to-backup: a savepoint an earlier release left behind, the only
-/// ref to commits it discarded, becomes a backup under `doctor --fix`, and
-/// `backup drop` releases it.
+/// tombstone-to-backup: a ref an earlier release left in the savepoint
+/// namespace under no key's form, the only ref to commits it discarded,
+/// becomes a backup under `doctor --fix`, and `backup drop` releases it.
 pub fn tombstone_to_backup() -> Scenario {
     scenario(
         "tombstone-to-backup",
@@ -1733,7 +1733,7 @@ pub fn tombstone_to_backup() -> Scenario {
             Step::rwv(&a(), &["doctor", "--fix"])
                 .expect(Exit::Succeeds)
                 .claim(Claim::OutputContains(
-                    "orphaned-savepoint for projects/proj: kept as a backup",
+                    "unrecognized-savepoint-ref for projects/proj: kept as a backup",
                 ))
                 .claim(Claim::BackedUp {
                     repo: Repo::Proj,
@@ -30718,7 +30718,7 @@ pub fn dc26_migration() -> Scenario {
             Step::rwv(&a(), &["doctor", "--fix"])
                 .expect(Exit::Succeeds)
                 .claim(Claim::OutputContains(
-                    "orphaned-savepoint for projects/proj: kept as a backup",
+                    "unrecognized-savepoint-ref for projects/proj: kept as a backup",
                 )),
             Step::rwv(&a(), &["backup", "list", "--project", "proj"])
                 .expect(Exit::Succeeds)

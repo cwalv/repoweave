@@ -172,8 +172,9 @@ execution stops at that step, the writes already made stay, and a rerun of
 `rwv abort` completes the rest. Git refusing a cancel for any cause the plan
 does not read has the same aftermath.
 
-A savepoint at the key's own name, with nothing below it, was filed
-by an earlier release; only `rwv doctor --fix` reads one. Savepoints live
+A ref at the key's own name, with nothing below it, is no savepoint: the
+store view lists it as unclaimed, and `rwv doctor --fix` reports and drops it
+as `unrecognized-savepoint-ref`, keeping its tip first. Savepoints live
 exactly as long as the record: cleanup drops them with it, over every member
 either side listed before the op and after it, and `rwv abort` consumes
 them. They are the only refs an op owns. Abort does not attribute a tip to the op:
