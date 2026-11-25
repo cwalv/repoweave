@@ -1113,6 +1113,7 @@ pub(crate) fn target_recorded_lines(
     };
     let mut lines = vec![format!("target-recorded: {branch} lands {lands}")];
     if as_mode == Mode::Feature {
+        lines.extend(crate::set_history::unset_history_advisory(vcs, dir, target));
         return Ok(lines);
     }
     let known = vcs.store_view(dir).map(|view| view.named_branches())?;

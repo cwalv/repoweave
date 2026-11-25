@@ -91,6 +91,9 @@ re-align to the new record as `rwv update` aligns them; another workspace on
 - Recording a feature prints where it lands (`target-recorded`): into `<T>`'s
   member branches when `<T>` is a feature, else into each branch `<T>` declares,
   listing the members whose entry in `<W>` differs from `<T>`'s.
+  When `<T>` is a feature recording no top-level `history`, a further line says so
+  and names the root of its chain and what that records: a landing or sync that needs
+  more than a fast-forward refuses until `--history <h>` is given for the run.
 - When `<W>`'s mode changes, each feature that targets `<W>` and recorded its
   mode differently is listed: its record keeps the old `as`, so it refuses to
   land until it is rebound with `rwv branch set-mode <dependent> feature

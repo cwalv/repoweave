@@ -3364,7 +3364,11 @@ impl OpContext<'_> {
                 RepoKey::Member(path) => judging.member().bind("<m>", path),
                 RepoKey::Project => judging.project_repo(),
             };
-            judging.checkout(dir).bind("<T>", &target).by_verb("land")
+            judging
+                .checkout(dir)
+                .bind("<records>", self.cwd_project_dir.display())
+                .bind("<T>", &target)
+                .by_verb("land")
         };
         let theirs = self
             .take_in

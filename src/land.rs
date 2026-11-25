@@ -1003,6 +1003,7 @@ pub fn judge(
             .of(&label)
             .project_repo()
             .checkout(&dir)
+            .bind("<records>", dir.display())
             .bind("<T>", &landing.target)
             .by_verb("land")
     };
@@ -1710,6 +1711,9 @@ fn judge_change(
             _ => continue,
         };
         judging = judging.bind(key, &field.theirs);
+        if matches!(form, Form::C11UnsetHistory | Form::C11UnsetTopHistory) {
+            judging = judging.last(&[form]);
+        }
         forms.push(form);
     }
     forms.push(Form::C31);
@@ -2164,6 +2168,10 @@ fn judge_member(
                 .member()
                 .checkout(dir)
                 .bind("<m>", path)
+                .bind(
+                    "<records>",
+                    project_dir(&landing.source, &landing.project).display(),
+                )
                 .bind("<T>", &landing.target)
                 .by_verb("land")
         };

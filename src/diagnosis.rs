@@ -1737,7 +1737,14 @@ impl State {
                         the top-level one",
                 refused_by: "a verb that takes a target's work in or lands work into it, \
                              where a fast-forward does not do it",
-                offers: &[Form::C23SetHistory, Form::C23SetHistoryRepo, Form::C23Rerun],
+                offers: &[
+                    Form::C23OneRun,
+                    Form::C23RootSetHistory,
+                    Form::C23RootSetHistoryRepo,
+                    Form::C23SetHistory,
+                    Form::C23SetHistoryRepo,
+                    Form::C23Rerun,
+                ],
                 verb_offers: &[],
             },
             Self::HistoryContradicted => &StateRow {
@@ -1924,6 +1931,8 @@ impl State {
             workspace: None,
             dependents_workspace: None,
             target_workspace: None,
+            root_workspace: None,
+            late: Vec::new(),
             untracked: false,
             removes_store: false,
             without_at: Vec::new(),
@@ -1971,6 +1980,8 @@ pub enum ChoiceId {
     C19,
     C22,
     C23,
+    C23OneRun,
+    C23Root,
     C24,
     C25,
     C26,
@@ -2158,6 +2169,19 @@ impl ChoiceId {
             Self::C23 => &ChoiceRow {
                 id: Some("C23"),
                 phrase: "say how `<T>` accepts landings, `<h>` being `linear`, `merge` or `ff-only`",
+                keeps_work: "records only",
+            },
+            Self::C23OneRun => &ChoiceRow {
+                id: Some("C23a"),
+                phrase: "for this run alone, say how `<T>` accepts landings, as one of `linear`, \
+                         `merge` or `ff-only`; nothing is recorded",
+                keeps_work: "records nothing",
+            },
+            Self::C23Root => &ChoiceRow {
+                id: Some("C23b"),
+                phrase: "record it for good where the chain `<T>` lands into ends, on `<R>`; \
+                         this does not unblock this run, which `--history` does, since `<T>` \
+                         takes the record in only by `rwv sync`",
                 keeps_work: "records only",
             },
             Self::C24 => &ChoiceRow {
@@ -2480,6 +2504,7 @@ pub enum Where {
     WhereBranchCheckedOut,
     BranchNotCheckedOut,
     OnTarget,
+    OnChainRoot,
     WithFeature,
     DependentsWorkspace,
     Nowhere,
@@ -2498,6 +2523,7 @@ impl Where {
             Self::WhereBranchCheckedOut => "where `<b>` is checked out",
             Self::BranchNotCheckedOut => "a workspace where `<W>` is not checked out",
             Self::OnTarget => "a workspace on `<T>`",
+            Self::OnChainRoot => "a workspace on `<R>`",
             Self::WithFeature => "the workspace with that feature",
             Self::DependentsWorkspace => "the dependent's workspace, on its machine",
             Self::Nowhere => "nowhere",
@@ -2608,6 +2634,9 @@ pub enum Form {
     C23SetHistory,
     C23SetHistoryRepo,
     C23Rerun,
+    C23OneRun,
+    C23RootSetHistory,
+    C23RootSetHistoryRepo,
     C24,
     C25,
     C25AtCherryPick,
@@ -2702,7 +2731,7 @@ impl FormRow {
 }
 
 impl Form {
-    pub const ALL: [Form; 128] = [
+    pub const ALL: [Form; 131] = [
         Self::C1Pull,
         Self::C1UpdateRemote,
         Self::C1UpdateRemoteCommit,
@@ -2764,6 +2793,9 @@ impl Form {
         Self::C23SetHistory,
         Self::C23SetHistoryRepo,
         Self::C23Rerun,
+        Self::C23OneRun,
+        Self::C23RootSetHistory,
+        Self::C23RootSetHistoryRepo,
         Self::C24,
         Self::C25,
         Self::C25AtCherryPick,
@@ -3215,6 +3247,24 @@ impl Form {
                 choice: C::C23,
                 steps: &[Rerun("--history <h>")],
                 at: W::Here,
+                shipped: true,
+            },
+            Self::C23OneRun => &FormRow {
+                choice: C::C23OneRun,
+                steps: &[Rerun("--history <h>")],
+                at: W::Here,
+                shipped: true,
+            },
+            Self::C23RootSetHistory => &FormRow {
+                choice: C::C23Root,
+                steps: &[Rwv("rwv branch set-history <h>")],
+                at: W::OnChainRoot,
+                shipped: true,
+            },
+            Self::C23RootSetHistoryRepo => &FormRow {
+                choice: C::C23Root,
+                steps: &[Rwv("rwv branch set-history <h> --repo <m>")],
+                at: W::OnChainRoot,
                 shipped: true,
             },
             Self::C24 => &FormRow {
@@ -3795,6 +3845,8 @@ pub struct Judging {
     workspace: Option<PathBuf>,
     dependents_workspace: Option<PathBuf>,
     target_workspace: Option<PathBuf>,
+    root_workspace: Option<PathBuf>,
+    late: Vec<Form>,
     untracked: bool,
     removes_store: bool,
     without_at: Vec<Where>,
@@ -3954,21 +4006,35 @@ impl Judging {
             .bindings
             .get("<checkout>")
             .zip(self.bindings.get("<T>"))
-            .and_then(|(dir, target)| {
-                vcs.store_view(Path::new(dir))
-                    .map(|view| view.holders(&crate::vcs::RawRefName::new(target)))
-                    .ok()
-            })
-            .and_then(|held| held.into_iter().next())
-            .and_then(|checkout| {
-                crate::workspace::WorkspaceContext::resolve_unbound(&checkout)
-                    .ok()
-                    .map(|ctx| ctx.active_path().to_path_buf())
-            });
+            .and_then(|(dir, target)| workspace_holding(vcs, Path::new(dir), target));
         match held {
             Some(workspace) => self.target_workspace = Some(workspace),
             None => self.without_at.push(Where::OnTarget),
         }
+        self
+    }
+
+    /// What the placeholder is bound to.
+    pub fn bound(&self, placeholder: &str) -> Option<&str> {
+        self.bindings.get(placeholder).map(String::as_str)
+    }
+
+    /// The branch the chain `<T>` lands into ends on, bound as `<R>`, and the
+    /// workspace holding it where the choices that record there run. Where
+    /// none has it checked out they are not offered.
+    pub fn on_chain_root(mut self, root: &str, workspace: Option<PathBuf>) -> Self {
+        self = self.bind("<R>", root);
+        match workspace {
+            Some(workspace) => self.root_workspace = Some(workspace),
+            None => self.without_at.push(Where::OnChainRoot),
+        }
+        self
+    }
+
+    /// Print these forms after the others, where the judging knows they send
+    /// the operator back.
+    pub fn last(mut self, forms: &[Form]) -> Self {
+        self.late.extend_from_slice(forms);
         self
     }
 
@@ -4040,6 +4106,7 @@ impl Judging {
                 .target_workspace
                 .as_deref()
                 .or(self.workspace.as_deref()),
+            Where::OnChainRoot => self.root_workspace.as_deref().or(self.workspace.as_deref()),
             Where::DependentsWorkspace => self.dependents_workspace.as_deref(),
             _ => None,
         }
@@ -4072,6 +4139,7 @@ impl Judging {
                 forms.push(form);
             }
         }
+        forms.sort_by_key(|form| self.late.contains(form));
         let choices = forms
             .iter()
             .filter(|form| form.printable())
@@ -4127,6 +4195,18 @@ impl Judging {
             choices,
         }
     }
+}
+
+/// The workspace that has `branch` checked out in the repo at `dir`.
+pub(crate) fn workspace_holding(vcs: &dyn Vcs, dir: &Path, branch: &str) -> Option<PathBuf> {
+    let held = vcs
+        .store_view(dir)
+        .map(|view| view.holders(&crate::vcs::RawRefName::new(branch)))
+        .ok()?;
+    let checkout = held.into_iter().next()?;
+    crate::workspace::WorkspaceContext::resolve_unbound(&checkout)
+        .ok()
+        .map(|ctx| ctx.active_path().to_path_buf())
 }
 
 /// `line`, an `rwv` command, spelled to run in `workspace` from anywhere.

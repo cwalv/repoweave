@@ -227,14 +227,126 @@ pub(crate) fn governing(
     match (recorded, one_run) {
         (Some(recorded), _) => Ok(recorded),
         (None, Some(one_run)) => Ok(one_run),
-        (None, None) => Err(Box::new(
-            scoped(State::HistoryUnset)
-                .on_target(vcs)
-                .subject("the target records no history for it")
-                .only_forms(&[Form::C23SetHistory, set, Form::C23Rerun])
-                .judge(vcs),
-        )),
+        (None, None) => {
+            let judging =
+                scoped(State::HistoryUnset).subject("the target records no history for it");
+            let judging = match feature_chain_root(&judging) {
+                Some(root) => {
+                    let judging = match root.history {
+                        Some(history) => judging.bind("<h>", history),
+                        None => judging,
+                    };
+                    judging
+                        .on_chain_root(&root.branch, root.workspace)
+                        .only_forms(&[
+                            Form::C23OneRun,
+                            if member {
+                                Form::C23RootSetHistoryRepo
+                            } else {
+                                Form::C23RootSetHistory
+                            },
+                        ])
+                }
+                None => {
+                    judging
+                        .on_target(vcs)
+                        .only_forms(&[Form::C23SetHistory, set, Form::C23Rerun])
+                }
+            };
+            Err(Box::new(judging.judge(vcs)))
+        }
     }
+}
+
+struct ChainRoot {
+    branch: String,
+    history: Option<History>,
+    workspace: Option<std::path::PathBuf>,
+}
+
+/// Where the judged target is a feature, the branch its chain of landing
+/// records ends on and what that records for the judged repo.
+fn feature_chain_root(judging: &crate::diagnosis::Judging) -> Option<ChainRoot> {
+    let records_dir = std::path::Path::new(judging.bound("<records>")?);
+    let target = judging.bound("<T>")?;
+    let member = judging
+        .bound("<m>")
+        .and_then(|member| RepoPath::new(member).ok());
+    chain_root(
+        crate::vcs::project_vcs().as_ref(),
+        records_dir,
+        target,
+        member.as_ref(),
+    )
+}
+
+fn chain_root(
+    vcs: &dyn crate::vcs::Vcs,
+    records_dir: &std::path::Path,
+    target: &str,
+    member: Option<&RepoPath>,
+) -> Option<ChainRoot> {
+    use crate::records::{Lookup, Record, Store};
+    use crate::vcs::ReadStore;
+    let view = Store::open(vcs, records_dir).ok()?.view().ok()?;
+    let mut at = crate::records::BranchName::parse(vcs, target).ok()?;
+    if !matches!(view.lookup(&at), Lookup::Value(Record::Feature { .. })) {
+        return None;
+    }
+    while let Lookup::Value(Record::Feature { target, .. }) = view.lookup(&at) {
+        at = target;
+    }
+    let tip = vcs
+        .store_view(records_dir)
+        .ok()?
+        .named_branches()
+        .into_iter()
+        .find(|b| b.local && b.name == at.as_str())
+        .map(|b| b.tip);
+    let manifest = tip
+        .and_then(|tip| crate::vcs::text_at(vcs, records_dir, &tip, Manifest::FILE_NAME))
+        .and_then(|text| Manifest::from_toml_str(&text).ok());
+    let history = manifest.and_then(|m| match member {
+        Some(path) => m.history_for(path),
+        None => m.history,
+    });
+    Some(ChainRoot {
+        branch: at.as_str().to_owned(),
+        history,
+        workspace: crate::diagnosis::workspace_holding(vcs, records_dir, at.as_str()),
+    })
+}
+
+/// The advisory line for a new feature that lands into the feature `target`,
+/// where `target` records no top-level history: such a landing that needs
+/// more than a fast-forward refuses.
+pub(crate) fn unset_history_advisory(
+    vcs: &dyn crate::vcs::Vcs,
+    project_dir: &std::path::Path,
+    target: &crate::records::BranchName,
+) -> Option<String> {
+    use crate::vcs::ReadStore;
+    let root = chain_root(vcs, project_dir, target.as_str(), None)?;
+    let tip = vcs
+        .store_view(project_dir)
+        .ok()?
+        .named_branches()
+        .into_iter()
+        .find(|b| b.name == target.as_str())?
+        .tip;
+    let text = crate::vcs::text_at(vcs, project_dir, &tip, Manifest::FILE_NAME)?;
+    if Manifest::from_toml_str(&text).ok()?.history.is_some() {
+        return None;
+    }
+    let on_root = match root.history {
+        Some(history) => format!("{} records {history}", root.branch),
+        None => format!("{} records none", root.branch),
+    };
+    Some(format!(
+        "target-recorded: {target} records no history, so a landing or sync that needs more \
+         than a fast-forward refuses; give `--history <h>` for one run, or record it on the \
+         chain's root ({on_root}) with `rwv branch set-history <h>`"
+    ))
 }
 
 /// The first merge commit among the commits `tip` holds that `onto` lacks:
