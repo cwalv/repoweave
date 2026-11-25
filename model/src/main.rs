@@ -36,7 +36,7 @@ const USAGE: &str = "usage:
                   [--hand N] [--moves N] [--concurrent] [--mut-recover-continues]
                   [--mut-continue-past-cut-short] [--mut-no-group-rule] [--mut-restore-drops-tip]
                   [--mut-cancel-unkept] [--mut-fold-missing-as-dropped] [--mut-relock-incomplete]
-                  [--mut-abort-moves-foreign] [COMMON]
+                  [--mut-abort-moves-foreign] [--mut-savepoint-unfiled] [COMMON]
                   OPERATION: replay | merge | copy
   rwv-model seats [--ops N] [--no-compare] [--no-reread]
   rwv-model recovers [--calls N] [--mut-any-key] [--mut-op-finishes-keyless]
@@ -255,6 +255,7 @@ fn integrate_cfg(a: &Args) -> Result<integrate::Cfg, String> {
             fold_missing_as_dropped: a.has("--mut-fold-missing-as-dropped"),
             relock_incomplete: a.has("--mut-relock-incomplete"),
             abort_moves_foreign: a.has("--mut-abort-moves-foreign"),
+            savepoint_unfiled: a.has("--mut-savepoint-unfiled"),
         },
     })
 }
@@ -542,6 +543,7 @@ const RELEASE: &[&str] = &[
     "bracket advance --edits 15 --moves 15 --concurrent --kills 15",
     "bracket switch --edits 15 --moves 15 --concurrent --kills 15",
     "bracket detach --edits 15 --moves 15 --concurrent --kills 15",
+    "bracket rewritten --edits 15 --moves 15 --concurrent --kills 15",
     "bracket set-aside --edits 1 --moves 1 --concurrent --kills 3 --max-states 30000000",
     "bracket commit --edits 15 --moves 15 --concurrent --kills 15",
     "bracket bring-up --edits 1 --concurrent --mut-finish-overwrites --expect LOSS",
@@ -586,6 +588,7 @@ const RELEASE: &[&str] = &[
     "integrate replay --kills 1 --hand 1 --mut-fold-missing-as-dropped --expect RECORD-UNTRUTHFUL",
     "integrate replay --kills 0 --hand 1 --mut-relock-incomplete --expect RECORD-UNTRUTHFUL",
     "integrate replay --kills 1 --hand 0 --moves 1 --mut-abort-moves-foreign --expect WRONG-WRITE",
+    "integrate replay --kills 0 --hand 0 --mut-savepoint-unfiled --expect WRONG-WRITE",
     "seats --ops 4",
     "seats --ops 2 --no-compare --expect WRONG-WRITE",
 ];

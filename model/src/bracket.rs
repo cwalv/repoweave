@@ -260,6 +260,12 @@ fn finish_index(s: &mut S, p: usize, cfg: &Cfg) -> String {
     }
 }
 
+/// Whether path `p`'s file and next-commit entry both hold `c`: a path the
+/// checking two-way move finds already at the target is nothing to write.
+fn holds_both(s: &S, p: usize, c: C) -> bool {
+    s.f[p] == c && s.ix[p] == Idx::Stage0(c)
+}
+
 fn first_steps(op: Op) -> Pc {
     match op {
         Op::SetAside => Pc::SetAsideBackup,
@@ -377,7 +383,7 @@ fn step(s: &mut S, cfg: &Cfg) -> String {
                 Op::Advance | Op::Rewritten | Op::Switch | Op::Detach | Op::SetAside
             ) && i == 0
                 && matches!(pr.verb, Verb::Run | Verb::LeftRunningGit)
-                && (0..P).any(|q| s.f[q] != start_c(q) || s.ix[q] != Idx::Stage0(start_c(q)));
+                && (0..P).any(|q| !holds_both(s, q, start_c(q)) && !holds_both(s, q, target_c(q)));
             if checking_refuses {
                 let nothing_written = op != Op::SetAside && pr.verb == Verb::Run;
                 if nothing_written {
@@ -527,6 +533,15 @@ fn operator(s: &S) -> Vec<(S, String)> {
             t.next_id += 1;
             t.edits_left -= 1;
             out.push((t, format!("operator edits file {p} to T{}", s.next_id)));
+            if s.f[p] != target_c(p) {
+                let mut t = s.clone();
+                t.f[p] = target_c(p);
+                t.edits_left -= 1;
+                out.push((
+                    t,
+                    format!("operator writes file {p} as the target holds it"),
+                ));
+            }
         }
     }
     for p in 0..P {

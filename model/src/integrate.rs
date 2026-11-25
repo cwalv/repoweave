@@ -67,6 +67,8 @@ pub struct Mutants {
     /// Abort plans a branch at a tip neither the savepoint nor the
     /// operation's records name as one to move back.
     pub abort_moves_foreign: bool,
+    /// Core starts the operation with the last repo's savepoint unfiled.
+    pub savepoint_unfiled: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -806,6 +808,9 @@ fn call_step(cfg: &Cfg, s: &mut S) -> String {
                 if !rwv_result(cfg, &r.branch) {
                     s.wrong = Some("abort moved a branch from a tip rwv did not write");
                 }
+                if !r.savepoint {
+                    s.wrong = Some("abort moved a branch back with no savepoint filed");
+                }
                 s.repos[ri].branch = Tip::start();
             }
             call(s).pc = CallPc::Result;
@@ -995,7 +1000,7 @@ fn core_step(cfg: &Cfg, s: &mut S) -> String {
             },
         },
         CorePc::File(i) => {
-            s.repos[i as usize].savepoint = true;
+            s.repos[i as usize].savepoint = !(cfg.mutants.savepoint_unfiled && i + 1 == nr);
             proc(s).pc = if i + 1 < nr {
                 CorePc::File(i + 1)
             } else {
@@ -1004,6 +1009,9 @@ fn core_step(cfg: &Cfg, s: &mut S) -> String {
             format!("savepoint filed in repo {i}")
         }
         CorePc::Intent => {
+            if !s.repos[p.r as usize].savepoint {
+                s.wrong = Some("an integration started in a repo with no savepoint filed");
+            }
             s.repos[p.r as usize].intent = true;
             proc(s).pc = CorePc::Classify;
             start_call(s, CallOp::Integrate, How::Run);
@@ -1051,6 +1059,17 @@ fn core_step(cfg: &Cfg, s: &mut S) -> String {
                     .any(|r| !r.at_start() && rwv_result(cfg, &r.branch))
             {
                 s.wrong = Some("abort finished with a repo still at rwv's result");
+            }
+            if aborting && s.lock.iter().any(|t| *t != Tip::start()) {
+                s.untruthful = Some("abort ended with the lock naming another tip");
+            }
+            if !aborting
+                && s.lock
+                    .iter()
+                    .zip(&s.repos)
+                    .any(|(locked, r)| *locked != r.branch && r.git.is_none())
+            {
+                s.untruthful = Some("the operation ended with the lock off its repos' tips");
             }
             s.core = None;
             end(s, None);

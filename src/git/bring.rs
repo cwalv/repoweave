@@ -135,6 +135,33 @@ fn startable(dir: &Path, seen: &CheckoutView) -> Result<(), VcsError> {
 }
 
 /// The edits standing on `paths`, each held for the reason its kind gives.
+/// Of `writes`, those whose file or next-commit entry does not already hold
+/// what `target` holds there; a conflicted or uncompared path always does
+/// not.
+fn still_to_write(
+    dir: &Path,
+    seen: &CheckoutView,
+    target: &CommitId,
+    writes: Vec<String>,
+) -> Result<Vec<String>, VcsError> {
+    if writes.is_empty() {
+        return Ok(writes);
+    }
+    let in_files = super::changed_against(dir, target.as_str(), false)?;
+    let in_record = super::changed_against(dir, target.as_str(), true)?;
+    Ok(writes
+        .into_iter()
+        .filter(|path| {
+            in_files.contains_key(path)
+                || in_record.contains_key(path)
+                || seen.edits.iter().any(|e| {
+                    e.path == *path
+                        && matches!(e.kind, EditKind::Unresolved(_) | EditKind::NotCompared)
+                })
+        })
+        .collect())
+}
+
 fn edits_on(seen: &CheckoutView, paths: &[String]) -> Vec<Held> {
     seen.edits
         .iter()
@@ -304,7 +331,7 @@ pub(super) fn plan(at: At<'_>, seen: &CheckoutView, to: BringTo) -> Result<Bring
             if !named {
                 return Err(refused(dir, Why::Moved, Some(seen.clone())));
             }
-            let writes = changed_between(dir, tip, target)?;
+            let writes = still_to_write(dir, seen, target, changed_between(dir, tip, target)?)?;
             let held = edits_on(seen, &writes);
             Ok(plan_with(
                 seen,

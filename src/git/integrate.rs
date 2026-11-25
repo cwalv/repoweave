@@ -2225,6 +2225,90 @@ mod tests {
         assert_eq!(integrated(&c, &k).0, rewrite, "the bring keeps the record");
     }
 
+    /// A replayed `topic` and a rewrite of its tip whose `t2` reads
+    /// `repinned`, composed under its key; `edit` runs before the plan.
+    fn rewritten_with(
+        edit: impl FnOnce(&Path),
+    ) -> (
+        tempfile::TempDir,
+        CommitId,
+        Result<crate::vcs::Brought, VcsError>,
+    ) {
+        let (t, base) = fixture(false);
+        let d = t.path();
+        let k = key(10);
+        let c = replayed(d, &base, &k);
+        let (tip, _) = integrated(&c, &k);
+        let changes = [crate::vcs::FileChange {
+            path: "t2".to_owned(),
+            content: Some(b"repinned\n".to_vec()),
+        }];
+        let rewrite = c
+            .store()
+            .write_commit(crate::vcs::NewCommit {
+                tree: crate::vcs::TreeFrom::Changed {
+                    of: tip.clone(),
+                    changes: &changes,
+                },
+                parents: vec![id(d, "topic~1")],
+                message: crate::vcs::MessageFrom::New("t2".to_owned()),
+                authorship: crate::vcs::Authorship::Of(tip.clone()),
+            })
+            .unwrap();
+        c.store()
+            .compose_rewrites(&k, &[(tip, Some(rewrite.clone()))], &rewrite)
+            .unwrap();
+        edit(d);
+        let to = crate::vcs::BringTo::Rewritten {
+            to: rewrite.clone(),
+            key: k.clone(),
+        };
+        let brought = c
+            .plan_bring(&c.view().unwrap(), to)
+            .and_then(|plan| c.bring(plan, Some(&k)));
+        (t, rewrite, brought)
+    }
+
+    #[test]
+    fn a_rewritten_bring_takes_a_path_already_at_the_rewrite_and_keeps_other_staged_edits() {
+        let (t, rewrite, brought) = rewritten_with(|d| {
+            std::fs::write(d.join("t2"), "repinned\n").unwrap();
+            std::fs::write(d.join("f"), "staged\n").unwrap();
+            git(d, &["add", "t2", "f"]);
+        });
+        let d = t.path();
+        let brought = brought.unwrap();
+        assert_eq!(id(d, "topic"), rewrite);
+        assert_eq!(git(d, &["diff", "--cached", "--name-only"]), "f");
+        assert_eq!(std::fs::read_to_string(d.join("f")).unwrap(), "staged\n");
+        assert_eq!(
+            brought
+                .view
+                .edits
+                .iter()
+                .map(|e| e.path.as_str())
+                .collect::<Vec<_>>(),
+            ["f"]
+        );
+    }
+
+    #[test]
+    fn a_rewritten_bring_refuses_a_path_edited_otherwise() {
+        let (t, _, brought) = rewritten_with(|d| {
+            std::fs::write(d.join("t2"), "mine\n").unwrap();
+            git(d, &["add", "t2"]);
+        });
+        assert!(
+            matches!(&brought, Err(VcsError::Refused { refusal, .. })
+                if matches!(&refusal.why, Why::EditsHeld(held) if held.len() == 1 && held[0].path == "t2")),
+            "{brought:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(t.path().join("t2")).unwrap(),
+            "mine\n"
+        );
+    }
+
     #[test]
     fn a_replay_onto_a_history_with_nothing_in_common_reads_its_derived_paths() {
         let t = crate::tempdir().unwrap();
