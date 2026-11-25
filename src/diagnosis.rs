@@ -479,6 +479,7 @@ pub enum State {
     EditsMovedAndEdited,
     EditsUnresolved,
     EditsSetBack,
+    EditsCarryInterrupted,
     EditsSubmoduleBehind,
     EditsMidOperation,
     EditsLockFilesUncommitted,
@@ -580,12 +581,13 @@ pub struct StateRow {
 }
 
 impl State {
-    pub const ALL: [State; 89] = [
+    pub const ALL: [State; 90] = [
         Self::EditsDirty,
         Self::EditsDriftLeftInPlace,
         Self::EditsMovedAndEdited,
         Self::EditsUnresolved,
         Self::EditsSetBack,
+        Self::EditsCarryInterrupted,
         Self::EditsSubmoduleBehind,
         Self::EditsMidOperation,
         Self::EditsLockFilesUncommitted,
@@ -787,6 +789,20 @@ impl State {
                     Form::CompareSkipped,
                     Form::TakeBackSetAside,
                 ],
+                verb_offers: &[],
+            },
+            Self::EditsCarryInterrupted => &StateRow {
+                axis: Axis::Edits,
+                name: "carry interrupted",
+                means: "a carry of the checkout's edits onto its branch's moved tip was cut \
+                        short, by a kill or by a step that failed, its reason quoted; the \
+                        backup named in the subject holds the files and the next-commit \
+                        versions as they stood before it. Finishing the carry writes only what \
+                        still stands as the carry left it, and turns any path changed since into \
+                        a conflict; walking away puts the checkout back as the backup holds it",
+                refused_by: "every verb that judges a checkout's edits, `rwv doctor --fix` \
+                             included",
+                offers: &[Form::MergeEditedDrift, Form::WalkAwayFromCarry],
                 verb_offers: &[],
             },
             Self::EditsSubmoduleBehind => &StateRow {
@@ -2035,6 +2051,7 @@ pub enum ChoiceId {
     RecreateBranchThenMerge,
     ClearRefusalThenMerge,
     TakeBackSetAside,
+    WalkAwayFromCarry,
     FollowSubmodule,
     CommitEdits,
 }
@@ -2426,6 +2443,13 @@ impl ChoiceId {
                          taken back before it brought back is recorded",
                 keeps_work: "the set-aside record stays until you drop it",
             },
+            Self::WalkAwayFromCarry => &ChoiceRow {
+                id: None,
+                phrase: "put the checkout back as the carry's backup, named in the subject, \
+                         holds it: set back, off its branch, with the edits it held before the \
+                         carry",
+                keeps_work: "what stands is kept as a new backup before anything is put back",
+            },
             Self::FollowSubmodule => &ChoiceRow {
                 id: None,
                 phrase: "move each listed submodule to the commit its member records",
@@ -2717,6 +2741,7 @@ pub enum Form {
     RecreateBranchThenMerge,
     ClearRefusalThenMerge,
     TakeBackSetAside,
+    WalkAwayFromCarry,
     FollowSubmodule,
 }
 
@@ -2745,7 +2770,7 @@ impl FormRow {
 }
 
 impl Form {
-    pub const ALL: [Form; 133] = [
+    pub const ALL: [Form; 134] = [
         Self::C1Pull,
         Self::C1UpdateRemote,
         Self::C1UpdateRemoteCommit,
@@ -2873,6 +2898,7 @@ impl Form {
         Self::UnstageThenMerge,
         Self::RemoveLockThenMerge,
         Self::TakeBackSetAside,
+        Self::WalkAwayFromCarry,
         Self::FollowSubmodule,
         Self::StashUnreadDrift,
         Self::UnmarkThenStashUnreadDrift,
@@ -3531,8 +3557,14 @@ impl Form {
             },
             Self::TakeBackSetAside => &FormRow {
                 choice: C::TakeBackSetAside,
-                steps: &[Vcs(A::TakeBackSetAside)],
+                steps: &[Rwv("rwv backup restore <m> <set-aside> --merge")],
                 at: W::Checkout,
+                shipped: true,
+            },
+            Self::WalkAwayFromCarry => &FormRow {
+                choice: C::WalkAwayFromCarry,
+                steps: &[Rwv("rwv backup restore <m> <backup> --whole")],
+                at: W::CheckoutsWorkspace,
                 shipped: true,
             },
             Self::FollowSubmodule => &FormRow {
@@ -4796,7 +4828,8 @@ fn judge_edits_settling(
 ) -> Option<Judged> {
     let mut judging = match crate::vcs::mid_operation(vcs, dir) {
         Some(op) => State::EditsMidOperation.of(repo).subject(op.operation()),
-        None => match crate::vcs::set_back_in(&*vcs, dir) {
+        None if crate::vcs::carry_interrupted(vcs, dir) => interrupted_carry(vcs, repo, dir),
+        None => match crate::vcs::set_back_in(vcs, dir) {
             Ok(Some(back)) => set_back(vcs, repo, dir, &back, None, None),
             _ if dirty.is_empty() => return None,
             _ if settle => dirty_beside_drift(vcs, repo, dir, dirty)?,
@@ -4814,7 +4847,10 @@ fn judge_edits_settling(
 /// left set back, conflicted files, or files both a move of its branch
 /// under it and an edit here changed. Otherwise `dirty`, listing `files`.
 pub fn dirty(vcs: &dyn Vcs, repo: impl fmt::Display, dir: &Path, files: Vec<String>) -> Judging {
-    if let Ok(Some(back)) = crate::vcs::set_back_in(&*vcs, dir) {
+    if crate::vcs::carry_interrupted(vcs, dir) {
+        return interrupted_carry(vcs, repo, dir);
+    }
+    if let Ok(Some(back)) = crate::vcs::set_back_in(vcs, dir) {
         return set_back(vcs, repo, dir, &back, None, None);
     }
     if let Ok(conflicted) = crate::vcs::read_view(vcs, dir).map(|view| view.unresolved_paths()) {
@@ -4877,7 +4913,7 @@ pub fn dirty_beside_drift(
     files: Vec<String>,
 ) -> Option<Judging> {
     let repo = repo.to_string();
-    let held = matches!(crate::vcs::set_back_in(&*vcs, dir), Ok(Some(_)))
+    let held = crate::vcs::carry_holds(vcs, dir)
         || crate::vcs::read_view(vcs, dir)
             .map(|view| view.unresolved_paths())
             .is_ok_and(|u| !u.is_empty());
@@ -5129,6 +5165,39 @@ pub struct KeptBackup {
 /// A checkout the merge or set-aside of edits left set back, judged: its
 /// edits listed, and the choices that carry them on from what stands there.
 /// `refused` is the VCS's own account of the step it refused.
+/// An interrupted carry in `dir`, named by its backup and the step that
+/// failed, if one did.
+pub fn interrupted_carry(vcs: &dyn Vcs, repo: impl fmt::Display, dir: &Path) -> Judging {
+    let backup = crate::vcs::carry_backup_in(vcs, dir)
+        .ok()
+        .flatten()
+        .map(|b| b.as_str().to_owned())
+        .unwrap_or_default();
+    let failed = crate::vcs::read_view(vcs, dir)
+        .ok()
+        .and_then(|view| view.interrupted)
+        .and_then(|i| i.failed);
+    let mut subject = format!("the carry's backup is {backup}");
+    if let Some(failed) = failed {
+        let said: Vec<&str> = failed
+            .vcs_said
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .collect();
+        subject.push_str(&format!(
+            "; a step failed, the VCS said: {}",
+            said.join(" ")
+        ));
+    }
+    let repo = repo.to_string();
+    State::EditsCarryInterrupted
+        .of(&repo)
+        .subject(subject)
+        .bind("<m>", &repo)
+        .bind("<backup>", &backup)
+}
+
 pub fn set_back(
     vcs: &dyn Vcs,
     repo: impl fmt::Display,
@@ -5137,6 +5206,7 @@ pub fn set_back(
     refused: Option<&str>,
     backup: Option<&KeptBackup>,
 ) -> Judging {
+    let repo_name = repo.to_string();
     let mut subject = format!(
         "pointed at {}, the tip its files hold, off branch {}",
         back.at.short(),
@@ -5197,15 +5267,13 @@ pub fn set_back(
     }
     edits.sort();
     let staged = vcs.staged_against_head(dir).unwrap_or_default();
-    let all_kept = vcs
-        .set_aside_from(dir, &back.at, &back.branch)
-        .unwrap_or_default();
+    let all_kept = set_asides_against(vcs, dir, back).unwrap_or_default();
     if !all_kept.is_empty() {
         subject.push_str(&format!(
             "; edits set aside here are kept as {}",
             all_kept
                 .iter()
-                .map(crate::vcs::CommitId::short)
+                .map(|b| b.as_str())
                 .collect::<Vec<_>>()
                 .join(", ")
         ));
@@ -5230,13 +5298,11 @@ pub fn set_back(
         ));
     }
     let judging = State::EditsSetBack
-        .of(repo)
+        .of(&repo_name)
         .subject(subject)
         .listing(&edits)
-        .bind(
-            "<set-aside>",
-            kept.map(crate::vcs::CommitId::as_str).unwrap_or_default(),
-        );
+        .bind("<m>", &repo_name)
+        .bind("<set-aside>", kept.map(|b| b.as_str()).unwrap_or_default());
     let forms = |first: &[Form]| -> Vec<Form> {
         first
             .iter()
@@ -5283,6 +5349,35 @@ pub fn set_back(
         Some(_) => judging.only_forms(&forms(&[Form::ClearRefusalThenMerge])),
         None => judging.only_forms(&forms(&[Form::MergeEditedDrift, Form::SetEditsAside])),
     }
+}
+
+/// The set-aside backups of `back`'s branch made against the tip its files
+/// hold, oldest first.
+fn set_asides_against(
+    vcs: &dyn Vcs,
+    dir: &Path,
+    back: &crate::vcs::SetBack,
+) -> Result<Vec<crate::vcs::BackupName>, crate::vcs::VcsError> {
+    let store = vcs.open_store(dir)?;
+    let history = store.history();
+    let mut kept = Vec::new();
+    for backup in store.view()?.kept.backups {
+        let ours = backup.mark == Some(crate::vcs::BackupMark::SetAside)
+            && backup.source
+                == crate::vcs::BackupSource::Branch(crate::vcs::RawRefName::new(
+                    back.branch.clone(),
+                ));
+        if !ours {
+            continue;
+        }
+        let made_on = history
+            .commit(backup.tip.id())?
+            .and_then(|c| c.parents.first().cloned());
+        if made_on.as_ref() == Some(&back.at) {
+            kept.push(backup.name);
+        }
+    }
+    Ok(kept)
 }
 
 /// Of the paths a rerun from `back` writes, those the VCS does not compare
