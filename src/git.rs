@@ -3372,7 +3372,7 @@ impl Vcs for GitVcs {
         let Some(now) = now else {
             return Ok(RefRestorePlan::Blocked {
                 observed: None,
-                why: "it is gone".to_owned(),
+                held_at: Vec::new(),
             });
         };
         if now == saved.at {
@@ -3385,7 +3385,7 @@ impl Vcs for GitVcs {
         if !held.is_empty() {
             return Ok(RefRestorePlan::Blocked {
                 observed: Some(now),
-                why: checked_out_at(&held),
+                held_at: held,
             });
         }
         Ok(RefRestorePlan::Restore { from: now })
@@ -3406,9 +3406,13 @@ impl Vcs for GitVcs {
             why: "it moved after abort judged it".to_owned(),
         };
         match plan {
-            RefRestorePlan::Blocked { observed, why } => Ok(RefRestoreOutcome::Foreign {
+            RefRestorePlan::Blocked { observed, held_at } => Ok(RefRestoreOutcome::Foreign {
                 observed: observed.clone(),
-                why: why.clone(),
+                why: if held_at.is_empty() {
+                    "it is gone".to_owned()
+                } else {
+                    checked_out_at(held_at)
+                },
             }),
             RefRestorePlan::Untouched => {
                 if now.as_ref() != Some(&saved.at) {

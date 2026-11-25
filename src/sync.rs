@@ -13532,7 +13532,7 @@ mod tests {
                 saved: saved(),
                 plan: RefRestorePlan::Blocked {
                     observed: None,
-                    why: "it is gone".to_owned(),
+                    held_at: Vec::new(),
                 },
             },
             AbortStep::Ref {

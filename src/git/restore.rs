@@ -99,17 +99,14 @@ pub(super) fn plan(
 ) -> Result<RestorePlan, VcsError> {
     let mut lines = Vec::new();
     let mut steps = Vec::new();
-    let freed: Vec<std::path::PathBuf> = targets
-        .iter()
-        .filter_map(|t| match &t.what {
-            RestoreWhat::Checkout { checkout, .. } => Some(checkout.dir().to_path_buf()),
-            RestoreWhat::Branch(_) => None,
-        })
-        .collect();
+    let mut freed: Vec<std::path::PathBuf> = Vec::new();
     let ref_savepoints = super::handle::open_store(run_in)?
         .view()?
         .ref_savepoints(key);
-    for target in targets {
+    let (checkouts, branches): (Vec<_>, Vec<_>) = targets
+        .into_iter()
+        .partition(|t| matches!(t.what, RestoreWhat::Checkout { .. }));
+    for target in checkouts.into_iter().chain(branches) {
         let (line, step) = match &target.what {
             RestoreWhat::Checkout { checkout, seen } => {
                 let dir = checkout.dir();
@@ -145,6 +142,9 @@ pub(super) fn plan(
                     let step = if leaves(&line) {
                         RestoreStep::Nothing
                     } else {
+                        if switches_off_a_branch(&p) {
+                            freed.push(dir.to_path_buf());
+                        }
                         RestoreStep::Checkout(p)
                     };
                     (line, step)
@@ -166,6 +166,14 @@ pub(super) fn plan(
                             RefRestorePlan::Restore { from } => RestoreLine::Foreign {
                                 at: Some(from.clone()),
                             },
+                            RefRestorePlan::Blocked { observed, held_at }
+                                if observed.as_ref().is_none_or(|o| target.wrote.contains(o)) =>
+                            {
+                                RestoreLine::CannotSwitchBack {
+                                    branch: branch.clone(),
+                                    held_at: held_at.clone(),
+                                }
+                            }
                             RefRestorePlan::Blocked { observed, .. } => RestoreLine::Foreign {
                                 at: observed.clone(),
                             },
@@ -188,6 +196,15 @@ pub(super) fn plan(
         lines,
         steps,
     })
+}
+
+/// Whether the plan leaves the branch the checkout is on.
+fn switches_off_a_branch(plan: &CheckoutRestorePlan) -> bool {
+    match plan {
+        CheckoutRestorePlan::SwitchBack { off, .. } => off.is_some(),
+        CheckoutRestorePlan::Cancel { then, .. } => switches_off_a_branch(then),
+        _ => false,
+    }
 }
 
 fn outcome_of(

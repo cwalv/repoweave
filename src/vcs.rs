@@ -1703,10 +1703,11 @@ pub enum RefRestorePlan {
     /// keeping `from` in the branch's backup slot first where it holds a
     /// commit nothing else reaches.
     Restore { from: CommitId },
-    /// Left as it is: gone, or checked out.
+    /// Left as it is: gone where `held_at` is empty, else checked out
+    /// there.
     Blocked {
         observed: Option<CommitId>,
-        why: String,
+        held_at: Vec<PathBuf>,
     },
 }
 

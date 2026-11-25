@@ -130,8 +130,10 @@ pub trait StoreOps: Send + Sync + std::fmt::Debug {
     fn guard_backups(&self, names: &[BackupName]) -> Result<Vec<BackupGuard>, VcsError>;
 
     /// File each of `filing` under `key`, all or none; a checkout's savepoint
-    /// replaces the one filed for it before. The effect is every savepoint
-    /// the key holds after.
+    /// replaces the one filed for it before, and a branch's first filing
+    /// under the key stands, so a branch the operation moves twice keeps the
+    /// tip it held before the operation. The effect is every savepoint the
+    /// key holds after, a branch filed before at its first tip.
     fn file_savepoints(
         &self,
         key: &SavepointKey,

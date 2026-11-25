@@ -581,13 +581,19 @@ impl GitVcs {
                     }
                     transaction += &format!("update {name} {} {old}\n", head.id());
                 }
+                SavepointFiling::Branch { name, .. }
+                    if filed
+                        .iter()
+                        .any(|f| matches!(&f.saved, Saved::Ref(filed) if filed == name)) => {}
                 SavepointFiling::Branch { name, tip } => {
                     transaction += &format!("verify {} {tip}\n", local_branch(name.as_str()));
                     transaction += &format!("update {} {tip}\n", ref_savepoint_ref(key, name));
                 }
             }
         }
-        Self::run_with_stdin(["update-ref", "--stdin"], run_in, transaction.as_bytes())?;
+        if !transaction.is_empty() {
+            Self::run_with_stdin(["update-ref", "--stdin"], run_in, transaction.as_bytes())?;
+        }
         Ok(Effect::Savepoints {
             key: key.clone(),
             filed: Some(Self::entries_under(run_in, key)?),
@@ -901,7 +907,7 @@ fn unreadable(repo: &Path, line: &str) -> VcsError {
 mod tests {
     use super::*;
     use crate::path_spelling::CanonicalPath;
-    use crate::vcs::{BackupMark, BackupSource, SavepointDrop, SavepointFiling};
+    use crate::vcs::{BackupMark, BackupSource, SavepointDrop, SavepointEntry, SavepointFiling};
     use std::process::Command;
 
     fn git(dir: &Path, args: &[&str]) -> String {
@@ -1650,6 +1656,51 @@ mod tests {
             GitVcs::store_view(&main).unwrap().kept.savepoints,
             BTreeMap::new()
         );
+    }
+
+    #[test]
+    fn a_branchs_first_filing_under_a_key_stands_and_a_checkouts_is_replaced() {
+        let (_tmp, main, a, b) = store_with(&["side"]);
+        let key = op_key("op-1");
+        let filing = |tip: &CommitId| {
+            [
+                SavepointFiling::Checkout { dir: main.clone() },
+                SavepointFiling::Branch {
+                    name: name("side"),
+                    tip: tip.clone(),
+                },
+            ]
+        };
+        store(&main).file_savepoints(&key, &filing(&a)).unwrap();
+        git(&main, &["branch", "-f", "side", b.as_str()]);
+        git(&main, &["commit", "-q", "--allow-empty", "-m", "c"]);
+        let c = id(&git(&main, &["rev-parse", "HEAD"]));
+        let effect = store(&main).file_savepoints(&key, &filing(&b)).unwrap();
+        let Effect::Savepoints {
+            filed: Some(entries),
+            ..
+        } = &effect
+        else {
+            panic!("{effect:?}");
+        };
+        assert!(
+            entries.contains(&SavepointEntry::Branch {
+                name: name("side"),
+                tip: a.clone(),
+            }),
+            "{entries:?}"
+        );
+        assert!(
+            entries.contains(&SavepointEntry::Checkout {
+                on: Some(name("main")),
+                tip: c,
+            }),
+            "{entries:?}"
+        );
+        assert_eq!(entries.len(), 2, "{entries:?}");
+        let mut view = GitVcs::store_view(&main).unwrap();
+        view.apply(&effect);
+        assert_eq!(view, GitVcs::store_view(&main).unwrap());
     }
 
     #[test]

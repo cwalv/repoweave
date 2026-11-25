@@ -1952,6 +1952,164 @@ mod tests {
     }
 
     #[test]
+    fn a_branch_held_only_by_a_checkout_the_same_plan_switches_off_moves_back() {
+        let (t, _) = fixture(false);
+        let d = t.path();
+        git(d, &["switch", "-q", "main"]);
+        let topic = id(d, "topic");
+        let c = open(d);
+        let sp = crate::op_state::SavepointKey::Op(crate::op_state::OpId::new_now());
+        c.store()
+            .file_savepoints(
+                &sp,
+                &[
+                    crate::vcs::SavepointFiling::Checkout {
+                        dir: d.to_path_buf(),
+                    },
+                    crate::vcs::SavepointFiling::Branch {
+                        name: RawRefName::new("topic"),
+                        tip: topic.clone(),
+                    },
+                ],
+            )
+            .unwrap();
+        git(d, &["switch", "-q", "topic"]);
+        commit_file(d, "t3", "three\n", "t3");
+        let moved = id(d, "topic");
+        let plan = c
+            .store()
+            .plan_restore(
+                &sp,
+                vec![
+                    crate::vcs::RestoreTarget {
+                        what: crate::vcs::RestoreWhat::Branch(RawRefName::new("topic")),
+                        wrote: vec![moved.clone()],
+                        own_stop: None,
+                    },
+                    crate::vcs::RestoreTarget {
+                        what: crate::vcs::RestoreWhat::Checkout {
+                            checkout: c.clone(),
+                            seen: Box::new(c.view().unwrap()),
+                        },
+                        wrote: Vec::new(),
+                        own_stop: None,
+                    },
+                ],
+            )
+            .unwrap();
+        assert!(
+            matches!(plan.lines[0], (crate::vcs::RestoreWhat::Checkout { .. }, _)),
+            "the switch that frees the branch comes first: {:?}",
+            plan.lines
+        );
+        assert!(
+            matches!(&plan.lines[1].1, crate::vcs::RestoreLine::MoveBack { from, to }
+                if *from == moved && *to == topic),
+            "{:?}",
+            plan.lines
+        );
+        c.store()
+            .restore(plan, &crate::vcs::RestoreConsent::default())
+            .unwrap();
+        assert_eq!(
+            c.view().unwrap().on.branch().map(|b| b.as_str()),
+            Some("main")
+        );
+        assert_eq!(id(d, "topic"), topic);
+    }
+
+    /// `topic` filed under a savepoint, moved by the op to a new tip, then
+    /// `after`; the plan's line for `topic` alone, with `wrote` the op's tip.
+    fn branch_line(after: impl FnOnce(&Path, &Path)) -> crate::vcs::RestoreLine {
+        let (t, _) = fixture(false);
+        let d = t.path();
+        git(d, &["switch", "-q", "main"]);
+        let topic = id(d, "topic");
+        let c = open(d);
+        let sp = crate::op_state::SavepointKey::Op(crate::op_state::OpId::new_now());
+        c.store()
+            .file_savepoints(
+                &sp,
+                &[crate::vcs::SavepointFiling::Branch {
+                    name: RawRefName::new("topic"),
+                    tip: topic,
+                }],
+            )
+            .unwrap();
+        git(d, &["branch", "-f", "topic", "main"]);
+        let wrote = id(d, "topic");
+        let elsewhere = t.path().join("elsewhere");
+        after(d, &elsewhere);
+        c.store()
+            .plan_restore(
+                &sp,
+                vec![crate::vcs::RestoreTarget {
+                    what: crate::vcs::RestoreWhat::Branch(RawRefName::new("topic")),
+                    wrote: vec![wrote],
+                    own_stop: None,
+                }],
+            )
+            .unwrap()
+            .lines
+            .remove(0)
+            .1
+    }
+
+    #[test]
+    fn a_branch_the_op_moved_held_by_another_checkout_cannot_be_moved_back() {
+        let line = branch_line(|d, elsewhere| {
+            git(
+                d,
+                &[
+                    "worktree",
+                    "add",
+                    "-q",
+                    &elsewhere.to_string_lossy(),
+                    "topic",
+                ],
+            );
+        });
+        assert!(
+            matches!(&line, crate::vcs::RestoreLine::CannotSwitchBack { branch, held_at }
+                if branch.as_str() == "topic" && held_at.len() == 1),
+            "{line:?}"
+        );
+    }
+
+    #[test]
+    fn a_branch_the_op_moved_that_is_gone_cannot_be_moved_back() {
+        let line = branch_line(|d, _| {
+            git(d, &["branch", "-q", "-D", "topic"]);
+        });
+        assert!(
+            matches!(&line, crate::vcs::RestoreLine::CannotSwitchBack { held_at, .. }
+                if held_at.is_empty()),
+            "{line:?}"
+        );
+    }
+
+    #[test]
+    fn a_held_branch_at_a_tip_the_op_did_not_write_is_foreign() {
+        let line = branch_line(|d, elsewhere| {
+            git(
+                d,
+                &[
+                    "worktree",
+                    "add",
+                    "-q",
+                    &elsewhere.to_string_lossy(),
+                    "topic",
+                ],
+            );
+            commit_file(elsewhere, "x", "x\n", "theirs");
+        });
+        assert!(
+            matches!(line, crate::vcs::RestoreLine::Foreign { .. }),
+            "{line:?}"
+        );
+    }
+
+    #[test]
     fn abort_keeps_an_ignored_file_in_its_cancels_way_before_clearing_it() {
         let (t, base) = fixture(true);
         let d = t.path();
