@@ -335,6 +335,7 @@ fn a_target_moved_since_refuses_the_abort_and_leave_target_restores_the_owner_si
     );
     backup_of(&ww.server_dir, "ww/main", &src_foreign)
         .expect("the owner-side tip is kept under the owner's branch");
+    assert_eq!(refs_under(&primary.server_dir, PRE_ABORT), vec![]);
     assert!(
         !ww.root.join(".rwv-op").exists(),
         "owner record must be cleared"
