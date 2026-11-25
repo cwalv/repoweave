@@ -18,8 +18,8 @@ use crate::placement::PlacementOutput;
 use crate::project_merge::{conflict_stop, merge_member, MemberStop, Order};
 use crate::selector::RepoFilter;
 use crate::vcs::{
-    vcs_for, AttachedRef, HeadAttachment, LocalRefName, RawRefName, Relation, ResolvedRevisionId,
-    Vcs, VcsError,
+    vcs_for, AttachedRef, CommitId, HeadAttachment, History, LocalRefName, Range, RawRefName,
+    Relation, ResolvedRevisionId, Spelled, Vcs, VcsError,
 };
 use crate::workspace::{
     member_checkout_dir, Checkout, MemberCheckout, Resolution, WorkspaceContext,
@@ -926,9 +926,14 @@ fn refuse_backwards(
             continue;
         }
         let (label, repin) = match site_of(item) {
-            Some((_, local)) => match vcs.relation(dir, &local, tip) {
-                Ok(Relation::Ahead) => ("the branch's tip", local),
-                Ok(Relation::Diverged) if state.flags.merge_upstream => ("the branch's tip", local),
+            Some((_, local)) => match vcs
+                .open_store(dir)
+                .and_then(|store| store.history().relation(local.id(), tip.id()))
+            {
+                Ok(Relation::Ahead(_)) => ("the branch's tip", local),
+                Ok(relation) if relation.is_diverged() && state.flags.merge_upstream => {
+                    ("the branch's tip", local)
+                }
                 _ => ("the upstream's tip", tip.clone()),
             },
             None => ("the upstream's tip", tip.clone()),
@@ -936,9 +941,12 @@ fn refuse_backwards(
         let subject = match crate::alignment::pin_of(vcs, dir, lock, &item.repo_path)? {
             crate::alignment::Pin::None => continue,
             crate::alignment::Pin::Unreachable => "the pin is in no ref here".to_owned(),
-            crate::alignment::Pin::At(pin) => match vcs.relation(dir, &repin, &pin) {
-                Ok(Relation::Even | Relation::Ahead) | Err(_) => continue,
-                Ok(relation) => lock::backwards_subject(vcs, dir, label, &repin, &pin, relation),
+            crate::alignment::Pin::At(pin) => match vcs
+                .open_store(dir)
+                .and_then(|store| store.history().relation(repin.id(), pin.id()))
+            {
+                Ok(Relation::Same | Relation::Ahead(_)) | Err(_) => continue,
+                Ok(relation) => lock::backwards_subject(label, &repin, &pin, relation),
             },
         };
         let member = crate::alignment::Member {
@@ -1016,9 +1024,15 @@ fn advance_checkout(item: &WorkItem, target: &ResolvedRevisionId) -> Result<(), 
     };
 
     let head = vcs.head_revision(repo_dir).map_err(describe)?;
-    let holds_target = vcs.is_ancestor(repo_dir, target, &head).map_err(describe)?;
-    let is_fast_forward =
-        &head == target || vcs.is_ancestor(repo_dir, &head, target).map_err(describe)?;
+    let store = vcs.open_store(repo_dir).map_err(describe)?;
+    let history = store.history();
+    let holds_target = history
+        .is_ancestor(target.id(), head.id())
+        .map_err(describe)?;
+    let is_fast_forward = &head == target
+        || history
+            .is_ancestor(head.id(), target.id())
+            .map_err(describe)?;
 
     if in_workweave {
         if holds_target {
@@ -1094,6 +1108,35 @@ enum Site {
     Refs(RawRefName),
 }
 
+/// The commits `tip` holds beyond `base`, and `base` beyond `tip`; none for a
+/// question the store cannot answer.
+fn ahead_behind(history: &dyn History, base: &CommitId, tip: &CommitId) -> (usize, usize) {
+    let count = |range: Range| history.commits(&range).map_or(0, |c| c.len());
+    (
+        count(Range::beyond(tip, base)),
+        count(Range::beyond(base, tip)),
+    )
+}
+
+/// The commits of `commits` that `target` holds a recorded copy of.
+fn copied_into(
+    history: &dyn History,
+    commits: &[CommitId],
+    target: &CommitId,
+) -> Result<BTreeSet<CommitId>, VcsError> {
+    let range = Range {
+        to: vec![target.clone()],
+        excluding: commits.to_vec(),
+        ..Range::default()
+    };
+    Ok(history
+        .commits(&range)?
+        .into_iter()
+        .filter_map(|c| c.copied_from)
+        .filter(|from| commits.contains(from))
+        .collect())
+}
+
 struct Divergence {
     idx: usize,
     site: Site,
@@ -1140,10 +1183,14 @@ fn divergences(items: &[WorkItem], fetched: &[Fetched]) -> Vec<Divergence> {
         let Some((site, local)) = site_of(item) else {
             continue;
         };
-        let Ok(relation) = item.vcs.relation(item.checkout.path(), &local, tip) else {
+        let Ok(relation) = item
+            .vcs
+            .open_store(item.checkout.path())
+            .and_then(|store| store.history().relation(local.id(), tip.id()))
+        else {
             continue;
         };
-        if relation != Relation::Even {
+        if relation != Relation::Same {
             found.push(Divergence {
                 idx,
                 site,
@@ -1272,8 +1319,11 @@ fn declared_elsewhere(
                 "`{operand}`: '{branch}' takes in from no upstream",
             );
         };
-        let relation = vcs.relation(dir, &local, &upstream)?;
-        if relation == Relation::Even {
+        let relation = vcs
+            .open_store(dir)?
+            .history()
+            .relation(local.id(), upstream.id())?;
+        if relation == Relation::Same {
             continue;
         }
         let remote = match upstream_ref {
@@ -1321,11 +1371,12 @@ fn judge_conflicting_as_refs(
     let declared = RawRefName::new(item.expected.as_str());
     let unpushed = vcs.unpushed_commits(dir, &e.branch)?;
     let declared_tip = vcs.resolve_local_branch_tip(dir, &declared)?;
+    let store = vcs.open_store(dir)?;
+    let history = store.history();
     let mut off_declared = Vec::new();
     for commit in &unpushed {
-        let at = ResolvedRevisionId::from(commit.id.clone());
         let held = match &declared_tip {
-            Some(tip) => vcs.is_ancestor(dir, &at, tip)?,
+            Some(tip) => history.is_ancestor(&commit.id, tip.id())?,
             None => false,
         };
         if !held {
@@ -1338,7 +1389,7 @@ fn judge_conflicting_as_refs(
                 .iter()
                 .map(|commit| commit.id.clone())
                 .collect();
-            vcs.copied_into(dir, &ids, tip)?
+            copied_into(history, &ids, tip.id())?
         }
         None => BTreeSet::new(),
     };
@@ -1346,13 +1397,15 @@ fn judge_conflicting_as_refs(
         .iter()
         .filter(|commit| !copied.contains(&commit.id))
         .collect();
-    let (ahead, behind) = vcs.ahead_behind(dir, e.upstream.id(), e.local.id());
+    let (ahead, behind) = ahead_behind(history, e.upstream.id(), e.local.id());
     let mut listing: Vec<String> = Vec::new();
     for (project_commit, lock) in range_locks {
-        let Some(pin) = lock
-            .get_entry(&item.repo_path)
-            .and_then(|entry| vcs.resolve_revision(dir, entry.version.as_str()).ok())
-        else {
+        let Some(pin) = lock.get_entry(&item.repo_path).and_then(|entry| {
+            vcs.open(dir)
+                .ok()?
+                .resolve_spelled(&Spelled::in_lock(entry.version.as_str()))
+                .ok()?
+        }) else {
             continue;
         };
         if !off_declared.iter().any(|commit| &commit.id == pin.id()) {
@@ -1502,10 +1555,12 @@ fn settle_diverged(
             .expect("a divergence has a tip");
         let operand = crate::manifest::RepoOperand::Member(item.repo_path.clone());
         let reset = state.flags.resets(&operand);
-        let merging = state.flags.merge_upstream && d.relation == Relation::Diverged;
+        let merging = state.flags.merge_upstream && d.relation.is_diverged();
         if !reset && !merging {
-            if d.relation == Relation::Diverged {
-                let (ahead, behind) = vcs.ahead_behind(dir, tip.id(), d.local.id());
+            if d.relation.is_diverged() {
+                let (ahead, behind) = vcs.open_store(dir).map_or((0, 0), |store| {
+                    ahead_behind(store.history(), tip.id(), d.local.id())
+                });
                 let mut judging = crate::diagnosis::State::PushBranchDiverged
                     .of(&item.repo_path)
                     .member()
@@ -1611,14 +1666,16 @@ fn settle_diverged(
                 None,
                 &mut report,
             );
-        } else if e.relation != Relation::Diverged {
+        } else if !e.relation.is_diverged() {
             continue;
         } else if !state.flags.merge_upstream {
             let operand = BranchOperand {
                 repo: item.repo_path.clone(),
                 branch: e.branch.clone(),
             };
-            let (ahead, behind) = vcs.ahead_behind(dir, e.upstream.id(), e.local.id());
+            let (ahead, behind) = vcs.open_store(dir).map_or((0, 0), |store| {
+                ahead_behind(store.history(), e.upstream.id(), e.local.id())
+            });
             report.add(
                 crate::diagnosis::State::PushBranchDiverged
                     .of(&item.repo_path)

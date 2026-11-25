@@ -32,7 +32,6 @@ use std::sync::Mutex;
 /// so that delegation is what a fake can intercept.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum VcsCall {
-    IsAncestor,
     ListBranchNamesWithPrefix,
     ResolveLocalBranchTip,
     MaterializeWorktreeOnRef,
@@ -223,6 +222,83 @@ fn unsupported(method: &str) -> ! {
     )
 }
 
+#[derive(Debug)]
+struct FakeStore {
+    id: crate::vcs::StoreId,
+    dir: PathBuf,
+    history: FakeHistory,
+}
+
+impl crate::vcs::StoreOps for FakeStore {
+    fn id(&self) -> &crate::vcs::StoreId {
+        &self.id
+    }
+
+    fn shared_dir(&self) -> &Path {
+        &self.dir
+    }
+
+    fn home(&self) -> Result<Option<&Path>, VcsError> {
+        unsupported("home")
+    }
+
+    fn history(&self) -> &dyn crate::vcs::History {
+        &self.history
+    }
+}
+
+#[derive(Debug)]
+struct FakeHistory {
+    ancestries: BTreeSet<(String, String)>,
+}
+
+impl crate::vcs::History for FakeHistory {
+    fn relation(&self, a: &CommitId, b: &CommitId) -> Result<crate::vcs::Relation, VcsError> {
+        let declared =
+            |x: &CommitId, y: &CommitId| self.ancestries.contains(&(x.to_string(), y.to_string()));
+        Ok(if a == b {
+            crate::vcs::Relation::Same
+        } else if declared(a, b) {
+            crate::vcs::Relation::Behind(1)
+        } else if declared(b, a) {
+            crate::vcs::Relation::Ahead(1)
+        } else {
+            crate::vcs::Relation::Diverged {
+                ahead: 1,
+                behind: 1,
+            }
+        })
+    }
+
+    fn merge_bases(&self, _a: &CommitId, _b: &CommitId) -> Result<Vec<CommitId>, VcsError> {
+        unsupported("merge_bases")
+    }
+
+    fn commits(&self, _range: &crate::vcs::Range) -> Result<Vec<crate::vcs::CommitInfo>, VcsError> {
+        unsupported("commits")
+    }
+
+    fn file(&self, _at: &CommitId, _path: &str) -> Result<Option<Vec<u8>>, VcsError> {
+        unsupported("file")
+    }
+
+    fn files(&self, _at: &CommitId) -> Result<Vec<CommittedFile>, VcsError> {
+        unsupported("files")
+    }
+
+    fn changed_paths(&self, _from: &CommitId, _to: &CommitId) -> Result<Vec<String>, VcsError> {
+        unsupported("changed_paths")
+    }
+
+    fn patch_equivalents(
+        &self,
+        _of: &[CommitId],
+        _among: &crate::vcs::Range,
+    ) -> Result<PatchEquivalents, VcsError> {
+        unsupported("patch_equivalents")
+    }
+}
+
 impl Vcs for FakeVcs {
     fn identity(&self) -> &crate::vcs::Identity {
         static IDENTITY: std::sync::OnceLock<crate::vcs::Identity> = std::sync::OnceLock::new();
@@ -240,25 +316,15 @@ impl Vcs for FakeVcs {
         Err(VcsError::NotARepo(dir.to_path_buf()))
     }
 
-    /// As [`FakeVcs::open`]: no path holds a store.
+    /// A store whose history knows only the ancestries declared so far.
     fn open_store(&self, at: &Path) -> Result<crate::vcs::Store, VcsError> {
-        Err(VcsError::NotARepo(at.to_path_buf()))
-    }
-
-    fn is_ancestor(
-        &self,
-        _repo: &Path,
-        ancestor: &ResolvedRevisionId,
-        descendant: &ResolvedRevisionId,
-    ) -> Result<bool, VcsError> {
-        self.enter(VcsCall::IsAncestor)?;
-        if ancestor == descendant {
-            return Ok(true);
-        }
-        Ok(self.ancestries.lock().unwrap().contains(&(
-            ancestor.id().as_str().to_owned(),
-            descendant.id().as_str().to_owned(),
-        )))
+        Ok(std::sync::Arc::new(FakeStore {
+            id: crate::vcs::StoreId::Spelling(crate::path_spelling::CanonicalPath::of(at)),
+            dir: at.to_path_buf(),
+            history: FakeHistory {
+                ancestries: self.ancestries.lock().unwrap().clone(),
+            },
+        }))
     }
 
     fn resolve_local_branch_tip(
@@ -357,10 +423,6 @@ impl Vcs for FakeVcs {
         unsupported("head_revision")
     }
 
-    fn resolve_revision(&self, _repo: &Path, _rev: &str) -> Result<ResolvedRevisionId, VcsError> {
-        unsupported("resolve_revision")
-    }
-
     fn remove_worktree(&self, _repo: &Path, _worktree_path: &Path) -> Result<(), VcsError> {
         unsupported("remove_worktree")
     }
@@ -448,14 +510,6 @@ impl Vcs for FakeVcs {
 
     fn has_commit_identity(&self, _dir: &Path) -> Result<bool, VcsError> {
         unsupported("has_commit_identity")
-    }
-    fn annotation_values(
-        &self,
-        _repo: &Path,
-        _commit: &CommitId,
-        _key: &str,
-    ) -> Result<Vec<String>, VcsError> {
-        unsupported("annotation_values")
     }
 
     fn tag_at_head(&self, _repo: &Path) -> Result<Option<RawRefName>, VcsError> {
@@ -556,15 +610,6 @@ impl Vcs for FakeVcs {
         unsupported("derived_content_dropped_by_replay")
     }
 
-    fn changed_paths_between(
-        &self,
-        _repo: &Path,
-        _from: &ResolvedRevisionId,
-        _to: &ResolvedRevisionId,
-    ) -> Result<Vec<String>, VcsError> {
-        unsupported("changed_paths_between")
-    }
-
     fn lock_driver_setup(&self, _repo: &Path) -> Result<crate::vcs::LockDriverSetup, VcsError> {
         unsupported("lock_driver_setup")
     }
@@ -595,15 +640,6 @@ impl Vcs for FakeVcs {
 
     fn hard_reset(&self, _repo: &Path, _to: &ResolvedRevisionId) -> Result<(), VcsError> {
         unsupported("hard_reset")
-    }
-
-    fn count_commits_in_range(
-        &self,
-        _repo: &Path,
-        _from: &ResolvedRevisionId,
-        _to: &ResolvedRevisionId,
-    ) -> Result<usize, VcsError> {
-        unsupported("count_commits_in_range")
     }
 
     fn create_savepoint(
@@ -860,10 +896,6 @@ impl Vcs for FakeVcs {
         unsupported("publish_records")
     }
 
-    fn files_at(&self, _repo: &Path, _commit: &CommitId) -> Result<Vec<CommittedFile>, VcsError> {
-        unsupported("files_at")
-    }
-
     fn write_commit(
         &self,
         _repo: &Path,
@@ -923,23 +955,6 @@ impl Vcs for FakeVcs {
 
     fn copy_in_flight(&self, _checkout: &Path) -> Result<Option<CommitId>, VcsError> {
         unsupported("copy_in_flight")
-    }
-
-    fn copied_from(&self, _repo: &Path, _commit: &CommitId) -> Result<Option<CommitId>, VcsError> {
-        unsupported("copied_from")
-    }
-
-    fn copied_into(
-        &self,
-        _repo: &Path,
-        _commits: &[CommitId],
-        _target: &ResolvedRevisionId,
-    ) -> Result<std::collections::BTreeSet<CommitId>, VcsError> {
-        unsupported("copied_into")
-    }
-
-    fn parents(&self, _repo: &Path, _commit: &CommitId) -> Result<Vec<CommitId>, VcsError> {
-        unsupported("parents")
     }
 
     fn message_without(
@@ -1037,33 +1052,6 @@ impl Vcs for FakeVcs {
         _kept: &crate::vcs::BackupWitness,
     ) -> Result<(), VcsError> {
         unsupported("reset_branch_ref")
-    }
-
-    fn merge_bases(
-        &self,
-        _repo: &Path,
-        _a: &CommitId,
-        _b: &CommitId,
-    ) -> Result<Vec<CommitId>, VcsError> {
-        unsupported("merge_bases")
-    }
-
-    fn merge_base_against(
-        &self,
-        _repo: &Path,
-        _commit: &CommitId,
-        _merged: &[CommitId],
-    ) -> Result<Option<CommitId>, VcsError> {
-        unsupported("merge_base_against")
-    }
-
-    fn last_message_touching(
-        &self,
-        _repo: &Path,
-        _tip: &CommitId,
-        _path: &str,
-    ) -> Result<Option<String>, VcsError> {
-        unsupported("last_message_touching")
     }
 
     fn branch_push_targets(
@@ -1244,15 +1232,6 @@ impl Vcs for FakeVcs {
         unsupported("own_push_remote")
     }
 
-    fn file_versions(
-        &self,
-        _repo: &Path,
-        _tip: &ResolvedRevisionId,
-        _path: &Path,
-    ) -> Result<Vec<String>, VcsError> {
-        unsupported("file_versions")
-    }
-
     fn carry_edits_onto(
         &self,
         _repo: &Path,
@@ -1285,10 +1264,6 @@ impl Vcs for FakeVcs {
         _branch: &str,
     ) -> Result<Vec<CommitId>, VcsError> {
         Ok(Vec::new())
-    }
-
-    fn commit_object_exists(&self, _repo: &Path, _id: &CommitId) -> Result<bool, VcsError> {
-        unsupported("commit_object_exists")
     }
 
     fn refs_unreachable_from(&self, _repo: &Path, _other: &Path) -> Result<Vec<String>, VcsError> {
@@ -1365,90 +1340,8 @@ impl Vcs for FakeVcs {
         unsupported("drop_unrecognized_savepoint")
     }
 
-    fn read_file_at_revision(
-        &self,
-        _repo: &Path,
-        _revision: &ResolvedRevisionId,
-        _file_path: &Path,
-    ) -> Result<String, VcsError> {
-        unsupported("read_file_at_revision")
-    }
-
     fn rebase_stopped_commit_detail(&self, _repo: &Path) -> String {
         unsupported("rebase_stopped_commit_detail")
-    }
-
-    fn commits_in_range(
-        &self,
-        _repo: &Path,
-        _from: &CommitId,
-        _to: &CommitId,
-        _cap: usize,
-    ) -> (Vec<CommitSummary>, usize) {
-        unsupported("commits_in_range")
-    }
-
-    fn ahead_behind(&self, _repo: &Path, _savepoint: &CommitId, _tip: &CommitId) -> (usize, usize) {
-        unsupported("ahead_behind")
-    }
-
-    fn commits_beyond(
-        &self,
-        _repo: &Path,
-        _tip: &ResolvedRevisionId,
-        _base: &ResolvedRevisionId,
-    ) -> Result<Vec<CommitSummary>, VcsError> {
-        unsupported("commits_beyond")
-    }
-
-    fn commits_excluding(
-        &self,
-        _repo: &Path,
-        _tip: &ResolvedRevisionId,
-        _excluding: &[CommitId],
-        _superseded: bool,
-    ) -> Result<Vec<CommitSummary>, VcsError> {
-        unsupported("commits_excluding")
-    }
-
-    fn first_parent_chain(&self, _repo: &Path, _tip: &CommitId) -> Result<Vec<CommitId>, VcsError> {
-        unsupported("first_parent_chain")
-    }
-
-    fn on_first_parents(
-        &self,
-        _repo: &Path,
-        _tip: &CommitId,
-        _commit: &CommitId,
-    ) -> Result<bool, VcsError> {
-        unsupported("on_first_parents")
-    }
-
-    fn commits_changing(
-        &self,
-        _repo: &Path,
-        _tip: &CommitId,
-        _excluding: &[CommitId],
-        _path: &str,
-    ) -> Result<Vec<CommitId>, VcsError> {
-        unsupported("commits_changing")
-    }
-
-    fn ancestry(
-        &self,
-        _repo: &Path,
-        _tip: &CommitId,
-    ) -> Result<Vec<(CommitId, Vec<CommitId>)>, VcsError> {
-        unsupported("ancestry")
-    }
-
-    fn patch_equivalents(
-        &self,
-        _repo: &Path,
-        _unlanded: &CommitId,
-        _onto: &CommitId,
-    ) -> Option<crate::vcs::PatchEquivalents> {
-        None
     }
 
     fn diff_beyond(
@@ -1457,10 +1350,6 @@ impl Vcs for FakeVcs {
         _base: &ResolvedRevisionId,
     ) -> Result<DiffBeyond, VcsError> {
         unsupported("diff_beyond")
-    }
-
-    fn log(&self, _repo: &Path, _range: Option<&str>) -> Result<RangeListing, VcsError> {
-        unsupported("log")
     }
 
     fn observe_head(&self, _repo: &Path) -> Result<HeadObservation, VcsError> {
@@ -1702,7 +1591,7 @@ mod tests {
     #[should_panic(expected = "unconsumed")]
     fn dropping_with_a_hook_nothing_ran_is_a_test_bug() {
         let fake = FakeVcs::new();
-        fake.before_next(VcsCall::IsAncestor, |_| {});
+        fake.before_next(VcsCall::DeleteBranch, |_| {});
     }
 
     #[test]

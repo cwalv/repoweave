@@ -16,10 +16,12 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 mod handle;
+mod history;
 #[cfg(test)]
 pub(crate) mod testing;
 
 pub use handle::{Checkout, CheckoutOps, Identity, Store, StoreId, StoreOps};
+pub use history::{Annotation, CommitInfo, History, Range, Relation, Spelled, SpelledBy};
 
 /// The key a backend keeps what one write left behind under.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -351,6 +353,15 @@ pub struct CommitSummary {
     pub subject: String,
 }
 
+impl From<CommitInfo> for CommitSummary {
+    fn from(commit: CommitInfo) -> Self {
+        Self {
+            id: commit.id,
+            subject: commit.summary,
+        }
+    }
+}
+
 /// What a branch's unlanded commits are equivalent to on the branch they
 /// land on: each commit with an equivalent there, paired with it, the
 /// commits with none, and the commit that carries their whole change as one.
@@ -366,14 +377,6 @@ impl PatchEquivalents {
     pub fn names_any(&self) -> bool {
         !self.matched.is_empty() || self.combined.is_some()
     }
-}
-
-/// A key and value a commit records beside its message, read back by key
-/// with [`Vcs::annotation_values`]. The value holds no line break.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Annotation {
-    pub key: &'static str,
-    pub value: String,
 }
 
 /// What copying one commit onto a checkout came to.
@@ -771,6 +774,14 @@ pub enum VcsError {
     Replaced { repo: PathBuf },
     /// A named revision (SHA, tag, branch) couldn't be resolved.
     RevisionNotFound { repo: PathBuf, rev: String },
+    /// The store at `repo` holds no object `id` names.
+    NotInStore { repo: PathBuf, id: String },
+    /// `spelled` names more than one commit in `repo`, one per meaning.
+    AmbiguousRevision {
+        repo: PathBuf,
+        spelled: Spelled,
+        meanings: Vec<String>,
+    },
     /// In-flight VCS operation (rebase / merge / cherry-pick) hit a conflict.
     ///
     /// The repo is left in the VCS-native in-flight state — for git, that means
@@ -878,6 +889,8 @@ pub enum VcsErrorKind {
     CheckoutUnreadable,
     CheckoutReplaced,
     RevisionNotFound,
+    NotInStore,
+    AmbiguousRevision,
     RebaseConflict,
     StaleRefWitness,
     MidOperation,
@@ -891,11 +904,13 @@ pub enum VcsErrorKind {
 }
 
 impl VcsErrorKind {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 16] = [
         Self::NotARepo,
         Self::CheckoutUnreadable,
         Self::CheckoutReplaced,
         Self::RevisionNotFound,
+        Self::NotInStore,
+        Self::AmbiguousRevision,
         Self::RebaseConflict,
         Self::StaleRefWitness,
         Self::MidOperation,
@@ -922,6 +937,8 @@ impl VcsError {
             Self::Unreadable { .. } => VcsErrorKind::CheckoutUnreadable,
             Self::Replaced { .. } => VcsErrorKind::CheckoutReplaced,
             Self::RevisionNotFound { .. } => VcsErrorKind::RevisionNotFound,
+            Self::NotInStore { .. } => VcsErrorKind::NotInStore,
+            Self::AmbiguousRevision { .. } => VcsErrorKind::AmbiguousRevision,
             Self::RebaseConflict { .. } => VcsErrorKind::RebaseConflict,
             Self::StaleRefWitness { .. } => VcsErrorKind::StaleRefWitness,
             Self::MidOperation { .. } => VcsErrorKind::MidOperation,
@@ -958,6 +975,15 @@ pub enum VcsErrorOutput {
     RevisionNotFound {
         repo: crate::path_spelling::WirePath,
         rev: String,
+    },
+    NotInStore {
+        repo: crate::path_spelling::WirePath,
+        id: String,
+    },
+    AmbiguousRevision {
+        repo: crate::path_spelling::WirePath,
+        rev: String,
+        meanings: Vec<String>,
     },
     RebaseConflict {
         repo: crate::path_spelling::WirePath,
@@ -1024,6 +1050,19 @@ impl From<&VcsError> for VcsErrorOutput {
             VcsError::RevisionNotFound { repo, rev } => Self::RevisionNotFound {
                 repo: crate::path_spelling::WirePath::of(repo),
                 rev: rev.clone(),
+            },
+            VcsError::NotInStore { repo, id } => Self::NotInStore {
+                repo: crate::path_spelling::WirePath::of(repo),
+                id: id.clone(),
+            },
+            VcsError::AmbiguousRevision {
+                repo,
+                spelled,
+                meanings,
+            } => Self::AmbiguousRevision {
+                repo: crate::path_spelling::WirePath::of(repo),
+                rev: spelled.to_string(),
+                meanings: meanings.clone(),
             },
             VcsError::RebaseConflict { repo, op } => Self::RebaseConflict {
                 repo: crate::path_spelling::WirePath::of(repo),
@@ -1100,6 +1139,21 @@ impl fmt::Display for VcsError {
             Self::RevisionNotFound { repo, rev } => {
                 write!(f, "revision '{rev}' not found in {}", repo.display())
             }
+            Self::NotInStore { repo, id } => {
+                write!(f, "{} holds no object {id}", repo.display())
+            }
+            Self::AmbiguousRevision {
+                repo,
+                spelled,
+                meanings,
+            } => write!(
+                f,
+                "{} revision '{spelled}' names more than one commit in {}: {}; spell the one \
+                 you mean in full",
+                spelled.by(),
+                repo.display(),
+                meanings.join(", ")
+            ),
             Self::RebaseConflict { repo, op } => {
                 write!(
                     f,
@@ -1671,19 +1725,6 @@ pub struct Upstream {
 pub struct RemoteTip {
     pub remote: RemoteHandle,
     pub tip: ResolvedRevisionId,
-}
-
-/// How a branch tip stands to another, by ancestry.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Relation {
-    /// The same commit.
-    Even,
-    /// The tip is an ancestor of the other.
-    Behind,
-    /// The other is an ancestor of the tip.
-    Ahead,
-    /// Neither is an ancestor of the other.
-    Diverged,
 }
 
 /// A branch of a repo and where it stands, local or remote-tracking.
@@ -2871,8 +2912,9 @@ impl DestroyProof {
         let Some(tip) = Self::tip_at(vcs, store, &site, branch)? else {
             return Ok(None);
         };
+        let history = vcs.open_store(store)?;
         for target in onto {
-            if vcs.is_ancestor(store, &tip, target)? {
+            if history.history().is_ancestor(tip.id(), target.id())? {
                 return Ok(Some(Self {
                     site,
                     store: store.to_path_buf(),
@@ -3366,28 +3408,6 @@ pub trait Vcs: Send + Sync {
         remote: &RemoteHandle,
     ) -> Result<bool, VcsError>;
 
-    /// How `tip` stands to `other`, by ancestry.
-    fn relation(
-        &self,
-        repo: &Path,
-        tip: &ResolvedRevisionId,
-        other: &ResolvedRevisionId,
-    ) -> Result<Relation, VcsError> {
-        if tip == other {
-            return Ok(Relation::Even);
-        }
-        Ok(
-            match (
-                self.is_ancestor(repo, other, tip)?,
-                self.is_ancestor(repo, tip, other)?,
-            ) {
-                (true, _) => Relation::Ahead,
-                (_, true) => Relation::Behind,
-                _ => Relation::Diverged,
-            },
-        )
-    }
-
     /// Bring every remote's branches and tags into `repo`'s object store (the
     /// remotes `only` names, when it names some), dropping remote-tracking
     /// branches a remote no longer has, and report each remote-tracking
@@ -3430,14 +3450,6 @@ pub trait Vcs: Send + Sync {
     /// tag points at HEAD, the implementation may also populate `display`
     /// to preserve the tag-form for human-readable output.
     fn head_revision(&self, repo: &Path) -> Result<ResolvedRevisionId, VcsError>;
-
-    /// Resolve a revision string (SHA, tag, branch) to a fully-resolved
-    /// [`ResolvedRevisionId`] with the canonical commit SHA filled in.
-    ///
-    /// When the input string differs from the canonical SHA, it is
-    /// preserved as the display form for human-readable output. Returns
-    /// [`VcsError::RevisionNotFound`] if the revision is unknown in this repo.
-    fn resolve_revision(&self, repo: &Path, rev: &str) -> Result<ResolvedRevisionId, VcsError>;
 
     /// Remove a worktree previously created at `worktree_path`.
     fn remove_worktree(&self, repo: &Path, worktree_path: &Path) -> Result<(), VcsError>;
@@ -3615,17 +3627,6 @@ pub trait Vcs: Send + Sync {
         message: &str,
         annotations: &[Annotation],
     ) -> Result<bool, VcsError>;
-
-    /// The values `commit` records under the annotation `key`, in the order
-    /// written.
-    ///
-    /// For git: `git log -1 --format=%(trailers:key=<key>,valueonly,unfold)`.
-    fn annotation_values(
-        &self,
-        repo: &Path,
-        commit: &CommitId,
-        key: &str,
-    ) -> Result<Vec<String>, VcsError>;
 
     /// Whether a commit made in `dir` has an author to record. `dir` need not
     /// be a repository; outside one the user-level setting answers.
@@ -3846,21 +3847,6 @@ pub trait Vcs: Send + Sync {
         landed: &ResolvedRevisionId,
     ) -> Result<Vec<String>, VcsError>;
 
-    /// File paths (relative to `repo`'s root) whose content differs between
-    /// the trees at `from` and `to`.
-    ///
-    /// A comparison of the two endpoint trees, not a history walk: a path
-    /// changed and changed back along the way is absent, and which side a
-    /// difference originated on is not part of the answer.
-    ///
-    /// For git: `git diff --name-only -z <from> <to>`.
-    fn changed_paths_between(
-        &self,
-        repo: &Path,
-        from: &ResolvedRevisionId,
-        to: &ResolvedRevisionId,
-    ) -> Result<Vec<String>, VcsError>;
-
     /// How the lock merge driver stands in the project repo `repo`.
     ///
     /// The declaration is the one in force for the lock as of the
@@ -3923,35 +3909,6 @@ pub trait Vcs: Send + Sync {
     ///
     /// For git: runs `git reset --hard <to>`.
     fn hard_reset(&self, repo: &Path, to: &ResolvedRevisionId) -> Result<(), VcsError>;
-
-    /// Return `true` when `ancestor` is an ancestor of `descendant` in
-    /// `repo`. A revision counts as its own ancestor, so equal revisions
-    /// return `true` (non-strict, matching `git merge-base --is-ancestor`).
-    ///
-    /// For git: runs
-    /// `git merge-base --is-ancestor <ancestor> <descendant>`.
-    fn is_ancestor(
-        &self,
-        repo: &Path,
-        ancestor: &ResolvedRevisionId,
-        descendant: &ResolvedRevisionId,
-    ) -> Result<bool, VcsError>;
-
-    /// Count commits reachable from `to` but not from `from` in `repo`
-    /// (i.e. the size of the `from..to` range).
-    ///
-    /// Returns 0 when `to` is an ancestor of (or equal to) `from`.
-    ///
-    /// For git: runs
-    /// `git rev-list --count <from>..<to>`. The bounded count is what
-    /// callers like `rwv sync`'s `AlreadyAhead` reporting actually need —
-    /// no commit list is materialized.
-    fn count_commits_in_range(
-        &self,
-        repo: &Path,
-        from: &ResolvedRevisionId,
-        to: &ResolvedRevisionId,
-    ) -> Result<usize, VcsError>;
 
     /// Create a savepoint capturing the checkout `repo`: its `HEAD` and the
     /// branch it is on, or that it is detached, so a restore puts the
@@ -4379,20 +4336,6 @@ pub trait Vcs: Send + Sync {
         Ok(())
     }
 
-    /// Return `true` when `id` names a commit object that exists in
-    /// `repo`'s object store.
-    ///
-    /// For git: runs
-    /// `git cat-file -e <id>^{commit}`. Exit 0 means the object exists
-    /// and is a commit; any other exit (including the case where `id`
-    /// names a non-commit object) returns `false`.
-    ///
-    /// Used by `rwv doctor`'s provenance checks to detect lock SHAs that
-    /// are absent from the local clone — e.g. after an upstream
-    /// force-push removed the commit from reachable history, or after a
-    /// fresh clone that has never fetched a now-detached SHA.
-    fn commit_object_exists(&self, repo: &Path, id: &CommitId) -> Result<bool, VcsError>;
-
     /// Every ref of the repository at `repo`, and its HEAD when detached,
     /// whose tip no ref of the repository at `other` reaches: history `other`
     /// lacks outright, or holds only where nothing names it. Empty when
@@ -4525,30 +4468,6 @@ pub trait Vcs: Send + Sync {
     /// savepoint namespace.
     fn drop_unrecognized_savepoint(&self, repo: &Path, reference: &str) -> Result<(), VcsError>;
 
-    /// Read the content of `file_path` at `revision` in `repo`.
-    ///
-    /// Returns the raw byte content of the file as committed at that
-    /// revision. Useful for reading files (e.g. manifests, lock files)
-    /// at a pinned commit without touching the working tree — the
-    /// snapshot-reads primitive.
-    ///
-    /// `file_path` is a path relative to the repo root (e.g.
-    /// `Path::new("rwv.lock")` or `Path::new("rwv.toml")`).
-    ///
-    /// Returns [`VcsError::RevisionNotFound`] when `revision` is not
-    /// reachable in `repo`, and also when the file does not exist at that
-    /// revision (the error's `rev` field carries the full
-    /// `<revision>:<path>` spec, naming the absent path).
-    ///
-    /// For git: runs
-    /// `git show <revision>:<file_path>` in `repo`.
-    fn read_file_at_revision(
-        &self,
-        repo: &Path,
-        revision: &ResolvedRevisionId,
-        file_path: &Path,
-    ) -> Result<String, VcsError>;
-
     /// Return a human-readable detail string identifying the commit that
     /// stopped an in-flight rebase in `repo`, for use in conflict-bail messages.
     ///
@@ -4563,112 +4482,6 @@ pub trait Vcs: Send + Sync {
     /// `"commit 0123456789ab (lock: refresh — post-OOB drift in gc-formulas)"`
     fn rebase_stopped_commit_detail(&self, repo: &Path) -> String;
 
-    /// Return up to `cap` commits of the range `from..to`, newest first,
-    /// plus the total commit count in that range.
-    ///
-    /// Returns `(vec![], 0)` on any error so callers can degrade gracefully
-    /// when the range is unresolvable (e.g. the object is unreachable in a
-    /// shallow clone).
-    fn commits_in_range(
-        &self,
-        repo: &Path,
-        from: &CommitId,
-        to: &CommitId,
-        cap: usize,
-    ) -> (Vec<CommitSummary>, usize);
-
-    /// Return `(ahead, behind)` commit counts for `savepoint..tip` and
-    /// `tip..savepoint` respectively. Used to determine whether `tip` is
-    /// strictly ahead of `savepoint` (`behind == 0, ahead > 0`) or diverged
-    /// (both > 0).
-    ///
-    /// Returns `(0, 0)` on any VCS error.
-    fn ahead_behind(&self, repo: &Path, savepoint: &CommitId, tip: &CommitId) -> (usize, usize);
-
-    /// List the commits reachable from `tip` but NOT from `base`, newest first,
-    /// read from `repo`'s store.
-    ///
-    /// Returns an empty vec when `tip` is an ancestor of, or equal to, `base`.
-    /// The result stays correct when `base` has moved on since `tip` forked:
-    /// commits `base` already has are excluded because they are reachable
-    /// from it.
-    ///
-    /// For git: computes `git log <base>..<tip>` and maps each entry into a
-    /// [`CommitSummary`].
-    fn commits_beyond(
-        &self,
-        repo: &Path,
-        tip: &ResolvedRevisionId,
-        base: &ResolvedRevisionId,
-    ) -> Result<Vec<CommitSummary>, VcsError>;
-
-    /// The commits `tip` reaches that none of `excluding` reaches, newest
-    /// first; with `superseded`, none that a superseded tip reaches either.
-    ///
-    /// For git: `git log <tip> --not <excluding>... [--glob=refs/rwv/backup/*/superseded-*]`.
-    fn commits_excluding(
-        &self,
-        repo: &Path,
-        tip: &ResolvedRevisionId,
-        excluding: &[CommitId],
-        superseded: bool,
-    ) -> Result<Vec<CommitSummary>, VcsError>;
-
-    /// `tip` and its first parents back to the root, newest first.
-    ///
-    /// For git: `git rev-list --first-parent <tip>`.
-    fn first_parent_chain(&self, repo: &Path, tip: &CommitId) -> Result<Vec<CommitId>, VcsError>;
-
-    /// Whether `commit` is `tip` or one of its first parents, read only as
-    /// far back as the first commit `commit` reaches.
-    ///
-    /// For git: `git rev-list --parents --first-parent <tip> --not <commit>`,
-    /// whose last line names the chain's first commit `commit` reaches.
-    fn on_first_parents(
-        &self,
-        repo: &Path,
-        tip: &CommitId,
-        commit: &CommitId,
-    ) -> Result<bool, VcsError>;
-
-    /// Every commit `tip` reaches and none of `excluding` reaches, through
-    /// any parent, whose content of `path` differs from one of its parents',
-    /// or that adds it, newest first: the commits that hold each version of
-    /// the file that history has held.
-    ///
-    /// For git: `git rev-list --full-history <tip> --not <excluding>... -- <path>`.
-    fn commits_changing(
-        &self,
-        repo: &Path,
-        tip: &CommitId,
-        excluding: &[CommitId],
-        path: &str,
-    ) -> Result<Vec<CommitId>, VcsError>;
-
-    /// Every commit `tip` reaches, each with its parents in order.
-    ///
-    /// For git: `git rev-list --parents <tip>`.
-    fn ancestry(
-        &self,
-        repo: &Path,
-        tip: &CommitId,
-    ) -> Result<Vec<(CommitId, Vec<CommitId>)>, VcsError>;
-
-    /// Which of `unlanded`'s commits carry a change equivalent to a commit
-    /// `onto` holds beyond their merge-base, commit by commit, and which
-    /// commit holds their combined change; `None` where the backend cannot
-    /// tell.
-    ///
-    /// For git: patch ids, `git cherry <onto> <unlanded>` and the patch id of
-    /// the combined diff from the merge-base against each commit of
-    /// `<merge-base>..<onto>`.
-    fn patch_equivalents(
-        &self,
-        repo: &Path,
-        unlanded: &CommitId,
-        onto: &CommitId,
-    ) -> Option<PatchEquivalents>;
-
     /// Produce the unified diff of what `repo`'s HEAD adds beyond `base`,
     /// anchored at the COMMON ANCESTOR of HEAD and `base`.
     ///
@@ -4682,20 +4495,6 @@ pub trait Vcs: Send + Sync {
     /// For git: anchors at `git merge-base <base> HEAD` and diffs
     /// `<anchor>..HEAD`.
     fn diff_beyond(&self, repo: &Path, base: &ResolvedRevisionId) -> Result<DiffBeyond, VcsError>;
-
-    /// The commits of `range` in `repo`, newest first, with the commit each
-    /// endpoint of the range names there. `range` is in the VCS's own range
-    /// syntax and each endpoint resolves as the VCS would resolve it; `None`
-    /// is the VCS's log of HEAD.
-    ///
-    /// An endpoint that names nothing in `repo` is
-    /// [`VcsError::RevisionNotFound`], its `rev` the endpoint as spelled.
-    ///
-    /// For git: `A..B` and `A...B` have endpoints `A` and `B` (an empty side
-    /// is HEAD, which names no endpoint), a leading `^` marks one endpoint,
-    /// and any other spelling is one endpoint; the listing is `git log` of the
-    /// range.
-    fn log(&self, repo: &Path, range: Option<&str>) -> Result<RangeListing, VcsError>;
 
     // =======================================================================
     // The branch model
@@ -5376,18 +5175,6 @@ pub trait Vcs: Send + Sync {
         commit: &CommitId,
     ) -> Result<RecordsPublish, VcsError>;
 
-    /// Every file of `commit`'s tree.
-    fn files_at(&self, repo: &Path, commit: &CommitId) -> Result<Vec<CommittedFile>, VcsError>;
-
-    /// The distinct contents `path` has had in the history `tip` reaches,
-    /// newest first; none where it never existed.
-    fn file_versions(
-        &self,
-        repo: &Path,
-        tip: &ResolvedRevisionId,
-        path: &Path,
-    ) -> Result<Vec<String>, VcsError>;
-
     /// A commit with `message` on top of `parents` (none: a commit with no
     /// history), referenced by nothing, whose tree is the first parent's
     /// (empty where there is none) with `changes` applied in order. The author
@@ -5400,33 +5187,6 @@ pub trait Vcs: Send + Sync {
         changes: &[FileChange],
         message: &str,
     ) -> Result<CommitId, VcsError>;
-
-    /// The best common ancestors of `a` and `b`; empty when they share no
-    /// history.
-    fn merge_bases(
-        &self,
-        repo: &Path,
-        a: &CommitId,
-        b: &CommitId,
-    ) -> Result<Vec<CommitId>, VcsError>;
-
-    /// The best common ancestor of `commit` and a merge of every one of
-    /// `merged`; `None` when they share no history.
-    fn merge_base_against(
-        &self,
-        repo: &Path,
-        commit: &CommitId,
-        merged: &[CommitId],
-    ) -> Result<Option<CommitId>, VcsError>;
-
-    /// The message of the newest commit reachable from `tip` that changed
-    /// `path`; `None` when none did.
-    fn last_message_touching(
-        &self,
-        repo: &Path,
-        tip: &CommitId,
-        path: &str,
-    ) -> Result<Option<String>, VcsError>;
 
     /// Every remote some local branch of `repo` publishes to, `url_remote`
     /// standing in for a branch the VCS records no other remote for.
@@ -5523,29 +5283,6 @@ pub trait Vcs: Send + Sync {
     ///
     /// For git: `CHERRY_PICK_HEAD`.
     fn copy_in_flight(&self, checkout: &Path) -> Result<Option<CommitId>, VcsError>;
-
-    /// The commit `commit` records it copies, as [`Vcs::copy_commit`] records
-    /// it; `None` where it records none.
-    ///
-    /// For git: the last `(cherry picked from commit <id>)` line of its
-    /// message.
-    fn copied_from(&self, repo: &Path, commit: &CommitId) -> Result<Option<CommitId>, VcsError>;
-
-    /// The commits of `commits` that `target` holds a recorded copy of: a
-    /// commit `target` reaches, and none of `commits` does, that records it
-    /// copies one of them, as [`Vcs::copied_from`] reads it. Never matched by
-    /// content.
-    fn copied_into(
-        &self,
-        repo: &Path,
-        commits: &[CommitId],
-        target: &ResolvedRevisionId,
-    ) -> Result<std::collections::BTreeSet<CommitId>, VcsError>;
-
-    /// The parents of `commit`, in order; none for a root commit.
-    ///
-    /// For git: `git rev-list --parents -n 1 <commit>`.
-    fn parents(&self, repo: &Path, commit: &CommitId) -> Result<Vec<CommitId>, VcsError>;
 
     /// The message of `commit`, without the annotations it records under
     /// `keys`.

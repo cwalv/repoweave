@@ -215,9 +215,14 @@ fn reaches_branch(
     let mut tips: Vec<ResolvedRevisionId> = Vec::new();
     tips.extend(vcs.resolve_local_branch_tip(dir, branch)?);
     tips.extend(vcs.remote_copies(dir, branch)?.into_iter().map(|c| c.tip));
-    Ok(tips
-        .iter()
-        .any(|tip| tip == pin || vcs.is_ancestor(dir, pin, tip).unwrap_or(false)))
+    let store = vcs.open_store(dir)?;
+    Ok(tips.iter().any(|tip| {
+        tip == pin
+            || store
+                .history()
+                .is_ancestor(pin.id(), tip.id())
+                .unwrap_or(false)
+    }))
 }
 
 /// Judge one entry-setting step against the workspace, adding every refusal
@@ -401,7 +406,10 @@ pub(crate) fn judge_entry(
             match &request.rev {
                 None => (tip, None),
                 Some(rev) => {
-                    let Ok(at) = vcs.resolve_revision(dir, rev) else {
+                    let Some(at) = vcs
+                        .open(dir)?
+                        .resolve_spelled(&crate::vcs::Spelled::by_operator(rev.as_str()))?
+                    else {
                         refusals.add(
                             State::NameNoSuchBranch
                                 .of(member)
@@ -427,8 +435,10 @@ pub(crate) fn judge_entry(
                     }
                     ahead_of_rev = at != tip
                         && vcs
-                            .relation(dir, &tip, &at)
-                            .is_ok_and(|rel| rel == Relation::Ahead);
+                            .open_store(dir)?
+                            .history()
+                            .relation(tip.id(), at.id())
+                            .is_ok_and(|rel| matches!(rel, Relation::Ahead(_)));
                     (at, None)
                 }
             }
@@ -436,9 +446,12 @@ pub(crate) fn judge_entry(
         Creation::New => {
             let at = match (&request.rev, &tip, &was_pin) {
                 (_, Some(tip), _) if already_declared && request.rev.is_none() => tip.clone(),
-                (Some(rev), _, _) => match vcs.resolve_revision(dir, rev) {
-                    Ok(at) => at,
-                    Err(_) => {
+                (Some(rev), _, _) => match vcs
+                    .open(dir)?
+                    .resolve_spelled(&crate::vcs::Spelled::by_operator(rev.as_str()))?
+                {
+                    Some(at) => at,
+                    None => {
                         refusals.add(
                             State::NameNoSuchBranch
                                 .of(member)
@@ -521,7 +534,14 @@ fn start_of_new_branch(
             .map(|held| held.version.clone()),
         TargetPin::Refused => return Ok(None),
     };
-    let at = version.and_then(|version| vcs.resolve_revision(dir, version.as_str()).ok());
+    let at = version.and_then(|version| {
+        vcs.open(dir)
+            .and_then(|checkout| {
+                checkout.resolve_spelled(&crate::vcs::Spelled::in_lock(version.as_str()))
+            })
+            .ok()
+            .flatten()
+    });
     if at.is_none() {
         refusals.add(
             State::PinNone
@@ -579,7 +599,10 @@ fn target_pin(
             return Ok(TargetPin::Refused);
         }
     };
-    let Ok(text) = vcs.read_file_at_revision(dir, &tip, Path::new(LockFile::FILE_NAME)) else {
+    let Ok(Some(text)) = vcs
+        .open_store(dir)
+        .and_then(|store| store.history().text(tip.id(), LockFile::FILE_NAME))
+    else {
         return Ok(TargetPin::Lacks);
     };
     let Ok(lock) = LockFile::from_json_str(&text) else {

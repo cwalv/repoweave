@@ -15,7 +15,7 @@ use crate::branch_ref::BranchRef;
 use crate::diagnosis::{ChoiceId, Fact, FactKind, Form, Judged, State};
 use crate::manifest::{LockFile, ProjectName, RepoPath};
 use crate::vcs::{
-    project_vcs, CommitId, CommitSummary, Relation, ResolvedRevisionId, Vcs, VcsError,
+    project_vcs, CommitId, CommitSummary, Relation, ResolvedRevisionId, Spelled, Vcs,
 };
 use crate::workspace::{discover_projects, project_dir};
 
@@ -48,13 +48,12 @@ pub(crate) fn live_pins(primary: &Path) -> anyhow::Result<BTreeMap<RepoPath, Vec
             .branch_tips(&dir)
             .with_context(|| format!("projects/{project}: could not list its branches"))?;
         for branch in tips {
-            let text = match vcs.read_file_at_revision(
-                &dir,
-                &branch.tip,
-                Path::new(LockFile::FILE_NAME),
-            ) {
-                Ok(text) => text,
-                Err(VcsError::RevisionNotFound { .. }) => continue,
+            let read = vcs
+                .open_store(&dir)
+                .and_then(|store| store.history().text(branch.tip.id(), LockFile::FILE_NAME));
+            let text = match read {
+                Ok(Some(text)) => text,
+                Ok(None) => continue,
                 Err(e) => {
                     return Err(anyhow::Error::new(e).context(format!(
                         "projects/{project}: could not read the lock at {}",
@@ -106,12 +105,9 @@ pub(crate) enum Standing {
 }
 
 fn reached_by(vcs: &dyn Vcs, dir: &Path, commit: &CommitId, pin: &CommitId) -> bool {
-    vcs.is_ancestor(
-        dir,
-        &ResolvedRevisionId::from(commit.clone()),
-        &ResolvedRevisionId::from(pin.clone()),
-    )
-    .unwrap_or(false)
+    vcs.open_store(dir)
+        .and_then(|store| store.history().is_ancestor(commit, pin))
+        .unwrap_or(false)
 }
 
 /// Where `head` stands to `pin`, `live` being the live pins of this member.
@@ -122,42 +118,46 @@ pub(crate) fn standing(
     pin: &ResolvedRevisionId,
     live: &[LivePin],
 ) -> anyhow::Result<Standing> {
-    Ok(match vcs.relation(dir, head, pin)? {
-        Relation::Even => Standing::At,
-        Relation::Behind => Standing::Behind {
-            by: vcs.count_commits_in_range(dir, head, pin)?,
-        },
-        Relation::Diverged => Standing::Diverged,
-        Relation::Ahead => {
-            let count = vcs.count_commits_in_range(dir, pin, head)?;
-            let unpushed = vcs.unpushed_beyond(dir, head, pin)?;
-            let any_unpushed = !unpushed.is_empty();
-            let mut unpinned = Vec::new();
-            let mut held_by = BTreeSet::new();
-            for commit in unpushed {
-                let holding: Vec<&LivePin> = live
-                    .iter()
-                    .filter(|p| reached_by(vcs, dir, &commit.id, &p.commit))
-                    .collect();
-                if holding.is_empty() {
-                    unpinned.push(commit);
+    Ok(
+        match vcs
+            .open_store(dir)?
+            .history()
+            .relation(head.id(), pin.id())?
+        {
+            Relation::Same => Standing::At,
+            Relation::Behind(by) => Standing::Behind { by: by as usize },
+            Relation::Diverged { .. } | Relation::Unrelated => Standing::Diverged,
+            Relation::Ahead(count) => {
+                let count = count as usize;
+                let unpushed = vcs.unpushed_beyond(dir, head, pin)?;
+                let any_unpushed = !unpushed.is_empty();
+                let mut unpinned = Vec::new();
+                let mut held_by = BTreeSet::new();
+                for commit in unpushed {
+                    let holding: Vec<&LivePin> = live
+                        .iter()
+                        .filter(|p| reached_by(vcs, dir, &commit.id, &p.commit))
+                        .collect();
+                    if holding.is_empty() {
+                        unpinned.push(commit);
+                    } else {
+                        held_by.extend(holding.iter().map(|p| p.held_by.clone()));
+                    }
+                }
+                let beyond = Beyond {
+                    unpinned,
+                    held_by: held_by.into_iter().collect(),
+                    count,
+                    any_unpushed,
+                };
+                if beyond.unpinned.is_empty() {
+                    Standing::Ahead(beyond)
                 } else {
-                    held_by.extend(holding.iter().map(|p| p.held_by.clone()));
+                    Standing::Unpinned(beyond)
                 }
             }
-            let beyond = Beyond {
-                unpinned,
-                held_by: held_by.into_iter().collect(),
-                count,
-                any_unpushed,
-            };
-            if beyond.unpinned.is_empty() {
-                Standing::Ahead(beyond)
-            } else {
-                Standing::Unpinned(beyond)
-            }
-        }
-    })
+        },
+    )
 }
 
 fn commits_text(count: usize) -> String {
@@ -410,7 +410,12 @@ pub(crate) fn off_remote(
     }
     let mut lines = Vec::new();
     for (commit, holders) in by_commit {
-        let Ok(resolved) = vcs.resolve_revision(dir, commit.as_str()) else {
+        let Some(resolved) = vcs
+            .open(dir)
+            .and_then(|checkout| checkout.resolve_spelled(&Spelled::in_lock(commit.as_str())))
+            .ok()
+            .flatten()
+        else {
             continue;
         };
         if reached_by_any_remote(vcs, dir, &resolved)? {
@@ -445,7 +450,11 @@ pub(crate) fn off_remote(
                 let reached_by_head = vcs
                     .head_revision(dir)
                     .ok()
-                    .and_then(|head| vcs.is_ancestor(dir, &resolved, &head).ok())
+                    .and_then(|head| {
+                        vcs.open_store(dir)
+                            .and_then(|store| store.history().is_ancestor(resolved.id(), head.id()))
+                            .ok()
+                    })
                     .unwrap_or(false);
                 if reached_by_head {
                     &[ChoiceId::C7]
@@ -591,12 +600,14 @@ fn stranded(
     }
     let mut stranded = Vec::new();
     for (commit, holders) in by_commit {
-        let pinned = match vcs.resolve_revision(dir, commit.as_str()) {
-            Ok(pinned) => pinned,
-            Err(VcsError::RevisionNotFound { .. }) => continue,
-            Err(e) => return Err(e.into()),
+        let store = vcs.open_store(dir)?;
+        let Some(pinned) = vcs
+            .open(dir)?
+            .resolve_spelled(&Spelled::in_lock(commit.as_str()))?
+        else {
+            continue;
         };
-        let reaches = |tip: &ResolvedRevisionId| vcs.is_ancestor(dir, &pinned, tip);
+        let reaches = |tip: &ResolvedRevisionId| store.history().is_ancestor(pinned.id(), tip.id());
         let mut reached_by_change = false;
         for tip in was {
             if reaches(tip)? {

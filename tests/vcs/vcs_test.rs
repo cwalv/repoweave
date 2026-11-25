@@ -233,7 +233,7 @@ fn revision_id_tag_form_equals_sha_form_after_resolve() {
     // id resolved against the repo compares equal to the head-form SHA id.
     // Post-split: a `RawRevisionId` cannot be compared to a
     // `ResolvedRevisionId` at all (no `PartialEq`), so the only assertion
-    // that remains is the canonical-SHA equality after `resolve_revision`.
+    // that remains is the canonical-SHA equality after resolving.
     // The compile-time invariant is exercised by the `compile_fail`
     // doc-test in `vcs.rs`.
     let dir = init_repo();
@@ -242,7 +242,7 @@ fn revision_id_tag_form_equals_sha_form_after_resolve() {
 
     let vcs = git_vcs();
     let head_sha_form = vcs.head_revision(p).unwrap();
-    let tag_form_resolved = vcs.resolve_revision(p, "v1.0.0").unwrap();
+    let tag_form_resolved = resolve(p, "v1.0.0").unwrap();
     assert_eq!(tag_form_resolved, head_sha_form);
 }
 
@@ -549,7 +549,7 @@ fn revision_id_round_trip_scalar() {
 }
 
 // ============================================================================
-// Vcs::resolve_revision — fills in canonical SHA, preserves display form
+// Resolving a spelling fills in the canonical SHA and keeps the spelling to show
 // ============================================================================
 
 #[test]
@@ -559,8 +559,7 @@ fn resolve_revision_tag_to_canonical_sha() {
     common::git_in(p, &["tag", "v1.0.0"]);
     let head_sha = common::git_in(p, &["rev-parse", "HEAD"]);
 
-    let vcs = git_vcs();
-    let resolved = vcs.resolve_revision(p, "v1.0.0").unwrap();
+    let resolved = resolve(p, "v1.0.0").unwrap();
     assert_eq!(
         resolved.id().as_str(),
         &head_sha,
@@ -579,8 +578,7 @@ fn resolve_revision_sha_passes_through() {
     let p = dir.path();
     let head_sha = common::git_in(p, &["rev-parse", "HEAD"]);
 
-    let vcs = git_vcs();
-    let resolved = vcs.resolve_revision(p, &head_sha).unwrap();
+    let resolved = resolve(p, &head_sha).unwrap();
     assert_eq!(resolved.id().as_str(), &head_sha);
     // SHA input — no separate display form.
     assert_eq!(resolved.display_str(), &head_sha);
@@ -589,9 +587,8 @@ fn resolve_revision_sha_passes_through() {
 #[test]
 fn resolve_revision_unknown_revision_errors() {
     let dir = init_repo();
-    let vcs = git_vcs();
-    let result = vcs.resolve_revision(dir.path(), "v9.9.9-nope");
-    assert!(result.is_err());
+    let result = resolve(dir.path(), "v9.9.9-nope");
+    assert!(result.is_none());
 }
 
 #[test]
@@ -603,7 +600,7 @@ fn resolve_revision_then_equal_to_head_revision() {
     common::git_in(p, &["tag", "v0.3.4"]);
 
     let vcs = git_vcs();
-    let lock_entry = vcs.resolve_revision(p, "v0.3.4").unwrap();
+    let lock_entry = resolve(p, "v0.3.4").unwrap();
     let head = vcs.head_revision(p).unwrap();
     assert_eq!(
         lock_entry, head,
@@ -658,7 +655,7 @@ fn raw_revision_id_roundtrips_through_the_lock_codec() {
 fn raw_revision_id_tag_resolves_to_head_sha() {
     // The resolution boundary in miniature: given a repo whose HEAD is at
     // a tag `v1.0.0`, a `RawRevisionId::new("v1.0.0")` fed through
-    // `Vcs::resolve_revision` produces a `ResolvedRevisionId` whose
+    // Resolving produces a `ResolvedRevisionId` whose
     // canonical SHA matches `Vcs::head_revision`.
     use repoweave::vcs::RawRevisionId;
     let dir = init_repo();
@@ -667,7 +664,7 @@ fn raw_revision_id_tag_resolves_to_head_sha() {
 
     let raw = RawRevisionId::new("v1.0.0");
     let vcs = git_vcs();
-    let resolved = vcs.resolve_revision(p, raw.as_str()).unwrap();
+    let resolved = resolve(p, raw.as_str()).unwrap();
     let head = vcs.head_revision(p).unwrap();
     assert_eq!(resolved, head);
     // Display preserves the tag form for human-readable output / lock writes.
@@ -2405,7 +2402,7 @@ fn a_re_pin_record_replaced_in_a_non_utf8_message_keeps_every_other_byte() {
             Some((
                 "Rwv-Repin",
                 &[repoweave::vcs::Annotation {
-                    key: "Rwv-Repin",
+                    key: "Rwv-Repin".into(),
                     value: value.clone(),
                 }],
             )),
@@ -2425,7 +2422,19 @@ fn a_re_pin_record_replaced_in_a_non_utf8_message_keeps_every_other_byte() {
     assert_eq!(message, expected.as_slice());
     assert!(String::from_utf8_lossy(&raw).contains("\nencoding ISO-8859-1\n"));
     assert_eq!(
-        git_vcs().annotation_values(p, &copy, "Rwv-Repin").unwrap(),
+        git_vcs()
+            .open_store(p)
+            .unwrap()
+            .history()
+            .commits(&repoweave::vcs::Range {
+                to: vec![copy.clone()],
+                first_parent: true,
+                ..Default::default()
+            })
+            .unwrap()[0]
+            .annotation_values("Rwv-Repin")
+            .map(str::to_owned)
+            .collect::<Vec<_>>(),
         vec![value]
     );
 }
@@ -2508,4 +2517,12 @@ fn a_failed_command_reads_as_the_line_that_ran() {
         err.to_string(),
         "VCS action (git: `git -C /w/lib rebase --onto 'a b'`) failed: error: cannot rebase"
     );
+}
+
+fn resolve(dir: &Path, spelled: &str) -> Option<repoweave::vcs::ResolvedRevisionId> {
+    git_vcs()
+        .open(dir)
+        .unwrap()
+        .resolve_spelled(&repoweave::vcs::Spelled::in_lock(spelled))
+        .unwrap()
 }

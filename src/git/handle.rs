@@ -1,6 +1,9 @@
+use super::history::GitHistory;
 use super::{git_dir_link, store_path_in, GitDirLink, GitVcs};
 use crate::path_spelling::{printed_path, CanonicalPath};
-use crate::vcs::{Checkout, CheckoutOps, Store, StoreId, StoreOps, VcsError};
+use crate::vcs::{
+    Checkout, CheckoutOps, CommitId, History, Spelled, Store, StoreId, StoreOps, VcsError,
+};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
@@ -9,11 +12,13 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 struct GitStore {
     id: StoreId,
     common_dir: PathBuf,
+    objects: StoreId,
     /// Where git runs to answer for the store as a whole. Inside a separate
     /// git dir git names that dir as the main worktree, so a checkout of the
     /// store is preferred.
     run_in: PathBuf,
     home: OnceLock<Option<PathBuf>>,
+    history: GitHistory,
 }
 
 impl StoreOps for GitStore {
@@ -40,6 +45,10 @@ impl StoreOps for GitStore {
                 .map(printed_path)
         };
         Ok(self.home.get_or_init(|| home).as_deref())
+    }
+
+    fn history(&self) -> &dyn History {
+        &self.history
     }
 }
 
@@ -73,6 +82,10 @@ impl CheckoutOps for GitCheckout {
         }
         Ok(&self.private_dir)
     }
+
+    fn resolve(&self, spelled: &Spelled) -> Result<Option<CommitId>, VcsError> {
+        GitHistory::resolve(&self.dir, spelled)
+    }
 }
 
 /// One `GitStore` per store directory while any handle holds it, so every
@@ -89,7 +102,10 @@ fn registered(
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
     stores.retain(|_, store| store.strong_count() > 0);
-    if let Some(store) = stores.get(&id).and_then(Weak::upgrade) {
+    let objects = StoreId::of(&common_dir.join("objects"))?;
+    if let Some(store) = stores.get(&id).and_then(Weak::upgrade).filter(|store| {
+        store.objects == objects && CanonicalPath::of(&store.common_dir).same_directory(common_dir)
+    }) {
         if let Some(home) = home {
             let _ = store.home.set(Some(home.to_path_buf()));
         }
@@ -98,10 +114,12 @@ fn registered(
     let store = Arc::new(GitStore {
         id: id.clone(),
         common_dir: common_dir.to_path_buf(),
+        objects,
         run_in: run_in.to_path_buf(),
         home: home.map_or_else(OnceLock::new, |home| {
             OnceLock::from(Some(home.to_path_buf()))
         }),
+        history: GitHistory::new(run_in, common_dir),
     });
     stores.insert(id, Arc::downgrade(&store));
     Ok(store)

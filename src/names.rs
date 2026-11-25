@@ -8,7 +8,7 @@ use crate::alignment::Accounting;
 use crate::diagnosis::{Judged, Report, State};
 use crate::manifest::{Manifest, ProjectName, RepoPath, Role};
 use crate::records::{BranchName, Lookup, Record, Store};
-use crate::vcs::{project_vcs, vcs_for, ResolvedRevisionId, VcsError};
+use crate::vcs::{project_vcs, vcs_for, ResolvedRevisionId};
 
 /// What the Names rule reads across the weave.
 pub(crate) struct NameScan<'a> {
@@ -54,10 +54,12 @@ pub(crate) fn other_projects_with_feature(
             continue;
         };
         let tip = ResolvedRevisionId::from(branch.tip.clone());
-        let text = match vcs.read_file_at_revision(&dir, &tip, Path::new(Manifest::FILE_NAME)) {
-            Ok(text) => text,
-            Err(VcsError::RevisionNotFound { .. }) => continue,
-            Err(e) => return Err(e.into()),
+        let Some(text) = vcs
+            .open_store(&dir)?
+            .history()
+            .text(tip.id(), Manifest::FILE_NAME)?
+        else {
+            continue;
         };
         let lists = Manifest::from_toml_str(&text)
             .is_ok_and(|manifest| manifest.get_entry(member).is_some());

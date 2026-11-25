@@ -4,7 +4,7 @@
 use crate::branch_ref::BranchRef;
 use crate::diagnosis::{ChoiceId, Judged, State};
 use crate::vcs::{
-    short_revision, AttachedRef, CommitSummary, RawRefName, Relation, RemoteHandle,
+    short_revision, AttachedRef, CommitSummary, Range, RawRefName, Relation, RemoteHandle,
     ResolvedRevisionId, TrackingRef, Vcs, VcsError,
 };
 use std::fmt;
@@ -97,19 +97,24 @@ pub(crate) fn standing_of_branch(
                     rev: branch.as_str().to_owned(),
                 }
             })?;
-            match vcs.relation(repo, &tip, &pushed.tip)? {
-                Relation::Even => Standing::Even,
-                Relation::Ahead => Standing::Ahead,
-                Relation::Behind => Standing::Behind {
-                    behind: vcs.count_commits_in_range(repo, &tip, &pushed.tip)?,
+            let store = vcs.open_store(repo)?;
+            let history = store.history();
+            let beyond = |tip: &ResolvedRevisionId, base: &ResolvedRevisionId| {
+                history
+                    .commits(&Range::beyond(tip.id(), base.id()))
+                    .map(|commits| commits.len())
+            };
+            match history.relation(tip.id(), pushed.tip.id())? {
+                Relation::Same => Standing::Even,
+                Relation::Ahead(_) => Standing::Ahead,
+                Relation::Behind(_) => Standing::Behind {
+                    behind: beyond(&pushed.tip, &tip)?,
                 },
-                Relation::Diverged => Standing::Diverged {
-                    ahead: vcs.count_commits_in_range(repo, &pushed.tip, &tip)?,
-                    behind: vcs.count_commits_in_range(repo, &tip, &pushed.tip)?,
+                Relation::Diverged { .. } | Relation::Unrelated => Standing::Diverged {
+                    ahead: beyond(&tip, &pushed.tip)?,
+                    behind: beyond(&pushed.tip, &tip)?,
                     unpushed: unpushed()?,
-                    rewritten: vcs
-                        .commits_excluding(repo, &tip, std::slice::from_ref(pushed.tip.id()), true)?
-                        .is_empty(),
+                    rewritten: vcs.unpushed_beyond(repo, &tip, &pushed.tip)?.is_empty(),
                 },
             }
         }
@@ -353,14 +358,20 @@ pub(crate) fn newer_of_branch_and_upstream(
         (None, None) => NewerOfBranchAndUpstream::Nowhere,
         (Some(tip), None) | (None, Some((_, tip))) => NewerOfBranchAndUpstream::Tip(tip),
         (Some(local), Some((upstream, upstream_tip))) => {
-            match vcs.relation(repo, &local, &upstream_tip)? {
-                Relation::Behind => NewerOfBranchAndUpstream::Tip(upstream_tip),
-                Relation::Ahead | Relation::Even => NewerOfBranchAndUpstream::Tip(local),
-                Relation::Diverged => NewerOfBranchAndUpstream::Diverged {
-                    local,
-                    upstream,
-                    upstream_tip,
-                },
+            match vcs
+                .open_store(repo)?
+                .history()
+                .relation(local.id(), upstream_tip.id())?
+            {
+                Relation::Behind(_) => NewerOfBranchAndUpstream::Tip(upstream_tip),
+                Relation::Ahead(_) | Relation::Same => NewerOfBranchAndUpstream::Tip(local),
+                Relation::Diverged { .. } | Relation::Unrelated => {
+                    NewerOfBranchAndUpstream::Diverged {
+                        local,
+                        upstream,
+                        upstream_tip,
+                    }
+                }
             }
         }
     })

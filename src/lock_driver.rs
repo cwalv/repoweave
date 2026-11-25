@@ -12,7 +12,7 @@ use crate::check::MissingLockMergeDriverKind;
 use crate::diagnosis::{ChoiceId, Report, State};
 use crate::lock_merge::{merge_pins, Held, PinFinding, PinMerge, Reach};
 use crate::manifest::{LockEntry, LockFile, Manifest, RepoPath};
-use crate::vcs::{vcs_for, CommitId, LockDriverPart, ResolvedRevisionId, Vcs};
+use crate::vcs::{vcs_for, CommitId, LockDriverPart, Vcs};
 
 /// Refuse when `dir`'s lock merge driver is not set up as this release sets
 /// it up, one line per part that is not. `workspace` is the workspace `dir`
@@ -105,9 +105,12 @@ pub(crate) fn migrate(vcs: &dyn Vcs, dir: &Path) -> anyhow::Result<Migrated> {
     if setup.declaration != LockDriverPart::Current {
         let file = vcs.lock_driver_declaration_file();
         let head = vcs.head_revision(dir).ok();
-        let committed = head
-            .as_ref()
-            .and_then(|head| vcs.read_file_at_revision(dir, head, Path::new(file)).ok());
+        let committed = head.as_ref().and_then(|head| {
+            vcs.open_store(dir)
+                .and_then(|store| store.history().text(head.id(), file))
+                .ok()
+                .flatten()
+        });
         let rewritten = head
             .as_ref()
             .and_then(|_| vcs.declare_lock_driver_in(committed.as_deref()));
@@ -273,7 +276,8 @@ fn decide(vcs: &dyn Vcs, dir: &Path, texts: [&str; 3]) -> Result<LockFile, Vec<S
         ours_held.declared = declared_at(vcs, dir, ours_commit);
         theirs_held.declared = declared_at(vcs, dir, theirs_commit);
         if let Ok([only]) = <[CommitId; 1]>::try_from(
-            vcs.merge_bases(dir, ours_commit, theirs_commit)
+            vcs.open_store(dir)
+                .and_then(|store| store.history().merge_bases(ours_commit, theirs_commit))
                 .unwrap_or_default(),
         ) {
             base_held.declared = declared_at(vcs, dir, &only);
@@ -394,12 +398,11 @@ fn three_way<'a, T: PartialEq>(
 
 fn manifest_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Option<Manifest> {
     let text = vcs
-        .read_file_at_revision(
-            dir,
-            &ResolvedRevisionId::from(commit.clone()),
-            Path::new(Manifest::FILE_NAME),
-        )
-        .ok()?;
+        .open_store(dir)
+        .ok()?
+        .history()
+        .text(commit, Manifest::FILE_NAME)
+        .ok()??;
     Manifest::from_toml_str(&text).ok()
 }
 
@@ -433,23 +436,21 @@ struct MemberReach<'a> {
 impl Reach for MemberReach<'_> {
     fn reaches(&self, member: &RepoPath, ancestor: &CommitId, of: &CommitId) -> Option<bool> {
         let entry = self.manifest?.get_entry(member)?;
-        vcs_for(entry.vcs_type)
-            .is_ancestor(
-                &self.root?.join(member.as_path()),
-                &ResolvedRevisionId::from(ancestor.clone()),
-                &ResolvedRevisionId::from(of.clone()),
-            )
-            .ok()
+        let store = vcs_for(entry.vcs_type)
+            .open_store(&self.root?.join(member.as_path()))
+            .ok()?;
+        match store.history().is_ancestor(ancestor, of) {
+            Err(crate::vcs::VcsError::NotInStore { .. }) => Some(false),
+            reached => reached.ok(),
+        }
     }
 
     fn named(&self, member: &RepoPath, name: &str) -> Option<CommitId> {
         let entry = self.manifest?.get_entry(member)?;
-        Some(
-            vcs_for(entry.vcs_type)
-                .resolve_revision(&self.root?.join(member.as_path()), name)
-                .ok()?
-                .id()
-                .clone(),
-        )
+        vcs_for(entry.vcs_type)
+            .open(&self.root?.join(member.as_path()))
+            .ok()?
+            .resolve(&crate::vcs::Spelled::in_lock(name))
+            .ok()?
     }
 }

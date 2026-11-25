@@ -98,14 +98,24 @@ pub(crate) fn committed_files(
     dir: &Path,
     at: &ResolvedRevisionId,
 ) -> anyhow::Result<(anyhow::Result<Manifest>, Option<LockFile>)> {
-    let manifest = vcs
-        .read_file_at_revision(dir, at, Path::new(Manifest::FILE_NAME))
+    let store = vcs.open_store(dir)?;
+    let history = store.history();
+    let manifest = history
+        .text(at.id(), Manifest::FILE_NAME)
         .map_err(anyhow::Error::from)
+        .and_then(|text| {
+            text.ok_or_else(|| {
+                VcsError::RevisionNotFound {
+                    repo: dir.to_path_buf(),
+                    rev: format!("{}:{}", at.id(), Manifest::FILE_NAME),
+                }
+                .into()
+            })
+        })
         .and_then(|text| Manifest::from_toml_str(&text));
-    let lock = match vcs.read_file_at_revision(dir, at, Path::new(LockFile::FILE_NAME)) {
-        Ok(text) => Some(LockFile::from_json_str(&text)?),
-        Err(VcsError::RevisionNotFound { .. }) => None,
-        Err(e) => return Err(e.into()),
+    let lock = match history.text(at.id(), LockFile::FILE_NAME)? {
+        Some(text) => Some(LockFile::from_json_str(&text)?),
+        None => None,
     };
     Ok((manifest, lock))
 }
@@ -151,7 +161,10 @@ impl ProjectMove<'_> {
             .collect();
         if let Some(to) = self.destination {
             let from = vcs.head_revision(self.dir)?;
-            let changed = vcs.changed_paths_between(self.dir, &from, to)?;
+            let changed = vcs
+                .open_store(self.dir)?
+                .history()
+                .changed_paths(from.id(), to.id())?;
             dirty.retain(|name| changed.contains(name));
             let tracked = vcs.tracked_dirty_file_names(self.dir)?;
             let untracked: Vec<String> = vcs
@@ -466,13 +479,15 @@ pub(crate) fn judge_creation(
         (None, Some(target_raw)) => Start::TargetTip(target_raw),
     };
     let start = match start_from {
-        Start::At(rev) => match vcs.resolve_revision(dir, rev) {
-            Ok(at) => Some(at),
-            Err(VcsError::RevisionNotFound { .. }) => {
+        Start::At(rev) => match vcs
+            .open(dir)?
+            .resolve_spelled(&crate::vcs::Spelled::by_operator(rev))?
+        {
+            Some(at) => Some(at),
+            None => {
                 report.add(no_such_branch(vcs, project, dir, rev, verb));
                 None
             }
-            Err(e) => return Err(e.into()),
         },
         Start::Head => Some(head.clone()),
         Start::TargetTip(target_raw) => {
@@ -1040,12 +1055,12 @@ fn switch_detached(
         .map(|name| (RepoKey::Project, name))
         .collect();
     crate::landing_claim::refuse_moving_claimed(vcs, dir, project, &left, None)?;
-    let destination = match vcs.resolve_revision(dir, rev) {
-        Ok(destination) => destination,
-        Err(VcsError::RevisionNotFound { .. }) => {
-            return Err(no_such_branch(vcs, project, dir, rev, SWITCH).refused())
-        }
-        Err(e) => return Err(e.into()),
+    let destination = match vcs
+        .open(dir)?
+        .resolve_spelled(&crate::vcs::Spelled::by_operator(rev))?
+    {
+        Some(destination) => destination,
+        None => return Err(no_such_branch(vcs, project, dir, rev, SWITCH).refused()),
     };
     ProjectMove {
         project,

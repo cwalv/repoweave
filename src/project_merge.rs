@@ -94,7 +94,9 @@ pub(crate) fn member_merges_planned(
         return Ok(None);
     };
     let base = vcs
-        .merge_bases(dir, &sides.first, &sides.second)?
+        .open_store(dir)?
+        .history()
+        .merge_bases(&sides.first, &sides.second)?
         .into_iter()
         .next();
     let reach = MemberReach {
@@ -256,10 +258,12 @@ pub(crate) fn merge_member(
     };
     let head = vcs.head_revision(dir)?;
     let source_rev = ResolvedRevisionId::from(source.clone());
-    if vcs.is_ancestor(dir, &source_rev, &head)? {
+    let store = vcs.open_store(dir)?;
+    let history = store.history();
+    if history.is_ancestor(source, head.id())? {
         return Ok(Joined::Nothing);
     }
-    if !matches!(order, Order::HeadFirstAlwaysMerge) && vcs.is_ancestor(dir, &head, &source_rev)? {
+    if !matches!(order, Order::HeadFirstAlwaysMerge) && history.is_ancestor(head.id(), source)? {
         vcs.advance_attached_ref(&attached, &source_rev)?;
         return Ok(Joined::Moved(source.clone()));
     }
@@ -331,8 +335,9 @@ pub(crate) fn merge_branch_as_refs(
             "'{branch}' is checked out in another workspace; run the merge there"
         )));
     }
-    let source_rev = ResolvedRevisionId::from(source.clone());
-    if vcs.is_ancestor(dir, &source_rev, &tip)? {
+    let store = vcs.open_store(dir)?;
+    let history = store.history();
+    if history.is_ancestor(source, tip.id())? {
         return Ok(Joined::Nothing);
     }
     let at = tip.id().clone();
@@ -348,7 +353,7 @@ pub(crate) fn merge_branch_as_refs(
         )?;
         Ok(())
     };
-    if !matches!(order, Order::HeadFirstAlwaysMerge) && vcs.is_ancestor(dir, &tip, &source_rev)? {
+    if !matches!(order, Order::HeadFirstAlwaysMerge) && history.is_ancestor(tip.id(), source)? {
         moved(source)?;
         vcs.advance_branch_ref(dir, &branch, &at, source)?;
         return Ok(Joined::Moved(source.clone()));
@@ -417,24 +422,22 @@ struct MemberReach<'a> {
 impl Reach for MemberReach<'_> {
     fn reaches(&self, member: &RepoPath, ancestor: &CommitId, of: &CommitId) -> Option<bool> {
         let entry = self.manifest.get_entry(member)?;
-        vcs_for(entry.vcs_type)
-            .is_ancestor(
-                &self.root.join(member.as_path()),
-                &ResolvedRevisionId::from(ancestor.clone()),
-                &ResolvedRevisionId::from(of.clone()),
-            )
-            .ok()
+        let store = vcs_for(entry.vcs_type)
+            .open_store(&self.root.join(member.as_path()))
+            .ok()?;
+        match store.history().is_ancestor(ancestor, of) {
+            Err(crate::vcs::VcsError::NotInStore { .. }) => Some(false),
+            reached => reached.ok(),
+        }
     }
 
     fn named(&self, member: &RepoPath, name: &str) -> Option<CommitId> {
         let entry = self.manifest.get_entry(member)?;
-        Some(
-            vcs_for(entry.vcs_type)
-                .resolve_revision(&self.root.join(member.as_path()), name)
-                .ok()?
-                .id()
-                .clone(),
-        )
+        vcs_for(entry.vcs_type)
+            .open(&self.root.join(member.as_path()))
+            .ok()?
+            .resolve(&crate::vcs::Spelled::in_lock(name))
+            .ok()?
     }
 }
 
@@ -489,7 +492,9 @@ impl ProjectMerge<'_> {
         let vcs = vcs.as_ref();
         let repo = crate::workspace::project_rel_path(self.project);
         let base = vcs
-            .merge_bases(&dir, &sides.first, &sides.second)?
+            .open_store(&dir)?
+            .history()
+            .merge_bases(&sides.first, &sides.second)?
             .into_iter()
             .next();
         let merged = self.read_merged(vcs, &dir, sides, &repo)?;
@@ -905,12 +910,11 @@ impl ProjectMerge<'_> {
 
 fn read_manifest_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Option<Manifest> {
     let text = vcs
-        .read_file_at_revision(
-            dir,
-            &ResolvedRevisionId::from(commit.clone()),
-            Path::new(Manifest::FILE_NAME),
-        )
-        .ok()?;
+        .open_store(dir)
+        .ok()?
+        .history()
+        .text(commit, Manifest::FILE_NAME)
+        .ok()??;
     Manifest::from_toml_str(&text).ok()
 }
 
@@ -1015,11 +1019,11 @@ fn refuse_untracked_in_the_way(
         return Ok(());
     };
     let mut in_the_way = Vec::new();
-    for path in vcs.changed_paths_between(
-        dir,
-        &ResolvedRevisionId::from(base.clone()),
-        &ResolvedRevisionId::from(incoming.clone()),
-    )? {
+    for path in vcs
+        .open_store(dir)?
+        .history()
+        .changed_paths(base, incoming)?
+    {
         if dir.join(&path).exists() && !vcs.is_tracked(dir, Path::new(&path))? {
             in_the_way.push(path);
         }
@@ -1233,12 +1237,11 @@ fn project_rebase(workspace: &Path) -> anyhow::Result<Option<(op_state::Rebasing
 }
 
 pub(crate) fn manifest_text_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Option<String> {
-    vcs.read_file_at_revision(
-        dir,
-        &ResolvedRevisionId::from(commit.clone()),
-        Path::new(Manifest::FILE_NAME),
-    )
-    .ok()
+    vcs.open_store(dir)
+        .ok()?
+        .history()
+        .text(commit, Manifest::FILE_NAME)
+        .ok()?
 }
 
 /// The parser's error for the `rwv.toml` at `commit` in `dir`, and the file,

@@ -54,11 +54,15 @@ pub(crate) fn members_manifest(project_dir: &std::path::Path) -> anyhow::Result<
         return working;
     }
     let head = vcs.head_revision(project_dir)?;
-    Manifest::from_toml_str(&vcs.read_file_at_revision(
-        project_dir,
-        &head,
-        std::path::Path::new(Manifest::FILE_NAME),
-    )?)
+    let text = vcs
+        .open_store(project_dir)?
+        .history()
+        .text(head.id(), Manifest::FILE_NAME)?
+        .ok_or_else(|| crate::vcs::VcsError::RevisionNotFound {
+            repo: project_dir.to_path_buf(),
+            rev: format!("{}:{}", head.id(), Manifest::FILE_NAME),
+        })?;
+    Manifest::from_toml_str(&text)
 }
 
 fn repos_of_project(ctx: &WorkspaceContext) -> anyhow::Result<(ProjectName, Vec<BackupRepo>)> {

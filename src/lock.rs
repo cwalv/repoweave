@@ -8,7 +8,7 @@ use crate::manifest::{
 use crate::repin::Naming;
 use crate::selector::RepoFilter;
 use crate::vcs::{
-    project_vcs, vcs_for, HeadAttachment, RawRevisionId, Relation, ResolvedRevisionId, Vcs,
+    project_vcs, vcs_for, HeadAttachment, RawRevisionId, Relation, ResolvedRevisionId, Spelled, Vcs,
 };
 use crate::workspace::{project_dir, Checkout, WorkspaceContext};
 use anyhow::Context;
@@ -434,8 +434,11 @@ fn commit_lock_file(
 fn committed_lock(vcs: &dyn Vcs, project_dir: &Path) -> Option<LockFile> {
     let head = vcs.head_revision(project_dir).ok()?;
     let text = vcs
-        .read_file_at_revision(project_dir, &head, Path::new(LockFile::FILE_NAME))
-        .ok()?;
+        .open_store(project_dir)
+        .ok()?
+        .history()
+        .text(head.id(), LockFile::FILE_NAME)
+        .ok()??;
     LockFile::from_json_str(&text).ok()
 }
 
@@ -589,16 +592,13 @@ pub(crate) fn backwards_line(
 
 /// How a commit that does not descend from the pin stands to it, in words.
 pub(crate) fn backwards_subject(
-    vcs: &dyn Vcs,
-    dir: &Path,
     what: &str,
     head: &ResolvedRevisionId,
     pin: &ResolvedRevisionId,
     relation: Relation,
 ) -> String {
     match relation {
-        Relation::Behind => {
-            let by = vcs.count_commits_in_range(dir, head, pin).unwrap_or(0);
+        Relation::Behind(by) => {
             format!(
                 "{what} {} is {by} commit(s) behind the pin {}",
                 head.id().short(),
@@ -694,20 +694,23 @@ fn judge_member(
         }
         Pin::None => How::First,
         Pin::Unreachable | Pin::At(_) => {
-            let backwards =
-                match &plan.pin {
-                    Pin::At(pin) => match vcs.relation(dir, &head, pin)? {
-                        Relation::Even => None,
-                        Relation::Ahead => None,
-                        relation @ (Relation::Behind | Relation::Diverged) => Some(
-                            backwards_subject(vcs.as_ref(), dir, "HEAD", &head, pin, relation),
-                        ),
-                    },
-                    _ => Some(format!(
-                        "the pin {} is in no ref here",
-                        was.as_ref().map_or("", |v| v.short_display())
-                    )),
-                };
+            let backwards = match &plan.pin {
+                Pin::At(pin) => match vcs
+                    .open_store(dir)?
+                    .history()
+                    .relation(head.id(), pin.id())?
+                {
+                    Relation::Same => None,
+                    Relation::Ahead(_) => None,
+                    relation @ (Relation::Behind(_)
+                    | Relation::Diverged { .. }
+                    | Relation::Unrelated) => Some(backwards_subject("HEAD", &head, pin, relation)),
+                },
+                _ => Some(format!(
+                    "the pin {} is in no ref here",
+                    was.as_ref().map_or("", |v| v.short_display())
+                )),
+            };
             match backwards {
                 None if matches!(&plan.pin, Pin::At(pin) if *pin == head) => How::Same,
                 None => How::Forward,
@@ -970,8 +973,8 @@ pub(crate) fn report_backward_repin(
 ) -> anyhow::Result<()> {
     if was != to
         && matches!(
-            vcs.relation(dir, to, was)?,
-            Relation::Behind | Relation::Diverged
+            vcs.open_store(dir)?.history().relation(to.id(), was.id())?,
+            Relation::Behind(_) | Relation::Diverged { .. } | Relation::Unrelated
         )
     {
         eprintln!(
@@ -1010,11 +1013,12 @@ fn report_recorded(
             ),
             How::Forward => {
                 let vcs = vcs_for(one.vcs_type);
-                let Some(was) = one
-                    .was
-                    .as_ref()
-                    .and_then(|was| vcs.resolve_revision(&one.dir, was.as_str()).ok())
-                else {
+                let Some(was) = one.was.as_ref().and_then(|was| {
+                    vcs.open(&one.dir)
+                        .ok()?
+                        .resolve_spelled(&Spelled::in_lock(was.as_str()))
+                        .ok()?
+                }) else {
                     continue;
                 };
                 let Ok(unpushed) = vcs.unpushed_beyond(&one.dir, &one.to, &was) else {

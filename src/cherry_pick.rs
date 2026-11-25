@@ -21,7 +21,8 @@ use crate::parallel::OutputMode;
 use crate::records::Record;
 use crate::refusal::RefusalKind;
 use crate::vcs::{
-    project_vcs, vcs_for, Annotation, CommitId, Copied, HeadAttachment, ResolvedRevisionId, Vcs,
+    project_vcs, vcs_for, Annotation, CommitId, CommitInfo, Copied, HeadAttachment, Range,
+    ResolvedRevisionId, Spelled, Vcs, VcsError,
 };
 use crate::workspace::{project_dir, project_rel_path, WorkspaceContext};
 use anyhow::Context;
@@ -157,8 +158,7 @@ fn manifest_at(
     dir: &Path,
     commit: &CommitId,
 ) -> anyhow::Result<Option<Manifest>> {
-    let Ok(text) = vcs.read_file_at_revision(dir, &rev(commit), Path::new(Manifest::FILE_NAME))
-    else {
+    let Some(text) = text_at(vcs, dir, commit, Manifest::FILE_NAME) else {
         return Ok(None);
     };
     Manifest::from_other_commit(&text)
@@ -198,10 +198,12 @@ pub(crate) fn branch_tip_manifest(
     branch: impl std::fmt::Display,
     verb: &'static str,
 ) -> anyhow::Result<Option<Manifest>> {
-    let text = match vcs.read_file_at_revision(dir, tip, Path::new(Manifest::FILE_NAME)) {
-        Ok(text) => text,
-        Err(crate::vcs::VcsError::RevisionNotFound { .. }) => return Ok(None),
-        Err(e) => return Err(e.into()),
+    let Some(text) = vcs
+        .open_store(dir)?
+        .history()
+        .text(tip.id(), Manifest::FILE_NAME)?
+    else {
+        return Ok(None);
     };
     let branch = branch.to_string();
     match Manifest::from_toml_str(&text) {
@@ -240,11 +242,33 @@ pub(crate) fn refuse_unparseable_at(
     }
 }
 
+fn text_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId, path: &str) -> Option<String> {
+    vcs.open_store(dir)
+        .ok()?
+        .history()
+        .text(commit, path)
+        .ok()?
+}
+
+/// `commit`'s own facts: its parents, summary and annotations.
+fn info_of(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Result<CommitInfo, VcsError> {
+    vcs.open_store(dir)?
+        .history()
+        .commits(&Range {
+            to: vec![commit.clone()],
+            first_parent: true,
+            ..Range::default()
+        })?
+        .into_iter()
+        .next()
+        .ok_or_else(|| VcsError::NotInStore {
+            repo: dir.to_path_buf(),
+            id: commit.to_string(),
+        })
+}
+
 fn lock_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Option<LockFile> {
-    let text = vcs
-        .read_file_at_revision(dir, &rev(commit), Path::new(LockFile::FILE_NAME))
-        .ok()?;
-    LockFile::from_json_str(&text).ok()
+    LockFile::from_json_str(&text_at(vcs, dir, commit, LockFile::FILE_NAME)?).ok()
 }
 
 fn pins_of(lock: Option<&LockFile>) -> BTreeMap<RepoPath, CommitId> {
@@ -257,16 +281,7 @@ fn pins_of(lock: Option<&LockFile>) -> BTreeMap<RepoPath, CommitId> {
 fn listed(vcs: &dyn Vcs, dir: &Path, commits: &[CommitId]) -> Vec<String> {
     let subjects: BTreeMap<CommitId, String> = commits
         .iter()
-        .filter_map(|c| {
-            let parents = vcs.parents(dir, c).ok()?;
-            let summary = vcs
-                .commits_excluding(dir, &rev(c), &parents, false)
-                .ok()?
-                .into_iter()
-                .find(|s| &s.id == c)
-                .map(|s| s.subject);
-            Some((c.clone(), summary?))
-        })
+        .filter_map(|c| Some((c.clone(), info_of(vcs, dir, c).ok()?.summary)))
         .collect();
     commits
         .iter()
@@ -663,7 +678,10 @@ fn plan(here: &Here<'_>, args: &Args) -> anyhow::Result<Plan> {
     let label = here.label();
     let mut report = Report::default();
 
-    let Ok(resolved) = vcs.resolve_revision(dir, &args.rev) else {
+    let Some(resolved) = vcs
+        .open(dir)?
+        .resolve_spelled(&Spelled::by_operator(args.rev.as_str()))?
+    else {
         return Err(State::NameNoSuchBranch
             .of(&label)
             .project_repo()
@@ -675,7 +693,7 @@ fn plan(here: &Here<'_>, args: &Args) -> anyhow::Result<Plan> {
             .refused());
     };
     let commit = resolved.id().clone();
-    let parents = vcs.parents(dir, &commit)?;
+    let parents = info_of(vcs, dir, &commit)?.parents;
     let parent = judge_mainline(here, args, &commit, &parents)?;
 
     let empty = Manifest::from_toml_str("[repositories]\n")?;
@@ -822,7 +840,12 @@ fn plan(here: &Here<'_>, args: &Args) -> anyhow::Result<Plan> {
         let mvcs = mvcs.as_ref();
         let unreachable: Vec<&CommitId> = [p0, p1]
             .into_iter()
-            .filter(|c| mvcs.resolve_revision(&mdir, c.as_str()).is_err())
+            .filter(|c| {
+                !mvcs
+                    .open(&mdir)
+                    .and_then(|checkout| checkout.resolve(&Spelled::in_lock(c.as_str())))
+                    .is_ok_and(|found| found.is_some())
+            })
             .collect();
         if !unreachable.is_empty() {
             report.add(
@@ -844,8 +867,11 @@ fn plan(here: &Here<'_>, args: &Args) -> anyhow::Result<Plan> {
             );
             continue;
         }
-        if !mvcs.is_ancestor(&mdir, &rev(p0), &rev(p1))? {
-            let dropped = mvcs.commits_beyond(&mdir, &rev(p0), &rev(p1))?;
+        if !mvcs.open_store(&mdir)?.history().is_ancestor(p0, p1)? {
+            let dropped = mvcs
+                .open_store(&mdir)?
+                .history()
+                .commits(&Range::beyond(p0, p1))?;
             let ids: Vec<CommitId> = dropped.iter().rev().map(|c| c.id.clone()).collect();
             let owned = matches!(entry.role, Role::Owned | Role::Fork);
             let mut judging = State::PortBackward
@@ -898,7 +924,7 @@ fn plan(here: &Here<'_>, args: &Args) -> anyhow::Result<Plan> {
             Role::Dependency | Role::Reference => {
                 let here_pin = our_pins.get(path);
                 if let Some(pin) = here_pin {
-                    if mvcs.is_ancestor(&mdir, &rev(p1), &rev(pin))? {
+                    if mvcs.open_store(&mdir)?.history().is_ancestor(p1, pin)? {
                         continue;
                     }
                 }
@@ -945,7 +971,10 @@ fn plan(here: &Here<'_>, args: &Args) -> anyhow::Result<Plan> {
     report.into_result()?;
     if project_moves {
         let added = match &parent {
-            Some(parent) => vcs.changed_paths_between(dir, &rev(parent), &rev(&commit))?,
+            Some(parent) => vcs
+                .open_store(dir)?
+                .history()
+                .changed_paths(parent, &commit)?,
             None => Vec::new(),
         };
         let mut in_the_way = Vec::new();
@@ -1025,7 +1054,11 @@ fn plan_copies(
     let mut copy = Vec::new();
     let mut left_out = Vec::new();
     for one in &range {
-        if mvcs.is_ancestor(mdir, &rev(&one.id), &head)? {
+        if mvcs
+            .open_store(mdir)?
+            .history()
+            .is_ancestor(&one.id, head.id())?
+        {
             left_out.push(one.id.clone());
         } else {
             copy.push(one.clone());
@@ -1183,18 +1216,20 @@ fn judge_excepted(
     let tip = mvcs.head_revision(&mdir)?;
     if let Some(pin) = pin {
         let pinned = rev(pin);
-        let forward = mvcs.resolve_revision(&mdir, pin.as_str()).is_ok()
-            && mvcs.is_ancestor(&mdir, &pinned, &tip)?;
+        let forward = mvcs
+            .open(&mdir)
+            .and_then(|checkout| checkout.resolve(&Spelled::in_lock(pin.as_str())))
+            .is_ok_and(|found| found.is_some())
+            && mvcs
+                .open_store(&mdir)?
+                .history()
+                .is_ancestor(pinned.id(), tip.id())?;
         if !forward {
-            let relation = mvcs.relation(&mdir, &tip, &pinned)?;
-            let subject = crate::lock::backwards_subject(
-                mvcs,
-                &mdir,
-                "its checkout",
-                &tip,
-                &pinned,
-                relation,
-            );
+            let relation = mvcs
+                .open_store(&mdir)?
+                .history()
+                .relation(tip.id(), pinned.id())?;
+            let subject = crate::lock::backwards_subject("its checkout", &tip, &pinned, relation);
             report.add(
                 crate::lock::backwards_line(path, &mdir, subject, Some(tip.id().short()))
                     .judge(mvcs),
@@ -1224,9 +1259,14 @@ fn project_files_move(
     theirs: &Manifest,
 ) -> anyhow::Result<bool> {
     let changed = match parent {
-        Some(parent) => vcs.changed_paths_between(dir, &rev(parent), &rev(commit))?,
+        Some(parent) => vcs
+            .open_store(dir)?
+            .history()
+            .changed_paths(parent, commit)?,
         None => vcs
-            .files_at(dir, commit)?
+            .open_store(dir)?
+            .history()
+            .files(commit)?
             .into_iter()
             .map(|f| f.path)
             .collect(),
@@ -1235,10 +1275,7 @@ fn project_files_move(
         if path == LockFile::FILE_NAME || path == Manifest::FILE_NAME {
             continue;
         }
-        let at = |c: &CommitId| {
-            vcs.read_file_at_revision(dir, &rev(c), Path::new(&path))
-                .ok()
-        };
+        let at = |c: &CommitId| text_at(vcs, dir, c, &path);
         if at(head) != at(commit) {
             return Ok(true);
         }
@@ -1405,7 +1442,17 @@ fn started_copy(
     if !pick.copying || pick.remaining().is_empty() {
         return Ok(None);
     }
-    let chain = vcs.first_parent_chain(dir, head)?;
+    let chain: Vec<CommitId> = vcs
+        .open_store(dir)?
+        .history()
+        .commits(&Range {
+            to: vec![head.clone()],
+            first_parent: true,
+            ..Range::default()
+        })?
+        .into_iter()
+        .map(|commit| commit.id)
+        .collect();
     let Some(after) = chain
         .iter()
         .position(|commit| commit == pick.expected())
@@ -1414,7 +1461,7 @@ fn started_copy(
         return Ok(None);
     };
     let copy = &chain[after];
-    Ok((vcs.parents(dir, copy)? == [pick.expected().clone()]).then(|| copy.clone()))
+    Ok((info_of(vcs, dir, copy)?.parents == [pick.expected().clone()]).then(|| copy.clone()))
 }
 
 /// The project repo holds the project commit the port started, made and
@@ -1425,11 +1472,15 @@ fn holds_project_commit(
     record: &PickRecord,
     head: &CommitId,
 ) -> anyhow::Result<bool> {
-    Ok(record.project_started
-        && vcs.parents(dir, head)? == [record.head.clone()]
-        && vcs
-            .annotation_values(dir, head, PICKED_FROM)?
-            .contains(&record.rev.to_string()))
+    if !record.project_started {
+        return Ok(false);
+    }
+    let head = info_of(vcs, dir, head)?;
+    let rev = record.rev.to_string();
+    Ok(head.parents == [record.head.clone()]
+        && head
+            .annotation_values(PICKED_FROM)
+            .any(|value| value == rev))
 }
 
 /// What `--continue` finds before it moves anything: each repo the port
@@ -1834,7 +1885,7 @@ fn commit_project(
     let dir = &here.dir;
     let label = here.label();
     let commit = record.rev.clone();
-    let parents = vcs.parents(dir, &commit)?;
+    let parents = info_of(vcs, dir, &commit)?.parents;
     let parent = match record.mainline {
         Some(n) => parents.get(n - 1).cloned(),
         None => parents.first().cloned(),
@@ -1858,8 +1909,14 @@ fn commit_project(
     conflicted.retain(|p| p != LockFile::FILE_NAME);
 
     let manifest_path = dir.join(Manifest::FILE_NAME);
-    let ours_text =
-        vcs.read_file_at_revision(dir, &rev(pre_head), Path::new(Manifest::FILE_NAME))?;
+    let ours_text = vcs
+        .open_store(dir)?
+        .history()
+        .text(pre_head, Manifest::FILE_NAME)?
+        .ok_or_else(|| VcsError::RevisionNotFound {
+            repo: dir.to_path_buf(),
+            rev: format!("{pre_head}:{}", Manifest::FILE_NAME),
+        })?;
     let mut differs = Vec::new();
     if applied
         && !ported.conflicted.is_empty()
@@ -1986,7 +2043,10 @@ fn commit_project(
 
     let mut paths: Vec<String> = vcs.staged_paths(dir)?;
     if let Some(parent) = &parent {
-        let copied = vcs.changed_paths_between(dir, &rev(parent), &rev(&commit))?;
+        let copied = vcs
+            .open_store(dir)?
+            .history()
+            .changed_paths(parent, &commit)?;
         let by_hand: Vec<&str> = paths
             .iter()
             .map(String::as_str)
@@ -2027,7 +2087,7 @@ fn commit_project(
         Some(&lock),
         &naming,
         vec![Annotation {
-            key: PICKED_FROM,
+            key: PICKED_FROM.into(),
             value: commit.to_string(),
         }],
         crate::commit_guard::ConcludingCopy(&commit),

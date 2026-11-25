@@ -1,16 +1,16 @@
-//! Tests for snapshot reads: `read_file_at_revision` returns committed content
+//! Tests for snapshot reads: `History::text` returns committed content
 //! and is immune to working-tree mutation.
 
 use crate::common;
 
-/// `read_file_at_revision` returns the file content at a specific commit.
+/// `History::text` returns the file content at a specific commit.
 ///
-/// This directly tests the new `Vcs::read_file_at_revision` method on
+/// This directly tests the new `History::text` read on
 /// the git backend, verifying that:
 ///   - It returns the content at the specified revision
 ///   - Subsequent working-tree modifications do not affect the read
 #[test]
-fn read_file_at_revision_returns_committed_content() {
+fn a_history_text_read_returns_committed_content() {
     let tmp = common::tempdir().unwrap();
     let tmp = tmp.path();
 
@@ -45,7 +45,11 @@ fn read_file_at_revision_returns_committed_content() {
 
     // Reading at rev_v1 should give "version one" regardless of WT state.
     let content_v1 = vcs
-        .read_file_at_revision(&repo, &rev_v1, std::path::Path::new("file.txt"))
+        .open_store(&repo)
+        .unwrap()
+        .history()
+        .text(rev_v1.id(), "file.txt")
+        .map(Option::unwrap)
         .expect("read at v1 should succeed");
     assert!(
         content_v1.contains("version one"),
@@ -54,7 +58,11 @@ fn read_file_at_revision_returns_committed_content() {
 
     // Reading at rev_v2 should give "version two" regardless of WT state.
     let content_v2 = vcs
-        .read_file_at_revision(&repo, &rev_v2, std::path::Path::new("file.txt"))
+        .open_store(&repo)
+        .unwrap()
+        .history()
+        .text(rev_v2.id(), "file.txt")
+        .map(Option::unwrap)
         .expect("read at v2 should succeed");
     assert!(
         content_v2.contains("version two"),
@@ -73,7 +81,7 @@ fn read_file_at_revision_returns_committed_content() {
 
 /// The read returns the blob's bytes, surrounding whitespace included.
 #[test]
-fn read_file_at_revision_returns_the_blob_byte_exact() {
+fn a_history_text_read_returns_the_blob_byte_exact() {
     let tmp = common::tempdir().unwrap();
     let repo = tmp.path().join("repo");
     std::fs::create_dir_all(&repo).unwrap();
@@ -85,14 +93,11 @@ fn read_file_at_revision_returns_the_blob_byte_exact() {
     let sha = common::git_in(&repo, &["rev-parse", "HEAD"]);
 
     let read = repoweave::git::git_vcs()
-        .read_file_at_revision(
-            &repo,
-            &repoweave::vcs::ResolvedRevisionId::from_canonical(
-                repoweave::vcs::CommitId::parse(&sha).unwrap(),
-                None,
-            ),
-            std::path::Path::new("file.txt"),
-        )
+        .open_store(&repo)
+        .unwrap()
+        .history()
+        .text(&repoweave::vcs::CommitId::parse(&sha).unwrap(), "file.txt")
+        .map(Option::unwrap)
         .expect("read at HEAD");
     assert_eq!(read, content);
 }

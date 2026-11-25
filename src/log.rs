@@ -11,8 +11,8 @@ use crate::diagnosis::{Judged, JudgedOutput, Report, State};
 use crate::manifest::{LockFile, Manifest, RepoKey};
 use crate::parallel::OutputMode;
 use crate::vcs::{
-    project_vcs, vcs_for, CommitId, CommitSummary, RawRefName, RawRevisionId, ResolvedRevisionId,
-    TrackingRef, Vcs, VcsError,
+    project_vcs, vcs_for, CommitId, CommitSummary, Range, RawRefName, RawRevisionId,
+    ResolvedRevisionId, Spelled, TrackingRef, Vcs, VcsError,
 };
 use crate::workspace::{project_dir, project_rel_path, WorkspaceContext};
 
@@ -275,18 +275,17 @@ fn read_weave_branch(
     let Some(tip) = branch_tip(vcs, project_repo, name)? else {
         return Ok(None);
     };
-    match vcs.read_file_at_revision(project_repo, &tip, Path::new(Manifest::FILE_NAME)) {
-        Ok(_) => {}
-        Err(VcsError::RevisionNotFound { .. }) => return Ok(None),
-        Err(e) => return Err(e.into()),
+    let store = vcs.open_store(project_repo)?;
+    let history = store.history();
+    if history.file(tip.id(), Manifest::FILE_NAME)?.is_none() {
+        return Ok(None);
     }
-    let lock = match vcs.read_file_at_revision(project_repo, &tip, Path::new(LockFile::FILE_NAME)) {
-        Ok(text) => Some(
+    let lock = match history.text(tip.id(), LockFile::FILE_NAME)? {
+        Some(text) => Some(
             LockFile::from_json_str(&text)
                 .with_context(|| format!("failed to read the pins of `{name}`"))?,
         ),
-        Err(VcsError::RevisionNotFound { .. }) => None,
-        Err(e) => return Err(e.into()),
+        None => None,
     };
     Ok(Some(WeaveBranch { tip, lock }))
 }
@@ -332,17 +331,10 @@ fn read_repo(
     let head = vcs.head_revision(repo);
     section.repo.head = head.as_ref().ok().map(|h| h.id().clone());
     match measure {
-        Measure::Range(range) => match vcs.log(repo, range) {
-            Ok(listing) => {
-                section.repo.endpoints = listing
-                    .endpoints
-                    .into_iter()
-                    .map(|e| LogEndpoint {
-                        spelled: e.spelled,
-                        id: e.id,
-                    })
-                    .collect();
-                section.repo.commits = listing.commits.into_iter().map(Into::into).collect();
+        Measure::Range(range) => match log_range(vcs, repo, range) {
+            Ok((endpoints, commits)) => {
+                section.repo.endpoints = endpoints;
+                section.repo.commits = commits;
             }
             Err(VcsError::RevisionNotFound { rev, .. }) => {
                 section.refused = Some(
@@ -362,8 +354,16 @@ fn read_repo(
             let base = match base {
                 Base::NotPinned => return section.noting(format!("not in {branch}")),
                 Base::Tip(tip) => tip.clone(),
-                Base::Pin(pin) => match vcs.resolve_revision(repo, pin.as_str()) {
-                    Ok(pin) => pin,
+                Base::Pin(pin) => match vcs
+                    .open(repo)
+                    .and_then(|checkout| checkout.resolve_spelled(&Spelled::in_lock(pin.as_str())))
+                {
+                    Ok(Some(pin)) => pin,
+                    Ok(None) => {
+                        return section.noting(format!(
+                            "{branch} pins {pin}, which this checkout does not resolve"
+                        ))
+                    }
                     Err(e) => {
                         return section.noting(format!(
                             "{branch} pins {pin}, which this checkout does not resolve: {e:#}"
@@ -381,9 +381,16 @@ fn read_repo(
                     Err(e) => section.repo.note = Some(format!("diff failed: {e:#}")),
                 }
             } else {
-                match vcs.commits_beyond(repo, &head, &base) {
+                match vcs.open_store(repo).and_then(|store| {
+                    store
+                        .history()
+                        .commits(&Range::beyond(head.id(), base.id()))
+                }) {
                     Ok(commits) => {
-                        section.repo.commits = commits.into_iter().map(Into::into).collect();
+                        section.repo.commits = commits
+                            .into_iter()
+                            .map(|c| CommitSummary::from(c).into())
+                            .collect();
                     }
                     Err(e) => section.repo.note = Some(format!("log failed: {e:#}")),
                 }
@@ -391,6 +398,70 @@ fn read_repo(
         }
     }
     section
+}
+
+/// The commits of `range` in `repo`, newest first, and the commit each of
+/// its endpoints names there. `A..B` lists what `B` reaches and `A` does not,
+/// `A...B` what one reaches and not both, `^A` what HEAD reaches and `A` does
+/// not; an empty side is HEAD, which names no endpoint, and no range is HEAD's
+/// whole history.
+fn log_range(
+    vcs: &dyn Vcs,
+    repo: &Path,
+    range: Option<&str>,
+) -> Result<(Vec<LogEndpoint>, Vec<LogCommit>), VcsError> {
+    let checkout = vcs.open(repo)?;
+    let store = checkout.store();
+    let mut endpoints = Vec::new();
+    let mut side = |spelled: &str| -> Result<CommitId, VcsError> {
+        if spelled.is_empty() {
+            return Ok(vcs.head_revision(repo)?.id().clone());
+        }
+        let id = checkout
+            .resolve(&Spelled::by_operator(spelled))?
+            .ok_or_else(|| VcsError::RevisionNotFound {
+                repo: repo.to_path_buf(),
+                rev: spelled.to_owned(),
+            })?;
+        endpoints.push(LogEndpoint {
+            spelled: spelled.to_owned(),
+            id: id.clone(),
+        });
+        Ok(id)
+    };
+    let range = match range {
+        None => Range::reached_by(&side("")?),
+        Some(text) => match text.split_once("...") {
+            Some((left, right)) => {
+                let (left, right) = (side(left)?, side(right)?);
+                Range {
+                    excluding: store.history().merge_bases(&left, &right)?,
+                    to: vec![left, right],
+                    ..Range::default()
+                }
+            }
+            None => match text.split_once("..") {
+                Some((left, right)) => {
+                    let left = side(left)?;
+                    Range::beyond(&side(right)?, &left)
+                }
+                None => match text.strip_prefix('^') {
+                    Some(excluded) => {
+                        let excluded = side(excluded)?;
+                        Range::beyond(&side("")?, &excluded)
+                    }
+                    None => Range::reached_by(&side(text)?),
+                },
+            },
+        },
+    };
+    let commits = store
+        .history()
+        .commits(&range)?
+        .into_iter()
+        .map(|c| CommitSummary::from(c).into())
+        .collect();
+    Ok((endpoints, commits))
 }
 
 fn print_text(query: &LogQuery, sections: &[Section]) {
@@ -422,5 +493,122 @@ fn print_text(query: &LogQuery, sections: &[Section]) {
                 outln!("  {} {}", commit.short, commit.subject);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::git::git_command_in_test;
+
+    fn log(
+        dir: &Path,
+        range: Option<&str>,
+    ) -> Result<(Vec<LogEndpoint>, Vec<LogCommit>), VcsError> {
+        log_range(&*crate::git::git_vcs(), dir, range)
+    }
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let out = git_command_in_test()
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .expect("run git");
+        assert!(
+            out.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    }
+
+    fn commit(repo: &Path, name: &str) -> CommitId {
+        std::fs::write(repo.join(name), name).unwrap();
+        git(repo, &["add", "."]);
+        git(repo, &["commit", "-m", name]);
+        crate::git::git_vcs()
+            .head_revision(repo)
+            .unwrap()
+            .id()
+            .clone()
+    }
+
+    /// `main` at `base`, then `feat` one commit past it and `main` one commit
+    /// past it, with HEAD on `feat`.
+    fn diverged() -> (tempfile::TempDir, CommitId, CommitId, CommitId) {
+        let tmp = crate::tempdir().unwrap();
+        let p = tmp.path();
+        git(p, &["init", "-b", "main"]);
+        git(p, &["config", "user.email", "t@t"]);
+        git(p, &["config", "user.name", "T"]);
+        let base = commit(p, "base");
+        git(p, &["branch", "feat"]);
+        let main_tip = commit(p, "main-work");
+        git(p, &["switch", "feat"]);
+        let feat_tip = commit(p, "feat-work");
+        (tmp, base, main_tip, feat_tip)
+    }
+
+    fn subjects(commits: &[LogCommit]) -> Vec<&str> {
+        commits.iter().map(|c| c.subject.as_str()).collect()
+    }
+
+    #[test]
+    fn log_lists_a_range_newest_first_with_the_commit_each_endpoint_names() {
+        let (tmp, _base, main_tip, feat_tip) = diverged();
+
+        let (endpoints, commits) = log(tmp.path(), Some("main..feat")).unwrap();
+
+        assert_eq!(subjects(&commits), ["feat-work"]);
+        let endpoints: Vec<(&str, &CommitId)> = endpoints
+            .iter()
+            .map(|e| (e.spelled.as_str(), &e.id))
+            .collect();
+        assert_eq!(endpoints, [("main", &main_tip), ("feat", &feat_tip)]);
+    }
+
+    #[test]
+    fn log_with_no_range_is_the_log_of_head() {
+        let (tmp, _base, _main_tip, _feat_tip) = diverged();
+
+        let (endpoints, commits) = log(tmp.path(), None).unwrap();
+
+        assert_eq!(subjects(&commits), ["feat-work", "base"]);
+        assert!(endpoints.is_empty());
+    }
+
+    #[test]
+    fn log_names_the_endpoint_that_resolves_to_nothing_as_spelled() {
+        let (tmp, ..) = diverged();
+
+        match log(tmp.path(), Some("main..nosuch")) {
+            Err(VcsError::RevisionNotFound { rev, .. }) => assert_eq!(rev, "nosuch"),
+            other => panic!("expected RevisionNotFound, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn log_does_not_read_a_spelling_git_would_take_for_an_option() {
+        let (tmp, ..) = diverged();
+
+        for spelled in ["--all", "main..--all", "-1"] {
+            match log(tmp.path(), Some(spelled)) {
+                Err(VcsError::RevisionNotFound { rev, .. }) => {
+                    assert!(spelled.contains(&rev), "{spelled}: {rev}");
+                }
+                other => panic!("{spelled}: expected RevisionNotFound, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn log_does_not_read_a_file_named_like_the_endpoint_as_a_revision() {
+        let (tmp, ..) = diverged();
+        std::fs::write(tmp.path().join("nosuch"), "a file").unwrap();
+
+        assert!(matches!(
+            log(tmp.path(), Some("nosuch")),
+            Err(VcsError::RevisionNotFound { .. })
+        ));
     }
 }

@@ -3,7 +3,7 @@
 
 use crate::manifest::{LockEntry, LockFile, Manifest, RepoKey, RepoPath};
 use crate::op_state::Rebasing;
-use crate::vcs::{vcs_for, CommitId, RawRefName, RawRevisionId, Replayed, ResolvedRevisionId, Vcs};
+use crate::vcs::{vcs_for, CommitId, RawRefName, RawRevisionId, Replayed, Vcs};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -148,8 +148,11 @@ pub(crate) fn member_replays(
         else {
             continue;
         };
-        let from = crate::vcs::ResolvedRevisionId::from(rebase.from.clone());
-        if vcs.is_ancestor(&dir, &from, &tip)? {
+        if vcs
+            .open_store(&dir)?
+            .history()
+            .is_ancestor(&rebase.from, tip.id())?
+        {
             continue;
         }
         let replayed = recorded(
@@ -203,8 +206,17 @@ pub(crate) fn rebase_jumps(
         };
         let checkout = root.join(member.as_path());
         let vcs = vcs_for(entry.vcs_type);
+        let store = vcs.open_store(&checkout)?;
         jumps.extend(jump(member, replays, was, now, |image| {
-            Ok(vcs.on_first_parents(&checkout, now, image)?)
+            Ok(store
+                .history()
+                .commits(&crate::vcs::Range {
+                    to: vec![now.clone()],
+                    first_parent: true,
+                    ..crate::vcs::Range::default()
+                })?
+                .iter()
+                .any(|c| c.id == *image))
         })?);
     }
     Ok(jumps)
@@ -276,26 +288,33 @@ fn map_pin(
     }
 }
 
+fn text_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId, path: &str) -> Option<String> {
+    vcs.open_store(dir)
+        .and_then(|store| store.history().text(commit, path))
+        .ok()?
+}
+
 fn lock_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Option<LockFile> {
-    let text = vcs
-        .read_file_at_revision(
-            dir,
-            &ResolvedRevisionId::from(commit.clone()),
-            Path::new(LockFile::FILE_NAME),
-        )
-        .ok()?;
-    LockFile::from_json_str(&text).ok()
+    LockFile::from_json_str(&text_at(vcs, dir, commit, LockFile::FILE_NAME)?).ok()
 }
 
 fn manifest_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Option<Manifest> {
-    let text = vcs
-        .read_file_at_revision(
-            dir,
-            &ResolvedRevisionId::from(commit.clone()),
-            Path::new(Manifest::FILE_NAME),
-        )
-        .ok()?;
-    Manifest::from_toml_str(&text).ok()
+    Manifest::from_toml_str(&text_at(vcs, dir, commit, Manifest::FILE_NAME)?).ok()
+}
+
+fn parents_of(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> anyhow::Result<Vec<CommitId>> {
+    Ok(vcs
+        .open_store(dir)?
+        .history()
+        .commits(&crate::vcs::Range {
+            to: vec![commit.clone()],
+            first_parent: true,
+            ..crate::vcs::Range::default()
+        })?
+        .into_iter()
+        .next()
+        .map(|c| c.parents)
+        .unwrap_or_default())
 }
 
 /// The lock a replayed commit carries: each pin the original commit changed
@@ -338,20 +357,19 @@ fn changes_nothing_but_the_lock(
     commit: &CommitId,
     manifest: Option<&str>,
 ) -> anyhow::Result<bool> {
-    let Some(parent) = vcs.parents(dir, commit)?.into_iter().next() else {
+    let Some(parent) = parents_of(vcs, dir, commit)?.into_iter().next() else {
         return Ok(false);
     };
-    let parent = ResolvedRevisionId::from(parent);
     if let Some(manifest) = manifest {
-        let at_parent = vcs
-            .read_file_at_revision(dir, &parent, Path::new(Manifest::FILE_NAME))
-            .ok();
+        let at_parent = text_at(vcs, dir, &parent, Manifest::FILE_NAME);
         if at_parent.as_deref() != Some(manifest) {
             return Ok(false);
         }
     }
     Ok(vcs
-        .changed_paths_between(dir, &parent, &ResolvedRevisionId::from(commit.clone()))?
+        .open_store(dir)?
+        .history()
+        .changed_paths(&parent, commit)?
         .iter()
         .all(|path| {
             path == LockFile::FILE_NAME || (manifest.is_some() && path == Manifest::FILE_NAME)
@@ -406,8 +424,7 @@ pub(crate) fn remap_project(
         let original = replayed.original(written).or(Some(written));
         let original_lock = original.and_then(|o| lock_at(vcs, dir, o));
         let original_parent_lock = match original {
-            Some(o) => vcs
-                .parents(dir, o)?
+            Some(o) => parents_of(vcs, dir, o)?
                 .first()
                 .and_then(|p| lock_at(vcs, dir, p)),
             None => None,
@@ -421,13 +438,7 @@ pub(crate) fn remap_project(
             &mut remapped,
         );
         let rendered = crate::lock::render(&lock)?;
-        let current = vcs
-            .read_file_at_revision(
-                dir,
-                &ResolvedRevisionId::from(written.clone()),
-                Path::new(LockFile::FILE_NAME),
-            )
-            .ok();
+        let current = text_at(vcs, dir, written, LockFile::FILE_NAME);
         let pins_as_before = before
             .as_ref()
             .map(crate::lock::render)

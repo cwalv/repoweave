@@ -136,7 +136,7 @@ pub(crate) fn walk(
                 let Some(composed) = &c.composed else {
                     continue;
                 };
-                if composed == now || vcs.is_ancestor(&dir, &rev(composed), &rev(now))? {
+                if composed == now || vcs.open_store(&dir)?.history().is_ancestor(composed, now)? {
                     return Ok(c.from.clone());
                 }
             }
@@ -197,7 +197,7 @@ pub(crate) fn walk(
                 };
                 let tip = before_carry(repo, &dependent, now.id())?;
                 checked_out.extend(vcs.checkouts_of_branch(&dir, &name)?);
-                if !vcs.is_ancestor(&dir, &rev(old), &rev(&tip))? {
+                if !vcs.open_store(&dir)?.history().is_ancestor(old, &tip)? {
                     lacking.push(repos.label(repo));
                 }
                 tips.push((repo.clone(), tip));
@@ -262,7 +262,10 @@ fn holds_remote_copies(
         let vcs = repos.vcs(repo)?;
         for copy in vcs.remote_copies(&dir, dependent)? {
             if remotes.iter().any(|r| r == copy.remote.name())
-                && !vcs.is_ancestor(&dir, &copy.tip, &rev(old))?
+                && !vcs
+                    .open_store(&dir)?
+                    .history()
+                    .is_ancestor(copy.tip.id(), old)?
             {
                 return Ok(false);
             }
@@ -423,7 +426,11 @@ fn refuse_in_the_way(stack: &Stack, repos: &Repos<'_>, verb: OpVerb) -> anyhow::
             let dir = repos.dir(repo);
             let vcs = repos.vcs(repo)?;
             let head = vcs.head_revision(&dir)?;
-            for changed in vcs.changed_paths_between(&dir, &head, &rev(tip))? {
+            for changed in vcs
+                .open_store(&dir)?
+                .history()
+                .changed_paths(head.id(), tip)?
+            {
                 let changed = Path::new(&changed);
                 let standing = changed
                     .ancestors()
@@ -521,7 +528,12 @@ fn replay_base(
     tip: &CommitId,
     from: &CommitId,
 ) -> anyhow::Result<Option<CommitId>> {
-    Ok((!vcs.merge_bases(dir, tip, from)?.is_empty()).then(|| tip.clone()))
+    Ok((!vcs
+        .open_store(dir)?
+        .history()
+        .merge_bases(tip, from)?
+        .is_empty())
+    .then(|| tip.clone()))
 }
 
 fn policy(repo: &RepoKey) -> DerivedContentPolicy {
@@ -626,7 +638,11 @@ impl Carrier<'_> {
                 continue;
             }
             let head = vcs.head_revision(&dir)?.id().clone();
-            if vcs.is_ancestor(&dir, &rev(&carrying.onto), &rev(&head))? {
+            if vcs
+                .open_store(&dir)?
+                .history()
+                .is_ancestor(&carrying.onto, &head)?
+            {
                 self.composed(
                     carrying,
                     head,
@@ -899,11 +915,11 @@ impl Carrier<'_> {
         } else {
             crate::manifest_conflict::sides_at(vcs.as_ref(), &dir, Some(base), from, onto)
         };
-        let Ok(text) = vcs.read_file_at_revision(
-            &dir,
-            &rev(tip),
-            Path::new(crate::manifest::Manifest::FILE_NAME),
-        ) else {
+        let Ok(Some(text)) = vcs.open_store(&dir).and_then(|store| {
+            store
+                .history()
+                .text(tip, crate::manifest::Manifest::FILE_NAME)
+        }) else {
             return Ok(None);
         };
         Ok(crate::manifest_conflict::check_tip(&sides, &text)?
@@ -1060,7 +1076,9 @@ impl Carrier<'_> {
                 .resolve_local_branch_tip(&dir, &branch)?
                 .map(|n| n.id().clone());
             match &now {
-                Some(now) if now == to || vcs.is_ancestor(&dir, &rev(to), &rev(now))? => {
+                Some(now)
+                    if now == to || vcs.open_store(&dir)?.history().is_ancestor(to, now)? =>
+                {
                     if let Some(done) = self.moved_before(&record, carrying, to) {
                         carried.push(done);
                     }
@@ -1138,11 +1156,13 @@ impl Carrier<'_> {
                 Some(BackupMark::Rebased),
             )?;
             let backup = kept.backup().name.as_str().to_owned();
-            let dropped_a_commit = vcs
-                .commits_beyond(&dir, &rev(to), &rev(&carrying.onto))?
+            let store = vcs.open_store(&dir)?;
+            let history = store.history();
+            let dropped_a_commit = history
+                .commits(&crate::vcs::Range::beyond(to, &carrying.onto))?
                 .len()
-                < vcs
-                    .commits_beyond(&dir, &rev(&carrying.from), &rev(&carrying.base))?
+                < history
+                    .commits(&crate::vcs::Range::beyond(&carrying.from, &carrying.base))?
                     .len();
             let outlives_op =
                 dropped_a_commit || crate::backup::published(vcs.as_ref(), &dir, &branch);
@@ -1230,7 +1250,8 @@ mod tests {
         history(dir.path());
         let (tip, from) = (id(dir.path(), "left"), id(dir.path(), "crossed"));
         let vcs = crate::vcs::project_vcs();
-        assert_eq!(vcs.merge_bases(dir.path(), &tip, &from).unwrap().len(), 2);
+        let store = vcs.open_store(dir.path()).unwrap();
+        assert_eq!(store.history().merge_bases(&tip, &from).unwrap().len(), 2);
 
         assert_eq!(
             replay_base(vcs.as_ref(), dir.path(), &tip, &from).unwrap(),

@@ -535,6 +535,15 @@ fn every_vcs_error() -> Vec<VcsError> {
             repo: repo(),
             rev: "v1".into(),
         },
+        VcsError::NotInStore {
+            repo: repo(),
+            id: "a".repeat(40),
+        },
+        VcsError::AmbiguousRevision {
+            repo: repo(),
+            spelled: repoweave::vcs::Spelled::in_lock("v1"),
+            meanings: vec!["refs/tags/v1".into(), "refs/heads/v1".into()],
+        },
         VcsError::RebaseConflict {
             repo: repo(),
             op: ConflictOp::Merge,
@@ -585,6 +594,8 @@ fn every_vcs_error() -> Vec<VcsError> {
             | VcsError::Unreadable { .. }
             | VcsError::Replaced { .. }
             | VcsError::RevisionNotFound { .. }
+            | VcsError::NotInStore { .. }
+            | VcsError::AmbiguousRevision { .. }
             | VcsError::RebaseConflict { .. }
             | VcsError::StaleRefWitness { .. }
             | VcsError::MidOperation { .. }

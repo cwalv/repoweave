@@ -1548,7 +1548,10 @@ mod tests {
         );
         std::fs::write(member.join("c.bin"), "edited here\n").unwrap();
         let changed = git_vcs()
-            .changed_paths_between(&member, &before, &after)
+            .open_store(&member)
+            .unwrap()
+            .history()
+            .changed_paths(before.id(), after.id())
             .unwrap();
         let fs = FakePrimitives::default();
 

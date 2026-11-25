@@ -156,7 +156,11 @@ fn a_diverged_tip_is_not_an_untracked_collision() {
     let vcs = repoweave::git::git_vcs();
     let head = vcs.head_revision(&repo).unwrap();
     assert!(
-        !vcs.is_ancestor(&repo, &head, &tip).unwrap(),
+        !vcs.open_store(&repo)
+            .unwrap()
+            .history()
+            .is_ancestor(head.id(), tip.id())
+            .unwrap(),
         "fixture precondition: the tip must not be reachable, else this \
          exercises the collision arm rather than the guard before it"
     );

@@ -66,15 +66,21 @@ pub(crate) fn committed_manifest(
 
 fn committed_text(vcs: &dyn Vcs, project_dir: &Path) -> Option<String> {
     let head = vcs.head_revision(project_dir).ok()?;
-    vcs.read_file_at_revision(project_dir, &head, Path::new(Manifest::FILE_NAME))
-        .ok()
+    vcs.open_store(project_dir)
+        .ok()?
+        .history()
+        .text(head.id(), Manifest::FILE_NAME)
+        .ok()?
 }
 
 fn committed_lock(vcs: &dyn Vcs, project_dir: &Path) -> Option<LockFile> {
     let head = vcs.head_revision(project_dir).ok()?;
     let text = vcs
-        .read_file_at_revision(project_dir, &head, Path::new(LockFile::FILE_NAME))
-        .ok()?;
+        .open_store(project_dir)
+        .ok()?
+        .history()
+        .text(head.id(), LockFile::FILE_NAME)
+        .ok()??;
     LockFile::from_json_str(&text).ok()
 }
 

@@ -23,8 +23,8 @@ use crate::pins::{stranded_by, LivePin, RefChange};
 use crate::push_branch::{newer_of_branch_and_upstream, upstream_copy, NewerOfBranchAndUpstream};
 use crate::records::{BranchName, Lookup, Mode, Store};
 use crate::vcs::{
-    project_vcs, vcs_for, DestroyProof, RawRefName, RemoteHandle, RemoteTip, ResolvedRevisionId,
-    Site, Vcs,
+    project_vcs, vcs_for, DestroyProof, Range, RawRefName, RemoteHandle, RemoteTip,
+    ResolvedRevisionId, Site, Vcs, VcsError,
 };
 use crate::workspace::{project_dir, project_rel_path};
 
@@ -498,8 +498,7 @@ impl<'a> Rule<'a> {
             None => None,
         };
         let history: Vec<Manifest> = match &t_tip {
-            Some(tip) => project
-                .file_versions(&project_path, tip, Path::new(Manifest::FILE_NAME))?
+            Some(tip) => manifest_versions(project, &project_path, tip)?
                 .iter()
                 .filter_map(|text| Manifest::from_toml_str(text).ok())
                 .collect(),
@@ -969,17 +968,18 @@ impl<'a> Rule<'a> {
             &repo.names_in_target,
             repo.url_remote.as_ref(),
         )?);
+        let store = repo.vcs.open_store(&repo.dir)?;
+        let history = store.history();
         for target in &onto {
-            if repo.vcs.is_ancestor(&repo.dir, &pushed.tip, target)? {
+            if history.is_ancestor(pushed.tip.id(), target.id())? {
                 return Ok(None);
             }
         }
         let lines = match onto.first() {
-            Some(base) => repo
-                .vcs
-                .commits_beyond(&repo.dir, &pushed.tip, base)?
+            Some(base) => history
+                .commits(&Range::beyond(pushed.tip.id(), base.id()))?
                 .iter()
-                .map(|c| format!("{} {}", c.id.short(), c.subject))
+                .map(|c| format!("{} {}", c.id.short(), c.summary))
                 .collect(),
             None => Vec::new(),
         };
@@ -998,13 +998,17 @@ impl<'a> Rule<'a> {
         onto: &[ResolvedRevisionId],
     ) -> Vec<String> {
         let mut best: Option<Vec<String>> = None;
+        let store = repo.vcs.open_store(&repo.dir).ok();
         for base in onto {
-            let Ok(commits) = repo.vcs.commits_beyond(&repo.dir, tip, base) else {
+            let Some(Ok(commits)) = store
+                .as_ref()
+                .map(|store| store.history().commits(&Range::beyond(tip.id(), base.id())))
+            else {
                 continue;
             };
             let lines: Vec<String> = commits
                 .iter()
-                .map(|c| format!("{} {}", c.id.short(), c.subject))
+                .map(|c| format!("{} {}", c.id.short(), c.summary))
                 .collect();
             if best.as_ref().is_none_or(|b| lines.len() < b.len()) {
                 best = Some(lines);
@@ -1052,7 +1056,35 @@ impl<'a> Rule<'a> {
 
 fn manifest_at(vcs: &dyn Vcs, dir: &Path, tip: &ResolvedRevisionId) -> Option<Manifest> {
     let text = vcs
-        .read_file_at_revision(dir, tip, Path::new(Manifest::FILE_NAME))
-        .ok()?;
+        .open_store(dir)
+        .ok()?
+        .history()
+        .text(tip.id(), Manifest::FILE_NAME)
+        .ok()??;
     Manifest::from_toml_str(&text).ok()
+}
+
+/// The distinct contents the manifest has had in the history `tip` reaches,
+/// newest first.
+fn manifest_versions(
+    vcs: &dyn Vcs,
+    dir: &Path,
+    tip: &ResolvedRevisionId,
+) -> Result<Vec<String>, VcsError> {
+    let store = vcs.open_store(dir)?;
+    let history = store.history();
+    let touching = Range {
+        to: vec![tip.id().clone()],
+        touching: vec![Manifest::FILE_NAME.to_owned()],
+        ..Range::default()
+    };
+    let mut versions: Vec<String> = Vec::new();
+    for commit in history.commits(&touching)? {
+        if let Some(text) = history.text(&commit.id, Manifest::FILE_NAME)? {
+            if !versions.contains(&text) {
+                versions.push(text);
+            }
+        }
+    }
+    Ok(versions)
 }

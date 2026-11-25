@@ -21,7 +21,8 @@ use crate::refusal::RefusalKind;
 use crate::set_history::Integration;
 use crate::vcs::{
     project_vcs, vcs_for, AttachedRef, BackupSource, CommitId, CommitSummary, ConflictOp,
-    DerivedContentPolicy, HeadAttachment, RawRefName, Relation, ResolvedRevisionId, Vcs, VcsError,
+    DerivedContentPolicy, HeadAttachment, Range, RawRefName, Relation, ResolvedRevisionId, Spelled,
+    Vcs, VcsError,
 };
 use crate::workspace::{project_dir, project_rel_path, Checkout, WorkspaceContext};
 use anyhow::Context;
@@ -633,18 +634,35 @@ fn workspace_holding(checkout: &Path, project: &ProjectName) -> Option<PathBuf> 
     (project_dir(root, project) == checkout).then(|| root.to_path_buf())
 }
 
+fn text_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId, path: &str) -> Option<String> {
+    vcs.open_store(dir)
+        .ok()?
+        .history()
+        .text(commit, path)
+        .ok()?
+}
+
 fn manifest_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Option<Manifest> {
-    let text = vcs
-        .read_file_at_revision(dir, &rev(commit), Path::new(Manifest::FILE_NAME))
-        .ok()?;
-    Manifest::from_toml_str(&text).ok()
+    Manifest::from_toml_str(&text_at(vcs, dir, commit, Manifest::FILE_NAME)?).ok()
 }
 
 fn lock_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Option<LockFile> {
-    let text = vcs
-        .read_file_at_revision(dir, &rev(commit), Path::new(LockFile::FILE_NAME))
-        .ok()?;
-    LockFile::from_json_str(&text).ok()
+    LockFile::from_json_str(&text_at(vcs, dir, commit, LockFile::FILE_NAME)?).ok()
+}
+
+/// The commits `tip` holds beyond `savepoint` and the reverse; none either
+/// way where either is unreadable.
+fn ahead_behind(vcs: &dyn Vcs, dir: &Path, savepoint: &CommitId, tip: &CommitId) -> (usize, usize) {
+    let Ok(store) = vcs.open_store(dir) else {
+        return (0, 0);
+    };
+    let count = |from: &CommitId, to: &CommitId| {
+        store
+            .history()
+            .commits(&Range::beyond(to, from))
+            .map_or(0, |commits| commits.len())
+    };
+    (count(savepoint, tip), count(tip, savepoint))
 }
 
 /// The branch a member's work lands on: the member's branch named after the
@@ -718,7 +736,7 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
         }
         Err(diverged) => {
             let (ahead, behind) =
-                vcs.ahead_behind(dir, diverged.upstream.id(), diverged.local.id());
+                ahead_behind(vcs, dir, diverged.upstream.id(), diverged.local.id());
             return Err(State::PushBranchDiverged
                 .of(&label)
                 .project_repo()
@@ -752,10 +770,20 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
             &mut report,
         );
     }
-    let theirs = match vcs
-        .read_file_at_revision(dir, &rev(&source), Path::new(Manifest::FILE_NAME))
-        .map_err(anyhow::Error::from)
-        .and_then(|text| Manifest::from_toml_str(&text))
+    let source_manifest = vcs
+        .open_store(dir)?
+        .history()
+        .text(&source, Manifest::FILE_NAME)
+        .and_then(|text| {
+            text.ok_or_else(|| VcsError::RevisionNotFound {
+                repo: dir.to_path_buf(),
+                rev: format!("{source}:{}", Manifest::FILE_NAME),
+            })
+        });
+    let theirs = match source_manifest
+        .as_ref()
+        .map_err(|e| anyhow::anyhow!("{e}"))
+        .and_then(|text| Manifest::from_toml_str(text))
     {
         Ok(theirs) => Some(theirs),
         Err(e) => {
@@ -766,9 +794,7 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
                 .listing([format!("{e:#}")])
                 .bind("<b>", sync.source_name())
                 .doctor_fix_for(
-                    vcs.read_file_at_revision(dir, &rev(&source), Path::new(Manifest::FILE_NAME))
-                        .ok()
-                        .as_deref(),
+                    source_manifest.as_ref().ok().map(String::as_str),
                     sync.source_name(),
                 )
                 .by_verb("sync");
@@ -783,7 +809,12 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
         }
     };
     let their_lock = lock_at(vcs, dir, &source);
-    let base_commit = vcs.merge_bases(dir, &head, &source)?.into_iter().next();
+    let base_commit = vcs
+        .open_store(dir)?
+        .history()
+        .merge_bases(&head, &source)?
+        .into_iter()
+        .next();
     let base_manifest = base_commit
         .as_ref()
         .and_then(|b| crate::land::base_manifest_at(vcs, dir, b));
@@ -880,9 +911,9 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
     } else if resets_project {
         judge_reset_site(vcs, dir, &label, &sync.branch, &mut report)?;
         Act::Reset(source.clone())
-    } else if vcs.is_ancestor(dir, &rev(&source), &rev(&head))? {
+    } else if vcs.open_store(dir)?.history().is_ancestor(&source, &head)? {
         Act::Nothing
-    } else if vcs.is_ancestor(dir, &rev(&head), &rev(&source))? {
+    } else if vcs.open_store(dir)?.history().is_ancestor(&head, &source)? {
         Act::FastForward(source.clone())
     } else if sync.merging() {
         Act::Merge(source.clone())
@@ -1044,15 +1075,18 @@ pub(crate) fn diverged_standing(
     let mut landed = receiving.to_vec();
     landed.push(upstream.id().clone());
     if vcs
-        .commits_excluding(dir, local, &landed, false)?
+        .open_store(dir)?
+        .history()
+        .commits(&Range {
+            to: vec![local.id().clone()],
+            excluding: landed,
+            ..Range::default()
+        })?
         .is_empty()
     {
         return Ok(Diverged::Landed);
     }
-    if vcs
-        .commits_excluding(dir, local, std::slice::from_ref(upstream.id()), true)?
-        .is_empty()
-    {
+    if vcs.unpushed_beyond(dir, local, upstream)?.is_empty() {
         return Ok(Diverged::Rewritten);
     }
     Ok(Diverged::Other)
@@ -1094,16 +1128,20 @@ fn judge_push_branch(
             judging.member()
         }
     };
-    match vcs.relation(dir, &local, &tip)? {
-        Relation::Even | Relation::Ahead => {}
-        Relation::Behind => report.add(
+    match vcs
+        .open_store(dir)?
+        .history()
+        .relation(local.id(), tip.id())?
+    {
+        Relation::Same | Relation::Ahead(_) => {}
+        Relation::Behind(_) => report.add(
             scoped(State::PushBranchBehind)
                 .subject(format!("'{branch}' is behind its push branch"))
                 .by_verb("sync")
                 .judge(vcs),
         ),
-        Relation::Diverged => {
-            let (ahead, behind) = vcs.ahead_behind(dir, tip.id(), local.id());
+        Relation::Diverged { .. } | Relation::Unrelated => {
+            let (ahead, behind) = ahead_behind(vcs, dir, tip.id(), local.id());
             match diverged_standing(vcs, dir, &branch, &local, &tip, receiving)? {
                 Diverged::Landed => eprintln!(
                     "rwv sync: {repo}: '{branch}' and its push branch have diverged ({ahead} \
@@ -1192,7 +1230,11 @@ fn plan_member(
             .subject(what)
             .judge(mvcs)
     };
-    if mvcs.resolve_revision(&mdir, pin.as_str()).is_err() {
+    if !mvcs
+        .open(&mdir)
+        .and_then(|checkout| checkout.resolve(&Spelled::in_lock(pin.as_str())))
+        .is_ok_and(|found| found.is_some())
+    {
         report.add(unreachable(format!(
             "{} pins {} for it, which this clone lacks",
             sync.source_name(),
@@ -1224,7 +1266,7 @@ fn plan_member(
             );
             return Ok(Some(member));
         }
-        if !mvcs.is_ancestor(&mdir, &rev(&pin), &rev(&head))? {
+        if !mvcs.open_store(&mdir)?.history().is_ancestor(&pin, &head)? {
             member.act = Act::Merge(pin);
             judge_member_moves(&member, &attached, report)?;
         }
@@ -1255,7 +1297,7 @@ fn plan_member(
         Ok(source) => source,
         Err(diverged) => {
             let (ahead, behind) =
-                mvcs.ahead_behind(&mdir, diverged.upstream.id(), diverged.local.id());
+                ahead_behind(mvcs, &mdir, diverged.upstream.id(), diverged.local.id());
             report.add(
                 State::PushBranchDiverged
                     .of(path)
@@ -1273,7 +1315,13 @@ fn plan_member(
         }
     };
     if source != pin {
-        member.beyond_pin = mvcs.commits_beyond(&mdir, &rev(&source), &rev(&pin))?;
+        member.beyond_pin = mvcs
+            .open_store(&mdir)?
+            .history()
+            .commits(&Range::beyond(&source, &pin))?
+            .into_iter()
+            .map(CommitSummary::from)
+            .collect();
     }
     let pins = inputs.history.of_member(path);
 
@@ -1325,11 +1373,18 @@ fn plan_member(
     }
     let new_work = crate::lineage::new_work(mvcs, &mdir, &head, Some(&source), &pins)?;
     let follows = new_work.is_empty();
-    let contained = mvcs.is_ancestor(&mdir, &rev(&source), &rev(&head))?;
+    let contained = mvcs
+        .open_store(&mdir)?
+        .history()
+        .is_ancestor(&source, &head)?;
     member.act = if contained {
         Act::Nothing
     } else if follows {
-        if mvcs.is_ancestor(&mdir, &rev(&head), &rev(&source))? {
+        if mvcs
+            .open_store(&mdir)?
+            .history()
+            .is_ancestor(&head, &source)?
+        {
             Act::FastForward(source.clone())
         } else {
             Act::Follow(source.clone())
@@ -1412,6 +1467,33 @@ fn plan_member(
     Ok(Some(member))
 }
 
+/// Which of `unlanded`'s commits beyond its merge-base with `onto` carry a
+/// change `onto` holds beyond that merge-base; `None` where the backend
+/// cannot tell.
+pub(crate) fn patch_equivalents(
+    vcs: &dyn Vcs,
+    dir: &Path,
+    unlanded: &CommitId,
+    onto: &CommitId,
+) -> Option<crate::vcs::PatchEquivalents> {
+    let store = vcs.open_store(dir).ok()?;
+    let history = store.history();
+    let base = history
+        .merge_bases(unlanded, onto)
+        .ok()?
+        .into_iter()
+        .next()?;
+    let of: Vec<CommitId> = history
+        .commits(&Range::beyond(unlanded, &base))
+        .ok()?
+        .into_iter()
+        .map(|commit| commit.id)
+        .collect();
+    history
+        .patch_equivalents(&of, &Range::beyond(onto, &base))
+        .ok()
+}
+
 /// The `patch-equivalent` fact for a member's unlanded commits, where the
 /// backend names any.
 pub(crate) fn patch_fact(
@@ -1420,7 +1502,7 @@ pub(crate) fn patch_fact(
     unlanded: &CommitId,
     onto: &CommitId,
 ) -> Option<Fact> {
-    let found = vcs.patch_equivalents(dir, unlanded, onto)?;
+    let found = patch_equivalents(vcs, dir, unlanded, onto)?;
     if !found.names_any() {
         return None;
     }
@@ -1577,8 +1659,14 @@ fn act(
         || take_in.merged.contains(&RepoKey::Project)
         || (!resets_project
             && vcs.mid_op(&sync.dir).is_none()
-            && !vcs.is_ancestor(&sync.dir, &rev(&source), &rev(&head))?
-            && !vcs.is_ancestor(&sync.dir, &rev(&head), &rev(&source))?
+            && !vcs
+                .open_store(&sync.dir)?
+                .history()
+                .is_ancestor(&source, &head)?
+            && !vcs
+                .open_store(&sync.dir)?
+                .history()
+                .is_ancestor(&head, &source)?
             && {
                 let (now, merged) =
                     integration_now(sync, op, None, &sync.dir, vcs, &head, &source)?;
@@ -1597,7 +1685,10 @@ fn act(
                 now == Integration::Merge
             });
     if project_merges {
-        if !vcs.is_ancestor(&sync.dir, &rev(&source), &rev(&head))?
+        if !vcs
+            .open_store(&sync.dir)?
+            .history()
+            .is_ancestor(&source, &head)?
             || vcs.merge_in_flight(&sync.dir)?.is_some()
         {
             let (commit, pruning) = ProjectMerge {
@@ -1867,12 +1958,21 @@ fn take_member(
         }
         return Ok(source.clone());
     }
-    if vcs.is_ancestor(dir, &src, &head)? {
+    if vcs
+        .open_store(dir)?
+        .history()
+        .is_ancestor(src.id(), head.id())?
+    {
         return Ok(head.id().clone());
     }
     let mut merges = sync.merging() || how == Integration::Merge;
     let mut follows = false;
-    if !merges && !vcs.is_ancestor(dir, &head, &src)? {
+    if !merges
+        && !vcs
+            .open_store(dir)?
+            .history()
+            .is_ancestor(head.id(), src.id())?
+    {
         let pins = PinHistory::of(
             sync.vcs.as_ref(),
             &sync.dir,
@@ -1935,7 +2035,11 @@ fn take_member(
             Err(MemberStop::Refused(e)) => Err(e),
         };
     }
-    if vcs.is_ancestor(dir, &head, &src)? {
+    if vcs
+        .open_store(dir)?
+        .history()
+        .is_ancestor(head.id(), src.id())?
+    {
         vcs.advance_attached_ref(&attached, &src)?;
         say(
             output,
@@ -2165,10 +2269,18 @@ fn take_project(
         }
         return Ok(());
     }
-    if vcs.is_ancestor(dir, &src, &here)? {
+    if vcs
+        .open_store(dir)?
+        .history()
+        .is_ancestor(src.id(), here.id())?
+    {
         return Ok(());
     }
-    if vcs.is_ancestor(dir, &here, &src)? {
+    if vcs
+        .open_store(dir)?
+        .history()
+        .is_ancestor(here.id(), src.id())?
+    {
         vcs.advance_attached_ref(&attached, &src)?;
         say(
             output,
@@ -2254,19 +2366,18 @@ impl Reach for MemberReach<'_> {
     fn reaches(&self, member: &RepoPath, ancestor: &CommitId, of: &CommitId) -> Option<bool> {
         let entry = self.manifest.get_entry(member)?;
         vcs_for(entry.vcs_type)
-            .is_ancestor(&self.root.join(member.as_path()), &rev(ancestor), &rev(of))
+            .open_store(&self.root.join(member.as_path()))
+            .and_then(|store| store.history().is_ancestor(ancestor, of))
             .ok()
     }
 
     fn named(&self, member: &RepoPath, name: &str) -> Option<CommitId> {
         let entry = self.manifest.get_entry(member)?;
-        Some(
-            vcs_for(entry.vcs_type)
-                .resolve_revision(&self.root.join(member.as_path()), name)
-                .ok()?
-                .id()
-                .clone(),
-        )
+        vcs_for(entry.vcs_type)
+            .open(&self.root.join(member.as_path()))
+            .ok()?
+            .resolve(&Spelled::in_lock(name))
+            .ok()?
     }
 }
 
@@ -2332,7 +2443,9 @@ fn relock(
         pins
     } else {
         let base: Option<Held> = vcs
-            .merge_bases(dir, pre_head, source)?
+            .open_store(dir)?
+            .history()
+            .merge_bases(pre_head, source)?
             .into_iter()
             .next()
             .map(|b| held(&b));
@@ -2467,7 +2580,8 @@ fn delivered_materialized_inputs(sync: &Sync<'_>, key: &SavepointKey) -> Vec<(Re
         };
         match vcs.head_revision(dir) {
             Ok(head) if head != pre => vcs
-                .changed_paths_between(dir, &pre, &head)
+                .open_store(dir)
+                .and_then(|store| store.history().changed_paths(pre.id(), head.id()))
                 .unwrap_or_default(),
             _ => Vec::new(),
         }
@@ -2507,7 +2621,8 @@ pub(crate) struct ResetOffer {
 impl ResetOffer {
     /// `pin` is on the branch the member lands on.
     pub(crate) fn landed(&self, vcs: &dyn Vcs, dir: &Path, pin: &CommitId) -> bool {
-        vcs.is_ancestor(dir, &rev(pin), &rev(&self.landing_tip))
+        vcs.open_store(dir)
+            .and_then(|store| store.history().is_ancestor(pin, &self.landing_tip))
             .unwrap_or(false)
     }
 
@@ -2702,7 +2817,10 @@ impl FeatureLineage {
         );
         let on_receiving = match (their_base, receiving) {
             (Some(their_base), Some(receiving)) => match newer(vcs, dir, &receiving, None)? {
-                Ok(Some(u)) => vcs.is_ancestor(dir, &rev(&their_base), &u)?,
+                Ok(Some(u)) => vcs
+                    .open_store(dir)?
+                    .history()
+                    .is_ancestor(&their_base, u.id())?,
                 _ => false,
             },
             _ => false,

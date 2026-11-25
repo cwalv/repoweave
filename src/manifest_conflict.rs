@@ -9,7 +9,7 @@
 use crate::manifest::Manifest;
 use crate::op_state::OpVerb;
 use crate::op_state::{ManifestStop, ManifestStopKind, StopSides};
-use crate::vcs::{CommitId, ConflictSides, ResolvedRevisionId, Vcs, VcsAction};
+use crate::vcs::{CommitId, ConflictSides, Vcs, VcsAction};
 use anyhow::Context;
 use std::path::Path;
 
@@ -536,13 +536,13 @@ pub(crate) fn sides_at(
     yours: &CommitId,
     incoming: &CommitId,
 ) -> ConflictSides {
+    let store = vcs.open_store(dir).ok();
     let at = |commit: &CommitId| {
-        vcs.read_file_at_revision(
-            dir,
-            &ResolvedRevisionId::from(commit.clone()),
-            Path::new(Manifest::FILE_NAME),
-        )
-        .ok()
+        store
+            .as_ref()?
+            .history()
+            .text(commit, Manifest::FILE_NAME)
+            .ok()?
     };
     ConflictSides {
         base: base.and_then(at),
@@ -560,7 +560,10 @@ pub(crate) fn sides_to_check(
     yours: &CommitId,
     incoming: &CommitId,
 ) -> anyhow::Result<Option<ConflictSides>> {
-    let bases = vcs.merge_bases(dir, yours, incoming)?;
+    let bases = vcs
+        .open_store(dir)?
+        .history()
+        .merge_bases(yours, incoming)?;
     Ok((bases.len() <= 1).then(|| sides_at(vcs, dir, bases.first(), yours, incoming)))
 }
 
@@ -850,8 +853,11 @@ fn settle_tip(
     }
     let head = vcs.head_revision(dir)?;
     let committed = vcs
-        .read_file_at_revision(dir, &head, Path::new(Manifest::FILE_NAME))
-        .ok();
+        .open_store(dir)?
+        .history()
+        .text(head.id(), Manifest::FILE_NAME)
+        .ok()
+        .flatten();
     if vcs.staged_file(dir, Manifest::FILE_NAME)? != committed {
         return Err(refused(
             "an rwv.toml other than the replayed tip's is marked resolved",

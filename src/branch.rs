@@ -17,8 +17,8 @@ use crate::records::{
 };
 use crate::refusal::{refusal, RefusalKind};
 use crate::vcs::{
-    project_vcs, short_revision, vcs_for, HeadObservation, LocalRefName, RawRefName, Relation,
-    RemoteHandle, ResolvedRevisionId, Upstream, Vcs,
+    project_vcs, short_revision, vcs_for, HeadObservation, LocalRefName, RawRefName, RemoteHandle,
+    ResolvedRevisionId, Upstream, Vcs,
 };
 use crate::workspace::{project_rel_path, WorkspaceContext};
 
@@ -101,18 +101,16 @@ pub(crate) fn target_candidates(
         {
             continue;
         }
-        let tip = ResolvedRevisionId::from(other.tip.clone());
-        if vcs
-            .read_file_at_revision(dir, &tip, Path::new(Manifest::FILE_NAME))
-            .is_err()
-        {
+        let store = vcs.open_store(dir)?;
+        let history = store.history();
+        if !matches!(history.text(&other.tip, Manifest::FILE_NAME), Ok(Some(_))) {
             continue;
         }
         let distance = match own.as_ref() {
-            Some(own) => match vcs.merge_bases(dir, own.id(), &other.tip)?.first() {
-                Some(base) => {
-                    vcs.count_commits_in_range(dir, &ResolvedRevisionId::from(base.clone()), own)?
-                }
+            Some(own) => match history.merge_bases(own.id(), &other.tip)?.first() {
+                Some(base) => history
+                    .commits(&crate::vcs::Range::beyond(own.id(), base))?
+                    .len(),
                 None => usize::MAX,
             },
             None => usize::MAX,
@@ -489,11 +487,11 @@ pub fn run_set_mode(ctx: &WorkspaceContext, request: SetMode) -> anyhow::Result<
     };
     if request.mode == Mode::Feature {
         let tip = ResolvedRevisionId::from(known.tip.clone());
-        let manifest = match vcs.read_file_at_revision(&dir, &tip, Path::new(Manifest::FILE_NAME)) {
-            Ok(text) => Manifest::from_toml_str(&text).ok(),
-            Err(crate::vcs::VcsError::RevisionNotFound { .. }) => None,
-            Err(e) => return Err(e.into()),
-        };
+        let manifest = vcs
+            .open_store(&dir)?
+            .history()
+            .text(tip.id(), Manifest::FILE_NAME)?
+            .and_then(|text| Manifest::from_toml_str(&text).ok());
         if let Some(manifest) = manifest {
             let mut report = Report::default();
             for judged in judge_feature_names(
@@ -741,7 +739,13 @@ fn judge_rename_of(
         .vcs
         .resolve_local_branch_tip(&repo.dir, &old_raw)?
         .expect("a branch to rename exists");
-    if repo.vcs.relation(&repo.dir, &tip, &copy.tip)? == Relation::Diverged {
+    if repo
+        .vcs
+        .open_store(&repo.dir)?
+        .history()
+        .relation(tip.id(), copy.tip.id())?
+        .is_diverged()
+    {
         let unpushed = repo.vcs.unpushed_commits(&repo.dir, &old_raw)?;
         report.add(
             repo.judging(State::PushBranchDiverged)
@@ -1038,7 +1042,14 @@ fn member_entries(
     tip: &ResolvedRevisionId,
 ) -> Result<std::collections::BTreeMap<String, String>, String> {
     let text = vcs
-        .read_file_at_revision(dir, tip, Path::new(Manifest::FILE_NAME))
+        .open_store(dir)
+        .and_then(|store| store.history().text(tip.id(), Manifest::FILE_NAME))
+        .and_then(|text| {
+            text.ok_or_else(|| crate::vcs::VcsError::RevisionNotFound {
+                repo: dir.to_path_buf(),
+                rev: format!("{}:{}", tip.id(), Manifest::FILE_NAME),
+            })
+        })
         .map_err(|e| format!("{e:#}"))?;
     let manifest = Manifest::from_toml_str(&text).map_err(|e| format!("{e:#}"))?;
     Ok(manifest
@@ -1538,11 +1549,10 @@ pub fn run_list(ctx: &WorkspaceContext, output: OutputMode) -> anyhow::Result<()
         let Ok(name) = BranchName::parse(vcs.as_ref(), &branch.name) else {
             continue;
         };
-        let tip = ResolvedRevisionId::from(branch.tip.clone());
-        if vcs
-            .read_file_at_revision(&dir, &tip, Path::new(Manifest::FILE_NAME))
-            .is_err()
-        {
+        let has_manifest = vcs
+            .open_store(&dir)
+            .and_then(|store| store.history().text(&branch.tip, Manifest::FILE_NAME));
+        if !matches!(has_manifest, Ok(Some(_))) {
             continue;
         }
         let lookup = view.lookup(&name);

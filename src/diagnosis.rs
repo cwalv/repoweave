@@ -5024,7 +5024,9 @@ pub fn set_back(
             .collect();
         subject.push_str(&format!("; the VCS refused: {}", said.join(" ")));
     }
-    let gone = vcs.resolve_revision(dir, &back.branch).is_err();
+    let gone = !vcs
+        .resolve_local_branch_tip(dir, &crate::vcs::RawRefName::new(back.branch.clone()))
+        .is_ok_and(|tip| tip.is_some());
     let elsewhere: Vec<PathBuf> = vcs
         .checkouts_of_branch(dir, &crate::vcs::RawRefName::new(back.branch.clone()))
         .unwrap_or_default()
@@ -5158,12 +5160,16 @@ pub fn carried_over(
     back: &crate::vcs::SetBack,
     edits: &[String],
 ) -> Result<crate::vcs::UncomparedPaths, crate::vcs::VcsError> {
-    let tip = vcs.resolve_revision(dir, &back.branch)?;
-    let mut paths = vcs.changed_paths_between(
-        dir,
-        &crate::vcs::ResolvedRevisionId::from(back.at.clone()),
-        &tip,
-    )?;
+    let tip = vcs
+        .resolve_local_branch_tip(dir, &crate::vcs::RawRefName::new(back.branch.clone()))?
+        .ok_or_else(|| crate::vcs::VcsError::RevisionNotFound {
+            repo: dir.to_path_buf(),
+            rev: back.branch.clone(),
+        })?;
+    let mut paths = vcs
+        .open_store(dir)?
+        .history()
+        .changed_paths(&back.at, tip.id())?;
     paths.extend(edits.iter().cloned());
     paths.sort();
     paths.dedup();

@@ -148,8 +148,18 @@ pub(crate) fn judge_relink_of(
         return Ok(unfetched);
     };
     if let Some(local) = vcs.resolve_local_branch_tip(dir, branch)? {
-        if vcs.relation(dir, &local, &copy.tip)? == crate::vcs::Relation::Diverged {
-            let (ahead, behind) = vcs.ahead_behind(dir, copy.tip.id(), local.id());
+        let store = vcs.open_store(dir)?;
+        let history = store.history();
+        if history.relation(local.id(), copy.tip.id())?.is_diverged() {
+            let count = |tip: &crate::vcs::CommitId, base: &crate::vcs::CommitId| {
+                history
+                    .commits(&crate::vcs::Range::beyond(tip, base))
+                    .map_or(0, |c| c.len())
+            };
+            let (ahead, behind) = (
+                count(local.id(), copy.tip.id()),
+                count(copy.tip.id(), local.id()),
+            );
             refusals.add(
                 State::PushBranchDiverged
                     .of(member)

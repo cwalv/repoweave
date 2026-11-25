@@ -3,7 +3,7 @@
 //! member, its old pin, its new pin and the verb.
 
 use crate::manifest::{LockFile, RepoPath};
-use crate::vcs::{Annotation, CommitId, ResolvedRevisionId, Vcs, VcsError};
+use crate::vcs::{Annotation, CommitId, Range, ResolvedRevisionId, Vcs, VcsError};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -80,7 +80,7 @@ impl Repin {
 
     pub(crate) fn annotation(&self) -> Annotation {
         Annotation {
-            key: KEY,
+            key: KEY.into(),
             value: self.value(),
         }
     }
@@ -95,8 +95,11 @@ fn pins_of(lock: Option<&LockFile>) -> BTreeMap<RepoPath, CommitId> {
 
 fn lock_at(vcs: &dyn Vcs, dir: &Path, at: &ResolvedRevisionId) -> Option<LockFile> {
     let text = vcs
-        .read_file_at_revision(dir, at, Path::new(LockFile::FILE_NAME))
-        .ok()?;
+        .open_store(dir)
+        .ok()?
+        .history()
+        .text(at.id(), LockFile::FILE_NAME)
+        .ok()??;
     LockFile::from_json_str(&text).ok()
 }
 
@@ -243,10 +246,17 @@ pub(crate) fn recorded(
     dir: &Path,
     commit: &CommitId,
 ) -> Result<Vec<Repin>, VcsError> {
-    Ok(vcs
-        .annotation_values(dir, commit, KEY)?
-        .iter()
-        .filter_map(|value| Repin::parse(value))
+    let store = vcs.open_store(dir)?;
+    let commits = store.history().commits(&Range {
+        to: vec![commit.clone()],
+        first_parent: true,
+        ..Range::default()
+    })?;
+    Ok(commits
+        .first()
+        .into_iter()
+        .flat_map(|info| info.annotation_values(KEY))
+        .filter_map(Repin::parse)
         .collect())
 }
 
@@ -267,13 +277,12 @@ pub(crate) fn copy_with_lock(
     let records = recorded(vcs, dir, commit)?;
     let had_records = !records.is_empty();
     let parent_lock = if had_records {
-        vcs.read_file_at_revision(
-            dir,
-            &ResolvedRevisionId::from(parent.clone()),
-            Path::new(LockFile::FILE_NAME),
-        )
-        .ok()
-        .and_then(|text| LockFile::from_json_str(&text).ok())
+        vcs.open_store(dir)?
+            .history()
+            .text(parent, LockFile::FILE_NAME)
+            .ok()
+            .flatten()
+            .and_then(|text| LockFile::from_json_str(&text).ok())
     } else {
         None
     };

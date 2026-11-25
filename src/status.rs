@@ -258,12 +258,12 @@ pub(crate) fn compute_relation(
         return LockRelation::Ok;
     }
 
-    let tip_ahead = vcs.is_ancestor(repo_abs, lock, tip).unwrap_or(false);
-    let tip_behind = vcs.is_ancestor(repo_abs, tip, lock).unwrap_or(false);
-
-    match (tip_ahead, tip_behind) {
-        (true, _) => LockRelation::Ahead,
-        (_, true) => LockRelation::Behind,
+    let relation = vcs
+        .open_store(repo_abs)
+        .and_then(|store| store.history().relation(tip.id(), lock.id()));
+    match relation {
+        Ok(crate::vcs::Relation::Same | crate::vcs::Relation::Ahead(_)) => LockRelation::Ahead,
+        Ok(crate::vcs::Relation::Behind(_)) => LockRelation::Behind,
         _ => LockRelation::Diverged,
     }
 }

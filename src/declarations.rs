@@ -8,7 +8,7 @@ use std::path::Path;
 
 use crate::branch_ref::BranchRef;
 use crate::manifest::{Manifest, ProjectName, RepoPath};
-use crate::vcs::{project_vcs, VcsError};
+use crate::vcs::project_vcs;
 
 /// A live weave branch that declares a member branch.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,14 +53,11 @@ impl LiveDeclarations {
             if !vcs.open(&dir).is_ok() {
                 continue;
             }
+            let store = vcs.open_store(&dir)?;
             for tip in vcs.branch_tips(&dir)? {
-                let text =
-                    match vcs.read_file_at_revision(&dir, &tip.tip, Path::new(Manifest::FILE_NAME))
-                    {
-                        Ok(text) => text,
-                        Err(VcsError::RevisionNotFound { .. }) => continue,
-                        Err(e) => return Err(e.into()),
-                    };
+                let Some(text) = store.history().text(tip.tip.id(), Manifest::FILE_NAME)? else {
+                    continue;
+                };
                 let Ok(manifest) = Manifest::from_toml_str(&text) else {
                     continue;
                 };

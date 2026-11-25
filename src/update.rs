@@ -14,7 +14,7 @@ use crate::placement::PlacementOutput;
 use crate::refusal::RefusalKind;
 use crate::registry;
 use crate::skipped::{SkipReason, SkippedEffect};
-use crate::vcs::{vcs_for, PinOutcome, RawRevisionId, Vcs};
+use crate::vcs::{vcs_for, CommitId, PinOutcome, RawRevisionId, Spelled, Vcs, VcsError};
 use crate::workspace::{
     observe_root, project_dir, Checkout, Resolution, RootObservation, WorkspaceContext,
 };
@@ -1268,9 +1268,9 @@ fn bring_one(
     if dest.exists() {
         let pin = match lock_entry {
             None => PinOutcome::None,
-            Some(lock_entry) => match vcs.resolve_revision(&dest, lock_entry.version.as_str()) {
-                Ok(_) => PinOutcome::Reached,
-                Err(_) => PinOutcome::Unreachable,
+            Some(lock_entry) => match resolve_pin(vcs, &dest, &lock_entry.version) {
+                Ok(Some(_)) => PinOutcome::Reached,
+                Ok(None) | Err(_) => PinOutcome::Unreachable,
             },
         };
         return MemberStep::Ok { pin };
@@ -1367,6 +1367,14 @@ pub(crate) fn clone_member(
 
 /// Make `pin` resolvable in the canonical clone at `store`, fetching from its
 /// remote only when it is not already there. Nothing checked out moves.
+fn resolve_pin(
+    vcs: &dyn Vcs,
+    store: &Path,
+    pin: &RawRevisionId,
+) -> Result<Option<CommitId>, VcsError> {
+    vcs.open(store)?.resolve(&Spelled::in_lock(pin.as_str()))
+}
+
 fn make_pin_local(
     verb: &'static str,
     vcs: &dyn Vcs,
@@ -1379,7 +1387,7 @@ fn make_pin_local(
     let reached = MemberStep::Ok {
         pin: PinOutcome::Reached,
     };
-    if vcs.resolve_revision(store, pin.as_str()).is_ok() {
+    if matches!(resolve_pin(vcs, store, pin), Ok(Some(_))) {
         return reached;
     }
     emit(&format!(
@@ -1403,7 +1411,13 @@ fn make_pin_local(
             repo_path.as_str(),
         )));
     }
-    match vcs.resolve_revision(store, pin.as_str()) {
+    let found = resolve_pin(vcs, store, pin).and_then(|found| {
+        found.ok_or_else(|| VcsError::RevisionNotFound {
+            repo: store.to_path_buf(),
+            rev: pin.to_string(),
+        })
+    });
+    match found {
         Ok(_) => reached,
         Err(e) => MemberStep::Failed(anyhow::Error::from(e).context(format!(
             "{}: {pin} is not on {url_remote} either",

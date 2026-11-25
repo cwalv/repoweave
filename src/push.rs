@@ -20,8 +20,8 @@ use crate::records::{BranchName, Published, Record, Store};
 use crate::refusal::RefusalKind;
 use crate::selector::RepoFilter;
 use crate::vcs::{
-    project_vcs, vcs_for, BackupSource, HeadAttachment, LocalRefName, PublishRef, RawRefName,
-    RemoteHandle, Replace, ResolvedRevisionId, Vcs,
+    project_vcs, vcs_for, BackupSource, HeadAttachment, LocalRefName, PublishRef, Range,
+    RawRefName, RemoteHandle, Replace, ResolvedRevisionId, Spelled, Vcs,
 };
 use crate::workspace::{project_dir, project_rel_path, WorkspaceContext};
 use anyhow::Context;
@@ -456,9 +456,7 @@ fn resolve(
                     .listing([format!("{e:#}")])
                     .bind("<b>", &branch)
                     .doctor_fix_for(
-                        pvcs.read_file_at_revision(&dir, &tip, Path::new(Manifest::FILE_NAME))
-                            .ok()
-                            .as_deref(),
+                        text_at(pvcs, &dir, &tip, Manifest::FILE_NAME).as_deref(),
                         &branch,
                     )
                     .by_verb("push")
@@ -1008,10 +1006,10 @@ fn report_pins_held_by_no_branch(
         let mut pinned_by: BTreeMap<crate::vcs::CommitId, Vec<crate::vcs::CommitId>> =
             BTreeMap::new();
         for (project_commit, lock) in &range {
-            let Some(pin) = lock.get_entry(&member.path).and_then(|entry| {
-                vcs.resolve_revision(&member.dir, entry.version.as_str())
-                    .ok()
-            }) else {
+            let Some(pin) = lock
+                .get_entry(&member.path)
+                .and_then(|entry| pin_at(vcs, &member.dir, entry.version.as_str()))
+            else {
                 continue;
             };
             pinned_by
@@ -1023,10 +1021,7 @@ fn report_pins_held_by_no_branch(
             .lock
             .as_ref()
             .and_then(|lock| lock.get_entry(&member.path))
-            .and_then(|entry| {
-                vcs.resolve_revision(&member.dir, entry.version.as_str())
-                    .ok()
-            });
+            .and_then(|entry| pin_at(vcs, &member.dir, entry.version.as_str()));
         let mut backups = None;
         let mut unheld = Vec::new();
         for (pin, project_commits) in pinned_by {
@@ -1090,9 +1085,14 @@ fn report_pins_held_by_no_branch(
                 names => format!("held by backup {}", names.join(", ")),
             });
             if let Some(tip_pin) = &tip_pin {
-                if !vcs
-                    .copied_into(&member.dir, std::slice::from_ref(&pin), tip_pin)?
-                    .is_empty()
+                let copies = vcs.open_store(&member.dir)?.history().commits(&Range {
+                    to: vec![tip_pin.id().clone()],
+                    excluding: vec![pin.clone()],
+                    ..Range::default()
+                })?;
+                if copies
+                    .iter()
+                    .any(|copy| copy.copied_from.as_ref() == Some(&pin))
                 {
                     listing.push(format!(
                         "the pushed tip's pin {} carries a recorded copy of it",
@@ -1138,18 +1138,19 @@ fn moved_off_by_name(
     let exits: Vec<ResolvedRevisionId> = records
         .iter()
         .filter(|record| &record.member == member)
-        .filter_map(|record| {
-            vcs.resolve_revision(dir, record.from.as_ref()?.as_str())
-                .ok()
-        })
+        .filter_map(|record| pin_at(vcs, dir, record.from.as_ref()?.as_str()))
         .collect();
     let mut moved_off = BTreeSet::new();
     for pin in pins {
-        let Ok(at) = vcs.resolve_revision(dir, pin.as_str()) else {
+        let Some(at) = pin_at(vcs, dir, pin.as_str()) else {
             continue;
         };
         for exit in &exits {
-            if vcs.is_ancestor(dir, &at, exit)? {
+            if vcs
+                .open_store(dir)?
+                .history()
+                .is_ancestor(at.id(), exit.id())?
+            {
                 moved_off.insert(pin);
                 break;
             }
@@ -1372,10 +1373,10 @@ fn target_lock_of(
             return Ok(None);
         }
     };
-    Ok(pvcs
-        .read_file_at_revision(&pushed.project_dir, &tip, Path::new(LockFile::FILE_NAME))
-        .ok()
-        .and_then(|text| LockFile::from_json_str(&text).ok()))
+    Ok(
+        text_at(pvcs, &pushed.project_dir, &tip, LockFile::FILE_NAME)
+            .and_then(|text| LockFile::from_json_str(&text).ok()),
+    )
 }
 
 /// Whether a feature's member branch holds commits the target's pin for the
@@ -1390,13 +1391,14 @@ fn holds_commits_beyond_target_pin(
     let Some(entry) = target_lock.and_then(|lock| lock.get_entry(&member.path)) else {
         return Ok(true);
     };
-    let Ok(pin) = vcs.resolve_revision(&member.dir, entry.version.as_str()) else {
+    let Some(pin) = pin_at(vcs, &member.dir, entry.version.as_str()) else {
         return Ok(true);
     };
-    Ok(!matches!(
-        vcs.relation(&member.dir, head, &pin)?,
-        crate::vcs::Relation::Even | crate::vcs::Relation::Behind
-    ))
+    Ok(!vcs
+        .open_store(&member.dir)?
+        .history()
+        .relation(head.id(), pin.id())?
+        .is_contained())
 }
 
 /// The commits a push of the project branch publishes, oldest first.
@@ -1437,9 +1439,7 @@ pub(crate) fn locks_of_unpushed_range(
             .into_iter()
             .filter_map(|commit| {
                 let at = ResolvedRevisionId::from(commit.id.clone());
-                let text = pvcs
-                    .read_file_at_revision(project_dir, &at, Path::new(LockFile::FILE_NAME))
-                    .ok()?;
+                let text = text_at(pvcs, project_dir, &at, LockFile::FILE_NAME)?;
                 Some((commit.id, LockFile::from_json_str(&text).ok()?))
             })
             .collect(),
@@ -1458,9 +1458,7 @@ pub(crate) fn declared_by_unpushed_range(
     let mut declared: BTreeMap<RepoPath, std::collections::BTreeSet<String>> = BTreeMap::new();
     for commit in unpushed_project_range(pvcs, project_dir, raw, tip, project_url_remote)? {
         let at = ResolvedRevisionId::from(commit.id);
-        let Some(manifest) = pvcs
-            .read_file_at_revision(project_dir, &at, Path::new(Manifest::FILE_NAME))
-            .ok()
+        let Some(manifest) = text_at(pvcs, project_dir, &at, Manifest::FILE_NAME)
             .and_then(|text| Manifest::from_toml_str(&text).ok())
         else {
             continue;
@@ -1607,11 +1605,12 @@ fn judge_overwrites(
             .lock
             .as_ref()
             .and_then(|lock| lock.get_entry(&member.path))
-            .and_then(|entry| {
-                vcs.resolve_revision(&member.dir, entry.version.as_str())
-                    .ok()
+            .and_then(|entry| pin_at(vcs, &member.dir, entry.version.as_str()))
+            .map(|pin| {
+                vcs.open_store(&member.dir)?
+                    .history()
+                    .is_ancestor(pin.id(), head.id())
             })
-            .map(|pin| vcs.is_ancestor(&member.dir, &pin, head))
             .transpose()?
             .unwrap_or(false);
         let exempt = |pin: &crate::pins::LivePin| {
@@ -1998,9 +1997,11 @@ fn publish(
                     .bind("<b>", &item.branch)
                     .bind("<r>", &item.target);
                 withheld.add(
-                    match item_vcs.resolve_revision(dir, &item.branch) {
-                        Ok(tip) => failed.bind("<sha>", tip.id().short()),
-                        Err(_) => failed.without(&[ChoiceId::C27]),
+                    match item_vcs
+                        .resolve_local_branch_tip(dir, &RawRefName::new(item.branch.as_str()))
+                    {
+                        Ok(Some(tip)) => failed.bind("<sha>", tip.id().short()),
+                        _ => failed.without(&[ChoiceId::C27]),
                     }
                     .judge(item_vcs.as_ref()),
                 );
@@ -2261,9 +2262,7 @@ fn gate_reachability(
             continue;
         };
         let pin = match member.dir.exists() {
-            true => vcs
-                .resolve_revision(&member.dir, entry.version.as_str())
-                .ok(),
+            true => pin_at(vcs, &member.dir, entry.version.as_str()),
             false => None,
         };
         let Some(pin) = pin else {
@@ -2275,6 +2274,11 @@ fn gate_reachability(
             continue;
         };
         let url_remote = fetched.url_remote(path);
+        let reaches = |tip: &ResolvedRevisionId| {
+            vcs.open_store(&member.dir)
+                .and_then(|store| store.history().is_ancestor(pin.id(), tip.id()))
+                .unwrap_or(false)
+        };
         let reached_by = |remote: Option<&RemoteHandle>| {
             remote.is_some_and(|remote| {
                 vcs.reached_by_remote(&member.dir, &pin, remote)
@@ -2299,17 +2303,11 @@ fn gate_reachability(
                     .unwrap_or_default()
                     .into_iter()
                     .filter(|copy| Some(&copy.remote) == target.as_ref())
-                    .any(|copy| {
-                        vcs.is_ancestor(&member.dir, &pin, &copy.tip)
-                            .unwrap_or(false)
-                    })
+                    .any(|copy| reaches(&copy.tip))
             }
             Role::Dependency | Role::Reference => reached_by(url_remote),
         };
-        let reached = reached
-            || pending
-                .get(path)
-                .is_some_and(|tip| vcs.is_ancestor(&member.dir, &pin, tip).unwrap_or(false));
+        let reached = reached || pending.get(path).is_some_and(|tip| reaches(tip));
         if reached {
             continue;
         }
@@ -2318,10 +2316,7 @@ fn gate_reachability(
             .unwrap_or_default()
             .into_iter()
             .filter(|tip| tip.label.contains('/'))
-            .filter(|tip| {
-                vcs.is_ancestor(&member.dir, &pin, &tip.tip)
-                    .unwrap_or(false)
-            })
+            .filter(|tip| reaches(&tip.tip))
             .map(|tip| tip.label)
             .collect();
         let listing = if reaching.is_empty() {
@@ -2540,6 +2535,22 @@ fn refuse_uncommitted_project_state(
         );
     }
     Ok(())
+}
+
+/// The commit a lock's pin `version` names in the checkout at `dir`.
+fn pin_at(vcs: &dyn Vcs, dir: &Path, version: &str) -> Option<ResolvedRevisionId> {
+    vcs.open(dir)
+        .ok()?
+        .resolve_spelled(&Spelled::in_lock(version))
+        .ok()?
+}
+
+fn text_at(vcs: &dyn Vcs, dir: &Path, at: &ResolvedRevisionId, path: &str) -> Option<String> {
+    vcs.open_store(dir)
+        .ok()?
+        .history()
+        .text(at.id(), path)
+        .ok()?
 }
 
 #[cfg(test)]

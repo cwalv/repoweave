@@ -32,7 +32,11 @@ fn a_changed_path_keeps_its_leading_whitespace() {
     let to = vcs.head_revision(repo).unwrap();
 
     assert_eq!(
-        vcs.changed_paths_between(repo, &from, &to).unwrap(),
+        vcs.open_store(repo)
+            .unwrap()
+            .history()
+            .changed_paths(from.id(), to.id())
+            .unwrap(),
         vec![LEADING_SPACE.to_owned()]
     );
 }

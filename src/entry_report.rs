@@ -108,8 +108,11 @@ fn published(vcs: &dyn Vcs, project_dir: &Path) -> Option<BTreeMap<String, RepoE
     let target = vcs.push_target(&attached, url_remote.as_ref()).ok()??;
     let tip = vcs.push_branch(&attached, &target).ok()??;
     let text = vcs
-        .read_file_at_revision(project_dir, &tip, Path::new(Manifest::FILE_NAME))
-        .ok()?;
+        .open_store(project_dir)
+        .ok()?
+        .history()
+        .text(tip.id(), Manifest::FILE_NAME)
+        .ok()??;
     Manifest::from_other_commit(&text)
         .ok()
         .map(|manifest| entries_of(&manifest))
@@ -128,8 +131,11 @@ fn target_entries(
         .resolve_local_branch_tip(project_dir, &RawRefName::new(target.as_str()))
         .ok()??;
     let text = vcs
-        .read_file_at_revision(project_dir, &tip, Path::new(Manifest::FILE_NAME))
-        .ok()?;
+        .open_store(project_dir)
+        .ok()?
+        .history()
+        .text(tip.id(), Manifest::FILE_NAME)
+        .ok()??;
     Manifest::from_other_commit(&text)
         .ok()
         .map(|manifest| entries_of(&manifest))
@@ -203,7 +209,9 @@ fn unpushed_on_old_branch(
     let (Some(old_tip), Some(new_tip)) = tips else {
         return unpushed;
     };
-    let Some(found) = vcs.patch_equivalents(&dir, old_tip.id(), new_tip.id()) else {
+    let Some(found) =
+        crate::feature_sync::patch_equivalents(vcs.as_ref(), &dir, old_tip.id(), new_tip.id())
+    else {
         return unpushed;
     };
     unpushed

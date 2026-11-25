@@ -20,8 +20,9 @@ use crate::set_history::Integration;
 use crate::status::{compute_relation, LockRelation};
 use crate::vcs::{
     project_vcs, vcs_for, AttachedRef, Attribution, CheckoutRestorePlan, CommitId, ConflictOp,
-    DerivedContentPolicy, HeadAttachment, InTheWay, Integrates, RefRestorePlan, RefSavepoint,
-    ResolvedRevisionId, Vcs, VcsError, VcsErrorOutput, VerifiedRestoreOutcome,
+    DerivedContentPolicy, HeadAttachment, InTheWay, Integrates, Range, RefRestorePlan,
+    RefSavepoint, ResolvedRevisionId, Spelled, Vcs, VcsError, VcsErrorOutput,
+    VerifiedRestoreOutcome,
 };
 use crate::wire_token::wire_token;
 use crate::workspace::{
@@ -67,8 +68,10 @@ impl Containment {
         if subject == other {
             return Some(Self::Equal);
         }
-        let ahead = vcs.count_commits_in_range(repo, other, subject).ok()?;
-        let behind = vcs.count_commits_in_range(repo, subject, other).ok()?;
+        let store = vcs.open_store(repo).ok()?;
+        let count = |range: Range| store.history().commits(&range).map(|c| c.len());
+        let ahead = count(Range::beyond(subject.id(), other.id())).ok()?;
+        let behind = count(Range::beyond(other.id(), subject.id())).ok()?;
         Some(match (ahead, behind) {
             (0, 0) => Self::Equal,
             (ahead, 0) => Self::Ahead(ahead),
@@ -150,6 +153,26 @@ impl ContainmentOutput {
             baseline,
         })
     }
+}
+
+/// Whether `commit` is `tip` or one of its first parents.
+fn on_first_parents(
+    vcs: &dyn Vcs,
+    repo: &Path,
+    tip: &CommitId,
+    commit: &CommitId,
+) -> Result<bool, VcsError> {
+    let chain = Range {
+        to: vec![tip.clone()],
+        first_parent: true,
+        ..Range::default()
+    };
+    Ok(vcs
+        .open_store(repo)?
+        .history()
+        .commits(&chain)?
+        .iter()
+        .any(|c| c.id == *commit))
 }
 
 fn plural_s(n: usize) -> &'static str {
@@ -1511,7 +1534,7 @@ fn stage_merge(vcs: &dyn Vcs, repo: &Path, onto: &ResolvedRevisionId) -> Result<
         op: ConflictOp::Merge,
     };
     let in_flight = vcs.merge_in_flight(repo)? == Some(onto.id().clone());
-    if vcs.on_first_parents(repo, head.id(), onto.id())? {
+    if on_first_parents(vcs, repo, head.id(), onto.id())? {
         if in_flight {
             vcs.end_merge(repo)?;
             return Ok(Staged::Committed);
@@ -1524,7 +1547,11 @@ fn stage_merge(vcs: &dyn Vcs, repo: &Path, onto: &ResolvedRevisionId) -> Result<
         }
         return Ok(Staged::Merge);
     }
-    if vcs.is_ancestor(repo, &head, onto)? {
+    if vcs
+        .open_store(repo)?
+        .history()
+        .is_ancestor(head.id(), onto.id())?
+    {
         vcs.advance_if_fast_forward(repo, onto)?;
         return Ok(Staged::FastForwarded);
     }
@@ -1934,7 +1961,14 @@ fn manifest_at_revision(
     revision: &ResolvedRevisionId,
 ) -> anyhow::Result<Manifest> {
     let content = vcs
-        .read_file_at_revision(project_dir, revision, Path::new(Manifest::FILE_NAME))
+        .open_store(project_dir)
+        .and_then(|store| store.history().text(revision.id(), Manifest::FILE_NAME))
+        .and_then(|text| {
+            text.ok_or_else(|| VcsError::RevisionNotFound {
+                repo: project_dir.to_path_buf(),
+                rev: format!("{}:{}", revision.id(), Manifest::FILE_NAME),
+            })
+        })
         .with_context(|| {
             format!(
                 "failed to read {} at revision {} in {}",
@@ -2353,7 +2387,10 @@ pub(crate) fn plan_checkout_removal(
                 if let (Some(w), Some(c)) = (wt_head, canon_head) {
                     if w != c {
                         // Allow when w is ancestor of c (no unique commits in workweave).
-                        let is_ancestor = vcs.is_ancestor(&dest, &w, &c).unwrap_or(false);
+                        let is_ancestor = vcs
+                            .open_store(&dest)
+                            .and_then(|store| store.history().is_ancestor(w.id(), c.id()))
+                            .unwrap_or(false);
                         let on_a_branch =
                             matches!(vcs.head_attachment(&dest), Ok(HeadAttachment::Attached(_)));
                         if !is_ancestor && !on_a_branch {
@@ -3156,7 +3193,7 @@ enum ClassifySource {
 /// Atomic source snapshot pinned at T0 (start of replay).
 ///
 /// The source's project tip is read once and everything derived from it —
-/// manifest, lock — is read AT that revision via `Vcs::read_file_at_revision`.
+/// manifest, lock — is read AT that revision via `History::file`.
 /// A concurrent mutation of the source after T0 changes refs but cannot touch
 /// anything we've read.
 struct SourceSnapshot {
@@ -3290,15 +3327,11 @@ impl OpContext<'_> {
             return Ok(Integration::Rebase);
         }
         let head = vcs.head_revision(dir)?.id().clone();
-        let (head_rev, onto_rev) = (
-            ResolvedRevisionId::from(head.clone()),
-            ResolvedRevisionId::from(onto.clone()),
-        );
-        if vcs.is_ancestor(dir, &head_rev, &onto_rev)? {
+        let relation = vcs.open_store(dir)?.history().relation(&head, &onto)?;
+        if relation.is_contained() {
             return Ok(Integration::Rebase);
         }
-        let contained = vcs.is_ancestor(dir, &onto_rev, &head_rev)?;
-        if contained && vcs.on_first_parents(dir, &head, &onto)? {
+        if relation.contains_other() && on_first_parents(vcs, dir, &head, &onto)? {
             return Ok(Integration::Rebase);
         }
         let target = target_name(self);
@@ -3317,12 +3350,11 @@ impl OpContext<'_> {
             .get(&RepoKey::Project)
             .and_then(|r| {
                 self.project_vcs
-                    .read_file_at_revision(
-                        &self.cwd_project_dir,
-                        &ResolvedRevisionId::from(r.tip.clone()),
-                        Path::new(Manifest::FILE_NAME),
-                    )
-                    .ok()
+                    .open_store(&self.cwd_project_dir)
+                    .ok()?
+                    .history()
+                    .text(&r.tip, Manifest::FILE_NAME)
+                    .ok()?
             })
             .and_then(|text| Manifest::from_toml_str(&text).ok());
         let recorded = theirs.and_then(|m| match repo {
@@ -3339,7 +3371,7 @@ impl OpContext<'_> {
         )
         .map_err(|judged| judged.refused())?;
         let in_range = crate::set_history::merge_in_range(vcs, dir, &head, &onto)?;
-        let (how, merged) = if contained {
+        let (how, merged) = if relation.contains_other() {
             (Integration::Merge, in_range)
         } else if history == crate::manifest::History::FfOnly && in_range.is_none() {
             return Err(scoped(State::HistoryNotFastForward)
@@ -5493,7 +5525,12 @@ fn target_moved(
                         saved.at.short()
                     ));
                 }
-                (Some(now), _) if !vcs.is_ancestor(&dir, &now, &to_rev)? => {
+                (Some(now), _)
+                    if !vcs
+                        .open_store(&dir)?
+                        .history()
+                        .is_ancestor(now.id(), to_rev.id())? =>
+                {
                     moved.push(format!(
                         "{key}: '{}' now at {}, which does not fast-forward to {}",
                         receiving.branch,
@@ -5552,7 +5589,11 @@ fn target_moved(
                 continue;
             }
         }
-        if !vcs.is_ancestor(&dir, &head, &to_rev)? {
+        if !vcs
+            .open_store(&dir)?
+            .history()
+            .is_ancestor(head.id(), to_rev.id())?
+        {
             moved.push(format!(
                 "{key}: now at {}, which does not fast-forward to {}",
                 head.id().short(),
@@ -6621,7 +6662,11 @@ fn keep_before_rebase(
         return Ok(());
     }
     let head = vcs.head_revision(dir)?;
-    if vcs.is_ancestor(dir, onto, &head)? || vcs.is_ancestor(dir, &head, onto)? {
+    let relation = vcs
+        .open_store(dir)?
+        .history()
+        .relation(head.id(), onto.id())?;
+    if relation.contains_other() || relation.is_contained() {
         return Ok(());
     }
     let HeadAttachment::Attached(attached) = vcs.head_attachment(dir)? else {
@@ -6781,11 +6826,18 @@ fn pin_source_snapshot(
 
     let raw_source_lock = {
         let content = source_vcs
-            .read_file_at_revision(
-                source_project_dir,
-                &source_project_tip,
-                Path::new(LockFile::FILE_NAME),
-            )
+            .open_store(source_project_dir)
+            .and_then(|store| {
+                store
+                    .history()
+                    .text(source_project_tip.id(), LockFile::FILE_NAME)
+            })
+            .and_then(|text| {
+                text.ok_or_else(|| VcsError::RevisionNotFound {
+                    repo: source_project_dir.to_path_buf(),
+                    rev: format!("{}:{}", source_project_tip.id(), LockFile::FILE_NAME),
+                })
+            })
             .with_context(|| {
                 format!(
                     "failed to read source lock at revision {} in {}",
@@ -6818,10 +6870,12 @@ fn pin_source_snapshot(
         {
             continue;
         }
-        if let Ok(version) = vcs_for(entry.vcs_type).resolve_revision(
-            &canonical_root.join(repo_path.as_path()),
-            entry.version.as_str(),
-        ) {
+        if let Ok(Some(version)) = vcs_for(entry.vcs_type)
+            .open(&canonical_root.join(repo_path.as_path()))
+            .and_then(|checkout| {
+                checkout.resolve_spelled(&Spelled::in_lock(entry.version.as_str()))
+            })
+        {
             source_lock.repositories.insert(
                 repo_path.clone(),
                 crate::manifest::ResolvedLockEntry {
@@ -7029,23 +7083,18 @@ impl crate::lock_merge::Reach for SourceReach<'_> {
     fn reaches(&self, member: &RepoPath, ancestor: &CommitId, of: &CommitId) -> Option<bool> {
         let entry = self.manifest.get_entry(member)?;
         vcs_for(entry.vcs_type)
-            .is_ancestor(
-                &self.root.join(member.as_path()),
-                &ResolvedRevisionId::from(ancestor.clone()),
-                &ResolvedRevisionId::from(of.clone()),
-            )
+            .open_store(&self.root.join(member.as_path()))
+            .and_then(|store| store.history().is_ancestor(ancestor, of))
             .ok()
     }
 
     fn named(&self, member: &RepoPath, name: &str) -> Option<CommitId> {
         let entry = self.manifest.get_entry(member)?;
-        Some(
-            vcs_for(entry.vcs_type)
-                .resolve_revision(&self.root.join(member.as_path()), name)
-                .ok()?
-                .id()
-                .clone(),
-        )
+        vcs_for(entry.vcs_type)
+            .open(&self.root.join(member.as_path()))
+            .ok()?
+            .resolve(&Spelled::in_lock(name))
+            .ok()?
     }
 }
 
@@ -7080,7 +7129,9 @@ fn relock_landing(ctx: &OpContext<'_>, manifest: &Manifest) -> anyhow::Result<()
     };
     let held = |commit: &CommitId| crate::unmerged::held_at(vcs, dir, commit, &reach);
     let base = vcs
-        .merge_bases(dir, source, target)?
+        .open_store(dir)?
+        .history()
+        .merge_bases(source, target)?
         .into_iter()
         .next()
         .map(|b| held(&b));
@@ -7169,11 +7220,10 @@ fn relock_landing(ctx: &OpContext<'_>, manifest: &Manifest) -> anyhow::Result<()
             .and_then(|lock| lock.get_entry(path))
             .and_then(|e| {
                 vcs_for(entry.vcs_type)
-                    .resolve_revision(
-                        &ctx.cwd_workspace_dir.join(path.as_path()),
-                        e.version.as_str(),
-                    )
-                    .ok()
+                    .open(&ctx.cwd_workspace_dir.join(path.as_path()))
+                    .ok()?
+                    .resolve_spelled(&Spelled::in_lock(e.version.as_str()))
+                    .ok()?
             });
         if let Some(pin) = by_name {
             pins.insert(path.clone(), pin.id().clone());
@@ -7217,8 +7267,11 @@ fn relock_landing(ctx: &OpContext<'_>, manifest: &Manifest) -> anyhow::Result<()
     }
     let head = vcs.head_revision(dir)?;
     let staged_merge = vcs.merge_in_flight(dir)?.as_ref() == Some(target)
-        || (vcs.is_ancestor(dir, &ResolvedRevisionId::from(target.clone()), &head)?
-            && !vcs.on_first_parents(dir, head.id(), target)?);
+        || (vcs
+            .open_store(dir)?
+            .history()
+            .is_ancestor(target, head.id())?
+            && !on_first_parents(vcs, dir, head.id(), target)?);
     let rebased = rebased_jumps(ctx, manifest, &held(head.id()), &pins)?;
     let rebased: Vec<crate::vcs::Annotation> = rebased
         .into_iter()
@@ -7808,11 +7861,10 @@ fn upstream_taken_in(
         },
     };
     if before == receiving.tip
-        || !vcs.is_ancestor(
-            dir,
-            &ResolvedRevisionId::from(before.clone()),
-            &ResolvedRevisionId::from(receiving.tip.clone()),
-        )?
+        || !vcs
+            .open_store(dir)?
+            .history()
+            .is_ancestor(&before, &receiving.tip)?
     {
         return Ok(None);
     }
@@ -7939,11 +7991,8 @@ fn advance_receiving_ref(
         ));
     }
     let fast_forwards = vcs
-        .is_ancestor(
-            dir,
-            &ResolvedRevisionId::from(from.clone()),
-            &ResolvedRevisionId::from(composed.clone()),
-        )
+        .open_store(dir)
+        .and_then(|store| store.history().is_ancestor(&from, composed))
         .unwrap_or(false);
     let advanced = if fast_forwards {
         vcs.advance_branch_ref(dir, &branch, &from, composed)
@@ -8318,9 +8367,11 @@ fn unjournal_unless_at(
 }
 
 fn landing_reached(vcs: &dyn Vcs, dir: &Path, landing_at: &CommitId) -> bool {
-    let landing_at = ResolvedRevisionId::from(landing_at.clone());
-    vcs.head_revision(dir)
-        .is_ok_and(|head| vcs.is_ancestor(dir, &landing_at, &head).unwrap_or(true))
+    vcs.head_revision(dir).is_ok_and(|head| {
+        vcs.open_store(dir)
+            .and_then(|store| store.history().is_ancestor(landing_at, head.id()))
+            .unwrap_or(true)
+    })
 }
 
 fn unjournal_in_place(ctx: &OpContext<'_>, workspace: &Path, key: &RepoKey) -> anyhow::Result<()> {
@@ -8796,7 +8847,11 @@ fn apply_project_strategy(
     // driven forward instead.
     let mid_rebase = matches!(vcs.mid_op(cwd_project_dir), Some(ConflictOp::Rebase));
     if !mid_rebase
-        && (cwd_tip == source_tip || vcs.is_ancestor(cwd_project_dir, source_tip, cwd_tip)?)
+        && (cwd_tip == source_tip
+            || vcs
+                .open_store(cwd_project_dir)?
+                .history()
+                .is_ancestor(source_tip.id(), cwd_tip.id())?)
     {
         return Ok(());
     }
@@ -9168,8 +9223,11 @@ fn project_to_abort(dir: &Path, name: ProjectName, key: &SavepointKey) -> anyhow
             .and_then(|_| vcs.head_revision(dir).ok())
             .and_then(|head| {
                 let text = vcs
-                    .read_file_at_revision(dir, &head, Path::new(Manifest::FILE_NAME))
-                    .ok()?;
+                    .open_store(dir)
+                    .ok()?
+                    .history()
+                    .text(head.id(), Manifest::FILE_NAME)
+                    .ok()??;
                 Manifest::from_toml_str(&text).ok()
             });
         at_head.or_else(|| {
@@ -11086,12 +11144,9 @@ fn judge_carried(
                 return None;
             }
             let built_on = now.as_ref().is_some_and(|now| {
-                vcs.is_ancestor(
-                    &dir,
-                    &ResolvedRevisionId::from(to.clone()),
-                    &ResolvedRevisionId::from(now.clone()),
-                )
-                .unwrap_or(false)
+                vcs.open_store(&dir)
+                    .and_then(|store| store.history().is_ancestor(to, now))
+                    .unwrap_or(false)
             });
             Some(MovedCarry {
                 carry: carry.clone(),
@@ -11197,11 +11252,15 @@ fn refuse_abort(
                 }
                 continue;
             };
-            let (commits, total) =
-                vcs.commits_in_range(&moved.dir, &moved.wrote, now, BLOCKING_COMMITS_CAP);
+            let mut commits = vcs
+                .open_store(&moved.dir)
+                .and_then(|store| store.history().commits(&Range::beyond(now, &moved.wrote)))
+                .unwrap_or_default();
+            let total = commits.len();
+            commits.truncate(BLOCKING_COMMITS_CAP);
             let mut since = commits
                 .iter()
-                .map(|c| format!("\n\t  {} {}", c.id.short(), c.subject))
+                .map(|c| format!("\n\t  {} {}", c.id.short(), c.summary))
                 .collect::<String>();
             if total > BLOCKING_COMMITS_CAP {
                 since.push_str(&format!(
@@ -12694,7 +12753,8 @@ fn ff_advance_repo(
     vcs.fetch_objects_from(target_repo, cwd_repo);
 
     let is_ancestor = vcs
-        .is_ancestor(target_repo, &target_tip, cwd_tip)
+        .open_store(target_repo)
+        .and_then(|store| store.history().is_ancestor(target_tip.id(), cwd_tip.id()))
         .unwrap_or(false);
 
     if !is_ancestor {
@@ -12776,8 +12836,8 @@ fn savepoint_standing(vcs: &dyn Vcs, repo: &Path, key: &crate::op_state::Savepoi
     }
     for saved in vcs.ref_savepoints(repo, key).unwrap_or_default() {
         let here = vcs
-            .resolve_revision(repo, saved.branch.as_str())
-            .is_ok_and(|tip| *tip.id() == saved.at);
+            .resolve_local_branch_tip(repo, &saved.branch)
+            .is_ok_and(|tip| tip.is_some_and(|tip| *tip.id() == saved.at));
         parts.push(format!(
             "'{}' {} {}",
             saved.branch,
@@ -12844,7 +12904,7 @@ mod tests {
     }
 
     #[test]
-    fn on_first_parents_reads_only_to_the_first_commit_the_candidate_reaches() {
+    fn on_first_parents_follows_first_parents_only() {
         let tmp = crate::tempdir().unwrap();
         let repo = tmp.path().join("r");
         init_repo(&repo);
@@ -12858,14 +12918,14 @@ mod tests {
         let tip = commit(&repo, "f2");
         let vcs = git_vcs();
 
-        assert!(vcs.on_first_parents(&repo, tip.id(), tip.id()).unwrap());
-        assert!(vcs.on_first_parents(&repo, tip.id(), first.id()).unwrap());
-        assert!(vcs.on_first_parents(&repo, tip.id(), &base).unwrap());
+        assert!(on_first_parents(vcs.as_ref(), &repo, tip.id(), tip.id()).unwrap());
+        assert!(on_first_parents(vcs.as_ref(), &repo, tip.id(), first.id()).unwrap());
+        assert!(on_first_parents(vcs.as_ref(), &repo, tip.id(), &base).unwrap());
         assert!(
-            !vcs.on_first_parents(&repo, tip.id(), target.id()).unwrap(),
+            !on_first_parents(vcs.as_ref(), &repo, tip.id(), target.id()).unwrap(),
             "held only through the merge's second parent"
         );
-        assert!(!vcs.on_first_parents(&repo, target.id(), tip.id()).unwrap());
+        assert!(!on_first_parents(vcs.as_ref(), &repo, target.id(), tip.id()).unwrap());
     }
 
     #[test]

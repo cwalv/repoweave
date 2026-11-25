@@ -125,65 +125,6 @@ impl GitVcs {
         commit_id(&String::from_utf8_lossy(&output.stdout), &args, checkout).map(Some)
     }
 
-    pub(super) fn cherry_picked_into(
-        repo: &Path,
-        commits: &[CommitId],
-        target: &crate::vcs::ResolvedRevisionId,
-    ) -> Result<std::collections::BTreeSet<CommitId>, VcsError> {
-        if commits.is_empty() {
-            return Ok(std::collections::BTreeSet::new());
-        }
-        let mut args = vec![
-            "log".to_owned(),
-            "--format=%B%x00".to_owned(),
-            target.id().as_str().to_owned(),
-            "--not".to_owned(),
-        ];
-        args.extend(commits.iter().map(|c| c.as_str().to_owned()));
-        args.push("--".to_owned());
-        let messages = Self::run(&args, repo)?;
-        let copied: std::collections::BTreeSet<&str> = messages
-            .split('\0')
-            .filter_map(|message| {
-                message.lines().rev().find_map(|line| {
-                    line.trim()
-                        .strip_prefix("(cherry picked from commit ")?
-                        .strip_suffix(')')
-                })
-            })
-            .collect();
-        Ok(commits
-            .iter()
-            .filter(|c| copied.contains(c.as_str()))
-            .cloned()
-            .collect())
-    }
-
-    pub(super) fn cherry_picked_from(
-        repo: &Path,
-        commit: &CommitId,
-    ) -> Result<Option<CommitId>, VcsError> {
-        let args = ["log", "-1", "--format=%B", commit.as_str(), "--"];
-        let message = Self::run(args, repo)?;
-        let Some(id) = message.lines().rev().find_map(|line| {
-            line.trim()
-                .strip_prefix("(cherry picked from commit ")?
-                .strip_suffix(')')
-        }) else {
-            return Ok(None);
-        };
-        commit_id(id, &args, repo).map(Some)
-    }
-
-    pub(super) fn parents_of(repo: &Path, commit: &CommitId) -> Result<Vec<CommitId>, VcsError> {
-        let args = ["rev-list", "--parents", "-n", "1", commit.as_str()];
-        let line = Self::run_trimmed(args, repo)?;
-        line.split_whitespace()
-            .skip(1)
-            .map(|id| commit_id(id, &args, repo))
-            .collect()
-    }
-
     pub(super) fn commit_message_without(
         repo: &Path,
         commit: &CommitId,

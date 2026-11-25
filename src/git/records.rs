@@ -4,8 +4,8 @@
 
 use super::{git_command, remote_tracking, Absent, Argv, GitVcs, Scratch, LOCAL_BRANCH_NAMESPACE};
 use crate::vcs::{
-    CommitId, CommittedFile, FileChange, NamedBranch, RecordsAdvance, RecordsPublish, RecordsSite,
-    RemoteHandle, VcsError,
+    CommitId, FileChange, NamedBranch, RecordsAdvance, RecordsPublish, RecordsSite, RemoteHandle,
+    VcsError,
 };
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -193,10 +193,6 @@ impl GitVcs {
         })
     }
 
-    pub(super) fn run_bytes(args: &[&str], repo: &Path, input: &[u8]) -> Result<Vec<u8>, VcsError> {
-        Self::run_bytes_in(args, repo, input, &[])
-    }
-
     pub(super) fn run_bytes_in(
         args: &[&str],
         repo: &Path,
@@ -239,59 +235,6 @@ impl GitVcs {
             source: e,
         })?;
         Ok(output.stdout)
-    }
-
-    pub(super) fn files_of_commit(
-        repo: &Path,
-        commit: &CommitId,
-    ) -> Result<Vec<CommittedFile>, VcsError> {
-        let listing = Self::run_bytes(
-            &["ls-tree", "-r", "-z", "--full-tree", commit.as_str()],
-            repo,
-            &[],
-        )?;
-        let mut entries: Vec<(String, String)> = Vec::new();
-        for record in listing.split(|b| *b == 0).filter(|r| !r.is_empty()) {
-            let record = std::str::from_utf8(record)
-                .map_err(|_| failed(&["ls-tree"], repo, "a path is not UTF-8".to_owned()))?;
-            let (meta, path) = record
-                .split_once('\t')
-                .ok_or_else(|| failed(&["ls-tree"], repo, format!("unreadable: {record}")))?;
-            let mut fields = meta.split(' ');
-            let (kind, oid) = (fields.nth(1), fields.next());
-            if let (Some("blob"), Some(oid)) = (kind, oid) {
-                entries.push((path.to_owned(), oid.to_owned()));
-            }
-        }
-        if entries.is_empty() {
-            return Ok(Vec::new());
-        }
-        let wanted: String = entries.iter().map(|(_, oid)| format!("{oid}\n")).collect();
-        let blobs = Self::run_bytes(&["cat-file", "--batch"], repo, wanted.as_bytes())?;
-        let mut files = Vec::with_capacity(entries.len());
-        let mut rest = blobs.as_slice();
-        for (path, oid) in entries {
-            let newline = rest
-                .iter()
-                .position(|b| *b == b'\n')
-                .ok_or_else(|| failed(&["cat-file"], repo, format!("no header for {oid}")))?;
-            let header = std::str::from_utf8(&rest[..newline])
-                .map_err(|_| failed(&["cat-file"], repo, "a header is not UTF-8".to_owned()))?;
-            let size: usize = header
-                .split(' ')
-                .nth(2)
-                .and_then(|n| n.parse().ok())
-                .ok_or_else(|| failed(&["cat-file"], repo, format!("unreadable: {header}")))?;
-            let body = rest
-                .get(newline + 1..newline + 1 + size)
-                .ok_or_else(|| failed(&["cat-file"], repo, format!("{oid} is cut short")))?;
-            files.push(CommittedFile {
-                path,
-                content: body.to_vec(),
-            });
-            rest = &rest[(newline + 1 + size + 1).min(rest.len())..];
-        }
-        Ok(files)
     }
 
     pub(super) fn write_tree_commit(
@@ -386,51 +329,6 @@ impl GitVcs {
                 source: e,
             })?;
         Ok(output.status.success())
-    }
-
-    pub(super) fn merge_base_list(
-        repo: &Path,
-        a: &CommitId,
-        b: &CommitId,
-    ) -> Result<Vec<CommitId>, VcsError> {
-        let args = ["merge-base", "--all", a.as_str(), b.as_str()];
-        Self::run_trimmed_or_absent(args, repo, Absent::MergeBase)?
-            .unwrap_or_default()
-            .lines()
-            .map(|line| commit_id(line, &args, repo))
-            .collect()
-    }
-
-    pub(super) fn merge_base_of_merge(
-        repo: &Path,
-        commit: &CommitId,
-        merged: &[CommitId],
-    ) -> Result<Option<CommitId>, VcsError> {
-        let mut args = vec!["merge-base", commit.as_str()];
-        args.extend(merged.iter().map(CommitId::as_str));
-        Self::run_trimmed_or_absent(args.iter().copied(), repo, Absent::MergeBase)?
-            .map(|out| commit_id(&out, &args, repo))
-            .transpose()
-    }
-
-    pub(super) fn last_message_changing(
-        repo: &Path,
-        tip: &CommitId,
-        path: &str,
-    ) -> Result<Option<String>, VcsError> {
-        let out = Self::run(
-            [
-                "--literal-pathspecs",
-                "log",
-                "-1",
-                "--format=%B",
-                tip.as_str(),
-                "--",
-                path,
-            ],
-            repo,
-        )?;
-        Ok((!out.trim().is_empty()).then_some(out))
     }
 
     fn branch_remote_settings(repo: &Path) -> Result<BTreeMap<String, RemoteSettings>, VcsError> {

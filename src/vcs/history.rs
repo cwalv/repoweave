@@ -1,0 +1,230 @@
+//! Facts about commit ids, read from a store.
+//!
+//! Every question names its commits by id, and an id names its content in any
+//! store, so an answer is true wherever it was read. A backend may keep an
+//! answer for the life of its [`Store`](super::Store).
+
+use super::{CommitId, CommittedFile, PatchEquivalents, VcsError};
+use std::borrow::Cow;
+
+pub trait History: Send + Sync {
+    /// How `a` stands to `b` by ancestry.
+    fn relation(&self, a: &CommitId, b: &CommitId) -> Result<Relation, VcsError>;
+
+    /// The best common ancestors of `a` and `b`; empty when they share no
+    /// history.
+    fn merge_bases(&self, a: &CommitId, b: &CommitId) -> Result<Vec<CommitId>, VcsError>;
+
+    /// The commits of `range`, newest first, never a commit before one it is
+    /// a parent of.
+    fn commits(&self, range: &Range) -> Result<Vec<CommitInfo>, VcsError>;
+
+    /// The bytes of `path` as committed at `at`; `None` where `at` holds no
+    /// file there.
+    fn file(&self, at: &CommitId, path: &str) -> Result<Option<Vec<u8>>, VcsError>;
+
+    /// Every file of `at`'s tree.
+    fn files(&self, at: &CommitId) -> Result<Vec<CommittedFile>, VcsError>;
+
+    /// The paths whose content differs between the trees of `from` and `to`:
+    /// a comparison of two trees, not a walk, so a path changed and changed
+    /// back between them is absent.
+    fn changed_paths(&self, from: &CommitId, to: &CommitId) -> Result<Vec<String>, VcsError>;
+
+    /// Which of `of` carry a change equivalent to a commit of `among`, each
+    /// paired with it; which carry none; and the commit of `among` whose
+    /// change equals the change of `of` taken together, from the first
+    /// parent of the oldest to the newest. `of` is newest first, as
+    /// [`History::commits`] lists it.
+    fn patch_equivalents(
+        &self,
+        of: &[CommitId],
+        among: &Range,
+    ) -> Result<PatchEquivalents, VcsError>;
+}
+
+/// How one commit stands to another by ancestry, with the number of commits
+/// each side holds that the other does not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Relation {
+    Same,
+    /// The other is an ancestor of this one, which holds this many commits more.
+    Ahead(u32),
+    /// This one is an ancestor of the other, which holds this many commits more.
+    Behind(u32),
+    Diverged {
+        ahead: u32,
+        behind: u32,
+    },
+    /// The two share no commit.
+    Unrelated,
+}
+
+impl Relation {
+    /// Whether every commit of the other is in this one's history.
+    pub fn contains_other(self) -> bool {
+        matches!(self, Relation::Same | Relation::Ahead(_))
+    }
+
+    /// Whether this one is in the other's history.
+    pub fn is_contained(self) -> bool {
+        matches!(self, Relation::Same | Relation::Behind(_))
+    }
+
+    /// Whether neither is in the other's history.
+    pub fn is_diverged(self) -> bool {
+        matches!(self, Relation::Diverged { .. } | Relation::Unrelated)
+    }
+}
+
+/// The commits `to` reaches and none of `excluding` reaches; along first
+/// parents only where `first_parent`; and, where `touching` names paths, only
+/// those whose content of one of them differs from one of their parents', or
+/// that add it.
+///
+/// A question about which refs exist ("commits no branch reaches") is a range
+/// whose `excluding` the caller fills from the refs it read.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+pub struct Range {
+    pub to: Vec<CommitId>,
+    pub excluding: Vec<CommitId>,
+    pub first_parent: bool,
+    pub touching: Vec<String>,
+}
+
+impl Range {
+    /// The commits `tip` reaches that `base` does not.
+    pub fn beyond(tip: &CommitId, base: &CommitId) -> Self {
+        Range {
+            to: vec![tip.clone()],
+            excluding: vec![base.clone()],
+            ..Range::default()
+        }
+    }
+
+    /// Every commit `tip` reaches.
+    pub fn reached_by(tip: &CommitId) -> Self {
+        Range {
+            to: vec![tip.clone()],
+            ..Range::default()
+        }
+    }
+}
+
+/// One commit of a [`Range`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitInfo {
+    pub id: CommitId,
+    /// In order; the first is the branch a merge was made on.
+    pub parents: Vec<CommitId>,
+    /// The first line of its message.
+    pub summary: String,
+    pub annotations: Vec<Annotation>,
+    /// The commit the backend records this one was copied from.
+    pub copied_from: Option<CommitId>,
+}
+
+impl CommitInfo {
+    /// The values recorded under `key`, in the order written.
+    pub fn annotation_values<'a>(&'a self, key: &'a str) -> impl Iterator<Item = &'a str> + 'a {
+        self.annotations
+            .iter()
+            .filter(move |a| a.key.eq_ignore_ascii_case(key))
+            .map(|a| a.value.as_str())
+    }
+}
+
+/// A key and value a commit records beside its message. The value holds no
+/// line break.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Annotation {
+    pub key: Cow<'static, str>,
+    pub value: String,
+}
+
+/// A revision as someone spelled it, and who: the only way a name becomes a
+/// commit is [`StoreOps::resolve`](super::StoreOps::resolve) of one of these.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Spelled {
+    text: String,
+    by: SpelledBy,
+}
+
+/// Where a [`Spelled`] revision was written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SpelledBy {
+    /// Typed by the operator on the command line.
+    Operator,
+    /// Written in a manifest.
+    Manifest,
+    /// Written in a lock.
+    Lock,
+}
+
+impl Spelled {
+    pub fn by_operator(text: impl Into<String>) -> Self {
+        Self::new(text, SpelledBy::Operator)
+    }
+
+    pub fn in_manifest(text: impl Into<String>) -> Self {
+        Self::new(text, SpelledBy::Manifest)
+    }
+
+    pub fn in_lock(text: impl Into<String>) -> Self {
+        Self::new(text, SpelledBy::Lock)
+    }
+
+    fn new(text: impl Into<String>, by: SpelledBy) -> Self {
+        Self {
+            text: text.into(),
+            by,
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.text
+    }
+
+    pub fn by(&self) -> SpelledBy {
+        self.by
+    }
+}
+
+impl std::fmt::Display for Spelled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+
+impl std::fmt::Display for SpelledBy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            SpelledBy::Operator => "typed",
+            SpelledBy::Manifest => "the manifest's",
+            SpelledBy::Lock => "the lock's",
+        })
+    }
+}
+
+impl dyn History + '_ {
+    /// Whether `ancestor` is `descendant` or in its history.
+    pub fn is_ancestor(
+        &self,
+        ancestor: &CommitId,
+        descendant: &CommitId,
+    ) -> Result<bool, VcsError> {
+        Ok(self.relation(ancestor, descendant)?.is_contained())
+    }
+
+    /// [`History::file`] as text.
+    pub fn text(&self, at: &CommitId, path: &str) -> Result<Option<String>, VcsError> {
+        self.file(at, path)?
+            .map(|bytes| {
+                String::from_utf8(bytes).map_err(|_| VcsError::Io {
+                    ctx: format!("{path} at {} is not UTF-8", at.short()),
+                    source: std::io::Error::from(std::io::ErrorKind::InvalidData),
+                })
+            })
+            .transpose()
+    }
+}

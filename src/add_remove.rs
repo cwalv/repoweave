@@ -547,10 +547,14 @@ pub(crate) fn first_pin(
     let declared = crate::vcs::RawRefName::new(entry.branch.local_counterpart().as_str());
     let sits_on_declared = attached
         .is_some_and(|attached| attached.is_named(&crate::vcs::LocalRefName::of_branch(&declared)));
-    let reached_by_upstream = vcs
-        .remote_copies(clone, &declared)?
-        .iter()
-        .any(|copy| copy.tip == head || vcs.is_ancestor(clone, &head, &copy.tip).unwrap_or(false));
+    let store = vcs.open_store(clone)?;
+    let reached_by_upstream = vcs.remote_copies(clone, &declared)?.iter().any(|copy| {
+        copy.tip == head
+            || store
+                .history()
+                .is_ancestor(head.id(), copy.tip.id())
+                .unwrap_or(false)
+    });
     Ok((sits_on_declared || reached_by_upstream).then_some(head))
 }
 

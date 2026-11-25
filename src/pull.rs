@@ -21,7 +21,8 @@ use crate::selector::RepoFilter;
 use crate::skipped::SkippedEffect;
 use crate::update::{update_members, MemberOutcomeOutput};
 use crate::vcs::{
-    project_vcs, vcs_for, AttachedRef, HeadAttachment, RawRefName, ResolvedRevisionId, Vcs,
+    project_vcs, vcs_for, AttachedRef, HeadAttachment, Range, RawRefName, ResolvedRevisionId,
+    Spelled, Vcs,
 };
 use crate::workspace::{project_dir, project_rel_path, Checkout, Resolution, WorkspaceContext};
 use anyhow::Context;
@@ -376,14 +377,16 @@ fn take_in_project_branch(
     };
     let head = vcs.head_revision(&dir)?;
     let operand = RepoOperand::Project(project.clone());
-    let contains_upstream = vcs.is_ancestor(&dir, &upstream, &head)?;
+    let store = vcs.open_store(&dir)?;
+    let relation = store.history().relation(head.id(), upstream.id())?;
+    let contains_upstream = relation.contains_other();
     let reset = how.flags.resets(&operand) && head != upstream;
     if head == upstream && !reset {
         taken.result = TakeIn::Even;
         say(format!("{path}: '{attached}' is at its upstream"));
         return Ok(taken);
     }
-    let diverged = !contains_upstream && !vcs.is_ancestor(&dir, &head, &upstream)?;
+    let diverged = relation.is_diverged();
     if contains_upstream && !reset && how.resumed.is_none() {
         taken.result = TakeIn::Ahead;
         say(format!(
@@ -412,7 +415,11 @@ fn take_in_project_branch(
     }
     if diverged || (contains_upstream && how.resumed.is_some()) {
         if !how.flags.merge_upstream {
-            let (ahead, behind) = vcs.ahead_behind(&dir, upstream.id(), head.id());
+            let count = |range: Range| store.history().commits(&range).map_or(0, |c| c.len());
+            let (ahead, behind) = (
+                count(Range::beyond(head.id(), upstream.id())),
+                count(Range::beyond(upstream.id(), head.id())),
+            );
             let mut judging = State::PushBranchDiverged
                 .of(&path)
                 .project_repo()
@@ -508,13 +515,16 @@ fn re_pinned(ctx: &WorkspaceContext, before: &Recorded, after: &Recorded) -> Vec
         };
         let vcs = vcs_for(entry.vcs_type);
         let dir = ctx.primary_path().join(path.as_path());
-        let (Ok(from), Ok(to)) = (
-            vcs.resolve_revision(&dir, was.version.as_str()),
-            vcs.resolve_revision(&dir, now.version.as_str()),
+        let (Ok(checkout), Ok(store)) = (vcs.open(&dir), vcs.open_store(&dir)) else {
+            continue;
+        };
+        let (Ok(Some(from)), Ok(Some(to))) = (
+            checkout.resolve_spelled(&Spelled::in_lock(was.version.as_str())),
+            checkout.resolve_spelled(&Spelled::in_lock(now.version.as_str())),
         ) else {
             continue;
         };
-        if !matches!(vcs.is_ancestor(&dir, &from, &to), Ok(true)) {
+        if !matches!(store.history().is_ancestor(from.id(), to.id()), Ok(true)) {
             moved.push(RePinnedOutput {
                 path: path.to_string(),
                 from: from.id().as_str().to_owned(),
@@ -696,7 +706,11 @@ fn merge_project(
     if how.resumed.is_none() {
         op.record_upstream(RepoKey::Project, upstream.id())?;
     }
-    let merged = if vcs.is_ancestor(dir, upstream, head)? {
+    let merged = if vcs
+        .open_store(dir)?
+        .history()
+        .is_ancestor(upstream.id(), head.id())?
+    {
         head.id().clone()
     } else {
         ProjectMerge {

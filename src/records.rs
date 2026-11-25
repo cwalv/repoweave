@@ -16,8 +16,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::vcs::{
-    CommitId, CommittedFile, FileChange, RawRefName, RecordsAdvance, RecordsPublish, RecordsSite,
-    RemoteHandle, Vcs, VcsError,
+    CommitId, CommittedFile, FileChange, Range, RawRefName, RecordsAdvance, RecordsPublish,
+    RecordsSite, RemoteHandle, Vcs, VcsError,
 };
 
 const WRITER_TRAILER: &str = "Rwv-Writer";
@@ -613,6 +613,7 @@ struct Fold {
 pub struct Store<'a> {
     vcs: &'a dyn Vcs,
     repo: &'a Path,
+    handle: crate::vcs::Store,
     remotes: Vec<RemoteHandle>,
 }
 
@@ -627,7 +628,12 @@ impl<'a> Store<'a> {
                 remotes.push(target);
             }
         }
-        Ok(Self { vcs, repo, remotes })
+        Ok(Self {
+            vcs,
+            repo,
+            handle: vcs.open_store(repo)?,
+            remotes,
+        })
     }
 
     pub fn remotes(&self) -> &[RemoteHandle] {
@@ -635,7 +641,7 @@ impl<'a> Store<'a> {
     }
 
     fn snapshot_at(&self, commit: &CommitId) -> Result<Snapshot, VcsError> {
-        self.vcs.files_at(self.repo, commit).map(snapshot_of)
+        self.handle.history().files(commit).map(snapshot_of)
     }
 
     fn remote_tips(&self) -> Result<RemoteTips, VcsError> {
@@ -655,10 +661,39 @@ impl<'a> Store<'a> {
         if ancestor == of {
             return Ok(true);
         }
-        Ok(self
-            .vcs
-            .merge_bases(self.repo, ancestor, of)?
-            .contains(ancestor))
+        self.handle.history().is_ancestor(ancestor, of)
+    }
+
+    /// The best common ancestor of `commit` and a merge of all of `merged`:
+    /// of every common ancestor of `commit` with one of them, one no other
+    /// such ancestor descends from.
+    fn merge_base_against(
+        &self,
+        commit: &CommitId,
+        merged: &[CommitId],
+    ) -> Result<Option<CommitId>, VcsError> {
+        let history = self.handle.history();
+        let mut bases: Vec<CommitId> = Vec::new();
+        for head in merged {
+            for base in history.merge_bases(commit, head)? {
+                if !bases.contains(&base) {
+                    bases.push(base);
+                }
+            }
+        }
+        for candidate in &bases {
+            let mut best = true;
+            for other in &bases {
+                if other != candidate && history.is_ancestor(candidate, other)? {
+                    best = false;
+                    break;
+                }
+            }
+            if best {
+                return Ok(Some(candidate.clone()));
+            }
+        }
+        Ok(None)
     }
 
     fn fold(&self, local: Option<CommitId>, remotes: &RemoteTips) -> Result<Fold, VcsError> {
@@ -689,10 +724,7 @@ impl<'a> Store<'a> {
                 let mut merged = self.snapshot_at(first)?;
                 let mut merged_heads = vec![first.clone()];
                 for head in rest {
-                    let base = match self
-                        .vcs
-                        .merge_base_against(self.repo, head, &merged_heads)?
-                    {
+                    let base = match self.merge_base_against(head, &merged_heads)? {
                         Some(base) => self.snapshot_at(&base)?,
                         None => Snapshot::new(),
                     };
@@ -1033,15 +1065,16 @@ impl<'a> Store<'a> {
             .collect();
         tips.extend(self.remote_tips()?.distinct());
         for tip in tips {
-            if let Some(message) =
-                self.vcs
-                    .last_message_touching(self.repo, &tip, &entry_path(branch.as_str()))?
-            {
-                let release = message.lines().rev().find_map(|line| {
-                    line.strip_prefix(WRITER_TRAILER)
-                        .and_then(|rest| rest.strip_prefix(": "))
-                });
-                return Ok(release.map(str::to_owned));
+            let touching = Range {
+                to: vec![tip],
+                touching: vec![entry_path(branch.as_str())],
+                ..Range::default()
+            };
+            if let Some(newest) = self.handle.history().commits(&touching)?.first() {
+                return Ok(newest
+                    .annotation_values(WRITER_TRAILER)
+                    .last()
+                    .map(str::to_owned));
             }
         }
         Ok(None)

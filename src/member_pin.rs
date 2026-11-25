@@ -194,10 +194,11 @@ fn resolve_pin_target(
     dir: &std::path::Path,
     rev: &str,
 ) -> anyhow::Result<Option<crate::vcs::ResolvedRevisionId>> {
-    match vcs.resolve_revision(dir, rev) {
-        Ok(at) => return Ok(Some(at)),
-        Err(crate::vcs::VcsError::RevisionNotFound { .. }) => {}
-        Err(e) => return Err(e.into()),
+    if let Some(at) = vcs
+        .open(dir)?
+        .resolve_spelled(&crate::vcs::Spelled::by_operator(rev))?
+    {
+        return Ok(Some(at));
     }
     let Ok(tracking) = crate::vcs::TrackingRef::parse(crate::vcs::RawRefName::new(rev)) else {
         return Ok(None);

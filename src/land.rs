@@ -16,7 +16,7 @@ use crate::records::{BranchName, Mode, Record, Store};
 use crate::refusal::RefusalKind;
 use crate::set_history::Integration;
 use crate::vcs::{
-    project_vcs, vcs_for, CommitId, CommitSummary, DestroyProof, HeadAttachment, RawRefName,
+    project_vcs, vcs_for, CommitId, CommitSummary, DestroyProof, HeadAttachment, Range, RawRefName,
     ResolvedRevisionId, Site, Vcs, VcsError,
 };
 use crate::workspace::{project_dir, project_rel_path, Checkout, WorkspaceContext};
@@ -162,7 +162,9 @@ pub fn relocks_recorded(
             let was = pin_of(lock.as_ref(), repo)?;
             let entry = manifest.as_ref()?.get_entry(repo)?;
             let commits = vcs_for(entry.vcs_type)
-                .count_commits_in_range(&workspace.join(repo.as_path()), &rev(&was), &rev(now))
+                .open_store(&workspace.join(repo.as_path()))
+                .and_then(|store| store.history().commits(&Range::beyond(now, &was)))
+                .map(|commits| commits.len())
                 .ok();
             Some(Relock {
                 repo: repo.clone(),
@@ -196,10 +198,6 @@ impl Plan {
             )
         })
     }
-}
-
-fn rev(commit: &CommitId) -> ResolvedRevisionId {
-    ResolvedRevisionId::from(commit.clone())
 }
 
 /// Resolve the landing the checked-out feature makes: `--target` for one run,
@@ -389,7 +387,7 @@ pub fn read_target(
             upstream_tip,
             ..
         } => {
-            let (ahead, behind) = vcs.ahead_behind(&dir, upstream_tip.id(), local.id());
+            let (ahead, behind) = ahead_behind(vcs, &dir, upstream_tip.id(), local.id());
             judged.add(
                 State::PushBranchDiverged
                     .of(&label)
@@ -685,7 +683,12 @@ impl Sides {
         target_tip: &CommitId,
         theirs: Manifest,
     ) -> anyhow::Result<Self> {
-        let base_commit = vcs.merge_bases(dir, head, target_tip)?.into_iter().next();
+        let base_commit = vcs
+            .open_store(dir)?
+            .history()
+            .merge_bases(head, target_tip)?
+            .into_iter()
+            .next();
         Ok(Self {
             ours,
             theirs,
@@ -722,7 +725,8 @@ impl Sides {
                 let vcs = vcs_for(entry.vcs_type);
                 let dir = source_root.join(ahead.repo.as_path());
                 let brought = self.their_pin(&ahead.repo).is_none_or(|theirs| {
-                    !vcs.is_ancestor(&dir, &rev(&ahead.checkout), &rev(&theirs))
+                    !vcs.open_store(&dir)
+                        .and_then(|store| store.history().is_ancestor(&ahead.checkout, &theirs))
                         .unwrap_or(false)
                 });
                 brought.then(|| Relock {
@@ -730,7 +734,13 @@ impl Sides {
                     was: ahead.pin.clone(),
                     now: ahead.checkout.clone(),
                     commits: vcs
-                        .count_commits_in_range(&dir, &rev(&ahead.pin), &rev(&ahead.checkout))
+                        .open_store(&dir)
+                        .and_then(|store| {
+                            store
+                                .history()
+                                .commits(&Range::beyond(&ahead.checkout, &ahead.pin))
+                        })
+                        .map(|commits| commits.len())
                         .ok(),
                 })
             })
@@ -821,12 +831,17 @@ struct CheckoutReach<'a> {
 impl crate::lock_merge::Reach for CheckoutReach<'_> {
     fn reaches(&self, _: &RepoPath, ancestor: &CommitId, of: &CommitId) -> Option<bool> {
         self.vcs
-            .is_ancestor(self.dir, &rev(ancestor), &rev(of))
+            .open_store(self.dir)
+            .and_then(|store| store.history().is_ancestor(ancestor, of))
             .ok()
     }
 
     fn named(&self, _: &RepoPath, name: &str) -> Option<CommitId> {
-        Some(self.vcs.resolve_revision(self.dir, name).ok()?.id().clone())
+        self.vcs
+            .open(self.dir)
+            .ok()?
+            .resolve(&crate::vcs::Spelled::in_lock(name))
+            .ok()?
     }
 }
 
@@ -858,13 +873,7 @@ pub(crate) fn unparseable_target(
         )
         .bind("<b>", &landing.target)
         .doctor_fix_for(
-            vcs.read_file_at_revision(
-                dir,
-                &ResolvedRevisionId::from(landing.target_tip.clone()),
-                Path::new(Manifest::FILE_NAME),
-            )
-            .ok()
-            .as_deref(),
+            text_at(vcs, dir, &landing.target_tip, Manifest::FILE_NAME).as_deref(),
             &landing.target,
         )
         .checkout(dir)
@@ -872,10 +881,7 @@ pub(crate) fn unparseable_target(
 }
 
 fn manifest_error_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Option<String> {
-    let text = vcs
-        .read_file_at_revision(dir, &rev(commit), Path::new(Manifest::FILE_NAME))
-        .map_err(|e| format!("{e:#}"))
-        .ok()?;
+    let text = text_at(vcs, dir, commit, Manifest::FILE_NAME)?;
     Manifest::from_toml_str(&text)
         .err()
         .map(|e| format!("{e:#}"))
@@ -886,9 +892,7 @@ fn manifest_error_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Option<Str
 /// `rwv doctor --fix` rewrites it, so the rewrite alone is no change of either
 /// side.
 pub(crate) fn base_manifest_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Option<Manifest> {
-    let text = vcs
-        .read_file_at_revision(dir, &rev(commit), Path::new(Manifest::FILE_NAME))
-        .ok()?;
+    let text = text_at(vcs, dir, commit, Manifest::FILE_NAME)?;
     Manifest::from_toml_str(&text).ok().or_else(|| {
         let rewritten = crate::manifest::rewrite_pre_schema_keys(&text).ok()??;
         Manifest::from_toml_str(&rewritten).ok()
@@ -896,17 +900,48 @@ pub(crate) fn base_manifest_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> 
 }
 
 pub(crate) fn manifest_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Option<Manifest> {
-    let text = vcs
-        .read_file_at_revision(dir, &rev(commit), Path::new(Manifest::FILE_NAME))
-        .ok()?;
-    Manifest::from_toml_str(&text).ok()
+    Manifest::from_toml_str(&text_at(vcs, dir, commit, Manifest::FILE_NAME)?).ok()
 }
 
 fn lock_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Option<LockFile> {
-    let text = vcs
-        .read_file_at_revision(dir, &rev(commit), Path::new(LockFile::FILE_NAME))
-        .ok()?;
-    LockFile::from_json_str(&text).ok()
+    LockFile::from_json_str(&text_at(vcs, dir, commit, LockFile::FILE_NAME)?).ok()
+}
+
+fn summaries(vcs: &dyn Vcs, dir: &Path, range: &Range) -> Result<Vec<CommitSummary>, VcsError> {
+    Ok(vcs
+        .open_store(dir)?
+        .history()
+        .commits(range)?
+        .into_iter()
+        .map(CommitSummary::from)
+        .collect())
+}
+
+fn holds_pin(vcs: &dyn Vcs, dir: &Path, pin: &str) -> bool {
+    vcs.open(dir)
+        .and_then(|checkout| checkout.resolve(&crate::vcs::Spelled::in_lock(pin)))
+        .is_ok_and(|found| found.is_some())
+}
+
+fn text_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId, path: &str) -> Option<String> {
+    vcs.open_store(dir)
+        .and_then(|store| store.history().text(commit, path))
+        .ok()?
+}
+
+/// Commits `tip` holds that `base` lacks, and the reverse; none where either
+/// read fails.
+fn ahead_behind(vcs: &dyn Vcs, dir: &Path, base: &CommitId, tip: &CommitId) -> (usize, usize) {
+    let Ok(store) = vcs.open_store(dir) else {
+        return (0, 0);
+    };
+    let count = |tip: &CommitId, base: &CommitId| {
+        store
+            .history()
+            .commits(&Range::beyond(tip, base))
+            .map_or(0, |commits| commits.len())
+    };
+    (count(tip, base), count(base, tip))
 }
 
 /// Judge every refusal the landing owes beyond what [`resolve`] judged, and
@@ -1067,7 +1102,8 @@ fn plan_realigned(sides: &Sides, source_root: &Path, plan: &mut Plan) -> anyhow:
         let vcs = vcs_for(entry.vcs_type);
         if let Some(theirs) = theirs.as_ref().filter(|t| Some(*t) != base.as_ref()) {
             if vcs
-                .is_ancestor(&dir, &rev(&mine), &rev(theirs))
+                .open_store(&dir)
+                .and_then(|store| store.history().is_ancestor(&mine, theirs))
                 .unwrap_or(false)
             {
                 continue;
@@ -1075,9 +1111,14 @@ fn plan_realigned(sides: &Sides, source_root: &Path, plan: &mut Plan) -> anyhow:
         }
         plan.realigned.insert(path.clone());
         if let (Some(theirs), Role::Owned | Role::Fork) = (theirs, entry.role) {
-            let reachable = vcs.resolve_revision(&dir, theirs.as_str()).is_ok();
-            if reachable && vcs.is_ancestor(&dir, &rev(&theirs), &rev(&mine))? {
-                let commits = vcs.commits_beyond(&dir, &rev(&mine), &rev(&theirs))?;
+            let reachable = holds_pin(vcs.as_ref(), &dir, theirs.as_str());
+            if reachable
+                && vcs
+                    .open_store(&dir)?
+                    .history()
+                    .is_ancestor(&theirs, &mine)?
+            {
+                let commits = summaries(vcs.as_ref(), &dir, &Range::beyond(&mine, &theirs))?;
                 if !commits.is_empty() {
                     plan.beyond_pin.insert(path.clone(), commits);
                 }
@@ -1270,7 +1311,10 @@ fn composed(
         return None;
     };
     let head = vcs.head_revision(dir).ok()?;
-    vcs.is_ancestor(dir, &head, &tip).ok().map(|lands| !lands)
+    vcs.open_store(dir)
+        .and_then(|store| store.history().is_ancestor(head.id(), tip.id()))
+        .ok()
+        .map(|lands| !lands)
 }
 
 /// The changes the landing would make to `T`'s member entries and top-level
@@ -1441,13 +1485,7 @@ pub fn rejudge_resolved(resumed: &Resumed<'_>, source_root: &Path) -> anyhow::Re
             ))
             .bind("<b>", resumed.target)
             .doctor_fix_for(
-                vcs.read_file_at_revision(
-                    &dir,
-                    &ResolvedRevisionId::from(resumed.target_tip.clone()),
-                    Path::new(Manifest::FILE_NAME),
-                )
-                .ok()
-                .as_deref(),
+                text_at(vcs, &dir, resumed.target_tip, Manifest::FILE_NAME).as_deref(),
                 resumed.target,
             )
             .checkout(&dir)
@@ -1455,7 +1493,9 @@ pub fn rejudge_resolved(resumed: &Resumed<'_>, source_root: &Path) -> anyhow::Re
             .refused());
     };
     let base_commit = vcs
-        .merge_bases(&dir, &head, resumed.target_tip)?
+        .open_store(&dir)?
+        .history()
+        .merge_bases(&head, resumed.target_tip)?
         .into_iter()
         .next();
     let staged = vcs.staged_file(&dir, Manifest::FILE_NAME)?;
@@ -1558,7 +1598,7 @@ fn rebind_candidates(
         if name == landing.target.as_str() {
             continue;
         }
-        let Ok(at) = vcs.resolve_revision(dir, &name) else {
+        let Ok(Some(at)) = vcs.resolve_local_branch_tip(dir, &RawRefName::new(name.clone())) else {
             continue;
         };
         let Some(theirs) = manifest_at(vcs, dir, at.id()) else {
@@ -1573,7 +1613,8 @@ fn rebind_candidates(
             };
             there == mine
                 || vcs_for(ours.vcs_type)
-                    .is_ancestor(&source_root.join(path.as_path()), &rev(&there), &rev(&mine))
+                    .open_store(&source_root.join(path.as_path()))
+                    .and_then(|store| store.history().is_ancestor(&there, &mine))
                     .unwrap_or(false)
         };
         let matches = unnamed.iter().all(|change| match &change.repo {
@@ -1810,7 +1851,7 @@ fn judge_carried_pin(
             upstream_tip,
             ..
         } => {
-            let (ahead, behind) = vcs.ahead_behind(dir, upstream_tip.id(), local.id());
+            let (ahead, behind) = ahead_behind(vcs, dir, upstream_tip.id(), local.id());
             report.add(
                 State::PushBranchDiverged
                     .of(path)
@@ -1837,7 +1878,15 @@ fn judge_carried_pin(
     {
         let mut excluding = vec![tip.clone()];
         excluding.extend(base_pin.iter().cloned());
-        let commits = vcs.commits_excluding(dir, &rev(other_pin), &excluding, false)?;
+        let commits = summaries(
+            vcs,
+            dir,
+            &Range {
+                to: vec![other_pin.clone()],
+                excluding,
+                ..Range::default()
+            },
+        )?;
         if !commits.is_empty() {
             let declared = |m: &Manifest| {
                 m.get_entry(path)
@@ -1859,7 +1908,7 @@ fn judge_carried_pin(
             });
         }
     }
-    if landed == mine && !vcs.is_ancestor(dir, &rev(&mine), &rev(&tip))? {
+    if landed == mine && !vcs.open_store(dir)?.history().is_ancestor(&mine, &tip)? {
         report.add(
             State::PinNotOnDeclaredBranch
                 .of(path)
@@ -1921,9 +1970,8 @@ fn judge_unmerged_pin(
     };
     let mut offered = second.clone();
     if let Some(onto) = onto {
-        if vcs.is_ancestor(dir, &rev(&mine), &rev(onto))?
-            && vcs.is_ancestor(dir, &rev(second), &rev(onto))?
-        {
+        let store = vcs.open_store(dir)?;
+        if store.history().is_ancestor(&mine, onto)? && store.history().is_ancestor(second, onto)? {
             offered = onto.clone();
         }
     }
@@ -1999,7 +2047,9 @@ fn judge_member(
         && their_entry.branch.local_counterpart().as_str() != receiving.as_str();
     let head = vcs.head_revision(dir)?.id().clone();
     let pin = pin_of(sides.their_lock.as_ref(), path);
-    let lands_on = |tip: &CommitId| vcs.is_ancestor(dir, &rev(&head), &rev(tip));
+    let store = vcs.open_store(dir)?;
+    let history = store.history();
+    let lands_on = |tip: &CommitId| history.is_ancestor(&head, tip);
     use crate::push_branch::NewerOfBranchAndUpstream as Newer;
     let (tip, created) = match crate::push_branch::newer_of_branch_and_upstream(
         vcs,
@@ -2009,7 +2059,7 @@ fn judge_member(
     )? {
         Newer::Tip(tip) => (tip.id().clone(), false),
         Newer::Nowhere => match pin.clone().or_else(|| sides.our_pin(path)) {
-            Some(at) if vcs.resolve_revision(dir, at.as_str()).is_ok() => (at, true),
+            Some(at) if holds_pin(vcs, dir, at.as_str()) => (at, true),
             _ => return Ok(()),
         },
         Newer::Diverged {
@@ -2020,7 +2070,7 @@ fn judge_member(
             if !declared_changed && lands_on(local.id())? && lands_on(upstream_tip.id())? {
                 return Ok(());
             }
-            let (ahead, behind) = vcs.ahead_behind(dir, upstream_tip.id(), local.id());
+            let (ahead, behind) = ahead_behind(vcs, dir, upstream_tip.id(), local.id());
             report.add(
                 State::PushBranchDiverged
                     .of(path)
@@ -2041,8 +2091,7 @@ fn judge_member(
     };
     if declared_changed {
         if let Some(pin) = &pin {
-            let commits =
-                vcs.commits_excluding(dir, &rev(pin), std::slice::from_ref(&tip), false)?;
+            let commits = summaries(vcs, dir, &Range::beyond(pin, &tip))?;
             if !commits.is_empty() {
                 plan.left_behind.push(LeftBehind {
                     repo: RepoKey::Member(path.clone()),
@@ -2068,14 +2117,12 @@ fn judge_member(
         return Ok(());
     }
     let moved = !follows && !lands;
-    let reachable_pin = pin
-        .as_ref()
-        .filter(|pin| vcs.resolve_revision(dir, pin.as_str()).is_ok());
+    let reachable_pin = pin.as_ref().filter(|pin| holds_pin(vcs, dir, pin.as_str()));
     if let (Some(pin), false, true) = (reachable_pin, declared_changed, moved) {
-        if vcs.is_ancestor(dir, &rev(pin), &rev(&tip))? {
+        if history.is_ancestor(pin, &tip)? {
             plan.beyond_pin.insert(
                 path.clone(),
-                vcs.commits_beyond(dir, &rev(&tip), &rev(pin))?,
+                summaries(vcs, dir, &Range::beyond(&tip, pin))?,
             );
         } else {
             report.add(
@@ -2262,11 +2309,23 @@ impl Composing<'_> {
             report.add(judged);
             return Ok(Composed::FastForward);
         }
-        if vcs.is_ancestor(dir, &rev(head), &rev(onto))? {
+        let store = vcs.open_store(dir)?;
+        let history = store.history();
+        if history.is_ancestor(head, onto)? {
             return Ok(Composed::FastForward);
         }
-        let contained = vcs.is_ancestor(dir, &rev(onto), &rev(head))?;
-        if contained && vcs.on_first_parents(dir, head, onto)? {
+        let contained = history.is_ancestor(onto, head)?;
+        let on_first_parents = || -> Result<bool, VcsError> {
+            Ok(history
+                .commits(&Range {
+                    to: vec![head.clone()],
+                    first_parent: true,
+                    ..Range::default()
+                })?
+                .iter()
+                .any(|c| c.id == *onto))
+        };
+        if contained && on_first_parents()? {
             return Ok(Composed::FastForward);
         }
         let history = match crate::set_history::governing(recorded, one_run, member, &scoped, vcs) {
@@ -2605,7 +2664,11 @@ fn reached_once_restored(
         .filter(|other| !moved(&RawRefName::new(other.label.clone())))
         .map(|other| other.tip)
         .chain(restored.to.iter().cloned().map(ResolvedRevisionId::from))
-        .any(|other| vcs.is_ancestor(dir, &at, &other).unwrap_or(false));
+        .any(|other| {
+            vcs.open_store(dir)
+                .and_then(|store| store.history().is_ancestor(at.id(), other.id()))
+                .unwrap_or(false)
+        });
     if reached {
         Ok(())
     } else {
@@ -2627,8 +2690,7 @@ pub(crate) fn upstream_taken_in(
 ) -> anyhow::Result<crate::op_state::LandingReport> {
     use crate::op_state::{EntryTakenIn, PinTakenIn};
     use crate::pull::EntryChange;
-    let commits =
-        vcs.commits_excluding(dir, &rev(upstream), std::slice::from_ref(before), false)?;
+    let commits = summaries(vcs, dir, &Range::beyond(upstream, before))?;
     let (was_lock, now_lock) = (lock_at(vcs, dir, before), lock_at(vcs, dir, upstream));
     let version = |lock: &Option<LockFile>, path: &RepoPath| {
         lock.as_ref()
@@ -2662,11 +2724,15 @@ pub(crate) fn upstream_taken_in(
                 (Some(was), Some(now), Some(e)) => {
                     let mvcs = vcs_for(e.vcs_type);
                     let mdir = primary.join(path.as_path());
-                    match (
-                        mvcs.resolve_revision(&mdir, was),
-                        mvcs.resolve_revision(&mdir, now),
-                    ) {
-                        (Ok(was), Ok(now)) => !mvcs.is_ancestor(&mdir, &was, &now)?,
+                    let resolve = |pin: &str| {
+                        mvcs.open(&mdir).and_then(|checkout| {
+                            checkout.resolve(&crate::vcs::Spelled::in_lock(pin))
+                        })
+                    };
+                    match (resolve(was), resolve(now)) {
+                        (Ok(Some(was)), Ok(Some(now))) => {
+                            !mvcs.open_store(&mdir)?.history().is_ancestor(&was, &now)?
+                        }
                         _ => false,
                     }
                 }

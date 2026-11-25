@@ -5,16 +5,15 @@ use crate::path_spelling::{printed_path, CanonicalPath};
 use crate::registry::{CloneUrl, RecordedRemote};
 use crate::vcs::{
     AbsentRemote, Annotation, AttachedRef, Backup, BackupMark, BackupName, BackupSource,
-    BackupWitness, BranchChange, BranchTip, CommitId, CommitSummary, CommittedFile, ConflictOp,
-    ContentIdentity, Copied, DerivedContentPolicy, DerivedContentResolution, DestroyProof,
-    DiffBeyond, DiscardOutcome, FileChange, HeadAttachment, HeadObservation, HeldAlone, HeldKind,
-    Holds, InTheWay, LeftBehind, ListedBackup, LocalRefName, LockDriverPart, LockDriverSetup,
-    MemberBirth, MidOperation, NamedBranch, PatchEquivalents, PathStanding, PinOutcome,
-    PruningFetch, PublishRef, RangeCommit, RangeListing, RawRefName, RawRevisionId,
-    RecordedSubmodule, RecordedUrl, RecordsAdvance, RecordsPublish, RecordsSite, RefMerge,
-    RefOrigin, RefRestoreOutcome, RefSavepoint, RefreshScope, RefreshWrite, RegistrationPrune,
-    RemoteBranchCopies, RemoteBranchMove, RemoteDefaultBranch, RemoteHandle, RemoteNameTaken,
-    RemoteRef, RemoteTip, RemoteTracking, Replace, Replayed, ResolvedEndpoint, ResolvedRevisionId,
+    BackupWitness, BranchChange, BranchTip, CommitId, CommitSummary, ConflictOp, ContentIdentity,
+    Copied, DerivedContentPolicy, DerivedContentResolution, DestroyProof, DiffBeyond,
+    DiscardOutcome, FileChange, HeadAttachment, HeadObservation, HeldAlone, HeldKind, Holds,
+    InTheWay, LeftBehind, ListedBackup, LocalRefName, LockDriverPart, LockDriverSetup, MemberBirth,
+    MidOperation, NamedBranch, PathStanding, PinOutcome, PruningFetch, PublishRef, RangeCommit,
+    RawRefName, RawRevisionId, RecordedSubmodule, RecordedUrl, RecordsAdvance, RecordsPublish,
+    RecordsSite, RefMerge, RefOrigin, RefRestoreOutcome, RefSavepoint, RefreshScope, RefreshWrite,
+    RegistrationPrune, RemoteBranchCopies, RemoteBranchMove, RemoteDefaultBranch, RemoteHandle,
+    RemoteNameTaken, RemoteRef, RemoteTip, RemoteTracking, Replace, Replayed, ResolvedRevisionId,
     SavepointListing, Site, SubmoduleBirth, SubmoduleCheckout, SubmoduleFollow, ToolReadiness,
     TrackedFile, TrackedFileKind, TreeMerges, UnconfirmedRemote, Unrecorded, Upstream, UrlRemote,
     Vcs, VcsAction, VcsError, VerifiedRestoreOutcome, WorkspacePopulation,
@@ -33,6 +32,7 @@ mod carry_edits;
 mod carry_plan;
 mod conflict_markers;
 mod handle;
+mod history;
 mod merge;
 mod pick;
 mod records;
@@ -724,7 +724,7 @@ fn left_behind_at(repo: &Path) -> Result<LeftBehind, VcsError> {
     if *head.id() == recorded || !index_has_entries(repo)? {
         return Ok(LeftBehind::No);
     }
-    match GitVcs.is_ancestor(repo, &ResolvedRevisionId::from(recorded.clone()), &head)? {
+    match GitVcs::descends(repo, recorded.as_str(), head.id().as_str()).unwrap_or(false) {
         true => Ok(LeftBehind::At(recorded)),
         false => Ok(LeftBehind::Rewritten(recorded)),
     }
@@ -2168,7 +2168,7 @@ impl GitVcs {
         to: &ResolvedRevisionId,
     ) -> Option<Vec<String>> {
         let head = self.head_revision(repo).ok()?;
-        if !self.is_ancestor(repo, &head, to).ok()? {
+        if !Self::descends(repo, head.id().as_str(), to.id().as_str()).ok()? {
             return None;
         }
 
@@ -2221,54 +2221,8 @@ impl GitVcs {
         commit_id_printed(&Self::run_trimmed(args, repo)?, &args, repo)
     }
 
-    /// List the commits reachable from `to` but not from `from` in `repo`,
-    /// newest first, as [`CommitSummary`] records.
-    ///
-    /// This is `git log <from>..<to>` semantics, so it stays correct when
-    /// `from` moved on since `to` forked: the range excludes commits `from`
-    /// already has. An empty vec means nothing lies beyond `from`. Private
-    /// helper for [`Vcs::commits_beyond`].
-    fn log_range(
-        repo: &Path,
-        from: &CommitId,
-        to: &CommitId,
-        limit: Option<usize>,
-    ) -> Result<Vec<CommitSummary>, VcsError> {
-        Self::log_spelled(repo, &format!("{from}..{to}"), limit)
-    }
-
-    /// `git log` of `range` as spelled, newest first.
-    fn log_spelled(
-        repo: &Path,
-        range: &str,
-        limit: Option<usize>,
-    ) -> Result<Vec<CommitSummary>, VcsError> {
-        // `%H` full id, `%s` subject — NUL-delimited fields, newline-delimited
-        // records, so subjects with spaces/tabs survive. The trailing `--`
-        // keeps a range from being read as a path.
-        let limit = limit.map(|n| format!("-{n}"));
-        let mut args = vec!["log", "--pretty=format:%H%x00%s"];
-        args.extend(limit.as_deref());
-        args.push(range);
-        args.push("--");
-        let out = Self::run_trimmed(&args, repo)?;
-        out.lines()
-            .filter(|l| !l.is_empty())
-            .map(|line| {
-                let (id, subject) = line.split_once('\0').unwrap_or((line, ""));
-                Ok(CommitSummary {
-                    id: commit_id_printed(id, &args, repo)?,
-                    subject: subject.to_owned(),
-                })
-            })
-            .collect()
-    }
-
-    /// The commit `spelled` names in `repo`, as git resolves a revision.
-    ///
-    /// Peeling to a commit is what keeps a spelling git would
-    /// read as an option from resolving to anything.
-    fn endpoint_commit(repo: &Path, spelled: &str) -> Result<CommitId, VcsError> {
+    /// The commit the ref `name` points at in `repo`, peeled to a commit.
+    fn named_commit(repo: &Path, spelled: &str) -> Result<CommitId, VcsError> {
         let deref = format!("{spelled}^{{commit}}");
         let args = ["rev-parse", "--verify", "--quiet", &deref];
         match Self::run_trimmed_or_absent(args, repo, Absent::Revision)? {
@@ -2431,62 +2385,6 @@ impl GitVcs {
 
         format!("commit {short_sha} ({subject})")
     }
-
-    /// Return up to `cap` commits of the range `from..to`, newest first,
-    /// plus the total commit count in that range.
-    ///
-    /// Fetches at most `cap + 1` commits, so a separate `git rev-list
-    /// --count` runs only when the range is longer than `cap`.
-    ///
-    /// Returns `(vec![], 0)` on any error so callers can degrade gracefully
-    /// when the range is unresolvable (e.g. the object is unreachable in a
-    /// shallow clone).
-    fn capped_log_range(
-        repo: &Path,
-        from: &CommitId,
-        to: &CommitId,
-        cap: usize,
-    ) -> (Vec<CommitSummary>, usize) {
-        let mut commits = match Self::log_range(repo, from, to, Some(cap + 1)) {
-            Ok(c) => c,
-            Err(_) => return (vec![], 0),
-        };
-        if commits.len() <= cap {
-            let total = commits.len();
-            return (commits, total);
-        }
-        let range = format!("{from}..{to}");
-        let total = Self::run_trimmed(["rev-list", "--count", &range], repo)
-            .ok()
-            .and_then(|s| s.trim().parse::<usize>().ok())
-            .unwrap_or(commits.len());
-        commits.truncate(cap);
-        (commits, total)
-    }
-
-    /// Return `(ahead, behind)` commit counts for `savepoint..tip` and
-    /// `tip..savepoint` respectively. Used to determine whether tip is
-    /// strictly ahead of savepoint (behind == 0, ahead > 0) or diverged
-    /// (both > 0).
-    ///
-    /// Returns `(0, 0)` on any git error.
-    fn ahead_behind_impl(repo: &Path, savepoint: &CommitId, tip: &CommitId) -> (usize, usize) {
-        let ahead = Self::run_trimmed(
-            ["rev-list", "--count", &format!("{savepoint}..{tip}")],
-            repo,
-        )
-        .ok()
-        .and_then(|s| s.trim().parse::<usize>().ok())
-        .unwrap_or(0);
-        let behind = Self::run_trimmed(
-            ["rev-list", "--count", &format!("{tip}..{savepoint}")],
-            repo,
-        )
-        .ok()
-        .and_then(|s| s.trim().parse::<usize>().ok())
-        .unwrap_or(0);
-        (ahead, behind)
-    }
 }
 
 /// Git-specific "how do I resume this operation?" text for [`ConflictOp`].
@@ -2532,17 +2430,6 @@ fn git_conflict_resolution_hint(op: ConflictOp) -> String {
     }
 }
 
-/// The revisions a git range expression names, as spelled: both sides of
-/// `A..B` or `A...B` (an empty side is HEAD and names none), or the whole
-/// expression less a leading `^`.
-fn range_endpoints(range: &str) -> Vec<&str> {
-    let sides = match range.split_once("...").or_else(|| range.split_once("..")) {
-        Some((left, right)) => vec![left, right],
-        None => vec![range.strip_prefix('^').unwrap_or(range)],
-    };
-    sides.into_iter().filter(|side| !side.is_empty()).collect()
-}
-
 /// The exit status by which a git command answers "nothing there". Any other
 /// non-zero status is a failure.
 #[derive(Clone, Copy)]
@@ -2554,8 +2441,6 @@ enum Absent {
     /// no section exits 1 as well, and every key the backend asks for has
     /// one.
     ConfigKey,
-    /// `merge-base`, with or without `--all`: the commits share no history.
-    MergeBase,
     /// `rev-parse -q --verify <ref>@{<date>}`: the ref's log holds no entry.
     /// Git exits 128 for an empty log and 1 for one never written. A failure
     /// of any other cause reads as no entry, which holds the checkout rather
@@ -2566,9 +2451,7 @@ enum Absent {
 impl Absent {
     fn answers(self, output: &std::process::Output) -> bool {
         match self {
-            Absent::Revision | Absent::ConfigKey | Absent::MergeBase => {
-                output.status.code() == Some(1)
-            }
+            Absent::Revision | Absent::ConfigKey => output.status.code() == Some(1),
             Absent::EmptyLog => matches!(output.status.code(), Some(1 | 128)),
         }
     }
@@ -2978,9 +2861,9 @@ impl Vcs for GitVcs {
         branch: &RemoteRef,
     ) -> Result<ResolvedRevisionId, VcsError> {
         let branch = branch.branch();
-        let tip = self.resolve_revision(repo, &remote_tracking(remote, branch))?;
+        let tip = Self::named_commit(repo, &remote_tracking(remote, branch))?;
         Ok(ResolvedRevisionId::from_canonical(
-            tip.id().clone(),
+            tip,
             Some(format!("{}/{branch}", remote.name())),
         ))
     }
@@ -3016,21 +2899,6 @@ impl Vcs for GitVcs {
                 let id = commit_id_printed(&sha, &args, repo)?;
                 Ok(ResolvedRevisionId::from_canonical(id, display))
             }
-        }
-    }
-
-    fn resolve_revision(&self, repo: &Path, rev: &str) -> Result<ResolvedRevisionId, VcsError> {
-        let deref = format!("{rev}^{{commit}}");
-        let args = ["rev-parse", "--verify", "--quiet", &deref];
-        match Self::run_trimmed_or_absent(args, repo, Absent::Revision)? {
-            Some(canonical) => Ok(ResolvedRevisionId::from_canonical(
-                commit_id_printed(&canonical, &args, repo)?,
-                Some(rev.to_string()),
-            )),
-            None => Err(VcsError::RevisionNotFound {
-                repo: repo.to_path_buf(),
-                rev: rev.to_string(),
-            }),
         }
     }
 
@@ -3192,21 +3060,6 @@ impl Vcs for GitVcs {
     }
     fn has_commit_identity(&self, dir: &Path) -> Result<bool, VcsError> {
         Self::has_identity(dir)
-    }
-    fn annotation_values(
-        &self,
-        repo: &Path,
-        commit: &CommitId,
-        key: &str,
-    ) -> Result<Vec<String>, VcsError> {
-        let format = format!("--format=%(trailers:key={key},valueonly,unfold)");
-        Ok(
-            Self::run(["log", "-1", &format, commit.as_str(), "--"], repo)?
-                .lines()
-                .filter(|line| !line.is_empty())
-                .map(str::to_owned)
-                .collect(),
-        )
     }
     fn is_tracked(&self, repo: &Path, path: &Path) -> Result<bool, VcsError> {
         let path = GitArg::from_path(path, "path")?;
@@ -3583,25 +3436,6 @@ impl Vcs for GitVcs {
             .collect())
     }
 
-    fn changed_paths_between(
-        &self,
-        repo: &Path,
-        from: &ResolvedRevisionId,
-        to: &ResolvedRevisionId,
-    ) -> Result<Vec<String>, VcsError> {
-        Ok(nul_terminated_fields(&Self::run(
-            [
-                "diff",
-                "--name-only",
-                "--no-renames",
-                "-z",
-                from.id().as_str(),
-                to.id().as_str(),
-            ],
-            repo,
-        )?))
-    }
-
     fn lock_driver_setup(&self, repo: &Path) -> Result<LockDriverSetup, VcsError> {
         handle::open(repo)?;
         let born = Self::run_or_absent(
@@ -3702,45 +3536,6 @@ impl Vcs for GitVcs {
     fn hard_reset(&self, repo: &Path, to: &ResolvedRevisionId) -> Result<(), VcsError> {
         Self::run(["reset", "--hard", to.id().as_str()], repo)?;
         Ok(())
-    }
-
-    fn is_ancestor(
-        &self,
-        repo: &Path,
-        ancestor: &ResolvedRevisionId,
-        descendant: &ResolvedRevisionId,
-    ) -> Result<bool, VcsError> {
-        let status = git_command()
-            .args([
-                "merge-base",
-                "--is-ancestor",
-                ancestor.id().as_str(),
-                descendant.id().as_str(),
-            ])
-            .current_dir(repo)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .map_err(|e| VcsError::Io {
-                ctx: format!("failed to spawn git merge-base in {}", repo.display()),
-                source: e,
-            })?;
-        // Exit 0 = is ancestor; exit 1 = is not. Other exits indicate a
-        // problem (e.g. unknown revision); collapse them into "not an
-        // ancestor" to match the existing sync.rs semantics — callers
-        // treat the false case as a refusal and fall back accordingly.
-        Ok(status.success())
-    }
-
-    fn count_commits_in_range(
-        &self,
-        repo: &Path,
-        from: &ResolvedRevisionId,
-        to: &ResolvedRevisionId,
-    ) -> Result<usize, VcsError> {
-        let range = format!("{}..{}", from.id().as_str(), to.id().as_str());
-        let out = Self::run_trimmed(["rev-list", "--count", &range], repo)?;
-        Ok(out.trim().parse::<usize>().unwrap_or(0))
     }
 
     fn create_savepoint(
@@ -4304,21 +4099,6 @@ impl Vcs for GitVcs {
         record_checkout_at_head(repo, head)
     }
 
-    fn commit_object_exists(&self, repo: &Path, id: &CommitId) -> Result<bool, VcsError> {
-        let deref = format!("{id}^{{commit}}");
-        let status = git_command()
-            .args(["cat-file", "-e", &deref])
-            .current_dir(repo)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .map_err(|e| VcsError::Io {
-                ctx: format!("failed to spawn git cat-file -e {deref}"),
-                source: e,
-            })?;
-        Ok(status.success())
-    }
-
     fn refs_unreachable_from(&self, repo: &Path, other: &Path) -> Result<Vec<String>, VcsError> {
         let listing = Self::run(["for-each-ref", "--format=%(objectname) %(refname)"], repo)?;
         let mut tips: Vec<(String, String)> = listing
@@ -4593,10 +4373,6 @@ impl Vcs for GitVcs {
         Self::publish_records_commit(&Self::work_dir_for_store(repo), remote, commit)
     }
 
-    fn files_at(&self, repo: &Path, commit: &CommitId) -> Result<Vec<CommittedFile>, VcsError> {
-        Self::files_of_commit(&Self::work_dir_for_store(repo), commit)
-    }
-
     fn write_commit(
         &self,
         repo: &Path,
@@ -4605,33 +4381,6 @@ impl Vcs for GitVcs {
         message: &str,
     ) -> Result<CommitId, VcsError> {
         Self::write_tree_commit(&Self::work_dir_for_store(repo), parents, changes, message)
-    }
-
-    fn merge_bases(
-        &self,
-        repo: &Path,
-        a: &CommitId,
-        b: &CommitId,
-    ) -> Result<Vec<CommitId>, VcsError> {
-        Self::merge_base_list(&Self::work_dir_for_store(repo), a, b)
-    }
-
-    fn merge_base_against(
-        &self,
-        repo: &Path,
-        commit: &CommitId,
-        merged: &[CommitId],
-    ) -> Result<Option<CommitId>, VcsError> {
-        Self::merge_base_of_merge(&Self::work_dir_for_store(repo), commit, merged)
-    }
-
-    fn last_message_touching(
-        &self,
-        repo: &Path,
-        tip: &CommitId,
-        path: &str,
-    ) -> Result<Option<String>, VcsError> {
-        Self::last_message_changing(&Self::work_dir_for_store(repo), tip, path)
     }
 
     fn branch_push_targets(
@@ -4697,257 +4446,8 @@ impl Vcs for GitVcs {
         Self::run(["update-ref", "-d", reference], repo).map(|_| ())
     }
 
-    fn file_versions(
-        &self,
-        repo: &Path,
-        tip: &ResolvedRevisionId,
-        path: &Path,
-    ) -> Result<Vec<String>, VcsError> {
-        let file = GitArg::from_path(path, "file path")?;
-        let listing = Self::run(
-            [
-                "log",
-                "--raw",
-                "--no-abbrev",
-                "--no-renames",
-                "--format=",
-                tip.id().as_str(),
-                "--",
-                file.as_str(),
-            ],
-            repo,
-        )?;
-        let mut blobs: Vec<&str> = Vec::new();
-        for line in listing.lines() {
-            let Some((meta, _)) = line.split_once('\t') else {
-                continue;
-            };
-            let Some(new) = meta.split_whitespace().nth(3) else {
-                continue;
-            };
-            if new.bytes().any(|b| b != b'0') && !blobs.contains(&new) {
-                blobs.push(new);
-            }
-        }
-        blobs
-            .into_iter()
-            .map(|blob| Self::run(["cat-file", "blob", blob], repo))
-            .collect()
-    }
-
-    fn read_file_at_revision(
-        &self,
-        repo: &Path,
-        revision: &ResolvedRevisionId,
-        file_path: &Path,
-    ) -> Result<String, VcsError> {
-        let file = GitArg::from_path(file_path, "file path")?;
-        let rev_path = format!("{}:{}", revision.id().as_str(), file.as_str());
-        let failure = match Self::run(["show", &rev_path], repo) {
-            Ok(content) => return Ok(content),
-            Err(failure @ VcsError::CommandFailed { .. }) => failure,
-            Err(e) => return Err(e),
-        };
-        // Naming the entry reads only trees, so a partial clone answers
-        // without fetching the blob whose absence may be the failure.
-        let named = Self::run_or_absent(
-            ["rev-parse", "--verify", "--quiet", &rev_path],
-            repo,
-            Absent::Revision,
-        );
-        match named {
-            Ok(None) => Err(VcsError::RevisionNotFound {
-                repo: repo.to_path_buf(),
-                rev: rev_path,
-            }),
-            _ => Err(failure),
-        }
-    }
-
     fn rebase_stopped_commit_detail(&self, repo: &Path) -> String {
         GitVcs::rebase_stopped_commit_detail_impl(repo)
-    }
-
-    fn commits_in_range(
-        &self,
-        repo: &Path,
-        from: &CommitId,
-        to: &CommitId,
-        cap: usize,
-    ) -> (Vec<CommitSummary>, usize) {
-        GitVcs::capped_log_range(repo, from, to, cap)
-    }
-
-    fn ahead_behind(&self, repo: &Path, savepoint: &CommitId, tip: &CommitId) -> (usize, usize) {
-        GitVcs::ahead_behind_impl(repo, savepoint, tip)
-    }
-
-    fn commits_beyond(
-        &self,
-        repo: &Path,
-        tip: &ResolvedRevisionId,
-        base: &ResolvedRevisionId,
-    ) -> Result<Vec<CommitSummary>, VcsError> {
-        Self::log_range(repo, base.id(), tip.id(), None)
-    }
-
-    fn commits_excluding(
-        &self,
-        repo: &Path,
-        tip: &ResolvedRevisionId,
-        excluding: &[CommitId],
-        superseded: bool,
-    ) -> Result<Vec<CommitSummary>, VcsError> {
-        let glob = backup::superseded_glob();
-        let mut args = vec![
-            "log",
-            "--pretty=format:%H%x00%s",
-            tip.id().as_str(),
-            "--not",
-        ];
-        args.extend(excluding.iter().map(CommitId::as_str));
-        if superseded {
-            args.push(glob.as_str());
-        }
-        args.push("--");
-        Self::run_trimmed(&args[..], repo)?
-            .lines()
-            .filter(|l| !l.is_empty())
-            .map(|line| {
-                let (id, subject) = line.split_once('\0').unwrap_or((line, ""));
-                Ok(CommitSummary {
-                    id: commit_id_printed(id, &args[..], repo)?,
-                    subject: subject.to_owned(),
-                })
-            })
-            .collect()
-    }
-
-    fn first_parent_chain(&self, repo: &Path, tip: &CommitId) -> Result<Vec<CommitId>, VcsError> {
-        let args = ["rev-list", "--first-parent", tip.as_str()];
-        Self::run_trimmed(args, repo)?
-            .lines()
-            .filter(|l| !l.is_empty())
-            .map(|id| commit_id_printed(id, &args, repo))
-            .collect()
-    }
-
-    fn on_first_parents(
-        &self,
-        repo: &Path,
-        tip: &CommitId,
-        commit: &CommitId,
-    ) -> Result<bool, VcsError> {
-        let args = [
-            "rev-list",
-            "--parents",
-            "--first-parent",
-            tip.as_str(),
-            "--not",
-            commit.as_str(),
-        ];
-        let listed = Self::run_trimmed(args, repo)?;
-        let Some(last) = listed.lines().rev().find(|l| !l.is_empty()) else {
-            return Ok(tip == commit);
-        };
-        Ok(last.split_whitespace().nth(1) == Some(commit.as_str()))
-    }
-
-    fn commits_changing(
-        &self,
-        repo: &Path,
-        tip: &CommitId,
-        excluding: &[CommitId],
-        path: &str,
-    ) -> Result<Vec<CommitId>, VcsError> {
-        let mut args = vec!["rev-list", "--full-history", tip.as_str()];
-        if !excluding.is_empty() {
-            args.push("--not");
-            args.extend(excluding.iter().map(CommitId::as_str));
-        }
-        args.extend(["--", path]);
-        Self::run_trimmed(&args, repo)?
-            .lines()
-            .filter(|l| !l.is_empty())
-            .map(|id| commit_id_printed(id, &args, repo))
-            .collect()
-    }
-
-    fn ancestry(
-        &self,
-        repo: &Path,
-        tip: &CommitId,
-    ) -> Result<Vec<(CommitId, Vec<CommitId>)>, VcsError> {
-        let args = ["rev-list", "--parents", tip.as_str()];
-        Self::run_trimmed(args, repo)?
-            .lines()
-            .filter(|l| !l.is_empty())
-            .map(|line| {
-                let (commit, parents) = line.split_once(' ').unwrap_or((line, ""));
-                Ok((
-                    commit_id_printed(commit, &args, repo)?,
-                    parents
-                        .split_whitespace()
-                        .map(|id| commit_id_printed(id, &args, repo))
-                        .collect::<Result<Vec<_>, _>>()?,
-                ))
-            })
-            .collect()
-    }
-
-    fn patch_equivalents(
-        &self,
-        repo: &Path,
-        unlanded: &CommitId,
-        onto: &CommitId,
-    ) -> Option<PatchEquivalents> {
-        let base = Self::merge_base(repo, unlanded, onto).ok()?;
-        let mut found = PatchEquivalents::default();
-        let cherry = Self::run_trimmed(["cherry", onto.as_str(), unlanded.as_str()], repo).ok()?;
-        let upstream_ids = |range: &str| -> Option<Vec<(String, CommitId)>> {
-            let log = Self::run(["log", "-p", "--no-color", "--first-parent", range], repo).ok()?;
-            let ids = Self::run_with_stdin(["patch-id", "--stable"], repo, log.as_bytes()).ok()?;
-            ids.lines()
-                .filter_map(|line| line.split_once(' '))
-                .map(|(patch, commit)| Some((patch.to_owned(), CommitId::parse(commit).ok()?)))
-                .collect()
-        };
-        let on_onto = upstream_ids(&format!("{base}..{onto}"))?;
-        let mine = upstream_ids(&format!("{base}..{unlanded}"))?;
-        for line in cherry.lines() {
-            let Some((mark, id)) = line.split_once(' ') else {
-                continue;
-            };
-            let id = CommitId::parse(id).ok()?;
-            match mark {
-                "-" => {
-                    let patch = mine.iter().find(|(_, c)| *c == id).map(|(p, _)| p);
-                    let twin = patch
-                        .and_then(|patch| on_onto.iter().find(|(p, _)| p == patch))
-                        .map(|(_, c)| c.clone());
-                    if let Some(twin) = twin {
-                        found.matched.push((id, twin));
-                    }
-                }
-                _ => found.unmatched.push(id),
-            }
-        }
-        let combined = Self::run(
-            ["diff", "--no-color", base.as_str(), unlanded.as_str()],
-            repo,
-        )
-        .ok()?;
-        if !combined.trim().is_empty() {
-            let id =
-                Self::run_with_stdin(["patch-id", "--stable"], repo, combined.as_bytes()).ok()?;
-            if let Some(patch) = id.split_whitespace().next() {
-                found.combined = on_onto
-                    .iter()
-                    .find(|(p, _)| p == patch)
-                    .map(|(_, c)| c.clone());
-            }
-        }
-        Some(found)
     }
 
     fn diff_beyond(&self, repo: &Path, base: &ResolvedRevisionId) -> Result<DiffBeyond, VcsError> {
@@ -4957,28 +4457,6 @@ impl Vcs for GitVcs {
         Ok(DiffBeyond {
             base: Some(anchor),
             text,
-        })
-    }
-
-    fn log(&self, repo: &Path, range: Option<&str>) -> Result<RangeListing, VcsError> {
-        let Some(range) = range else {
-            return Ok(RangeListing {
-                endpoints: Vec::new(),
-                commits: Self::log_spelled(repo, "HEAD", None)?,
-            });
-        };
-        let endpoints = range_endpoints(range)
-            .into_iter()
-            .map(|spelled| {
-                Ok(ResolvedEndpoint {
-                    id: Self::endpoint_commit(repo, spelled)?,
-                    spelled: spelled.to_owned(),
-                })
-            })
-            .collect::<Result<Vec<_>, VcsError>>()?;
-        Ok(RangeListing {
-            endpoints,
-            commits: Self::log_spelled(repo, range, None)?,
         })
     }
 
@@ -5099,16 +4577,17 @@ impl Vcs for GitVcs {
         // but this clone does not is a resolution failure rather than a
         // silent network fetch — the same locality the present-clone arm has.
         let (at, outcome) = match pin {
-            Some(pin) => match self.resolve_revision(dest, pin.as_str()) {
-                Ok(at) => (at, PinOutcome::Reached),
-                Err(VcsError::RevisionNotFound { .. }) => (
-                    self.resolve_revision(dest, &remote_tracking(&remote, declared.branch()))?,
+            Some(pin) => match handle::open(dest)?
+                .resolve_spelled(&crate::vcs::Spelled::in_lock(pin.as_str()))?
+            {
+                Some(at) => (at, PinOutcome::Reached),
+                None => (
+                    Self::named_commit(dest, &remote_tracking(&remote, declared.branch()))?.into(),
                     PinOutcome::Unreachable,
                 ),
-                Err(e) => return Err(e),
             },
             None => (
-                self.resolve_revision(dest, &remote_tracking(&remote, declared.branch()))?,
+                Self::named_commit(dest, &remote_tracking(&remote, declared.branch()))?.into(),
                 PinOutcome::None,
             ),
         };
@@ -5304,8 +4783,11 @@ impl Vcs for GitVcs {
         for name in Self::remote_names(repo)? {
             let remote = RemoteHandle::new(name);
             let qualified = remote_tracking(&remote, branch.as_str());
-            match self.resolve_revision(repo, &qualified) {
-                Ok(tip) => found.push(RemoteTip { remote, tip }),
+            match Self::named_commit(repo, &qualified) {
+                Ok(tip) => found.push(RemoteTip {
+                    remote,
+                    tip: tip.into(),
+                }),
                 Err(VcsError::RevisionNotFound { .. }) => {}
                 Err(e) => return Err(e),
             }
@@ -5626,23 +5108,6 @@ impl Vcs for GitVcs {
 
     fn copy_in_flight(&self, checkout: &Path) -> Result<Option<CommitId>, VcsError> {
         Self::cherry_pick_head(checkout)
-    }
-
-    fn copied_from(&self, repo: &Path, commit: &CommitId) -> Result<Option<CommitId>, VcsError> {
-        Self::cherry_picked_from(repo, commit)
-    }
-
-    fn copied_into(
-        &self,
-        repo: &Path,
-        commits: &[CommitId],
-        target: &ResolvedRevisionId,
-    ) -> Result<std::collections::BTreeSet<CommitId>, VcsError> {
-        Self::cherry_picked_into(repo, commits, target)
-    }
-
-    fn parents(&self, repo: &Path, commit: &CommitId) -> Result<Vec<CommitId>, VcsError> {
-        Self::parents_of(repo, commit)
     }
 
     fn message_without(
@@ -6158,11 +5623,7 @@ impl GitVcs {
         tip: &CommitId,
         savepoint: &CommitId,
     ) -> Result<bool, VcsError> {
-        self.is_ancestor(
-            repo,
-            &ResolvedRevisionId::from(tip.clone()),
-            &ResolvedRevisionId::from(savepoint.clone()),
-        )
+        Ok(Self::descends(repo, tip.as_str(), savepoint.as_str()).unwrap_or(false))
     }
 
     /// Plan the restore of `repo` to `savepoint` from what `held` says the
@@ -8664,9 +8125,10 @@ mod branch_model_tests {
     /// and the remote-tracking tip.
     fn clone_ahead_of_its_remote() -> (tempfile::TempDir, PathBuf, ResolvedRevisionId) {
         let (tmp, clone, _bare) = clone_of_bare_origin();
-        let remote_tip = GitVcs
-            .resolve_revision(&clone, "refs/remotes/origin/main")
-            .unwrap();
+        let remote_tip: ResolvedRevisionId =
+            GitVcs::named_commit(&clone, "refs/remotes/origin/main")
+                .unwrap()
+                .into();
         let local_tip = commit(&clone, "local");
         assert_ne!(local_tip, remote_tip, "the shadow must point elsewhere");
         (tmp, clone, remote_tip)
@@ -10434,7 +9896,7 @@ mod peer_registration_tests {
 }
 
 #[cfg(test)]
-mod log_tests {
+mod diff_tests {
     use super::*;
 
     fn git(dir: &Path, args: &[&str]) -> String {
@@ -10474,98 +9936,10 @@ mod log_tests {
         (tmp, base, main_tip, feat_tip)
     }
 
-    fn subjects(commits: &[CommitSummary]) -> Vec<&str> {
-        commits.iter().map(|c| c.subject.as_str()).collect()
-    }
-
-    #[test]
-    fn the_endpoints_of_a_range_are_its_spelled_sides_less_an_empty_one() {
-        assert_eq!(range_endpoints("a..b"), ["a", "b"]);
-        assert_eq!(range_endpoints("a...b"), ["a", "b"]);
-        assert_eq!(range_endpoints("a.."), ["a"]);
-        assert_eq!(range_endpoints("..b"), ["b"]);
-        assert_eq!(range_endpoints("^a"), ["a"]);
-        assert_eq!(range_endpoints("a"), ["a"]);
-        assert_eq!(range_endpoints("v1.2"), ["v1.2"]);
-    }
-
-    #[test]
-    fn log_lists_a_range_newest_first_with_the_commit_each_endpoint_names() {
-        let (tmp, _base, main_tip, feat_tip) = diverged();
-
-        let listing = GitVcs.log(tmp.path(), Some("main..feat")).unwrap();
-
-        assert_eq!(subjects(&listing.commits), ["feat-work"]);
-        let endpoints: Vec<(&str, &CommitId)> = listing
-            .endpoints
-            .iter()
-            .map(|e| (e.spelled.as_str(), &e.id))
-            .collect();
-        assert_eq!(endpoints, [("main", &main_tip), ("feat", &feat_tip)]);
-    }
-
-    #[test]
-    fn log_with_no_range_is_the_log_of_head() {
-        let (tmp, _base, _main_tip, _feat_tip) = diverged();
-
-        let listing = GitVcs.log(tmp.path(), None).unwrap();
-
-        assert_eq!(subjects(&listing.commits), ["feat-work", "base"]);
-        assert!(listing.endpoints.is_empty());
-    }
-
-    #[test]
-    fn log_names_the_endpoint_that_resolves_to_nothing_as_spelled() {
-        let (tmp, ..) = diverged();
-
-        match GitVcs.log(tmp.path(), Some("main..nosuch")) {
-            Err(VcsError::RevisionNotFound { rev, .. }) => assert_eq!(rev, "nosuch"),
-            other => panic!("expected RevisionNotFound, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn log_does_not_read_a_spelling_git_would_take_for_an_option() {
-        let (tmp, ..) = diverged();
-
-        for spelled in ["--all", "main..--all", "-1"] {
-            match GitVcs.log(tmp.path(), Some(spelled)) {
-                Err(VcsError::RevisionNotFound { rev, .. }) => {
-                    assert!(spelled.contains(&rev), "{spelled}: {rev}");
-                }
-                other => panic!("{spelled}: expected RevisionNotFound, got {other:?}"),
-            }
-        }
-    }
-
-    #[test]
-    fn log_does_not_read_a_file_named_like_the_endpoint_as_a_revision() {
-        let (tmp, ..) = diverged();
-        std::fs::write(tmp.path().join("nosuch"), "a file").unwrap();
-
-        assert!(matches!(
-            GitVcs.log(tmp.path(), Some("nosuch")),
-            Err(VcsError::RevisionNotFound { .. })
-        ));
-    }
-
-    #[test]
-    fn commits_beyond_excludes_what_the_base_already_has() {
-        let (tmp, _base, main_tip, feat_tip) = diverged();
-        let main = GitVcs.resolve_revision(tmp.path(), "main").unwrap();
-        let feat = GitVcs.resolve_revision(tmp.path(), "feat").unwrap();
-
-        let beyond = GitVcs.commits_beyond(tmp.path(), &feat, &main).unwrap();
-
-        assert_eq!(subjects(&beyond), ["feat-work"]);
-        assert_eq!(beyond[0].id, feat_tip);
-        assert_ne!(beyond[0].id, main_tip);
-    }
-
     #[test]
     fn diff_beyond_starts_at_the_merge_base_not_at_the_base() {
-        let (tmp, base, _main_tip, _feat_tip) = diverged();
-        let main = GitVcs.resolve_revision(tmp.path(), "main").unwrap();
+        let (tmp, base, main_tip, _feat_tip) = diverged();
+        let main = ResolvedRevisionId::from(main_tip);
 
         let beyond = GitVcs.diff_beyond(tmp.path(), &main).unwrap();
 
@@ -10586,7 +9960,7 @@ mod remote_role_tests {
     //! new branch is taken from, and what a branch takes in from.
 
     use super::*;
-    use crate::vcs::{Relation, VcsErrorKind};
+    use crate::vcs::VcsErrorKind;
 
     fn git(dir: &Path, args: &[&str]) -> String {
         let out = git_command()
@@ -10959,23 +10333,6 @@ mod remote_role_tests {
     }
 
     #[test]
-    fn relation_is_by_ancestry() {
-        let repo = repo();
-        let base = GitVcs.head_revision(repo.path()).unwrap();
-        let tip = commit(repo.path(), "two");
-        git(repo.path(), &["switch", "-c", "side", base.id().as_str()]);
-        let side = commit(repo.path(), "three");
-
-        let relate = |a: &ResolvedRevisionId, b: &ResolvedRevisionId| {
-            GitVcs.relation(repo.path(), a, b).unwrap()
-        };
-        assert_eq!(relate(&tip, &tip), Relation::Even);
-        assert_eq!(relate(&tip, &base), Relation::Ahead);
-        assert_eq!(relate(&base, &tip), Relation::Behind);
-        assert_eq!(relate(&tip, &side), Relation::Diverged);
-    }
-
-    #[test]
     fn unpushed_commits_are_those_no_remote_tracking_branch_reaches() {
         let (_tmp, repo, _bare) = tracking("fork");
         git(&repo, &["switch", "-c", "feature"]);
@@ -11113,22 +10470,24 @@ mod wording_tests {
         ResolvedRevisionId::from_canonical(CommitId::parse(ABSENT_COMMIT).unwrap(), None)
     }
 
-    fn is_not_found(result: &Result<impl std::fmt::Debug, VcsError>) -> bool {
-        matches!(result, Err(VcsError::RevisionNotFound { .. }))
-    }
-
     fn a_file_is_read_and_its_absence_told_from_a_failure() {
         let (_tmp, repo) = repo();
         let head = at(&repo, "HEAD");
+        let store = GitVcs.open_store(&repo).unwrap();
+        let history = store.history();
 
-        let read = GitVcs.read_file_at_revision(&repo, &head, Path::new("f"));
-        assert_eq!(read.unwrap(), "content\n");
+        assert_eq!(
+            history.text(head.id(), "f").unwrap().as_deref(),
+            Some("content\n")
+        );
+        assert_eq!(history.file(head.id(), "missing").unwrap(), None);
 
-        let no_path = GitVcs.read_file_at_revision(&repo, &head, Path::new("missing"));
-        assert!(is_not_found(&no_path), "{no_path:?}");
-
-        let no_revision = GitVcs.read_file_at_revision(&repo, &absent_commit(), Path::new("f"));
-        assert!(is_not_found(&no_revision), "{no_revision:?}");
+        let no_revision = history.file(absent_commit().id(), "f");
+        assert!(
+            matches!(no_revision, Err(VcsError::NotInStore { .. })),
+            "{no_revision:?}"
+        );
+        drop(store);
 
         let blob = git(&repo, &["rev-parse", "HEAD:f"]);
         let loose = repo
@@ -11137,9 +10496,14 @@ mod wording_tests {
             .join(&blob[..2])
             .join(&blob[2..]);
         std::fs::remove_file(loose).unwrap();
-        let lost = GitVcs.read_file_at_revision(&repo, &head, Path::new("f"));
+        let lost = GitVcs
+            .open_store(&repo)
+            .unwrap()
+            .history()
+            .file(head.id(), "f")
+            .map(|_| ());
         assert!(
-            matches!(lost, Err(VcsError::CommandFailed { .. })),
+            matches!(&lost, Err(VcsError::NotInStore { id, .. }) if *id == blob),
             "a blob the store lost is a failure, not an absence: {lost:?}"
         );
     }
@@ -11150,41 +10514,22 @@ mod wording_tests {
         git(&repo, &["commit", "-q", "--allow-empty", "-m", "two"]);
         git(&repo, &["tag", "same", &head]);
         git(&repo, &["branch", "same", "HEAD"]);
+        let checkout = GitVcs.open(&repo).unwrap();
 
-        let ambiguous = GitVcs.resolve_revision(&repo, "same").unwrap();
-        assert_eq!(
-            ambiguous.id().as_str(),
-            head,
-            "git reads a tag before a branch"
+        let ambiguous = checkout.resolve(&crate::vcs::Spelled::by_operator("same"));
+        assert!(
+            matches!(ambiguous, Err(VcsError::AmbiguousRevision { .. })),
+            "a tag and a branch naming different commits are two meanings: {ambiguous:?}"
         );
 
-        let missing = GitVcs.resolve_revision(&repo, "no-such-revision");
-        assert!(is_not_found(&missing), "{missing:?}");
+        let missing = checkout.resolve(&crate::vcs::Spelled::by_operator("no-such-revision"));
+        assert!(matches!(missing, Ok(None)), "{missing:?}");
 
         let elsewhere = not_a_repo();
-        let failed = GitVcs.resolve_revision(elsewhere.path(), "HEAD");
-        assert!(
-            matches!(failed, Err(VcsError::CommandFailed { .. })),
-            "{failed:?}"
-        );
-    }
-
-    fn a_range_endpoint_resolves_or_is_not_found_or_fails() {
-        let (_tmp, repo) = repo();
-        git(&repo, &["commit", "-q", "--allow-empty", "-m", "two"]);
-
-        let listed = GitVcs.log(&repo, Some("HEAD~1..HEAD")).unwrap();
-        assert_eq!(listed.commits.len(), 1);
-
-        let missing = GitVcs.log(&repo, Some("no-such-revision..HEAD"));
-        assert!(is_not_found(&missing), "{missing:?}");
-
-        let elsewhere = not_a_repo();
-        let failed = GitVcs.log(elsewhere.path(), Some("HEAD~1..HEAD"));
-        assert!(
-            matches!(failed, Err(VcsError::CommandFailed { .. })),
-            "{failed:?}"
-        );
+        assert!(matches!(
+            GitVcs.open(elsewhere.path()),
+            Err(VcsError::NotARepo(_))
+        ));
     }
 
     fn head_is_a_commit_or_unborn_or_a_failure() {
@@ -11254,25 +10599,18 @@ mod wording_tests {
         ))
         .unwrap();
 
+        let store = GitVcs.open_store(&repo).unwrap();
+        let history = store.history();
         assert_eq!(
-            GitVcs::merge_base_list(&repo, &base, &base).unwrap(),
+            history.merge_bases(&base, &base).unwrap(),
             vec![base.clone()]
         );
-        assert!(GitVcs::merge_base_list(&repo, &base, &unrelated)
-            .unwrap()
-            .is_empty());
+        assert!(history.merge_bases(&base, &unrelated).unwrap().is_empty());
         let absent = CommitId::parse(ABSENT_COMMIT).unwrap();
-        assert!(GitVcs::merge_base_list(&repo, &base, &absent).is_err());
-
-        assert_eq!(
-            GitVcs::merge_base_of_merge(&repo, &base, std::slice::from_ref(&base)).unwrap(),
-            Some(base.clone())
-        );
-        assert_eq!(
-            GitVcs::merge_base_of_merge(&repo, &base, std::slice::from_ref(&unrelated)).unwrap(),
-            None
-        );
-        assert!(GitVcs::merge_base_of_merge(&repo, &base, &[absent]).is_err());
+        assert!(matches!(
+            history.merge_bases(&base, &absent),
+            Err(VcsError::NotInStore { .. })
+        ));
     }
 
     /// A bare `origin`, a clone of it publishing records, and a second clone
@@ -11563,7 +10901,6 @@ mod wording_tests {
     in_both_languages!(
         a_file_is_read_and_its_absence_told_from_a_failure,
         a_revision_resolves_or_is_not_found_or_fails,
-        a_range_endpoint_resolves_or_is_not_found_or_fails,
         head_is_a_commit_or_unborn_or_a_failure,
         a_config_key_is_set_or_unset_or_unreadable,
         commits_share_a_base_or_none_or_the_question_fails,

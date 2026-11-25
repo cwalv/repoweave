@@ -2,7 +2,7 @@
 //!
 //! A handle remembers paths, never anything read through them.
 
-use super::{ToolReadiness, VcsError};
+use super::{CommitId, History, Spelled, ToolReadiness, VcsError};
 use crate::path_spelling::CanonicalPath;
 use std::path::Path;
 use std::sync::Arc;
@@ -56,6 +56,8 @@ pub trait StoreOps: Send + Sync + std::fmt::Debug {
     /// The directory of the checkout the store lives in, `None` for a store
     /// with no checkout of its own.
     fn home(&self) -> Result<Option<&Path>, VcsError>;
+
+    fn history(&self) -> &dyn History;
 }
 
 /// One working copy of a store.
@@ -70,7 +72,27 @@ pub trait CheckoutOps: Send + Sync + std::fmt::Debug {
     /// Refuses [`VcsError::Replaced`] when the checkout's pointer to it no
     /// longer names the directory it named at open: core reopens.
     fn private_dir(&self) -> Result<&Path, VcsError>;
+
+    /// The commit `spelled` names as read from this checkout, `None` where it
+    /// names none.
+    ///
+    /// Refuses [`VcsError::AmbiguousRevision`] where the spelling names
+    /// different commits by different meanings, naming each.
+    fn resolve(&self, spelled: &Spelled) -> Result<Option<CommitId>, VcsError>;
 }
 
 pub type Store = Arc<dyn StoreOps>;
 pub type Checkout = Arc<dyn CheckoutOps>;
+
+impl dyn CheckoutOps + '_ {
+    /// [`StoreOps::resolve`], keeping the spelling to show where it differs
+    /// from the id.
+    pub fn resolve_spelled(
+        &self,
+        spelled: &Spelled,
+    ) -> Result<Option<super::ResolvedRevisionId>, VcsError> {
+        Ok(self
+            .resolve(spelled)?
+            .map(|id| super::ResolvedRevisionId::from_canonical(id, Some(spelled.to_string()))))
+    }
+}

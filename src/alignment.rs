@@ -46,7 +46,11 @@ impl Departure {
         destination: &ResolvedRevisionId,
     ) -> anyhow::Result<Self> {
         let head = vcs.head_revision(dir)?;
-        if !vcs.is_ancestor(dir, &head, destination)? {
+        if !vcs
+            .open_store(dir)?
+            .history()
+            .is_ancestor(head.id(), destination.id())?
+        {
             vcs.backup_unpreserved_head(dir)?;
         }
         Ok(Self(()))
@@ -489,11 +493,11 @@ pub fn pin_of(
     let Some(entry) = lock.and_then(|lock| lock.get_entry(path)) else {
         return Ok(Pin::None);
     };
-    match vcs.resolve_revision(dir, entry.version.as_str()) {
-        Ok(at) => Ok(Pin::At(at)),
-        Err(crate::vcs::VcsError::RevisionNotFound { .. }) => Ok(Pin::Unreachable),
-        Err(e) => Err(e),
-    }
+    let spelled = crate::vcs::Spelled::in_lock(entry.version.as_str());
+    Ok(match vcs.open(dir)?.resolve_spelled(&spelled)? {
+        Some(at) => Pin::At(at),
+        None => Pin::Unreachable,
+    })
 }
 
 /// What finding a member's expected branch `E` made of the refs.
@@ -652,7 +656,10 @@ fn reaches(
     pin: &ResolvedRevisionId,
     tip: &ResolvedRevisionId,
 ) -> anyhow::Result<bool> {
-    Ok(vcs.is_ancestor(dir, pin, tip)?)
+    Ok(vcs
+        .open_store(dir)?
+        .history()
+        .is_ancestor(pin.id(), tip.id())?)
 }
 
 fn checked_out_elsewhere(m: &Member<'_>, branch: &RawRefName) -> anyhow::Result<Vec<PathBuf>> {
@@ -1061,7 +1068,18 @@ impl Aligner {
                     m.vcs.resolve_local_branch_tip(m.dir, &wanted)?,
                 ) {
                     let ids: Vec<_> = stray.iter().map(|c| c.id.clone()).collect();
-                    let copied = m.vcs.copied_into(m.dir, &ids, &wanted_tip)?;
+                    let copied: BTreeSet<_> = m
+                        .vcs
+                        .open_store(m.dir)?
+                        .history()
+                        .commits(&crate::vcs::Range {
+                            to: vec![wanted_tip.id().clone()],
+                            excluding: ids,
+                            ..crate::vcs::Range::default()
+                        })?
+                        .into_iter()
+                        .filter_map(|c| c.copied_from)
+                        .collect();
                     stray.retain(|c| !copied.contains(&c.id));
                 }
                 Off::OnBranch {
@@ -1320,7 +1338,11 @@ impl Aligner {
             return Ok(dirty);
         };
         let from = m.vcs.head_revision(m.dir)?;
-        let changed = m.vcs.changed_paths_between(m.dir, &from, &to)?;
+        let changed = m
+            .vcs
+            .open_store(m.dir)?
+            .history()
+            .changed_paths(from.id(), to.id())?;
         Ok(dirty
             .into_iter()
             .filter(|file| changed.contains(file))

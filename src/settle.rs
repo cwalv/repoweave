@@ -158,7 +158,10 @@ pub fn settle_moved(
             if *from == to {
                 None
             } else {
-                let changed = vcs.changed_paths_between(member, from, &to)?;
+                let changed = vcs
+                    .open_store(member)?
+                    .history()
+                    .changed_paths(from.id(), to.id())?;
                 crate::share::reshare(vcs, member, role, &changed, &crate::share::Filesystem)
                     .with_context(|| format!("failed to share files in {}", member.display()))?
             }

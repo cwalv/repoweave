@@ -3432,10 +3432,12 @@ pub(crate) fn fix_pre_schema_manifest(
             Manifest::FILE_NAME
         )));
     };
-    let committed = vcs
-        .head_revision(project_dir)
-        .ok()
-        .and_then(|head| vcs.read_file_at_revision(project_dir, &head, file).ok());
+    let committed = vcs.head_revision(project_dir).ok().and_then(|head| {
+        vcs.open_store(project_dir)
+            .and_then(|store| store.history().text(head.id(), Manifest::FILE_NAME))
+            .ok()
+            .flatten()
+    });
     let committed_rewritten = match committed {
         Some(text) => crate::manifest::rewrite_pre_schema_keys(&text)?,
         None => None,
@@ -4751,8 +4753,11 @@ fn url_on_default_branch(
             .map(|copy| copy.tip)
     })?;
     let text = vcs
-        .read_file_at_revision(&dir, &tip, Path::new(crate::manifest::Manifest::FILE_NAME))
-        .ok()?;
+        .open_store(&dir)
+        .ok()?
+        .history()
+        .text(tip.id(), crate::manifest::Manifest::FILE_NAME)
+        .ok()??;
     let manifest = crate::manifest::Manifest::from_other_commit(&text).ok()?;
     manifest.get_entry(repo_path).map(|entry| entry.url.clone())
 }
@@ -5953,12 +5958,13 @@ fn scan_member_gaps(
                 None => continue,
             };
             let local = canonical_is_repo
-                && (revision
-                    .as_ref()
-                    .is_some_and(|rev| vcs.resolve_revision(&canonical, rev).is_ok())
-                    || vcs
-                        .resolve_local_branch_tip(&canonical, &branch)
-                        .is_ok_and(|tip| tip.is_some())
+                && (revision.as_ref().is_some_and(|rev| {
+                    vcs.open(&canonical)
+                        .and_then(|s| s.resolve(&crate::vcs::Spelled::in_lock(rev.as_str())))
+                        .is_ok_and(|c| c.is_some())
+                }) || vcs
+                    .resolve_local_branch_tip(&canonical, &branch)
+                    .is_ok_and(|tip| tip.is_some())
                     || (slot == GapSlot::DanglingLink
                         && vcs
                             .registration(&canonical, &slot_path)
@@ -9353,12 +9359,9 @@ fn kept_edits_lines(
     let paths = CommitId::parse(tip)
         .ok()
         .and_then(|tip| {
-            vcs.changed_paths_between(
-                dir,
-                &crate::vcs::ResolvedRevisionId::from(base.clone()),
-                &crate::vcs::ResolvedRevisionId::from(tip),
-            )
-            .ok()
+            vcs.open_store(dir)
+                .and_then(|store| store.history().changed_paths(base, &tip))
+                .ok()
         })
         .unwrap_or_else(|| held.to_vec());
     let spelled = |action| {

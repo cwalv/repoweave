@@ -624,7 +624,7 @@ mod tests {
         let annotations: Vec<crate::vcs::Annotation> = values
             .iter()
             .map(|value| crate::vcs::Annotation {
-                key: "Rwv-Repin",
+                key: "Rwv-Repin".into(),
                 value: (*value).to_owned(),
             })
             .collect();

@@ -1191,10 +1191,19 @@ pub(crate) fn materialize_member(
         );
     }
 
+    let resolve_start = || -> anyhow::Result<ResolvedRevisionId> {
+        vcs.open(&canonical)?
+            .resolve_spelled(&crate::vcs::Spelled::in_lock(start))?
+            .ok_or_else(|| {
+                anyhow::Error::from(VcsError::RevisionNotFound {
+                    repo: canonical.clone(),
+                    rev: start.to_owned(),
+                })
+            })
+            .with_context(|| format!("failed to resolve {start} in canonical clone"))
+    };
     if !in_place && matches!(role, Role::Dependency | Role::Reference) {
-        let at = vcs
-            .resolve_revision(&canonical, start)
-            .with_context(|| format!("failed to resolve {start} in canonical clone"))?;
+        let at = resolve_start()?;
         let files =
             crate::share::create_detached_populated(vcs, &canonical, &dest, &at, role, &Filesystem)
                 .with_context(|| format!("cannot materialize {repo_path}"))?;
@@ -1216,11 +1225,7 @@ pub(crate) fn materialize_member(
     };
     let (at, relink) = match surviving {
         Some(tip) => (tip, Relink::Attached),
-        None => (
-            vcs.resolve_revision(&canonical, start)
-                .with_context(|| format!("failed to resolve {start} in canonical clone"))?,
-            Relink::Created,
-        ),
+        None => (resolve_start()?, Relink::Created),
     };
     let files = if in_place {
         attach_in_place(vcs, &canonical, &dest, &branch, &at, relink)
@@ -1488,13 +1493,12 @@ fn refuse_unless_replaceable(
         }
     }
 
-    let at = match vcs.resolve_revision(standalone, "HEAD") {
-        Ok(at) => Some(at),
-        Err(VcsError::RevisionNotFound { .. }) => {
+    let at = match vcs.head_attachment(standalone)? {
+        crate::vcs::HeadAttachment::Unborn(_) => {
             reasons.push("its HEAD names no commit to create the worktree at.".to_owned());
             None
         }
-        Err(e) => return Err(e.into()),
+        _ => Some(vcs.head_revision(standalone)?),
     };
 
     match at {
@@ -1640,7 +1644,9 @@ fn pinned_start(
     repo_path: &RepoPath,
 ) -> anyhow::Result<ResolvedRevisionId> {
     if let Some(entry) = lock.as_ref().and_then(|lock| lock.get_entry(repo_path)) {
-        if let Ok(at) = vcs.resolve_revision(repo, entry.version.as_str()) {
+        if let Ok(Some(at)) = vcs.open(repo).and_then(|checkout| {
+            checkout.resolve_spelled(&crate::vcs::Spelled::in_lock(entry.version.as_str()))
+        }) {
             return Ok(at);
         }
     }
@@ -1873,7 +1879,10 @@ fn judge_intent(
             }
         }
         BranchChoice::Detach(rev) => {
-            let Ok(start) = vcs.resolve_revision(source_project, rev) else {
+            let Some(start) = vcs
+                .open(source_project)?
+                .resolve_spelled(&crate::vcs::Spelled::by_operator(rev.as_str()))?
+            else {
                 report.add(crate::switch::no_such_branch(
                     vcs,
                     project,
@@ -2856,7 +2865,13 @@ fn spelling_differences(
         BranchChoice::New(text) | BranchChoice::Open(text) => Some(text.clone()),
         BranchChoice::Detach(rev) => {
             let head = vcs.head_revision(seat_project)?;
-            let wanted = vcs.resolve_revision(&source_project, rev).ok();
+            let wanted = vcs
+                .open(&source_project)
+                .and_then(|checkout| {
+                    checkout.resolve_spelled(&crate::vcs::Spelled::by_operator(rev.as_str()))
+                })
+                .ok()
+                .flatten();
             if on.is_some() || wanted.as_ref() != Some(&head) {
                 differing.push(format!("it is not a detached workspace at {rev}"));
             }
@@ -2901,10 +2916,13 @@ fn spelling_differences(
     if let Some(at) = request.at {
         let seat_head = vcs.head_revision(seat_project)?;
         let reaches = vcs
-            .resolve_revision(&source_project, at)
+            .open(&source_project)
+            .and_then(|checkout| checkout.resolve(&crate::vcs::Spelled::by_operator(at)))
             .ok()
+            .flatten()
             .is_some_and(|at| {
-                vcs.is_ancestor(seat_project, &at, &seat_head)
+                vcs.open_store(seat_project)
+                    .and_then(|store| store.history().is_ancestor(&at, seat_head.id()))
                     .unwrap_or(false)
             });
         if !reaches {

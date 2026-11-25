@@ -2476,8 +2476,11 @@ impl LockFile {
                 continue;
             }
             let vcs = crate::vcs::vcs_for(vcs_type);
-            match vcs.resolve_revision(&repo_abs, version.as_str()) {
-                Ok(resolved_rev) => {
+            let found = vcs.open(&repo_abs).and_then(|checkout| {
+                checkout.resolve_spelled(&crate::vcs::Spelled::in_lock(version.as_str()))
+            });
+            match found {
+                Ok(Some(resolved_rev)) => {
                     resolved.insert(
                         repo_path,
                         ResolvedLockEntry {
@@ -2487,7 +2490,7 @@ impl LockFile {
                         },
                     );
                 }
-                Err(_) => failures.push((repo_path, version, vcs_type)),
+                Ok(None) | Err(_) => failures.push((repo_path, version, vcs_type)),
             }
         }
         (

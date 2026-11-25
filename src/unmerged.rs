@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use crate::lock_merge::{Held, Reach};
 use crate::manifest::{LockFile, Manifest, RepoPath};
-use crate::vcs::{CommitId, RangeCommit, ResolvedRevisionId, Vcs};
+use crate::vcs::{CommitId, RangeCommit, Vcs};
 
 /// A member checkout the analysis asks about ancestry in.
 pub(crate) struct Member<'a> {
@@ -70,12 +70,11 @@ impl Reader<'_> {
 /// holds, a pin by name as the commit `members` resolves it to; a file that
 /// is absent or does not parse holds nothing.
 pub(crate) fn held_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId, members: &dyn Reach) -> Held {
-    let at = ResolvedRevisionId::from(commit.clone());
+    let store = vcs.open_store(dir).ok();
+    let text = |path: &str| store.as_ref()?.history().text(commit, path).ok()?;
     let mut held = Held::default();
-    if let Some(lock) = vcs
-        .read_file_at_revision(dir, &at, Path::new(LockFile::FILE_NAME))
-        .ok()
-        .and_then(|text| LockFile::from_json_str(&text).ok())
+    if let Some(lock) =
+        text(LockFile::FILE_NAME).and_then(|text| LockFile::from_json_str(&text).ok())
     {
         for (path, entry) in lock.iter_entries() {
             let pin = entry
@@ -87,10 +86,8 @@ pub(crate) fn held_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId, members: &dy
             }
         }
     }
-    if let Some(manifest) = vcs
-        .read_file_at_revision(dir, &at, Path::new(Manifest::FILE_NAME))
-        .ok()
-        .and_then(|text| Manifest::from_toml_str(&text).ok())
+    if let Some(manifest) =
+        text(Manifest::FILE_NAME).and_then(|text| Manifest::from_toml_str(&text).ok())
     {
         for (path, entry) in manifest.iter_entries() {
             held.declared.insert(
@@ -109,29 +106,24 @@ impl<'a> Reach for &'a [Member<'a>] {
 
     fn named(&self, member: &RepoPath, name: &str) -> Option<CommitId> {
         let member = self.iter().find(|m| m.path == member)?;
-        Some(
-            member
-                .vcs
-                .resolve_revision(&member.dir, name)
-                .ok()?
-                .id()
-                .clone(),
-        )
+        member
+            .vcs
+            .open(&member.dir)
+            .ok()?
+            .resolve(&crate::vcs::Spelled::in_lock(name))
+            .ok()?
     }
 }
 
 /// Whether `ancestor` reaches `of`; `None` unless the clone holds both, since
 /// ancestry asked of a commit the clone lacks answers `false`.
 fn reaches(member: &Member<'_>, ancestor: &CommitId, of: &CommitId) -> Option<bool> {
-    let held = |commit: &CommitId| {
-        member
-            .vcs
-            .resolve_revision(&member.dir, commit.as_str())
-            .ok()
-    };
     member
         .vcs
-        .is_ancestor(&member.dir, &held(ancestor)?, &held(of)?)
+        .open_store(&member.dir)
+        .ok()?
+        .history()
+        .is_ancestor(ancestor, of)
         .ok()
 }
 
@@ -159,7 +151,9 @@ pub(crate) fn analyze(
         };
         for other in others {
             let base = project_vcs
-                .merge_bases(project_dir, first, other)?
+                .open_store(project_dir)?
+                .history()
+                .merge_bases(first, other)?
                 .into_iter()
                 .next();
             let base_held = base.as_ref().map(|base| reader.held(base).clone());
