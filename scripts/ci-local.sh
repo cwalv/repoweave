@@ -297,16 +297,19 @@ cross_check() {
 # outer TMPDIR, makes that the one it inherits; one already running is left
 # alone. The server serves every seat on the host, so it starts in a session of
 # its own with its cwd at `/`: stopping this gate by its process group then
-# leaves it running. Where no setsid exists it starts as it would otherwise.
+# leaves it running. It never exits when idle: a server that did would be
+# replaced by the first compile of a later run, under that run's TMPDIR, and
+# every compile after that run ended would fail. Each stage starts it again, a
+# no-op while one runs. Where no setsid exists it starts as it would otherwise.
 start_compiler_cache_server() {
     case "${RUSTC_WRAPPER:-}" in
         sccache | */sccache)
             if command -v setsid >/dev/null 2>&1; then
-                (cd / && setsid "$RUSTC_WRAPPER" --start-server >/dev/null 2>&1 </dev/null) || true
+                (cd / && export SCCACHE_IDLE_TIMEOUT=0 && setsid "$RUSTC_WRAPPER" --start-server >/dev/null 2>&1 </dev/null) || true
             elif command -v perl >/dev/null 2>&1; then
-                (cd / && perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' "$RUSTC_WRAPPER" --start-server >/dev/null 2>&1 </dev/null) || true
+                (cd / && export SCCACHE_IDLE_TIMEOUT=0 && perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' "$RUSTC_WRAPPER" --start-server >/dev/null 2>&1 </dev/null) || true
             else
-                (cd / && "$RUSTC_WRAPPER" --start-server >/dev/null 2>&1 </dev/null) || true
+                (cd / && export SCCACHE_IDLE_TIMEOUT=0 && "$RUSTC_WRAPPER" --start-server >/dev/null 2>&1 </dev/null) || true
             fi
             ;;
     esac

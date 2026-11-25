@@ -1172,7 +1172,7 @@ fn a_compiler_cache_server_starts_in_its_own_session_away_from_the_gate() {
     let stub = stub_bin_dir();
     common::write_executable(
         &stub.path().join("sccache"),
-        "#!/bin/sh\nprintf '%s %s %s\\n' \"$$\" \"$(ps -o sid= -p $$ | tr -d ' ')\" \"$(pwd)\" >> \"$CI_LOCAL_TEST_SERVER_LOG\"\n",
+        "#!/bin/sh\nprintf '%s %s %s %s\\n' \"$$\" \"$(ps -o sid= -p $$ | tr -d ' ')\" \"$(pwd)\" \"${SCCACHE_IDLE_TIMEOUT:-unset}\" >> \"$CI_LOCAL_TEST_SERVER_LOG\"\n",
     );
     let out = run_ci_local(
         fixture.path(),
@@ -1187,9 +1187,13 @@ fn a_compiler_cache_server_starts_in_its_own_session_away_from_the_gate() {
     assert!(out.status.success(), "{}", stderr_of(&out));
     let logged = std::fs::read_to_string(&log).unwrap_or_default();
     let fields: Vec<&str> = logged.split_whitespace().collect();
-    assert_eq!(fields.len(), 3, "one start expected, saw {logged:?}");
+    assert_eq!(fields.len(), 4, "one start expected, saw {logged:?}");
     assert_eq!(fields[0], fields[1], "the server must lead its own session");
     assert_eq!(fields[2], "/", "the server must start with cwd at /");
+    assert_eq!(
+        fields[3], "0",
+        "the server must never exit when idle, or a later run's compile replaces it"
+    );
 }
 
 const FLOOR_HEADER: &str =
