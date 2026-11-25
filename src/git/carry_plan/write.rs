@@ -2032,3 +2032,84 @@ mod tests {
         assert_eq!(fx.read("f1"), "A\nb\nc\nd\nE\n");
     }
 }
+
+#[cfg(test)]
+mod model_link {
+    use super::{Phase, Stop};
+    use rwv_model::carry as model;
+
+    fn model_phase(p: &Phase) -> model::Phase {
+        match p {
+            Phase::Planned => model::Phase::Planned,
+            Phase::Writing { .. } => model::Phase::Writing,
+            Phase::Written => model::Phase::Written,
+            Phase::Attaching => model::Phase::Attaching,
+            Phase::MovingOn { .. } => model::Phase::MovingOn,
+            Phase::PuttingBack => model::Phase::PuttingBack,
+        }
+    }
+
+    fn code_phase(p: model::Phase) -> Phase {
+        match p {
+            model::Phase::Planned => Phase::Planned,
+            model::Phase::Writing => Phase::Writing {
+                written: 0,
+                planned: 0,
+            },
+            model::Phase::Written => Phase::Written,
+            model::Phase::Attaching => Phase::Attaching,
+            model::Phase::MovingOn => Phase::MovingOn {
+                stands: String::new(),
+                to: String::new(),
+            },
+            model::Phase::PuttingBack => Phase::PuttingBack,
+        }
+    }
+
+    fn model_stop(s: &Stop) -> model::Stop {
+        match s {
+            Stop::Done => model::Stop::Done,
+            Stop::ConflictsBeforeMovingOn { .. } => model::Stop::ConflictsBeforeMovingOn,
+            Stop::BranchGone => model::Stop::BranchGone,
+            Stop::BranchElsewhere { .. } => model::Stop::BranchElsewhere,
+            Stop::SetBack => model::Stop::SetBack,
+        }
+    }
+
+    fn code_stop(s: model::Stop) -> Stop {
+        match s {
+            model::Stop::Done => Stop::Done,
+            model::Stop::ConflictsBeforeMovingOn => {
+                Stop::ConflictsBeforeMovingOn { to: String::new() }
+            }
+            model::Stop::BranchGone => Stop::BranchGone,
+            model::Stop::BranchElsewhere => Stop::BranchElsewhere {
+                dir: Default::default(),
+            },
+            model::Stop::SetBack => Stop::SetBack,
+        }
+    }
+
+    #[test]
+    fn the_carrys_phases_and_stops_map_one_to_one_onto_the_models() {
+        for p in [
+            model::Phase::Planned,
+            model::Phase::Writing,
+            model::Phase::Written,
+            model::Phase::Attaching,
+            model::Phase::MovingOn,
+            model::Phase::PuttingBack,
+        ] {
+            assert_eq!(model_phase(&code_phase(p)), p);
+        }
+        for s in [
+            model::Stop::Done,
+            model::Stop::ConflictsBeforeMovingOn,
+            model::Stop::BranchGone,
+            model::Stop::BranchElsewhere,
+            model::Stop::SetBack,
+        ] {
+            assert_eq!(model_stop(&code_stop(s)), s);
+        }
+    }
+}
