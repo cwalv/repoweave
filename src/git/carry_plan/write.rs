@@ -1633,6 +1633,7 @@ mod tests {
         record: Option<Record>,
         recovering: bool,
         kill_at: Option<&'static str>,
+        kill_at_record: bool,
         on_attaching: Option<Box<dyn FnMut()>>,
     }
 
@@ -1679,6 +1680,9 @@ mod tests {
             Ok(())
         }
         fn record(&mut self, record: &Record) -> Result<(), VcsError> {
+            if self.kill_at_record {
+                return Err(killed());
+            }
             self.record = Some(record.clone());
             Ok(())
         }
@@ -2030,6 +2034,194 @@ mod tests {
         .unwrap();
         assert!(matches!(ended, Ended::Done(_)), "{ended:?}");
         assert_eq!(fx.read("f1"), "A\nb\nc\nd\nE\n");
+    }
+
+    fn move_again(primary: &Path, tmp: &Path, path: &str, text: &str) {
+        let other = tmp.join(format!("again{}", rand_suffix()));
+        let tip = git(primary, &["rev-parse", "B"]);
+        git(
+            primary,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "--detach",
+                other.to_str().unwrap(),
+                &tip,
+            ],
+        );
+        std::fs::write(other.join(path), text).unwrap();
+        git(&other, &["commit", "-qam", "again"]);
+        let n2 = git(&other, &["rev-parse", "HEAD"]);
+        git(primary, &["update-ref", "refs/heads/B", &n2]);
+    }
+
+    #[test]
+    fn conflicts_standing_when_the_branch_moves_again_stop_before_moving_on_and_resume_moves_on() {
+        let fx = fixture();
+        let n = fx.move_branch("f1", Some("A\nb\nc\nd\ne\n"));
+        fx.write("f1", "MINE\nb\nc\nd\ne\n");
+        let (primary, tmp) = (fx.primary.clone(), fx._tmp.path().to_path_buf());
+        let mut once = false;
+        let mut frame = TestFrame {
+            on_attaching: Some(Box::new(move || {
+                if !once {
+                    once = true;
+                    move_again(&primary, &tmp, "f2", "TWO\n");
+                }
+            })),
+            ..TestFrame::default()
+        };
+        let ended = carry(&mut frame, &fx.c, fx.start()).unwrap();
+        assert!(
+            matches!(
+                &ended,
+                Ended::Stopped {
+                    stop: Stop::ConflictsBeforeMovingOn { .. },
+                    ..
+                }
+            ),
+            "{ended:?}"
+        );
+        assert_eq!(fx.head(), n.as_str());
+        fx.write("f1", "resolved\nb\nc\nd\ne\n");
+        git(&fx.c, &["add", "f1"]);
+        let mut again = TestFrame::default();
+        let ended = resume(&mut again, &fx.c, frame.record.unwrap()).unwrap();
+        let Ended::Done(carried) = ended else {
+            panic!("{ended:?}")
+        };
+        assert_eq!(carried.len(), 2);
+        assert_eq!(fx.head(), "refs/heads/B");
+        assert_eq!(fx.read("f2"), "TWO\n");
+        assert_eq!(fx.read("f1"), "resolved\nb\nc\nd\ne\n");
+    }
+
+    #[test]
+    fn a_branch_another_checkout_takes_before_the_attach_stops_naming_it() {
+        let fx = fixture();
+        fx.move_branch("f1", Some("A\nb\nc\nd\ne\n"));
+        fx.write("f1", "a\nb\nc\nd\nE\n");
+        let primary = fx.primary.clone();
+        let mut frame = TestFrame {
+            on_attaching: Some(Box::new(move || {
+                git(&primary, &["switch", "-q", "B"]);
+            })),
+            ..TestFrame::default()
+        };
+        let ended = carry(&mut frame, &fx.c, fx.start()).unwrap();
+        let Ended::Stopped {
+            stop: Stop::BranchElsewhere { dir },
+            ..
+        } = ended
+        else {
+            panic!("{ended:?}")
+        };
+        assert!(super::super::same_dir(&dir, &fx.primary), "{dir:?}");
+        assert_ne!(
+            fx.head(),
+            "refs/heads/B",
+            "two checkouts never stand on one branch"
+        );
+    }
+
+    #[test]
+    fn an_index_lock_standing_at_the_index_write_leaves_the_carry_interrupted_until_it_goes() {
+        let fx = fixture();
+        fx.move_branch("f1", Some("A\nb\nc\nd\ne\n"));
+        fx.write("f1", "a\nb\nc\nd\nE\n");
+        let lock = git_path(&fx.c, "index.lock").unwrap();
+        let planned = plan(&fx.c, "B", &fx.o).unwrap().unwrap();
+        let backup = keep_backup(&fx.c, &planned).unwrap().unwrap();
+        let mut marker = CarryIntent {
+            phase: Phase::Planned,
+            branch: "B".into(),
+            backup,
+            plan: planned.plan.id.as_str().into(),
+            finish_backup: None,
+        };
+        set_head(&fx.c, &fx.o, "test").unwrap();
+        let mut frame = TestFrame::default();
+        let scratch = CarryScratch::new(&fx.c, true).unwrap();
+        let before = classify(&fx.c, &planned.plan, &BTreeSet::new()).unwrap();
+        write_files(&mut frame, &fx.c, &scratch, &planned.plan, &before, false)
+            .unwrap()
+            .unwrap();
+        marker.phase = Phase::Writing {
+            written: 1,
+            planned: 1,
+        };
+        std::fs::write(&lock, "").unwrap();
+        let mut frame = TestFrame {
+            recovering: true,
+            ..TestFrame::default()
+        };
+        let finished = finish(&mut frame, &fx.c, marker.clone(), None).unwrap();
+        assert_eq!(finished, Finished::Ended(Ended::Busy));
+        assert!(
+            lock.exists(),
+            "the VCS's own mark is the operator's to remove"
+        );
+        std::fs::remove_file(&lock).unwrap();
+        let mut frame = TestFrame {
+            recovering: true,
+            ..TestFrame::default()
+        };
+        let finished = finish(&mut frame, &fx.c, marker, None).unwrap();
+        assert!(
+            matches!(finished, Finished::Ended(Ended::Done(_))),
+            "{finished:?}"
+        );
+        assert_eq!(fx.read("f1"), "A\nb\nc\nd\nE\n");
+    }
+
+    #[test]
+    fn a_kill_after_the_attach_is_finished_by_reading_its_own_attach_entry() {
+        let fx = fixture();
+        fx.move_branch("f1", Some("A\nb\nc\nd\ne\n"));
+        fx.write("f1", "a\nb\nc\nd\nE\n");
+        let mut frame = TestFrame {
+            kill_at_record: true,
+            ..TestFrame::default()
+        };
+        assert!(carry(&mut frame, &fx.c, fx.start()).is_err());
+        assert_eq!(fx.head(), "refs/heads/B");
+        let intent = frame.marker.clone().unwrap();
+        assert_eq!(intent.phase, Phase::Attaching);
+        let mut finishing = TestFrame {
+            recovering: true,
+            ..TestFrame::default()
+        };
+        let finished = finish(&mut finishing, &fx.c, intent, None).unwrap();
+        assert!(
+            matches!(finished, Finished::Ended(Ended::Done(_))),
+            "{finished:?}"
+        );
+        assert_eq!(finishing.record.unwrap().stop, Some(Stop::Done));
+    }
+
+    #[test]
+    fn a_staged_version_differing_from_a_conflicting_file_is_reported_kept_only_in_the_backup() {
+        let fx = fixture();
+        fx.move_branch("f1", Some("A\nb\nc\nd\ne\n"));
+        fx.write("f1", "STAGED\nb\nc\nd\ne\n");
+        git(&fx.c, &["add", "f1"]);
+        fx.write("f1", "WORKING\nb\nc\nd\ne\n");
+        let mut frame = TestFrame::default();
+        let Ended::Done(carried) = carry(&mut frame, &fx.c, fx.start()).unwrap() else {
+            panic!()
+        };
+        assert_eq!(
+            carried[0].kept_in_backup,
+            [Kept {
+                path: "f1".into(),
+                version: Version::NextCommit,
+                derived: false
+            }]
+        );
+        let k = format!("refs/rwv/backup/{}", carried[0].backup);
+        let staged = git(&fx.c, &["show", &format!("{k}^2:f1")]);
+        assert!(staged.starts_with("STAGED"), "{staged}");
     }
 }
 
