@@ -324,8 +324,10 @@ const RELEASE: &[&str] = &[
     "bracket bring-up --edits 1 --concurrent --mut-finish-overwrites --expect LOSS",
     "bracket advance --edits 1 --concurrent --mut-no-group-rule --expect RACE",
     "bracket advance --edits 1 --moves 1 --mut-recover-ignores-moved --expect WRONG-WRITE",
-    "seats --ops 4",
+    "seats --ops 8 --max-states 30000000",
     "seats --ops 2 --no-compare --expect WRONG-WRITE",
+    "seats --ops 4 --check-reduction",
+    "seats --ops 4 --no-compare --check-reduction",
 ];
 
 const SMOKE: &[&str] = &[
