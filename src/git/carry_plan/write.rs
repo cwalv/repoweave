@@ -1006,7 +1006,7 @@ fn write_files(
     let lingering: Vec<String> = plan
         .paths
         .iter()
-        .filter(|p| p.has_file && p.file_target.is_none() && exists_exact(checkout, &p.path))
+        .filter(|p| p.has_file && p.file_target.is_none() && file_stands(checkout, &p.path))
         .filter(|p| !standing.iter().any(|(path, _)| *path == p.path))
         .map(|p| p.path.clone())
         .collect();
@@ -1017,6 +1017,12 @@ fn write_files(
         }));
     }
     Ok(Ok(()))
+}
+
+/// Whether something other than a directory stands at `path` by exact
+/// name: a directory there is one a target needs for its own files.
+fn file_stands(checkout: &Path, path: &str) -> bool {
+    exists_exact(checkout, path) && !super::on_disk(checkout, path).is_dir()
 }
 
 /// Every planned file not at its input, as it stands now: hashed into the
