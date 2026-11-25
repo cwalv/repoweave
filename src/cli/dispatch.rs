@@ -2180,6 +2180,8 @@ mod tests {
         ("abort", &["abort"], false),
         ("backup list", &["backup", "list"], false),
         ("backup drop", &["backup", "drop", "r", "x"], false),
+        ("backup show", &["backup", "show", "r", "x"], false),
+        ("backup restore", &["backup", "restore", "r", "x"], false),
         ("backup prune", &["backup", "prune"], false),
         ("sync", &["sync"], true),
         ("land", &["land"], true),

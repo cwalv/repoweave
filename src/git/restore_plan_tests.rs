@@ -492,7 +492,17 @@ fn a_switch_back_here_keeps_the_ignored_file_it_overwrites() {
     let outcome = GitVcs.execute_checkout_restore(p, &key(), &plan).unwrap();
     assert_eq!(git(p, &["branch", "--show-current"]), "main", "{outcome:?}");
     assert!(
-        !git(p, &["log", "--all", "--format=%H", "-Smine"]).is_empty(),
+        !git(
+            p,
+            &[
+                "log",
+                "--all",
+                "--diff-merges=first-parent",
+                "--format=%H",
+                "-Smine"
+            ]
+        )
+        .is_empty(),
         "the ignored file's content is kept as a backup: {outcome:?}"
     );
 }
@@ -766,7 +776,17 @@ fn edits_that_collide_with_the_switch_back_are_kept_and_it_runs() {
         .unwrap();
     assert_eq!(git(p.path(), &["branch", "--show-current"]), "main");
     assert!(
-        !git(p.path(), &["log", "--all", "--format=%H", "-Smine"]).is_empty(),
+        !git(
+            p.path(),
+            &[
+                "log",
+                "--all",
+                "--diff-merges=first-parent",
+                "--format=%H",
+                "-Smine"
+            ]
+        )
+        .is_empty(),
         "the edit is kept as a backup: {outcome:?}"
     );
 }

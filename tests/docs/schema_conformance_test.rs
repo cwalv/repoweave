@@ -389,6 +389,18 @@ fn backup_corpus() -> Vec<(&'static str, Value)> {
                             backup("proj--old/dddddddddddd", 'd', None, true),
                             backup("proj--anon/aborted", '1', Some(BackupMark::Aborted), false),
                             backup(
+                                "main/set-aside-ffffffffffff",
+                                'f',
+                                Some(BackupMark::SetAside),
+                                false,
+                            ),
+                            backup(
+                                "main/kept-before-restore-999999999999",
+                                '9',
+                                Some(BackupMark::KeptBeforeRestore),
+                                false,
+                            ),
+                            backup(
                                 "proj--anon/aborted-working-copy",
                                 '2',
                                 Some(BackupMark::AbortedWorkingCopy),
@@ -1260,6 +1272,10 @@ fn status_backups() -> Vec<repoweave::backup::RepoBackupsOutput> {
             backup(
                 "main/set-aside-333333333333",
                 Some(repoweave::vcs::BackupMark::SetAside),
+            ),
+            backup(
+                "main/kept-before-restore-1",
+                Some(repoweave::vcs::BackupMark::KeptBeforeRestore),
             ),
         ],
     }]

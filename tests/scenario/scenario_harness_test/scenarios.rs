@@ -15803,6 +15803,7 @@ pub fn cherry_pick_abort_keeps_edits_made_after_the_stop() -> Scenario {
             &[
                 "log",
                 "--all",
+                "--diff-merges=first-parent",
                 "--format=kept %s",
                 "-Sedited after the stop",
             ],
@@ -21189,7 +21190,13 @@ pub fn abort_in_the_target_keeps_edits_in_the_source_before_canceling_its_rebase
         Step::git(
             &a(),
             Repo::App,
-            &["log", "--all", "--format=kept %s", "-Sresolved by hand"],
+            &[
+                "log",
+                "--all",
+                "--diff-merges=first-parent",
+                "--format=kept %s",
+                "-Sresolved by hand",
+            ],
         )
         .claim(Claim::OutputContains("kept ")),
         Step::git(&ww("w"), Repo::App, &["log", "-1", "--format=%s"])
@@ -24511,9 +24518,13 @@ pub fn a_second_abort_leaves_the_first_ones_keep_in_each_slots_history(
             ))
     };
     let history_of = |repo: Repo, slot: &'static str, shows: &'static str| {
-        Step::git(&at, repo, &["log", "-g", "-p", slot])
-            .expect(Exit::Succeeds)
-            .claim(Claim::OutputContains(shows))
+        Step::git(
+            &at,
+            repo,
+            &["log", "-g", "-p", "--diff-merges=first-parent", slot],
+        )
+        .expect(Exit::Succeeds)
+        .claim(Claim::OutputContains(shows))
     };
     let steps = vec![
         Step::rwv(&a(), &["branch", "set-history", history]).expect(Exit::Succeeds),
