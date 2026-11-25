@@ -269,14 +269,11 @@ struct ChainRoot {
 fn feature_chain_root(judging: &crate::diagnosis::Judging) -> Option<ChainRoot> {
     let records_dir = std::path::Path::new(judging.bound("<records>")?);
     let target = judging.bound("<T>")?;
-    let member = judging
-        .bound("<m>")
-        .and_then(|member| RepoPath::new(member).ok());
     chain_root(
         crate::vcs::project_vcs().as_ref(),
         records_dir,
         target,
-        member.as_ref(),
+        judging.bound("<m>"),
     )
 }
 
@@ -284,7 +281,7 @@ fn chain_root(
     vcs: &dyn crate::vcs::Vcs,
     records_dir: &std::path::Path,
     target: &str,
-    member: Option<&RepoPath>,
+    member: Option<&str>,
 ) -> Option<ChainRoot> {
     use crate::records::{Lookup, Record, Store};
     use crate::vcs::ReadStore;
@@ -307,7 +304,11 @@ fn chain_root(
         .and_then(|tip| crate::vcs::text_at(vcs, records_dir, &tip, Manifest::FILE_NAME))
         .and_then(|text| Manifest::from_toml_str(&text).ok());
     let history = manifest.and_then(|m| match member {
-        Some(path) => m.history_for(path),
+        Some(member) => m
+            .iter_entries()
+            .find(|(path, _)| path.as_str() == member)
+            .and_then(|(_, entry)| entry.history)
+            .or(m.history),
         None => m.history,
     });
     Some(ChainRoot {

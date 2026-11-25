@@ -4228,7 +4228,7 @@ fn in_workspace(line: &str, workspace: &Path) -> String {
 /// workspace it judged: a form that spells one the judgment did not bind is
 /// not offered, where the operator-chosen ones (`<T>`, `<rev>`, `<h>`) print
 /// for the operator to fill.
-const JUDGED_PLACEHOLDERS: &[&str] = &["<m>", "<target>", "<dep>", "<repo>"];
+const JUDGED_PLACEHOLDERS: &[&str] = &["<m>", "<target>", "<dep>", "<repo>", "<R>"];
 
 /// What separates the values [`Judging::bind_each`] binds.
 const EACH: &str = "\u{1f}";
