@@ -460,7 +460,14 @@ fn take_in_project_branch(
     report.into_result()?;
 
     let before = Recorded::read(&dir)?;
-    vcs.advance_attached_ref(&attached, &upstream)?;
+    crate::vcs::bring_now(
+        vcs.as_ref(),
+        &dir,
+        crate::vcs::BringTo::Advance {
+            to: upstream.id().clone(),
+        },
+        None,
+    )?;
     crate::lock::report_left_edits(vcs.as_ref(), project, &dir, &BTreeSet::new())?;
     let after = Recorded::read(&dir)?;
     taken.result = TakeIn::Advanced;

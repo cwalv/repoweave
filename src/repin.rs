@@ -204,7 +204,26 @@ fn commit_unguarded(
         None => Vec::new(),
     };
     recorded.extend(annotations);
-    Ok(vcs.commit_only(dir, paths, message, &recorded)?)
+    let checkout = vcs.open(dir)?;
+    let seen = checkout.view()?;
+    let changed = seen.edits.iter().any(|edit| {
+        edit.kind != crate::vcs::EditKind::Untracked && paths.contains(&edit.path.as_str())
+    }) || paths.iter().any(|p| {
+        seen.edits
+            .iter()
+            .any(|e| e.kind == crate::vcs::EditKind::Untracked && e.path == *p)
+    });
+    if !changed {
+        return Ok(false);
+    }
+    checkout.commit(
+        &seen,
+        crate::vcs::CommitWhat::Paths(paths.iter().map(|p| (*p).to_owned()).collect()),
+        message,
+        &recorded,
+        None,
+    )?;
+    Ok(true)
 }
 
 /// Commit the merge staged in `dir`, whose `rwv.lock` stages `lock`,

@@ -1024,6 +1024,22 @@ fn advance_one(item: &WorkItem, resolved: &ResolvedRevisionId) -> Result<String,
     Ok(new_sha)
 }
 
+fn advance(
+    vcs: &dyn crate::vcs::Vcs,
+    dir: &std::path::Path,
+    to: &ResolvedRevisionId,
+) -> Result<(), VcsError> {
+    crate::vcs::bring_now(
+        vcs,
+        dir,
+        crate::vcs::BringTo::Advance {
+            to: to.id().clone(),
+        },
+        None,
+    )
+    .map(drop)
+}
+
 /// Advance one checkout onto `target`, the tip fetched for its branch.
 ///
 /// A checkout attached to the branch it is expected on is fast-forwarded;
@@ -1046,7 +1062,19 @@ fn advance_checkout(item: &WorkItem, target: &ResolvedRevisionId) -> Result<(), 
             if was.at() == target {
                 return Ok(());
             }
-            return vcs.advance_detached_head(&was, target).map_err(describe);
+            let departure = crate::alignment::Departure::of_move(vcs, repo_dir, target)
+                .map_err(|e| format!("{}: {e:#}", repo_path.as_str()))?;
+            return crate::vcs::bring_now(
+                vcs,
+                repo_dir,
+                crate::vcs::BringTo::Detach {
+                    at: target.id().clone(),
+                    departure,
+                },
+                None,
+            )
+            .map(drop)
+            .map_err(describe);
         }
         HeadAttachment::Unborn(u) => {
             return Err(format!(
@@ -1076,9 +1104,7 @@ fn advance_checkout(item: &WorkItem, target: &ResolvedRevisionId) -> Result<(), 
             return Ok(());
         }
         if is_fast_forward {
-            return vcs
-                .advance_attached_ref(&attached, target)
-                .map_err(describe);
+            return advance(vcs, repo_dir, target).map_err(describe);
         }
         return Err(format!(
             "{}: advancing '{attached}' to {} is not a fast-forward — this \
@@ -1115,9 +1141,7 @@ fn advance_checkout(item: &WorkItem, target: &ResolvedRevisionId) -> Result<(), 
         return Ok(());
     }
     if is_fast_forward {
-        return vcs
-            .advance_attached_ref(&attached, target)
-            .map_err(describe);
+        return advance(vcs, repo_dir, target).map_err(describe);
     }
     Err(format!(
         "{}: advancing '{attached}' to {} is not a fast-forward — the branch \

@@ -46,6 +46,51 @@ pub use view::{
     Standing, StepFailed, Stopped, StoppedKind, Unknown,
 };
 
+/// Read the checkout at `dir` afresh, plan `to` from that read, and carry
+/// it out: the interim rule until views are threaded through each verb.
+pub fn bring_now(
+    vcs: &dyn Vcs,
+    dir: &Path,
+    to: BringTo,
+    key: Option<&RecordKey>,
+) -> Result<Brought, VcsError> {
+    let checkout = vcs.open(dir)?;
+    let seen = checkout.view()?;
+    let plan = checkout.plan_bring(&seen, to)?;
+    checkout.bring(plan, key).map_err(|e| match e {
+        VcsError::Refused { repo, refusal } => match &refusal.why {
+            Why::EditsHeld(held) if held.iter().all(|h| h.why == HeldWhy::InTheWay) => {
+                VcsError::UntrackedCollision {
+                    repo,
+                    paths: held.iter().map(|h| h.path.clone()).collect(),
+                }
+            }
+            _ => VcsError::Refused { repo, refusal },
+        },
+        other => other,
+    })
+}
+
+/// [`bring_now`] onto `branch`, which stands in the checkout's store at
+/// `tip`.
+pub fn switch_now(
+    vcs: &dyn Vcs,
+    dir: &Path,
+    branch: &RawRefName,
+    tip: &ResolvedRevisionId,
+    departure: Departure,
+) -> Result<Brought, VcsError> {
+    bring_now(
+        vcs,
+        dir,
+        BringTo::Switch {
+            branch: FoundBranch::existing(dir.to_path_buf(), branch.clone(), tip.clone()),
+            departure,
+        },
+        None,
+    )
+}
+
 /// The key a backend keeps what one write left behind under.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -2356,6 +2401,20 @@ impl FoundBranch {
             store,
             name: name.to_raw(),
             start,
+        }
+    }
+
+    /// `name` in `store`, created at `start` where it is absent.
+    pub(crate) fn new_at(store: PathBuf, name: RawRefName, start: ResolvedRevisionId) -> Self {
+        Self { store, name, start }
+    }
+
+    /// A branch already in `store` at `tip`.
+    pub(crate) fn existing(store: PathBuf, name: RawRefName, tip: ResolvedRevisionId) -> Self {
+        Self {
+            store,
+            name,
+            start: tip,
         }
     }
 

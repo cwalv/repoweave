@@ -73,7 +73,7 @@ pub(super) enum Intent {
         set_back: Option<RawRefName>,
     },
     Commit {
-        parent: CommitId,
+        parent: Option<CommitId>,
         tree: String,
         message: String,
     },

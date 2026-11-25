@@ -243,7 +243,7 @@ pub(crate) fn merge_member(
         crate::vcs::HeadAttachment::Attached(attached) if !as_refs => Some(attached),
         _ => None,
     };
-    let Some(attached) = attached else {
+    let Some(_) = attached else {
         let branch = RawRefName::new(entry.branch.local_counterpart().as_str());
         return merge_branch_as_refs(
             workspace,
@@ -265,7 +265,14 @@ pub(crate) fn merge_member(
         return Ok(Joined::Nothing);
     }
     if !matches!(order, Order::HeadFirstAlwaysMerge) && history.is_ancestor(head.id(), source)? {
-        vcs.advance_attached_ref(&attached, &source_rev)?;
+        crate::vcs::bring_now(
+            &*vcs,
+            dir,
+            crate::vcs::BringTo::Advance {
+                to: source_rev.id().clone(),
+            },
+            None,
+        )?;
         return Ok(Joined::Moved(source.clone()));
     }
     let tracked = crate::vcs::read_view(&*vcs, dir).map(|view| view.tracked_paths())?;

@@ -2087,7 +2087,14 @@ fn take_member(
         .history()
         .is_ancestor(head.id(), src.id())?
     {
-        vcs.advance_attached_ref(&attached, &src)?;
+        crate::vcs::bring_now(
+            vcs,
+            dir,
+            crate::vcs::BringTo::Advance {
+                to: src.id().clone(),
+            },
+            None,
+        )?;
         say(
             output,
             &format!("{path}: fast-forwarded to {}", source.short()),
@@ -2335,7 +2342,14 @@ fn take_project(
         .history()
         .is_ancestor(here.id(), src.id())?
     {
-        vcs.advance_attached_ref(&attached, &src)?;
+        crate::vcs::bring_now(
+            vcs,
+            dir,
+            crate::vcs::BringTo::Advance {
+                to: src.id().clone(),
+            },
+            None,
+        )?;
         say(
             output,
             &format!("{label}: fast-forwarded to {}", source.short()),

@@ -650,8 +650,16 @@ pub fn run_create(ctx: &WorkspaceContext, request: Create) -> anyhow::Result<()>
     report.into_result()?;
 
     let departure = Departure::of_move(vcs, &dir, &start)?;
-    vcs.create_branch_and_attach(&dir, &new_raw, &start, &departure)
-        .map_err(|e| refused_move(vcs, &project, &dir, e))?;
+    crate::vcs::bring_now(
+        vcs,
+        &dir,
+        crate::vcs::BringTo::Switch {
+            branch: crate::vcs::FoundBranch::new_at(dir.clone(), new_raw.clone(), start.clone()),
+            departure,
+        },
+        None,
+    )
+    .map_err(|e| refused_move(vcs, &project, &dir, e))?;
     crate::alignment::forget_branch(vcs, &dir, new.as_str())?;
     let replaced = write_created_record(vcs, &project, &dir, &new, &record)?;
     if let Lookup::Value(written) = Store::open(vcs, &dir)?.view()?.lookup(&new) {
@@ -969,11 +977,14 @@ pub fn run_switch(ctx: &WorkspaceContext, request: Switch) -> anyhow::Result<()>
     if current.as_deref() != Some(branch.as_str()) {
         let departure = Departure::of_move(vcs, &dir, &destination)?;
         localize_opened(vcs, &dir, &opening)?;
-        vcs.reattach_head(
-            crate::vcs::head_attachment(vcs, &dir)?,
-            &LocalRefName::of_branch(&raw),
-            &departure,
-        )
+        match crate::vcs::head_attachment(vcs, &dir)? {
+            head @ HeadAttachment::Unborn(_) => {
+                vcs.reattach_head(head, &LocalRefName::of_branch(&raw), &departure)
+            }
+            HeadAttachment::Attached(_) | HeadAttachment::Detached(_) => {
+                crate::vcs::switch_now(vcs, &dir, &raw, &destination, departure).map(drop)
+            }
+        }
         .map_err(|e| refused_move(vcs, &project, &dir, e))?;
     }
     outln!("switched to {branch}");
@@ -1085,8 +1096,16 @@ fn switch_detached(
 
     let departure = Departure::of_move(vcs, dir, &destination)?;
     match crate::vcs::head_attachment(vcs, dir)? {
-        HeadAttachment::Attached(on) => vcs.detach_head(&on, &destination, &departure),
-        HeadAttachment::Detached(was) => vcs.advance_detached_head(&was, &destination),
+        HeadAttachment::Attached(_) | HeadAttachment::Detached(_) => crate::vcs::bring_now(
+            vcs,
+            dir,
+            crate::vcs::BringTo::Detach {
+                at: destination.id().clone(),
+                departure,
+            },
+            None,
+        )
+        .map(drop),
         HeadAttachment::Unborn(_) => Err(VcsError::CommandFailed {
             args: vec!["switch".to_owned(), "--detach".to_owned()],
             repo: dir.to_path_buf(),

@@ -129,6 +129,48 @@ fn edits_on(seen: &CheckoutView, paths: &[String]) -> Vec<Held> {
         .collect()
 }
 
+/// Of `writes`, those `start` lacks that something on disk occupies, at the
+/// path itself or in place of one of its leading directories.
+fn in_the_way(dir: &Path, start: &CommitId, writes: &[String]) -> Result<Vec<Held>, VcsError> {
+    let tracked = entries_at(dir, start.as_str(), writes)?;
+    Ok(writes
+        .iter()
+        .filter(|p| !tracked.contains_key(*p))
+        .filter(|p| {
+            let mut at = dir.to_path_buf();
+            let parts: Vec<&str> = p.split('/').collect();
+            parts.iter().enumerate().any(|(n, part)| {
+                at.push(part);
+                match std::fs::symlink_metadata(&at) {
+                    Err(_) => false,
+                    Ok(meta) => n + 1 == parts.len() || !meta.is_dir(),
+                }
+            })
+        })
+        .map(|p| Held {
+            path: p.clone(),
+            why: HeldWhy::InTheWay,
+        })
+        .collect())
+}
+
+/// Every edit or untracked file on a path the move writes.
+fn blocking(
+    dir: &Path,
+    seen: &CheckoutView,
+    start: &CommitId,
+    writes: &[String],
+) -> Result<Vec<Held>, VcsError> {
+    let mut held: Vec<Held> = edits_on(seen, writes)
+        .into_iter()
+        .filter(|h| h.why != HeldWhy::InTheWay)
+        .collect();
+    held.extend(in_the_way(dir, start, writes)?);
+    held.sort_by(|a, b| a.path.cmp(&b.path));
+    held.dedup_by(|a, b| a.path == b.path);
+    Ok(held)
+}
+
 /// The paths whose tracked content differs from the commit the checkout
 /// stands on, untracked files apart.
 fn tracked_differences(seen: &CheckoutView) -> Vec<String> {
@@ -202,7 +244,7 @@ pub(super) fn plan(at: At<'_>, seen: &CheckoutView, to: BringTo) -> Result<Bring
                 return Err(refused(dir, Why::NotFastForward, Some(seen.clone())));
             }
             let writes = changed_between(dir, tip, target)?;
-            let held = edits_on(seen, &writes);
+            let held = blocking(dir, seen, tip, &writes)?;
             Ok(plan_with(
                 seen,
                 to.clone(),
@@ -223,7 +265,7 @@ pub(super) fn plan(at: At<'_>, seen: &CheckoutView, to: BringTo) -> Result<Bring
                 None => branch.start().id().clone(),
             };
             let writes = changed_between(dir, &start, &target)?;
-            let held = edits_on(seen, &writes);
+            let held = blocking(dir, seen, &start, &writes)?;
             Ok(plan_with(
                 seen,
                 to.clone(),
@@ -240,7 +282,7 @@ pub(super) fn plan(at: At<'_>, seen: &CheckoutView, to: BringTo) -> Result<Bring
                 .cloned()
                 .ok_or_else(|| refused(dir, Why::Unsupported, Some(seen.clone())))?;
             let writes = changed_between(dir, &start, target)?;
-            let held = edits_on(seen, &writes);
+            let held = blocking(dir, seen, &start, &writes)?;
             Ok(plan_with(
                 seen,
                 to.clone(),
@@ -1006,10 +1048,7 @@ pub(super) fn commit(
 ) -> Result<Committed, VcsError> {
     let dir = at.dir;
     startable(dir, seen)?;
-    let On::Branch {
-        tip: Some(parent), ..
-    } = &seen.on
-    else {
+    let On::Branch { tip: parent, .. } = &seen.on else {
         return Err(refused(dir, Why::Moved, Some(seen.clone())));
     };
     if !matches!(seen.standing, Standing::Current { .. }) {
@@ -1037,7 +1076,10 @@ pub(super) fn commit(
         |args: &[&str]| GitVcs::run_bytes_in(args, dir, &[], &[("GIT_INDEX_FILE", index.as_str())]);
     let paths: Vec<String> = match &what {
         CommitWhat::Paths(paths) => {
-            in_index(&["read-tree", "HEAD"])?;
+            match parent {
+                Some(_) => in_index(&["read-tree", "HEAD"])?,
+                None => in_index(&["read-tree", "--empty"])?,
+            };
             let mut add = vec!["add", "-A", "--"];
             add.extend(paths.iter().map(String::as_str));
             in_index(&add)?;
@@ -1081,7 +1123,7 @@ pub(super) fn commit(
     if !out.status.success() {
         let said = String::from_utf8_lossy(&out.stderr).into_owned();
         let tip = branch_tip(dir, seen.on.branch().expect("on a branch"))?;
-        if tip.as_ref() == Some(parent) {
+        if tip.as_ref() == parent.as_ref() {
             let now = at.view()?;
             return Err(bracket.refuse(Why::HookRefused, now));
         }
@@ -1090,8 +1132,8 @@ pub(super) fn commit(
     crate::test_pause::point("commit-made");
     let now = at.view()?;
     let id = now.on.commit().cloned().expect("a commit was made");
-    let parent_now = GitVcs::run_trimmed(["rev-parse", &format!("{}^", id.as_str())], dir)?;
-    if parent_now != parent.as_str() {
+    let parent_now = GitVcs::run_trimmed(["rev-parse", &format!("{}^", id.as_str())], dir).ok();
+    if parent_now.as_deref() != parent.as_ref().map(CommitId::as_str) {
         let effect = effect_between(at.dir, seen, &now);
         let _ = bracket.unmark();
         return Err(VcsError::Refused {
@@ -1502,7 +1544,7 @@ fn resolve_commit(
     at: At<'_>,
     bracket: Bracket,
     marker: &Marker,
-    parent: &CommitId,
+    parent: &Option<CommitId>,
     tree: &str,
     message: &str,
 ) -> Result<Recovered, VcsError> {
@@ -1511,20 +1553,23 @@ fn resolve_commit(
     if on != marker.start.on {
         return Err(moved(dir));
     }
-    let Some(tip) = tip else {
-        return Err(moved(dir));
-    };
-    if &tip == parent {
+    if tip == *parent {
         bracket.unmark()?;
         return Ok(Recovered::NothingWritten { view: at.view()? });
     }
+    let Some(tip) = tip else {
+        return Err(moved(dir));
+    };
     let made = GitVcs::run(["cat-file", "commit", tip.as_str()], dir)?;
     let (header, body) = made.split_once("\n\n").unwrap_or((&made, ""));
     let tree_ok = header.lines().any(|l| l == format!("tree {tree}"));
     let parent_ok = header
         .lines()
         .filter(|l| l.starts_with("parent "))
-        .eq([format!("parent {}", parent.as_str())]
+        .eq(parent
+            .iter()
+            .map(|p| format!("parent {}", p.as_str()))
+            .collect::<Vec<_>>()
             .iter()
             .map(String::as_str));
     if !(tree_ok && parent_ok && body.trim_end() == message.trim_end()) {

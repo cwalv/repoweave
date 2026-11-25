@@ -1540,7 +1540,14 @@ fn stage_merge(vcs: &dyn Vcs, repo: &Path, onto: &ResolvedRevisionId) -> Result<
         .history()
         .is_ancestor(head.id(), onto.id())?
     {
-        vcs.advance_if_fast_forward(repo, onto)?;
+        crate::vcs::bring_now(
+            vcs,
+            repo,
+            crate::vcs::BringTo::Advance {
+                to: onto.id().clone(),
+            },
+            None,
+        )?;
         return Ok(Staged::FastForwarded);
     }
     if !vcs
@@ -7839,11 +7846,14 @@ fn switch_primary_to_target(ctx: &OpContext<'_>, target_branch: &str) -> anyhow:
             )
         })?;
     let switched = crate::alignment::Departure::of_move(vcs, dir, &tip).and_then(|departure| {
-        Ok(vcs.reattach_head(
-            attachment,
-            &crate::vcs::LocalRefName::of_branch(&raw),
-            &departure,
-        )?)
+        Ok(match attachment {
+            head @ HeadAttachment::Unborn(_) => {
+                vcs.reattach_head(head, &crate::vcs::LocalRefName::of_branch(&raw), &departure)?
+            }
+            HeadAttachment::Attached(_) | HeadAttachment::Detached(_) => {
+                crate::vcs::switch_now(vcs, dir, &raw, &tip, departure).map(drop)?
+            }
+        })
     });
     if let Err(e) = switched {
         return Err(crate::untokened!(
@@ -12942,7 +12952,14 @@ fn ff_advance_repo(
     // update would touch tracked changes — the VCS-native backstop behind
     // the tracked-dirty gate above — or an untracked file colliding with an
     // incoming path, which the `UntrackedCollision` arm below names.
-    let advanced = vcs.advance_attached_ref(&on, cwd_tip);
+    let advanced = crate::vcs::bring_now(
+        vcs,
+        target_repo,
+        crate::vcs::BringTo::Advance {
+            to: cwd_tip.id().clone(),
+        },
+        None,
+    );
     crate::test_pause::point("target-fast-forwarded");
     if let Err(e) = advanced {
         if let VcsError::UntrackedCollision { repo, paths } = &e {
@@ -12961,7 +12978,8 @@ fn ff_advance_repo(
             );
         }
         let now = crate::vcs::head_commit(vcs, target_repo).ok();
-        if matches!(e, VcsError::StaleRefWitness { .. }) || now.as_ref() != Some(&target_tip) {
+        let moved = matches!(&e, VcsError::Refused { refusal, .. } if refusal.why == crate::vcs::Why::Moved);
+        if moved || now.as_ref() != Some(&target_tip) {
             let how = match off_its_branch(vcs, target_repo, branch)? {
                 Some(off) => off,
                 None => match &now {

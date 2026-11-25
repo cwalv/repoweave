@@ -474,7 +474,7 @@ fn a_commit_killed_after_git_committed_is_recognised_by_its_marker_and_finished(
                 None,
                 Standpoint::of(&seen),
                 Intent::Commit {
-                    parent: f.first.clone(),
+                    parent: Some(f.first.clone()),
                     tree,
                     message: "made".to_owned(),
                 },
@@ -509,7 +509,7 @@ fn a_commit_whose_tree_a_hook_changed_is_not_recognised_and_abandon_keeps_it() {
                 None,
                 Standpoint::of(&seen),
                 Intent::Commit {
-                    parent: f.first.clone(),
+                    parent: Some(f.first.clone()),
                     tree: "0".repeat(40),
                     message: "made".to_owned(),
                 },

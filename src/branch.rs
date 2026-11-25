@@ -828,17 +828,38 @@ fn branch_off_declared(
         .is_some();
     let departure = || crate::alignment::Departure::of_move(repo.vcs.as_ref(), &repo.dir, tip);
     match (made, on_old) {
-        (false, true) => repo
-            .vcs
-            .create_branch_and_attach(&repo.dir, new, tip, &departure()?)?,
+        (false, true) => {
+            crate::vcs::bring_now(
+                repo.vcs.as_ref(),
+                &repo.dir,
+                crate::vcs::BringTo::Switch {
+                    branch: crate::vcs::FoundBranch::new_at(
+                        repo.dir.clone(),
+                        new.clone(),
+                        tip.clone(),
+                    ),
+                    departure: departure()?,
+                },
+                None,
+            )?;
+        }
         (false, false) => {
             crate::vcs::create_branch(&repo.vcs.open_store(&repo.dir)?, new, tip.id(), None)?;
         }
-        (true, true) => repo.vcs.reattach_head(
-            crate::vcs::head_attachment(&*repo.vcs, &repo.dir)?,
-            &LocalRefName::of_branch(new),
-            &departure()?,
-        )?,
+        (true, true) => match crate::vcs::head_attachment(&*repo.vcs, &repo.dir)? {
+            head @ crate::vcs::HeadAttachment::Unborn(_) => {
+                repo.vcs
+                    .reattach_head(head, &LocalRefName::of_branch(new), &departure()?)?
+            }
+            _ => {
+                let at = repo
+                    .vcs
+                    .store_view(&repo.dir)
+                    .map(|view| view.resolved_tip(new))?
+                    .unwrap_or_else(|| tip.clone());
+                crate::vcs::switch_now(repo.vcs.as_ref(), &repo.dir, new, &at, departure()?)?;
+            }
+        },
         (true, false) => {}
     }
     outln!(

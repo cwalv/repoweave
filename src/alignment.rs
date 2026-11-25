@@ -656,6 +656,19 @@ pub struct Member<'a> {
     pub vcs: &'a dyn Vcs,
 }
 
+/// The member's branch, and its files, forward to `pin`.
+fn advance(m: &Member<'_>, pin: &ResolvedRevisionId) -> anyhow::Result<()> {
+    crate::vcs::bring_now(
+        m.vcs,
+        m.dir,
+        crate::vcs::BringTo::Advance {
+            to: pin.id().clone(),
+        },
+        None,
+    )?;
+    Ok(())
+}
+
 fn reaches(
     vcs: &dyn Vcs,
     dir: &Path,
@@ -1460,10 +1473,10 @@ impl Aligner {
                 fast_forward_to: Some(pin),
                 ..
             },
-            HeadAttachment::Attached(a),
+            HeadAttachment::Attached(_),
         ) = (&plan.target, crate::vcs::head_attachment(m.vcs, m.dir)?)
         {
-            m.vcs.advance_attached_ref(&a, pin)?;
+            advance(m, pin)?;
         }
         Ok(())
     }
@@ -1473,8 +1486,17 @@ impl Aligner {
         match &plan.target {
             Target::AsFound => {}
             Target::Detached { at, .. } => match head {
-                HeadAttachment::Attached(a) => m.vcs.detach_head(&a, at, departure)?,
-                HeadAttachment::Detached(was) => m.vcs.advance_detached_head(&was, at)?,
+                HeadAttachment::Attached(_) | HeadAttachment::Detached(_) => {
+                    crate::vcs::bring_now(
+                        m.vcs,
+                        m.dir,
+                        crate::vcs::BringTo::Detach {
+                            at: at.id().clone(),
+                            departure: *departure,
+                        },
+                        None,
+                    )?;
+                }
                 HeadAttachment::Unborn(_) => {
                     return Err(crate::untokened!(
                         InternalInvariant,
@@ -1510,11 +1532,30 @@ impl Aligner {
                     _ => {}
                 }
                 let local = LocalRefName::of_branch(name);
-                m.vcs.reattach_head(head, &local, departure)?;
+                match head {
+                    HeadAttachment::Unborn(_) => m.vcs.reattach_head(head, &local, departure)?,
+                    HeadAttachment::Attached(_) | HeadAttachment::Detached(_) => {
+                        let tip: ResolvedRevisionId = m
+                            .vcs
+                            .open_store(m.dir)?
+                            .view()?
+                            .branches
+                            .get(name)
+                            .map(|facts| facts.tip.clone().into())
+                            .ok_or_else(|| {
+                                crate::untokened!(
+                                    InternalInvariant,
+                                    "{}: branch {name} is absent after it was created",
+                                    m.path
+                                )
+                            })?;
+                        crate::vcs::switch_now(m.vcs, m.dir, name, &tip, *departure)?;
+                    }
+                }
                 if let Some(pin) = fast_forward_to {
-                    if let HeadAttachment::Attached(a) = crate::vcs::head_attachment(m.vcs, m.dir)?
+                    if let HeadAttachment::Attached(_) = crate::vcs::head_attachment(m.vcs, m.dir)?
                     {
-                        m.vcs.advance_attached_ref(&a, pin)?;
+                        advance(m, pin)?;
                     }
                 }
             }
