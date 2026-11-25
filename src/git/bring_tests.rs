@@ -280,7 +280,9 @@ fn a_set_aside_keeps_the_edits_in_a_backup_and_brings_the_checkout_up() {
             },
         )
         .unwrap();
-    let brought = c.bring(plan, None).unwrap();
+    let brought = c
+        .bring(plan, None)
+        .unwrap_or_else(|e| panic!("{e:#}: {:?}", view(&f.linked).interrupted));
     let EditsOutcome::SetAside { backup } = &brought.edits else {
         panic!("{:?}", brought.edits);
     };
