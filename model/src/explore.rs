@@ -176,6 +176,36 @@ impl Hasher for Prehashed {
 
 pub type FingerprintMap<V> = HashMap<u64, V, BuildHasherDefault<Prehashed>>;
 
+/// Names interchangeable tokens by the order a model's `canonical` meets
+/// them, so two states that differ only in which token is which name them
+/// alike.
+#[derive(Default)]
+pub struct Renaming(BTreeMap<u8, u8>);
+
+impl Renaming {
+    pub fn name(&mut self, id: &mut u8) {
+        let next = self.0.len() as u8;
+        *id = *self.0.entry(*id).or_insert(next);
+    }
+
+    /// Names the members not yet met in their old order, then renames the
+    /// set.
+    pub fn set(&mut self, ids: &mut BTreeSet<u8>) {
+        *ids = std::mem::take(ids)
+            .into_iter()
+            .map(|mut id| {
+                self.name(&mut id);
+                id
+            })
+            .collect();
+    }
+
+    /// The first name no token met has.
+    pub fn next(&self) -> u8 {
+        self.0.len() as u8
+    }
+}
+
 /// A memo of advised-recovery lengths in fixed memory: each slot holds the
 /// last fingerprint that hashed to it, so a lookup can miss a length it was
 /// given and never returns one it was not.

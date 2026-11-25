@@ -11,7 +11,7 @@
 
 use std::collections::HashSet;
 
-use crate::explore::{Model, Violation};
+use crate::explore::{fingerprint, Budget, Model, Violation};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Head {
@@ -252,6 +252,21 @@ pub struct SeatsModel {
 
 impl Model for SeatsModel {
     type State = S;
+
+    fn canonical(&self, s: &mut S) {
+        if fingerprint(&s.seats[1]) < fingerprint(&s.seats[0]) {
+            s.seats.swap(0, 1);
+            s.hold = s.hold.map(|h| 1 - h);
+        }
+    }
+
+    fn budget(&self, s: &S) -> Budget {
+        [s.ops_left, 0, 0, 0, 0, 0, 0, 0]
+    }
+
+    fn set_budget(&self, s: &mut S, b: Budget) {
+        s.ops_left = b[0];
+    }
 
     fn initial(&self) -> Vec<(S, String)> {
         let seat = Seat {

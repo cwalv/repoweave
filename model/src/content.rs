@@ -3,6 +3,8 @@
 //! check follows.
 
 use std::collections::BTreeSet;
+
+use crate::explore::Renaming;
 use std::fmt;
 
 pub const P: usize = 2;
@@ -143,4 +145,23 @@ pub fn initial_edits() -> Vec<(&'static str, StartingEdit)> {
             (C::T(a + 1, true), C::T(a, false))
         }),
     ]
+}
+
+pub fn rename(c: &mut C, r: &mut Renaming) {
+    match c {
+        C::T(i, _) => r.name(i),
+        C::Merged(x) | C::Markers(x) => rename(x, r),
+        C::Abs | C::O(_) | C::N(_) | C::N2(_) | C::Debris => {}
+    }
+}
+
+pub fn rename_idx(i: &mut Idx, r: &mut Renaming) {
+    match i {
+        Idx::Stage0(c) => rename(c, r),
+        Idx::Unmerged(a, b, c) => {
+            rename(a, r);
+            rename(b, r);
+            rename(c, r);
+        }
+    }
 }
