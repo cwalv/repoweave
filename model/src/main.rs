@@ -147,7 +147,7 @@ fn explore_one(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String
             Some(_) => Some(a.num("--sample", 1)?.max(1) as usize),
         },
     });
-    match dispatch(a, &limits)? {
+    match dispatch(a, limits)? {
         Ran::Explored(o) => Ok(o),
         Ran::Contracts(_) => unreachable!("an exploration explores"),
     }
@@ -155,7 +155,7 @@ fn explore_one(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String
 
 fn contracts(a: &Args) -> Result<Result<usize, String>, String> {
     let max = a.num("--max-states", 20_000_000)? as usize;
-    match dispatch(a, &Run::Contracts(max))? {
+    match dispatch(a, Run::Contracts(max))? {
         Ran::Contracts(r) => {
             if let Ok(n) = &r {
                 println!("\nCONTRACTS held on {n} states of the unreduced space");
@@ -166,7 +166,7 @@ fn contracts(a: &Args) -> Result<Result<usize, String>, String> {
     }
 }
 
-fn dispatch(a: &Args, limits: &Run) -> Result<Ran, String> {
+fn dispatch(a: &Args, limits: Run) -> Result<Ran, String> {
     Ok(match a.0.first().map(String::as_str) {
         Some("carry") => {
             let cfg = carry_cfg(a)?;
