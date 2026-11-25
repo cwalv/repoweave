@@ -9341,7 +9341,7 @@ pub fn merge_edited_drift(
     }
     crate::test_pause::point("drift-merge-read");
     let kept = match resolution {
-        crate::vcs::EditResolution::Merge => vcs.backup_edits(repo)?,
+        crate::vcs::EditResolution::Merge => keep_edits(vcs, repo)?,
         crate::vcs::EditResolution::SetAside => {
             return set_aside_drift(vcs, repo, moved_from, &held)
         }
@@ -9461,6 +9461,14 @@ fn finish_an_interrupted_set_aside(
     )
 }
 
+fn keep_edits(
+    vcs: &dyn crate::vcs::Vcs,
+    repo: &Path,
+) -> Result<Option<crate::vcs::BackupWitness>, VcsError> {
+    let checkout = vcs.open(repo)?;
+    Ok(checkout.keep_edits(&checkout.view()?)?.map(|(w, _)| w))
+}
+
 /// [`merge_edited_drift`] resumed in a checkout it left set back: every
 /// edit standing there is carried onto wherever the branch is now.
 pub fn carry_set_back(
@@ -9476,7 +9484,7 @@ pub fn carry_set_back(
         }
     }
     let kept = match resolution {
-        crate::vcs::EditResolution::Merge => vcs.backup_edits(repo)?,
+        crate::vcs::EditResolution::Merge => keep_edits(vcs, repo)?,
         crate::vcs::EditResolution::SetAside => None,
     };
     let mut carried = carry(vcs, repo, back, resolution, &edits, kept)?;

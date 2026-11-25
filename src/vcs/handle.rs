@@ -220,6 +220,12 @@ pub trait CheckoutOps: Send + Sync + std::fmt::Debug {
     /// [`RecoverHow::Abandon`] leave the checkout as it stands.
     fn recover(&self, seen: &CheckoutView, how: RecoverHow) -> Result<Recovered, VcsError>;
 
+    /// Keep the checkout's whole state as a backup before a destructive verb:
+    /// every file, untracked ones included and ignored ones not, and every
+    /// next-commit version. `None` where nothing differs from the commit
+    /// the files stand on. Writes only the backup.
+    fn keep_edits(&self, seen: &CheckoutView) -> Result<Option<(BackupWitness, Effect)>, VcsError>;
+
     /// The conflicts the checkout records, each with its sides.
     fn conflicts(&self, seen: &CheckoutView) -> Result<Vec<Conflict>, VcsError>;
 

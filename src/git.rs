@@ -3760,10 +3760,6 @@ impl Vcs for GitVcs {
         Self::show_kept_command(checkout, base, kept)
     }
 
-    fn snapshot_edits(&self, repo: &Path) -> Result<Option<ResolvedRevisionId>, VcsError> {
-        Self::snapshot_working_tree(repo)
-    }
-
     fn records_branch(&self) -> &'static str {
         records::RECORDS_BRANCH
     }
@@ -4503,7 +4499,7 @@ impl GitVcs {
         repo: &Path,
         kept: &mut Vec<BackupWitness>,
     ) -> Result<(), VcsError> {
-        if let Some(snapshot) = self.snapshot_edits(repo)? {
+        if let Some(snapshot) = Self::snapshot_working_tree(repo)? {
             self.keep_working_copy(repo, &snapshot, kept)?;
         }
         Self::run(["reset", "--hard", "HEAD"], repo).map(|_| ())
@@ -5006,7 +5002,7 @@ impl GitVcs {
                     }
                 }
                 if let Err(refused) = switch_back(self) {
-                    if self.snapshot_edits(repo)?.is_none() {
+                    if Self::snapshot_working_tree(repo)?.is_none() {
                         return Err(refused);
                     }
                     self.discard_edits_kept(repo, kept)?;

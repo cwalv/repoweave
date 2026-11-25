@@ -596,8 +596,9 @@ mod tests {
         let status_before = git(p.path(), &["status", "--porcelain"]);
         let index_before = git(p.path(), &["diff", "--cached", "--name-only"]);
 
-        let kept = GitVcs
-            .backup_edits(p.path())
+        let checkout = GitVcs.open(p.path()).unwrap();
+        let (kept, _) = checkout
+            .keep_edits(&checkout.view().unwrap())
             .unwrap()
             .expect("the checkout is dirty");
 
@@ -628,7 +629,11 @@ mod tests {
         git(p.path(), &["commit", "-m", "ignore"]);
         std::fs::write(p.path().join("ignored"), "noise").unwrap();
 
-        assert!(GitVcs.backup_edits(p.path()).unwrap().is_none());
+        let checkout = GitVcs.open(p.path()).unwrap();
+        assert!(checkout
+            .keep_edits(&checkout.view().unwrap())
+            .unwrap()
+            .is_none());
         assert!(listed(p.path()).is_empty());
     }
 

@@ -790,10 +790,6 @@ impl Vcs for FakeVcs {
         String::new()
     }
 
-    fn snapshot_edits(&self, _repo: &Path) -> Result<Option<ResolvedRevisionId>, VcsError> {
-        unsupported("snapshot_edits")
-    }
-
     fn materialize_worktree_detached(
         &self,
         _store: &Path,

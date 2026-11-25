@@ -299,6 +299,10 @@ impl CheckoutOps for GitCheckout {
         super::bring::recover(self.at()?, seen, how)
     }
 
+    fn keep_edits(&self, seen: &CheckoutView) -> Result<Option<(BackupWitness, Effect)>, VcsError> {
+        super::restore_backup::keep_edits(self.at()?, seen)
+    }
+
     fn conflicts(&self, seen: &CheckoutView) -> Result<Vec<crate::vcs::Conflict>, VcsError> {
         super::restore_backup::conflicts(self.at()?, seen)
     }

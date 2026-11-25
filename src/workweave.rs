@@ -3931,9 +3931,13 @@ fn keep_work_before_discarding(
             continue;
         }
         if discard_uncommitted {
-            if let Some(witness) = vcs.backup_edits(&worktree).with_context(|| {
-                format!("{label}: its uncommitted edits could not be kept as a backup")
-            })? {
+            let kept = vcs
+                .open(&worktree)
+                .and_then(|checkout| checkout.keep_edits(&checkout.view()?))
+                .with_context(|| {
+                    format!("{label}: its uncommitted edits could not be kept as a backup")
+                })?;
+            if let Some((witness, _)) = kept {
                 discarded.edits.push(KeptWork {
                     path: label.clone(),
                     backup: witness.backup().name.to_string(),

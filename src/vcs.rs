@@ -4784,24 +4784,6 @@ pub trait Vcs: Send + Sync {
     /// among them.
     fn show_kept(&self, checkout: &Path, base: &CommitId, kept: &[&BackupName]) -> String;
 
-    /// A commit on HEAD holding `repo`'s uncommitted edits as the working
-    /// tree stands (untracked files included, ignored ones not), and, where
-    /// the index holds content the working tree does not, the index as its
-    /// second parent; referenced by nothing; `None` when the checkout is
-    /// clean. The checkout is not touched.
-    fn snapshot_edits(&self, repo: &Path) -> Result<Option<ResolvedRevisionId>, VcsError>;
-
-    /// Keep `repo`'s uncommitted edits as a backup before anything discards
-    /// them; `None` when there are none.
-    fn backup_edits(&self, repo: &Path) -> Result<Option<BackupWitness>, VcsError> {
-        let Some(snapshot) = self.snapshot_edits(repo)? else {
-            return Ok(None);
-        };
-        let source = self.head_backup_source(repo)?;
-        let (kept, _) = self.open_store(repo)?.keep(&source, snapshot.id(), None)?;
-        Ok(Some(kept))
-    }
-
     /// Keep `tip` in the one backup slot of `source`, overwriting what the
     /// slot held (which stays in the slot's history, as [`StoreOps::keep`]
     /// states), where it holds a commit that neither `beside` nor any other

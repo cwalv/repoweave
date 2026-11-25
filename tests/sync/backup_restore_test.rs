@@ -390,3 +390,66 @@ fn a_file_the_vcs_does_not_compare_is_left_and_named() {
     assert_eq!(weave.read("b.txt"), "only on disk\n");
     assert_eq!(weave.read("a.txt"), "working\n");
 }
+
+/// The edits `workweave delete --discard-uncommitted` keeps are the whole
+/// state: `show` reads back the file and the next-commit version apart.
+///
+/// Keeping only the working tree in `keep_edits` (the next-commit record
+/// read from the files) reddens the `--next-commit` assertion.
+#[test]
+fn edits_kept_before_a_discard_read_back_through_show() {
+    let weave = Weave::new();
+    succeed(
+        &[
+            "workweave",
+            "create",
+            "--project",
+            "demo",
+            "wip",
+            "--no-materialize",
+        ],
+        &weave.ws,
+    );
+    let seat = weave.tmp.path().join(".workweaves").join("demo--wip");
+    let alpha = common::under(&seat, ALPHA);
+    std::fs::write(alpha.join("a.txt"), "staged\n").unwrap();
+    common::git_in(&alpha, &["add", "a.txt"]);
+    std::fs::write(alpha.join("a.txt"), "working\n").unwrap();
+    succeed(
+        &[
+            "workweave",
+            "delete",
+            "--project",
+            "demo",
+            "wip",
+            "--discard-uncommitted",
+        ],
+        &weave.ws,
+    );
+    let listed = succeed(&["backup", "list", "--json"], &weave.ws);
+    let json: serde_json::Value = serde_json::from_str(&listed).unwrap();
+    let name = json["repos"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["path"] == ALPHA)
+        .flat_map(|r| r["backups"].as_array().unwrap().clone())
+        .map(|b| b["name"].as_str().unwrap().to_owned())
+        .find(|n| n.starts_with("demo--wip/"))
+        .unwrap_or_else(|| panic!("no backup of the seat's edits:\n{listed}"));
+    let working = succeed(&["backup", "show", ALPHA, &name, "--", "a.txt"], &weave.ws);
+    assert_eq!(working, "working\n");
+    let next = succeed(
+        &[
+            "backup",
+            "show",
+            ALPHA,
+            &name,
+            "--next-commit",
+            "--",
+            "a.txt",
+        ],
+        &weave.ws,
+    );
+    assert_eq!(next, "staged\n");
+}

@@ -209,6 +209,37 @@ fn known_paths(b: &State, base: &BTreeMap<String, Blob>) -> BTreeSet<String> {
         .collect()
 }
 
+pub(super) fn keep_edits(
+    at: At<'_>,
+    seen: &CheckoutView,
+) -> Result<Option<(BackupWitness, Effect)>, VcsError> {
+    let dir = at.dir;
+    let files_at = match &seen.standing {
+        crate::vcs::Standing::Behind { files_at } => Some(files_at.clone()),
+        crate::vcs::Standing::Current { .. } | crate::vcs::Standing::Unknown(_) => {
+            seen.on.commit().cloned()
+        }
+    };
+    let now = whole_state::snapshot(dir, &[])?;
+    let kept = whole_state::commit(dir, files_at.as_ref(), &now, None)?;
+    if kept.clean {
+        return Ok(None);
+    }
+    let source = match seen.on.branch() {
+        Some(b) => BackupSource::Branch(b.clone()),
+        None => BackupSource::DetachedHead,
+    };
+    let backup = GitVcs::write_backup_ref(dir, &source, &kept.commit.into(), None)?;
+    let effect = Effect::Backup {
+        entry: backup.clone(),
+        kept: true,
+    };
+    Ok(Some((
+        BackupWitness::written(StoreId::of(at.common_dir)?, backup),
+        effect,
+    )))
+}
+
 pub(super) fn conflicts(at: At<'_>, seen: &CheckoutView) -> Result<Vec<Conflict>, VcsError> {
     let _ = seen;
     let fields = super::text_fields(&["ls-files", "-u", "-z", "--full-name"], at.dir)?;
