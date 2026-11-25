@@ -342,9 +342,15 @@ fn run_line(
         None,
         Standpoint::of(now),
         Intent::Restore {
-            branch: now.on.branch().cloned(),
+            branch: GitVcs
+                .checkout_savepoint(dir, key)?
+                .and_then(|(on, _)| match on {
+                    super::SavedCheckout::On(b) => Some(b),
+                    super::SavedCheckout::Detached | super::SavedCheckout::Unnamed => None,
+                }),
             to: to.clone(),
             cancel,
+            savepoint: key.to_string(),
         },
     ))?;
     crate::test_pause::point("restore-marked");
@@ -501,16 +507,22 @@ fn head_back(
 }
 
 /// `recover(Resolve)` of an interrupted restore: the VCS's cancel run again
-/// (its state kept first) where the operation still stands, the files and
-/// HEAD finished back to `to` where the checkout is at the start or between,
-/// and `Moved` where it is anywhere else.
+/// (its state kept first) where the operation still stands; done where the
+/// checkout stands back at the savepoint; planned again from what stands and
+/// carried out where it stands where the restore began or part way; `Moved`
+/// anywhere else.
 pub(super) fn resolve(
     dir: &Path,
     mut bracket: Bracket,
     marker: &Marker,
     branch: Option<&RawRefName>,
     to: &CommitId,
+    savepoint: &str,
 ) -> Result<Recovered, VcsError> {
+    let key: SavepointKey = savepoint.parse().map_err(|_| VcsError::Unreadable {
+        repo: dir.to_path_buf(),
+        detail: format!("the restore marker names the savepoint {savepoint}"),
+    })?;
     let mut kept = Vec::new();
     if let Some(op) = GitVcs.mid_op(dir) {
         let lands_at = GitVcs.cancel_returns_to(dir)?.map(|r| r.id().clone());
@@ -520,43 +532,29 @@ pub(super) fn resolve(
     }
     let head = head_of(dir);
     let on = GitVcs::run_trimmed(["symbolic-ref", "-q", "--short", "HEAD"], dir).ok();
-    let on_it = on.as_deref() == branch.map(|b| b.as_str());
-    let start = marker.start.tip.clone();
-    if on_it && head.as_ref() == Some(to) {
-        let edited = !GitVcs::run(["diff", "--name-only", "HEAD"], dir)?.is_empty();
-        if edited {
-            let now = super::bring::view_of(dir)?;
-            keep_whole(dir, &now, Some(to), &mut kept)?;
+    let back = on.as_deref() == branch.map(|b| b.as_str()) && head.as_ref() == Some(to);
+    let known = head.is_some() && (head == marker.start.tip || head.as_ref() == Some(to));
+    if !back {
+        if !known {
+            return Err(VcsError::Refused {
+                repo: dir.to_path_buf(),
+                refusal: Box::new(crate::vcs::Refusal {
+                    why: crate::vcs::Why::Moved,
+                    now: None,
+                    effect: None,
+                }),
+            });
         }
-    } else if on_it && head.is_some() && head == start {
-        let from = head.clone().expect("checked");
         let now = super::bring::view_of(dir)?;
         keep_whole(dir, &now, Some(to), &mut kept)?;
-        let edited = GitVcs::run(["diff", "--name-only", "-z", "HEAD"], dir)?;
-        let edited: Vec<&str> = edited.split('\0').filter(|p| !p.is_empty()).collect();
-        if !edited.is_empty() {
-            let mut args = vec!["checkout", "-q", "HEAD", "--"];
-            args.extend(edited.iter().copied());
-            GitVcs::run(args, dir)?;
-        }
-        let out = bracket.git(["read-tree", "-m", "-u", from.as_str(), to.as_str()])?;
-        if !out.status.success() {
-            return Err(fail(
-                &mut bracket,
-                String::from_utf8_lossy(&out.stderr).into(),
-            ));
-        }
-        head_back(dir, &mut bracket, &from, to, &mut kept)?;
-    } else {
-        return Err(VcsError::Refused {
-            repo: dir.to_path_buf(),
-            refusal: Box::new(crate::vcs::Refusal {
-                why: crate::vcs::Why::Moved,
-                now: None,
-                effect: None,
-            }),
-        });
+        let attribution = Attribution {
+            integrates: Integrates::Yes,
+            own_steps: &[],
+        };
+        let plan = GitVcs.plan_checkout_restore(dir, &key, &attribution)?;
+        steps(dir, &mut bracket, &key, &plan, &mut kept)?;
     }
+    handle_restored(dir, &key)?;
     bracket.unmark()?;
     let view = super::bring::view_of(dir)?;
     Ok(Recovered::Finished {

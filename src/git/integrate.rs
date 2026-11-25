@@ -904,8 +904,13 @@ pub(super) fn resolve(
         | Intent::Merge { branch, start, .. }
         | Intent::Copy { branch, start, .. }
         | Intent::Resume { branch, start, .. } => (branch.clone(), start.clone()),
-        Intent::Restore { branch, to, .. } => {
-            return super::restore::resolve(dir, bracket, marker, branch.as_ref(), to);
+        Intent::Restore {
+            branch,
+            to,
+            savepoint,
+            ..
+        } => {
+            return super::restore::resolve(dir, bracket, marker, branch.as_ref(), to, savepoint);
         }
         _ => unreachable!("resolve is reached only by an integration's intents"),
     };
@@ -1777,22 +1782,16 @@ mod tests {
         }
     }
 
-    #[test]
-    fn recover_finishes_a_restore_killed_after_its_marker_back_to_the_savepoint() {
-        let (t, base) = fixture(false);
-        let d = t.path();
-        let c = open(d);
-        let start = id(d, "topic");
-        git(d, &["config", "user.name", "t"]);
-        let seen = c.view().unwrap();
+    fn restore_marker(c: &Checkout, d: &Path, to: &CommitId, sp: &crate::op_state::SavepointKey) {
         let marker = Marker::new(
             Operation::Restore,
             None,
-            Standpoint::of(&seen),
+            Standpoint::of(&c.view().unwrap()),
             Intent::Restore {
                 branch: Some(crate::vcs::RawRefName::new("topic")),
-                to: base.clone(),
+                to: to.clone(),
                 cancel: false,
+                savepoint: sp.to_string(),
             },
         );
         let private = super::super::bring::private_dir_of(d).unwrap();
@@ -1801,6 +1800,32 @@ mod tests {
             serde_json::to_vec(&marker).unwrap(),
         )
         .unwrap();
+    }
+
+    fn savepoint_at(c: &Checkout, d: &Path, at: &CommitId) -> crate::op_state::SavepointKey {
+        let was = id(d, "HEAD");
+        git(d, &["reset", "-q", "--hard", at.as_str()]);
+        let sp = crate::op_state::SavepointKey::Op(crate::op_state::OpId::new_now());
+        c.store()
+            .file_savepoints(
+                &sp,
+                &[crate::vcs::SavepointFiling::Checkout {
+                    dir: d.to_path_buf(),
+                }],
+            )
+            .unwrap();
+        git(d, &["reset", "-q", "--hard", was.as_str()]);
+        sp
+    }
+
+    #[test]
+    fn recover_finishes_a_restore_killed_after_its_marker_back_to_the_savepoint() {
+        let (t, base) = fixture(false);
+        let d = t.path();
+        let c = open(d);
+        let start = id(d, "topic");
+        let sp = savepoint_at(&c, d, &base);
+        restore_marker(&c, d, &base, &sp);
         std::fs::write(d.join("t2"), "typed after the kill\n").unwrap();
         let view = c.view().unwrap();
         assert!(view.interrupted.is_some());
@@ -1815,9 +1840,13 @@ mod tests {
             d,
             &["for-each-ref", "--format=%(objectname)", "refs/rwv/backup/"],
         );
-        let typed = held
-            .lines()
-            .any(|b| git(d, &["show", &format!("{b}:t2")]) == "typed after the kill");
+        let typed = held.lines().any(|b| {
+            Command::new("git")
+                .args(["show", &format!("{b}:t2")])
+                .current_dir(d)
+                .output()
+                .is_ok_and(|o| String::from_utf8_lossy(&o.stdout) == "typed after the kill\n")
+        });
         assert!(typed, "{held}");
         let tip_kept = held.lines().any(|b| {
             Command::new("git")
@@ -1828,6 +1857,34 @@ mod tests {
                 .success()
         });
         assert!(tip_kept, "{held}");
+    }
+
+    #[test]
+    fn recover_finishes_a_switch_back_killed_before_or_after_its_switch() {
+        for switched in [false, true] {
+            let (t, _) = fixture(false);
+            let d = t.path();
+            let c = open(d);
+            let start = id(d, "topic");
+            let sp = savepoint_at(&c, d, &start);
+            git(d, &["switch", "-q", "main"]);
+            restore_marker(&c, d, &start, &sp);
+            if switched {
+                git(d, &["switch", "-q", "topic"]);
+            }
+            let view = c.view().unwrap();
+            assert!(view.interrupted.is_some(), "{switched}");
+            let r = c.recover(&view, RecoverHow::Resolve).unwrap();
+            assert!(matches!(r, Recovered::Finished { .. }), "{switched}: {r:?}");
+            let after = c.view().unwrap();
+            assert_eq!(
+                after.on.branch().map(|b| b.as_str().to_owned()),
+                Some("topic".to_owned()),
+                "{switched}"
+            );
+            assert_eq!(id(d, "HEAD"), start);
+            assert!(after.interrupted.is_none());
+        }
     }
 
     #[test]

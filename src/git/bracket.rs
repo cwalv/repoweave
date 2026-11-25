@@ -117,6 +117,7 @@ pub(super) enum Intent {
         branch: Option<RawRefName>,
         to: CommitId,
         cancel: bool,
+        savepoint: String,
     },
     Carry(super::carry_plan::write::CarryIntent),
 }
