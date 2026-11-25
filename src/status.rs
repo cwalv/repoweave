@@ -6,6 +6,7 @@ use crate::op_state;
 use crate::parallel::OutputMode;
 use crate::path_spelling::WirePath;
 use crate::selector::RepoFilter;
+use crate::vcs::ReadStore;
 use crate::vcs::{vcs_for, CommitId, MidOperation, ResolvedRevisionId, Vcs};
 use crate::workspace::{project_dir, Checkout, Resolution, WorkspaceContext};
 use anyhow::Context;
@@ -817,7 +818,8 @@ fn project_line(
     let judging = judging.project_repo().checkout(project_dir);
     let aligned_branch_is_there = aligner.standing != ProjectStanding::Detached
         || matches!(
-            vcs.resolve_local_branch_tip(project_dir, &crate::vcs::RawRefName::new(&aligned)),
+            vcs.store_view(project_dir)
+                .map(|view| view.resolved_tip(&crate::vcs::RawRefName::new(&aligned))),
             Ok(Some(_))
         );
     Some(
@@ -839,21 +841,32 @@ fn operator_branches_of(
     accounting: &Accounting,
 ) -> anyhow::Result<Vec<OperatorBranch>> {
     let mut found = Vec::new();
-    for name in vcs.list_local_branch_names(repo_abs)? {
+    for name in vcs
+        .store_view(repo_abs)
+        .map(|view| view.branches.keys().cloned().collect::<Vec<_>>())?
+    {
         let text = name.as_str();
         if accounting.is_recorded(text) || accounting.declares(repo_path, text) {
             continue;
         }
-        if !vcs.checkouts_of_branch(repo_abs, &name)?.is_empty() {
+        if !vcs
+            .store_view(repo_abs)
+            .map(|view| view.holders(&name))?
+            .is_empty()
+        {
             continue;
         }
         let unpushed = vcs.unpushed_commits(repo_abs, &name)?;
         if unpushed.is_empty() {
             continue;
         }
-        let gone_upstream = match vcs.upstream_of(repo_abs, &name)? {
+        let gone_upstream = match vcs
+            .store_view(repo_abs)
+            .map(|view| view.takes_in_from(&name).cloned())?
+        {
             Some(upstream) => !vcs
-                .remote_copies(repo_abs, &upstream.branch)?
+                .store_view(repo_abs)
+                .map(|view| view.copies_of(&upstream.branch))?
                 .iter()
                 .any(|copy| copy.remote == upstream.remote),
             None => false,

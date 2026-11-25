@@ -2,6 +2,7 @@
 //! never both. Every verb that writes, opens, aligns or publishes a feature
 //! judges it here.
 
+use crate::vcs::ReadStore;
 use std::path::Path;
 
 use crate::alignment::Accounting;
@@ -49,7 +50,7 @@ pub(crate) fn other_projects_with_feature(
         if !matches!(view.lookup(name), Lookup::Value(Record::Feature { .. })) {
             continue;
         }
-        let branches = vcs.named_branches(&dir)?;
+        let branches = vcs.store_view(&dir).map(|view| view.named_branches())?;
         let Some(branch) = branches.iter().find(|b| b.name == name.as_str()) else {
             continue;
         };

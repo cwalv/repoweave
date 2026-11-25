@@ -1,8 +1,8 @@
 use repoweave::git::git_vcs;
+use repoweave::vcs::ReadStore;
 use repoweave::vcs::{
     ConflictOp, DerivedContentPolicy, DiscardOutcome, LockDriverPart, LockDriverSetup,
-    MidOperation, RawRefName, RegistrationPrune, RemoteRef, ResolvedRevisionId, TrackingRef,
-    VcsError,
+    MidOperation, RawRefName, RegistrationPrune, ResolvedRevisionId, VcsError,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -727,31 +727,30 @@ fn repo_with_remote(remote_name: &str) -> (TempDir, std::path::PathBuf) {
     (workspace, local_path)
 }
 
-fn on_remote(branch: &str) -> RemoteRef {
-    TrackingRef::parse(RawRefName::new(branch))
-        .unwrap()
-        .on_remote()
-}
-
 /// The one remote of a clone, as the seam hands it out.
 fn only_remote(
     vcs: &dyn repoweave::vcs::Vcs,
     repo: &std::path::Path,
 ) -> repoweave::vcs::RemoteHandle {
-    let mut remotes = vcs.recorded_urls(repo).unwrap();
+    let mut remotes = vcs
+        .store_view(repo)
+        .map(|view| view.recorded_urls())
+        .unwrap();
     assert_eq!(remotes.len(), 1, "the fixture clone has one remote");
     remotes.pop().unwrap().remote
 }
 
 #[test]
-fn resolve_branch_on_remote_resolves_against_the_remote_it_is_given() {
+fn a_remote_copy_is_read_from_the_remote_it_is_asked_of() {
     let (_ws, local) = repo_with_remote("other");
     let expected_sha = common::git_in(&local, &["rev-parse", "other/main"]);
 
     let vcs = git_vcs();
     let remote = only_remote(vcs.as_ref(), &local);
     let resolved = vcs
-        .resolve_branch_on_remote(&local, &remote, &on_remote("main"))
+        .store_view(&local)
+        .unwrap()
+        .on_remote(&remote, &RawRefName::new("main"))
         .unwrap();
 
     assert_eq!(resolved.id().as_str(), &expected_sha);
@@ -770,18 +769,16 @@ fn resolve_branch_on_remote_resolves_against_the_remote_it_is_given() {
 // job. `repo_with_bare_remote` went with them.
 
 #[test]
-fn resolve_branch_on_remote_missing_branch_errors() {
-    // Remote exists but branch doesn't — also a clear error.
+fn a_branch_the_remote_lacks_has_no_remote_copy() {
     let (_ws, local) = repo_with_remote("origin");
 
     let vcs = git_vcs();
     let remote = only_remote(vcs.as_ref(), &local);
-    let result = vcs.resolve_branch_on_remote(&local, &remote, &on_remote("nonexistent-branch"));
+    let view = vcs.store_view(&local).unwrap();
 
-    let err = result.expect_err("nonexistent branch on remote must error");
-    assert!(
-        matches!(err, VcsError::RevisionNotFound { ref rev, .. } if rev == "refs/remotes/origin/nonexistent-branch"),
-        "expected RevisionNotFound for refs/remotes/origin/nonexistent-branch, got {err:?}"
+    assert_eq!(
+        view.on_remote(&remote, &RawRefName::new("nonexistent-branch")),
+        None
     );
 }
 

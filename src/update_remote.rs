@@ -17,6 +17,7 @@ use crate::parallel::{run_in_parallel, OutputMode, Reporter};
 use crate::placement::PlacementOutput;
 use crate::project_merge::{conflict_stop, merge_member, MemberStop, Order};
 use crate::selector::RepoFilter;
+use crate::vcs::ReadStore;
 use crate::vcs::{
     vcs_for, AttachedRef, HeadAttachment, LocalRefName, RawRefName, Relation, ResolvedRevisionId,
     Spelled, Vcs, VcsError,
@@ -408,10 +409,9 @@ fn update_for_project(
                 .resumed
                 .as_ref()
                 .and_then(|(op, _)| {
-                    vcs.resolve_savepoint(
-                        checkout.path(),
-                        &crate::op_state::SavepointKey::Op(op.id.clone()),
-                    )
+                    vcs.store_view(checkout.path()).ok().and_then(|view| {
+                        view.saved_tip(&crate::op_state::SavepointKey::Op(op.id.clone()))
+                    })
                 })
                 .or_else(|| crate::vcs::head_commit(&*vcs, checkout.path()).ok());
             let (expected, declared) = aligner.wanted(entry.role, entry);
@@ -817,12 +817,23 @@ fn fetch_and_resolve(item: &WorkItem, reporter: &Reporter<'_>, use_reporter: boo
     // `branch`, this resolution will now correctly fail rather than
     // resolving against a ghost ref. The error below names the state and
     // the two actionable exits so the operator knows what to do.
-    match vcs.resolve_branch_on_remote(repo_dir, &planned.remote, &branch) {
-        Ok(tip) => Ok(Some(tip)),
-        Err(_) => {
+    let on_remote = vcs
+        .store_view(repo_dir)
+        .ok()
+        .and_then(|view| view.on_remote(&planned.remote, &RawRefName::new(branch.branch())));
+    match on_remote {
+        Some(tip) => Ok(Some(tip)),
+        None => {
             let local = RawRefName::new(entry.branch.local_counterpart().as_str());
-            let unpublished = matches!(vcs.resolve_local_branch_tip(repo_dir, &local), Ok(Some(_)))
-                && matches!(vcs.upstream_of(repo_dir, &local), Ok(None));
+            let unpublished = matches!(
+                vcs.store_view(repo_dir)
+                    .map(|view| view.resolved_tip(&local)),
+                Ok(Some(_))
+            ) && matches!(
+                vcs.store_view(repo_dir)
+                    .map(|view| view.takes_in_from(&local).cloned()),
+                Ok(None)
+            );
             match unpublished {
                 true => Ok(None),
                 false => Err(format!(
@@ -849,7 +860,10 @@ fn feature_upstream_tip(item: &WorkItem) -> anyhow::Result<Option<ResolvedRevisi
     let remote = match crate::alignment::find_e(vcs, dir, &item.entry, &branch)? {
         crate::alignment::Found::OnRemote { tip, .. } => return Ok(Some(tip)),
         crate::alignment::Found::LocalGivenUpstream { upstream, .. } => upstream.remote,
-        crate::alignment::Found::Local { .. } => match vcs.upstream_of(dir, &branch)? {
+        crate::alignment::Found::Local { .. } => match vcs
+            .store_view(dir)
+            .map(|view| view.takes_in_from(&branch).cloned())?
+        {
             Some(upstream) => upstream.remote,
             None => return Ok(None),
         },
@@ -858,7 +872,8 @@ fn feature_upstream_tip(item: &WorkItem) -> anyhow::Result<Option<ResolvedRevisi
         }
     };
     Ok(vcs
-        .remote_copies(dir, &branch)?
+        .store_view(dir)
+        .map(|view| view.copies_of(&branch))?
         .into_iter()
         .find(|copy| copy.remote == remote)
         .map(|copy| copy.tip))
@@ -1130,8 +1145,8 @@ fn site_of(item: &WorkItem) -> Option<(Site, ResolvedRevisionId)> {
         _ => {
             let branch = RawRefName::new(item.expected.as_str());
             match (
-                vcs.resolve_local_branch_tip(dir, &branch),
-                vcs.checkouts_of_branch(dir, &branch),
+                vcs.store_view(dir).map(|view| view.resolved_tip(&branch)),
+                vcs.store_view(dir).map(|view| view.holders(&branch)),
             ) {
                 (Ok(Some(local)), Ok(held)) if held.is_empty() => Some((Site::Refs(branch), local)),
                 _ => None,
@@ -1262,14 +1277,19 @@ fn declared_elsewhere(
                 m = item.repo_path
             );
         }
-        let Some(local) = vcs.resolve_local_branch_tip(dir, branch)? else {
+        let Some(local) = vcs.store_view(dir).map(|view| view.resolved_tip(branch))? else {
             crate::refuse!(
                 InapplicableFlag,
                 "`{operand}`: {m} has no branch '{branch}' here",
                 m = item.repo_path
             );
         };
-        if let Some(holder) = vcs.checkouts_of_branch(dir, branch)?.into_iter().next() {
+        if let Some(holder) = vcs
+            .store_view(dir)
+            .map(|view| view.holders(branch))?
+            .into_iter()
+            .next()
+        {
             crate::refuse!(
                 InapplicableFlag,
                 "`{operand}`: '{branch}' is checked out in {}; run `rwv update --remote` in the \
@@ -1337,7 +1357,9 @@ fn judge_conflicting_as_refs(
     let dir = item.checkout.path();
     let declared = RawRefName::new(item.expected.as_str());
     let unpushed = vcs.unpushed_commits(dir, &e.branch)?;
-    let declared_tip = vcs.resolve_local_branch_tip(dir, &declared)?;
+    let declared_tip = vcs
+        .store_view(dir)
+        .map(|view| view.resolved_tip(&declared))?;
     let store = vcs.open_store(dir)?;
     let history = store.history();
     let mut off_declared = Vec::new();
@@ -1433,7 +1455,12 @@ fn judge_conflicting_as_refs(
         )
         .bind("<sha>", e.local.id().short());
     let mut forms = Vec::new();
-    if let Some(onto) = vcs.checkouts_of_branch(dir, &declared)?.into_iter().next() {
+    if let Some(onto) = vcs
+        .store_view(dir)
+        .map(|view| view.holders(&declared))?
+        .into_iter()
+        .next()
+    {
         judging = judging.bind_place("<b-checkout>", &onto);
         forms.push(Form::C15ThenReset);
     }

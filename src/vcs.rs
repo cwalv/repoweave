@@ -17,12 +17,18 @@ use std::path::{Path, PathBuf};
 
 mod handle;
 mod history;
+mod store_view;
 #[cfg(test)]
 pub(crate) mod testing;
 mod view;
 
 pub use handle::{Checkout, CheckoutOps, Identity, Store, StoreId, StoreOps};
 pub use history::{Annotation, CommitInfo, History, Range, Relation, Spelled, SpelledBy};
+pub use store_view::{
+    create_branch, destroy, retake_in_from, BranchFacts, BranchMove, Effect, Expect, Kept,
+    MoveWarrant, Publish, ReadStore, Registered, RemoteFacts, SavepointDrop, SavepointEntry,
+    SavepointFiling, StoreView,
+};
 pub use view::{
     head_attachment, head_commit, mid_op, mid_operation, named_head, read_view, Busy, BusyBy,
     CheckoutView, ConflictKind, Edit, EditKind, Hold, Holder, Interrupted, On, Operation, Progress,
@@ -1867,20 +1873,24 @@ pub struct NamedBranch {
 
 /// Proof that a backup has been written.
 ///
-/// Minted only by [`Vcs::create_backup`], whose body is in this module — so a
-/// value of this type is proof the ref exists on disk, not a claim that one
-/// will be written. [`DestroyProof::backed_up`] takes the proof by running the
+/// Minted only by a store's [`StoreOps::keep`] once the backup is written — so
+/// a value of this type is proof the backup exists, not a claim that one will
+/// be written. [`DestroyProof::backed_up`] takes the proof by running the
 /// backup itself, which is what makes a discard without one unrepresentable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackupWitness {
-    repo: PathBuf,
+    store: StoreId,
     backup: Backup,
 }
 
 impl BackupWitness {
-    /// The repo holding the backup.
-    pub fn repo(&self) -> &Path {
-        &self.repo
+    pub(crate) fn written(store: StoreId, backup: Backup) -> Self {
+        Self { store, backup }
+    }
+
+    /// The store holding the backup.
+    pub fn store(&self) -> &StoreId {
+        &self.store
     }
 
     pub fn backup(&self) -> &Backup {
@@ -1937,6 +1947,18 @@ impl RawRefName {
     /// Borrow the underlying string.
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+impl Ord for RawRefName {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.0.cmp(&other.0)
+    }
+}
+
+impl PartialOrd for RawRefName {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
     }
 }
 
@@ -2781,35 +2803,6 @@ pub enum Replace {
     Leased(Lease),
 }
 
-/// A savepoint that has actually been written.
-///
-/// Minted only by [`Vcs::create_savepoint_ref`], whose body is in this
-/// module — so a value of this type is proof the ref exists on disk, not a
-/// claim that one will be written.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SavepointRef {
-    repo: PathBuf,
-    key: SavepointKey,
-    at: ResolvedRevisionId,
-}
-
-impl SavepointRef {
-    /// The repo whose tip was captured.
-    pub fn repo(&self) -> &Path {
-        &self.repo
-    }
-
-    /// The key the savepoint is filed under.
-    pub fn key(&self) -> &SavepointKey {
-        &self.key
-    }
-
-    /// The captured tip — the revision `rwv abort` restores to.
-    pub fn at(&self) -> &ResolvedRevisionId {
-        &self.at
-    }
-}
-
 /// What a repo's savepoint namespace holds.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SavepointListing {
@@ -2862,9 +2855,10 @@ impl DestroyProof {
         branch: &RawRefName,
     ) -> Result<Option<ResolvedRevisionId>, VcsError> {
         match site {
-            Site::Local => vcs.resolve_local_branch_tip(store, branch),
+            Site::Local => vcs.store_view(store).map(|view| view.resolved_tip(branch)),
             Site::Remote(remote) => Ok(vcs
-                .remote_copies(store, branch)?
+                .store_view(store)
+                .map(|view| view.copies_of(branch))?
                 .into_iter()
                 .find(|copy| copy.remote == *remote)
                 .map(|copy| copy.tip)),
@@ -2933,7 +2927,9 @@ impl DestroyProof {
                 repo: store.to_path_buf(),
                 rev: branch.as_str().to_owned(),
             })?;
-        let backup = vcs.create_backup(store, &BackupSource::Branch(branch.clone()), &tip, None)?;
+        let (backup, _) =
+            vcs.open_store(store)?
+                .keep(&BackupSource::Branch(branch.clone()), tip.id(), None)?;
         Ok(Self {
             site,
             store: store.to_path_buf(),
@@ -3305,23 +3301,6 @@ pub trait Vcs: Send + Sync {
         url_remote: Option<&RemoteHandle>,
     ) -> Result<Option<RemoteHandle>, VcsError>;
 
-    /// [`Vcs::push_target`] for a branch that need not be checked out.
-    fn push_target_of(
-        &self,
-        repo: &Path,
-        branch: &RawRefName,
-        url_remote: Option<&RemoteHandle>,
-    ) -> Result<Option<RemoteHandle>, VcsError>;
-
-    /// The remote the VCS was told to push `branch` to, apart from the remote
-    /// it takes in from: `None` where it was told nothing (git:
-    /// `branch.<b>.pushRemote`, else `remote.pushDefault`).
-    fn own_push_remote(
-        &self,
-        repo: &Path,
-        branch: &RawRefName,
-    ) -> Result<Option<RemoteHandle>, VcsError>;
-
     /// The tip of the branch on `target` named as `on` is, as last fetched, or
     /// `None` when `target` has no such branch: the push branch.
     fn push_branch(
@@ -3358,9 +3337,6 @@ pub trait Vcs: Send + Sync {
     fn record_project_url_remote(&self, repo: &Path, remote: &RemoteHandle)
         -> Result<(), VcsError>;
 
-    /// Every remote of `repo` with the url it records.
-    fn recorded_urls(&self, repo: &Path) -> Result<Vec<RecordedUrl>, VcsError>;
-
     /// Whether a remote-tracking branch of `remote` reaches `commit`, as last
     /// fetched.
     fn reached_by_remote(
@@ -3390,25 +3366,8 @@ pub trait Vcs: Send + Sync {
         superseded: Superseded,
     ) -> Result<PruningFetch, VcsError>;
 
-    /// Resolve `branch` on `remote`, as last fetched.
-    ///
-    /// For git: resolves the remote-tracking ref `refs/remotes/<remote>/{branch}`
-    /// and displays it as `<remote>/{branch}`. There is no bare-branch
-    /// fallback — a branch the remote lacks yields
-    /// [`VcsError::RevisionNotFound`] naming the qualified ref, so callers
-    /// don't silently advance to the local branch tip.
-    fn resolve_branch_on_remote(
-        &self,
-        repo: &Path,
-        remote: &RemoteHandle,
-        branch: &RemoteRef,
-    ) -> Result<ResolvedRevisionId, VcsError>;
-
     /// Remove a worktree previously created at `worktree_path`.
     fn remove_worktree(&self, repo: &Path, worktree_path: &Path) -> Result<(), VcsError>;
-
-    /// List worktrees for a repo, returning their paths.
-    fn list_worktrees(&self, repo: &Path) -> Result<Vec<PathBuf>, VcsError>;
 
     /// The paths the VCS's ignore rules hide from a checkout view's edits:
     /// files no commit records that status does not report. Together the two
@@ -3817,52 +3776,6 @@ pub trait Vcs: Send + Sync {
     /// For git: runs `git reset --hard <to>`.
     fn hard_reset(&self, repo: &Path, to: &ResolvedRevisionId) -> Result<(), VcsError>;
 
-    /// Create a savepoint capturing the checkout `repo`: its `HEAD` and the
-    /// branch it is on, or that it is detached, so a restore puts the
-    /// checkout back on that branch and resets no other.
-    ///
-    /// For git: writes `refs/rwv/pre-op/<key>/checkout/<branch>`, or
-    /// `refs/rwv/pre-op/<key>/detached`, pointing at `HEAD`, where `<key>`
-    /// is the key's text form. The ref namespace is an impl detail — callers
-    /// pass the [`SavepointKey`] and never spell the ref directly; those that
-    /// must show an operator where the state went take the name from
-    /// [`Vcs::savepoint_label`] or [`Vcs::savepoint_namespace`].
-    ///
-    /// Returns the captured `HEAD` revision so the caller can record it
-    /// in op-state.
-    fn create_savepoint(
-        &self,
-        repo: &Path,
-        key: &SavepointKey,
-    ) -> Result<ResolvedRevisionId, VcsError>;
-
-    /// Create a savepoint of the local branch `branch` of `repo`'s store at
-    /// `at`, the tip the op read before it moves that branch as a ref.
-    ///
-    /// For git: `refs/rwv/pre-op/<key>/ref/<branch>`.
-    fn create_ref_savepoint(
-        &self,
-        repo: &Path,
-        key: &SavepointKey,
-        branch: &RawRefName,
-        at: &CommitId,
-    ) -> Result<(), VcsError>;
-
-    /// The branch savepoints filed under `key` in `repo`'s store.
-    fn ref_savepoints(
-        &self,
-        repo: &Path,
-        key: &SavepointKey,
-    ) -> Result<Vec<RefSavepoint>, VcsError>;
-
-    /// Drop the savepoint of `branch` filed under `key`, leaving the branch.
-    fn drop_ref_savepoint(
-        &self,
-        repo: &Path,
-        key: &SavepointKey,
-        branch: &RawRefName,
-    ) -> Result<(), VcsError>;
-
     /// What putting `saved.branch` back at `saved.at` would do, writing
     /// nothing: a branch at its savepoint is left; one gone or checked out
     /// anywhere is never moved. A checkout in `freed` is one the caller
@@ -3896,26 +3809,6 @@ pub trait Vcs: Send + Sync {
     ///
     /// For git: `refs/rwv/pre-op`.
     fn savepoint_namespace(&self) -> String;
-
-    /// Look up the savepoint captured under `key` in `repo`, returning
-    /// the SHA it points at, or `None` when no such savepoint exists.
-    ///
-    /// For git: reads `refs/rwv/pre-op/<key>`.
-    fn resolve_savepoint(&self, repo: &Path, key: &SavepointKey) -> Option<ResolvedRevisionId>;
-
-    /// The branch `repo`'s checkout was on when the savepoint under `key` was
-    /// taken, or `None` where it was on none or there is no savepoint.
-    fn savepoint_branch(&self, repo: &Path, key: &SavepointKey) -> Option<RawRefName>;
-
-    /// Drop every savepoint filed under `key` in `repo`'s store, the
-    /// checkout's and each branch's. No-op when there is none; ignores
-    /// ref-update failures (a savepoint is purely a recovery aid — its
-    /// absence is benign).
-    fn drop_savepoint(&self, repo: &Path, key: &SavepointKey);
-
-    /// Drop the savepoint of the checkout `repo` filed under `key`, keeping
-    /// the branch savepoints filed beside it.
-    fn drop_checkout_savepoint(&self, repo: &Path, key: &SavepointKey) -> Result<(), VcsError>;
 
     /// Restore the checkout to its savepoint, keeping first whatever the
     /// restore discards:
@@ -4225,22 +4118,6 @@ pub trait Vcs: Send + Sync {
     /// --all`.
     fn refs_unreachable_from(&self, repo: &Path, other: &Path) -> Result<Vec<String>, VcsError>;
 
-    /// List paths registered as worktrees of `repo` whose on-disk
-    /// directories no longer exist. The administrative entries are still
-    /// in the VCS state until
-    /// [`prune_stale_worktree_registration`](Vcs::prune_stale_worktree_registration)
-    /// drops one.
-    ///
-    /// For git: parses
-    /// `git worktree list --porcelain` and returns the `worktree` path
-    /// from every record marked `prunable`. Returns paths verbatim from
-    /// the porcelain output; the caller is responsible for any further
-    /// resolution.
-    ///
-    /// Used by `rwv doctor` to surface stale worktree registrations as a
-    /// state-hygiene finding.
-    fn list_stale_worktree_registrations(&self, repo: &Path) -> Result<Vec<PathBuf>, VcsError>;
-
     /// Where the store of the linked checkout at `checkout` records it, when
     /// that is not where it stands: a checkout whose directory was moved
     /// without the VCS. `None` for a checkout recorded where it stands, and
@@ -4277,24 +4154,6 @@ pub trait Vcs: Send + Sync {
     /// locked.
     fn release_registration_hold(&self, repo: &Path, worktree: &Path) -> Result<(), VcsError>;
 
-    /// The local branch each **live** worktree of `repo` has checked out —
-    /// the complement of [`list_stale_worktree_registrations`] over the same
-    /// listing, minus the detached ones, which hold no name.
-    ///
-    /// A branch in this set cannot be deleted: git refuses to delete a
-    /// branch a worktree is on. A registration whose directory is gone is
-    /// refused too, and is deliberately **not** reported here — that one is
-    /// a stale registration, which has its own finding and its own prune,
-    /// and a delete blocked by it is blocked by a pointer rather than by a
-    /// checkout.
-    ///
-    /// For git: parses `git worktree list --porcelain` and returns the
-    /// `branch` line of every record not marked `prunable`, stripped to the
-    /// name `list_local_branch_names` would report.
-    ///
-    /// [`list_stale_worktree_registrations`]: Vcs::list_stale_worktree_registrations
-    fn live_worktree_branches(&self, repo: &Path) -> Result<Vec<RawRefName>, VcsError>;
-
     /// Point `checkout` back at `store`'s record of it, where `store` has
     /// one; `false` where it has none. HEAD, index and files are kept as they
     /// stand: the checkout is relinked, not checked out.
@@ -4313,22 +4172,6 @@ pub trait Vcs: Send + Sync {
         branch: &RawRefName,
         create_at: Option<&ResolvedRevisionId>,
     ) -> Result<(), VcsError>;
-
-    /// Everything the savepoint namespace of `repo` holds: the key of every
-    /// savepoint rwv filed, and the refs under the namespace that no key
-    /// names.
-    ///
-    /// For git: enumerates `refs/rwv/pre-op/*` via `git for-each-ref` and
-    /// reads the trailing path component of each ref as a [`SavepointKey`].
-    /// The ref namespace is an impl detail — callers feed the keys back
-    /// through [`resolve_savepoint`] / [`drop_savepoint`].
-    ///
-    /// Used by `rwv doctor`'s savepoint checks: savepoints that no longer
-    /// correspond to a live `.rwv-op` file, and refs that are no savepoint.
-    ///
-    /// [`resolve_savepoint`]: Vcs::resolve_savepoint
-    /// [`drop_savepoint`]: Vcs::drop_savepoint
-    fn list_savepoints(&self, repo: &Path) -> Result<SavepointListing, VcsError>;
 
     /// The commit the unrecognized savepoint reference `reference` (as
     /// [`SavepointListing::unrecognized`] spells it) points at, `None` where
@@ -4416,75 +4259,11 @@ pub trait Vcs: Send + Sync {
         }
     }
 
-    /// Resolve the tip of a **local branch** by name, or `None` when no
-    /// such branch exists.
-    ///
-    /// Resolves in the local-branch namespace specifically, so a tag of
-    /// the same name cannot answer instead.
-    fn resolve_local_branch_tip(
-        &self,
-        repo: &Path,
-        name: &RawRefName,
-    ) -> Result<Option<ResolvedRevisionId>, VcsError>;
-
     /// The line that ends `stopped`, the operation `repo` is stopped in,
     /// leaving the checkout where the operation began.
     ///
     /// For git: `git -C <repo> <op> --abort`, `git -C <repo> bisect reset`.
     fn ending_stopped(&self, repo: &Path, stopped: MidOperation) -> String;
-
-    /// Every checkout of `repo`'s store that has `branch` checked out, the
-    /// checkout `repo` names included.
-    fn checkouts_of_branch(
-        &self,
-        repo: &Path,
-        branch: &RawRefName,
-    ) -> Result<Vec<PathBuf>, VcsError>;
-
-    /// Every checkout of `repo`'s store registered as having `branch`
-    /// checked out whose directory is gone: a checkout the VCS still counts
-    /// as holding the branch, which [`Vcs::checkouts_of_branch`] leaves out.
-    fn gone_checkouts_of_branch(
-        &self,
-        repo: &Path,
-        branch: &RawRefName,
-    ) -> Result<Vec<PathBuf>, VcsError>;
-
-    /// The remote branch the VCS records for the local branch `branch`,
-    /// checked out or not, or `None` when it records none.
-    fn upstream_of(&self, repo: &Path, branch: &RawRefName) -> Result<Option<Upstream>, VcsError>;
-
-    /// Each remote's copy of `branch` as last fetched, one per remote that
-    /// has it.
-    fn remote_copies(&self, repo: &Path, branch: &RawRefName) -> Result<Vec<RemoteTip>, VcsError>;
-
-    /// Record `upstream` as the branch `branch` takes in from.
-    fn set_upstream(
-        &self,
-        repo: &Path,
-        branch: &RawRefName,
-        upstream: &Upstream,
-    ) -> Result<(), VcsError>;
-
-    /// Rename the local branch `from` to `to`, checked out or not, and stop it
-    /// taking in from any remote branch: the branch the VCS recorded for
-    /// `from` does not follow the name. Refuses a `to` already taken.
-    fn rename_branch(
-        &self,
-        repo: &Path,
-        from: &RawRefName,
-        to: &RawRefName,
-    ) -> Result<(), VcsError>;
-
-    /// Create the local branch `name` at `at`, taking in from `upstream` when
-    /// one is given. No checkout moves. Refuses a name already taken.
-    fn create_branch(
-        &self,
-        repo: &Path,
-        name: &RawRefName,
-        at: &ResolvedRevisionId,
-        upstream: Option<&Upstream>,
-    ) -> Result<(), VcsError>;
 
     /// The commits `tip` reaches that neither `onto`, nor any branch other
     /// than `leaving`, nor any remote-tracking branch, nor any backup
@@ -4695,30 +4474,7 @@ pub trait Vcs: Send + Sync {
     /// [`reattach_head`]: Vcs::reattach_head
     fn attach_head_to(&self, repo: &Path, name: &LocalRefName) -> Result<(), VcsError>;
 
-    // ---- DESTROY -----------------------------------------------------------
-
-    /// Destroy the branch `proof` was made about, at the site it names.
-    ///
-    /// The proof and no name: there is no way to spell "delete this branch I
-    /// recognized". A branch that is checked out, or has moved off the tip
-    /// the proof names, is not deleted.
-    fn delete_branch(&self, proof: DestroyProof) -> Result<(), VcsError>;
-
     // ---- publish ----------------------------------------------------------
-
-    /// Push `r` to `target`.
-    ///
-    /// The ref and the remote are **parameters**, so the choice of what to
-    /// publish and where is made at one site in `push.rs` instead of being
-    /// implicit inside the VCS impl. What that site passes is still policy;
-    /// this signature only makes the decision visible.
-    fn push_ref(
-        &self,
-        repo: &Path,
-        target: &RemoteHandle,
-        r: &PublishRef,
-        replace: &Replace,
-    ) -> Result<(), VcsError>;
 
     /// `remote`'s declared primary branch, or `None` when it is unset or
     /// malformed. **No fallback** — see [`RemoteDefaultBranch`].
@@ -4769,116 +4525,7 @@ pub trait Vcs: Send + Sync {
 
     // ---- listing ----------------------------------------------------------
 
-    /// Local branch names starting with `prefix`, as observed.
-    ///
-    /// Report-only by type: a [`RawRefName`] is not a [`DestroyProof`], so
-    /// nothing in the result can be deleted without a check that ran. That
-    /// is the difference between "destroy this prefix-scoped set" and
-    /// "report what is left over".
-    fn list_branch_names_with_prefix(
-        &self,
-        repo: &Path,
-        prefix: &str,
-    ) -> Result<Vec<RawRefName>, VcsError>;
-
-    /// Every local branch name in `repo`, as observed. Report-only, for
-    /// the same reason as [`list_branch_names_with_prefix`].
-    ///
-    /// [`list_branch_names_with_prefix`]: Vcs::list_branch_names_with_prefix
-    fn list_local_branch_names(&self, repo: &Path) -> Result<Vec<RawRefName>, VcsError>;
-
-    // ---- savepoints as proof ----------------------------------------------
-
-    /// Write a savepoint and return **proof it exists**.
-    ///
-    /// Provided: this body is the only place a [`SavepointRef`] is
-    /// constructed, so the type cannot be minted for a savepoint that was
-    /// only planned.
-    fn create_savepoint_ref(
-        &self,
-        repo: &Path,
-        key: &SavepointKey,
-    ) -> Result<SavepointRef, VcsError> {
-        let at = self.create_savepoint(repo, key)?;
-        Ok(SavepointRef {
-            repo: repo.to_path_buf(),
-            key: key.clone(),
-            at,
-        })
-    }
-
-    /// Proof for a savepoint an *earlier* call wrote. `None` when there is
-    /// none under `key`.
-    ///
-    /// The same proposition as [`create_savepoint_ref`] — "this savepoint
-    /// exists on disk, at this revision, in this repo" — reached by reading
-    /// rather than writing, so it is a second producer of the type and not
-    /// a weaker one. It exists because a long-running op writes its
-    /// savepoint once, before the phases, and a `--continue` resumes into a
-    /// phase that still needs the warrant: re-*creating* the savepoint there
-    /// would silently move the recovery point to the post-crash tip, which
-    /// is the one thing the savepoint is for.
-    ///
-    /// [`create_savepoint_ref`]: Vcs::create_savepoint_ref
-    fn resolve_savepoint_ref(&self, repo: &Path, key: &SavepointKey) -> Option<SavepointRef> {
-        self.resolve_savepoint(repo, key).map(|at| SavepointRef {
-            repo: repo.to_path_buf(),
-            key: key.clone(),
-            at,
-        })
-    }
-
     // ---- backups ----------------------------------------------------------
-
-    /// Write the backup of `tip` for `source`, and return it.
-    ///
-    /// Idempotent: backing up a tip already held under the same source and
-    /// mark names the backup that exists. A backup whose name a mark makes one
-    /// deep (a slot) is overwritten by the next write to it, and what it held
-    /// before stays readable in the VCS's own history of that name until the
-    /// VCS expires it; a backend whose names keep no history numbers the
-    /// slot's earlier values itself, since operators are told they remain. A caller that must hold proof goes
-    /// through [`create_backup`], which is the only producer of one.
-    ///
-    /// [`create_backup`]: Vcs::create_backup
-    fn write_backup(
-        &self,
-        repo: &Path,
-        source: &BackupSource,
-        tip: &ResolvedRevisionId,
-        mark: Option<BackupMark>,
-    ) -> Result<Backup, VcsError>;
-
-    /// Write a backup and return **proof it exists**.
-    ///
-    /// Provided: this body is the only place a [`BackupWitness`] is
-    /// constructed, so the type cannot be minted for a backup that was only
-    /// planned.
-    fn create_backup(
-        &self,
-        repo: &Path,
-        source: &BackupSource,
-        tip: &ResolvedRevisionId,
-        mark: Option<BackupMark>,
-    ) -> Result<BackupWitness, VcsError> {
-        let backup = self.write_backup(repo, source, tip, mark)?;
-        Ok(BackupWitness {
-            repo: repo.to_path_buf(),
-            backup,
-        })
-    }
-
-    /// Every backup `repo` holds, with the commits each keeps that no branch
-    /// reaches. `remote_tracking` says whether remote-tracking branches count
-    /// as reaching them.
-    fn list_backups(
-        &self,
-        repo: &Path,
-        remote_tracking: RemoteTracking,
-    ) -> Result<Vec<ListedBackup>, VcsError>;
-
-    /// Drop the backup `name`. The pin rule is the caller's to apply first.
-    fn drop_backup(&self, repo: &Path, name: &BackupName) -> Result<(), VcsError>;
 
     /// Whether `tip` holds a commit that neither `beside` nor any local or
     /// remote-tracking branch reaches, `branch` itself left out of those.
@@ -4918,11 +4565,12 @@ pub trait Vcs: Send + Sync {
             return Ok(None);
         };
         let source = self.head_backup_source(repo)?;
-        self.create_backup(repo, &source, &snapshot, None).map(Some)
+        let (kept, _) = self.open_store(repo)?.keep(&source, snapshot.id(), None)?;
+        Ok(Some(kept))
     }
 
     /// Keep `tip` in the one backup slot of `source`, overwriting what the
-    /// slot held (which stays in the slot's history, as [`Vcs::write_backup`]
+    /// slot held (which stays in the slot's history, as [`StoreOps::keep`]
     /// states), where it holds a commit that neither `beside` nor any other
     /// branch reaches; `None` where it holds none.
     fn keep_in_slot(
@@ -4939,13 +4587,10 @@ pub trait Vcs: Send + Sync {
         if !self.holds_only_its_own(repo, tip, branch, beside)? {
             return Ok(None);
         }
-        self.create_backup(
-            repo,
-            source,
-            &ResolvedRevisionId::from(tip.clone()),
-            Some(BackupMark::Aborted),
-        )
-        .map(Some)
+        let (kept, _) = self
+            .open_store(repo)?
+            .keep(source, tip, Some(BackupMark::Aborted))?;
+        Ok(Some(kept))
     }
 
     /// Keep what a detached HEAD holds as a backup when no branch reaches it;
@@ -4961,8 +4606,10 @@ pub trait Vcs: Send + Sync {
         {
             return Ok(None);
         }
-        self.create_backup(repo, &BackupSource::DetachedHead, &at, None)
-            .map(Some)
+        let (kept, _) = self
+            .open_store(repo)?
+            .keep(&BackupSource::DetachedHead, at.id(), None)?;
+        Ok(Some(kept))
     }
 
     /// What a backup of `repo`'s HEAD is a backup of.
@@ -4972,9 +4619,6 @@ pub trait Vcs: Send + Sync {
             On::Detached { .. } => BackupSource::DetachedHead,
         })
     }
-
-    /// Every local and remote-tracking branch of `repo` with its tip.
-    fn branch_tips(&self, repo: &Path) -> Result<Vec<BranchTip>, VcsError>;
 
     // ---- records ----------------------------------------------------------
 
@@ -5029,9 +4673,6 @@ pub trait Vcs: Send + Sync {
         repo: &Path,
         url_remote: Option<&RemoteHandle>,
     ) -> Result<Vec<RemoteHandle>, VcsError>;
-
-    /// Every branch of `repo`, local or remote-tracking, once by name.
-    fn named_branches(&self, repo: &Path) -> Result<Vec<NamedBranch>, VcsError>;
 
     // ---- population -------------------------------------------------------
 
@@ -5211,27 +4852,6 @@ pub trait Vcs: Send + Sync {
         incoming: &CommitId,
     ) -> Result<RefMerge, VcsError>;
 
-    /// Move the local branch `branch` from `expected` to `to`, a fast-forward,
-    /// refusing where the branch is no longer at `expected`.
-    fn advance_branch_ref(
-        &self,
-        repo: &Path,
-        branch: &RawRefName,
-        expected: &CommitId,
-        to: &CommitId,
-    ) -> Result<(), VcsError>;
-
-    /// Move the local branch `branch` from `expected` to `to`, which need not
-    /// descend from it, after `kept` backed `expected` up.
-    fn reset_branch_ref(
-        &self,
-        repo: &Path,
-        branch: &RawRefName,
-        expected: &CommitId,
-        to: &CommitId,
-        kept: &BackupWitness,
-    ) -> Result<(), VcsError>;
-
     /// Put the local branch `branch` back at `original`, where an operation
     /// moved it to `moved_to`, refusing where it has moved since.
     fn restore_branch_ref(
@@ -5251,7 +4871,7 @@ pub trait Vcs: Send + Sync {
         kept: &BackupWitness,
     ) -> Result<(), VcsError> {
         let head = self.open(on.repo())?.view()?.head(on.repo())?;
-        if kept.repo() != on.repo() || kept.backup().tip != head {
+        if kept.store() != self.open_store(on.repo())?.id() || kept.backup().tip != head {
             return Err(VcsError::StaleRefWitness {
                 repo: on.repo().to_path_buf(),
                 expected: format!("a backup of {}", head.id().short()),

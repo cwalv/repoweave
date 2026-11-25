@@ -12,8 +12,10 @@ use crate::op_state::{
     TouchedWorkspaces,
 };
 use crate::refusal::RefusalKind;
+use crate::vcs::ReadStore;
 use crate::vcs::{
-    AttachedRef, BackupSource, CommitId, RawRefName, ResolvedRevisionId, Vcs, VcsError,
+    AttachedRef, BackupSource, CommitId, RawRefName, ResolvedRevisionId, SavepointDrop, Vcs,
+    VcsError,
 };
 use crate::workspace::WorkspaceContext;
 use anyhow::Context;
@@ -94,9 +96,17 @@ impl Op {
         let held: AcquiredOp = op_state::acquire_op(&touched, &record)?;
         let key = SavepointKey::Op(id.clone());
         for (filed, (dir, vcs)) in repos.iter().enumerate() {
-            if let Err(e) = vcs.create_savepoint(dir, &key) {
+            let filing = [crate::vcs::SavepointFiling::Checkout {
+                dir: dir.to_path_buf(),
+            }];
+            if let Err(e) = vcs
+                .open_store(dir)
+                .and_then(|store| store.file_savepoints(&key, &filing))
+            {
                 for (dir, vcs) in &repos[..filed] {
-                    vcs.drop_savepoint(dir, &key);
+                    let _ = vcs
+                        .open_store(dir)
+                        .and_then(|store| store.drop_savepoints(&key, SavepointDrop::All));
                 }
                 op_state::release_acquired(&held);
                 crate::refuse!(
@@ -154,7 +164,10 @@ impl Op {
     /// The op is done: clear its record and drop its savepoints.
     pub(crate) fn finish(&self, repos: &[(PathBuf, Box<dyn Vcs>)]) {
         for (dir, vcs) in repos {
-            vcs.drop_savepoint(dir, &SavepointKey::Op(self.id.clone()));
+            let key = SavepointKey::Op(self.id.clone());
+            let _ = vcs
+                .open_store(dir)
+                .and_then(|store| store.drop_savepoints(&key, SavepointDrop::All));
             let _ = vcs.forget_replays(dir);
         }
         op_state::clear_all_at(&self.workspace);
@@ -262,9 +275,13 @@ pub(crate) fn reset_to_upstream(
     upstream: &ResolvedRevisionId,
 ) -> anyhow::Result<String> {
     let tip = vcs
-        .resolve_local_branch_tip(dir, branch)?
+        .store_view(dir)
+        .map(|view| view.resolved_tip(branch))?
         .with_context(|| format!("'{branch}' does not exist here"))?;
-    let kept = vcs.create_backup(dir, &BackupSource::Branch(branch.clone()), &tip, None)?;
+    let kept = vcs
+        .open_store(dir)
+        .and_then(|store| store.keep(&BackupSource::Branch(branch.clone()), &tip.id(), None))
+        .map(|(kept, _)| kept)?;
     match on {
         Some(on) => {
             vcs.reset_attached_ref_keeping(on, upstream, &kept)?;
@@ -279,7 +296,13 @@ pub(crate) fn reset_to_upstream(
                     to: upstream.id().clone(),
                 },
             )?;
-            vcs.reset_branch_ref(dir, branch, tip.id(), upstream.id(), &kept)?;
+            vcs.open_store(dir)?
+                .move_branch(crate::vcs::BranchMove::Tip {
+                    branch: branch.clone(),
+                    expect: crate::vcs::Expect::Tip(tip.id().clone()),
+                    to: upstream.id().clone(),
+                    warrant: crate::vcs::MoveWarrant::Kept(kept.clone()),
+                })?;
         }
     }
     crate::test_pause::point("reset-to-upstream");
@@ -369,7 +392,8 @@ fn walk_ref_moves(
         let now = match put_back.get(&key) {
             Some(tip) => Some(tip.clone()),
             None => vcs
-                .resolve_local_branch_tip(&dir, &branch)
+                .store_view(&dir)
+                .map(|view| view.resolved_tip(&branch))
                 .ok()
                 .flatten()
                 .map(|now| now.id().clone()),
@@ -381,7 +405,10 @@ fn walk_ref_moves(
         if back_before {
             continue;
         }
-        let held_at = vcs.checkouts_of_branch(&dir, &branch).unwrap_or_default();
+        let held_at = vcs
+            .store_view(&dir)
+            .map(|view| view.holders(&branch))
+            .unwrap_or_default();
         if now.is_some() && !held_at.is_empty() {
             left.push(RefMoveLeft::Foreign {
                 repo: moved.repo.clone(),
@@ -504,7 +531,7 @@ mod tests {
 
     fn slot_tip(dir: &Path) -> Option<CommitId> {
         crate::git::git_vcs()
-            .list_backups(dir, crate::vcs::RemoteTracking::Counted)
+            .listed_backups(dir, crate::vcs::RemoteTracking::Counted)
             .unwrap()
             .into_iter()
             .find(|listed| listed.backup.name.as_str() == "main/aborted")

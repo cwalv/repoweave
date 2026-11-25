@@ -1,6 +1,7 @@
 //! `rwv branch`: how each weave branch is used, and the gate that refuses the
 //! verbs which align, lock, land or publish on a branch that has no record.
 
+use crate::vcs::ReadStore;
 use std::path::{Path, PathBuf};
 
 use schemars::JsonSchema;
@@ -83,7 +84,7 @@ pub(crate) fn target_candidates(
     view: &View,
     branch: &BranchName,
 ) -> anyhow::Result<Vec<String>> {
-    let tips = vcs.named_branches(dir)?;
+    let tips = vcs.store_view(dir).map(|view| view.named_branches())?;
     let own = tips
         .iter()
         .find(|b| b.name == branch.as_str())
@@ -474,7 +475,7 @@ pub fn run_set_mode(ctx: &WorkspaceContext, request: SetMode) -> anyhow::Result<
         &[(crate::manifest::RepoKey::Project, branch.to_string())],
         None,
     )?;
-    let known = vcs.named_branches(&dir)?;
+    let known = vcs.store_view(&dir).map(|view| view.named_branches())?;
     let Some(known) = known.iter().find(|b| b.name == branch.as_str()) else {
         return Err(State::NameNoSuchBranch
             .of(label(&project))
@@ -615,7 +616,10 @@ fn moving_repos(
         let member_dir = ctx.active_path().join(path.as_path());
         let vcs = vcs_for(entry.vcs_type);
         if !vcs.open(&member_dir).is_ok()
-            || vcs.resolve_local_branch_tip(&member_dir, old)?.is_none()
+            || vcs
+                .store_view(&member_dir)
+                .map(|view| view.resolved_tip(old))?
+                .is_none()
         {
             continue;
         }
@@ -637,7 +641,8 @@ fn other_checkouts(repo: &Moving, old: &RawRefName) -> anyhow::Result<Vec<PathBu
     let here = CanonicalPath::of(&repo.dir);
     Ok(repo
         .vcs
-        .checkouts_of_branch(&repo.dir, old)?
+        .store_view(&repo.dir)
+        .map(|view| view.holders(old))?
         .into_iter()
         .filter(|checkout| CanonicalPath::of(checkout) != here)
         .collect())
@@ -656,9 +661,13 @@ pub(crate) fn judge_name_taken(
     let raw = RawRefName::new(name.as_str());
     let taken_locally = repo
         .vcs
-        .resolve_local_branch_tip(&repo.dir, &raw)?
+        .store_view(&repo.dir)
+        .map(|view| view.resolved_tip(&raw))?
         .is_some();
-    let copies = repo.vcs.remote_copies(&repo.dir, &raw)?;
+    let copies = repo
+        .vcs
+        .store_view(&repo.dir)
+        .map(|view| view.copies_of(&raw))?;
     if !taken_locally && (copies.is_empty() || remote_is_free) {
         return Ok(false);
     }
@@ -705,7 +714,11 @@ fn judge_rename_of(
         }
     }
     if !repo.declared_by.is_empty() {
-        let tip_of = |name: &RawRefName| repo.vcs.resolve_local_branch_tip(&repo.dir, name);
+        let tip_of = |name: &RawRefName| {
+            repo.vcs
+                .store_view(&repo.dir)
+                .map(|view| view.resolved_tip(name))
+        };
         if tip_of(&new_raw)?.is_some() && tip_of(&new_raw)? == tip_of(&old_raw)? {
             return Ok(());
         }
@@ -716,10 +729,14 @@ fn judge_rename_of(
     if !request.adopt {
         return Ok(());
     }
-    let copies = repo.vcs.remote_copies(&repo.dir, &new_raw)?;
+    let copies = repo
+        .vcs
+        .store_view(&repo.dir)
+        .map(|view| view.copies_of(&new_raw))?;
     let target = repo
         .vcs
-        .push_target_of(&repo.dir, &old_raw, repo.url_remote.as_ref())?;
+        .store_view(&repo.dir)
+        .map(|view| view.push_target(&old_raw, repo.url_remote.as_ref()))?;
     let Some(copy) = copies
         .into_iter()
         .find(|copy| Some(&copy.remote) == target.as_ref())
@@ -735,7 +752,8 @@ fn judge_rename_of(
     };
     let tip = repo
         .vcs
-        .resolve_local_branch_tip(&repo.dir, &old_raw)?
+        .store_view(&repo.dir)
+        .map(|view| view.resolved_tip(&old_raw))?
         .expect("a branch to rename exists");
     if repo
         .vcs
@@ -764,17 +782,23 @@ fn judge_rename_of(
 }
 
 fn rename_in(repo: &Moving, old: &RawRefName, new: &RawRefName) -> anyhow::Result<()> {
-    let Some(tip) = repo.vcs.resolve_local_branch_tip(&repo.dir, old)? else {
+    let Some(tip) = repo
+        .vcs
+        .store_view(&repo.dir)
+        .map(|view| view.resolved_tip(old))?
+    else {
         return Ok(());
     };
     if repo.declared_by.is_empty() {
-        repo.vcs.rename_branch(&repo.dir, old, new)?;
+        repo.vcs
+            .open_store(&repo.dir)?
+            .rename_branch(old, new, tip.id())?;
         outln!("renamed {}: {old} -> {new}", repo.label);
     } else {
         branch_off_declared(repo, old, new, &tip)?;
     }
     if let Some(upstream) = &repo.adopted {
-        repo.vcs.set_upstream(&repo.dir, new, upstream)?;
+        crate::vcs::retake_in_from(&repo.vcs.open_store(&repo.dir)?, new, upstream)?;
         outln!(
             "adopted {}: {new} takes in from {}/{}",
             repo.label,
@@ -795,13 +819,19 @@ fn branch_off_declared(
     tip: &ResolvedRevisionId,
 ) -> anyhow::Result<()> {
     let on_old = checked_out(repo.vcs.as_ref(), &repo.dir)?.as_deref() == Some(old.as_str());
-    let made = repo.vcs.resolve_local_branch_tip(&repo.dir, new)?.is_some();
+    let made = repo
+        .vcs
+        .store_view(&repo.dir)
+        .map(|view| view.resolved_tip(new))?
+        .is_some();
     let departure = || crate::alignment::Departure::of_move(repo.vcs.as_ref(), &repo.dir, tip);
     match (made, on_old) {
         (false, true) => repo
             .vcs
             .create_branch_and_attach(&repo.dir, new, tip, &departure()?)?,
-        (false, false) => repo.vcs.create_branch(&repo.dir, new, tip, None)?,
+        (false, false) => {
+            crate::vcs::create_branch(&repo.vcs.open_store(&repo.dir)?, new, tip.id(), None)?;
+        }
         (true, true) => repo.vcs.reattach_head(
             crate::vcs::head_attachment(&*repo.vcs, &repo.dir)?,
             &LocalRefName::of_branch(new),
@@ -1019,7 +1049,10 @@ pub fn run_rename(ctx: &WorkspaceContext, request: Rename) -> anyhow::Result<()>
     }
     crate::alignment::mark_renaming(vcs.as_ref(), &dir, None)?;
     for repo in repos.iter().filter(|repo| repo.declared_by.is_empty()) {
-        let copies = repo.vcs.remote_copies(&repo.dir, &old_raw)?;
+        let copies = repo
+            .vcs
+            .store_view(&repo.dir)
+            .map(|view| view.copies_of(&old_raw))?;
         if copies.is_empty() {
             continue;
         }
@@ -1080,7 +1113,7 @@ pub(crate) fn target_recorded_lines(
     if as_mode == Mode::Feature {
         return Ok(lines);
     }
-    let known = vcs.named_branches(dir)?;
+    let known = vcs.store_view(dir).map(|view| view.named_branches())?;
     let tip = |name: &BranchName| {
         known
             .iter()
@@ -1225,7 +1258,10 @@ pub fn run_delete(
     } else {
         if outcome.deleted.is_empty() && outcome.survivors.is_empty() {
             outln!("nothing of {branch} to delete");
-            for copy in vcs.remote_copies(&dir, &crate::vcs::RawRefName::new(branch.as_str()))? {
+            for copy in vcs
+                .store_view(&dir)
+                .map(|view| view.copies_of(&crate::vcs::RawRefName::new(branch.as_str())))?
+            {
                 outln!(
                     "{} still has {branch}, which has not landed on {target}'s remote copy as \
                      last fetched: publish {target} with `rwv push --branch {target}`, run \
@@ -1256,7 +1292,8 @@ impl ExistingBranches {
     ) -> anyhow::Result<Self> {
         let dir = crate::workspace::project_dir(primary, project);
         let mut existing: std::collections::BTreeSet<String> = vcs
-            .named_branches(&dir)?
+            .store_view(&dir)
+            .map(|view| view.named_branches())?
             .into_iter()
             .map(|b| b.name)
             .collect();
@@ -1539,7 +1576,7 @@ pub fn run_list(ctx: &WorkspaceContext, output: OutputMode) -> anyhow::Result<()
     let current = checked_out(vcs.as_ref(), &dir)?;
     let store = Store::open(vcs.as_ref(), &dir)?;
     let view = view_of(&store)?;
-    let branches = vcs.named_branches(&dir)?;
+    let branches = vcs.store_view(&dir).map(|view| view.named_branches())?;
     let published_names = store.published_names(&view)?;
     let mut listed: Vec<ListedBranch> = Vec::new();
     let mut lines: Vec<String> = Vec::new();

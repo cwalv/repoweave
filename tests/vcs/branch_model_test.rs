@@ -25,6 +25,7 @@
 use repoweave::git::git_vcs;
 use repoweave::manifest::{ProjectName, WorkweaveId, WorkweaveName};
 use repoweave::op_state::SavepointKey;
+use repoweave::vcs::ReadStore;
 use repoweave::vcs::{
     EphemeralRefName, HeadAttachment, MidOperation, RawRefName, RefNameError, ResolvedRevisionId,
     TrackingRef, VcsError, VcsErrorKind,
@@ -55,7 +56,8 @@ fn a_remote_named_origin() -> repoweave::vcs::RemoteHandle {
         &["remote", "add", "origin", "file:///nowhere/origin.git"],
     );
     git_vcs()
-        .recorded_urls(dir.path())
+        .store_view(dir.path())
+        .map(|view| view.recorded_urls())
         .unwrap()
         .pop()
         .expect("the remote just added")
@@ -174,7 +176,8 @@ fn head_attachment_names_the_branch_not_the_shortest_unambiguous_ref() {
     // carries has to be resolvable as a branch.
     assert!(
         git_vcs()
-            .resolve_local_branch_tip(a.repo(), &RawRefName::new("main"))
+            .store_view(a.repo())
+            .map(|view| view.resolved_tip(&RawRefName::new("main")))
             .unwrap()
             .is_some(),
         "the observed name must resolve under refs/heads/"
@@ -751,7 +754,8 @@ fn listings_return_observed_names() {
     common::git_in(repo.path(), &["branch", "p--deep/inner"]);
 
     let mut all: Vec<String> = git_vcs()
-        .list_local_branch_names(repo.path())
+        .store_view(repo.path())
+        .map(|view| view.branches.keys().cloned().collect::<Vec<_>>())
         .unwrap()
         .iter()
         .map(|n| n.as_str().to_owned())
@@ -763,7 +767,8 @@ fn listings_return_observed_names() {
     );
 
     let mut prefixed: Vec<String> = git_vcs()
-        .list_branch_names_with_prefix(repo.path(), "p--")
+        .store_view(repo.path())
+        .map(|view| view.names_starting("p--"))
         .unwrap()
         .iter()
         .map(|n| n.as_str().to_owned())
@@ -782,7 +787,8 @@ fn listings_return_observed_names() {
     for name in &prefixed {
         assert!(
             git_vcs()
-                .resolve_local_branch_tip(repo.path(), &RawRefName::new(name.clone()))
+                .store_view(repo.path())
+                .map(|view| view.resolved_tip(&RawRefName::new(name.clone())))
                 .unwrap()
                 .is_some(),
             "listed name {name:?} does not resolve under refs/heads/"
@@ -794,7 +800,8 @@ fn listings_return_observed_names() {
 fn listing_a_prefix_with_no_matches_is_empty_not_an_error() {
     let repo = repo_with_commit();
     assert!(git_vcs()
-        .list_branch_names_with_prefix(repo.path(), "nothing--")
+        .store_view(repo.path())
+        .map(|view| view.names_starting("nothing--"))
         .unwrap()
         .is_empty());
 }
@@ -838,37 +845,39 @@ fn key(op: &str) -> SavepointKey {
 }
 
 #[test]
-fn savepoint_resolution_still_round_trips_through_the_checked_constructor() {
+fn a_filed_savepoint_is_read_back_by_its_key() {
     let repo = repo_with_commit();
     let head = repoweave::vcs::head_commit(&*git_vcs(), repo.path()).unwrap();
 
-    let captured = git_vcs()
-        .create_savepoint(repo.path(), &key("op-1"))
+    let filed = git_vcs()
+        .open_store(repo.path())
+        .unwrap()
+        .file_savepoints(
+            &key("op-1"),
+            &[repoweave::vcs::SavepointFiling::Checkout {
+                dir: repo.path().to_path_buf(),
+            }],
+        )
         .unwrap();
-    assert_eq!(captured, head);
+    let mut view = repoweave::vcs::StoreView::default();
+    view.apply(&filed);
+    assert_eq!(view.saved_tip(&key("op-1")), Some(head.clone()));
     assert_eq!(
-        git_vcs().resolve_savepoint(repo.path(), &key("op-1")),
+        git_vcs()
+            .store_view(repo.path())
+            .ok()
+            .and_then(|view| view.saved_tip(&key("op-1"))),
         Some(head)
     );
-    assert_eq!(
-        git_vcs().resolve_savepoint(repo.path(), &key("absent")),
-        None
-    );
-}
-
-#[test]
-fn a_savepoint_ref_is_proof_the_savepoint_exists() {
-    let repo = repo_with_commit();
-    let head = repoweave::vcs::head_commit(&*git_vcs(), repo.path()).unwrap();
-
-    let savepoint = git_vcs()
-        .create_savepoint_ref(repo.path(), &key("op-2"))
-        .unwrap();
-    assert_eq!(savepoint.repo(), repo.path());
-    assert_eq!(savepoint.key(), &key("op-2"));
-    assert_eq!(savepoint.at(), &head);
     assert!(
-        common::savepoint::checkout_tip(repo.path(), "op-2").is_some(),
+        common::savepoint::checkout_tip(repo.path(), "op-1").is_some(),
         "the ref is on disk, not merely planned"
+    );
+    assert_eq!(
+        git_vcs()
+            .store_view(repo.path())
+            .ok()
+            .and_then(|view| view.saved_tip(&key("absent"))),
+        None
     );
 }

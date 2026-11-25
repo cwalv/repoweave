@@ -6,6 +6,7 @@ use crate::alignment::{Accounting, Aligner, Applied, Found, Member, Mode, Pin, P
 use crate::diagnosis::{ChoiceId, Report, State};
 use crate::manifest::{LockFile, Manifest, Project, ProjectName, RepoEntry, RepoPath, Role};
 use crate::refusal::RefusalKind;
+use crate::vcs::ReadStore;
 use crate::vcs::{
     project_vcs, vcs_for, RawRefName, Relation, ResolvedRevisionId, TrackingRef, Vcs,
 };
@@ -167,8 +168,12 @@ impl EntryStep {
         lock: &mut LockFile,
     ) -> anyhow::Result<()> {
         if let Some((name, at)) = &self.creates {
-            if vcs.resolve_local_branch_tip(dir, name)?.is_none() {
-                vcs.create_branch(dir, name, at, None)?;
+            if vcs
+                .store_view(dir)
+                .map(|view| view.resolved_tip(name))?
+                .is_none()
+            {
+                crate::vcs::create_branch(&vcs.open_store(dir)?, name, at.id(), None)?;
             }
         }
         let mut entry = manifest
@@ -201,7 +206,7 @@ fn branch_tip(
         Found::Local { tip }
         | Found::LocalGivenUpstream { tip, .. }
         | Found::OnRemote { tip, .. } => Some(tip),
-        Found::Foreign { .. } => vcs.resolve_local_branch_tip(dir, branch)?,
+        Found::Foreign { .. } => vcs.store_view(dir).map(|view| view.resolved_tip(branch))?,
         Found::Nowhere => None,
     })
 }
@@ -213,9 +218,10 @@ fn reaches_branch(
     branch: &RawRefName,
 ) -> anyhow::Result<bool> {
     let mut tips: Vec<ResolvedRevisionId> = Vec::new();
-    tips.extend(vcs.resolve_local_branch_tip(dir, branch)?);
-    tips.extend(vcs.remote_copies(dir, branch)?.into_iter().map(|c| c.tip));
     let store = vcs.open_store(dir)?;
+    let view = store.view()?;
+    tips.extend(view.resolved_tip(branch));
+    tips.extend(view.copies_of(branch).into_iter().map(|c| c.tip));
     Ok(tips.iter().any(|tip| {
         tip == pin
             || store
@@ -919,9 +925,14 @@ fn candidate_plan(
     let raw = RawRefName::new(step.branch.local_counterpart().as_str());
     let exists = member
         .vcs
-        .resolve_local_branch_tip(member.dir, &raw)?
+        .store_view(member.dir)
+        .map(|view| view.resolved_tip(&raw))?
         .is_some()
-        || !member.vcs.remote_copies(member.dir, &raw)?.is_empty();
+        || !member
+            .vcs
+            .store_view(member.dir)
+            .map(|view| view.copies_of(&raw))?
+            .is_empty();
     if exists {
         return aligner.plan(member, Some(lock));
     }

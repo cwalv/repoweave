@@ -198,7 +198,7 @@ fn refs_under(repo: &Path, prefix: &str) -> Vec<(String, String)> {
 /// workweave's branch tip, which nothing else reaches once the branch is gone.
 /// `list` shows it with the commit only it holds, and `drop` removes it.
 ///
-/// Reverting `Vcs::write_backup` for git to return the `Backup` without
+/// Reverting `StoreOps::keep` for git to return the `Backup` without
 /// writing its ref leaves the commit reached by nothing and reddens the first
 /// assertion after the delete.
 #[test]

@@ -10,6 +10,7 @@
 
 use crate::manifest::{RepoPath, Role};
 use crate::path_spelling::CanonicalPath;
+use crate::vcs::ReadStore;
 use crate::vcs::{
     CommitId, FoundBranch, RecordedSubmodule, RefOrigin, ResolvedRevisionId, SubmoduleBirth,
     SubmoduleCheckout, SubmoduleFollow, TrackedFile, Vcs, VcsError, WorkspacePopulation,
@@ -324,9 +325,10 @@ fn sources(vcs: &dyn Vcs, dest: &Path, at: &ResolvedRevisionId) -> Vec<Source> {
     let primary = vcs
         .open(dest)
         .ok()
-        .and_then(|c| c.store().home().ok().flatten().map(Path::to_path_buf));
+        .and_then(|c| c.store().view().ok()?.home().map(Path::to_path_buf));
     let mut found: Vec<(bool, bool, PathBuf)> = vcs
-        .list_worktrees(dest)
+        .store_view(dest)
+        .map(|view| view.checkout_dirs())
         .unwrap_or_default()
         .into_iter()
         .filter(|w| w.is_dir() && !same(w, dest))
@@ -716,7 +718,11 @@ pub(crate) fn fetch_submodules(vcs: &dyn Vcs, canonical: &Path, role: Role) -> S
         return done;
     };
     let mut recorders = vec![canonical.to_path_buf()];
-    recorders.extend(vcs.list_worktrees(canonical).unwrap_or_default());
+    recorders.extend(
+        vcs.store_view(canonical)
+            .map(|view| view.checkout_dirs())
+            .unwrap_or_default(),
+    );
     recorders.retain(|r| records_submodules(r));
     if recorders.is_empty() {
         return done;

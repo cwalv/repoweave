@@ -7,8 +7,8 @@ use super::{
     nul_terminated_fields, GitVcs,
 };
 use crate::vcs::{
-    BackupWitness, CommitId, DerivedContentPolicy, DerivedContentResolution, RawRefName, RefMerge,
-    TreeId, TreeMerge, TreeMerges, VcsError,
+    CommitId, DerivedContentPolicy, DerivedContentResolution, RawRefName, RefMerge, TreeId,
+    TreeMerge, TreeMerges, VcsError,
 };
 use std::path::Path;
 
@@ -289,20 +289,5 @@ impl GitVcs {
             repo,
         )
         .map(|_| ())
-    }
-
-    pub(super) fn witness_backs_up(
-        repo: &Path,
-        expected: &CommitId,
-        kept: &BackupWitness,
-    ) -> Result<(), VcsError> {
-        if kept.repo() == repo && kept.backup().tip.id() == expected {
-            return Ok(());
-        }
-        Err(VcsError::StaleRefWitness {
-            repo: repo.to_path_buf(),
-            expected: format!("a backup of {}", expected.short()),
-            observed: format!("a backup of {}", kept.backup().tip.id().short()),
-        })
     }
 }

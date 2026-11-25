@@ -6,6 +6,7 @@
 //! that no remote-tracking branch reaches and no live lock reaches is
 //! unpinned: nothing but this checkout holds it.
 
+use crate::vcs::ReadStore;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -45,7 +46,8 @@ pub(crate) fn live_pins(primary: &Path) -> anyhow::Result<BTreeMap<RepoPath, Vec
             continue;
         }
         let tips = vcs
-            .branch_tips(&dir)
+            .store_view(&dir)
+            .map(|view| view.branch_tips())
             .with_context(|| format!("projects/{project}: could not list its branches"))?;
         for branch in tips {
             let read = vcs
@@ -384,7 +386,7 @@ fn reached_by_any_remote(
     dir: &Path,
     commit: &ResolvedRevisionId,
 ) -> anyhow::Result<bool> {
-    for recorded in vcs.recorded_urls(dir)? {
+    for recorded in vcs.store_view(dir).map(|view| view.recorded_urls())? {
         if vcs.reached_by_remote(dir, commit, &recorded.remote)? {
             return Ok(true);
         }
@@ -403,7 +405,11 @@ pub(crate) fn off_remote(
     holding: impl Fn(&CommitId) -> Holding,
     reset: impl Fn() -> Option<crate::feature_sync::ResetOffer>,
 ) -> anyhow::Result<Vec<Judged>> {
-    if vcs.recorded_urls(dir)?.is_empty() {
+    if vcs
+        .store_view(dir)
+        .map(|view| view.recorded_urls())?
+        .is_empty()
+    {
         return Ok(Vec::new());
     }
     let mut by_commit: BTreeMap<&CommitId, Vec<&LivePin>> = BTreeMap::new();
@@ -522,13 +528,14 @@ pub(crate) fn stranded_by_all(
     exempt: impl Fn(&LivePin) -> bool,
 ) -> anyhow::Result<Vec<Stranded>> {
     let mut remaining: Vec<(bool, ResolvedRevisionId)> = vcs
-        .branch_tips(dir)?
+        .store_view(dir)
+        .map(|view| view.branch_tips())?
         .into_iter()
         .filter(|tip| !changes.iter().any(|change| &tip.branch == change.branch))
         .map(|tip| (tip.branch.is_remote(), tip.tip))
         .collect();
     let mut backups: Vec<ResolvedRevisionId> = vcs
-        .list_backups(dir, crate::vcs::RemoteTracking::Counted)?
+        .listed_backups(dir, crate::vcs::RemoteTracking::Counted)?
         .into_iter()
         .map(|listed| listed.backup.tip)
         .collect();
@@ -559,12 +566,13 @@ pub(crate) fn stranded_by_dropping(
     dropping: &[&crate::vcs::Backup],
 ) -> anyhow::Result<Vec<Stranded>> {
     let refs: Vec<(bool, ResolvedRevisionId)> = vcs
-        .branch_tips(dir)?
+        .store_view(dir)
+        .map(|view| view.branch_tips())?
         .into_iter()
         .map(|tip| (tip.branch.is_remote(), tip.tip))
         .collect();
     let backups: Vec<ResolvedRevisionId> = vcs
-        .list_backups(dir, crate::vcs::RemoteTracking::Counted)?
+        .listed_backups(dir, crate::vcs::RemoteTracking::Counted)?
         .into_iter()
         .filter(|listed| !dropping.iter().any(|d| d.name == listed.backup.name))
         .map(|listed| listed.backup.tip)

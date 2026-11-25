@@ -8,6 +8,7 @@
 //! writing at once lose nothing: the one that loses reads again and applies
 //! its change to what the winner wrote.
 
+use crate::vcs::ReadStore;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -756,14 +757,16 @@ impl<'a> Store<'a> {
         let branch = RawRefName::new(name);
         if self
             .vcs
-            .resolve_local_branch_tip(self.repo, &branch)?
+            .store_view(self.repo)
+            .map(|view| view.resolved_tip(&branch))?
             .is_some()
         {
             return Ok(true);
         }
         Ok(self
             .vcs
-            .remote_copies(self.repo, &branch)?
+            .store_view(self.repo)
+            .map(|view| view.copies_of(&branch))?
             .iter()
             .any(|copy| self.remotes.contains(&copy.remote)))
     }

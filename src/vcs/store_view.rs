@@ -1,0 +1,701 @@
+//! What a store holds at one moment, and the effects that keep a view of it
+//! current across the writes core makes.
+
+use super::Store;
+use super::{
+    Backup, BackupName, BackupWitness, BranchTip, CommitId, DestroyProof, ListedBackup,
+    NamedBranch, PublishRef, RawRefName, RecordedUrl, RefSavepoint, RemoteHandle, RemoteTip,
+    RemoteTracking, Replace, ResolvedRevisionId, SavepointListing, Site, Upstream, Vcs, VcsError,
+};
+use crate::branch_ref::BranchRef;
+use crate::op_state::SavepointKey;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+/// A store's branches, remotes, checkouts and kept refs, as read at one
+/// moment. Every field is always present; an empty collection means none.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StoreView {
+    pub branches: BTreeMap<RawRefName, BranchFacts>,
+    pub remotes: Vec<RemoteFacts>,
+    pub checkouts: Vec<Registered>,
+    pub kept: Kept,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BranchFacts {
+    pub tip: CommitId,
+    pub takes_in_from: Option<Upstream>,
+    /// The remote the VCS was told to publish the branch to, apart from the
+    /// one it takes in from (git: `branch.<b>.pushRemote`, else
+    /// `remote.pushDefault`); `None` where it was told none.
+    pub publishes_to: Option<RemoteHandle>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteFacts {
+    pub handle: RemoteHandle,
+    /// Each url the remote records, as configured: not as a rewrite rule
+    /// resolves it for a transport.
+    pub urls: Vec<String>,
+    /// The remote's branches as last fetched.
+    pub copies: BTreeMap<RawRefName, CommitId>,
+}
+
+/// A checkout the store has registered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Registered {
+    pub dir: PathBuf,
+    /// The branch it has checked out, or the branch an operation stopped
+    /// there moves when it ends.
+    pub holds: Option<RawRefName>,
+    /// Its directory no longer exists; the store still counts it.
+    pub gone: bool,
+    /// The checkout the store lives in.
+    pub home: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Kept {
+    pub savepoints: BTreeMap<SavepointKey, Vec<SavepointEntry>>,
+    pub backups: Vec<Backup>,
+    /// Refs in rwv's namespace that no key or backup names, spelled as the
+    /// backend spells a reference. rwv filed none of them.
+    pub unclaimed: Vec<String>,
+}
+
+/// One thing a savepoint saved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SavepointEntry {
+    /// Where a checkout stood: on `on`, or detached where `on` is `None`.
+    Checkout {
+        on: Option<RawRefName>,
+        tip: CommitId,
+    },
+    /// A checkout filed by a release that named no branch.
+    Unnamed {
+        tip: CommitId,
+    },
+    Branch {
+        name: RawRefName,
+        tip: CommitId,
+    },
+}
+
+/// What a savepoint files under its key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SavepointFiling {
+    /// The checkout at `dir`, where it stands.
+    Checkout { dir: PathBuf },
+    /// `name`, only while its tip is `tip`.
+    Branch { name: RawRefName, tip: CommitId },
+}
+
+/// Which of a key's savepoints a drop takes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SavepointDrop {
+    All,
+    /// All, keeping first as a backup each tip one holds that no branch or
+    /// remote-tracking branch reaches.
+    KeepUnreached,
+    /// The checkout's, leaving the branches' filed beside it.
+    Checkout,
+    Branch(RawRefName),
+}
+
+/// A compare-and-swap of one local branch.
+#[derive(Debug)]
+pub enum BranchMove {
+    /// Point `branch` at `to`, only from where `expect` says it is.
+    Tip {
+        branch: RawRefName,
+        expect: Expect,
+        to: CommitId,
+        warrant: MoveWarrant,
+    },
+    /// Delete the local branch the proof names, only from the tip it names.
+    Gone(DestroyProof),
+}
+
+/// A compare-and-swap of one branch on a remote.
+#[derive(Debug)]
+pub enum Publish {
+    /// Point the remote's branch named as `r` is at `r`'s commit, as `replace`
+    /// allows.
+    Tip {
+        remote: RemoteHandle,
+        r: PublishRef,
+        replace: Replace,
+    },
+    /// Delete the remote's branch the proof names, only from the tip it names.
+    Gone(DestroyProof),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Expect {
+    Tip(CommitId),
+    Absent,
+}
+
+/// Why a move may leave the tip it finds: it leaves nothing behind, or what it
+/// leaves is kept, or there was nothing to leave.
+#[derive(Debug)]
+pub enum MoveWarrant {
+    FastForward,
+    Kept(BackupWitness),
+    Birth,
+}
+
+/// What a store write changed, as its compare-and-swap made it true.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Effect {
+    Branch {
+        name: RawRefName,
+        from: Option<CommitId>,
+        to: Option<CommitId>,
+    },
+    Upstream {
+        branch: RawRefName,
+        to: Option<Upstream>,
+    },
+    Renamed {
+        from: RawRefName,
+        to: RawRefName,
+    },
+    Copies {
+        remote: RemoteHandle,
+        copies: BTreeMap<RawRefName, Option<CommitId>>,
+    },
+    RemoteAdded(RemoteFacts),
+    Registration {
+        reg: Registered,
+        present: bool,
+    },
+    /// `None`: the key's savepoints were dropped.
+    Savepoints {
+        key: SavepointKey,
+        filed: Option<Vec<SavepointEntry>>,
+    },
+    Backup {
+        entry: Backup,
+        kept: bool,
+    },
+    Many(Vec<Effect>),
+}
+
+impl Effect {
+    pub fn none() -> Self {
+        Self::Many(Vec::new())
+    }
+}
+
+/// How core reads a store until views are threaded through a verb: afresh,
+/// at each question.
+pub trait ReadStore {
+    fn store_view(&self, repo: &Path) -> Result<StoreView, VcsError>;
+
+    /// Every backup `repo` holds, with the commits each keeps that no branch
+    /// reaches.
+    fn listed_backups(
+        &self,
+        repo: &Path,
+        remote_tracking: RemoteTracking,
+    ) -> Result<Vec<ListedBackup>, VcsError>;
+}
+
+impl<V: Vcs + ?Sized> ReadStore for V {
+    fn store_view(&self, repo: &Path) -> Result<StoreView, VcsError> {
+        self.open_store(repo)?.view()
+    }
+
+    fn listed_backups(
+        &self,
+        repo: &Path,
+        remote_tracking: RemoteTracking,
+    ) -> Result<Vec<ListedBackup>, VcsError> {
+        self.store_view(repo)?
+            .kept
+            .backups
+            .into_iter()
+            .map(|backup| {
+                let held = self.reached_by_no_branch(repo, &backup.tip, remote_tracking)?;
+                Ok(ListedBackup { backup, held })
+            })
+            .collect()
+    }
+}
+
+/// Delete the branch `proof` names, at the site it names.
+pub fn destroy(vcs: &dyn Vcs, proof: DestroyProof) -> Result<Effect, VcsError> {
+    let store = vcs.open_store(proof.store())?;
+    match proof.site() {
+        Site::Local => store.move_branch(BranchMove::Gone(proof)),
+        Site::Remote(_) => store.push(Publish::Gone(proof)),
+    }
+}
+
+/// Create `branch` at `at`, taking in from `upstream` when one is given.
+pub fn create_branch(
+    store: &Store,
+    branch: &RawRefName,
+    at: &CommitId,
+    upstream: Option<&Upstream>,
+) -> Result<Effect, VcsError> {
+    let born = store.move_branch(BranchMove::Tip {
+        branch: branch.clone(),
+        expect: Expect::Absent,
+        to: at.clone(),
+        warrant: MoveWarrant::Birth,
+    })?;
+    Ok(match upstream {
+        Some(upstream) => Effect::Many(vec![
+            born,
+            store.set_takes_in_from(branch, None, Some(upstream))?,
+        ]),
+        None => born,
+    })
+}
+
+/// Record that `branch` takes in from `to`, from whatever it takes in from as
+/// the store reads now.
+pub fn retake_in_from(
+    store: &Store,
+    branch: &RawRefName,
+    to: &Upstream,
+) -> Result<Effect, VcsError> {
+    let now = store.view()?.takes_in_from(branch).cloned();
+    store.set_takes_in_from(branch, now.as_ref(), Some(to))
+}
+
+impl StoreView {
+    pub fn apply(&mut self, effect: &Effect) {
+        match effect {
+            Effect::Branch { name, to, .. } => match to {
+                Some(tip) => {
+                    self.branches
+                        .entry(name.clone())
+                        .and_modify(|facts| facts.tip = tip.clone())
+                        .or_insert_with(|| BranchFacts {
+                            tip: tip.clone(),
+                            takes_in_from: None,
+                            publishes_to: None,
+                        });
+                }
+                None => {
+                    self.branches.remove(name);
+                }
+            },
+            Effect::Upstream { branch, to } => {
+                if let Some(facts) = self.branches.get_mut(branch) {
+                    facts.takes_in_from = to.clone();
+                }
+            }
+            Effect::Renamed { from, to } => {
+                if let Some(mut facts) = self.branches.remove(from) {
+                    facts.takes_in_from = None;
+                    self.branches.insert(to.clone(), facts);
+                }
+                for reg in &mut self.checkouts {
+                    if reg.holds.as_ref() == Some(from) {
+                        reg.holds = Some(to.clone());
+                    }
+                }
+            }
+            Effect::Copies { remote, copies } => {
+                if let Some(facts) = self.remotes.iter_mut().find(|r| &r.handle == remote) {
+                    for (branch, tip) in copies {
+                        match tip {
+                            Some(tip) => {
+                                facts.copies.insert(branch.clone(), tip.clone());
+                            }
+                            None => {
+                                facts.copies.remove(branch);
+                            }
+                        }
+                    }
+                }
+            }
+            Effect::RemoteAdded(facts) => {
+                self.remotes.retain(|r| r.handle != facts.handle);
+                self.remotes.push(facts.clone());
+            }
+            Effect::Registration { reg, present } => {
+                self.checkouts.retain(|r| r.dir != reg.dir);
+                if *present {
+                    self.checkouts.push(reg.clone());
+                }
+            }
+            Effect::Savepoints { key, filed } => match filed {
+                Some(entries) => {
+                    self.kept.savepoints.insert(key.clone(), entries.clone());
+                }
+                None => {
+                    self.kept.savepoints.remove(key);
+                }
+            },
+            Effect::Backup { entry, kept } => {
+                self.kept.backups.retain(|b| b.name != entry.name);
+                if *kept {
+                    self.kept.backups.push(entry.clone());
+                }
+            }
+            Effect::Many(effects) => {
+                for effect in effects {
+                    self.apply(effect);
+                }
+            }
+        }
+    }
+
+    pub fn tip(&self, branch: &RawRefName) -> Option<&CommitId> {
+        self.branches.get(branch).map(|facts| &facts.tip)
+    }
+
+    pub fn resolved_tip(&self, branch: &RawRefName) -> Option<ResolvedRevisionId> {
+        self.tip(branch).cloned().map(ResolvedRevisionId::from)
+    }
+
+    pub fn takes_in_from(&self, branch: &RawRefName) -> Option<&Upstream> {
+        self.branches.get(branch)?.takes_in_from.as_ref()
+    }
+
+    pub fn remote(&self, handle: &RemoteHandle) -> Option<&RemoteFacts> {
+        self.remotes.iter().find(|r| &r.handle == handle)
+    }
+
+    /// `remote`'s copy of `branch`, as last fetched.
+    pub fn copy(&self, remote: &RemoteHandle, branch: &RawRefName) -> Option<&CommitId> {
+        self.remote(remote)?.copies.get(branch)
+    }
+
+    /// The tip of the remote branch `branch` takes in from, as last fetched.
+    pub fn upstream_tip(&self, branch: &RawRefName) -> Option<&CommitId> {
+        let upstream = self.takes_in_from(branch)?;
+        self.copy(&upstream.remote, &upstream.branch)
+    }
+
+    /// Where `branch` publishes: where it was told to, else the remote it
+    /// takes in from, else `fallback`.
+    pub fn push_target(
+        &self,
+        branch: &RawRefName,
+        fallback: Option<&RemoteHandle>,
+    ) -> Option<RemoteHandle> {
+        let facts = self.branches.get(branch);
+        facts
+            .and_then(|facts| facts.publishes_to.clone())
+            .or_else(|| Some(facts?.takes_in_from.as_ref()?.remote.clone()))
+            .or_else(|| fallback.cloned())
+    }
+
+    /// Each remote's copy of `branch`, as last fetched.
+    pub fn copies_of(&self, branch: &RawRefName) -> Vec<RemoteTip> {
+        self.remotes
+            .iter()
+            .filter_map(|remote| {
+                Some(RemoteTip {
+                    remote: remote.handle.clone(),
+                    tip: remote.copies.get(branch)?.clone().into(),
+                })
+            })
+            .collect()
+    }
+
+    /// `remote`'s copy of `branch`, as last fetched, displayed as the remote
+    /// names it.
+    pub fn on_remote(
+        &self,
+        remote: &RemoteHandle,
+        branch: &RawRefName,
+    ) -> Option<ResolvedRevisionId> {
+        self.copy(remote, branch).map(|tip| {
+            ResolvedRevisionId::from_canonical(tip.clone(), Some(format!("{remote}/{branch}")))
+        })
+    }
+
+    /// Every branch, local or only on a remote, with the tip a reader of its
+    /// files uses: the local branch's, else a remote's copy.
+    pub fn named_branches(&self) -> Vec<NamedBranch> {
+        let mut by_name: BTreeMap<&RawRefName, NamedBranch> = BTreeMap::new();
+        for remote in &self.remotes {
+            for (name, tip) in &remote.copies {
+                by_name.entry(name).or_insert_with(|| NamedBranch {
+                    name: name.as_str().to_owned(),
+                    tip: tip.clone(),
+                    local: false,
+                });
+            }
+        }
+        for (name, facts) in &self.branches {
+            by_name.insert(
+                name,
+                NamedBranch {
+                    name: name.as_str().to_owned(),
+                    tip: facts.tip.clone(),
+                    local: true,
+                },
+            );
+        }
+        by_name.into_values().collect()
+    }
+
+    /// Every local branch and every remote's copy of one, at its tip.
+    pub fn branch_tips(&self) -> Vec<BranchTip> {
+        let local = self
+            .branches
+            .iter()
+            .map(|(name, facts)| (BranchRef::Local(name.clone()), &facts.tip));
+        let copies = self.remotes.iter().flat_map(|remote| {
+            remote.copies.iter().map(|(name, tip)| {
+                (
+                    BranchRef::Remote {
+                        remote: remote.handle.clone(),
+                        name: name.clone(),
+                    },
+                    tip,
+                )
+            })
+        });
+        local
+            .chain(copies)
+            .map(|(branch, tip)| BranchTip {
+                label: branch.to_string(),
+                branch,
+                tip: tip.clone().into(),
+            })
+            .collect()
+    }
+
+    /// Every local branch whose name starts with `prefix`.
+    pub fn names_starting(&self, prefix: &str) -> Vec<RawRefName> {
+        self.branches
+            .keys()
+            .filter(|name| name.as_str().starts_with(prefix))
+            .cloned()
+            .collect()
+    }
+
+    /// Every remote that records a url, with the first it records.
+    pub fn recorded_urls(&self) -> Vec<RecordedUrl> {
+        self.remotes
+            .iter()
+            .filter_map(|remote| {
+                Some(RecordedUrl {
+                    remote: remote.handle.clone(),
+                    url: remote.urls.first()?.clone(),
+                })
+            })
+            .collect()
+    }
+
+    /// The directory of the checkout the store lives in.
+    pub fn home(&self) -> Option<&Path> {
+        self.checkouts
+            .iter()
+            .find(|reg| reg.home)
+            .map(|reg| reg.dir.as_path())
+    }
+
+    /// Every present checkout holding `branch`.
+    pub fn holders(&self, branch: &RawRefName) -> Vec<PathBuf> {
+        self.registered(|reg| !reg.gone && reg.holds.as_ref() == Some(branch))
+    }
+
+    /// Every gone checkout the store still counts as holding `branch`.
+    pub fn gone_holders(&self, branch: &RawRefName) -> Vec<PathBuf> {
+        self.registered(|reg| reg.gone && reg.holds.as_ref() == Some(branch))
+    }
+
+    pub fn checkout_dirs(&self) -> Vec<PathBuf> {
+        self.registered(|_| true)
+    }
+
+    pub fn gone_checkouts(&self) -> Vec<PathBuf> {
+        self.registered(|reg| reg.gone)
+    }
+
+    fn registered(&self, which: impl Fn(&Registered) -> bool) -> Vec<PathBuf> {
+        self.checkouts
+            .iter()
+            .filter(|reg| which(reg))
+            .map(|reg| reg.dir.clone())
+            .collect()
+    }
+
+    /// Where the checkout stood when the savepoint under `key` was filed:
+    /// the branch it was on, `None` where it was detached, and its tip.
+    pub fn saved_checkout(&self, key: &SavepointKey) -> Option<(Option<&RawRefName>, &CommitId)> {
+        self.kept
+            .savepoints
+            .get(key)?
+            .iter()
+            .find_map(|entry| match entry {
+                SavepointEntry::Checkout { on, tip } => Some((on.as_ref(), tip)),
+                SavepointEntry::Unnamed { tip } => Some((None, tip)),
+                SavepointEntry::Branch { .. } => None,
+            })
+    }
+
+    pub fn saved_tip(&self, key: &SavepointKey) -> Option<ResolvedRevisionId> {
+        self.saved_checkout(key)
+            .map(|(_, tip)| ResolvedRevisionId::from(tip.clone()))
+    }
+
+    pub fn saved_branch(&self, key: &SavepointKey) -> Option<RawRefName> {
+        self.saved_checkout(key)?.0.cloned()
+    }
+
+    /// The branches whose tips were filed under `key`.
+    pub fn ref_savepoints(&self, key: &SavepointKey) -> Vec<RefSavepoint> {
+        self.kept
+            .savepoints
+            .get(key)
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| match entry {
+                SavepointEntry::Branch { name, tip } => Some(RefSavepoint {
+                    branch: name.clone(),
+                    at: tip.clone(),
+                }),
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub fn savepoint_listing(&self) -> SavepointListing {
+        SavepointListing {
+            keys: self.kept.savepoints.keys().cloned().collect(),
+            unrecognized: self.kept.unclaimed.clone(),
+        }
+    }
+
+    pub fn backup(&self, name: &BackupName) -> Option<&Backup> {
+        self.kept.backups.iter().find(|b| &b.name == name)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn id(n: u8) -> CommitId {
+        CommitId::parse(&format!("{n:040x}")).unwrap()
+    }
+
+    fn name(text: &str) -> RawRefName {
+        RawRefName::new(text)
+    }
+
+    fn view() -> StoreView {
+        let mut view = StoreView::default();
+        view.branches.insert(
+            name("main"),
+            BranchFacts {
+                tip: id(1),
+                takes_in_from: Some(Upstream {
+                    remote: RemoteHandle::new("origin"),
+                    branch: name("main"),
+                }),
+                publishes_to: None,
+            },
+        );
+        view.remotes.push(RemoteFacts {
+            handle: RemoteHandle::new("origin"),
+            urls: vec![],
+            copies: BTreeMap::from([(name("main"), id(1)), (name("old"), id(2))]),
+        });
+        view.checkouts.push(Registered {
+            dir: PathBuf::from("/w"),
+            holds: Some(name("main")),
+            gone: false,
+            home: true,
+        });
+        view
+    }
+
+    #[test]
+    fn a_branch_effect_moves_creates_and_deletes_and_keeps_settings_on_a_move() {
+        let mut v = view();
+        v.apply(&Effect::Many(vec![
+            Effect::Branch {
+                name: name("main"),
+                from: Some(id(1)),
+                to: Some(id(3)),
+            },
+            Effect::Branch {
+                name: name("new"),
+                from: None,
+                to: Some(id(4)),
+            },
+        ]));
+        assert_eq!(v.tip(&name("main")), Some(&id(3)));
+        assert!(v.takes_in_from(&name("main")).is_some());
+        assert_eq!(v.tip(&name("new")), Some(&id(4)));
+        v.apply(&Effect::Branch {
+            name: name("new"),
+            from: Some(id(4)),
+            to: None,
+        });
+        assert_eq!(v.tip(&name("new")), None);
+    }
+
+    #[test]
+    fn a_rename_carries_the_tip_and_the_holder_and_drops_the_upstream() {
+        let mut v = view();
+        v.apply(&Effect::Renamed {
+            from: name("main"),
+            to: name("trunk"),
+        });
+        assert_eq!(v.tip(&name("main")), None);
+        assert_eq!(v.tip(&name("trunk")), Some(&id(1)));
+        assert_eq!(v.takes_in_from(&name("trunk")), None);
+        assert_eq!(v.holders(&name("trunk")), [PathBuf::from("/w")]);
+    }
+
+    #[test]
+    fn a_copies_effect_moves_and_drops_only_the_copies_it_names() {
+        let mut v = view();
+        let origin = RemoteHandle::new("origin");
+        v.apply(&Effect::Copies {
+            remote: origin.clone(),
+            copies: BTreeMap::from([(name("old"), None), (name("new"), Some(id(5)))]),
+        });
+        let copies = &v.remote(&origin).unwrap().copies;
+        assert_eq!(
+            copies,
+            &BTreeMap::from([(name("main"), id(1)), (name("new"), id(5))])
+        );
+    }
+
+    #[test]
+    fn kept_effects_file_and_drop_by_key_and_name() {
+        let mut v = view();
+        let key: SavepointKey = "op1".parse().unwrap();
+        v.apply(&Effect::Savepoints {
+            key: key.clone(),
+            filed: Some(vec![SavepointEntry::Branch {
+                name: name("main"),
+                tip: id(1),
+            }]),
+        });
+        assert_eq!(v.kept.savepoints[&key].len(), 1);
+        v.apply(&Effect::Savepoints {
+            key: key.clone(),
+            filed: None,
+        });
+        assert!(v.kept.savepoints.is_empty());
+        let entry = Backup {
+            name: BackupName::new("main/0123"),
+            tip: id(1).into(),
+            mark: None,
+            source: super::super::BackupSource::Branch(name("main")),
+        };
+        v.apply(&Effect::Backup {
+            entry: entry.clone(),
+            kept: true,
+        });
+        assert_eq!(v.backup(&entry.name), Some(&entry));
+        v.apply(&Effect::Backup { entry, kept: false });
+        assert!(v.kept.backups.is_empty());
+    }
+}

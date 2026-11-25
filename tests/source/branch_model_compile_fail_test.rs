@@ -263,7 +263,7 @@ fn the_one_way_to_a_landed_proof_runs_the_check() {
             onto: &[ResolvedRevisionId],
         ) -> Result<(), VcsError> {
             if let Some(proof) = DestroyProof::landed(vcs, store, Site::Local, branch, onto)? {
-                vcs.delete_branch(proof)?;
+                repoweave::vcs::destroy(vcs, proof)?;
             }
             Ok(())
         }
@@ -331,13 +331,15 @@ fn an_unborn_ref_cannot_be_moved_like_an_attached_one() {
 fn a_listed_name_cannot_be_deleted() {
     // `list_branch_names_with_prefix` returns raw observed names, so the
     // prefix-glob loop that destroyed a whole set can only report.
-    assert_fails_with(
+    assert_fails_n_times(
         "E0308",
+        2,
         "a RawRefName is not a proof",
         r#"
-        use repoweave::vcs::{RawRefName, Vcs};
-        pub fn destroy(vcs: &dyn Vcs, name: RawRefName) {
-            let _ = vcs.delete_branch(name);
+        use repoweave::vcs::{BranchMove, RawRefName, Store, Vcs};
+        pub fn destroy(vcs: &dyn Vcs, store: &Store, name: RawRefName) {
+            let _ = repoweave::vcs::destroy(vcs, name.clone());
+            let _ = store.move_branch(BranchMove::Gone(name));
         }
         "#,
     );
@@ -351,7 +353,7 @@ fn a_requested_name_cannot_be_deleted() {
         r#"
         use repoweave::vcs::{EphemeralRefName, Vcs};
         pub fn destroy(vcs: &dyn Vcs, name: EphemeralRefName) {
-            let _ = vcs.delete_branch(name);
+            let _ = repoweave::vcs::destroy(vcs, name);
         }
         "#,
     );
@@ -365,7 +367,7 @@ fn a_delete_without_a_proof_does_not_compile() {
         r#"
         use repoweave::vcs::Vcs;
         pub fn destroy(vcs: &dyn Vcs) {
-            let _ = vcs.delete_branch();
+            let _ = repoweave::vcs::destroy(vcs);
         }
         "#,
     );

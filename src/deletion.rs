@@ -8,6 +8,7 @@
 //! reaches, and, for the project branch, no published copy of it is an open
 //! head and none of its member branches survive.
 
+use crate::vcs::ReadStore;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -220,7 +221,7 @@ fn landing_refs(
 ) -> anyhow::Result<Vec<NamedTip>> {
     let mut refs: Vec<NamedTip> = Vec::new();
     for name in names {
-        if let Some(tip) = vcs.resolve_local_branch_tip(dir, name)? {
+        if let Some(tip) = vcs.store_view(dir).map(|view| view.resolved_tip(name))? {
             refs.push((BranchRef::Local(name.clone()), tip));
         }
         refs.extend(upstream_copy(vcs, dir, name, home)?);
@@ -248,7 +249,8 @@ fn branch_tip(
         NewerOfBranchAndUpstream::Tip(tip) => Some(tip),
         NewerOfBranchAndUpstream::Diverged { local, .. } => Some(local),
         NewerOfBranchAndUpstream::Nowhere => vcs
-            .remote_copies(dir, name)?
+            .store_view(dir)
+            .map(|view| view.copies_of(name))?
             .into_iter()
             .next()
             .map(|copy| copy.tip),
@@ -327,7 +329,9 @@ impl<'a> Rule<'a> {
             _ => None,
         };
 
-        let known = project_vcs.named_branches(&project_path)?;
+        let known = project_vcs
+            .store_view(&project_path)
+            .map(|view| view.named_branches())?;
         if !known.iter().any(|b| b.name == request.branch.as_str()) {
             return Err(State::NameNoSuchBranch
                 .of(&project_label)
@@ -454,7 +458,11 @@ impl<'a> Rule<'a> {
             .map(crate::path_spelling::CanonicalPath::of);
         let mut report = Report::default();
         for repo in &self.repos {
-            for checkout in repo.vcs.checkouts_of_branch(&repo.dir, &self.branch_name)? {
+            for checkout in repo
+                .vcs
+                .store_view(&repo.dir)
+                .map(|view| view.holders(&self.branch_name))?
+            {
                 let at = crate::path_spelling::CanonicalPath::of(&checkout);
                 if leaving.as_ref().is_some_and(|dir| dir.contains(&at)) {
                     continue;
@@ -474,10 +482,18 @@ impl<'a> Rule<'a> {
 
     fn remote_of(&self, repo: &Repo) -> anyhow::Result<BTreeSet<String>> {
         let mut remotes: BTreeSet<String> = BTreeSet::new();
-        if let Some(upstream) = repo.vcs.upstream_of(&repo.dir, &self.branch_name)? {
+        if let Some(upstream) = repo
+            .vcs
+            .store_view(&repo.dir)
+            .map(|view| view.takes_in_from(&self.branch_name).cloned())?
+        {
             remotes.insert(upstream.remote.name().to_owned());
         }
-        for copy in repo.vcs.remote_copies(&repo.dir, &self.branch_name)? {
+        for copy in repo
+            .vcs
+            .store_view(&repo.dir)
+            .map(|view| view.copies_of(&self.branch_name))?
+        {
             remotes.insert(copy.remote.name().to_owned());
         }
         Ok(remotes)
@@ -635,7 +651,8 @@ impl<'a> Rule<'a> {
         let repo = &self.repos[index];
         let local = repo
             .vcs
-            .resolve_local_branch_tip(&repo.dir, &self.branch_name)?;
+            .store_view(&repo.dir)
+            .map(|view| view.resolved_tip(&self.branch_name))?;
         let cut_off = self.cut_off(index, unconfirmed)?;
         if !cut_off.is_empty() {
             if local.is_none() {
@@ -667,7 +684,8 @@ impl<'a> Rule<'a> {
         let repo = &self.repos[0];
         let local = repo
             .vcs
-            .resolve_local_branch_tip(&repo.dir, &self.branch_name)?;
+            .store_view(&repo.dir)
+            .map(|view| view.resolved_tip(&self.branch_name))?;
         let cut_off = self.cut_off(0, unconfirmed)?;
         if !cut_off.is_empty() {
             if local.is_some() {
@@ -804,7 +822,10 @@ impl<'a> Rule<'a> {
     ) -> anyhow::Result<bool> {
         let because = proof.describe();
         let backup = proof.backup().map(|b| b.backup().name.to_string());
-        match (repo.vcs.delete_branch(proof), &site) {
+        match (
+            crate::vcs::destroy(repo.vcs.as_ref(), proof).map(drop),
+            &site,
+        ) {
             (Ok(()), _) => {}
             (Err(e), Site::Remote(remote)) => {
                 let mut detail = vec![format!("{remote} did not take the delete: {e:#}")];
@@ -834,15 +855,17 @@ impl<'a> Rule<'a> {
     }
 
     fn push_branch_of(&self, repo: &Repo) -> anyhow::Result<Option<RemoteTip>> {
-        let Some(target) =
-            repo.vcs
-                .push_target_of(&repo.dir, &self.branch_name, repo.url_remote.as_ref())?
+        let Some(target) = repo
+            .vcs
+            .store_view(&repo.dir)
+            .map(|view| view.push_target(&self.branch_name, repo.url_remote.as_ref()))?
         else {
             return Ok(None);
         };
         Ok(repo
             .vcs
-            .remote_copies(&repo.dir, &self.branch_name)?
+            .store_view(&repo.dir)
+            .map(|view| view.copies_of(&self.branch_name))?
             .into_iter()
             .find(|copy| copy.remote == target))
     }

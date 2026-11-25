@@ -1,10 +1,12 @@
 use super::history::GitHistory;
 use super::{git_dir_link, store_path_in, GitDirLink, GitVcs};
+use crate::op_state::SavepointKey;
 use crate::path_spelling::{printed_path, CanonicalPath};
 use crate::vcs::{
-    Checkout, CheckoutOps, CheckoutView, CommitId, History, Spelled, Store, StoreId, StoreOps,
-    VcsError,
+    Backup, BackupMark, BackupSource, BackupWitness, BranchMove, CheckoutView, CommitId, Effect,
+    History, Publish, RawRefName, SavepointDrop, SavepointFiling, Spelled, StoreView, Upstream,
 };
+use crate::vcs::{Checkout, CheckoutOps, Store, StoreId, StoreOps, VcsError};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
@@ -15,10 +17,9 @@ struct GitStore {
     common_dir: PathBuf,
     objects: StoreId,
     /// Where git runs to answer for the store as a whole. Inside a separate
-    /// git dir git names that dir as the main worktree, so a checkout of the
-    /// store is preferred.
-    run_in: PathBuf,
-    home: OnceLock<Option<PathBuf>>,
+    /// git dir git names that dir as the main worktree, so the store's home
+    /// is preferred once a handle to it has been opened.
+    run_in: Mutex<PathBuf>,
     history: GitHistory,
 }
 
@@ -31,21 +32,8 @@ impl StoreOps for GitStore {
         &self.common_dir
     }
 
-    fn home(&self) -> Result<Option<&Path>, VcsError> {
-        if let Some(home) = self.home.get() {
-            return Ok(home.as_deref());
-        }
-        let listing =
-            GitVcs::run_trimmed_awaiting_peers(["worktree", "list", "--porcelain"], &self.run_in)?;
-        let main = listing.split("\n\n").next().unwrap_or_default();
-        let home = if main.lines().any(|line| line == "bare") {
-            None
-        } else {
-            main.lines()
-                .find_map(|line| line.strip_prefix("worktree "))
-                .map(printed_path)
-        };
-        Ok(self.home.get_or_init(|| home).as_deref())
+    fn view(&self) -> Result<StoreView, VcsError> {
+        GitVcs::store_view(&self.run_in())
     }
 
     fn history(&self) -> &dyn History {
@@ -62,7 +50,7 @@ impl StoreOps for GitStore {
                 "--format=%(objectname) %(*objectname) %(refname:strip=2)",
                 "refs/tags",
             ],
-            &self.run_in,
+            &self.run_in(),
         )?;
         let mut candidates: BTreeMap<CommitId, Vec<&str>> = BTreeMap::new();
         for line in listing.lines() {
@@ -90,6 +78,86 @@ impl StoreOps for GitStore {
                 (commit, (*chosen).to_owned())
             })
             .collect())
+    }
+
+    fn move_branch(&self, m: BranchMove) -> Result<Effect, VcsError> {
+        GitVcs::move_branch(&self.id, &self.run_in(), m)
+    }
+
+    fn push(&self, p: Publish) -> Result<Effect, VcsError> {
+        GitVcs::push(&self.id, &self.run_in(), p)
+    }
+
+    fn set_takes_in_from(
+        &self,
+        branch: &RawRefName,
+        expect: Option<&Upstream>,
+        to: Option<&Upstream>,
+    ) -> Result<Effect, VcsError> {
+        GitVcs::set_takes_in_from(&self.run_in(), branch, expect, to)
+    }
+
+    fn rename_branch(
+        &self,
+        from: &RawRefName,
+        to: &RawRefName,
+        expect: &CommitId,
+    ) -> Result<Effect, VcsError> {
+        GitVcs::rename_branch(&self.run_in(), from, to, expect)
+    }
+
+    fn keep(
+        &self,
+        source: &BackupSource,
+        tip: &CommitId,
+        mark: Option<BackupMark>,
+    ) -> Result<(BackupWitness, Effect), VcsError> {
+        let entry = GitVcs::write_backup_ref(&self.run_in(), source, &tip.clone().into(), mark)?;
+        let effect = Effect::Backup {
+            entry: entry.clone(),
+            kept: true,
+        };
+        Ok((BackupWitness::written(self.id.clone(), entry), effect))
+    }
+
+    fn drop_backup(&self, backup: &Backup) -> Result<Effect, VcsError> {
+        GitVcs::drop_backup_ref(&self.run_in(), backup)?;
+        Ok(Effect::Backup {
+            entry: backup.clone(),
+            kept: false,
+        })
+    }
+
+    fn file_savepoints(
+        &self,
+        key: &SavepointKey,
+        filing: &[SavepointFiling],
+    ) -> Result<Effect, VcsError> {
+        GitVcs::file_savepoints(&self.run_in(), key, filing)
+    }
+
+    fn drop_savepoints(
+        &self,
+        key: &SavepointKey,
+        which: SavepointDrop,
+    ) -> Result<Effect, VcsError> {
+        GitVcs::drop_savepoints(&self.run_in(), key, which)
+    }
+}
+
+impl GitStore {
+    /// Where git runs for the store: the checkout it was opened through,
+    /// while that stands.
+    fn run_in(&self) -> PathBuf {
+        let run_in = self
+            .run_in
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        match run_in.exists() {
+            true => run_in,
+            false => self.common_dir.clone(),
+        }
     }
 }
 
@@ -139,11 +207,7 @@ impl CheckoutOps for GitCheckout {
 
 /// One `GitStore` per store directory while any handle holds it, so every
 /// checkout of a store opened in this process shares its answers.
-fn registered(
-    common_dir: &Path,
-    run_in: &Path,
-    home: Option<&Path>,
-) -> Result<Arc<GitStore>, VcsError> {
+fn registered(common_dir: &Path, run_in: &Path, is_home: bool) -> Result<Arc<GitStore>, VcsError> {
     static STORES: OnceLock<Mutex<HashMap<StoreId, Weak<GitStore>>>> = OnceLock::new();
     let id = StoreId::of(common_dir)?;
     let mut stores = STORES
@@ -155,8 +219,8 @@ fn registered(
     if let Some(store) = stores.get(&id).and_then(Weak::upgrade).filter(|store| {
         store.objects == objects && CanonicalPath::of(&store.common_dir).same_directory(common_dir)
     }) {
-        if let Some(home) = home {
-            let _ = store.home.set(Some(home.to_path_buf()));
+        if is_home {
+            *store.run_in.lock().unwrap_or_else(PoisonError::into_inner) = run_in.to_path_buf();
         }
         return Ok(store);
     }
@@ -164,10 +228,7 @@ fn registered(
         id: id.clone(),
         common_dir: common_dir.to_path_buf(),
         objects,
-        run_in: run_in.to_path_buf(),
-        home: home.map_or_else(OnceLock::new, |home| {
-            OnceLock::from(Some(home.to_path_buf()))
-        }),
+        run_in: Mutex::new(run_in.to_path_buf()),
         history: GitHistory::new(run_in, common_dir),
     });
     stores.insert(id, Arc::downgrade(&store));
@@ -223,7 +284,7 @@ pub(super) fn open(dir: &Path) -> Result<Checkout, VcsError> {
         )));
     }
     let is_home = CanonicalPath::of(&private_dir) == CanonicalPath::of(&common_dir);
-    let store = registered(&common_dir, dir, is_home.then_some(dir))?;
+    let store = registered(&common_dir, dir, is_home)?;
     Ok(Arc::new(GitCheckout {
         dir: dir.to_path_buf(),
         private_dir,
@@ -233,7 +294,7 @@ pub(super) fn open(dir: &Path) -> Result<Checkout, VcsError> {
     }))
 }
 
-pub(super) fn open_store(at: &Path) -> Result<Store, VcsError> {
+pub(in crate::git) fn open_store(at: &Path) -> Result<Store, VcsError> {
     let run_in = GitVcs::work_dir_for_store(at);
     let common_dir = GitVcs::run_trimmed(
         ["rev-parse", "--path-format=absolute", "--git-common-dir"],
@@ -246,7 +307,7 @@ pub(super) fn open_store(at: &Path) -> Result<Store, VcsError> {
         },
         false => VcsError::NotARepo(at.to_path_buf()),
     })?;
-    Ok(registered(&printed_path(&common_dir), &run_in, None)?)
+    Ok(registered(&printed_path(&common_dir), &run_in, false)?)
 }
 
 #[cfg(test)]
@@ -309,8 +370,8 @@ mod tests {
         assert!(Arc::ptr_eq(a.store(), b.store()));
         assert!(a.is_store_home());
         assert!(!b.is_store_home());
-        let home = b.store().home().unwrap().unwrap();
-        assert!(CanonicalPath::of(home).same_directory(&main));
+        let view = b.store().view().unwrap();
+        assert!(CanonicalPath::of(view.home().unwrap()).same_directory(&main));
         let by_store = open_store(a.store().shared_dir()).unwrap();
         assert!(Arc::ptr_eq(a.store(), &by_store));
     }

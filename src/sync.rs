@@ -18,6 +18,7 @@ use crate::placement::PlacementOutput;
 use crate::refusal::RefusalKind;
 use crate::set_history::Integration;
 use crate::status::{compute_relation, LockRelation};
+use crate::vcs::ReadStore;
 use crate::vcs::{
     project_vcs, vcs_for, AttachedRef, Attribution, CheckoutRestorePlan, CommitId, ConflictOp,
     DerivedContentPolicy, HeadAttachment, InTheWay, Integrates, Range, RefRestorePlan,
@@ -1603,16 +1604,20 @@ fn apply_strategy(
     Ok(())
 }
 
-fn create_savepoint(
-    vcs: &dyn Vcs,
-    repo: &Path,
-    key: &SavepointKey,
-) -> anyhow::Result<ResolvedRevisionId> {
-    Ok(vcs.create_savepoint(repo, key)?)
+fn create_savepoint(vcs: &dyn Vcs, repo: &Path, key: &SavepointKey) -> anyhow::Result<()> {
+    vcs.open_store(repo)?.file_savepoints(
+        key,
+        &[crate::vcs::SavepointFiling::Checkout {
+            dir: repo.to_path_buf(),
+        }],
+    )?;
+    Ok(())
 }
 
 fn delete_savepoint(vcs: &dyn Vcs, repo: &Path, key: &SavepointKey) {
-    vcs.drop_savepoint(repo, key);
+    let _ = vcs
+        .open_store(repo)
+        .and_then(|store| store.drop_savepoints(key, crate::vcs::SavepointDrop::All));
 }
 
 /// Number of commits to show inline per refused repo before summarizing the
@@ -1930,7 +1935,9 @@ fn reload_replayed_project(ctx: &OpContext<'_>) -> anyhow::Result<(Project, Opti
 fn pre_op_manifest(ctx: &OpContext<'_>) -> anyhow::Result<Manifest> {
     let vcs = ctx.project_vcs.as_ref();
     let savepoint = vcs
-        .resolve_savepoint(&ctx.cwd_project_dir, &ctx.savepoint_key())
+        .store_view(&ctx.cwd_project_dir)
+        .ok()
+        .and_then(|view| view.saved_tip(&ctx.savepoint_key()))
         .ok_or_else(|| {
             crate::untokened!(
                 InternalInvariant,
@@ -1996,13 +2003,16 @@ fn judge_store_checkouts(
     repo_path: &RepoPath,
     report: &mut Report,
 ) -> anyhow::Result<()> {
-    let registered = vcs.list_worktrees(store).with_context(|| {
-        format!(
-            "{repo_path}: cannot enumerate the worktrees registered against {}; \
+    let registered = vcs
+        .store_view(store)
+        .map(|view| view.checkout_dirs())
+        .with_context(|| {
+            format!(
+                "{repo_path}: cannot enumerate the worktrees registered against {}; \
                  refusing to destroy a store whose claims could not be read",
-            store.display()
-        )
-    })?;
+                store.display()
+            )
+        })?;
     // `worktree list` includes the store's own main worktree. Compare
     // canonicalized: the registration records a resolved path, and the
     // store path here is built by joining onto the workspace root, which
@@ -2144,7 +2154,9 @@ pub(crate) fn prune_dropped_repo(
             .ok()
             .flatten();
         for key in op.map(|op| op.savepoint_keys()).unwrap_or_default() {
-            let _ = vcs.drop_checkout_savepoint(&store, &key);
+            let _ = vcs
+                .open_store(&store)
+                .and_then(|store| store.drop_savepoints(&key, crate::vcs::SavepointDrop::Checkout));
         }
     }
     Ok(())
@@ -4388,7 +4400,10 @@ fn judge_unpinned_refs(
         else {
             continue;
         };
-        let Some(tip) = vcs.resolve_local_branch_tip(&dir, &receiving.branch)? else {
+        let Some(tip) = vcs
+            .store_view(&dir)
+            .map(|view| view.resolved_tip(&receiving.branch))?
+        else {
             continue;
         };
         let pin = ResolvedRevisionId::from(pin);
@@ -4803,14 +4818,16 @@ fn guard_and_mark<'a>(
             }
         } else {
             let target_ref = crate::vcs::RawRefName::new(landing.target.as_str());
-            if let Some(read) =
-                project_vcs.resolve_local_branch_tip(&cwd_project_dir, &target_ref)?
+            if let Some(read) = project_vcs
+                .store_view(&cwd_project_dir)
+                .map(|view| view.resolved_tip(&target_ref))?
             {
-                project_vcs.create_ref_savepoint(
-                    &cwd_project_dir,
+                project_vcs.open_store(&cwd_project_dir)?.file_savepoints(
                     &tsp_id,
-                    &target_ref,
-                    read.id(),
+                    &[crate::vcs::SavepointFiling::Branch {
+                        name: target_ref.clone(),
+                        tip: read.id().clone(),
+                    }],
                 )?;
                 project_anchors.push((cwd_project_dir.clone(), tsp_id.clone()));
             }
@@ -4824,8 +4841,17 @@ fn guard_and_mark<'a>(
             };
             let vcs = vcs_for(entry.vcs_type);
             let dir = cwd_workspace_dir.join(path.as_path());
-            if let Some(read) = vcs.resolve_local_branch_tip(&dir, &receiving.branch)? {
-                vcs.create_ref_savepoint(&dir, &tsp_id, &receiving.branch, read.id())?;
+            if let Some(read) = vcs
+                .store_view(&dir)
+                .map(|view| view.resolved_tip(&receiving.branch))?
+            {
+                vcs.open_store(&dir)?.file_savepoints(
+                    &tsp_id,
+                    &[crate::vcs::SavepointFiling::Branch {
+                        name: receiving.branch.clone(),
+                        tip: read.id().clone(),
+                    }],
+                )?;
                 member_anchors.push((vcs, dir, tsp_id.clone()));
             }
         }
@@ -5497,11 +5523,14 @@ fn target_moved(
             };
             let branch = crate::vcs::RawRefName::new(receiving.branch.clone());
             let saved = vcs
-                .ref_savepoints(&dir, read)?
+                .store_view(&dir)
+                .map(|view| view.ref_savepoints(read))?
                 .into_iter()
                 .find(|saved| saved.branch == branch);
-            let now = vcs.resolve_local_branch_tip(&dir, &branch)?;
-            let held = vcs.checkouts_of_branch(&dir, &branch)?;
+            let now = vcs
+                .store_view(&dir)
+                .map(|view| view.resolved_tip(&branch))?;
+            let held = vcs.store_view(&dir).map(|view| view.holders(&branch))?;
             if now.as_ref().is_some_and(|n| n.id() != to) && !held.is_empty() {
                 moved.push(format!(
                     "{key}: '{}' is now checked out at {}, so it no longer moves as a ref",
@@ -5541,7 +5570,8 @@ fn target_moved(
                 (None, None)
                     if !create
                         && !vcs
-                            .remote_copies(&dir, &branch)?
+                            .store_view(&dir)
+                            .map(|view| view.copies_of(&branch))?
                             .iter()
                             .any(|copy| copy.tip.id() == &receiving.tip) =>
                 {
@@ -5576,7 +5606,11 @@ fn target_moved(
             moved.push(format!("{key}: {off}"));
             continue;
         }
-        if let Some(saved) = vcs.resolve_savepoint(&dir, read) {
+        if let Some(saved) = vcs
+            .store_view(&dir)
+            .ok()
+            .and_then(|view| view.saved_tip(read))
+        {
             if head.id() != saved.id() && head.id() != to {
                 moved.push(format!(
                     "{key}: now at {}, not at {}, where the landing read it",
@@ -6248,13 +6282,17 @@ pub(crate) fn hold_on_member_drift(
 ) -> anyhow::Result<()> {
     let vcs = project_vcs();
     let dir = crate::workspace::project_dir(workspace, project);
-    let savepoint = vcs.resolve_savepoint(&dir, key).ok_or_else(|| {
-        crate::untokened!(
-            InternalInvariant,
-            "internal: no savepoint under op {key} in {}",
-            dir.display(),
-        )
-    })?;
+    let savepoint = vcs
+        .store_view(&dir)
+        .ok()
+        .and_then(|view| view.saved_tip(key))
+        .ok_or_else(|| {
+            crate::untokened!(
+                InternalInvariant,
+                "internal: no savepoint under op {key} in {}",
+                dir.display(),
+            )
+        })?;
     for (path, entry) in manifest_at_revision(vcs.as_ref(), &dir, &savepoint)?.iter_entries() {
         hold_on_drift(
             vcs_for(entry.vcs_type).as_ref(),
@@ -6472,7 +6510,10 @@ fn run_replay(ctx: &OpContext<'_>) -> anyhow::Result<()> {
         sync_tasks.push(SyncTask {
             how: ctx.composition_now(key, vcs.as_ref(), &abs)?,
             repo_path: repo_path.clone(),
-            pre_replay_tip: vcs.resolve_savepoint(&abs, &ctx.savepoint_key()),
+            pre_replay_tip: vcs
+                .store_view(&abs)
+                .ok()
+                .and_then(|view| view.saved_tip(&ctx.savepoint_key())),
             abs,
             vcs,
             target,
@@ -6604,7 +6645,11 @@ fn run_replay(ctx: &OpContext<'_>) -> anyhow::Result<()> {
     settle_members(
         &ctx.cwd_workspace_dir,
         &ctx.cwd_project_dir,
-        &|vcs, member| vcs.resolve_savepoint(member, &ctx.savepoint_key()),
+        &|vcs, member| {
+            vcs.store_view(member)
+                .ok()
+                .and_then(|view| view.saved_tip(&ctx.savepoint_key()))
+        },
         Some(ctx.handler),
     );
 
@@ -6731,12 +6776,16 @@ fn follow_receiving(
             onto: source.clone(),
         },
     )?;
-    let kept = vcs.create_backup(
-        abs,
-        &crate::vcs::BackupSource::Branch(branch.clone()),
-        &head,
-        None,
-    )?;
+    let kept = vcs
+        .open_store(abs)
+        .and_then(|store| {
+            store.keep(
+                &crate::vcs::BackupSource::Branch(branch.clone()),
+                &head.id(),
+                None,
+            )
+        })
+        .map(|(kept, _)| kept)?;
     vcs.reset_attached_ref_keeping(&attached, &ResolvedRevisionId::from(source.clone()), &kept)?;
     report_landing(
         ctx,
@@ -7721,7 +7770,11 @@ fn run_advance_target(ctx: &OpContext<'_>) -> anyhow::Result<()> {
         settle_members(
             dest_workspace_dir,
             dest_project_dir,
-            &|vcs, member| vcs.resolve_savepoint(member, &target_savepoint),
+            &|vcs, member| {
+                vcs.store_view(member)
+                    .ok()
+                    .and_then(|view| view.saved_tip(&target_savepoint))
+            },
             Some(ctx.handler),
         );
         prune_dropped_in_target(ctx, target_ctx, &cwd_project_final.manifest);
@@ -7748,13 +7801,16 @@ fn switch_primary_to_target(ctx: &OpContext<'_>, target_branch: &str) -> anyhow:
     if matches!(&attachment, HeadAttachment::Attached(on) if on.to_string() == target_branch) {
         return Ok(());
     }
-    let tip = vcs.resolve_local_branch_tip(dir, &raw)?.ok_or_else(|| {
-        crate::untokened!(
-            InternalInvariant,
-            "'{target_branch}' is gone from {} after the landing moved it",
-            dir.display()
-        )
-    })?;
+    let tip = vcs
+        .store_view(dir)
+        .map(|view| view.resolved_tip(&raw))?
+        .ok_or_else(|| {
+            crate::untokened!(
+                InternalInvariant,
+                "'{target_branch}' is gone from {} after the landing moved it",
+                dir.display()
+            )
+        })?;
     let switched = crate::alignment::Departure::of_move(vcs, dir, &tip).and_then(|departure| {
         Ok(vcs.reattach_head(
             attachment,
@@ -7855,7 +7911,8 @@ fn upstream_taken_in(
     let (dir, before) = match &ctx.dest_project_dir {
         Some(dir) => (dir, crate::vcs::head_commit(vcs, dir)?.id().clone()),
         None => match vcs
-            .resolve_local_branch_tip(&ctx.cwd_project_dir, &crate::vcs::RawRefName::new(branch))?
+            .store_view(&ctx.cwd_project_dir)
+            .map(|view| view.resolved_tip(&crate::vcs::RawRefName::new(branch)))?
         {
             Some(tip) => (&ctx.cwd_project_dir, tip.id().clone()),
             None => return Ok(None),
@@ -7900,12 +7957,14 @@ fn advance_receiving_ref(
     let emit_text = ctx.handler.emit_text();
     let branch = crate::vcs::RawRefName::new(receiving.branch.clone());
     let read = vcs
-        .ref_savepoints(dir, &ctx.target_savepoint_key())?
+        .store_view(dir)
+        .map(|view| view.ref_savepoints(&ctx.target_savepoint_key()))?
         .into_iter()
         .find(|saved| saved.branch == branch)
         .map(|saved| saved.at);
     let now = vcs
-        .resolve_local_branch_tip(dir, &branch)?
+        .store_view(dir)
+        .map(|view| view.resolved_tip(&branch))?
         .map(|tip| tip.id().clone());
     let moved_since = |now: Option<&CommitId>, why: String| {
         let now = now.map_or_else(|| "gone".to_owned(), |n| format!("at {}", n.short()));
@@ -7937,7 +7996,8 @@ fn advance_receiving_ref(
             let upstream = if create {
                 None
             } else {
-                vcs.remote_copies(dir, &branch)?
+                vcs.store_view(dir)
+                    .map(|view| view.copies_of(&branch))?
                     .into_iter()
                     .find(|copy| copy.tip.id() == &receiving.tip)
                     .map(|copy| crate::vcs::Upstream {
@@ -7953,10 +8013,10 @@ fn advance_receiving_ref(
                     at: receiving.tip.clone(),
                 },
             )?;
-            vcs.create_branch(
-                dir,
+            crate::vcs::create_branch(
+                &vcs.open_store(dir)?,
                 &branch,
-                &ResolvedRevisionId::from(receiving.tip.clone()),
+                &receiving.tip,
                 upstream.as_ref(),
             )?;
             if create {
@@ -7977,7 +8037,7 @@ fn advance_receiving_ref(
     }
     journal_ref_move(ctx, key, &receiving.branch, composed)?;
     crate::test_pause::point("advance-target");
-    let held = vcs.checkouts_of_branch(dir, &branch)?;
+    let held = vcs.store_view(dir).map(|view| view.holders(&branch))?;
     if !held.is_empty() {
         unjournal_ref(ctx, key, &receiving.branch)?;
         return Err(moved_since(
@@ -7996,13 +8056,23 @@ fn advance_receiving_ref(
         .and_then(|store| store.history().is_ancestor(&from, composed))
         .unwrap_or(false);
     let advanced = if fast_forwards {
-        vcs.advance_branch_ref(dir, &branch, &from, composed)
+        vcs.open_store(dir)
+            .and_then(|store| {
+                store.move_branch(crate::vcs::BranchMove::Tip {
+                    branch: branch.clone(),
+                    expect: crate::vcs::Expect::Tip(from.clone()),
+                    to: composed.clone(),
+                    warrant: crate::vcs::MoveWarrant::FastForward,
+                })
+            })
+            .map(drop)
     } else {
         Ok(())
     };
     if !fast_forwards || advanced.is_err() {
         let now = vcs
-            .resolve_local_branch_tip(dir, &branch)?
+            .store_view(dir)
+            .map(|view| view.resolved_tip(&branch))?
             .unwrap_or_else(|| ResolvedRevisionId::from(from.clone()));
         if now.id() != composed {
             unjournal_ref(ctx, key, &receiving.branch)?;
@@ -8149,8 +8219,13 @@ fn journal_alignment(
         let target_savepoint = ctx.target_savepoint_key();
         if !vcs.open(&dir).is_ok() {
             journal_made(ctx, path)?;
-        } else if vcs.resolve_savepoint(&dir, &target_savepoint).is_none() {
-            vcs.create_savepoint(&dir, &target_savepoint)?;
+        } else if vcs
+            .store_view(&dir)
+            .ok()
+            .and_then(|view| view.saved_tip(&target_savepoint))
+            .is_none()
+        {
+            create_savepoint(vcs.as_ref(), &dir, &target_savepoint)?;
         }
         journal_fast_forward(ctx, &key, &pin)?;
         aligning.push((key, standing(vcs.as_ref(), &dir)));
@@ -8523,7 +8598,11 @@ fn run_retire(ctx: &OpContext<'_>) -> anyhow::Result<()> {
 fn retire_feature_in_primary(ctx: &OpContext<'_>) -> anyhow::Result<()> {
     let project = &ctx.cwd_project_name;
     let vcs = ctx.project_vcs.as_ref();
-    let Some(feature) = vcs.savepoint_branch(&ctx.cwd_project_dir, &ctx.savepoint_key()) else {
+    let Some(feature) = vcs
+        .store_view(&ctx.cwd_project_dir)
+        .ok()
+        .and_then(|view| view.saved_branch(&ctx.savepoint_key()))
+    else {
         return Ok(());
     };
     let feature = crate::branch::named(vcs, project, &ctx.cwd_project_dir, feature.as_str())?;
@@ -9154,7 +9233,7 @@ pub fn run_discard_unreadable_record(ctx: &WorkspaceContext) -> anyhow::Result<(
                 if !stores.insert(store) {
                     continue;
                 }
-                let Ok(listing) = vcs.list_savepoints(&repo) else {
+                let Ok(listing) = vcs.store_view(&repo).map(|view| view.savepoint_listing()) else {
                     continue;
                 };
                 for key in listing.keys {
@@ -9167,7 +9246,7 @@ pub fn run_discard_unreadable_record(ctx: &WorkspaceContext) -> anyhow::Result<(
                     }
                 }
                 for listed in vcs
-                    .list_backups(&repo, crate::vcs::RemoteTracking::Counted)
+                    .listed_backups(&repo, crate::vcs::RemoteTracking::Counted)
                     .unwrap_or_default()
                 {
                     left.push(format!(
@@ -9234,7 +9313,9 @@ fn project_to_abort(dir: &Path, name: ProjectName, key: &SavepointKey) -> anyhow
                 Manifest::from_toml_str(&text).ok()
             });
         at_head.or_else(|| {
-            vcs.resolve_savepoint(dir, key)
+            vcs.store_view(dir)
+                .ok()
+                .and_then(|view| view.saved_tip(key))
                 .and_then(|at| manifest_at_revision(vcs, dir, &at).ok())
         })
     });
@@ -9602,13 +9683,15 @@ fn drop_reached_rebased_backups(workspace: &Path, project: &ProjectName) {
         }
     }
     for (dir, vcs) in dirs.iter().filter(|(dir, vcs)| vcs.open(dir).is_ok()) {
-        let Ok(listed) = vcs.list_backups(dir, crate::vcs::RemoteTracking::Ignored) else {
+        let Ok(listed) = vcs.listed_backups(dir, crate::vcs::RemoteTracking::Ignored) else {
             continue;
         };
         for listed in listed.into_iter().filter(|listed| {
             listed.redundant() && listed.backup.mark == Some(crate::vcs::BackupMark::Rebased)
         }) {
-            let _ = vcs.drop_backup(dir, &listed.backup.name);
+            let _ = vcs
+                .open_store(dir)
+                .and_then(|store| store.drop_backup(&listed.backup));
         }
     }
 }
@@ -9633,7 +9716,7 @@ fn name_unreached_rebased_backups(record: &op_state::OwnerRecord, owner: &Path, 
         if !vcs.open(&dir).is_ok() {
             continue;
         }
-        let Ok(listed) = vcs.list_backups(&dir, crate::vcs::RemoteTracking::Counted) else {
+        let Ok(listed) = vcs.listed_backups(&dir, crate::vcs::RemoteTracking::Counted) else {
             continue;
         };
         let Some(unreached) = listed
@@ -10425,7 +10508,9 @@ fn left_off_its_branch(
     !on_branch
         && head.id() != wrote
         && vcs
-            .resolve_savepoint(dir, key)
+            .store_view(dir)
+            .ok()
+            .and_then(|view| view.saved_tip(key))
             .is_none_or(|saved| saved.id() != head.id())
 }
 
@@ -10456,16 +10541,21 @@ fn plan_in_place_as_ref(
         return;
     };
     let branch = crate::vcs::RawRefName::new(receiving.branch.clone());
-    let in_place = match vcs.resolve_local_branch_tip(&store, &branch) {
+    let in_place = match vcs
+        .store_view(&store)
+        .map(|view| view.resolved_tip(&branch))
+    {
         Ok(Some(now)) if now.id() == &receiving.tip => InPlaceRefPlan::Untouched,
-        Ok(Some(now)) if now.id() == wrote => match vcs.checkouts_of_branch(&store, &branch) {
-            Ok(held) if held.is_empty() => InPlaceRefPlan::Restore {
-                from: wrote.clone(),
-                to: receiving.tip.clone(),
-            },
-            Ok(held) => InPlaceRefPlan::Held(held),
-            Err(e) => InPlaceRefPlan::Unread(format!("{e:#}")),
-        },
+        Ok(Some(now)) if now.id() == wrote => {
+            match vcs.store_view(&store).map(|view| view.holders(&branch)) {
+                Ok(held) if held.is_empty() => InPlaceRefPlan::Restore {
+                    from: wrote.clone(),
+                    to: receiving.tip.clone(),
+                },
+                Ok(held) => InPlaceRefPlan::Held(held),
+                Err(e) => InPlaceRefPlan::Unread(format!("{e:#}")),
+            }
+        }
         Ok(now) => InPlaceRefPlan::Moved {
             now: now.map(|n| n.id().clone()),
             wrote: wrote.clone(),
@@ -10504,7 +10594,10 @@ fn keep_unreached(
     {
         return Ok(());
     }
-    let kept = vcs.create_backup(dir, source, &saved, None)?;
+    let kept = vcs
+        .open_store(dir)
+        .and_then(|store| store.keep(source, &saved.id(), None))
+        .map(|(kept, _)| kept)?;
     outln!(
         "  {named}: {} it held before this operation is kept as backup {}",
         saved.id().short(),
@@ -10530,7 +10623,9 @@ impl OpMembers {
         self.take_manifest(&project.manifest);
         let vcs = project_vcs();
         if let Some(before) = vcs
-            .resolve_savepoint(project_dir, key)
+            .store_view(project_dir)
+            .ok()
+            .and_then(|view| view.saved_tip(key))
             .and_then(|at| manifest_at_revision(vcs.as_ref(), project_dir, &at).ok())
         {
             self.take_manifest(&before);
@@ -10787,7 +10882,8 @@ fn judge_target(
         };
         let branch = crate::vcs::RawRefName::new(receiving.branch.clone());
         let now = vcs
-            .resolve_local_branch_tip(&dir, &branch)
+            .store_view(&dir)
+            .map(|view| view.resolved_tip(&branch))
             .ok()
             .flatten()
             .map(|tip| tip.id().clone());
@@ -10801,7 +10897,8 @@ fn judge_target(
                 .as_ref()
                 .is_some_and(|workspace| !workspace.is_dir());
         let held_at = if moves_as_ref && now.is_some() && now.as_ref() != before {
-            vcs.checkouts_of_branch(&dir, &branch)
+            vcs.store_view(&dir)
+                .map(|view| view.holders(&branch))
                 .unwrap_or_default()
                 .into_iter()
                 .filter(|held| {
@@ -10851,7 +10948,11 @@ fn judge_target(
         let Some(saved) = vcs
             .open(&dir)
             .is_ok()
-            .then(|| vcs.resolve_savepoint(&dir, &key))
+            .then(|| {
+                vcs.store_view(&dir)
+                    .ok()
+                    .and_then(|view| view.saved_tip(&key))
+            })
             .flatten()
         else {
             continue;
@@ -10940,7 +11041,10 @@ fn pins_a_restore_strands(
                     .any(|own| own == name.as_str()))
     };
     let tip = |dir: &Path, branch: &crate::vcs::RawRefName| {
-        vcs.resolve_local_branch_tip(dir, branch).ok().flatten()
+        vcs.store_view(dir)
+            .map(|view| view.resolved_tip(branch))
+            .ok()
+            .flatten()
     };
     let key = SavepointKey::Op(record.id.clone());
     let mut pinned = Vec::new();
@@ -10964,7 +11068,9 @@ fn pins_a_restore_strands(
         let source_checkout = record.source.as_path().join(path.as_path());
         if let (Ok(crate::vcs::On::Branch { name, tip: Some(_) }), Some(saved)) = (
             crate::vcs::read_view(&*vcs, &source_checkout).map(|view| view.on),
-            vcs.resolve_savepoint(&source_checkout, &key),
+            vcs.store_view(&source_checkout)
+                .ok()
+                .and_then(|view| view.saved_tip(&key)),
         ) {
             if let Some(now) = tip(&write.dir, &name) {
                 changes.push((BranchRef::Local(name), now, Some(saved)));
@@ -11131,7 +11237,8 @@ fn judge_carried(
             };
             let branch = crate::vcs::RawRefName::new(carry.branch.clone());
             let now = vcs
-                .resolve_local_branch_tip(&dir, &branch)
+                .store_view(&dir)
+                .map(|view| view.resolved_tip(&branch))
                 .ok()
                 .flatten()
                 .map(|tip| tip.id().clone());
@@ -11144,7 +11251,8 @@ fn judge_carried(
                 .map(|p| CanonicalPath::of(p))
                 .collect();
             let held_at: Vec<PathBuf> = vcs
-                .checkouts_of_branch(&dir, &branch)
+                .store_view(&dir)
+                .map(|view| view.holders(&branch))
                 .unwrap_or_default()
                 .into_iter()
                 .filter(|held| !freed.contains(&CanonicalPath::of(held)))
@@ -11569,7 +11677,7 @@ fn leave_target(
     {
         let vcs = vcs_for(vcs_type);
         if vcs.open(&dir).is_ok() {
-            vcs.drop_savepoint(&dir, key);
+            delete_savepoint(vcs.as_ref(), &dir, key);
         }
     }
 }
@@ -11602,7 +11710,7 @@ fn plan_landing_refs(
     });
     for (repo_key, vcs, dir) in project_repo.into_iter().chain(member_repos) {
         let named = RepoOperand::of(&repo_key, &record.project);
-        let saved = match vcs.ref_savepoints(&dir, &key) {
+        let saved = match vcs.store_view(&dir).map(|view| view.ref_savepoints(&key)) {
             Ok(saved) => saved,
             Err(e) => {
                 plan.unread(
@@ -11762,7 +11870,9 @@ fn run_step(
         AbortStep::Checkout { at, key, plan } => {
             let saved = at
                 .vcs
-                .resolve_savepoint(&at.dir, &key)
+                .store_view(&at.dir)
+                .ok()
+                .and_then(|view| view.saved_tip(&key))
                 .map(|saved| saved.id().clone());
             match at.vcs.execute_checkout_restore(&at.dir, &key, &plan) {
                 Ok(outcome) => {
@@ -11801,7 +11911,8 @@ fn run_step(
             let branch = &saved.branch;
             let now = at
                 .vcs
-                .resolve_local_branch_tip(&at.dir, branch)
+                .store_view(&at.dir)
+                .map(|view| view.resolved_tip(branch))
                 .ok()
                 .flatten();
             if now.as_ref().map(|n| n.id()) != Some(&saved.at) {
@@ -11820,8 +11931,12 @@ fn run_step(
                 &saved.at,
                 &at.named,
             )
-            .and_then(|()| Ok(at.vcs.drop_ref_savepoint(&at.dir, &key, branch)?))
-            {
+            .and_then(|()| {
+                at.vcs
+                    .open_store(&at.dir)?
+                    .drop_savepoints(&key, crate::vcs::SavepointDrop::Branch(branch.clone()))?;
+                Ok(())
+            }) {
                 eprintln!("  {}: '{branch}': {e:#}", at.named);
                 tally.any_failure = true;
             }
@@ -11891,7 +12006,7 @@ fn run_step(
                     return;
                 }
             }
-            at.vcs.drop_savepoint(&at.dir, &key);
+            delete_savepoint(at.vcs.as_ref(), &at.dir, &key);
         }
         AbortStep::RemoveMade { at, plan } => match plan {
             MadePlan::Remove { store } => {
@@ -12056,7 +12171,8 @@ fn run_step(
                 };
                 let vcs = vcs_for(*vcs_type);
                 let held: Vec<PathBuf> = vcs
-                    .checkouts_of_branch(dir, &crate::vcs::RawRefName::new(branch.clone()))
+                    .store_view(dir)
+                    .map(|view| view.holders(&crate::vcs::RawRefName::new(branch.clone())))
                     .ok()
                     .unwrap_or_default()
                     .into_iter()
@@ -12122,7 +12238,10 @@ fn leave_checkout(
     if let Some(stopped) = stopped {
         outln!("  {label}: left stopped in a {stopped}, which this operation never starts there");
     }
-    let saved = vcs.resolve_savepoint(abs, key);
+    let saved = vcs
+        .store_view(abs)
+        .ok()
+        .and_then(|view| view.saved_tip(key));
     if let Some(saved) = &saved {
         let source = vcs
             .head_backup_source(abs)
@@ -12148,7 +12267,9 @@ fn leave_checkout(
             ),
         }
     }
-    let _ = vcs.drop_checkout_savepoint(abs, key);
+    let _ = vcs
+        .open_store(abs)
+        .and_then(|store| store.drop_savepoints(key, crate::vcs::SavepointDrop::Checkout));
 }
 
 fn execute_ref_step(
@@ -12186,7 +12307,10 @@ fn execute_ref_step(
                 saved.at.short()
             );
             tally.any_foreign = true;
-            let held = vcs.checkouts_of_branch(dir, branch).unwrap_or_default();
+            let held = vcs
+                .store_view(dir)
+                .map(|view| view.holders(branch))
+                .unwrap_or_default();
             if !held.is_empty() {
                 tally
                     .blocked
@@ -12827,7 +12951,11 @@ fn ff_advance_repo(
 /// stands there is what the operation had not yet moved.
 fn savepoint_standing(vcs: &dyn Vcs, repo: &Path, key: &crate::op_state::SavepointKey) -> String {
     let mut parts = Vec::new();
-    if let Some(tip) = vcs.resolve_savepoint(repo, key) {
+    if let Some(tip) = vcs
+        .store_view(repo)
+        .ok()
+        .and_then(|view| view.saved_tip(key))
+    {
         let here = crate::vcs::head_commit(vcs, repo).is_ok_and(|head| head.id() == tip.id());
         parts.push(format!(
             "the checkout {} {}",
@@ -12839,9 +12967,14 @@ fn savepoint_standing(vcs: &dyn Vcs, repo: &Path, key: &crate::op_state::Savepoi
             tip.id().short()
         ));
     }
-    for saved in vcs.ref_savepoints(repo, key).unwrap_or_default() {
+    for saved in vcs
+        .store_view(repo)
+        .map(|view| view.ref_savepoints(key))
+        .unwrap_or_default()
+    {
         let here = vcs
-            .resolve_local_branch_tip(repo, &saved.branch)
+            .store_view(repo)
+            .map(|view| view.resolved_tip(&saved.branch))
             .is_ok_and(|tip| tip.is_some_and(|tip| *tip.id() == saved.at));
         parts.push(format!(
             "'{}' {} {}",

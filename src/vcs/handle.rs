@@ -2,7 +2,12 @@
 //!
 //! A handle remembers paths, never anything read through them.
 
-use super::{CheckoutView, CommitId, History, Spelled, ToolReadiness, VcsError};
+use super::{
+    Backup, BackupMark, BackupSource, BackupWitness, BranchMove, CheckoutView, CommitId, Effect,
+    History, Publish, RawRefName, SavepointDrop, SavepointFiling, Spelled, StoreView,
+    ToolReadiness, Upstream, VcsError,
+};
+use crate::op_state::SavepointKey;
 use crate::path_spelling::CanonicalPath;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -54,16 +59,77 @@ pub trait StoreOps: Send + Sync + std::fmt::Debug {
     /// The directory where the store keeps what all its checkouts share.
     fn shared_dir(&self) -> &Path;
 
-    /// The directory of the checkout the store lives in, `None` for a store
-    /// with no checkout of its own.
-    fn home(&self) -> Result<Option<&Path>, VcsError>;
-
     fn history(&self) -> &dyn History;
 
     /// The names display text shows for each of `at`, where the store has
     /// one: a commit with none is absent. Of several names on one commit, a
     /// name shaped like a release wins. Read when asked, never kept.
     fn display_names(&self, at: &[CommitId]) -> Result<BTreeMap<CommitId, String>, VcsError>;
+
+    /// The store as it stands now: read afresh on every call.
+    fn view(&self) -> Result<StoreView, VcsError>;
+
+    /// Move or delete a branch only from where `m` says it is. A move off a
+    /// tip refuses while a checkout holds the branch: it moves through that
+    /// checkout.
+    fn move_branch(&self, m: BranchMove) -> Result<Effect, VcsError>;
+
+    /// Move or delete a branch on a remote only from where `p` says it is
+    /// there; the effect is what the store's copy of the remote's branch
+    /// became.
+    fn push(&self, p: Publish) -> Result<Effect, VcsError>;
+
+    /// Record `to` as the remote branch `branch` takes in from, `None` for
+    /// none, only where it takes in from `expect` now.
+    fn set_takes_in_from(
+        &self,
+        branch: &RawRefName,
+        expect: Option<&Upstream>,
+        to: Option<&Upstream>,
+    ) -> Result<Effect, VcsError>;
+
+    /// Rename `from`, at `expect`, to the untaken name `to`; it stops taking
+    /// in from any remote branch. Checkouts holding it hold it under its new
+    /// name.
+    fn rename_branch(
+        &self,
+        from: &RawRefName,
+        to: &RawRefName,
+        expect: &CommitId,
+    ) -> Result<Effect, VcsError>;
+
+    /// Keep `tip` as a backup of `source`, named for it and `mark`.
+    ///
+    /// Idempotent: keeping a tip already kept under the same source and mark
+    /// names the backup that exists. A backup whose mark makes its name one
+    /// deep (a slot) is overwritten by the next keep into it, and what it held
+    /// before stays readable in the VCS's own history of that name until the
+    /// VCS expires it; a backend whose names keep no history numbers the
+    /// slot's earlier values itself, since operators are told they remain.
+    fn keep(
+        &self,
+        source: &BackupSource,
+        tip: &CommitId,
+        mark: Option<BackupMark>,
+    ) -> Result<(BackupWitness, Effect), VcsError>;
+
+    /// Drop `backup` only while it still holds the tip it was read at. The
+    /// pin rule is the caller's to apply first.
+    fn drop_backup(&self, backup: &Backup) -> Result<Effect, VcsError>;
+
+    /// File each of `filing` under `key`, all or none; a checkout's savepoint
+    /// replaces the one filed for it before. The effect is every savepoint
+    /// the key holds after.
+    fn file_savepoints(
+        &self,
+        key: &SavepointKey,
+        filing: &[SavepointFiling],
+    ) -> Result<Effect, VcsError>;
+
+    /// Drop the savepoints `which` names under `key`, each only while it
+    /// holds the tip the call read; none filed is no error.
+    fn drop_savepoints(&self, key: &SavepointKey, which: SavepointDrop)
+        -> Result<Effect, VcsError>;
 }
 
 /// One working copy of a store.

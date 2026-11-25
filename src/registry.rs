@@ -9,6 +9,7 @@
 use crate::manifest::{RepoPath, RepoUrl, VcsType};
 use crate::path_spelling::{file_url_suggestion, is_absolute_spelling, mint_file_url};
 use crate::refusal::RefusalKind;
+use crate::vcs::ReadStore;
 use crate::vcs::{RemoteHandle, Vcs, VcsError};
 use std::path::{Path, PathBuf};
 
@@ -540,7 +541,8 @@ pub fn recorded_remotes(
     repo: &Path,
 ) -> Result<Vec<(RemoteHandle, RecordedRemote)>, VcsError> {
     Ok(vcs
-        .recorded_urls(repo)?
+        .store_view(repo)
+        .map(|view| view.recorded_urls())?
         .into_iter()
         .map(|r| (r.remote, RecordedRemote::read(r.url)))
         .collect())

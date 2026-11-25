@@ -19,6 +19,7 @@ use crate::project_merge::{MemberMerging, MemberStop, Order, ProjectMerge, Sides
 use crate::records::{Mode, Record};
 use crate::refusal::RefusalKind;
 use crate::set_history::Integration;
+use crate::vcs::ReadStore;
 use crate::vcs::{
     project_vcs, vcs_for, AttachedRef, BackupSource, CommitId, CommitSummary, ConflictOp,
     DerivedContentPolicy, HeadAttachment, Range, RawRefName, Relation, ResolvedRevisionId, Spelled,
@@ -272,7 +273,9 @@ fn take(
                 ));
             }
             let pre_head = vcs
-                .resolve_savepoint(&dir, &SavepointKey::Op(op.id.clone()))
+                .store_view(&dir)
+                .ok()
+                .and_then(|view| view.saved_tip(&SavepointKey::Op(op.id.clone())))
                 .context("the op's savepoint of the project repo is gone")?;
             let pre_manifest = manifest_at(vcs.as_ref(), &dir, pre_head.id())
                 .context("the project's rwv.toml did not parse when the sync began")?;
@@ -779,7 +782,8 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
                 .doctor_fix_for(source_text.as_deref(), sync.source_name())
                 .by_verb("sync");
             if let Some(there) = vcs
-                .checkouts_of_branch(dir, &source_branch)?
+                .store_view(dir)
+                .map(|view| view.holders(&source_branch))?
                 .into_iter()
                 .find_map(|checkout| workspace_holding(&checkout, &sync.project))
             {
@@ -1103,11 +1107,15 @@ fn judge_push_branch(
     report: &mut Report,
 ) -> anyhow::Result<()> {
     let branch = RawRefName::new(on.to_string());
-    let Some(upstream) = vcs.upstream_of(dir, &branch)? else {
+    let Some(upstream) = vcs
+        .store_view(dir)
+        .map(|view| view.takes_in_from(&branch).cloned())?
+    else {
         return Ok(());
     };
     let Some(tip) = vcs
-        .remote_copies(dir, &upstream.branch)?
+        .store_view(dir)
+        .map(|view| view.copies_of(&upstream.branch))?
         .into_iter()
         .find(|c| c.remote == upstream.remote)
         .map(|c| c.tip)
@@ -1558,7 +1566,8 @@ fn judge_member_moves(
     let branch = RawRefName::new(on.to_string());
     let own = crate::path_spelling::CanonicalPath::of(dir);
     let elsewhere: Vec<PathBuf> = vcs
-        .checkouts_of_branch(dir, &branch)?
+        .store_view(dir)
+        .map(|view| view.holders(&branch))?
         .into_iter()
         .filter(|other| crate::path_spelling::CanonicalPath::of(other) != own)
         .collect();
@@ -1598,7 +1607,9 @@ fn act(
         .collect();
     let pre_head = sync
         .vcs
-        .resolve_savepoint(&sync.dir, &key)
+        .store_view(&sync.dir)
+        .ok()
+        .and_then(|view| view.saved_tip(&key))
         .context("the op's savepoint of the project repo is gone")?
         .id()
         .clone();
@@ -1647,7 +1658,11 @@ fn act(
             output,
             reported,
         )?;
-        let before = vcs.resolve_savepoint(&dir, &key).map(|r| r.id().clone());
+        let before = vcs
+            .store_view(&dir)
+            .ok()
+            .and_then(|view| view.saved_tip(&key))
+            .map(|r| r.id().clone());
         if before.as_ref() != Some(&tip) || reset {
             moved.insert(path.clone(), tip);
         }
@@ -1893,7 +1908,12 @@ fn rebase_refusal(
         .branch_under_rebase(dir)
         .ok()
         .flatten()
-        .filter(|branch| matches!(vcs.resolve_local_branch_tip(dir, branch), Ok(None)));
+        .filter(|branch| {
+            matches!(
+                vcs.store_view(dir).map(|view| view.resolved_tip(branch)),
+                Ok(None)
+            )
+        });
     if let Some(branch) = gone {
         return crate::refusal::refusal(
             RefusalKind::OpParked,
@@ -1935,7 +1955,11 @@ fn take_member(
     if matches!(crate::vcs::mid_op(vcs, dir), Some(ConflictOp::Rebase)) {
         vcs.rebase_continue(dir, DerivedContentPolicy::keep_target_side())
             .map_err(|e| rebase_refusal(sync, path.as_str(), dir, vcs, e))?;
-        if let Some(replayed) = vcs.resolve_savepoint(dir, &SavepointKey::Op(op.id.clone())) {
+        if let Some(replayed) = vcs
+            .store_view(dir)
+            .ok()
+            .and_then(|view| view.saved_tip(&SavepointKey::Op(op.id.clone())))
+        {
             report_dropped_derived(path.as_str(), dir, vcs, &rev(source), &replayed);
         }
     }
@@ -1953,8 +1977,12 @@ fn take_member(
     let src = rev(source);
     if reset {
         if head.id() != source {
-            let kept =
-                vcs.create_backup(dir, &BackupSource::Branch(branch.clone()), &head, None)?;
+            let kept = vcs
+                .open_store(dir)
+                .and_then(|store| {
+                    store.keep(&BackupSource::Branch(branch.clone()), &head.id(), None)
+                })
+                .map(|(kept, _)| kept)?;
             vcs.reset_attached_ref_keeping(&attached, &src, &kept)?;
             say(
                 output,
@@ -2068,7 +2096,10 @@ fn take_member(
                 onto: source.clone(),
             },
         )?;
-        let kept = vcs.create_backup(dir, &BackupSource::Branch(branch.clone()), &head, None)?;
+        let kept = vcs
+            .open_store(dir)
+            .and_then(|store| store.keep(&BackupSource::Branch(branch.clone()), &head.id(), None))
+            .map(|(kept, _)| kept)?;
         vcs.reset_attached_ref_keeping(&attached, &src, &kept)?;
         crate::test_pause::point("sync-member-followed");
         say(
@@ -2263,8 +2294,12 @@ fn take_project(
     let here = rev(head);
     if reset {
         if head != source {
-            let kept =
-                vcs.create_backup(dir, &BackupSource::Branch(branch.clone()), &here, None)?;
+            let kept = vcs
+                .open_store(dir)
+                .and_then(|store| {
+                    store.keep(&BackupSource::Branch(branch.clone()), &here.id(), None)
+                })
+                .map(|(kept, _)| kept)?;
             vcs.reset_attached_ref_keeping(&attached, &src, &kept)?;
             say(
                 output,
@@ -2584,7 +2619,11 @@ fn delivered_materialized_inputs(sync: &Sync<'_>, key: &SavepointKey) -> Vec<(Re
             .flat_map(|(integration, _)| integration.detection_manifests().iter().copied())
             .collect();
     let changed = |vcs: &dyn Vcs, dir: &Path| -> Vec<String> {
-        let Some(pre) = vcs.resolve_savepoint(dir, key) else {
+        let Some(pre) = vcs
+            .store_view(dir)
+            .ok()
+            .and_then(|view| view.saved_tip(key))
+        else {
             return Vec::new();
         };
         match crate::vcs::head_commit(vcs, dir) {

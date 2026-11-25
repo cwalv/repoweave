@@ -7,6 +7,7 @@ use crate::manifest::{Manifest, ProjectName, RepoKey};
 use crate::op_state::{CarryRemap, Carrying, OpVerb, Rebasing, RefMove};
 use crate::records::BranchName;
 use crate::refusal::RefusalKind;
+use crate::vcs::ReadStore;
 use crate::vcs::{
     vcs_for, BackupMark, BackupSource, CommitId, ConflictOp, DerivedContentPolicy, LocalRefName,
     RawRefName, ResolvedRevisionId, Vcs, VcsError,
@@ -158,11 +159,16 @@ pub(crate) fn walk(
                 continue;
             }
             let name = RawRefName::new(dependent.as_str());
-            let held = project_vcs.resolve_local_branch_tip(&project_dir, &name)?;
+            let held = project_vcs
+                .store_view(&project_dir)
+                .map(|view| view.resolved_tip(&name))?;
             if held.is_none() {
-                let copies = project_vcs.remote_copies(&project_dir, &name)?;
-                let parents =
-                    project_vcs.remote_copies(&project_dir, &RawRefName::new(parent.as_str()))?;
+                let copies = project_vcs
+                    .store_view(&project_dir)
+                    .map(|view| view.copies_of(&name))?;
+                let parents = project_vcs
+                    .store_view(&project_dir)
+                    .map(|view| view.copies_of(&RawRefName::new(parent.as_str())))?;
                 let shared: Vec<String> = copies
                     .iter()
                     .filter(|copy| parents.iter().any(|p| p.remote == copy.remote))
@@ -192,11 +198,11 @@ pub(crate) fn walk(
             for (repo, old) in &parent_moved {
                 let dir = repos.dir(repo);
                 let vcs = repos.vcs(repo)?;
-                let Some(now) = vcs.resolve_local_branch_tip(&dir, &name)? else {
+                let Some(now) = vcs.store_view(&dir).map(|view| view.resolved_tip(&name))? else {
                     continue;
                 };
                 let tip = before_carry(repo, &dependent, now.id())?;
-                checked_out.extend(vcs.checkouts_of_branch(&dir, &name)?);
+                checked_out.extend(vcs.store_view(&dir).map(|view| view.holders(&name))?);
                 if !vcs.open_store(&dir)?.history().is_ancestor(old, &tip)? {
                     lacking.push(repos.label(repo));
                 }
@@ -205,7 +211,11 @@ pub(crate) fn walk(
             let project_moved = parent_moved.iter().any(|(r, _)| r == &RepoKey::Project);
             if !tips.is_empty() && !project_moved {
                 if let Some(tip) = held.as_ref() {
-                    checked_out.extend(project_vcs.checkouts_of_branch(&project_dir, &name)?);
+                    checked_out.extend(
+                        project_vcs
+                            .store_view(&project_dir)
+                            .map(|view| view.holders(&name))?,
+                    );
                     tips.push((
                         RepoKey::Project,
                         before_carry(&RepoKey::Project, &dependent, tip.id())?,
@@ -252,7 +262,10 @@ fn holds_remote_copies(
     if !tips.iter().any(|(repo, _)| repo == &RepoKey::Project) {
         let dir = repos.dir(&RepoKey::Project);
         let vcs = repos.vcs(&RepoKey::Project)?;
-        match vcs.resolve_local_branch_tip(&dir, &RawRefName::new(parent.as_str()))? {
+        match vcs
+            .store_view(&dir)
+            .map(|view| view.resolved_tip(&RawRefName::new(parent.as_str())))?
+        {
             Some(tip) => tips.push((RepoKey::Project, tip.id().clone())),
             None => return Ok(false),
         }
@@ -260,7 +273,7 @@ fn holds_remote_copies(
     for (repo, old) in &tips {
         let dir = repos.dir(repo);
         let vcs = repos.vcs(repo)?;
-        for copy in vcs.remote_copies(&dir, dependent)? {
+        for copy in vcs.store_view(&dir).map(|view| view.copies_of(dependent))? {
             if remotes.iter().any(|r| r == copy.remote.name())
                 && !vcs
                     .open_store(&dir)?
@@ -755,8 +768,9 @@ impl Carrier<'_> {
         for rebase in record.rebases() {
             let dir = self.repos.dir(&rebase.repo);
             let vcs = self.repos.vcs(&rebase.repo)?;
-            let Some(now) =
-                vcs.resolve_local_branch_tip(&dir, &RawRefName::new(rebase.branch.clone()))?
+            let Some(now) = vcs
+                .store_view(&dir)
+                .map(|view| view.resolved_tip(&RawRefName::new(rebase.branch.clone())))?
             else {
                 continue;
             };
@@ -974,7 +988,9 @@ impl Carrier<'_> {
         }
         let dir = self.repos.dir(repo);
         let vcs = self.repos.vcs(repo)?;
-        let Some(tip) = vcs.resolve_local_branch_tip(&dir, &RawRefName::new(parent.as_str()))?
+        let Some(tip) = vcs
+            .store_view(&dir)
+            .map(|view| view.resolved_tip(&RawRefName::new(parent.as_str())))?
         else {
             return Ok(None);
         };
@@ -1077,7 +1093,8 @@ impl Carrier<'_> {
             let vcs = self.repos.vcs(&carrying.repo)?;
             let branch = RawRefName::new(carrying.branch.clone());
             let now = vcs
-                .resolve_local_branch_tip(&dir, &branch)?
+                .store_view(&dir)
+                .map(|view| view.resolved_tip(&branch))?
                 .map(|n| n.id().clone());
             match &now {
                 Some(now)
@@ -1088,7 +1105,7 @@ impl Carrier<'_> {
                     }
                 }
                 Some(now) if now == &carrying.from => {
-                    let checkouts = vcs.checkouts_of_branch(&dir, &branch)?;
+                    let checkouts = vcs.store_view(&dir).map(|view| view.holders(&branch))?;
                     let carry = carries
                         .iter()
                         .find(|c| c.dependent.as_str() == carrying.branch);
@@ -1153,12 +1170,16 @@ impl Carrier<'_> {
             let dir = self.repos.dir(&carrying.repo);
             let vcs = self.repos.vcs(&carrying.repo)?;
             let branch = RawRefName::new(carrying.branch.clone());
-            let kept = vcs.create_backup(
-                &dir,
-                &BackupSource::Branch(branch.clone()),
-                &rev(&carrying.from),
-                Some(BackupMark::Rebased),
-            )?;
+            let kept = vcs
+                .open_store(&dir)
+                .and_then(|store| {
+                    store.keep(
+                        &BackupSource::Branch(branch.clone()),
+                        &rev(&carrying.from).id(),
+                        Some(BackupMark::Rebased),
+                    )
+                })
+                .map(|(kept, _)| kept)?;
             let backup = kept.backup().name.as_str().to_owned();
             let store = vcs.open_store(&dir)?;
             let history = store.history();
@@ -1187,7 +1208,13 @@ impl Carrier<'_> {
                     to: to.clone(),
                 },
             )?;
-            vcs.reset_branch_ref(&dir, &branch, &carrying.from, to, &kept)?;
+            vcs.open_store(&dir)?
+                .move_branch(crate::vcs::BranchMove::Tip {
+                    branch: branch.clone(),
+                    expect: crate::vcs::Expect::Tip(carrying.from.clone()),
+                    to: to.clone(),
+                    warrant: crate::vcs::MoveWarrant::Kept(kept),
+                })?;
             carried.push(Carried {
                 repo: carrying.repo.clone(),
                 label: self.repos.label(&carrying.repo),

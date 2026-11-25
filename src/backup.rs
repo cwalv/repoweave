@@ -6,6 +6,7 @@
 //! reached by no branch, remote-tracking branch or backup, and a pin is live
 //! in every project of the weave, not only the one the verb runs in.
 
+use crate::vcs::ReadStore;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -217,7 +218,7 @@ pub(crate) fn held_by_project(ctx: &WorkspaceContext) -> anyhow::Result<Vec<Repo
     for repo in &repos {
         let listed = repo
             .vcs
-            .list_backups(&repo.dir, RemoteTracking::Counted)
+            .listed_backups(&repo.dir, RemoteTracking::Counted)
             .map_err(|e| listing_error(repo, e))?;
         if !listed.is_empty() {
             held.push(RepoBackupsOutput {
@@ -236,7 +237,7 @@ pub fn run_list(ctx: &WorkspaceContext, output: OutputMode) -> anyhow::Result<()
     for repo in &repos {
         let listed = repo
             .vcs
-            .list_backups(&repo.dir, RemoteTracking::Counted)
+            .listed_backups(&repo.dir, RemoteTracking::Counted)
             .map_err(|e| listing_error(repo, e))?;
         if !listed.is_empty() {
             held.push((repo.operand.to_string(), listed));
@@ -323,7 +324,8 @@ fn apply_pin_rule(
 fn drop_backups(repo: &BackupRepo, dropping: &[&Backup]) -> anyhow::Result<()> {
     for backup in dropping {
         repo.vcs
-            .drop_backup(&repo.dir, &backup.name)
+            .open_store(&repo.dir)
+            .and_then(|store| store.drop_backup(backup))
             .with_context(|| format!("{}: could not drop {}", repo.operand, backup.name))?;
         outln!(
             "dropped {}: {} (held {})",
@@ -359,7 +361,7 @@ pub fn run_drop(
     let target = repo_named(ctx, &project, repo)?;
     let listed = target
         .vcs
-        .list_backups(&target.dir, RemoteTracking::Counted)
+        .listed_backups(&target.dir, RemoteTracking::Counted)
         .map_err(|e| listing_error(&target, e))?;
     let chosen: Vec<&Backup> = match dropping {
         Dropping::All => listed.iter().map(|l| &l.backup).collect(),
@@ -434,7 +436,7 @@ pub fn run_prune(ctx: &WorkspaceContext) -> anyhow::Result<()> {
         };
         let redundant: Vec<ListedBackup> = repo
             .vcs
-            .list_backups(&repo.dir, counted)
+            .listed_backups(&repo.dir, counted)
             .map_err(|e| listing_error(repo, e))?
             .into_iter()
             .filter(ListedBackup::redundant)
@@ -468,12 +470,19 @@ pub(crate) fn published(
     dir: &std::path::Path,
     branch: &crate::vcs::RawRefName,
 ) -> bool {
-    let upstream = vcs.upstream_of(dir, branch).ok().flatten();
-    let Ok(Some(target)) = vcs.push_target_of(dir, branch, upstream.as_ref().map(|u| &u.remote))
+    let upstream = vcs
+        .store_view(dir)
+        .map(|view| view.takes_in_from(branch).cloned())
+        .ok()
+        .flatten();
+    let Ok(Some(target)) = vcs
+        .store_view(dir)
+        .map(|view| view.push_target(branch, upstream.as_ref().map(|u| &u.remote)))
     else {
         return false;
     };
-    vcs.remote_copies(dir, branch)
+    vcs.store_view(dir)
+        .map(|view| view.copies_of(branch))
         .is_ok_and(|copies| copies.iter().any(|copy| copy.remote == target))
 }
 
@@ -491,10 +500,9 @@ pub(crate) fn keep_rebased(
     repo: crate::manifest::RepoKey,
 ) -> anyhow::Result<String> {
     let published = published(vcs, dir, branch);
-    let kept = vcs.create_backup(
-        dir,
+    let (kept, _) = vcs.open_store(dir)?.keep(
         &crate::vcs::BackupSource::Branch(branch.clone()),
-        head,
+        head.id(),
         Some(BackupMark::Rebased),
     )?;
     let name = kept.backup().name.as_str().to_owned();
@@ -554,7 +562,7 @@ pub(crate) fn drop_rebased<'a>(
                 )
             }
         };
-        let Ok(listed) = vcs.list_backups(&dir, RemoteTracking::Counted) else {
+        let Ok(listed) = vcs.listed_backups(&dir, RemoteTracking::Counted) else {
             eprintln!(
                 "rwv: kept the rebased backup {}: {} could not be read",
                 one.name,
@@ -575,7 +583,10 @@ pub(crate) fn drop_rebased<'a>(
             .unwrap_or_default();
         match crate::pins::stranded_by_dropping(vcs.as_ref(), &dir, held, &[&found]) {
             Ok(stranded) if stranded.is_empty() => {
-                if let Err(e) = vcs.drop_backup(&dir, &found.name) {
+                if let Err(e) = vcs
+                    .open_store(&dir)
+                    .and_then(|store| store.drop_backup(&found))
+                {
                     eprintln!(
                         "rwv: could not drop the rebased backup {}: {e:#}",
                         found.name
@@ -609,14 +620,17 @@ pub(crate) fn drop_republished(
     branch: &crate::vcs::RawRefName,
     replaced: &CommitId,
 ) {
-    let Ok(listed) = vcs.list_backups(dir, RemoteTracking::Counted) else {
+    let Ok(listed) = vcs.listed_backups(dir, RemoteTracking::Counted) else {
         return;
     };
     for entry in listed {
         let backup = entry.backup;
         if rebased_of(&backup, branch, replaced) {
-            match vcs.drop_backup(dir, &backup.name) {
-                Ok(()) => eprintln!(
+            match vcs
+                .open_store(dir)
+                .and_then(|store| store.drop_backup(&backup))
+            {
+                Ok(_) => eprintln!(
                     "dropped the rebased backup {} (held {}): the republish replaced it",
                     backup.name,
                     replaced.short()
@@ -640,7 +654,7 @@ pub(crate) fn drop_rebased_of_branch(
     branch: &crate::vcs::RawRefName,
     held: &[crate::pins::LivePin],
 ) {
-    let Ok(listed) = vcs.list_backups(dir, RemoteTracking::Counted) else {
+    let Ok(listed) = vcs.listed_backups(dir, RemoteTracking::Counted) else {
         return;
     };
     for entry in listed {
@@ -651,8 +665,11 @@ pub(crate) fn drop_rebased_of_branch(
             continue;
         }
         match crate::pins::stranded_by_dropping(vcs, dir, held, &[&backup]) {
-            Ok(stranded) if stranded.is_empty() => match vcs.drop_backup(dir, &backup.name) {
-                Ok(()) => eprintln!(
+            Ok(stranded) if stranded.is_empty() => match vcs
+                .open_store(dir)
+                .and_then(|store| store.drop_backup(&backup))
+            {
+                Ok(_) => eprintln!(
                     "dropped the rebased backup {} (held {}): no republish can use it",
                     backup.name,
                     backup.tip.id().short()
@@ -683,7 +700,7 @@ pub(crate) fn rebased_holding(
     branch: &crate::vcs::RawRefName,
     push_tip: &CommitId,
 ) -> bool {
-    vcs.list_backups(dir, RemoteTracking::Counted)
+    vcs.listed_backups(dir, RemoteTracking::Counted)
         .is_ok_and(|listed| {
             listed
                 .iter()
@@ -736,7 +753,11 @@ mod tests {
 
         git(&repo, &["push", "origin", "feat"]);
 
-        assert!(vcs.upstream_of(&repo, &feat).unwrap().is_none());
+        assert!(vcs
+            .store_view(&repo)
+            .map(|view| view.takes_in_from(&feat).cloned())
+            .unwrap()
+            .is_none());
         assert!(published(vcs.as_ref(), &repo, &feat));
     }
 
@@ -760,7 +781,7 @@ mod tests {
     }
 
     fn rebased_backups(vcs: &dyn Vcs, app: &std::path::Path) -> Vec<String> {
-        vcs.list_backups(app, RemoteTracking::Counted)
+        vcs.listed_backups(app, RemoteTracking::Counted)
             .unwrap()
             .into_iter()
             .filter(|l| l.backup.mark == Some(BackupMark::Rebased))
@@ -781,17 +802,19 @@ mod tests {
         let feat = crate::vcs::RawRefName::new("feat");
         let old = crate::vcs::head_commit(&*vcs, &app).unwrap();
         let backup_old = || {
-            vcs.create_backup(
-                &app,
-                &crate::vcs::BackupSource::Branch(feat.clone()),
-                &old,
-                Some(BackupMark::Rebased),
-            )
-            .unwrap()
-            .backup()
-            .name
-            .as_str()
-            .to_owned()
+            vcs.open_store(&app)
+                .unwrap()
+                .keep(
+                    &crate::vcs::BackupSource::Branch(feat.clone()),
+                    old.id(),
+                    Some(BackupMark::Rebased),
+                )
+                .unwrap()
+                .0
+                .backup()
+                .name
+                .as_str()
+                .to_owned()
         };
         let name = backup_old();
         git(

@@ -17,6 +17,7 @@
 //! the refusals page, and carries the finding's sub-kinds with the severity
 //! and `--fix` disposition the doctor register gives them.
 
+use crate::vcs::ReadStore;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt;
@@ -3954,7 +3955,8 @@ impl Judging {
             .get("<checkout>")
             .zip(self.bindings.get("<T>"))
             .and_then(|(dir, target)| {
-                vcs.checkouts_of_branch(Path::new(dir), &crate::vcs::RawRefName::new(target))
+                vcs.store_view(Path::new(dir))
+                    .map(|view| view.holders(&crate::vcs::RawRefName::new(target)))
                     .ok()
             })
             .and_then(|held| held.into_iter().next())
@@ -3993,7 +3995,8 @@ impl Judging {
             None => self.without.push(ChoiceId::C12),
         }
         let workspace = vcs
-            .checkouts_of_branch(project_dir, &crate::vcs::RawRefName::new(dependent))
+            .store_view(project_dir)
+            .map(|view| view.holders(&crate::vcs::RawRefName::new(dependent)))
             .ok()
             .and_then(|held| held.into_iter().next())
             .and_then(|checkout| Some(checkout.parent()?.parent()?.to_path_buf()));
@@ -5035,10 +5038,12 @@ pub fn set_back(
         subject.push_str(&format!("; the VCS refused: {}", said.join(" ")));
     }
     let gone = !vcs
-        .resolve_local_branch_tip(dir, &crate::vcs::RawRefName::new(back.branch.clone()))
+        .store_view(dir)
+        .map(|view| view.resolved_tip(&crate::vcs::RawRefName::new(back.branch.clone())))
         .is_ok_and(|tip| tip.is_some());
     let elsewhere: Vec<PathBuf> = vcs
-        .checkouts_of_branch(dir, &crate::vcs::RawRefName::new(back.branch.clone()))
+        .store_view(dir)
+        .map(|view| view.holders(&crate::vcs::RawRefName::new(back.branch.clone())))
         .unwrap_or_default()
         .into_iter()
         .filter(|other| {
@@ -5171,7 +5176,8 @@ pub fn carried_over(
     edits: &[String],
 ) -> Result<crate::vcs::UncomparedPaths, crate::vcs::VcsError> {
     let tip = vcs
-        .resolve_local_branch_tip(dir, &crate::vcs::RawRefName::new(back.branch.clone()))?
+        .store_view(dir)
+        .map(|view| view.resolved_tip(&crate::vcs::RawRefName::new(back.branch.clone())))?
         .ok_or_else(|| crate::vcs::VcsError::RevisionNotFound {
             repo: dir.to_path_buf(),
             rev: back.branch.clone(),

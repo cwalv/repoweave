@@ -46,7 +46,8 @@ pub(crate) fn relation_primary(
     };
     let Some(clone) = opened
         .store()
-        .home()?
+        .view()?
+        .home()
         .and_then(|clone| CanonicalPath::existing(clone).ok())
     else {
         return Ok(None);

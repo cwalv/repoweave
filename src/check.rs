@@ -11,6 +11,7 @@ use crate::manifest::{
 use crate::op_state::SavepointKey;
 use crate::path_spelling::{CanonicalPath, WirePath};
 use crate::refusal::{refusal, RefusalKind};
+use crate::vcs::ReadStore;
 use crate::vcs::{
     CommitId, Holds, LeftBehind, PathStanding, RawRevisionId, RefreshScope, RefreshWrite,
     ResolvedRevisionId, VcsError,
@@ -4715,7 +4716,8 @@ fn placement_convergence(
         return PlacementConvergence::FromPrimary;
     }
     let worktrees = crate::vcs::vcs_for(vcs_type)
-        .list_worktrees(clone)
+        .store_view(clone)
+        .map(|view| view.checkout_dirs())
         .unwrap_or_default();
     let retire_first = crate::workweave::list_workweave_dirs(ctx.primary_path())
         .into_iter()
@@ -4747,13 +4749,18 @@ fn url_on_default_branch(
     let default = vcs.remote_default_branch(&dir, &remote).ok()??;
     let branch = crate::vcs::TrackingRef::try_from(&default).ok()?;
     let raw = crate::vcs::RawRefName::new(branch.local_counterpart().as_str());
-    let tip = vcs.resolve_local_branch_tip(&dir, &raw).ok()?.or_else(|| {
-        vcs.remote_copies(&dir, &raw)
-            .ok()?
-            .into_iter()
-            .find(|copy| copy.remote == remote)
-            .map(|copy| copy.tip)
-    })?;
+    let tip = vcs
+        .store_view(&dir)
+        .map(|view| view.resolved_tip(&raw))
+        .ok()?
+        .or_else(|| {
+            vcs.store_view(&dir)
+                .map(|view| view.copies_of(&raw))
+                .ok()?
+                .into_iter()
+                .find(|copy| copy.remote == remote)
+                .map(|copy| copy.tip)
+        })?;
     let text = vcs
         .open_store(&dir)
         .ok()?
@@ -5966,7 +5973,8 @@ fn scan_member_gaps(
                         .and_then(|s| s.resolve(&crate::vcs::Spelled::in_lock(rev.as_str())))
                         .is_ok_and(|c| c.is_some())
                 }) || vcs
-                    .resolve_local_branch_tip(&canonical, &branch)
+                    .store_view(&canonical)
+                    .map(|view| view.resolved_tip(&branch))
                     .is_ok_and(|tip| tip.is_some())
                     || (slot == GapSlot::DanglingLink
                         && vcs
@@ -6310,7 +6318,7 @@ pub fn scan_state_hygiene(
             .map(|store| store.shared_dir().to_path_buf())
             .unwrap_or_else(|| repo.abs.clone());
 
-        if let Ok(stale_paths) = vcs.list_stale_worktree_registrations(&repo.abs) {
+        if let Ok(stale_paths) = vcs.store_view(&repo.abs).map(|view| view.gone_checkouts()) {
             for worktree_path in stale_paths {
                 if !reported_refs.insert((
                     store.clone(),
@@ -6386,7 +6394,10 @@ pub fn scan_state_hygiene(
             &mut reported_refs,
         ));
 
-        let listing = match vcs.list_savepoints(&repo.abs) {
+        let listing = match vcs
+            .store_view(&repo.abs)
+            .map(|view| view.savepoint_listing())
+        {
             Ok(listing) => listing,
             Err(_) => continue, // can't enumerate → leave repo alone
         };
@@ -6603,7 +6614,11 @@ pub fn forget_gone_workspace(primary: &Path, gone: &Path) -> anyhow::Result<()> 
     stores.sort();
     stores.dedup();
     for store in stores.iter().filter(|store| vcs.open(store).is_ok()) {
-        for checkout in vcs.list_worktrees(store).unwrap_or_default() {
+        for checkout in vcs
+            .store_view(store)
+            .map(|view| view.checkout_dirs())
+            .unwrap_or_default()
+        {
             if !CanonicalPath::of(gone).contains(&CanonicalPath::of(&checkout)) {
                 continue;
             }
@@ -6868,7 +6883,8 @@ pub struct MovedCheckout {
 fn registers_under(primary: &CanonicalPath, project: &ProjectName, dir: &Path) -> bool {
     let dir = CanonicalPath::of(dir);
     crate::vcs::project_vcs()
-        .list_stale_worktree_registrations(&project_dir(primary.as_path(), project))
+        .store_view(&project_dir(primary.as_path(), project))
+        .map(|view| view.gone_checkouts())
         .is_ok_and(|registered| {
             registered
                 .iter()
@@ -6967,11 +6983,13 @@ fn unreached_savepoint_tips(
     key: &SavepointKey,
 ) -> Result<Vec<(crate::vcs::BackupSource, ResolvedRevisionId)>, crate::vcs::VcsError> {
     let mut tips: Vec<(crate::vcs::BackupSource, ResolvedRevisionId)> = vcs
-        .resolve_savepoint(repo, key)
+        .store_view(repo)
+        .ok()
+        .and_then(|view| view.saved_tip(key))
         .map(|tip| (crate::vcs::BackupSource::DetachedHead, tip))
         .into_iter()
         .collect();
-    for saved in vcs.ref_savepoints(repo, key)? {
+    for saved in vcs.store_view(repo).map(|view| view.ref_savepoints(key))? {
         tips.push((
             crate::vcs::BackupSource::Branch(saved.branch),
             ResolvedRevisionId::from(saved.at),
@@ -7043,22 +7061,16 @@ pub fn fix_state_hygiene(
             Ok(outcome == crate::vcs::RegistrationPrune::Pruned)
         }
         CheckViolation::OrphanedSavepoint { key, .. } => {
-            let unreached = unreached_savepoint_tips(vcs, repo_abs, key).with_context(|| {
-                format!(
-                    "could not read the savepoints filed under {key} in {}",
-                    repo_abs.display()
-                )
-            })?;
-            for (source, tip) in &unreached {
-                vcs.create_backup(repo_abs, source, tip, None)
-                    .with_context(|| {
-                        format!(
-                            "could not keep the savepoint {key} as a backup in {}",
-                            repo_abs.display()
-                        )
-                    })?;
-            }
-            vcs.drop_savepoint(repo_abs, key);
+            vcs.open_store(repo_abs)
+                .and_then(|store| {
+                    store.drop_savepoints(key, crate::vcs::SavepointDrop::KeepUnreached)
+                })
+                .with_context(|| {
+                    format!(
+                        "could not keep the savepoint {key} as a backup and drop it in {}",
+                        repo_abs.display()
+                    )
+                })?;
             Ok(true)
         }
         CheckViolation::UnrecognizedSavepointRef { ref_name, .. } => {
@@ -7069,18 +7081,17 @@ pub fn fix_state_hygiene(
                 .reached_by_no_branch(repo_abs, &tip, crate::vcs::RemoteTracking::Counted)?
                 .is_empty()
             {
-                vcs.create_backup(
-                    repo_abs,
-                    &crate::vcs::BackupSource::DetachedHead,
-                    &tip,
-                    None,
-                )
-                .with_context(|| {
-                    format!(
-                        "could not keep {ref_name} as a backup in {}",
-                        repo_abs.display()
-                    )
-                })?;
+                vcs.open_store(repo_abs)
+                    .and_then(|store| {
+                        store.keep(&crate::vcs::BackupSource::DetachedHead, &tip.id(), None)
+                    })
+                    .map(|(kept, _)| kept)
+                    .with_context(|| {
+                        format!(
+                            "could not keep {ref_name} as a backup in {}",
+                            repo_abs.display()
+                        )
+                    })?;
             }
             vcs.drop_unrecognized_savepoint(repo_abs, ref_name)?;
             Ok(true)

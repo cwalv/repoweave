@@ -57,16 +57,6 @@ impl RwvRef {
     pub(super) fn glob(self) -> String {
         format!("--glob={}/*", self.namespace())
     }
-
-    /// Whether `refname` is below `refs/rwv/` and in no namespace.
-    pub(super) fn is_unclaimed(refname: &str) -> bool {
-        refname
-            .strip_prefix(ROOT)
-            .is_some_and(|below| below.starts_with('/'))
-            && !Self::ALL
-                .iter()
-                .any(|namespace| refname.starts_with(&namespace.prefix()))
-    }
 }
 
 #[cfg(test)]
@@ -81,15 +71,6 @@ mod tests {
                 assert!(a == b || !a.prefix().starts_with(&b.prefix()));
             }
         }
-    }
-
-    #[test]
-    fn a_ref_in_no_namespace_is_unclaimed() {
-        assert!(RwvRef::is_unclaimed("refs/rwv/pre-abort/x"));
-        assert!(RwvRef::is_unclaimed("refs/rwv/pre-opx/x"));
-        assert!(!RwvRef::is_unclaimed("refs/rwv/pre-op/x"));
-        assert!(RwvRef::is_unclaimed("refs/rwv/superseded/o/b/1"));
-        assert!(!RwvRef::is_unclaimed("refs/heads/rwv"));
     }
 
     #[test]

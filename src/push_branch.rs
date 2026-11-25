@@ -3,6 +3,7 @@
 
 use crate::branch_ref::BranchRef;
 use crate::diagnosis::{ChoiceId, Judged, State};
+use crate::vcs::ReadStore;
 use crate::vcs::{
     short_revision, AttachedRef, CommitSummary, Range, RawRefName, Relation, RemoteHandle,
     ResolvedRevisionId, TrackingRef, Vcs, VcsError,
@@ -64,10 +65,15 @@ pub(crate) fn standing_of_branch(
     branch: &RawRefName,
     url_remote: Option<&RemoteHandle>,
 ) -> Result<(Standing, Option<RemoteHandle>), VcsError> {
-    let Some(target) = vcs.push_target_of(repo, branch, url_remote)? else {
+    let Some(target) = vcs
+        .store_view(repo)
+        .map(|view| view.push_target(branch, url_remote))?
+    else {
         return Ok((Standing::NoPushTarget, None));
     };
-    let upstream = vcs.upstream_of(repo, branch)?;
+    let upstream = vcs
+        .store_view(repo)
+        .map(|view| view.takes_in_from(branch).cloned())?;
     if let Some(upstream) = &upstream {
         if upstream.branch != *branch {
             return Ok((
@@ -79,7 +85,7 @@ pub(crate) fn standing_of_branch(
         }
     }
     let unpushed = || vcs.unpushed_commits(repo, branch);
-    let copies = vcs.remote_copies(repo, branch)?;
+    let copies = vcs.store_view(repo).map(|view| view.copies_of(branch))?;
     let standing = match copies.iter().find(|copy| copy.remote == target) {
         None if upstream
             .as_ref()
@@ -91,12 +97,13 @@ pub(crate) fn standing_of_branch(
         }
         None => Standing::Unpublished,
         Some(pushed) => {
-            let tip = vcs.resolve_local_branch_tip(repo, branch)?.ok_or_else(|| {
-                VcsError::RevisionNotFound {
+            let tip = vcs
+                .store_view(repo)
+                .map(|view| view.resolved_tip(branch))?
+                .ok_or_else(|| VcsError::RevisionNotFound {
                     repo: repo.to_path_buf(),
                     rev: branch.as_str().to_owned(),
-                }
-            })?;
+                })?;
             let store = vcs.open_store(repo)?;
             let history = store.history();
             let beyond = |tip: &ResolvedRevisionId, base: &ResolvedRevisionId| {
@@ -223,7 +230,10 @@ pub(crate) fn judge(vcs: &dyn Vcs, subject: &Subject<'_>, standing: &Standing) -
         judging = judging.bind("<b>", subject.branch);
     }
     if let Standing::NoPushTarget = standing {
-        let remotes = vcs.recorded_urls(subject.checkout).unwrap_or_default();
+        let remotes = vcs
+            .store_view(subject.checkout)
+            .map(|view| view.recorded_urls())
+            .unwrap_or_default();
         judging = judging.listing(
             remotes
                 .iter()
@@ -299,11 +309,19 @@ pub(crate) fn upstream_is_push_branch(
     branch: &RawRefName,
     url_remote: Option<&RemoteHandle>,
 ) -> bool {
-    let Ok(Some(upstream)) = vcs.upstream_of(repo, branch) else {
+    let Ok(Some(upstream)) = vcs
+        .store_view(repo)
+        .map(|view| view.takes_in_from(branch).cloned())
+    else {
         return false;
     };
     upstream.branch == *branch
-        && vcs.push_target_of(repo, branch, url_remote).ok().flatten() == Some(upstream.remote)
+        && vcs
+            .store_view(repo)
+            .map(|view| view.push_target(branch, url_remote))
+            .ok()
+            .flatten()
+            == Some(upstream.remote)
 }
 
 /// The remote-tracking copy a branch takes in from: its recorded upstream's;
@@ -314,16 +332,20 @@ pub(crate) fn upstream_copy(
     branch: &RawRefName,
     home: Option<&RemoteHandle>,
 ) -> Result<Option<(BranchRef, ResolvedRevisionId)>, VcsError> {
-    let (name, copies) = match vcs.upstream_of(repo, branch)? {
+    let (name, copies) = match vcs
+        .store_view(repo)
+        .map(|view| view.takes_in_from(branch).cloned())?
+    {
         Some(upstream) => {
             let copy = vcs
-                .remote_copies(repo, &upstream.branch)?
+                .store_view(repo)
+                .map(|view| view.copies_of(&upstream.branch))?
                 .into_iter()
                 .find(|copy| copy.remote == upstream.remote);
             (upstream.branch, copy.into_iter().collect::<Vec<_>>())
         }
         None => {
-            let copies = vcs.remote_copies(repo, branch)?;
+            let copies = vcs.store_view(repo).map(|view| view.copies_of(branch))?;
             let chosen = match copies.as_slice() {
                 [only] => Some(only.clone()),
                 _ => copies.into_iter().find(|copy| Some(&copy.remote) == home),
@@ -361,7 +383,7 @@ pub(crate) fn newer_of_branch_and_upstream(
     branch: &RawRefName,
     home: Option<&RemoteHandle>,
 ) -> Result<NewerOfBranchAndUpstream, VcsError> {
-    let local = vcs.resolve_local_branch_tip(repo, branch)?;
+    let local = vcs.store_view(repo).map(|view| view.resolved_tip(branch))?;
     let upstream = upstream_copy(vcs, repo, branch, home)?;
     Ok(match (local, upstream) {
         (None, None) => NewerOfBranchAndUpstream::Nowhere,

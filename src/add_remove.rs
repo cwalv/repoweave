@@ -12,6 +12,7 @@ use crate::registry::{
     builtin_registries, recorded_remotes, resolve_to_clone_info, CloneUrl, CreationParamError,
     ParamKind, ParamMap, RecordedRemote, RegistryName, Upstream,
 };
+
 use crate::vcs::{
     vcs_for, HeadAttachment, RemoteBranchCopies, RemoteHandle, TrackingRef, UrlRemote, Vcs,
 };
@@ -548,7 +549,7 @@ pub(crate) fn first_pin(
     let sits_on_declared = attached
         .is_some_and(|attached| attached.is_named(&crate::vcs::LocalRefName::of_branch(&declared)));
     let store = vcs.open_store(clone)?;
-    let reached_by_upstream = vcs.remote_copies(clone, &declared)?.iter().any(|copy| {
+    let reached_by_upstream = store.view()?.copies_of(&declared).iter().any(|copy| {
         copy.tip == head
             || store
                 .history()

@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::op_state::SavepointKey;
-use crate::vcs::{Attribution, Vcs, VerifiedRestoreOutcome};
+use crate::vcs::{Attribution, ReadStore, Vcs, VerifiedRestoreOutcome};
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = git_command()
@@ -92,7 +92,7 @@ fn planned_then_run(
 #[test]
 fn a_checkout_at_its_savepoint_is_untouched() {
     let p = repo();
-    GitVcs.create_savepoint(p.path(), &key()).unwrap();
+    GitVcs::file_checkout_savepoint(p.path(), &key()).unwrap();
     planned_then_run(p.path(), &Attribution::default(), "Untouched");
 }
 
@@ -100,7 +100,7 @@ fn a_checkout_at_its_savepoint_is_untouched() {
 fn a_tip_the_savepoint_reaches_is_reset_keeping_nothing() {
     let p = repo();
     commit(p.path(), "ahead");
-    let saved = GitVcs.create_savepoint(p.path(), &key()).unwrap();
+    let saved = GitVcs::file_checkout_savepoint(p.path(), &key()).unwrap();
     git(p.path(), &["reset", "-q", "--keep", "HEAD~1"]);
     let outcome = planned_then_run(p.path(), &Attribution::default(), "Restored");
     assert_eq!(outcome, VerifiedRestoreOutcome::Restored);
@@ -110,7 +110,7 @@ fn a_tip_the_savepoint_reaches_is_reset_keeping_nothing() {
 #[test]
 fn a_tip_another_branch_reaches_is_reset_keeping_nothing() {
     let p = repo();
-    let saved = GitVcs.create_savepoint(p.path(), &key()).unwrap();
+    let saved = GitVcs::file_checkout_savepoint(p.path(), &key()).unwrap();
     commit(p.path(), "also on another branch");
     git(p.path(), &["branch", "other"]);
     let outcome = planned_then_run(p.path(), &Attribution::default(), "Restored");
@@ -121,7 +121,7 @@ fn a_tip_another_branch_reaches_is_reset_keeping_nothing() {
 #[test]
 fn a_tip_only_a_remote_tracking_branch_reaches_is_reset_keeping_nothing() {
     let p = repo();
-    let saved = GitVcs.create_savepoint(p.path(), &key()).unwrap();
+    let saved = GitVcs::file_checkout_savepoint(p.path(), &key()).unwrap();
     commit(p.path(), "pushed");
     git(
         p.path(),
@@ -135,7 +135,7 @@ fn a_tip_only_a_remote_tracking_branch_reaches_is_reset_keeping_nothing() {
 #[test]
 fn a_tip_holding_a_commit_nothing_else_reaches_is_kept_in_the_branch_slot_whoever_made_it() {
     let p = repo();
-    let saved = GitVcs.create_savepoint(p.path(), &key()).unwrap();
+    let saved = GitVcs::file_checkout_savepoint(p.path(), &key()).unwrap();
     let tip = commit(p.path(), "resolved by hand");
     let outcome = planned_then_run(p.path(), &Attribution::default(), "Restored");
     let VerifiedRestoreOutcome::Kept { kept, .. } = &outcome else {
@@ -152,14 +152,14 @@ fn a_tip_holding_a_commit_nothing_else_reaches_is_kept_in_the_branch_slot_whoeve
 #[test]
 fn a_second_restore_overwrites_the_branch_slot() {
     let p = repo();
-    let saved = GitVcs.create_savepoint(p.path(), &key()).unwrap();
+    let saved = GitVcs::file_checkout_savepoint(p.path(), &key()).unwrap();
     commit(p.path(), "first");
     planned_then_run(p.path(), &Attribution::default(), "Restored");
-    GitVcs.create_savepoint(p.path(), &key()).unwrap();
+    GitVcs::file_checkout_savepoint(p.path(), &key()).unwrap();
     let second = commit(p.path(), "second");
     planned_then_run(p.path(), &Attribution::default(), "Restored");
     let listed = GitVcs
-        .list_backups(p.path(), RemoteTracking::Counted)
+        .listed_backups(p.path(), RemoteTracking::Counted)
         .unwrap();
     let slots: Vec<_> = listed
         .iter()
@@ -194,7 +194,7 @@ fn merge_conflicting(p: &Path) {
 fn a_merge_the_op_stopped_in_is_canceled() {
     let p = repo();
     let side = stopped_merging(p.path());
-    let saved = GitVcs.create_savepoint(p.path(), &key()).unwrap();
+    let saved = GitVcs::file_checkout_savepoint(p.path(), &key()).unwrap();
     merge_conflicting(p.path());
     let steps = [OwnStep::Merge { source: side }];
     planned_then_run(
@@ -212,7 +212,7 @@ fn a_merge_the_op_stopped_in_is_canceled() {
 #[test]
 fn a_merge_the_op_never_started_on_a_tip_it_never_wrote_is_canceled_and_its_tip_kept() {
     let p = repo();
-    let saved = GitVcs.create_savepoint(p.path(), &key()).unwrap();
+    let saved = GitVcs::file_checkout_savepoint(p.path(), &key()).unwrap();
     stopped_merging(p.path());
     let at = head(p.path());
     merge_conflicting(p.path());
@@ -220,7 +220,7 @@ fn a_merge_the_op_never_started_on_a_tip_it_never_wrote_is_canceled_and_its_tip_
     assert_eq!(GitVcs.mid_op(p.path()), None);
     assert_eq!(&head(p.path()), saved.id());
     let kept = GitVcs
-        .list_backups(p.path(), RemoteTracking::Counted)
+        .listed_backups(p.path(), RemoteTracking::Counted)
         .unwrap();
     assert!(kept.iter().any(|b| b.backup.tip.id() == &at), "{outcome:?}");
 }
@@ -228,7 +228,7 @@ fn a_merge_the_op_never_started_on_a_tip_it_never_wrote_is_canceled_and_its_tip_
 #[test]
 fn a_checkout_switched_off_its_branch_is_switched_back() {
     let p = repo();
-    GitVcs.create_savepoint(p.path(), &key()).unwrap();
+    GitVcs::file_checkout_savepoint(p.path(), &key()).unwrap();
     git(p.path(), &["switch", "-q", "-c", "other"]);
     planned_then_run(p.path(), &Attribution::default(), "SwitchedBack(Untouched)");
     assert_eq!(git(p.path(), &["branch", "--show-current"]), "main");
@@ -237,7 +237,7 @@ fn a_checkout_switched_off_its_branch_is_switched_back() {
 #[test]
 fn a_detached_checkout_is_put_back_on_its_branch() {
     let p = repo();
-    GitVcs.create_savepoint(p.path(), &key()).unwrap();
+    GitVcs::file_checkout_savepoint(p.path(), &key()).unwrap();
     git(p.path(), &["switch", "-q", "--detach"]);
     planned_then_run(p.path(), &Attribution::default(), "SwitchedBack(Untouched)");
     assert_eq!(git(p.path(), &["branch", "--show-current"]), "main");
@@ -246,7 +246,7 @@ fn a_detached_checkout_is_put_back_on_its_branch() {
 #[test]
 fn edits_are_kept_before_the_reset() {
     let p = repo();
-    let saved = GitVcs.create_savepoint(p.path(), &key()).unwrap();
+    let saved = GitVcs::file_checkout_savepoint(p.path(), &key()).unwrap();
     commit(p.path(), "op");
     std::fs::write(p.path().join("f"), "edited").unwrap();
     let outcome = planned_then_run(p.path(), &Attribution::default(), "Restored");
@@ -274,7 +274,7 @@ fn a_submodule_left_dirty_elsewhere_does_not_block_the_reset_that_never_touches_
         ],
     );
     git(p.path(), &["commit", "-qm", "sub"]);
-    GitVcs.create_savepoint(p.path(), &key()).unwrap();
+    GitVcs::file_checkout_savepoint(p.path(), &key()).unwrap();
     commit(p.path(), "op");
     std::fs::write(p.path().join("sub/f"), "dirt in the submodule").unwrap();
     planned_then_run(p.path(), &Attribution::default(), "Restored");
@@ -287,7 +287,7 @@ fn a_submodule_left_dirty_elsewhere_does_not_block_the_reset_that_never_touches_
 #[test]
 fn a_branch_held_elsewhere_blocks_the_switch_back() {
     let p = repo();
-    GitVcs.create_savepoint(p.path(), &key()).unwrap();
+    GitVcs::file_checkout_savepoint(p.path(), &key()).unwrap();
     git(p.path(), &["switch", "-q", "-c", "other"]);
     let wt = crate::tempdir().unwrap();
     let wt = wt.path().join("wt");
@@ -303,7 +303,7 @@ fn a_branch_held_elsewhere_blocks_the_switch_back() {
 fn a_branch_gone_blocks_the_switch_back() {
     let p = repo();
     git(p.path(), &["switch", "-q", "-c", "topic"]);
-    GitVcs.create_savepoint(p.path(), &key()).unwrap();
+    GitVcs::file_checkout_savepoint(p.path(), &key()).unwrap();
     git(p.path(), &["switch", "-q", "main"]);
     git(p.path(), &["branch", "-q", "-d", "topic"]);
     planned_then_run(p.path(), &Attribution::default(), "CannotSwitchBack");
@@ -313,7 +313,7 @@ fn a_branch_gone_blocks_the_switch_back() {
 #[test]
 fn a_plan_the_checkout_moved_under_writes_nothing_and_reports_what_it_holds() {
     let p = repo();
-    GitVcs.create_savepoint(p.path(), &key()).unwrap();
+    GitVcs::file_checkout_savepoint(p.path(), &key()).unwrap();
     commit(p.path(), "op");
     let plan = GitVcs
         .plan_checkout_restore(p.path(), &key(), &Attribution::default())
@@ -329,7 +329,10 @@ fn a_plan_the_checkout_moved_under_writes_nothing_and_reports_what_it_holds() {
     };
     assert_eq!(observed_tip, moved);
     assert_eq!(head(p.path()), moved);
-    assert!(GitVcs.resolve_savepoint(p.path(), &key()).is_some());
+    assert!(GitVcs::store_view(p.path())
+        .ok()
+        .and_then(|view| view.saved_tip(&key()))
+        .is_some());
 }
 
 #[test]
@@ -476,7 +479,7 @@ fn a_switch_back_here_keeps_the_ignored_file_it_overwrites() {
     let p = tmp.path();
     let base = head(p);
     commit(p, "u");
-    GitVcs.create_savepoint(p, &key()).unwrap();
+    GitVcs::file_checkout_savepoint(p, &key()).unwrap();
     git(p, &["switch", "-q", "-c", "other", base.as_str()]);
     std::fs::write(p.join(".git/info/exclude"), "u\n").unwrap();
     std::fs::write(p.join("u"), "mine").unwrap();
@@ -507,7 +510,10 @@ fn a_held_index_lock_is_named_by_the_plan_not_read_as_edits() {
 }
 
 fn savepoint_survives(p: &Path) -> bool {
-    GitVcs.resolve_savepoint(p, &key()).is_some()
+    GitVcs::store_view(p)
+        .ok()
+        .and_then(|view| view.saved_tip(&key()))
+        .is_some()
 }
 
 #[test]
@@ -531,7 +537,7 @@ fn a_leave_stopped_plan_whose_merge_was_given_up_leaves_nothing_to_report() {
 #[test]
 fn an_untouched_plan_the_checkout_moved_under_keeps_its_savepoint() {
     let p = repo();
-    GitVcs.create_savepoint(p.path(), &key()).unwrap();
+    GitVcs::file_checkout_savepoint(p.path(), &key()).unwrap();
     let plan = GitVcs
         .plan_checkout_restore(p.path(), &key(), &Attribution::default())
         .unwrap();
@@ -549,7 +555,7 @@ fn an_untouched_plan_the_checkout_moved_under_keeps_its_savepoint() {
 fn a_cancel_plan_whose_merge_was_given_up_cancels_nothing_and_keeps_its_savepoint() {
     let p = repo();
     let side = stopped_merging(p.path());
-    GitVcs.create_savepoint(p.path(), &key()).unwrap();
+    GitVcs::file_checkout_savepoint(p.path(), &key()).unwrap();
     merge_conflicting(p.path());
     let steps = [OwnStep::Merge { source: side }];
     let attribution = Attribution {
@@ -571,7 +577,7 @@ fn a_cancel_plan_whose_merge_was_given_up_cancels_nothing_and_keeps_its_savepoin
 #[test]
 fn a_switch_back_plan_the_checkout_moved_under_switches_nothing() {
     let p = repo();
-    GitVcs.create_savepoint(p.path(), &key()).unwrap();
+    GitVcs::file_checkout_savepoint(p.path(), &key()).unwrap();
     git(p.path(), &["switch", "-q", "-c", "other"]);
     let plan = GitVcs
         .plan_checkout_restore(p.path(), &key(), &Attribution::default())
@@ -590,15 +596,22 @@ fn ref_at_a_tip_the_op_wrote(p: &Path) -> (RefSavepoint, CommitId) {
     let at = head(p);
     git(p, &["branch", "topic"]);
     git(p, &["switch", "-q", "-c", "work"]);
-    let wrote = commit(p, "op");
-    git(p, &["branch", "-qf", "topic", wrote.as_str()]);
     let saved = RefSavepoint {
         branch: RawRefName::new("topic"),
         at,
     };
-    GitVcs
-        .create_ref_savepoint(p, &key(), &saved.branch, &saved.at)
+    handle::open_store(p)
+        .unwrap()
+        .file_savepoints(
+            &key(),
+            &[crate::vcs::SavepointFiling::Branch {
+                name: saved.branch.clone(),
+                tip: saved.at.clone(),
+            }],
+        )
         .unwrap();
+    let wrote = commit(p, "op");
+    git(p, &["branch", "-qf", "topic", wrote.as_str()]);
     (saved, wrote)
 }
 
@@ -623,7 +636,7 @@ fn a_ref_restore_keeps_a_tip_nothing_else_reaches_in_the_branchs_slot() {
     assert_eq!(*tip, wrote);
     assert_eq!(backup.backup().name.as_str(), "topic/aborted");
     let listed = GitVcs
-        .list_backups(p.path(), crate::vcs::RemoteTracking::Ignored)
+        .listed_backups(p.path(), crate::vcs::RemoteTracking::Ignored)
         .unwrap();
     let slot = listed
         .iter()
@@ -647,7 +660,7 @@ fn a_ref_restore_keeps_nothing_of_a_tip_another_branch_reaches() {
     assert_eq!(outcome, crate::vcs::RefRestoreOutcome::Restored);
     assert_eq!(git(p.path(), &["rev-parse", "topic"]), saved.at.as_str());
     assert!(GitVcs
-        .list_backups(p.path(), crate::vcs::RemoteTracking::Ignored)
+        .listed_backups(p.path(), crate::vcs::RemoteTracking::Ignored)
         .unwrap()
         .is_empty());
 }
@@ -661,8 +674,15 @@ fn a_ref_untouched_plan_the_branch_moved_under_keeps_its_savepoint() {
         branch: RawRefName::new("topic"),
         at,
     };
-    GitVcs
-        .create_ref_savepoint(p.path(), &key(), &saved.branch, &saved.at)
+    handle::open_store(p.path())
+        .unwrap()
+        .file_savepoints(
+            &key(),
+            &[crate::vcs::SavepointFiling::Branch {
+                name: saved.branch.clone(),
+                tip: saved.at.clone(),
+            }],
+        )
         .unwrap();
     let plan = GitVcs.plan_ref_restore(p.path(), &saved, &[]).unwrap();
     assert!(matches!(plan, RefRestorePlan::Untouched), "{plan:?}");
@@ -679,7 +699,13 @@ fn a_ref_untouched_plan_the_branch_moved_under_keeps_its_savepoint() {
         "{outcome:?}"
     );
     assert_eq!(git(p.path(), &["rev-parse", "topic"]), moved.as_str());
-    assert_eq!(GitVcs.ref_savepoints(p.path(), &key()).unwrap().len(), 1);
+    assert_eq!(
+        GitVcs::store_view(p.path())
+            .map(|view| view.ref_savepoints(&key()))
+            .unwrap()
+            .len(),
+        1
+    );
 }
 
 #[test]
@@ -699,7 +725,13 @@ fn a_ref_restore_plan_the_branch_was_checked_out_under_writes_nothing() {
         "{outcome:?}"
     );
     assert_eq!(git(p.path(), &["rev-parse", "topic"]), wrote.as_str());
-    assert_eq!(GitVcs.ref_savepoints(p.path(), &key()).unwrap().len(), 1);
+    assert_eq!(
+        GitVcs::store_view(p.path())
+            .map(|view| view.ref_savepoints(&key()))
+            .unwrap()
+            .len(),
+        1
+    );
 }
 
 #[test]
@@ -723,7 +755,7 @@ fn edits_that_collide_with_the_switch_back_are_kept_and_it_runs() {
     let base = head(p.path());
     std::fs::write(p.path().join("f"), "2").unwrap();
     git(p.path(), &["commit", "-qam", "op"]);
-    GitVcs.create_savepoint(p.path(), &key()).unwrap();
+    GitVcs::file_checkout_savepoint(p.path(), &key()).unwrap();
     git(p.path(), &["switch", "-q", "-c", "other", base.as_str()]);
     std::fs::write(p.path().join("f"), "mine").unwrap();
     let plan = GitVcs
@@ -742,7 +774,7 @@ fn edits_that_collide_with_the_switch_back_are_kept_and_it_runs() {
 #[test]
 fn a_switch_back_from_a_detached_head_keeps_its_commits() {
     let p = repo();
-    GitVcs.create_savepoint(p.path(), &key()).unwrap();
+    GitVcs::file_checkout_savepoint(p.path(), &key()).unwrap();
     git(p.path(), &["switch", "-q", "--detach"]);
     let stranded = commit(p.path(), "stranded");
     let plan = GitVcs
@@ -774,7 +806,7 @@ fn an_untracked_file_in_a_cancels_way_is_kept_before_it_is_cleared() {
     std::fs::write(p.path().join("f"), "topic").unwrap();
     git(p.path(), &["commit", "-qam", "topic"]);
     commit(p.path(), "g");
-    GitVcs.create_savepoint(p.path(), &key()).unwrap();
+    GitVcs::file_checkout_savepoint(p.path(), &key()).unwrap();
     git(p.path(), &["switch", "-q", "main"]);
     std::fs::write(p.path().join("f"), "main").unwrap();
     git(p.path(), &["commit", "-qam", "main"]);

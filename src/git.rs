@@ -4,22 +4,21 @@ use crate::op_state::SavepointKey;
 use crate::path_spelling::{printed_path, CanonicalPath};
 use crate::registry::{CloneUrl, RecordedRemote};
 use crate::vcs::{
-    AbsentRemote, Annotation, AttachedRef, Backup, BackupMark, BackupName, BackupSource,
-    BackupWitness, BranchChange, BranchTip, CommitId, CommitSummary, ConflictOp, ContentIdentity,
-    Copied, DerivedContentPolicy, DerivedContentResolution, DestroyProof, DiffBeyond,
-    DiscardOutcome, FileChange, HeadAttachment, HeldAlone, HeldKind, Holds, InTheWay, ListedBackup,
-    LocalRefName, LockDriverPart, LockDriverSetup, MemberBirth, MidOperation, NamedBranch, On,
-    PathStanding, PinOutcome, PruningFetch, PublishRef, RangeCommit, RawRefName, RawRevisionId,
-    RecordedSubmodule, RecordedUrl, RecordsAdvance, RecordsPublish, RecordsSite, RefMerge,
-    RefOrigin, RefRestoreOutcome, RefSavepoint, RefreshScope, RefreshWrite, RegistrationPrune,
-    RemoteBranchCopies, RemoteBranchMove, RemoteDefaultBranch, RemoteHandle, RemoteNameTaken,
-    RemoteRef, RemoteTip, RemoteTracking, Replace, Replayed, ResolvedRevisionId, SavepointListing,
-    Site, SubmoduleBirth, SubmoduleCheckout, SubmoduleFollow, ToolReadiness, TrackedFile,
-    TrackedFileKind, TreeMerges, UnconfirmedRemote, Upstream, UrlRemote, Vcs, VcsAction, VcsError,
-    VerifiedRestoreOutcome, WorkspacePopulation,
+    AbsentRemote, Annotation, AttachedRef, BackupMark, BackupName, BackupSource, BackupWitness,
+    BranchChange, CommitId, CommitSummary, ConflictOp, ContentIdentity, Copied,
+    DerivedContentPolicy, DerivedContentResolution, DiffBeyond, DiscardOutcome, FileChange,
+    HeadAttachment, HeldAlone, HeldKind, Holds, InTheWay, LocalRefName, LockDriverPart,
+    LockDriverSetup, MemberBirth, MidOperation, On, PathStanding, PinOutcome, PruningFetch,
+    RangeCommit, RawRefName, RawRevisionId, RecordedSubmodule, RecordsAdvance, RecordsPublish,
+    RecordsSite, RefMerge, RefOrigin, RefRestoreOutcome, RefSavepoint, RefreshScope, RefreshWrite,
+    RegistrationPrune, RemoteBranchCopies, RemoteBranchMove, RemoteDefaultBranch, RemoteHandle,
+    RemoteNameTaken, RemoteRef, RemoteTracking, Replayed, ResolvedRevisionId, SubmoduleBirth,
+    SubmoduleCheckout, SubmoduleFollow, ToolReadiness, TrackedFile, TrackedFileKind, TreeMerges,
+    UnconfirmedRemote, Upstream, UrlRemote, Vcs, VcsAction, VcsError, VerifiedRestoreOutcome,
+    WorkspacePopulation,
 };
 use crate::vcs::{Attribution, CheckoutRestorePlan, Integrates, OwnStep, RefRestorePlan};
-use crate::vcs::{Checkout, Identity, Registration, Store};
+use crate::vcs::{Checkout, Identity, Registration, SavepointDrop, Store};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Write;
@@ -41,6 +40,7 @@ mod replay;
 mod restore_plan_tests;
 mod rwv_ref;
 mod scratch;
+mod store_view;
 mod view;
 
 use argv::{Argv, GitArg, GitCommand, NotUtf8};
@@ -326,7 +326,7 @@ const LOCAL_BRANCH_NAMESPACE: &str = "refs/heads/";
 /// The only spelling of a local branch handed to git where git resolves a
 /// revision or refspec. A bare `<branch>` there resolves to a tag of that name
 /// before `refs/heads/<branch>`.
-fn local_branch(name: &str) -> String {
+pub(super) fn local_branch(name: &str) -> String {
     format!("{LOCAL_BRANCH_NAMESPACE}{name}")
 }
 
@@ -1726,33 +1726,6 @@ impl GitVcs {
         )
     }
 
-    /// The names of `repo`'s remotes.
-    /// A full local or remote-tracking ref name as the branch it is.
-    /// `remotes` are tried longest first, since a remote's name may hold `/`.
-    fn branch_ref_of(refname: &str, remotes: &[String]) -> crate::branch_ref::BranchRef {
-        use crate::branch_ref::BranchRef;
-        if let Some(local) = refname.strip_prefix(LOCAL_BRANCH_NAMESPACE) {
-            return BranchRef::Local(RawRefName::new(local));
-        }
-        let tracked = refname.strip_prefix("refs/remotes/").unwrap_or(refname);
-        let mut longest_first: Vec<&String> = remotes.iter().collect();
-        longest_first.sort_by_key(|name| std::cmp::Reverse(name.len()));
-        let (remote, name) = longest_first
-            .iter()
-            .find_map(|r| {
-                tracked
-                    .strip_prefix(r.as_str())
-                    .and_then(|rest| rest.strip_prefix('/'))
-                    .map(|name| (r.as_str(), name))
-            })
-            .or_else(|| tracked.split_once('/'))
-            .unwrap_or(("", tracked));
-        BranchRef::Remote {
-            remote: RemoteHandle::new(remote),
-            name: RawRefName::new(name),
-        }
-    }
-
     fn remote_names(repo: &Path) -> Result<Vec<String>, VcsError> {
         Ok(Self::run_trimmed(["remote"], repo)?
             .lines()
@@ -2038,10 +2011,10 @@ impl GitVcs {
         let Ok(dest) = CanonicalPath::existing(dest) else {
             return false;
         };
-        self.list_worktrees(store).is_ok_and(|worktrees| {
-            worktrees
+        Self::worktree_records(store).is_ok_and(|records| {
+            records
                 .iter()
-                .any(|w| CanonicalPath::existing(w).is_ok_and(|w| w == dest))
+                .any(|r| CanonicalPath::existing(&r.path).is_ok_and(|w| w == dest))
         })
     }
 
@@ -2490,43 +2463,7 @@ impl Vcs for GitVcs {
         url_remote: Option<&RemoteHandle>,
     ) -> Result<Option<RemoteHandle>, VcsError> {
         self.verify_attachment(on)?;
-        self.push_target_of(on.repo(), &RawRefName::new(on.to_string()), url_remote)
-    }
-
-    fn push_target_of(
-        &self,
-        repo: &Path,
-        branch: &RawRefName,
-        url_remote: Option<&RemoteHandle>,
-    ) -> Result<Option<RemoteHandle>, VcsError> {
-        for key in [
-            format!("branch.{branch}.pushRemote"),
-            "remote.pushDefault".to_owned(),
-            format!("branch.{branch}.remote"),
-        ] {
-            if let Some(name) = Self::config_get(repo, &key)? {
-                if name != "." {
-                    return Ok(Some(RemoteHandle::new(name)));
-                }
-            }
-        }
-        Ok(url_remote.cloned())
-    }
-
-    fn own_push_remote(
-        &self,
-        repo: &Path,
-        branch: &RawRefName,
-    ) -> Result<Option<RemoteHandle>, VcsError> {
-        for key in [
-            format!("branch.{branch}.pushRemote"),
-            "remote.pushDefault".to_owned(),
-        ] {
-            if let Some(name) = Self::config_get(repo, &key)? {
-                return Ok(Some(RemoteHandle::new(name)));
-            }
-        }
-        Ok(None)
+        Ok(Self::store_view(on.repo())?.push_target(&RawRefName::new(on.to_string()), url_remote))
     }
 
     fn push_branch(
@@ -2574,7 +2511,7 @@ impl Vcs for GitVcs {
     }
 
     fn url_remote(&self, repo: &Path, url: &CloneUrl) -> Result<UrlRemote, VcsError> {
-        let recorded = self.recorded_urls(repo)?;
+        let recorded = Self::store_view(repo)?.recorded_urls();
         for r in &recorded {
             if let RecordedRemote::Url(have) = RecordedRemote::read(r.url.clone()) {
                 if have.names_same_remote(url) {
@@ -2635,35 +2572,6 @@ impl Vcs for GitVcs {
             repo,
         )?;
         Ok(())
-    }
-
-    fn recorded_urls(&self, repo: &Path) -> Result<Vec<RecordedUrl>, VcsError> {
-        let Some(listing) = Self::run_or_absent(
-            ["config", "-z", "--get-regexp", r"^remote\..*\.url$"],
-            repo,
-            Absent::ConfigKey,
-        )?
-        else {
-            return Ok(Vec::new());
-        };
-        let mut seen = BTreeSet::new();
-        let mut out = Vec::new();
-        for record in listing.split_terminator('\0') {
-            let (key, url) = record.split_once('\n').unwrap_or((record, ""));
-            let Some(name) = key
-                .strip_prefix("remote.")
-                .and_then(|rest| rest.strip_suffix(".url"))
-            else {
-                continue;
-            };
-            if seen.insert(name.to_owned()) {
-                out.push(RecordedUrl {
-                    remote: RemoteHandle::new(name),
-                    url: url.to_owned(),
-                });
-            }
-        }
-        Ok(out)
     }
 
     fn reached_by_remote(
@@ -2790,20 +2698,6 @@ impl Vcs for GitVcs {
         })
     }
 
-    fn resolve_branch_on_remote(
-        &self,
-        repo: &Path,
-        remote: &RemoteHandle,
-        branch: &RemoteRef,
-    ) -> Result<ResolvedRevisionId, VcsError> {
-        let branch = branch.branch();
-        let tip = Self::named_commit(repo, &remote_tracking(remote, branch))?;
-        Ok(ResolvedRevisionId::from_canonical(
-            tip,
-            Some(format!("{}/{branch}", remote.name())),
-        ))
-    }
-
     fn remove_worktree(&self, repo: &Path, worktree_path: &Path) -> Result<(), VcsError> {
         let worktree = GitArg::from_path(worktree_path, "worktree path")?;
         Self::run_awaiting_peers(
@@ -2811,16 +2705,6 @@ impl Vcs for GitVcs {
             repo,
         )?;
         Ok(())
-    }
-
-    fn list_worktrees(&self, repo: &Path) -> Result<Vec<PathBuf>, VcsError> {
-        let output = Self::run_trimmed_awaiting_peers(["worktree", "list", "--porcelain"], repo)?;
-        let paths = output
-            .lines()
-            .filter_map(|line| line.strip_prefix("worktree "))
-            .map(printed_path)
-            .collect();
-        Ok(paths)
     }
 
     fn ignored_file_names(&self, repo: &Path) -> Result<Vec<String>, VcsError> {
@@ -3384,64 +3268,6 @@ impl Vcs for GitVcs {
         Ok(())
     }
 
-    fn create_savepoint(
-        &self,
-        repo: &Path,
-        key: &SavepointKey,
-    ) -> Result<ResolvedRevisionId, VcsError> {
-        let head = self.head_revision(repo)?;
-        let saved = match crate::vcs::read_view(self, repo)?.on {
-            On::Branch { name, tip: Some(_) } => SavedCheckout::On(name),
-            On::Detached { .. } | On::Branch { tip: None, .. } => SavedCheckout::Detached,
-        };
-        self.drop_checkout_savepoint(repo, key)?;
-        Self::run(
-            ["update-ref", &saved.ref_name(key), head.id().as_str()],
-            repo,
-        )?;
-        Ok(head)
-    }
-
-    fn create_ref_savepoint(
-        &self,
-        repo: &Path,
-        key: &SavepointKey,
-        branch: &RawRefName,
-        at: &CommitId,
-    ) -> Result<(), VcsError> {
-        Self::run(
-            ["update-ref", &ref_savepoint_ref(key, branch), at.as_str()],
-            repo,
-        )
-        .map(|_| ())
-    }
-
-    fn ref_savepoints(
-        &self,
-        repo: &Path,
-        key: &SavepointKey,
-    ) -> Result<Vec<RefSavepoint>, VcsError> {
-        Ok(Self::savepoints_under(repo, key)?
-            .into_iter()
-            .filter_map(|filed| match filed.saved {
-                Saved::Ref(branch) => Some(RefSavepoint {
-                    branch,
-                    at: filed.at,
-                }),
-                Saved::Checkout(_) => None,
-            })
-            .collect())
-    }
-
-    fn drop_ref_savepoint(
-        &self,
-        repo: &Path,
-        key: &SavepointKey,
-        branch: &RawRefName,
-    ) -> Result<(), VcsError> {
-        Self::run(["update-ref", "-d", &ref_savepoint_ref(key, branch)], repo).map(|_| ())
-    }
-
     fn plan_ref_restore(
         &self,
         repo: &Path,
@@ -3449,7 +3275,7 @@ impl Vcs for GitVcs {
         freed: &[PathBuf],
     ) -> Result<RefRestorePlan, VcsError> {
         let now = self
-            .resolve_local_branch_tip(repo, &saved.branch)?
+            .local_branch_tip(repo, &saved.branch)?
             .map(|tip| tip.id().clone());
         let Some(now) = now else {
             return Ok(RefRestorePlan::Blocked {
@@ -3482,7 +3308,7 @@ impl Vcs for GitVcs {
         plan: &RefRestorePlan,
     ) -> Result<RefRestoreOutcome, VcsError> {
         let now = self
-            .resolve_local_branch_tip(repo, &saved.branch)?
+            .local_branch_tip(repo, &saved.branch)?
             .map(|tip| tip.id().clone());
         let moved = |now: Option<CommitId>| RefRestoreOutcome::Foreign {
             observed: now,
@@ -3497,7 +3323,8 @@ impl Vcs for GitVcs {
                 if now.as_ref() != Some(&saved.at) {
                     return Ok(moved(now));
                 }
-                self.drop_ref_savepoint(repo, key, &saved.branch)?;
+                handle::open_store(repo)?
+                    .drop_savepoints(key, SavepointDrop::Branch(saved.branch.clone()))?;
                 Ok(RefRestoreOutcome::Untouched)
             }
             RefRestorePlan::Restore { from } => {
@@ -3518,7 +3345,8 @@ impl Vcs for GitVcs {
                     &saved.at,
                 )?;
                 Self::update_branch_ref(repo, &saved.branch, from, &saved.at)?;
-                self.drop_ref_savepoint(repo, key, &saved.branch)?;
+                handle::open_store(repo)?
+                    .drop_savepoints(key, SavepointDrop::Branch(saved.branch.clone()))?;
                 Ok(match backup {
                     Some(backup) => RefRestoreOutcome::Kept {
                         tip: from.clone(),
@@ -3536,37 +3364,6 @@ impl Vcs for GitVcs {
 
     fn savepoint_namespace(&self) -> String {
         RwvRef::PreOp.namespace().to_owned()
-    }
-
-    fn resolve_savepoint(&self, repo: &Path, key: &SavepointKey) -> Option<ResolvedRevisionId> {
-        self.checkout_savepoint(repo, key)
-            .ok()
-            .flatten()
-            .map(|(_, at)| ResolvedRevisionId::from(at))
-    }
-
-    fn savepoint_branch(&self, repo: &Path, key: &SavepointKey) -> Option<RawRefName> {
-        match self.checkout_savepoint(repo, key).ok().flatten()? {
-            (SavedCheckout::On(branch), _) => Some(branch),
-            (SavedCheckout::Detached | SavedCheckout::Unnamed, _) => None,
-        }
-    }
-
-    fn drop_savepoint(&self, repo: &Path, key: &SavepointKey) {
-        if let Ok(filed) = Self::savepoints_under(repo, key) {
-            for filed in filed {
-                let _ = Self::run(["update-ref", "-d", &filed.ref_name], repo);
-            }
-        }
-    }
-
-    fn drop_checkout_savepoint(&self, repo: &Path, key: &SavepointKey) -> Result<(), VcsError> {
-        for filed in Self::savepoints_under(repo, key)? {
-            if let Saved::Checkout(_) = filed.saved {
-                Self::run(["update-ref", "-d", &filed.ref_name], repo)?;
-            }
-        }
-        Ok(())
     }
 
     fn plan_checkout_restore(
@@ -3985,22 +3782,6 @@ impl Vcs for GitVcs {
         Ok(names)
     }
 
-    fn list_stale_worktree_registrations(&self, repo: &Path) -> Result<Vec<PathBuf>, VcsError> {
-        Ok(Self::worktree_records(repo)?
-            .into_iter()
-            .filter(|record| record.prunable)
-            .map(|record| record.path)
-            .collect())
-    }
-
-    fn live_worktree_branches(&self, repo: &Path) -> Result<Vec<RawRefName>, VcsError> {
-        Ok(Self::worktree_records(repo)?
-            .into_iter()
-            .filter(|record| !record.prunable)
-            .filter_map(|record| record.branch)
-            .collect())
-    }
-
     fn checkout_recorded_elsewhere(&self, checkout: &Path) -> Option<PathBuf> {
         let GitDirLink::Linked(registration) = git_dir_link(checkout)? else {
             return None;
@@ -4136,28 +3917,6 @@ impl Vcs for GitVcs {
         Ok(())
     }
 
-    fn write_backup(
-        &self,
-        repo: &Path,
-        source: &BackupSource,
-        tip: &ResolvedRevisionId,
-        mark: Option<BackupMark>,
-    ) -> Result<Backup, VcsError> {
-        Self::write_backup_ref(repo, source, tip, mark)
-    }
-
-    fn list_backups(
-        &self,
-        repo: &Path,
-        remote_tracking: RemoteTracking,
-    ) -> Result<Vec<ListedBackup>, VcsError> {
-        Self::backups(repo, remote_tracking)
-    }
-
-    fn drop_backup(&self, repo: &Path, name: &BackupName) -> Result<(), VcsError> {
-        Self::drop_backup_ref(repo, name)
-    }
-
     fn holds_only_its_own(
         &self,
         repo: &Path,
@@ -4183,10 +3942,6 @@ impl Vcs for GitVcs {
 
     fn snapshot_edits(&self, repo: &Path) -> Result<Option<ResolvedRevisionId>, VcsError> {
         Self::snapshot_working_tree(repo)
-    }
-
-    fn branch_tips(&self, repo: &Path) -> Result<Vec<BranchTip>, VcsError> {
-        Self::branch_tip_listing(repo)
     }
 
     fn records_branch(&self) -> &'static str {
@@ -4237,42 +3992,6 @@ impl Vcs for GitVcs {
         Self::push_target_remotes(&Self::work_dir_for_store(repo), url_remote)
     }
 
-    fn named_branches(&self, repo: &Path) -> Result<Vec<NamedBranch>, VcsError> {
-        Self::every_branch(&Self::work_dir_for_store(repo))
-    }
-
-    fn list_savepoints(&self, repo: &Path) -> Result<SavepointListing, VcsError> {
-        let prefix = RwvRef::PreOp.prefix();
-        let root = format!("{}/", rwv_ref::ROOT);
-        let output = Self::run_trimmed(["for-each-ref", "--format=%(refname)", &root], repo)?;
-        let mut listing = SavepointListing::default();
-        for refname in output.lines().map(str::trim).filter(|l| !l.is_empty()) {
-            if RwvRef::is_unclaimed(refname) {
-                listing.unrecognized.push(refname.to_owned());
-                continue;
-            }
-            if !refname.starts_with(&prefix) {
-                continue;
-            }
-            let filed =
-                refname
-                    .strip_prefix(&prefix)
-                    .and_then(|below| match below.split_once('/') {
-                        Some((key, rest)) => {
-                            Saved::parse(rest)?;
-                            key.parse::<SavepointKey>().ok()
-                        }
-                        None => below.parse::<SavepointKey>().ok(),
-                    });
-            match filed {
-                Some(key) if listing.keys.contains(&key) => {}
-                Some(key) => listing.keys.push(key),
-                None => listing.unrecognized.push(refname.to_owned()),
-            }
-        }
-        Ok(listing)
-    }
-
     fn unrecognized_savepoint_tip(
         &self,
         repo: &Path,
@@ -4318,23 +4037,6 @@ impl Vcs for GitVcs {
                 None => crate::vcs::BackupSource::DetachedHead,
             },
         })
-    }
-
-    fn resolve_local_branch_tip(
-        &self,
-        repo: &Path,
-        name: &RawRefName,
-    ) -> Result<Option<ResolvedRevisionId>, VcsError> {
-        let repo = Self::work_dir_for_store(repo);
-        let args = local_branch_tip_args(name.as_str());
-        let argv: Vec<&str> = args.iter().map(String::as_str).collect();
-        match Self::run_trimmed(&argv, &repo) {
-            Ok(sha) => Ok(ResolvedRevisionId::from_rev_parse_output(&sha)),
-            // `--quiet` makes "no such ref" an exit code with no stderr,
-            // which is the absence this method reports rather than an error.
-            Err(VcsError::CommandFailed { .. }) => Ok(None),
-            Err(e) => Err(e),
-        }
     }
 
     fn materialize_worktree_on_ref(
@@ -4411,7 +4113,7 @@ impl Vcs for GitVcs {
         departure: &crate::alignment::Departure,
     ) -> Result<(), VcsError> {
         let _ = departure;
-        if self.resolve_local_branch_tip(repo, name)?.is_some() {
+        if self.local_branch_tip(repo, name)?.is_some() {
             return Err(VcsError::CommandFailed {
                 args: local_branch_tip_args(name.as_str()),
                 repo: repo.to_path_buf(),
@@ -4456,7 +4158,7 @@ impl Vcs for GitVcs {
         // what makes the refusal real; the flags are defense in depth for
         // the window between the check and the switch.
         let branch = RawRefName::new(name.as_str());
-        if self.resolve_local_branch_tip(repo, &branch)?.is_none() {
+        if self.local_branch_tip(repo, &branch)?.is_none() {
             // Reported as the query that refused, not as a switch that
             // failed: no switch is attempted. These are the arguments
             // `resolve_local_branch_tip` ran, verbatim, and the directory it
@@ -4477,186 +4179,6 @@ impl Vcs for GitVcs {
             });
         }
         Self::run(["checkout", "--no-guess", name.as_str(), "--"], repo)?;
-        Ok(())
-    }
-
-    fn delete_branch(&self, proof: DestroyProof) -> Result<(), VcsError> {
-        let store = Self::work_dir_for_store(proof.store());
-        let branch = proof.branch();
-        let tip = proof.tip().id().as_str();
-        match proof.site() {
-            Site::Local => {
-                if let Some(checkout) = self.checkouts_of_branch(&store, branch)?.first() {
-                    return Err(VcsError::CommandFailed {
-                        args: vec![
-                            "update-ref".to_owned(),
-                            "-d".to_owned(),
-                            local_branch(branch.as_str()),
-                        ],
-                        repo: store,
-                        stderr: format!(
-                            "branch '{branch}' is checked out at {}",
-                            checkout.display()
-                        ),
-                    });
-                }
-                Self::run_awaiting_peers(
-                    ["update-ref", "-d", &local_branch(branch.as_str()), tip],
-                    &store,
-                )?;
-                if Self::has_branch_section(&store, branch.as_str())? {
-                    Self::run(
-                        ["config", "--remove-section", &format!("branch.{branch}")],
-                        &store,
-                    )?;
-                }
-            }
-            Site::Remote(remote) => {
-                let ref_name = local_branch(branch.as_str());
-                Self::run(
-                    [
-                        "push",
-                        &format!("--force-with-lease={ref_name}:{tip}"),
-                        remote.name(),
-                        &format!(":{ref_name}"),
-                    ],
-                    &store,
-                )?;
-            }
-        }
-        Ok(())
-    }
-
-    fn checkouts_of_branch(
-        &self,
-        repo: &Path,
-        branch: &RawRefName,
-    ) -> Result<Vec<PathBuf>, VcsError> {
-        let mut held = Vec::new();
-        for record in Self::worktree_records(repo)? {
-            if record.prunable {
-                continue;
-            }
-            let on_it = match &record.branch {
-                Some(on) => on == branch,
-                None => Self::rebasing(&record.path)?.as_ref() == Some(branch),
-            };
-            if on_it {
-                held.push(record.path);
-            }
-        }
-        Ok(held)
-    }
-
-    fn gone_checkouts_of_branch(
-        &self,
-        repo: &Path,
-        branch: &RawRefName,
-    ) -> Result<Vec<PathBuf>, VcsError> {
-        Ok(Self::worktree_records(repo)?
-            .into_iter()
-            .filter(|record| record.prunable && record.branch.as_ref() == Some(branch))
-            .map(|record| record.path)
-            .collect())
-    }
-
-    fn upstream_of(&self, repo: &Path, branch: &RawRefName) -> Result<Option<Upstream>, VcsError> {
-        let remote = Self::config_get(repo, &format!("branch.{branch}.remote"))?;
-        let merge = Self::config_get(repo, &format!("branch.{branch}.merge"))?;
-        Ok(match (remote, merge) {
-            (Some(remote), Some(merge)) if remote != "." => merge
-                .strip_prefix(LOCAL_BRANCH_NAMESPACE)
-                .map(|upstream| Upstream {
-                    remote: RemoteHandle::new(remote),
-                    branch: RawRefName::new(upstream),
-                }),
-            _ => None,
-        })
-    }
-
-    fn remote_copies(&self, repo: &Path, branch: &RawRefName) -> Result<Vec<RemoteTip>, VcsError> {
-        let mut found = Vec::new();
-        for name in Self::remote_names(repo)? {
-            let remote = RemoteHandle::new(name);
-            let qualified = remote_tracking(&remote, branch.as_str());
-            match Self::named_commit(repo, &qualified) {
-                Ok(tip) => found.push(RemoteTip {
-                    remote,
-                    tip: tip.into(),
-                }),
-                Err(VcsError::RevisionNotFound { .. }) => {}
-                Err(e) => return Err(e),
-            }
-        }
-        Ok(found)
-    }
-
-    fn set_upstream(
-        &self,
-        repo: &Path,
-        branch: &RawRefName,
-        upstream: &Upstream,
-    ) -> Result<(), VcsError> {
-        Self::run(
-            [
-                "config",
-                &format!("branch.{branch}.remote"),
-                upstream.remote.name(),
-            ],
-            repo,
-        )?;
-        Self::run(
-            [
-                "config",
-                &format!("branch.{branch}.merge"),
-                &local_branch(upstream.branch.as_str()),
-            ],
-            repo,
-        )?;
-        Ok(())
-    }
-
-    fn rename_branch(
-        &self,
-        repo: &Path,
-        from: &RawRefName,
-        to: &RawRefName,
-    ) -> Result<(), VcsError> {
-        if self.resolve_local_branch_tip(repo, to)?.is_some() {
-            return Err(VcsError::CommandFailed {
-                args: local_branch_tip_args(to.as_str()),
-                repo: repo.to_path_buf(),
-                stderr: format!("a local branch named '{to}' already exists"),
-            });
-        }
-        Self::run(["branch", "--move", from.as_str(), to.as_str()], repo)?;
-        if Self::config_get(repo, &format!("branch.{to}.merge"))?.is_some() {
-            Self::run(["branch", "--unset-upstream", to.as_str()], repo)?;
-        }
-        Ok(())
-    }
-
-    fn create_branch(
-        &self,
-        repo: &Path,
-        name: &RawRefName,
-        at: &ResolvedRevisionId,
-        upstream: Option<&Upstream>,
-    ) -> Result<(), VcsError> {
-        if self.resolve_local_branch_tip(repo, name)?.is_some() {
-            return Err(VcsError::CommandFailed {
-                args: local_branch_tip_args(name.as_str()),
-                repo: repo.to_path_buf(),
-                stderr: format!("a local branch named '{name}' already exists"),
-            });
-        }
-        Self::run(
-            ["branch", "--no-track", name.as_str(), at.id().as_str()],
-            repo,
-        )?;
-        if let Some(upstream) = upstream {
-            self.set_upstream(repo, name, upstream)?;
-        }
         Ok(())
     }
 
@@ -4703,30 +4225,6 @@ impl Vcs for GitVcs {
         at: &ResolvedRevisionId,
     ) -> Result<(), VcsError> {
         self.add_detached_worktree(store, dest, at, WorktreeFiles::Written)
-    }
-
-    fn push_ref(
-        &self,
-        repo: &Path,
-        target: &RemoteHandle,
-        r: &PublishRef,
-        replace: &Replace,
-    ) -> Result<(), VcsError> {
-        let branch = local_branch(r.name().as_str());
-        let lease = match replace {
-            Replace::FastForwardOnly => None,
-            Replace::Leased(lease) => Some(format!(
-                "--force-with-lease={branch}:{}",
-                lease.expected().id()
-            )),
-        };
-        let mut args: Vec<&str> = vec!["push"];
-        args.extend(lease.as_deref());
-        args.push(target.name());
-        let refspec = format!("{}:{branch}", r.commit().id().as_str());
-        args.push(&refspec);
-        Self::run(&args, repo)?;
-        Ok(())
     }
 
     fn remote_default_branch(
@@ -4802,40 +4300,6 @@ impl Vcs for GitVcs {
                  {first_push}"
             ),
         })
-    }
-
-    fn list_branch_names_with_prefix(
-        &self,
-        repo: &Path,
-        prefix: &str,
-    ) -> Result<Vec<RawRefName>, VcsError> {
-        // Filtered here rather than by a `refs/heads/<prefix>*` pattern:
-        // git matches ref patterns with `*` stopping at `/`, so the glob
-        // silently drops `<prefix>deep/inner` while the contract above says
-        // "starting with `prefix`". A listing that omits a leftover ref
-        // reports it as absent.
-        Ok(self
-            .list_local_branch_names(repo)?
-            .into_iter()
-            .filter(|n| n.as_str().starts_with(prefix))
-            .collect())
-    }
-
-    fn list_local_branch_names(&self, repo: &Path) -> Result<Vec<RawRefName>, VcsError> {
-        let output = Self::run_trimmed(
-            [
-                "for-each-ref",
-                "--format=%(refname)",
-                LOCAL_BRANCH_NAMESPACE,
-            ],
-            repo,
-        )?;
-        Ok(output
-            .lines()
-            .filter_map(|full| full.trim().strip_prefix(LOCAL_BRANCH_NAMESPACE))
-            .filter(|name| !name.is_empty())
-            .map(RawRefName::new)
-            .collect())
     }
 
     fn population(&self) -> Option<&dyn WorkspacePopulation> {
@@ -5033,23 +4497,6 @@ impl Vcs for GitVcs {
         self.merge_commit_as_refs(repo, first, second, message, derived, incoming)
     }
 
-    fn advance_branch_ref(
-        &self,
-        repo: &Path,
-        branch: &RawRefName,
-        expected: &CommitId,
-        to: &CommitId,
-    ) -> Result<(), VcsError> {
-        if !Self::descends(repo, expected.as_str(), to.as_str())? {
-            return Err(VcsError::CommandFailed {
-                args: vec!["update-ref".to_owned(), local_branch(branch.as_str())],
-                repo: repo.to_path_buf(),
-                stderr: "not a fast-forward".to_owned(),
-            });
-        }
-        Self::update_branch_ref(repo, branch, expected, to)
-    }
-
     fn restore_branch_ref(
         &self,
         repo: &Path,
@@ -5058,18 +4505,6 @@ impl Vcs for GitVcs {
         original: &CommitId,
     ) -> Result<(), VcsError> {
         Self::update_branch_ref(repo, branch, moved_to, original)
-    }
-
-    fn reset_branch_ref(
-        &self,
-        repo: &Path,
-        branch: &RawRefName,
-        expected: &CommitId,
-        to: &CommitId,
-        kept: &BackupWitness,
-    ) -> Result<(), VcsError> {
-        Self::witness_backs_up(repo, expected, kept)?;
-        Self::update_branch_ref(repo, branch, expected, to)
     }
 }
 
@@ -5105,6 +4540,23 @@ pub(super) fn held_ref(refname: &str) -> HeldAlone {
 /// operator, through [`Vcs::savepoint_label`] or [`Vcs::savepoint_namespace`].
 /// Centralizing the format here means create / resolve / drop / restore all
 /// agree on the layout.
+#[cfg(test)]
+impl GitVcs {
+    /// File where the checkout at `dir` stands under `key`, and say where.
+    fn file_checkout_savepoint(
+        dir: &Path,
+        key: &SavepointKey,
+    ) -> Result<ResolvedRevisionId, VcsError> {
+        handle::open_store(dir)?.file_savepoints(
+            key,
+            &[crate::vcs::SavepointFiling::Checkout {
+                dir: dir.to_path_buf(),
+            }],
+        )?;
+        GitVcs.head_revision(dir)
+    }
+}
+
 fn savepoint_ref(key: &SavepointKey) -> String {
     format!("{}/{key}", RwvRef::PreOp.namespace())
 }
@@ -5130,7 +4582,7 @@ impl GitVcs {
         let source = self.head_backup_source(repo)?;
         kept.extend(self.keep_in_slot(repo, &source, from, savepoint)?);
         Self::run(["reset", "--hard", savepoint.as_str()], repo)?;
-        self.drop_checkout_savepoint(repo, key)?;
+        handle::open_store(repo)?.drop_savepoints(key, SavepointDrop::Checkout)?;
         Ok(VerifiedRestoreOutcome::Restored)
     }
 
@@ -5153,12 +4605,13 @@ impl GitVcs {
             Some(branch) => BackupSource::Branch(branch),
             None => self.head_backup_source(repo)?,
         };
-        kept.push(self.create_backup(
-            repo,
-            &source,
-            snapshot,
-            Some(BackupMark::AbortedWorkingCopy),
-        )?);
+        kept.push(
+            self.open_store(repo)
+                .and_then(|store| {
+                    store.keep(&source, snapshot.id(), Some(BackupMark::AbortedWorkingCopy))
+                })
+                .map(|(kept, _)| kept)?,
+        );
         Ok(())
     }
 
@@ -5212,7 +4665,7 @@ impl GitVcs {
         else {
             return Ok(());
         };
-        let Some(tip) = self.resolve_local_branch_tip(repo, &branch)? else {
+        let Some(tip) = self.local_branch_tip(repo, &branch)? else {
             return Ok(());
         };
         if tip.id() != began.id() {
@@ -5488,7 +4941,7 @@ impl GitVcs {
                         .into_iter()
                         .filter(|held| !same_location(held, repo))
                         .collect();
-                    match self.resolve_local_branch_tip(repo, branch)? {
+                    match self.local_branch_tip(repo, branch)? {
                         Some(tip) if held_at.is_empty() => Some((branch.clone(), tip.id().clone())),
                         _ => {
                             return Ok(CheckoutRestorePlan::Blocked(
@@ -5744,14 +5197,14 @@ impl GitVcs {
                 if self.mid_op(repo) != Some(*stopped) {
                     return self.diverged(repo, key);
                 }
-                self.drop_checkout_savepoint(repo, key)?;
+                handle::open_store(repo)?.drop_savepoints(key, SavepointDrop::Checkout)?;
                 Ok(VerifiedRestoreOutcome::LeftStopped { stopped: *stopped })
             }
             CheckoutRestorePlan::Untouched { at } => {
                 if !self.holds(repo, at, None)? {
                     return self.diverged(repo, key);
                 }
-                self.drop_checkout_savepoint(repo, key)?;
+                handle::open_store(repo)?.drop_savepoints(key, SavepointDrop::Checkout)?;
                 Ok(VerifiedRestoreOutcome::Untouched)
             }
             CheckoutRestorePlan::Reset { from, savepoint } => {
@@ -5817,7 +5270,7 @@ impl GitVcs {
                 };
                 {
                     let lands_on = match onto {
-                        Some(branch) => self.resolve_local_branch_tip(repo, branch)?,
+                        Some(branch) => self.local_branch_tip(repo, branch)?,
                         None => Some(ResolvedRevisionId::from(savepoint.clone())),
                     };
                     if let Some(ignored) = lands_on
@@ -5971,6 +5424,44 @@ struct WorktreeRecord {
 }
 
 impl GitVcs {
+    pub(crate) fn checkouts_of_branch(
+        &self,
+        repo: &Path,
+        branch: &RawRefName,
+    ) -> Result<Vec<PathBuf>, VcsError> {
+        let mut held = Vec::new();
+        for record in Self::worktree_records(repo)? {
+            if record.prunable {
+                continue;
+            }
+            let on_it = match &record.branch {
+                Some(on) => on == branch,
+                None => Self::rebasing(&record.path)?.as_ref() == Some(branch),
+            };
+            if on_it {
+                held.push(record.path);
+            }
+        }
+        Ok(held)
+    }
+
+    pub(crate) fn local_branch_tip(
+        &self,
+        repo: &Path,
+        name: &RawRefName,
+    ) -> Result<Option<ResolvedRevisionId>, VcsError> {
+        let repo = Self::work_dir_for_store(repo);
+        let args = local_branch_tip_args(name.as_str());
+        let argv: Vec<&str> = args.iter().map(String::as_str).collect();
+        match Self::run_trimmed(&argv, &repo) {
+            Ok(sha) => Ok(ResolvedRevisionId::from_rev_parse_output(&sha)),
+            // `--quiet` makes "no such ref" an exit code with no stderr,
+            // which is the absence this method reports rather than an error.
+            Err(VcsError::CommandFailed { .. }) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
     fn worktree_records(repo: &Path) -> Result<Vec<WorktreeRecord>, VcsError> {
         let output = Self::run_trimmed_awaiting_peers(["worktree", "list", "--porcelain"], repo)?;
         let mut records = Vec::new();
@@ -6405,7 +5896,7 @@ impl GitVcs {
         // taken branch name, and `worktree add -b` creates the branch
         // before it fails on the destination, so a post-hoc look sees a ref
         // this very call just made.
-        if self.resolve_local_branch_tip(&store, name)?.is_some() {
+        if self.local_branch_tip(&store, name)?.is_some() {
             // ADOPT. The branch is checked out as it stands, never deleted
             // and made again: deleting a ref takes a `DestroyProof`, and a
             // name match is not one.
@@ -6422,7 +5913,7 @@ impl GitVcs {
         // checks the branch out instead of creating it, and the call is still
         // the one that authored it.
         Self::awaiting_peer_registration(&store, Some(dest), UNWRITTEN_REGISTRATION_WAIT, || {
-            let created = self.resolve_local_branch_tip(&store, name)?.is_some();
+            let created = self.local_branch_tip(&store, name)?.is_some();
             let argv = if created {
                 Argv::from(add).path(&dest_arg).text(branch)
             } else {
@@ -7242,7 +6733,10 @@ mod branch_model_tests {
     use crate::cli::consent::{DiscardUnlandedConsent, OverwriteConsent};
     use crate::manifest::{RepoOperand, RepoPath};
     use crate::op_state::OpId;
-    use crate::vcs::{DestroyProof, FoundBranch, RawRefName, Site, TrackingRef, VcsErrorKind};
+    use crate::vcs::ReadStore;
+    use crate::vcs::{
+        DestroyProof, FoundBranch, PublishRef, RawRefName, Replace, Site, TrackingRef, VcsErrorKind,
+    };
 
     /// A local branch name, obtained the only way one can be: through the
     /// named projection off a declared tracking ref.
@@ -7250,12 +6744,6 @@ mod branch_model_tests {
         TrackingRef::parse(RawRefName::new(name))
             .expect("test fixture names are valid tracking refs")
             .local_counterpart()
-    }
-
-    fn on_remote(name: &str) -> RemoteRef {
-        TrackingRef::parse(RawRefName::new(name))
-            .expect("test fixture names are valid tracking refs")
-            .on_remote()
     }
 
     /// Run git in `dir`, panicking on failure.
@@ -7620,15 +7108,15 @@ mod branch_model_tests {
         );
 
         let proof = landed_on(store.path(), &ww(), &start).expect("landed");
-        GitVcs.delete_branch(proof).unwrap();
+        crate::vcs::destroy(&GitVcs, proof).unwrap();
 
         assert!(GitVcs
-            .resolve_local_branch_tip(store.path(), &ww())
+            .local_branch_tip(store.path(), &ww())
             .unwrap()
             .is_none());
         assert!(
             GitVcs
-                .resolve_local_branch_tip(store.path(), &main_name())
+                .local_branch_tip(store.path(), &main_name())
                 .unwrap()
                 .is_some(),
             "nothing else was touched"
@@ -7653,7 +7141,7 @@ mod branch_model_tests {
         git(store.path(), &["config", "branch.p--ww.x.remote", "origin"]);
 
         let proof = landed_on(store.path(), &ww(), &start).expect("landed");
-        GitVcs.delete_branch(proof).unwrap();
+        crate::vcs::destroy(&GitVcs, proof).unwrap();
 
         let config = git_command()
             .args(["config", "--get", "branch.p--ww.x.remote"])
@@ -7673,9 +7161,9 @@ mod branch_model_tests {
         git(store.path(), &["branch", "p--ww"]);
 
         let proof = landed_on(&store.path().join(".git"), &ww(), &start).expect("landed");
-        GitVcs.delete_branch(proof).unwrap();
+        crate::vcs::destroy(&GitVcs, proof).unwrap();
         assert!(GitVcs
-            .resolve_local_branch_tip(store.path(), &ww())
+            .local_branch_tip(store.path(), &ww())
             .unwrap()
             .is_none());
     }
@@ -7691,13 +7179,10 @@ mod branch_model_tests {
         let work = commit(store.path(), "committed after the check");
         git(store.path(), &["checkout", "main"]);
 
-        GitVcs
-            .delete_branch(proof)
+        crate::vcs::destroy(&GitVcs, proof)
             .expect_err("the branch is no longer the one the proof is about");
         assert_eq!(
-            GitVcs
-                .resolve_local_branch_tip(store.path(), &ww())
-                .unwrap(),
+            GitVcs.local_branch_tip(store.path(), &ww()).unwrap(),
             Some(work)
         );
     }
@@ -7708,12 +7193,10 @@ mod branch_model_tests {
         let start = GitVcs.head_revision(store.path()).unwrap();
         let proof = landed_on(store.path(), &main_name(), &start).expect("landed");
 
-        let err = GitVcs
-            .delete_branch(proof)
-            .expect_err("main is checked out here");
+        let err = crate::vcs::destroy(&GitVcs, proof).expect_err("main is checked out here");
         assert!(format!("{err}").contains("checked out"), "{err}");
         assert!(GitVcs
-            .resolve_local_branch_tip(store.path(), &main_name())
+            .local_branch_tip(store.path(), &main_name())
             .unwrap()
             .is_some());
     }
@@ -7738,15 +7221,15 @@ mod branch_model_tests {
         )
         .unwrap();
         let kept = proof.backup().expect("rests on a backup").backup().clone();
-        GitVcs.delete_branch(proof).unwrap();
+        crate::vcs::destroy(&GitVcs, proof).unwrap();
         assert!(GitVcs
-            .resolve_local_branch_tip(store.path(), &ww())
+            .local_branch_tip(store.path(), &ww())
             .unwrap()
             .is_none());
 
         assert_eq!(kept.tip, work);
         let listed = GitVcs
-            .list_backups(store.path(), RemoteTracking::Counted)
+            .listed_backups(store.path(), RemoteTracking::Counted)
             .unwrap();
         assert_eq!(
             listed.iter().map(|l| &l.backup).collect::<Vec<_>>(),
@@ -7823,9 +7306,12 @@ mod branch_model_tests {
     #[test]
     fn a_landed_remote_branch_is_deleted_and_its_tracking_ref_goes() {
         let (_tmp, clone, bare, proof) = published_and_landed();
-        GitVcs.delete_branch(proof).unwrap();
+        crate::vcs::destroy(&GitVcs, proof).unwrap();
         assert!(!remote_has(&bare, "p--ww"));
-        assert!(GitVcs.remote_copies(&clone, &ww()).unwrap().is_empty());
+        assert!(GitVcs::store_view(&clone)
+            .unwrap()
+            .copies_of(&ww())
+            .is_empty());
     }
 
     #[test]
@@ -7840,9 +7326,7 @@ mod branch_model_tests {
         commit(&pusher, "pushed meanwhile");
         git(&pusher, &["push", "origin", "p--ww"]);
 
-        GitVcs
-            .delete_branch(proof)
-            .expect_err("the remote moved since the proof was made");
+        crate::vcs::destroy(&GitVcs, proof).expect_err("the remote moved since the proof was made");
         assert!(remote_has(&bare, "p--ww"));
 
         git(&clone, &["fetch", "origin"]);
@@ -7880,7 +7364,7 @@ mod branch_model_tests {
         // `p--ww` at the start point is expected. What matters is that it is
         // at the start point and NOT destroyed on the way out.
         if let Some(tip) = GitVcs
-            .resolve_local_branch_tip(store.path(), &RawRefName::new("p--ww"))
+            .local_branch_tip(store.path(), &RawRefName::new("p--ww"))
             .unwrap()
         {
             assert_eq!(tip, start, "the residual ref is exactly what was asked for");
@@ -7888,17 +7372,17 @@ mod branch_model_tests {
     }
 
     #[test]
-    fn resolve_local_branch_tip_will_not_answer_with_a_tag() {
+    fn local_branch_tip_will_not_answer_with_a_tag() {
         let store = repo();
         let head = GitVcs.head_revision(store.path()).unwrap();
         git(store.path(), &["tag", "decoy"]);
         assert!(GitVcs
-            .resolve_local_branch_tip(store.path(), &RawRefName::new("decoy"))
+            .local_branch_tip(store.path(), &RawRefName::new("decoy"))
             .unwrap()
             .is_none());
         assert_eq!(
             GitVcs
-                .resolve_local_branch_tip(store.path(), &RawRefName::new("main"))
+                .local_branch_tip(store.path(), &RawRefName::new("main"))
                 .unwrap(),
             Some(head)
         );
@@ -7918,41 +7402,42 @@ mod branch_model_tests {
     }
 
     #[test]
-    fn resolve_branch_on_remote_is_not_answered_by_a_local_branch_named_origin_slash_main() {
+    fn a_remote_copy_is_not_answered_by_a_local_branch_named_origin_slash_main() {
         let (_tmp, clone, remote_tip) = clone_ahead_of_its_remote();
         git(&clone, &["branch", "origin/main"]);
 
-        let resolved = GitVcs
-            .resolve_branch_on_remote(&clone, &origin(), &on_remote("main"))
+        let resolved = GitVcs::store_view(&clone)
+            .unwrap()
+            .on_remote(&origin(), &RawRefName::new("main"))
             .unwrap();
 
         assert_eq!(resolved, remote_tip);
     }
 
     #[test]
-    fn resolve_branch_on_remote_is_not_answered_by_a_tag_named_origin_slash_main() {
+    fn a_remote_copy_is_not_answered_by_a_tag_named_origin_slash_main() {
         let (_tmp, clone, remote_tip) = clone_ahead_of_its_remote();
         git(&clone, &["tag", "origin/main"]);
 
-        let resolved = GitVcs
-            .resolve_branch_on_remote(&clone, &origin(), &on_remote("main"))
+        let resolved = GitVcs::store_view(&clone)
+            .unwrap()
+            .on_remote(&origin(), &RawRefName::new("main"))
             .unwrap();
 
         assert_eq!(resolved, remote_tip);
     }
 
     #[test]
-    fn resolve_branch_on_remote_finds_nothing_when_only_a_shadow_exists() {
+    fn a_remote_copy_is_absent_when_only_a_shadow_exists() {
         let (_tmp, clone, _remote_tip) = clone_ahead_of_its_remote();
         git(&clone, &["branch", "origin/feature"]);
 
-        let err = GitVcs
-            .resolve_branch_on_remote(&clone, &origin(), &on_remote("feature"))
-            .expect_err("a local branch named origin/feature is not a remote-tracking ref");
+        let view = GitVcs::store_view(&clone).unwrap();
 
-        assert!(
-            matches!(err, VcsError::RevisionNotFound { ref rev, .. } if rev == "refs/remotes/origin/feature"),
-            "got {err:?}"
+        assert_eq!(
+            view.on_remote(&origin(), &RawRefName::new("feature")),
+            None,
+            "a local branch named origin/feature is not a remote-tracking ref"
         );
     }
 
@@ -8086,7 +7571,7 @@ mod branch_model_tests {
             );
             assert!(
                 GitVcs
-                    .resolve_local_branch_tip(&work, &RawRefName::new(name))
+                    .local_branch_tip(&work, &RawRefName::new(name))
                     .unwrap()
                     .is_none(),
                 "{name}: the refusal must not have created the branch"
@@ -8138,7 +7623,7 @@ mod branch_model_tests {
                 "--quiet".to_owned(),
                 "refs/heads/absent^{commit}".to_owned(),
             ],
-            "the reported argv must be the one resolve_local_branch_tip ran"
+            "the reported argv must be the one local_branch_tip ran"
         );
         assert_eq!(
             repo,
@@ -8224,7 +7709,7 @@ mod branch_model_tests {
         let p = repo();
         let head = GitVcs.head_revision(p.path()).unwrap();
         for (key, leaf) in both_sides("1779769917405921588") {
-            GitVcs.create_savepoint(p.path(), &key).unwrap();
+            GitVcs::file_checkout_savepoint(p.path(), &key).unwrap();
 
             assert_eq!(
                 git(
@@ -8247,27 +7732,45 @@ mod branch_model_tests {
     fn the_two_sides_of_an_op_do_not_share_a_savepoint() {
         let p = repo();
         let [(owner, _), (target, _), _] = both_sides("1779769917405921588");
-        GitVcs.create_savepoint(p.path(), &owner).unwrap();
+        GitVcs::file_checkout_savepoint(p.path(), &owner).unwrap();
 
-        assert!(GitVcs.resolve_savepoint(p.path(), &owner).is_some());
-        assert_eq!(GitVcs.resolve_savepoint(p.path(), &target), None);
+        assert!(GitVcs::store_view(p.path())
+            .ok()
+            .and_then(|view| view.saved_tip(&owner))
+            .is_some());
+        assert_eq!(
+            GitVcs::store_view(p.path())
+                .ok()
+                .and_then(|view| view.saved_tip(&target)),
+            None
+        );
 
-        GitVcs.drop_savepoint(p.path(), &owner);
-        assert_eq!(GitVcs.resolve_savepoint(p.path(), &owner), None);
+        handle::open_store(p.path())
+            .unwrap()
+            .drop_savepoints(&owner, SavepointDrop::All)
+            .unwrap();
+        assert_eq!(
+            GitVcs::store_view(p.path())
+                .ok()
+                .and_then(|view| view.saved_tip(&owner)),
+            None
+        );
     }
 
     #[test]
     fn savepoints_listed_read_back_as_the_keys_that_filed_them() {
         let p = repo();
         let [(owner, _), (target, _), _] = both_sides("1779769917405921588");
-        GitVcs.create_savepoint(p.path(), &owner).unwrap();
-        GitVcs.create_savepoint(p.path(), &target).unwrap();
+        GitVcs::file_checkout_savepoint(p.path(), &owner).unwrap();
+        GitVcs::file_checkout_savepoint(p.path(), &target).unwrap();
         git(
             p.path(),
             &["update-ref", "refs/rwv/pre-op/not.a.key", "HEAD"],
         );
 
-        let listing = GitVcs.list_savepoints(p.path()).unwrap();
+        let listing = GitVcs::store_view(p.path())
+            .map(|view| view.savepoint_listing())
+            .unwrap();
         let mut keys: Vec<String> = listing.keys.iter().map(ToString::to_string).collect();
         keys.sort();
 
@@ -8393,10 +7896,7 @@ mod branch_model_tests {
             panic!("fixture should be attached");
         };
         let name = RawRefName::new(a.to_string());
-        let tip = GitVcs
-            .resolve_local_branch_tip(repo, &name)
-            .unwrap()
-            .unwrap();
+        let tip = GitVcs.local_branch_tip(repo, &name).unwrap().unwrap();
         PublishRef::judged(&LocalRefName::of_branch(&name), tip)
     }
 
@@ -8427,23 +7927,25 @@ mod branch_model_tests {
                 .unwrap()
         };
 
-        let err = GitVcs
-            .push_ref(
-                &clone,
-                &origin(),
-                &publish_ref_of(&clone),
-                &Replace::FastForwardOnly,
-            )
+        let err = handle::open_store(&clone)
+            .and_then(|store| {
+                store.push(crate::vcs::Publish::Tip {
+                    remote: origin().clone(),
+                    r: publish_ref_of(&clone).clone(),
+                    replace: Replace::FastForwardOnly.clone(),
+                })
+            })
             .expect_err("a non-fast-forward push must refuse without a lease");
         assert_eq!(err.kind(), VcsErrorKind::CommandFailed);
 
-        let err = GitVcs
-            .push_ref(
-                &clone,
-                &origin(),
-                &publish_ref_of(&clone),
-                &Replace::Leased(leased_to(&seeded)),
-            )
+        let err = handle::open_store(&clone)
+            .and_then(|store| {
+                store.push(crate::vcs::Publish::Tip {
+                    remote: origin().clone(),
+                    r: publish_ref_of(&clone).clone(),
+                    replace: Replace::Leased(leased_to(&seeded)).clone(),
+                })
+            })
             .expect_err("a lease on a tip the remote has moved past must refuse");
         assert_eq!(err.kind(), VcsErrorKind::CommandFailed);
         assert_eq!(
@@ -8452,13 +7954,14 @@ mod branch_model_tests {
             "the refusal is a refusal: origin still holds the foreign tip"
         );
 
-        GitVcs
-            .push_ref(
-                &clone,
-                &origin(),
-                &publish_ref_of(&clone),
-                &Replace::Leased(leased_to(foreign.id().as_str())),
-            )
+        handle::open_store(&clone)
+            .and_then(|store| {
+                store.push(crate::vcs::Publish::Tip {
+                    remote: origin().clone(),
+                    r: publish_ref_of(&clone).clone(),
+                    replace: Replace::Leased(leased_to(foreign.id().as_str())).clone(),
+                })
+            })
             .expect("a lease on the tip the remote holds should replace it");
         assert_eq!(
             git_bare(&bare, &["rev-parse", "main"]),
@@ -8472,13 +7975,14 @@ mod branch_model_tests {
         let tip = commit(&clone, "on-main");
         git(&clone, &["tag", "main"]);
 
-        GitVcs
-            .push_ref(
-                &clone,
-                &origin(),
-                &publish_ref_of(&clone),
-                &Replace::FastForwardOnly,
-            )
+        handle::open_store(&clone)
+            .and_then(|store| {
+                store.push(crate::vcs::Publish::Tip {
+                    remote: origin().clone(),
+                    r: publish_ref_of(&clone).clone(),
+                    replace: Replace::FastForwardOnly.clone(),
+                })
+            })
             .expect("a tag named like the branch must not make the push ambiguous");
 
         assert_eq!(
@@ -8502,8 +8006,14 @@ mod branch_model_tests {
         let side_tip = commit(&clone, "on-sideshow");
         assert_ne!(main_tip, side_tip, "the two branches must differ");
 
-        GitVcs
-            .push_ref(&clone, &origin(), &publish, &Replace::FastForwardOnly)
+        handle::open_store(&clone)
+            .and_then(|store| {
+                store.push(crate::vcs::Publish::Tip {
+                    remote: origin().clone(),
+                    r: publish.clone(),
+                    replace: Replace::FastForwardOnly.clone(),
+                })
+            })
             .unwrap();
 
         assert_eq!(
@@ -9414,6 +8924,7 @@ mod peer_registration_tests {
 
     use super::*;
     use crate::path_spelling::resolve;
+    use crate::vcs::{DestroyProof, Site};
     use std::time::Duration;
 
     fn git(dir: &Path, args: &[&str]) -> String {
@@ -9524,11 +9035,11 @@ mod peer_registration_tests {
         let fx = Fixture::new();
         let finishing = fx.leave_peer_unwritten(LATER);
 
-        let listed = GitVcs.list_worktrees(&fx.store);
+        let listed = GitVcs::store_view(&fx.store);
         finishing.join().unwrap();
 
         let listed = listed.expect("the peer finished within the wait");
-        assert_eq!(listed.len(), 3, "{listed:?}");
+        assert_eq!(listed.checkouts.len(), 3, "{listed:?}");
     }
 
     fn removing_a_worktree_waits_for_a_peer_to_finish_its_registration() {
@@ -9557,12 +9068,12 @@ mod peer_registration_tests {
         )
         .unwrap()
         .expect("spare sits where the repo's head does");
-        let destroyed = GitVcs.delete_branch(proof);
+        let destroyed = crate::vcs::destroy(&GitVcs, proof);
         finishing.join().unwrap();
 
         destroyed.expect("the peer finished within the wait");
         assert!(GitVcs
-            .resolve_local_branch_tip(&fx.store, &RawRefName::new("spare"))
+            .local_branch_tip(&fx.store, &RawRefName::new("spare"))
             .unwrap()
             .is_none());
     }
@@ -9797,9 +9308,9 @@ mod remote_role_tests {
     }
 
     fn handle(dir: &Path, name: &str) -> RemoteHandle {
-        GitVcs
-            .recorded_urls(dir)
+        GitVcs::store_view(dir)
             .unwrap()
+            .recorded_urls()
             .into_iter()
             .map(|r| r.remote)
             .find(|r| r.name() == name)
@@ -9986,6 +9497,10 @@ mod remote_role_tests {
         git(
             repo.path(),
             &["config", "branch.main.remote", "by-upstream"],
+        );
+        git(
+            repo.path(),
+            &["config", "branch.main.merge", "refs/heads/main"],
         );
         target(Some("by-upstream"));
         git(repo.path(), &["config", "remote.pushDefault", "by-default"]);
@@ -10357,7 +9872,7 @@ mod wording_tests {
             Some("origin".to_owned())
         );
         assert!(GitVcs::has_branch_section(&repo, "main").unwrap());
-        assert_eq!(GitVcs.recorded_urls(&repo).unwrap().len(), 1);
+        assert_eq!(GitVcs::store_view(&repo).unwrap().recorded_urls().len(), 1);
 
         let (_unset_tmp, unset) = self::repo();
         assert_eq!(
@@ -10365,7 +9880,10 @@ mod wording_tests {
             None
         );
         assert!(!GitVcs::has_branch_section(&unset, "main").unwrap());
-        assert!(GitVcs.recorded_urls(&unset).unwrap().is_empty());
+        assert!(GitVcs::store_view(&unset)
+            .unwrap()
+            .recorded_urls()
+            .is_empty());
         assert!(GitVcs::push_target_remotes(&unset, None)
             .unwrap()
             .is_empty());
@@ -10373,7 +9891,7 @@ mod wording_tests {
         break_config(&repo);
         assert!(GitVcs::config_get(&repo, "branch.main.remote").is_err());
         assert!(GitVcs::has_branch_section(&repo, "main").is_err());
-        assert!(GitVcs.recorded_urls(&repo).is_err());
+        assert!(GitVcs::store_view(&repo).is_err());
         assert!(GitVcs::push_target_remotes(&repo, None).is_err());
     }
 

@@ -3,6 +3,7 @@
 
 use crate::manifest::{LockEntry, LockFile, Manifest, RepoKey, RepoPath};
 use crate::op_state::Rebasing;
+use crate::vcs::ReadStore;
 use crate::vcs::{vcs_for, CommitId, RawRefName, RawRevisionId, Replayed, Vcs};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -143,8 +144,9 @@ pub(crate) fn member_replays(
         };
         let vcs = vcs_for(entry.vcs_type);
         let dir = root.join(path.as_path());
-        let Some(tip) =
-            vcs.resolve_local_branch_tip(&dir, &RawRefName::new(rebase.branch.clone()))?
+        let Some(tip) = vcs
+            .store_view(&dir)
+            .map(|view| view.resolved_tip(&RawRefName::new(rebase.branch.clone())))?
         else {
             continue;
         };

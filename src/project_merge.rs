@@ -14,6 +14,7 @@ use crate::manifest::{LockFile, Manifest, ProjectName, RepoEntry, RepoPath, Role
 use crate::op_state::{self, RefMove};
 use crate::refusal::RefusalKind;
 use crate::vcs::DerivedContentPolicy;
+use crate::vcs::ReadStore;
 use crate::vcs::{
     project_vcs, vcs_for, CommitId, RawRefName, RefMerge, ResolvedRevisionId, TreeMerge, Vcs,
     VcsError,
@@ -324,13 +325,17 @@ pub(crate) fn merge_branch_as_refs(
 ) -> Result<Joined, MemberStop> {
     let branch = branch.clone();
     let refuse = |why: String| MemberStop::Refused(crate::untokened!(Owed, "{repo}: {why}"));
-    let Some(tip) = vcs.resolve_local_branch_tip(dir, &branch)? else {
+    let Some(tip) = vcs.store_view(dir).map(|view| view.resolved_tip(&branch))? else {
         return Err(refuse(format!(
             "no checkout has a branch attached and '{branch}' does not exist here, so there is \
              nothing to merge into"
         )));
     };
-    if !vcs.checkouts_of_branch(dir, &branch)?.is_empty() {
+    if !vcs
+        .store_view(dir)
+        .map(|view| view.holders(&branch))?
+        .is_empty()
+    {
         return Err(refuse(format!(
             "'{branch}' is checked out in another workspace; run the merge there"
         )));
@@ -355,14 +360,26 @@ pub(crate) fn merge_branch_as_refs(
     };
     if !matches!(order, Order::HeadFirstAlwaysMerge) && history.is_ancestor(tip.id(), source)? {
         moved(source)?;
-        vcs.advance_branch_ref(dir, &branch, &at, source)?;
+        vcs.open_store(dir)?
+            .move_branch(crate::vcs::BranchMove::Tip {
+                branch: branch.clone(),
+                expect: crate::vcs::Expect::Tip(at.clone()),
+                to: source.clone(),
+                warrant: crate::vcs::MoveWarrant::FastForward,
+            })?;
         return Ok(Joined::Moved(source.clone()));
     }
     let (first, second) = parents(order, &at, source);
     match vcs.merge_as_refs(dir, &first, &second, message, derived, source)? {
         RefMerge::Merged(commit) => {
             moved(&commit)?;
-            vcs.advance_branch_ref(dir, &branch, &at, &commit)?;
+            vcs.open_store(dir)?
+                .move_branch(crate::vcs::BranchMove::Tip {
+                    branch: branch.clone(),
+                    expect: crate::vcs::Expect::Tip(at.clone()),
+                    to: commit.clone(),
+                    warrant: crate::vcs::MoveWarrant::FastForward,
+                })?;
             Ok(Joined::Merged(commit))
         }
         RefMerge::Conflicted { paths } => Err(refuse(format!(

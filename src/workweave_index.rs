@@ -141,7 +141,7 @@ pub(crate) fn refuse_without_exclusive_publish(
 fn store_dir(primary_root: &Path, project: &ProjectName) -> Option<PathBuf> {
     let dir = project_dir(primary_root, project);
     let vcs = project_vcs();
-    let clone = CanonicalPath::existing(vcs.open(&dir).ok()?.store().home().ok()??).ok()?;
+    let clone = CanonicalPath::existing(vcs.open(&dir).ok()?.store().view().ok()?.home()?).ok()?;
     clone
         .same_directory(&dir)
         .then(|| {

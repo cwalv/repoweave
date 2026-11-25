@@ -81,7 +81,7 @@ and a branch that moved since is left.
   `BackupWitness`. It takes a `DiscardUnlandedConsent`, minted only from
   `--discard-unlanded` (`src/cli/consent.rs`), so an unlanded branch cannot be
   destroyed without the operator's word and a backup.
-- `BackupWitness` is minted only by `Vcs::create_backup`, so a value of the type
+- `BackupWitness` is minted only by `StoreOps::keep`, so a value of the type
   proves the ref exists on disk.
 
 `FoundBranch` is the branch the alignment rules found in a store, with the
@@ -129,8 +129,9 @@ live branches declaring it. The record of a deleted branch goes by the drop rule
 ## Backups
 
 A backup is a ref rwv makes before any step that would leave a commit or an edit
-unpreserved. It is `Vcs::create_backup` (idempotent per tip, source and mark),
-listed by `Vcs::list_backups` and dropped by `rwv backup drop` (git:
+unpreserved. It is `StoreOps::keep` (idempotent per tip, source and mark),
+listed in `StoreView.kept.backups` and dropped by `StoreOps::drop_backup`, a
+compare-and-swap against the tip the listing read (git:
 `refs/rwv/backup/<branch>/<id>`, `src/git/backup.rs`). `BackupMark` says why it
 exists and how long it lives:
 

@@ -237,6 +237,19 @@ impl fmt::Display for SavepointKey {
     }
 }
 
+/// Ordered as the store lists its refs: by the key's text.
+impl Ord for SavepointKey {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.to_string().cmp(&other.to_string())
+    }
+}
+
+impl PartialOrd for SavepointKey {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
 impl FromStr for SavepointKey {
     type Err = OpIdError;
 

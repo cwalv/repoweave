@@ -1,11 +1,11 @@
 //! Tripwire: no caller outside the git seam hand-strips a `refs/heads/`
 //! prefix to turn a qualified ref into a bare branch name.
 //!
-//! `list_local_branch_names` (`Vec<RawRefName>`, already bare) is the only
-//! local-branch listing, so a caller has nothing qualified to strip. This
-//! pins that a future qualified listing does not reintroduce the pattern —
-//! only `git.rs`, which owns git ref-name parsing, may convert
-//! `refs/heads/<name>` to `<name>` by hand.
+//! A store's view keys its branches by `RawRefName`, already bare, so a
+//! caller has nothing qualified to strip. This pins that a future qualified
+//! listing does not reintroduce the pattern — only the git backend (`git.rs`
+//! and the modules below `git/`), which owns git ref-name parsing, may
+//! convert `refs/heads/<name>` to `<name>` by hand.
 //!
 //! Scanned via `common::src_scan::production_lines`, whose own residue
 //! applies here too: comment lines are excluded — occurrence outside a
@@ -21,6 +21,7 @@ use crate::common;
 use common::src_scan::{production_lines, SourceLine};
 
 const SEAM_FILE: &str = "git.rs";
+const SEAM_DIR: &str = "git/";
 const PATTERNS: &[&str] = &[
     "trim_start_matches(\"refs/heads/\"",
     "strip_prefix(\"refs/heads/\"",
@@ -40,7 +41,7 @@ fn only_the_git_seam_hand_strips_refs_heads() {
         if !matches(line) {
             continue;
         }
-        if line.file == SEAM_FILE {
+        if line.file == SEAM_FILE || line.file.starts_with(SEAM_DIR) {
             seam_saw_the_pattern = true;
         } else {
             offenders.push(format!("{} — {}", line.site(), line.text.trim()));
@@ -62,7 +63,7 @@ fn only_the_git_seam_hand_strips_refs_heads() {
         offenders.is_empty(),
         "a caller outside {SEAM_FILE} hand-stripped a refs/heads/ prefix; \
          a VCS listing should return names in the shape callers need \
-         (see `list_local_branch_names`) rather than forcing the caller to \
+         (as `StoreView::branches` does) rather than forcing the caller to \
          convert:\n{}",
         offenders.join("\n")
     );

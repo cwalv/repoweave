@@ -5,6 +5,7 @@
 //! lock say. The engine reads the refs and the workspace's own pointer state
 //! and nothing else; uncommitted edits only stop it from moving a checkout.
 
+use crate::vcs::ReadStore;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -527,8 +528,8 @@ pub(crate) fn find_e(
     entry: &RepoEntry,
     branch: &RawRefName,
 ) -> anyhow::Result<Found> {
-    let local = vcs.resolve_local_branch_tip(dir, branch)?;
-    let copies = vcs.remote_copies(dir, branch)?;
+    let local = vcs.store_view(dir).map(|view| view.resolved_tip(branch))?;
+    let copies = vcs.store_view(dir).map(|view| view.copies_of(branch))?;
     let chosen = || -> anyhow::Result<Option<crate::vcs::RemoteTip>> {
         match copies.as_slice() {
             [] => Ok(None),
@@ -548,7 +549,10 @@ pub(crate) fn find_e(
         branch: branch.clone(),
     };
     match local {
-        Some(tip) => match vcs.upstream_of(dir, branch)? {
+        Some(tip) => match vcs
+            .store_view(dir)
+            .map(|view| view.takes_in_from(branch).cloned())?
+        {
             Some(upstream) if upstream.branch == *branch => Ok(Found::Local { tip }),
             Some(upstream) => Ok(Found::Foreign { upstream }),
             None => Ok(match chosen()? {
@@ -665,7 +669,8 @@ fn reaches(
 fn checked_out_elsewhere(m: &Member<'_>, branch: &RawRefName) -> anyhow::Result<Vec<PathBuf>> {
     let own = crate::path_spelling::CanonicalPath::of(m.dir);
     Ok(m.vcs
-        .checkouts_of_branch(m.dir, branch)?
+        .store_view(m.dir)
+        .map(|view| view.holders(branch))?
         .into_iter()
         .filter(|p| crate::path_spelling::CanonicalPath::of(p) != own)
         .collect())
@@ -686,7 +691,11 @@ pub fn detached_project(
         judging = judging.bind("<sha>", head.id().short());
     }
     let still_there = |left: &crate::vcs::RawRefName| {
-        matches!(vcs.resolve_local_branch_tip(project_dir, left), Ok(Some(_)))
+        matches!(
+            vcs.store_view(project_dir)
+                .map(|view| view.resolved_tip(left)),
+            Ok(Some(_))
+        )
     };
     if let Ok(Some(left)) = vcs.branch_left(project_dir) {
         if still_there(&left) {
@@ -809,7 +818,8 @@ impl Aligner {
                 if checked_out.as_deref() == Some(aligned.as_str()) {
                     ProjectStanding::Aligned
                 } else if vcs
-                    .resolve_local_branch_tip(&project_dir, &RawRefName::new(aligned.clone()))?
+                    .store_view(&project_dir)
+                    .map(|view| view.resolved_tip(&RawRefName::new(aligned.clone())))?
                     .is_some()
                 {
                     ProjectStanding::Moved {
@@ -988,7 +998,8 @@ impl Aligner {
             let upstream_tip = match &found {
                 Found::Local { .. } | Found::LocalGivenUpstream { .. } => m
                     .vcs
-                    .remote_copies(m.dir, branch)?
+                    .store_view(m.dir)
+                    .map(|view| view.copies_of(branch))?
                     .into_iter()
                     .map(|copy| copy.tip)
                     .collect::<Vec<_>>(),
@@ -1065,7 +1076,9 @@ impl Aligner {
                 let wanted = self.wanted(m.entry.role, m.entry).0;
                 if let (false, Some(wanted_tip)) = (
                     stray.is_empty(),
-                    m.vcs.resolve_local_branch_tip(m.dir, &wanted)?,
+                    m.vcs
+                        .store_view(m.dir)
+                        .map(|view| view.resolved_tip(&wanted))?,
                 ) {
                     let ids: Vec<_> = stray.iter().map(|c| c.id.clone()).collect();
                     let copied: BTreeSet<_> = m
@@ -1205,7 +1218,7 @@ impl Aligner {
             ..
         } = &plan.target
         {
-            m.vcs.set_upstream(m.dir, name, upstream)?;
+            crate::vcs::retake_in_from(&m.vcs.open_store(m.dir)?, name, upstream)?;
         }
         if self.is_aligned(m, plan)? {
             self.finish_in_place(m, plan)?;
@@ -1475,13 +1488,18 @@ impl Aligner {
                             Pin::At(pin) if reaches(m.vcs, m.dir, pin, tip)? => pin.clone(),
                             _ => tip.clone(),
                         };
-                        m.vcs.create_branch(m.dir, name, &at, Some(upstream))?;
+                        crate::vcs::create_branch(
+                            &m.vcs.open_store(m.dir)?,
+                            name,
+                            at.id(),
+                            Some(upstream),
+                        )?;
                     }
                     Found::Nowhere => {
                         let Pin::At(pin) = &plan.pin else {
                             return Ok(());
                         };
-                        m.vcs.create_branch(m.dir, name, pin, None)?;
+                        crate::vcs::create_branch(&m.vcs.open_store(m.dir)?, name, pin.id(), None)?;
                     }
                     _ => {}
                 }

@@ -20,6 +20,7 @@ use crate::op_state::{MemberPick, OpVerb, PickRecord, SavepointKey, TakeInRecord
 use crate::parallel::OutputMode;
 use crate::records::Record;
 use crate::refusal::RefusalKind;
+use crate::vcs::ReadStore;
 use crate::vcs::{
     project_vcs, vcs_for, Annotation, CommitId, CommitInfo, Copied, HeadAttachment, Range,
     ResolvedRevisionId, Spelled, Vcs, VcsError,
@@ -1596,7 +1597,12 @@ fn ensure_savepoints(
         None,
     ));
     for (repo, dir, vcs, start, branch) in repos {
-        if vcs.resolve_savepoint(&dir, &key).is_some() {
+        if vcs
+            .store_view(&dir)
+            .ok()
+            .and_then(|view| view.saved_tip(&key))
+            .is_some()
+        {
             continue;
         }
         let head = crate::vcs::head_commit(&*vcs, &dir)?.id().clone();
@@ -1609,7 +1615,11 @@ fn ensure_savepoints(
                  nothing would put it back; run `rwv abort` and port again"
             ));
         }
-        if let Err(e) = vcs.create_savepoint(&dir, &key) {
+        let filing = [crate::vcs::SavepointFiling::Checkout { dir: dir.clone() }];
+        if let Err(e) = vcs
+            .open_store(&dir)
+            .and_then(|store| store.file_savepoints(&key, &filing))
+        {
             crate::refuse!(
                 RefusalKind::SavepointUnfiled,
                 "{repo}: its savepoint could not be filed again, so the port does not go on: {e:#}"

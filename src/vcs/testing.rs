@@ -22,7 +22,7 @@
 
 use super::*;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 /// The trait methods [`FakeVcs`] models, and the key a script or a hook is
 /// registered under.
@@ -32,15 +32,14 @@ use std::sync::Mutex;
 /// so that delegation is what a fake can intercept.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum VcsCall {
-    ListBranchNamesWithPrefix,
-    ResolveLocalBranchTip,
+    ReadStore,
     MaterializeWorktreeOnRef,
     MaterializeUnpopulatedWorktreeOnRef,
     DeleteBranch,
     HoldsCommittedContent,
 }
 
-type Hook = Box<dyn FnOnce(&FakeVcs) + Send>;
+type Hook = Box<dyn FnOnce(&FakeState) + Send>;
 
 /// A fake [`Vcs`] over a map of `(store, ref name) -> tip`.
 ///
@@ -52,13 +51,26 @@ type Hook = Box<dyn FnOnce(&FakeVcs) + Send>;
 /// `Send + Sync`. `Mutex` is not reentrant, so no guard may be held while a
 /// hook runs — see [`FakeVcs::locks_all_free`].
 #[derive(Default)]
-pub(crate) struct FakeVcs {
+pub(crate) struct FakeState {
     branches: Mutex<BTreeMap<(PathBuf, String), ResolvedRevisionId>>,
     ancestries: Mutex<BTreeSet<(String, String)>>,
     failures: Mutex<BTreeMap<VcsCall, VecDeque<VcsError>>>,
     hooks: Mutex<BTreeMap<VcsCall, VecDeque<Hook>>>,
     log: Mutex<Vec<VcsCall>>,
+}
+
+#[derive(Default)]
+pub(crate) struct FakeVcs {
+    state: Arc<FakeState>,
     answers_population: bool,
+}
+
+impl std::ops::Deref for FakeVcs {
+    type Target = FakeState;
+
+    fn deref(&self) -> &FakeState {
+        &self.state
+    }
 }
 
 impl FakeVcs {
@@ -74,7 +86,9 @@ impl FakeVcs {
         fake.answers_population = true;
         fake
     }
+}
 
+impl FakeState {
     /// Put a ref in the store at `at`, as a birth would.
     ///
     /// Takes `&self` so a hook can call it: opening a window means writing to
@@ -117,7 +131,11 @@ impl FakeVcs {
 
     /// Run `hook` immediately before the next `call`, with the store open for
     /// writing.
-    pub(crate) fn before_next(&self, call: VcsCall, hook: impl FnOnce(&FakeVcs) + Send + 'static) {
+    pub(crate) fn before_next(
+        &self,
+        call: VcsCall,
+        hook: impl FnOnce(&FakeState) + Send + 'static,
+    ) {
         self.hooks
             .lock()
             .unwrap()
@@ -215,18 +233,18 @@ impl Drop for FakeVcs {
     }
 }
 
-fn unsupported(method: &str) -> ! {
-    panic!(
-        "FakeVcs models no behavior for `{method}`; add it, scoped to the arm under test, \
-         rather than to the trait"
-    )
-}
-
 #[derive(Debug)]
 struct FakeStore {
     id: crate::vcs::StoreId,
-    dir: PathBuf,
+    at: PathBuf,
+    state: Arc<FakeState>,
     history: FakeHistory,
+}
+
+impl std::fmt::Debug for FakeState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("FakeState")
+    }
 }
 
 impl crate::vcs::StoreOps for FakeStore {
@@ -235,11 +253,7 @@ impl crate::vcs::StoreOps for FakeStore {
     }
 
     fn shared_dir(&self) -> &Path {
-        &self.dir
-    }
-
-    fn home(&self) -> Result<Option<&Path>, VcsError> {
-        unsupported("home")
+        &self.at
     }
 
     fn history(&self) -> &dyn crate::vcs::History {
@@ -249,6 +263,115 @@ impl crate::vcs::StoreOps for FakeStore {
     fn display_names(&self, _at: &[CommitId]) -> Result<BTreeMap<CommitId, String>, VcsError> {
         unsupported("display_names")
     }
+
+    fn view(&self) -> Result<StoreView, VcsError> {
+        self.state.enter(VcsCall::ReadStore)?;
+        let mut view = StoreView::default();
+        for ((store, name), tip) in self.state.branches.lock().unwrap().iter() {
+            if store == &self.at {
+                view.branches.insert(
+                    RawRefName::new(name.clone()),
+                    crate::vcs::BranchFacts {
+                        tip: tip.id().clone(),
+                        takes_in_from: None,
+                        publishes_to: None,
+                    },
+                );
+            }
+        }
+        Ok(view)
+    }
+
+    fn move_branch(&self, m: crate::vcs::BranchMove) -> Result<crate::vcs::Effect, VcsError> {
+        let crate::vcs::BranchMove::Gone(proof) = m else {
+            unsupported("move_branch to a tip")
+        };
+        self.state.enter(VcsCall::DeleteBranch)?;
+        let key = FakeState::key(proof.store(), proof.branch());
+        let mut branches = self.state.branches.lock().unwrap();
+        let expected = proof.tip().id();
+        match branches.get(&key) {
+            Some(tip) if tip.id() != expected => Err(VcsError::CommandFailed {
+                args: vec![
+                    "delete".to_owned(),
+                    format!("refs/heads/{}", proof.branch()),
+                    expected.to_string(),
+                ],
+                repo: proof.store().to_path_buf(),
+                stderr: format!(
+                    "cannot lock ref 'refs/heads/{}': is at {} but expected {expected}",
+                    proof.branch(),
+                    tip.id()
+                ),
+            }),
+            _ => {
+                branches.remove(&key);
+                Ok(crate::vcs::Effect::Branch {
+                    name: proof.branch().clone(),
+                    from: Some(expected.clone()),
+                    to: None,
+                })
+            }
+        }
+    }
+
+    fn set_takes_in_from(
+        &self,
+        _branch: &RawRefName,
+        _expect: Option<&Upstream>,
+        _to: Option<&Upstream>,
+    ) -> Result<crate::vcs::Effect, VcsError> {
+        unsupported("set_takes_in_from")
+    }
+
+    fn rename_branch(
+        &self,
+        _from: &RawRefName,
+        _to: &RawRefName,
+        _expect: &crate::vcs::CommitId,
+    ) -> Result<crate::vcs::Effect, VcsError> {
+        unsupported("rename_branch")
+    }
+
+    fn keep(
+        &self,
+        _source: &BackupSource,
+        _tip: &crate::vcs::CommitId,
+        _mark: Option<BackupMark>,
+    ) -> Result<(crate::vcs::BackupWitness, crate::vcs::Effect), VcsError> {
+        unsupported("keep")
+    }
+
+    fn drop_backup(&self, _backup: &Backup) -> Result<crate::vcs::Effect, VcsError> {
+        unsupported("drop_backup")
+    }
+
+    fn file_savepoints(
+        &self,
+        _key: &SavepointKey,
+        _filing: &[crate::vcs::SavepointFiling],
+    ) -> Result<crate::vcs::Effect, VcsError> {
+        unsupported("file_savepoints")
+    }
+
+    fn drop_savepoints(
+        &self,
+        _key: &SavepointKey,
+        _which: crate::vcs::SavepointDrop,
+    ) -> Result<crate::vcs::Effect, VcsError> {
+        unsupported("drop_savepoints")
+    }
+
+    fn push(&self, _p: crate::vcs::Publish) -> Result<crate::vcs::Effect, VcsError> {
+        unsupported("push")
+    }
+}
+
+fn unsupported(method: &str) -> ! {
+    panic!(
+        "FakeVcs models no behavior for `{method}`; add it, scoped to the arm under test, \
+         rather than to the trait"
+    )
 }
 
 #[derive(Debug)]
@@ -320,24 +443,17 @@ impl Vcs for FakeVcs {
         Err(VcsError::NotARepo(dir.to_path_buf()))
     }
 
-    /// A store whose history knows only the ancestries declared so far.
+    /// Every path is a store, holding the branches put under it; its history
+    /// knows only the ancestries declared so far.
     fn open_store(&self, at: &Path) -> Result<crate::vcs::Store, VcsError> {
-        Ok(std::sync::Arc::new(FakeStore {
+        Ok(Arc::new(FakeStore {
             id: crate::vcs::StoreId::Spelling(crate::path_spelling::CanonicalPath::of(at)),
-            dir: at.to_path_buf(),
+            at: at.to_path_buf(),
+            state: Arc::clone(&self.state),
             history: FakeHistory {
                 ancestries: self.ancestries.lock().unwrap().clone(),
             },
         }))
-    }
-
-    fn resolve_local_branch_tip(
-        &self,
-        repo: &Path,
-        name: &RawRefName,
-    ) -> Result<Option<ResolvedRevisionId>, VcsError> {
-        self.enter(VcsCall::ResolveLocalBranchTip)?;
-        Ok(self.branch_tip(repo, name))
     }
 
     fn materialize_worktree_on_ref(
@@ -358,50 +474,6 @@ impl Vcs for FakeVcs {
             .then_some(self as &dyn WorkspacePopulation)
     }
 
-    /// Deletes only at the proof's tip, as git's delete of a ref at an
-    /// expected old value does: a branch that moved since the proof stays.
-    fn delete_branch(&self, proof: DestroyProof) -> Result<(), VcsError> {
-        self.enter(VcsCall::DeleteBranch)?;
-        let key = Self::key(proof.store(), proof.branch());
-        let mut branches = self.branches.lock().unwrap();
-        let expected = proof.tip().id().as_str();
-        match branches.get(&key) {
-            Some(tip) if tip.id().as_str() != expected => Err(VcsError::CommandFailed {
-                args: vec![
-                    "delete".to_owned(),
-                    format!("refs/heads/{}", proof.branch()),
-                    expected.to_owned(),
-                ],
-                repo: proof.store().to_path_buf(),
-                stderr: format!(
-                    "cannot lock ref 'refs/heads/{}': is at {} but expected {expected}",
-                    proof.branch(),
-                    tip.id().as_str()
-                ),
-            }),
-            _ => {
-                branches.remove(&key);
-                Ok(())
-            }
-        }
-    }
-
-    fn list_branch_names_with_prefix(
-        &self,
-        repo: &Path,
-        prefix: &str,
-    ) -> Result<Vec<RawRefName>, VcsError> {
-        self.enter(VcsCall::ListBranchNamesWithPrefix)?;
-        Ok(self
-            .branches
-            .lock()
-            .unwrap()
-            .keys()
-            .filter(|(store, name)| store == repo && name.starts_with(prefix))
-            .map(|(_, name)| RawRefName::new(name.clone()))
-            .collect())
-    }
-
     fn init_repo(&self, _dest: &Path) -> Result<(), VcsError> {
         unsupported("init_repo")
     }
@@ -414,21 +486,8 @@ impl Vcs for FakeVcs {
         unsupported("clone_repo")
     }
 
-    fn resolve_branch_on_remote(
-        &self,
-        _repo: &Path,
-        _remote: &RemoteHandle,
-        _branch: &RemoteRef,
-    ) -> Result<ResolvedRevisionId, VcsError> {
-        unsupported("resolve_branch_on_remote")
-    }
-
     fn remove_worktree(&self, _repo: &Path, _worktree_path: &Path) -> Result<(), VcsError> {
         unsupported("remove_worktree")
-    }
-
-    fn list_worktrees(&self, _repo: &Path) -> Result<Vec<PathBuf>, VcsError> {
-        unsupported("list_worktrees")
     }
 
     fn ignored_file_names(&self, _repo: &Path) -> Result<Vec<String>, VcsError> {
@@ -622,41 +681,6 @@ impl Vcs for FakeVcs {
         unsupported("hard_reset")
     }
 
-    fn create_savepoint(
-        &self,
-        _repo: &Path,
-        _key: &SavepointKey,
-    ) -> Result<ResolvedRevisionId, VcsError> {
-        unsupported("create_savepoint")
-    }
-
-    fn create_ref_savepoint(
-        &self,
-        _repo: &Path,
-        _key: &SavepointKey,
-        _branch: &RawRefName,
-        _at: &CommitId,
-    ) -> Result<(), VcsError> {
-        unsupported("create_ref_savepoint")
-    }
-
-    fn ref_savepoints(
-        &self,
-        _repo: &Path,
-        _key: &SavepointKey,
-    ) -> Result<Vec<RefSavepoint>, VcsError> {
-        unsupported("ref_savepoints")
-    }
-
-    fn drop_ref_savepoint(
-        &self,
-        _repo: &Path,
-        _key: &SavepointKey,
-        _branch: &RawRefName,
-    ) -> Result<(), VcsError> {
-        unsupported("drop_ref_savepoint")
-    }
-
     fn plan_ref_restore(
         &self,
         _repo: &Path,
@@ -684,22 +708,6 @@ impl Vcs for FakeVcs {
         unsupported("savepoint_namespace")
     }
 
-    fn resolve_savepoint(&self, _repo: &Path, _key: &SavepointKey) -> Option<ResolvedRevisionId> {
-        unsupported("resolve_savepoint")
-    }
-
-    fn savepoint_branch(&self, _repo: &Path, _key: &SavepointKey) -> Option<RawRefName> {
-        unsupported("savepoint_branch")
-    }
-
-    fn drop_savepoint(&self, _repo: &Path, _key: &SavepointKey) {
-        unsupported("drop_savepoint")
-    }
-
-    fn drop_checkout_savepoint(&self, _repo: &Path, _key: &SavepointKey) -> Result<(), VcsError> {
-        unsupported("drop_checkout_savepoint")
-    }
-
     fn plan_checkout_restore(
         &self,
         _repo: &Path,
@@ -720,28 +728,6 @@ impl Vcs for FakeVcs {
 
     fn cancel_returns_to(&self, _repo: &Path) -> Result<Option<ResolvedRevisionId>, VcsError> {
         unsupported("cancel_returns_to")
-    }
-
-    fn write_backup(
-        &self,
-        _repo: &Path,
-        _source: &BackupSource,
-        _tip: &ResolvedRevisionId,
-        _mark: Option<BackupMark>,
-    ) -> Result<Backup, VcsError> {
-        unsupported("write_backup")
-    }
-
-    fn list_backups(
-        &self,
-        _repo: &Path,
-        _remote_tracking: RemoteTracking,
-    ) -> Result<Vec<ListedBackup>, VcsError> {
-        unsupported("list_backups")
-    }
-
-    fn drop_backup(&self, _repo: &Path, _name: &BackupName) -> Result<(), VcsError> {
-        unsupported("drop_backup")
     }
 
     fn holds_only_its_own(
@@ -769,62 +755,6 @@ impl Vcs for FakeVcs {
 
     fn snapshot_edits(&self, _repo: &Path) -> Result<Option<ResolvedRevisionId>, VcsError> {
         unsupported("snapshot_edits")
-    }
-
-    fn branch_tips(&self, _repo: &Path) -> Result<Vec<BranchTip>, VcsError> {
-        unsupported("branch_tips")
-    }
-
-    fn checkouts_of_branch(
-        &self,
-        _repo: &Path,
-        _branch: &RawRefName,
-    ) -> Result<Vec<PathBuf>, VcsError> {
-        unsupported("checkouts_of_branch")
-    }
-
-    fn upstream_of(
-        &self,
-        _repo: &Path,
-        _branch: &RawRefName,
-    ) -> Result<Option<Upstream>, VcsError> {
-        unsupported("upstream_of")
-    }
-
-    fn remote_copies(
-        &self,
-        _repo: &Path,
-        _branch: &RawRefName,
-    ) -> Result<Vec<RemoteTip>, VcsError> {
-        unsupported("remote_copies")
-    }
-
-    fn set_upstream(
-        &self,
-        _repo: &Path,
-        _branch: &RawRefName,
-        _upstream: &Upstream,
-    ) -> Result<(), VcsError> {
-        unsupported("set_upstream")
-    }
-
-    fn rename_branch(
-        &self,
-        _repo: &Path,
-        _from: &RawRefName,
-        _to: &RawRefName,
-    ) -> Result<(), VcsError> {
-        unsupported("rename_branch")
-    }
-
-    fn create_branch(
-        &self,
-        _repo: &Path,
-        _name: &RawRefName,
-        _at: &ResolvedRevisionId,
-        _upstream: Option<&Upstream>,
-    ) -> Result<(), VcsError> {
-        unsupported("create_branch")
     }
 
     fn stray_commits(
@@ -999,16 +929,6 @@ impl Vcs for FakeVcs {
         unsupported("merge_as_refs")
     }
 
-    fn advance_branch_ref(
-        &self,
-        _repo: &Path,
-        _branch: &crate::vcs::RawRefName,
-        _expected: &CommitId,
-        _to: &CommitId,
-    ) -> Result<(), VcsError> {
-        unsupported("advance_branch_ref")
-    }
-
     fn restore_branch_ref(
         &self,
         _repo: &Path,
@@ -1019,27 +939,12 @@ impl Vcs for FakeVcs {
         unsupported("restore_branch_ref")
     }
 
-    fn reset_branch_ref(
-        &self,
-        _repo: &Path,
-        _branch: &crate::vcs::RawRefName,
-        _expected: &CommitId,
-        _to: &CommitId,
-        _kept: &crate::vcs::BackupWitness,
-    ) -> Result<(), VcsError> {
-        unsupported("reset_branch_ref")
-    }
-
     fn branch_push_targets(
         &self,
         _repo: &Path,
         _url_remote: Option<&RemoteHandle>,
     ) -> Result<Vec<RemoteHandle>, VcsError> {
         unsupported("branch_push_targets")
-    }
-
-    fn named_branches(&self, _repo: &Path) -> Result<Vec<NamedBranch>, VcsError> {
-        unsupported("named_branches")
     }
 
     fn cancel_in_flight_op(&self, _repo: &Path) {
@@ -1172,10 +1077,6 @@ impl Vcs for FakeVcs {
         unsupported("record_project_url_remote")
     }
 
-    fn recorded_urls(&self, _repo: &Path) -> Result<Vec<RecordedUrl>, VcsError> {
-        unsupported("recorded_urls")
-    }
-
     fn reached_by_remote(
         &self,
         _repo: &Path,
@@ -1193,23 +1094,6 @@ impl Vcs for FakeVcs {
         _superseded: crate::vcs::Superseded,
     ) -> Result<PruningFetch, VcsError> {
         unsupported("fetch_pruning")
-    }
-
-    fn push_target_of(
-        &self,
-        _repo: &Path,
-        _branch: &RawRefName,
-        _url_remote: Option<&RemoteHandle>,
-    ) -> Result<Option<RemoteHandle>, VcsError> {
-        unsupported("push_target_of")
-    }
-
-    fn own_push_remote(
-        &self,
-        _repo: &Path,
-        _branch: &RawRefName,
-    ) -> Result<Option<RemoteHandle>, VcsError> {
-        unsupported("own_push_remote")
     }
 
     fn carry_edits_onto(
@@ -1250,10 +1134,6 @@ impl Vcs for FakeVcs {
         unsupported("refs_unreachable_from")
     }
 
-    fn list_stale_worktree_registrations(&self, _repo: &Path) -> Result<Vec<PathBuf>, VcsError> {
-        unsupported("list_stale_worktree_registrations")
-    }
-
     fn prune_stale_worktree_registration(
         &self,
         _repo: &Path,
@@ -1274,18 +1154,6 @@ impl Vcs for FakeVcs {
         unsupported("record_checkout_moved")
     }
 
-    fn gone_checkouts_of_branch(
-        &self,
-        _repo: &Path,
-        _branch: &RawRefName,
-    ) -> Result<Vec<PathBuf>, VcsError> {
-        unsupported("gone_checkouts_of_branch")
-    }
-
-    fn live_worktree_branches(&self, _repo: &Path) -> Result<Vec<RawRefName>, VcsError> {
-        unsupported("live_worktree_branches")
-    }
-
     fn reattach_registered_worktree(
         &self,
         _store: &Path,
@@ -1302,10 +1170,6 @@ impl Vcs for FakeVcs {
         _create_at: Option<&ResolvedRevisionId>,
     ) -> Result<(), VcsError> {
         unsupported("register_worktree_in_place")
-    }
-
-    fn list_savepoints(&self, _repo: &Path) -> Result<SavepointListing, VcsError> {
-        unsupported("list_savepoints")
     }
 
     fn unrecognized_savepoint_tip(
@@ -1361,26 +1225,12 @@ impl Vcs for FakeVcs {
         unsupported("attach_head_to")
     }
 
-    fn push_ref(
-        &self,
-        _repo: &Path,
-        _target: &RemoteHandle,
-        _r: &PublishRef,
-        _replace: &Replace,
-    ) -> Result<(), VcsError> {
-        unsupported("push_ref")
-    }
-
     fn remote_default_branch(
         &self,
         _repo: &Path,
         _remote: &RemoteHandle,
     ) -> Result<Option<RemoteDefaultBranch>, VcsError> {
         unsupported("remote_default_branch")
-    }
-
-    fn list_local_branch_names(&self, _repo: &Path) -> Result<Vec<RawRefName>, VcsError> {
-        unsupported("list_local_branch_names")
     }
 }
 
@@ -1511,7 +1361,7 @@ mod tests {
             move |vcs| vcs.put_branch(Path::new("/store"), &name, rev('a'))
         });
 
-        assert_eq!(fake.resolve_local_branch_tip(store, &name).unwrap(), None);
+        assert_eq!(fake.store_view(store).unwrap().resolved_tip(&name), None);
         assert_eq!(
             fake.materialize_worktree_on_ref(store, Path::new("/dest"), &name, &rev('b'))
                 .unwrap(),
@@ -1539,14 +1389,10 @@ mod tests {
     fn a_scripted_failure_is_returned_once_and_not_again() {
         let fake = FakeVcs::new();
         let store = Path::new("/store");
-        let name = RawRefName::new("p--w");
-        fake.fail_next(
-            VcsCall::ResolveLocalBranchTip,
-            VcsError::NotARepo(store.to_path_buf()),
-        );
+        fake.fail_next(VcsCall::ReadStore, VcsError::NotARepo(store.to_path_buf()));
 
-        assert!(fake.resolve_local_branch_tip(store, &name).is_err());
-        assert!(fake.resolve_local_branch_tip(store, &name).is_ok());
+        assert!(fake.store_view(store).is_err());
+        assert!(fake.store_view(store).is_ok());
     }
 
     #[test]
@@ -1589,11 +1435,8 @@ mod tests {
                     "a lock was held while the hook ran; re-entry deadlocks instead of failing"
                 );
                 vcs.put_branch(Path::new("/store"), &name, rev('a'));
-                assert_eq!(
-                    vcs.resolve_local_branch_tip(Path::new("/store"), &name)
-                        .unwrap(),
-                    Some(rev('a'))
-                );
+                vcs.enter(VcsCall::ReadStore).unwrap();
+                assert_eq!(vcs.branch_tip(Path::new("/store"), &name), Some(rev('a')));
             }
         });
 
@@ -1604,10 +1447,7 @@ mod tests {
         );
         assert_eq!(
             fake.calls(),
-            vec![
-                VcsCall::MaterializeWorktreeOnRef,
-                VcsCall::ResolveLocalBranchTip
-            ]
+            vec![VcsCall::MaterializeWorktreeOnRef, VcsCall::ReadStore]
         );
     }
 

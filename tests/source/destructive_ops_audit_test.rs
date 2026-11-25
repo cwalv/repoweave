@@ -382,19 +382,20 @@ const ALLOWLIST: &[Allowed] = &[
             checkout's, which may only have moved.",
     },
     Allowed {
-        file: "git.rs",
+        file: "git/store_view.rs",
         pattern: "--force-with-lease=",
         count: 2,
         callers: &[],
         justification: "Both sites replace a remote branch only while it still \
             holds the tip the caller read, so a remote that moved since refuses \
-            instead of losing the move. (1) push_ref: a leased replacement only \
+            instead of losing the move. (1) push, Publish::Tip: a leased replacement only \
             under Replace::Leased, whose Lease is minted only by \
             OverwriteConsent::lease, which exists only for a repo the operator \
             named with rwv push --overwrite; the pushed branch is the PublishRef \
             the caller names, and push.rs keeps the remote tip as a backup first. \
-            (2) delete_remote: a remote delete takes a DestroyProof, whose \
-            landed or backed-up ground it ran the checks for.",
+            (2) push, Publish::Gone: a remote delete takes a DestroyProof, \
+            whose landed or backed-up ground it ran the checks for, and \
+            refuses one about a local branch or another store.",
     },
     Allowed {
         file: "git.rs",
@@ -505,31 +506,13 @@ const ALLOWLIST: &[Allowed] = &[
     Allowed {
         file: "git.rs",
         pattern: "\"update-ref\"",
-        count: 11,
+        count: 3,
         callers: &[],
-        justification: "(1)-(2) savepoint creates, a checkout's and a \
-            branch's moved as a ref; (A)-(C) savepoint drops: every one \
-            under a key, a checkout's, one branch's. All five write or delete \
-            only under refs/rwv/pre-op/<key>/ (relocated from sync.rs). (3) create_unpopulated_submodule(): \
+        justification: "(3) create_unpopulated_submodule(): \
             detaches HEAD, with --no-deref, in a submodule repository the \
             same call cloned an instant before and that nothing else has \
-            seen; its branches are left as the clone made them. None of \
-            (1)-(3) or (A)-(C) \
-            touch user refs. (4) delete_branch: `update-ref -d <ref> \
-            <tip>`, where the old value is a compare-and-swap, so a branch \
-            that moved since the proof was made is left. Reachable only \
-            through Vcs::delete_branch, whose single parameter is a \
-            DestroyProof (R3): an opaque struct over a private enum whose \
-            constructors RUN the check they certify, landed (the tip is an \
-            ancestor of a branch that outlives it) or backed_up (the tip \
-            was kept as a backup first, under DiscardUnlandedConsent, \
-            minted only from --discard-unlanded). The proof names the \
-            store, so it cannot authorize a delete in a different refdb. \
-            It refuses a branch checked out in any worktree before it \
-            deletes. (5) the same command spelled in the argument list of \
-            the error that refusal returns; it is not a call. (6) the same command \
-            spelled in the argument list of the error advance_branch_ref \
-            returns when the move is not a fast-forward; it is not a call. \
+            seen; its branches are left as the clone made them; it touches \
+            no user ref. \
             (7) record_checkout_at_head: a HEAD reflog entry at the HEAD the \
             refresh read, by a compare-and-swap whose old and new values are \
             both that commit, so it moves no ref; a branch moved since makes \
@@ -610,10 +593,10 @@ const ALLOWLIST: &[Allowed] = &[
         justification: "(1) write_backup_ref: creates \
             refs/rwv/backup/<branch>/<id> where no ref of that name exists \
             (or one already holds the same tip), so it adds a ref and moves \
-            or removes none. Its only entry is Vcs::write_backup, reached \
-            from Vcs::create_backup, the sole producer of a BackupWitness. \
-            (2) drop_backup_ref: deletes one ref under refs/rwv/backup/, \
-            the name having come from a listing of that namespace; the \
+            or removes none. Its only entry is StoreOps::keep, the sole \
+            producer of a BackupWitness. \
+            (2) drop_backup_ref: deletes one ref under refs/rwv/backup/ \
+            only while it holds the tip the listing read; the \
             caller's pin rule runs first, and the operator names the \
             repo (`rwv backup drop <repo>`) or runs `rwv backup prune`, \
             which drops only backups a branch already reaches in full. \
@@ -647,11 +630,38 @@ const ALLOWLIST: &[Allowed] = &[
             update_branch_ref: moves a local branch from the tip the caller \
             read to a new one by a compare-and-swap naming the expected old \
             value, so a branch another verb moved meanwhile is never \
-            overwritten. Its callers are advance_branch_ref (refuses what is \
-            not a fast-forward), reset_branch_ref (needs a BackupWitness for \
-            the tip being left, checked against the repo and the tip) and \
-            restore_branch_ref (puts back, for abort, a branch only where \
-            it still sits at the tip the operation wrote).",
+            overwritten. Its caller is restore_branch_ref (puts back, for \
+            abort, a branch only where it still sits at the tip the \
+            operation wrote).",
+    },
+    Allowed {
+        file: "git/store_view.rs",
+        pattern: "\"update-ref\"",
+        count: 6,
+        callers: &[],
+        justification: "(1) move_branch: moves a local branch by a \
+            compare-and-swap naming the tip the caller planned against (the \
+            empty value for a birth, so a branch that exists is never \
+            overwritten). A move off a tip needs its warrant first: a \
+            fast-forward checked by ancestry, or a BackupWitness of exactly \
+            that tip in this store; and it refuses a branch any checkout \
+            holds. (2) the same command spelled in the argument list of the \
+            error those refusals return; it is not a call. (3) \
+            file_savepoints: one `update-ref --stdin` transaction that \
+            writes only under refs/rwv/pre-op/<key>/, deleting the \
+            checkout's earlier savepoint at the tip it was read at and \
+            verifying each branch it files at the tip the caller read, so \
+            it files all or none. (4) drop_savepoints: one transaction \
+            deleting refs under refs/rwv/pre-op/<key>/, each at the tip it \
+            was read at; KeepUnreached keeps each tip no branch reaches as \
+            a backup first. (5) delete_local: `update-ref -d <ref> <tip>` \
+            for BranchMove::Gone, a compare-and-swap at the tip a \
+            DestroyProof names (R3: an opaque struct over a private enum \
+            whose constructors RUN the check they certify, landed or \
+            backed_up under DiscardUnlandedConsent). It refuses a proof \
+            about a remote or another store, and a branch checked out in \
+            any worktree. (6) the same command spelled in the argument list \
+            of the error those refusals return; it is not a call.",
     },
     Allowed {
         file: "check.rs",

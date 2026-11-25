@@ -6,6 +6,7 @@ use crate::diagnosis::{Judged, Report, State};
 use crate::lock::{self, CommitMessage};
 use crate::manifest::{LockFile, Project, RepoPath};
 use crate::refusal::RefusalKind;
+use crate::vcs::ReadStore;
 use crate::vcs::{vcs_for, HeadAttachment};
 use crate::workspace::{project_dir, WorkspaceContext};
 use anyhow::Context;
@@ -206,11 +207,8 @@ fn resolve_pin_target(
     let Some(remote) = vcs.project_url_remote(dir)? else {
         return Ok(None);
     };
-    match vcs.resolve_branch_on_remote(dir, &remote, &tracking.on_remote()) {
-        Ok(at) => Ok(Some(at)),
-        Err(crate::vcs::VcsError::RevisionNotFound { .. }) => Ok(None),
-        Err(e) => Err(e.into()),
-    }
+    let branch = crate::vcs::RawRefName::new(tracking.on_remote().branch());
+    Ok(vcs.store_view(dir)?.on_remote(&remote, &branch))
 }
 
 fn report_lines(lines: Vec<Judged>) {

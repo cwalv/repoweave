@@ -15,6 +15,7 @@ use crate::op_state::{CreatedRef, LeftBehind, Moves};
 use crate::records::{BranchName, Mode, Record, Store};
 use crate::refusal::RefusalKind;
 use crate::set_history::Integration;
+use crate::vcs::ReadStore;
 use crate::vcs::{
     project_vcs, vcs_for, CommitId, CommitSummary, DestroyProof, HeadAttachment, Range, RawRefName,
     ResolvedRevisionId, Site, Vcs, VcsError,
@@ -567,18 +568,25 @@ fn judge_unrelated_target(
     }
     let target_ref = RawRefName::new(target.as_str());
     let published: Vec<_> = vcs
-        .remote_copies(dir, &target_ref)?
+        .store_view(dir)
+        .map(|view| view.copies_of(&target_ref))?
         .into_iter()
         .filter(|copy| holding.contains(&copy.remote))
         .collect();
-    let local = vcs.resolve_local_branch_tip(dir, &target_ref)?;
+    let local = vcs
+        .store_view(dir)
+        .map(|view| view.resolved_tip(&target_ref))?;
     let same_branch_there = match &local {
         None => true,
-        Some(_) => match vcs.upstream_of(dir, &target_ref)? {
+        Some(_) => match vcs
+            .store_view(dir)
+            .map(|view| view.takes_in_from(&target_ref).cloned())?
+        {
             Some(up) if up.branch.as_str() != target.as_str() => false,
             Some(up) if holding.contains(&up.remote) => true,
             _ => vcs
-                .push_target_of(dir, &target_ref, None)?
+                .store_view(dir)
+                .map(|view| view.push_target(&target_ref, None))?
                 .is_some_and(|remote| holding.contains(&remote)),
         },
     };
@@ -622,7 +630,8 @@ fn target_checkout(
     let vcs = vcs.as_ref();
     let own = crate::path_spelling::CanonicalPath::of(dir);
     let checkouts: Vec<PathBuf> = vcs
-        .checkouts_of_branch(dir, &RawRefName::new(target.as_str()))?
+        .store_view(dir)
+        .map(|view| view.holders(&RawRefName::new(target.as_str())))?
         .into_iter()
         .filter(|c| crate::path_spelling::CanonicalPath::of(c) != own)
         .collect();
@@ -1583,7 +1592,10 @@ fn rebind_candidates(
         if name == landing.target.as_str() {
             continue;
         }
-        let Ok(Some(at)) = vcs.resolve_local_branch_tip(dir, &RawRefName::new(name.clone())) else {
+        let Ok(Some(at)) = vcs
+            .store_view(dir)
+            .map(|view| view.resolved_tip(&RawRefName::new(name.clone())))
+        else {
             continue;
         };
         let Some(theirs) = manifest_at(vcs, dir, at.id()) else {
@@ -2366,7 +2378,7 @@ fn judge_unheld_receiving(
     report: &mut Report,
 ) -> anyhow::Result<Option<Moves>> {
     let Member { dir, vcs, .. } = *member;
-    let holding = vcs.checkouts_of_branch(dir, receiving)?;
+    let holding = vcs.store_view(dir).map(|view| view.holders(receiving))?;
     if holding.is_empty() {
         return Ok(Some(Moves::AsRef { create: false }));
     }
@@ -2459,7 +2471,8 @@ fn judge_receiving_checkout(
     }
     let own = crate::path_spelling::CanonicalPath::of(&there);
     let elsewhere: Vec<PathBuf> = vcs
-        .checkouts_of_branch(&there, receiving)?
+        .store_view(&there)
+        .map(|view| view.holders(receiving))?
         .into_iter()
         .filter(|c| crate::path_spelling::CanonicalPath::of(c) != own)
         .collect();
@@ -2575,10 +2588,12 @@ fn undo_one(
     how: Undo<'_>,
 ) -> Result<(), String> {
     let tip = vcs
-        .resolve_local_branch_tip(dir, branch)
+        .store_view(dir)
+        .map(|view| view.resolved_tip(branch))
         .map_err(|e| format!("{e:#}"))?;
     let held: Vec<PathBuf> = vcs
-        .checkouts_of_branch(dir, branch)
+        .store_view(dir)
+        .map(|view| view.holders(branch))
         .map_err(|e| format!("{e:#}"))?
         .into_iter()
         .filter(|held| {
@@ -2618,7 +2633,8 @@ fn undo_one(
         return reached_once_restored(vcs, dir, branch, at, restored);
     }
     let others: Vec<ResolvedRevisionId> = vcs
-        .branch_tips(dir)
+        .store_view(dir)
+        .map(|view| view.branch_tips())
         .map_err(|e| format!("{e:#}"))?
         .into_iter()
         .filter(|other| other.label != branch.as_str())
@@ -2627,7 +2643,9 @@ fn undo_one(
     let proof = DestroyProof::landed(vcs, dir, Site::Local, branch, &others)
         .map_err(|e: VcsError| format!("{e:#}"))?
         .ok_or_else(|| "no other branch reaches it".to_owned())?;
-    vcs.delete_branch(proof).map_err(|e| format!("{e:#}"))
+    crate::vcs::destroy(vcs, proof)
+        .map(drop)
+        .map_err(|e| format!("{e:#}"))
 }
 
 fn reached_once_restored(
@@ -2639,19 +2657,23 @@ fn reached_once_restored(
 ) -> Result<(), String> {
     let moved = |other: &RawRefName| {
         restored.branches.contains(other)
-            || vcs.checkouts_of_branch(dir, other).is_ok_and(|held| {
-                held.iter().any(|held| {
-                    let held = crate::path_spelling::CanonicalPath::of(held);
-                    restored
-                        .checkouts
-                        .iter()
-                        .any(|dir| crate::path_spelling::CanonicalPath::of(dir) == held)
+            || vcs
+                .store_view(dir)
+                .map(|view| view.holders(other))
+                .is_ok_and(|held| {
+                    held.iter().any(|held| {
+                        let held = crate::path_spelling::CanonicalPath::of(held);
+                        restored
+                            .checkouts
+                            .iter()
+                            .any(|dir| crate::path_spelling::CanonicalPath::of(dir) == held)
+                    })
                 })
-            })
     };
     let at = ResolvedRevisionId::from(at.clone());
     let reached = vcs
-        .branch_tips(dir)
+        .store_view(dir)
+        .map(|view| view.branch_tips())
         .map_err(|e| format!("{e:#}"))?
         .into_iter()
         .filter(|other| other.label != branch.as_str())

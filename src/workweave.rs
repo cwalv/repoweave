@@ -42,6 +42,7 @@ use crate::path_spelling::{resolve, CanonicalPath};
 use crate::refusal::RefusalKind;
 use crate::share::{FilePlacement, FilePrimitives, Filesystem};
 use crate::symlink::LinkTarget;
+use crate::vcs::ReadStore;
 use crate::vcs::{
     project_vcs, vcs_for, DestroyProof, EphemeralRefName, FoundBranch, RawRefName, RefOrigin,
     RegistrationPrune, ResolvedRevisionId, Site, Vcs, VcsError,
@@ -770,7 +771,7 @@ impl CreateRollbackGuard {
                 std::slice::from_ref(found.start()),
             ) {
                 Ok(Some(proof)) => {
-                    if let Err(e) = vcs.delete_branch(proof) {
+                    if let Err(e) = crate::vcs::destroy(vcs, proof).map(drop) {
                         eprintln!(
                             "rwv workweave rollback: warning: could not delete ephemeral \
                              branch {found} in {}: {e:#}",
@@ -783,7 +784,10 @@ impl CreateRollbackGuard {
                         ));
                     }
                 }
-                Ok(None) => match vcs.resolve_local_branch_tip(&store, found.name()) {
+                Ok(None) => match vcs
+                    .store_view(&store)
+                    .map(|view| view.resolved_tip(found.name()))
+                {
                     Ok(None) => {}
                     _ => failures.push(format!(
                         "branch {found} in {repo} holds commits past the revision rwv created \
@@ -1222,7 +1226,7 @@ pub(crate) fn materialize_member(
     let store = store_behind(vcs, &canonical);
     let raw = branch.to_raw();
     let surviving = match policy {
-        BranchPolicy::Restore => vcs.resolve_local_branch_tip(&store, &raw)?,
+        BranchPolicy::Restore => vcs.store_view(&store).map(|view| view.resolved_tip(&raw))?,
         BranchPolicy::Fresh => None,
     };
     let (at, relink) = match surviving {
@@ -1314,7 +1318,7 @@ fn release_branch_the_clone_reaches(
         &branch,
         std::slice::from_ref(start),
     )? {
-        vcs.delete_branch(proof)?;
+        crate::vcs::destroy(vcs, proof).map(drop)?;
     }
     Ok(())
 }
@@ -1451,7 +1455,8 @@ fn refuse_unless_replaceable(
 
     let own = CanonicalPath::of(standalone);
     let dependents: Vec<String> = vcs
-        .list_worktrees(standalone)?
+        .store_view(standalone)
+        .map(|view| view.checkout_dirs())?
         .into_iter()
         .filter(|wt| CanonicalPath::of(wt) != own)
         .map(|wt| wt.display().to_string())
@@ -1569,8 +1574,9 @@ pub(crate) fn birth_ephemeral_worktree(
     // migration error naming a command rather than as `fatal: cannot lock
     // ref`. git cannot hold both `refs/heads/p--ww` and `refs/heads/p--ww/x`,
     // so any pre-flat-name branch in this namespace blocks the flat one.
-    let occupied: Vec<RawRefName> = vcs
-        .list_branch_names_with_prefix(&store, raw.as_str())?
+    let view = vcs.store_view(&store)?;
+    let occupied: Vec<RawRefName> = view
+        .names_starting(raw.as_str())
         .into_iter()
         .filter(|b| is_this_workweaves_namespace(b, ephemeral) && b != &raw)
         .collect();
@@ -1596,7 +1602,7 @@ pub(crate) fn birth_ephemeral_worktree(
     }
 
     if policy == BranchPolicy::Fresh {
-        if let Some(tip) = vcs.resolve_local_branch_tip(&store, &raw)? {
+        if let Some(tip) = view.resolved_tip(&raw) {
             if tip != start {
                 return Err(crate::diagnosis::State::NameExists
                     .of(store.display())
@@ -3302,7 +3308,7 @@ pub(crate) fn resolved_worktree_parent(
     match vcs
         .open(checkout)
         .ok()
-        .and_then(|c| c.store().home().ok().flatten().map(CanonicalPath::of))
+        .and_then(|c| c.store().view().ok()?.home().map(CanonicalPath::of))
     {
         Some(p) => p,
         None => CanonicalPath::of(fallback),
@@ -3345,7 +3351,7 @@ fn refuse_if_checkouts_host_foreign_worktrees(
         let canonical = match vcs
             .open(checkout)
             .ok()
-            .and_then(|c| c.store().home().ok().flatten().map(CanonicalPath::of))
+            .and_then(|c| c.store().view().ok()?.home().map(CanonicalPath::of))
         {
             Some(p) => p,
             None => return, // not a repo; nothing to host
@@ -3359,7 +3365,7 @@ fn refuse_if_checkouts_host_foreign_worktrees(
         // checkout IS the canonical store. Enumerate every worktree this
         // store knows about and flag any whose path is NOT under our
         // workweave_dir (foreign — would be orphaned by delete).
-        let worktrees = match vcs.list_worktrees(checkout) {
+        let worktrees = match vcs.store_view(checkout).map(|view| view.checkout_dirs()) {
             Ok(ws) => ws,
             Err(_) => return,
         };
@@ -3385,7 +3391,10 @@ fn refuse_if_checkouts_host_foreign_worktrees(
             hazards.push(lines.join("\n"));
             return;
         }
-        let holding = match vcs.list_local_branch_names(checkout) {
+        let holding = match vcs
+            .store_view(checkout)
+            .map(|view| view.branches.keys().cloned().collect::<Vec<_>>())
+        {
             Ok(branches) => branches
                 .iter()
                 .filter_map(|branch| match vcs.unpushed_commits(checkout, branch) {
@@ -3578,12 +3587,15 @@ fn retire_lineage_branch(
     match DestroyProof::landed(vcs, store, Site::Local, &raw, baseline_tips) {
         Ok(Some(proof)) => {
             let why = proof.describe();
-            if let Err(e) = vcs.delete_branch(proof) {
+            if let Err(e) = crate::vcs::destroy(vcs, proof).map(drop) {
                 eprintln!("{say}warning: {label}: could not delete branch {raw} ({why}): {e:#}");
             }
         }
         Ok(None) => {
-            if matches!(vcs.resolve_local_branch_tip(store, &raw), Ok(Some(_))) {
+            if matches!(
+                vcs.store_view(store).map(|view| view.resolved_tip(&raw)),
+                Ok(Some(_))
+            ) {
                 eprintln!(
                     "{say}left: {label}: branch {raw} holds commits no baseline contains; \
                      left in place"
@@ -3705,7 +3717,7 @@ pub(crate) fn prune_registrations_under(
     dir: &Path,
 ) -> Result<(), VcsError> {
     let dir = CanonicalPath::of(dir);
-    for registered in vcs.list_stale_worktree_registrations(repo)? {
+    for registered in vcs.store_view(repo).map(|view| view.gone_checkouts())? {
         if dir.contains(&CanonicalPath::of(&registered)) {
             vcs.prune_stale_worktree_registration(repo, &registered)?;
         }
@@ -4678,7 +4690,8 @@ pub fn linked_workspace_roots(ws_root: &Path, project: &ProjectName) -> Vec<Path
     let primary = CanonicalPath::of(ws_root);
     let depth = project_rel_dir(project).components().count();
     project_vcs()
-        .list_worktrees(&project_dir(ws_root, project))
+        .store_view(&project_dir(ws_root, project))
+        .map(|view| view.checkout_dirs())
         .unwrap_or_default()
         .iter()
         .filter_map(|checkout| checkout.ancestors().nth(depth))
@@ -5012,7 +5025,8 @@ mod tests {
 
         assert!(
             git_vcs()
-                .resolve_local_branch_tip(&store, &name.to_raw())
+                .store_view(&store)
+                .map(|view| view.resolved_tip(&name.to_raw()))
                 .unwrap()
                 .is_none(),
             "an authored ref must be destroyed on rollback"
@@ -5311,11 +5325,7 @@ mod tests {
 
         assert_eq!(
             fake.calls(),
-            vec![
-                VcsCall::ListBranchNamesWithPrefix,
-                VcsCall::ResolveLocalBranchTip,
-                VcsCall::MaterializeWorktreeOnRef,
-            ],
+            vec![VcsCall::ReadStore, VcsCall::MaterializeWorktreeOnRef],
             "no destroy and no refusal: classification ran first and found the name free"
         );
         assert!(
@@ -5350,10 +5360,7 @@ mod tests {
         assert_eq!(report.len(), 1, "{err:#}");
         assert_eq!(
             fake.calls(),
-            vec![
-                VcsCall::ListBranchNamesWithPrefix,
-                VcsCall::ResolveLocalBranchTip,
-            ],
+            vec![VcsCall::ReadStore],
             "the refusal must land before anything is written"
         );
         assert_eq!(
@@ -5414,7 +5421,9 @@ mod tests {
             "restoring never deletes the branch"
         );
         assert_eq!(
-            fake.resolve_local_branch_tip(&store, &raw).unwrap(),
+            fake.store_view(&store)
+                .map(|view| view.resolved_tip(&raw))
+                .unwrap(),
             Some(fake_rev('c'))
         );
     }

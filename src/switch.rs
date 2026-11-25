@@ -2,6 +2,7 @@
 //! judge every repo they would move before anything moves, write the branch's
 //! record, put the project repo on the branch, and align the members.
 
+use crate::vcs::ReadStore;
 use std::path::{Path, PathBuf};
 
 use crate::add_remove::find_project;
@@ -282,7 +283,7 @@ fn remote_copy(
     dir: &Path,
     branch: &RawRefName,
 ) -> anyhow::Result<Option<RemoteTip>> {
-    let copies = vcs.remote_copies(dir, branch)?;
+    let copies = vcs.store_view(dir).map(|view| view.copies_of(branch))?;
     Ok(match copies.as_slice() {
         [] => None,
         [only] => Some(only.clone()),
@@ -802,7 +803,7 @@ pub(crate) fn judge_opening(
     let branch = parse(text)?;
     let raw = RawRefName::new(branch.as_str());
 
-    let local = vcs.resolve_local_branch_tip(dir, &raw)?;
+    let local = vcs.store_view(dir).map(|view| view.resolved_tip(&raw))?;
     let copy = if local.is_none() {
         remote_copy(vcs, dir, &raw)?
     } else {
@@ -845,9 +846,10 @@ pub(crate) fn judge_opening(
             _ => None,
         };
         let holding = vcs
-            .checkouts_of_branch(dir, &raw)?
+            .store_view(dir)
+            .map(|view| view.holders(&raw))?
             .into_iter()
-            .chain(vcs.gone_checkouts_of_branch(dir, &raw)?);
+            .chain(vcs.store_view(dir).map(|view| view.gone_holders(&raw))?);
         for checkout in holding {
             if Some(crate::path_spelling::CanonicalPath::of(&checkout)) != here {
                 report.add(crate::sync::judge_checkout(
@@ -881,10 +883,10 @@ pub(crate) fn localize_opened(vcs: &dyn Vcs, dir: &Path, opening: &Opening) -> a
         .copy
         .clone()
         .expect("a branch found nowhere refused before");
-    vcs.create_branch(
-        dir,
+    crate::vcs::create_branch(
+        &vcs.open_store(dir)?,
         &opening.raw,
-        &copy.tip,
+        copy.tip.id(),
         Some(&Upstream {
             remote: copy.remote,
             branch: opening.raw.clone(),
@@ -996,12 +998,14 @@ fn no_branch_here(
             continue;
         }
         let local = member_vcs
-            .resolve_local_branch_tip(&member_dir, &raw)
+            .store_view(&member_dir)
+            .map(|view| view.resolved_tip(&raw))
             .ok()
             .flatten()
             .is_some();
         let copy = member_vcs
-            .remote_copies(&member_dir, &raw)
+            .store_view(&member_dir)
+            .map(|view| view.copies_of(&raw))
             .ok()
             .and_then(|copies| copies.into_iter().next());
         if local || copy.is_some() {

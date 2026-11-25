@@ -16,7 +16,7 @@ fn the_harness_can_push_in_each_mode() {
         use repoweave::parallel::OutputMode;
         use repoweave::push::{run_push, PushMode, PushRequest};
         use repoweave::selector::RepoFilter;
-        use repoweave::vcs::{PublishRef, RemoteHandle, Replace, Vcs};
+        use repoweave::vcs::{Publish, PublishRef, RemoteHandle, Replace, Vcs};
         use repoweave::workspace::WorkspaceContext;
         use std::path::Path;
         pub fn push(ctx: &WorkspaceContext, filter: &RepoFilter) {
@@ -36,7 +36,13 @@ fn the_harness_can_push_in_each_mode() {
             }
         }
         pub fn push_one(vcs: &dyn Vcs, repo: &Path, to: &RemoteHandle, r: &PublishRef) {
-            let _ = vcs.push_ref(repo, to, r, &Replace::FastForwardOnly);
+            let _ = vcs.open_store(repo).map(|store| {
+                store.push(Publish::Tip {
+                    remote: to.clone(),
+                    r: r.clone(),
+                    replace: Replace::FastForwardOnly,
+                })
+            });
         }
         "#,
     );
@@ -60,15 +66,18 @@ fn run_push_does_not_take_dry_run_and_overwrite_bools() {
 }
 
 #[test]
-fn push_ref_does_not_take_a_bool_for_replacing_the_remote() {
+fn a_push_does_not_take_a_bool_for_replacing_the_remote() {
     assert_fails_with(
         "E0308",
         "replacing the remote takes a Replace, not true",
         r#"
-        use repoweave::vcs::{PublishRef, RemoteHandle, Vcs};
-        use std::path::Path;
-        pub fn push_one(vcs: &dyn Vcs, repo: &Path, to: &RemoteHandle, r: &PublishRef) {
-            let _ = vcs.push_ref(repo, to, r, &true);
+        use repoweave::vcs::{Publish, PublishRef, RemoteHandle, Store};
+        pub fn push_one(store: &Store, to: &RemoteHandle, r: &PublishRef) {
+            let _ = store.push(Publish::Tip {
+                remote: to.clone(),
+                r: r.clone(),
+                replace: true,
+            });
         }
         "#,
     );

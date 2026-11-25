@@ -5,10 +5,10 @@
 //! there is one, so backing up the same tip twice names one ref. A tip whose
 //! abbreviation another commit already holds takes a longer one.
 
-use super::{git_command, Argv, GitVcs, RwvRef, Scratch, LOCAL_BRANCH_NAMESPACE};
+use super::{git_command, Argv, GitVcs, RwvRef, Scratch};
 use crate::vcs::{
-    Backup, BackupMark, BackupName, BackupSource, BranchTip, CommitId, CommitSummary, HeldAlone,
-    HeldKind, ListedBackup, RemoteTracking, ResolvedRevisionId, VcsError,
+    Backup, BackupMark, BackupName, BackupSource, CommitId, CommitSummary, HeldAlone, HeldKind,
+    RemoteTracking, ResolvedRevisionId, VcsError,
 };
 use std::collections::HashSet;
 use std::path::Path;
@@ -164,43 +164,19 @@ impl GitVcs {
         ))
     }
 
-    pub(super) fn backups(
-        repo: &Path,
-        remote_tracking: RemoteTracking,
-    ) -> Result<Vec<ListedBackup>, VcsError> {
-        let repo = Self::work_dir_for_store(repo);
-        let prefix = RwvRef::Backup.prefix();
-        let out = Self::run_trimmed(
-            ["for-each-ref", "--format=%(objectname) %(refname)", &prefix],
-            &repo,
-        )?;
-        let mut listed = Vec::new();
-        for line in out.lines().map(str::trim).filter(|l| !l.is_empty()) {
-            let (oid, refname) = line
-                .split_once(' ')
-                .ok_or_else(|| failed(&["for-each-ref"], &repo, format!("unreadable: {line}")))?;
-            let tip = ResolvedRevisionId::from_rev_parse_output(oid).ok_or_else(|| {
-                failed(&["for-each-ref"], &repo, format!("not a commit id: {oid}"))
-            })?;
-            let name = refname.strip_prefix(&prefix).unwrap_or(refname);
-            let (component, id) = name.rsplit_once('/').unwrap_or(("", name));
-            let source = if component == DETACHED_HEAD {
-                BackupSource::DetachedHead
-            } else {
-                BackupSource::Branch(crate::vcs::RawRefName::new(component))
-            };
-            let held = Self::commits_reached_by_no_branch(&repo, &tip, remote_tracking)?;
-            listed.push(ListedBackup {
-                backup: Backup {
-                    name: BackupName::new(name),
-                    tip,
-                    mark: mark_of(id),
-                    source,
-                },
-                held,
-            });
+    pub(super) fn backup_named(name: &str, tip: CommitId) -> Backup {
+        let (component, id) = name.rsplit_once('/').unwrap_or(("", name));
+        let source = if component == DETACHED_HEAD {
+            BackupSource::DetachedHead
+        } else {
+            BackupSource::Branch(crate::vcs::RawRefName::new(component))
+        };
+        Backup {
+            name: BackupName::new(name),
+            tip: tip.into(),
+            mark: mark_of(id),
+            source,
         }
-        Ok(listed)
     }
 
     pub(super) fn commits_reached_by_no_branch(
@@ -418,9 +394,18 @@ impl GitVcs {
         )
     }
 
-    pub(super) fn drop_backup_ref(repo: &Path, name: &BackupName) -> Result<(), VcsError> {
+    pub(super) fn drop_backup_ref(repo: &Path, backup: &Backup) -> Result<(), VcsError> {
         let repo = Self::work_dir_for_store(repo);
-        Self::run(["update-ref", "-d", &backup_ref(name)], &repo).map(|_| ())
+        Self::run(
+            [
+                "update-ref",
+                "-d",
+                &backup_ref(&backup.name),
+                backup.tip.id().as_str(),
+            ],
+            &repo,
+        )
+        .map(|_| ())
     }
 
     pub(super) fn snapshot_working_tree(
@@ -518,45 +503,6 @@ impl GitVcs {
         let commit = Self::run_trimmed(["commit-tree", &tree, "-m", EDITS_MESSAGE], repo)?;
         Ok(ResolvedRevisionId::from_rev_parse_output(&commit))
     }
-
-    pub(super) fn branch_tip_listing(repo: &Path) -> Result<Vec<BranchTip>, VcsError> {
-        let repo = Self::work_dir_for_store(repo);
-        let out = Self::run_trimmed(
-            [
-                "for-each-ref",
-                "--format=%(objectname) %(symref) %(refname)",
-                LOCAL_BRANCH_NAMESPACE,
-                REMOTE_TRACKING_ROOT,
-            ],
-            &repo,
-        )?;
-        let remotes = Self::remote_names(&repo)?;
-        let mut tips = Vec::new();
-        for line in out.lines().map(str::trim).filter(|l| !l.is_empty()) {
-            let mut parts = line.splitn(3, ' ');
-            let (Some(oid), Some(symref), Some(refname)) =
-                (parts.next(), parts.next(), parts.next())
-            else {
-                return Err(failed(
-                    &["for-each-ref"],
-                    &repo,
-                    format!("unreadable: {line}"),
-                ));
-            };
-            if !symref.is_empty() {
-                continue;
-            }
-            let branch = Self::branch_ref_of(refname, &remotes);
-            let tip = ResolvedRevisionId::from_rev_parse_output(oid)
-                .ok_or_else(|| failed(&["for-each-ref"], &repo, format!("not a commit: {oid}")))?;
-            tips.push(BranchTip {
-                label: branch.to_string(),
-                branch,
-                tip,
-            });
-        }
-        Ok(tips)
-    }
 }
 
 #[cfg(test)]
@@ -564,6 +510,7 @@ mod tests {
     use super::*;
     use crate::op_state::SavepointKey;
     use crate::vcs::{Attribution, Vcs, VerifiedRestoreOutcome};
+    use crate::vcs::{ListedBackup, ReadStore};
 
     fn git(dir: &Path, args: &[&str]) -> String {
         let out = git_command()
@@ -608,7 +555,7 @@ mod tests {
     }
 
     fn listed(p: &Path) -> Vec<ListedBackup> {
-        GitVcs.list_backups(p, RemoteTracking::Counted).unwrap()
+        GitVcs.listed_backups(p, RemoteTracking::Counted).unwrap()
     }
 
     #[test]
@@ -633,7 +580,9 @@ mod tests {
         let p = repo();
         let tip = commit(p.path(), "work");
         let made = GitVcs
-            .create_backup(p.path(), &feature("feature/x"), &tip, None)
+            .open_store(p.path())
+            .and_then(|store| store.keep(&feature("feature/x"), &tip.id(), None))
+            .map(|(kept, _)| kept)
             .unwrap();
 
         let short = &tip.id().as_str()[..ID_WIDTH];
@@ -653,12 +602,8 @@ mod tests {
     fn backing_up_the_same_tip_twice_names_one_backup() {
         let p = repo();
         let tip = commit(p.path(), "work");
-        let a = GitVcs
-            .write_backup(p.path(), &feature("b"), &tip, None)
-            .unwrap();
-        let b = GitVcs
-            .write_backup(p.path(), &feature("b"), &tip, None)
-            .unwrap();
+        let a = GitVcs::write_backup_ref(p.path(), &feature("b"), &tip, None).unwrap();
+        let b = GitVcs::write_backup_ref(p.path(), &feature("b"), &tip, None).unwrap();
 
         assert_eq!(a, b);
         assert_eq!(listed(p.path()).len(), 1);
@@ -670,9 +615,7 @@ mod tests {
         let tip = commit(p.path(), "work");
         let every = [None, Some(BackupMark::Rebased)];
         for mark in every {
-            GitVcs
-                .write_backup(p.path(), &feature("b"), &tip, mark)
-                .unwrap();
+            GitVcs::write_backup_ref(p.path(), &feature("b"), &tip, mark).unwrap();
         }
 
         let marks: Vec<Option<BackupMark>> = listed(p.path())
@@ -700,9 +643,7 @@ mod tests {
         let squatter = format!("refs/rwv/backup/b/{}", &second.id().as_str()[..ID_WIDTH]);
         git(p.path(), &["update-ref", &squatter, first.id().as_str()]);
 
-        let made = GitVcs
-            .write_backup(p.path(), &feature("b"), &second, None)
-            .unwrap();
+        let made = GitVcs::write_backup_ref(p.path(), &feature("b"), &second, None).unwrap();
 
         assert_eq!(
             made.name.as_str(),
@@ -720,9 +661,7 @@ mod tests {
         let p = repo();
         git(p.path(), &["checkout", "-b", "feature"]);
         let work = commit(p.path(), "work");
-        GitVcs
-            .write_backup(p.path(), &feature("feature"), &work, None)
-            .unwrap();
+        GitVcs::write_backup_ref(p.path(), &feature("feature"), &work, None).unwrap();
 
         let still_on_a_branch = listed(p.path());
         assert!(
@@ -760,15 +699,13 @@ mod tests {
         git(&c, &["config", "user.name", "T"]);
         let tip = head(&c);
         let detached = crate::vcs::RawRefName::new("detached");
-        GitVcs
-            .write_backup(&c, &BackupSource::Branch(detached), &tip, None)
-            .unwrap();
+        GitVcs::write_backup_ref(&c, &BackupSource::Branch(detached), &tip, None).unwrap();
         git(&c, &["checkout", "-q", "--detach"]);
         git(&c, &["branch", "-D", "main"]);
 
-        assert!(GitVcs.list_backups(&c, RemoteTracking::Counted).unwrap()[0].redundant());
+        assert!(GitVcs.listed_backups(&c, RemoteTracking::Counted).unwrap()[0].redundant());
         assert!(
-            !GitVcs.list_backups(&c, RemoteTracking::Ignored).unwrap()[0].redundant(),
+            !GitVcs.listed_backups(&c, RemoteTracking::Ignored).unwrap()[0].redundant(),
             "origin/main is not known to be current, so it vouches for nothing"
         );
     }
@@ -852,14 +789,10 @@ mod tests {
         let p = repo();
         let one = commit(p.path(), "one");
         let two = commit(p.path(), "two");
-        let a = GitVcs
-            .write_backup(p.path(), &feature("b"), &one, None)
-            .unwrap();
-        let b = GitVcs
-            .write_backup(p.path(), &feature("b"), &two, None)
-            .unwrap();
+        let a = GitVcs::write_backup_ref(p.path(), &feature("b"), &one, None).unwrap();
+        let b = GitVcs::write_backup_ref(p.path(), &feature("b"), &two, None).unwrap();
 
-        GitVcs.drop_backup(p.path(), &a.name).unwrap();
+        GitVcs::drop_backup_ref(p.path(), &a).unwrap();
 
         assert_eq!(
             listed(p.path())
@@ -882,9 +815,9 @@ mod tests {
         );
         let c = clone.path().join("c");
 
-        let mut labels: Vec<String> = GitVcs
-            .branch_tips(&c)
+        let mut labels: Vec<String> = GitVcs::store_view(&c)
             .unwrap()
+            .branch_tips()
             .into_iter()
             .map(|t| t.label)
             .collect();
@@ -912,9 +845,9 @@ mod tests {
 
         assert_eq!(unconfirmed.len(), 1);
         assert_eq!(unconfirmed[0].remote, "lost");
-        let labels: Vec<String> = GitVcs
-            .branch_tips(&c)
+        let labels: Vec<String> = GitVcs::store_view(&c)
             .unwrap()
+            .branch_tips()
             .into_iter()
             .map(|t| t.label)
             .collect();
@@ -932,7 +865,7 @@ mod tests {
     ) {
         let p = repo();
         let key = SavepointKey::Op("1779769917405921588".parse().unwrap());
-        let savepoint = GitVcs.create_savepoint(p.path(), &key).unwrap();
+        let savepoint = GitVcs::file_checkout_savepoint(p.path(), &key).unwrap();
         let foreign = commit(p.path(), "foreign");
         (p, key, savepoint, foreign)
     }

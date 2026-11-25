@@ -4,8 +4,7 @@
 
 use super::{git_command, remote_tracking, Absent, Argv, GitVcs, Scratch, LOCAL_BRANCH_NAMESPACE};
 use crate::vcs::{
-    CommitId, FileChange, NamedBranch, RecordsAdvance, RecordsPublish, RecordsSite, RemoteHandle,
-    VcsError,
+    CommitId, FileChange, RecordsAdvance, RecordsPublish, RecordsSite, RemoteHandle, VcsError,
 };
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -14,7 +13,6 @@ use std::process::Stdio;
 
 pub(super) const RECORDS_BRANCH: &str = "rwv-records";
 
-const REMOTE_TRACKING_ROOT: &str = "refs/remotes/";
 pub(super) const FALLBACK_IDENTITY: [(&str, &str); 4] = [
     ("GIT_AUTHOR_NAME", "rwv"),
     ("GIT_AUTHOR_EMAIL", "rwv@localhost"),
@@ -396,51 +394,5 @@ impl GitVcs {
             }
         }
         Ok(targets)
-    }
-
-    pub(super) fn every_branch(repo: &Path) -> Result<Vec<NamedBranch>, VcsError> {
-        let mut by_name: BTreeMap<String, NamedBranch> = BTreeMap::new();
-        let mut note = |name: &str, oid: &str, local: bool| -> Result<(), VcsError> {
-            if name == "HEAD" {
-                return Ok(());
-            }
-            let tip = commit_id(oid, &["for-each-ref"], repo)?;
-            match by_name.get_mut(name) {
-                Some(held) if held.local || !local => {}
-                Some(held) => {
-                    held.tip = tip;
-                    held.local = true;
-                }
-                None => {
-                    by_name.insert(
-                        name.to_owned(),
-                        NamedBranch {
-                            name: name.to_owned(),
-                            tip,
-                            local,
-                        },
-                    );
-                }
-            }
-            Ok(())
-        };
-        let listings = Self::remote_names(repo)?
-            .into_iter()
-            .map(|remote| {
-                let skipped = 2 + remote.split('/').count();
-                (format!("{REMOTE_TRACKING_ROOT}{remote}/"), skipped, false)
-            })
-            .chain([(LOCAL_BRANCH_NAMESPACE.to_owned(), 2, true)]);
-        for (prefix, skipped, local) in listings {
-            let format = format!("--format=%(objectname) %(refname:lstrip={skipped})");
-            let out = Self::run_trimmed(["for-each-ref", format.as_str(), prefix.as_str()], repo)?;
-            for line in out.lines().map(str::trim).filter(|l| !l.is_empty()) {
-                let (oid, name) = line.split_once(' ').ok_or_else(|| {
-                    failed(&["for-each-ref"], repo, format!("unreadable: {line}"))
-                })?;
-                note(name, oid, local)?;
-            }
-        }
-        Ok(by_name.into_values().collect())
     }
 }

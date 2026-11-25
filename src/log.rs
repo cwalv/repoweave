@@ -1,6 +1,7 @@
 //! `rwv log` — the VCS's log in every repo of the workspace, or the commits
 //! beyond what a weave branch pins.
 
+use crate::vcs::ReadStore;
 use std::path::Path;
 
 use anyhow::Context;
@@ -298,7 +299,7 @@ fn branch_tip(
     name: &str,
 ) -> anyhow::Result<Option<ResolvedRevisionId>> {
     let raw = RawRefName::new(name);
-    if let Some(tip) = vcs.resolve_local_branch_tip(repo, &raw)? {
+    if let Some(tip) = vcs.store_view(repo).map(|view| view.resolved_tip(&raw))? {
         return Ok(Some(tip));
     }
     let Ok(tracking) = TrackingRef::parse(raw) else {
@@ -307,11 +308,8 @@ fn branch_tip(
     let Some(url_remote) = vcs.project_url_remote(repo)? else {
         return Ok(None);
     };
-    match vcs.resolve_branch_on_remote(repo, &url_remote, &tracking.on_remote()) {
-        Ok(tip) => Ok(Some(tip)),
-        Err(VcsError::RevisionNotFound { .. }) => Ok(None),
-        Err(e) => Err(e.into()),
-    }
+    let branch = RawRefName::new(tracking.on_remote().branch());
+    Ok(vcs.store_view(repo)?.on_remote(&url_remote, &branch))
 }
 
 fn read_repo(

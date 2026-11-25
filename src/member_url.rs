@@ -6,6 +6,7 @@ use crate::diagnosis::{Report, State};
 use crate::manifest::{LockEntry, RepoEntry, RepoPath, RepoUrl};
 use crate::member_branch::Loaded;
 use crate::registry::CloneUrl;
+use crate::vcs::ReadStore;
 use crate::vcs::{HeadAttachment, RawRefName, RemoteHandle, Upstream, Vcs};
 use crate::workspace::WorkspaceContext;
 use std::path::Path;
@@ -21,7 +22,7 @@ pub(crate) struct Relink {
 
 impl Relink {
     pub(crate) fn apply(&self, vcs: &dyn Vcs, dir: &Path) -> anyhow::Result<()> {
-        vcs.set_upstream(dir, &self.branch, &self.upstream)?;
+        crate::vcs::retake_in_from(&vcs.open_store(dir)?, &self.branch, &self.upstream)?;
         Ok(())
     }
 
@@ -118,13 +119,19 @@ pub(crate) fn judge_relink_of(
     verb: &'static str,
     refusals: &mut Report,
 ) -> anyhow::Result<Relinking> {
-    let Some(upstream) = vcs.upstream_of(dir, branch)? else {
+    let view = vcs.store_view(dir)?;
+    let Some(upstream) = view.takes_in_from(branch).cloned() else {
         return Ok(Relinking::Stays);
     };
     let Some(old_remote) = crate::url_remote::present(vcs, dir, old)? else {
         return Ok(Relinking::Stays);
     };
-    if upstream.remote != old_remote || vcs.own_push_remote(dir, branch)?.is_some() {
+    if upstream.remote != old_remote
+        || view
+            .branches
+            .get(branch)
+            .is_some_and(|facts| facts.publishes_to.is_some())
+    {
         return Ok(Relinking::Stays);
     }
     let unfetched = Relinking::Unfetched {
@@ -141,13 +148,14 @@ pub(crate) fn judge_relink_of(
             }
         };
     let Some(copy) = vcs
-        .remote_copies(dir, branch)?
+        .store_view(dir)
+        .map(|view| view.copies_of(branch))?
         .into_iter()
         .find(|copy| copy.remote == new_remote)
     else {
         return Ok(unfetched);
     };
-    if let Some(local) = vcs.resolve_local_branch_tip(dir, branch)? {
+    if let Some(local) = vcs.store_view(dir).map(|view| view.resolved_tip(branch))? {
         let store = vcs.open_store(dir)?;
         let history = store.history();
         if history.relation(local.id(), copy.tip.id())?.is_diverged() {

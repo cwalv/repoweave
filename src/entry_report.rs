@@ -6,6 +6,7 @@
 
 use crate::alignment::{Aligner, Mode};
 use crate::manifest::{Manifest, RepoEntry, RepoPath, Role};
+use crate::vcs::ReadStore;
 use crate::vcs::{HeadAttachment, RawRefName, Vcs};
 use crate::workspace::WorkspaceContext;
 use std::collections::BTreeMap;
@@ -129,7 +130,8 @@ fn target_entries(
         return None;
     };
     let tip = vcs
-        .resolve_local_branch_tip(project_dir, &RawRefName::new(target.as_str()))
+        .store_view(project_dir)
+        .map(|view| view.resolved_tip(&RawRefName::new(target.as_str())))
         .ok()??;
     let text = vcs
         .open_store(project_dir)
@@ -204,8 +206,14 @@ fn unpushed_on_old_branch(
     let unpushed = vcs.unpushed_commits(&dir, &old).unwrap_or_default();
     let new = RawRefName::new(change.now.branch.local_counterpart().as_str());
     let tips = (
-        vcs.resolve_local_branch_tip(&dir, &old).ok().flatten(),
-        vcs.resolve_local_branch_tip(&dir, &new).ok().flatten(),
+        vcs.store_view(&dir)
+            .map(|view| view.resolved_tip(&old))
+            .ok()
+            .flatten(),
+        vcs.store_view(&dir)
+            .map(|view| view.resolved_tip(&new))
+            .ok()
+            .flatten(),
     );
     let (Some(old_tip), Some(new_tip)) = tips else {
         return unpushed;

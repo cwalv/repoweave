@@ -54,7 +54,7 @@ impl LiveDeclarations {
                 continue;
             }
             let store = vcs.open_store(&dir)?;
-            for tip in vcs.branch_tips(&dir)? {
+            for tip in store.view()?.branch_tips() {
                 let Some(text) = store.history().text(tip.tip.id(), Manifest::FILE_NAME)? else {
                     continue;
                 };
