@@ -1,0 +1,375 @@
+//! `rwv backup show` and `rwv backup restore`, driven through the shipped
+//! binary in a weave made by `rwv init` and `rwv member add`.
+//!
+//! What must hold, each pinned below by the test that names it:
+//!
+//! - a restore keeps what stands first, as a backup it names;
+//! - a file or next-commit version changed after that keep is left and
+//!   named, never overwritten (the operator edits or stages while the restore
+//!   is held at a pause point);
+//! - a conflicted path is written only under `--resolve`;
+//! - `--whole` stands the checkout detached where the backup was taken, with
+//!   a set-back record naming its branch;
+//! - a restore killed part-way is finished by the same command run again,
+//!   and while it stands interrupted, its backups are not dropped.
+
+use std::path::{Path, PathBuf};
+
+use crate::common;
+
+const ALPHA: &str = "local/origin/alpha";
+
+fn run(args: &[&str], dir: &Path) -> std::process::Output {
+    common::rwv().args(args).current_dir(dir).output().unwrap()
+}
+
+fn describe(out: &std::process::Output) -> String {
+    format!(
+        "stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+}
+
+fn succeed(args: &[&str], dir: &Path) -> String {
+    let out = run(args, dir);
+    assert!(
+        out.status.success(),
+        "`rwv {}` failed; {}",
+        args.join(" "),
+        describe(&out)
+    );
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+fn refused(args: &[&str], dir: &Path) -> String {
+    let out = run(args, dir);
+    assert!(
+        !out.status.success(),
+        "`rwv {}` should have been refused; {}",
+        args.join(" "),
+        describe(&out)
+    );
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+fn origin(tmp: &Path) -> String {
+    let bare = tmp.join("origin").join("alpha.git");
+    std::fs::create_dir_all(bare.parent().unwrap()).unwrap();
+    common::git_in(
+        tmp,
+        &["init", "-q", "--bare", "-b", "main", bare.to_str().unwrap()],
+    );
+    let seed = tmp.join("seed");
+    common::git_in(
+        tmp,
+        &[
+            "clone",
+            "-q",
+            bare.to_str().unwrap(),
+            seed.to_str().unwrap(),
+        ],
+    );
+    common::git_in(&seed, &["config", "user.email", "test@test.com"]);
+    common::git_in(&seed, &["config", "user.name", "Test"]);
+    std::fs::write(seed.join("a.txt"), "a\n").unwrap();
+    std::fs::write(seed.join("b.txt"), "one\ntwo\nthree\nfour\nfive\n").unwrap();
+    common::git_in(&seed, &["add", "-A"]);
+    common::git_in(&seed, &["commit", "-qm", "initial"]);
+    common::git_in(&seed, &["push", "-q", "origin", "main"]);
+    std::fs::remove_dir_all(&seed).unwrap();
+    common::file_url(&bare)
+}
+
+struct Weave {
+    tmp: tempfile::TempDir,
+    ws: PathBuf,
+}
+
+impl Weave {
+    fn new() -> Self {
+        let tmp = common::tempdir().unwrap();
+        let ws = tmp.path().join("ws");
+        std::fs::create_dir_all(ws.join("projects")).unwrap();
+        succeed(&["init", "demo"], &ws);
+        let url = origin(tmp.path());
+        succeed(&["member", "add", &url], &ws);
+        let alpha = common::under(&ws, ALPHA);
+        common::git_in(&alpha, &["config", "user.email", "test@test.com"]);
+        common::git_in(&alpha, &["config", "user.name", "Test"]);
+        Weave { tmp, ws }
+    }
+
+    fn alpha(&self) -> PathBuf {
+        common::under(&self.ws, ALPHA)
+    }
+
+    fn git(&self, args: &[&str]) -> String {
+        common::git_in(&self.alpha(), args)
+    }
+
+    fn read(&self, path: &str) -> String {
+        std::fs::read_to_string(self.alpha().join(path)).unwrap_or_default()
+    }
+
+    fn write(&self, path: &str, text: &str) {
+        std::fs::write(self.alpha().join(path), text).unwrap();
+    }
+
+    fn staged(&self, path: &str) -> String {
+        self.git(&["show", &format!(":{path}")])
+    }
+
+    /// A backup of edits: `a.txt` staged as `staged` and edited to
+    /// `working`, `b.txt` edited. It is the keep-first backup of a restore of
+    /// HEAD's own tip, kept as a backup the way rwv names one, which leaves
+    /// both files as HEAD has them and the next-commit record as it stood.
+    fn backup_of_edits(&self) -> String {
+        self.write("a.txt", "staged\n");
+        self.git(&["add", "a.txt"]);
+        self.write("a.txt", "working\n");
+        self.write("b.txt", "one edited\ntwo\nthree\nfour\nfive\n");
+        let head = self.git(&["rev-parse", "HEAD"]);
+        let tip = format!("main/{}", &head[..12]);
+        self.git(&["update-ref", &format!("refs/rwv/backup/{tip}"), &head]);
+        let out = succeed(&["backup", "restore", ALPHA, &tip], &self.ws);
+        kept_name(&out)
+    }
+
+    fn restore(&self, args: &[&str]) -> String {
+        let mut all = vec!["backup", "restore", ALPHA];
+        all.extend_from_slice(args);
+        succeed(&all, &self.ws)
+    }
+
+    fn spawn_restore(&self, args: &[&str], point: &str) -> common::pause::Paused {
+        let mut cmd = common::rwv_std();
+        cmd.args(["backup", "restore", ALPHA])
+            .args(args)
+            .current_dir(&self.ws);
+        common::pause::Paused::spawn(cmd, point, &self.tmp.path().join(point))
+            .expect("the restore is held at its point")
+    }
+}
+
+/// Whether git succeeds in `dir`.
+fn git_status(dir: &Path, args: &[&str]) -> bool {
+    common::git()
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap()
+        .status
+        .success()
+}
+
+fn kept_name(out: &str) -> String {
+    out.lines()
+        .find_map(|l| l.split("is kept as backup ").nth(1))
+        .and_then(|rest| rest.split_whitespace().next())
+        .unwrap_or_else(|| panic!("no keep-first backup named in:\n{out}"))
+        .to_owned()
+}
+
+/// `show` lists each path with how it differs, and prints each version.
+#[test]
+fn show_lists_what_differs_and_prints_each_version() {
+    let weave = Weave::new();
+    let kept = weave.backup_of_edits();
+    let listing = succeed(&["backup", "show", ALPHA, &kept], &weave.ws);
+    assert!(listing.contains("a.txt  the file differs"), "{listing}");
+    assert!(listing.contains("b.txt  the file differs"), "{listing}");
+    let working = succeed(&["backup", "show", ALPHA, &kept, "--", "a.txt"], &weave.ws);
+    assert_eq!(working, "working\n");
+    let next = succeed(
+        &[
+            "backup",
+            "show",
+            ALPHA,
+            &kept,
+            "--next-commit",
+            "--",
+            "a.txt",
+        ],
+        &weave.ws,
+    );
+    assert_eq!(next, "staged\n");
+}
+
+/// A restore of the files puts the working versions back and leaves the
+/// next-commit record alone, keeping first what stood.
+///
+/// Dropping the keep-first `keep_whole_state` from `restore_backup` leaves
+/// no backup named and reddens `kept_name`.
+#[test]
+fn a_restore_puts_back_the_files_and_keeps_first_what_stood() {
+    let weave = Weave::new();
+    let kept = weave.backup_of_edits();
+    weave.git(&["reset", "-q"]);
+    let out = weave.restore(&[&kept]);
+    let before = kept_name(&out);
+    assert_eq!(weave.read("a.txt"), "working\n");
+    assert_eq!(weave.read("b.txt"), "one edited\ntwo\nthree\nfour\nfive\n");
+    assert_eq!(weave.staged("a.txt"), "a");
+    let back = succeed(
+        &["backup", "show", ALPHA, &before, "--", "a.txt"],
+        &weave.ws,
+    );
+    assert_eq!(back, "a\n", "the keep-first backup holds what stood");
+}
+
+#[test]
+fn a_next_commit_restore_writes_the_record_and_not_the_file() {
+    let weave = Weave::new();
+    let kept = weave.backup_of_edits();
+    weave.git(&["reset", "-q"]);
+    weave.restore(&[&kept, "--next-commit", "--", "a.txt"]);
+    assert_eq!(weave.staged("a.txt"), "staged");
+    assert_eq!(weave.read("a.txt"), "a\n");
+}
+
+/// A conflicted path's next-commit record is replaced only under
+/// `--resolve`.
+///
+/// Making `conflicted_refused` return no path reddens the refusal.
+#[test]
+fn a_conflicted_path_is_written_only_under_resolve() {
+    let weave = Weave::new();
+    let kept = weave.backup_of_edits();
+    weave.git(&["reset", "-q", "--hard"]);
+    weave.write("a.txt", "set aside\n");
+    weave.git(&["stash", "-q"]);
+    weave.write("a.txt", "main\n");
+    weave.git(&["commit", "-qam", "main"]);
+    assert!(!git_status(&weave.alpha(), &["stash", "apply", "-q"]));
+    let refusal = refused(
+        &[
+            "backup",
+            "restore",
+            ALPHA,
+            &kept,
+            "--next-commit",
+            "--",
+            "a.txt",
+        ],
+        &weave.ws,
+    );
+    assert!(refusal.contains("a.txt stands conflicted"), "{refusal}");
+    assert!(
+        weave.git(&["ls-files", "-u", "a.txt"]).lines().count() == 3,
+        "the conflict stands"
+    );
+    weave.restore(&[&kept, "--next-commit", "--resolve", "--", "a.txt"]);
+    assert_eq!(weave.git(&["ls-files", "-u", "a.txt"]), "");
+    assert_eq!(weave.staged("a.txt"), "staged");
+}
+
+#[test]
+fn a_merge_restore_merges_the_backups_version_onto_what_stands() {
+    let weave = Weave::new();
+    let kept = weave.backup_of_edits();
+    weave.git(&["reset", "-q", "--hard"]);
+    weave.write("b.txt", "one\ntwo\nthree\nfour\nfive edited\n");
+    weave.git(&["commit", "-qam", "five"]);
+    weave.restore(&[&kept, "--merge", "--", "b.txt"]);
+    assert_eq!(
+        weave.read("b.txt"),
+        "one edited\ntwo\nthree\nfour\nfive edited\n"
+    );
+}
+
+/// `--whole` puts back both versions and stands detached where the backup
+/// was taken, with a set-back record naming the branch.
+#[test]
+fn a_whole_restore_stands_detached_where_the_backup_was_taken() {
+    let weave = Weave::new();
+    let base = weave.git(&["rev-parse", "HEAD"]);
+    let kept = weave.backup_of_edits();
+    weave.git(&["reset", "-q", "--hard"]);
+    weave.write("b.txt", "moved\n");
+    weave.git(&["commit", "-qam", "moved"]);
+    weave.restore(&[&kept, "--whole"]);
+    assert_eq!(weave.read("a.txt"), "working\n");
+    assert_eq!(weave.staged("a.txt"), "staged");
+    assert_eq!(weave.git(&["rev-parse", "HEAD"]), base);
+    assert!(!git_status(&weave.alpha(), &["symbolic-ref", "-q", "HEAD"]));
+    let record = weave.alpha().join(".git").join("rwv-record");
+    let record = std::fs::read_to_string(&record).unwrap_or_default();
+    assert!(
+        record.contains("set-back") && record.contains("main"),
+        "{record}"
+    );
+}
+
+/// A file the operator edits after the restore kept what stood is left
+/// and named.
+///
+/// Writing every file in `write_files` without `classify`'s compare with
+/// the keep-first backup reddens this test.
+#[test]
+fn a_file_changed_during_the_restore_is_left_and_named() {
+    let weave = Weave::new();
+    let kept = weave.backup_of_edits();
+    weave.git(&["reset", "-q"]);
+    let held = weave.spawn_restore(&[&kept], "restorebackup-marked");
+    weave.write("a.txt", "operator\n");
+    let out = held.release();
+    assert!(out.status.success(), "{}", describe(&out));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("left a.txt"), "{stdout}");
+    assert_eq!(weave.read("a.txt"), "operator\n");
+    assert_eq!(weave.read("b.txt"), "one edited\ntwo\nthree\nfour\nfive\n");
+}
+
+/// A version staged during the restore, after its files are written and
+/// before its next-commit write, is not overwritten: the compare is with the
+/// keep-first backup, inside the index's lock.
+///
+/// Writing every record in `locked_write` without `classify`'s compare
+/// reddens this test.
+#[test]
+fn a_version_staged_during_the_restore_is_left_and_named() {
+    let weave = Weave::new();
+    let kept = weave.backup_of_edits();
+    weave.git(&["reset", "-q", "--hard"]);
+    let held = weave.spawn_restore(&[&kept, "--whole"], "restorebackup-files");
+    weave.write("a.txt", "staged by the operator\n");
+    weave.git(&["add", "a.txt"]);
+    weave.write("a.txt", "working\n");
+    let out = held.release();
+    assert!(out.status.success(), "{}", describe(&out));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("left a.txt"), "{stdout}");
+    assert_eq!(weave.staged("a.txt"), "staged by the operator");
+}
+
+/// Killed between its writes, the restore reads interrupted, its backups
+/// are not dropped, and the same command run again finishes it.
+#[test]
+fn a_killed_restore_is_finished_by_the_same_command_and_holds_its_backups_meanwhile() {
+    for point in [
+        "restorebackup-marked",
+        "restorebackup-files",
+        "restorebackup-index",
+        "restorebackup-head",
+    ] {
+        let weave = Weave::new();
+        let kept = weave.backup_of_edits();
+        weave.git(&["reset", "-q", "--hard"]);
+        let killed = weave.spawn_restore(&[&kept, "--whole"], point).kill();
+        assert!(!killed.status.success());
+        let refusal = refused(&["backup", "drop", ALPHA, &kept], &weave.ws);
+        assert!(refusal.contains("cut short"), "{point}: {refusal}");
+        weave.restore(&[&kept, "--whole"]);
+        assert_eq!(weave.read("a.txt"), "working\n", "{point}");
+        assert_eq!(weave.staged("a.txt"), "staged", "{point}");
+        assert!(
+            !git_status(&weave.alpha(), &["symbolic-ref", "-q", "HEAD"]),
+            "{point}"
+        );
+        assert!(
+            !weave.alpha().join(".git").join("rwv-marker").exists(),
+            "{point}"
+        );
+    }
+}

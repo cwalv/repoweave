@@ -11,7 +11,7 @@ use super::bracket::{Bracket, Intent, Marker, Standpoint, WholeEnd};
 use super::bring::{bracket_failed, effect_between, At};
 use super::checkout_record::{self, CheckoutRecord, RecordBody, StoredHold};
 use super::whole_state::{self, Snapshot};
-use super::{GitCommand, GitVcs, Scratch};
+use super::{GitVcs, Scratch};
 use crate::vcs::{
     BackupGuard, BackupHeld, BackupMark, BackupName, BackupPath, BackupRead, BackupReading,
     BackupRestore, BackupSource, BackupVersion, BackupWitness, CheckoutView, CommitId, Conflict,
@@ -596,13 +596,15 @@ fn write_files(
             names.extend_from_slice(p.as_bytes());
             names.push(0);
         }
-        let mut fill = GitCommand::new();
+        let mut fill = super::git_command();
         fill.args(["update-index", "-z", "--index-info"])
-            .env("GIT_INDEX_FILE", &index);
-        let mut write = GitCommand::new();
+            .env("GIT_INDEX_FILE", &index)
+            .current_dir(&dir);
+        let mut write = super::git_command();
         write
             .args(["checkout-index", "-f", "-z", "--stdin"])
-            .env("GIT_INDEX_FILE", &index);
+            .env("GIT_INDEX_FILE", &index)
+            .current_dir(&dir);
         for (command, input) in [(fill, &info), (write, &names)] {
             let done = bracket.run(command, Some(input))?;
             if let Err(said) = ran(&done) {
@@ -753,8 +755,8 @@ fn locked_write(
         ));
     }
     for (args, input) in steps {
-        let mut c = GitCommand::new();
-        c.args(args).env("GIT_INDEX_FILE", &copy);
+        let mut c = super::git_command();
+        c.args(args).env("GIT_INDEX_FILE", &copy).current_dir(dir);
         let done = bracket.run(c, Some(&input))?;
         if let Err(said) = ran(&done) {
             return Err(bracket_failed(bracket, apply.clone(), said));
@@ -979,14 +981,11 @@ pub(super) fn restore_backup(
         return Err(bracket.refuse(Why::EditsHeld(unresolved), now_view));
     }
     let files_at = now_view.on.commit().cloned();
-    let scratch = Scratch::take(dir)?;
-    let t_commit = whole_state::commit(
-        dir,
-        files_at.as_ref(),
-        &snapshot_of(dir, &scratch, &t)?,
-        None,
-    )?
-    .commit;
+    let t_trees = {
+        let scratch = Scratch::take(dir)?;
+        snapshot_of(dir, &scratch, &t)?
+    };
+    let t_commit = whole_state::commit(dir, files_at.as_ref(), &t_trees, None)?.commit;
     let source = match now_view.on.branch() {
         Some(b) => BackupSource::Branch(b.clone()),
         None => BackupSource::DetachedHead,
@@ -1181,4 +1180,129 @@ pub(super) fn drop_backup(
         entry: w.backup().clone(),
         kept: false,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cli::consent::DroppingKeptVersionsConsent;
+    use crate::vcs::{BackupKept, RawRefName, Vcs};
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let out = super::super::git_command_in_test()
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    }
+
+    fn repo_with(mark: Option<BackupMark>) -> (tempfile::TempDir, BackupWitness) {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path();
+        git(p, &["init", "-q", "-b", "main"]);
+        std::fs::write(p.join("a"), "a\n").unwrap();
+        git(p, &["add", "a"]);
+        git(p, &["commit", "-qm", "base"]);
+        let head = CommitId::parse(&git(p, &["rev-parse", "HEAD"])).unwrap();
+        let backup = GitVcs::write_backup_ref(
+            p,
+            &BackupSource::Branch(RawRefName::new("main")),
+            &head.into(),
+            mark,
+        )
+        .unwrap();
+        let w = BackupWitness::listed(GitVcs.open_store(p).unwrap().id().clone(), backup);
+        (d, w)
+    }
+
+    /// Making `sole_home_by_mark` answer false for `SetAside` reddens the
+    /// first assertion.
+    #[test]
+    fn a_set_aside_backup_drops_by_name_only_with_consent_and_never_by_prune() {
+        let (d, w) = repo_with(Some(BackupMark::SetAside));
+        let p = d.path();
+        assert_eq!(
+            DestroyProof::named_backup(&GitVcs, p, w.clone(), None)
+                .unwrap()
+                .unwrap_err(),
+            BackupKept::SoleHome
+        );
+        assert_eq!(
+            DestroyProof::redundant_backup(
+                &GitVcs,
+                p,
+                w.clone(),
+                crate::vcs::RemoteTracking::Counted
+            )
+            .unwrap()
+            .unwrap_err(),
+            BackupKept::SoleHome
+        );
+        let proof = DestroyProof::named_backup(
+            &GitVcs,
+            p,
+            w.clone(),
+            Some(DroppingKeptVersionsConsent::granted()),
+        )
+        .unwrap()
+        .unwrap();
+        crate::vcs::destroy(&GitVcs, proof).unwrap();
+        assert_eq!(git(p, &["for-each-ref", "refs/rwv/backup"]), "");
+    }
+
+    /// A marker naming the backup refuses its drop, with a proof made before
+    /// the marker stood, whatever the consent.
+    ///
+    /// Dropping the `guard_backups` re-check from `drop_backup` reddens the
+    /// last assertion; making `named_by_intent` name nothing reddens the
+    /// first.
+    #[test]
+    fn a_backup_a_marker_names_is_not_dropped_whatever_the_proof() {
+        let (d, w) = repo_with(None);
+        let p = d.path();
+        let proof = DestroyProof::named_backup(
+            &GitVcs,
+            p,
+            w.clone(),
+            Some(DroppingKeptVersionsConsent::granted()),
+        )
+        .unwrap()
+        .unwrap();
+        let head = w.backup().tip.id().clone();
+        let marker = Marker::new(
+            Operation::RestoreBackup,
+            None,
+            Standpoint {
+                on: Some(RawRefName::new("main")),
+                tip: Some(head.clone()),
+            },
+            Intent::RestoreBackup {
+                backup: w.backup().name.as_str().to_owned(),
+                keep_first: "main/none".to_owned(),
+                kept: head.clone(),
+                target: head,
+                whole: None,
+            },
+        );
+        std::fs::write(
+            p.join(".git").join("rwv-marker"),
+            serde_json::to_vec(&marker).unwrap(),
+        )
+        .unwrap();
+        assert!(matches!(
+            DestroyProof::named_backup(&GitVcs, p, w.clone(), None).unwrap(),
+            Err(BackupKept::Held(_))
+        ));
+        let refused = GitVcs
+            .open_store(p)
+            .unwrap()
+            .drop_backup(w.clone(), &proof)
+            .unwrap_err();
+        assert!(
+            matches!(&refused, VcsError::Refused { refusal, .. } if matches!(refusal.why, Why::HeldBy(_))),
+            "{refused:?}"
+        );
+    }
 }

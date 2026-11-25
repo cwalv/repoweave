@@ -538,8 +538,8 @@ fn restore_refused(operand: &RepoOperand, name: &str, why: &crate::vcs::Why) -> 
         ),
         Why::Stopped => crate::untokened!(
             Owed,
-            "{operand}: an operation stopped in this checkout; finish or cancel it first. \
-             `--whole` of backup {name} is refused while a stop waits on what stands"
+            "{operand}: an operation stopped in this checkout; finish or cancel it first (a \
+             `--whole` of backup {name} is refused too while a stop waits on what stands)"
         ),
         Why::Unsupported => crate::untokened!(
             Owed,

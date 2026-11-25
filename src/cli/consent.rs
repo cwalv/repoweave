@@ -187,6 +187,11 @@ impl AbandonLostPinsConsent {
 pub struct DroppingKeptVersionsConsent(());
 
 impl DroppingKeptVersionsConsent {
+    #[cfg(test)]
+    pub(crate) fn granted() -> Self {
+        Self(())
+    }
+
     /// Mint from the parsed `--dropping-kept-versions` value: `Some` iff the
     /// operator passed it.
     pub(in crate::cli) fn from_flag(dropping: bool) -> Option<Self> {
