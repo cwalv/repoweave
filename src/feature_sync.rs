@@ -1980,7 +1980,7 @@ fn take_member(
             let kept = vcs
                 .open_store(dir)
                 .and_then(|store| {
-                    store.keep(&BackupSource::Branch(branch.clone()), &head.id(), None)
+                    store.keep(&BackupSource::Branch(branch.clone()), head.id(), None)
                 })
                 .map(|(kept, _)| kept)?;
             vcs.reset_attached_ref_keeping(&attached, &src, &kept)?;
@@ -2098,7 +2098,7 @@ fn take_member(
         )?;
         let kept = vcs
             .open_store(dir)
-            .and_then(|store| store.keep(&BackupSource::Branch(branch.clone()), &head.id(), None))
+            .and_then(|store| store.keep(&BackupSource::Branch(branch.clone()), head.id(), None))
             .map(|(kept, _)| kept)?;
         vcs.reset_attached_ref_keeping(&attached, &src, &kept)?;
         crate::test_pause::point("sync-member-followed");
@@ -2297,7 +2297,7 @@ fn take_project(
             let kept = vcs
                 .open_store(dir)
                 .and_then(|store| {
-                    store.keep(&BackupSource::Branch(branch.clone()), &here.id(), None)
+                    store.keep(&BackupSource::Branch(branch.clone()), here.id(), None)
                 })
                 .map(|(kept, _)| kept)?;
             vcs.reset_attached_ref_keeping(&attached, &src, &kept)?;

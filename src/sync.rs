@@ -6781,7 +6781,7 @@ fn follow_receiving(
         .and_then(|store| {
             store.keep(
                 &crate::vcs::BackupSource::Branch(branch.clone()),
-                &head.id(),
+                head.id(),
                 None,
             )
         })
@@ -10596,7 +10596,7 @@ fn keep_unreached(
     }
     let kept = vcs
         .open_store(dir)
-        .and_then(|store| store.keep(source, &saved.id(), None))
+        .and_then(|store| store.keep(source, saved.id(), None))
         .map(|(kept, _)| kept)?;
     outln!(
         "  {named}: {} it held before this operation is kept as backup {}",

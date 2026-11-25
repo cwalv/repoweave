@@ -280,7 +280,7 @@ pub(crate) fn reset_to_upstream(
         .with_context(|| format!("'{branch}' does not exist here"))?;
     let kept = vcs
         .open_store(dir)
-        .and_then(|store| store.keep(&BackupSource::Branch(branch.clone()), &tip.id(), None))
+        .and_then(|store| store.keep(&BackupSource::Branch(branch.clone()), tip.id(), None))
         .map(|(kept, _)| kept)?;
     match on {
         Some(on) => {

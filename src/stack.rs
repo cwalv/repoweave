@@ -1175,7 +1175,7 @@ impl Carrier<'_> {
                 .and_then(|store| {
                     store.keep(
                         &BackupSource::Branch(branch.clone()),
-                        &rev(&carrying.from).id(),
+                        rev(&carrying.from).id(),
                         Some(BackupMark::Rebased),
                     )
                 })

@@ -7083,7 +7083,7 @@ pub fn fix_state_hygiene(
             {
                 vcs.open_store(repo_abs)
                     .and_then(|store| {
-                        store.keep(&crate::vcs::BackupSource::DetachedHead, &tip.id(), None)
+                        store.keep(&crate::vcs::BackupSource::DetachedHead, tip.id(), None)
                     })
                     .map(|(kept, _)| kept)
                     .with_context(|| {

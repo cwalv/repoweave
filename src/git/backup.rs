@@ -581,7 +581,7 @@ mod tests {
         let tip = commit(p.path(), "work");
         let made = GitVcs
             .open_store(p.path())
-            .and_then(|store| store.keep(&feature("feature/x"), &tip.id(), None))
+            .and_then(|store| store.keep(&feature("feature/x"), tip.id(), None))
             .map(|(kept, _)| kept)
             .unwrap();
 
