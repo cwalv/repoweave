@@ -594,7 +594,10 @@ impl BranchSettings {
 
 /// The remote and branch of a remote-tracking ref below `refs/remotes/`. A
 /// remote's name may hold a `/`, so the longest remote that prefixes it wins.
-fn split_remote<'a>(tracked: &'a str, remotes: &'a [String]) -> Option<(&'a str, &'a str)> {
+pub(super) fn split_remote<'a>(
+    tracked: &'a str,
+    remotes: &'a [String],
+) -> Option<(&'a str, &'a str)> {
     remotes
         .iter()
         .filter_map(|remote| {
@@ -1055,6 +1058,47 @@ mod tests {
             GitVcs::store_view(&other).unwrap().tip(&name("side")),
             Some(&other_a)
         );
+    }
+
+    #[test]
+    fn a_fetch_and_an_added_remote_say_what_they_changed_in_the_view() {
+        let (tmp, upstream, a, b) = store_with(&["gone", "moved"]);
+        git(&upstream, &["branch", "-f", "moved", b.as_str()]);
+        let clone = tmp.path().join("clone");
+        git(
+            tmp.path(),
+            &[
+                "clone",
+                "-q",
+                upstream.to_str().unwrap(),
+                clone.to_str().unwrap(),
+            ],
+        );
+        git(&upstream, &["branch", "-D", "gone"]);
+        git(&upstream, &["branch", "-f", "moved", a.as_str()]);
+        git(&upstream, &["branch", "fresh", b.as_str()]);
+        let mut view = GitVcs::store_view(&clone).unwrap();
+        let (_, fetched) = crate::fetch_claim::FetchClaim::hold(&GitVcs, &clone, |claim| {
+            Ok(store(&clone).fetch(claim, None, crate::vcs::Superseded::Kept)?)
+        })
+        .unwrap();
+        view.apply(&fetched);
+        let now = GitVcs::store_view(&clone).unwrap();
+        assert_eq!(view, now);
+        assert_eq!(now.kept.backups.len(), 1, "moved's old tip is kept");
+
+        let other = tmp.path().join("other");
+        std::fs::create_dir(&other).unwrap();
+        git(&other, &["init", "-q"]);
+        let crate::registry::RecordedRemote::Url(url) =
+            crate::registry::RecordedRemote::read(other.to_str().unwrap().to_owned())
+        else {
+            panic!("an absolute path reads as a url");
+        };
+        let absent = crate::vcs::AbsentRemote::new(RemoteHandle::new("second"), url);
+        let (_, added) = store(&clone).add_remote(&absent).unwrap();
+        view.apply(&added);
+        assert_eq!(view, GitVcs::store_view(&clone).unwrap());
     }
 
     fn op_key(op: &str) -> SavepointKey {

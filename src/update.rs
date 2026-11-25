@@ -1405,8 +1405,16 @@ fn make_pin_local(
             )));
         }
     };
-    if let Err(e) = vcs.fetch_remote(store, &url_remote) {
-        return MemberStep::Failed(anyhow::Error::from(e).context(format!(
+    let fetched = crate::fetch_claim::FetchClaim::hold(vcs, store, |claim| {
+        claim.fetch_pruning(
+            vcs,
+            store,
+            Some(std::slice::from_ref(&url_remote)),
+            crate::vcs::Superseded::Forgotten,
+        )
+    });
+    if let Err(e) = fetched {
+        return MemberStep::Failed(e.context(format!(
             "{}: failed to fetch {url_remote} into the canonical clone",
             repo_path.as_str(),
         )));

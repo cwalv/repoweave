@@ -1664,7 +1664,7 @@ pub enum UrlRemote {
     /// A remote has the url.
     Present(RemoteHandle),
     /// No remote has the url and the name one would take is free:
-    /// [`Vcs::add_url_remote`] adds it.
+    /// [`StoreOps::add_remote`] adds it.
     Absent(AbsentRemote),
     /// No remote has the url, and the name one would take holds another.
     NameTaken(RemoteNameTaken),
@@ -3276,10 +3276,6 @@ pub trait Vcs: Send + Sync {
     /// role, the url remote of a member by the url it records.
     fn clone_repo(&self, url: &CloneUrl, dest: &Path) -> Result<RemoteHandle, VcsError>;
 
-    /// Bring `remote`'s branches and tags into `repo`'s object store, updating
-    /// only its remote-tracking refs: no local branch and no checkout moves.
-    fn fetch_remote(&self, repo: &Path, remote: &RemoteHandle) -> Result<(), VcsError>;
-
     /// The tip of the branch `on` takes in from — the remote branch the VCS
     /// records for it — or `None` when it records none, or the remote has
     /// not got the branch (git: `@{upstream}`).
@@ -3316,7 +3312,7 @@ pub trait Vcs: Send + Sync {
         -> Result<RemoteHandle, VcsError>;
 
     /// The remote that has `url`. Nothing is written: an absent remote comes
-    /// back as the one [`Vcs::add_url_remote`] would add, so a verb judges
+    /// back as the one [`StoreOps::add_remote`] would add, so a verb judges
     /// every repo before it changes one.
     ///
     /// Urls are compared as [`CloneUrl::names_same_remote`] compares them. The
@@ -3324,9 +3320,6 @@ pub trait Vcs: Send + Sync {
     /// segment, `origin` for a repo with no remote yet), and a name that
     /// holds another url is [`UrlRemote::NameTaken`].
     fn url_remote(&self, repo: &Path, url: &CloneUrl) -> Result<UrlRemote, VcsError>;
-
-    /// Add the remote [`Vcs::url_remote`] found absent.
-    fn add_url_remote(&self, repo: &Path, absent: &AbsentRemote) -> Result<RemoteHandle, VcsError>;
 
     /// The project repo's url remote: the one `record_project_url_remote`
     /// recorded; else its only remote; else `None`. A recorded remote the repo
@@ -3346,26 +3339,6 @@ pub trait Vcs: Send + Sync {
         commit: &ResolvedRevisionId,
         remote: &RemoteHandle,
     ) -> Result<bool, VcsError>;
-
-    /// Bring every remote's branches and tags into `repo`'s object store (the
-    /// remotes `only` names, when it names some), dropping remote-tracking
-    /// branches a remote no longer has, and report each remote-tracking
-    /// branch that moved. No local branch and no checkout moves.
-    ///
-    /// Where `superseded` is [`Superseded::Kept`], a branch that moved to a
-    /// tip not descending from its old one keeps the old tip as its
-    /// superseded tip, a backup marked [`BackupMark::Superseded`] recorded
-    /// before this returns (git: `refs/rwv/backup/<remote>/<branch>/
-    /// superseded-<old tip>`); where it is [`Superseded::Forgotten`], the
-    /// fetch writes nothing but the remote-tracking branches. `claim` is the
-    /// proof that no other rwv fetches into this store meanwhile.
-    fn fetch_pruning(
-        &self,
-        claim: &crate::fetch_claim::FetchClaim,
-        repo: &Path,
-        only: Option<&[RemoteHandle]>,
-        superseded: Superseded,
-    ) -> Result<PruningFetch, VcsError>;
 
     /// Remove a worktree previously created at `worktree_path`.
     fn remove_worktree(&self, repo: &Path, worktree_path: &Path) -> Result<(), VcsError>;

@@ -171,7 +171,7 @@ pub(crate) fn pruning_fetch(
 ) -> anyhow::Result<PruningFetch> {
     FetchClaim::hold(vcs, dir, |claim| {
         if let Some(absent) = add {
-            vcs.add_url_remote(dir, absent)?;
+            vcs.open_store(dir)?.add_remote(absent)?;
         }
         claim.fetch_pruning(vcs, dir, None, crate::vcs::Superseded::Kept)
     })

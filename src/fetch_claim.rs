@@ -2,7 +2,7 @@
 //!
 //! Two fetches into one store race on the refs they update, and the loser
 //! dies on a ref lock. Every pruning fetch therefore runs inside
-//! [`FetchClaim::hold`], and [`crate::vcs::Vcs::fetch_pruning`] takes the
+//! [`FetchClaim::hold`], and [`crate::vcs::StoreOps::fetch`] takes the
 //! claim as a witness, so a fetch with none is not expressible.
 
 use crate::durable_file::ClaimFile;
@@ -57,7 +57,7 @@ impl FetchClaim {
         only: Option<&[RemoteHandle]>,
         superseded: crate::vcs::Superseded,
     ) -> anyhow::Result<PruningFetch> {
-        Ok(vcs.fetch_pruning(self, repo, only, superseded)?)
+        Ok(vcs.open_store(repo)?.fetch(self, only, superseded)?.0)
     }
 
     fn acquire(vcs: &dyn Vcs, repo: &Path) -> anyhow::Result<Self> {

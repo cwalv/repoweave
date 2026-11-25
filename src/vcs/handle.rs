@@ -3,9 +3,9 @@
 //! A handle remembers paths, never anything read through them.
 
 use super::{
-    Backup, BackupMark, BackupSource, BackupWitness, BranchMove, CheckoutView, CommitId, Effect,
-    History, Publish, RawRefName, SavepointDrop, SavepointFiling, Spelled, StoreView,
-    ToolReadiness, Upstream, VcsError,
+    AbsentRemote, Backup, BackupMark, BackupSource, BackupWitness, BranchMove, CheckoutView,
+    CommitId, Effect, History, PruningFetch, Publish, RawRefName, RemoteHandle, SavepointDrop,
+    SavepointFiling, Spelled, StoreView, Superseded, ToolReadiness, Upstream, VcsError,
 };
 use crate::op_state::SavepointKey;
 use crate::path_spelling::CanonicalPath;
@@ -130,6 +130,22 @@ pub trait StoreOps: Send + Sync + std::fmt::Debug {
     /// holds the tip the call read; none filed is no error.
     fn drop_savepoints(&self, key: &SavepointKey, which: SavepointDrop)
         -> Result<Effect, VcsError>;
+
+    /// Fetch `only`'s remotes (every remote, when `only` is `None`), pruning
+    /// what each no longer has and updating only remote-tracking branches:
+    /// no local branch and no checkout moves. A copy whose new tip does not
+    /// descend from its old one keeps the old tip as a backup marked
+    /// superseded where `superseded` is `Kept`. `claim` is the proof that no
+    /// other rwv fetches into this store meanwhile.
+    fn fetch(
+        &self,
+        claim: &crate::fetch_claim::FetchClaim,
+        only: Option<&[RemoteHandle]>,
+        superseded: Superseded,
+    ) -> Result<(PruningFetch, Effect), VcsError>;
+
+    /// Add the remote [`super::Vcs::url_remote`] found absent.
+    fn add_remote(&self, absent: &AbsentRemote) -> Result<(RemoteHandle, Effect), VcsError>;
 }
 
 /// One working copy of a store.

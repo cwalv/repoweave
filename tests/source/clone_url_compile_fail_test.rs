@@ -89,15 +89,14 @@ fn clone_attached_at_does_not_take_text() {
 }
 
 #[test]
-fn add_url_remote_does_not_take_text() {
+fn add_remote_does_not_take_text() {
     assert_fails_with(
         "E0308",
         "a url remote is added from the one the seam found absent, not from a string",
         r#"
-        use repoweave::vcs::Vcs;
-        use std::path::Path;
-        pub fn remote(vcs: &dyn Vcs, repo: &Path) {
-            let _ = vcs.add_url_remote(repo, "x");
+        use repoweave::vcs::Store;
+        pub fn remote(store: &Store) {
+            let _ = store.add_remote("x");
         }
         "#,
     );
@@ -112,7 +111,7 @@ fn a_remote_is_not_named_with_text() {
         use repoweave::vcs::{RemoteHandle, Vcs};
         use std::path::Path;
         pub fn fetch(vcs: &dyn Vcs, repo: &Path) {
-            let _ = vcs.fetch_remote(repo, "origin");
+            let _ = vcs.remote_default_branch(repo, "origin");
         }
         pub fn keep(_: Option<RemoteHandle>) {}
         "#,

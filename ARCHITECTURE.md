@@ -561,7 +561,7 @@ requires.** The proof is a value that cannot be forged:
   independent name. `Departure` (`src/alignment.rs`) is the matching proof for a
   checkout leaving its attachment: minted only after the stray set of the move
   was read.
-- **The fetch claim.** `Vcs::fetch_pruning` takes a `&FetchClaim`
+- **The fetch claim.** `StoreOps::fetch` takes a `&FetchClaim`
   (`src/fetch_claim.rs`), which only `FetchClaim::hold` constructs, so a
   pruning fetch into an object store without the claim on it is not
   expressible.
@@ -587,7 +587,7 @@ states what each capability requires of a second backend):
 
 | Capability | Methods |
 |---|---|
-| Roles of remotes, as opaque handles | `url_remote`, `add_url_remote`, `project_url_remote`, `record_project_url_remote`, `home_remote`, `push_target`, `push_target_of`, `own_push_remote`, `push_branch`, `branch_push_targets`, `upstream`, `upstream_of`, `remote_copies`, `recorded_urls` |
+| Roles of remotes, as opaque handles | `url_remote`, `StoreOps::add_remote`, `project_url_remote`, `record_project_url_remote`, `home_remote`, `push_target`, `push_target_of`, `own_push_remote`, `push_branch`, `branch_push_targets`, `upstream`, `upstream_of`, `remote_copies`, `recorded_urls` |
 | Facts computed from ancestry | `relation`, `reached_by_remote`, `reached_by_no_branch`, `unpushed_commits`, `unpushed_beyond`, `pushed_range`, `held_by_no_remote`, `patch_equivalents`, `merge_bases`, `merge_base_against`, `first_parent_chain`, `on_first_parents`, `ancestry`, `commits_beyond`, `commits_excluding`, `commits_changing`, `stray_commits`, `log` |
 | Commits and refs with no working tree | `write_commit`, `files_at`, `file_versions`, `advance_branch_ref`, `advance_records`, `records_branch`, `records_tip`, `publish_records`, `record_conflict` |
 | History-changing operations | `rebase`, `replayed`, `record_replayed`, `copy_replayed`, `take_rewritten`, `forget_replays`, `merge_as_refs`, `commit_merge`, `start_merge`, `end_merge`, `copy_commit`, `continue_copy`, `copied_from`, `copied_into`, `conflict_picks`, `conflict_sides`, `tree_merges` |

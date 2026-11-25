@@ -1808,7 +1808,127 @@ impl GitVcs {
 
     /// Keep `tip`, which `branch` no longer reaches, as a backup marked
     /// superseded: the commits a rewrite dropped from the remote.
-    fn record_superseded_tip(repo: &Path, branch: &str, tip: &str) -> Result<(), VcsError> {
+    pub(super) fn fetch_pruning(
+        repo: &Path,
+        only: Option<&[RemoteHandle]>,
+        superseded: crate::vcs::Superseded,
+    ) -> Result<(PruningFetch, crate::vcs::Effect), VcsError> {
+        let repo = Self::work_dir_for_store(repo);
+        let repo = repo.as_path();
+        let before = Self::remote_tracking_tips(repo)?;
+        let mut log = String::new();
+        let mut unconfirmed = Vec::new();
+        let mut fetched = Vec::new();
+        let remotes = Self::run_trimmed(["remote"], repo)?;
+        let wanted = |remote: &str| only.is_none_or(|only| only.iter().any(|r| r.name() == remote));
+        for remote in remotes
+            .lines()
+            .map(str::trim)
+            .filter(|r| !r.is_empty() && wanted(r))
+        {
+            match Self::run_logged(["fetch", "--tags", "--prune", remote], repo) {
+                Ok(report) => {
+                    log.push_str(&report);
+                    fetched.push(RemoteHandle::new(remote));
+                }
+                Err(VcsError::CommandFailed { stderr, .. }) => {
+                    unconfirmed.push(UnconfirmedRemote {
+                        remote: remote.to_owned(),
+                        cause: stderr
+                            .trim()
+                            .lines()
+                            .next()
+                            .map_or("fetch failed", str::trim_end)
+                            .to_owned(),
+                    });
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        let after = Self::remote_tracking_tips(repo)?;
+        let mut moves = Vec::new();
+        let mut kept = Vec::new();
+        for (branch, to) in &after {
+            let change = match before.get(branch) {
+                None => BranchChange::Created { to: to.clone() },
+                Some(from) if from == to => continue,
+                Some(from) if Self::descends(repo, from, to)? => BranchChange::Advanced {
+                    from: from.clone(),
+                    to: to.clone(),
+                },
+                Some(from) => {
+                    if superseded == crate::vcs::Superseded::Kept {
+                        kept.push(crate::vcs::Effect::Backup {
+                            entry: Self::record_superseded_tip(repo, branch, from)?,
+                            kept: true,
+                        });
+                    }
+                    BranchChange::Rewritten {
+                        from: from.clone(),
+                        to: to.clone(),
+                    }
+                }
+            };
+            moves.push(RemoteBranchMove {
+                branch: branch.clone(),
+                change,
+            });
+        }
+        for (branch, from) in &before {
+            if !after.contains_key(branch) {
+                moves.push(RemoteBranchMove {
+                    branch: branch.clone(),
+                    change: BranchChange::Pruned { from: from.clone() },
+                });
+            }
+        }
+        moves.sort_by(|a, b| a.branch.cmp(&b.branch));
+        let names: Vec<String> = remotes.lines().map(|r| r.trim().to_owned()).collect();
+        let mut copies: BTreeMap<String, BTreeMap<RawRefName, Option<CommitId>>> = BTreeMap::new();
+        for m in &moves {
+            let Some((remote, branch)) = store_view::split_remote(&m.branch, &names) else {
+                continue;
+            };
+            let tip = match &m.change {
+                BranchChange::Created { to }
+                | BranchChange::Advanced { to, .. }
+                | BranchChange::Rewritten { to, .. } => {
+                    Some(CommitId::parse(to).map_err(|_| VcsError::Unreadable {
+                        repo: repo.to_path_buf(),
+                        detail: format!("not a commit id: {to}"),
+                    })?)
+                }
+                BranchChange::Pruned { .. } => None,
+            };
+            copies
+                .entry(remote.to_owned())
+                .or_default()
+                .insert(RawRefName::new(branch), tip);
+        }
+        kept.extend(
+            copies
+                .into_iter()
+                .map(|(remote, copies)| crate::vcs::Effect::Copies {
+                    remote: RemoteHandle::new(remote),
+                    copies,
+                }),
+        );
+        Ok((
+            PruningFetch {
+                moves,
+                fetched,
+                log,
+                unconfirmed,
+            },
+            crate::vcs::Effect::Many(kept),
+        ))
+    }
+
+    fn record_superseded_tip(
+        repo: &Path,
+        branch: &str,
+        tip: &str,
+    ) -> Result<crate::vcs::Backup, VcsError> {
         let tip = ResolvedRevisionId::from_rev_parse_output(tip).ok_or_else(|| {
             VcsError::CommandFailed {
                 args: vec!["rev-parse".to_owned()],
@@ -1822,7 +1942,6 @@ impl GitVcs {
             &tip,
             Some(BackupMark::Superseded),
         )
-        .map(|_| ())
     }
 }
 
@@ -2436,11 +2555,6 @@ impl Vcs for GitVcs {
         Self::only_remote(dest)
     }
 
-    fn fetch_remote(&self, repo: &Path, remote: &RemoteHandle) -> Result<(), VcsError> {
-        Self::run(["fetch", "--tags", remote.name()], repo)?;
-        Ok(())
-    }
-
     fn upstream(&self, on: &AttachedRef) -> Result<Option<Upstream>, VcsError> {
         self.verify_attachment(on)?;
         let branch = on.to_string();
@@ -2535,19 +2649,6 @@ impl Vcs for GitVcs {
         })
     }
 
-    fn add_url_remote(&self, repo: &Path, absent: &AbsentRemote) -> Result<RemoteHandle, VcsError> {
-        Self::run(
-            [
-                "remote",
-                "add",
-                absent.remote().name(),
-                absent.url().as_str(),
-            ],
-            repo,
-        )?;
-        Ok(absent.remote().clone())
-    }
-
     fn project_url_remote(&self, repo: &Path) -> Result<Option<RemoteHandle>, VcsError> {
         handle::open(repo)?;
         let names = Self::remote_names(repo)?;
@@ -2615,87 +2716,6 @@ impl Vcs for GitVcs {
             commit_id_printed(printed.trim(), &args, on.repo())?,
             Some("upstream".to_owned()),
         )))
-    }
-
-    fn fetch_pruning(
-        &self,
-        _claim: &crate::fetch_claim::FetchClaim,
-        repo: &Path,
-        only: Option<&[RemoteHandle]>,
-        superseded: crate::vcs::Superseded,
-    ) -> Result<PruningFetch, VcsError> {
-        let repo = Self::work_dir_for_store(repo);
-        let repo = repo.as_path();
-        let before = Self::remote_tracking_tips(repo)?;
-        let mut log = String::new();
-        let mut unconfirmed = Vec::new();
-        let mut fetched = Vec::new();
-        let remotes = Self::run_trimmed(["remote"], repo)?;
-        let wanted = |remote: &str| only.is_none_or(|only| only.iter().any(|r| r.name() == remote));
-        for remote in remotes
-            .lines()
-            .map(str::trim)
-            .filter(|r| !r.is_empty() && wanted(r))
-        {
-            match Self::run_logged(["fetch", "--tags", "--prune", remote], repo) {
-                Ok(report) => {
-                    log.push_str(&report);
-                    fetched.push(RemoteHandle::new(remote));
-                }
-                Err(VcsError::CommandFailed { stderr, .. }) => {
-                    unconfirmed.push(UnconfirmedRemote {
-                        remote: remote.to_owned(),
-                        cause: stderr
-                            .trim()
-                            .lines()
-                            .next()
-                            .map_or("fetch failed", str::trim_end)
-                            .to_owned(),
-                    });
-                }
-                Err(e) => return Err(e),
-            }
-        }
-        let after = Self::remote_tracking_tips(repo)?;
-        let mut moves = Vec::new();
-        for (branch, to) in &after {
-            let change = match before.get(branch) {
-                None => BranchChange::Created { to: to.clone() },
-                Some(from) if from == to => continue,
-                Some(from) if Self::descends(repo, from, to)? => BranchChange::Advanced {
-                    from: from.clone(),
-                    to: to.clone(),
-                },
-                Some(from) => {
-                    if superseded == crate::vcs::Superseded::Kept {
-                        Self::record_superseded_tip(repo, branch, from)?;
-                    }
-                    BranchChange::Rewritten {
-                        from: from.clone(),
-                        to: to.clone(),
-                    }
-                }
-            };
-            moves.push(RemoteBranchMove {
-                branch: branch.clone(),
-                change,
-            });
-        }
-        for (branch, from) in &before {
-            if !after.contains_key(branch) {
-                moves.push(RemoteBranchMove {
-                    branch: branch.clone(),
-                    change: BranchChange::Pruned { from: from.clone() },
-                });
-            }
-        }
-        moves.sort_by(|a, b| a.branch.cmp(&b.branch));
-        Ok(PruningFetch {
-            moves,
-            fetched,
-            log,
-            unconfirmed,
-        })
     }
 
     fn remove_worktree(&self, repo: &Path, worktree_path: &Path) -> Result<(), VcsError> {
@@ -9378,7 +9398,10 @@ mod remote_role_tests {
         assert_eq!(absent.remote().name(), "acme");
         assert_eq!(names(repo.path()), ["fork"], "finding adds nothing");
 
-        let added = GitVcs.add_url_remote(repo.path(), &absent).unwrap();
+        let (added, _) = handle::open_store(repo.path())
+            .unwrap()
+            .add_remote(&absent)
+            .unwrap();
         assert_eq!(added.name(), "acme");
         assert_eq!(
             git(repo.path(), &["config", "remote.acme.url"]),

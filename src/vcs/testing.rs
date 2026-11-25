@@ -365,6 +365,22 @@ impl crate::vcs::StoreOps for FakeStore {
     fn push(&self, _p: crate::vcs::Publish) -> Result<crate::vcs::Effect, VcsError> {
         unsupported("push")
     }
+
+    fn fetch(
+        &self,
+        _claim: &crate::fetch_claim::FetchClaim,
+        _only: Option<&[RemoteHandle]>,
+        _superseded: crate::vcs::Superseded,
+    ) -> Result<(crate::vcs::PruningFetch, crate::vcs::Effect), VcsError> {
+        unsupported("fetch")
+    }
+
+    fn add_remote(
+        &self,
+        _absent: &crate::vcs::AbsentRemote,
+    ) -> Result<(RemoteHandle, crate::vcs::Effect), VcsError> {
+        unsupported("add_remote")
+    }
 }
 
 fn unsupported(method: &str) -> ! {
@@ -996,10 +1012,6 @@ impl Vcs for FakeVcs {
         unsupported("fetch_objects_from")
     }
 
-    fn fetch_remote(&self, _repo: &Path, _remote: &RemoteHandle) -> Result<(), VcsError> {
-        unsupported("fetch_remote")
-    }
-
     fn upstream_tip(&self, _on: &AttachedRef) -> Result<Option<ResolvedRevisionId>, VcsError> {
         unsupported("upstream_tip")
     }
@@ -1057,14 +1069,6 @@ impl Vcs for FakeVcs {
         unsupported("url_remote")
     }
 
-    fn add_url_remote(
-        &self,
-        _repo: &Path,
-        _absent: &AbsentRemote,
-    ) -> Result<RemoteHandle, VcsError> {
-        unsupported("add_url_remote")
-    }
-
     fn project_url_remote(&self, _repo: &Path) -> Result<Option<RemoteHandle>, VcsError> {
         unsupported("project_url_remote")
     }
@@ -1084,16 +1088,6 @@ impl Vcs for FakeVcs {
         _remote: &RemoteHandle,
     ) -> Result<bool, VcsError> {
         unsupported("reached_by_remote")
-    }
-
-    fn fetch_pruning(
-        &self,
-        _claim: &crate::fetch_claim::FetchClaim,
-        _repo: &Path,
-        _only: Option<&[RemoteHandle]>,
-        _superseded: crate::vcs::Superseded,
-    ) -> Result<PruningFetch, VcsError> {
-        unsupported("fetch_pruning")
     }
 
     fn carry_edits_onto(

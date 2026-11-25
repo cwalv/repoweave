@@ -194,7 +194,7 @@ ref lock. A canonical clone's store is shared by its workweaves' worktrees, so
 seats working in parallel meet there. Every pruning fetch — `rwv fetch`, and
 the fetch `rwv pull` and `rwv update --remote` run before they act — therefore
 runs inside `FetchClaim::hold` (`src/fetch_claim.rs`), which holds the claim
-file `.rwv-fetch.lock` in the store directory, and `Vcs::fetch_pruning` takes
+file `.rwv-fetch.lock` in the store directory, and `StoreOps::fetch` takes
 the held claim as a witness, so a fetch without one is not expressible. It is
 the same state-claim mechanism as the workweave index's claim
 (`StateFile::FetchClaim` beside `StateFile::IndexClaim` in

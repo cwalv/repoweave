@@ -143,6 +143,34 @@ impl StoreOps for GitStore {
     ) -> Result<Effect, VcsError> {
         GitVcs::drop_savepoints(&self.run_in(), key, which)
     }
+
+    fn fetch(
+        &self,
+        _claim: &crate::fetch_claim::FetchClaim,
+        only: Option<&[crate::vcs::RemoteHandle]>,
+        superseded: crate::vcs::Superseded,
+    ) -> Result<(crate::vcs::PruningFetch, Effect), VcsError> {
+        GitVcs::fetch_pruning(&self.run_in(), only, superseded)
+    }
+
+    fn add_remote(
+        &self,
+        absent: &crate::vcs::AbsentRemote,
+    ) -> Result<(crate::vcs::RemoteHandle, Effect), VcsError> {
+        let url = absent.url().as_str();
+        GitVcs::run(
+            ["remote", "add", absent.remote().name(), url],
+            &self.run_in(),
+        )?;
+        Ok((
+            absent.remote().clone(),
+            Effect::RemoteAdded(crate::vcs::RemoteFacts {
+                handle: absent.remote().clone(),
+                urls: vec![url.to_owned()],
+                copies: std::collections::BTreeMap::new(),
+            }),
+        ))
+    }
 }
 
 impl GitStore {

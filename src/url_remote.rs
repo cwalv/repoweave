@@ -83,7 +83,7 @@ pub(crate) fn ensure(
 ) -> anyhow::Result<RemoteHandle> {
     match find(vcs, repo, verb, dir, url)? {
         Found::Present(remote) => Ok(remote),
-        Found::Missing(absent) => Ok(vcs.add_url_remote(dir, &absent)?),
+        Found::Missing(absent) => Ok(vcs.open_store(dir)?.add_remote(&absent)?.0),
         Found::Taken(judged) => {
             let mut report = Report::default();
             report.add(judged);
