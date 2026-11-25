@@ -86,6 +86,16 @@ A violation prints the shortest trace from an initial state, and for
   operation's key, or none) refuses `Interrupted` until `rwv doctor --fix`
   finishes it; a live git refuses `Busy`. A retire keeps the workweave when
   a removal fails. One file per checkout.
+- `restore.rs`: `restore_backup` of a backup no carry names: a `Paths`
+  restore of the working or the next-commit versions, with and without
+  `merge` and `resolve`, and `Whole` of a backup taken on a branch or
+  detached. Every starting pair of a backup's versions and what stands
+  (staged, conflicted, not compared by the VCS, deleted), the keep-first
+  backup, the per-component compare with it before each file and
+  next-commit write (a component changed since is left), HEAD put back by
+  compare-and-swap, the set-back record last, and the same restore run
+  again as the recovery. `MARKERS-UNSEEN` is its own kind: a conflicted
+  path's next-commit entry replaced by stage 0 without `--resolve`.
 - `seats.rs`: two seats landing into one checkout beside the operator's own
   git commands, each under the checkout's hold with a re-read and compare
   before the VCS write.

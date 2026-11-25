@@ -8,7 +8,7 @@
 //! a usage error.
 
 use rwv_model::explore::{explore, Limits, Outcome};
-use rwv_model::{bracket, carry, linked, seats};
+use rwv_model::{bracket, carry, linked, restore, seats};
 
 const USAGE: &str = "usage:
   rwv-model carry [--concurrent] [--edits N] [--seat N] [--resets N] [--carries N]
@@ -24,6 +24,11 @@ const USAGE: &str = "usage:
                   [--mut-abort-skips-own] [--mut-create-after-drop] [--mut-abort-leaves-removed]
                   [--mut-no-group-rule] [--mut-undo-by-journal] [COMMON]
                   PLAN: align | prune | mixed | retire
+  rwv-model restore WHAT [--resolve] [--concurrent] [--edits N] [--moves N] [--kills N]
+                  [--init0 I] [--init1 I] [--mut-files-unchecked] [--mut-index-unchecked]
+                  [--mut-no-keep-first] [--mut-conflicted-unrefused] [--mut-writes-not-compared]
+                  [--mut-no-group-rule] [--mut-recover-ignores-moved] [COMMON]
+                  WHAT: working | next-commit | merge | merge-next-commit | whole | whole-detached
   rwv-model seats [--ops N] [--no-compare] [--no-reread]
   rwv-model release | smoke
 COMMON: [--max-states N] [--traces N] [--expect KIND] [--sample N] [--each-init] [--unreduced] [--contracts]
@@ -50,13 +55,14 @@ impl Args {
 }
 
 fn expectation(kind: Option<&str>) -> Result<Option<&'static str>, String> {
-    const KINDS: [&str; 6] = [
+    const KINDS: [&str; 7] = [
         "LOSS",
         "PLANNED-UNTRUTHFUL",
         "RECOVERY-FAILS",
         "RACE",
         "STALE-MARKER",
         "WRONG-WRITE",
+        "MARKERS-UNSEEN",
     ];
     match kind {
         None => Ok(None),
@@ -159,6 +165,43 @@ fn linked_cfg(a: &Args) -> Result<linked::Cfg, String> {
     })
 }
 
+fn restore_cfg(a: &Args) -> Result<restore::Cfg, String> {
+    let what =
+        a.0.get(1)
+            .and_then(|w| restore::What::parse(w, a.has("--resolve")))
+            .ok_or_else(|| "restore wants what it restores".to_string())?;
+    let small = |f: &str, d: u64| a.num(f, d).map(|v| v.min(u8::MAX as u64) as u8);
+    let init = |f: &str| -> Result<Option<usize>, String> {
+        match a.value(f) {
+            None => Ok(None),
+            Some(v) => match v.parse::<usize>() {
+                Ok(i) if i < restore::path_start_count() => Ok(Some(i)),
+                _ => Err(format!(
+                    "{f} takes a number below {}, not {v}",
+                    restore::path_start_count()
+                )),
+            },
+        }
+    };
+    Ok(restore::Cfg {
+        what,
+        concurrent: a.has("--concurrent"),
+        edits: small("--edits", 1)?,
+        moves: small("--moves", 0)?,
+        kills: small("--kills", 2)?,
+        init: (init("--init0")?, init("--init1")?),
+        mutants: restore::Mutants {
+            files_unchecked: a.has("--mut-files-unchecked"),
+            index_unchecked: a.has("--mut-index-unchecked"),
+            no_keep_first: a.has("--mut-no-keep-first"),
+            conflicted_unrefused: a.has("--mut-conflicted-unrefused"),
+            writes_not_compared: a.has("--mut-writes-not-compared"),
+            no_group_rule: a.has("--mut-no-group-rule"),
+            recover_ignores_moved: a.has("--mut-recover-ignores-moved"),
+        },
+    })
+}
+
 fn explore_one(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String> {
     let limits = Limits {
         max_states: a.num("--max-states", 20_000_000)? as usize,
@@ -187,6 +230,11 @@ fn explore_one(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String
             println!("linked {cfg:?}");
             explore(&linked::LinkedModel::new(cfg), &limits)
         }
+        Some("restore") => {
+            let cfg = restore_cfg(a)?;
+            println!("restore {cfg:?}");
+            explore(&restore::RestoreModel::new(cfg), &limits)
+        }
         Some("seats") => {
             let cfg = seats::Cfg {
                 compare: !a.has("--no-compare"),
@@ -206,7 +254,10 @@ fn explore_one(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String
 /// another's, so this costs the same time and a fraction of the memory.
 fn outcome(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String> {
     let outcome = if a.has("--each-init") {
-        let n = rwv_model::content::initial_edits().len();
+        let n = match a.0.first().map(String::as_str) {
+            Some("restore") => restore::path_start_count(),
+            _ => rwv_model::content::initial_edits().len(),
+        };
         let fixed = |f: &str| -> Result<Vec<usize>, String> {
             match a.value(f) {
                 None => Ok((0..n).collect()),
@@ -367,6 +418,27 @@ const RELEASE: &[&str] = &[
     "bracket bring-up --edits 1 --concurrent --mut-finish-overwrites --expect LOSS",
     "bracket advance --edits 1 --concurrent --mut-no-group-rule --expect RACE",
     "bracket advance --edits 1 --moves 1 --mut-recover-ignores-moved --expect WRONG-WRITE",
+    "restore working --edits 1 --moves 1 --kills 1",
+    "restore working --resolve --edits 1 --moves 1 --kills 1",
+    "restore next-commit --edits 1 --moves 1 --kills 1",
+    "restore next-commit --resolve --edits 1 --moves 1 --kills 1",
+    "restore merge --edits 1 --moves 1 --kills 1",
+    "restore merge-next-commit --edits 1 --moves 1 --kills 1",
+    "restore whole --edits 1 --moves 1 --kills 1",
+    "restore whole-detached --edits 1 --moves 1 --kills 1",
+    "restore working --each-init --init1 31 --edits 2 --moves 1 --kills 2 --concurrent",
+    "restore next-commit --each-init --init1 31 --edits 2 --moves 1 --kills 2 --concurrent",
+    "restore merge --each-init --init1 31 --edits 2 --moves 1 --kills 2 --concurrent",
+    "restore whole --each-init --init1 4 --edits 2 --moves 1 --kills 2 --concurrent",
+    "restore whole --each-init --init1 51 --edits 2 --moves 1 --kills 2 --concurrent",
+    "restore whole --each-init --init1 54 --edits 2 --moves 1 --kills 2 --concurrent",
+    "restore working --edits 1 --concurrent --mut-files-unchecked --expect LOSS",
+    "restore next-commit --edits 2 --concurrent --mut-index-unchecked --expect LOSS",
+    "restore working --edits 0 --mut-no-keep-first --expect LOSS",
+    "restore next-commit --edits 0 --mut-conflicted-unrefused --expect MARKERS-UNSEEN",
+    "restore working --edits 0 --mut-writes-not-compared --expect LOSS",
+    "restore working --edits 0 --concurrent --mut-no-group-rule --expect RACE",
+    "restore whole --edits 0 --moves 1 --mut-recover-ignores-moved --expect WRONG-WRITE",
     "seats --ops 4",
     "seats --ops 2 --no-compare --expect WRONG-WRITE",
 ];
@@ -375,6 +447,7 @@ const SMOKE: &[&str] = &[
     "carry --edits 1 --init0 3 --init1 1",
     "carry --edits 2 --concurrent --init0 0 --init1 0 --mut-k2-before-c6 --expect LOSS",
     "bracket bring-up --edits 1 --concurrent",
+    "restore whole --edits 1 --init0 30 --init1 51 --concurrent",
     "seats --ops 2",
 ];
 
