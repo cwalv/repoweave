@@ -617,6 +617,113 @@ fn explore_space<M: Model>(m: &M, limits: &Limits) -> Outcome {
     out
 }
 
+/// What a state's checks and advised recovery find, as kinds.
+fn verdict<M: Model>(
+    m: &M,
+    s: &M::State,
+    label: &str,
+) -> (BTreeSet<&'static str>, Option<Result<(), &'static str>>) {
+    let kinds = m.check(s, label).into_iter().map(|v| v.kind).collect();
+    let recovery = m.recovery(s).map(|r| r.map(|_| ()).map_err(|v| v.kind));
+    (kinds, recovery)
+}
+
+fn successor_keys<M: Model>(m: &M, s: &M::State) -> BTreeMap<u64, Vec<u32>> {
+    let mut out: BTreeMap<u64, Vec<u32>> = BTreeMap::new();
+    for (mut t, _) in m.successors(s) {
+        if m.pruned(&t) {
+            continue;
+        }
+        m.canonical(&mut t);
+        let (key, b) = key_of(m, &mut t);
+        out.entry(key).or_default().push(b);
+    }
+    out
+}
+
+fn contract_breach<M: Model>(m: &M, s: &M::State, label: &str) -> Option<String> {
+    let mut c = s.clone();
+    m.canonical(&mut c);
+    if m.budget(&c) != m.budget(s) {
+        return Some("canonical changed the budget".into());
+    }
+    if verdict(m, s, label) != verdict(m, &c, label) {
+        return Some(format!(
+            "the state and its representative are judged apart:\n    {}\n    {}",
+            m.show(s),
+            m.show(&c)
+        ));
+    }
+    let here = successor_keys(m, s);
+    if successor_keys(m, &c) != here {
+        return Some(format!(
+            "the state and its representative have different successors:\n    {}\n    {}",
+            m.show(s),
+            m.show(&c)
+        ));
+    }
+    let b = m.budget(s);
+    for i in 0..b.len() {
+        if b[i] == 0 {
+            continue;
+        }
+        let mut lower = b;
+        lower[i] -= 1;
+        let mut low = s.clone();
+        m.set_budget(&mut low, lower);
+        if verdict(m, &low, label) != verdict(m, s, label) {
+            return Some(format!("budget count {i} changes what the state is judged"));
+        }
+        for (key, budgets) in successor_keys(m, &low) {
+            let covered = here.get(&key).is_some_and(|hs| {
+                budgets
+                    .iter()
+                    .all(|lb| hs.iter().any(|hb| covers(*hb, *lb)))
+            });
+            if !covered {
+                return Some(format!(
+                    "with one less of budget count {i} the state reaches what it cannot: {}",
+                    m.show(s)
+                ));
+            }
+        }
+    }
+    None
+}
+
+/// Explores the unreduced space and holds every reached state to the
+/// contracts of `canonical` and `budget`: the state and its representative
+/// are judged alike and reach the same representatives, and with one less
+/// of any count it is judged alike and reaches nothing the state does not
+/// reach with at least as much. Returns the states checked, or the first
+/// breach.
+pub fn check_contracts<M: Model>(m: &M, max_states: usize) -> Result<usize, String> {
+    let mut seen: FingerprintMap<()> = FingerprintMap::default();
+    let mut q: VecDeque<(M::State, String)> = VecDeque::new();
+    for (s, l) in m.initial() {
+        if seen.insert(fingerprint(&s), ()).is_none() {
+            q.push_back((s, l));
+        }
+    }
+    while let Some((s, label)) = q.pop_front() {
+        if let Some(breach) = contract_breach(m, &s, &label) {
+            return Err(format!("after `{label}`: {breach}"));
+        }
+        if m.check(&s, &label).iter().any(|v| m.terminal(v.kind)) {
+            continue;
+        }
+        for (t, l) in m.successors(&s) {
+            if m.pruned(&t) || seen.len() >= max_states {
+                continue;
+            }
+            if seen.insert(fingerprint(&t), ()).is_none() {
+                q.push_back((t, l));
+            }
+        }
+    }
+    Ok(seen.len())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -7,7 +7,7 @@
 //! met it only by exhausting its space with no violation), 1 one did not, 64
 //! a usage error.
 
-use rwv_model::explore::{explore, Limits, Outcome};
+use rwv_model::explore::{check_contracts, Limits, Model, Outcome};
 use rwv_model::{bracket, carry, seats};
 
 const USAGE: &str = "usage:
@@ -118,8 +118,26 @@ fn bracket_cfg(a: &Args) -> Result<bracket::Cfg, String> {
     })
 }
 
+/// What a run does with the model a command line names.
+enum Run {
+    Explore(Limits),
+    Contracts(usize),
+}
+
+enum Ran {
+    Explored(Outcome),
+    Contracts(Result<usize, String>),
+}
+
+fn explore<M: Model>(m: &M, run: &Run) -> Ran {
+    match run {
+        Run::Explore(limits) => Ran::Explored(rwv_model::explore::explore(m, limits)),
+        Run::Contracts(max) => Ran::Contracts(check_contracts(m, *max)),
+    }
+}
+
 fn explore_one(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String> {
-    let limits = Limits {
+    let limits = Run::Explore(Limits {
         max_states: a.num("--max-states", 20_000_000)? as usize,
         reduce: !a.has("--unreduced"),
         traces_per_key: a.num("--traces", 2)? as usize,
@@ -128,7 +146,27 @@ fn explore_one(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String
             None => None,
             Some(_) => Some(a.num("--sample", 1)?.max(1) as usize),
         },
-    };
+    });
+    match dispatch(a, &limits)? {
+        Ran::Explored(o) => Ok(o),
+        Ran::Contracts(_) => unreachable!("an exploration explores"),
+    }
+}
+
+fn contracts(a: &Args) -> Result<Result<usize, String>, String> {
+    let max = a.num("--max-states", 20_000_000)? as usize;
+    match dispatch(a, &Run::Contracts(max))? {
+        Ran::Contracts(r) => {
+            if let Ok(n) = &r {
+                println!("\nCONTRACTS held on {n} states of the unreduced space");
+            }
+            Ok(r)
+        }
+        Ran::Explored(_) => unreachable!("a contract check checks"),
+    }
+}
+
+fn dispatch(a: &Args, limits: &Run) -> Result<Ran, String> {
     Ok(match a.0.first().map(String::as_str) {
         Some("carry") => {
             let cfg = carry_cfg(a)?;
@@ -216,9 +254,14 @@ fn run_one(a: &Args) -> Result<bool, String> {
     Ok(ok)
 }
 
-/// Explores the configuration to exhaustion with the model's reductions and
-/// without, and holds that both find the same kinds and keys.
+/// Holds every state of the unreduced space to the contracts of the
+/// model's reductions, then explores the configuration to exhaustion with
+/// them and without and holds that both find the same kinds and keys.
 fn check_reduction(a: &Args) -> Result<bool, String> {
+    if let Err(breach) = contracts(a)? {
+        println!("\nRESULT FAIL (a reduction breaks its contract) {breach}");
+        return Ok(false);
+    }
     let mut argv: Vec<String> = a.0.clone();
     argv.retain(|x| x != "--check-reduction");
     argv.extend(["--traces".into(), "0".into()]);
