@@ -90,26 +90,6 @@ pub(super) enum Intent {
         whole: Option<WholeEnd>,
     },
     Carry(super::carry_plan::write::CarryIntent),
-    RestoreBackup {
-        backup: String,
-        keep_first: String,
-        /// The keep-first backup's commit: what stood, the compare of every
-        /// write.
-        kept: CommitId,
-        /// What the restore writes, as a whole state; the keep-first
-        /// backup's third parent.
-        target: CommitId,
-        whole: Option<WholeEnd>,
-    },
-}
-
-/// Where a `Whole` restore leaves HEAD, and the branch its set-back record
-/// names (none for a backup taken detached).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct WholeEnd {
-    pub(super) detach_at: CommitId,
-    pub(super) set_back: Option<RawRefName>,
 }
 
 /// Where a `Whole` restore leaves HEAD, and the branch its set-back record
