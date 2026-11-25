@@ -133,6 +133,16 @@ impl GitVcs {
                 });
             }
         }
+        let common = crate::path_spelling::printed_path(Self::run_trimmed(
+            ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+            run_in,
+        )?);
+        for (dir, private) in super::restore_backup::checkouts(&common) {
+            if let Ok(Some(record)) = super::checkout_record::read(&private) {
+                kept.records
+                    .push(crate::vcs::RecordKey::Checkout { dir, id: record.id });
+            }
+        }
         Self::commits_only(run_in, &mut kept.unclaimed)?;
         let configured = |name: &Option<String>| {
             name.as_ref()

@@ -1026,13 +1026,33 @@ pub(super) fn restore_backup(
     if whole && held.files_at.is_none() {
         return Err(refused(dir, Why::Unsupported, None));
     }
-    let (mut bracket, now_view) = Bracket::open(
-        dir,
-        at.private_dir,
-        seen,
-        || at.view(),
-        |seen, now| seen.on == now.on,
-    )?;
+    let walks_away_from_a_carry = whole
+        && seen
+            .interrupted
+            .as_ref()
+            .is_some_and(|i| i.operation == Operation::Carry);
+    let (mut bracket, now_view) = if walks_away_from_a_carry {
+        let Some((bracket, marker)) =
+            Bracket::take_over(dir, at.private_dir, crate::vcs::RecoverHow::Abandon)?
+        else {
+            return Err(refused(dir, Why::Moved, Some(at.view()?)));
+        };
+        let ours = matches!(&marker.intent, Intent::Carry(c) if c.backup == name.as_str());
+        let now = at.view()?;
+        if !ours {
+            drop(bracket);
+            return Err(refused(dir, Why::Interrupted, Some(now)));
+        }
+        (bracket, now)
+    } else {
+        Bracket::open(
+            dir,
+            at.private_dir,
+            seen,
+            || at.view(),
+            |seen, now| seen.on == now.on,
+        )?
+    };
     if now_view.stopped.as_ref().is_some_and(|s| s.hold.is_some()) && whole {
         let over_a_set_back = checkout_record::read(at.private_dir)?
             .is_some_and(|r| matches!(r.stop, Some(StoredHold::SetBack { .. })));
@@ -1110,6 +1130,9 @@ fn named_by_intent(intent: &Intent) -> Vec<&str> {
         Intent::RestoreBackup {
             backup, keep_first, ..
         } => vec![backup.as_str(), keep_first.as_str()],
+        Intent::Carry(carry) => std::iter::once(carry.backup.as_str())
+            .chain(carry.finish_backup.as_deref())
+            .collect(),
         Intent::BringUp { .. }
         | Intent::Advance { .. }
         | Intent::Switch { .. }
@@ -1124,6 +1147,31 @@ fn named_by_record(body: &RecordBody) -> Vec<&str> {
         RecordBody::SetAside { backup, .. } | RecordBody::RestoredBackup { backup, .. } => {
             vec![backup.as_str()]
         }
+        RecordBody::Carry { carries, .. } => carries
+            .iter()
+            .flat_map(|c| std::iter::once(c.backup.as_str()).chain(c.finish_backup.as_deref()))
+            .collect(),
+    }
+}
+
+/// Whether the backup `name` is the only home of a version rwv kept for the
+/// operator. A carry's backup is where its plan names a version kept only
+/// there; a carry's finish backup, which names no plan, holds what the
+/// finish replaced.
+fn sole_home(store: &Path, name: &BackupName) -> Result<bool, VcsError> {
+    if super::backup::mark_of_name(name) != Some(BackupMark::Carry) {
+        return Ok(sole_home_by_mark(super::backup::mark_of_name(name)));
+    }
+    let refname = format!("{}/{}", super::RwvRef::Backup.namespace(), name.as_str());
+    let Some(tip) = GitVcs::ref_tip(store, &refname)? else {
+        return Ok(false);
+    };
+    match whole_state::read(store, tip.id())?.plan {
+        None => Ok(true),
+        Some(plan) => Ok(super::carry_plan::read_plan(store, &plan)?
+            .paths
+            .iter()
+            .any(|p| !p.kept_only_in_backup.is_empty())),
     }
 }
 
@@ -1131,7 +1179,7 @@ fn named_by_record(body: &RecordBody) -> Vec<&str> {
 /// operator.
 fn sole_home_by_mark(mark: Option<BackupMark>) -> bool {
     match mark {
-        Some(BackupMark::SetAside) => true,
+        Some(BackupMark::SetAside | BackupMark::Carry) => true,
         Some(
             BackupMark::Rebased
             | BackupMark::Superseded
@@ -1146,7 +1194,7 @@ fn sole_home_by_mark(mark: Option<BackupMark>) -> bool {
 /// Every checkout's working directory and private directory: the primary's
 /// and each linked one's, read from the store's own registrations, so a
 /// checkout whose directory is gone still counts while git registers it.
-fn checkouts(common_dir: &Path) -> Vec<(PathBuf, PathBuf)> {
+pub(super) fn checkouts(common_dir: &Path) -> Vec<(PathBuf, PathBuf)> {
     let mut out = Vec::new();
     let primary = common_dir
         .parent()
@@ -1202,17 +1250,19 @@ pub(super) fn guard_backups(
             }
         }
     }
-    Ok(names
+    names
         .iter()
-        .map(|name| BackupGuard {
-            name: name.clone(),
-            held: held
-                .iter()
-                .find(|(n, _)| n == name.as_str())
-                .map(|(_, h)| h.clone()),
-            sole_home: sole_home_by_mark(super::backup::mark_of_name(name)),
+        .map(|name| {
+            Ok(BackupGuard {
+                name: name.clone(),
+                held: held
+                    .iter()
+                    .find(|(n, _)| n == name.as_str())
+                    .map(|(_, h)| h.clone()),
+                sole_home: sole_home(store, name)?,
+            })
         })
-        .collect())
+        .collect()
 }
 
 pub(super) fn drop_backup(

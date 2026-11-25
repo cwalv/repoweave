@@ -1475,6 +1475,7 @@ pub(super) fn recover(
             } => resolve_commit(at, bracket, &marker, &parent, &tree, &message),
             Intent::RestoreBackup { .. } => super::restore_backup::resolve(at, bracket, &marker),
             Intent::Carry(intent) => recover_carry(at, bracket, &marker, intent),
+            Intent::RestoreBackup { .. } => super::restore_backup::resolve(at, bracket, &marker),
         },
     }
 }
