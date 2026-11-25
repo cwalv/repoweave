@@ -19,6 +19,7 @@ mod e2e_two_workweaves_test;
 mod fetch_test;
 mod history_unset_feature_target_test;
 mod land_drift_test;
+mod land_memberless_project_test;
 mod late_added_member_test;
 mod lock_by_name_test;
 mod lock_commit_whole_file_test;

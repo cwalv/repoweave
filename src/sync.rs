@@ -6887,6 +6887,9 @@ fn pin_source_snapshot(
             .context("failed to read source project HEAD")?,
     };
 
+    let source_manifest = manifest_at_revision(source_vcs, source_project_dir, &source_project_tip)
+        .context("failed to read the source's manifest")?;
+
     let raw_source_lock = {
         let content = source_vcs
             .open_store(source_project_dir)
@@ -6895,12 +6898,6 @@ fn pin_source_snapshot(
                     .history()
                     .text(source_project_tip.id(), LockFile::FILE_NAME)
             })
-            .and_then(|text| {
-                text.ok_or_else(|| VcsError::RevisionNotFound {
-                    repo: source_project_dir.to_path_buf(),
-                    rev: format!("{}:{}", source_project_tip.id(), LockFile::FILE_NAME),
-                })
-            })
             .with_context(|| {
                 format!(
                     "failed to read source lock at revision {} in {}",
@@ -6908,17 +6905,31 @@ fn pin_source_snapshot(
                     source_project_dir.display()
                 )
             })?;
-        LockFile::from_json_str(&content).with_context(|| {
-            format!(
-                "failed to parse source lock at revision {} in {}",
-                source_project_tip,
-                source_project_dir.display()
-            )
-        })?
+        match content {
+            Some(content) => LockFile::from_json_str(&content).with_context(|| {
+                format!(
+                    "failed to parse source lock at revision {} in {}",
+                    source_project_tip,
+                    source_project_dir.display()
+                )
+            })?,
+            None if source_manifest.is_empty() => LockFile::from_json_str("{\"repositories\":{}}")
+                .context("failed to build the empty lock of a project with no members")?,
+            None => {
+                return Err(VcsError::RevisionNotFound {
+                    repo: source_project_dir.to_path_buf(),
+                    rev: format!("{}:{}", source_project_tip.id(), LockFile::FILE_NAME),
+                })
+                .with_context(|| {
+                    format!(
+                        "failed to read source lock at revision {} in {}",
+                        source_project_tip,
+                        source_project_dir.display()
+                    )
+                });
+            }
+        }
     };
-
-    let source_manifest = manifest_at_revision(source_vcs, source_project_dir, &source_project_tip)
-        .context("failed to read the source's manifest")?;
 
     let (mut source_lock, source_lock_unresolvable) = raw_source_lock
         .clone()
