@@ -2835,6 +2835,12 @@ fn publish_or_drop(repo_path: &str, held: &[Held]) -> String {
         ways.push(
             "keep a savepoint no operation holds as a backup (`rwv doctor --fix`)".to_owned(),
         );
+    } else if own().any(|h| h.kind == crate::vcs::HeldKind::Unclaimed) {
+        ways.push(
+            "keep a ref in rwv's namespace that rwv did not file as a backup \
+             (`rwv doctor --fix`)"
+                .to_owned(),
+        );
     }
     ways.push(
         "delete with the VCS what you do not keep (a branch, a tag, edits set aside)".to_owned(),

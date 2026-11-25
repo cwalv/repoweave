@@ -587,6 +587,44 @@ pub fn store_removal_offers_an_exit_for_a_savepoint_it_holds() -> Scenario {
             Step::git(
                 &a(),
                 Repo::App,
+                &[
+                    "update-ref",
+                    "refs/rwv/pre-op/1779769917405921588/detached",
+                    "HEAD",
+                ],
+            ),
+            Step::git(&a(), Repo::App, &["reset", "-q", "--hard", "HEAD~1"])
+                .may_rewrite(&[Repo::App]),
+            Step::rwv(&a(), &["member", "remove", APP, "--delete"])
+                .expect(Exit::refuses_kind(RefusalKind::DroppedRepoHasUniqueCommits))
+                .claim(Claim::OutputContains("(`rwv doctor --fix`)"))
+                .claim(Claim::DirStands(Machine::A, "weave/local/remotes/app")),
+            Step::rwv_printed_quoted(&a(), "rwv doctor --fix", "").expect(Exit::Succeeds),
+            Step::rwv(&a(), &["member", "remove", APP, "--delete"])
+                .expect(Exit::refuses_kind(RefusalKind::DroppedRepoHasUniqueCommits))
+                .claim(Claim::OutputContains("rwv backup drop local/remotes/app ")),
+            Step::rwv_printed_quoted(&a(), "rwv backup drop ", "")
+                .expect(Exit::Succeeds)
+                .may_strand(&[Repo::App]),
+            Step::rwv(&a(), &["member", "remove", APP, "--delete"])
+                .expect(Exit::Succeeds)
+                .claim(Claim::DirGone(Machine::A, "weave/local/remotes/app")),
+        ],
+    )
+}
+
+/// A clone holding the only copy of a commit in a ref in rwv's namespace
+/// that rwv did not file refuses its removal naming `rwv doctor --fix`, which keeps it as a
+/// backup; the backup's drop it then prints runs as printed, and the removal
+/// goes through.
+pub fn store_removal_offers_an_exit_for_an_unclaimed_ref_it_holds() -> Scenario {
+    scenario(
+        "a store removal offers an exit for an unclaimed ref it holds",
+        vec![
+            Step::commit(&a(), Repo::App, "savepoint-only"),
+            Step::git(
+                &a(),
+                Repo::App,
                 &["update-ref", "refs/rwv/pre-op/1779769917405921588", "HEAD"],
             ),
             Step::git(&a(), Repo::App, &["reset", "-q", "--hard", "HEAD~1"])

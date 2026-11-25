@@ -1604,6 +1604,8 @@ pub enum HeldKind {
     Savepoint,
     /// The commit a checkout stands on, on no branch.
     CheckedOut,
+    /// A ref in rwv's namespace that no key or backup names.
+    Unclaimed,
     Other,
 }
 
@@ -1618,7 +1620,7 @@ impl fmt::Display for HeldAlone {
             HeldKind::SetAsideEdits => f.write_str("edits set aside"),
             HeldKind::Savepoint => write!(f, "an operation's savepoint {name}"),
             HeldKind::CheckedOut => write!(f, "the checked-out commit {name}"),
-            HeldKind::Other => f.write_str(name),
+            HeldKind::Unclaimed | HeldKind::Other => f.write_str(name),
         }
     }
 }

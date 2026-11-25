@@ -794,6 +794,12 @@ fn a_detached_project_repo_offers_the_branch_it_left() {
 }
 
 #[test]
+fn a_store_removal_offers_an_exit_for_an_unclaimed_ref_it_holds() {
+    runner::run(scenarios::store_removal_offers_an_exit_for_an_unclaimed_ref_it_holds())
+        .assert_green();
+}
+
+#[test]
 fn a_store_removal_offers_an_exit_for_a_savepoint_it_holds() {
     runner::run(scenarios::store_removal_offers_an_exit_for_a_savepoint_it_holds())
         .assert_fully_decided_green();

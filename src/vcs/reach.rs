@@ -155,7 +155,7 @@ impl StoreView {
         for unclaimed in &self.kept.unclaimed {
             if let Some(tip) = &unclaimed.tip {
                 refs.push((
-                    held(HeldKind::Other, &unclaimed.spelled),
+                    held(HeldKind::Unclaimed, &unclaimed.spelled),
                     Named::Commit(tip.clone()),
                 ));
             }
