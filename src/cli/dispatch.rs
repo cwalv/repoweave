@@ -1701,6 +1701,55 @@ pub fn run() -> anyhow::Result<()> {
                     ),
                 )?;
             }
+            BackupAction::Show {
+                repo,
+                name,
+                next_commit,
+                carried,
+                path,
+                project,
+            } => {
+                let project_override =
+                    project.map(crate::manifest::ProjectName::new).transpose()?;
+                let ctx = resolve_project_scoped(origin_dir, project_override, binding)?;
+                let version = if next_commit {
+                    crate::vcs::BackupVersion::NextCommit
+                } else if carried {
+                    crate::vcs::BackupVersion::Carried
+                } else {
+                    crate::vcs::BackupVersion::Working
+                };
+                crate::backup::run_show(&ctx, &repo, &name, path.map(|p| (p, version)))?;
+            }
+            BackupAction::Restore {
+                repo,
+                name,
+                next_commit,
+                merge,
+                resolve,
+                whole,
+                paths,
+                project,
+            } => {
+                let project_override =
+                    project.map(crate::manifest::ProjectName::new).transpose()?;
+                let ctx = resolve_project_scoped(origin_dir, project_override, binding)?;
+                let what = if whole {
+                    crate::vcs::BackupRestore::Whole
+                } else {
+                    crate::vcs::BackupRestore::Paths {
+                        paths: (!paths.is_empty()).then_some(paths),
+                        version: if next_commit {
+                            crate::vcs::Version::NextCommit
+                        } else {
+                            crate::vcs::Version::Working
+                        },
+                        merge,
+                        resolve,
+                    }
+                };
+                crate::backup::run_restore(&ctx, &repo, &name, what)?;
+            }
             BackupAction::Prune { project } => {
                 let project_override =
                     project.map(crate::manifest::ProjectName::new).transpose()?;

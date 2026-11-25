@@ -854,6 +854,8 @@ fn steps(at: At<'_>, mut bracket: Bracket, marker: &Marker) -> Result<Wrote, Vcs
                     }),
                     body: RecordBody::RestoredBackup {
                         backup: backup.clone(),
+                        at: end.detach_at.clone(),
+                        branch: branch.clone(),
                     },
                 },
             )?,
@@ -1045,7 +1047,7 @@ fn named_by_intent(intent: &Intent) -> Vec<&str> {
 /// The backups a checkout record names.
 fn named_by_record(body: &RecordBody) -> Vec<&str> {
     match body {
-        RecordBody::SetAside { backup, .. } | RecordBody::RestoredBackup { backup } => {
+        RecordBody::SetAside { backup, .. } | RecordBody::RestoredBackup { backup, .. } => {
             vec![backup.as_str()]
         }
     }

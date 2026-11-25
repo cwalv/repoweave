@@ -25,10 +25,12 @@ pub(super) enum RecordBody {
         backup: String,
         stands_on: CommitId,
     },
-    /// A `Whole` restore set the checkout back: detached where the backup
-    /// was taken, the branch in the stop.
+    /// A `Whole` restore set the checkout back: detached at `at`, where the
+    /// backup was taken, off `branch`.
     RestoredBackup {
         backup: String,
+        at: CommitId,
+        branch: RawRefName,
     },
 }
 

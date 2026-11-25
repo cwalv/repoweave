@@ -405,7 +405,7 @@ pub enum Commands {
         #[arg(long = "discard-unreadable-record", conflicts_with = "leave_target")]
         discard_unreadable_record: bool,
     },
-    /// List, drop or prune the backups rwv keeps before any step that would leave a commit or an edit unpreserved
+    /// List, show, restore, drop or prune the backups rwv keeps before any step that would leave a commit or an edit unpreserved
     #[command(arg_required_else_help = true)]
     Backup {
         #[command(subcommand)]
@@ -743,6 +743,57 @@ pub enum BackupAction {
         /// Drop a backup that is the only home of versions rwv kept for you (set-aside edits, a carry's kept versions). A backup a checkout's interrupted or stopped operation names is never dropped
         #[arg(long)]
         dropping_kept_versions: bool,
+        /// Operate on this project instead of the active project (does not change `.rwv-active`)
+        #[arg(long)]
+        project: Option<String>,
+    },
+    /// Show the paths a backup holds, each with how it differs from what stands in this workspace's checkout, or with a path one version of it as the checkout would write it
+    #[command(
+        override_usage = "rwv backup show <REPO> <NAME>\n       rwv backup show <REPO> <NAME> [--next-commit | --carried] -- <PATH>"
+    )]
+    Show {
+        /// The repo: its workspace-relative path, or `projects/<name>` for the project repo
+        repo: crate::manifest::RepoOperand,
+        /// The backup, as `rwv backup list` names it
+        name: String,
+        /// Print the version the backup recorded for the next commit, not the file
+        #[arg(long, conflicts_with = "carried", requires = "path")]
+        next_commit: bool,
+        /// Print the version a carry planned for the path (a carry's backup only)
+        #[arg(long, requires = "path")]
+        carried: bool,
+        /// The path, relative to the repo's top, whose version to print
+        #[arg(last = true, num_args = 0..=1)]
+        path: Option<String>,
+        /// Operate on this project instead of the active project (does not change `.rwv-active`)
+        #[arg(long)]
+        project: Option<String>,
+    },
+    /// Put back versions a backup holds in this workspace's checkout, first keeping what stands as a new backup; a path changed since then is left and named, never overwritten. `--whole` puts back the whole checkout as it stood when the backup was taken, detached where it was taken; it is also the way to walk away from an operation that backup belongs to, in any state
+    #[command(
+        group(clap::ArgGroup::new("how").args(["whole", "next_commit"]).multiple(false)),
+        override_usage = "rwv backup restore <REPO> <NAME> [--next-commit] [--merge] [--resolve] [-- <PATHS>...]\n       rwv backup restore <REPO> <NAME> --whole"
+    )]
+    Restore {
+        /// The repo: its workspace-relative path, or `projects/<name>` for the project repo
+        repo: crate::manifest::RepoOperand,
+        /// The backup, as `rwv backup list` names it
+        name: String,
+        /// Put back the versions recorded for the next commit, leaving the files as they stand
+        #[arg(long)]
+        next_commit: bool,
+        /// Merge each version onto what stands, the backup's own base as the base, leaving a conflict as a conflict
+        #[arg(long, conflicts_with = "whole")]
+        merge: bool,
+        /// Write a path that stands conflicted, replacing its conflict
+        #[arg(long, conflicts_with = "whole")]
+        resolve: bool,
+        /// Put back every file and next-commit version, remove every entry the backup lacks, and stand detached where the backup was taken
+        #[arg(long, conflicts_with = "paths")]
+        whole: bool,
+        /// Paths, relative to the repo's top; without them, every path the backup holds that differs
+        #[arg(last = true)]
+        paths: Vec<String>,
         /// Operate on this project instead of the active project (does not change `.rwv-active`)
         #[arg(long)]
         project: Option<String>,

@@ -402,6 +402,157 @@ fn refuse_if_any(refusals: Vec<crate::diagnosis::Judged>) -> anyhow::Result<()> 
     report.into_result()
 }
 
+/// The checkout of `operand` in the workspace the verb runs in, and its
+/// view.
+fn checkout_here(
+    ctx: &WorkspaceContext,
+    operand: &RepoOperand,
+) -> anyhow::Result<(crate::vcs::Checkout, crate::vcs::CheckoutView)> {
+    let (project, _) = find_project(ctx)?;
+    let repo = repo_named(ctx, &project, operand)?;
+    let dir = match operand {
+        RepoOperand::Project(p) => project_dir(ctx.active_path(), p),
+        RepoOperand::Member(path) => ctx.active_path().join(path.as_path()),
+    };
+    let checkout = repo
+        .vcs
+        .open(&dir)
+        .with_context(|| format!("{operand}: no checkout at {}", dir.display()))?;
+    let view = checkout.view()?;
+    Ok((checkout, view))
+}
+
+/// `rwv backup show <repo> <name> [-- <path>]`.
+pub fn run_show(
+    ctx: &WorkspaceContext,
+    operand: &RepoOperand,
+    name: &str,
+    version: Option<(String, crate::vcs::BackupVersion)>,
+) -> anyhow::Result<()> {
+    use crate::vcs::{BackupRead, BackupReading, Differs};
+    let (checkout, seen) = checkout_here(ctx, operand)?;
+    let backup = crate::vcs::BackupName::new(name);
+    let read = match &version {
+        None => BackupRead::List,
+        Some((path, version)) => BackupRead::Version {
+            path: path.clone(),
+            version: *version,
+        },
+    };
+    match checkout.read_backup(&seen, &backup, read)? {
+        BackupReading::Paths(paths) => {
+            if paths.is_empty() {
+                outln!("backup {name} holds nothing that differs from what stands");
+            }
+            for p in paths {
+                let how = match p.differs {
+                    Differs::Working => "the file differs",
+                    Differs::NextCommit => "the next-commit version differs",
+                    Differs::Both => "the file and the next-commit version differ",
+                    Differs::AbsentHere => "absent here",
+                    Differs::AbsentThere => "absent in the backup",
+                };
+                let carried = if p.planned_by_carry { " (carried)" } else { "" };
+                outln!("{}  {how}{carried}", p.path);
+            }
+        }
+        BackupReading::Bytes(Some(bytes)) => {
+            use std::io::Write;
+            std::io::stdout().write_all(&bytes)?;
+        }
+        BackupReading::Bytes(None) => {
+            let path = version.map(|(p, _)| p).unwrap_or_default();
+            return Err(crate::untokened!(
+                Owed,
+                "backup {name} holds {path} as absent"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// `rwv backup restore <repo> <name> ...`.
+pub fn run_restore(
+    ctx: &WorkspaceContext,
+    operand: &RepoOperand,
+    name: &str,
+    what: crate::vcs::BackupRestore,
+) -> anyhow::Result<()> {
+    let (checkout, seen) = checkout_here(ctx, operand)?;
+    let backup = crate::vcs::BackupName::new(name);
+    let whole = matches!(what, crate::vcs::BackupRestore::Whole);
+    let restored = match checkout.restore_backup(&seen, &backup, what) {
+        Ok(restored) => restored,
+        Err(VcsError::Refused { refusal, .. }) => {
+            return Err(restore_refused(operand, name, &refusal.why))
+        }
+        Err(e) => return Err(e.into()),
+    };
+    outln!(
+        "{operand}: what stood is kept as backup {} (`rwv backup show {operand} {}`)",
+        restored.kept.backup().name,
+        restored.kept.backup().name
+    );
+    for path in &restored.wrote {
+        outln!("restored {path}");
+    }
+    for (path, why) in &restored.left {
+        match why {
+            crate::vcs::LeftWhy::ChangedSince => outln!(
+                "left {path}: it changed after the restore kept what stood; both versions are \
+                 kept"
+            ),
+            crate::vcs::LeftWhy::NotCompared => outln!(
+                "left {path}: the VCS does not compare this file with its entry, so its \
+                 contents are not known to be kept"
+            ),
+        }
+    }
+    if whole {
+        if let Some(at) = restored.view.on.commit() {
+            outln!(
+                "{operand}: stands detached at {}, where backup {name} was taken",
+                at.short()
+            );
+        }
+    }
+    Ok(())
+}
+
+fn restore_refused(operand: &RepoOperand, name: &str, why: &crate::vcs::Why) -> anyhow::Error {
+    use crate::vcs::Why;
+    match why {
+        Why::EditsHeld(held) => {
+            let paths: Vec<&str> = held.iter().map(|h| h.path.as_str()).collect();
+            crate::untokened!(
+                Owed,
+                "{operand}: {} stands conflicted; resolve it first, or name it with --resolve \
+                 to replace the conflict (a merge restores only once it is resolved)",
+                paths.join(", ")
+            )
+        }
+        Why::Interrupted => crate::untokened!(
+            Owed,
+            "{operand}: an operation was cut short in this checkout; finish it first, or walk \
+             away from it with `rwv backup restore {operand} <its backup> --whole`"
+        ),
+        Why::Stopped => crate::untokened!(
+            Owed,
+            "{operand}: an operation stopped in this checkout; finish or cancel it first. \
+             `--whole` of backup {name} is refused while a stop waits on what stands"
+        ),
+        Why::Unsupported => crate::untokened!(
+            Owed,
+            "{operand}: backup {name} was taken before the first commit, or is not a carry's \
+             backup; that restore needs a commit it stood on"
+        ),
+        other => crate::untokened!(
+            Owed,
+            "{operand}: restore of backup {name} refused: {other:?}"
+        ),
+    }
+}
+
 /// Which backups of a repo `rwv backup drop` drops.
 pub enum Dropping {
     Named(Vec<String>),
