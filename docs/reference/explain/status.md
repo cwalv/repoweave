@@ -399,6 +399,13 @@ Schema:
           "enum": [
             "aborted-working-copy"
           ]
+        },
+        {
+          "description": "Edits a bring set aside, until taken back.",
+          "type": "string",
+          "enum": [
+            "set-aside"
+          ]
         }
       ]
     },

@@ -11,6 +11,7 @@
 
 use super::argv::{Argv, GitCommand};
 use crate::liveness;
+use crate::state_file::StateFile;
 use crate::vcs::{
     Busy, BusyBy, CheckoutView, CommitId, Holder, Interrupted, Operation, Progress, RawRefName,
     RecordKey, RecoverHow, Refusal, StepFailed, VcsError, Why,
@@ -21,8 +22,8 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 use std::time::{Duration, Instant, SystemTime};
 
-const HOLD_FILE: &str = "rwv-hold";
-const MARKER_FILE: &str = "rwv-marker";
+pub(crate) const HOLD_FILE: &str = "rwv-hold";
+pub(crate) const MARKER_FILE: &str = "rwv-marker";
 const POLL: Duration = Duration::from_millis(20);
 
 /// Where a checkout stood: on a branch, or detached where `on` is `None`.
@@ -151,8 +152,12 @@ impl Marker {
     }
 }
 
-fn marker_path(private_dir: &Path) -> PathBuf {
-    private_dir.join(MARKER_FILE)
+fn marker_at(private_dir: &Path) -> crate::state_file::StatePath {
+    StateFile::CheckoutMarker.in_dir(private_dir)
+}
+
+fn hold_at(private_dir: &Path) -> crate::state_file::StatePath {
+    StateFile::CheckoutHold.in_dir(private_dir)
 }
 
 fn io(ctx: impl Into<String>, source: std::io::Error) -> VcsError {
@@ -163,34 +168,34 @@ fn io(ctx: impl Into<String>, source: std::io::Error) -> VcsError {
 }
 
 pub(super) fn read_marker(private_dir: &Path) -> Result<Option<Marker>, VcsError> {
-    let path = marker_path(private_dir);
-    match std::fs::read(&path) {
+    let at = marker_at(private_dir);
+    match at.read() {
         Ok(bytes) => serde_json::from_slice(&bytes)
             .map(Some)
             .map_err(|e| VcsError::Unreadable {
                 repo: private_dir.to_path_buf(),
-                detail: format!("{} does not read: {e}", path.display()),
+                detail: format!("{at} does not read: {e:#}"),
             }),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(io(format!("failed to read {}", path.display()), e)),
+        Err(e) => Err(io(format!("failed to read {at}"), e)),
     }
 }
 
 fn write_marker(private_dir: &Path, marker: &Marker) -> Result<(), VcsError> {
-    let path = marker_path(private_dir);
+    let at = marker_at(private_dir);
     let bytes = serde_json::to_vec(marker).expect("a marker serializes");
-    crate::durable_file::replace(&path, &bytes).map_err(|e| VcsError::Io {
-        ctx: format!("failed to write {}", path.display()),
+    at.publish(&bytes).map_err(|e| VcsError::Io {
+        ctx: format!("failed to write {at}"),
         source: std::io::Error::other(format!("{e:#}")),
     })
 }
 
 fn remove_marker(private_dir: &Path) -> Result<(), VcsError> {
-    let path = marker_path(private_dir);
-    match crate::durable_file::remove_named(&path) {
+    let at = marker_at(private_dir);
+    match at.remove() {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(io(format!("failed to remove {}", path.display()), e)),
+        Err(e) => Err(io(format!("failed to remove {at}"), e)),
     }
 }
 
@@ -218,16 +223,13 @@ impl CheckoutHold {
     /// Take the hold, waiting on a live holder within the claim budget, then
     /// refusing `Busy`.
     pub(super) fn take(dir: &Path, private_dir: &Path) -> Result<Self, VcsError> {
-        let path = private_dir.join(HOLD_FILE);
-        let file = std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(&path)
-            .map_err(|e| io(format!("failed to open {}", path.display()), e))?;
+        let at = hold_at(private_dir);
+        let file = at
+            .open_to_hold()
+            .map_err(|e| io(format!("failed to open {at}"), e))?;
         let deadline = Instant::now() + crate::durable_file::CLAIM_WAIT;
         loop {
-            let busy = match liveness::try_hold(&file, &path) {
+            let busy = match liveness::try_hold(&file, private_dir) {
                 liveness::Hold::Taken => {
                     return Ok(Self {
                         _file: file,
@@ -239,8 +241,7 @@ impl CheckoutHold {
                     Some(m) if !liveness::holder_is_gone(&m.holder) => Some(BusyBy::Rwv {
                         operation: m.operation,
                         holder: Holder {
-                            reachable: liveness::unreachable_holder(&marker_path(private_dir))
-                                .is_none(),
+                            reachable: liveness::names_this_host(&m.holder),
                             ..m.holder()
                         },
                     }),
@@ -294,17 +295,21 @@ pub(super) fn observe(private_dir: &Path) -> (Option<Interrupted>, Option<Busy>)
     let Ok(Some(marker)) = read_marker(private_dir) else {
         return (None, None);
     };
-    let path = private_dir.join(HOLD_FILE);
-    let live = match std::fs::OpenOptions::new().write(true).open(&path) {
+    let at = hold_at(private_dir);
+    let mut by_body = false;
+    let live = match at.open_existing() {
         Err(_) => false,
-        Ok(file) => match try_hold_shared(&file, &path) {
+        Ok(file) => match try_hold_shared(&file, private_dir) {
             liveness::Hold::Busy => true,
             liveness::Hold::Taken => false,
-            liveness::Hold::Unavailable => !liveness::holder_is_gone(&marker.holder),
+            liveness::Hold::Unavailable => {
+                by_body = true;
+                !liveness::holder_is_gone(&marker.holder)
+            }
         },
     };
     if live {
-        let reachable = liveness::unreachable_holder(&marker_path(private_dir)).is_none();
+        let reachable = !by_body || liveness::names_this_host(&marker.holder);
         return (
             None,
             Some(Busy {
@@ -444,9 +449,8 @@ impl Bracket {
     /// from a ref in the store's shared namespace.
     pub(super) fn mark(&mut self, marker: Marker) -> Result<(), VcsError> {
         if self.hold.by_body {
-            let path = marker_path(&self.private_dir);
             let bytes = serde_json::to_vec(&marker).expect("a marker serializes");
-            match crate::durable_file::create_new(&path, &bytes) {
+            match marker_at(&self.private_dir).create(&bytes) {
                 Ok(()) => {
                     self.marker = Some(marker);
                     return Ok(());
@@ -592,12 +596,23 @@ mod led {
         input: Option<&[u8]>,
         named: impl FnOnce(u32) -> Result<(), VcsError>,
     ) -> Result<Output, Failed> {
+        let (read_end, write_end) = std::io::pipe()?;
+        run_through(command, input, named, read_end.into(), write_end)
+    }
+
+    #[cfg(unix)]
+    pub(super) fn run_through(
+        command: GitCommand,
+        input: Option<&[u8]>,
+        named: impl FnOnce(u32) -> Result<(), VcsError>,
+        read_end: std::os::fd::OwnedFd,
+        mut write_end: std::io::PipeWriter,
+    ) -> Result<Output, Failed> {
         use std::io::Write;
         use std::os::fd::AsRawFd;
         use std::os::unix::process::CommandExt;
         use std::process::Stdio;
 
-        let (read_end, mut write_end) = std::io::pipe()?;
         let mut command = command.into_wrapped(HANDSHAKE);
         let read_fd = read_end.as_raw_fd();
         command
@@ -648,7 +663,7 @@ mod led {
     /// `dup2` onto 0 to 2 would replace its standard streams, and a number
     /// above 9 is not one every `sh` redirects.
     #[cfg(unix)]
-    const HANDSHAKE_FD: i32 = 9;
+    pub(super) const HANDSHAKE_FD: i32 = 9;
 
     /// Waits for one line on fd 9, then runs git with fd 9 closed. Exits 125
     /// without running git if the line never comes.
@@ -738,7 +753,7 @@ mod led {
 
         impl Job {
             pub(super) fn around(child: &std::process::Child) -> std::io::Result<Self> {
-                let err = |e: windows::core::Error| std::io::Error::other(e.to_string());
+                let err = |e: windows::core::Error| std::io::Error::other(format!("{e:#}"));
                 // SAFETY: no pointers; the handle is owned by the returned Job.
                 let job = Job(unsafe { CreateJobObjectW(None, None) }.map_err(err)?);
                 limit(
@@ -753,7 +768,7 @@ mod led {
             }
 
             pub(super) fn resume(&self, child: &std::process::Child) -> std::io::Result<()> {
-                let err = |e: windows::core::Error| std::io::Error::other(e.to_string());
+                let err = |e: windows::core::Error| std::io::Error::other(format!("{e:#}"));
                 // SAFETY: the snapshot handle is closed below.
                 let snapshot =
                     unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) }.map_err(err)?;
@@ -795,5 +810,45 @@ mod led {
                 let _ = unsafe { CloseHandle(self.0) };
             }
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::led;
+
+    #[test]
+    fn a_handshake_pipe_already_on_the_handshake_descriptor_still_reaches_git() {
+        use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+        // SAFETY: F_GETFD reads a descriptor's flags and changes nothing.
+        if unsafe { nix::libc::fcntl(led::HANDSHAKE_FD, nix::libc::F_GETFD) } >= 0 {
+            eprintln!("descriptor {} is in use in this process", led::HANDSHAKE_FD);
+            return;
+        }
+        let (read_end, write_end) = std::io::pipe().unwrap();
+        let read_end = OwnedFd::from(read_end);
+        // SAFETY: the target descriptor was free just above, and the new
+        // descriptor is owned by the value made from it.
+        let moved = unsafe {
+            nix::libc::fcntl(
+                read_end.as_raw_fd(),
+                nix::libc::F_DUPFD_CLOEXEC,
+                led::HANDSHAKE_FD,
+            )
+        };
+        assert_eq!(
+            moved,
+            led::HANDSHAKE_FD,
+            "the pipe moved onto the handshake descriptor"
+        );
+        drop(read_end);
+        // SAFETY: `moved` is an open descriptor no other value owns.
+        let on_nine = unsafe { OwnedFd::from_raw_fd(moved) };
+        let mut command = super::super::git_command();
+        command.args(["--version"]);
+        let out = led::run_through(command, None, |_| Ok(()), on_nine, write_end)
+            .unwrap_or_else(|_| panic!("the led git did not run"));
+        assert!(out.status.success(), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stdout).starts_with("git version"));
     }
 }

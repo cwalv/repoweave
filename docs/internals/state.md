@@ -53,6 +53,7 @@ as a backup where no branch reaches it, then removes it.
 |---|---|---|---|
 | `refs/rwv/pre-op/<key>/…` | `src/git.rs` | one operation | savepoints: the checkout (`checkout/<branch>` or `detached`) and each moved branch (`ref/<branch>`) at the start of an operation; `<key>` is the op id, with `-target` or `-in-place` for another workspace's. Abort consumes them; `rwv doctor --fix` drops or converts an orphaned one |
 | `refs/rwv/backup/<branch>/<id>` | `src/git/backup.rs` | until dropped | backups, marked `rebased` or `superseded` by the id's prefix; abort's slots `<branch>/aborted` and `<branch>/aborted-working-copy` by the whole id, overwritten by the next abort. `rwv backup list`, `drop` and `prune` are the only readers and writers of the ones an operator sees; a `superseded` one is the old tip of a remote-tracking branch a fetch found rewritten, and the unpushed-commit counts read it as published |
+| `refs/rwv/records/<op>/<n>` | `src/git/bring.rs` | one operation | the outcome of step `n` of operation `<op>`, written by the backend inside the step's bracket: a commit whose tree holds it and whose parent keeps the commit it names reachable. The operation's verb reads and releases it |
 
 A branch `rwv-records` (local and remote-tracking), one TOML per branch, holds
 the branch records (`src/records.rs`, `src/git/records.rs`); it is advanced by
@@ -71,6 +72,9 @@ compare-and-swap and published like any branch.
 | Name | Written by | Lifetime | A kill leaves |
 |---|---|---|---|
 | `rwv-replayed-<old>-<onto>`, with `.todo` and `.rewritten` | `src/git/replay.rs`, from the rebase's own `exec` | one operation | the files; abort and cleanup remove every `rwv-replayed-*` |
+| `rwv-hold` | `src/git/bracket.rs` | the checkout | the empty file; it is never removed. A writer holds it exclusive for one call, a reader shared for an instant, and the kernel lets go when the holder dies |
+| `rwv-marker` | `src/git/bracket.rs` | one call | the marker: the operation, its key, where it started, its intent, how far it got and the VCS process it runs. With no live holder and no running process it reads as interrupted, and only `recover` removes it |
+| `rwv-record` | `src/git/checkout_record.rs` | the checkout | the checkout's own record of a keyless write: a stop that waits, or an outcome not yet printed |
 | `rwv-scratch-<pid>` and `rwv-scratch-<pid>-<name>` | `Scratch`, `src/git/scratch.rs`: the drift refresh's two indexes, the commit, records, backup and replay indexes, the merge checkout | one call | the files; the next call to start sweeps what no live process holds |
 
 ## What rwv keeps in the VCS's own structures

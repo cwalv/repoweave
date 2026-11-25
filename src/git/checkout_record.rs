@@ -6,7 +6,7 @@ use crate::vcs::{CommitId, Hold, RawRefName, RecordId, VcsError};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-const RECORD_FILE: &str = "rwv-record";
+pub(crate) const RECORD_FILE: &str = "rwv-record";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -47,22 +47,22 @@ impl StoredHold {
     }
 }
 
-fn path(private_dir: &Path) -> PathBuf {
-    private_dir.join(RECORD_FILE)
+fn path(private_dir: &Path) -> crate::state_file::StatePath {
+    crate::state_file::StateFile::CheckoutRecord.in_dir(private_dir)
 }
 
 pub(super) fn read(private_dir: &Path) -> Result<Option<CheckoutRecord>, VcsError> {
     let at = path(private_dir);
-    match std::fs::read(&at) {
+    match at.read() {
         Ok(bytes) => serde_json::from_slice(&bytes)
             .map(Some)
             .map_err(|e| VcsError::Unreadable {
                 repo: private_dir.to_path_buf(),
-                detail: format!("{} does not read: {e}", at.display()),
+                detail: format!("{at} does not read: {e:#}"),
             }),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(VcsError::Io {
-            ctx: format!("failed to read {}", at.display()),
+            ctx: format!("failed to read {at}"),
             source: e,
         }),
     }
@@ -72,8 +72,8 @@ pub(super) fn read(private_dir: &Path) -> Result<Option<CheckoutRecord>, VcsErro
 pub(super) fn write(private_dir: &Path, record: &CheckoutRecord) -> Result<(), VcsError> {
     let at = path(private_dir);
     let bytes = serde_json::to_vec(record).expect("a record serializes");
-    crate::durable_file::replace(&at, &bytes).map_err(|e| VcsError::Io {
-        ctx: format!("failed to write {}", at.display()),
+    at.publish(&bytes).map_err(|e| VcsError::Io {
+        ctx: format!("failed to write {at}"),
         source: std::io::Error::other(format!("{e:#}")),
     })
 }
@@ -83,11 +83,11 @@ pub(super) fn release(private_dir: &Path, id: RecordId) -> Result<bool, VcsError
     match read(private_dir)? {
         Some(record) if record.id == id => {
             let at = path(private_dir);
-            match crate::durable_file::remove_named(&at) {
+            match at.remove() {
                 Ok(()) => Ok(true),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
                 Err(e) => Err(VcsError::Io {
-                    ctx: format!("failed to remove {}", at.display()),
+                    ctx: format!("failed to remove {at}"),
                     source: e,
                 }),
             }

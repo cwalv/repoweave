@@ -300,6 +300,25 @@ it the same way it served this one. With no `cause`, the `message` field is all
 there is; that combination means the replay failed through a path that had no
 typed error to carry, and the message is the VCS's own account.
 
+### `refused`
+
+**Condition.** A write rwv makes in one checkout (moving it, committing in
+it, or recovering an interrupted write there) refused before it wrote
+anything, or wrote only what the refusal's account names. `why` says what it
+found: the checkout or its branch moved since it was read, another rwv call is
+writing it, the VCS marks it in use, an operation is stopped or interrupted
+there, edits stand on paths the write would change, the move is not a
+fast-forward, or a hook refused it.
+
+**What it means.** rwv compares what it read with what stands at the moment
+it writes, under the checkout's own hold, and writes nothing over a state
+that changed. An edit is never overwritten.
+
+**Exits.** Run the verb again, which reads the checkout afresh. Where another
+rwv call is writing it, wait for that call. Where edits stand on paths the
+write would change, commit them or set them aside first. Where an rwv write
+was interrupted there, run the verb the refusal names, which finishes it.
+
 ### `revision-not-found`
 
 **Condition.** A named revision — SHA, tag, or branch — did not resolve in the

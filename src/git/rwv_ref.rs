@@ -9,6 +9,7 @@ pub(super) const ROOT: &str = "refs/rwv";
 pub(super) enum RwvRef {
     PreOp,
     Backup,
+    Records,
 }
 
 /// How long a ref in a namespace stands.
@@ -23,12 +24,13 @@ pub(super) enum Lifetime {
 }
 
 impl RwvRef {
-    pub(super) const ALL: [Self; 2] = [Self::PreOp, Self::Backup];
+    pub(super) const ALL: [Self; 3] = [Self::PreOp, Self::Backup, Self::Records];
 
     pub(super) fn namespace(self) -> &'static str {
         match self {
             Self::PreOp => "refs/rwv/pre-op",
             Self::Backup => "refs/rwv/backup",
+            Self::Records => "refs/rwv/records",
         }
     }
 
@@ -37,6 +39,7 @@ impl RwvRef {
         match self {
             Self::PreOp => "src/git.rs",
             Self::Backup => "src/git/backup.rs",
+            Self::Records => "src/git/bring.rs",
         }
     }
 
@@ -45,6 +48,7 @@ impl RwvRef {
         match self {
             Self::PreOp => Lifetime::OneOperation,
             Self::Backup => Lifetime::UntilDropped,
+            Self::Records => Lifetime::OneOperation,
         }
     }
 

@@ -56,6 +56,12 @@ pub fn bring_now(
 ) -> Result<Brought, VcsError> {
     let checkout = vcs.open(dir)?;
     let seen = checkout.view()?;
+    if let Some(operation) = seen.stopped.as_ref().and_then(|s| s.kind.mid_operation()) {
+        return Err(VcsError::MidOperation {
+            repo: dir.to_path_buf(),
+            operation,
+        });
+    }
     let plan = checkout.plan_bring(&seen, to)?;
     checkout.bring(plan, key).map_err(|e| match e {
         VcsError::Refused { repo, refusal } => match &refusal.why {

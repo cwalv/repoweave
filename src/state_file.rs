@@ -52,6 +52,13 @@ pub enum StateFile {
     /// Created exclusively by the landing that claims its target, taken over
     /// by that landing's own `--continue`, and removed on release.
     LandingClaim,
+    /// Created on first use in a checkout's private state and never
+    /// removed: held, not written.
+    CheckoutHold,
+    /// Replaced, by a writer holding [`StateFile::CheckoutHold`].
+    CheckoutMarker,
+    /// Replaced, by a writer holding [`StateFile::CheckoutHold`].
+    CheckoutRecord,
 }
 
 /// Files in rwv's namespace that rwv reads and rewrites but does not own: an
@@ -63,7 +70,7 @@ pub const OPERATOR_AUTHORED: [&str; 2] = [
 ];
 
 impl StateFile {
-    pub const ALL: [StateFile; 13] = [
+    pub const ALL: [StateFile; 16] = [
         StateFile::OwnedDigests,
         StateFile::ActiveProject,
         StateFile::WorkweaveMarker,
@@ -77,6 +84,9 @@ impl StateFile {
         StateFile::IndexClaim,
         StateFile::FetchClaim,
         StateFile::LandingClaim,
+        StateFile::CheckoutHold,
+        StateFile::CheckoutMarker,
+        StateFile::CheckoutRecord,
     ];
 
     pub fn file_name(self) -> &'static str {
@@ -94,6 +104,9 @@ impl StateFile {
             StateFile::IndexClaim => crate::workweave_index::INDEX_CLAIM_FILE,
             StateFile::FetchClaim => crate::fetch_claim::FETCH_CLAIM_FILE,
             StateFile::LandingClaim => crate::landing_claim::LANDING_CLAIM_FILE,
+            StateFile::CheckoutHold => crate::git::HOLD_FILE,
+            StateFile::CheckoutMarker => crate::git::MARKER_FILE,
+            StateFile::CheckoutRecord => crate::git::RECORD_FILE,
         }
     }
 
@@ -142,6 +155,21 @@ impl StatePath {
     /// Publish `bytes` only if nothing is there.
     pub(crate) fn create(&self, bytes: &[u8]) -> Result<(), CreateNewError> {
         crate::durable_file::create_new(&self.located(), bytes)
+    }
+
+    /// The file opened for writing, created where absent and never
+    /// truncated: what a hold takes its lock on.
+    pub(crate) fn open_to_hold(&self) -> std::io::Result<std::fs::File> {
+        std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.located())
+    }
+
+    /// The file opened for writing if it exists.
+    pub(crate) fn open_existing(&self) -> std::io::Result<std::fs::File> {
+        std::fs::OpenOptions::new().write(true).open(self.located())
     }
 
     pub(crate) fn claim(&self) -> Result<ClaimFile, ClaimError> {

@@ -165,6 +165,11 @@ fn local_pid(body: &str) -> Option<i32> {
     (host_name == host()).then(|| pid.parse().ok()).flatten()
 }
 
+/// Whether `body`, as [`holder_body`] wrote it, names a process on this host.
+pub(crate) fn names_this_host(body: &str) -> bool {
+    local_pid(body).is_some()
+}
+
 /// Whether `body`, as [`holder_body`] wrote it, names a process on this host
 /// that no longer runs.
 #[cfg(unix)]

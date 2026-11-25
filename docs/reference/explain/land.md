@@ -2475,6 +2475,28 @@ Schema:
         {
           "type": "object",
           "required": [
+            "kind",
+            "repo",
+            "why"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "refused"
+              ]
+            },
+            "repo": {
+              "$ref": "#/definitions/WirePath"
+            },
+            "why": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
             "ctx",
             "kind",
             "message"

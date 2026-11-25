@@ -27,6 +27,8 @@ use std::process::Stdio;
 mod argv;
 mod backup;
 mod bracket;
+pub(crate) use bracket::{HOLD_FILE, MARKER_FILE};
+pub(crate) use checkout_record::RECORD_FILE;
 mod bring;
 mod carry_edits;
 mod carry_plan;

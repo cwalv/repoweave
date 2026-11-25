@@ -312,9 +312,11 @@ fn a_set_aside_keeps_the_edits_in_a_backup_and_brings_the_checkout_up() {
 }
 
 #[test]
-fn a_commit_of_paths_records_its_parent_and_leaves_no_marker() {
+fn a_commit_of_paths_commits_their_next_commit_versions_and_leaves_no_marker() {
     let f = fixture();
     std::fs::write(f.linked.join("b.txt"), "b2\n").unwrap();
+    git(&f.linked, &["add", "b.txt"]);
+    std::fs::write(f.linked.join("b.txt"), "b3\n").unwrap();
     std::fs::write(f.linked.join("c.txt"), "c\n").unwrap();
     let c = open(&f.linked);
     let committed = c
@@ -327,6 +329,7 @@ fn a_commit_of_paths_records_its_parent_and_leaves_no_marker() {
         )
         .unwrap();
     assert_eq!(id(&f.linked, "HEAD^"), f.first);
+    assert_eq!(git(&f.linked, &["show", "HEAD:b.txt"]), "b2");
     assert_eq!(committed.view.on.commit(), Some(&committed.id));
     assert!(committed.view.interrupted.is_none());
     assert!(committed.view.edits.iter().any(|e| e.path == "c.txt"));

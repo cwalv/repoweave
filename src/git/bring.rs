@@ -34,6 +34,11 @@ impl At<'_> {
     }
 }
 
+/// What git wrote to stderr, carried to the operator and never matched.
+fn vcs_said(out: &std::process::Output) -> String {
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
 fn refused(dir: &Path, why: Why, now: Option<CheckoutView>) -> VcsError {
     VcsError::Refused {
         repo: dir.to_path_buf(),
@@ -132,18 +137,37 @@ fn edits_on(seen: &CheckoutView, paths: &[String]) -> Vec<Held> {
 /// Of `writes`, those `start` lacks that something on disk occupies, at the
 /// path itself or in place of one of its leading directories.
 fn in_the_way(dir: &Path, start: &CommitId, writes: &[String]) -> Result<Vec<Held>, VcsError> {
-    let tracked = entries_at(dir, start.as_str(), writes)?;
+    let mut asked: Vec<String> = writes.to_vec();
+    for p in writes {
+        let mut prefix = String::new();
+        for part in p.split('/') {
+            if !prefix.is_empty() {
+                asked.push(prefix.clone());
+                prefix.push('/');
+            }
+            prefix.push_str(part);
+        }
+    }
+    let tracked = entries_at(dir, start.as_str(), &asked)?;
+    let moved: BTreeSet<&str> = writes.iter().map(String::as_str).collect();
     Ok(writes
         .iter()
         .filter(|p| !tracked.contains_key(*p))
         .filter(|p| {
             let mut at = dir.to_path_buf();
+            let mut prefix = String::new();
             let parts: Vec<&str> = p.split('/').collect();
             parts.iter().enumerate().any(|(n, part)| {
                 at.push(part);
+                if !prefix.is_empty() {
+                    prefix.push('/');
+                }
+                prefix.push_str(part);
                 match std::fs::symlink_metadata(&at) {
                     Err(_) => false,
-                    Ok(meta) => n + 1 == parts.len() || !meta.is_dir(),
+                    Ok(_) if n + 1 == parts.len() => true,
+                    Ok(meta) if meta.is_dir() => false,
+                    Ok(_) => !(tracked.contains_key(&prefix) && moved.contains(prefix.as_str())),
                 }
             })
         })
@@ -680,7 +704,7 @@ fn append_standing(bracket: &mut Bracket, t: &CommitId, message: &str) -> Result
         t.as_str(),
     ])?;
     if !out.status.success() {
-        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        let said = vcs_said(&out);
         return Err(bracket_failed(bracket, Vec::new(), said));
     }
     Ok(())
@@ -698,7 +722,7 @@ fn advance_step(bracket: &mut Bracket, t: &CommitId) -> Result<(), VcsError> {
     if out.status.success() {
         return Ok(());
     }
-    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    let said = vcs_said(&out);
     undo_or_fail(bracket, said)
 }
 
@@ -745,7 +769,7 @@ fn switch_step(bracket: &mut Bracket, to: &BringTo) -> Result<(), VcsError> {
     if out.status.success() {
         return Ok(());
     }
-    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    let said = vcs_said(&out);
     undo_or_fail(bracket, said)
 }
 
@@ -970,7 +994,7 @@ fn write_paths_from(bracket: &mut Bracket, rev: &str, paths: &[String]) -> Resul
     }
     let out = bracket.git_with_input(["update-index", "-z", "--index-info"], &info)?;
     if !out.status.success() {
-        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        let said = vcs_said(&out);
         return Err(bracket_failed(bracket, paths.to_vec(), said));
     }
     let present: Vec<&String> = paths.iter().filter(|p| entries.contains_key(*p)).collect();
@@ -983,7 +1007,7 @@ fn write_paths_from(bracket: &mut Bracket, rev: &str, paths: &[String]) -> Resul
         args.extend(present.iter().map(|p| (*p).clone()));
         let out = bracket.git(args)?;
         if !out.status.success() {
-            let said = String::from_utf8_lossy(&out.stderr).into_owned();
+            let said = vcs_said(&out);
             return Err(bracket_failed(bracket, paths.to_vec(), said));
         }
     }
@@ -1025,7 +1049,7 @@ fn set_aside_steps(
             super::refresh_stat_data(&dir);
             let out = bracket.git(["read-tree", "-m", "-u", s.as_str(), t.as_str()])?;
             if !out.status.success() {
-                let said = String::from_utf8_lossy(&out.stderr).into_owned();
+                let said = vcs_said(&out);
                 return Err(bracket_failed(bracket, paths.to_vec(), said));
             }
         }
@@ -1080,9 +1104,28 @@ pub(super) fn commit(
                 Some(_) => in_index(&["read-tree", "HEAD"])?,
                 None => in_index(&["read-tree", "--empty"])?,
             };
-            let mut add = vec!["add", "-A", "--"];
-            add.extend(paths.iter().map(String::as_str));
-            in_index(&add)?;
+            let mut listing = vec!["ls-files", "-s", "-z", "--full-name", "--"];
+            listing.extend(paths.iter().map(String::as_str));
+            let staged = GitVcs::run_bytes_in(&listing, dir, &[], &[])?;
+            if !staged.is_empty() {
+                GitVcs::run_bytes_in(
+                    &["update-index", "-z", "--index-info"],
+                    dir,
+                    &staged,
+                    &[("GIT_INDEX_FILE", index.as_str())],
+                )?;
+            }
+            let known = index_entries(dir, paths)?;
+            let absent: Vec<&str> = paths
+                .iter()
+                .filter(|p| !known.contains_key(*p))
+                .map(String::as_str)
+                .collect();
+            if !absent.is_empty() {
+                let mut remove = vec!["update-index", "--force-remove", "--"];
+                remove.extend(absent);
+                in_index(&remove)?;
+            }
             paths.clone()
         }
         CommitWhat::AllEdits => {
@@ -1110,18 +1153,24 @@ pub(super) fn commit(
         "-m".to_owned(),
         message,
     ];
-    match &what {
+    let out = match &what {
         CommitWhat::Paths(_) => {
-            args.push("--only".to_owned());
-            args.push("--".to_owned());
-            args.extend(paths);
+            let _ = paths;
+            let mut command = super::git_command();
+            command
+                .args(args)
+                .current_dir(dir)
+                .env("GIT_INDEX_FILE", &index);
+            bracket.run(command, None)?
         }
-        CommitWhat::AllEdits => args.push("-a".to_owned()),
-    }
-    let out = bracket.git(args)?;
+        CommitWhat::AllEdits => {
+            args.push("-a".to_owned());
+            bracket.git(args)?
+        }
+    };
     drop(scratch);
     if !out.status.success() {
-        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        let said = vcs_said(&out);
         let tip = branch_tip(dir, seen.on.branch().expect("on a branch"))?;
         if tip.as_ref() == parent.as_ref() {
             let now = at.view()?;
@@ -1435,9 +1484,7 @@ fn resolve_move(
                     "",
                 ])?;
                 if !out.status.success() {
-                    return Err(
-                        bracket.failed(Vec::new(), String::from_utf8_lossy(&out.stderr).into())
-                    );
+                    return Err(bracket.failed(Vec::new(), vcs_said(&out)));
                 }
             }
             bracket.git([
@@ -1458,7 +1505,7 @@ fn resolve_move(
         ])?,
     };
     if !out.status.success() {
-        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        let said = vcs_said(&out);
         return Err(bracket.failed(Vec::new(), said));
     }
     if matches!(m, Move::Advance { .. }) {
@@ -1603,11 +1650,9 @@ fn abandon(at: At<'_>, bracket: Bracket, marker: &Marker) -> Result<Recovered, V
     })
 }
 
-const RECORDS: &str = "refs/rwv/records";
-
 fn record_ref(key: &RecordKey) -> Option<String> {
     match key {
-        RecordKey::Op { op, n } => Some(format!("{RECORDS}/{op}/{n}")),
+        RecordKey::Op { op, n } => Some(format!("{}/{op}/{n}", super::RwvRef::Records.namespace())),
         RecordKey::Checkout { .. } => None,
     }
 }
@@ -1723,7 +1768,7 @@ pub(super) fn record(store: &Path, key: &RecordKey) -> Result<Option<OpRecord>, 
     };
     let stored: StoredOutcome = serde_json::from_str(&text).map_err(|e| VcsError::Unreadable {
         repo: store.to_path_buf(),
-        detail: format!("{name} does not read: {e}"),
+        detail: format!("{name} does not read: {e:#}"),
     })?;
     let done = match stored {
         StoredOutcome::Brought {
