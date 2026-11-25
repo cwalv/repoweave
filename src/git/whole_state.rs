@@ -400,7 +400,7 @@ mod tests {
     }
 
     fn repo() -> tempfile::TempDir {
-        let d = tempfile::tempdir().unwrap();
+        let d = crate::tempdir().unwrap();
         git(d.path(), &["init", "-q", "-b", "main"]);
         std::fs::write(d.path().join("a"), "a\n").unwrap();
         std::fs::write(d.path().join("b"), "b\n").unwrap();
@@ -501,7 +501,7 @@ mod tests {
 
     #[test]
     fn an_unborn_head_is_said_and_no_parent_stands_for_it() {
-        let d = tempfile::tempdir().unwrap();
+        let d = crate::tempdir().unwrap();
         let p = d.path();
         git(p, &["init", "-q"]);
         std::fs::write(p.join("a"), "a\n").unwrap();
