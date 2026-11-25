@@ -2528,9 +2528,8 @@ impl GitVcs {
         source: &CommitId,
         landed: &CommitId,
     ) -> Result<Vec<String>, VcsError> {
-        let fork_point_to_source = format!("{}...{}", base.as_str(), source.as_str());
         let changed_by_range = nul_terminated_fields(&Self::run(
-            ["diff", "--name-only", "-z", &fork_point_to_source],
+            ["diff", "--name-only", "-z", base.as_str(), source.as_str()],
             repo,
         )?);
         if changed_by_range.is_empty() {

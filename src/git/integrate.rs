@@ -1693,4 +1693,39 @@ mod tests {
         assert!(brought.view.edits.is_empty(), "{:?}", brought.view.edits);
         assert_eq!(integrated(&c, &k).0, rewrite, "the bring keeps the record");
     }
+
+    #[test]
+    fn a_replay_onto_a_history_with_nothing_in_common_reads_its_derived_paths() {
+        let t = tempfile::tempdir().unwrap();
+        let d = t.path();
+        git(d, &["init", "-q", "-b", "main"]);
+        git(d, &["config", "user.name", "t"]);
+        git(d, &["config", "user.email", "t@t"]);
+        commit_file(d, "m", "main\n", "m");
+        git(d, &["switch", "-q", "--orphan", "topic"]);
+        git(d, &["rm", "-q", "-rf", "--ignore-unmatch", "."]);
+        commit_file(d, "t", "topic\n", "t");
+        commit_file(d, "t2", "two\n", "t2");
+        let c = open(d);
+        let k = key(11);
+        let seen = c.view().unwrap();
+        let done = c
+            .integrate(
+                &seen,
+                Integration::Replay {
+                    onto: id(d, "main"),
+                    from: id(d, "main"),
+                    derived: DerivedContentPolicy::keep_target_side(),
+                    key: k.clone(),
+                },
+            )
+            .unwrap();
+        assert!(matches!(done, Integrated::Done { .. }), "{done:?}");
+        match c.store().record(&k).unwrap().and_then(|r| r.done) {
+            Some(Outcome::Integrated {
+                derived_resolved, ..
+            }) => assert!(derived_resolved.is_empty()),
+            other => panic!("{other:?}"),
+        }
+    }
 }
