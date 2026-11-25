@@ -15,7 +15,7 @@ use rwv_model::tables::{self, Operation, Pause};
 
 /// Points the model's tables name that code outside those operations
 /// already passes, each with the operation whose table names it.
-const TAKEN_BY_OTHER_CODE: &[(&str, Operation)] = &[("carry-recorded", Operation::Carry)];
+const TAKEN_BY_OTHER_CODE: &[(&str, Operation)] = &[];
 
 fn code_points(corpus: &BTreeMap<String, String>) -> BTreeSet<String> {
     let literal = regex::Regex::new(r#"test_pause::point\(\s*"([^"]+)""#).unwrap();
@@ -59,9 +59,9 @@ fn pause_name(p: Pause) -> Option<&'static str> {
 /// Every disagreement between the model's tables and the points the code
 /// passes: an operation the code has started on passes exactly its table's
 /// points, and one it has not passes none of them but the listed ones.
-fn disagreements(code: &BTreeSet<String>) -> Vec<String> {
+fn disagreements(code: &BTreeSet<String>, taken_by_other: &[(&str, Operation)]) -> Vec<String> {
     let mut out = Vec::new();
-    for (name, op) in TAKEN_BY_OTHER_CODE {
+    for (name, op) in taken_by_other {
         if !code.contains(*name) {
             out.push(format!(
                 "{name} is listed as taken by other code, which no longer passes it"
@@ -81,7 +81,7 @@ fn disagreements(code: &BTreeSet<String>) -> Vec<String> {
             .into_iter()
             .filter_map(pause_name)
             .collect();
-        let taken: BTreeSet<&str> = TAKEN_BY_OTHER_CODE
+        let taken: BTreeSet<&str> = taken_by_other
             .iter()
             .filter(|(_, o)| *o == op)
             .map(|(n, _)| *n)
@@ -109,7 +109,7 @@ fn the_code_passes_exactly_the_pause_points_of_each_operation_it_has_started() {
         "read {} pause points from src/; the scan is pointed at the wrong tree or spelling",
         code.len()
     );
-    let wrong = disagreements(&code);
+    let wrong = disagreements(&code, TAKEN_BY_OTHER_CODE);
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
@@ -123,11 +123,10 @@ fn corpus_of(points: &[&str]) -> BTreeMap<String, String> {
 
 #[test]
 fn an_operation_whose_code_passes_some_of_its_tables_points_disagrees() {
-    let wrong = disagreements(&code_points(&corpus_of(&[
-        "carry-recorded",
-        "bringup-marked",
-        "bringup-files",
-    ])));
+    let wrong = disagreements(
+        &code_points(&corpus_of(&["bringup-marked", "bringup-files"])),
+        &[],
+    );
     assert_eq!(wrong.len(), 1, "{wrong:#?}");
     assert!(wrong[0].starts_with("BringUp:"), "{wrong:#?}");
 }
@@ -144,14 +143,23 @@ fn an_operation_whose_code_passes_all_of_its_tables_points_agrees() {
         "src/y.rs".to_owned(),
         "crate::test_pause::point(&format!(\"carry-file-{k}\"));".to_owned(),
     );
-    assert_eq!(disagreements(&code_points(&corpus)), Vec::<String>::new());
+    assert_eq!(
+        disagreements(&code_points(&corpus), &[]),
+        Vec::<String>::new()
+    );
     points.retain(|p| *p != "carry-writing");
-    assert_eq!(disagreements(&code_points(&corpus_of(&points))).len(), 1);
+    assert_eq!(
+        disagreements(&code_points(&corpus_of(&points)), &[]).len(),
+        1
+    );
 }
 
 #[test]
 fn a_listed_point_the_code_no_longer_passes_disagrees() {
-    let wrong = disagreements(&code_points(&corpus_of(&[])));
+    let wrong = disagreements(
+        &code_points(&corpus_of(&[])),
+        &[("carry-writing", Operation::Carry)],
+    );
     assert_eq!(wrong.len(), 1, "{wrong:#?}");
     assert!(wrong[0].contains("no longer passes"), "{wrong:#?}");
 }

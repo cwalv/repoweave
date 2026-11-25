@@ -12,10 +12,11 @@ use rwv_model::{bracket, carry, linked, restore, seats};
 
 const USAGE: &str = "usage:
   rwv-model carry [--concurrent] [--edits N] [--seat N] [--resets N] [--carries N]
-                  [--walkaways N] [--kills N]
+                  [--walkaways N] [--kills N] [--shape edits|creates|deletes] [--deletes]
                   [--init0 I] [--init1 I] [--mut-k2-before-c6] [--mut-no-group-rule]
                   [--mut-walkaway-marks-planned] [--mut-finish-overwrites]
-                  [--mut-restore-index-unchecked] [COMMON]
+                  [--mut-restore-index-unchecked] [--mut-c5-unchecked]
+                  [--mut-head-lock-unadvised] [COMMON]
   rwv-model bracket OPERATION [--concurrent] [--edits N] [--moves N] [--kills N] [--mut-finish-overwrites]
                   [--mut-no-group-rule] [--mut-recover-ignores-moved] [COMMON]
                   OPERATION: bring-up | advance | switch | detach | set-aside | commit
@@ -57,6 +58,7 @@ impl Args {
 fn expectation(kind: Option<&str>) -> Result<Option<&'static str>, String> {
     const KINDS: [&str; 7] = [
         "LOSS",
+        "DUPLICATE-K",
         "PLANNED-UNTRUTHFUL",
         "RECOVERY-FAILS",
         "RACE",
@@ -99,6 +101,11 @@ fn carry_cfg(a: &Args) -> Result<carry::Cfg, String> {
         carries: small("--carries", 2)?,
         walkaways: small("--walkaways", 1)?,
         kills: small("--kills", 2)?,
+        shape: match a.value("--shape") {
+            None => carry::Shape::Edits,
+            Some(v) => carry::Shape::parse(v).ok_or_else(|| format!("--shape: {v}"))?,
+        },
+        deletes: a.has("--deletes"),
         init: (init("--init0").transpose()?, init("--init1").transpose()?),
         mutants: carry::Mutants {
             k2_before_c6: a.has("--mut-k2-before-c6"),
@@ -106,6 +113,9 @@ fn carry_cfg(a: &Args) -> Result<carry::Cfg, String> {
             walkaway_marks_planned: a.has("--mut-walkaway-marks-planned"),
             finish_overwrites: a.has("--mut-finish-overwrites"),
             restore_index_unchecked: a.has("--mut-restore-index-unchecked"),
+            c5_unchecked: a.has("--mut-c5-unchecked"),
+            head_lock_unadvised: a.has("--mut-head-lock-unadvised"),
+            k_always_new: a.has("--mut-k-always-new"),
         },
     })
 }
@@ -402,13 +412,20 @@ const RELEASE: &[&str] = &[
     "carry --each-init --edits 0 --resets 1 --kills 2 --max-states 8000000",
     "carry --each-init --edits 1 --seat 1 --resets 1 --kills 1 --max-states 8000000",
     "carry --each-init --edits 1 --concurrent --kills 1 --max-states 8000000",
-    "carry --each-init --init0 0 --edits 1 --seat 1 --concurrent --kills 1 --max-states 8000000",
+    "carry --each-init --init0 0 --edits 1 --seat 1 --concurrent --kills 1 --max-states 16000000",
     "carry --edits 2 --concurrent --kills 1 --init0 0 --init1 0 --max-states 8000000",
     "carry --edits 2 --concurrent --init0 0 --init1 0 --mut-k2-before-c6 --expect LOSS",
     "carry --edits 1 --concurrent --mut-no-group-rule --expect RACE",
     "carry --edits 0 --mut-walkaway-marks-planned --expect PLANNED-UNTRUTHFUL",
     "carry --edits 1 --mut-finish-overwrites --expect LOSS",
     "carry --edits 2 --concurrent --init0 0 --init1 0 --mut-restore-index-unchecked --expect LOSS",
+    "carry --each-init --shape creates --deletes --edits 1 --kills 1 --max-states 8000000",
+    "carry --each-init --shape deletes --deletes --edits 1 --kills 1 --max-states 8000000",
+    "carry --shape creates --deletes --edits 1 --kills 2 --init0 1 --init1 1 --max-states 8000000",
+    "carry --shape deletes --deletes --edits 1 --kills 2 --init0 1 --init1 2 --max-states 8000000",
+    "carry --edits 1 --concurrent --mut-c5-unchecked --expect LOSS",
+    "carry --edits 0 --kills 2 --mut-head-lock-unadvised --expect RECOVERY-FAILS",
+    "carry --edits 0 --kills 2 --init0 1 --init1 1 --mut-k-always-new --expect DUPLICATE-K",
     "bracket bring-up --edits 3 --moves 2 --concurrent --kills 3",
     "bracket advance --edits 3 --moves 2 --concurrent --kills 3",
     "bracket switch --edits 3 --moves 2 --concurrent --kills 3",

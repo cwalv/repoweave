@@ -145,7 +145,7 @@ const CARRY: &[Step] = &[
     at("C7", "carry-written"),
     at("C8a", "carry-attaching"),
     at("C8b", "carry-attached"),
-    at("C9", "carry-recorded"),
+    at("C9", "carry-result-recorded"),
     at("C10", "carry-unmarked"),
 ];
 const COMMIT: &[Step] = &[

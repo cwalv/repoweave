@@ -5,8 +5,13 @@
 //!
 //! Two planned paths; contents are symbolic; each rwv step is one atomic
 //! persistent write; a kill may fall between any two steps, inside a file
-//! write (debris), inside the locked index write (`index.lock` left), or
-//! take rwv alone while the git writing the files runs on.
+//! write (debris), inside the locked index write (`index.lock` left), inside
+//! a write of HEAD (`HEAD.lock` left), or take rwv alone while the git
+//! writing the files runs on. The file writes are one `read-tree -m -u`,
+//! which compares every file it will write before it writes the first: a
+//! first run refuses when any of them changed since the snapshot, and an
+//! edit landing between that compare and the write of its file is
+//! overwritten, as by any git checkout (`PARITY-WRITE-WINDOW`).
 
 use std::collections::BTreeSet;
 
@@ -23,6 +28,49 @@ pub struct Mutants {
     pub walkaway_marks_planned: bool,
     pub finish_overwrites: bool,
     pub restore_index_unchecked: bool,
+    pub c5_unchecked: bool,
+    pub head_lock_unadvised: bool,
+}
+
+/// What the branch's move does to path 1: path 0 is always edited by it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shape {
+    Edits,
+    /// Path 1 is absent at O and added by N: a file the carry creates.
+    Creates,
+    /// Path 1 is deleted by N: a file the carry removes.
+    Deletes,
+}
+
+impl Shape {
+    pub fn parse(s: &str) -> Option<Shape> {
+        match s {
+            "edits" => Some(Shape::Edits),
+            "creates" => Some(Shape::Creates),
+            "deletes" => Some(Shape::Deletes),
+            _ => None,
+        }
+    }
+
+    fn content(self, c: Commit, p: usize) -> C {
+        match (self, c, p) {
+            (Shape::Creates, Commit::O, 1) | (Shape::Deletes, Commit::N | Commit::N2, 1) => C::Abs,
+            _ => content(c, p),
+        }
+    }
+}
+
+/// The three-way merge, where a side that is absent conflicts with any
+/// change on the other (add/add, modify/delete), as `merge-tree` reports.
+fn merge3(base: &C, ours: &C, theirs: &C) -> (C, bool) {
+    if theirs == base || theirs == ours || ours == base {
+        return merge(base, ours, theirs);
+    }
+    match (base, ours, theirs) {
+        (_, _, C::Abs) => (ours.clone(), true),
+        (C::Abs, _, _) | (_, C::Abs, _) => (C::Markers(Box::new(theirs.clone())), true),
+        _ => merge(base, ours, theirs),
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -34,6 +82,8 @@ pub struct Cfg {
     pub carries: u8,
     pub walkaways: u8,
     pub kills: u8,
+    pub shape: Shape,
+    pub deletes: bool,
     pub init: (Option<usize>, Option<usize>),
     pub mutants: Mutants,
 }
@@ -182,12 +232,16 @@ struct Proc {
     keep_first: Option<u8>,
     stop: Option<Stop>,
     refused_moved: bool,
+    /// Once `read-tree` has compared: the files it will write, and those of
+    /// them it found at their input.
+    c5_due: Option<(u8, u8)>,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
 struct Child {
     plan: Box<Plan>,
     next: u8,
+    due: (u8, u8),
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
@@ -202,6 +256,10 @@ pub struct S {
     marker: Option<Marker>,
     record: Option<Record>,
     lock: bool,
+    head_lock: bool,
+    /// Set on the state a git write reached by overwriting a file changed
+    /// after the write compared it.
+    overwrote_in_window: bool,
     backups: Vec<Backup>,
     kept: BTreeSet<u8>,
     carries: u8,
@@ -217,8 +275,20 @@ pub struct S {
     resets_left: u8,
 }
 
-fn make_plan(s: &S, o: Commit, n: Commit) -> Plan {
-    let tw = s.f.clone();
+/// A file standing where the index has no entry: untracked, so not in
+/// `T_W`, which `add -u` builds from the index's paths.
+fn untracked(s: &S, p: usize) -> bool {
+    s.ix[p] == Idx::Stage0(C::Abs) && s.f[p] != C::Abs
+}
+
+fn make_plan(s: &S, shape: Shape, o: Commit, n: Commit) -> Plan {
+    let tw: [C; P] = std::array::from_fn(|p| {
+        if untracked(s, p) {
+            C::Abs
+        } else {
+            s.f[p].clone()
+        }
+    });
     let ti: [C; P] = std::array::from_fn(|p| match &s.ix[p] {
         Idx::Stage0(c) => c.clone(),
         Idx::Unmerged(..) => unreachable!("a carry refuses unmerged entries before it plans"),
@@ -227,10 +297,10 @@ fn make_plan(s: &S, o: Commit, n: Commit) -> Plan {
     let mut ft: [C; P] = std::array::from_fn(|_| C::Abs);
     let mut it: [Idx; P] = std::array::from_fn(|_| Idx::Stage0(C::Abs));
     for p in 0..P {
-        let base = content(o, p);
-        let ours = content(n, p);
-        let (rw, cw) = merge(&base, &ours, &tw[p]);
-        let (ri, ci) = merge(&base, &ours, &ti[p]);
+        let base = shape.content(o, p);
+        let ours = shape.content(n, p);
+        let (rw, cw) = merge3(&base, &ours, &tw[p]);
+        let (ri, ci) = merge3(&base, &ours, &ti[p]);
         planned[p] = rw != tw[p] || ri != ti[p] || cw || ci;
         it[p] = if cw {
             Idx::Unmerged(base.clone(), ours.clone(), tw[p].clone())
@@ -399,6 +469,7 @@ fn new_proc(verb: Verb, pc: Pc, o: Commit) -> Proc {
         keep_first: None,
         stop: None,
         refused_moved: false,
+        c5_due: None,
     }
 }
 
@@ -615,6 +686,9 @@ fn recover(s: &mut S) -> String {
                 goto(s, Pc::C9);
                 "own attach entry at N: done".into()
             } else {
+                if head_locked(s) {
+                    return HEAD_LOCKED.into();
+                }
                 let l = decide_detached(s, &pl);
                 format!("own attach entry elsewhere: detached at N; {l}")
             }
@@ -649,6 +723,69 @@ fn refuse_moved(s: &mut S) -> String {
     "refused Moved".into()
 }
 
+/// `read-tree -m -u`'s compare before its first write: the files it will
+/// write and those found at their input, or `None` where a first run's
+/// compare finds a file it would write changed since the snapshot and
+/// refuses the whole write. A finish's private index is built from what
+/// stands, so it writes exactly the files still at their input.
+fn c5_compare(pl: &Plan, s: &S, cfg: &Cfg) -> Option<(u8, u8)> {
+    let finishing = s.marker.is_some_and(|m| m.recovering);
+    let mut due = 0;
+    let mut at_input = 0;
+    for p in 0..P {
+        if !pl.planned[p] {
+            continue;
+        }
+        let input = file_class(pl, p, &s.f[p]) == Standing::Input;
+        if input {
+            at_input |= file_bit(p);
+        }
+        let write = if finishing {
+            file_write_due(pl, s, p) || cfg.mutants.finish_overwrites && s.f[p] != pl.ft[p]
+        } else if pl.ft[p] == pl.tw[p] {
+            false
+        } else if input || cfg.mutants.c5_unchecked {
+            true
+        } else {
+            return None;
+        };
+        if write {
+            due |= file_bit(p);
+        }
+    }
+    Some((due, at_input))
+}
+
+/// Writes file `p` as `read-tree` does once it has compared: without
+/// looking again. An operator's version that landed after the compare is
+/// overwritten, as by any git checkout.
+fn c5_write(s: &mut S, pl: &Plan, p: usize, due: (u8, u8)) -> bool {
+    if due.0 & file_bit(p) == 0 {
+        return false;
+    }
+    if due.1 & file_bit(p) != 0 && s.f[p] != pl.tw[p] && s.f[p] != pl.ft[p] {
+        s.overwrote_in_window = true;
+    }
+    s.f[p] = pl.ft[p].clone();
+    s.rwv_wrote |= file_bit(p);
+    true
+}
+
+/// A write of HEAD meets `HEAD.lock` a kill inside an earlier one left: the
+/// step fails and the call ends, the marker recording the failure.
+fn head_locked(s: &mut S) -> bool {
+    if !s.head_lock {
+        return false;
+    }
+    if let Some(m) = s.marker.as_mut() {
+        m.failed = true;
+    }
+    end(s);
+    true
+}
+
+const HEAD_LOCKED: &str = "HEAD.lock exists: StepFailed";
+
 fn step(s: &mut S, cfg: &Cfg) -> String {
     let pr = s.proc.clone().expect("a step runs inside a live call");
     let label = format!("rwv {:?}.{:?}", pr.verb, pr.pc);
@@ -667,7 +804,11 @@ fn step(s: &mut S, cfg: &Cfg) -> String {
                 end(s);
                 return format!("{label}: refused HeldBy");
             }
-            let pl = make_plan(s, pr.o, n);
+            let pl = make_plan(s, cfg.shape, pr.o, n);
+            if (0..P).any(|p| pl.planned[p] && pl.ft[p] != C::Abs && untracked(s, p)) {
+                end(s);
+                return format!("{label}: held InTheWay");
+            }
             let nothing = !pl.planned.iter().any(|x| *x);
             proc(s).plan = Some(Box::new(pl));
             if nothing {
@@ -679,6 +820,9 @@ fn step(s: &mut S, cfg: &Cfg) -> String {
             }
         }
         Pc::NothingToCarry => {
+            if s.head != Head::Attached && head_locked(s) {
+                return format!("{label}: {HEAD_LOCKED}");
+            }
             let n = pr.plan.as_ref().expect("planned").n;
             s.head = Head::Attached;
             s.files_at = n;
@@ -718,6 +862,9 @@ fn step(s: &mut S, cfg: &Cfg) -> String {
             "marker Planned".into()
         }
         Pc::C3 => {
+            if head_locked(s) {
+                return format!("{label}: {HEAD_LOCKED}");
+            }
             s.head = Head::Detached(pr.o);
             goto(s, Pc::C4);
             format!("set back: HEAD detached at {:?}", pr.o)
@@ -735,12 +882,25 @@ fn step(s: &mut S, cfg: &Cfg) -> String {
         Pc::C5(i) => {
             let pl = pr.plan.clone().expect("planned");
             let p = i as usize;
-            let finishing = s.marker.is_some_and(|m| m.recovering);
-            let l = if file_write_due(&pl, s, p)
-                || finishing && cfg.mutants.finish_overwrites && s.f[p] != pl.ft[p]
-            {
-                s.f[p] = pl.ft[p].clone();
-                s.rwv_wrote |= file_bit(p);
+            let due = match pr.c5_due {
+                Some(d) => d,
+                None => match c5_compare(&pl, s, cfg) {
+                    Some(d) => {
+                        proc(s).c5_due = Some(d);
+                        d
+                    }
+                    None => {
+                        if let Some(m) = s.marker.as_mut() {
+                            m.failed = true;
+                        }
+                        end(s);
+                        return format!(
+                            "{label}: read-tree refuses, a file it writes changed since the snapshot: StepFailed"
+                        );
+                    }
+                },
+            };
+            let l = if c5_write(s, &pl, p, due) {
                 format!("file {p} := {:?}", pl.ft[p])
             } else {
                 format!("file {p} left")
@@ -806,6 +966,9 @@ fn step(s: &mut S, cfg: &Cfg) -> String {
         }
         Pc::C8b => {
             let pl = pr.plan.clone().expect("planned");
+            if s.head != Head::Detached(pl.n) && head_locked(s) {
+                return format!("{label}: {HEAD_LOCKED}");
+            }
             if s.b == Some(pl.n) && !s.elsewhere {
                 s.head = Head::Attached;
                 s.files_at = pl.n;
@@ -823,6 +986,9 @@ fn step(s: &mut S, cfg: &Cfg) -> String {
                 goto(s, Pc::C9);
                 "attach verified".into()
             } else {
+                if head_locked(s) {
+                    return format!("{label}: {HEAD_LOCKED}");
+                }
                 let l = decide_detached(s, &pl);
                 format!("raced: {l}")
             }
@@ -938,6 +1104,9 @@ fn step(s: &mut S, cfg: &Cfg) -> String {
             "next-commit entries put back where at keep-first".into()
         }
         Pc::WalkHead => {
+            if head_locked(s) {
+                return format!("{label}: {HEAD_LOCKED}");
+            }
             let o = plan_of(s, pr.k.expect("K named")).o;
             s.head = Head::Detached(o);
             s.files_at = o;
@@ -993,9 +1162,7 @@ fn step(s: &mut S, cfg: &Cfg) -> String {
 fn child_step(s: &mut S) -> String {
     let c = s.child.clone().expect("a running child");
     let p = c.next as usize;
-    let l = if file_write_due(&c.plan, s, p) {
-        s.f[p] = c.plan.ft[p].clone();
-        s.rwv_wrote |= file_bit(p);
+    let l = if c5_write(s, &c.plan, p, c.due) {
         format!("git child left running writes file {p}")
     } else {
         format!("git child left running skips file {p}")
@@ -1052,20 +1219,31 @@ fn rwv_moves(s: &S, cfg: &Cfg) -> Vec<(S, String)> {
     match pr.pc {
         Pc::C5(i) => {
             let pl = pr.plan.as_ref().expect("planned");
-            if file_write_due(pl, s, i as usize) {
-                let mut d = s.clone();
-                d.f[i as usize] = C::Debris;
-                d.rwv_wrote |= file_bit(i as usize);
-                d.proc = None;
-                out.push((d, format!("KILL inside file {i}'s write (debris)")));
+            if let Some(due) = pr.c5_due.or_else(|| c5_compare(pl, s, cfg)) {
+                if due.0 & file_bit(i as usize) != 0 {
+                    let mut d = s.clone();
+                    c5_write(&mut d, pl, i as usize, due);
+                    d.f[i as usize] = C::Debris;
+                    d.proc = None;
+                    out.push((d, format!("KILL inside file {i}'s write (debris)")));
+                }
+                let mut c = s.clone();
+                c.proc = None;
+                c.child = Some(Child {
+                    plan: pl.clone(),
+                    next: i,
+                    due,
+                });
+                out.push((c, "KILL rwv alone; its git runs on".into()));
             }
-            let mut c = s.clone();
-            c.proc = None;
-            c.child = Some(Child {
-                plan: pl.clone(),
-                next: i,
-            });
-            out.push((c, "KILL rwv alone; its git runs on".into()));
+        }
+        Pc::C3 | Pc::C8b | Pc::C8bVerify | Pc::NothingToCarry | Pc::WalkHead
+            if !s.head_lock && writes_head(s, pr) =>
+        {
+            let mut d = s.clone();
+            d.head_lock = true;
+            d.proc = None;
+            out.push((d, "KILL inside the write of HEAD (HEAD.lock left)".into()));
         }
         Pc::C6 | Pc::WalkIndex if !s.lock => {
             let mut d = s.clone();
@@ -1097,8 +1275,32 @@ fn rwv_moves(s: &S, cfg: &Cfg) -> Vec<(S, String)> {
     out
 }
 
-fn operator(s: &S, advised: bool) -> Vec<(S, String)> {
+/// Whether the step at `pr.pc` writes HEAD, so a kill can fall inside that
+/// write.
+fn writes_head(s: &S, pr: &Proc) -> bool {
+    let n = pr.plan.as_ref().map(|pl| pl.n);
+    match pr.pc {
+        Pc::C3 | Pc::WalkHead => true,
+        Pc::NothingToCarry => s.head != Head::Attached,
+        Pc::C8b => n.is_some_and(|n| s.head != Head::Detached(n)),
+        Pc::C8bVerify => n.is_some_and(|n| !(s.b == Some(n) && !s.elsewhere)),
+        _ => false,
+    }
+}
+
+fn operator(s: &S, cfg: &Cfg, advised: bool) -> Vec<(S, String)> {
     let mut out = Vec::new();
+    if s.edits_left > 0 && cfg.deletes {
+        for p in 0..P {
+            if s.f[p] != C::Abs {
+                let mut t = s.clone();
+                t.f[p] = C::Abs;
+                t.rwv_wrote &= !file_bit(p);
+                t.edits_left -= 1;
+                out.push((t, format!("operator deletes file {p}")));
+            }
+        }
+    }
     if s.edits_left > 0 {
         for p in 0..P {
             for bit in [false, true] {
@@ -1127,7 +1329,7 @@ fn operator(s: &S, advised: bool) -> Vec<(S, String)> {
             out.push((t, format!("operator git add {p}")));
         }
     }
-    if s.resets_left > 0 && !s.lock {
+    if s.resets_left > 0 && !s.lock && !s.head_lock {
         let at = match s.head {
             Head::Attached => s.b,
             Head::Detached(Commit::Other) => None,
@@ -1136,8 +1338,8 @@ fn operator(s: &S, advised: bool) -> Vec<(S, String)> {
         if let Some(c) = at {
             let mut t = s.clone();
             for p in 0..P {
-                t.f[p] = content(c, p);
-                t.ix[p] = Idx::Stage0(content(c, p));
+                t.f[p] = cfg.shape.content(c, p);
+                t.ix[p] = Idx::Stage0(cfg.shape.content(c, p));
             }
             t.files_at = c;
             t.rwv_wrote = 0;
@@ -1156,6 +1358,11 @@ fn operator(s: &S, advised: bool) -> Vec<(S, String)> {
         let mut t = s.clone();
         t.lock = false;
         out.push((t, "operator removes index.lock (advised)".into()));
+    }
+    if s.head_lock {
+        let mut t = s.clone();
+        t.head_lock = false;
+        out.push((t, "operator removes HEAD.lock (advised)".into()));
     }
     if s.seat_left > 0 {
         if s.b == Some(Commit::N) {
@@ -1283,7 +1490,12 @@ fn planned_truthful(s: &S) -> bool {
 }
 
 fn goal(s: &S) -> bool {
-    s.proc.is_none() && s.child.is_none() && s.marker.is_none() && s.record.is_none() && !s.lock
+    s.proc.is_none()
+        && s.child.is_none()
+        && s.marker.is_none()
+        && s.record.is_none()
+        && !s.lock
+        && !s.head_lock
 }
 
 pub struct CarryModel {
@@ -1310,6 +1522,9 @@ impl CarryModel {
     }
 
     fn expand(&self, s: &S) -> Vec<(S, String)> {
+        let mut from = s.clone();
+        from.overwrote_in_window = false;
+        let s = &from;
         let mut out = rwv_moves(s, &self.cfg);
         if s.child.is_some() {
             let mut t = s.clone();
@@ -1317,12 +1532,16 @@ impl CarryModel {
             out.push((t, l));
         }
         if s.proc.is_none() || self.cfg.concurrent {
-            for (mut t, l) in operator(s, false) {
+            for (mut t, l) in operator(s, &self.cfg, false) {
                 release_own_obligations(s, &mut t);
                 out.push((t, l));
             }
         }
         for (t, _) in out.iter_mut() {
+            if t.overwrote_in_window {
+                let pres = present(t);
+                t.obl.retain(|i| pres.contains(i));
+            }
             normalize(t);
         }
         out
@@ -1335,18 +1554,19 @@ impl CarryModel {
         let mut seen = BTreeSet::new();
         let mut trace = Vec::new();
         let mut moved = false;
+        let mut in_the_way = false;
         let mut path = Vec::new();
         for n in 0..400 {
             if goal(&s) {
                 return Ok(self.remember(&path, n));
             }
-            let key = crate::explore::fingerprint(&(&s, moved));
+            let key = crate::explore::fingerprint(&(&s, moved, in_the_way));
             let known = self.recovers.borrow().get(&key).copied();
             if let Some(rest) = known {
                 return Ok(self.remember(&path, n + rest));
             }
             path.push(key);
-            if !seen.insert((s.clone(), moved)) {
+            if !seen.insert((s.clone(), moved, in_the_way)) {
                 return Err((trace, "cycle: the advised recovery revisits a state".into()));
             }
             let (mut t, l) = if s.proc.is_some() {
@@ -1357,6 +1577,7 @@ impl CarryModel {
                 {
                     moved = true;
                 }
+                in_the_way |= l.ends_with("held InTheWay");
                 (t, l)
             } else if s.child.is_some() {
                 let mut t = s.clone();
@@ -1366,8 +1587,23 @@ impl CarryModel {
                 let mut t = s.clone();
                 t.lock = false;
                 (t, "operator removes index.lock (advised)".into())
+            } else if s.head_lock && !self.cfg.mutants.head_lock_unadvised {
+                let mut t = s.clone();
+                t.head_lock = false;
+                (t, "operator removes HEAD.lock (advised)".into())
             } else if let Some(m) = advised_moves(&s).into_iter().next() {
                 m
+            } else if in_the_way {
+                in_the_way = false;
+                let mut t = s.clone();
+                for p in (0..P).filter(|p| untracked(&s, *p)) {
+                    ids(&t.f[p], &mut t.kept);
+                    t.f[p] = C::Abs;
+                }
+                (
+                    t,
+                    "operator moves what stands in the way elsewhere (advised)".into(),
+                )
             } else if s.marker.is_some_and(|m| m.op == Operation::RestoreBackup) {
                 run_verb(&s, Verb::WalkAway)
             } else if s.marker.is_some() && moved {
@@ -1396,6 +1632,11 @@ impl CarryModel {
             } else {
                 return Err((trace, "stuck: no advised verb applies".into()));
             };
+            if t.overwrote_in_window {
+                let pres = present(&t);
+                t.obl.retain(|i| pres.contains(i));
+                t.overwrote_in_window = false;
+            }
             normalize(&mut t);
             trace.push(l);
             let lost = loss(&t);
@@ -1420,8 +1661,10 @@ impl Model for CarryModel {
                 if f0.is_some_and(|f| f != i0) || f1.is_some_and(|f| f != i1) {
                     continue;
                 }
-                let mut f: [C; P] = std::array::from_fn(|p| C::O(p as u8));
-                let mut ix: [Idx; P] = std::array::from_fn(|p| Idx::Stage0(C::O(p as u8)));
+                let shape = self.cfg.shape;
+                let mut f: [C; P] = std::array::from_fn(|p| shape.content(Commit::O, p));
+                let mut ix: [Idx; P] =
+                    std::array::from_fn(|p| Idx::Stage0(shape.content(Commit::O, p)));
                 let mut obl = BTreeSet::new();
                 for (p, c) in [(0usize, c0), (1usize, c1)] {
                     let (w, i) = c((p * 2) as u8);
@@ -1445,6 +1688,8 @@ impl Model for CarryModel {
                     marker: None,
                     record: None,
                     lock: false,
+                    head_lock: false,
+                    overwrote_in_window: false,
                     backups: vec![],
                     kept: BTreeSet::new(),
                     carries: 0,
@@ -1486,6 +1731,13 @@ impl Model for CarryModel {
                 recovery: None,
             });
         }
+        if t.overwrote_in_window {
+            v.push(Violation {
+                kind: "PARITY-WRITE-WINDOW",
+                key: "an edit after read-tree's compare, before its write of that file".into(),
+                recovery: None,
+            });
+        }
         if t.child.is_some() && t.proc.as_ref().is_some_and(|p| p.pc != Pc::Start) {
             v.push(Violation {
                 kind: "RACE",
@@ -1498,6 +1750,10 @@ impl Model for CarryModel {
 
     fn terminal(&self, kind: &str) -> bool {
         kind == "LOSS" || kind == "RACE"
+    }
+
+    fn counts_against(&self, kind: &str) -> bool {
+        kind != "PARITY-WRITE-WINDOW"
     }
 
     fn recovery(&self, t: &S) -> Option<Result<usize, Violation>> {
@@ -1517,7 +1773,7 @@ impl Model for CarryModel {
 
     fn show(&self, s: &S) -> String {
         format!(
-            "files {:?} index {:?} HEAD {:?} files-at {:?} B {:?}{} marker {:?} record {:?}{}{} backups {} kept {:?} obl {:?}",
+            "files {:?} index {:?} HEAD {:?} files-at {:?} B {:?}{} marker {:?} record {:?}{}{}{} backups {} kept {:?} obl {:?}",
             s.f,
             s.ix,
             s.head,
@@ -1527,6 +1783,7 @@ impl Model for CarryModel {
             s.marker.map(|m| (m.op, m.phase, m.k, m.recovering, m.failed)),
             s.record.map(|r| (r.stop, r.k, r.at)),
             if s.lock { " index.lock" } else { "" },
+            if s.head_lock { " HEAD.lock" } else { "" },
             if s.child.is_some() { " git-child-running" } else { "" },
             s.backups.len(),
             s.kept,
@@ -1587,6 +1844,8 @@ mod tests {
             carries: 2,
             walkaways: 1,
             kills: 2,
+            shape: Shape::Edits,
+            deletes: false,
             init: (Some(0), Some(0)),
             mutants: Mutants::default(),
         }
