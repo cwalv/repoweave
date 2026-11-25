@@ -2937,7 +2937,7 @@ mod tests {
             .unwrap();
         assert_eq!(id(&f.linked, "HEAD^"), f.first);
         assert_eq!(git(&f.linked, &["show", "HEAD:b.txt"]), "b2");
-        assert_eq!(committed.view.on.commit(), Some(&committed.id));
+        assert_eq!(committed.view.on.commit(), committed.id.as_ref());
         assert!(committed.view.interrupted.is_none());
         assert!(committed.view.edits.iter().any(|e| e.path == "c.txt"));
     }

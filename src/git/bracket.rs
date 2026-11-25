@@ -89,25 +89,25 @@ pub(super) enum Intent {
         whole: Option<WholeEnd>,
     },
     Replay {
-        branch: RawRefName,
+        branch: Option<RawRefName>,
         start: CommitId,
         onto: CommitId,
         from: CommitId,
     },
     Merge {
-        branch: RawRefName,
+        branch: Option<RawRefName>,
         start: CommitId,
         with: CommitId,
     },
     Copy {
-        branch: RawRefName,
+        branch: Option<RawRefName>,
         start: CommitId,
         commits: Vec<CommitId>,
     },
     /// Continuing the VCS's own operation an integration under `key`
     /// stopped, which began at `start` on `branch`.
     Resume {
-        branch: RawRefName,
+        branch: Option<RawRefName>,
         start: CommitId,
         kind: Operation,
     },
