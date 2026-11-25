@@ -299,6 +299,15 @@ pub enum Commands {
         /// the command that merges them back onto the moved tip.
         #[arg(long, requires = "fix", conflicts_with = "merge_edited_drift")]
         set_aside_edited_drift: bool,
+        /// With `--fix`, end each write of rwv's own that a kill or a failed
+        /// step cut short in a checkout of this workspace and that can no
+        /// longer be finished (the checkout or its branch moved since):
+        /// leave the checkout as it stands, keep everything it held as a
+        /// backup (`rwv backup list`), and remove the interruption, so the
+        /// next verb reads the checkout afresh. Nothing is lost. Without this
+        /// flag, `--fix` finishes what it can and names the rest.
+        #[arg(long, requires = "fix")]
+        abandon_interrupted: bool,
         /// Filter the report to the named finding kind (repeatable). Kind names are the wire spellings `--json` emits for violations and integration issues (e.g. `alignment`, `orphaned-savepoint`, `tool-missing`); an unknown name refuses, listing the valid set. Kinds whose classes normally collapse to a per-class count line render itemized under the filter — this is the drill-down. The exit code reflects the filtered view; with `--json`, any finding in it exits non-zero, warnings included.
         #[arg(long = "kind", value_name = "KIND", conflicts_with_all = ["locked", "fix"])]
         kind: Vec<String>,

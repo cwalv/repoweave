@@ -1423,6 +1423,7 @@ pub fn run() -> anyhow::Result<()> {
             forget_gone_workspace,
             merge_edited_drift,
             set_aside_edited_drift,
+            abandon_interrupted,
             kind,
             project,
         }) => {
@@ -1472,6 +1473,7 @@ pub fn run() -> anyhow::Result<()> {
                     abandon_lost_pins,
                     claim_releases,
                     edited_drift,
+                    consent::AbandonInterruptedConsent::from_flag(abandon_interrupted),
                     kind_filter.as_ref(),
                 )?
             };

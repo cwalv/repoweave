@@ -206,6 +206,9 @@ fn commit_unguarded(
     recorded.extend(annotations);
     let checkout = vcs.open(dir)?;
     let seen = checkout.view()?;
+    if seen.stopped.is_some() {
+        return Ok(vcs.commit_only(dir, paths, message, &recorded)?);
+    }
     let staged = vcs.staged_paths(dir)?;
     let changed = paths.iter().any(|p| staged.iter().any(|s| s == p));
     if !changed {

@@ -214,6 +214,20 @@ impl SetAsideEditedDriftConsent {
     }
 }
 
+/// Proof that the operator consented to ending rwv's own interrupted writes
+/// that can no longer be finished, keeping what they leave as backups.
+/// Minted from `--abandon-interrupted`.
+#[derive(Debug, Clone, Copy)]
+pub struct AbandonInterruptedConsent(());
+
+impl AbandonInterruptedConsent {
+    /// `pub(in crate::cli)`: see [`DiscardUnlandedConsent::from_flag`]'s doc
+    /// comment.
+    pub(in crate::cli) fn from_flag(abandon: bool) -> Option<Self> {
+        abandon.then_some(Self(()))
+    }
+}
+
 /// Which of the two resolutions of edited drift the operator consented to.
 #[derive(Debug, Clone, Copy)]
 pub enum EditedDriftConsent {

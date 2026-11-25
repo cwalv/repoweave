@@ -16,7 +16,8 @@ follow-up actions.
 
 ```
 rwv doctor [--all] [--locked] [--json] [--fix] [--abandon-lost-pins]
-           [--merge-edited-drift | --set-aside-edited-drift] [--kind <kind>]...
+           [--merge-edited-drift | --set-aside-edited-drift]
+           [--abandon-interrupted] [--kind <kind>]...
 ```
 
 - `--all` runs checks across every project under `projects/` and enables
@@ -53,6 +54,13 @@ rwv doctor [--all] [--locked] [--json] [--fix] [--abandon-lost-pins]
 - `--abandon-lost-pins` (refused without `--fix`) widens `--fix` by exactly one arm: a workweave
   checkout whose pinned revision is in no clone is relinked onto the canonical
   clone's HEAD, and the pin is given up. Named for what it destroys.
+- `--abandon-interrupted` (refused without `--fix`) ends each write of rwv's
+  own that a kill or a failed step cut short in a checkout of this workspace
+  and that can no longer be finished, because the checkout or its branch
+  moved after it. It abandons only the interruption: the checkout is left as
+  it stands, everything it holds is kept as a backup first (`rwv backup
+  list`), and the next reading takes it from there. Nothing is lost. Without
+  it, `--fix` finishes what it can and names the rest with this flag.
 - `--set-aside-edited-drift` (refused without `--fix`) is the other choice for the same checkouts. It
   points the checkout's HEAD at the tip its files hold, has the VCS set the
   listed files' edits aside (for git, `git stash push` of those files), and

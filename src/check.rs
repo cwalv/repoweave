@@ -8828,6 +8828,9 @@ pub enum LeftWhy {
     Unresolved,
     /// The VCS could not write; its own account.
     Failed(String),
+    /// A refresh a kill cut short there can no longer be finished: the
+    /// checkout or its branch moved since.
+    Unfinishable,
 }
 
 impl LeftWhy {
@@ -8838,6 +8841,11 @@ impl LeftWhy {
                 .to_owned(),
             Self::MovedAgain => "the branch moved again after the checkout was read".to_owned(),
             Self::Unresolved => "the checkout holds unresolved conflicts".to_owned(),
+            Self::Unfinishable => "a refresh a kill cut short there can no longer be finished, \
+                                   since the checkout or its branch moved after it; \
+                                   `rwv doctor --fix --abandon-interrupted` ends it, keeping \
+                                   everything the checkout holds as a backup"
+                .to_owned(),
             Self::Failed(said) => format!(
                 "the write failed: {}",
                 said.lines()
@@ -9026,6 +9034,29 @@ pub fn refresh_drift(
     }
 }
 
+/// End the keyless write of rwv's own interrupted in `repo`, leaving the
+/// checkout as it stands and keeping what it held: the backups' names, or
+/// `None` where nothing is interrupted there.
+fn abandon_interrupted(
+    vcs: &dyn crate::vcs::Vcs,
+    repo: &Path,
+    _consent: crate::cli::consent::AbandonInterruptedConsent,
+) -> Result<Option<Vec<String>>, VcsError> {
+    let checkout = vcs.open(repo)?;
+    let now = checkout.view()?;
+    if now.interrupted.as_ref().is_none_or(|i| i.key.is_some()) {
+        return Ok(None);
+    }
+    match checkout.recover(&now, crate::vcs::RecoverHow::Abandon)? {
+        crate::vcs::Recovered::Abandoned { kept, .. } => Ok(Some(
+            kept.iter()
+                .map(|w| format!("backup {}", w.backup().name))
+                .collect(),
+        )),
+        _ => Ok(Some(Vec::new())),
+    }
+}
+
 /// A keyless bring-up a kill or a failed step cut short in `repo` is
 /// finished by the next refresh there, as its own: every path still at the
 /// moved-from tip is written, and one holding anything else is left and
@@ -9049,7 +9080,7 @@ fn finish_an_interrupted_bring_up(
             return Ok(Some(DriftRefresh {
                 left_in_place: Some(LeftInPlace {
                     paths: reading.stale_files(),
-                    why: LeftWhy::Changed,
+                    why: LeftWhy::Unfinishable,
                 }),
                 ..DriftRefresh::default()
             }))
@@ -9901,6 +9932,7 @@ fn unreadable_claim_text(seen: &[u8]) -> String {
 struct HeldDrift {
     resolving: Option<crate::vcs::EditResolution>,
     refused: crate::diagnosis::Report,
+    abandoning: Option<crate::cli::consent::AbandonInterruptedConsent>,
     merge_found: bool,
     unread: bool,
     /// Whether this run refreshed a checkout's drift, which is where a held
@@ -10512,6 +10544,23 @@ fn apply_finding_repairs(
                 Some(repo_abs) if !refreshed_checkouts.insert(repo_abs.clone()) => true,
                 Some(repo_abs) => {
                     let location = location_of(workweave, repo);
+                    if let Some(consent) = held.abandoning {
+                        match abandon_interrupted(vcs, repo_abs, consent) {
+                            Ok(Some(kept)) => outln!(
+                                "[fixed] core: interrupted write in {location}: abandoned; the \
+                                 checkout stands as it was left{}",
+                                match kept.is_empty() {
+                                    true => String::new(),
+                                    false =>
+                                        format!(", and what it held is kept as {}", kept.join(", ")),
+                                }
+                            ),
+                            Ok(None) => {}
+                            Err(e) => fix_errors.push(format!(
+                                "abandoning the interrupted write in {location} failed: {e:#}"
+                            )),
+                        }
+                    }
                     let refreshed = read_drift(vcs, repo_abs)
                         .and_then(|reading| refresh_drift(vcs, repo_abs, &reading));
                     match refreshed {
@@ -11364,6 +11413,7 @@ pub fn run_check(
     abandon_lost_pins: Option<crate::cli::consent::AbandonLostPinsConsent>,
     claim_releases: crate::cli::consent::ClaimReleases,
     edited_drift: Option<crate::cli::consent::EditedDriftConsent>,
+    abandon_interrupted: Option<crate::cli::consent::AbandonInterruptedConsent>,
     kind_filter: Option<&KindFilter>,
 ) -> anyhow::Result<Verdict> {
     use crate::integration::Severity;
@@ -11374,6 +11424,7 @@ pub fn run_check(
             .filter(|_| repair == Repair::Apply)
             .map(crate::cli::consent::EditedDriftConsent::resolution),
         refused: crate::diagnosis::Report::default(),
+        abandoning: abandon_interrupted.filter(|_| repair == Repair::Apply),
         merge_found: false,
         unread: false,
         refreshed: false,

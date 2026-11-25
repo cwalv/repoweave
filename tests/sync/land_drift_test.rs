@@ -3656,6 +3656,48 @@ fn a_file_the_second_move_puts_back_after_a_killed_refresh_is_left_as_it_stands(
     );
 }
 
+/// The same unfinishable refresh, ended by `--abandon-interrupted`: the
+/// checkout is left as it stands and kept as a backup, the next reading takes
+/// it from there, and every version stands: the file the second move put back
+/// reads as an edit holding the first move's content, and the rest is
+/// refreshed.
+#[test]
+fn an_unfinishable_refresh_is_ended_by_abandon_interrupted_with_no_version_lost() {
+    let f = fixture();
+    commit_file(&f.ww_lib, "z.txt", "z\n", "z");
+    f.move_with("ww/project", |elsewhere| {
+        std::fs::write(elsewhere.join("notes.txt"), "three\n").unwrap();
+        std::fs::write(elsewhere.join("z.txt"), "z2\n").unwrap();
+    });
+    drop(held_landing(&f, "bringup-files"));
+    f.move_with("ww/project", |elsewhere| {
+        std::fs::write(elsewhere.join("z.txt"), "z\n").unwrap();
+    });
+    without_the_killed_landing(&f);
+    let refused = common::cli::run(&["lock"], &f.ww);
+    let stderr = common::cli::refused(&refused, State::EditsDriftLeftInPlace);
+    assert!(stderr.contains("--abandon-interrupted"), "{stderr}");
+
+    let out = common::cli::run(&["doctor", "--fix", "--abandon-interrupted"], &f.ww);
+
+    let said = common::cli::describe(&out);
+    assert!(said.contains("abandoned"), "{said}");
+    assert!(said.contains("kept as backup"), "{said}");
+    assert_eq!(read(&f.ww_lib.join("z.txt")).as_deref(), Some("z2\n"));
+    assert_eq!(
+        read(&f.ww_lib.join("notes.txt")).as_deref(),
+        Some("three\n")
+    );
+    assert_eq!(
+        common::git_in(&f.ww_lib, &["status", "--porcelain"]),
+        "M z.txt",
+        "{said}"
+    );
+    let out = common::cli::run(&["lock"], &f.ww);
+    let stderr = common::cli::refused(&out, State::EditsDirty);
+    assert_eq!(edits_listing(&stderr), vec!["z.txt".to_owned()], "{stderr}");
+}
+
 // ---------------------------------------------------------------------------
 // The set-aside stash: whose it is, what it holds, and its take-back lines
 // ---------------------------------------------------------------------------
