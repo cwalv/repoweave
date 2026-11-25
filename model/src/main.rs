@@ -21,7 +21,8 @@ const USAGE: &str = "usage:
                   OPERATION: bring-up | advance | switch | set-aside | commit
   rwv-model seats [--ops N] [--no-compare] [--no-reread]
   rwv-model release | smoke
-COMMON: [--max-states N] [--traces N] [--expect KIND] [--sample N] [--each-init]";
+COMMON: [--max-states N] [--traces N] [--expect KIND] [--sample N] [--each-init] [--unreduced]
+        [--check-reduction]";
 
 struct Args(Vec<String>);
 
@@ -120,6 +121,7 @@ fn bracket_cfg(a: &Args) -> Result<bracket::Cfg, String> {
 fn explore_one(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String> {
     let limits = Limits {
         max_states: a.num("--max-states", 20_000_000)? as usize,
+        reduce: !a.has("--unreduced"),
         traces_per_key: a.num("--traces", 2)? as usize,
         stop_at: expect,
         sample: match a.value("--sample") {
@@ -155,9 +157,8 @@ fn explore_one(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String
 /// one fixed by `--init0` or `--init1`) is explored on its own and the
 /// outcomes summed: the space of one pair barely overlaps
 /// another's, so this costs the same time and a fraction of the memory.
-fn run_one(a: &Args) -> Result<bool, String> {
-    let expect = expectation(a.value("--expect"))?;
-    let outcome = if a.has("--each-init") {
+fn outcome(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String> {
+    Ok(if a.has("--each-init") {
         let n = rwv_model::content::initial_edits().len();
         let fixed = |f: &str| -> Result<Vec<usize>, String> {
             match a.value(f) {
@@ -201,10 +202,47 @@ fn run_one(a: &Args) -> Result<bool, String> {
         total.ok_or("no starting edits")?
     } else {
         explore_one(a, expect)?
-    };
+    })
+}
+
+fn run_one(a: &Args) -> Result<bool, String> {
+    if a.has("--check-reduction") {
+        return check_reduction(a);
+    }
+    let expect = expectation(a.value("--expect"))?;
+    let outcome = outcome(a, expect)?;
     let (ok, verdict) = judged(&outcome, expect);
     println!("\nRESULT {} {verdict}", outcome.line());
     Ok(ok)
+}
+
+/// Explores the configuration to exhaustion with the model's reductions and
+/// without, and holds that both find the same kinds and keys.
+fn check_reduction(a: &Args) -> Result<bool, String> {
+    let mut argv: Vec<String> = a.0.clone();
+    argv.retain(|x| x != "--check-reduction");
+    argv.extend(["--traces".into(), "0".into()]);
+    let reduced = outcome(&Args(argv.clone()), None)?;
+    argv.push("--unreduced".into());
+    let full = outcome(&Args(argv), None)?;
+    println!("\nREDUCED {}\nUNREDUCED {}", reduced.line(), full.line());
+    let exhausted = !reduced.bound_hit && !full.bound_hit;
+    let same = reduced.keys == full.keys;
+    for k in full.keys.difference(&reduced.keys) {
+        println!("  only unreduced: {k:?}");
+    }
+    for k in reduced.keys.difference(&full.keys) {
+        println!("  only reduced: {k:?}");
+    }
+    println!(
+        "\nRESULT {}",
+        match (exhausted, same) {
+            (false, _) => "BOUND (not exhausted)".to_string(),
+            (true, true) => format!("PASS (the same {} kinds and keys)", full.keys.len()),
+            (true, false) => "FAIL (the reduction changed what is found)".to_string(),
+        }
+    );
+    Ok(exhausted && same)
 }
 
 /// The fixed sets: each line is a configuration and its expectation. The
