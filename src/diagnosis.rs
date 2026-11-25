@@ -4796,7 +4796,7 @@ fn judge_edits_settling(
 ) -> Option<Judged> {
     let mut judging = match crate::vcs::mid_operation(vcs, dir) {
         Some(op) => State::EditsMidOperation.of(repo).subject(op.operation()),
-        None => match vcs.set_back_from(dir) {
+        None => match crate::vcs::set_back_in(&*vcs, dir) {
             Ok(Some(back)) => set_back(vcs, repo, dir, &back, None, None),
             _ if dirty.is_empty() => return None,
             _ if settle => dirty_beside_drift(vcs, repo, dir, dirty)?,
@@ -4814,7 +4814,7 @@ fn judge_edits_settling(
 /// left set back, conflicted files, or files both a move of its branch
 /// under it and an edit here changed. Otherwise `dirty`, listing `files`.
 pub fn dirty(vcs: &dyn Vcs, repo: impl fmt::Display, dir: &Path, files: Vec<String>) -> Judging {
-    if let Ok(Some(back)) = vcs.set_back_from(dir) {
+    if let Ok(Some(back)) = crate::vcs::set_back_in(&*vcs, dir) {
         return set_back(vcs, repo, dir, &back, None, None);
     }
     if let Ok(conflicted) = crate::vcs::read_view(vcs, dir).map(|view| view.unresolved_paths()) {
@@ -4877,7 +4877,7 @@ pub fn dirty_beside_drift(
     files: Vec<String>,
 ) -> Option<Judging> {
     let repo = repo.to_string();
-    let held = matches!(vcs.set_back_from(dir), Ok(Some(_)))
+    let held = matches!(crate::vcs::set_back_in(&*vcs, dir), Ok(Some(_)))
         || crate::vcs::read_view(vcs, dir)
             .map(|view| view.unresolved_paths())
             .is_ok_and(|u| !u.is_empty());

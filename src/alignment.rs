@@ -730,7 +730,7 @@ pub fn project_detached(
     project: &ProjectName,
 ) -> anyhow::Result<crate::diagnosis::Judging> {
     let vcs = project_vcs();
-    if let Ok(Some(back)) = vcs.set_back_from(project_dir) {
+    if let Ok(Some(back)) = crate::vcs::set_back_in(&*vcs, project_dir) {
         return Ok(crate::diagnosis::set_back(
             vcs.as_ref(),
             crate::workspace::project_rel_path(project),
@@ -1315,7 +1315,7 @@ impl Aligner {
             dirty = self.overwritten(m, plan, dirty)?;
         }
         if crate::vcs::mid_operation(m.vcs, m.dir).is_some()
-            || matches!(m.vcs.set_back_from(m.dir), Ok(Some(_)))
+            || matches!(crate::vcs::set_back_in(&*m.vcs, m.dir), Ok(Some(_)))
         {
             return Ok(
                 crate::diagnosis::judge_edits(m.vcs, repo, m.dir, dirty, None)
@@ -1692,7 +1692,7 @@ impl Aligner {
         lock: Option<&LockFile>,
         repo: &dyn std::fmt::Display,
     ) -> anyhow::Result<Vec<Judged>> {
-        if matches!(m.vcs.set_back_from(m.dir), Ok(Some(_))) {
+        if matches!(crate::vcs::set_back_in(&*m.vcs, m.dir), Ok(Some(_))) {
             return Ok(Vec::new());
         }
         let plan = self.plan(m, lock)?;

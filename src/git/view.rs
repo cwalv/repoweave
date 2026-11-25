@@ -29,6 +29,10 @@ pub(super) fn read(at: &Layout) -> Result<CheckoutView, VcsError> {
             })?,
         },
     };
+    let stopped = match stopped {
+        Some(stopped) => Some(stopped),
+        None => recorded_stop(at, &on)?,
+    };
     let replaying = matches!(&stopped, Some(s) if s.kind == StoppedKind::Replay);
     let mut edits = status.edits(replaying);
     for path in not_compared(at.dir)? {
@@ -305,6 +309,38 @@ fn stopped(at: &Layout, reftable: bool) -> Result<Option<Stopped>, VcsError> {
         moves_when_done,
         record: None,
         hold: None,
+        cut_short: false,
+    }))
+}
+
+/// A stop rwv recorded in the checkout's record, while the checkout stands
+/// detached where the stop left it.
+fn recorded_stop(at: &Layout, on: &On) -> Result<Option<Stopped>, VcsError> {
+    use super::checkout_record::RecordBody;
+    let Some(record) = super::checkout_record::read(at.private_dir)? else {
+        return Ok(None);
+    };
+    let Some(stop) = &record.stop else {
+        return Ok(None);
+    };
+    let (kind, label, branch, stands) = match &record.body {
+        RecordBody::Carry { branch, at, .. } => {
+            (StoppedKind::Carry, "carry", branch.clone(), at.clone())
+        }
+        RecordBody::SetAside { .. } | RecordBody::RestoredBackup { .. } => return Ok(None),
+    };
+    if !matches!(on, On::Detached { at } if at.as_str() == stands) {
+        return Ok(None);
+    }
+    Ok(Some(Stopped {
+        kind,
+        label: label.to_owned(),
+        moves_when_done: Some(RawRefName::new(branch)),
+        record: Some(crate::vcs::RecordKey::Checkout {
+            dir: at.dir.to_path_buf(),
+            id: record.id,
+        }),
+        hold: Some(stop.hold()),
         cut_short: false,
     }))
 }

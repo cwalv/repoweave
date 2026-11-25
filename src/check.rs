@@ -5329,7 +5329,7 @@ fn scan_workspace_alignment(
     };
     if aligner.standing == crate::alignment::ProjectStanding::Detached {
         let vcs = crate::vcs::project_vcs();
-        if matches!(vcs.set_back_from(&project_dir), Ok(Some(_))) {
+        if crate::vcs::carry_holds(&*vcs, &project_dir) {
             return;
         }
         let listed = crate::vcs::head_commit(&*vcs, &project_dir)
@@ -5708,7 +5708,7 @@ fn scan_pins(
             }
             let dir = world.workspace_dir.join(repo.as_path());
             let vcs = crate::vcs::vcs_for(entry.vcs_type);
-            if matches!(vcs.set_back_from(&dir), Ok(Some(_)))
+            if crate::vcs::carry_holds(&*vcs, &dir)
                 || crate::vcs::mid_operation(&*vcs, &dir).is_some()
             {
                 continue;
@@ -9154,27 +9154,22 @@ pub enum EditedDriftMerge {
     NoMove,
     /// The checkout holds no file both moved and edited.
     NothingHeld,
-    /// The checkout was set back and the VCS refused the next step, in its
-    /// own words. A refusal git makes before its write leaves the files as
-    /// they stood; one during the write can leave some of them moved, and
-    /// the backup taken first holds the edits either way.
-    Refused {
-        back: crate::vcs::SetBack,
-        said: String,
-        backup: Option<crate::diagnosis::KeptBackup>,
+    /// The edits were carried onto the branch, each carry with its backup,
+    /// or the chain stopped where `held` says.
+    Carry {
+        carries: Vec<crate::vcs::Carried>,
+        held: Option<crate::vcs::Hold>,
+        record: Option<crate::vcs::RecordKey>,
     },
     Carried {
         backup: Option<String>,
-        backup_tip: Option<String>,
         moved_from: CommitId,
         moved_to: CommitId,
         clean: Vec<String>,
         took_incoming: Vec<String>,
         conflicted: Vec<String>,
-        set_aside: Option<CommitId>,
-        /// What an earlier run's set-aside kept, oldest first.
-        earlier: Vec<CommitId>,
-        kept_by_vcs: Option<crate::vcs::KeptByVcs>,
+        /// The set-aside backup's name.
+        set_aside: Option<String>,
         held: Vec<String>,
     },
 }
@@ -9190,32 +9185,24 @@ pub fn backup_named(backup: Option<&str>) -> String {
 impl EditedDriftMerge {
     /// The report line of a carried merge or set-aside, after the checkout's
     /// label.
-    pub fn describe_carried(&self, vcs: &dyn crate::vcs::Vcs, dir: &Path) -> Option<String> {
+    pub fn describe_carried(
+        &self,
+        vcs: &dyn crate::vcs::Vcs,
+        dir: &Path,
+        repo: &str,
+    ) -> Option<String> {
         let Self::Carried {
             backup,
-            backup_tip,
             moved_from,
             moved_to,
             clean,
             took_incoming,
             conflicted,
             set_aside,
-            earlier,
-            kept_by_vcs,
-            held,
+            ..
         } = self
         else {
-            return None;
-        };
-        let spelled = |action, file: &str| {
-            vcs.hint(action)
-                .replace("<checkout>", &dir.display().to_string())
-                .replace("<tip>", backup_tip.as_deref().unwrap_or_default())
-                .replace("<file>", file)
-        };
-        let take_back = |stash: &CommitId| {
-            spelled(crate::vcs::VcsAction::TakeBackSetAside, "")
-                .replace("<set-aside>", stash.as_str())
+            return self.describe_carry(repo);
         };
         let mut said = String::new();
         if let Some(backup) = backup {
@@ -9238,33 +9225,17 @@ impl EditedDriftMerge {
             ));
         }
         let mut shown = Vec::new();
-        if !earlier.is_empty() {
+        if let Some(name) = set_aside {
             said.push_str(&format!(
-                "; the edits an earlier set-aside kept are in {}",
-                earlier
-                    .iter()
-                    .map(CommitId::short)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ));
-        }
-        if let Some(stash) = set_aside {
-            said.push_str(&format!(
-                "; these files' edits were set aside as {}, so each holds {}'s content: {}",
-                stash.short(),
+                "; these files' edits were set aside as backup {name}, so each holds {}'s \
+                 content: {}",
                 moved_to.short(),
                 took_incoming.join(", ")
             ));
-        }
-        let heading = match earlier.is_empty() {
-            true => "\nthe set-aside edits merge back onto the checkout with:",
-            false => {
-                "\nthe set-aside edits merge back onto the checkout with, oldest first; record or \
-                 commit what each brings back before the next:"
-            }
-        };
-        for stash in earlier.iter().chain(set_aside) {
-            shown.push((heading, take_back(stash)));
+            shown.push((
+                "\nthe set-aside edits merge back onto the checkout with:",
+                format!("rwv backup restore {repo} {name} --merge"),
+            ));
         }
         if set_aside.is_none() && !took_incoming.is_empty() {
             said.push_str(&format!(
@@ -9274,14 +9245,6 @@ impl EditedDriftMerge {
                 backup_named(backup.as_deref()),
                 took_incoming.join(", ")
             ));
-            if backup_tip.is_some() {
-                for file in took_incoming {
-                    shown.push((
-                        "\nthe version each held here is shown by:",
-                        spelled(crate::vcs::VcsAction::ShowFromBackup, file),
-                    ));
-                }
-            }
         }
         if !conflicted.is_empty() {
             said.push_str(&format!(
@@ -9291,21 +9254,6 @@ impl EditedDriftMerge {
                     .replace("<checkout>", &dir.display().to_string())
                     .replace("<paths>", &conflicted.join(" ")),
                 conflicted.join(", ")
-            ));
-            if let Some(tip) = backup_tip {
-                said.push_str(&kept_edits_lines(vcs, dir, moved_from, tip, held));
-            }
-        }
-        if let Some(kept) = kept_by_vcs {
-            said.push_str(&format!(
-                "\nthe VCS also kept these edits as {} ({}), in a list every checkout of this \
-                 clone shares; once the conflicts are resolved it holds nothing the checkout \
-                 does not, and this drops it:\n    {}",
-                kept.name,
-                kept.id.short(),
-                vcs.hint(crate::vcs::VcsAction::DropKeptByVcs)
-                    .replace("<checkout>", &dir.display().to_string())
-                    .replace("<kept>", &kept.name)
             ));
         }
         let mut headed = None;
@@ -9317,6 +9265,144 @@ impl EditedDriftMerge {
             said.push_str(&format!("\n    {line}"));
         }
         Some(said)
+    }
+}
+
+impl EditedDriftMerge {
+    /// The report of a carry: each carry with its backup, its conflicts by
+    /// kind, the versions kept only in a backup, and the hold it stopped on.
+    fn describe_carry(&self, repo: &str) -> Option<String> {
+        let Self::Carry { carries, held, .. } = self else {
+            return None;
+        };
+        let mut said = Vec::new();
+        for carry in carries {
+            let k = carry.backup.as_str();
+            said.push(format!(
+                "the edits were carried onto {} at {}; the files and next-commit versions as \
+                 they stood are kept as backup {k} (`rwv backup show {repo} {k}`; everything \
+                 back with `rwv backup restore {repo} {k} --whole`)",
+                carry.branch,
+                carry.stands_on.short()
+            ));
+            for conflict in &carry.conflicts {
+                let p = &conflict.path;
+                let line = match &conflict.kind {
+                    crate::vcs::ConflictKind::Nested => format!("choose the commit for {p}"),
+                    crate::vcs::ConflictKind::DeletedByYou => format!(
+                        "you deleted {p}; the incoming side changed it (to keep the deletion, \
+                         remove it)"
+                    ),
+                    crate::vcs::ConflictKind::DeletedByIncoming => format!(
+                        "the incoming side deleted {p}; you changed it; your version is the \
+                         file, and it is also in backup {k}"
+                    ),
+                    crate::vcs::ConflictKind::NextCommitOnly => format!(
+                        "{p}: the next-commit version is in the conflict; taking the file drops \
+                         it (it is also in backup {k})"
+                    ),
+                    crate::vcs::ConflictKind::ChangedAfterStop => format!(
+                        "{p} changed after the carry stopped, or was left part-written by the \
+                         stop; left as a conflict between the carried version and the file as \
+                         it stands, both kept{}",
+                        carry
+                            .finish_backup
+                            .as_ref()
+                            .map(|k2| format!(" (and in backup {})", k2.as_str()))
+                            .unwrap_or_default()
+                    ),
+                    crate::vcs::ConflictKind::Other(t) => format!("{p}: {t} conflict"),
+                    crate::vcs::ConflictKind::Content | crate::vcs::ConflictKind::AddedBoth => {
+                        format!("{p} did not merge")
+                    }
+                };
+                said.push(format!("{line}; resolve it, then mark it resolved"));
+            }
+            for kept in &carry.kept_in_backup {
+                let (version, flag) = match kept.version {
+                    crate::vcs::Version::Working => ("working", ""),
+                    crate::vcs::Version::NextCommit => ("next-commit", " --next-commit"),
+                };
+                let p = &kept.path;
+                let conflicted = carry.conflicts.iter().any(|c| &c.path == p);
+                let restore = format!("rwv backup restore {repo} {k} --merge{flag} -- {p}");
+                said.push(format!(
+                    "the {version} version of {p} is kept only in backup {k}: see it with \
+                     `rwv backup show {repo} {k}{flag} -- {p}`; {}{}",
+                    match conflicted {
+                        true => format!("once resolved, `{restore}` brings it back"),
+                        false => format!("`{restore}` brings it back"),
+                    },
+                    match kept.derived {
+                        true =>
+                            "; the branch regenerates this derived file, and restoring \
+                                 brings back the edited version as an edit",
+                        false => "",
+                    }
+                ));
+            }
+        }
+        if let Some(hold) = held {
+            let branch = carries
+                .last()
+                .map(|c| c.branch.to_string())
+                .unwrap_or_default();
+            said.push(match hold {
+                crate::vcs::Hold::ConflictsBeforeMovingOn { to } => format!(
+                    "{branch} moved again, to {}; resolve the conflicts, then run the same \
+                     command to carry on",
+                    to.short()
+                ),
+                crate::vcs::Hold::BranchGone => format!(
+                    "{branch} no longer exists; create it at {}, then run the same command",
+                    carries
+                        .last()
+                        .map(|c| c.stands_on.short())
+                        .unwrap_or_default()
+                ),
+                crate::vcs::Hold::BranchElsewhere(other) => format!(
+                    "{branch} is checked out in {}; take it out of there, then run the same \
+                     command",
+                    other.display()
+                ),
+                crate::vcs::Hold::SetBack => format!(
+                    "the checkout stands set back, off {branch}; run the same command to carry \
+                     its edits"
+                ),
+            });
+        }
+        Some(said.join("\n"))
+    }
+}
+
+/// The edits standing over a moved branch, carried onto its tip under
+/// `--merge-edited-drift`.
+fn carry_drift(vcs: &dyn crate::vcs::Vcs, repo: &Path) -> Result<EditedDriftMerge, VcsError> {
+    let brought = crate::vcs::bring_now(
+        vcs,
+        repo,
+        crate::vcs::BringTo::BranchTip {
+            edits: crate::vcs::EditsPolicy::Carry,
+        },
+        None,
+    )?;
+    Ok(carry_outcome(brought.edits, &brought.effect))
+}
+
+fn carry_outcome(edits: crate::vcs::EditsOutcome, effect: &crate::vcs::Effect) -> EditedDriftMerge {
+    let record = match effect {
+        crate::vcs::Effect::Record { key, .. } => Some(key.clone()),
+        _ => None,
+    };
+    match edits {
+        crate::vcs::EditsOutcome::Carried { carries, held } => EditedDriftMerge::Carry {
+            carries,
+            held,
+            record,
+        },
+        crate::vcs::EditsOutcome::None | crate::vcs::EditsOutcome::SetAside { .. } => {
+            EditedDriftMerge::NothingHeld
+        }
     }
 }
 
@@ -9339,23 +9425,10 @@ pub fn merge_edited_drift(
     if held.is_empty() {
         return Ok(EditedDriftMerge::NothingHeld);
     }
-    crate::test_pause::point("drift-merge-read");
-    let kept = match resolution {
-        crate::vcs::EditResolution::Merge => keep_edits(vcs, repo)?,
-        crate::vcs::EditResolution::SetAside => {
-            return set_aside_drift(vcs, repo, moved_from, &held)
-        }
-    };
-    vcs.set_back(repo, moved_from)?;
-    crate::test_pause::point("drift-merge-set-back");
-    let back = vcs
-        .set_back_from(repo)?
-        .ok_or_else(|| VcsError::CommandFailed {
-            args: vec!["set back".to_owned()],
-            repo: repo.to_path_buf(),
-            stderr: "HEAD did not stay where it was pointed".to_owned(),
-        })?;
-    carry(vcs, repo, &back, resolution, &held, kept)
+    match resolution {
+        crate::vcs::EditResolution::Merge => carry_drift(vcs, repo),
+        crate::vcs::EditResolution::SetAside => set_aside_drift(vcs, repo, moved_from, &held),
+    }
 }
 
 /// Set the edits on `held` aside in a backup and bring the checkout to its
@@ -9375,18 +9448,11 @@ fn set_aside_drift(
         None,
     )?;
     let set_aside = match &brought.edits {
-        crate::vcs::EditsOutcome::SetAside { backup } => vcs
-            .store_view(repo)?
-            .kept
-            .backups
-            .iter()
-            .find(|b| &b.name == backup)
-            .map(|b| b.tip.id().clone()),
+        crate::vcs::EditsOutcome::SetAside { backup } => Some(backup.as_str().to_owned()),
         _ => None,
     };
     Ok(EditedDriftMerge::Carried {
         backup: None,
-        backup_tip: None,
         moved_from: moved_from.clone(),
         moved_to: brought
             .view
@@ -9398,8 +9464,6 @@ fn set_aside_drift(
         took_incoming: held.to_vec(),
         conflicted: Vec::new(),
         set_aside,
-        earlier: Vec::new(),
-        kept_by_vcs: None,
         held: held.to_vec(),
     })
 }
@@ -9435,191 +9499,45 @@ fn finish_an_interrupted_set_aside(
                     });
                 };
                 let set_aside = match outcome {
-                    Some(crate::vcs::EditsOutcome::SetAside { backup }) => vcs
-                        .store_view(repo)?
-                        .kept
-                        .backups
-                        .iter()
-                        .find(|b| b.name == backup)
-                        .map(|b| b.tip.id().clone()),
+                    Some(crate::vcs::EditsOutcome::SetAside { backup }) => {
+                        Some(backup.as_str().to_owned())
+                    }
                     _ => None,
                 };
                 Ok(EditedDriftMerge::Carried {
                     backup: None,
-                    backup_tip: None,
                     moved_from: from.clone(),
                     moved_to: view.on.commit().cloned().unwrap_or(from),
                     clean: Vec::new(),
                     took_incoming: Vec::new(),
                     conflicted: Vec::new(),
                     set_aside,
-                    earlier: Vec::new(),
-                    kept_by_vcs: None,
                     held: Vec::new(),
                 })
             }),
     )
 }
 
-fn keep_edits(
-    vcs: &dyn crate::vcs::Vcs,
-    repo: &Path,
-) -> Result<Option<crate::vcs::BackupWitness>, VcsError> {
-    let checkout = vcs.open(repo)?;
-    Ok(checkout.keep_edits(&checkout.view()?)?.map(|(w, _)| w))
-}
-
-/// [`merge_edited_drift`] resumed in a checkout it left set back: every
-/// edit standing there is carried onto wherever the branch is now.
+/// [`merge_edited_drift`] resumed in a checkout left set back: every edit
+/// standing there is carried, or set aside, onto wherever the branch is now.
 pub fn carry_set_back(
     vcs: &dyn crate::vcs::Vcs,
     repo: &Path,
     back: &crate::vcs::SetBack,
     resolution: crate::vcs::EditResolution,
 ) -> Result<EditedDriftMerge, VcsError> {
-    let mut edits = vcs.staged_against_head(repo)?;
-    for path in vcs.unstaged_paths(repo)? {
-        if !edits.contains(&path) {
-            edits.push(path);
-        }
-    }
-    let kept = match resolution {
-        crate::vcs::EditResolution::Merge => keep_edits(vcs, repo)?,
-        crate::vcs::EditResolution::SetAside => None,
-    };
-    let mut carried = carry(vcs, repo, back, resolution, &edits, kept)?;
-    if let EditedDriftMerge::Carried {
-        set_aside, earlier, ..
-    } = &mut carried
-    {
-        *earlier = vcs.set_aside_from(repo, &back.at, &back.branch)?;
-        earlier.retain(|stash| Some(stash) != set_aside.as_ref());
-    }
-    Ok(carried)
-}
-
-fn carry(
-    vcs: &dyn crate::vcs::Vcs,
-    repo: &Path,
-    back: &crate::vcs::SetBack,
-    resolution: crate::vcs::EditResolution,
-    held: &[String],
-    kept: Option<crate::vcs::BackupWitness>,
-) -> Result<EditedDriftMerge, VcsError> {
-    let backup = kept.as_ref().map(|kept| kept.backup().name.to_string());
-    let backup_tip = kept.map(|kept| kept.backup().tip.id().as_str().to_owned());
-    let refused = |said: String| EditedDriftMerge::Refused {
-        back: back.clone(),
-        said,
-        backup: backup
-            .clone()
-            .zip(backup_tip.clone())
-            .map(|(name, tip)| crate::diagnosis::KeptBackup { name, tip }),
-    };
-    let mut set_aside = None;
-    if resolution == crate::vcs::EditResolution::SetAside && !held.is_empty() {
-        match vcs.set_edits_aside(repo, held, &back.branch)? {
-            crate::vcs::Refusable::Done(stash) => {
-                eprintln!(
-                    "rwv: {}: the edits are set aside as {}; they merge back onto the checkout \
-                     with:\n    {}",
-                    repo.display(),
-                    stash.short(),
-                    vcs.hint(crate::vcs::VcsAction::TakeBackSetAside)
-                        .replace("<checkout>", &repo.display().to_string())
-                        .replace("<set-aside>", stash.as_str())
-                );
-                set_aside = Some(stash)
+    match resolution {
+        crate::vcs::EditResolution::Merge => carry_drift(vcs, repo),
+        crate::vcs::EditResolution::SetAside => {
+            let mut edits = vcs.staged_against_head(repo)?;
+            for path in vcs.unstaged_paths(repo)? {
+                if !edits.contains(&path) {
+                    edits.push(path);
+                }
             }
-            crate::vcs::Refusable::Refused(said) => return Ok(refused(said)),
+            set_aside_drift(vcs, repo, &back.at, &edits)
         }
     }
-    crate::test_pause::point("drift-merge-carry");
-    let kept_here = |what: &str| {
-        if let Some(tip) = &backup_tip {
-            eprintln!(
-                "rwv: {}: {what}; the edits are kept as {}{}",
-                repo.display(),
-                backup_named(backup.as_deref()),
-                kept_edits_lines(vcs, repo, &back.at, tip, held)
-            );
-        }
-    };
-    let checked_out = match resolution {
-        crate::vcs::EditResolution::Merge => match vcs.carry_edits_onto(repo, &back.branch) {
-            Ok(checked_out) => checked_out,
-            Err(e) => {
-                kept_here("the merge failed");
-                return Err(e);
-            }
-        },
-        crate::vcs::EditResolution::SetAside => match vcs.check_out_branch(repo, &back.branch)? {
-            crate::vcs::Refusable::Done(()) => crate::vcs::Refusable::Done(None),
-            crate::vcs::Refusable::Refused(said) => crate::vcs::Refusable::Refused(said),
-        },
-    };
-    let kept_by_vcs = match checked_out {
-        crate::vcs::Refusable::Done(kept) => kept,
-        crate::vcs::Refusable::Refused(said) => {
-            kept_here("the VCS refused the merge");
-            return Ok(refused(said));
-        }
-    };
-    let conflicted = crate::vcs::read_view(vcs, repo).map(|view| view.unresolved_paths())?;
-    let mut standing = vcs.staged_paths(repo)?;
-    standing.extend(vcs.unstaged_paths(repo)?);
-    let (clean, took_incoming): (Vec<String>, Vec<String>) = held
-        .iter()
-        .filter(|path| !conflicted.contains(path))
-        .cloned()
-        .partition(|path| set_aside.is_none() && standing.contains(path));
-    Ok(EditedDriftMerge::Carried {
-        backup,
-        backup_tip,
-        moved_from: back.at.clone(),
-        moved_to: crate::vcs::head_commit(vcs, repo)?.id().clone(),
-        clean,
-        took_incoming,
-        conflicted,
-        set_aside,
-        earlier: Vec::new(),
-        kept_by_vcs,
-        held: held.to_vec(),
-    })
-}
-
-/// The lines that show the edits a backup at `tip` keeps over `base`, the
-/// tip the files held, untracked files included, and put them back over
-/// what stands in `dir`: the backup's own parent is wherever HEAD was when it
-/// was taken, so they are read against `base`.
-fn kept_edits_lines(
-    vcs: &dyn crate::vcs::Vcs,
-    dir: &Path,
-    base: &CommitId,
-    tip: &str,
-    held: &[String],
-) -> String {
-    let paths = CommitId::parse(tip)
-        .ok()
-        .and_then(|tip| {
-            vcs.open_store(dir)
-                .and_then(|store| store.history().changed_paths(base, &tip))
-                .ok()
-        })
-        .unwrap_or_else(|| held.to_vec());
-    let spelled = |action| {
-        vcs.hint(action)
-            .replace("<checkout>", &dir.display().to_string())
-            .replace("<base>", base.as_str())
-            .replace("<tip>", tip)
-            .replace("<paths>", &paths.join(" "))
-    };
-    format!(
-        "\nthe edits as they stood here are shown by:\n    {}\nand put back over what \
-         stands there by:\n    {}",
-        spelled(crate::vcs::VcsAction::ShowEditsInBackup),
-        spelled(crate::vcs::VcsAction::RestoreEditsFromBackup)
-    )
 }
 
 /// The `record-drift` and `working-tree-drift` findings one checkout's reading
@@ -10095,48 +10013,53 @@ fn settle_held_drift(
     let mut carried = |location: &str,
                        repo_abs: &std::path::Path,
                        outcome: Result<EditedDriftMerge, VcsError>,
-                       refused: &mut crate::diagnosis::Report,
                        fix_errors: &mut Vec<String>|
      -> bool {
+        let repo_name = repo_locations
+            .iter()
+            .find(|(_, at)| at.as_path() == repo_abs)
+            .map(|((_, repo), _)| repo.to_string())
+            .unwrap_or_else(|| location.to_owned());
         match outcome {
             Ok(EditedDriftMerge::NoMove | EditedDriftMerge::NothingHeld) => true,
-            Ok(EditedDriftMerge::Refused { back, said, backup }) => {
-                if let Some(kept) = &backup {
-                    let staged = vcs
-                        .staged_versions_against_head(repo_abs)
-                        .unwrap_or_default();
-                    if !staged.is_empty() {
-                        outln!(
-                            "rwv doctor: {location}: each recorded version is kept in {}, shown by:",
-                            backup_named(Some(&kept.name))
-                        );
-                        for file in &staged {
-                            outln!(
-                                "    {}",
-                                vcs.hint(crate::vcs::VcsAction::ShowStagedFromBackup)
-                                    .replace("<checkout>", &repo_abs.display().to_string())
-                                    .replace("<tip>", &kept.tip)
-                                    .replace("<file>", file)
-                            );
-                        }
-                    }
+            Ok(EditedDriftMerge::Carry {
+                carries,
+                held: Some(hold),
+                record,
+            }) => {
+                let outcome = EditedDriftMerge::Carry {
+                    carries,
+                    held: Some(hold),
+                    record,
+                };
+                if let Some(said) = outcome.describe_carry(&repo_name) {
+                    outln!("rwv doctor: {location}: {said}");
                 }
-                refused.add(
-                    crate::diagnosis::set_back(
-                        vcs,
-                        location,
-                        repo_abs,
-                        &back,
-                        Some(&said),
-                        backup.as_ref(),
-                    )
-                    .checkout(repo_abs)
-                    .judge(vcs),
-                );
                 false
             }
+            Ok(EditedDriftMerge::Carry {
+                carries,
+                held: None,
+                record,
+            }) => {
+                let outcome = EditedDriftMerge::Carry {
+                    carries,
+                    held: None,
+                    record: record.clone(),
+                };
+                if let Some(said) = outcome.describe_carry(&repo_name) {
+                    outln!("[fixed] core: drift in {location}: {said}");
+                }
+                if let Some(key) = record {
+                    if let Err(e) = vcs.open_store(repo_abs).and_then(|s| s.release(&key)) {
+                        fix_errors.push(format!("{location}: the carry's report was printed and its record stays: {e:#}"));
+                    }
+                }
+                merged_checkouts.insert(repo_abs.to_path_buf());
+                true
+            }
             Ok(outcome) => {
-                if let Some(said) = outcome.describe_carried(vcs, repo_abs) {
+                if let Some(said) = outcome.describe_carried(vcs, repo_abs, &repo_name) {
                     outln!("[fixed] core: drift in {location}: {said}");
                 }
                 merged_checkouts.insert(repo_abs.to_path_buf());
@@ -10149,10 +10072,78 @@ fn settle_held_drift(
         }
     };
     for (location, workweave, repo_abs) in &locations {
-        if !vcs.open(repo_abs).is_ok() {
+        let Ok(checkout) = vcs.open(repo_abs) else {
+            continue;
+        };
+        if let Some((key, edits)) = unprinted_carry(vcs, repo_abs) {
+            let outcome = carry_outcome(edits, &crate::vcs::Effect::none());
+            let repo_name = repo_locations
+                .iter()
+                .find(|(_, at)| at.as_path() == repo_abs.as_path())
+                .map(|((_, repo), _)| repo.to_string())
+                .unwrap_or_else(|| location.clone());
+            if let Some(said) = outcome.describe_carry(&repo_name) {
+                outln!("[fixed] core: drift in {location}: {said}");
+            }
+            if let Err(e) = vcs.open_store(repo_abs).and_then(|s| s.release(&key)) {
+                fix_errors.push(format!(
+                    "{location}: the carry's report was printed and its record stays: {e:#}"
+                ));
+            }
+            merged_any |= held.resolving == Some(crate::vcs::EditResolution::Merge);
+        }
+        let interrupted_carry = checkout.view().ok().filter(|view| {
+            view.interrupted
+                .as_ref()
+                .is_some_and(|i| i.operation == crate::vcs::Operation::Carry)
+        });
+        if let Some(view) = interrupted_carry {
+            held_checkouts.insert(repo_abs.clone());
+            if held.resolving != Some(crate::vcs::EditResolution::Merge)
+                || held.homes.elsewhere(workweave).is_some()
+            {
+                held.refused.add(
+                    crate::diagnosis::interrupted_carry(vcs, location, repo_abs)
+                        .checkout(repo_abs)
+                        .judge(vcs),
+                );
+                continue;
+            }
+            merged_any = true;
+            let outcome = match checkout.recover(&view, crate::vcs::RecoverHow::Resolve) {
+                Ok(crate::vcs::Recovered::Finished {
+                    outcome: Some(edits),
+                    effect,
+                    ..
+                }) => Ok(carry_outcome(edits, &effect)),
+                Ok(crate::vcs::Recovered::NothingWritten { .. }) => match read_drift(vcs, repo_abs)
+                {
+                    Ok(reading) => self::merge_edited_drift(
+                        vcs,
+                        repo_abs,
+                        &reading,
+                        crate::vcs::EditResolution::Merge,
+                    ),
+                    Err(e) => Err(e),
+                },
+                Ok(crate::vcs::Recovered::LeftStopped { .. }) => {
+                    match crate::vcs::set_back_in(vcs, repo_abs) {
+                        Ok(Some(back)) => {
+                            carry_set_back(vcs, repo_abs, &back, crate::vcs::EditResolution::Merge)
+                        }
+                        Ok(None) => Ok(EditedDriftMerge::NothingHeld),
+                        Err(e) => Err(e),
+                    }
+                }
+                Ok(_) => Ok(EditedDriftMerge::NothingHeld),
+                Err(e) => Err(e),
+            };
+            if carried(location, repo_abs, outcome, fix_errors) {
+                held_checkouts.remove(repo_abs);
+            }
             continue;
         }
-        let back = match vcs.set_back_from(repo_abs) {
+        let back = match crate::vcs::set_back_in(vcs, repo_abs) {
             Ok(Some(back)) => back,
             Ok(None) => continue,
             Err(e) => {
@@ -10184,7 +10175,30 @@ fn settle_held_drift(
             continue;
         };
         let outcome = carry_set_back(vcs, repo_abs, &back, resolution);
-        if carried(location, repo_abs, outcome, &mut held.refused, fix_errors) {
+        if cut_short(&outcome) {
+            held.refused.add(
+                crate::diagnosis::interrupted_carry(vcs, location, repo_abs)
+                    .checkout(repo_abs)
+                    .judge(vcs),
+            );
+            continue;
+        }
+        let judged_instead = match &outcome {
+            Err(VcsError::Refused { refusal, .. }) => matches!(
+                refusal.why,
+                crate::vcs::Why::HeldBy(_)
+                    | crate::vcs::Why::Moved
+                    | crate::vcs::Why::Busy(_)
+                    | crate::vcs::Why::EditsHeld(_)
+            ),
+            Err(VcsError::UntrackedCollision { .. }) => true,
+            _ => false,
+        };
+        if judged_instead {
+            held.refused.add(judged().judge(vcs));
+            continue;
+        }
+        if carried(location, repo_abs, outcome, fix_errors) {
             held_checkouts.remove(repo_abs);
         }
     }
@@ -10192,7 +10206,7 @@ fn settle_held_drift(
         for (location, _, repo_abs) in &locations {
             if let Some(outcome) = finish_an_interrupted_set_aside(vcs, repo_abs) {
                 merged_any = true;
-                if !carried(location, repo_abs, outcome, &mut held.refused, fix_errors) {
+                if !carried(location, repo_abs, outcome, fix_errors) {
                     held_checkouts.insert(repo_abs.clone());
                 }
             }
@@ -10243,7 +10257,15 @@ fn settle_held_drift(
             continue;
         };
         let outcome = self::merge_edited_drift(vcs, repo_abs, &reading, resolution);
-        if carried(location, repo_abs, outcome, &mut held.refused, fix_errors) {
+        if cut_short(&outcome) {
+            held.refused.add(
+                crate::diagnosis::interrupted_carry(vcs, location, repo_abs)
+                    .checkout(repo_abs)
+                    .judge(vcs),
+            );
+            continue;
+        }
+        if carried(location, repo_abs, outcome, fix_errors) {
             held_checkouts.remove(repo_abs);
         }
     }
@@ -10253,6 +10275,43 @@ fn settle_held_drift(
         held: held_checkouts,
         merged: merged_checkouts,
     }
+}
+
+/// A carry's outcome its checkout's record holds and no verb has printed:
+/// the call ended, and the process died before its report.
+fn unprinted_carry(
+    vcs: &dyn crate::vcs::Vcs,
+    dir: &Path,
+) -> Option<(crate::vcs::RecordKey, crate::vcs::EditsOutcome)> {
+    let store = vcs.open_store(dir).ok()?;
+    let here = crate::path_spelling::CanonicalPath::of(dir);
+    let key = store.view().ok()?.kept.records.into_iter().find(|key| {
+        matches!(key, crate::vcs::RecordKey::Checkout { dir, .. } if here.same_directory(dir))
+    })?;
+    if crate::vcs::read_view(vcs, dir).ok()?.interrupted.is_some() {
+        return None;
+    }
+    match store.record(&key).ok()?? {
+        crate::vcs::OpRecord {
+            stop: None,
+            done:
+                Some(crate::vcs::Outcome::Brought {
+                    edits: edits @ crate::vcs::EditsOutcome::Carried { .. },
+                    ..
+                }),
+            ..
+        } => Some((key, edits)),
+        _ => None,
+    }
+}
+
+/// Whether a carry stopped part-way, its marker left for a finish or a
+/// walk-away.
+fn cut_short(outcome: &Result<EditedDriftMerge, VcsError>) -> bool {
+    matches!(
+        outcome,
+        Err(VcsError::Refused { refusal, .. }) if refusal.why == crate::vcs::Why::Interrupted
+    )
 }
 
 /// `violations` without the drift findings of a checkout the pass held,

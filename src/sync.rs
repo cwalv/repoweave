@@ -3952,7 +3952,7 @@ fn judge_source_relations(
             LockRelation::NoLock | LockRelation::Unknown => State::PinNone,
             LockRelation::Unreachable => State::PinUnreachable,
         };
-        if matches!(vcs.set_back_from(&dir), Ok(Some(_))) {
+        if matches!(crate::vcs::set_back_in(&*vcs, &dir), Ok(Some(_))) {
             continue;
         }
         report.add(

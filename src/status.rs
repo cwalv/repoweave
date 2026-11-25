@@ -515,7 +515,7 @@ pub fn run_status(
             {
                 judged.add(line);
             }
-            let set_back = matches!(vcs.set_back_from(&repo_abs), Ok(Some(_)));
+            let set_back = matches!(crate::vcs::set_back_in(&*vcs, &repo_abs), Ok(Some(_)));
             let mid_operation = crate::vcs::mid_operation(&*vcs, &repo_abs).is_some();
             let held = (!mid_operation && !set_back)
                 .then(|| crate::diagnosis::drift_held(vcs.as_ref(), repo_path, &repo_abs))

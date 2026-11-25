@@ -1034,22 +1034,6 @@ impl Vcs for FakeVcs {
         unsupported("record_project_url_remote")
     }
 
-    fn carry_edits_onto(
-        &self,
-        _repo: &Path,
-        _branch: &str,
-    ) -> Result<crate::vcs::Refusable<Option<crate::vcs::KeptByVcs>>, VcsError> {
-        unsupported("carry_edits_onto")
-    }
-
-    fn check_out_branch(
-        &self,
-        _repo: &Path,
-        _branch: &str,
-    ) -> Result<crate::vcs::Refusable<()>, VcsError> {
-        unsupported("check_out_branch")
-    }
-
     fn set_edits_aside(
         &self,
         _repo: &Path,

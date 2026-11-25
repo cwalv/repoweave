@@ -191,7 +191,7 @@ impl ProjectMove<'_> {
             dirty,
             None,
         ));
-        if !files.is_empty() && !matches!(vcs.set_back_from(self.dir), Ok(Some(_))) {
+        if !files.is_empty() && !matches!(crate::vcs::set_back_in(&*vcs, self.dir), Ok(Some(_))) {
             let choice = if self.detached {
                 ChoiceId::C30
             } else {
