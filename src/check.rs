@@ -8995,6 +8995,20 @@ pub fn refresh_drift(
             {
                 left_in_place(LeftWhy::Unresolved)
             }
+            crate::vcs::Why::EditsHeld(held)
+                if held
+                    .iter()
+                    .any(|h| h.why == crate::vcs::HeldWhy::TakenInPart) =>
+            {
+                return Err(VcsError::MoveTakenInPart {
+                    repo: repo.to_path_buf(),
+                    paths: held
+                        .into_iter()
+                        .filter(|h| h.why == crate::vcs::HeldWhy::TakenInPart)
+                        .map(|h| h.path)
+                        .collect(),
+                })
+            }
             crate::vcs::Why::EditsHeld(held) => DriftRefresh {
                 held: held.into_iter().map(|h| h.path).collect(),
                 ..DriftRefresh::default()
@@ -9014,6 +9028,7 @@ pub fn refresh_drift(
             },
         }),
         Err(VcsError::UntrackedCollision { .. }) => Ok(left_in_place(LeftWhy::Changed)),
+        Err(VcsError::CommandFailed { stderr, .. }) => Ok(left_in_place(LeftWhy::Failed(stderr))),
         Err(e) => Err(e),
     }
 }

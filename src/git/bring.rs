@@ -650,6 +650,10 @@ fn bring_up_steps(
 ) -> Result<(), VcsError> {
     let dir = bracket.dir().to_path_buf();
     let files = files.to_vec();
+    if branch_tip_of_head(&dir).as_ref() != Some(t) {
+        bracket.withdraw()?;
+        return Err(refused(&dir, Why::Moved, None));
+    }
     {
         let declined = match refresh_paths_if_left(&dir, s, t, &files, RefreshScope::FilesOnly)? {
             RefreshWrite::Written => None,
@@ -668,12 +672,24 @@ fn bring_up_steps(
             )),
         };
         if let Some((why, vcs_said)) = declined {
-            let at_t = entries_at(&dir, t.as_str(), &files)?;
-            let wrote_any = files.iter().any(|p| file_holds(&dir, p, at_t.get(p)));
-            if wrote_any {
+            let standings = path_standings(&dir, Some(s))?;
+            let holding = |holds: Holds| -> Vec<&String> {
+                files
+                    .iter()
+                    .filter(|p| standings.iter().any(|x| &x.path == *p && x.file == holds))
+                    .collect()
+            };
+            if !holding(Holds::Head).is_empty() {
                 return Err(bracket_failed(bracket, files, vcs_said));
             }
             bracket.withdraw()?;
+            if why == Why::Moved && holding(Holds::LeftTip).len() == files.len() {
+                return Err(VcsError::CommandFailed {
+                    args: vec!["read-tree".to_owned(), "-m".to_owned(), "-u".to_owned()],
+                    repo: dir.clone(),
+                    stderr: vcs_said,
+                });
+            }
             return Err(refused(&dir, why, None));
         }
         bracket.reached(1)?;
@@ -711,6 +727,11 @@ fn bracket_failed(bracket: &mut Bracket, paths: Vec<String>, vcs_said: String) -
         Ok(()) => refused(&dir, Why::Interrupted, None),
         Err(e) => e,
     }
+}
+
+/// The commit HEAD names now, through the branch it is on.
+fn branch_tip_of_head(dir: &Path) -> Option<CommitId> {
+    head_now(dir).1
 }
 
 /// An entry in HEAD's log at `t`, by an update whose old and new values are
@@ -1395,12 +1416,44 @@ fn resolve_bring_up(
     if on != marker.start.on || tip.as_ref() != Some(t) {
         return Err(moved(at.dir));
     }
-    let kept = if finish_paths_would_leave(at.dir, s, t, paths)? {
+    let dir = at.dir;
+    let standings = path_standings(dir, Some(s))?;
+    let planned = |x: &&crate::vcs::PathStanding| paths.contains(&x.path);
+    let left = standings
+        .iter()
+        .filter(planned)
+        .any(|x| x.file == Holds::Other || x.index == Holds::Other);
+    let kept = if left {
         keep_whole_state(at, marker)?
     } else {
         Vec::new()
     };
-    finish_paths(&mut bracket, s, t, paths)?;
+    let files: Vec<String> = standings
+        .iter()
+        .filter(planned)
+        .filter(|x| x.file == Holds::LeftTip && x.index != Holds::Other)
+        .map(|x| x.path.clone())
+        .collect();
+    let entries: Vec<String> = standings
+        .iter()
+        .filter(planned)
+        .filter(|x| x.index == Holds::LeftTip && x.file != Holds::Other)
+        .map(|x| x.path.clone())
+        .collect();
+    for (scope, which) in [
+        (RefreshScope::FilesOnly, &files),
+        (RefreshScope::RecordOnly, &entries),
+    ] {
+        match refresh_paths_if_left(dir, s, t, which, scope)? {
+            RefreshWrite::Written => {}
+            RefreshWrite::Declined { vcs_said } => {
+                return Err(bracket.failed(which.clone(), vcs_said))
+            }
+            RefreshWrite::Unresolved => {
+                return Err(bracket.failed(which.clone(), "unresolved conflicts".to_owned()))
+            }
+        }
+    }
     append_standing(&mut bracket, t, "rwv: brought up")?;
     let outcome = Outcome::Brought {
         stands_on: t.clone(),

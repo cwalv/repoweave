@@ -206,13 +206,8 @@ fn commit_unguarded(
     recorded.extend(annotations);
     let checkout = vcs.open(dir)?;
     let seen = checkout.view()?;
-    let changed = seen.edits.iter().any(|edit| {
-        edit.kind != crate::vcs::EditKind::Untracked && paths.contains(&edit.path.as_str())
-    }) || paths.iter().any(|p| {
-        seen.edits
-            .iter()
-            .any(|e| e.kind == crate::vcs::EditKind::Untracked && e.path == *p)
-    });
+    let staged = vcs.staged_paths(dir)?;
+    let changed = paths.iter().any(|p| staged.iter().any(|s| s == p));
     if !changed {
         return Ok(false);
     }
