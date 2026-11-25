@@ -186,7 +186,11 @@ fn the_models_explorers_run_every_step_of_their_tables() {
         }
     }
     use rwv_model::integrate;
-    for op in [integrate::Op::Replay, integrate::Op::Merge, integrate::Op::Copy] {
+    for op in [
+        integrate::Op::Replay,
+        integrate::Op::Merge,
+        integrate::Op::Copy,
+    ] {
         let run = integrate::steps_run(op);
         for o in [op.operation(), Operation::Resume, Operation::Restore] {
             for st in tables::steps(o) {
