@@ -2222,6 +2222,7 @@ every_scenario!(
     store_removal_keeps_nothing_of_a_submodule_remote_rewrite,
     store_removal_after_a_rewrite_ends_once_its_backup_is_dropped,
     store_removal_offers_an_exit_for_a_savepoint_it_holds,
+    store_removal_offers_an_exit_for_an_unclaimed_ref_it_holds,
     a_detached_project_repo_offers_the_branch_it_left,
     landing_prune_judges_against_the_remote_as_it_is,
     landing_prune_skips_a_clone_whose_remote_does_not_answer,
