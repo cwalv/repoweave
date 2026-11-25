@@ -61,7 +61,7 @@ what proof it needs. The `Vcs` methods are grouped by kind in `src/vcs.rs`.
 |---|---|---|
 | **MOVE** | a branch or a detached HEAD moves along its own history or to a named place | an observation witness, `AttachedRef` or `DetachedHead`, from `vcs::head_attachment`, which reads the checkout's view (`advance_attached_ref`, `advance_detached_head`); a move off a fast-forward takes a `BackupWitness` (`reset_attached_ref_keeping`) |
 | **ATTACH** | HEAD is pointed at a branch, or a worktree is born on one | a `FoundBranch` for a birth (`create_worktree_on`), a `Departure` for a checkout leaving its attachment (`src/alignment.rs`), a consent token otherwise |
-| **DESTROY** | a branch is deleted | a `DestroyProof` (`delete_branch`) |
+| **DESTROY** | a branch is deleted | a `DestroyProof` (`BranchMove::Gone`, `Publish::Gone`) |
 | **DESTROY-STORE** | an object store goes with a checkout | no method: it is not a ref operation, and the judgment that stands in front of it is [`store-removal.md`](./store-removal.md) |
 
 ### The no-loss warrant
@@ -71,7 +71,9 @@ the deletion rule's landed clause after a pruning fetch, a backup holding what
 the ref held, or a named consent. `DestroyProof` carries it. It is an opaque
 struct over a private enum, so no code writes the landed variant without
 running the ancestry check it certifies, and it names the store, the branch and
-the tip it was proved about; `Vcs::delete_branch` takes the proof and no name,
+the tip it was proved about; a deletion (`vcs::destroy`, which is
+`StoreOps::move_branch(BranchMove::Gone)` locally and
+`StoreOps::push(Publish::Gone)` on a remote) takes the proof and no name,
 and a branch that moved since is left.
 
 - `DestroyProof::landed` and `landed_on` run the check: `Some` only when the
@@ -144,7 +146,7 @@ exists and how long it lives:
 | `AbortedWorkingCopy` | `rwv abort`: the checkout's one slot for the working copy it discarded | overwritten likewise |
 
 A **savepoint** is not a backup: it is filed per ref the operation may move
-(`SavepointKey`, `Vcs::create_ref_savepoint`, `create_savepoint_ref`), lasts
+(`SavepointKey`, `StoreOps::file_savepoints`), lasts
 one operation and serves `abort`; a savepoint that outlives its record is
 reported as `orphaned-savepoint` and converted to a backup by `rwv doctor --fix`
 ([`op-state.md`](./op-state.md)). The abort slots hold what abort discards;
@@ -166,7 +168,7 @@ here.
   a delete without a proof or by name does not compile.
 - `tests/source/destructive_ops_audit_test.rs` audits the primitives that move,
   attach or destroy a ref.
-- `Vcs::delete_branch` has two production callers: `Rule::apply`, and
+- `vcs::destroy` has two production callers: `Rule::apply`, and
   `undo_created` (`src/land.rs`), which `rwv abort` runs to delete a branch the
   aborted landing created, under a landed proof judged against the branches as
   the restore leaves them.

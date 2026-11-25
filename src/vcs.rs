@@ -2824,8 +2824,9 @@ pub enum Site {
 /// that outlives it (**landed**), or a backup of it was made first.
 ///
 /// The proof names the branch, the store it lives in and the tip it was
-/// proved about, and [`Vcs::delete_branch`] takes nothing else, so there is
-/// no way to spell "delete this branch I recognized". A branch that has moved
+/// proved about, and a deletion ([`BranchMove::Gone`], [`Publish::Gone`])
+/// takes nothing else, so there is no way to spell "delete this branch I
+/// recognized". A branch that has moved
 /// since the proof was made is not deleted.
 ///
 /// An opaque struct over a private enum, not a `pub enum`: Rust cannot make a
