@@ -4730,7 +4730,7 @@ fn submodules_behind(vcs: &dyn Vcs, dir: &Path) -> Vec<String> {
         .into_iter()
         .filter(|submodule| {
             let checkout = dir.join(&submodule.path);
-            vcs.is_repo(&checkout)
+            vcs.open(&checkout).is_ok()
                 && vcs
                     .head_revision(&checkout)
                     .is_ok_and(|head| *head.id() != submodule.commit)
@@ -4758,7 +4758,7 @@ pub fn dirty_beside_drift(
         || vcs.unmerged_paths(dir).is_ok_and(|u| !u.is_empty());
     let reading = match crate::check::read_drift(vcs, dir) {
         Ok(reading) if !held && reading.moved_and_edited().is_empty() => reading,
-        Err(e) if !held && vcs.is_repo(dir) => return Some(drift_unread(vcs, repo, dir, &e)),
+        Err(e) if !held && vcs.open(dir).is_ok() => return Some(drift_unread(vcs, repo, dir, &e)),
         _ => return Some(dirty(vcs, repo, dir, files)),
     };
     if !reading.is_refreshable() {
@@ -4814,7 +4814,7 @@ pub fn dirty_beside_drift(
 /// the verb would carry or commit, or where a file is conflicted. Edits of the
 /// operator's own are the verb's to handle.
 pub fn drift_held(vcs: &dyn Vcs, repo: impl fmt::Display, dir: &Path) -> Option<Judging> {
-    if !vcs.is_repo(dir) || vcs.head_revision(dir).is_err() {
+    if !vcs.open(dir).is_ok() || vcs.head_revision(dir).is_err() {
         return None;
     }
     let files = vcs.tracked_dirty_file_names(dir).unwrap_or_default();

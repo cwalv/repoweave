@@ -216,6 +216,25 @@ pub(crate) fn is_current(file: &File, path: &Path) -> bool {
 
 type Identity = (u64, u128);
 
+/// The file identity of the directory at `path`, `None` on a filesystem that
+/// names none.
+pub(crate) fn directory_identity(path: &Path) -> std::io::Result<Option<Identity>> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS;
+        let dir = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0)
+            .open(path)?;
+        identity(&dir)
+    }
+    #[cfg(not(windows))]
+    {
+        identity_at(path)
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum Standing {
     Current,

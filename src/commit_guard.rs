@@ -42,7 +42,7 @@ fn judge(
     workspace: Option<&Path>,
     concluding: Option<ConcludingCopy<'_>>,
 ) -> anyhow::Result<()> {
-    if !vcs.is_repo(dir) {
+    if !vcs.open(dir).is_ok() {
         return Ok(());
     }
     let op = vcs.mid_operation(dir).and_then(MidOperation::conflict);

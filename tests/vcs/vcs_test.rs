@@ -401,7 +401,7 @@ fn init_repo_is_recognized_by_is_repo() {
     vcs.init_repo(&repo_path).unwrap();
 
     assert!(
-        vcs.is_repo(&repo_path),
+        vcs.open(&repo_path).is_ok(),
         "init_repo result should be recognized as a repo"
     );
 }
@@ -435,7 +435,7 @@ fn a_bare_directory_inside_an_enclosing_repo_is_not_a_repo() {
         "the walk-up itself must still succeed from here, or this test is not exercising it"
     );
     assert!(
-        !vcs.is_repo(&nested),
+        !vcs.open(&nested).is_ok(),
         "a directory with no .git of its own is not a repo, however deep \
          inside an enclosing one it sits"
     );

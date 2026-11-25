@@ -23,7 +23,7 @@ pub(crate) fn refuse_unmigrated(
     dir: &Path,
     workspace: Option<&Path>,
 ) -> anyhow::Result<()> {
-    if !vcs.is_repo(dir) {
+    if !vcs.open(dir).is_ok() {
         return Ok(());
     }
     let setup = vcs.lock_driver_setup(dir).with_context(|| {
@@ -54,7 +54,7 @@ pub(crate) fn refuse_unresolved(
     dir: &Path,
     workspace: Option<&Path>,
 ) -> anyhow::Result<()> {
-    if !vcs.is_repo(dir) {
+    if !vcs.open(dir).is_ok() {
         return Ok(());
     }
     let unmerged = vcs.unmerged_paths(dir)?;

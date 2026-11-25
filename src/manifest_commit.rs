@@ -42,7 +42,7 @@ pub(crate) fn authored_across(
 /// What a commit would leave out, judged before the verb writes anything.
 pub(crate) fn judge(project_dir: &Path) -> anyhow::Result<()> {
     let vcs = project_vcs();
-    if !vcs.is_repo(project_dir) {
+    if !vcs.open(project_dir).is_ok() {
         return Err(crate::untokened!(
             Owed,
             "{} is not a repository, so there is nowhere to commit the change",

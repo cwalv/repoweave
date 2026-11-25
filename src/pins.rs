@@ -41,7 +41,7 @@ pub(crate) fn live_pins(primary: &Path) -> anyhow::Result<BTreeMap<RepoPath, Vec
     let vcs = project_vcs();
     for project in discover_projects(primary) {
         let dir = project_dir(primary, &project);
-        if !vcs.is_repo(&dir) {
+        if !vcs.open(&dir).is_ok() {
             continue;
         }
         let tips = vcs

@@ -190,11 +190,14 @@ fn state_path(
     vcs: &dyn Vcs,
     project_dir: &Path,
 ) -> anyhow::Result<Option<crate::state_file::StatePath>> {
-    if !vcs.is_repo(project_dir) {
-        return Ok(None);
-    }
-    let dir = vcs.private_dir(project_dir)?;
-    Ok(Some(StateFile::WorkspaceState.in_dir(&dir)))
+    let checkout = match vcs.open(project_dir) {
+        Ok(checkout) => checkout,
+        Err(crate::vcs::VcsError::NotARepo(_)) => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    Ok(Some(
+        StateFile::WorkspaceState.in_dir(checkout.private_dir()?),
+    ))
 }
 
 /// The workspace state of the project repo at `project_dir`. A file that
@@ -383,7 +386,7 @@ pub enum ProjectStanding {
 pub fn record(root: &Path, project: &ProjectName) -> anyhow::Result<bool> {
     let vcs = project_vcs();
     let project_dir = crate::workspace::project_dir(root, project);
-    if !vcs.is_repo(&project_dir) {
+    if !vcs.open(&project_dir).is_ok() {
         return Ok(false);
     }
     let aligner = Aligner::open(root, project, Accounting::default())?;
@@ -415,7 +418,7 @@ impl Accounting {
         let vcs = project_vcs();
         for project in crate::workspace::discover_projects(primary) {
             let dir = crate::workspace::project_dir(primary, &project);
-            if !vcs.is_repo(&dir) {
+            if !vcs.open(&dir).is_ok() {
                 continue;
             }
             let view = Store::open(vcs.as_ref(), &dir)?.view()?;
@@ -755,7 +758,7 @@ impl Aligner {
         let project_dir = crate::workspace::project_dir(&root, project);
         let vcs = project_vcs();
         let reading = read_state(vcs.as_ref(), &project_dir)?;
-        let head = if vcs.is_repo(&project_dir) {
+        let head = if vcs.open(&project_dir).is_ok() {
             Some(vcs.head_attachment(&project_dir)?)
         } else {
             None

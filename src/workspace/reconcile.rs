@@ -41,19 +41,23 @@ pub(crate) fn relation_primary(
 ) -> anyhow::Result<Option<CanonicalPath>> {
     let vcs = project_vcs();
     let checkout = project_dir(root, project);
-    let Some(clone) = vcs
-        .main_checkout(&checkout)
-        .and_then(|clone| CanonicalPath::existing(&clone).ok())
+    let Ok(opened) = vcs.open(&checkout) else {
+        return Ok(None);
+    };
+    let Some(clone) = opened
+        .store()
+        .home()?
+        .and_then(|clone| CanonicalPath::existing(clone).ok())
     else {
         return Ok(None);
     };
     if clone.same_directory(&checkout) {
         return Ok(None);
     }
-    let Some(store) = vcs.store_of(&checkout) else {
-        return Ok(None);
-    };
-    if vcs.worktree_registration(&store, &checkout)?.is_none() {
+    if vcs
+        .registration(opened.store().shared_dir(), &checkout)?
+        .is_none()
+    {
         return Ok(None);
     }
     let depth = project_rel_dir(project).components().count();

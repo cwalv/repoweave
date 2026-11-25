@@ -15,8 +15,19 @@ use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 
+mod handle;
 #[cfg(test)]
 pub(crate) mod testing;
+
+pub use handle::{Checkout, CheckoutOps, Identity, Store, StoreId, StoreOps};
+
+/// A store's record of one linked checkout.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Registration {
+    /// The branch the record has checked out; `None` where it holds a commit
+    /// on no branch.
+    pub branch: Option<RawRefName>,
+}
 
 /// A full commit id: a lowercase-hex object name of the width the
 /// repository's hash function produces (40 for SHA-1, 64 for SHA-256 repos —
@@ -653,7 +664,7 @@ impl JsonSchema for MidOperation {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ToolReadiness {
     Ready,
-    /// The tool runs, and its release is below [`Vcs::minimum_release`].
+    /// The tool runs, and its release is below [`Identity::minimum_release`].
     TooOld {
         installed: String,
     },
@@ -679,9 +690,12 @@ pub(crate) fn refuse_unready_tools() -> anyhow::Result<()> {
 
 fn refuse_unready(vcs: &dyn Vcs) -> anyhow::Result<()> {
     use crate::refusal::RefusalKind;
-    let tool = vcs.name();
-    let minimum = vcs.minimum_release();
-    match vcs.tool_readiness() {
+    let Identity {
+        name: tool,
+        minimum_release: minimum,
+        readiness,
+    } = vcs.identity();
+    match readiness {
         ToolReadiness::Ready => Ok(()),
         ToolReadiness::TooOld { installed } => crate::refuse!(
             RefusalKind::UnsupportedVcsTool,
@@ -747,6 +761,12 @@ pub(crate) fn probe_vcs() -> Box<dyn Vcs> {
 pub enum VcsError {
     /// Path is not a VCS repository (or doesn't exist).
     NotARepo(PathBuf),
+    /// A checkout is meant to be at `repo` and its records do not read: the
+    /// VCS answers for an enclosing checkout, or cannot read the one here.
+    Unreadable { repo: PathBuf, detail: String },
+    /// The checkout at `repo` no longer links to the state it was opened
+    /// with: its handle describes another checkout, and is opened again.
+    Replaced { repo: PathBuf },
     /// A named revision (SHA, tag, branch) couldn't be resolved.
     RevisionNotFound { repo: PathBuf, rev: String },
     /// In-flight VCS operation (rebase / merge / cherry-pick) hit a conflict.
@@ -853,6 +873,8 @@ pub enum VcsError {
 #[serde(rename_all = "kebab-case")]
 pub enum VcsErrorKind {
     NotARepo,
+    Unreadable,
+    Replaced,
     RevisionNotFound,
     RebaseConflict,
     StaleRefWitness,
@@ -867,8 +889,10 @@ pub enum VcsErrorKind {
 }
 
 impl VcsErrorKind {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 14] = [
         Self::NotARepo,
+        Self::Unreadable,
+        Self::Replaced,
         Self::RevisionNotFound,
         Self::RebaseConflict,
         Self::StaleRefWitness,
@@ -893,6 +917,8 @@ impl VcsError {
     pub fn kind(&self) -> VcsErrorKind {
         match self {
             Self::NotARepo(_) => VcsErrorKind::NotARepo,
+            Self::Unreadable { .. } => VcsErrorKind::Unreadable,
+            Self::Replaced { .. } => VcsErrorKind::Replaced,
             Self::RevisionNotFound { .. } => VcsErrorKind::RevisionNotFound,
             Self::RebaseConflict { .. } => VcsErrorKind::RebaseConflict,
             Self::StaleRefWitness { .. } => VcsErrorKind::StaleRefWitness,
@@ -919,6 +945,13 @@ impl VcsError {
 pub enum VcsErrorOutput {
     NotARepo {
         path: crate::path_spelling::WirePath,
+    },
+    Unreadable {
+        repo: crate::path_spelling::WirePath,
+        detail: String,
+    },
+    Replaced {
+        repo: crate::path_spelling::WirePath,
     },
     RevisionNotFound {
         repo: crate::path_spelling::WirePath,
@@ -978,6 +1011,13 @@ impl From<&VcsError> for VcsErrorOutput {
         match e {
             VcsError::NotARepo(p) => Self::NotARepo {
                 path: crate::path_spelling::WirePath::of(p),
+            },
+            VcsError::Unreadable { repo, detail } => Self::Unreadable {
+                repo: crate::path_spelling::WirePath::of(repo),
+                detail: detail.clone(),
+            },
+            VcsError::Replaced { repo } => Self::Replaced {
+                repo: crate::path_spelling::WirePath::of(repo),
             },
             VcsError::RevisionNotFound { repo, rev } => Self::RevisionNotFound {
                 repo: crate::path_spelling::WirePath::of(repo),
@@ -1045,6 +1085,16 @@ impl fmt::Display for VcsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NotARepo(p) => write!(f, "{} is not a vcs repository", p.display()),
+            Self::Unreadable { repo, detail } => write!(
+                f,
+                "{} is meant to be a checkout and its records do not read: {detail}",
+                repo.display()
+            ),
+            Self::Replaced { repo } => write!(
+                f,
+                "the checkout at {} was replaced while rwv held it",
+                repo.display()
+            ),
             Self::RevisionNotFound { repo, rev } => {
                 write!(f, "revision '{rev}' not found in {}", repo.display())
             }
@@ -3182,21 +3232,23 @@ pub enum Unrecorded {
 /// only handle to it, so a caller documents against this trait and can be
 /// given a different backend.
 pub trait Vcs: Send + Sync {
-    /// Human-readable name (e.g., `"git"`, `"jj"`).
-    fn name(&self) -> &str;
+    /// The backend's name, its tool's floor and whether the installed tool
+    /// reaches it, read once per process.
+    fn identity(&self) -> &Identity;
 
-    /// The oldest release of the tool this backend drives that it runs on,
-    /// spelled as the tool numbers its releases.
+    /// The checkout at `dir`, resolved once: its directory, the directory its
+    /// VCS keeps its own state in, and its store.
     ///
-    /// For git: 2.43.
-    fn minimum_release(&self) -> String;
+    /// [`VcsError::NotARepo`] where `dir` holds no checkout of its own,
+    /// though it sits inside another's. [`VcsError::Unreadable`] where a
+    /// checkout is meant to be at `dir` and its records do not read: the VCS
+    /// answers for an enclosing checkout, or cannot read the one here.
+    fn open(&self, dir: &Path) -> Result<Checkout, VcsError>;
 
-    /// Whether the installed tool is one this backend runs on. Asked once per
-    /// invocation; the answer is cached for the life of the process.
-    ///
-    /// For git: reads `git version`, the same reading every detected
-    /// capability answers from.
-    fn tool_readiness(&self) -> ToolReadiness;
+    /// The store at `at`: a store with no checkout of its own, or the
+    /// directory a checkout keeps it in. Every open of one store in a process
+    /// returns the one [`Store`].
+    fn open_store(&self, at: &Path) -> Result<Store, VcsError>;
 
     /// Create an empty repository at `dest`, creating the directory and any
     /// missing parents first.
@@ -3387,9 +3439,6 @@ pub trait Vcs: Send + Sync {
 
     /// Remove a worktree previously created at `worktree_path`.
     fn remove_worktree(&self, repo: &Path, worktree_path: &Path) -> Result<(), VcsError>;
-
-    /// Check whether `path` is a repository (or worktree) managed by this VCS.
-    fn is_repo(&self, path: &Path) -> bool;
 
     /// List worktrees for a repo, returning their paths.
     fn list_worktrees(&self, repo: &Path) -> Result<Vec<PathBuf>, VcsError>;
@@ -4140,16 +4189,14 @@ pub trait Vcs: Send + Sync {
     /// checkout's worktree registration, and of each one found.
     fn stores_kept_for(&self, store: &Path, checkout: &Path) -> Result<Vec<PathBuf>, VcsError>;
 
-    /// The branch `store`'s record of its linked checkout at `checkout` has
-    /// checked out, whether or not the checkout stands; `None` where the
-    /// record holds a commit on no branch, or there is no record.
+    /// `store`'s record of its linked checkout at `checkout`, found from the
+    /// record's own note of where its checkout is, so it answers whether or
+    /// not the checkout stands or its link still resolves; `None` where
+    /// there is no record.
     ///
-    /// For git: the `HEAD` of the checkout's worktree registration.
-    fn registered_branch(
-        &self,
-        store: &Path,
-        checkout: &Path,
-    ) -> Result<Option<RawRefName>, VcsError>;
+    /// For git: the checkout's worktree registration, and its `HEAD`.
+    fn registration(&self, store: &Path, checkout: &Path)
+        -> Result<Option<Registration>, VcsError>;
 
     /// The commits of `branch` that no remote-tracking branch reaches and no
     /// superseded tip reaches, newest first: its unpushed commits.
@@ -4358,55 +4405,6 @@ pub trait Vcs: Send + Sync {
     /// --all`.
     fn refs_unreachable_from(&self, repo: &Path, other: &Path) -> Result<Vec<String>, VcsError>;
 
-    /// Resolve the absolute path of the canonical object/refs store backing
-    /// the workspace at `workspace`.
-    ///
-    /// The returned path is the location of the object DAG and refs that
-    /// commits made in `workspace` will end up in. Two workspaces share an
-    /// object DAG iff this method returns the same path for both. This is
-    /// the primitive `rwv doctor`'s clone-topology check uses to enforce
-    /// the I1 (single canonical store) and I2 (workweave checkouts are
-    /// linked into the canonical store) invariants from the
-    /// [clone-topology](../../docs/explanation/joints/clone-topology.md)
-    /// joint.
-    ///
-    /// Returns `None` when `workspace` is not a VCS workspace at all
-    /// (e.g. the path does not exist, or the directory is not a repo).
-    ///
-    /// Semantics on key inputs:
-    /// - **Full clone at `workspace`.** Returns `workspace/.git` (or
-    ///   wherever the VCS keeps its store under the workspace root).
-    /// - **Linked worktree at `workspace`.** Returns the path of the
-    ///   shared store the worktree was created against — not anything
-    ///   under `workspace`.
-    /// - **Path does not exist or has no VCS metadata.** Returns `None`.
-    ///   The caller distinguishes "not a workspace" from "a workspace
-    ///   linked elsewhere" by inspecting the returned path itself.
-    ///
-    /// **The returned path is NOT canonicalized** (symlinks and `..`
-    /// components are not resolved). The path is absolute, but two stores
-    /// whose byte-identical strings differ only in symlinks or trailing
-    /// slashes will compare unequal. Call `.canonicalize()` on both sides
-    /// before equality when that matters — see `workweave.rs` call sites
-    /// that compare against `checkout.canonicalize()`.
-    ///
-    /// Where the store sits says nothing about which checkout owns it:
-    /// [`Vcs::main_checkout`] answers that.
-    ///
-    /// For git: runs `git rev-parse
-    /// --path-format=absolute --git-common-dir` in `workspace`.
-    fn store_of(&self, workspace: &Path) -> Option<PathBuf>;
-
-    /// The checkout that owns the store `checkout` draws from: `checkout`
-    /// itself when it is that checkout, another when `checkout` is linked to
-    /// it. `None` when `checkout` is no checkout, or its store has no
-    /// checkout of its own.
-    ///
-    /// For git: the checkout's own top level when its git dir is the common
-    /// dir, which holds wherever the clone keeps its store
-    /// (`--separate-git-dir` included); else the main worktree `git worktree
-    /// list` names first; none for a bare repo.
-    fn main_checkout(&self, checkout: &Path) -> Option<PathBuf>;
     /// List paths registered as worktrees of `repo` whose on-disk
     /// directories no longer exist. The administrative entries are still
     /// in the VCS state until
@@ -4477,24 +4475,11 @@ pub trait Vcs: Send + Sync {
     /// [`list_stale_worktree_registrations`]: Vcs::list_stale_worktree_registrations
     fn live_worktree_branches(&self, repo: &Path) -> Result<Vec<RawRefName>, VcsError>;
 
-    /// The administrative record through which `store` registers a worktree
-    /// at `checkout`, found from the record's own note of where its checkout
-    /// is, so it answers whether or not `checkout`'s link still resolves.
-    fn worktree_registration(
-        &self,
-        store: &Path,
-        checkout: &Path,
-    ) -> Result<Option<PathBuf>, VcsError>;
-
-    /// Point `checkout` back at `registration`, a record of `store` that
-    /// names `checkout` as its worktree. HEAD, index and files are kept as
-    /// they stand: the checkout is relinked, not checked out.
-    fn reattach_registered_worktree(
-        &self,
-        store: &Path,
-        checkout: &Path,
-        registration: &Path,
-    ) -> Result<(), VcsError>;
+    /// Point `checkout` back at `store`'s record of it, where `store` has
+    /// one; `false` where it has none. HEAD, index and files are kept as they
+    /// stand: the checkout is relinked, not checked out.
+    fn reattach_registered_worktree(&self, store: &Path, checkout: &Path)
+        -> Result<bool, VcsError>;
 
     /// Register `checkout`, a directory of files whose link to a store
     /// resolves nowhere, as a worktree of `store` on branch `branch`:
@@ -4816,11 +4801,6 @@ pub trait Vcs: Send + Sync {
     ///
     /// For git: `git -C <repo> <op> --abort`, `git -C <repo> bisect reset`.
     fn ending_stopped(&self, repo: &Path, stopped: MidOperation) -> String;
-
-    /// The directory the VCS keeps `checkout`'s own state in, apart from
-    /// what it shares with every other checkout of its store (git: the
-    /// worktree's private dir; `.git` itself for a clone).
-    fn private_dir(&self, checkout: &Path) -> Result<PathBuf, VcsError>;
 
     /// Every checkout of `repo`'s store that has `branch` checked out, the
     /// checkout `repo` names included.

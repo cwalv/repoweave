@@ -321,7 +321,10 @@ fn sources(vcs: &dyn Vcs, dest: &Path, at: &ResolvedRevisionId) -> Vec<Source> {
         (Ok(a), Ok(b)) => a == b,
         _ => false,
     };
-    let primary = vcs.main_checkout(dest);
+    let primary = vcs
+        .open(dest)
+        .ok()
+        .and_then(|c| c.store().home().ok().flatten().map(Path::to_path_buf));
     let mut found: Vec<(bool, bool, PathBuf)> = vcs
         .list_worktrees(dest)
         .unwrap_or_default()
@@ -494,7 +497,12 @@ pub(crate) fn populate_submodules(
     let Some(population) = vcs.population() else {
         return done;
     };
-    let (Some(store), Ok(at)) = (vcs.store_of(member), vcs.head_revision(member)) else {
+    let (Some(store), Ok(at)) = (
+        vcs.open(member)
+            .ok()
+            .map(|c| c.store().shared_dir().to_path_buf()),
+        vcs.head_revision(member),
+    ) else {
         return done;
     };
     let level = Level {
@@ -544,7 +552,12 @@ impl SubmoduleFollowing {
 /// holds; nothing is fetched from a remote.
 pub(crate) fn follow_submodules(vcs: &dyn Vcs, member: &Path) -> SubmoduleFollowing {
     let mut done = SubmoduleFollowing::default();
-    let (Some(population), Some(store)) = (vcs.population(), vcs.store_of(member)) else {
+    let (Some(population), Some(store)) = (
+        vcs.population(),
+        vcs.open(member)
+            .ok()
+            .map(|c| c.store().shared_dir().to_path_buf()),
+    ) else {
         return done;
     };
     let mut pending = vec![(member.to_path_buf(), String::new(), store)];
@@ -721,7 +734,11 @@ fn fetch_level(
     role: Role,
     done: &mut SubmoduleFetch,
 ) {
-    let Some(module_data) = vcs.store_of(workspace) else {
+    let Some(module_data) = vcs
+        .open(workspace)
+        .ok()
+        .map(|c| c.store().shared_dir().to_path_buf())
+    else {
         return;
     };
     let own = if records_submodules(workspace) {
@@ -782,7 +799,7 @@ fn fetch_level(
     }
     for submodule in own.iter().filter(|s| wanted(s)) {
         let dest = workspace.join(&submodule.path);
-        if vcs.is_repo(&dest) {
+        if vcs.open(&dest).is_ok() {
             fetch_level(
                 vcs,
                 population,
@@ -811,7 +828,7 @@ fn settle_submodule_tree(
     crate::settle::settle(vcs, checkout, role)?;
     for nested in population.recorded_submodules(checkout)? {
         let dest = checkout.join(&nested.path);
-        if vcs.is_repo(&dest) {
+        if vcs.open(&dest).is_ok() {
             settle_submodule_tree(vcs, population, &dest, role)?;
         }
     }
@@ -831,7 +848,7 @@ fn submodule_sources(
             path: parent.path.join(&submodule.path),
             reference: parent.reference,
         })
-        .filter(|source| vcs.is_repo(&source.path))
+        .filter(|source| vcs.open(&source.path).is_ok())
         .map(|source| {
             let elsewhere = vcs
                 .head_revision(&source.path)

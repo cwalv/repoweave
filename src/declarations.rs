@@ -50,7 +50,7 @@ impl LiveDeclarations {
         let vcs = project_vcs();
         for project in crate::workspace::discover_projects(primary) {
             let dir = crate::workspace::project_dir(primary, &project);
-            if !vcs.is_repo(&dir) {
+            if !vcs.open(&dir).is_ok() {
                 continue;
             }
             for tip in vcs.branch_tips(&dir)? {

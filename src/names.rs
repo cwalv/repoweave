@@ -42,7 +42,7 @@ pub(crate) fn other_projects_with_feature(
             continue;
         }
         let dir = crate::workspace::project_dir(primary, &other);
-        if !vcs.is_repo(&dir) {
+        if !vcs.open(&dir).is_ok() {
             continue;
         }
         let view = Store::open(vcs.as_ref(), &dir)?.view()?;

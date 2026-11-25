@@ -526,6 +526,11 @@ fn every_vcs_error() -> Vec<VcsError> {
     let repo = || PathBuf::from("/x");
     let all = vec![
         VcsError::NotARepo(repo()),
+        VcsError::Unreadable {
+            repo: repo(),
+            detail: "unreadable".into(),
+        },
+        VcsError::Replaced { repo: repo() },
         VcsError::RevisionNotFound {
             repo: repo(),
             rev: "v1".into(),
@@ -577,6 +582,8 @@ fn every_vcs_error() -> Vec<VcsError> {
     for err in &all {
         match err {
             VcsError::NotARepo(_)
+            | VcsError::Unreadable { .. }
+            | VcsError::Replaced { .. }
             | VcsError::RevisionNotFound { .. }
             | VcsError::RebaseConflict { .. }
             | VcsError::StaleRefWitness { .. }

@@ -168,7 +168,7 @@ fn shared_members(
             dir: root.join(path.as_path()),
         })
         .filter(|held| {
-            held.vcs.is_repo(&held.dir)
+            held.vcs.open(&held.dir).is_ok()
                 && !crate::workweave::is_symlinked_member(&held.dir)
                 && !crate::workweave::is_dangling_link(&held.dir)
         })

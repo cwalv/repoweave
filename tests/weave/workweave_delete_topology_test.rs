@@ -123,8 +123,11 @@ fn canonical_store_resolves_to_linked_clone_under_correct_topology() {
 
     let checkout = ww_root.join("github/org/repo");
     let store_path = repoweave::git::git_vcs()
-        .store_of(&checkout)
-        .expect("store_of returned None");
+        .open(&checkout)
+        .expect("the workweave checkout opens")
+        .store()
+        .shared_dir()
+        .to_path_buf();
     // `.parent()` strips the trailing `.git` component to get the clone directory.
     let resolved = repoweave::path_spelling::resolve(
         store_path

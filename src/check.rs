@@ -3862,7 +3862,7 @@ fn copy_of_another(dir: &Path, checkout: &Path) -> Option<(PathBuf, CopyState)> 
     let mut held: Vec<String> = Vec::new();
     let mut pending = vec![dir.to_path_buf()];
     while let Some(here) = pending.pop() {
-        if vcs.is_repo(&here) {
+        if vcs.open(&here).is_ok() {
             match vcs.dirty_file_names(&here) {
                 Ok(paths) => held.extend(paths),
                 Err(_) => held.push(format!("{} (status unreadable)", here.display())),
@@ -4736,7 +4736,7 @@ fn url_on_default_branch(
 ) -> Option<crate::manifest::RepoUrl> {
     let vcs = crate::vcs::project_vcs();
     let dir = crate::workspace::project_dir(workspace_dir, project);
-    if !vcs.is_repo(&dir) {
+    if !vcs.open(&dir).is_ok() {
         return None;
     }
     let remote = vcs.project_url_remote(&dir).ok()??;
@@ -5079,7 +5079,10 @@ pub fn scan_clone_topology(
 
     for repo in repo_paths {
         let canonical_slot = ws_root.join(repo.as_path());
-        let canonical_store_raw = vcs.store_of(&canonical_slot);
+        let canonical_store_raw = vcs
+            .open(&canonical_slot)
+            .ok()
+            .map(|c| c.store().shared_dir().to_path_buf());
 
         // Expected canonical store path: `<canonical_slot>/.git`. Compare via
         // canonicalize to absorb any trailing-slash / symlink differences.
@@ -5128,7 +5131,11 @@ pub fn scan_clone_topology(
                 continue;
             }
 
-            let ww_store_raw = match vcs.store_of(&ww_checkout) {
+            let ww_store_raw = match vcs
+                .open(&ww_checkout)
+                .ok()
+                .map(|c| c.store().shared_dir().to_path_buf())
+            {
                 Some(p) => p,
                 None => continue, // not a workspace there; skip silently
             };
@@ -5343,7 +5350,9 @@ fn scan_workspace_alignment(
         }
         let standalone = workspace != ws_root
             && member_vcs
-                .store_of(&dir)
+                .open(&dir)
+                .ok()
+                .map(|c| c.store().shared_dir().to_path_buf())
                 .is_some_and(|store| crate::workweave::is_own_store(&store, &dir));
         if standalone {
             continue;
@@ -5447,7 +5456,10 @@ fn partition_uninitialized(
         .population()
         .and_then(|population| population.recorded_submodules(worktree).ok())
         .unwrap_or_default();
-    let store = vcs.store_of(worktree);
+    let store = vcs
+        .open(worktree)
+        .ok()
+        .map(|c| c.store().shared_dir().to_path_buf());
     let mut fetched = Vec::new();
     let mut unfetched = Vec::new();
     for path in empty_paths {
@@ -5926,7 +5938,7 @@ fn scan_member_gaps(
             let symlinked = slot == GapSlot::Symlink;
             let vcs = crate::vcs::vcs_for(entry.vcs_type);
             let canonical = ctx.primary_path().join(repo.as_path());
-            let canonical_is_repo = vcs.is_repo(&canonical);
+            let canonical_is_repo = vcs.open(&canonical).is_ok();
             let pinned = loaded
                 .lock
                 .as_ref()
@@ -5949,7 +5961,7 @@ fn scan_member_gaps(
                         .is_ok_and(|tip| tip.is_some())
                     || (slot == GapSlot::DanglingLink
                         && vcs
-                            .worktree_registration(&canonical, &slot_path)
+                            .registration(&canonical, &slot_path)
                             .is_ok_and(|r| r.is_some())));
             gaps.push(MemberGap {
                 workweave: workweave.clone(),
@@ -5985,7 +5997,9 @@ fn scan_leftover_checkouts(
         lock.iter_entries()
             .filter(|(repo, _)| project.manifest.get_entry(repo).is_none())
             .filter(|(repo, entry)| {
-                crate::vcs::vcs_for(entry.vcs_type).is_repo(&root.join(repo.as_path()))
+                crate::vcs::vcs_for(entry.vcs_type)
+                    .open(&root.join(repo.as_path()))
+                    .is_ok()
             })
             .map(|(repo, _)| repo.clone())
             .collect()
@@ -6126,7 +6140,9 @@ fn repair_standalone_members(
             }
             let vcs = crate::vcs::vcs_for(entry.vcs_type);
             let standalone = vcs
-                .store_of(&slot)
+                .open(&slot)
+                .ok()
+                .map(|c| c.store().shared_dir().to_path_buf())
                 .is_some_and(|store| crate::workweave::is_own_store(&store, &slot));
             if !standalone {
                 continue;
@@ -6276,10 +6292,14 @@ pub fn scan_state_hygiene(
     for repo in repos {
         // Skip repos that are not vcs-managed (the manifest may list a
         // path that hasn't been cloned yet).
-        if !vcs.is_repo(&repo.abs) {
+        if !vcs.open(&repo.abs).is_ok() {
             continue;
         }
-        let store = vcs.store_of(&repo.abs).unwrap_or_else(|| repo.abs.clone());
+        let store = vcs
+            .open(&repo.abs)
+            .ok()
+            .map(|c| c.store().shared_dir().to_path_buf())
+            .unwrap_or_else(|| repo.abs.clone());
 
         if let Ok(stale_paths) = vcs.list_stale_worktree_registrations(&repo.abs) {
             for worktree_path in stale_paths {
@@ -6573,7 +6593,7 @@ pub fn forget_gone_workspace(primary: &Path, gone: &Path) -> anyhow::Result<()> 
     }
     stores.sort();
     stores.dedup();
-    for store in stores.iter().filter(|store| vcs.is_repo(store)) {
+    for store in stores.iter().filter(|store| vcs.open(store).is_ok()) {
         for checkout in vcs.list_worktrees(store).unwrap_or_default() {
             if !CanonicalPath::of(gone).contains(&CanonicalPath::of(&checkout)) {
                 continue;
@@ -7166,7 +7186,7 @@ fn clone_at_placement(
     }
     let vcs = crate::vcs::vcs_for(entry.vcs_type);
     let clone = workspace_dir.join(placed.as_path());
-    if !vcs.is_repo(&clone) {
+    if !vcs.open(&clone).is_ok() {
         return None;
     }
     let declared = resolve_to_clone_info(&entry.url).ok()?.url;
@@ -8649,7 +8669,7 @@ pub fn read_drift(vcs: &dyn crate::vcs::Vcs, repo: &Path) -> Result<DriftReading
                 recording_off: (why == crate::vcs::Unrecorded::RecordingOff).then(|| {
                     format!(
                         "VCS action ({}: `{}`)",
-                        vcs.name(),
+                        vcs.identity().name,
                         vcs.hint(crate::vcs::VcsAction::TurnOnCheckoutRecording)
                             .replace("<checkout>", &repo.display().to_string())
                     )
@@ -9898,7 +9918,7 @@ fn settle_held_drift(
         }
     };
     for (location, workweave, repo_abs) in &locations {
-        if !vcs.is_repo(repo_abs) {
+        if !vcs.open(repo_abs).is_ok() {
             continue;
         }
         let back = match vcs.set_back_from(repo_abs) {
@@ -10060,7 +10080,11 @@ fn unreachable_claim_findings(
 ) -> Vec<CheckViolation> {
     use crate::state_file::StateFile;
     let mut files = vec![StateFile::OwnedDigestsClaim.in_dir(repo).reported()];
-    if let Some(store) = vcs.store_of(repo) {
+    if let Some(store) = vcs
+        .open(repo)
+        .ok()
+        .map(|c| c.store().shared_dir().to_path_buf())
+    {
         if reported.insert((store.clone(), "short-claims".to_owned())) {
             files.push(StateFile::FetchClaim.in_dir(&store).reported());
             files.push(StateFile::IndexClaim.in_dir(&store).reported());

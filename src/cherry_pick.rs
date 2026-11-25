@@ -770,7 +770,7 @@ fn plan(here: &Here<'_>, args: &Args) -> anyhow::Result<Plan> {
                 {
                     record.excepted.insert(RepoKey::Member(path.clone()), tip);
                 } else if our_pins.contains_key(path)
-                    && vcs_for(entry.vcs_type).is_repo(&here.member_dir(path))
+                    && vcs_for(entry.vcs_type).open(&here.member_dir(path)).is_ok()
                 {
                     notes.push(format!("{path}: left out; its checkout is at its pin here"));
                 } else {
@@ -812,7 +812,7 @@ fn plan(here: &Here<'_>, args: &Args) -> anyhow::Result<Plan> {
         };
         let mdir = here.member_dir(path);
         let mvcs = vcs_for(entry.vcs_type);
-        if !mvcs.is_repo(&mdir) {
+        if !mvcs.open(&mdir).is_ok() {
             return Err(crate::untokened!(
                 Owed,
                 "{path}: no checkout in this workspace; run `rwv update` to create it, then run \
@@ -1155,7 +1155,7 @@ fn judge_excepted(
 ) -> anyhow::Result<Option<CommitId>> {
     let mdir = here.member_dir(path);
     let mvcs = vcs_for(entry.vcs_type);
-    if !mvcs.is_repo(&mdir) {
+    if !mvcs.open(&mdir).is_ok() {
         return Ok(None);
     }
     let mvcs = mvcs.as_ref();

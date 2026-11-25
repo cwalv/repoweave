@@ -881,7 +881,7 @@ pub fn preflight_check_heads(
 
     // Check project repo.
     let project_dir = project_dir(source_root, project);
-    if project_vcs.is_repo(&project_dir) && project_vcs.head_revision(&project_dir).is_err() {
+    if project_vcs.open(&project_dir).is_ok() && project_vcs.head_revision(&project_dir).is_err() {
         missing.push(format!(
             "project {name} has no commits yet — commit its files \
              (\"git -C projects/{name} commit\") before creating a workweave.",
@@ -893,7 +893,7 @@ pub fn preflight_check_heads(
     for (repo_path, entry) in &manifest.repositories {
         let vcs = vcs_for(entry.vcs_type);
         let repo_abs = source_root.join(repo_path.as_path());
-        if vcs.is_repo(&repo_abs) && vcs.head_revision(&repo_abs).is_err() {
+        if vcs.open(&repo_abs).is_ok() && vcs.head_revision(&repo_abs).is_err() {
             missing.push(format!(
                 "repo {path} has no commits yet — run \
                  \"git -C {path} commit\" to create an initial commit before \
@@ -1166,9 +1166,10 @@ pub(crate) fn materialize_member(
     );
     let in_place = is_dangling_link(&dest);
     if in_place {
-        if let Some(registration) = vcs.worktree_registration(&canonical, &dest)? {
-            vcs.reattach_registered_worktree(&canonical, &dest, &registration)
-                .with_context(|| format!("cannot relink {repo_path}"))?;
+        if vcs
+            .reattach_registered_worktree(&canonical, &dest)
+            .with_context(|| format!("cannot relink {repo_path}"))?
+        {
             return Ok(Materialized {
                 at: vcs.head_revision(&dest)?,
                 files: None,
@@ -1416,7 +1417,11 @@ fn refuse_unless_replaceable(
         ));
     }
 
-    let canonical_is_clone = match vcs.store_of(canonical) {
+    let canonical_is_clone = match vcs
+        .open(canonical)
+        .ok()
+        .map(|c| c.store().shared_dir().to_path_buf())
+    {
         None => {
             reasons.push(format!(
                 "there is no canonical clone at {} to link a worktree into; \
@@ -2530,7 +2535,7 @@ fn align_new_workweave(
     for (path, entry) in manifest.iter_entries() {
         let dir = root.join(path.as_path());
         let member_vcs = vcs_for(entry.vcs_type);
-        if is_symlinked_member(&dir) || is_dangling_link(&dir) || !member_vcs.is_repo(&dir) {
+        if is_symlinked_member(&dir) || is_dangling_link(&dir) || !member_vcs.open(&dir).is_ok() {
             continue;
         }
         let member = crate::alignment::Member {
@@ -2575,7 +2580,7 @@ fn report_parent_leftovers(
     for (path, entry) in manifest.iter_entries() {
         let vcs = vcs_for(entry.vcs_type);
         let dir = source_root.join(path.as_path());
-        if vcs.is_repo(&dir) && vcs.has_uncommitted_changes(&dir).unwrap_or(false) {
+        if vcs.open(&dir).is_ok() && vcs.has_uncommitted_changes(&dir).unwrap_or(false) {
             held.push(format!("{path} (uncommitted changes)"));
         }
     }
@@ -2659,7 +2664,7 @@ fn rename_duplicate_claimant(
     let renames = marker.name() != name
         && marker.names_primary(&CanonicalPath::of(primary_root))
         && marker.project() == project
-        && vcs.is_repo(&checkout)
+        && vcs.open(&checkout).is_ok()
         && vcs.checkout_recorded_elsewhere(&checkout).is_none()
         && workweave_index::read(primary_root, project)?
             .is_none_or(|index| index.entry_at(dir).is_none())
@@ -2757,7 +2762,9 @@ fn reuse_existing_workweave(
     }
     let project_vcs = project_vcs();
     let seat_project = project_dir(workweave_dir, project);
-    if project_vcs.is_repo(&seat_project) && project_vcs.has_uncommitted_changes(&seat_project)? {
+    if project_vcs.open(&seat_project).is_ok()
+        && project_vcs.has_uncommitted_changes(&seat_project)?
+    {
         differing.push(format!(
             "{}: uncommitted changes",
             project_rel_path(project)
@@ -3066,7 +3073,7 @@ pub fn judge_mid_operation_checkouts(
 ) -> Vec<crate::diagnosis::Judged> {
     let mut busy = Vec::new();
     let project_wt = project_dir(workweave_dir, project);
-    if project_vcs.is_repo(&project_wt) {
+    if project_vcs.open(&project_wt).is_ok() {
         busy.extend(crate::diagnosis::judge_edits(
             project_vcs,
             project_rel_path(project),
@@ -3077,7 +3084,7 @@ pub fn judge_mid_operation_checkouts(
     }
     for checkout in member_depth_checkouts(workweave_dir, manifest) {
         let wt = workweave_dir.join(checkout.repo_path.as_path());
-        if checkout.vcs.is_repo(&wt) {
+        if checkout.vcs.open(&wt).is_ok() {
             busy.extend(crate::diagnosis::judge_edits(
                 checkout.vcs.as_ref(),
                 &checkout.repo_path,
@@ -3127,7 +3134,7 @@ fn dirty_checkouts(
     };
 
     let project_wt = project_dir(workweave_dir, project);
-    if project_vcs.is_repo(&project_wt) {
+    if project_vcs.open(&project_wt).is_ok() {
         judge(project_rel_path(project), true, project_wt, None);
     }
 
@@ -3258,8 +3265,9 @@ pub(crate) fn resolved_worktree_parent(
         return CanonicalPath::of(fallback);
     }
     match vcs
-        .main_checkout(checkout)
-        .map(|main| CanonicalPath::of(&main))
+        .open(checkout)
+        .ok()
+        .and_then(|c| c.store().home().ok().flatten().map(CanonicalPath::of))
     {
         Some(p) => p,
         None => CanonicalPath::of(fallback),
@@ -3300,8 +3308,9 @@ fn refuse_if_checkouts_host_foreign_worktrees(
             return;
         }
         let canonical = match vcs
-            .main_checkout(checkout)
-            .map(|main| CanonicalPath::of(&main))
+            .open(checkout)
+            .ok()
+            .and_then(|c| c.store().home().ok().flatten().map(CanonicalPath::of))
         {
             Some(p) => p,
             None => return, // not a repo; nothing to host
@@ -3506,7 +3515,7 @@ fn baseline_tips_in_store(
     let mut tips = Vec::new();
     for base in baselines {
         let candidate = base.join(rel);
-        if !vcs.is_repo(&candidate) || store_behind(vcs, &candidate) != store {
+        if !vcs.open(&candidate).is_ok() || store_behind(vcs, &candidate) != store {
             continue;
         }
         if let Ok(tip) = vcs.head_revision(&candidate) {
@@ -3901,7 +3910,7 @@ fn judge_detached_commits(
 ) -> anyhow::Result<crate::diagnosis::Report> {
     let mut report = crate::diagnosis::Report::default();
     let mut judge = |vcs: &dyn Vcs, label: String, worktree: PathBuf| -> anyhow::Result<()> {
-        if !worktree.exists() || !vcs.is_repo(&worktree) {
+        if !worktree.exists() || !vcs.open(&worktree).is_ok() {
             return Ok(());
         }
         let crate::vcs::HeadObservation::Detached { at } = vcs.observe_head(&worktree)? else {
@@ -3953,12 +3962,15 @@ fn feature_of(
     let checkout = project_dir(workweave_dir, project);
     let primary_project = project_dir(ws_root, project);
     let aligned = if checkout.symlink_metadata().is_err() {
-        match vcs.registered_branch(&primary_project, &checkout)? {
+        match vcs
+            .registration(&primary_project, &checkout)?
+            .and_then(|registration| registration.branch)
+        {
             Some(branch) => branch.as_str().to_owned(),
             None => return Ok(None),
         }
     } else {
-        if !vcs.is_repo(&checkout) {
+        if !vcs.open(&checkout).is_ok() {
             return Ok(None);
         }
         let crate::alignment::WorkspaceState {
@@ -4126,7 +4138,7 @@ fn judge_nested_stores(
     );
     for (label, checkout, canonical, vcs) in checkouts {
         if checkout.symlink_metadata().is_err() {
-            if vcs.is_repo(&canonical) {
+            if vcs.open(&canonical).is_ok() {
                 crate::sync::judge_stores_kept_for_gone(
                     vcs.as_ref(),
                     &canonical,
@@ -4139,7 +4151,7 @@ fn judge_nested_stores(
             }
             continue;
         }
-        if !vcs.is_repo(&checkout) {
+        if !vcs.open(&checkout).is_ok() {
             continue;
         }
         crate::sync::judge_removed_stores(

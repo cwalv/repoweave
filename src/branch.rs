@@ -262,7 +262,7 @@ pub(crate) fn view_of(store: &Store<'_>) -> anyhow::Result<View> {
 pub fn require_recorded(ctx: &WorkspaceContext) -> anyhow::Result<()> {
     let (project, dir) = find_project(ctx)?;
     let vcs = project_vcs();
-    if !vcs.is_repo(&dir) {
+    if !vcs.open(&dir).is_ok() {
         return Ok(());
     }
     let Some(text) = checked_out(vcs.as_ref(), &dir)? else {
@@ -288,7 +288,7 @@ pub fn require_recorded(ctx: &WorkspaceContext) -> anyhow::Result<()> {
 pub fn require_record(ctx: &WorkspaceContext) -> anyhow::Result<()> {
     let (project, dir) = find_project(ctx)?;
     let vcs = project_vcs();
-    if !vcs.is_repo(&dir) {
+    if !vcs.open(&dir).is_ok() {
         return Ok(());
     }
     let Some(text) = checked_out(vcs.as_ref(), &dir)? else {
@@ -375,7 +375,7 @@ pub fn workweave_parent(
     project: &ProjectName,
 ) -> anyhow::Result<Option<BranchName>> {
     let vcs = project_vcs();
-    if !vcs.is_repo(source_dir) {
+    if !vcs.open(source_dir).is_ok() {
         return Ok(None);
     }
     let Some(text) = checked_out(vcs.as_ref(), source_dir)? else {
@@ -618,7 +618,9 @@ fn moving_repos(
         }
         let member_dir = ctx.active_path().join(path.as_path());
         let vcs = vcs_for(entry.vcs_type);
-        if !vcs.is_repo(&member_dir) || vcs.resolve_local_branch_tip(&member_dir, old)?.is_none() {
+        if !vcs.open(&member_dir).is_ok()
+            || vcs.resolve_local_branch_tip(&member_dir, old)?.is_none()
+        {
             continue;
         }
         let url_remote = crate::url_remote::present(vcs.as_ref(), &member_dir, &entry.url)?;
@@ -1496,7 +1498,7 @@ pub fn project_record(
     dir: &Path,
 ) -> anyhow::Result<Option<BranchRecordStatus>> {
     let vcs = project_vcs();
-    if !vcs.is_repo(dir) {
+    if !vcs.open(dir).is_ok() {
         return Ok(None);
     }
     let Some(text) = checked_out(vcs.as_ref(), dir)? else {

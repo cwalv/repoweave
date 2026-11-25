@@ -97,12 +97,16 @@ pub struct LandingClaim {
 }
 
 fn claims_dir(vcs: &dyn Vcs, project_dir: &Path) -> anyhow::Result<std::path::PathBuf> {
-    let store = vcs.store_of(project_dir).with_context(|| {
-        format!(
-            "{} has no object store to hold a landing claim in",
-            project_dir.display()
-        )
-    })?;
+    let store = vcs
+        .open(project_dir)
+        .ok()
+        .map(|c| c.store().shared_dir().to_path_buf())
+        .with_context(|| {
+            format!(
+                "{} has no object store to hold a landing claim in",
+                project_dir.display()
+            )
+        })?;
     Ok(store.join(CLAIMS_DIR))
 }
 
@@ -383,7 +387,11 @@ fn claim_dirs(dir: &Path) -> anyhow::Result<Vec<std::path::PathBuf>> {
 /// makes neither exclusive publish mode: what a landing runs before it records
 /// its op.
 pub fn refuse_without_exclusive_publish(vcs: &dyn Vcs, project_dir: &Path) -> anyhow::Result<()> {
-    match vcs.store_of(project_dir) {
+    match vcs
+        .open(project_dir)
+        .ok()
+        .map(|c| c.store().shared_dir().to_path_buf())
+    {
         Some(store) => crate::durable_file::refuse_without_exclusive_publish(&store),
         None => Ok(()),
     }

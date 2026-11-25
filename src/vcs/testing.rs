@@ -224,16 +224,21 @@ fn unsupported(method: &str) -> ! {
 }
 
 impl Vcs for FakeVcs {
-    fn name(&self) -> &str {
-        "fake"
+    fn identity(&self) -> &crate::vcs::Identity {
+        static IDENTITY: std::sync::OnceLock<crate::vcs::Identity> = std::sync::OnceLock::new();
+        IDENTITY.get_or_init(|| crate::vcs::Identity {
+            name: "fake",
+            minimum_release: "0".to_owned(),
+            readiness: crate::vcs::ToolReadiness::Ready,
+        })
     }
 
-    fn minimum_release(&self) -> String {
-        "0".to_owned()
+    fn open(&self, _dir: &Path) -> Result<crate::vcs::Checkout, VcsError> {
+        unsupported("open")
     }
 
-    fn tool_readiness(&self) -> crate::vcs::ToolReadiness {
-        crate::vcs::ToolReadiness::Ready
+    fn open_store(&self, _at: &Path) -> Result<crate::vcs::Store, VcsError> {
+        unsupported("open_store")
     }
 
     fn is_ancestor(
@@ -250,26 +255,6 @@ impl Vcs for FakeVcs {
             ancestor.id().as_str().to_owned(),
             descendant.id().as_str().to_owned(),
         )))
-    }
-
-    /// The canonical store `workspace` resolves to: always `None`.
-    ///
-    /// A modeled answer, not an absent one. The real method reports `None`
-    /// for a path that is not a repo, and this double's refs live in a map
-    /// keyed by the path a caller hands it rather than in an object store two
-    /// paths could share — so no path it is given has one. That is what keeps
-    /// a branch keyed to the path under test.
-    ///
-    /// It has no error channel, so nothing here can be failed or intercepted
-    /// and it takes no [`VcsCall`]. A test that needs two checkouts to share a
-    /// store is asserting about the store itself; that wants real repos, or a
-    /// declared mapping added here beside the arm that needs it.
-    fn store_of(&self, _workspace: &Path) -> Option<PathBuf> {
-        None
-    }
-
-    fn main_checkout(&self, _checkout: &Path) -> Option<PathBuf> {
-        None
     }
 
     fn resolve_local_branch_tip(
@@ -374,10 +359,6 @@ impl Vcs for FakeVcs {
 
     fn remove_worktree(&self, _repo: &Path, _worktree_path: &Path) -> Result<(), VcsError> {
         unsupported("remove_worktree")
-    }
-
-    fn is_repo(&self, _path: &Path) -> bool {
-        unsupported("is_repo")
     }
 
     fn list_worktrees(&self, _repo: &Path) -> Result<Vec<PathBuf>, VcsError> {
@@ -774,10 +755,6 @@ impl Vcs for FakeVcs {
         unsupported("branch_tips")
     }
 
-    fn private_dir(&self, _checkout: &Path) -> Result<PathBuf, VcsError> {
-        unsupported("private_dir")
-    }
-
     fn checkouts_of_branch(
         &self,
         _repo: &Path,
@@ -1125,12 +1102,12 @@ impl Vcs for FakeVcs {
         unsupported("stores_kept_for")
     }
 
-    fn registered_branch(
+    fn registration(
         &self,
         _store: &Path,
         _checkout: &Path,
-    ) -> Result<Option<RawRefName>, VcsError> {
-        unsupported("registered_branch")
+    ) -> Result<Option<crate::vcs::Registration>, VcsError> {
+        unsupported("registration")
     }
 
     fn pushed_range(
@@ -1350,20 +1327,11 @@ impl Vcs for FakeVcs {
         unsupported("live_worktree_branches")
     }
 
-    fn worktree_registration(
-        &self,
-        _store: &Path,
-        _checkout: &Path,
-    ) -> Result<Option<PathBuf>, VcsError> {
-        unsupported("worktree_registration")
-    }
-
     fn reattach_registered_worktree(
         &self,
         _store: &Path,
         _checkout: &Path,
-        _registration: &Path,
-    ) -> Result<(), VcsError> {
+    ) -> Result<bool, VcsError> {
         unsupported("reattach_registered_worktree")
     }
 

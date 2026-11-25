@@ -817,7 +817,7 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
     for (path, entry) in ours.iter_entries() {
         let mdir = sync.ctx.active_path().join(path.as_path());
         let mvcs = vcs_for(entry.vcs_type);
-        if !mvcs.is_repo(&mdir) {
+        if !mvcs.open(&mdir).is_ok() {
             continue;
         }
         let checked = crate::alignment::Member {
@@ -1566,7 +1566,7 @@ fn act(
     for (path, entry) in pre_manifest.iter_entries() {
         let dir = sync.ctx.active_path().join(path.as_path());
         let vcs = vcs_for(entry.vcs_type);
-        if vcs.is_repo(&dir) {
+        if vcs.open(&dir).is_ok() {
             crate::sync::refresh_drift_after("sync", path, vcs.as_ref(), &dir);
         }
     }
@@ -2647,7 +2647,7 @@ impl FeatureLineage {
         for member in merging {
             let dir = root.join(member.path.as_path());
             let vcs = vcs_for(member.entry.vcs_type);
-            if !vcs.is_repo(&dir) {
+            if !vcs.open(&dir).is_ok() {
                 continue;
             }
             let local = vcs.head_revision(&dir)?.id().clone();

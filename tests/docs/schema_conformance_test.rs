@@ -1376,6 +1376,11 @@ fn every_vcs_error() -> Vec<VcsErrorOutput> {
     let repo = wire(ABS);
     let mut errors = vec![
         VcsErrorOutput::NotARepo { path: repo.clone() },
+        VcsErrorOutput::Unreadable {
+            repo: repo.clone(),
+            detail: "unreadable".to_owned(),
+        },
+        VcsErrorOutput::Replaced { repo: repo.clone() },
         VcsErrorOutput::RevisionNotFound {
             repo: repo.clone(),
             rev: sha('a'),
@@ -1446,6 +1451,8 @@ fn every_vcs_error() -> Vec<VcsErrorOutput> {
 fn vcs_error_tag(e: &VcsErrorOutput) -> &'static str {
     match e {
         VcsErrorOutput::NotARepo { .. } => "not-a-repo",
+        VcsErrorOutput::Unreadable { .. } => "unreadable",
+        VcsErrorOutput::Replaced { .. } => "replaced",
         VcsErrorOutput::RevisionNotFound { .. } => "revision-not-found",
         VcsErrorOutput::RebaseConflict { .. } => "rebase-conflict",
         VcsErrorOutput::StaleRefWitness { .. } => "stale-ref-witness",

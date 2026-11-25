@@ -818,7 +818,7 @@ fn manifest_placements(root: &Path) -> ManifestPlacements {
 }
 
 /// VCS repos directly under `root/{segment}/{owner}/{repo}`, filtered by
-/// `vcs.is_repo()` and returned as paths relative to `root`.
+/// `vcs.open().is_ok()` and returned as paths relative to `root`.
 ///
 /// A repo whose path no [`RepoPath`] can hold — a name that is not Unicode,
 /// or a `\` inside a Unix name — is left out: no manifest can list it.
@@ -844,7 +844,7 @@ fn repos_under_segment(root: &Path, segment: &str, vcs: &dyn Vcs) -> Vec<RepoPat
             if !repo_path.is_dir() {
                 continue;
             }
-            if !vcs.is_repo(&repo_path) {
+            if !vcs.open(&repo_path).is_ok() {
                 continue;
             }
             repos.extend(RepoPath::below(root, &repo_path).ok());
@@ -871,7 +871,7 @@ pub fn scan_repos_on_disk(root: &Path, vcs: &dyn Vcs) -> Vec<RepoPath> {
     let named = placements
         .members
         .iter()
-        .filter(|member| vcs.is_repo(&root.join(member.as_path())))
+        .filter(|member| vcs.open(&root.join(member.as_path())).is_ok())
         .cloned();
     walked
         .chain(named)
@@ -887,10 +887,10 @@ pub fn scan_repos_on_disk(root: &Path, vcs: &dyn Vcs) -> Vec<RepoPath> {
 /// its lock and HEAD never compared against anything.
 ///
 /// `target/` and `node_modules/` are excluded by name rather than by
-/// `vcs.is_repo()`, the test [`scan_repos_on_disk`] applies: cargo build
+/// `vcs.open().is_ok()`, the test [`scan_repos_on_disk`] applies: cargo build
 /// output and installed npm/pnpm packages both reach `root`'s member depth
 /// (`Cargo.toml` and `package.json` surface there), and a package manager can
-/// still plant something `vcs.is_repo()` accepts underneath — a git-sourced
+/// still plant something `vcs.open().is_ok()` accepts underneath — a git-sourced
 /// dependency installed with its own committed `.git`, or a workspace-linked
 /// package placed as a symlink. `projects/` is excluded by the same by-name
 /// rule: a project repo legitimately holds its own nested checkouts (a

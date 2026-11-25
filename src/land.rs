@@ -520,7 +520,7 @@ fn judge_source_members(
     for (path, entry) in ours.iter_entries() {
         let mdir = source_root.join(path.as_path());
         let mvcs = vcs_for(entry.vcs_type);
-        if !mvcs.is_repo(&mdir) {
+        if !mvcs.open(&mdir).is_ok() {
             continue;
         }
         let checked = crate::alignment::Member {
@@ -997,7 +997,7 @@ pub fn judge(
     for (path, entry) in sides.ours.iter_entries() {
         let mdir = source_root.join(path.as_path());
         let mvcs = vcs_for(entry.vcs_type);
-        if !mvcs.is_repo(&mdir) || off_alignment.contains(path) {
+        if !mvcs.open(&mdir).is_ok() || off_alignment.contains(path) {
             continue;
         }
         let member = Member {
@@ -2390,7 +2390,7 @@ fn judge_receiving_checkout(
             .unwrap_or(Moves::InCheckout));
     };
     let there = target_workspace.join(path.as_path());
-    if !vcs.is_repo(&there) {
+    if !vcs.open(&there).is_ok() {
         return Ok(Moves::InCheckout);
     }
     let sits_on = match vcs.head_attachment(&there)? {

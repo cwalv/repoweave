@@ -370,7 +370,7 @@ impl<'a> Rule<'a> {
             for (path, entry) in manifest.iter_entries() {
                 let dir = request.primary.join(path.as_path());
                 let vcs = vcs_for(entry.vcs_type);
-                if !vcs.is_repo(&dir) {
+                if !vcs.open(&dir).is_ok() {
                     continue;
                 }
                 let url_remote = crate::url_remote::present(vcs.as_ref(), &dir, &entry.url)?;

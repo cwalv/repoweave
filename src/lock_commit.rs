@@ -40,7 +40,7 @@ pub(crate) fn plan(
     let (project, _) = crate::lock::scope(ctx)?;
     let dir = crate::workspace::project_dir(ctx.active_path(), &project);
     let vcs = project_vcs();
-    if !vcs.is_repo(&dir) {
+    if !vcs.open(&dir).is_ok() {
         return Ok(None);
     }
     let Some(head) = crate::manifest_commit::committed_manifest(vcs.as_ref(), &dir)? else {
@@ -189,7 +189,7 @@ pub(crate) fn run(
     {
         let located = loaded.checkout(ctx, &change.path);
         let vcs = vcs_for(change.now.vcs_type);
-        if !vcs.is_repo(&located.dir) {
+        if !vcs.open(&located.dir).is_ok() {
             continue;
         }
         let dirty = vcs.tracked_dirty_file_names(&located.dir)?;
@@ -291,7 +291,7 @@ pub(crate) fn run(
     for change in changes.changed.iter().filter(|c| c.changed("role")) {
         let located = loaded.checkout(ctx, &change.path);
         let vcs = vcs_of(change.now.vcs_type);
-        if vcs.is_repo(&located.dir) && !located.dir.is_symlink() {
+        if vcs.open(&located.dir).is_ok() && !located.dir.is_symlink() {
             crate::settle::settle(vcs.as_ref(), &located.dir, change.now.role)?;
         }
     }

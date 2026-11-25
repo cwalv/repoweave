@@ -2056,7 +2056,9 @@ fn checkout_judging(
             .bind("<ww>", &workweave.name)
             .bind_place("<other>", dir.as_path()),
         None if vcs
-            .store_of(checkout)
+            .open(checkout)
+            .ok()
+            .map(|c| c.store().shared_dir().to_path_buf())
             .is_some_and(|own| at.contains(&CanonicalPath::of(own.as_path()))) =>
         {
             State::CheckoutInAnotherWorkspace
@@ -2535,7 +2537,7 @@ fn judge_stores(
         let Some(nested) = nested else {
             continue;
         };
-        if !vcs.is_repo(store) {
+        if !vcs.open(store).is_ok() {
             continue;
         }
         let files = vcs
@@ -4366,7 +4368,7 @@ fn judge_unpinned_refs(
         let Some(dir) = [source_root, primary]
             .into_iter()
             .map(|root| root.join(repo_path.as_path()))
-            .find(|dir| vcs.is_repo(dir))
+            .find(|dir| vcs.open(dir).is_ok())
         else {
             continue;
         };
@@ -5527,7 +5529,7 @@ fn target_moved(
             RepoKey::Project => (project_dir(workspace, project), project_vcs()),
             RepoKey::Member(path) => (workspace.join(path.as_path()), crate::vcs::probe_vcs()),
         };
-        if !vcs.is_repo(&dir) {
+        if !vcs.open(&dir).is_ok() {
             continue;
         }
         let Ok(head) = vcs.head_revision(&dir) else {
@@ -5780,7 +5782,7 @@ fn judge_edits_beside_drift(
 ) {
     let reading = match crate::check::read_drift(vcs.as_ref(), &at.dir) {
         Ok(reading) => reading,
-        Err(_) if !vcs.is_repo(&at.dir) => crate::check::DriftReading::default(),
+        Err(_) if !vcs.open(&at.dir).is_ok() => crate::check::DriftReading::default(),
         Err(e) => {
             let mut judging = crate::diagnosis::drift_unread(vcs.as_ref(), &at.repo, &at.dir, &e);
             if let Some(workspace) = &at.elsewhere {
@@ -6137,7 +6139,7 @@ pub(crate) fn hold_on_drift(
     role: fn(crate::diagnosis::Judging) -> crate::diagnosis::Judging,
     verb: op_state::OpVerb,
 ) -> anyhow::Result<()> {
-    if !vcs.is_repo(dir) {
+    if !vcs.open(dir).is_ok() {
         return Ok(());
     }
     let mut report = Report::default();
@@ -8078,7 +8080,7 @@ fn journal_alignment(
         let dir = dest_workspace_dir.join(path.as_path());
         let key = RepoKey::Member(path.clone());
         let target_savepoint = ctx.target_savepoint_key();
-        if !vcs.is_repo(&dir) {
+        if !vcs.open(&dir).is_ok() {
             journal_made(ctx, path)?;
         } else if vcs.resolve_savepoint(&dir, &target_savepoint).is_none() {
             vcs.create_savepoint(&dir, &target_savepoint)?;
@@ -8097,7 +8099,7 @@ struct Standing {
 }
 
 fn standing(vcs: &dyn Vcs, dir: &Path) -> Option<Standing> {
-    if !vcs.is_repo(dir) {
+    if !vcs.open(dir).is_ok() {
         return None;
     }
     let at = vcs.head_revision(dir).ok()?.id().clone();
@@ -8590,7 +8592,7 @@ fn cleanup(ctx: &OpContext<'_>) -> anyhow::Result<()> {
 fn forget_replays_in(workspace: &Path, project: &crate::manifest::ProjectName) {
     let dir = project_dir(workspace, project);
     let vcs = project_vcs();
-    if !vcs.is_repo(&dir) {
+    if !vcs.open(&dir).is_ok() {
         return;
     }
     let _ = vcs.forget_replays(&dir);
@@ -8600,7 +8602,7 @@ fn forget_replays_in(workspace: &Path, project: &crate::manifest::ProjectName) {
     for (path, entry) in loaded.manifest.iter_entries() {
         let member = workspace.join(path.as_path());
         let vcs = vcs_for(entry.vcs_type);
-        if vcs.is_repo(&member) {
+        if vcs.open(&member).is_ok() {
             let _ = vcs.forget_replays(&member);
         }
     }
@@ -9026,7 +9028,7 @@ pub fn run_discard_unreadable_record(ctx: &WorkspaceContext) -> anyhow::Result<(
         for project in projects {
             let dir = project_dir(workspace.as_path(), &project);
             let vcs = project_vcs();
-            if !vcs.is_repo(&dir) {
+            if !vcs.open(&dir).is_ok() {
                 continue;
             }
             released.extend(crate::landing_claim::LandingClaim::release_owned_by(
@@ -9044,7 +9046,7 @@ pub fn run_discard_unreadable_record(ctx: &WorkspaceContext) -> anyhow::Result<(
                 }));
             }
             for (repo, vcs) in repos {
-                if !vcs.is_repo(&repo) {
+                if !vcs.open(&repo).is_ok() {
                     continue;
                 }
                 if let Some(stopped) = vcs.mid_operation(&repo) {
@@ -9055,7 +9057,11 @@ pub fn run_discard_unreadable_record(ctx: &WorkspaceContext) -> anyhow::Result<(
                         vcs.ending_stopped(&repo, stopped)
                     ));
                 }
-                let store = vcs.store_of(&repo).unwrap_or_else(|| repo.clone());
+                let store = vcs
+                    .open(&repo)
+                    .ok()
+                    .map(|c| c.store().shared_dir().to_path_buf())
+                    .unwrap_or_else(|| repo.clone());
                 if !stores.insert(store) {
                     continue;
                 }
@@ -9126,7 +9132,7 @@ fn project_to_abort(dir: &Path, name: ProjectName, key: &SavepointKey) -> anyhow
     }
     let vcs = project_vcs();
     let vcs = vcs.as_ref();
-    let read = vcs.is_repo(dir).then(|| {
+    let read = vcs.open(dir).is_ok().then(|| {
         let at_head = vcs
             .mid_operation(dir)
             .and_then(|_| vcs.head_revision(dir).ok())
@@ -9424,7 +9430,8 @@ fn abort_op(
         }
         let vcs = project_vcs();
         if let Err(e) = vcs
-            .is_repo(&cwd_project_dir)
+            .open(&cwd_project_dir)
+            .is_ok()
             .then(|| {
                 crate::landing_claim::LandingClaim::release_held_by(
                     vcs.as_ref(),
@@ -9497,7 +9504,7 @@ fn drop_reached_rebased_backups(workspace: &Path, project: &ProjectName) {
             dirs.push((workspace.join(path.as_path()), vcs_for(entry.vcs_type)));
         }
     }
-    for (dir, vcs) in dirs.iter().filter(|(dir, vcs)| vcs.is_repo(dir)) {
+    for (dir, vcs) in dirs.iter().filter(|(dir, vcs)| vcs.open(dir).is_ok()) {
         let Ok(listed) = vcs.list_backups(dir, crate::vcs::RemoteTracking::Ignored) else {
             continue;
         };
@@ -9520,7 +9527,7 @@ fn name_unreached_rebased_backups(record: &op_state::OwnerRecord, owner: &Path, 
             RepoKey::Project => (project_dir(owner, &record.project), project_vcs()),
             RepoKey::Member(path) => (owner.join(path.as_path()), crate::vcs::probe_vcs()),
         };
-        if !vcs.is_repo(&dir) {
+        if !vcs.open(&dir).is_ok() {
             continue;
         }
         let Ok(listed) = vcs.list_backups(&dir, crate::vcs::RemoteTracking::Counted) else {
@@ -10148,7 +10155,7 @@ fn plan_in_place(
             let vcs = crate::vcs::probe_vcs();
             let named = RepoOperand::of(repo_key, project);
             let label = format!("[{}] {named}", workspace.display());
-            if !vcs.is_repo(&dir) {
+            if !vcs.open(&dir).is_ok() {
                 if let Some(wrote) = wrote {
                     plan_in_place_as_ref(
                         plan, vcs, stores, path, receiving, wrote, &key, label, named, None,
@@ -10213,7 +10220,7 @@ fn plan_made(record: &op_state::OwnerRecord, target_dir: &Path, label: &str, pla
     for path in &take_in.made_in_target {
         let dir = target_dir.join(path.as_path());
         let vcs = crate::vcs::probe_vcs();
-        if !vcs.is_repo(&dir) {
+        if !vcs.open(&dir).is_ok() {
             continue;
         }
         let made = match made_holds(vcs.as_ref(), &dir) {
@@ -10428,7 +10435,7 @@ impl MemberStores {
             .iter()
             .map(|ws| ws.join(path.as_path()))
             .filter(|dir| !removed.contains(dir))
-            .find(|dir| vcs.is_repo(dir))
+            .find(|dir| vcs.open(dir).is_ok())
     }
 }
 
@@ -10599,7 +10606,7 @@ fn judge_target(
         .workspaces
         .iter()
         .map(|ws| project_dir(ws, &record.project))
-        .find(|dir| project_vcs().is_repo(dir));
+        .find(|dir| project_vcs().open(dir).is_ok());
     for (repo, receiving) in &take_in.receiving {
         let created = take_in
             .created_refs
@@ -10634,7 +10641,7 @@ fn judge_target(
         let dir = match (repo, &in_place) {
             (RepoKey::Project, _) => project_repo.clone(),
             (RepoKey::Member(path), Some(workspace)) => Some(workspace.join(path.as_path()))
-                .filter(|dir| vcs.is_repo(dir))
+                .filter(|dir| vcs.open(dir).is_ok())
                 .or_else(|| stores.dir(vcs.as_ref(), path)),
             (RepoKey::Member(path), None) => stores.dir(vcs.as_ref(), path),
         };
@@ -10701,7 +10708,8 @@ fn judge_target(
         };
         let dir = target.as_path().join(path.as_path());
         let Some(saved) = vcs
-            .is_repo(&dir)
+            .open(&dir)
+            .is_ok()
             .then(|| vcs.resolve_savepoint(&dir, &key))
             .flatten()
         else {
@@ -11395,7 +11403,7 @@ fn leave_target(
         .map(|dir| (dir, &target_key))
         .chain(in_place.map(|dir| (dir, &in_place_key)))
     {
-        if vcs.is_repo(&dir) {
+        if vcs.open(&dir).is_ok() {
             vcs.drop_savepoint(&dir, key);
         }
     }
@@ -11420,7 +11428,7 @@ fn plan_landing_refs(
         .workspaces
         .iter()
         .map(|ws| project_dir(ws, &record.project))
-        .find(|dir| project_vcs().is_repo(dir))
+        .find(|dir| project_vcs().open(dir).is_ok())
         .map(|dir| (RepoKey::Project, project_vcs(), dir));
     let member_repos = members.0.iter().filter_map(|(path, vcs_type)| {
         let vcs = OpMembers::vcs(*vcs_type);

@@ -141,10 +141,14 @@ pub(crate) fn refuse_without_exclusive_publish(
 fn store_dir(primary_root: &Path, project: &ProjectName) -> Option<PathBuf> {
     let dir = project_dir(primary_root, project);
     let vcs = project_vcs();
-    let clone = CanonicalPath::existing(&vcs.main_checkout(&dir)?).ok()?;
+    let clone = CanonicalPath::existing(vcs.open(&dir).ok()?.store().home().ok()??).ok()?;
     clone
         .same_directory(&dir)
-        .then(|| vcs.store_of(&dir))
+        .then(|| {
+            vcs.open(&dir)
+                .ok()
+                .map(|c| c.store().shared_dir().to_path_buf())
+        })
         .flatten()
 }
 
@@ -775,7 +779,11 @@ mod tests {
             linked.to_str().unwrap(),
         ]);
 
-        let from_linked = vcs.store_of(&linked).unwrap();
+        let from_linked = vcs
+            .open(&linked)
+            .ok()
+            .map(|c| c.store().shared_dir().to_path_buf())
+            .unwrap();
         assert_eq!(
             CanonicalPath::existing(&from_linked).unwrap(),
             CanonicalPath::existing(&clone.join(".git")).unwrap(),

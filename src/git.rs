@@ -20,6 +20,7 @@ use crate::vcs::{
     Vcs, VcsAction, VcsError, VerifiedRestoreOutcome, WorkspacePopulation,
 };
 use crate::vcs::{Attribution, CheckoutRestorePlan, Integrates, OwnStep, RefRestorePlan};
+use crate::vcs::{Checkout, Identity, Registration, Store};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Write;
@@ -31,6 +32,7 @@ mod backup;
 mod carry_edits;
 mod carry_plan;
 mod conflict_markers;
+mod handle;
 mod merge;
 mod pick;
 mod records;
@@ -507,9 +509,7 @@ fn nul_terminated_fields(stream: &str) -> Vec<String> {
 /// Checked ahead of the read: a repo lacking the key and a directory that
 /// isn't a repo at all both exit 1.
 fn config_value(repo: &Path, scope: Option<&str>, key: &str) -> Result<Option<String>, VcsError> {
-    if !GitVcs.is_repo(repo) {
-        return Err(VcsError::NotARepo(repo.to_path_buf()));
-    }
+    handle::open(repo)?;
     let mut args = vec!["config"];
     args.extend(scope);
     args.extend(["--get", key]);
@@ -596,6 +596,7 @@ pub fn store_path_in(dir: &Path) -> PathBuf {
 
 /// The git directory a checkout's `.git` entry names, and whether the checkout
 /// owns it.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GitDirLink {
     /// `.git` is a directory: this checkout is a store in its own right.
     Owned(PathBuf),
@@ -1659,6 +1660,36 @@ impl GitVcs {
         Self::run(args, dir).map(|s| s.trim().to_string())
     }
 
+    /// The administrative record through which `store` registers a worktree
+    /// at `checkout`, found from the record's own note of where its checkout
+    /// is, so it answers whether or not `checkout`'s link still resolves.
+    fn registration_dir(store: &Path, checkout: &Path) -> Result<Option<PathBuf>, VcsError> {
+        let common = Self::run_trimmed(
+            ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+            &Self::work_dir_for_store(store),
+        )?;
+        let dir = printed_path(&common).join("worktrees");
+        let registrations = match std::fs::read_dir(&dir) {
+            Ok(registrations) => registrations,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => {
+                return Err(VcsError::Io {
+                    ctx: format!("failed to list {}", dir.display()),
+                    source: e,
+                })
+            }
+        };
+        let link = store_path_in(checkout);
+        Ok(registrations
+            .flatten()
+            .map(|r| r.path())
+            .find(|registration| {
+                std::fs::read_to_string(registration.join("gitdir")).is_ok_and(|named| {
+                    same_location(&registration.join(printed_path(named.trim())), &link)
+                })
+            }))
+    }
+
     /// [`GitVcs::run`] for a command that answers "nothing there" with the
     /// exit status `absent`: `None` for that answer, an error for any other
     /// failure.
@@ -2566,17 +2597,24 @@ fn is_release_shape_tag(tag: &str) -> bool {
 }
 
 impl Vcs for GitVcs {
-    fn name(&self) -> &str {
-        "git"
+    fn identity(&self) -> &Identity {
+        static IDENTITY: std::sync::OnceLock<Identity> = std::sync::OnceLock::new();
+        IDENTITY.get_or_init(|| {
+            let (major, minor) = MINIMUM_RELEASE;
+            Identity {
+                name: "git",
+                minimum_release: format!("{major}.{minor}"),
+                readiness: readiness_of(git_reading()),
+            }
+        })
     }
 
-    fn minimum_release(&self) -> String {
-        let (major, minor) = MINIMUM_RELEASE;
-        format!("{major}.{minor}")
+    fn open(&self, dir: &Path) -> Result<Checkout, VcsError> {
+        handle::open(dir)
     }
 
-    fn tool_readiness(&self) -> ToolReadiness {
-        readiness_of(git_reading())
+    fn open_store(&self, at: &Path) -> Result<Store, VcsError> {
+        handle::open_store(at)
     }
 
     fn init_repo(&self, dest: &Path) -> Result<(), VcsError> {
@@ -2755,9 +2793,7 @@ impl Vcs for GitVcs {
     }
 
     fn project_url_remote(&self, repo: &Path) -> Result<Option<RemoteHandle>, VcsError> {
-        if !self.is_repo(repo) {
-            return Err(VcsError::NotARepo(repo.to_path_buf()));
-        }
+        handle::open(repo)?;
         let names = Self::remote_names(repo)?;
         if let Some(recorded) = Self::config_get(repo, PROJECT_URL_REMOTE_KEY)? {
             if names.contains(&recorded) {
@@ -3007,25 +3043,6 @@ impl Vcs for GitVcs {
         Ok(())
     }
 
-    fn is_repo(&self, path: &Path) -> bool {
-        // git skips an invalid `.git` entry and keeps walking up, so a
-        // successful `rev-parse` alone does not mean `path` is the repo: the
-        // top level it reports must be `path` itself.
-        if !path.join(".git").exists() {
-            return false;
-        }
-        let Ok(top) = Self::run_trimmed(["rev-parse", "--show-toplevel"], path) else {
-            return false;
-        };
-        match (
-            CanonicalPath::existing(Path::new(&top)),
-            CanonicalPath::existing(path),
-        ) {
-            (Ok(top), Ok(path)) => top == path,
-            _ => false,
-        }
-    }
-
     fn list_worktrees(&self, repo: &Path) -> Result<Vec<PathBuf>, VcsError> {
         let output = Self::run_trimmed_awaiting_peers(["worktree", "list", "--porcelain"], repo)?;
         let paths = output
@@ -3209,7 +3226,11 @@ impl Vcs for GitVcs {
         let is_file =
             std::fs::symlink_metadata(repo.join(path)).is_ok_and(|meta| meta.file_type().is_file());
         if !is_file
-            || !self.is_repo(repo)
+            || match handle::open(repo) {
+                Ok(_) => false,
+                Err(VcsError::NotARepo(_)) => true,
+                Err(e) => return Err(e),
+            }
             || matches!(self.head_attachment(repo)?, HeadAttachment::Unborn(_))
         {
             return Ok(false);
@@ -3582,9 +3603,7 @@ impl Vcs for GitVcs {
     }
 
     fn lock_driver_setup(&self, repo: &Path) -> Result<LockDriverSetup, VcsError> {
-        if !self.is_repo(repo) {
-            return Err(VcsError::NotARepo(repo.to_path_buf()));
-        }
+        handle::open(repo)?;
         let born = Self::run_or_absent(
             ["rev-parse", "--verify", "-q", "HEAD^{commit}"],
             repo,
@@ -4062,24 +4081,26 @@ impl Vcs for GitVcs {
         Ok(nested)
     }
 
-    fn registered_branch(
+    fn registration(
         &self,
         store: &Path,
         checkout: &Path,
-    ) -> Result<Option<RawRefName>, VcsError> {
-        let Some(registration) = self.worktree_registration(store, checkout)? else {
+    ) -> Result<Option<Registration>, VcsError> {
+        let Some(registration) = Self::registration_dir(store, checkout)? else {
             return Ok(None);
         };
         let head = std::fs::read_to_string(registration.join("HEAD")).unwrap_or_default();
-        Ok(head
-            .trim()
-            .strip_prefix("ref: ")
-            .and_then(|full| full.strip_prefix(LOCAL_BRANCH_NAMESPACE))
-            .map(RawRefName::new))
+        Ok(Some(Registration {
+            branch: head
+                .trim()
+                .strip_prefix("ref: ")
+                .and_then(|full| full.strip_prefix(LOCAL_BRANCH_NAMESPACE))
+                .map(RawRefName::new),
+        }))
     }
 
     fn stores_kept_for(&self, store: &Path, checkout: &Path) -> Result<Vec<PathBuf>, VcsError> {
-        Ok(match self.worktree_registration(store, checkout)? {
+        Ok(match Self::registration_dir(store, checkout)? {
             Some(registration) => {
                 modules_beneath(vec![registration], std::collections::HashSet::new())
             }
@@ -4338,63 +4359,6 @@ impl Vcs for GitVcs {
         Ok(names)
     }
 
-    fn store_of(&self, workspace: &Path) -> Option<PathBuf> {
-        // `--path-format=absolute --git-common-dir` returns the absolute path
-        // of the shared object/refs store, regardless of whether `workspace`
-        // is a full clone (returns `<workspace>/.git`) or a linked worktree
-        // (returns the store path of whichever clone backs it).
-        //
-        // Equality on the returned path is the load-bearing primitive: two
-        // workspaces share an object DAG iff this call returns the same path
-        // for both. `rwv doctor`'s clone-topology check uses that equality to
-        // enforce I1/I2 from the clone-topology joint.
-        if !workspace.exists() {
-            return None;
-        }
-        let raw = Self::run_trimmed(
-            ["rev-parse", "--path-format=absolute", "--git-common-dir"],
-            workspace,
-        )
-        .ok()?;
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
-            return None;
-        }
-        Some(printed_path(trimmed))
-    }
-
-    fn main_checkout(&self, checkout: &Path) -> Option<PathBuf> {
-        if !checkout.exists() {
-            return None;
-        }
-        let dirs = Self::run_trimmed(
-            [
-                "rev-parse",
-                "--path-format=absolute",
-                "--show-toplevel",
-                "--git-dir",
-                "--git-common-dir",
-            ],
-            checkout,
-        )
-        .ok()?;
-        let [top, own, common] = dirs.lines().collect::<Vec<_>>()[..] else {
-            return None;
-        };
-        if CanonicalPath::of(Path::new(own)) == CanonicalPath::of(Path::new(common)) {
-            return Some(printed_path(top));
-        }
-        let listing =
-            Self::run_trimmed_awaiting_peers(["worktree", "list", "--porcelain"], checkout).ok()?;
-        let main = listing.split("\n\n").next()?;
-        if main.lines().any(|line| line == "bare") {
-            return None;
-        }
-        main.lines()
-            .find_map(|line| line.strip_prefix("worktree "))
-            .map(printed_path)
-    }
-
     fn list_stale_worktree_registrations(&self, repo: &Path) -> Result<Vec<PathBuf>, VcsError> {
         Ok(Self::worktree_records(repo)?
             .into_iter()
@@ -4464,43 +4428,14 @@ impl Vcs for GitVcs {
         Ok(())
     }
 
-    fn worktree_registration(
-        &self,
-        store: &Path,
-        checkout: &Path,
-    ) -> Result<Option<PathBuf>, VcsError> {
-        let common = Self::run_trimmed(
-            ["rev-parse", "--path-format=absolute", "--git-common-dir"],
-            &Self::work_dir_for_store(store),
-        )?;
-        let dir = printed_path(&common).join("worktrees");
-        let registrations = match std::fs::read_dir(&dir) {
-            Ok(registrations) => registrations,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => {
-                return Err(VcsError::Io {
-                    ctx: format!("failed to list {}", dir.display()),
-                    source: e,
-                })
-            }
-        };
-        let link = store_path_in(checkout);
-        Ok(registrations
-            .flatten()
-            .map(|r| r.path())
-            .find(|registration| {
-                std::fs::read_to_string(registration.join("gitdir")).is_ok_and(|named| {
-                    same_location(&registration.join(printed_path(named.trim())), &link)
-                })
-            }))
-    }
-
     fn reattach_registered_worktree(
         &self,
         store: &Path,
         checkout: &Path,
-        registration: &Path,
-    ) -> Result<(), VcsError> {
+    ) -> Result<bool, VcsError> {
+        let Some(registration) = Self::registration_dir(store, checkout)? else {
+            return Ok(false);
+        };
         let link = store_path_in(checkout);
         std::fs::write(&link, format!("gitdir: {}\n", registration.display())).map_err(|e| {
             VcsError::Io {
@@ -4513,7 +4448,7 @@ impl Vcs for GitVcs {
             Argv::from(["worktree", "repair"]).path(&checkout_arg),
             &Self::work_dir_for_store(store),
         )?;
-        Ok(())
+        Ok(true)
     }
 
     fn register_worktree_in_place(
@@ -5068,9 +5003,7 @@ impl Vcs for GitVcs {
         // folded it into the same `Ok(None)` as "detached", which is how
         // `rwv push` came to report a detached HEAD for a directory with no
         // git in it at all.
-        if !self.is_repo(repo) {
-            return Err(VcsError::NotARepo(repo.to_path_buf()));
-        }
+        handle::open(repo)?;
         // The full ref, then strip the namespace here. `--short` would ask
         // git for the shortest *unambiguous* name instead of the branch
         // name: with a tag of the same name present it answers `heads/main`
@@ -5319,13 +5252,6 @@ impl Vcs for GitVcs {
         Ok(())
     }
 
-    fn private_dir(&self, checkout: &Path) -> Result<PathBuf, VcsError> {
-        Ok(printed_path(Self::run_trimmed(
-            ["rev-parse", "--absolute-git-dir"],
-            checkout,
-        )?))
-    }
-
     fn checkouts_of_branch(
         &self,
         repo: &Path,
@@ -5533,9 +5459,7 @@ impl Vcs for GitVcs {
         // A non-repo is an error; an unset symref is an absence. Keeping
         // those apart is the same move `observe_head` makes, applied to the
         // other side of the L1 publish gate.
-        if !self.is_repo(repo) {
-            return Err(VcsError::NotARepo(repo.to_path_buf()));
-        }
+        handle::open(repo)?;
         match Self::run_trimmed(["symbolic-ref", &remote_tracking(remote, "HEAD")], repo) {
             // No fallback: an unset or malformed symref is an absence, not
             // a guess. A caller that invents a name here trades an honest
@@ -10333,7 +10257,7 @@ mod peer_registration_tests {
         use std::os::unix::fs::PermissionsExt;
         let fx = Fixture::new();
         let registrations = fx.store.join(".git").join("worktrees");
-        let found = GitVcs.worktree_registration(&fx.store, &fx.path("other"));
+        let found = GitVcs::registration_dir(&fx.store, &fx.path("other"));
         assert!(found.unwrap().is_some());
 
         std::fs::set_permissions(&registrations, std::fs::Permissions::from_mode(0o000)).unwrap();
@@ -10342,7 +10266,7 @@ mod peer_registration_tests {
                 .unwrap();
             return;
         }
-        let found = GitVcs.worktree_registration(&fx.store, &fx.path("other"));
+        let found = GitVcs::registration_dir(&fx.store, &fx.path("other"));
         std::fs::set_permissions(&registrations, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(found.is_err(), "{found:?}");
     }
@@ -11718,11 +11642,11 @@ mod floor_tests {
 
     #[test]
     fn the_git_under_test_is_at_or_above_the_floor() {
-        assert_eq!(GitVcs.tool_readiness(), ToolReadiness::Ready);
+        assert_eq!(GitVcs.identity().readiness, ToolReadiness::Ready);
     }
 
     fn floor() -> String {
-        GitVcs.minimum_release()
+        GitVcs.identity().minimum_release.clone()
     }
 
     fn page(path: &str) -> String {

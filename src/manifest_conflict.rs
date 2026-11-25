@@ -624,7 +624,7 @@ pub(crate) fn continue_at_stop(
     let dir = crate::workspace::project_dir(ctx.active_path(), project);
     let vcs = crate::vcs::project_vcs();
     let vcs = vcs.as_ref();
-    if !vcs.is_repo(&dir) {
+    if !vcs.open(&dir).is_ok() {
         return Ok(());
     }
     let Some(record) = crate::op_state::read_owner(ctx.active_path())? else {

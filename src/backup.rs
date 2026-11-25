@@ -44,13 +44,13 @@ struct BackupRepo {
 /// the checked-out commit holds.
 pub(crate) fn members_manifest(project_dir: &std::path::Path) -> anyhow::Result<Manifest> {
     let vcs = project_vcs();
-    let unmerged = vcs.is_repo(project_dir)
+    let unmerged = vcs.open(project_dir).is_ok()
         && vcs
             .unmerged_paths(project_dir)?
             .iter()
             .any(|path| path == Manifest::FILE_NAME);
     let working = Manifest::from_path(&project_dir.join(Manifest::FILE_NAME));
-    if !unmerged && (working.is_ok() || !vcs.is_repo(project_dir)) {
+    if !unmerged && (working.is_ok() || !vcs.open(project_dir).is_ok()) {
         return working;
     }
     let head = vcs.head_revision(project_dir)?;
@@ -84,7 +84,7 @@ fn repos_of_project(ctx: &WorkspaceContext) -> anyhow::Result<(ProjectName, Vec<
                 .map(|info| info.url),
         });
     }
-    repos.retain(|repo| repo.vcs.is_repo(&repo.dir));
+    repos.retain(|repo| repo.vcs.open(&repo.dir).is_ok());
     Ok((project, repos))
 }
 
@@ -114,7 +114,7 @@ fn repo_named(
         RepoOperand::Member(path) => {
             let dir = ctx.primary_path().join(path.as_path());
             let vcs = crate::vcs::probe_vcs();
-            if !vcs.is_repo(&dir) {
+            if !vcs.open(&dir).is_ok() {
                 return Err(crate::untokened!(
                     Owed,
                     "`{operand}` is no repo in this weave; `rwv backup list` names the repos \

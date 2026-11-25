@@ -66,6 +66,6 @@ fn a_directory_whose_git_entry_is_invalid_is_not_a_repo_inside_an_enclosing_one(
     std::fs::create_dir_all(inner.join(".git")).unwrap();
 
     let vcs = repoweave::git::git_vcs();
-    assert!(vcs.is_repo(outer));
-    assert!(!vcs.is_repo(&inner));
+    assert!(vcs.open(outer).is_ok());
+    assert!(!vcs.open(&inner).is_ok());
 }

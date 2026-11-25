@@ -222,7 +222,7 @@ fn judge_members(
             dir: &dir,
             vcs: vcs.as_ref(),
         };
-        if !vcs.is_repo(&dir) {
+        if !vcs.open(&dir).is_ok() {
             continue;
         }
         let plan = aligner.plan(&member, lock)?;
@@ -724,7 +724,7 @@ fn report_names(
     for (path, entry) in manifest.iter_entries() {
         let member_dir = ctx.active_path().join(path.as_path());
         let member_vcs = vcs_for(entry.vcs_type);
-        if !member_vcs.is_repo(&member_dir) {
+        if !member_vcs.open(&member_dir).is_ok() {
             continue;
         }
         repos.push(Moving::present(
@@ -975,7 +975,7 @@ fn no_branch_here(
     for (path, entry) in manifest.iter().flat_map(|m| m.iter_entries()) {
         let member_dir = ctx.active_path().join(path.as_path());
         let member_vcs = vcs_for(entry.vcs_type);
-        if !member_vcs.is_repo(&member_dir) {
+        if !member_vcs.open(&member_dir).is_ok() {
             continue;
         }
         let local = member_vcs

@@ -419,7 +419,7 @@ pub fn run_add(
         &repo_path,
         &format!("rwv member add {url}"),
     )?;
-    if vcs.is_repo(&dest) {
+    if vcs.open(&dest).is_ok() {
         refuse_foreign_clone_at_placement(vcs.as_ref(), &clone_url, &dest, &repo_path)?;
     }
 
@@ -557,7 +557,7 @@ pub(crate) fn first_pin(
 /// Refuse, before the add changes anything, a project with no repo to commit
 /// the addition to.
 fn judge_commit_of_add(project_dir: &Path) -> anyhow::Result<()> {
-    if !crate::vcs::project_vcs().is_repo(project_dir) {
+    if !crate::vcs::project_vcs().open(project_dir).is_ok() {
         return Err(crate::untokened!(
             Owed,
             "{} is not a repository, so `rwv member add` has nowhere to commit the member and its \
@@ -722,7 +722,7 @@ fn refuse_non_clone_at(
     repo_path: &RepoPath,
     retry: &str,
 ) -> anyhow::Result<()> {
-    if !at.exists() || vcs.is_repo(at) {
+    if !at.exists() || vcs.open(at).is_ok() {
         return Ok(());
     }
     let found = if at.is_dir() {
@@ -792,7 +792,7 @@ pub fn run_add_adopt(
     crate::diagnosis::settle_project_drift(&project, &project_dir)?;
     let manifest_path = project_dir.join(Manifest::FILE_NAME);
     let (repo_path, candidate) = adopt_placement(vcs.as_ref(), ctx, path)?;
-    if !vcs.is_repo(&candidate) {
+    if !vcs.open(&candidate).is_ok() {
         crate::refuse!(
             RefusalKind::NoCloneToAdopt,
             "rwv member add --adopt: no clone at '{}'. --adopt registers a clone already under \
@@ -940,7 +940,7 @@ fn adopt_placement(
     let canonical = primary.as_path().join(repo_path.as_path());
     if let Some(ww) = workweave.filter(|ww| *ww == root) {
         let checkout = ww.as_path().join(repo_path.as_path());
-        if vcs.is_repo(&checkout) && !shares_store(vcs, &checkout, &canonical) {
+        if vcs.open(&checkout).is_ok() && !shares_store(vcs, &checkout, &canonical) {
             crate::refuse!(
                 RefusalKind::ForeignCloneInWorkweave,
                 "rwv member add --adopt: '{}' is a clone of its own, not a worktree of the primary's \
@@ -964,7 +964,9 @@ fn adopt_placement(
 
 fn shares_store(vcs: &dyn Vcs, a: &Path, b: &Path) -> bool {
     let store = |p: &Path| {
-        vcs.store_of(p)
+        vcs.open(p)
+            .ok()
+            .map(|c| c.store().shared_dir().to_path_buf())
             .and_then(|s| CanonicalPath::existing(&s).ok())
     };
     matches!((store(a), store(b)), (Some(x), Some(y)) if x == y)
@@ -1467,7 +1469,7 @@ fn leftover_checkout_vcs(
         None => return Err(not_in_manifest()),
     };
     let checkout = ctx.active_path().join(repo_path.as_path());
-    if !vcs_for(vcs_type).is_repo(&checkout) {
+    if !vcs_for(vcs_type).open(&checkout).is_ok() {
         return Err(not_in_manifest());
     }
     Ok(vcs_type)
