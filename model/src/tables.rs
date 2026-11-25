@@ -115,6 +115,12 @@ const SWITCH: &[Step] = &[
     RESULT_UNMARK[0],
     RESULT_UNMARK[1],
 ];
+const DETACH: &[Step] = &[
+    at("M", "detach-marked"),
+    at("W1", "detach-moved"),
+    RESULT_UNMARK[0],
+    RESULT_UNMARK[1],
+];
 const SET_ASIDE: &[Step] = &[
     at("S0", "setaside-backup"),
     at("M", "setaside-marked"),
@@ -199,7 +205,8 @@ pub fn steps(op: Operation) -> &'static [Step] {
     match op {
         Operation::BringUp => BRING_UP,
         Operation::Advance => ADVANCE,
-        Operation::Switch | Operation::Detach => SWITCH,
+        Operation::Switch => SWITCH,
+        Operation::Detach => DETACH,
         Operation::SetAside => SET_ASIDE,
         Operation::Carry => CARRY,
         Operation::Commit => COMMIT,

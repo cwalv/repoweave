@@ -18,7 +18,7 @@ const USAGE: &str = "usage:
                   [--mut-restore-index-unchecked] [COMMON]
   rwv-model bracket OPERATION [--concurrent] [--edits N] [--moves N] [--kills N] [--mut-finish-overwrites]
                   [--mut-no-group-rule] [--mut-recover-ignores-moved] [COMMON]
-                  OPERATION: bring-up | advance | switch | set-aside | commit
+                  OPERATION: bring-up | advance | switch | detach | set-aside | commit
   rwv-model linked PLAN [--left nothing|other-op|unkeyed] [--concurrent] [--edits N] [--kills N]
                   [--mut-unkeyed-recovered] [--mut-abort-resolves] [--mut-delete-despite-failure]
                   [--mut-abort-skips-own] [--mut-create-after-drop] [--mut-abort-leaves-removed]
@@ -358,11 +358,12 @@ const RELEASE: &[&str] = &[
     "carry --edits 0 --mut-walkaway-marks-planned --expect PLANNED-UNTRUTHFUL",
     "carry --edits 1 --mut-finish-overwrites --expect LOSS",
     "carry --edits 2 --concurrent --init0 0 --init1 0 --mut-restore-index-unchecked --expect LOSS",
-    "bracket bring-up --edits 2 --moves 1 --concurrent",
-    "bracket advance --edits 2 --moves 1 --concurrent",
-    "bracket switch --edits 2 --moves 1 --concurrent",
-    "bracket set-aside --edits 1 --moves 1 --concurrent --max-states 8000000",
-    "bracket commit --edits 2 --moves 1 --concurrent",
+    "bracket bring-up --edits 3 --moves 2 --concurrent --kills 3",
+    "bracket advance --edits 3 --moves 2 --concurrent --kills 3",
+    "bracket switch --edits 3 --moves 2 --concurrent --kills 3",
+    "bracket detach --edits 3 --moves 2 --concurrent --kills 3",
+    "bracket set-aside --edits 1 --moves 1 --concurrent --kills 3 --max-states 8000000",
+    "bracket commit --edits 3 --moves 2 --concurrent --kills 3",
     "bracket bring-up --edits 1 --concurrent --mut-finish-overwrites --expect LOSS",
     "bracket advance --edits 1 --concurrent --mut-no-group-rule --expect RACE",
     "bracket advance --edits 1 --moves 1 --mut-recover-ignores-moved --expect WRONG-WRITE",

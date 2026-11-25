@@ -159,13 +159,7 @@ fn a_listed_point_the_code_no_longer_passes_disagrees() {
 #[test]
 fn the_models_explorers_run_every_step_of_their_tables() {
     use rwv_model::bracket::{self, Op};
-    for op in [
-        Op::BringUp,
-        Op::Advance,
-        Op::Switch,
-        Op::SetAside,
-        Op::Commit,
-    ] {
+    for op in Op::ALL {
         let table: BTreeSet<&str> = tables::steps(op.operation())
             .iter()
             .map(|s| s.name)
