@@ -456,7 +456,7 @@ fn resolve(
                     .listing([format!("{e:#}")])
                     .bind("<b>", &branch)
                     .doctor_fix_for(
-                        text_at(pvcs, &dir, &tip, Manifest::FILE_NAME).as_deref(),
+                        crate::vcs::text_at(pvcs, &dir, tip.id(), Manifest::FILE_NAME).as_deref(),
                         &branch,
                     )
                     .by_verb("push")
@@ -1374,7 +1374,7 @@ fn target_lock_of(
         }
     };
     Ok(
-        text_at(pvcs, &pushed.project_dir, &tip, LockFile::FILE_NAME)
+        crate::vcs::text_at(pvcs, &pushed.project_dir, tip.id(), LockFile::FILE_NAME)
             .and_then(|text| LockFile::from_json_str(&text).ok()),
     )
 }
@@ -1439,7 +1439,7 @@ pub(crate) fn locks_of_unpushed_range(
             .into_iter()
             .filter_map(|commit| {
                 let at = ResolvedRevisionId::from(commit.id.clone());
-                let text = text_at(pvcs, project_dir, &at, LockFile::FILE_NAME)?;
+                let text = crate::vcs::text_at(pvcs, project_dir, at.id(), LockFile::FILE_NAME)?;
                 Some((commit.id, LockFile::from_json_str(&text).ok()?))
             })
             .collect(),
@@ -1458,7 +1458,7 @@ pub(crate) fn declared_by_unpushed_range(
     let mut declared: BTreeMap<RepoPath, std::collections::BTreeSet<String>> = BTreeMap::new();
     for commit in unpushed_project_range(pvcs, project_dir, raw, tip, project_url_remote)? {
         let at = ResolvedRevisionId::from(commit.id);
-        let Some(manifest) = text_at(pvcs, project_dir, &at, Manifest::FILE_NAME)
+        let Some(manifest) = crate::vcs::text_at(pvcs, project_dir, at.id(), Manifest::FILE_NAME)
             .and_then(|text| Manifest::from_toml_str(&text).ok())
         else {
             continue;
@@ -2542,14 +2542,6 @@ fn pin_at(vcs: &dyn Vcs, dir: &Path, version: &str) -> Option<ResolvedRevisionId
     vcs.open(dir)
         .ok()?
         .resolve_spelled(&Spelled::in_lock(version))
-        .ok()?
-}
-
-fn text_at(vcs: &dyn Vcs, dir: &Path, at: &ResolvedRevisionId, path: &str) -> Option<String> {
-    vcs.open_store(dir)
-        .ok()?
-        .history()
-        .text(at.id(), path)
         .ok()?
 }
 

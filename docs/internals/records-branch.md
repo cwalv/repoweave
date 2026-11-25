@@ -55,8 +55,9 @@ their entry-by-entry merge in memory:
   branch of the project repo pushes to (`Store::open`, with
   `Vcs::project_url_remote` and `Vcs::branch_push_targets`); a remote added
   only to fetch a colleague's branches contributes nothing;
-- the heads are reduced to the ones no other head reaches (`Vcs::merge_bases`),
-  and merged pairwise against `Vcs::merge_base_against`;
+- the heads are reduced to the ones no other head reaches (`History::relation`),
+  and merged pairwise against the best common ancestor of a head and the
+  heads merged so far, read from `History::merge_bases`;
 - `merge_snapshots` merges per entry against the base: an entry changed on one
   side takes that side, changed alike on both takes that value, changed
   differently on both becomes `Entry::Conflict`. An entry equal by parse

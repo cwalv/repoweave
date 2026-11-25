@@ -387,7 +387,10 @@ pub fn read_target(
             upstream_tip,
             ..
         } => {
-            let (ahead, behind) = ahead_behind(vcs, &dir, upstream_tip.id(), local.id());
+            let (ahead, behind) = vcs
+                .open_store(&dir)
+                .and_then(|store| store.history().ahead_behind(upstream_tip.id(), local.id()))
+                .unwrap_or((0, 0));
             judged.add(
                 State::PushBranchDiverged
                     .of(&label)
@@ -873,7 +876,7 @@ pub(crate) fn unparseable_target(
         )
         .bind("<b>", &landing.target)
         .doctor_fix_for(
-            text_at(vcs, dir, &landing.target_tip, Manifest::FILE_NAME).as_deref(),
+            crate::vcs::text_at(vcs, dir, &landing.target_tip, Manifest::FILE_NAME).as_deref(),
             &landing.target,
         )
         .checkout(dir)
@@ -881,7 +884,7 @@ pub(crate) fn unparseable_target(
 }
 
 fn manifest_error_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Option<String> {
-    let text = text_at(vcs, dir, commit, Manifest::FILE_NAME)?;
+    let text = crate::vcs::text_at(vcs, dir, commit, Manifest::FILE_NAME)?;
     Manifest::from_toml_str(&text)
         .err()
         .map(|e| format!("{e:#}"))
@@ -892,7 +895,7 @@ fn manifest_error_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Option<Str
 /// `rwv doctor --fix` rewrites it, so the rewrite alone is no change of either
 /// side.
 pub(crate) fn base_manifest_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Option<Manifest> {
-    let text = text_at(vcs, dir, commit, Manifest::FILE_NAME)?;
+    let text = crate::vcs::text_at(vcs, dir, commit, Manifest::FILE_NAME)?;
     Manifest::from_toml_str(&text).ok().or_else(|| {
         let rewritten = crate::manifest::rewrite_pre_schema_keys(&text).ok()??;
         Manifest::from_toml_str(&rewritten).ok()
@@ -900,11 +903,11 @@ pub(crate) fn base_manifest_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> 
 }
 
 pub(crate) fn manifest_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Option<Manifest> {
-    Manifest::from_toml_str(&text_at(vcs, dir, commit, Manifest::FILE_NAME)?).ok()
+    Manifest::from_toml_str(&crate::vcs::text_at(vcs, dir, commit, Manifest::FILE_NAME)?).ok()
 }
 
 fn lock_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Option<LockFile> {
-    LockFile::from_json_str(&text_at(vcs, dir, commit, LockFile::FILE_NAME)?).ok()
+    LockFile::from_json_str(&crate::vcs::text_at(vcs, dir, commit, LockFile::FILE_NAME)?).ok()
 }
 
 fn summaries(vcs: &dyn Vcs, dir: &Path, range: &Range) -> Result<Vec<CommitSummary>, VcsError> {
@@ -921,27 +924,6 @@ fn holds_pin(vcs: &dyn Vcs, dir: &Path, pin: &str) -> bool {
     vcs.open(dir)
         .and_then(|checkout| checkout.resolve(&crate::vcs::Spelled::in_lock(pin)))
         .is_ok_and(|found| found.is_some())
-}
-
-fn text_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId, path: &str) -> Option<String> {
-    vcs.open_store(dir)
-        .and_then(|store| store.history().text(commit, path))
-        .ok()?
-}
-
-/// Commits `tip` holds that `base` lacks, and the reverse; none where either
-/// read fails.
-fn ahead_behind(vcs: &dyn Vcs, dir: &Path, base: &CommitId, tip: &CommitId) -> (usize, usize) {
-    let Ok(store) = vcs.open_store(dir) else {
-        return (0, 0);
-    };
-    let count = |tip: &CommitId, base: &CommitId| {
-        store
-            .history()
-            .commits(&Range::beyond(tip, base))
-            .map_or(0, |commits| commits.len())
-    };
-    (count(tip, base), count(base, tip))
 }
 
 /// Judge every refusal the landing owes beyond what [`resolve`] judged, and
@@ -1485,7 +1467,7 @@ pub fn rejudge_resolved(resumed: &Resumed<'_>, source_root: &Path) -> anyhow::Re
             ))
             .bind("<b>", resumed.target)
             .doctor_fix_for(
-                text_at(vcs, &dir, resumed.target_tip, Manifest::FILE_NAME).as_deref(),
+                crate::vcs::text_at(vcs, &dir, resumed.target_tip, Manifest::FILE_NAME).as_deref(),
                 resumed.target,
             )
             .checkout(&dir)
@@ -1851,7 +1833,10 @@ fn judge_carried_pin(
             upstream_tip,
             ..
         } => {
-            let (ahead, behind) = ahead_behind(vcs, dir, upstream_tip.id(), local.id());
+            let (ahead, behind) = vcs
+                .open_store(dir)
+                .and_then(|store| store.history().ahead_behind(upstream_tip.id(), local.id()))
+                .unwrap_or((0, 0));
             report.add(
                 State::PushBranchDiverged
                     .of(path)
@@ -2070,7 +2055,10 @@ fn judge_member(
             if !declared_changed && lands_on(local.id())? && lands_on(upstream_tip.id())? {
                 return Ok(());
             }
-            let (ahead, behind) = ahead_behind(vcs, dir, upstream_tip.id(), local.id());
+            let (ahead, behind) = vcs
+                .open_store(dir)
+                .and_then(|store| store.history().ahead_behind(upstream_tip.id(), local.id()))
+                .unwrap_or((0, 0));
             report.add(
                 State::PushBranchDiverged
                     .of(path)

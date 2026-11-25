@@ -191,7 +191,7 @@ and need not be, because a cloned file behaves exactly like a copy.
 
 A VCS writes every file an update replaces as a new, unshared file.
 `settle_moved` (and `settle_workspace_moved`) take the revision a member moved
-from, ask `Vcs::changed_paths_between` what the move rewrote, and pass those
+from, ask the store's `History::changed_paths` what the move rewrote, and pass those
 paths to `reshare`. A file is replaced only if it still holds its recorded
 content, so a local change is never lost; the replacement is placed under a
 staged name beside the file and renamed over it, then verified and repaired

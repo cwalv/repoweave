@@ -2429,7 +2429,7 @@ impl LockFile {
     /// Parse a lock file from a JSON string.
     ///
     /// Used by snapshot reads, where content is obtained via
-    /// [`crate::vcs::Vcs::read_file_at_revision`] rather than from the
+    /// [`crate::vcs::History::file`] rather than from the
     /// working tree. A parse failure carries [`Self::unparseable_hint`] as its
     /// context, with the serde error kept as the source: the remedy is the
     /// same for every cause, but a lock rwv itself just wrote failing to parse

@@ -3903,6 +3903,16 @@ impl Vcs for GitVcs {
         })
     }
 
+    fn superseded_tips(&self, repo: &Path) -> Result<Vec<CommitId>, VcsError> {
+        let glob = backup::superseded_glob();
+        let args = ["rev-parse", glob.as_str()];
+        Self::run_trimmed(args, repo)?
+            .lines()
+            .filter(|line| !line.is_empty())
+            .map(|line| commit_id_printed(line, &args, repo))
+            .collect()
+    }
+
     fn unpushed_commits(
         &self,
         repo: &Path,

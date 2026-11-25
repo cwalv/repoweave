@@ -216,6 +216,60 @@ impl dyn History + '_ {
         Ok(self.relation(ancestor, descendant)?.is_contained())
     }
 
+    /// `commit`'s own facts; `None` where the range from it lists nothing.
+    pub fn commit(&self, commit: &CommitId) -> Result<Option<CommitInfo>, VcsError> {
+        Ok(self
+            .commits(&Range {
+                to: vec![commit.clone()],
+                first_parent: true,
+                ..Range::default()
+            })?
+            .into_iter()
+            .next())
+    }
+
+    /// Whether `commit` is `tip` or one of its first parents.
+    pub fn on_first_parents(&self, tip: &CommitId, commit: &CommitId) -> Result<bool, VcsError> {
+        let chain = Range {
+            to: vec![tip.clone()],
+            first_parent: true,
+            ..Range::default()
+        };
+        Ok(self.commits(&chain)?.iter().any(|c| c.id == *commit))
+    }
+
+    /// The commits `tip` holds that `base` lacks, and the reverse.
+    pub fn ahead_behind(
+        &self,
+        base: &CommitId,
+        tip: &CommitId,
+    ) -> Result<(usize, usize), VcsError> {
+        Ok((
+            self.commits(&Range::beyond(tip, base))?.len(),
+            self.commits(&Range::beyond(base, tip))?.len(),
+        ))
+    }
+
+    /// The commits of `commits` that `target` holds a recorded copy of: a
+    /// commit `target` reaches and none of them does, recording it copies one.
+    pub fn copied_into(
+        &self,
+        commits: &[CommitId],
+        target: &CommitId,
+    ) -> Result<std::collections::BTreeSet<CommitId>, VcsError> {
+        let range = Range {
+            to: vec![target.clone()],
+            excluding: commits.to_vec(),
+            ..Range::default()
+        };
+        Ok(self
+            .commits(&range)?
+            .into_iter()
+            .filter_map(|c| c.copied_from)
+            .filter(|from| commits.contains(from))
+            .collect())
+    }
+
     /// [`History::file`] as text.
     pub fn text(&self, at: &CommitId, path: &str) -> Result<Option<String>, VcsError> {
         self.file(at, path)?

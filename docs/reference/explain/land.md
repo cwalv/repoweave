@@ -2234,6 +2234,57 @@ Schema:
         {
           "type": "object",
           "required": [
+            "id",
+            "kind",
+            "repo"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "not-in-store"
+              ]
+            },
+            "repo": {
+              "$ref": "#/definitions/WirePath"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "kind",
+            "meanings",
+            "repo",
+            "rev"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "ambiguous-revision"
+              ]
+            },
+            "meanings": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "repo": {
+              "$ref": "#/definitions/WirePath"
+            },
+            "rev": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
             "kind",
             "op",
             "repo"

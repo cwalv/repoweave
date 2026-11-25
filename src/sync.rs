@@ -155,26 +155,6 @@ impl ContainmentOutput {
     }
 }
 
-/// Whether `commit` is `tip` or one of its first parents.
-fn on_first_parents(
-    vcs: &dyn Vcs,
-    repo: &Path,
-    tip: &CommitId,
-    commit: &CommitId,
-) -> Result<bool, VcsError> {
-    let chain = Range {
-        to: vec![tip.clone()],
-        first_parent: true,
-        ..Range::default()
-    };
-    Ok(vcs
-        .open_store(repo)?
-        .history()
-        .commits(&chain)?
-        .iter()
-        .any(|c| c.id == *commit))
-}
-
 fn plural_s(n: usize) -> &'static str {
     if n == 1 {
         ""
@@ -1534,7 +1514,11 @@ fn stage_merge(vcs: &dyn Vcs, repo: &Path, onto: &ResolvedRevisionId) -> Result<
         op: ConflictOp::Merge,
     };
     let in_flight = vcs.merge_in_flight(repo)? == Some(onto.id().clone());
-    if on_first_parents(vcs, repo, head.id(), onto.id())? {
+    if vcs
+        .open_store(repo)?
+        .history()
+        .on_first_parents(head.id(), onto.id())?
+    {
         if in_flight {
             vcs.end_merge(repo)?;
             return Ok(Staged::Committed);
@@ -3331,7 +3315,12 @@ impl OpContext<'_> {
         if relation.is_contained() {
             return Ok(Integration::Rebase);
         }
-        if relation.contains_other() && on_first_parents(vcs, dir, &head, &onto)? {
+        if relation.contains_other()
+            && vcs
+                .open_store(dir)?
+                .history()
+                .on_first_parents(&head, &onto)?
+        {
             return Ok(Integration::Rebase);
         }
         let target = target_name(self);
@@ -7271,7 +7260,10 @@ fn relock_landing(ctx: &OpContext<'_>, manifest: &Manifest) -> anyhow::Result<()
             .open_store(dir)?
             .history()
             .is_ancestor(target, head.id())?
-            && !on_first_parents(vcs, dir, head.id(), target)?);
+            && !vcs
+                .open_store(dir)?
+                .history()
+                .on_first_parents(head.id(), target)?);
     let rebased = rebased_jumps(ctx, manifest, &held(head.id()), &pins)?;
     let rebased: Vec<crate::vcs::Annotation> = rebased
         .into_iter()
@@ -12916,16 +12908,17 @@ mod tests {
         git(&repo, &["checkout", "feat"]);
         git(&repo, &["merge", "--no-ff", "main", "-m", "merge"]);
         let tip = commit(&repo, "f2");
-        let vcs = git_vcs();
+        let store = git_vcs().open_store(&repo).unwrap();
+        let history = store.history();
 
-        assert!(on_first_parents(vcs.as_ref(), &repo, tip.id(), tip.id()).unwrap());
-        assert!(on_first_parents(vcs.as_ref(), &repo, tip.id(), first.id()).unwrap());
-        assert!(on_first_parents(vcs.as_ref(), &repo, tip.id(), &base).unwrap());
+        assert!(history.on_first_parents(tip.id(), tip.id()).unwrap());
+        assert!(history.on_first_parents(tip.id(), first.id()).unwrap());
+        assert!(history.on_first_parents(tip.id(), &base).unwrap());
         assert!(
-            !on_first_parents(vcs.as_ref(), &repo, tip.id(), target.id()).unwrap(),
+            !history.on_first_parents(tip.id(), target.id()).unwrap(),
             "held only through the merge's second parent"
         );
-        assert!(!on_first_parents(vcs.as_ref(), &repo, target.id(), tip.id()).unwrap());
+        assert!(!history.on_first_parents(target.id(), tip.id()).unwrap());
     }
 
     #[test]

@@ -634,35 +634,12 @@ fn workspace_holding(checkout: &Path, project: &ProjectName) -> Option<PathBuf> 
     (project_dir(root, project) == checkout).then(|| root.to_path_buf())
 }
 
-fn text_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId, path: &str) -> Option<String> {
-    vcs.open_store(dir)
-        .ok()?
-        .history()
-        .text(commit, path)
-        .ok()?
-}
-
 fn manifest_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Option<Manifest> {
-    Manifest::from_toml_str(&text_at(vcs, dir, commit, Manifest::FILE_NAME)?).ok()
+    Manifest::from_toml_str(&crate::vcs::text_at(vcs, dir, commit, Manifest::FILE_NAME)?).ok()
 }
 
 fn lock_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Option<LockFile> {
-    LockFile::from_json_str(&text_at(vcs, dir, commit, LockFile::FILE_NAME)?).ok()
-}
-
-/// The commits `tip` holds beyond `savepoint` and the reverse; none either
-/// way where either is unreadable.
-fn ahead_behind(vcs: &dyn Vcs, dir: &Path, savepoint: &CommitId, tip: &CommitId) -> (usize, usize) {
-    let Ok(store) = vcs.open_store(dir) else {
-        return (0, 0);
-    };
-    let count = |from: &CommitId, to: &CommitId| {
-        store
-            .history()
-            .commits(&Range::beyond(to, from))
-            .map_or(0, |commits| commits.len())
-    };
-    (count(savepoint, tip), count(tip, savepoint))
+    LockFile::from_json_str(&crate::vcs::text_at(vcs, dir, commit, LockFile::FILE_NAME)?).ok()
 }
 
 /// The branch a member's work lands on: the member's branch named after the
@@ -735,8 +712,14 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
             return Err(judging.by_verb("sync").judge(vcs).refused());
         }
         Err(diverged) => {
-            let (ahead, behind) =
-                ahead_behind(vcs, dir, diverged.upstream.id(), diverged.local.id());
+            let (ahead, behind) = vcs
+                .open_store(dir)
+                .and_then(|store| {
+                    store
+                        .history()
+                        .ahead_behind(diverged.upstream.id(), diverged.local.id())
+                })
+                .unwrap_or((0, 0));
             return Err(State::PushBranchDiverged
                 .of(&label)
                 .project_repo()
@@ -773,17 +756,17 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
     let source_manifest = vcs
         .open_store(dir)?
         .history()
-        .text(&source, Manifest::FILE_NAME)
+        .text(&source, Manifest::FILE_NAME);
+    let source_text = source_manifest.as_ref().ok().cloned().flatten();
+    let theirs = match source_manifest
         .and_then(|text| {
             text.ok_or_else(|| VcsError::RevisionNotFound {
                 repo: dir.to_path_buf(),
                 rev: format!("{source}:{}", Manifest::FILE_NAME),
             })
-        });
-    let theirs = match source_manifest
-        .as_ref()
-        .map_err(|e| anyhow::anyhow!("{e}"))
-        .and_then(|text| Manifest::from_toml_str(text))
+        })
+        .map_err(anyhow::Error::from)
+        .and_then(|text| Manifest::from_toml_str(&text))
     {
         Ok(theirs) => Some(theirs),
         Err(e) => {
@@ -793,10 +776,7 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
                 .subject(sync.source_name())
                 .listing([format!("{e:#}")])
                 .bind("<b>", sync.source_name())
-                .doctor_fix_for(
-                    source_manifest.as_ref().ok().map(String::as_str),
-                    sync.source_name(),
-                )
+                .doctor_fix_for(source_text.as_deref(), sync.source_name())
                 .by_verb("sync");
             if let Some(there) = vcs
                 .checkouts_of_branch(dir, &source_branch)?
@@ -1086,7 +1066,19 @@ pub(crate) fn diverged_standing(
     {
         return Ok(Diverged::Landed);
     }
-    if vcs.unpushed_beyond(dir, local, upstream)?.is_empty() {
+    let mut excluding = vcs.superseded_tips(dir)?;
+    excluding.push(upstream.id().clone());
+    let rewritten = Range {
+        to: vec![local.id().clone()],
+        excluding,
+        ..Range::default()
+    };
+    if vcs
+        .open_store(dir)?
+        .history()
+        .commits(&rewritten)?
+        .is_empty()
+    {
         return Ok(Diverged::Rewritten);
     }
     Ok(Diverged::Other)
@@ -1141,7 +1133,10 @@ fn judge_push_branch(
                 .judge(vcs),
         ),
         Relation::Diverged { .. } | Relation::Unrelated => {
-            let (ahead, behind) = ahead_behind(vcs, dir, tip.id(), local.id());
+            let (ahead, behind) = vcs
+                .open_store(dir)
+                .and_then(|store| store.history().ahead_behind(tip.id(), local.id()))
+                .unwrap_or((0, 0));
             match diverged_standing(vcs, dir, &branch, &local, &tip, receiving)? {
                 Diverged::Landed => eprintln!(
                     "rwv sync: {repo}: '{branch}' and its push branch have diverged ({ahead} \
@@ -1296,8 +1291,14 @@ fn plan_member(
     {
         Ok(source) => source,
         Err(diverged) => {
-            let (ahead, behind) =
-                ahead_behind(mvcs, &mdir, diverged.upstream.id(), diverged.local.id());
+            let (ahead, behind) = mvcs
+                .open_store(&mdir)
+                .and_then(|store| {
+                    store
+                        .history()
+                        .ahead_behind(diverged.upstream.id(), diverged.local.id())
+                })
+                .unwrap_or((0, 0));
             report.add(
                 State::PushBranchDiverged
                     .of(path)

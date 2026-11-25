@@ -47,6 +47,23 @@ to which page holds it, so the split costs a reader nothing.
 
 ---
 
+### `ambiguous-revision`
+
+**Condition.** A revision as it was spelled — typed on the command line, or
+written in a manifest or a lock — names more than one commit in the
+repository: two refs answer to it, a tag and a branch of the same name for
+instance, and they point at different commits. Carries the spelling as `rev`
+and each meaning, with the commit it names, as `meanings`.
+
+**What it means.** rwv does not choose between them. Git would pick one by its
+own precedence and warn; a spelling that means two things is refused instead,
+so the commit acted on is never one the writer did not mean.
+
+**Exits.** Spell the one you mean in full: `refs/tags/<name>` or
+`refs/heads/<name>` on the command line, or the full commit id. Where the lock
+or manifest holds the ambiguous name, pin it again with `rwv member pin <repo>
+<rev>` using the full spelling, or rename the ref that was not meant.
+
 ### `branch-rewritten`
 
 **Condition.** A checkout on a branch differs from its HEAD, and the record of
@@ -232,6 +249,21 @@ the manifest entry and re-lock.
 
 **Where this sits.** [Doctor findings](./doctor-findings.md) covers the
 workspace-scale form.
+
+### `not-in-store`
+
+**Condition.** A question about a commit named a commit, or a file of one,
+that the repository's store does not hold. Carries the object's id as `id`.
+
+**What it means.** The commit was never fetched into this clone, was dropped
+from a shallow clone's depth, or was rewritten and garbage-collected upstream.
+For a file, the tree names it and the store has lost or never fetched its
+content (a partial clone).
+
+**Exits.** Fetch into the clone, with `rwv fetch --repo <repo>`, and run the
+command again. If the commit still is not there it is gone rather than
+absent, and whatever names it — usually the lock — has to move: `rwv member
+pin <repo> <rev>` pins a reachable revision.
 
 ### `rebase-conflict`
 

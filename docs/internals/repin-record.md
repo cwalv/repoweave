@@ -44,10 +44,11 @@ not change gets none.
 ## The seam
 
 `Vcs::commit_only` and `Vcs::commit_merge` take `&[Annotation]`, key/value
-pairs the commit records beside its message, and `Vcs::annotation_values`
-reads the values one commit records under a key. Git spells an annotation as
-a trailer appended in a paragraph of its own, and reads them back with
-`%(trailers:key=<key>,valueonly,unfold)`.
+pairs the commit records beside its message, and a commit's `CommitInfo`
+from `History::commits` carries the annotations it records, read by key with
+`CommitInfo::annotation_values`. Git spells an annotation as a trailer
+appended in a paragraph of its own, and reads them back with
+`%(trailers:only,unfold)`.
 
 ## One writer
 

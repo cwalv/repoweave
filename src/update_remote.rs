@@ -18,8 +18,8 @@ use crate::placement::PlacementOutput;
 use crate::project_merge::{conflict_stop, merge_member, MemberStop, Order};
 use crate::selector::RepoFilter;
 use crate::vcs::{
-    vcs_for, AttachedRef, CommitId, HeadAttachment, History, LocalRefName, Range, RawRefName,
-    Relation, ResolvedRevisionId, Spelled, Vcs, VcsError,
+    vcs_for, AttachedRef, HeadAttachment, LocalRefName, RawRefName, Relation, ResolvedRevisionId,
+    Spelled, Vcs, VcsError,
 };
 use crate::workspace::{
     member_checkout_dir, Checkout, MemberCheckout, Resolution, WorkspaceContext,
@@ -1108,35 +1108,6 @@ enum Site {
     Refs(RawRefName),
 }
 
-/// The commits `tip` holds beyond `base`, and `base` beyond `tip`; none for a
-/// question the store cannot answer.
-fn ahead_behind(history: &dyn History, base: &CommitId, tip: &CommitId) -> (usize, usize) {
-    let count = |range: Range| history.commits(&range).map_or(0, |c| c.len());
-    (
-        count(Range::beyond(tip, base)),
-        count(Range::beyond(base, tip)),
-    )
-}
-
-/// The commits of `commits` that `target` holds a recorded copy of.
-fn copied_into(
-    history: &dyn History,
-    commits: &[CommitId],
-    target: &CommitId,
-) -> Result<BTreeSet<CommitId>, VcsError> {
-    let range = Range {
-        to: vec![target.clone()],
-        excluding: commits.to_vec(),
-        ..Range::default()
-    };
-    Ok(history
-        .commits(&range)?
-        .into_iter()
-        .filter_map(|c| c.copied_from)
-        .filter(|from| commits.contains(from))
-        .collect())
-}
-
 struct Divergence {
     idx: usize,
     site: Site,
@@ -1389,7 +1360,7 @@ fn judge_conflicting_as_refs(
                 .iter()
                 .map(|commit| commit.id.clone())
                 .collect();
-            copied_into(history, &ids, tip.id())?
+            history.copied_into(&ids, tip.id())?
         }
         None => BTreeSet::new(),
     };
@@ -1397,7 +1368,9 @@ fn judge_conflicting_as_refs(
         .iter()
         .filter(|commit| !copied.contains(&commit.id))
         .collect();
-    let (ahead, behind) = ahead_behind(history, e.upstream.id(), e.local.id());
+    let (ahead, behind) = history
+        .ahead_behind(e.upstream.id(), e.local.id())
+        .unwrap_or((0, 0));
     let mut listing: Vec<String> = Vec::new();
     for (project_commit, lock) in range_locks {
         let Some(pin) = lock.get_entry(&item.repo_path).and_then(|entry| {
@@ -1559,7 +1532,10 @@ fn settle_diverged(
         if !reset && !merging {
             if d.relation.is_diverged() {
                 let (ahead, behind) = vcs.open_store(dir).map_or((0, 0), |store| {
-                    ahead_behind(store.history(), tip.id(), d.local.id())
+                    store
+                        .history()
+                        .ahead_behind(tip.id(), d.local.id())
+                        .unwrap_or((0, 0))
                 });
                 let mut judging = crate::diagnosis::State::PushBranchDiverged
                     .of(&item.repo_path)
@@ -1674,7 +1650,10 @@ fn settle_diverged(
                 branch: e.branch.clone(),
             };
             let (ahead, behind) = vcs.open_store(dir).map_or((0, 0), |store| {
-                ahead_behind(store.history(), e.upstream.id(), e.local.id())
+                store
+                    .history()
+                    .ahead_behind(e.upstream.id(), e.local.id())
+                    .unwrap_or((0, 0))
             });
             report.add(
                 crate::diagnosis::State::PushBranchDiverged

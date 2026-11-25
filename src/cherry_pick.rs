@@ -158,7 +158,7 @@ fn manifest_at(
     dir: &Path,
     commit: &CommitId,
 ) -> anyhow::Result<Option<Manifest>> {
-    let Some(text) = text_at(vcs, dir, commit, Manifest::FILE_NAME) else {
+    let Some(text) = crate::vcs::text_at(vcs, dir, commit, Manifest::FILE_NAME) else {
         return Ok(None);
     };
     Manifest::from_other_commit(&text)
@@ -242,33 +242,8 @@ pub(crate) fn refuse_unparseable_at(
     }
 }
 
-fn text_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId, path: &str) -> Option<String> {
-    vcs.open_store(dir)
-        .ok()?
-        .history()
-        .text(commit, path)
-        .ok()?
-}
-
-/// `commit`'s own facts: its parents, summary and annotations.
-fn info_of(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Result<CommitInfo, VcsError> {
-    vcs.open_store(dir)?
-        .history()
-        .commits(&Range {
-            to: vec![commit.clone()],
-            first_parent: true,
-            ..Range::default()
-        })?
-        .into_iter()
-        .next()
-        .ok_or_else(|| VcsError::NotInStore {
-            repo: dir.to_path_buf(),
-            id: commit.to_string(),
-        })
-}
-
 fn lock_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Option<LockFile> {
-    LockFile::from_json_str(&text_at(vcs, dir, commit, LockFile::FILE_NAME)?).ok()
+    LockFile::from_json_str(&crate::vcs::text_at(vcs, dir, commit, LockFile::FILE_NAME)?).ok()
 }
 
 fn pins_of(lock: Option<&LockFile>) -> BTreeMap<RepoPath, CommitId> {
@@ -1275,7 +1250,7 @@ fn project_files_move(
         if path == LockFile::FILE_NAME || path == Manifest::FILE_NAME {
             continue;
         }
-        let at = |c: &CommitId| text_at(vcs, dir, c, &path);
+        let at = |c: &CommitId| crate::vcs::text_at(vcs, dir, c, &path);
         if at(head) != at(commit) {
             return Ok(true);
         }
@@ -2124,4 +2099,15 @@ fn commit_project(
         }
     }
     Ok(Some(tip))
+}
+
+/// `commit`'s own facts: its parents, summary and annotations.
+fn info_of(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Result<CommitInfo, VcsError> {
+    vcs.open_store(dir)?
+        .history()
+        .commit(commit)?
+        .ok_or_else(|| VcsError::NotInStore {
+            repo: dir.to_path_buf(),
+            id: commit.to_string(),
+        })
 }

@@ -576,8 +576,9 @@ Several witness types deliberately have **no `as_str()`** — `TrackingRef`,
 bare string. `compile_fail` doctests pin this.
 
 A commit carries key/value **annotations** beside its message:
-`commit_only` and `commit_merge` take `&[Annotation]`, and
-`annotation_values` reads one commit's values under a key (git: trailers).
+`commit_only` and `commit_merge` take `&[Annotation]`, and a commit's
+`CommitInfo` (from `History::commits`) carries them back, read by key
+(git: trailers).
 
 **The capabilities the branching work added to the seam** (relative to
 `477979a2`, as of `8e727620`; the full list is the trait, and

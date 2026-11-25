@@ -144,7 +144,7 @@ impl GitHistory {
         let output = self.output(&args, &[])?;
         if !output.status.success() {
             self.absent(&[a, b])?;
-            if output.status.code() == Some(1) && output.stderr.is_empty() {
+            if output.status.code() == Some(1) {
                 return Ok(Vec::new());
             }
             return Err(failed(
@@ -189,7 +189,7 @@ impl GitHistory {
         args.extend(range.touching.iter().map(String::as_str));
         let ids: Vec<&CommitId> = range.to.iter().chain(&range.excluding).collect();
         let out = self.run(&args, &ids, &[])?;
-        let out = self.text(&args, out)?;
+        let out = String::from_utf8_lossy(&out);
         out.split('\0')
             .filter(|record| !record.trim().is_empty())
             .map(|record| self.commit_info(&args, record.trim_start_matches('\n')))

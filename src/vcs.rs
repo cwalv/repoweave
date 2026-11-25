@@ -177,10 +177,8 @@ impl ResolvedRevisionId {
     /// Returns `None` when `s` is not a canonical commit id, so a value
     /// obtained this way is canonical by construction rather than by
     /// assertion. Callers resolving a fully-qualified ref (a savepoint, a
-    /// backup) use this instead of re-running the value
-    /// through [`Vcs::resolve_revision`]: it costs no extra VCS
-    /// invocation and, unlike the assertion it replaces, it actually runs
-    /// the check.
+    /// backup) use this instead of resolving the value again: it costs no
+    /// extra VCS invocation, and it runs the check.
     ///
     /// No display form is preserved: the input is a ref name that resolved
     /// to this commit, not a name that identifies the commit anywhere else
@@ -266,8 +264,8 @@ impl serde::Serialize for ResolvedRevisionId {
 /// between the two, and `RawRevisionId` cannot be fed to commit-id
 /// operations such as `Vcs::advance_attached_ref`. To turn a raw value into a value
 /// safe for SHA comparison, run it through
-/// [`crate::manifest::LockFile::resolve_versions`] (which calls
-/// [`Vcs::resolve_revision`] against the on-disk repo).
+/// [`crate::manifest::LockFile::resolve_versions`] (which resolves it as a
+/// [`Spelled`] lock revision in the on-disk checkout).
 ///
 /// `Display`, `Serialize`, and `Eq` all operate on the string verbatim
 /// ("same name"). Useful for "did this lock entry change name between two
@@ -340,8 +338,7 @@ impl<'de> serde::Deserialize<'de> for RawRevisionId {
     }
 }
 
-/// One commit in a [`Vcs::commits_beyond`] or [`Vcs::log`] listing — a
-/// VCS-agnostic one-line summary.
+/// One commit of a [`Range`] as a one-line summary.
 ///
 /// `subject` is the first line of the commit message. The type carries no
 /// git-specific spelling, so callers render the same shape regardless of the
@@ -351,6 +348,16 @@ impl<'de> serde::Deserialize<'de> for RawRevisionId {
 pub struct CommitSummary {
     pub id: CommitId,
     pub subject: String,
+}
+
+/// `path` as committed at `commit` in the store of `dir`, as text; `None`
+/// where it is absent or anything about the read fails.
+pub fn text_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId, path: &str) -> Option<String> {
+    vcs.open_store(dir)
+        .ok()?
+        .history()
+        .text(commit, path)
+        .ok()?
 }
 
 impl From<CommitInfo> for CommitSummary {
@@ -413,22 +420,6 @@ pub struct DiffBeyond {
     pub base: Option<CommitId>,
     /// The unified-diff text of what HEAD adds beyond `base`.
     pub text: String,
-}
-
-/// A range endpoint as the operator spelled it, and the commit it names in one
-/// repo.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ResolvedEndpoint {
-    pub spelled: String,
-    pub id: CommitId,
-}
-
-/// What [`Vcs::log`] read in one repo: the commits of the range, newest first,
-/// and the commit each of its endpoints names there.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RangeListing {
-    pub endpoints: Vec<ResolvedEndpoint>,
-    pub commits: Vec<CommitSummary>,
 }
 
 /// One action in one repo that a refusal can print as a choice: the backend
@@ -3431,12 +3422,10 @@ pub trait Vcs: Send + Sync {
     /// Resolve `branch` on `remote`, as last fetched.
     ///
     /// For git: resolves the remote-tracking ref `refs/remotes/<remote>/{branch}`
-    /// via [`resolve_revision`] and displays it as `<remote>/{branch}`. There
-    /// is no bare-branch fallback — a branch the remote lacks yields
+    /// and displays it as `<remote>/{branch}`. There is no bare-branch
+    /// fallback — a branch the remote lacks yields
     /// [`VcsError::RevisionNotFound`] naming the qualified ref, so callers
     /// don't silently advance to the local branch tip.
-    ///
-    /// [`resolve_revision`]: Vcs::resolve_revision
     fn resolve_branch_on_remote(
         &self,
         repo: &Path,
@@ -4156,6 +4145,11 @@ pub trait Vcs: Send + Sync {
     /// For git: the checkout's worktree registration, and its `HEAD`.
     fn registration(&self, store: &Path, checkout: &Path)
         -> Result<Option<Registration>, VcsError>;
+
+    /// The tip each superseded-tip backup of `repo` keeps.
+    ///
+    /// For git: `git rev-parse --glob=refs/rwv/backup/*/superseded-*`.
+    fn superseded_tips(&self, repo: &Path) -> Result<Vec<CommitId>, VcsError>;
 
     /// The commits of `branch` that no remote-tracking branch reaches and no
     /// superseded tip reaches, newest first: its unpushed commits.

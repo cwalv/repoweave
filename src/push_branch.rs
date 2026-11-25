@@ -114,7 +114,16 @@ pub(crate) fn standing_of_branch(
                     ahead: beyond(&tip, &pushed.tip)?,
                     behind: beyond(&pushed.tip, &tip)?,
                     unpushed: unpushed()?,
-                    rewritten: vcs.unpushed_beyond(repo, &tip, &pushed.tip)?.is_empty(),
+                    rewritten: history
+                        .commits(&Range {
+                            to: vec![tip.id().clone()],
+                            excluding: [pushed.tip.id().clone()]
+                                .into_iter()
+                                .chain(vcs.superseded_tips(repo)?)
+                                .collect(),
+                            ..Range::default()
+                        })?
+                        .is_empty(),
                 },
             }
         }

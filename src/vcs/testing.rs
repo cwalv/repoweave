@@ -1123,6 +1123,10 @@ impl Vcs for FakeVcs {
         unsupported("upstream_tip")
     }
 
+    fn superseded_tips(&self, _repo: &Path) -> Result<Vec<CommitId>, VcsError> {
+        unsupported("superseded_tips")
+    }
+
     fn unpushed_commits(
         &self,
         _repo: &Path,
