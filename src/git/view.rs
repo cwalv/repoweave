@@ -254,35 +254,50 @@ fn not_compared(dir: &Path) -> Result<Vec<String>, VcsError> {
         .collect())
 }
 
+/// The operation git's own state files in `private_dir` say is stopped.
+pub(super) fn marker(private_dir: &Path) -> Option<StoppedKind> {
+    let has = |name: &str| private_dir.join(name).exists();
+    if has("rebase-merge") || has("rebase-apply") {
+        Some(StoppedKind::Replay)
+    } else if has("MERGE_HEAD") {
+        Some(StoppedKind::Merge)
+    } else if has("CHERRY_PICK_HEAD") {
+        Some(StoppedKind::Copy)
+    } else if has("REVERT_HEAD") {
+        Some(StoppedKind::Undo)
+    } else if has("BISECT_LOG") {
+        Some(StoppedKind::Search)
+    } else {
+        None
+    }
+}
+
 fn stopped(at: &Layout, reftable: bool) -> Result<Option<Stopped>, VcsError> {
     let private = |name: &str| at.private_dir.join(name);
-    let (kind, label, moves_when_done) =
-        if private("rebase-merge").exists() || private("rebase-apply").exists() {
+    let Some(kind) = marker(at.private_dir) else {
+        return Ok(None);
+    };
+    let (label, moves_when_done) = match kind {
+        StoppedKind::Replay => {
             let head_name = ["rebase-merge/head-name", "rebase-apply/head-name"]
                 .into_iter()
                 .find_map(|state| std::fs::read_to_string(private(state)).ok());
             let branch = head_name
                 .and_then(|name| GitVcs::local_branch_name_from_full_ref(name.trim(), at.dir).ok());
-            (StoppedKind::Replay, "rebase", branch)
-        } else if private("MERGE_HEAD").exists() {
-            (StoppedKind::Merge, "merge", symbolic_head(at, reftable)?)
-        } else if private("CHERRY_PICK_HEAD").exists() {
-            (
-                StoppedKind::Copy,
-                "cherry-pick",
-                symbolic_head(at, reftable)?,
-            )
-        } else if private("REVERT_HEAD").exists() {
-            (StoppedKind::Undo, "revert", symbolic_head(at, reftable)?)
-        } else if private("BISECT_LOG").exists() {
+            ("rebase", branch)
+        }
+        StoppedKind::Merge => ("merge", symbolic_head(at, reftable)?),
+        StoppedKind::Copy => ("cherry-pick", symbolic_head(at, reftable)?),
+        StoppedKind::Undo => ("revert", symbolic_head(at, reftable)?),
+        StoppedKind::Search => {
             let start = std::fs::read_to_string(private("BISECT_START")).unwrap_or_default();
             let start = start.trim();
             let branch = (!start.is_empty() && CommitId::parse(start).is_err())
                 .then(|| RawRefName::new(start));
-            (StoppedKind::Search, "bisect", branch)
-        } else {
-            return Ok(None);
-        };
+            ("bisect", branch)
+        }
+        StoppedKind::Carry | StoppedKind::Other => return Ok(None),
+    };
     Ok(Some(Stopped {
         kind,
         label: label.to_owned(),

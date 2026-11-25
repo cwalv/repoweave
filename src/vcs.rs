@@ -4537,7 +4537,11 @@ pub trait Vcs: Send + Sync {
         to: &ResolvedRevisionId,
     ) -> Result<(), VcsError> {
         let view = self.open(was.repo())?.view()?;
-        if let Some(operation) = view.stopped.as_ref().and_then(Stopped::mid_operation) {
+        if let Some(operation) = view
+            .stopped
+            .as_ref()
+            .and_then(|stopped| stopped.kind.mid_operation())
+        {
             return Err(VcsError::MidOperation {
                 repo: was.repo().to_path_buf(),
                 operation,

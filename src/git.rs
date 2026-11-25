@@ -2259,22 +2259,7 @@ impl GitVcs {
             }
             Err(_) => return None,
         };
-        if git_dir.join("rebase-apply").exists() || git_dir.join("rebase-merge").exists() {
-            return Some(MidOperation::Conflict(ConflictOp::Rebase));
-        }
-        if git_dir.join("MERGE_HEAD").exists() {
-            return Some(MidOperation::Conflict(ConflictOp::Merge));
-        }
-        if git_dir.join("CHERRY_PICK_HEAD").exists() {
-            return Some(MidOperation::Conflict(ConflictOp::CherryPick));
-        }
-        if git_dir.join("REVERT_HEAD").exists() {
-            return Some(MidOperation::Conflict(ConflictOp::Revert));
-        }
-        if git_dir.join("BISECT_LOG").exists() {
-            return Some(MidOperation::Bisect);
-        }
-        None
+        view::marker(&git_dir).and_then(crate::vcs::StoppedKind::mid_operation)
     }
 
     /// Return a human-readable detail string identifying the commit that

@@ -285,11 +285,11 @@ impl CheckoutView {
     }
 }
 
-impl Stopped {
+impl StoppedKind {
     /// The operation as rwv's stopped-operation wording names it; `None` for
     /// a stop of rwv's own or one the VCS names no other way.
-    pub fn mid_operation(&self) -> Option<MidOperation> {
-        Some(match self.kind {
+    pub fn mid_operation(self) -> Option<MidOperation> {
+        Some(match self {
             StoppedKind::Replay => MidOperation::Conflict(ConflictOp::Rebase),
             StoppedKind::Merge => MidOperation::Conflict(ConflictOp::Merge),
             StoppedKind::Copy => MidOperation::Conflict(ConflictOp::CherryPick),
@@ -330,7 +330,7 @@ pub fn head_attachment(vcs: &dyn Vcs, dir: &Path) -> Result<HeadAttachment, VcsE
 /// The operation the checkout at `dir` is stopped in, read now; `None` too
 /// where no checkout reads there.
 pub fn mid_operation(vcs: &dyn Vcs, dir: &Path) -> Option<MidOperation> {
-    read_view(vcs, dir).ok()?.stopped?.mid_operation()
+    read_view(vcs, dir).ok()?.stopped?.kind.mid_operation()
 }
 
 /// [`mid_operation`] where it has a conflict-resume path.
