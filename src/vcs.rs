@@ -3853,7 +3853,7 @@ pub trait Vcs: Send + Sync {
     fn cancel_in_flight_op(&self, repo: &Path);
 
     /// Whether everything `repo`'s store holds came from its remotes and
-    /// nothing was made in it: [`held_by_no_remote`](crate::vcs::held_by_no_remote)
+    /// nothing was made in it: [`held_by_no_remote`]
     /// is empty, it holds
     /// no ref but branches and remote-tracking branches (no tag, nothing set
     /// aside, no backup or savepoint), and its
