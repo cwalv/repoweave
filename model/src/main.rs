@@ -7,7 +7,7 @@
 //! met it only by exhausting its space with no violation), 1 one did not, 64
 //! a usage error.
 
-use rwv_model::explore::{check_contracts, Limits, Model, Outcome};
+use rwv_model::explore::{explore, Limits, Outcome};
 use rwv_model::{bracket, carry, seats};
 
 const USAGE: &str = "usage:
@@ -21,7 +21,7 @@ const USAGE: &str = "usage:
                   OPERATION: bring-up | advance | switch | set-aside | commit
   rwv-model seats [--ops N] [--no-compare] [--no-reread]
   rwv-model release | smoke
-COMMON: [--max-states N] [--traces N] [--expect KIND] [--sample N] [--each-init] [--unreduced]
+COMMON: [--max-states N] [--traces N] [--expect KIND] [--sample N] [--each-init] [--unreduced] [--contracts]
         [--check-reduction]";
 
 struct Args(Vec<String>);
@@ -118,60 +118,18 @@ fn bracket_cfg(a: &Args) -> Result<bracket::Cfg, String> {
     })
 }
 
-/// What a run does with the model a command line names.
-enum Run {
-    Explore(Limits),
-    Contracts(usize),
-}
-
-enum Ran {
-    Explored(Outcome),
-    Contracts(Result<usize, String>),
-}
-
-fn explore<M: Model>(m: &M, run: &Run) -> Ran {
-    match run {
-        Run::Explore(limits) => Ran::Explored(rwv_model::explore::explore(m, limits)),
-        Run::Contracts(max) => Ran::Contracts(check_contracts(m, *max)),
-    }
-}
-
 fn explore_one(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String> {
-    let limits = Run::Explore(Limits {
+    let limits = Limits {
         max_states: a.num("--max-states", 20_000_000)? as usize,
         reduce: !a.has("--unreduced"),
+        contracts: a.has("--contracts"),
         traces_per_key: a.num("--traces", 2)? as usize,
         stop_at: expect,
         sample: match a.value("--sample") {
             None => None,
             Some(_) => Some(a.num("--sample", 1)?.max(1) as usize),
         },
-    });
-    match dispatch(a, limits)? {
-        Ran::Explored(o) => Ok(o),
-        Ran::Contracts(_) => unreachable!("an exploration explores"),
-    }
-}
-
-fn contracts(a: &Args) -> Result<Result<usize, String>, String> {
-    let max = a.num("--max-states", 20_000_000)? as usize;
-    match dispatch(a, Run::Contracts(max))? {
-        Ran::Contracts(r) => {
-            if let Ok(n) = &r {
-                let bound = if *n >= max {
-                    " (the bound: not every state)"
-                } else {
-                    ""
-                };
-                println!("\nCONTRACTS held on {n} states of the unreduced space{bound}");
-            }
-            Ok(r)
-        }
-        Ran::Explored(_) => unreachable!("a contract check checks"),
-    }
-}
-
-fn dispatch(a: &Args, limits: Run) -> Result<Ran, String> {
+    };
     Ok(match a.0.first().map(String::as_str) {
         Some("carry") => {
             let cfg = carry_cfg(a)?;
@@ -201,7 +159,7 @@ fn dispatch(a: &Args, limits: Run) -> Result<Ran, String> {
 /// outcomes summed: the space of one pair barely overlaps
 /// another's, so this costs the same time and a fraction of the memory.
 fn outcome(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String> {
-    Ok(if a.has("--each-init") {
+    let outcome = if a.has("--each-init") {
         let n = rwv_model::content::initial_edits().len();
         let fixed = |f: &str| -> Result<Vec<usize>, String> {
             match a.value(f) {
@@ -245,7 +203,8 @@ fn outcome(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String> {
         total.ok_or("no starting edits")?
     } else {
         explore_one(a, expect)?
-    })
+    };
+    Ok(outcome)
 }
 
 fn run_one(a: &Args) -> Result<bool, String> {
@@ -263,9 +222,24 @@ fn run_one(a: &Args) -> Result<bool, String> {
 /// model's reductions, then explores the configuration to exhaustion with
 /// them and without and holds that both find the same kinds and keys.
 fn check_reduction(a: &Args) -> Result<bool, String> {
-    if let Err(breach) = contracts(a)? {
-        println!("\nRESULT FAIL (a reduction breaks its contract) {breach}");
-        return Ok(false);
+    let mut argv: Vec<String> = a.0.clone();
+    argv.retain(|x| x != "--check-reduction");
+    argv.push("--contracts".into());
+    let held = outcome(&Args(argv), None)?;
+    let bound = if held.bound_hit {
+        " (the bound: not every state)"
+    } else {
+        ""
+    };
+    match held.breach {
+        Some(breach) => {
+            println!("\nRESULT FAIL (a reduction breaks its contract) {breach}");
+            return Ok(false);
+        }
+        None => println!(
+            "\nCONTRACTS held on {} states of the unreduced space{bound}",
+            held.states
+        ),
     }
     let mut argv: Vec<String> = a.0.clone();
     argv.retain(|x| x != "--check-reduction");
@@ -304,6 +278,9 @@ fn set(name: &str) -> Option<&'static [&'static str]> {
 }
 
 const RELEASE: &[&str] = &[
+    "seats --ops 8 --max-states 30000000",
+    "seats --ops 4 --check-reduction",
+    "seats --ops 4 --no-compare --check-reduction",
     "carry --each-init --edits 1 --kills 2 --max-states 8000000",
     "carry --each-init --edits 0 --seat 1 --kills 2 --max-states 8000000",
     "carry --each-init --edits 0 --resets 1 --kills 2 --max-states 8000000",
@@ -324,10 +301,8 @@ const RELEASE: &[&str] = &[
     "bracket bring-up --edits 1 --concurrent --mut-finish-overwrites --expect LOSS",
     "bracket advance --edits 1 --concurrent --mut-no-group-rule --expect RACE",
     "bracket advance --edits 1 --moves 1 --mut-recover-ignores-moved --expect WRONG-WRITE",
-    "seats --ops 8 --max-states 30000000",
+    "seats --ops 4",
     "seats --ops 2 --no-compare --expect WRONG-WRITE",
-    "seats --ops 4 --check-reduction",
-    "seats --ops 4 --no-compare --check-reduction",
 ];
 
 const SMOKE: &[&str] = &[

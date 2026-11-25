@@ -125,7 +125,9 @@ used: every reached state is checked, so every operator action is visible.
 
 ### Checking a reduction
 
-`rwv-model <config> --check-reduction` first walks the unreduced space and
+`--unreduced` turns the declared reductions off, and
+`rwv-model <config> --check-reduction` (`--contracts` runs its first half
+alone) first walks the unreduced space and
 holds every state to both contracts: the state and its representative are
 judged alike, have the same budget and reach the same representatives; with
 one less of any count the state is judged alike and reaches nothing it does
@@ -174,8 +176,7 @@ systemd-run --user --scope -q -p MemoryMax=8G -p MemorySwapMax=0 \
 example rather than a binary target so that the repository holds one package
 with binaries, which `cargo install --git` of it needs.
 
-`--unreduced` turns the declared reductions off and `--check-reduction`
-checks them (above). `rwv-model --help` lists the models and their bounds: typed edits
+`rwv-model --help` lists the models and their bounds: typed edits
 (`--edits`), other-checkout moves (`--seat`), resets and HEAD moves
 (`--resets`), carries (`--carries`), walk-aways (`--walkaways`), kills
 (`--kills`), whether the operator acts while rwv runs (`--concurrent`), and

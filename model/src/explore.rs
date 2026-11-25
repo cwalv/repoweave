@@ -78,6 +78,9 @@ pub struct Limits {
     /// Whether the model's `canonical` and `budget` apply. Off, a run
     /// explores the unreduced space, which is how a reduction is checked.
     pub reduce: bool,
+    /// Instead of exploring, hold every state of the unreduced space to the
+    /// contracts of `canonical` and `budget` (`check_contracts`).
+    pub contracts: bool,
     pub traces_per_key: usize,
     pub stop_at: Option<&'static str>,
     /// Print every this-many-th state reached, to see where a space grows.
@@ -97,6 +100,8 @@ pub struct Outcome {
     pub pruned: usize,
     pub max_recovery: usize,
     pub frontier: usize,
+    /// The first state found breaking a reduction's contract.
+    pub breach: Option<String>,
     pub elapsed: std::time::Duration,
 }
 
@@ -117,6 +122,7 @@ impl Outcome {
         self.pruned += o.pruned;
         self.max_recovery = self.max_recovery.max(o.max_recovery);
         self.frontier = self.frontier.max(o.frontier);
+        self.breach = self.breach.or(o.breach);
         self.elapsed += o.elapsed;
         self
     }
@@ -499,6 +505,28 @@ impl<M: Model> Model for Unreduced<'_, M> {
 }
 
 pub fn explore<M: Model>(m: &M, limits: &Limits) -> Outcome {
+    if limits.contracts {
+        let t0 = std::time::Instant::now();
+        let (states, breach) = match check_contracts(m, limits.max_states) {
+            Ok(n) => (n, None),
+            Err(b) => (0, Some(b)),
+        };
+        return Outcome {
+            states,
+            distinct: states,
+            transitions: 0,
+            bound_hit: states >= limits.max_states,
+            stopped_early: breach.is_some(),
+            violations: BTreeMap::new(),
+            parity: BTreeMap::new(),
+            keys: BTreeSet::new(),
+            pruned: 0,
+            max_recovery: 0,
+            frontier: 0,
+            breach,
+            elapsed: t0.elapsed(),
+        };
+    }
     if limits.reduce {
         explore_space(m, limits)
     } else {
@@ -537,6 +565,7 @@ fn explore_space<M: Model>(m: &M, limits: &Limits) -> Outcome {
         pruned: 0,
         max_recovery: 0,
         frontier: q.len(),
+        breach: None,
         elapsed: Default::default(),
     };
     let mut shown: HashMap<(&'static str, String), usize> = HashMap::new();
@@ -804,6 +833,7 @@ mod tests {
             &Limits {
                 max_states: 1000,
                 reduce,
+                contracts: false,
                 traces_per_key: 0,
                 stop_at: None,
                 sample: None,
