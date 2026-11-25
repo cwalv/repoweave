@@ -3254,10 +3254,12 @@ impl DestroyProof {
         if guard.sole_home {
             return Ok(Err(BackupKept::SoleHome));
         }
-        if !vcs
-            .reached_by_no_branch(store, &backup.backup().tip, counted)?
-            .is_empty()
-        {
+        let redundant = vcs.listed_backups(store, counted)?.iter().any(|l| {
+            l.backup.name == backup.backup().name
+                && l.backup.tip.id() == backup.backup().tip.id()
+                && l.redundant()
+        });
+        if !redundant {
             return Ok(Err(BackupKept::NotRedundant));
         }
         Ok(Ok(Self::of_backup(store, backup, BackupGround::Redundant)))
