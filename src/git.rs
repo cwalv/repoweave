@@ -44,6 +44,7 @@ mod rwv_ref;
 mod scratch;
 mod store_view;
 mod view;
+mod whole_state;
 
 use argv::{Argv, GitArg, GitCommand, NotUtf8};
 use rwv_ref::RwvRef;

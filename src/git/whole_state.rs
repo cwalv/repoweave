@@ -1,0 +1,552 @@
+//! A checkout's whole state kept as one commit, and read back.
+//!
+//! The commit's tree is the working copy (tracked and untracked files, the
+//! ignored paths a caller forces, never other ignored ones; an
+//! assume-unchanged or skip-worktree entry as indexed, since git reads its
+//! file as unchanged). Its parents, by position: the commit the files
+//! stand on (absent before the first commit, which the message says), the next-commit record, and a carry's
+//! plan where one is given. The next-commit record's tree is the index's
+//! stage-0 entries; each of its parents is named by its message: one per
+//! conflict stage present, and one whose tree holds the intent-to-add
+//! entries, which a tree written from the index omits.
+
+#![cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "keep_edits, the set-aside, the carry and restore_backup are its callers"
+    )
+)]
+
+use super::records::FALLBACK_IDENTITY;
+use super::{scratch::copy_index, GitVcs, Scratch};
+use crate::vcs::{Backup, BackupMark, BackupSource, CommitId, ResolvedRevisionId, VcsError};
+use std::collections::BTreeSet;
+use std::path::Path;
+
+const WHOLE_STATE: &str = "rwv backup of the working copy";
+const UNBORN: &str = "unborn";
+const NEXT_COMMIT: &str = "rwv next-commit record";
+const STAGE: [&str; 3] = ["rwv stage 1", "rwv stage 2", "rwv stage 3"];
+const INTENT_TO_ADD: &str = "rwv intent-to-add";
+
+/// A whole state just kept.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Kept {
+    pub(super) commit: CommitId,
+    /// Nothing differs from HEAD: no edit, no next-commit change, no
+    /// conflict, no intent-to-add entry.
+    pub(super) clean: bool,
+}
+
+/// What a backup holds, read back. A backup that is a plain commit (a tip
+/// kept before a rewrite) holds its tree as both versions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Held {
+    pub(super) files_at: Option<CommitId>,
+    pub(super) working: String,
+    pub(super) next_commit: String,
+    pub(super) stages: [Option<String>; 3],
+    pub(super) intent_to_add: Option<String>,
+    pub(super) plan: Option<CommitId>,
+}
+
+struct Entry {
+    mode: String,
+    id: String,
+    stage: u8,
+    path: Vec<u8>,
+}
+
+fn entries(listing: &[u8]) -> Vec<Entry> {
+    listing
+        .split(|b| *b == 0)
+        .filter_map(|line| {
+            let tab = line.iter().position(|b| *b == b'\t')?;
+            let head = String::from_utf8_lossy(&line[..tab]);
+            let mut words = head.split(' ');
+            Some(Entry {
+                mode: words.next()?.to_owned(),
+                id: words.next()?.to_owned(),
+                stage: words.next()?.parse().ok()?,
+                path: line[tab + 1..].to_vec(),
+            })
+        })
+        .collect()
+}
+
+fn index_info(entries: &[&Entry]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for e in entries {
+        out.extend_from_slice(format!("{} {} 0\t", e.mode, e.id).as_bytes());
+        out.extend_from_slice(&e.path);
+        out.push(0);
+    }
+    out
+}
+
+fn commit_id(store: &Path, s: &str) -> Result<CommitId, VcsError> {
+    CommitId::parse(s).map_err(|_| VcsError::CommandFailed {
+        args: vec!["cat-file".into()],
+        repo: store.to_path_buf(),
+        stderr: format!("{s} is not a commit id"),
+    })
+}
+
+fn text(bytes: Vec<u8>) -> String {
+    String::from_utf8_lossy(&bytes).trim().to_owned()
+}
+
+fn commit_tree(
+    checkout: &Path,
+    tree: &str,
+    parents: &[String],
+    message: &str,
+) -> Result<String, VcsError> {
+    let mut args = vec!["commit-tree", tree];
+    for p in parents {
+        args.extend(["-p", p.as_str()]);
+    }
+    args.extend(["-m", message]);
+    let identity: &[(&str, &str)] = if GitVcs::has_identity(checkout)? {
+        &[]
+    } else {
+        &FALLBACK_IDENTITY
+    };
+    GitVcs::run_bytes_in(&args, checkout, &[], identity).map(text)
+}
+
+/// A tree of exactly `entries`, written through a fresh index at `index`.
+fn tree_of(checkout: &Path, index: &str, entries: &[&Entry]) -> Result<String, VcsError> {
+    let env = [("GIT_INDEX_FILE", index)];
+    GitVcs::run_bytes_in(
+        &["update-index", "-z", "--index-info"],
+        checkout,
+        &index_info(entries),
+        &env,
+    )?;
+    GitVcs::run_bytes_in(&["write-tree"], checkout, &[], &env).map(text)
+}
+
+/// A checkout's whole state as trees, before any commit holds them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Snapshot {
+    pub(super) working: String,
+    pub(super) next_commit: String,
+    pub(super) stages: [Option<String>; 3],
+    pub(super) intent_to_add: Option<String>,
+}
+
+/// Read `checkout`'s working copy and next-commit record into trees,
+/// writing nothing the checkout reads: each from its own byte copy of the
+/// index. `forced` names ignored paths to take as well.
+pub(super) fn snapshot(checkout: &Path, forced: &[String]) -> Result<Snapshot, VcsError> {
+    let scratch = Scratch::take(checkout)?;
+    let real = GitVcs::run_trimmed(
+        ["rev-parse", "--path-format=absolute", "--git-path", "index"],
+        checkout,
+    )?;
+    let io = |e: std::io::Error| VcsError::Io {
+        ctx: format!("failed to copy the index of {}", checkout.display()),
+        source: e,
+    };
+    let record = scratch.path("record-index");
+    let work = scratch.path("work-index");
+    let real = Path::new(&real);
+    if real.exists() {
+        copy_index(real, Path::new(&record)).map_err(io)?;
+        copy_index(real, Path::new(&work)).map_err(io)?;
+    }
+
+    let in_record = [("GIT_INDEX_FILE", record.as_str())];
+    let listed = entries(&GitVcs::run_bytes_in(
+        &["ls-files", "-s", "-z", "--full-name"],
+        checkout,
+        &[],
+        &in_record,
+    )?);
+    let unmerged: BTreeSet<&[u8]> = listed
+        .iter()
+        .filter(|e| e.stage > 0)
+        .map(|e| e.path.as_slice())
+        .collect();
+    if !unmerged.is_empty() {
+        let mut paths = Vec::new();
+        for p in &unmerged {
+            paths.extend_from_slice(p);
+            paths.push(0);
+        }
+        GitVcs::run_bytes_in(
+            &["update-index", "--force-remove", "-z", "--stdin"],
+            checkout,
+            &paths,
+            &in_record,
+        )?;
+    }
+    let next_commit = GitVcs::run_bytes_in(&["write-tree"], checkout, &[], &in_record).map(text)?;
+    let mut stages = [None, None, None];
+    for (n, stage) in stages.iter_mut().enumerate() {
+        let of_stage: Vec<&Entry> = listed
+            .iter()
+            .filter(|e| e.stage as usize == n + 1)
+            .collect();
+        if !of_stage.is_empty() {
+            *stage = Some(tree_of(
+                checkout,
+                &scratch.path(&format!("stage{}", n + 1)),
+                &of_stage,
+            )?);
+        }
+    }
+    let in_tree: BTreeSet<Vec<u8>> = GitVcs::run_bytes_in(
+        &["ls-tree", "-r", "-z", "--name-only", &next_commit],
+        checkout,
+        &[],
+        &[],
+    )?
+    .split(|b| *b == 0)
+    .filter(|p| !p.is_empty())
+    .map(<[u8]>::to_vec)
+    .collect();
+    let intent_to_add: Vec<&Entry> = listed
+        .iter()
+        .filter(|e| e.stage == 0 && !in_tree.contains(&e.path))
+        .collect();
+    let intent_to_add = if intent_to_add.is_empty() {
+        None
+    } else {
+        Some(tree_of(
+            checkout,
+            &scratch.path("intent-to-add"),
+            &intent_to_add,
+        )?)
+    };
+
+    let in_work = [("GIT_INDEX_FILE", work.as_str())];
+    GitVcs::run_bytes_in(&["add", "-A"], checkout, &[], &in_work)?;
+    if !forced.is_empty() {
+        let mut add = vec!["add", "-f", "--"];
+        add.extend(forced.iter().map(String::as_str));
+        GitVcs::run_bytes_in(&add, checkout, &[], &in_work)?;
+    }
+    let working = GitVcs::run_bytes_in(&["write-tree"], checkout, &[], &in_work).map(text)?;
+    Ok(Snapshot {
+        working,
+        next_commit,
+        stages,
+        intent_to_add,
+    })
+}
+
+/// `snapshot` as a commit no ref names: `files_at` is the commit the files
+/// stand on (`None` before the first commit), `extra_parent` a carry's plan.
+pub(super) fn commit(
+    checkout: &Path,
+    files_at: Option<&CommitId>,
+    snapshot: &Snapshot,
+    extra_parent: Option<&CommitId>,
+) -> Result<Kept, VcsError> {
+    let mut record_parents = Vec::new();
+    for (tree, label) in snapshot.stages.iter().zip(STAGE) {
+        if let Some(tree) = tree {
+            record_parents.push(commit_tree(checkout, tree, &[], label)?);
+        }
+    }
+    if let Some(tree) = &snapshot.intent_to_add {
+        record_parents.push(commit_tree(checkout, tree, &[], INTENT_TO_ADD)?);
+    }
+    let record = commit_tree(
+        checkout,
+        &snapshot.next_commit,
+        &record_parents,
+        NEXT_COMMIT,
+    )?;
+    let mut parents: Vec<String> = files_at.iter().map(|c| c.as_str().to_owned()).collect();
+    parents.push(record);
+    parents.extend(extra_parent.map(|p| p.as_str().to_owned()));
+    let message = match files_at {
+        Some(_) => WHOLE_STATE.to_owned(),
+        None => format!("{WHOLE_STATE}\n\n{UNBORN}"),
+    };
+    let commit = commit_tree(checkout, &snapshot.working, &parents, &message)?;
+    let base_tree = match files_at {
+        Some(c) => {
+            GitVcs::run_trimmed(["rev-parse", &format!("{}^{{tree}}", c.as_str())], checkout)?
+        }
+        None => GitVcs::run_bytes_in(&["mktree"], checkout, &[], &[]).map(text)?,
+    };
+    let clean = record_parents.is_empty()
+        && snapshot.next_commit == base_tree
+        && snapshot.working == base_tree;
+    Ok(Kept {
+        commit: commit_id(checkout, &commit)?,
+        clean,
+    })
+}
+
+/// Keep `snapshot` as a backup of `source` marked `mark`, its files standing
+/// on `files_at`, `extra_parent` a carry's plan.
+pub(super) fn keep_whole_state(
+    checkout: &Path,
+    source: &BackupSource,
+    mark: Option<BackupMark>,
+    files_at: Option<&CommitId>,
+    snapshot: &Snapshot,
+    extra_parent: Option<&CommitId>,
+) -> Result<(Backup, Kept), VcsError> {
+    let kept = commit(checkout, files_at, snapshot, extra_parent)?;
+    let tip = ResolvedRevisionId::from(kept.commit.clone());
+    let backup = GitVcs::write_backup_ref(checkout, source, &tip, mark)?;
+    Ok((backup, kept))
+}
+
+/// Snapshot `checkout` now and keep it: the caller holds the checkout.
+pub(super) fn keep_whole_state_now(
+    checkout: &Path,
+    source: &BackupSource,
+    mark: Option<BackupMark>,
+    files_at: Option<&CommitId>,
+    forced: &[String],
+) -> Result<(Backup, Kept), VcsError> {
+    let now = snapshot(checkout, forced)?;
+    keep_whole_state(checkout, source, mark, files_at, &now, None)
+}
+
+struct RawCommit {
+    tree: String,
+    parents: Vec<String>,
+    message: String,
+}
+
+fn raw(store: &Path, id: &str) -> Result<RawCommit, VcsError> {
+    let body = GitVcs::run(["cat-file", "commit", id], store)?;
+    let (header, message) = body.split_once("\n\n").unwrap_or((&body, ""));
+    let mut tree = String::new();
+    let mut parents = Vec::new();
+    for line in header.lines() {
+        if let Some(t) = line.strip_prefix("tree ") {
+            tree = t.to_owned();
+        } else if let Some(p) = line.strip_prefix("parent ") {
+            parents.push(p.to_owned());
+        }
+    }
+    Ok(RawCommit {
+        tree,
+        parents,
+        message: message.trim_end().to_owned(),
+    })
+}
+
+/// What the backup at `commit` holds.
+pub(super) fn read(store: &Path, commit: &CommitId) -> Result<Held, VcsError> {
+    let k = raw(store, commit.as_str())?;
+    let mut lines = k.message.lines();
+    if lines.next() != Some(WHOLE_STATE) {
+        return Ok(Held {
+            files_at: k.parents.first().map(|p| commit_id(store, p)).transpose()?,
+            working: k.tree.clone(),
+            next_commit: k.tree,
+            stages: [None, None, None],
+            intent_to_add: None,
+            plan: None,
+        });
+    }
+    let unborn = k.message.lines().any(|l| l == UNBORN);
+    let mut parents = k.parents.into_iter();
+    let files_at = if unborn { None } else { parents.next() };
+    let record_id = parents.next().ok_or_else(|| VcsError::CommandFailed {
+        args: vec![
+            "cat-file".into(),
+            "commit".into(),
+            commit.as_str().to_owned(),
+        ],
+        repo: store.to_path_buf(),
+        stderr: "a whole-state backup names no next-commit record".into(),
+    })?;
+    let plan = parents.next().map(|p| commit_id(store, &p)).transpose()?;
+    let record = raw(store, &record_id)?;
+    let mut stages = [None, None, None];
+    let mut intent_to_add = None;
+    for p in &record.parents {
+        let part = raw(store, p)?;
+        if let Some(n) = STAGE.iter().position(|s| *s == part.message) {
+            stages[n] = Some(part.tree);
+        } else if part.message == INTENT_TO_ADD {
+            intent_to_add = Some(part.tree);
+        }
+    }
+    Ok(Held {
+        files_at: files_at.map(|p| commit_id(store, &p)).transpose()?,
+        working: k.tree,
+        next_commit: record.tree,
+        stages,
+        intent_to_add,
+        plan,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let out = super::super::git_command_in_test()
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    }
+
+    fn repo() -> tempfile::TempDir {
+        let d = tempfile::tempdir().unwrap();
+        git(d.path(), &["init", "-q", "-b", "main"]);
+        std::fs::write(d.path().join("a"), "a\n").unwrap();
+        std::fs::write(d.path().join("b"), "b\n").unwrap();
+        git(d.path(), &["add", "."]);
+        git(d.path(), &["commit", "-q", "-m", "base"]);
+        d
+    }
+
+    fn keep(p: &Path, plan: Option<&CommitId>) -> Kept {
+        let head = GitVcs::ref_tip(p, "HEAD").unwrap().map(|h| h.id().clone());
+        commit(p, head.as_ref(), &snapshot(p, &[]).unwrap(), plan).unwrap()
+    }
+
+    fn blob(dir: &Path, tree: &str, path: &str) -> String {
+        git(dir, &["cat-file", "-p", &format!("{tree}:{path}")])
+    }
+
+    #[test]
+    fn the_working_and_next_commit_versions_read_back_apart() {
+        let d = repo();
+        let p = d.path();
+        std::fs::write(p.join("a"), "staged\n").unwrap();
+        git(p, &["add", "a"]);
+        std::fs::write(p.join("a"), "working\n").unwrap();
+        std::fs::write(p.join("new"), "untracked\n").unwrap();
+        let kept = keep(p, None);
+        assert!(!kept.clean);
+        let held = read(p, &kept.commit).unwrap();
+        assert_eq!(blob(p, &held.working, "a"), "working");
+        assert_eq!(blob(p, &held.next_commit, "a"), "staged");
+        assert_eq!(blob(p, &held.working, "new"), "untracked");
+        assert_eq!(
+            held.files_at.unwrap().as_str(),
+            git(p, &["rev-parse", "HEAD"])
+        );
+        assert_eq!(
+            git(p, &["status", "--porcelain"]),
+            "MM a\n?? new".to_owned()
+        );
+    }
+
+    #[test]
+    fn a_record_staged_as_head_is_told_from_one_staged_as_the_file() {
+        let d = repo();
+        let p = d.path();
+        std::fs::write(p.join("a"), "edit\n").unwrap();
+        let unstaged = read(p, &keep(p, None).commit).unwrap();
+        git(p, &["add", "a"]);
+        let staged = read(p, &keep(p, None).commit).unwrap();
+        assert_eq!(blob(p, &unstaged.next_commit, "a"), "a");
+        assert_eq!(blob(p, &staged.next_commit, "a"), "edit");
+        assert_eq!(unstaged.working, staged.working);
+    }
+
+    #[test]
+    fn conflict_stages_and_intent_to_add_entries_are_kept() {
+        let d = repo();
+        let p = d.path();
+        git(p, &["checkout", "-q", "-b", "side"]);
+        std::fs::write(p.join("a"), "side\n").unwrap();
+        git(p, &["commit", "-qam", "side"]);
+        git(p, &["checkout", "-q", "main"]);
+        std::fs::write(p.join("a"), "main\n").unwrap();
+        git(p, &["commit", "-qam", "main"]);
+        let _ = super::super::git_command_in_test()
+            .args(["merge", "-q", "side"])
+            .current_dir(p)
+            .output()
+            .unwrap();
+        std::fs::write(p.join("ita"), "later\n").unwrap();
+        git(p, &["add", "-N", "ita"]);
+        let held = read(p, &keep(p, None).commit).unwrap();
+        assert_eq!(blob(p, held.stages[1].as_ref().unwrap(), "a"), "main");
+        assert_eq!(blob(p, held.stages[2].as_ref().unwrap(), "a"), "side");
+        assert_eq!(blob(p, held.stages[0].as_ref().unwrap(), "a"), "a");
+        assert!(git(p, &["ls-tree", "--name-only", &held.next_commit])
+            .lines()
+            .all(|l| l != "a" && l != "ita"));
+        assert_eq!(
+            git(
+                p,
+                &[
+                    "ls-tree",
+                    "--name-only",
+                    held.intent_to_add.as_ref().unwrap()
+                ]
+            ),
+            "ita"
+        );
+        assert_eq!(blob(p, &held.working, "ita"), "later");
+    }
+
+    #[test]
+    fn a_clean_checkout_keeps_a_clean_state() {
+        let d = repo();
+        assert!(keep(d.path(), None).clean);
+    }
+
+    #[test]
+    fn an_unborn_head_is_said_and_no_parent_stands_for_it() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path();
+        git(p, &["init", "-q"]);
+        std::fs::write(p.join("a"), "a\n").unwrap();
+        git(p, &["add", "a"]);
+        let kept = keep(p, None);
+        assert!(!kept.clean);
+        let held = read(p, &kept.commit).unwrap();
+        assert_eq!(held.files_at, None);
+        assert_eq!(blob(p, &held.next_commit, "a"), "a");
+    }
+
+    #[test]
+    fn a_plain_commit_backup_holds_its_tree_as_both_versions() {
+        let d = repo();
+        let p = d.path();
+        let head = CommitId::parse(&git(p, &["rev-parse", "HEAD"])).unwrap();
+        let held = read(p, &head).unwrap();
+        assert_eq!(held.working, held.next_commit);
+        assert_eq!(held.files_at, None);
+    }
+
+    #[test]
+    fn a_kept_whole_state_is_a_listed_backup_of_its_source() {
+        let d = repo();
+        let p = d.path();
+        std::fs::write(p.join("a"), "edit\n").unwrap();
+        let source = BackupSource::Branch(crate::vcs::RawRefName::new("main"));
+        let (backup, kept) = keep_whole_state_now(p, &source, None, None, &[]).unwrap();
+        assert_eq!(backup.tip.id(), &kept.commit);
+        assert_eq!(
+            git(
+                p,
+                &["rev-parse", &format!("refs/rwv/backup/{}", backup.name)]
+            ),
+            kept.commit.as_str()
+        );
+    }
+
+    #[test]
+    fn a_plan_is_the_third_parent() {
+        let d = repo();
+        let p = d.path();
+        std::fs::write(p.join("a"), "edit\n").unwrap();
+        let plan = CommitId::parse(&git(p, &["commit-tree", "HEAD^{tree}", "-m", "plan"])).unwrap();
+        let held = read(p, &keep(p, Some(&plan)).commit).unwrap();
+        assert_eq!(held.plan, Some(plan));
+    }
+}
