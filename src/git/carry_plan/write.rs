@@ -1431,6 +1431,7 @@ pub(in crate::git) fn report(
     let mut out = Vec::new();
     for done in carries {
         let plan = read_plan(checkout, &commit(&done.plan)?)?;
+        let base = tree_listing(checkout, plan.from.as_str())?;
         let mut conflicts = Vec::new();
         let mut kept = Vec::new();
         for p in &plan.paths {
@@ -1462,7 +1463,8 @@ pub(in crate::git) fn report(
                     (Version::Working, &p.before_file),
                 ] {
                     let Some(before) = before else { continue };
-                    if stage3 != Some(before) && file.as_ref() != Some(before) {
+                    let typed = base.get(&p.path) != Some(before);
+                    if typed && stage3 != Some(before) && file.as_ref() != Some(before) {
                         kept.push(Kept {
                             path: p.path.clone(),
                             version,
