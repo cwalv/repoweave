@@ -915,7 +915,6 @@ impl Carrier<'_> {
     fn hold(&self, carry: &Carry, entry: &str) -> anyhow::Result<String> {
         for carrying in take_in(self.workspace)?
             .carries()
-            .into_iter()
             .filter(|c| c.branch == carry.dependent.as_str())
         {
             crate::op_state::journal_carrying(

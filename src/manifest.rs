@@ -724,7 +724,7 @@ impl VcsType {
                  its `type` in the project's rwv.toml",
                 dir.display(),
                 many.iter()
-                    .map(|vcs_type| crate::wire_token::wire_token(vcs_type))
+                    .map(crate::wire_token::wire_token)
                     .collect::<Vec<_>>()
                     .join(" and ")
             )),

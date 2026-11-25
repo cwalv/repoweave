@@ -5418,6 +5418,7 @@ fn rejudge_entries(
 /// gone where the plan does not create it and no remote holds it at that
 /// tip to take it from. A branch moved as a ref is read through any checkout
 /// of its store, `T`'s workspace or the source.
+#[allow(clippy::too_many_arguments)]
 fn target_moved(
     project: &ProjectName,
     target_workspace: Option<&Path>,
