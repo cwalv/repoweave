@@ -76,7 +76,66 @@ A violation prints the shortest trace from an initial state, and for
   before the VCS write.
 - `explore.rs`: the explorer. States are kept as 64-bit fingerprints: two
   states that hash alike merge, so a run can miss a state but never reports
-  one that does not exist.
+  one that does not exist (at 10^8 states the chance of any merge is about
+  3 in 10^4). It applies the reductions an explorer declares (below), keeps
+  the visited set in one flat open-addressed table (8 bytes a slot, 12 with
+  budgets), and offers explorers `RecoveryCache`, a memo of advised-recovery
+  lengths in fixed memory (2^22 slots, 40 MB) that can forget a length and
+  never returns a wrong one, and `Renaming`, which numbers typed-version
+  tokens by first appearance.
+
+## Reductions
+
+An explorer may declare two reductions on its `Model`; both default to none.
+
+- `canonical(&mut S)` rewrites a state to the representative of its class.
+  The engine stores, checks and expands only representatives, and replays a
+  trace through them. Sound where a state and its representative are judged
+  alike (the same violation kinds, the same advised-recovery verdict) and
+  their successors' representatives pair off: a bisimulation, so every kind
+  reachable from one is reachable from the other.
+- `budget(&S) -> [u8; 8]` and `set_budget` name the counts of actions a
+  state may still take: kills, typed edits, other-checkout moves, hand
+  commands. The visited set is keyed without them, and a state arriving
+  with a budget that an earlier arrival of the same key covers (at least as
+  much of every count) is not expanded again; one that is not covered is
+  expanded again, unchecked, since its verdict is the earlier one's. Sound
+  where a count never grows, every transition a count enables is also
+  enabled with a larger one and keeps its surplus, nothing but that gating
+  (and `pruned`, cutting a transition that overspends) reads the counts, and
+  the verdicts do not depend on them: then every path from the smaller
+  budget is a path from the larger, and every kind it reaches is reached.
+
+The reductions in use:
+
+| Explorer | `budget` | `canonical` |
+|---|---|---|
+| `seats` | operator moves left | the two seats swapped into fingerprint order, the hold's index with them: the seats run one program |
+| `integrate` | kills, hand commands, moves | typed-version tokens renamed by first appearance; `kept` trimmed to tokens still owed (it is read only to decide whether an owed token is lost) |
+| `carry`, `bracket`, `restore`, `checkouts` | kills, edits, moves, resets, carries, walk-aways as the explorer has them | the same token renaming and trimming over every content the state holds |
+
+Token renaming is sound because tokens are compared only for equality and
+membership: renaming is a bijection over the whole state, so every merge,
+compare and loss check reads the same. It also removes any bound that reads
+a token's number (such a bound breaks the contract); the renamed space stays
+finite, since a token no content names is gone. Symmetry of repos, picks or
+paths is not declared: `integrate` and the carry walk them in index order,
+so permuting them is not a bisimulation. Partial-order reduction is not
+used: every reached state is checked, so every operator action is visible.
+
+### Checking a reduction
+
+`rwv-model <config> --check-reduction` first walks the unreduced space and
+holds every state to both contracts: the state and its representative are
+judged alike, have the same budget and reach the same representatives; with
+one less of any count the state is judged alike and reaches nothing it does
+not reach with at least as much. Then it explores the configuration to
+exhaustion with the reductions and without (`--unreduced`) and holds that
+both find the same violation kinds and keys. The first part is the strong
+one: a seats symmetry that forgot to remap the hold kept the same kinds and
+keys and broke the successor contract. Run it on every mutant of an
+explorer whose reductions change; the release set holds one line per
+explorer.
 
 ## The link to the code
 
@@ -115,7 +174,8 @@ systemd-run --user --scope -q -p MemoryMax=8G -p MemorySwapMax=0 \
 example rather than a binary target so that the repository holds one package
 with binaries, which `cargo install --git` of it needs.
 
-`rwv-model --help` lists the models and their bounds: typed edits
+`--unreduced` turns the declared reductions off and `--check-reduction`
+checks them (above). `rwv-model --help` lists the models and their bounds: typed edits
 (`--edits`), other-checkout moves (`--seat`), resets and HEAD moves
 (`--resets`), carries (`--carries`), walk-aways (`--walkaways`), kills
 (`--kills`), whether the operator acts while rwv runs (`--concurrent`), and
