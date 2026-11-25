@@ -657,11 +657,9 @@ fn a_held_index_lock_refuses() {
     assert_eq!(fx.refusal(), Refusal::Locked);
 }
 
-#[test]
-fn a_nested_repository_whose_own_head_moved_is_not_an_edit() {
-    let fx = fixture(BASE);
-    let commit = git(&fx.primary, &["rev-parse", "HEAD"]);
-    let info = format!("160000,{commit},sub");
+/// A commit on B's tip recording `sub` as a nested repository at `at`.
+fn commit_gitlink(fx: &Fx, at: &str) -> String {
+    let info = format!("160000,{at},sub");
     let index = fx._tmp.path().join("sub-index");
     let env = [("GIT_INDEX_FILE", index.to_str().unwrap())];
     git_env(&fx.primary, &["read-tree", "B"], &env, None);
@@ -672,7 +670,17 @@ fn a_nested_repository_whose_own_head_moved_is_not_an_edit() {
         None,
     );
     let tree = git_env(&fx.primary, &["write-tree"], &env, None);
-    let with_sub = git(&fx.primary, &["commit-tree", &tree, "-p", "B", "-m", "sub"]);
+    let made = git(&fx.primary, &["commit-tree", &tree, "-p", "B", "-m", "sub"]);
+    let old = git(&fx.primary, &["rev-parse", "B"]);
+    git(&fx.primary, &["update-ref", "refs/heads/B", &made, &old]);
+    made
+}
+
+#[test]
+fn a_nested_repository_whose_own_head_moved_is_not_an_edit() {
+    let fx = fixture(BASE);
+    let recorded = git(&fx.primary, &["rev-parse", "HEAD"]);
+    let with_sub = commit_gitlink(&fx, &recorded);
     git(&fx.c, &["reset", "-q", "--hard", &with_sub]);
     let fx = Fx {
         o: CommitId::parse(&with_sub).unwrap(),
@@ -686,11 +694,21 @@ fn a_nested_repository_whose_own_head_moved_is_not_an_edit() {
     write(&sub, "s", "s\n");
     git(&sub, &["add", "s"]);
     git(&sub, &["commit", "-qm", "own head"]);
-    fx.move_branch(&[MOVED]);
+    let bumped = with_sub.clone();
+    commit_gitlink(&fx, &bumped);
 
     let planned = fx.plan();
 
-    assert!(!is_planned(&planned, "sub"), "{:?}", planned.plan.paths);
+    let sub = path(&planned, "sub");
+    assert_eq!(sub.conflict, None, "{sub:?}");
+    assert!(!sub.has_file);
+    assert_eq!(
+        sub.index_target,
+        IndexTarget::Merged(Entry {
+            mode: GITLINK.to_owned(),
+            oid: bumped,
+        })
+    );
 }
 
 #[test]
