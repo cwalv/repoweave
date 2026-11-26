@@ -34,7 +34,7 @@ fn weave() -> (Weave, String) {
     for repo in ["lib", "app"] {
         common::init_bare_repo_with_commit(&root.join("remotes").join(format!("{repo}.git")));
     }
-    run(&primary, &["init", "demo"]);
+    run(&primary, &["init", "demo", "--history", "linear"]);
     let (_, lib_add) = run(
         &primary,
         &[
