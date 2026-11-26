@@ -9381,6 +9381,52 @@ fn project_to_abort(dir: &Path, name: ProjectName, key: &SavepointKey) -> anyhow
     })
 }
 
+/// Put back the relock an operation wrote into `project_dir`'s rwv.lock and
+/// had not committed: the file and its next-commit version both return to
+/// what HEAD holds, ahead of the restore to the savepoint under `key`. The
+/// relock stages exactly the file it writes, so a file that differs from
+/// its next-commit version, or does not parse, holds something else: the
+/// whole state is kept first as a backup, whose name is returned.
+fn put_back_uncommitted_relock(
+    project_dir: &Path,
+    key: &crate::op_state::SavepointKey,
+) -> anyhow::Result<Option<String>> {
+    let vcs = project_vcs();
+    let vcs = vcs.as_ref();
+    if vcs.store_view(project_dir)?.saved_tip(key).is_none() {
+        return Ok(None);
+    }
+    let head = crate::vcs::head_commit(vcs, project_dir)?;
+    let view = crate::vcs::read_view(vcs, project_dir)?;
+    if !view.edits.iter().any(|e| e.path == LockFile::FILE_NAME) {
+        return Ok(None);
+    }
+    let committed = vcs
+        .open_store(project_dir)?
+        .history()
+        .text(head.id(), LockFile::FILE_NAME)?
+        .unwrap_or_default();
+    let file = LockFile::path_in(project_dir)
+        .read_to_string()
+        .unwrap_or_default();
+    let staged = vcs
+        .staged_file(project_dir, LockFile::FILE_NAME)?
+        .unwrap_or_default();
+    let mut kept = None;
+    if file != staged || LockFile::from_json_str(&file).is_err() {
+        kept = vcs
+            .backup_edits(project_dir)?
+            .map(|witness| witness.backup().name.to_string());
+    }
+    vcs.stage_content(
+        project_dir,
+        Path::new(LockFile::FILE_NAME),
+        committed.as_bytes(),
+    )?;
+    LockFile::path_in(project_dir).publish(committed.as_bytes())?;
+    Ok(kept.or(Some(String::new())).filter(|name| !name.is_empty()))
+}
+
 fn abort_op(
     ctx: &WorkspaceContext,
     leave_target: bool,
@@ -9482,6 +9528,21 @@ fn abort_op(
     }
     for dir in checkouts.iter().filter(|dir| dir.exists()) {
         crate::vcs::finish_interrupted_of(dir, &op_id)?;
+    }
+    if record.phase == op_state::OpPhase::Relock {
+        if record.take_in.is_some() {
+            let sides = std::iter::once(workspace).chain(other_workspace.as_ref());
+            for side in sides {
+                let key = AbortSide::of(side, &header).savepoint_key(&op_id);
+                let dir = project_dir(side.as_path(), &op_project_name);
+                if let Some(kept) = put_back_uncommitted_relock(&dir, &key)? {
+                    outln!(
+                        "  (project): the relock it had written and not committed is put \
+                         back; what rwv.lock held besides is kept as backup {kept}"
+                    );
+                }
+            }
+        }
     }
     let stores = MemberStores {
         workspaces: [

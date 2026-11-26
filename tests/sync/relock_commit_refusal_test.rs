@@ -187,3 +187,48 @@ fn abort_after_a_refused_phase3_relock_leaves_no_staged_lock() {
         "abort must not leave rwv.lock staged"
     );
 }
+
+/// A landing killed after its relock is written and before it is committed,
+/// then an edit to rwv.lock made by hand: abort puts the relock back and
+/// keeps the hand edit in the backup it names, so no version is lost.
+#[test]
+fn an_edit_to_an_uncommitted_relock_is_kept_in_the_backup_abort_names() {
+    let weave = weave();
+    let s1 = weave.seat("s1");
+    let lib = common::under(&weave.root, LIB);
+    common::git_in(&lib, &["branch", "dev"]);
+    common::git_in(&lib, &["switch", "-q", "dev"]);
+    commit_file(&lib, "dev.txt");
+    common::git_in(&lib, &["switch", "-q", "main"]);
+    succeed(&s1, &["member", "set-branch", LIB, "dev"]);
+    let project = project_dir(&s1);
+    let committed = std::fs::read_to_string(project.join("rwv.lock")).unwrap();
+    let pause = s1.parent().unwrap().join("pause-commit-marked");
+    let mut land = common::rwv_std();
+    land.args(["land", "--history", "linear", "--allow-member-change", LIB])
+        .current_dir(&s1);
+    common::pause::Paused::spawn(land, "commit-marked", &pause)
+        .expect("the landing reaches its relock commit")
+        .kill();
+    let edited = format!("{}\n", committed.trim_end()).replace('{', "{ ");
+    std::fs::write(project.join("rwv.lock"), &edited).unwrap();
+
+    let said = succeed(&s1, &["abort"]);
+
+    assert!(said.contains("kept as backup"), "{said}");
+    let backup = said
+        .split("kept as backup ")
+        .nth(1)
+        .and_then(|rest| rest.split_whitespace().next())
+        .expect("the backup is named");
+    let kept = common::git_in(
+        &project,
+        &["show", &format!("refs/rwv/backup/{backup}:rwv.lock")],
+    );
+    assert_eq!(kept, edited.trim_end(), "the hand edit is in the backup");
+    assert_eq!(
+        common::git_in(&project, &["diff", "--cached", "--name-only"]),
+        "",
+        "the relock is not left staged"
+    );
+}
