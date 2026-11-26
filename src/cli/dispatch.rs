@@ -2277,7 +2277,7 @@ mod tests {
         ("prime", &["prime"], false),
         ("resolve", &["resolve"], false),
         ("clone", &["clone", "u"], false),
-        ("init", &["init", "p"], false),
+        ("init", &["init", "p", "--history", "linear"], false),
         ("member add", &["member", "add", "u"], true),
         ("member remove", &["member", "remove", "p"], true),
         (
