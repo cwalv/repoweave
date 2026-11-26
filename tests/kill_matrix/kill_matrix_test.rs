@@ -2121,6 +2121,13 @@ pub(super) const POINTS: &[Row] = &[
         elsewhere: "only a landing composes its source before advancing the target.",
     },
     Row {
+        point: "doctor-repairs-begun",
+        cells: &[],
+        same_as: &[],
+        timing_dependent: false,
+        elsewhere: "reached only by `rwv doctor --fix`, which records no operation: there is nothing to continue or abort. tests/doctor/repair_target_changed_test.rs holds it there while a workweave's marker vanishes.",
+    },
+    Row {
         point: "doctor-savepoints-listed",
         cells: &[("doctor_merge_edited_drift", Start), ("doctor_set_aside_edited_drift", Start)],
         same_as: &[],
