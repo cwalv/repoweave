@@ -281,3 +281,91 @@ fn an_alignment_killed_once_it_advanced_a_member_is_finished_by_the_next() {
 fn an_alignment_killed_once_it_marked_an_advance_is_finished_by_the_next() {
     an_update_killed_at("advance-marked");
 }
+
+/// The fixture again as a primary weave, with a workweave whose `lib` and
+/// project checkouts are worktrees of the primary's on `ww/project`, and
+/// `lib` committed there once: the primary and its workweave.
+fn with_a_workweave() -> (Fixture, PathBuf) {
+    let f = fixture();
+    common::git_in(&f.lib, &["reset", "-q", "--hard", &f.two]);
+    let ww = f.weave.parent().unwrap().join("ww");
+    std::fs::create_dir_all(ww.join("projects")).unwrap();
+    let ww_lib = common::under(&ww, LIB);
+    std::fs::create_dir_all(ww_lib.parent().unwrap()).unwrap();
+    common::git_in(
+        &f.lib,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            ww_lib.to_str().unwrap(),
+            "-b",
+            "ww/project",
+        ],
+    );
+    let ww_project = ww.join("projects").join(PROJECT);
+    common::git_in(
+        &f.project,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            ww_project.to_str().unwrap(),
+            "-b",
+            "ww/project",
+        ],
+    );
+    common::record_feature(&f.project, "ww/project", "main");
+    std::fs::write(ww.join(".rwv-active"), format!("{PROJECT}\n")).unwrap();
+    commit_file(&ww_lib, "feature.txt", "feature\n", "feature");
+    (f, ww)
+}
+
+/// A landing meeting a switch an alignment outside any operation left cut
+/// short in the checkout it lands into refuses there, naming the verb that
+/// finishes it, and never finishes it: the marker stands and the branch
+/// has not moved.
+#[test]
+fn a_landing_meeting_a_keyless_interrupted_switch_refuses_and_leaves_it() {
+    let (f, ww) = with_a_workweave();
+    common::git_in(&f.lib, &["checkout", "-q", "--detach", &f.two]);
+    f.killed_at(&["update"], "switch-moved");
+    let main_before = common::git_in(&f.lib, &["rev-parse", "main"]);
+
+    let out = common::cli::run(&["land"], &ww);
+
+    let said = refused(&out);
+    assert!(said.contains("rwv switch"), "{said}");
+    assert!(marked(&f.lib), "{said}");
+    assert_eq!(
+        common::git_in(&f.lib, &["rev-parse", "main"]),
+        main_before,
+        "{said}"
+    );
+}
+
+/// An operation meeting a switch an alignment outside any operation left
+/// cut short in a member it aligns never finishes it, though its own
+/// alignment finds that member where it puts it: the marker stands, and the
+/// member is where the kill left it.
+#[test]
+fn a_cherry_pick_aligning_a_keyless_interrupted_switch_never_finishes_it() {
+    let (f, ww) = with_a_workweave();
+    let ww_lib = common::under(&ww, LIB);
+    let tip = head(&ww_lib);
+    common::git_in(&ww_lib, &["checkout", "-q", "--detach", &tip]);
+    let mut update = common::rwv_std();
+    update.args(["update"]).current_dir(&ww);
+    common::pause::Paused::spawn(update, "switch-moved", &f.scratch.join("pause-update"))
+        .unwrap_or_else(|e| panic!("rwv update reaches switch-moved: {e}"))
+        .kill();
+    assert!(marked(&ww_lib));
+    let notes = commit_file(&f.project, "NOTES.md", "notes\n", "notes");
+
+    let out = common::cli::run(&["cherry-pick", &notes], &ww);
+
+    let said = common::cli::describe(&out);
+    assert!(marked(&ww_lib), "{said}");
+    assert_eq!(branch(&ww_lib).as_deref(), Some("ww/project"), "{said}");
+    assert_eq!(head(&ww_lib), tip, "{said}");
+}
