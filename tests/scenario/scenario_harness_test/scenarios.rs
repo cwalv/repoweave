@@ -12089,7 +12089,9 @@ fn stable_holding_docs_detached() -> Vec<Step> {
         Step::git(&ww("st"), Repo::Docs, &["symbolic-ref", "-q", "HEAD"]).expect(Exit::Code(1)),
         Step::rwv(&ww("st"), &["status"])
             .expect(Exit::Succeeds)
-            .claim(Claim::OutputLacks("checkout: main is checked out in"))
+            .claim(Claim::OutputLacks(
+                "checkout: stays at its pin on no branch, as main is checked out in",
+            ))
             .claim(Claim::OutputLacks("alignment aligned")),
         Step::rwv(
             &a(),

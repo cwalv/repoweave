@@ -2183,7 +2183,7 @@ fn cell_continue_after_the_target_moved_refuses_and_abort_ends_it() {
     let out = common::cli::run(&["land", "--continue"], &ww.root);
     let stderr = common::cli::refused(&out, State::TargetMovedMidOperation);
     assert!(
-        !stderr.contains("land: composing"),
+        !stderr.contains("rwv land: composing"),
         "the resume refuses before it composes anything: {stderr}"
     );
     assert!(

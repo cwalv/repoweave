@@ -1322,7 +1322,7 @@ fn nested_workweave_delete_after_landing_in_the_parent_deletes_the_branches() {
 // ===========================================================================
 // The completion claim is terminal-only
 //
-// "land complete" is an OP-scope claim. Under `--retire` the op is not
+// "rwv land: done:" is an OP-scope claim. Under `--retire` the op is not
 // complete when advance-target returns: retire is still scheduled, its
 // merged- and dirty-checks can refuse, and cleanup has not run. These two
 // tests pin the outcome on both sides — a refused retire has emitted no
@@ -1375,7 +1375,7 @@ fn a_retire_that_refuses_leaves_no_completion_claim_behind() {
         "the refused retire must leave the workweave standing"
     );
     assert!(
-        !stderr.contains("land complete"),
+        !stderr.contains("rwv land: done:"),
         "an op that refused has not completed and must claim nothing of the sort; got \
          stderr:\n{stderr}"
     );
@@ -1397,7 +1397,7 @@ fn a_completed_retire_makes_its_completion_claim_once_after_the_last_phase() {
 
     assert!(!child_ww.exists(), "the op must have retired the workweave");
     assert_eq!(
-        stderr.matches("land complete").count(),
+        stderr.matches("rwv land: done:").count(),
         1,
         "a completed op claims completion exactly once; got stderr:\n{stderr}"
     );
@@ -1405,7 +1405,7 @@ fn a_completed_retire_makes_its_completion_claim_once_after_the_last_phase() {
     let retired_at = stderr
         .find("retired workweave")
         .unwrap_or_else(|| panic!("retire must announce its own outcome; got stderr:\n{stderr}"));
-    let complete_at = stderr.find("land complete").expect("claim counted above");
+    let complete_at = stderr.find("rwv land: done:").expect("claim counted above");
     assert!(
         retired_at < complete_at,
         "the completion claim must follow the last phase's own outcome, not \

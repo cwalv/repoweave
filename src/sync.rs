@@ -1125,7 +1125,7 @@ fn emit_landing_report(handler: &dyn OutputHandler, report: &op_state::LandingRe
             op_state::LandingReport::HistoryPinAbsent { repo, lock, pin } => {
                 if let RepoKey::Member(path) = repo {
                     eprintln!(
-                        "land: {}",
+                        "rwv land: {}",
                         crate::lineage::absent_line(
                             path,
                             lock,
@@ -1141,7 +1141,7 @@ fn emit_landing_report(handler: &dyn OutputHandler, report: &op_state::LandingRe
                 commits,
             } => {
                 eprintln!(
-                    "land: {repo}: the branch it lands on holds {} commit(s) beyond '{target}''s \
+                    "rwv land: {repo}: the branch it lands on holds {} commit(s) beyond '{target}''s \
                      pin, which the landing pins into '{target}': {}",
                     commits.len(),
                     commits
@@ -1335,7 +1335,11 @@ impl fmt::Display for RepoSyncOutcome {
                 source_position,
             } => write!(
                 f,
+<<<<<<< HEAD
                 "nothing to replay: the checkout is {shape}; {source}",
+=======
+                "already holds what it would replay: the checkout is {shape}; {source}",
+>>>>>>> 507818b31 (A landing reads as one run: one prefix, one completion line, an already-ahead member and a member left at its pin stated as facts)
                 shape = Containment::Ahead(*commits_ahead).plainly(baseline.label()),
                 source = source_position_phrase(*source_position, *baseline),
             ),
@@ -3660,7 +3664,7 @@ fn drive(ctx: &OpContext<'_>) -> anyhow::Result<()> {
                 cleanup(ctx)?;
                 if source_aligns(ctx) {
                     crate::test_pause::point("aligning-source");
-                    align_after_landing(ctx, &ctx.cwd_ctx, true);
+                    align_after_landing(ctx, &ctx.cwd_ctx);
                 }
                 ctx.handler.record_complete();
                 announce_completion(ctx);
@@ -3795,7 +3799,7 @@ fn announce_completion(ctx: &OpContext<'_>) {
         | op_state::OpVerb::CherryPick => {}
         op_state::OpVerb::Land => {
             eprintln!(
-                "land complete: {} fast-forwarded to this workspace's tip",
+                "rwv land: done: {} fast-forwarded to this workspace's tip",
                 target_name(ctx)
             );
             if !ctx.retire {
@@ -6373,7 +6377,7 @@ fn run_replay(ctx: &OpContext<'_>) -> anyhow::Result<()> {
 
     if emit_text {
         eprintln!(
-            "land: composing this workspace onto {}{}...",
+            "rwv land: composing this workspace onto {}{}...",
             target_name(ctx),
             ctx.dest_workspace_dir
                 .as_deref()
@@ -7483,12 +7487,12 @@ fn run_advance_target(ctx: &OpContext<'_>) -> anyhow::Result<()> {
     if emit_text {
         match &ctx.dest_workspace_dir {
             Some(dest) => eprintln!(
-                "land: fast-forwarding {} and its receiving branches in {}...",
+                "rwv land: fast-forwarding {} and its receiving branches in {}...",
                 target_name(ctx),
                 dest.display()
             ),
             None => eprintln!(
-                "land: moving {} and its receiving branches as refs...",
+                "rwv land: moving {} and its receiving branches as refs...",
                 target_name(ctx)
             ),
         }
@@ -7825,7 +7829,7 @@ fn run_advance_target(ctx: &OpContext<'_>) -> anyhow::Result<()> {
 
         crate::test_pause::point("aligning-target");
         let aligning = journal_alignment(ctx, dest_workspace_dir, dest_project_dir)?;
-        align_after_landing(ctx, target_ctx, !source_aligns(ctx));
+        align_after_landing(ctx, target_ctx);
         unjournal_unmoved(ctx, dest_workspace_dir, &aligning)?;
     }
     if ctx.switches_primary.is_some() {
@@ -8532,13 +8536,13 @@ fn source_aligns(ctx: &OpContext<'_>) -> bool {
 /// was is reported and fails nothing: a refusal with the choices it judged,
 /// anything else with the `rwv update` that finishes it, naming the project,
 /// since that workspace may present another.
-fn align_after_landing(op: &OpContext<'_>, ctx: &WorkspaceContext, closes_the_run: bool) {
+fn align_after_landing(op: &OpContext<'_>, ctx: &WorkspaceContext) {
     let output = if op.handler.emit_text() {
         OutputMode::Text
     } else {
         OutputMode::Json
     };
-    let run = crate::update::align_after_landing(ctx, op.jobs, output, closes_the_run);
+    let run = crate::update::align_after_landing(ctx, op.jobs, output);
     let left = match run {
         Ok(run) => {
             for placement in run.envelope.placements {
@@ -8558,7 +8562,7 @@ fn align_after_landing(op: &OpContext<'_>, ctx: &WorkspaceContext, closes_the_ru
             String::new()
         };
         eprintln!(
-            "land: {} did not finish aligning{finish}:\n{e:#}",
+            "rwv land: {} did not finish aligning{finish}:\n{e:#}",
             ctx.active_path().display()
         );
     }
@@ -8659,7 +8663,7 @@ fn retire_feature_in_primary(ctx: &OpContext<'_>) -> anyhow::Result<()> {
     };
     let feature = crate::branch::named(vcs, project, &ctx.cwd_project_dir, feature.as_str())?;
     let target = landed_into(ctx, project)?;
-    align_after_landing(ctx, &ctx.cwd_ctx, false);
+    align_after_landing(ctx, &ctx.cwd_ctx);
     if matches!(
         crate::vcs::head_attachment(vcs, &ctx.cwd_project_dir)?,
         HeadAttachment::Attached(on) if on.to_string() == feature.as_str()

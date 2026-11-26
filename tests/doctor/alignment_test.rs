@@ -233,8 +233,8 @@ fn a_member_checked_out_elsewhere_is_detached_at_its_pin_naming_where_and_its_br
         .assert()
         .success()
         .stdout(predicate::str::contains(
-            "github/o/dependency: checkout: main is checked out in",
-        ));
+        "github/o/dependency: checkout: stays at its pin on no branch, as main is checked out in",
+    ));
 
     let reported = rwv().arg("status").current_dir(&ww).assert().success();
     let report = common::cli::describe(reported.get_output());

@@ -274,7 +274,6 @@ pub(crate) fn align_after_landing(
     ctx: &WorkspaceContext,
     jobs: usize,
     output: OutputMode,
-    closes_the_run: bool,
 ) -> anyhow::Result<UpdateRun> {
     update_members_for(
         ctx,
@@ -286,7 +285,7 @@ pub(crate) fn align_after_landing(
         Flavor {
             verb: "land",
             carry_edits: false,
-            closes_the_run,
+            closes_the_run: false,
         },
     )
 }

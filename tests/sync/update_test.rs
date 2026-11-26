@@ -1191,7 +1191,7 @@ fn update_from_workweave_materializes_at_primary() {
         "the worktree sits at the revision the workweave's lock pins"
     );
     assert!(
-        combined.contains("checkout: main is checked out in"),
+        combined.contains("checkout: stays at its pin on no branch, as main is checked out in"),
         "the detach names the checkout holding the branch; got:\n{combined}"
     );
 }

@@ -627,7 +627,7 @@ impl DetachedBecause {
             Self::CheckedOutElsewhere { branch, at } => Some(Fact {
                 kind: FactKind::Checkout,
                 about: Some(format!(
-                    "{branch} is checked out in {}",
+                    "stays at its pin on no branch, as {branch} is checked out in {}",
                     at.iter()
                         .map(|p| p.display().to_string())
                         .collect::<Vec<_>>()
