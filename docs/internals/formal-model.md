@@ -260,18 +260,36 @@ Each violation's trace is the review input: a `LOSS` or `RECOVERY-FAILS`
 there is a design finding about the table, not about the model, until shown
 otherwise.
 
+## Reached bounds
+
+Every line of the release set exhausts its space inside the 8 GB scope.
+The bounds each explorer reaches there:
+
+| Explorer | Release bounds | Largest space |
+|---|---|---|
+| `carry` | each starting pair; edits 1 and kills 2; or seat 1, resets 1 and kills 1; or edits 1, concurrent and kills 1; created and deleted paths at kills 1 to 2 | 141M states over 49 pairs, 5.7 GB at `--jobs 4` |
+| `bracket` | bring-up, advance, switch, detach, commit: 15 edits, 15 moves, 15 kills, concurrent; set-aside: edits 1, moves 1, kills 3, a rerun, concurrent | set-aside 15.7M states, 3.9 GB |
+| `restore` | each target at edits 1, moves 1, kills 1; working, next-commit, merge and whole at edits 2, moves 1, kills 2, concurrent | |
+| `linked` | every plan and leftover marker at 15 edits, 15 kills, concurrent | 293K states, 46 MB |
+| `seats` | 8 operator moves | 16.3M states, 1.0 GB |
+
+Fifteen is the most a budget count holds; where an explorer reaches it,
+its reduced space has stopped growing with the budget, so the bound covers
+any number of those actions. The next step past each other bound leaves the
+cap: set-aside at edits 2, moves 1, kills 3 takes 27.9M states and 6.4 GB.
+
 ## What it does not model
 
 - Contents are tokens, so a re-merge that produces the right token by a
   wrong route is not caught (re-planning a writing carry instead of
   finishing it is not caught).
-- A kill inside a ref write leaving `<ref>.lock` (C1, C3, C8b); C5v's
-  check; paths created or removed by a carry; the in-the-way check.
+- A kill inside the write of C1's backup ref, leaving its `.lock`.
 - Two rwv processes on one checkout: the hold excludes them by
   construction, so the model has one live call at a time; the git a killed
   rwv leaves running is the second actor.
 - Windows' job objects, filesystems without advisory locks, and leader-pid
   reuse.
-- `Replay`, `Merge`, `Copy`, `Resume`, `Restore`, `CreateCheckout` and
-  `RemoveCheckout`: their tables are in `tables.rs` and linked to the code's
-  pause points, and no explorer drives them.
+- One file per linked checkout.
+- `Replay`, `Merge`, `Copy`, `Resume` and `Restore`: their tables are in
+  `tables.rs` and linked to the code's pause points, and no explorer in this
+  tree drives them.
