@@ -1480,6 +1480,41 @@ mod tests {
     }
 
     #[test]
+    fn a_replay_reports_no_derived_path_only_its_target_changed() {
+        let t = crate::tempdir().unwrap();
+        let d = t.path();
+        git(d, &["init", "-q", "-b", "main"]);
+        git(d, &["config", "user.name", "t"]);
+        git(d, &["config", "user.email", "t@t"]);
+        commit_file(d, ".gitattributes", "d merge=rwv-ours\n", "declare");
+        commit_file(d, "d", "base\n", "base d");
+        let base = id(d, "HEAD");
+        commit_file(d, "d", "main\n", "main regenerates d");
+        git(d, &["switch", "-q", "-c", "topic", base.as_str()]);
+        commit_file(d, "t", "topic\n", "t");
+        let c = open(d);
+        let k = key(12);
+        let done = c
+            .integrate(
+                &c.view().unwrap(),
+                Integration::Replay {
+                    onto: id(d, "main"),
+                    from: id(d, "main"),
+                    derived: DerivedContentPolicy::keep_target_side(),
+                    key: k.clone(),
+                },
+            )
+            .unwrap();
+        assert!(matches!(done, Integrated::Done { .. }), "{done:?}");
+        match c.store().record(&k).unwrap().and_then(|r| r.done) {
+            Some(Outcome::Integrated {
+                derived_resolved, ..
+            }) => assert!(derived_resolved.is_empty(), "{derived_resolved:?}"),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
     fn a_merge_concluded_by_core_refuses_any_commit_but_its_own_conclusion() {
         let (t, _) = fixture(false);
         let d = t.path();
