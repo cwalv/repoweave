@@ -25,8 +25,14 @@ accident of git. The operator-facing contract is
   (`src/git/argv.rs`) is the only way git is spawned.
 - Read a VCS's wording: outcomes are told apart by exit status, by formats the
   VCS documents for machines, or by the repository's state.
-- Print a VCS action itself: an operator's VCS-specific line comes from
-  `Vcs::hint(VcsAction)`, printed as "VCS action (git: ...)".
+- Print a VCS action itself: an operator's VCS-specific line is an `Action`
+  named in VCS-general words, which the backend spells with `Vcs::advice`,
+  printed as "VCS action (git: ...)"; where a backend has no spelling,
+  `Action::said` stands alone. `Vcs::hint(VcsAction)` still spells the
+  advice of the flows not yet moved onto actions.
+- Spell a revision: an rwv command shown to the operator names a commit by
+  its id, or, where none exists yet, by `Action::NameCurrentCommit` as the
+  backend spells it.
 
 ## What a backend provides
 
@@ -61,6 +67,15 @@ The types in `src/vcs.rs` that carry a rule rather than data:
   fails with `VcsError::StaleRefWitness` when the world moved;
 - `DestroyProof` and `BackupWitness`, the no-loss warrant;
 - `FoundBranch`, the only thing a worktree is born on;
+- `VcsError`, one channel for every way a call ends short: `Refused`, nothing
+  written unless its effect says otherwise, with the `Why` core reads (moved,
+  replaced, an ambiguous spelling naming each meaning, ...); `Open`, a
+  directory that is no checkout or whose records do not read; `NotInStore`, an
+  id the store lacks; and `Failed`, what failed and the backend's account,
+  never matched by core, with `ran` telling a VCS that answered with a failure
+  from one that could not be run or read, so a backend reads only the first
+  as an answer. A spelling that names nothing is no failure: `resolve` answers
+  `None`, and core refuses `revision-not-found` itself;
 - `CloneUrl` (`src/registry.rs`), the only URL a method hands the VCS;
 - `RemoteHandle`, `ResolvedRevisionId` (serializes, does not deserialize),
   `SavepointKey`.
