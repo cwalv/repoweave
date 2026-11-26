@@ -1708,7 +1708,12 @@ fn an_unwritten_registration_names_the_repair_that_clears_it() {
     std::fs::create_dir_all(origin.parent().unwrap()).unwrap();
     common::init_bare_repo_with_commit(&origin);
     for args in [
-        vec!["init".to_owned(), "demo".to_owned()],
+        vec![
+            "init".to_owned(),
+            "--history".to_owned(),
+            "linear".to_owned(),
+            "demo".to_owned(),
+        ],
         vec![
             "member".to_owned(),
             "add".to_owned(),
