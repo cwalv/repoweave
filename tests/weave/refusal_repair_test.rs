@@ -303,9 +303,10 @@ fn a_member_without_commits_is_repaired_by_the_commit_the_refusal_prints() {
 
     let out = cli::run(&["workweave", "create", "q"], &ws);
     let stderr = cli::refused(&out, RefusalKind::RepoWithoutCommits);
-    let advised = common::advised_command(&stderr, "git -C github/acme/fresh commit");
+    let advised = common::advised_command(&stderr, "git -C ");
+    assert!(advised.contains("github/acme/fresh commit"), "{advised}");
 
-    let out = common::run_advised(&advised, &ws);
+    let out = common::run_advised(&advised, tmp.path());
     assert!(out.status.success(), "{}", cli::describe(&out));
 
     cli::succeed(&["workweave", "create", "q"], &ws);
