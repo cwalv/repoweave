@@ -258,7 +258,7 @@ fn an_unaligned_member_is_cleared_by_starting_its_branch_then_the_advised_update
 #[test]
 fn a_detached_project_repo_is_returned_by_the_advised_switch() {
     let s = seat();
-    common::git_in(&s.project(), &["switch", "--detach"]);
+    common::git_in(s.project(), &["switch", "--detach"]);
     assert_eq!(alignment(s.primary(), "projects/p"), ["project-detached"]);
 
     let text = output_of(&["status"], s.primary());
@@ -281,7 +281,7 @@ fn a_project_with_no_aligned_record_is_cleared_by_the_advised_update() {
         .unwrap();
     assert!(update.status.success());
     let state = PathBuf::from(common::git_in(
-        &s.project(),
+        s.project(),
         &["rev-parse", "--absolute-git-dir"],
     ))
     .join("rwv-workspace-state");

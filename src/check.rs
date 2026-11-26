@@ -12206,7 +12206,7 @@ fn text_report(
             kind: IssueKind::CoreFinding,
             source: IssueSource::Core,
             severity: Severity::Error,
-            message: message.into(),
+            message,
             safe_to_fix: true,
         })
         .chain(findings.issues);

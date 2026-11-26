@@ -45,8 +45,8 @@ impl Fixture {
 
     fn lock_at(&self, version: &str) {
         common::fixture_lock(&self.project(), &[(OWNED, &self.url(), version)]);
-        git_in(&self.project(), &["add", "rwv.lock"]);
-        git_in(&self.project(), &["commit", "-qm", "lock"]);
+        git_in(self.project(), &["add", "rwv.lock"]);
+        git_in(self.project(), &["commit", "-qm", "lock"]);
     }
 
     fn doctor_text(&self) -> String {
@@ -137,8 +137,8 @@ impl Fixture {
 fn pin_none_is_cleared_by_the_advised_member_pin() {
     let f = fixture();
     common::fixture_lock(&f.project(), &[]);
-    git_in(&f.project(), &["add", "rwv.lock"]);
-    git_in(&f.project(), &["commit", "-qm", "empty lock"]);
+    git_in(f.project(), &["add", "rwv.lock"]);
+    git_in(f.project(), &["commit", "-qm", "empty lock"]);
     assert_eq!(f.pin_sub_kinds(), ["none"]);
 
     let command = f.advised("none", "rwv member pin", &[("<rev>", &f.first)]);
@@ -211,7 +211,7 @@ fn pin_ahead_is_cleared_by_the_advised_lock() {
     f.run(&command);
 
     assert_eq!(f.pin_sub_kinds(), Vec::<String>::new());
-    let committed = git_in(&f.project(), &["show", "HEAD:rwv.lock"]);
+    let committed = git_in(f.project(), &["show", "HEAD:rwv.lock"]);
     assert!(
         committed.contains(&second),
         "the project branch records the pin:\n{committed}"
@@ -232,7 +232,7 @@ fn pin_unpinned_is_cleared_by_the_advised_lock_commit() {
     f.run(&command);
 
     assert_eq!(f.pin_sub_kinds(), Vec::<String>::new());
-    let committed = git_in(&f.project(), &["show", "HEAD:rwv.lock"]);
+    let committed = git_in(f.project(), &["show", "HEAD:rwv.lock"]);
     assert!(
         committed.contains(&second),
         "the project branch records the pin:\n{committed}"

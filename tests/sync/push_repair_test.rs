@@ -124,7 +124,7 @@ fn a_gone_push_branch_is_published_again_by_the_printed_push_repo() {
     assert!(run.status.success(), "{}", common::cli::describe(&run));
     assert_eq!(
         remote_branch(&ws.manifest_bares[0].1, "x"),
-        Some(common::git_in(&member_dir(&ws), &["rev-parse", "HEAD"]))
+        Some(common::git_in(member_dir(&ws), &["rev-parse", "HEAD"]))
     );
 
     let status = common::cli::succeed(&["status"], &ws.workspace);
@@ -143,7 +143,7 @@ fn a_gone_push_branch_is_published_again_by_the_printed_push_repo() {
 fn a_gone_declared_branch_stops_being_gone_once_the_printed_set_branch_declares_another() {
     let ws = common::build_workspace("alpha", &[("local/org/a", "owned")]);
     let project_dir = project_dir(&ws);
-    common::git_in(&member_dir(&ws), &["switch", "-qc", "dev"]);
+    common::git_in(member_dir(&ws), &["switch", "-qc", "dev"]);
     let manifest = std::fs::read_to_string(project_dir.join("rwv.toml")).unwrap();
     std::fs::write(
         project_dir.join("rwv.toml"),
@@ -185,12 +185,12 @@ fn a_behind_project_branch_is_taken_in_by_the_printed_pull() {
     let ws = common::build_workspace("alpha", &[("local/org/a", "owned")]);
     common::cli::succeed(&["push"], &ws.workspace);
     advance_remote_main(&ws, &ws.project_bare, "theirs");
-    common::git_in(&project_dir(&ws), &["fetch", "-q", "origin"]);
+    common::git_in(project_dir(&ws), &["fetch", "-q", "origin"]);
 
     let out = common::cli::succeed(&["push"], &ws.workspace);
     let text = stderr(&out);
     assert!(judges(&text, State::PushBranchBehind), "{text}");
-    let project_tip = || common::git_in(&project_dir(&ws), &["rev-parse", "HEAD"]);
+    let project_tip = || common::git_in(project_dir(&ws), &["rev-parse", "HEAD"]);
     let remote_tip = common::git_in(&ws.project_bare, &["rev-parse", "main"]);
     assert_ne!(project_tip(), remote_tip);
 
@@ -216,7 +216,7 @@ fn a_behind_project_branch_is_taken_in_by_the_printed_pull() {
 fn a_behind_member_is_taken_in_by_the_printed_update_remote() {
     let ws = common::build_workspace("alpha", &[("local/org/a", "owned")]);
     advance_remote_main(&ws, &ws.manifest_bares[0].1, "theirs");
-    common::git_in(&member_dir(&ws), &["fetch", "-q", "origin"]);
+    common::git_in(member_dir(&ws), &["fetch", "-q", "origin"]);
 
     let out = common::cli::succeed(&["push"], &ws.workspace);
     let text = stderr(&out);
@@ -229,7 +229,7 @@ fn a_behind_member_is_taken_in_by_the_printed_update_remote() {
     assert!(run.status.success(), "{}", common::cli::describe(&run));
     let remote_tip = common::git_in(&ws.manifest_bares[0].1, &["rev-parse", "main"]);
     assert_eq!(
-        common::git_in(&member_dir(&ws), &["rev-parse", "HEAD"]),
+        common::git_in(member_dir(&ws), &["rev-parse", "HEAD"]),
         remote_tip
     );
 
@@ -352,7 +352,7 @@ fn a_publish_with_no_pin_is_published_after_the_printed_member_pin() {
         &[("local/org/a", "owned"), ("local/org/b", "dependency")],
     );
     let project = project_dir(&ws);
-    let base = common::git_in(&member_dir(&ws), &["rev-parse", "HEAD"]);
+    let base = common::git_in(member_dir(&ws), &["rev-parse", "HEAD"]);
     common::fixture_lock(
         &project,
         &[(
@@ -403,7 +403,7 @@ fn a_rejected_records_branch_is_reported_and_the_project_branch_published() {
     assert!(!text.contains("choices:"), "{text}");
     assert_eq!(
         remote_branch(&ws.project_bare, "main"),
-        Some(common::git_in(&project_dir(&ws), &["rev-parse", "HEAD"]))
+        Some(common::git_in(project_dir(&ws), &["rev-parse", "HEAD"]))
     );
     assert_eq!(remote_branch(&ws.project_bare, "rwv-records"), None);
 }
