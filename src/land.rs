@@ -603,9 +603,7 @@ fn judge_unrelated_target(
         .collect::<Vec<_>>()
         .join(", ");
     let why = if published.is_empty() {
-        format!(
-            "{feature}'s record was published on {remotes}, where '{target}' is not published"
-        )
+        format!("{feature}'s record was published on {remotes}, where '{target}' is not published")
     } else {
         format!(
             "{feature}'s record was published on {remotes}; the local '{target}' neither takes in \

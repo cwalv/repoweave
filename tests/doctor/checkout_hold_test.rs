@@ -6,6 +6,7 @@
 
 use std::path::PathBuf;
 use std::process::Output;
+#[cfg(unix)]
 use std::time::{Duration, Instant};
 
 use crate::common;
@@ -16,6 +17,7 @@ const LIB: &str = "local/owner/lib";
 struct Weave {
     _tmp: tempfile::TempDir,
     root: PathBuf,
+    #[cfg(unix)]
     hooks: PathBuf,
     scratch: PathBuf,
 }
@@ -111,6 +113,7 @@ fn weave() -> Weave {
     let weave = Weave {
         _tmp: tmp,
         root,
+        #[cfg(unix)]
         hooks,
         scratch,
     };

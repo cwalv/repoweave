@@ -12,13 +12,19 @@ fn rwv() -> assert_cmd::Command {
 }
 
 fn head(dir: &Path) -> String {
-    common::git_in(dir, &["rev-parse", "HEAD"]).trim().to_string()
+    common::git_in(dir, &["rev-parse", "HEAD"])
+        .trim()
+        .to_string()
 }
 
 fn adopt_fixture(parent: &Path) -> (PathBuf, PathBuf) {
     let ws = parent.join("ws");
     std::fs::create_dir_all(&ws).unwrap();
-    rwv().args(["init", "proj"]).current_dir(&ws).assert().success();
+    rwv()
+        .args(["init", "proj"])
+        .current_dir(&ws)
+        .assert()
+        .success();
 
     let seed = parent.join("seed");
     std::fs::create_dir_all(&seed).unwrap();
@@ -31,7 +37,12 @@ fn adopt_fixture(parent: &Path) -> (PathBuf, PathBuf) {
     let bare = parent.join("client.git");
     common::git_in(
         parent,
-        &["clone", "--bare", seed.to_str().unwrap(), bare.to_str().unwrap()],
+        &[
+            "clone",
+            "--bare",
+            seed.to_str().unwrap(),
+            bare.to_str().unwrap(),
+        ],
     );
     let client = ws.join("github/acme/client");
     std::fs::create_dir_all(client.parent().unwrap()).unwrap();

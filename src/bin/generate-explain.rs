@@ -4045,10 +4045,6 @@ fn check_published_text_has_no_git_words(
 /// Kebab-cased words an operator page writes in backticks that name nothing
 /// rwv defines, and are not meant to, with what each one is.
 const NON_TOKEN_WORDS: &[(&str, &str)] = &[
-    (
-        "stale-op-state",
-        "op-stopped's name before it, which the upgrade guide maps",
-    ),
     ("billing-service", "an example project name"),
     ("mobile-app", "an example project name"),
     ("web-app", "an example project name"),
