@@ -497,11 +497,37 @@ gate_slot_count() {
 }
 
 slot_holders() {
-    local f
+    local f info since
     for f in "$1"/slots/*; do
         [ -e "$f" ] || continue
-        flock -n "$f" true 2>/dev/null || printf '    %s: %s\n' "$(basename "$f")" "$(cat "$f" 2>/dev/null)"
+        flock -n "$f" true 2>/dev/null && continue
+        info="$(cat "$f" 2>/dev/null)"
+        since="${info##* epoch }"
+        case "$since" in
+            '' | *[!0-9]*) printf '    %s: %s\n' "$(basename "$f")" "$info" ;;
+            *) printf '    %s: %s (held %s minutes)\n' "$(basename "$f")" "${info%% epoch *}" "$(( ($(date +%s) - since) / 60 ))" ;;
+        esac
     done
+}
+
+# Whether a process this one descends from is a gate holding a slot: a gate a
+# gate starts runs under its holder's slot however its environment was
+# scrubbed on the way, since queueing behind the slot its own ancestor holds
+# is a wait that cannot end.
+ancestor_holds_slot() {
+    local dir="$1" pid="$$" held f
+    held=" "
+    for f in "$dir"/slots/*; do
+        [ -e "$f" ] || continue
+        flock -n "$f" true 2>/dev/null && continue
+        held="$held$(sed -n 's/^pid \([0-9][0-9]*\),.*/\1/p' "$f" 2>/dev/null) "
+    done
+    [ "$held" != " " ] || return 1
+    while [ -n "$pid" ] && [ "$pid" -gt 1 ] 2>/dev/null; do
+        case "$held" in *" $pid "*) return 0 ;; esac
+        pid="$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')"
+    done
+    return 1
 }
 
 # Starts a helper that locks slot file $1 and holds it until it is stopped or
@@ -512,7 +538,7 @@ take_slot() {
     (
         exec 9>>"$file"
         flock -n 9 || exit 1
-        printf 'pid %s, %s lane, %s, in %s, since %s\n' "$gate" "$lane" "$stage" "$(pwd)" "$(date '+%H:%M:%S')" > "$file"
+        printf 'pid %s, %s lane, %s, in %s, since %s epoch %s\n' "$gate" "$lane" "$stage" "$(pwd)" "$(date '+%H:%M:%S')" "$(date +%s)" > "$file"
         : > "$ready"
         while kill -0 "$gate" 2>/dev/null; do sleep "$SLOT_POLL_SECS" 9>&-; done
     ) 9>&- &
@@ -540,6 +566,10 @@ gate_slot_acquire() {
     fi
     dir="${RWV_GATE_SLOT_DIR:-/tmp/rwv-gate-slots-$(id -u)}"
     mkdir -p "$dir/slots" "$dir/waiting"
+    if ancestor_holds_slot "$dir"; then
+        export RWV_GATE_SLOT_HELD=1
+        return 0
+    fi
     lane="$(gate_lane)" || exit 1
     case "$lane" in landing) key=0 ;; short) key=1 ;; seat) key=2 ;; *) key=3 ;; esac
     mine="$key-$(date +%s)-$(printf '%08d' "$$")-$stage"
@@ -549,6 +579,9 @@ gate_slot_acquire() {
     waiting_since=$SECONDS
     local reported=-$SLOT_REPORT_SECS
     while :; do
+        kill -0 "${RWV_GATE_WATCHED:-$$}" 2>/dev/null || exit 143
+        mkdir -p "$dir/slots" "$dir/waiting"
+        [ -e "$slot_waiter_file" ] || printf '%s\n' "$$" > "$slot_waiter_file"
         first=""
         for others in "$dir"/waiting/*; do
             [ -e "$others" ] || continue
