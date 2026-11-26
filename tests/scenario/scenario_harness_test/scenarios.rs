@@ -17630,7 +17630,7 @@ pub fn abort_typed_in_the_target_names_the_landing(two: bool) -> Scenario {
         Step::rwv(&ww("w1"), &["land", "--continue"])
             .expect(Exit::refuses(Repo::Docs, State::EditsDirty))
             .claim(Claim::OutputContains(
-                "rolls it back whole, or refuses before anything moves",
+                "rolls it back whole, or names what stops it before anything moves",
             )),
     ];
     if two {
@@ -17794,17 +17794,17 @@ pub fn a_switch_refuses_to_align_a_member_onto_a_claimed_branch() -> Scenario {
         Step::rwv(&ww("w"), &["status"])
             .expect(Exit::Succeeds)
             .claim(Claim::OutputContains(
-                "rolls it back whole, or refuses before anything moves",
+                "rolls it back whole, or names what stops it before anything moves",
             )),
         Step::rwv(&ww("w"), &["land"])
             .expect(Exit::refuses_kind(RefusalKind::OpInProgress))
             .claim(Claim::OutputContains(
-                "rolls it back whole, or refuses before anything moves",
+                "rolls it back whole, or names what stops it before anything moves",
             )),
         Step::rwv(&ww("w"), &["doctor"])
             .expect(Exit::Succeeds)
             .claim(Claim::OutputContains(
-                "rolls it back whole, or refuses before anything moves",
+                "rolls it back whole, or names what stops it before anything moves",
             )),
         Step::rwv(&a(), &["switch", "rel"])
             .expect(Exit::refuses_kind(RefusalKind::StateClaimHeld))

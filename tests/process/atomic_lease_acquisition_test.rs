@@ -223,7 +223,7 @@ fn sync_to_against_in_flight_op_refuses_and_leaves_the_holder_intact() {
     // The park must be the conflict, not an in-flight refusal — nothing was
     // in flight when it started.
     assert!(
-        !parked_stderr.contains("in progress (started"),
+        !parked_stderr.contains("in progress ("),
         "first sync must park on the conflict, not refuse as in-flight; \
          got: {parked_stderr}"
     );
@@ -302,7 +302,7 @@ fn precondition_refusal_after_acquire_clears_op_state() {
         .failure();
     let stderr = String::from_utf8_lossy(&assertion.get_output().stderr).to_string();
     assert!(
-        !stderr.contains("in progress (started"),
+        !stderr.contains("in progress ("),
         "first attempt: refusal must be the dirty-source shape, not in-flight; \
          got: {stderr}"
     );
@@ -327,7 +327,7 @@ fn precondition_refusal_after_acquire_clears_op_state() {
         .failure();
     let stderr = String::from_utf8_lossy(&assertion.get_output().stderr).to_string();
     assert!(
-        !stderr.contains("in progress (started"),
+        !stderr.contains("in progress ("),
         "second attempt: still the dirty-source refusal, no stranded in-flight \
          state; got: {stderr}"
     );

@@ -193,7 +193,7 @@ fn status_discloses_a_parked_op_from_a_real_interrupted_sync_to() {
     assert!(text_out.status.success());
     let text = String::from_utf8_lossy(&text_out.stdout);
     assert!(
-        text.contains("land in progress") && text.contains("mid `replay`"),
+        text.contains("land in progress") && text.contains("(taking in the work, started"),
         "status text should name the verb and phase: {text}"
     );
     assert!(

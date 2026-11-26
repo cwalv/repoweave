@@ -913,14 +913,13 @@ fn judge_push_branch(
 
 /// The header `rwv status` prints ahead of the table when this workspace owns
 /// or leases an in-flight op: the same fact the in-flight refusal names
-/// (verb, phase, age, owner dir, op id, both remedies), disclosed without an
+/// (verb, what it is doing, age, owner dir, both remedies), disclosed without an
 /// operator having to attempt a mutation first to see it.
 fn print_op_header(op: &op_state::ResolvedOwner) {
     outln!(
-        "{verb} in progress (op {id}, mid `{phase}`, started {elapsed} ago) at {owner}",
+        "{verb} in progress ({doing}, started {elapsed} ago) at {owner}",
         verb = op.record.verb,
-        id = op.record.id,
-        phase = op.record.phase,
+        doing = op.record.phase.doing(),
         elapsed = op_state::elapsed_since(&op.record.started_at),
         owner = op.owner_workspace.as_path().display(),
     );

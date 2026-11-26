@@ -256,7 +256,7 @@ fn concurrent_op_detection_error_names_phase_and_start_time() {
     let stderr = String::from_utf8_lossy(&assertion.get_output().stderr).to_string();
 
     assert!(
-        stderr.contains("relock"),
+        stderr.contains("recording the lock"),
         "error should mention the in-progress phase; got: {stderr}"
     );
 
@@ -421,7 +421,7 @@ fn mid_step3_continue_does_not_produce_in_progress_refusal() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     // Must not be the "in-progress" refusal — it should be a --continue resume.
     assert!(
-        !stderr.contains("in progress (started"),
+        !stderr.contains("in progress ("),
         "--continue must not produce the in-progress refusal; got: {stderr}"
     );
 }
@@ -690,7 +690,7 @@ fn plant_owner_record(ws_root: &Path, verb: &str, phase: &str, src: &Path, tgt: 
 /// Assert an in-flight-op refusal: names the verb, phase, age, and both exits.
 fn assert_in_flight_op_refusal(stderr: &str, expect_verb: &str) {
     assert!(
-        stderr.contains("in progress (started"),
+        stderr.contains("in progress ("),
         "refusal must name the in-flight op with its age; got: {stderr}"
     );
     assert!(

@@ -233,7 +233,7 @@ fn delete_refuses_while_workweave_is_mid_op() {
     );
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("land in progress") && stderr.contains("in progress (started"),
+        stderr.contains("land in progress") && stderr.contains("in progress ("),
         "refusal must name the in-flight op with its age; got:\n{stderr}"
     );
     assert!(

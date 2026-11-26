@@ -361,6 +361,18 @@ impl std::fmt::Display for OpPhase {
     }
 }
 
+impl OpPhase {
+    /// What an operation in this phase is doing, as an operator reads it.
+    pub fn doing(&self) -> &'static str {
+        match self {
+            Self::Replay => "taking in the work",
+            Self::Relock => "recording the lock",
+            Self::AdvanceTarget => "moving the branches it lands on",
+            Self::Retire => "retiring the workweave",
+        }
+    }
+}
+
 /// What the verb was asked to do and what it has moved, kept so `--continue`
 /// re-applies the plan on the tips the first run planned and `rwv abort` puts
 /// back what the journal names.
@@ -2198,8 +2210,8 @@ enum InFlight {
 }
 
 /// What `rwv abort` does to a stopped op, as every surface naming it says.
-pub const ABORT_ROLLS_BACK: &str = "`rwv abort` rolls it back whole, or refuses before \
-     anything moves, naming what is in the way and the command that ends it";
+pub const ABORT_ROLLS_BACK: &str =
+    "`rwv abort` rolls it back whole, or names what stops it before anything moves";
 
 /// [`ABORT_ROLLS_BACK`] with its abort spelled to run against `workspace`,
 /// the one the operation is owned by.
@@ -2216,10 +2228,10 @@ fn in_flight_sentence_for(dir: &Path) -> anyhow::Result<Option<InFlight>> {
     if let Some(record) = read_owner(dir)? {
         let elapsed = elapsed_since(&record.started_at);
         return Ok(Some(InFlight::Op(format!(
-            "{verb} in progress (started {elapsed} ago, mid `{phase}`) at {dir}.\n\
+            "{verb} in progress ({doing}, started {elapsed} ago) at {dir}.\n\
              Rerun with `{resume}` after resolving; or {abort}.",
             verb = record.verb,
-            phase = record.phase,
+            doing = record.phase.doing(),
             dir = dir.display(),
             resume = resume_command_at(record.verb, dir),
             abort = abort_rolls_back_at(dir),
@@ -2232,11 +2244,11 @@ fn in_flight_sentence_for(dir: &Path) -> anyhow::Result<Option<InFlight>> {
             Some(record) if record.id == lease.id => {
                 let elapsed = elapsed_since(&record.started_at);
                 return Ok(Some(InFlight::Op(format!(
-                    "{verb} in progress (started {elapsed} ago, mid `{phase}`); this \
+                    "{verb} in progress ({doing}, started {elapsed} ago); this \
                      workspace ({dir}) is leased to it. Owner workspace: {owner}.\n\
                      Rerun with `{resume}` after resolving; or {abort}.",
                     verb = record.verb,
-                    phase = record.phase,
+                    doing = record.phase.doing(),
                     dir = dir.display(),
                     owner = lease.owner.as_path().display(),
                     resume = resume_command_at(record.verb, lease.owner.as_path()),

@@ -9813,7 +9813,7 @@ fn abort_op(
     if tally.any_failure {
         return Err(crate::untokened!(Tally, "abort completed with failures"));
     }
-
+    outln!("rwv abort: done: everything the operation moved is back as it was");
     Ok(())
 }
 
@@ -11749,6 +11749,7 @@ fn abort_leaving_target(
     if tally.any_failure {
         return Err(crate::untokened!(Tally, "abort completed with failures"));
     }
+    outln!("rwv abort: done: the source is back as it was; the target is left as it stands");
     Ok(())
 }
 
@@ -12722,7 +12723,7 @@ fn print_abort_noise_summary(summary: &AbortNoiseSummary) {
     }
     if summary.untouched > 0 {
         parts.push(format!(
-            "{} untouched (tip == savepoint)",
+            "{} repo(s) needed nothing: each already stood where the operation found it",
             summary.untouched
         ));
     }

@@ -222,7 +222,7 @@ fn abort_untouched_is_a_noop_and_writes_no_ref() {
         .current_dir(&ws.root)
         .assert()
         .success()
-        .stdout(predicate::str::contains("untouched"));
+        .stdout(predicate::str::contains("needed nothing"));
 
     assert_eq!(
         common::git_in(&ws.server_dir, &["rev-parse", "HEAD"]),
