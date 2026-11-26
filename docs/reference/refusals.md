@@ -330,7 +330,7 @@ The others follow.
 
 | State | Means | Refused by |
 |---|---|---|
-| `no target` | the branch's record is `declared`, so it names no branch the branch lands into | `rwv branch delete`, which needs the branch whose commits should have landed, named with `--target`; `rwv cherry-pick`, which ports into a feature onto the branch |
+| `no target` | the branch's record is `declared`, so it names no branch the branch lands into | `rwv branch delete`, which needs the branch whose commits should have landed, named with `--target`; `rwv land`, since a declared branch lands nowhere; `rwv sync`, which takes in only a feature's target; `rwv cherry-pick`, which ports into a feature onto the branch |
 | `unrecorded` | the branch has no record here: a raw switch or rename made it, its record was never published, or it came from a remote that carries none. The branches that could be its target are listed, nearest first | `rwv lock`, `rwv update`, `rwv pull`, `rwv sync`, `rwv land` and `rwv push`, for the project repo's checked-out branch; `rwv workweave create`, for the branch it forks from; `rwv branch create` with no spelling, for the branch it starts at, and `--target`, for a target that has no record; `rwv switch` and `rwv workweave create --branch`, for a branch with no record; `rwv branch set-mode`, for a `--target` that has no record |
 | `conflict` | two writers recorded the branch differently and a merge kept both values, listed; the conflict stays on the machine whose merge met it | every verb that reads the branch's record on this machine |
 | `differs` | the record a verb would give the branch differs from the one it holds, both listed: a record is replaced only by `rwv branch set-mode`; nothing on the records branch is conflicted | `rwv branch rename --adopt` onto a name recorded otherwise |
@@ -351,7 +351,11 @@ The others follow.
 
 | State | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|---|
-| `no target` | C12: say how this branch is used: feature work onto `<T>`, or declared | `rwv branch set-mode <W> feature --target <T>` | any workspace | records only |
+| `no target`, for `rwv branch delete` | name the branch its commits should have landed on | `rwv branch delete <W> --target <T>` | any workspace | deletes only what landed |
+| `no target`, for `rwv branch delete` | C12: say how this branch is used: feature work onto `<T>`, or declared | `rwv branch set-mode <W> feature --target <T>` | any workspace | records only |
+| `no target`, for `rwv land` | do the work in a feature onto this branch, which lands into it | `rwv workweave create <ww>` | here | creates only |
+| `no target`, for `rwv sync` | C1: take in the incoming commits | `rwv pull` | any workspace | fast-forward only |
+| `no target`, for `rwv sync` | merge another weave branch's history in | `rwv sync --from <other>` | here | rwv moves nothing until it ends |
 | `no target`, for `rwv cherry-pick` | C37: port it in a feature onto this branch | `rwv branch create <W>` | here | creates only |
 | `no target`, for `rwv cherry-pick` | C37: port it in a feature onto this branch | `rwv workweave create <ww>` | here | creates only |
 | `unrecorded` | C33: look for what may be published but not yet fetched | `rwv fetch` | any workspace | downloads only |

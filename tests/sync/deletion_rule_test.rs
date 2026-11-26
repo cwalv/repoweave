@@ -1520,3 +1520,98 @@ fn a_published_copy_with_a_commit_main_lacks_stays_unlanded() {
     }
     assert!(bare_has(bare_of(&w, LIB), &branch), "{said}");
 }
+
+/// The command lines printed under the choice whose phrase starts with
+/// `phrase`, each placeholder `fill` names filled.
+fn choice_lines(stderr: &str, phrase: &str, fill: &[(&str, &str)]) -> Vec<String> {
+    let mut lines = stderr
+        .lines()
+        .skip_while(|l| !l.starts_with(&format!("  {phrase}")));
+    lines
+        .next()
+        .unwrap_or_else(|| panic!("no choice `{phrase}`:\n{stderr}"));
+    lines
+        .take_while(|l| l.starts_with("    "))
+        .map(|l| {
+            fill.iter()
+                .fold(l.trim().to_owned(), |line, (p, v)| line.replace(p, v))
+        })
+        .collect()
+}
+
+fn no_target(out: &std::process::Output) -> String {
+    common::cli::refused(out, State::TargetNoTarget)
+}
+
+/// `branch delete` of a declared branch offers naming the branch its
+/// commits landed on, and that line deletes it.
+#[test]
+fn branch_delete_of_a_declared_branch_runs_the_target_it_offers() {
+    let w = weave(&[LIB]);
+    let ws = &w.workspace;
+    succeed(&["branch", "create", "stable", "--declared"], ws);
+    succeed(&["switch", "main"], ws);
+
+    let stderr = no_target(&run(&["branch", "delete", "stable"], ws));
+    assert!(!stderr.contains("set-mode main"), "{stderr}");
+    let lines = choice_lines(
+        &stderr,
+        "name the branch its commits should have landed on",
+        &[("<T>", "main")],
+    );
+    assert_eq!(lines, ["rwv branch delete stable --target main"]);
+    run_route(&lines, ws);
+    assert!(!has_branch(&project_dir(ws), "stable"));
+}
+
+/// `land` on a declared branch offers a feature onto it, never recording
+/// the branch as a feature, and the work landed from there lands into it.
+#[test]
+fn land_on_a_declared_branch_offers_a_feature_onto_it_and_that_lands() {
+    let w = weave(&[LIB]);
+    let ws = &w.workspace;
+
+    let stderr = no_target(&run(&["land"], ws));
+    assert!(!stderr.contains("set-mode"), "{stderr}");
+    let lines = choice_lines(
+        &stderr,
+        "do the work in a feature onto this branch",
+        &[("<ww>", "feat")],
+    );
+    run_route(&lines, ws);
+    let ww = ws
+        .parent()
+        .unwrap()
+        .join(".workweaves")
+        .join(minted("feat"));
+    let tip = commit_in(&ww.join(LIB), "feature.txt");
+    succeed(&["land", "--retire"], &ww);
+    assert_eq!(
+        common::git_in(ws.join(LIB), &["rev-parse", "main"]),
+        tip,
+        "the feature landed into main"
+    );
+}
+
+/// `sync` on a declared branch offers taking in its upstream and merging
+/// another weave branch in, never recording the branch as a feature, and
+/// each runs.
+#[test]
+fn sync_on_a_declared_branch_offers_pull_and_from_and_each_runs() {
+    let w = weave(&[LIB]);
+    let ws = &w.workspace;
+    succeed(&["branch", "create", "stable", "--declared"], ws);
+    succeed(&["switch", "main"], ws);
+
+    let stderr = no_target(&run(&["sync"], ws));
+    assert!(!stderr.contains("set-mode"), "{stderr}");
+    run_route(&choice_lines(&stderr, "take in theirs", &[]), ws);
+    run_route(
+        &choice_lines(
+            &stderr,
+            "merge another weave branch's history in",
+            &[("<other>", "stable")],
+        ),
+        ws,
+    );
+}

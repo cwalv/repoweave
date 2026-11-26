@@ -1260,6 +1260,7 @@ pub fn run_delete(
                 .project_repo()
                 .subject(&branch)
                 .bind("<W>", &branch)
+                .by_verb("branch delete")
                 .judge(vcs.as_ref())
                 .refused())
         }

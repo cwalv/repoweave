@@ -1419,10 +1419,17 @@ impl State {
                 means: "the branch's record is `declared`, so it names no branch the branch \
                         lands into",
                 refused_by: "`rwv branch delete`, which needs the branch whose commits \
-                             should have landed, named with `--target`; `rwv cherry-pick`, \
-                             which ports into a feature onto the branch",
-                offers: &[Form::C12Feature],
+                             should have landed, named with `--target`; `rwv land`, since a \
+                             declared branch lands nowhere; `rwv sync`, which takes in only a \
+                             feature's target; `rwv cherry-pick`, which ports into a feature \
+                             onto the branch",
+                offers: &[],
                 verb_offers: &[
+                    ("branch delete", Form::NameLandedOn),
+                    ("branch delete", Form::C12Feature),
+                    ("land", Form::WorkInFeature),
+                    ("sync", Form::C1Pull),
+                    ("sync", Form::MergeBranchIn),
                     ("cherry-pick", Form::C37BranchCreate),
                     ("cherry-pick", Form::C37WorkweaveCreate),
                 ],
@@ -2114,6 +2121,9 @@ pub enum ChoiceId {
     WalkAwayFromCarry,
     FollowSubmodule,
     CommitEdits,
+    NameLandedOn,
+    MergeBranchIn,
+    WorkInFeature,
 }
 
 /// A choice's id, as `--json` and the page print it (none for a choice the
@@ -2515,6 +2525,21 @@ impl ChoiceId {
                          carry",
                 keeps_work: "what stands is kept as a new backup before anything is put back",
             },
+            Self::NameLandedOn => &ChoiceRow {
+                id: None,
+                phrase: "name the branch its commits should have landed on",
+                keeps_work: "deletes only what landed",
+            },
+            Self::MergeBranchIn => &ChoiceRow {
+                id: None,
+                phrase: "merge another weave branch's history in",
+                keeps_work: "rwv moves nothing until it ends",
+            },
+            Self::WorkInFeature => &ChoiceRow {
+                id: None,
+                phrase: "do the work in a feature onto this branch, which lands into it",
+                keeps_work: "creates only",
+            },
             Self::FollowSubmodule => &ChoiceRow {
                 id: None,
                 phrase: "move each listed submodule to the commit its member records",
@@ -2819,6 +2844,9 @@ pub enum Form {
     TakeBackSetAside,
     WalkAwayFromCarry,
     FollowSubmodule,
+    NameLandedOn,
+    MergeBranchIn,
+    WorkInFeature,
 }
 
 /// A form's choice, steps and Where, and whether its verb has shipped.
@@ -2847,7 +2875,7 @@ impl FormRow {
 }
 
 impl Form {
-    pub const ALL: [Form; 136] = [
+    pub const ALL: [Form; 139] = [
         Self::C1Pull,
         Self::C1UpdateRemote,
         Self::C1UpdateRemoteCommit,
@@ -2979,6 +3007,9 @@ impl Form {
         Self::TakeBackSetAside,
         Self::WalkAwayFromCarry,
         Self::FollowSubmodule,
+        Self::NameLandedOn,
+        Self::MergeBranchIn,
+        Self::WorkInFeature,
         Self::StashUnreadDrift,
         Self::UnmarkThenStashUnreadDrift,
         Self::FreeBranchThenMerge,
@@ -3694,6 +3725,24 @@ impl Form {
                 choice: C::WalkAwayFromCarry,
                 steps: &[Rwv("rwv backup restore <m> <backup> --whole")],
                 at: W::CheckoutsWorkspace,
+                shipped: true,
+            },
+            Self::NameLandedOn => &FormRow {
+                choice: C::NameLandedOn,
+                steps: &[Rwv("rwv branch delete <W> --target <T>")],
+                at: W::Any,
+                shipped: true,
+            },
+            Self::MergeBranchIn => &FormRow {
+                choice: C::MergeBranchIn,
+                steps: &[Rwv("rwv sync --from <other>")],
+                at: W::Here,
+                shipped: true,
+            },
+            Self::WorkInFeature => &FormRow {
+                choice: C::WorkInFeature,
+                steps: &[Rwv("rwv workweave create <ww>")],
+                at: W::Here,
                 shipped: true,
             },
             Self::FollowSubmodule => &FormRow {
