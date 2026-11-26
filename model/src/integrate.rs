@@ -979,8 +979,8 @@ fn core_step(cfg: &Cfg, s: &mut S) -> String {
                     "relocked already".into()
                 }
                 Some(Phase::Running) => {
-                    proc(s).pc = CorePc::Classify;
-                    "continue".into()
+                    proc(s).pc = CorePc::File(0);
+                    "continue: file any savepoint missing, the first filing standing".into()
                 }
             },
             Verb::Abort => match s.core {
@@ -1000,7 +1000,9 @@ fn core_step(cfg: &Cfg, s: &mut S) -> String {
             },
         },
         CorePc::File(i) => {
-            s.repos[i as usize].savepoint = !(cfg.mutants.savepoint_unfiled && i + 1 == nr);
+            let unfiled = cfg.mutants.savepoint_unfiled && i + 1 == nr;
+            let r = &mut s.repos[i as usize];
+            r.savepoint = r.savepoint || !unfiled;
             proc(s).pc = if i + 1 < nr {
                 CorePc::File(i + 1)
             } else {
@@ -1062,14 +1064,6 @@ fn core_step(cfg: &Cfg, s: &mut S) -> String {
             }
             if aborting && s.lock.iter().any(|t| *t != Tip::start()) {
                 s.untruthful = Some("abort ended with the lock naming another tip");
-            }
-            if !aborting
-                && s.lock
-                    .iter()
-                    .zip(&s.repos)
-                    .any(|(locked, r)| *locked != r.branch && r.git.is_none())
-            {
-                s.untruthful = Some("the operation ended with the lock off its repos' tips");
             }
             s.core = None;
             end(s, None);

@@ -1206,7 +1206,7 @@ pub(super) fn compose_rewrites(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vcs::{Checkout, CommitWhat, RecoverHow};
+    use crate::vcs::{BackupMark, Checkout, CommitWhat, RecoverHow};
     use std::process::Command;
 
     fn git(dir: &Path, args: &[&str]) -> String {
@@ -1827,6 +1827,244 @@ mod tests {
     }
 
     #[test]
+    fn a_restores_marker_names_the_operation_it_restores_for() {
+        let (t, _) = fixture(true);
+        let d = t.path();
+        let seen_at = d.join(".git").join("marker-seen");
+        let (line, _, _) = abort_at_an_own_stop(d, "topic", replay, |d| {
+            let hook = d.join(".git").join("hooks").join("reference-transaction");
+            std::fs::write(
+                &hook,
+                "#!/bin/sh\n[ -f .git/rwv-marker ] && cp .git/rwv-marker .git/marker-seen\nexit 0\n",
+            )
+            .unwrap();
+            #[cfg(unix)]
+            std::fs::set_permissions(
+                &hook,
+                <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o755),
+            )
+            .unwrap();
+        });
+        assert!(
+            matches!(line, crate::vcs::RestoreLine::Cancel { .. }),
+            "{line:?}"
+        );
+        let marker: super::super::bracket::Marker =
+            serde_json::from_slice(&std::fs::read(seen_at).unwrap()).unwrap();
+        assert_eq!(marker.operation, Operation::Restore);
+        assert!(
+            matches!(&marker.key, Some(RecordKey::Op { .. })),
+            "{:?}",
+            marker.key
+        );
+    }
+
+    /// A clean replay under a savepoint, `edit`, then abort with the
+    /// replay's tip as the one it wrote: the line, and the marks of the
+    /// backups abort left.
+    fn abort_a_clean_replay(
+        edit: impl FnOnce(&Path),
+    ) -> (crate::vcs::RestoreLine, Vec<Option<BackupMark>>) {
+        abort_a_clean_replay_of(
+            |_| {},
+            |d| {
+                edit(d);
+                Vec::new()
+            },
+        )
+        .0
+    }
+
+    /// [`abort_a_clean_replay`] after `setup` shapes the fixture, keeping the
+    /// tempdir and every backup's tip as `inspect` asks.
+    #[allow(clippy::type_complexity)]
+    fn abort_a_clean_replay_of(
+        setup: impl FnOnce(&Path),
+        edit: impl FnOnce(&Path) -> Vec<String>,
+    ) -> (
+        (crate::vcs::RestoreLine, Vec<Option<BackupMark>>),
+        tempfile::TempDir,
+        Vec<String>,
+    ) {
+        let (t, base) = fixture(false);
+        let d = t.path();
+        setup(d);
+        let c = open(d);
+        let op = crate::op_state::OpId::new_now();
+        let sp = crate::op_state::SavepointKey::Op(op.clone());
+        c.store()
+            .file_savepoints(
+                &sp,
+                &[crate::vcs::SavepointFiling::Checkout {
+                    dir: d.to_path_buf(),
+                }],
+            )
+            .unwrap();
+        let k = RecordKey::Op { op, n: 1 };
+        let c = replayed(d, &base, &k);
+        let wrote = id(d, "topic");
+        let asked: Vec<(String, Vec<u8>)> = edit(d)
+            .into_iter()
+            .map(|path| {
+                let bytes = std::fs::read(d.join(&path)).unwrap();
+                (path, bytes)
+            })
+            .collect();
+        let plan = c
+            .store()
+            .plan_restore(
+                &sp,
+                vec![crate::vcs::RestoreTarget {
+                    what: crate::vcs::RestoreWhat::Checkout {
+                        checkout: c.clone(),
+                        seen: Box::new(c.view().unwrap()),
+                    },
+                    wrote: vec![wrote],
+                    own_stop: None,
+                }],
+            )
+            .unwrap();
+        let line = plan.lines[0].1.clone();
+        c.store()
+            .restore(plan, &crate::vcs::RestoreConsent::default())
+            .unwrap();
+        let backups = GitVcs::store_view(d).unwrap().kept.backups;
+        let marks = backups.iter().map(|b| b.mark).collect();
+        let held = asked
+            .iter()
+            .filter(|(path, bytes)| {
+                backups.iter().any(|b| {
+                    Command::new("git")
+                        .args(["show", &format!("{}:{path}", b.tip.id().as_str())])
+                        .current_dir(d)
+                        .output()
+                        .unwrap()
+                        .stdout
+                        == *bytes
+                })
+            })
+            .map(|(path, _)| path.clone())
+            .collect();
+        ((line, marks), t, held)
+    }
+
+    #[test]
+    fn abort_moving_back_keeps_then_clears_an_ignored_file_in_its_way() {
+        let ((line, _), t, held) = abort_a_clean_replay_of(
+            |d| {
+                git(d, &["switch", "-q", "main"]);
+                git(d, &["rm", "-q", "f"]);
+                git(d, &["commit", "-q", "-m", "no f"]);
+                git(d, &["switch", "-q", "topic"]);
+            },
+            |d| {
+                let exclude = git(d, &["rev-parse", "--git-path", "info/exclude"]);
+                std::fs::write(d.join(exclude), "f\n").unwrap();
+                std::fs::write(d.join("f"), "only copy\n").unwrap();
+                vec!["f".to_owned()]
+            },
+        );
+        assert!(
+            matches!(line, crate::vcs::RestoreLine::MoveBack { .. }),
+            "{line:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(t.path().join("f")).unwrap(),
+            "base\n"
+        );
+        assert_eq!(held, ["f"], "the ignored file is kept before it is cleared");
+    }
+
+    #[test]
+    fn a_foreign_stop_on_a_tip_the_operation_wrote_stands_in_aborts_way() {
+        let (t, base) = fixture(false);
+        let d = t.path();
+        let c = open(d);
+        let op = crate::op_state::OpId::new_now();
+        let sp = crate::op_state::SavepointKey::Op(op.clone());
+        c.store()
+            .file_savepoints(
+                &sp,
+                &[crate::vcs::SavepointFiling::Checkout {
+                    dir: d.to_path_buf(),
+                }],
+            )
+            .unwrap();
+        let k = RecordKey::Op { op, n: 1 };
+        let c = replayed(d, &base, &k);
+        let wrote = id(d, "topic");
+        git(d, &["branch", "other", base.as_str()]);
+        git(d, &["switch", "-q", "other"]);
+        commit_file(d, "t2", "other\n", "other t2");
+        git(d, &["switch", "-q", "topic"]);
+        let merge = Command::new("git")
+            .args(["merge", "-q", "other"])
+            .current_dir(d)
+            .output()
+            .unwrap();
+        assert!(
+            !merge.status.success(),
+            "the foreign merge was meant to stop"
+        );
+        let plan_for = |wrote: Vec<CommitId>| {
+            c.store()
+                .plan_restore(
+                    &sp,
+                    vec![crate::vcs::RestoreTarget {
+                        what: crate::vcs::RestoreWhat::Checkout {
+                            checkout: c.clone(),
+                            seen: Box::new(c.view().unwrap()),
+                        },
+                        wrote,
+                        own_stop: None,
+                    }],
+                )
+                .unwrap()
+                .lines
+                .remove(0)
+                .1
+        };
+        let line = plan_for(vec![wrote]);
+        assert!(
+            matches!(line, crate::vcs::RestoreLine::StoppedInTheWay { .. }),
+            "{line:?}"
+        );
+        let line = plan_for(Vec::new());
+        assert!(
+            matches!(line, crate::vcs::RestoreLine::LeaveStopped { .. }),
+            "{line:?}"
+        );
+    }
+
+    #[test]
+    fn abort_moving_back_only_its_own_tip_keeps_no_working_copy() {
+        let (line, marks) = abort_a_clean_replay(|_| {});
+        assert!(
+            matches!(line, crate::vcs::RestoreLine::MoveBack { .. }),
+            "{line:?}"
+        );
+        assert!(
+            !marks.contains(&Some(BackupMark::AbortedWorkingCopy)),
+            "{marks:?}"
+        );
+    }
+
+    #[test]
+    fn abort_moving_back_over_an_edit_keeps_the_working_copy() {
+        let (line, marks) = abort_a_clean_replay(|d| {
+            std::fs::write(d.join("t2"), "edited\n").unwrap();
+        });
+        assert!(
+            matches!(line, crate::vcs::RestoreLine::MoveBack { .. }),
+            "{line:?}"
+        );
+        assert!(
+            marks.contains(&Some(BackupMark::AbortedWorkingCopy)),
+            "{marks:?}"
+        );
+    }
+
+    #[test]
     fn abort_at_an_own_stop_keeps_and_resets_an_amend_made_there() {
         let (t, _) = fixture(true);
         let d = t.path();
@@ -1896,6 +2134,27 @@ mod tests {
             "{resumed:?}"
         );
         assert!(git(d, &["log", "--format=%H", "topic"]).contains(hand.as_str()));
+    }
+
+    #[test]
+    fn resume_takes_a_commit_the_operator_made_at_a_detached_replays_stop() {
+        let (t, _) = fixture(true);
+        let d = t.path();
+        git(d, &["switch", "-q", "--detach", "topic"]);
+        let c = open(d);
+        let k = key(1);
+        let stopped = c
+            .integrate(&c.view().unwrap(), replay(d, k.clone()))
+            .unwrap();
+        assert!(matches!(stopped, Integrated::Stopped { .. }), "{stopped:?}");
+        type_f(d, &["commit", "-q", "-m", "typed at the stop"]);
+        let hand = id(d, "HEAD");
+        let resumed = c.resume(&c.view().unwrap()).unwrap();
+        assert!(
+            matches!(resumed, Resumed::Integration(Integrated::Done { .. })),
+            "{resumed:?}"
+        );
+        assert!(git(d, &["log", "--format=%H", "HEAD"]).contains(hand.as_str()));
     }
 
     #[test]

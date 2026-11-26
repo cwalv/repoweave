@@ -2601,3 +2601,121 @@ fn resolve(dir: &Path, spelled: &str) -> Option<repoweave::vcs::ResolvedRevision
         .resolve_spelled(&repoweave::vcs::Spelled::in_lock(spelled))
         .unwrap()
 }
+
+fn history_merge_conflicts(
+    repo: &Path,
+    ours: &repoweave::vcs::CommitId,
+    theirs: &repoweave::vcs::CommitId,
+    derived: &repoweave::vcs::DerivedContentPolicy,
+) -> Vec<String> {
+    git_vcs()
+        .open_store(repo)
+        .unwrap()
+        .history()
+        .merge(ours, theirs, derived)
+        .unwrap()
+        .conflicts
+}
+
+#[test]
+fn a_history_merge_under_the_default_policy_still_conflicts_on_a_derived_path() {
+    let (_dir, bare, [main, feat]) = diverged_in_a_bare_repo_declaring_a_derived_path();
+    assert_eq!(
+        history_merge_conflicts(
+            &bare,
+            &main,
+            &feat,
+            &repoweave::vcs::DerivedContentPolicy::vcs_default()
+        ),
+        ["DERIVED"]
+    );
+}
+
+#[test]
+fn a_history_merge_still_conflicts_on_an_undeclared_path_and_writes_no_ref() {
+    let (dir, bare, _) = diverged_in_a_bare_repo_declaring_a_derived_path();
+    let p = dir.path().join("work");
+    fs::write(p.join("OTHER"), "main-other\n").unwrap();
+    common::git_in(&p, &["commit", "-qam", "other on main"]);
+    common::git_in(&p, &["checkout", "-q", "feat"]);
+    fs::write(p.join("OTHER"), "feat-other\n").unwrap();
+    common::git_in(&p, &["commit", "-qam", "other on feat"]);
+    common::git_in(
+        &bare,
+        &[
+            "fetch",
+            "-q",
+            p.to_str().unwrap(),
+            "main:main",
+            "+feat:feat",
+        ],
+    );
+    let refs = common::git_in(&bare, &["for-each-ref"]);
+    let tip = |name: &str| {
+        repoweave::vcs::CommitId::parse(&common::git_in(&bare, &["rev-parse", name])).unwrap()
+    };
+    let (main, feat) = (tip("main"), tip("feat"));
+    assert_eq!(
+        history_merge_conflicts(
+            &bare,
+            &main,
+            &feat,
+            &repoweave::vcs::DerivedContentPolicy::keep_incoming(feat.clone())
+        ),
+        ["OTHER"]
+    );
+    assert_eq!(common::git_in(&bare, &["for-each-ref"]), refs);
+}
+
+#[test]
+fn a_history_merge_reads_attributes_from_ours_even_when_it_holds_none() {
+    let (_dir, bare, [main, feat]) = diverged_in_a_bare_repo_declaring_a_derived_path();
+    let listing: String = common::git_in(&bare, &["ls-tree", main.as_str()])
+        .lines()
+        .filter(|line| !line.ends_with("\t.gitattributes"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    let tree = mktree(&bare, &listing);
+    let ours = repoweave::vcs::CommitId::parse(&common::git_in(
+        &bare,
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            main.as_str(),
+            "-m",
+            "undeclared",
+        ],
+    ))
+    .unwrap();
+    assert_eq!(
+        history_merge_conflicts(
+            &bare,
+            &ours,
+            &feat,
+            &repoweave::vcs::DerivedContentPolicy::keep_incoming(feat.clone())
+        ),
+        ["DERIVED"]
+    );
+}
+
+#[test]
+fn a_history_merge_in_a_checkout_reads_attributes_from_ours_not_its_files() {
+    let (dir, _bare, [_, feat]) = diverged_in_a_bare_repo_declaring_a_derived_path();
+    let work = dir.path().join("work");
+    let declared = fs::read_to_string(work.join(".gitattributes")).unwrap();
+    common::git_in(&work, &["rm", "-q", ".gitattributes"]);
+    common::git_in(&work, &["commit", "-qm", "undeclared"]);
+    fs::write(work.join(".gitattributes"), declared).unwrap();
+    let ours =
+        repoweave::vcs::CommitId::parse(&common::git_in(&work, &["rev-parse", "HEAD"])).unwrap();
+    assert_eq!(
+        history_merge_conflicts(
+            &work,
+            &ours,
+            &feat,
+            &repoweave::vcs::DerivedContentPolicy::keep_incoming(feat.clone())
+        ),
+        ["DERIVED"]
+    );
+}

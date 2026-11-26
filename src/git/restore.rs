@@ -70,6 +70,7 @@ fn leaves(line: &RestoreLine) -> bool {
         | RestoreLine::NoSavepoint
         | RestoreLine::CheckoutGone
         | RestoreLine::LeaveStopped { .. }
+        | RestoreLine::StoppedInTheWay { .. }
         | RestoreLine::Interrupted { .. }
         | RestoreLine::Busy(_) => true,
         RestoreLine::SwitchBack { then, .. } => matches!(**then, RestoreLine::Foreign { .. }),
@@ -126,12 +127,20 @@ pub(super) fn plan(
                     .as_ref()
                     .filter(|_| !own_stop(seen, &target, None, dir))
                 {
-                    (
+                    let in_the_way = seen
+                        .on
+                        .commit()
+                        .is_some_and(|tip| target.wrote.contains(tip));
+                    let line = if in_the_way {
+                        RestoreLine::StoppedInTheWay {
+                            stopped: stopped.kind,
+                        }
+                    } else {
                         RestoreLine::LeaveStopped {
                             stopped: stopped.kind,
-                        },
-                        RestoreStep::Nothing,
-                    )
+                        }
+                    };
+                    (line, RestoreStep::Nothing)
                 } else {
                     let attribution = Attribution {
                         integrates: Integrates::Yes,
@@ -145,7 +154,10 @@ pub(super) fn plan(
                         if switches_off_a_branch(&p) {
                             freed.push(dir.to_path_buf());
                         }
-                        RestoreStep::Checkout(p)
+                        RestoreStep::Checkout {
+                            plan: p,
+                            wrote: target.wrote.clone(),
+                        }
                     };
                     (line, step)
                 }
@@ -244,7 +256,10 @@ pub(super) fn restore(
     for ((what, line), step) in plan.lines.into_iter().zip(plan.steps) {
         let outcome = match (&what, step) {
             (_, RestoreStep::Nothing) => LineOutcome::Done(line.clone()),
-            (RestoreWhat::Checkout { checkout, seen }, RestoreStep::Checkout(p)) => {
+            (
+                RestoreWhat::Checkout { checkout, seen },
+                RestoreStep::Checkout { plan: p, wrote },
+            ) => {
                 let dir = checkout.dir();
                 let private_dir = checkout.private_dir()?;
                 let read = || checkout.view();
@@ -262,7 +277,8 @@ pub(super) fn restore(
                     },
                     Err(e) => return Err(e),
                     Ok((mut bracket, now)) => {
-                        let done = run_line(dir, &mut bracket, &now, &plan.key, &p, &mut kept)?;
+                        let done =
+                            run_line(dir, &mut bracket, &now, &plan.key, (&p, &wrote), &mut kept)?;
                         handle_restored(dir, &plan.key)?;
                         bracket.unmark()?;
                         views.push((dir.to_path_buf(), checkout.view()?));
@@ -347,17 +363,22 @@ fn run_line(
     bracket: &mut Bracket,
     now: &crate::vcs::CheckoutView,
     key: &SavepointKey,
-    plan: &CheckoutRestorePlan,
+    (plan, wrote): (&CheckoutRestorePlan, &[CommitId]),
     kept: &mut Vec<BackupWitness>,
 ) -> Result<VerifiedRestoreOutcome, VcsError> {
     let (to, cancel) = savepoint_and_cancel(plan);
-    if !cancel {
+    let leaves_only_its_own =
+        now.edits.is_empty() && now.on.commit().is_none_or(|tip| wrote.contains(tip));
+    if !cancel && !leaves_only_its_own {
         keep_whole(dir, now, Some(&to), &[], kept)?;
     }
     crate::test_pause::point("restore-backup");
     bracket.mark(Marker::new(
         Operation::Restore,
-        None,
+        Some(crate::vcs::RecordKey::Op {
+            op: key.op().clone(),
+            n: 0,
+        }),
         Standpoint::of(now),
         Intent::Restore {
             branch: GitVcs
@@ -408,10 +429,7 @@ fn steps(
             keep_whole(dir, &now, lands_at.as_ref(), cleared, kept)?;
             if let Some(paths) = clear_first {
                 GitVcs::run(["reset", "--hard", "HEAD"], dir)?;
-                for path in paths {
-                    let path = dir.join(path);
-                    let _ = std::fs::remove_dir_all(&path).or_else(|_| std::fs::remove_file(&path));
-                }
+                clear(dir, paths);
             }
             if GitVcs.mid_op(dir).is_some() {
                 if let Err(refused) = GitVcs.cancel_stopped(dir, *stopped) {
@@ -456,6 +474,12 @@ fn steps(
                 args.extend(edited.iter().copied());
                 GitVcs::run(args, dir)?;
             }
+            let in_the_way = GitVcs::untracked_in_the_way(dir, savepoint)?;
+            if !in_the_way.is_empty() {
+                let now = super::bring::view_of(dir)?;
+                keep_whole(dir, &now, Some(savepoint), &in_the_way, kept)?;
+                clear(dir, &in_the_way);
+            }
             let out = bracket.git(["read-tree", "-m", "-u", from.as_str(), savepoint.as_str()])?;
             if !out.status.success() {
                 let said = String::from_utf8_lossy(&out.stderr).into_owned();
@@ -478,6 +502,14 @@ fn steps(
         CheckoutRestorePlan::NoSavepoint
         | CheckoutRestorePlan::LeaveStopped { .. }
         | CheckoutRestorePlan::Blocked(_) => GitVcs.execute_checkout_restore(dir, key, plan),
+    }
+}
+
+/// Remove each of `paths`, kept first by the caller.
+fn clear(dir: &Path, paths: &[String]) {
+    for path in paths {
+        let path = dir.join(path);
+        let _ = std::fs::remove_dir_all(&path).or_else(|_| std::fs::remove_file(&path));
     }
 }
 

@@ -4373,9 +4373,7 @@ impl GitVcs {
     ) -> Result<VerifiedRestoreOutcome, VcsError> {
         let to = ResolvedRevisionId::from(savepoint.clone());
         if let Some(ignored) = Self::hard_move_discards(repo, &to)? {
-            if let Some(snapshot) = Self::snapshot_working_tree_forcing(repo, &ignored)? {
-                self.keep_working_copy(repo, &snapshot, kept)?;
-            }
+            self.keep_working_copy(repo, &ignored, kept)?;
         }
         let source = self.head_backup_source(repo)?;
         kept.extend(self.keep_in_slot(repo, &source, from, savepoint)?);
@@ -4384,13 +4382,14 @@ impl GitVcs {
         Ok(VerifiedRestoreOutcome::Restored)
     }
 
-    /// Keep `snapshot`, a commit holding `repo`'s working copy, in the
-    /// checkout's one backup slot, once per restore: named for the branch
-    /// the checkout is on, or that the rebase stopped there moves.
+    /// Keep `repo`'s whole state, HEAD and the ignored paths `forced` names
+    /// included, in the checkout's one backup slot, once per restore: named
+    /// for the branch the checkout is on, or that the rebase stopped there
+    /// moves.
     fn keep_working_copy(
         &self,
         repo: &Path,
-        snapshot: &ResolvedRevisionId,
+        forced: &[String],
         kept: &mut Vec<BackupWitness>,
     ) -> Result<(), VcsError> {
         if kept
@@ -4403,13 +4402,16 @@ impl GitVcs {
             Some(branch) => BackupSource::Branch(branch),
             None => self.head_backup_source(repo)?,
         };
-        kept.push(
-            self.open_store(repo)
-                .and_then(|store| {
-                    store.keep(&source, snapshot.id(), Some(BackupMark::AbortedWorkingCopy))
-                })
-                .map(|(kept, _)| kept)?,
-        );
+        let head = Self::ref_tip(repo, "HEAD")?.map(|tip| tip.id().clone());
+        let (backup, _) = whole_state::keep_whole_state_now(
+            repo,
+            &source,
+            Some(BackupMark::AbortedWorkingCopy),
+            head.as_ref(),
+            forced,
+        )?;
+        let store = crate::vcs::StoreId::of(&bring::common_dir_of(repo)?)?;
+        kept.push(BackupWitness::written(store, backup));
         Ok(())
     }
 
@@ -4430,16 +4432,10 @@ impl GitVcs {
             Some(to) => to,
             None => self.head_revision(repo)?,
         };
-        let ignored = Self::hard_move_discards(repo, &lands_at)?.unwrap_or_default();
+        let discards = Self::hard_move_discards(repo, &lands_at)?;
         let head = self.head_revision(repo)?;
-        let working_copy = match Self::snapshot_working_tree_forcing(repo, &ignored)? {
-            Some(snapshot) => Some(snapshot),
-            None => self
-                .holds_only_its_own(repo, head.id(), None, lands_at.id())?
-                .then_some(head),
-        };
-        if let Some(working_copy) = working_copy {
-            self.keep_working_copy(repo, &working_copy, kept)?;
+        if discards.is_some() || self.holds_only_its_own(repo, head.id(), None, lands_at.id())? {
+            self.keep_working_copy(repo, &discards.unwrap_or_default(), kept)?;
         }
         if let Some(in_the_way) = clear {
             Self::run(["reset", "--hard", "HEAD"], repo)?;
@@ -4567,8 +4563,8 @@ impl GitVcs {
         repo: &Path,
         kept: &mut Vec<BackupWitness>,
     ) -> Result<(), VcsError> {
-        if let Some(snapshot) = Self::snapshot_working_tree(repo)? {
-            self.keep_working_copy(repo, &snapshot, kept)?;
+        if !crate::vcs::read_view(self, repo)?.edits.is_empty() {
+            self.keep_working_copy(repo, &[], kept)?;
         }
         Self::run(["reset", "--hard", "HEAD"], repo).map(|_| ())
     }
@@ -5073,14 +5069,11 @@ impl GitVcs {
                         .transpose()?
                         .flatten()
                     {
-                        if let Some(snapshot) = Self::snapshot_working_tree_forcing(repo, &ignored)?
-                        {
-                            self.keep_working_copy(repo, &snapshot, kept)?;
-                        }
+                        self.keep_working_copy(repo, &ignored, kept)?;
                     }
                 }
                 if let Err(refused) = switch_back(self) {
-                    if Self::snapshot_working_tree(repo)?.is_none() {
+                    if crate::vcs::read_view(self, repo)?.edits.is_empty() {
                         return Err(refused);
                     }
                     self.discard_edits_kept(repo, kept)?;

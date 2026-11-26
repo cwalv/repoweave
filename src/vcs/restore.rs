@@ -43,7 +43,10 @@ pub struct RestorePlan {
 /// What the backend carries out for one line.
 #[derive(Debug, Clone)]
 pub(crate) enum RestoreStep {
-    Checkout(super::CheckoutRestorePlan),
+    Checkout {
+        plan: super::CheckoutRestorePlan,
+        wrote: Vec<CommitId>,
+    },
     Branch(super::RefSavepoint, super::RefRestorePlan),
     Nothing,
 }
@@ -72,8 +75,15 @@ pub enum RestoreLine {
         stopped: StoppedKind,
         then: Box<RestoreLine>,
     },
-    /// A stop that is not the operation's: left as it is.
+    /// A stop that is not the operation's, where the checkout needs no
+    /// move: left as it is.
     LeaveStopped {
+        stopped: StoppedKind,
+    },
+    /// A stop that is not the operation's, standing on a tip the operation
+    /// wrote: the checkout cannot be moved back while it stands, so abort
+    /// moves nothing until it is ended.
+    StoppedInTheWay {
         stopped: StoppedKind,
     },
     /// At a tip neither the savepoint nor the operation names: left.
