@@ -17,7 +17,8 @@ const USAGE: &str = "usage:
                   [--mut-walkaway-marks-planned] [--mut-finish-overwrites]
                   [--mut-restore-index-unchecked] [--mut-c5-unchecked]
                   [--mut-head-lock-unadvised] [COMMON]
-  rwv-model bracket OPERATION [--concurrent] [--edits N] [--moves N] [--kills N] [--mut-finish-overwrites]
+  rwv-model bracket OPERATION [--concurrent] [--edits N] [--moves N] [--kills N] [--reruns N]
+                  [--mut-finish-overwrites] [--mut-backup-unkeyed]
                   [--mut-no-group-rule] [--mut-recover-ignores-moved] [COMMON]
                   OPERATION: bring-up | advance | switch | detach | set-aside | commit
   rwv-model linked PLAN [--left nothing|other-op|unkeyed] [--concurrent] [--edits N] [--kills N]
@@ -60,13 +61,14 @@ impl Args {
 }
 
 fn expectation(kind: Option<&str>) -> Result<Option<&'static str>, String> {
-    const KINDS: [&str; 7] = [
+    const KINDS: &[&str] = &[
         "LOSS",
         "DUPLICATE-K",
         "PLANNED-UNTRUTHFUL",
         "RECOVERY-FAILS",
         "RACE",
         "STALE-MARKER",
+        "DUPLICATE-BACKUP",
         "WRONG-WRITE",
         "MARKERS-UNSEEN",
     ];
@@ -136,10 +138,12 @@ fn bracket_cfg(a: &Args) -> Result<bracket::Cfg, String> {
         edits: small("--edits", 1)?,
         moves: small("--moves", 1)?,
         kills: small("--kills", 2)?,
+        reruns: small("--reruns", 1)?,
         mutants: bracket::Mutants {
             finish_overwrites: a.has("--mut-finish-overwrites"),
             no_group_rule: a.has("--mut-no-group-rule"),
             recover_ignores_moved: a.has("--mut-recover-ignores-moved"),
+            backup_unkeyed: a.has("--mut-backup-unkeyed"),
         },
     })
 }
@@ -493,7 +497,7 @@ const RELEASE: &[&str] = &[
     "bracket advance --edits 3 --moves 2 --concurrent --kills 3",
     "bracket switch --edits 3 --moves 2 --concurrent --kills 3",
     "bracket detach --edits 3 --moves 2 --concurrent --kills 3",
-    "bracket set-aside --edits 1 --moves 1 --concurrent --kills 3 --max-states 8000000",
+    "bracket set-aside --edits 1 --moves 1 --concurrent --kills 3 --max-states 30000000",
     "bracket commit --edits 3 --moves 2 --concurrent --kills 3",
     "bracket bring-up --edits 1 --concurrent --mut-finish-overwrites --expect LOSS",
     "bracket advance --edits 1 --concurrent --mut-no-group-rule --expect RACE",
@@ -519,6 +523,7 @@ const RELEASE: &[&str] = &[
     "restore working --edits 0 --mut-writes-not-compared --expect LOSS",
     "restore working --edits 0 --concurrent --mut-no-group-rule --expect RACE",
     "restore whole --edits 0 --moves 1 --mut-recover-ignores-moved --expect WRONG-WRITE",
+    "bracket set-aside --edits 0 --moves 0 --kills 1 --mut-backup-unkeyed --expect DUPLICATE-BACKUP",
     "seats --ops 4",
     "seats --ops 2 --no-compare --expect WRONG-WRITE",
 ];

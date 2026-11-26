@@ -41,6 +41,7 @@ how many reached states violate:
 | `RACE` | a call writes a checkout while the git process a killed rwv started there still runs |
 | `WRONG-WRITE` | a recover moved a branch or HEAD it did not move; or (two seats) a seat wrote on a state it had seen change |
 | `STALE-MARKER` | an operation's own marker stands once its record is gone, so neither its `--continue` nor its abort can finish it, only `rwv doctor --fix` |
+| `DUPLICATE-BACKUP` | a set-aside rerun after a kill before its marker took a second backup of the checkout for one operation (the backup is keyed to the operation, so a rerun finds and reuses it) |
 | `RECOVERY-FAILS` | from a state no rwv call holds, following the advice (finish, walk away, abandon after `Moved`, remove the VCS's own mark, recreate or free the branch, resolve conflicts) does not reach a checkout with no marker, record or mark: it loses a version, cycles, or finds no advised step |
 
 `PARITY-GUARD-WINDOW` is counted and does not fail a run: a seat's VCS write

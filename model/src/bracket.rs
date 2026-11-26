@@ -64,6 +64,9 @@ pub struct Mutants {
     pub finish_overwrites: bool,
     pub no_group_rule: bool,
     pub recover_ignores_moved: bool,
+    /// A set-aside's S0 backup is not keyed to the operation, so a rerun
+    /// after a kill before the marker takes a second one.
+    pub backup_unkeyed: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -73,6 +76,8 @@ pub struct Cfg {
     pub edits: u8,
     pub moves: u8,
     pub kills: u8,
+    /// Reruns of the operation after a kill before its marker.
+    pub reruns: u8,
     pub mutants: Mutants,
 }
 
@@ -172,6 +177,11 @@ pub struct S {
     edits_left: u8,
     moves_left: u8,
     kills: u8,
+    /// Backups this operation's S0 wrote across its runs.
+    backups_taken: u8,
+    /// The operation ended: unmarked, or its marker abandoned.
+    ended: bool,
+    reruns_left: u8,
 }
 
 fn start_c(p: usize) -> C {
@@ -301,9 +311,18 @@ fn step(s: &mut S, cfg: &Cfg) -> String {
             }
         }
         Pc::SetAsideBackup => {
-            s.backup = Some((s.f.clone(), s.ix.clone()));
-            goto(s, Pc::Mark);
-            "SetAside backup".into()
+            if s.backup.is_some() && !cfg.mutants.backup_unkeyed {
+                goto(s, Pc::Mark);
+                "the operation's keyed backup found: reused".into()
+            } else {
+                if let Some((f, i)) = s.backup.take() {
+                    ids_of(&f, &i, &mut s.kept);
+                }
+                s.backup = Some((s.f.clone(), s.ix.clone()));
+                s.backups_taken += 1;
+                goto(s, Pc::Mark);
+                "SetAside backup".into()
+            }
         }
         Pc::Mark => {
             s.marker = Some(false);
@@ -395,6 +414,7 @@ fn step(s: &mut S, cfg: &Cfg) -> String {
         }
         Pc::Unmark => {
             s.marker = None;
+            s.ended = true;
             end(s);
             "unmarked".into()
         }
@@ -406,6 +426,7 @@ fn step(s: &mut S, cfg: &Cfg) -> String {
         Pc::Recover => recover(s, cfg),
         Pc::Abandon => {
             s.marker = None;
+            s.ended = true;
             end(s);
             "marker removed; checkout as it stands".into()
         }
@@ -591,6 +612,9 @@ impl BracketModel {
             edits_left: self.cfg.edits,
             moves_left: self.cfg.moves,
             kills: 0,
+            backups_taken: 0,
+            ended: false,
+            reruns_left: self.cfg.reruns,
         };
         (s, name)
     }
@@ -731,6 +755,16 @@ impl Model for BracketModel {
                 }
             }
             None => {
+                if s.marker.is_none() && s.backup.is_some() && !s.ended && s.reruns_left > 0 {
+                    let mut t = s.clone();
+                    t.reruns_left -= 1;
+                    t.proc = Some(Proc {
+                        verb: Verb::Run,
+                        pc: Pc::Start,
+                        refused_moved: false,
+                    });
+                    out.push((t, "operator runs the operation again".into()));
+                }
                 for verb in [Verb::Recover, Verb::Abandon] {
                     if s.marker.is_some() {
                         let mut t = s.clone();
@@ -760,6 +794,13 @@ impl Model for BracketModel {
 
     fn check(&self, t: &S, label: &str) -> Vec<Violation> {
         let mut v = Vec::new();
+        if t.backups_taken > 1 {
+            v.push(Violation {
+                kind: "DUPLICATE-BACKUP",
+                key: "a rerun took a second backup of the checkout for one operation".into(),
+                recovery: None,
+            });
+        }
         if loss(t) {
             v.push(Violation {
                 kind: "LOSS",
