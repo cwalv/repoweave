@@ -1879,7 +1879,7 @@ fn the_tool_matrix_stage_alone_turns_the_rows_on() {
     );
 }
 
-const MODEL_CHECK_HEADER: &str = "==> model-check: rwv-model release";
+const MODEL_CHECK_HEADER: &str = "==> model-check: each line of rwv-model's release set";
 
 const CAPPED_SCOPE: &str = "STUB_SYSTEMD_RUN: --user --scope -q -p MemoryMax=8G -p MemorySwapMax=0 timeout --kill-after=30 ";
 
@@ -1940,15 +1940,25 @@ fn the_model_check_stage_runs_the_model_only_inside_a_capped_scope() {
         .lines()
         .filter_map(|l| l.strip_prefix(CAPPED_SCOPE))
         .collect();
-    assert_eq!(capped.len(), 2, "{stdout}");
     assert_eq!(
-        capped[0],
-        "3600 cargo test --release --locked --manifest-path model/Cargo.toml"
+        capped,
+        ["3600 cargo test --release --locked --manifest-path model/Cargo.toml"],
+        "{stdout}"
     );
     let model = fixture
         .path()
         .join("target/model-check/release/examples/rwv-model");
-    assert_eq!(capped[1], format!("3600 {} release", model.display()));
+    let logs = fixture.path().join("target/model-check/release-lines");
+    let listed = std::fs::read_to_string(logs.join("lines")).expect("the listed lines");
+    assert_eq!(
+        listed,
+        format!("{CAPPED_SCOPE}3600 {} lines release\n", model.display())
+    );
+    let ran = std::fs::read_to_string(logs.join("1.log")).expect("the first line's log");
+    assert!(
+        ran.starts_with(&format!("{CAPPED_SCOPE}3600 {} ", model.display())),
+        "{ran}"
+    );
     assert!(
         stdout
             .trim_end()

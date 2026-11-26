@@ -320,9 +320,13 @@ Each mutant must be caught; a mutant the set stops catching means the model
 stopped checking that property.
 
 `scripts/ci-local.sh --stages=model-check` (and `--tier=release`) builds the
-package, then runs its tests and `rwv-model release` inside the capped scope
-under `MODEL_CHECK_TIMEOUT_SECS`, and refuses where `systemd-run` is not on
-`PATH`.
+package and runs its tests, then runs each line `rwv-model lines release`
+prints in its own capped scope under `MODEL_CHECK_TIMEOUT_SECS`,
+`MODEL_CHECK_JOBS` lines at a time (default 4), and fails naming each line
+that did not meet its expectation; it refuses where `systemd-run` is not on
+`PATH`. The lines are independent, so the stage takes the time of its
+longest lines rather than their sum; each scope still caps one checker, so
+the jobs bound the host memory the stage can take at 8 GB each.
 
 ## Using it for a new step table
 
@@ -355,10 +359,9 @@ Fifteen is the most a budget count holds; where an explorer reaches it,
 its reduced space has stopped growing with the budget, so the bound covers
 any number of those actions. The next step past each other bound leaves the
 cap: set-aside at edits 2, moves 1, kills 3 takes 27.9M states and 6.4 GB.
-Replay over 2 repos exhausts at kills 3, hand 2, moves 1 inside the cap
+Replay over 2 repos runs in the release set at kills 3, hand 2, moves 1
 (122.8M states, 5.4 GB, 17 minutes) and at kills 2, hand 2, moves 1 (28.7M
-states, 1.4 GB); both are left out of the release set for the stage's time
-budget and run on their own.
+states, 1.4 GB).
 
 ## What it does not model
 

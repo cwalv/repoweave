@@ -30,10 +30,11 @@
 # it runs the suite against the oldest git release rwv runs on, which
 # scripts/git-floor.sh downloads and builds into a cache outside the repository
 # on first use. model-check runs only when named, or by --tier=release: it runs
-# the formal model in model/ over its release set, inside a systemd scope capped
-# at 8G of memory with no swap and under MODEL_CHECK_TIMEOUT_SECS (default
-# 3600), and refuses where systemd-run is not on PATH: an exhaustive run grows by
-# orders of magnitude per bound, and uncapped it can take the host down with it.
+# each line of the formal model's release set in its own systemd scope capped
+# at 8G of memory with no swap, under MODEL_CHECK_TIMEOUT_SECS each (default
+# 3600), MODEL_CHECK_JOBS of them at a time (default 4), and refuses where
+# systemd-run is not on PATH: an exhaustive run grows by orders of magnitude
+# per bound, and uncapped it can take the host down with it.
 #
 # book runs only when named, or by --tier=release: it builds the published
 # book with scripts/build-book.sh's pinned mdbook pair and runs the tests of
@@ -797,18 +798,47 @@ fi
 
 if run_stage model-check; then
     gate_slot_acquire model-check
-    header "model-check: rwv-model release, in a systemd scope capped at MemoryMax=8G, MemorySwapMax=0"
+    header "model-check: each line of rwv-model's release set in its own systemd scope capped at MemoryMax=8G, MemorySwapMax=0, MODEL_CHECK_JOBS at a time"
     if ! command -v systemd-run >/dev/null 2>&1; then
         printf 'model-check: systemd-run is not on PATH. The model checker runs only inside a memory-capped systemd scope, so this stage refuses rather than run it uncapped or skip it; run it on a host with systemd.\n' >&2
         exit 1
     fi
     model_bound="${MODEL_CHECK_TIMEOUT_SECS:-3600}"
+    model_jobs="${MODEL_CHECK_JOBS:-4}"
     model_target="$(pwd)/target/model-check"
     CARGO_TARGET_DIR="$model_target" cargo build --release --locked --manifest-path model/Cargo.toml --all-targets
     CARGO_TARGET_DIR="$model_target" cargo clippy --release --locked --manifest-path model/Cargo.toml --all-targets -- -D warnings
     capped=(systemd-run --user --scope -q -p MemoryMax=8G -p MemorySwapMax=0 timeout --kill-after=30 "$model_bound")
     CARGO_TARGET_DIR="$model_target" "${capped[@]}" cargo test --release --locked --manifest-path model/Cargo.toml
-    "${capped[@]}" "$model_target/release/examples/rwv-model" release
+    model_logs="$model_target/release-lines"
+    rm -rf "$model_logs"
+    mkdir -p "$model_logs"
+    "${capped[@]}" "$model_target/release/examples/rwv-model" lines release > "$model_logs/lines"
+    model_started=$SECONDS
+    nl -ba -w1 -s' ' "$model_logs/lines" | MODEL_LOGS="$model_logs" MODEL_BIN="$model_target/release/examples/rwv-model" \
+        MODEL_BOUND="$model_bound" xargs -P "$model_jobs" -L1 bash -c '
+        n=$1
+        shift
+        systemd-run --user --scope -q -p MemoryMax=8G -p MemorySwapMax=0 \
+            timeout --kill-after=30 "$MODEL_BOUND" "$MODEL_BIN" "$@" > "$MODEL_LOGS/$n.log" 2>&1
+        echo $? > "$MODEL_LOGS/$n.exit"
+        printf "model-check: line %s exit %s: %s\n" "$n" "$(cat "$MODEL_LOGS/$n.exit")" "$*"
+    ' _
+    model_failed=0
+    model_count=0
+    while IFS= read -r model_line; do
+        model_count=$((model_count + 1))
+        if [ "$(cat "$model_logs/$model_count.exit" 2>/dev/null)" != 0 ]; then
+            model_failed=$((model_failed + 1))
+            printf '\nmodel-check: FAILED: %s\n' "$model_line" >&2
+            tail -n 5 "$model_logs/$model_count.log" >&2 || true
+        fi
+    done < "$model_logs/lines"
+    if [ "$model_failed" -ne 0 ]; then
+        printf 'MODEL-CHECK release: %s of %s configurations failed; each one'"'"'s log is in %s\n' "$model_failed" "$model_count" "$model_logs" >&2
+        exit 1
+    fi
+    printf 'MODEL-CHECK release: every one of %s configurations met its expectation in %s s\n' "$model_count" "$((SECONDS - model_started))"
     gate_slot_release
 fi
 
