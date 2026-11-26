@@ -297,6 +297,12 @@ pub trait CheckoutOps: Send + Sync + std::fmt::Debug {
     /// Continue the stopped operation `seen` shows: the VCS's own, or a
     /// carry's stop that waits on a hold.
     fn resume(&self, seen: &CheckoutView) -> Result<crate::vcs::Resumed, VcsError>;
+
+    /// Where the checkout reads busy by `holder`, a holder on a host this
+    /// one cannot check, name this process its holder instead, so the write
+    /// reads interrupted once this process ends. `false` where it no longer
+    /// reads busy by `holder`.
+    fn release_unreachable(&self, holder: &crate::vcs::Holder) -> Result<bool, VcsError>;
 }
 
 pub type Store = Arc<dyn StoreOps>;

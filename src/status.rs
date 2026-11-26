@@ -69,6 +69,19 @@ pub struct StatusJsonOutput {
     /// record or it reads.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unreadable_op: Option<String>,
+    /// Each checkout another process is writing, or an rwv write was cut
+    /// short in, with what to do. Empty, not absent, when none is.
+    pub holds: Vec<CheckoutHold>,
+}
+
+/// A checkout another process is writing (`busy`), or an rwv write was cut
+/// short in (`interrupted`), as `rwv status` reports it.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub struct CheckoutHold {
+    pub absolute_path: WirePath,
+    pub state: String,
+    /// What it reads as, naming the verb that ends it.
+    pub says: String,
 }
 
 /// What a project's workspace last aligned its members for.
@@ -688,6 +701,32 @@ pub fn run_status(
         judged.add(line);
     }
 
+    let mut held_dirs: Vec<std::path::PathBuf> = entries
+        .iter()
+        .map(|entry| std::path::PathBuf::from(entry.absolute_path.as_str()))
+        .collect();
+    held_dirs.extend(
+        project_names_for_ctx(ctx)
+            .iter()
+            .map(|pname| project_dir(&workspace_dir, pname)),
+    );
+    let holds: Vec<CheckoutHold> = held_dirs
+        .iter()
+        .filter_map(|dir| {
+            let hold = crate::check::read_hold(
+                crate::vcs::project_vcs().as_ref(),
+                ctx.primary_path(),
+                dir,
+            )?;
+            let (state, says) = hold.text(dir);
+            Some(CheckoutHold {
+                absolute_path: WirePath::of(dir),
+                state: state.to_owned(),
+                says,
+            })
+        })
+        .collect();
+
     let (op, unreadable_op) = match op_state::resolve_to_owner(&workspace_dir) {
         Ok(op) => (op, None),
         Err(e) => (None, Some(format!("{e:#}"))),
@@ -734,6 +773,7 @@ pub fn run_status(
             resolution: Some(ctx.resolution()),
             op: op.as_ref().map(OpStatus::from),
             unreadable_op,
+            holds,
         };
         let out = serde_json::to_string_pretty(&envelope)
             .context("failed to serialize status to JSON")?;
@@ -751,7 +791,11 @@ pub fn run_status(
             outln!("{why}");
         }
         print_table(&entries);
-        let mut lines: Vec<String> = records.iter().map(|record| record.line()).collect();
+        let mut lines: Vec<String> = holds
+            .iter()
+            .map(|hold| format!("{} {}", hold.state, hold.says))
+            .collect();
+        lines.extend(records.iter().map(|record| record.line()));
         lines.extend(aligned.iter().map(AlignedStatus::line));
         lines.extend(operator_branches.iter().map(OperatorBranch::line));
         for held in &backups {
@@ -1063,6 +1107,7 @@ mod tests {
             resolution: None,
             op: None,
             unreadable_op: None,
+            holds: Vec::new(),
         };
 
         let json = serde_json::to_string(&envelope).expect("serializes");
@@ -1126,6 +1171,7 @@ mod tests {
                 ))),
             }),
             unreadable_op: None,
+            holds: Vec::new(),
         };
 
         let json = serde_json::to_string(&envelope).expect("serializes");
@@ -1183,6 +1229,7 @@ mod tests {
             resolution: None,
             op: None,
             unreadable_op: None,
+            holds: Vec::new(),
         };
 
         let json = serde_json::to_string(&envelope).expect("serializes");

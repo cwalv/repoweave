@@ -570,6 +570,18 @@ fn doctor_corpus_supplement() -> (Vec<CheckViolation>, Vec<Issue>) {
         manifest_unsettled: false,
     })
     .collect();
+    violations.extend(repoweave::vcs::Operation::ALL.map(|operation| {
+        CheckViolation::CheckoutInterrupted {
+            workweave: None,
+            repo: common::doctor_corpus::repo(),
+            dir: common::doctor_corpus::path("/ws/github/owner/repo"),
+            sub_kind: repoweave::check::CheckoutInterruptedKind::Keyless,
+            operation,
+            op: None,
+            failed: (operation == repoweave::vcs::Operation::BringUp)
+                .then(|| "error: unable to unlink old 'a.txt'".into()),
+        }
+    }));
     violations.push(CheckViolation::Provenance {
         project: common::doctor_corpus::project(),
         repo: common::doctor_corpus::repo(),
@@ -1321,6 +1333,7 @@ fn status_corpus() -> Vec<(&'static str, Value)> {
                 resolution: Some(resolution()),
                 op: None,
                 unreadable_op: None,
+                holds: Vec::new(),
             }),
         ),
         (
@@ -1337,6 +1350,7 @@ fn status_corpus() -> Vec<(&'static str, Value)> {
                 resolution: Some(resolution()),
                 op: None,
                 unreadable_op: None,
+                holds: Vec::new(),
             }),
         ),
         (
@@ -1353,6 +1367,7 @@ fn status_corpus() -> Vec<(&'static str, Value)> {
                 resolution: None,
                 op: None,
                 unreadable_op: None,
+                holds: Vec::new(),
             }),
         ),
         (
@@ -1372,6 +1387,13 @@ fn status_corpus() -> Vec<(&'static str, Value)> {
                 resolution: Some(resolution()),
                 op: None,
                 unreadable_op: Some("the operation record at /w/.rwv-op cannot be read".into()),
+                holds: vec![repoweave::status::CheckoutHold {
+                    absolute_path: WirePath::of(Path::new("/w/github/owner/repo")),
+                    state: "busy".into(),
+                    says: "a commit write by process 4242 is running in /w/github/owner/repo; \
+                               run this again when it ends"
+                        .into(),
+                }],
             }),
         ),
     ];
@@ -1408,6 +1430,7 @@ fn status_corpus() -> Vec<(&'static str, Value)> {
                 resolution: Some(primary_resolution()),
                 op: Some(op_status(verb, phase)),
                 unreadable_op: None,
+                holds: Vec::new(),
             }),
         ));
     }

@@ -97,6 +97,11 @@ impl Paused {
         }
     }
 
+    /// The held process's id.
+    pub fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
     /// Lets the process go on from its point and waits for it to exit.
     pub fn release(mut self) -> Output {
         std::fs::write(self.dir.join("release"), b"")

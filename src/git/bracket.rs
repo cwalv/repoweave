@@ -348,6 +348,25 @@ impl CheckoutHold {
     }
 }
 
+pub(super) fn release_unreachable(private_dir: &Path, holder: &Holder) -> Result<bool, VcsError> {
+    if holder.reachable {
+        return Ok(false);
+    }
+    match observe(private_dir).1 {
+        Some(Busy {
+            by: BusyBy::Rwv { holder: now, .. },
+            ..
+        }) if &now == holder => {}
+        _ => return Ok(false),
+    }
+    let Some(mut marker) = read_marker(private_dir)? else {
+        return Ok(false);
+    };
+    marker.holder = liveness::holder_body();
+    write_marker(private_dir, &marker)?;
+    Ok(true)
+}
+
 fn busy_by_holder(private_dir: &Path) -> Option<BusyBy> {
     read_marker(private_dir)
         .ok()
@@ -988,6 +1007,29 @@ mod tests {
             .unwrap_or_else(|_| panic!("the led git did not run"));
         assert!(out.status.success(), "{out:?}");
         assert!(String::from_utf8_lossy(&out.stdout).starts_with("git version"));
+    }
+
+    #[test]
+    fn a_child_whose_writer_ends_before_the_handshake_exits_without_running_git() {
+        let scratch = tempfile::tempdir().unwrap();
+        let made = scratch.path().join("made");
+        let (read_end, write_end) = std::io::pipe().unwrap();
+        let mut command = super::super::git_command();
+        command.args(["init", "-q", made.to_str().unwrap()]);
+        let ended = led::run_through(
+            command,
+            None,
+            |_| {
+                Err(crate::vcs::VcsError::io(
+                    "the writer ends here",
+                    std::io::Error::other("ended"),
+                ))
+            },
+            read_end.into(),
+            write_end,
+        );
+        assert!(ended.is_err());
+        assert!(!made.exists(), "git ran without the handshake");
     }
 
     #[test]

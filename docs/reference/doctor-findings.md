@@ -37,7 +37,8 @@ rwv doctor --json | jq -r '.issues[] |
     (if (.kind | type) == "string" then .kind else (.kind | keys[0]) end)'
 ```
 
-Eighteen kinds carry a `sub_kind` — `alignment`, `clone-topology`,
+Twenty kinds carry a `sub_kind` — `alignment`, `checkout-busy`,
+`checkout-interrupted`, `clone-topology`,
 `dead-op-lease`, `interrupted-checkout-write`, `record-drift`, `member-permissions`,
 `missing-lock-merge-driver`, `orphaned-savepoint`, `pin`, `provenance`,
 `stale-checkout-registration`, `unparseable-project`, `uninitialized-submodule`,
@@ -125,6 +126,10 @@ Schema is `docs/reference/schemas/doctor.json`.
 | [`claim-unopenable`](#claim-unopenable) | Warning | Report-only |
 | [`interrupted-checkout-write`](#interrupted-checkout-write) / `create`, `remove` | Error | Auto-fixable |
 | [`interrupted-checkout-write`](#interrupted-checkout-write) / `create-in-an-operation`, `remove-in-an-operation` | Error | Report-only |
+| [`checkout-busy`](#checkout-busy) / `rwv`, `left-running`, `vcs-mark` | Warning | Report-only |
+| [`checkout-busy`](#checkout-busy) / `other-host` | Warning | Report-only by default (`--release-unreachable-claims`) |
+| [`checkout-interrupted`](#checkout-interrupted) / `keyless` | Error | Report-only by default (`--abandon-interrupted`) |
+| [`checkout-interrupted`](#checkout-interrupted) / `in-an-operation` | Error | Report-only |
 | [`cargo-version-skew`](#cargo-version-skew) | Warning | Report-only |
 | [`cargo-patch-shadowing`](#cargo-patch-shadowing) | Warning | Report-only |
 
@@ -1804,6 +1809,84 @@ refuses with this kind.
 another user holds it: end that landing as that user, or make the file
 readable to this one, and `rwv doctor` then reports what it holds. If what
 stands there is not a file, rwv did not put it there: remove it.
+
+### `checkout-busy`
+
+A checkout another process is writing. rwv holds a checkout for the length of
+each write it makes there, and a reader takes no part in that: `rwv status`
+and `rwv doctor` read whether it is held without holding it, so two readers
+never make each other read busy. Nothing writes a busy checkout: `--fix`, a
+landing into its workspace and every other verb leave it to the process that
+holds it. The finding names the checkout and, where rwv's own write holds it,
+what that write is and the process.
+
+#### `rwv`
+
+**Warning. Report-only.** A live rwv call holds it.
+
+**What to do:** wait for it to end, then run the same command.
+
+#### `other-host`
+
+**Warning. Report-only by default.** On a filesystem with no file locks, an
+rwv call on a host this one cannot check holds it: nothing on this host can
+show whether that call has ended. The finding names the process and the host.
+
+**What to do:** run the command again from that host. If that host is gone,
+`rwv doctor --fix --release-unreachable-claims` names this run the holder in
+its place, so the write reads as `checkout-interrupted` once the run ends.
+It gives up the hold a call that still runs there would have, which is the
+consent the flag stands for.
+
+#### `left-running`
+
+**Warning. Report-only.** An rwv call was cut short, and the VCS process it
+started still runs there. The finding names that process. Once it exits the
+checkout reads `checkout-interrupted`.
+
+**What to do:** wait for it to exit, then run the same command.
+
+#### `vcs-mark`
+
+**Warning. Report-only.** The VCS's own in-use mark stands there (git's
+`index.lock`).
+
+**What to do:** if no VCS command runs there, remove the mark, then run the
+same command.
+
+### `checkout-interrupted`
+
+**Error.** A write rwv began in a checkout was cut short, by a kill or by a
+step the VCS refused, and no process is left to finish it. The finding names
+the checkout, the kind of write, the VCS's own words where a step failed, and
+the verb that finishes it. While it stands, a verb that would write the
+checkout and does not finish such writes refuses naming that verb.
+
+#### `keyless`
+
+**Error. Report-only by default.** A write no operation
+owns. The verb that makes writes of its kind finishes it:
+
+| Write | Finished by |
+|---|---|
+| bringing a checkout up to its branch's tip | any verb that brings up checkouts, or `rwv doctor --fix` |
+| moving, switching or detaching a checkout | `rwv switch`, or aligning outside an operation (`rwv update`) |
+| a commit | `rwv lock --commit` |
+| carrying edits over a move | `rwv doctor --fix --merge-edited-drift` |
+| setting edits aside | `rwv doctor --fix --set-aside-edited-drift` |
+
+**What to do:** run the verb the finding names. Where it cannot finish the
+write, because the checkout has moved on since, `rwv doctor --fix
+--abandon-interrupted` ends it instead: the checkout is left as it stands, and
+what it held is kept as a backup the run names.
+
+#### `in-an-operation`
+
+**Error. Report-only.** A step of an operation. Only that operation finishes
+it. The finding names the operation and the workspace that holds its record.
+
+**What to do:** run that operation's `--continue`, or `rwv abort`, in that
+workspace.
 
 ---
 

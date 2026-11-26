@@ -1,0 +1,461 @@
+//! A checkout another process writes, or an rwv write was cut short in, as
+//! `rwv status` and `rwv doctor` read it from a second process: busy while
+//! the writer or the VCS process it leads runs, interrupted once both have
+//! ended, each naming what ends it; and a keyless write no verb can finish
+//! ended by `rwv doctor --fix --abandon-interrupted`.
+
+use std::path::PathBuf;
+use std::process::Output;
+use std::time::{Duration, Instant};
+
+use crate::common;
+
+const PROJECT: &str = "app";
+const LIB: &str = "local/owner/lib";
+
+struct Weave {
+    _tmp: tempfile::TempDir,
+    root: PathBuf,
+    hooks: PathBuf,
+    scratch: PathBuf,
+}
+
+impl Weave {
+    fn project(&self) -> PathBuf {
+        self.root.join("projects").join(PROJECT)
+    }
+
+    fn lib(&self) -> PathBuf {
+        common::under(&self.root, LIB)
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        common::rwv()
+            .args(args)
+            .current_dir(&self.root)
+            .output()
+            .unwrap()
+    }
+
+    /// The lock moved past: the member holds a commit the lock does not pin.
+    fn member_moves(&self) {
+        let lib = self.lib();
+        let more = lib.join("more.txt");
+        let had = std::fs::read_to_string(&more).unwrap_or_default();
+        std::fs::write(&more, format!("{had}more\n")).unwrap();
+        common::git_in(&lib, &["add", "more.txt"]);
+        common::git_in(&lib, &["commit", "-q", "-m", "more"]);
+    }
+
+    /// `rwv lock --commit`, held once its commit's marker is written.
+    fn held_lock_commit(&self) -> common::pause::Paused {
+        let mut lock = common::rwv_std();
+        lock.args(["lock", "--commit"]).current_dir(&self.root);
+        common::pause::Paused::spawn(lock, "commit-marked", &self.scratch.join("pause"))
+            .unwrap_or_else(|e| panic!("the lock commit reaches its marker: {e}"))
+    }
+}
+
+fn said(out: &Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+}
+
+fn weave() -> Weave {
+    let tmp = common::tempdir().unwrap();
+    let root = tmp.path().join("ws");
+    std::fs::create_dir_all(root.join("projects")).unwrap();
+    let upstream = tmp.path().join("upstream").join("lib");
+    std::fs::create_dir_all(&upstream).unwrap();
+    common::git_in(&upstream, &["init", "-b", "main"]);
+    std::fs::write(upstream.join("README.md"), "init\n").unwrap();
+    common::git_in(&upstream, &["add", "."]);
+    common::git_in(&upstream, &["commit", "-m", "initial"]);
+    common::git_in(
+        tmp.path(),
+        &[
+            "clone",
+            &common::file_url(&upstream),
+            &common::under(&root, LIB).to_string_lossy(),
+        ],
+    );
+    let project = root.join("projects").join(PROJECT);
+    std::fs::create_dir_all(&project).unwrap();
+    common::git_in(&project, &["init", "-b", "main"]);
+    common::set_up_lock_driver(&project);
+    std::fs::write(project.join(".gitignore"), "*.code-workspace\ngita/\n").unwrap();
+    std::fs::write(
+        project.join("rwv.toml"),
+        format!(
+            "[repositories.\"{LIB}\"]\ntype = \"git\"\nurl = \"{}\"\nbranch = \"main\"\nrole = \"owned\"\n",
+            common::file_url(&upstream)
+        ),
+    )
+    .unwrap();
+    std::fs::write(root.join(".rwv-active"), format!("{PROJECT}\n")).unwrap();
+    common::record_trunk(&project);
+    common::pin_every_member(&root);
+    common::git_in(&project, &["add", "-A"]);
+    common::git_in(&project, &["commit", "-m", "initial"]);
+    let hooks = tmp.path().join("hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    common::git_in(
+        &project,
+        &["config", "core.hooksPath", &hooks.to_string_lossy()],
+    );
+    let scratch = tmp.path().join("scratch");
+    std::fs::create_dir_all(&scratch).unwrap();
+    let weave = Weave {
+        _tmp: tmp,
+        root,
+        hooks,
+        scratch,
+    };
+    let out = weave.run(&["doctor"]);
+    assert!(
+        !said(&out).contains("checkout-"),
+        "a fresh weave reads neither busy nor interrupted: {}",
+        said(&out)
+    );
+    weave
+}
+
+/// A writer holding the project checkout: status and doctor read it busy,
+/// naming the write and the process; nothing reads interrupted; `doctor
+/// --fix` writes nothing there; and the writer then finishes.
+#[test]
+fn a_checkout_a_live_rwv_writes_reads_busy_and_is_left_to_it() {
+    let w = weave();
+    w.member_moves();
+    let head = common::git_in(w.project(), &["rev-parse", "HEAD"]);
+    let held = w.held_lock_commit();
+    let pid = held.pid().to_string();
+
+    let doctor = said(&w.run(&["doctor"]));
+    let status = said(&w.run(&["status"]));
+    let fixed = said(&w.run(&["doctor", "--fix"]));
+
+    for (verb, text) in [("doctor", &doctor), ("status", &status)] {
+        assert!(text.contains("busy"), "{verb}: {text}");
+        assert!(text.contains("commit"), "{verb}: {text}");
+        assert!(text.contains(&format!("process {pid}")), "{verb}: {text}");
+        assert!(!text.contains("interrupted"), "{verb}: {text}");
+    }
+    assert!(doctor.contains("checkout-busy rwv"), "{doctor}");
+    assert!(!fixed.contains("abandoned"), "{fixed}");
+    assert_eq!(
+        common::git_in(w.project(), &["rev-parse", "HEAD"]),
+        head,
+        "{fixed}"
+    );
+    let out = held.release();
+    assert!(out.status.success(), "{}", said(&out));
+    assert_ne!(common::git_in(w.project(), &["rev-parse", "HEAD"]), head);
+    assert!(!said(&w.run(&["doctor"])).contains("checkout-"));
+}
+
+/// A keyless commit killed once marked, then a commit made by hand of what
+/// it had staged: no verb can finish it, so doctor names both the verb that
+/// finishes such a write and `--abandon-interrupted`, and that flag ends it,
+/// leaving the checkout as it stands, after which the lock commits cleanly.
+#[test]
+fn an_unfinishable_keyless_commit_is_named_by_doctor_and_ended_by_abandon_interrupted() {
+    let w = weave();
+    w.member_moves();
+    w.held_lock_commit().kill();
+    common::git_in(
+        w.project(),
+        &["commit", "-q", "--allow-empty", "-m", "by hand"],
+    );
+    let by_hand = common::git_in(w.project(), &["rev-parse", "HEAD"]);
+
+    let doctor = w.run(&["doctor"]);
+    let status = said(&w.run(&["status"]));
+
+    let reported = said(&doctor);
+    assert!(!doctor.status.success(), "{reported}");
+    assert!(
+        reported.contains("checkout-interrupted keyless"),
+        "{reported}"
+    );
+    for text in [&reported, &status] {
+        assert!(text.contains("`rwv lock --commit`"), "{text}");
+        assert!(
+            text.contains("`rwv doctor --fix --abandon-interrupted`"),
+            "{text}"
+        );
+        assert!(!text.contains("busy"), "{text}");
+    }
+    let unconsented = said(&w.run(&["doctor", "--fix"]));
+    assert!(
+        unconsented.contains("checkout-interrupted keyless"),
+        "{unconsented}"
+    );
+
+    let out = w.run(&["doctor", "--fix", "--abandon-interrupted"]);
+
+    let fixed = said(&out);
+    assert!(fixed.contains("abandoned"), "{fixed}");
+    assert_eq!(
+        common::git_in(w.project(), &["rev-parse", "HEAD"]),
+        by_hand,
+        "{fixed}"
+    );
+    assert!(!said(&w.run(&["doctor"])).contains("checkout-"));
+    let out = w.run(&["lock", "--commit"]);
+    assert!(out.status.success(), "{}", said(&out));
+    let lib_head = common::git_in(w.lib(), &["rev-parse", "HEAD"]);
+    assert!(
+        common::git_in(w.project(), &["show", "HEAD:rwv.lock"]).contains(&lib_head),
+        "{}",
+        said(&out)
+    );
+    assert_eq!(common::git_in(w.project(), &["status", "--porcelain"]), "");
+}
+
+/// The rwv a commit runs under killed while git runs, held in a hook: busy
+/// while git runs, naming that process, and interrupted, naming the verb
+/// that finishes it, once git has exited.
+#[cfg(unix)]
+#[test]
+fn a_commit_whose_rwv_was_killed_reads_busy_while_git_runs_and_interrupted_after() {
+    let w = weave();
+    w.member_moves();
+    let started = w.scratch.join("hook-started");
+    let go = w.scratch.join("hook-go");
+    common::write_executable(
+        &w.hooks.join("pre-commit"),
+        format!(
+            "#!/bin/sh\ntouch '{}'\nwhile [ ! -e '{}' ]; do sleep 0.02; done\n",
+            started.display(),
+            go.display()
+        ),
+    );
+    let mut lock = common::rwv_std()
+        .args(["lock", "--commit"])
+        .current_dir(&w.root)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !started.exists() {
+        assert!(Instant::now() < deadline, "the hook never ran");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    lock.kill().unwrap();
+    lock.wait().unwrap();
+
+    let doctor = said(&w.run(&["doctor"]));
+    let status = said(&w.run(&["status"]));
+    let fixed = said(&w.run(&["doctor", "--fix", "--abandon-interrupted"]));
+
+    for (verb, text) in [("doctor", &doctor), ("status", &status), ("fix", &fixed)] {
+        assert!(text.contains("still runs"), "{verb}: {text}");
+        assert!(!text.contains("interrupted write"), "{verb}: {text}");
+    }
+    assert!(doctor.contains("checkout-busy left-running"), "{doctor}");
+    assert!(!fixed.contains("abandoned"), "{fixed}");
+
+    std::fs::write(&go, "").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let doctor = loop {
+        let doctor = said(&w.run(&["doctor"]));
+        if !doctor.contains("checkout-busy") {
+            break doctor;
+        }
+        assert!(Instant::now() < deadline, "git never exited: {doctor}");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(doctor.contains("checkout-interrupted keyless"), "{doctor}");
+    assert!(doctor.contains("`rwv lock --commit`"), "{doctor}");
+}
+
+/// Two readers of a marker whose writer is gone both read interrupted:
+/// neither probe makes the other read busy.
+#[test]
+fn two_readers_of_a_dead_marker_both_read_interrupted() {
+    let w = weave();
+    w.member_moves();
+    w.held_lock_commit().kill();
+
+    let root = w.root.clone();
+    let readers: Vec<_> = (0..4)
+        .map(|_| {
+            let root = root.clone();
+            std::thread::spawn(move || {
+                said(
+                    &common::rwv()
+                        .args(["doctor"])
+                        .current_dir(&root)
+                        .output()
+                        .unwrap(),
+                )
+            })
+        })
+        .collect();
+
+    for reader in readers {
+        let text = reader.join().unwrap();
+        assert!(text.contains("checkout-interrupted keyless"), "{text}");
+        assert!(!text.contains("checkout-busy"), "{text}");
+    }
+}
+
+const WITHHOLD: (&str, &str) = ("RWV_TEST_WITHHOLD", "advisory-lock");
+
+impl Weave {
+    fn run_lockless(&self, args: &[&str]) -> Output {
+        common::rwv()
+            .args(args)
+            .current_dir(&self.root)
+            .env(WITHHOLD.0, WITHHOLD.1)
+            .output()
+            .unwrap()
+    }
+
+    fn held_lock_commit_lockless(&self) -> common::pause::Paused {
+        let mut lock = common::rwv_std();
+        lock.args(["lock", "--commit"])
+            .current_dir(&self.root)
+            .env(WITHHOLD.0, WITHHOLD.1);
+        common::pause::Paused::spawn(lock, "commit-marked", &self.scratch.join("pause"))
+            .unwrap_or_else(|e| panic!("the lock commit reaches its marker: {e}"))
+    }
+
+    fn marker(&self) -> PathBuf {
+        self.project().join(".git").join("rwv-marker")
+    }
+}
+
+/// On a filesystem with no advisory locks the marker's holder decides: busy
+/// while that process runs on this host, interrupted once it is killed.
+#[test]
+fn with_no_file_locks_a_live_holder_reads_busy_and_a_killed_one_interrupted() {
+    let w = weave();
+    w.member_moves();
+    let held = w.held_lock_commit_lockless();
+    let pid = held.pid().to_string();
+
+    let doctor = said(&w.run_lockless(&["doctor"]));
+    let fixed = said(&w.run_lockless(&["doctor", "--fix", "--abandon-interrupted"]));
+
+    assert!(doctor.contains("checkout-busy rwv"), "{doctor}");
+    assert!(doctor.contains(&format!("process {pid}")), "{doctor}");
+    assert!(!fixed.contains("abandoned"), "{fixed}");
+    held.kill();
+    let doctor = said(&w.run_lockless(&["doctor"]));
+    assert!(doctor.contains("checkout-interrupted keyless"), "{doctor}");
+    assert!(!doctor.contains("checkout-busy"), "{doctor}");
+}
+
+/// A holder on another host, on a filesystem with no advisory locks, is
+/// never shown gone from here: doctor reads busy naming the host and
+/// `--release-unreachable-claims`, abandoning writes nothing, and the
+/// release makes the write read interrupted, for the flag that ends it.
+#[test]
+fn a_holder_on_another_host_reads_busy_until_released_then_interrupted() {
+    let w = weave();
+    w.member_moves();
+    w.held_lock_commit_lockless().kill();
+    let marker = std::fs::read_to_string(w.marker()).unwrap();
+    let mut body: serde_json::Value = serde_json::from_str(&marker).unwrap();
+    body["holder"] = "pid 4242 host a-host-gone-elsewhere\n".into();
+    // a marker another host wrote: no verb here writes one naming another host
+    std::fs::write(w.marker(), serde_json::to_vec(&body).unwrap()).unwrap();
+    let head = common::git_in(w.project(), &["rev-parse", "HEAD"]);
+
+    let doctor = said(&w.run_lockless(&["doctor"]));
+    let abandoned = said(&w.run_lockless(&["doctor", "--fix", "--abandon-interrupted"]));
+
+    assert!(doctor.contains("checkout-busy other-host"), "{doctor}");
+    assert!(doctor.contains("a-host-gone-elsewhere"), "{doctor}");
+    assert!(doctor.contains("--release-unreachable-claims"), "{doctor}");
+    assert!(!doctor.contains("checkout-interrupted"), "{doctor}");
+    assert!(!abandoned.contains("abandoned"), "{abandoned}");
+    assert_eq!(common::git_in(w.project(), &["rev-parse", "HEAD"]), head);
+
+    let released = said(&w.run_lockless(&["doctor", "--fix", "--release-unreachable-claims"]));
+
+    assert!(released.contains("released it"), "{released}");
+    let doctor = said(&w.run_lockless(&["doctor"]));
+    assert!(doctor.contains("checkout-interrupted keyless"), "{doctor}");
+    let ended = said(&w.run_lockless(&["doctor", "--fix", "--abandon-interrupted"]));
+    assert!(ended.contains("abandoned"), "{ended}");
+    assert!(!said(&w.run_lockless(&["doctor"])).contains("checkout-"));
+}
+
+/// The writer killed, then two recoverers at once: one ends the write, the
+/// other reads it busy or finds nothing left to do; neither writes over the
+/// other, and no write stands after.
+#[test]
+fn two_recoverers_of_one_killed_write_never_both_write() {
+    let w = weave();
+    w.member_moves();
+    w.held_lock_commit().kill();
+
+    let root = w.root.clone();
+    let recoverers: Vec<_> = (0..2)
+        .map(|_| {
+            let root = root.clone();
+            std::thread::spawn(move || {
+                common::rwv()
+                    .args(["doctor", "--fix", "--abandon-interrupted"])
+                    .current_dir(&root)
+                    .output()
+                    .unwrap()
+            })
+        })
+        .collect();
+    let outs: Vec<String> = recoverers
+        .into_iter()
+        .map(|r| said(&r.join().unwrap()))
+        .collect();
+
+    let abandoned = outs.iter().filter(|o| o.contains("abandoned")).count();
+    assert_eq!(abandoned, 1, "{outs:#?}");
+    assert!(
+        !said(&w.run(&["doctor"])).contains("checkout-"),
+        "{outs:#?}"
+    );
+    assert!(!w.marker().exists(), "{outs:#?}");
+}
+
+/// A post-commit hook that leaves a job running in git's group, and git's
+/// own detached `gc --auto`: once git has exited the checkout reads neither
+/// busy nor interrupted, and the next write takes it at once.
+#[cfg(unix)]
+#[test]
+fn a_job_a_hook_leaves_running_holds_nothing_once_git_exits() {
+    let w = weave();
+    w.member_moves();
+    let job_ran = w.scratch.join("job-ran");
+    common::write_executable(
+        &w.hooks.join("post-commit"),
+        format!(
+            "#!/bin/sh\n(touch '{}'; sleep 120) >/dev/null 2>&1 &\n",
+            job_ran.display()
+        ),
+    );
+    common::git_in(w.project(), &["config", "gc.auto", "1"]);
+    common::git_in(w.project(), &["config", "gc.autoDetach", "true"]);
+
+    let first = Instant::now();
+    let out = w.run(&["lock", "--commit"]);
+
+    assert!(out.status.success(), "{}", said(&out));
+    assert!(job_ran.exists(), "the hook's job never started");
+    let doctor = said(&w.run(&["doctor"]));
+    assert!(!doctor.contains("checkout-"), "{doctor}");
+    w.member_moves();
+    let out = w.run(&["lock", "--commit"]);
+    assert!(out.status.success(), "{}", said(&out));
+    assert!(
+        first.elapsed() < Duration::from_secs(60),
+        "a write waited on the hook's job"
+    );
+}

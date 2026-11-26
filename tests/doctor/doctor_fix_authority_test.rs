@@ -341,8 +341,8 @@ fn the_page_walk_actually_reads_the_page() {
         "only {auto} findings are auto-fixable; the register has stopped classifying"
     );
     assert_eq!(
-        consented, 4,
-        "the findings repaired behind a consent flag are pinned at 4; got {consented}"
+        consented, 6,
+        "the findings repaired behind a consent flag are pinned at 6; got {consented}"
     );
     for expected in [
         "record-drift/safe-to-fix",
@@ -1519,6 +1519,14 @@ fn repair_bindings() -> Vec<(&'static str, Binding)> {
         (
             "claim-holder-unreachable at",
             Findings(&["claim-holder-unreachable"]),
+        ),
+        (
+            "checkout-busy other-host at",
+            Findings(&["checkout-busy/other-host"]),
+        ),
+        (
+            "checkout-interrupted keyless at",
+            Findings(&["checkout-interrupted/keyless"]),
         ),
         (
             "dead-op-lease for",

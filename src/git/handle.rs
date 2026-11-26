@@ -418,6 +418,10 @@ impl CheckoutOps for GitCheckout {
     fn resume(&self, seen: &CheckoutView) -> Result<crate::vcs::Resumed, VcsError> {
         super::integrate::resume(self.at()?, seen)
     }
+
+    fn release_unreachable(&self, holder: &crate::vcs::Holder) -> Result<bool, VcsError> {
+        super::bracket::release_unreachable(self.private_dir()?, holder)
+    }
 }
 
 /// One `GitStore` per store directory while any handle holds it, so every

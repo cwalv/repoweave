@@ -560,6 +560,40 @@ pub enum CheckViolation {
         op: Option<OpOfWrite>,
     },
 
+    /// A checkout another process is writing: a live rwv call holds it, the
+    /// VCS process a killed call started still runs there, or the VCS's own
+    /// in-use mark stands. Nothing writes it until that ends.
+    CheckoutBusy {
+        workweave: Option<WorkweaveId>,
+        repo: RepoPath,
+        dir: PathBuf,
+        sub_kind: CheckoutBusyKind,
+        /// What the holder runs, where rwv's marker names it.
+        operation: Option<crate::vcs::Operation>,
+        /// The process that holds it or still runs there.
+        process: Option<u32>,
+        /// The holder's host, where it is not this one.
+        host: Option<String>,
+    },
+
+    /// A checkout an rwv write was cut short in, by a kill or a failed step,
+    /// its marker standing with no process left to finish it. The verb that
+    /// finishes it is named; a keyless one `--fix --abandon-interrupted`
+    /// ends, leaving the checkout as it stands and keeping what it held.
+    CheckoutInterrupted {
+        workweave: Option<WorkweaveId>,
+        repo: RepoPath,
+        dir: PathBuf,
+        sub_kind: CheckoutInterruptedKind,
+        operation: crate::vcs::Operation,
+        /// The operation the write is a step of, and the workspace that holds
+        /// its record.
+        op: Option<OpOfWrite>,
+        /// The VCS's own account of the step that failed, where one failed
+        /// without a kill.
+        failed: Option<String>,
+    },
+
     /// A landing claim, or a takeover guard beside one, that this rwv cannot
     /// read at all: a file this user may not read, or something that is not a
     /// file. Whose it is cannot be told and its bytes cannot be compared, so
@@ -782,6 +816,12 @@ impl CheckViolation {
                 ReportOnly
             }
             CheckViolation::InterruptedCheckoutWrite { sub_kind, .. } => sub_kind.fix_disposition(),
+            CheckViolation::CheckoutBusy {
+                sub_kind: CheckoutBusyKind::OtherHost,
+                ..
+            } => Consented("--release-unreachable-claims"),
+            CheckViolation::CheckoutBusy { .. } => ReportOnly,
+            CheckViolation::CheckoutInterrupted { sub_kind, .. } => sub_kind.fix_disposition(),
             CheckViolation::UnreadableHolder { .. } => Consented("--forget-gone-workspace"),
 
             CheckViolation::UnparseableProject { sub_kind, .. } => sub_kind.fix_disposition(),
@@ -874,7 +914,8 @@ impl CheckViolation {
             | CheckViolation::UnreadableActiveProject { .. }
             | CheckViolation::WeaveRootIdentityConflict { .. }
             | CheckViolation::UnreadableWorkweaveIndex { .. }
-            | CheckViolation::CloneTopology { .. } => Error,
+            | CheckViolation::CloneTopology { .. }
+            | CheckViolation::CheckoutInterrupted { .. } => Error,
 
             CheckViolation::MemberPermissions { .. }
             | CheckViolation::RoleDisagreement { .. }
@@ -898,6 +939,7 @@ impl CheckViolation {
             | CheckViolation::ClaimUnreadable { .. }
             | CheckViolation::ClaimHolderUnreachable { .. }
             | CheckViolation::ClaimUnopenable { .. }
+            | CheckViolation::CheckoutBusy { .. }
             | CheckViolation::OrphanedSavepoint { .. }
             | CheckViolation::UnrecognizedSavepointRef { .. }
             | CheckViolation::ConfusableSiblings { .. }
@@ -989,6 +1031,8 @@ impl CheckViolation {
             CheckViolation::InterruptedCheckoutWrite { .. } => {
                 ViolationKind::InterruptedCheckoutWrite
             }
+            CheckViolation::CheckoutBusy { .. } => ViolationKind::CheckoutBusy,
+            CheckViolation::CheckoutInterrupted { .. } => ViolationKind::CheckoutInterrupted,
             CheckViolation::OrphanedSavepoint { .. } => ViolationKind::OrphanedSavepoint,
             CheckViolation::UnrecognizedSavepointRef { .. } => {
                 ViolationKind::UnrecognizedSavepointRef
@@ -1048,6 +1092,8 @@ pub enum ViolationKind {
     ClaimHolderUnreachable,
     ClaimUnopenable,
     InterruptedCheckoutWrite,
+    CheckoutBusy,
+    CheckoutInterrupted,
     OrphanedSavepoint,
     UnrecognizedSavepointRef,
     ConfusableSiblings,
@@ -1059,7 +1105,7 @@ pub enum ViolationKind {
 }
 
 impl ViolationKind {
-    pub const ALL: [Self; 48] = [
+    pub const ALL: [Self; 50] = [
         Self::OrphanedClone,
         Self::UnknownSegmentClone,
         Self::DanglingReference,
@@ -1100,6 +1146,8 @@ impl ViolationKind {
         Self::ClaimHolderUnreachable,
         Self::ClaimUnopenable,
         Self::InterruptedCheckoutWrite,
+        Self::CheckoutBusy,
+        Self::CheckoutInterrupted,
         Self::OrphanedSavepoint,
         Self::UnrecognizedSavepointRef,
         Self::ConfusableSiblings,
@@ -1542,6 +1590,274 @@ impl InterruptedCheckoutWriteKind {
             }
         }
     }
+}
+
+/// What holds a checkout another process is writing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum CheckoutBusyKind {
+    /// A live rwv call on this host.
+    Rwv,
+    /// An rwv call on a host this one cannot check.
+    OtherHost,
+    /// The VCS process a killed rwv call started, still running.
+    LeftRunning,
+    /// The VCS's own in-use mark.
+    VcsMark,
+}
+
+impl CheckoutBusyKind {
+    pub const ALL: [Self; 4] = [Self::Rwv, Self::OtherHost, Self::LeftRunning, Self::VcsMark];
+}
+
+/// Whose write a kill or a failed step cut short in a checkout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum CheckoutInterruptedKind {
+    /// No operation's: the verb that makes writes of its kind there finishes
+    /// it, and `--fix --abandon-interrupted` ends it.
+    Keyless,
+    /// A step of an operation: only that operation's `--continue` or `rwv
+    /// abort` finishes it.
+    InAnOperation,
+}
+
+impl CheckoutInterruptedKind {
+    pub const ALL: [Self; 2] = [Self::Keyless, Self::InAnOperation];
+
+    pub fn fix_disposition(self) -> FixDisposition {
+        match self {
+            Self::Keyless => FixDisposition::Consented("--abandon-interrupted"),
+            Self::InAnOperation => FixDisposition::ReportOnly,
+        }
+    }
+}
+
+/// The verbs that finish a write of `operation` a kill cut short, by the
+/// recovery table; `op` where it is a step of an operation.
+pub(crate) fn finishing_verbs(operation: crate::vcs::Operation, op: Option<&OpOfWrite>) -> String {
+    use crate::vcs::Operation as O;
+    if let Some(op) = op {
+        return match &op.held_in {
+            Some(workspace) => {
+                let workspace = Path::new(workspace.as_str());
+                format!(
+                    "a step of operation {}, held in {}: its `{}` or `{}` finishes it",
+                    op.id,
+                    workspace.display(),
+                    crate::op_state::resume_command_at(op.verb, workspace),
+                    crate::op_state::abort_command_at(workspace)
+                )
+            }
+            None => format!(
+                "a step of operation {}, whose record no workspace of this weave holds",
+                op.id
+            ),
+        };
+    }
+    let by = match operation {
+        O::BringUp => {
+            "any verb that brings up checkouts (`rwv sync`, `rwv land`, `rwv pull`, \
+                       `rwv switch`, `rwv update`, `rwv lock --commit`) finishes it, as does \
+                       `rwv doctor --fix`"
+        }
+        O::Advance | O::Switch | O::Detach => {
+            "`rwv switch`, or aligning outside an operation (`rwv update`), finishes it"
+        }
+        O::Commit => "`rwv lock --commit` finishes it",
+        O::Carry => "`rwv doctor --fix --merge-edited-drift` finishes it",
+        O::SetAside => "`rwv doctor --fix --set-aside-edited-drift` finishes it",
+        _ => "the verb that began it, run again, finishes it",
+    };
+    format!(
+        "{by}; `rwv doctor --fix --abandon-interrupted` ends it instead, leaving the checkout as \
+         it stands and keeping what it held as a backup"
+    )
+}
+
+/// What a checkout another process is writing reads as, and what to do.
+pub(crate) fn busy_text(
+    dir: &Path,
+    sub_kind: CheckoutBusyKind,
+    operation: Option<crate::vcs::Operation>,
+    process: Option<u32>,
+    host: Option<&str>,
+) -> String {
+    let what = operation.map_or_else(
+        || "an rwv call".to_owned(),
+        |o| format!("a {} ", crate::wire_token::wire_token(&o)) + "write",
+    );
+    let pid = process.map_or_else(String::new, |p| p.to_string());
+    match sub_kind {
+        CheckoutBusyKind::Rwv => format!(
+            "{what} by process {pid} is running in {}; run this again when it ends",
+            dir.display()
+        ),
+        CheckoutBusyKind::OtherHost => format!(
+            "{what} by process {pid} on {} holds {}, a host this one cannot check; rerun from \
+             that host, or, if it is gone, `rwv doctor --fix --release-unreachable-claims` \
+             releases it",
+            host.unwrap_or("another host"),
+            dir.display()
+        ),
+        CheckoutBusyKind::LeftRunning => format!(
+            "{what} was cut short, and the VCS process it started ({pid}) still runs in {}; \
+             run this again when it ends",
+            dir.display()
+        ),
+        CheckoutBusyKind::VcsMark => format!(
+            "the VCS's in-use mark stands in {}; remove it once no VCS command runs there, \
+             then run the same command",
+            dir.display()
+        ),
+    }
+}
+
+/// What a checkout an rwv write was cut short in reads as, and the verbs
+/// that end it.
+pub(crate) fn interrupted_text(
+    operation: crate::vcs::Operation,
+    op: Option<&OpOfWrite>,
+    failed: Option<&str>,
+) -> String {
+    let failed = failed
+        .map(|said| format!(" (the VCS said: {})", said.trim()))
+        .unwrap_or_default();
+    format!(
+        "a {} write was cut short there{failed}; {}",
+        crate::wire_token::wire_token(&operation),
+        finishing_verbs(operation, op)
+    )
+}
+
+/// What holds a checkout: another process writing it, or an rwv write cut
+/// short there.
+pub(crate) enum Hold {
+    Busy {
+        sub_kind: CheckoutBusyKind,
+        operation: Option<crate::vcs::Operation>,
+        process: Option<u32>,
+        host: Option<String>,
+    },
+    Interrupted {
+        sub_kind: CheckoutInterruptedKind,
+        operation: crate::vcs::Operation,
+        op: Option<OpOfWrite>,
+        failed: Option<String>,
+    },
+}
+
+impl Hold {
+    /// The state's name and what it says of the checkout at `dir`.
+    pub(crate) fn text(&self, dir: &Path) -> (&'static str, String) {
+        match self {
+            Hold::Busy {
+                sub_kind,
+                operation,
+                process,
+                host,
+            } => (
+                "busy",
+                busy_text(dir, *sub_kind, *operation, *process, host.as_deref()),
+            ),
+            Hold::Interrupted {
+                operation,
+                op,
+                failed,
+                ..
+            } => (
+                "interrupted",
+                interrupted_text(*operation, op.as_ref(), failed.as_deref()),
+            ),
+        }
+    }
+}
+
+/// What holds the checkout at `dir` of the weave at `primary`; `None` where
+/// nothing does.
+pub(crate) fn read_hold(vcs: &dyn crate::vcs::Vcs, primary: &Path, dir: &Path) -> Option<Hold> {
+    let view = vcs.open(dir).ok()?.view().ok()?;
+    if let Some(busy) = view.busy {
+        let (sub_kind, operation, process, host) = match busy.by {
+            crate::vcs::BusyBy::Rwv { operation, holder } => (
+                match holder.reachable {
+                    true => CheckoutBusyKind::Rwv,
+                    false => CheckoutBusyKind::OtherHost,
+                },
+                Some(operation),
+                Some(holder.pid),
+                (!holder.reachable).then_some(holder.host),
+            ),
+            crate::vcs::BusyBy::LeftRunning { operation, process } => (
+                CheckoutBusyKind::LeftRunning,
+                Some(operation),
+                Some(process),
+                None,
+            ),
+            crate::vcs::BusyBy::VcsMark => (CheckoutBusyKind::VcsMark, None, None, None),
+        };
+        return Some(Hold::Busy {
+            sub_kind,
+            operation,
+            process,
+            host,
+        });
+    }
+    let interrupted = view.interrupted?;
+    let op = match &interrupted.key {
+        Some(crate::vcs::RecordKey::Op { op, .. }) => Some(op_of_write(primary, op.clone())),
+        _ => None,
+    };
+    Some(Hold::Interrupted {
+        sub_kind: match op {
+            Some(_) => CheckoutInterruptedKind::InAnOperation,
+            None => CheckoutInterruptedKind::Keyless,
+        },
+        operation: interrupted.operation,
+        op,
+        failed: interrupted.failed.map(|failed| failed.vcs_said),
+    })
+}
+
+/// A checkout another process is writing, or an rwv write was cut short
+/// in, as doctor reports it; `None` where neither stands.
+pub(crate) fn checkout_hold_finding(
+    vcs: &dyn crate::vcs::Vcs,
+    primary: &Path,
+    workweave: Option<WorkweaveId>,
+    repo: RepoPath,
+    dir: &Path,
+) -> Option<CheckViolation> {
+    Some(match read_hold(vcs, primary, dir)? {
+        Hold::Busy {
+            sub_kind,
+            operation,
+            process,
+            host,
+        } => CheckViolation::CheckoutBusy {
+            workweave,
+            repo,
+            dir: dir.to_path_buf(),
+            sub_kind,
+            operation,
+            process,
+            host,
+        },
+        Hold::Interrupted {
+            sub_kind,
+            operation,
+            op,
+            failed,
+        } => CheckViolation::CheckoutInterrupted {
+            workweave,
+            repo,
+            dir: dir.to_path_buf(),
+            sub_kind,
+            operation,
+            op,
+            failed,
+        },
+    })
 }
 
 /// Which part of a project repo's lock merge driver setup is missing or left
@@ -2551,6 +2867,37 @@ pub enum ViolationOutput {
         #[serde(skip_serializing_if = "Option::is_none")]
         op: Option<OpOfWrite>,
     },
+    CheckoutBusy {
+        path: String,
+        absolute_path: WirePath,
+        workweave: Option<WorkweaveId>,
+        #[serde(rename = "sub_kind")]
+        sub_kind: CheckoutBusyKind,
+        /// What the holder runs, where rwv's marker names it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        operation: Option<crate::vcs::Operation>,
+        /// The process that holds it or still runs there.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        process: Option<u32>,
+        /// The holder's host, where this one cannot check it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        host: Option<String>,
+    },
+    CheckoutInterrupted {
+        path: String,
+        absolute_path: WirePath,
+        workweave: Option<WorkweaveId>,
+        #[serde(rename = "sub_kind")]
+        sub_kind: CheckoutInterruptedKind,
+        operation: crate::vcs::Operation,
+        /// The operation the write is a step of.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        op: Option<OpOfWrite>,
+        /// The VCS's own account of the step that failed, where one failed
+        /// without a kill.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        failed: Option<String>,
+    },
     OrphanedSavepoint {
         path: String,
         absolute_path: WirePath,
@@ -3075,6 +3422,40 @@ impl ViolationOutput {
                 sub_kind,
                 failed,
                 op,
+            },
+            CheckViolation::CheckoutBusy {
+                workweave,
+                repo,
+                dir,
+                sub_kind,
+                operation,
+                process,
+                host,
+            } => Self::CheckoutBusy {
+                path: repo.to_string(),
+                absolute_path: WirePath::of(&dir),
+                workweave,
+                sub_kind,
+                operation,
+                process,
+                host,
+            },
+            CheckViolation::CheckoutInterrupted {
+                workweave,
+                repo,
+                dir,
+                sub_kind,
+                operation,
+                op,
+                failed,
+            } => Self::CheckoutInterrupted {
+                path: repo.to_string(),
+                absolute_path: WirePath::of(&dir),
+                workweave,
+                sub_kind,
+                operation,
+                op,
+                failed,
             },
             CheckViolation::OrphanedSavepoint {
                 workweave,
@@ -8670,6 +9051,32 @@ impl CheckViolation {
                  holder would lose its claim.",
                 file.display()
             ),
+            CheckViolation::CheckoutBusy {
+                dir,
+                sub_kind,
+                operation,
+                process,
+                host,
+                ..
+            } => format!(
+                "{}: checkout-busy {} — {}",
+                dir.display(),
+                crate::wire_token::wire_token(&sub_kind),
+                busy_text(&dir, sub_kind, operation, process, host.as_deref())
+            ),
+            CheckViolation::CheckoutInterrupted {
+                dir,
+                sub_kind,
+                operation,
+                op,
+                failed,
+                ..
+            } => format!(
+                "{}: checkout-interrupted {} — {}",
+                dir.display(),
+                crate::wire_token::wire_token(&sub_kind),
+                interrupted_text(operation, op.as_ref(), failed.as_deref())
+            ),
             CheckViolation::ClaimUnopenable { file, error } => format!(
                 "{}: claim-unopenable — it cannot be read ({error}), so whose it is cannot be \
                  told and rwv releases nothing it cannot read; a landing into its target waits \
@@ -10868,7 +11275,9 @@ fn interrupted_checkout_writes(
                 )?,
                 failed: stopped.failed.map(|failed| failed.vcs_said),
                 op: match stopped.key {
-                    Some(crate::vcs::RecordKey::Op { op, .. }) => Some(op_of_write(primary, op)),
+                    Some(crate::vcs::RecordKey::Op { op, .. }) => {
+                        Some(op_of_write(primary, op.clone()))
+                    }
                     _ => None,
                 },
             })
@@ -11552,6 +11961,71 @@ fn apply_finding_repairs(
                 },
             },
 
+            CheckViolation::CheckoutBusy {
+                dir,
+                sub_kind: CheckoutBusyKind::OtherHost,
+                process: Some(pid),
+                host: Some(host),
+                ..
+            } => match claim_releases.unreachable {
+                None => false,
+                Some(_) => {
+                    let holder = crate::vcs::Holder {
+                        pid: *pid,
+                        host: host.clone(),
+                        reachable: false,
+                    };
+                    match vcs.open(dir).and_then(|c| c.release_unreachable(&holder)) {
+                        Ok(true) => {
+                            outln!(
+                                "[fixed] core: checkout-busy other-host at {}: released it (process \
+                                 {pid} on {host}); the write it held reads interrupted once this run \
+                                 ends",
+                                dir.display()
+                            );
+                            true
+                        }
+                        Ok(false) => false,
+                        Err(e) => {
+                            fix_errors.push(format!(
+                                "releasing the unreachable holder of {} failed: {e:#}",
+                                dir.display()
+                            ));
+                            false
+                        }
+                    }
+                }
+            },
+            CheckViolation::CheckoutInterrupted {
+                dir,
+                sub_kind: CheckoutInterruptedKind::Keyless,
+                ..
+            } => match held.abandoning {
+                None => false,
+                Some(consent) => match abandon_interrupted(vcs, dir, consent) {
+                    Ok(Some(kept)) => {
+                        outln!(
+                            "[fixed] core: checkout-interrupted keyless at {}: abandoned; the \
+                             checkout stands as it was left{}",
+                            dir.display(),
+                            match kept.is_empty() {
+                                true => String::new(),
+                                false =>
+                                    format!(", and what it held is kept as {}", kept.join(", ")),
+                            }
+                        );
+                        true
+                    }
+                    Ok(None) => true,
+                    Err(e) => {
+                        fix_errors.push(format!(
+                            "abandoning the interrupted write in {} failed: {e:#}",
+                            dir.display()
+                        ));
+                        false
+                    }
+                },
+            },
             CheckViolation::ClaimHolderUnreachable { file, held_by } => {
                 if claim_releases.unreachable.is_none() {
                     false
@@ -13136,6 +13610,15 @@ fn collect_doctor_violations(
             &mut linked_seen,
         ));
     }
+    violations.extend(hygiene_targets.iter().filter_map(|target| {
+        checkout_hold_finding(
+            vcs,
+            ctx.primary_path(),
+            target.workweave.clone(),
+            target.repo.clone(),
+            &target.abs,
+        )
+    }));
 
     if matches!(ctx.checkout, Checkout::Primary { .. }) {
         violations.extend(scan_unmigrated_workweaves(

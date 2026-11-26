@@ -176,7 +176,9 @@ pub struct Holder {
     pub reachable: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "kebab-case")]
 pub enum Operation {
     BringUp,
@@ -195,6 +197,26 @@ pub enum Operation {
     RestoreBackup,
     CreateCheckout,
     RemoveCheckout,
+}
+
+impl Operation {
+    pub const ALL: [Self; 15] = [
+        Self::BringUp,
+        Self::Advance,
+        Self::Switch,
+        Self::Detach,
+        Self::Carry,
+        Self::SetAside,
+        Self::Commit,
+        Self::Replay,
+        Self::Merge,
+        Self::Copy,
+        Self::Resume,
+        Self::Restore,
+        Self::RestoreBackup,
+        Self::CreateCheckout,
+        Self::RemoveCheckout,
+    ];
 }
 
 impl On {

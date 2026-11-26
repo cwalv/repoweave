@@ -23,11 +23,12 @@
 //! a `BTreeMap<String, _>`.
 
 use repoweave::check::{
-    AlignmentKind, CheckViolation, CloneTopologyKind, DeadOpLeaseKind, DriftKind,
-    InterruptedCheckoutWriteKind, MissingLockMergeDriverKind, OpOfWrite, OrphanedSavepointKind,
-    PermissionsKind, PinKind, PlacementConvergence, ProvenanceKind, RecordDriftKind,
-    RegistrationDirectoryKind, SubmoduleCommitKind, UnmigratedPart, UnparseableProjectKind,
-    WeaveRootIdentityConflictKind, WorkingTreeDriftKind, WorkweaveTreeIntegrityKind,
+    AlignmentKind, CheckViolation, CheckoutBusyKind, CheckoutInterruptedKind, CloneTopologyKind,
+    DeadOpLeaseKind, DriftKind, InterruptedCheckoutWriteKind, MissingLockMergeDriverKind,
+    OpOfWrite, OrphanedSavepointKind, PermissionsKind, PinKind, PlacementConvergence,
+    ProvenanceKind, RecordDriftKind, RegistrationDirectoryKind, SubmoduleCommitKind,
+    UnmigratedPart, UnparseableProjectKind, WeaveRootIdentityConflictKind, WorkingTreeDriftKind,
+    WorkweaveTreeIntegrityKind,
 };
 use repoweave::integration::{Issue, IssueKind, IssueSource, Severity};
 use repoweave::integration::{MemberIncompatibility, Observed};
@@ -284,6 +285,16 @@ pub fn case_token(v: &CheckViolation) -> String {
                 "interrupted-checkout-write/remove-in-an-operation".into()
             }
         },
+        CheckViolation::CheckoutBusy { sub_kind, .. } => match sub_kind {
+            CheckoutBusyKind::Rwv => "checkout-busy/rwv".into(),
+            CheckoutBusyKind::OtherHost => "checkout-busy/other-host".into(),
+            CheckoutBusyKind::LeftRunning => "checkout-busy/left-running".into(),
+            CheckoutBusyKind::VcsMark => "checkout-busy/vcs-mark".into(),
+        },
+        CheckViolation::CheckoutInterrupted { sub_kind, .. } => match sub_kind {
+            CheckoutInterruptedKind::Keyless => "checkout-interrupted/keyless".into(),
+            CheckoutInterruptedKind::InAnOperation => "checkout-interrupted/in-an-operation".into(),
+        },
         CheckViolation::OrphanedSavepoint { sub_kind, .. } => match sub_kind {
             OrphanedSavepointKind::Redundant => "orphaned-savepoint/redundant".into(),
             OrphanedSavepointKind::Live => "orphaned-savepoint/live".into(),
@@ -305,7 +316,7 @@ pub fn case_token(v: &CheckViolation) -> String {
 /// Rebuilt on each call rather than cloned: `CheckViolation` is deliberately
 /// not `Clone`, and both renderers consume what they are handed.
 pub fn corpus() -> Vec<CheckViolation> {
-    vec![
+    let mut v = vec![
         CheckViolation::OrphanedClone { path: repo() },
         CheckViolation::UnknownSegmentClone { path: repo() },
         CheckViolation::DanglingReference {
@@ -902,6 +913,37 @@ pub fn corpus() -> Vec<CheckViolation> {
                 held_in: Some(repoweave::path_spelling::WirePath::of(&path("/ws/w"))),
             }),
         },
+    ];
+    v.extend(
+        CheckoutBusyKind::ALL.map(|sub_kind| CheckViolation::CheckoutBusy {
+            workweave: Some(workweave()),
+            repo: repo(),
+            dir: path("/ws/github/owner/repo"),
+            sub_kind,
+            operation: (sub_kind != CheckoutBusyKind::VcsMark)
+                .then_some(repoweave::vcs::Operation::Commit),
+            process: (sub_kind != CheckoutBusyKind::VcsMark).then_some(4242),
+            host: (sub_kind == CheckoutBusyKind::OtherHost).then(|| "elsewhere".into()),
+        }),
+    );
+    v.extend(
+        CheckoutInterruptedKind::ALL.map(|sub_kind| CheckViolation::CheckoutInterrupted {
+            workweave: Some(workweave()),
+            repo: repo(),
+            dir: path("/ws/github/owner/repo"),
+            sub_kind,
+            operation: repoweave::vcs::Operation::Commit,
+            op: (sub_kind == CheckoutInterruptedKind::InAnOperation).then(|| {
+                repoweave::check::OpOfWrite {
+                    id: "0123456789abcdef".into(),
+                    verb: repoweave::op_state::OpVerb::Land,
+                    held_in: None,
+                }
+            }),
+            failed: None,
+        }),
+    );
+    v.extend([
         CheckViolation::OrphanedSavepoint {
             workweave: Some(workweave()),
             repo: repo(),
@@ -955,7 +997,8 @@ pub fn corpus() -> Vec<CheckViolation> {
             pattern: "rwv.lock".into(),
             driver: "rwv-nope".into(),
         },
-    ]
+    ]);
+    v
 }
 
 // ---------------------------------------------------------------------------

@@ -3,6 +3,7 @@ mod common;
 
 mod alignment_test;
 mod benign_staleness_test;
+mod checkout_hold_test;
 mod clone_topology_test;
 mod dangling_active_project_test;
 mod dangling_reference_advice_test;
