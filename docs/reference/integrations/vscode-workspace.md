@@ -1,6 +1,6 @@
 # vscode-workspace
 
-Manages a hybrid `{project}.code-workspace` file in `projects/<project>/` and surfaces it at the weave or workweave root via symlink. Configures a single-root workspace (`"."`) with Git discovery settings and `files.exclude` rules tailored to the active project.
+Manages a hybrid `{project}.code-workspace` file in `projects/<project>/` and surfaces it at the weave or workweave root via symlink. Configures a single-root workspace (`"."`) with Git discovery settings. The file is committed, so everything `rwv` writes in it derives from the project's name and its `rwv.toml` alone: another project in the weave, a repo the project does not claim, or the workweave it sits in never changes it.
 
 | | |
 |---|---|
@@ -33,18 +33,14 @@ hide-dotfiles = true   # default: true; adds ".*": true to settings.files.exclud
   "rwv.generated": {
     "managed": true,
     "files.exclude": [
-      ".*",
-      "github/other-org",
-      "projects/other-app"
+      ".*"
     ]
   },
   "settings": {
     "git.autoRepositoryDetection": "subFolders",
     "git.repositoryScanMaxDepth": 3,
     "files.exclude": {
-      ".*": true,
-      "github/other-org": true,
-      "projects/other-app": true
+      ".*": true
     }
   }
 }
@@ -52,9 +48,7 @@ hide-dotfiles = true   # default: true; adds ".*": true to settings.files.exclud
 
 - **Primary root folder (`folders[0]`)** at `"."` with `"name": "<project> (primary)"`. Any user-added folder entries (where `"path" != "."`) are preserved in their original order after `"."`.
 - **`git.autoRepositoryDetection: "subFolders"`** and **`git.repositoryScanMaxDepth: 3`** (`DefaultOnly`) are seeded when absent so VS Code discovers repos at the `registry/owner/repo` depth without walking up to a parent repo. If you change either value, `rwv` preserves your choice.
-- **`settings.files.exclude`** hides on-disk repos not belonging to the active project, sibling `projects/<other>` directories, and `".*"` when `hide-dotfiles = true`.
-  - **Hierarchy collapsing**: if all on-disk repos under `registry/owner` are excluded, they collapse to a single `"registry/owner": true` entry; if all owners under `registry` are excluded, they collapse to `"registry": true`.
-  - **Workweave monotone preservation**: because a workweave materializes only its project's repos, authoring inside a workweave preserves previously recorded `rwv.generated["files.exclude"]` entries for paths not present on disk in that workweave, preventing a workweave regeneration from shrinking the committed exclusion set used by the primary weave.
+- **`settings.files.exclude`** holds `".*"` when `hide-dotfiles = true`, and nothing else of `rwv`'s. Other projects' directories and repos the project does not claim stay visible in the Explorer of a weave that holds them; hide them with exclude keys of your own.
   - **User exclude keys**: any `settings.files.exclude` keys not listed in `rwv.generated["files.exclude"]` are preserved across merges.
 
 ### Ownership
@@ -83,7 +77,7 @@ Reported by `rwv doctor`. Verify rows also print as warnings on `rwv activate`, 
 |---|---|---|---|
 | [`malformed-settings`](../doctor-findings.md#malformed-settings) | error | A value of the wrong type in `[integrations.vscode-workspace]`, such as `hide-dotfiles = "yes"`. | Correct the field the message names. |
 | [`managed-file-missing`](../doctor-findings.md#managed-file-missing) | warning | `projects/<project>/{project}.code-workspace` does not exist. `rwv init <name>` writes it for a new project; `rwv clone` leaves a cloned project's absent. | `rwv doctor --fix` |
-| [`managed-file-drift`](../doctor-findings.md#managed-file-drift) | warning | `"rwv.generated"` is present, but `folders[0]` or the managed `settings.files.exclude` keys differ from what `rwv` would write in the current container. | `rwv doctor --fix` |
+| [`managed-file-drift`](../doctor-findings.md#managed-file-drift) | warning | `"rwv.generated"` is present, but `folders[0]` or the managed `settings.files.exclude` keys differ from what `rwv` would write. | `rwv doctor --fix` |
 | [`managed-file-user-held`](../doctor-findings.md#managed-file-user-held) | warning | `folders` is present without the `"rwv.generated"` marker. | Add the marker back, or leave the file as yours. |
 | [`disabled-integration-artifact`](../doctor-findings.md#disabled-integration-artifact) | warning | The integration is disabled, and a `.code-workspace` file still carrying `"rwv.generated"` is in the project directory. `rwv doctor --fix` does not act on it. | `rwv materialize` |
 

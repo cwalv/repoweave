@@ -220,3 +220,28 @@ fn a_value_rwv_toml_already_holds_changes_nothing() {
     assert!(said.contains("nothing to change"), "{said}");
     assert_eq!(commits(&w), before);
 }
+
+/// A second project in the weave changes nothing the first one tracks: its
+/// `.code-workspace` holds only what its own name and settings derive.
+#[test]
+fn a_second_project_leaves_the_first_ones_tracked_files_and_doctor_clean() {
+    let tmp = common::tempdir().unwrap();
+    let ws = tmp.path().join("ws");
+    std::fs::create_dir_all(ws.join("projects")).unwrap();
+    let rwv = |args: &[&str]| {
+        let out = common::rwv().args(args).current_dir(&ws).output().unwrap();
+        succeeded(&out)
+    };
+    rwv(&["init", "one"]);
+    rwv(&["init", "two"]);
+    rwv(&["activate", "one"]);
+
+    let doctor = rwv(&["doctor"]);
+    assert!(!doctor.contains("vscode-workspace"), "{doctor}");
+    rwv(&["doctor", "--fix"]);
+    let one = ws.join("projects").join("one");
+    assert_eq!(
+        git_in(&one, &["status", "--porcelain", "--untracked-files=all"]),
+        ""
+    );
+}

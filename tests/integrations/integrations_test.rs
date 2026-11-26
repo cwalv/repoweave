@@ -347,7 +347,5 @@ mod static_files;
 mod uv_workspace;
 #[path = "integrations_test/vscode_workspace.rs"]
 mod vscode_workspace;
-#[path = "integrations_test/vscode_workspace_container_kind.rs"]
-mod vscode_workspace_container_kind;
 #[path = "integrations_test/vscode_workspace_scenarios.rs"]
 mod vscode_workspace_scenarios;

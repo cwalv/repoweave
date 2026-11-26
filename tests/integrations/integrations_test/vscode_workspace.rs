@@ -217,59 +217,26 @@ fn check_leaves_a_missing_workspace_file_to_verify() {
     );
 }
 
+/// The committed file is a function of committed inputs: a repo on disk the
+/// project does not claim, or a sibling project, changes nothing rwv writes.
 #[test]
-fn files_exclude_hides_non_project_repos() {
-    let tmp = common::tempdir().unwrap();
-    let root = tmp.path();
-    let project_dir = root.join("projects/test-project");
-    project_on_disk(root, "test-project");
-
-    // Active project has github/chatly/server.
-    // github/acme/web is on disk but not in the project.
-    let manifest = make_manifest(vec![("github/chatly/server", Role::Owned)]);
-    let project = ProjectName::new("test-project").unwrap();
-    let config = IntegrationConfig::default();
-
-    for repo in ["github/chatly/server", "github/acme/web"] {
-        clone_on_disk(root, repo);
-    }
-
-    let cache = HashMap::new();
-    let session = WorkspaceSession::new(root);
-    let base = IntegrationContextBase::new(&session, &project, &cache, None);
-    let ctx = base.build_context(&config, &manifest);
-
-    VscodeWorkspace.activate(&ctx).unwrap();
-
-    let content = std::fs::read_to_string(project_dir.join("test-project.code-workspace")).unwrap();
-    let parsed: serde_json::Value = serde_json::from_str(&content).unwrap();
-
-    let exclude = &parsed["settings"]["files.exclude"];
-    // github/acme/web should be excluded (only repo under github/acme, so
-    // collapse_excludes will produce "github/acme")
-    assert_eq!(exclude["github/acme"], serde_json::Value::Bool(true));
-    // github/chatly/server is active — must NOT be excluded
-    assert!(exclude.get("github/chatly/server").is_none());
-    assert!(exclude.get("github/chatly").is_none());
-    assert!(exclude.get("github").is_none());
-}
-
-#[test]
-fn files_exclude_hides_other_projects() {
+fn files_exclude_holds_only_what_the_settings_derive_whatever_else_the_weave_holds() {
     let tmp = common::tempdir().unwrap();
     let root = tmp.path();
     let project_dir = root.join("projects/proj-a");
-    project_on_disk(root, "proj-a");
-
-    let manifest = make_manifest(vec![("github/acme/server", Role::Owned)]);
+    let manifest = make_manifest(vec![("github/chatly/server", Role::Owned)]);
     let project = ProjectName::new("proj-a").unwrap();
     let config = IntegrationConfig::default();
-
-    clone_on_disk(root, "github/acme/server");
     for name in ["proj-a", "proj-b"] {
         project_on_disk(root, name);
     }
-
+    for repo in [
+        "github/chatly/server",
+        "github/acme/web",
+        "github/other/alpha",
+    ] {
+        clone_on_disk(root, repo);
+    }
     let cache = HashMap::new();
     let session = WorkspaceSession::new(root);
     let base = IntegrationContextBase::new(&session, &project, &cache, None);
@@ -279,12 +246,17 @@ fn files_exclude_hides_other_projects() {
 
     let content = std::fs::read_to_string(project_dir.join("proj-a.code-workspace")).unwrap();
     let parsed: serde_json::Value = serde_json::from_str(&content).unwrap();
-    let exclude = &parsed["settings"]["files.exclude"];
-
-    // The other project directory should be excluded.
-    assert_eq!(exclude["projects/proj-b"], serde_json::Value::Bool(true));
-    // The active project should NOT be excluded.
-    assert!(exclude.get("projects/proj-a").is_none());
+    assert_eq!(
+        parsed["settings"]["files.exclude"],
+        serde_json::json!({ ".*": true }),
+        "{content}"
+    );
+    assert_eq!(
+        parsed["rwv.generated"]["files.exclude"],
+        serde_json::json!([".*"]),
+        "{content}"
+    );
+    assert!(VscodeWorkspace.verify(&ctx).unwrap().is_empty());
 }
 
 #[test]
@@ -338,48 +310,6 @@ fn files_exclude_respects_hide_dotfiles_false() {
         parsed["settings"]["files.exclude"].get(".*").is_none(),
         "dotfiles should not be hidden when hide-dotfiles is false"
     );
-}
-
-#[test]
-fn files_exclude_collapses_paths() {
-    let tmp = common::tempdir().unwrap();
-    let root = tmp.path();
-    let project_dir = root.join("projects/test-project");
-    project_on_disk(root, "test-project");
-
-    // Active project has only github/acme/server.
-    // All other repos are under github/other — should collapse to github/other.
-    let manifest = make_manifest(vec![("github/acme/server", Role::Owned)]);
-    let project = ProjectName::new("test-project").unwrap();
-    let config = IntegrationConfig::default();
-
-    for repo in [
-        "github/acme/server",
-        "github/other/alpha",
-        "github/other/beta",
-    ] {
-        clone_on_disk(root, repo);
-    }
-
-    let cache = HashMap::new();
-    let session = WorkspaceSession::new(root);
-    let base = IntegrationContextBase::new(&session, &project, &cache, None);
-    let ctx = base.build_context(&config, &manifest);
-
-    VscodeWorkspace.activate(&ctx).unwrap();
-
-    let content = std::fs::read_to_string(project_dir.join("test-project.code-workspace")).unwrap();
-    let parsed: serde_json::Value = serde_json::from_str(&content).unwrap();
-    let exclude = &parsed["settings"]["files.exclude"];
-
-    // All repos under github/other excluded → should collapse to owner path.
-    assert_eq!(exclude["github/other"], serde_json::Value::Bool(true));
-    // Individual paths should NOT appear (they were collapsed).
-    assert!(exclude.get("github/other/alpha").is_none());
-    assert!(exclude.get("github/other/beta").is_none());
-    // Active repo and its owner must not be excluded.
-    assert!(exclude.get("github/acme").is_none());
-    assert!(exclude.get("github/acme/server").is_none());
 }
 
 // -----------------------------------------------------------------------

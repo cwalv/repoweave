@@ -105,12 +105,13 @@ pub fn run_set_enabled(
         eprintln!("[integrations.{name}] already has enabled = {enabled}; nothing to change");
     } else {
         manifest.set_integration_enabled(name, enabled);
-        let landed = settle_manifest(ctx, &project, Some(&manifest), &[], opts).and_then(|()| {
-            match enabled {
-                true => Ok(()),
-                false => crate::activate::strip_disabled(ctx.active_path(), &project).map(drop),
-            }
-        });
+        let landed =
+            settle_manifest(ctx, &project, Some(&manifest), &[], opts).and_then(
+                |()| match enabled {
+                    true => Ok(()),
+                    false => crate::activate::strip_disabled(ctx.active_path(), &project).map(drop),
+                },
+            );
         let committed = if landed.is_ok() {
             commit_change(ctx, &project, &project_dir, &before, apply, message)
         } else {

@@ -1,20 +1,9 @@
-//! A project with no member repos converges to CLEAN, and stays there.
+//! A project with no member repos stays CLEAN.
 //!
-//! vscode-workspace is the integration this is about: unlike the ecosystem
-//! ports it detects **all** repos rather than a manifest file, so "nothing to
-//! contribute" is not a state it can gate on the way cargo-workspace does. A
-//! project whose membership is empty still gets a `.code-workspace`, and the
-//! generated `files.exclude` set legitimately *changes* when the last member
-//! goes — the registry directory becomes excludable — so the drift a `doctor`
-//! reports in that moment is real rather than spurious.
-//!
-//! What has to be true is that the report is actionable: `doctor --fix`
-//! resolves it, the next pass is silent, and the operator's own content comes
-//! through untouched. That is a deliberate silence, and a silence is exactly
-//! the claim that decays without anyone noticing — an integration that stopped
-//! converging would show up as a warning nobody can clear, which trains an
-//! operator to ignore warnings. Hence a test that fails, rather than an
-//! absence.
+//! vscode-workspace authors a `.code-workspace` for every project, members or
+//! none, and what it writes is a function of the project's name and settings
+//! alone: emptying the membership changes nothing in it, so no `doctor` pass
+//! reports drift, and a `--fix` writes nothing.
 //!
 //! The `.code-workspace` is deliberately not gitignore-eligible and not
 //! whole-deletable: rwv owns the `rwv.generated` object, the operator owns
@@ -113,48 +102,23 @@ fn weave_with_one_member() -> Weave {
     Weave { _tmp: tmp, ws }
 }
 
-/// Emptying a project's membership reports drift once, and one `--fix` ends it.
-///
-/// The first assertion is the non-vacuity guard: if emptying the manifest
-/// stopped producing a finding at all, the rest of this test would pass while
-/// measuring nothing.
+/// Emptying a project's membership leaves its `.code-workspace` as it was:
+/// nothing is reported, and `--fix` rewrites nothing.
 #[test]
-fn an_emptied_membership_converges_to_clean_in_one_fix() {
+fn an_emptied_membership_leaves_the_workspace_file_as_it_was() {
     let w = weave_with_one_member();
+    let before = std::fs::read_to_string(w.code_workspace()).unwrap();
     std::fs::write(w.manifest(), "[repositories]\n").unwrap();
 
-    let before = w.vscode_findings();
-    assert!(
-        before.iter().any(|f| f.contains("drift")),
-        "fixture: emptying the membership should produce the drift this test is \
-         about; got {before:#?}"
-    );
-
+    assert!(w.vscode_findings().is_empty(), "{:#?}", w.vscode_findings());
     let (fixed, report) = w.rwv(&["doctor", "--fix"]);
     assert!(fixed, "`doctor --fix` should succeed:\n{report}");
-
-    let after = w.vscode_findings();
-    assert!(
-        after.is_empty(),
-        "a zero-member project must reach CLEAN — the warning `--fix` names is \
-         the operator's only move, and one they cannot complete is one they \
-         learn to ignore. Still reported:\n{after:#?}\n--fix said:\n{report}"
-    );
-
-    // Idempotent: a second pass neither reports nor rewrites.
-    let settled = std::fs::read_to_string(w.code_workspace()).unwrap();
-    let (fixed_again, report) = w.rwv(&["doctor", "--fix"]);
-    assert!(fixed_again, "a second `--fix` should succeed:\n{report}");
     assert_eq!(
         std::fs::read_to_string(w.code_workspace()).unwrap(),
-        settled,
-        "the converged state must be a fixed point, not a file two passes \
-         disagree about"
+        before,
+        "{report}"
     );
-    assert!(
-        w.vscode_findings().is_empty(),
-        "the second pass must stay silent"
-    );
+    assert!(w.vscode_findings().is_empty(), "{report}");
 }
 
 /// Convergence must not be reached by discarding what the operator wrote. The
