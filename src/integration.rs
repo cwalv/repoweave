@@ -502,23 +502,75 @@ impl fmt::Display for IssueSource {
 /// What an [`Issue`] says, which is only ever rendered: a finding is told
 /// apart by its [`IssueKind`], never by reading its words back.
 #[derive(Debug, Clone)]
-pub struct IssueMessage(String);
+pub struct IssueMessage {
+    text: String,
+    refusal: Option<crate::refusal::RefusalKind>,
+}
+
+impl IssueMessage {
+    /// `error` as the issue's words, keeping the condition it was refused on
+    /// so the report can route to its entry.
+    pub fn of_error(error: &anyhow::Error) -> Self {
+        Self {
+            text: format!("{error:#}"),
+            refusal: crate::refusal::kind_of(error),
+        }
+    }
+
+    /// `what` failed with `error`, keeping the condition it was refused on.
+    pub fn failed(what: impl fmt::Display, error: &impl FailureCause) -> Self {
+        Self {
+            text: format!("{what}: {error:#}"),
+            refusal: error.refused_on(),
+        }
+    }
+
+    pub fn refusal(&self) -> Option<crate::refusal::RefusalKind> {
+        self.refusal
+    }
+}
+
+/// An error an issue can report, and the refusal it carries, if any.
+pub trait FailureCause: fmt::Display {
+    fn refused_on(&self) -> Option<crate::refusal::RefusalKind>;
+}
+
+impl FailureCause for anyhow::Error {
+    fn refused_on(&self) -> Option<crate::refusal::RefusalKind> {
+        crate::refusal::kind_of(self)
+    }
+}
+
+impl FailureCause for crate::vcs::VcsError {
+    fn refused_on(&self) -> Option<crate::refusal::RefusalKind> {
+        None
+    }
+}
+
+impl FailureCause for std::io::Error {
+    fn refused_on(&self) -> Option<crate::refusal::RefusalKind> {
+        None
+    }
+}
 
 impl From<String> for IssueMessage {
     fn from(text: String) -> Self {
-        Self(text)
+        Self {
+            text,
+            refusal: None,
+        }
     }
 }
 
 impl From<&str> for IssueMessage {
     fn from(text: &str) -> Self {
-        Self(text.to_owned())
+        text.to_owned().into()
     }
 }
 
 impl fmt::Display for IssueMessage {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.text)
     }
 }
 

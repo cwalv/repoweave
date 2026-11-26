@@ -12,8 +12,8 @@ use std::path::Path;
 
 use crate::activate::HooksPermit;
 use crate::integration::{
-    is_enabled, HookOutcome, Integration, IntegrationContextBase, Issue, IssueKind, IssueSource,
-    Severity,
+    is_enabled, HookOutcome, Integration, IntegrationContextBase, Issue, IssueKind, IssueMessage,
+    IssueSource, Severity,
 };
 use crate::manifest::{IntegrationConfig, Manifest, RepoEntry, RepoPath};
 use crate::skipped::SkippedEffect;
@@ -175,7 +175,7 @@ fn for_each_enabled(
                 issues.push(Issue {
                     source: IssueSource::integration(integration.name()),
                     severity: Severity::Error,
-                    message: format!("{e:#}").into(),
+                    message: IssueMessage::of_error(&e),
                     kind: IssueKind::IntegrationFailed,
                     safe_to_fix: true,
                 });
@@ -200,7 +200,7 @@ pub fn run_activations(
         let ctx = ctx_base.build_context(config, manifest);
         integration
             .activate(&ctx)
-            .map_err(|e| crate::untokened!(IntegrationChannel, "activation failed: {e:#}"))
+            .map_err(|e| e.context("activation failed"))
     })
 }
 
@@ -217,7 +217,7 @@ pub fn run_checks(
         let ctx = ctx_base.build_context(config, manifest);
         integration
             .check(&ctx)
-            .map_err(|e| crate::untokened!(IntegrationChannel, "check failed: {e:#}"))
+            .map_err(|e| e.context("check failed"))
     })
 }
 
@@ -258,7 +258,7 @@ pub fn run_verifications(
         let ctx = ctx_base.build_context(config, manifest);
         integration
             .verify(&ctx)
-            .map_err(|e| crate::untokened!(IntegrationChannel, "verify failed: {e:#}"))
+            .map_err(|e| e.context("verify failed"))
     })
 }
 
@@ -279,12 +279,9 @@ pub fn run_member_incompatibilities(
 ) -> Vec<Issue> {
     for_each_enabled(integrations, manifest, |integration, config| {
         let ctx = ctx_base.build_context(config, manifest);
-        let found = integration.member_incompatibility(&ctx).map_err(|e| {
-            crate::untokened!(
-                IntegrationChannel,
-                "member-incompatibility check failed: {e:#}"
-            )
-        })?;
+        let found = integration
+            .member_incompatibility(&ctx)
+            .map_err(|e| e.context("member-incompatibility check failed"))?;
         Ok(found.into_iter().map(|m| m.into_issue()).collect())
     })
 }
@@ -309,7 +306,7 @@ pub fn run_activate_hooks(
         let ctx = ctx_base.build_context(config, manifest);
         let outcome = integration
             .activate_hook(&ctx)
-            .map_err(|e| crate::untokened!(IntegrationChannel, "activate hook failed: {e:#}"))?;
+            .map_err(|e| e.context("activate hook failed"))?;
         if let HookOutcome::ToolMissing(missing) = outcome {
             skipped.push(SkippedEffect::tool_missing(integration, missing));
         }
@@ -335,9 +332,9 @@ pub fn run_host_fits(
 ) -> Vec<Issue> {
     for_each_enabled(integrations, manifest, |integration, config| {
         let ctx = ctx_base.build_context(config, manifest);
-        integration.fit_to_host(&ctx).map_err(|e| {
-            crate::untokened!(IntegrationChannel, "fitting to this host failed: {e:#}")
-        })?;
+        integration
+            .fit_to_host(&ctx)
+            .map_err(|e| e.context("fitting to this host failed"))?;
         Ok(Vec::new())
     })
 }
@@ -355,7 +352,7 @@ pub fn run_deactivations(
     for_each_enabled(integrations, manifest, |integration, _config| {
         integration
             .deactivate(root)
-            .map_err(|e| crate::untokened!(IntegrationChannel, "deactivation failed: {e:#}"))?;
+            .map_err(|e| e.context("deactivation failed"))?;
         Ok(Vec::new())
     })
 }

@@ -205,8 +205,6 @@ pub enum RefusalKind {
     WrongAddressFlag,
     /// `-w` is not `<project>--<name>` with both halves non-empty.
     MalformedWorkweaveAddress,
-    /// Two recorded pairs render one `-w` address.
-    AmbiguousWorkweaveAddress,
     /// A flag has no meaning in the mode it was passed in.
     InapplicableFlag,
     /// No core verb and no `rwv-<verb>` on `$PATH`.

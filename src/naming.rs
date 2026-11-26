@@ -587,9 +587,9 @@ pub fn workweave_name_in(project: &ProjectName, dir_name: &str) -> Option<Workwe
 /// operator typed.
 ///
 /// More than one match is a rendering collision — two recorded identities spelled
-/// alike. [`ProjectName::new`] and [`WorkweaveName::new`] make that unreachable
-/// today, which is why the caller reports it rather than choosing: picking one
-/// would be picking which of two live workweaves an operator meant.
+/// alike. [`ProjectName::new`] and [`WorkweaveName::new`] make that unreachable,
+/// so the caller treats it as a broken invariant rather than choosing: picking
+/// one would be picking which of two live workweaves an operator meant.
 pub fn resolve_flat_address(address: &str, recorded: &[WorkweaveId]) -> Vec<WorkweaveId> {
     recorded
         .iter()

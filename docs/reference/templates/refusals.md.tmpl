@@ -112,23 +112,6 @@ may not have asked.
 **Exits.** Run one of the commands the refusal lists. Each names the kind
 before the sub-kind, as `rwv doctor` prints a finding's token.
 
-### `ambiguous-workweave-address`
-
-**Condition.** Two recorded `(project, workweave)` pairs render the same flat
-`<project>--<name>` address, so `-w` names more than one checkout.
-
-**Why.** The flat address is meant to be a bijection: one spelling, one
-workweave. When it is not, acting on "the" match would pick one of two live
-checkouts by accident, and the wrong one is destructive on a delete.
-
-**Exits.** Address the workweave by path with `-C` instead, which is
-unambiguous. To remove the collision permanently, retire one of the two and
-recreate it under a name that does not collide.
-
-**Where this sits.** The flat rendering and the characters it reserves are in
-[Formats](./formats.md); the addressing model is
-[Workweave hierarchy](../explanation/joints/workweave-hierarchy.md).
-
 ### `backslash-in-repo-path`
 
 **Condition.** A repo path spells `\`.
@@ -787,14 +770,18 @@ recorded, so the re-run starts from the same place this one did.
 
 ### `project-dir-missing`
 
-**Condition.** The named project has no `projects/<name>/` in this workspace.
+**Condition.** The named project has no `projects/<name>/` in this workspace,
+or that directory is not a repository of its own, so there is no clone to keep
+the project's workweave index in.
 
 **Why.** A project is its directory. rwv will not create one implicitly to
 satisfy an address, because a typo would then produce an empty project rather
 than an error.
 
 **Exits.** Check the spelling against `rwv status`, or `rwv clone` the project
-into this workspace if it belongs here.
+into this workspace if it belongs here. Where the directory is there and is not
+a repository, make it one with its files committed, as the refusal prints, and
+re-run.
 
 ### `project-dir-occupied`
 

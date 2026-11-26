@@ -1211,15 +1211,25 @@ fn report_and_check_activate_hook_issues(
         };
         eprintln!("[{prefix}] {}: {}", issue.source, issue.message);
     }
-    if error_count > 0 {
-        return Err(crate::untokened!(
-            Tally,
-            "activate: {error_count} integration activate-hook error(s); \
-             workspace may be partially activated — \
-             run `rwv doctor --fix` to repair symlinks and re-run install hooks"
-        ));
+    if error_count == 0 {
+        return Ok(());
     }
-    Ok(())
+    let tally = crate::untokened!(
+        Tally,
+        "activate: {error_count} integration activate-hook error(s); \
+         workspace may be partially activated — \
+         run `rwv doctor --fix` to repair symlinks and re-run install hooks"
+    );
+    let refused_on: std::collections::HashSet<RefusalKind> = issues
+        .iter()
+        .filter(|issue| issue.severity == Severity::Error)
+        .filter_map(|issue| issue.message.refusal())
+        .collect();
+    let mut kinds = refused_on.into_iter();
+    match (kinds.next(), kinds.next()) {
+        (Some(kind), None) => Err(crate::refusal::refusing(kind, tally)),
+        _ => Err(tally),
+    }
 }
 
 /// Remove activation symlinks at the workspace root (recursively), restricted

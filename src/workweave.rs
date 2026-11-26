@@ -895,7 +895,8 @@ pub fn preflight_check_heads(
     {
         missing.push(format!(
             "project {name} has no commits yet — commit its files \
-             (\"git -C projects/{name} commit\") before creating a workweave.",
+             (`git -C projects/{name} add -A`, then \
+             `git -C projects/{name} commit -m init`) before creating a workweave.",
             name = project.as_str(),
         ));
     }
@@ -907,8 +908,8 @@ pub fn preflight_check_heads(
         if vcs.open(&repo_abs).is_ok() && crate::vcs::head_commit(&*vcs, &repo_abs).is_err() {
             missing.push(format!(
                 "repo {path} has no commits yet — run \
-                 \"git -C {path} commit\" to create an initial commit before \
-                 creating a workweave.",
+                 `git -C {path} commit --allow-empty -m init` to create an initial \
+                 commit before creating a workweave.",
                 path = repo_path.as_str(),
             ));
         }

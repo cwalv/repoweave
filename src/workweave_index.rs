@@ -168,8 +168,11 @@ fn no_store(primary_root: &Path, project: &ProjectName, doing: &str) -> anyhow::
         RefusalKind::ProjectDirMissing,
         format!(
             "cannot {doing}: {} is not a repository, so there is no clone to keep the \
-             workweave index with",
-            dir.display()
+             workweave index with. Make it one with its files committed \
+             (git: `git -C {dir} init`, `git -C {dir} add -A`, then \
+             `git -C {dir} commit -m init`), then re-run.",
+            dir.display(),
+            dir = dir.display()
         ),
     )
 }

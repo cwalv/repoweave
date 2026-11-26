@@ -762,8 +762,11 @@ fn report_names(
             report.add(judged);
         }
     }
+    let mut project_repo_has_it = false;
     for repo in &repos {
-        judge_name_taken(repo, new, false, verb, report)?;
+        let offer_open = repo.member.is_none() || project_repo_has_it;
+        let taken = judge_name_taken(repo, new, false, offer_open, verb, report)?;
+        project_repo_has_it |= repo.member.is_none() && taken;
     }
     Ok(())
 }

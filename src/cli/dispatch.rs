@@ -273,20 +273,12 @@ fn resolve_workweave_flag(
         [id] => id,
         [] => return Err(no_such_workweave(raw, &recorded)),
         ambiguous => {
-            let spelled = ambiguous
-                .iter()
-                .map(|id| format!("  project `{}`, workweave `{}`", id.project, id.name))
-                .collect::<Vec<_>>()
-                .join("\n");
-            crate::refuse!(
-                RefusalKind::AmbiguousWorkweaveAddress,
-                "'-w {raw}' is ambiguous — {} registered workweaves render that \
-                 address:\n{spelled}\n\
-                 \n\
-                 Address one of them from its own directory with -C, or rename \
-                 a project so the two stop spelling the same thing.",
+            return Err(crate::untokened!(
+                InternalInvariant,
+                "'-w {raw}' renders {} registered workweaves, which the name rules \
+                 make impossible",
                 ambiguous.len(),
-            )
+            ))
         }
     };
 

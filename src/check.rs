@@ -415,6 +415,8 @@ pub enum CheckViolation {
         branch: Option<String>,
         /// The commits listed beneath the state: those only the checkout holds.
         listed: Vec<String>,
+        /// What the state's first choice runs, as `rwv status` prints it.
+        next: Option<String>,
     },
     /// A worktree registration in a repo that no longer leads to a
     /// worktree: its directory is gone, stands without its link back to the
@@ -2834,6 +2836,7 @@ impl ViolationOutput {
                 sub_kind,
                 branch,
                 listed,
+                next: _,
             } => Self::Alignment {
                 repo_path: WirePath::of(&repo_path),
                 project,
@@ -5354,6 +5357,7 @@ fn scan_workspace_alignment(
             sub_kind: AlignmentKind::ProjectDetached,
             branch: None,
             listed,
+            next: None,
         });
         return;
     }
@@ -5406,6 +5410,7 @@ fn scan_workspace_alignment(
                 sub_kind,
                 branch: line.subject().map(ToOwned::to_owned),
                 listed: line.listed().to_vec(),
+                next: line.next(),
             });
         }
     }
@@ -5843,7 +5848,7 @@ fn repair_member_permissions(
     projects: &[Project],
     project_scope: Option<&ProjectName>,
     violations: Vec<CheckViolation>,
-    fix_errors: &mut Vec<String>,
+    fix_errors: &mut FixErrors,
 ) -> Vec<CheckViolation> {
     let mut settled: std::collections::HashSet<(Option<WorkweaveId>, RepoPath)> =
         std::collections::HashSet::new();
@@ -5864,8 +5869,9 @@ fn repair_member_permissions(
                 }
                 settled.insert((slot.workweave, slot.repo));
             }
-            Err(e) => fix_errors.push(format!(
-                "member-permissions fix failed for {location}: {e:#}"
+            Err(e) => fix_errors.push(crate::integration::IssueMessage::failed(
+                format!("member-permissions fix failed for {location}"),
+                &e,
             )),
         }
     }
@@ -6071,7 +6077,7 @@ fn repair_member_gaps(
     ctx: &crate::workspace::WorkspaceContext,
     project_scope: Option<&ProjectName>,
     abandon_lost_pins: Option<crate::cli::consent::AbandonLostPinsConsent>,
-    fix_errors: &mut Vec<String>,
+    fix_errors: &mut FixErrors,
 ) {
     for gap in scan_member_gaps(ctx, project_scope) {
         let vcs = crate::vcs::vcs_for(gap.vcs_type);
@@ -6081,10 +6087,13 @@ fn repair_member_gaps(
                 match crate::vcs::head_commit(&*vcs, &ctx.primary_path().join(gap.repo.as_path())) {
                     Ok(head) => Some(head),
                     Err(e) => {
-                        fix_errors.push(format!(
-                            "workweave-drift fix failed for {}/{}: the canonical clone's \
-                             commit does not read: {e:#}",
-                            gap.workweave, gap.repo
+                        fix_errors.push(crate::integration::IssueMessage::failed(
+                            format!(
+                                "workweave-drift fix failed for {}/{}: the canonical clone's \
+                                 commit does not read",
+                                gap.workweave, gap.repo
+                            ),
+                            &e,
                         ));
                         continue;
                     }
@@ -6138,10 +6147,9 @@ fn repair_member_gaps(
                 },
                 files = crate::share::files_note(born.files),
             ),
-            Err(e) => fix_errors.push(format!(
-                "workweave-drift fix failed for {}/{}: {e:#}",
-                gap.workweave, gap.repo
-            )),
+            Err(e) => fix_errors.push(crate::integration::IssueMessage::failed(format!(
+                "workweave-drift fix failed for {}/{}",
+                gap.workweave, gap.repo), &e)),
         }
     }
 }
@@ -6152,7 +6160,7 @@ fn repair_member_gaps(
 fn repair_standalone_members(
     ctx: &crate::workspace::WorkspaceContext,
     project_scope: Option<&ProjectName>,
-    fix_errors: &mut Vec<String>,
+    fix_errors: &mut FixErrors,
 ) {
     for (workweave, workweave_dir, loaded) in workweaves_in_scope(ctx, project_scope) {
         for (repo, entry) in loaded.manifest.iter_entries() {
@@ -6185,8 +6193,9 @@ fn repair_standalone_members(
                     at = born.at.id().short(),
                     files = crate::share::files_note(born.files),
                 ),
-                Err(e) => fix_errors.push(format!(
-                    "clone-topology fix left {workweave}/{repo} standing: {e:#}"
+                Err(e) => fix_errors.push(crate::integration::IssueMessage::failed(
+                    format!("clone-topology fix left {workweave}/{repo} standing"),
+                    &e,
                 )),
             }
         }
@@ -7614,7 +7623,7 @@ impl CheckViolation {
                     ),
                     PinKind::Ahead => format!(
                         "{project}: {repo} {compared}; the checkout is ahead of its pin: \
-                         `rwv lock` records its commit"
+                         `rwv lock --commit` records its commit"
                     ),
                     PinKind::Unpinned => format!(
                         "{project}: {repo} {compared}; the checkout holds commits nothing \
@@ -8198,8 +8207,13 @@ impl CheckViolation {
                 sub_kind,
                 branch,
                 listed,
+                next,
                 ..
             } => {
+                let next = next
+                    .as_deref()
+                    .map(|next| format!("; {next}"))
+                    .unwrap_or_default();
                 let on = branch
                     .as_deref()
                     .map(|b| format!(" `{b}`"))
@@ -8218,7 +8232,7 @@ impl CheckViolation {
                     AlignmentKind::OnBranchWithStrayCommits => format!(
                         "{}: checkout is on branch{on}, which is not where its workspace \
                          expects it and holds commits no other ref reaches{listing}; `rwv \
-                         update` leaves it",
+                         update` leaves it{next}",
                         repo_path.display()
                     ),
                     AlignmentKind::Detached => format!(
@@ -8228,12 +8242,12 @@ impl CheckViolation {
                     ),
                     AlignmentKind::DetachedWithUnpushedCommits => format!(
                         "{}: checkout is detached and holds commits no branch reaches\
-                         {listing}; `rwv update` leaves it",
+                         {listing}; `rwv update` leaves it{next}",
                         repo_path.display()
                     ),
                     AlignmentKind::Unaligned => format!(
                         "{}: the lock has no entry for this member and its expected branch \
-                         exists nowhere",
+                         exists nowhere{next}",
                         repo_path.display()
                     ),
                     AlignmentKind::ProjectDetached => format!(
@@ -9786,7 +9800,7 @@ pub fn run_check_locked(ctx: &crate::workspace::WorkspaceContext) -> anyhow::Res
 /// this file to a finding [`CheckViolation::fix_disposition`] marks Auto or
 /// Consented. An arm added here for a report-only finding fails there
 /// instead of running unsanctioned.
-fn apply_prelude_repairs(ctx: &crate::workspace::WorkspaceContext, fix_errors: &mut Vec<String>) {
+fn apply_prelude_repairs(ctx: &crate::workspace::WorkspaceContext, fix_errors: &mut FixErrors) {
     for finding in scan_for_legacy_workweave_markers(ctx.primary_path()) {
         match fix_legacy_workweave_marker(&finding) {
             Ok(true) => outln!(
@@ -9794,7 +9808,10 @@ fn apply_prelude_repairs(ctx: &crate::workspace::WorkspaceContext, fix_errors: &
                 finding.marker_path.display()
             ),
             Ok(false) => {}
-            Err(e) => fix_errors.push(format!("legacy workweave marker fix failed: {e:#}")),
+            Err(e) => fix_errors.push(crate::integration::IssueMessage::failed(
+                "legacy workweave marker fix failed",
+                &e,
+            )),
         }
     }
 }
@@ -9856,7 +9873,7 @@ fn announce_pre_schema_rewrite(project: &ProjectName, committed: bool) {
 fn apply_workspace_repairs(
     ctx: &crate::workspace::WorkspaceContext,
     world: &DoctorWorld,
-    fix_errors: &mut Vec<String>,
+    fix_errors: &mut FixErrors,
 ) {
     let vcs = world.vcs.as_ref();
 
@@ -9869,9 +9886,9 @@ fn apply_workspace_repairs(
                     "[fixed] core: cleared `.rwv-active` (was pointing at missing project `{}`)",
                     active_name
                 ),
-                Err(e) => fix_errors.push(format!(
-                    "dangling-active-project fix failed for `{}`: {e:#}",
-                    active_name
+                Err(e) => fix_errors.push(crate::integration::IssueMessage::failed(
+                    format!("dangling-active-project fix failed for `{}`", active_name),
+                    &e,
                 )),
             }
         }
@@ -9881,9 +9898,9 @@ fn apply_workspace_repairs(
                     "[fixed] core: removed {} (it named no project rwv can select)",
                     path
                 ),
-                Err(e) => fix_errors.push(format!(
-                    "unreadable-active-project fix failed for {}: {e:#}",
-                    path
+                Err(e) => fix_errors.push(crate::integration::IssueMessage::failed(
+                    format!("unreadable-active-project fix failed for {}", path),
+                    &e,
                 )),
             }
         }
@@ -9910,9 +9927,12 @@ fn apply_workspace_repairs(
                      `{workweave_name}` in project `{project}`; the marker is unchanged)",
                     root.display()
                 ),
-                Err(e) => fix_errors.push(format!(
-                    "weave-root-identity-conflict fix failed for {}: {e:#}",
-                    root.display()
+                Err(e) => fix_errors.push(crate::integration::IssueMessage::failed(
+                    format!(
+                        "weave-root-identity-conflict fix failed for {}",
+                        root.display()
+                    ),
+                    &e,
                 )),
             }
         }
@@ -9955,9 +9975,9 @@ fn apply_workspace_repairs(
                     fix_errors.push(format!("{}: {why}", project.name));
                 }
             }
-            Err(e) => fix_errors.push(format!(
-                "{}: failed to set up the lock merge driver: {e:#}",
-                project.name
+            Err(e) => fix_errors.push(crate::integration::IssueMessage::failed(
+                format!("{}: failed to set up the lock merge driver", project.name),
+                &e,
             )),
         }
     }
@@ -10036,7 +10056,7 @@ fn settle_held_drift(
     violations: &[CheckViolation],
     repo_locations: &std::collections::HashMap<(Option<WorkweaveId>, RepoPath), std::path::PathBuf>,
     held: &mut HeldDrift,
-    fix_errors: &mut Vec<String>,
+    fix_errors: &mut FixErrors,
 ) -> HeldPass {
     let location_of = |workweave: &Option<WorkweaveId>, repo: &RepoPath| match workweave {
         Some(ww) => format!("{ww}/{repo}"),
@@ -10076,7 +10096,7 @@ fn settle_held_drift(
     let mut carried = |location: &str,
                        repo_abs: &std::path::Path,
                        outcome: Result<EditedDriftMerge, VcsError>,
-                       fix_errors: &mut Vec<String>|
+                       fix_errors: &mut FixErrors|
      -> bool {
         let repo_name = repo_locations
             .iter()
@@ -10129,7 +10149,10 @@ fn settle_held_drift(
                 true
             }
             Err(e) => {
-                fix_errors.push(format!("{location}: merging edited drift failed: {e:#}"));
+                fix_errors.push(crate::integration::IssueMessage::failed(
+                    format!("{location}: merging edited drift failed"),
+                    &e,
+                ));
                 false
             }
         }
@@ -10210,8 +10233,9 @@ fn settle_held_drift(
             Ok(Some(back)) => back,
             Ok(None) => continue,
             Err(e) => {
-                fix_errors.push(format!(
-                    "{location}: its checkout's commit could not be read: {e:#}"
+                fix_errors.push(crate::integration::IssueMessage::failed(
+                    format!("{location}: its checkout's commit could not be read"),
+                    &e,
                 ));
                 held_checkouts.insert(repo_abs.clone());
                 continue;
@@ -10286,7 +10310,10 @@ fn settle_held_drift(
             Ok(_) => continue,
             Err(e) => {
                 unread = true;
-                fix_errors.push(format!("{location}: drift could not be read: {e:#}"));
+                fix_errors.push(crate::integration::IssueMessage::failed(
+                    format!("{location}: drift could not be read"),
+                    &e,
+                ));
                 continue;
             }
         };
@@ -10476,7 +10503,7 @@ fn apply_finding_repairs(
     repo_locations: &std::collections::HashMap<(Option<WorkweaveId>, RepoPath), std::path::PathBuf>,
     claim_releases: crate::cli::consent::ClaimReleases,
     held: &mut HeldDrift,
-    fix_errors: &mut Vec<String>,
+    fix_errors: &mut FixErrors,
 ) -> Vec<CheckViolation> {
     let vcs = world.vcs.as_ref();
 
@@ -10533,7 +10560,10 @@ fn apply_finding_repairs(
                 }
                 Ok(false) => false,
                 Err(e) => {
-                    fix_errors.push(format!("state-hygiene --fix failed: {e:#}"));
+                    fix_errors.push(crate::integration::IssueMessage::failed(
+                        "state-hygiene --fix failed",
+                        &e,
+                    ));
                     true
                 }
             },
@@ -10544,6 +10574,7 @@ fn apply_finding_repairs(
         }
     }
 
+    crate::test_pause::point("doctor-repairs-begun");
     let pass = settle_held_drift(vcs, &violations, repo_locations, held, fix_errors);
     let held_checkouts = pass.held.clone();
     let mut refreshed_checkouts: std::collections::HashSet<std::path::PathBuf> =
@@ -10573,7 +10604,10 @@ fn apply_finding_repairs(
                 }
                 Ok(false) => true,
                 Err(e) => {
-                    fix_errors.push(format!("dangling-parent --fix failed: {e:#}"));
+                    fix_errors.push(crate::integration::IssueMessage::failed(
+                        "dangling-parent --fix failed",
+                        &e,
+                    ));
                     false
                 }
             },
@@ -10611,10 +10645,13 @@ fn apply_finding_repairs(
                         true
                     }
                     Err(e) => {
-                        fix_errors.push(format!(
-                            "workweave-index --fix failed: prune of stale entry `{}` in `{}` \
-                             failed: {e:#}",
-                            workweave_name, project
+                        fix_errors.push(crate::integration::IssueMessage::failed(
+                            format!(
+                                "workweave-index --fix failed: prune of stale entry `{}` in `{}` \
+                             failed",
+                                workweave_name, project
+                            ),
+                            &e,
                         ));
                         false
                     }
@@ -10658,9 +10695,12 @@ fn apply_finding_repairs(
                     }
                     Ok(None) => true,
                     Err(e) => {
-                        fix_errors.push(format!(
-                            "workweave-index --fix failed: rebuild of project `{project}`'s \
-                             index failed: {e:#}"
+                        fix_errors.push(crate::integration::IssueMessage::failed(
+                            format!(
+                                "workweave-index --fix failed: rebuild of project `{project}`'s \
+                             index failed"
+                            ),
+                            &e,
                         ));
                         false
                     }
@@ -10695,9 +10735,12 @@ fn apply_finding_repairs(
                             );
                             removed = true;
                         }
-                        Err(e) => fix_errors.push(format!(
-                            "workweave-tree-integrity --fix failed: {} was not removed: {e:#}",
-                            dir.display()
+                        Err(e) => fix_errors.push(crate::integration::IssueMessage::failed(
+                            format!(
+                                "workweave-tree-integrity --fix failed: {} was not removed",
+                                dir.display()
+                            ),
+                            &e,
                         )),
                     }
                 }
@@ -10730,11 +10773,14 @@ fn apply_finding_repairs(
                         true
                     }
                     Err(e) => {
-                        fix_errors.push(format!(
-                            "workweave-index --fix failed: adopt of workweave `{}` at {} \
-                             failed: {e:#}",
-                            workweave_name,
-                            workweave_dir.display()
+                        fix_errors.push(crate::integration::IssueMessage::failed(
+                            format!(
+                                "workweave-index --fix failed: adopt of workweave `{}` at {} \
+                             failed",
+                                workweave_name,
+                                workweave_dir.display()
+                            ),
+                            &e,
                         ));
                         false
                     }
@@ -10767,8 +10813,9 @@ fn apply_finding_repairs(
                                 }
                             ),
                             Ok(None) => {}
-                            Err(e) => fix_errors.push(format!(
-                                "abandoning the interrupted write in {location} failed: {e:#}"
+                            Err(e) => fix_errors.push(crate::integration::IssueMessage::failed(
+                                format!("abandoning the interrupted write in {location} failed"),
+                                &e,
                             )),
                         }
                     }
@@ -10798,9 +10845,10 @@ fn apply_finding_repairs(
                                 fix_errors.push(format!("{location}: {unrecorded}"));
                             }
                         }
-                        Err(e) => {
-                            fix_errors.push(format!("{location}: drift refresh failed: {e:#}"))
-                        }
+                        Err(e) => fix_errors.push(crate::integration::IssueMessage::failed(
+                            format!("{location}: drift refresh failed"),
+                            &e,
+                        )),
                     }
                     true
                 }
@@ -10832,7 +10880,10 @@ fn apply_finding_repairs(
                     }
                     Ok(false) => false,
                     Err(e) => {
-                        fix_errors.push(format!("state-hygiene --fix failed: {e:#}"));
+                        fix_errors.push(crate::integration::IssueMessage::failed(
+                            "state-hygiene --fix failed",
+                            &e,
+                        ));
                         true
                     }
                 },
@@ -10852,9 +10903,12 @@ fn apply_finding_repairs(
                     true
                 }
                 Err(e) => {
-                    fix_errors.push(format!(
-                        "projectless-dir --fix failed: {} was not removed: {e:#}",
-                        dir.display()
+                    fix_errors.push(crate::integration::IssueMessage::failed(
+                        format!(
+                            "projectless-dir --fix failed: {} was not removed",
+                            dir.display()
+                        ),
+                        &e,
                     ));
                     true
                 }
@@ -10877,7 +10931,10 @@ fn apply_finding_repairs(
                     }
                     Ok(false) => false,
                     Err(e) => {
-                        fix_errors.push(format!("state-hygiene --fix failed: {e:#}"));
+                        fix_errors.push(crate::integration::IssueMessage::failed(
+                            "state-hygiene --fix failed",
+                            &e,
+                        ));
                         true
                     }
                 },
@@ -10909,7 +10966,10 @@ fn apply_finding_repairs(
                     }
                     Ok(false) => false,
                     Err(e) => {
-                        fix_errors.push(format!("claim release failed: {e:#}"));
+                        fix_errors.push(crate::integration::IssueMessage::failed(
+                            "claim release failed",
+                            &e,
+                        ));
                         true
                     }
                 }
@@ -10943,7 +11003,10 @@ fn apply_finding_repairs(
                     }
                     Ok(false) => false,
                     Err(e) => {
-                        fix_errors.push(format!("unreadable claim release failed: {e:#}"));
+                        fix_errors.push(crate::integration::IssueMessage::failed(
+                            "unreadable claim release failed",
+                            &e,
+                        ));
                         false
                     }
                 },
@@ -10963,7 +11026,10 @@ fn apply_finding_repairs(
                         }
                         Ok(false) => false,
                         Err(e) => {
-                            fix_errors.push(format!("unreachable claim release failed: {e:#}"));
+                            fix_errors.push(crate::integration::IssueMessage::failed(
+                                "unreachable claim release failed",
+                                &e,
+                            ));
                             false
                         }
                     }
@@ -10985,7 +11051,10 @@ fn apply_finding_repairs(
                 }
                 Ok(false) => false,
                 Err(e) => {
-                    fix_errors.push(format!("state-hygiene --fix failed: {e:#}"));
+                    fix_errors.push(crate::integration::IssueMessage::failed(
+                        "state-hygiene --fix failed",
+                        &e,
+                    ));
                     true
                 }
             },
@@ -11005,7 +11074,10 @@ fn apply_finding_repairs(
                     false
                 }
                 Err(e) => {
-                    fix_errors.push(format!("{project}: rwv.toml not rewritten: {e:#}"));
+                    fix_errors.push(crate::integration::IssueMessage::failed(
+                        format!("{project}: rwv.toml not rewritten"),
+                        &e,
+                    ));
                     false
                 }
             },
@@ -11272,11 +11344,9 @@ fn collect_doctor_issues(world: &DoctorWorld, repair: Repair) -> Vec<Issue> {
                     kind: IssueKind::CoreFinding,
                     source: IssueSource::Core,
                     severity: Severity::Error,
-                    message: format!(
-                        "doctor --fix: failed to regenerate integration content for `{}`: {e:#}",
-                        project.name
-                    )
-                    .into(),
+                    message: crate::integration::IssueMessage::failed(format!(
+                        "doctor --fix: failed to regenerate integration content for `{}`",
+                        project.name), &e),
                     safe_to_fix: true,
                 }),
             }
@@ -11350,11 +11420,9 @@ fn collect_doctor_issues(world: &DoctorWorld, repair: Repair) -> Vec<Issue> {
                     kind: IssueKind::CoreFinding,
                     source: IssueSource::Core,
                     severity: Severity::Error,
-                    message: format!(
-                        "doctor --fix: failed to re-surface symlinks for `{}`: {e:#}",
-                        project.name
-                    )
-                    .into(),
+                    message: crate::integration::IssueMessage::failed(format!(
+                        "doctor --fix: failed to re-surface symlinks for `{}`",
+                        project.name), &e),
                     safe_to_fix: true,
                 }),
             }
@@ -11628,7 +11696,7 @@ pub fn run_check(
 ) -> anyhow::Result<Verdict> {
     use crate::integration::Severity;
 
-    let mut fix_errors: Vec<String> = Vec::new();
+    let mut fix_errors = FixErrors::default();
     let mut held = HeldDrift {
         resolving: drift
             .edited
@@ -11721,6 +11789,19 @@ pub fn run_check(
             Severity::Error => "error",
         };
         outln!("[{severity}: {token}] {}: {}", issue.source, issue.message);
+    }
+    let mut refused_on: Vec<String> = Vec::new();
+    for kind in lines.iter().filter_map(|line| line.issue.message.refusal()) {
+        let token = kind.token();
+        if !refused_on.contains(&token) {
+            refused_on.push(token);
+        }
+    }
+    if !refused_on.is_empty() {
+        eprintln!();
+        for token in refused_on {
+            eprintln!("rwv explain {token}");
+        }
     }
     let verdict = doctor_verdict(kind_filter, lines.iter().map(|line| line.issue.severity));
 
@@ -12085,6 +12166,17 @@ impl DoctorFindings {
     }
 }
 
+/// What `rwv doctor --fix` could not repair, each with the condition it was
+/// refused on where a refusal stopped it.
+#[derive(Default)]
+struct FixErrors(Vec<crate::integration::IssueMessage>);
+
+impl FixErrors {
+    fn push(&mut self, message: impl Into<crate::integration::IssueMessage>) {
+        self.0.push(message.into());
+    }
+}
+
 /// The text report's lines for `findings`: its violations, collapsed by class
 /// unless a kind filter narrowed them, then `fix_errors`, then its issues.
 ///
@@ -12094,7 +12186,7 @@ impl DoctorFindings {
 /// that pointed there.
 fn text_report(
     findings: DoctorFindings,
-    fix_errors: Vec<String>,
+    fix_errors: FixErrors,
     workspace_dir: &Path,
 ) -> Vec<ReportLine> {
     use crate::integration::Severity;
@@ -12108,6 +12200,7 @@ fn text_report(
         violations_to_issues(findings.violations, token_of)
     };
     let issues = fix_errors
+        .0
         .into_iter()
         .map(|message| Issue {
             kind: IssueKind::CoreFinding,

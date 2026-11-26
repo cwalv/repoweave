@@ -33,6 +33,7 @@ mod project_enumeration_test;
 mod project_override_test;
 mod project_unrelated_edits_test;
 mod reference_member_worktree_test;
+mod refusal_repair_test;
 mod registry_test;
 mod role_verb_test;
 mod root_identity_resolution_test;

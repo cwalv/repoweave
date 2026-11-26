@@ -729,6 +729,7 @@ pub fn corpus() -> Vec<CheckViolation> {
             sub_kind: AlignmentKind::OnBranch,
             branch: Some("wip".into()),
             listed: Vec::new(),
+            next: None,
         },
         CheckViolation::Alignment {
             repo_path: path("/ws/github/acme/repo"),
@@ -736,6 +737,7 @@ pub fn corpus() -> Vec<CheckViolation> {
             sub_kind: AlignmentKind::OnBranchWithStrayCommits,
             branch: Some("wip".into()),
             listed: vec!["abc1234 wip commit".into()],
+            next: Some("keep this work on a branch, then return to the expected branch: `git -C /ws/github/acme/repo branch <name> <sha>`, then `rwv update`".into()),
         },
         CheckViolation::Alignment {
             repo_path: path("/ws/github/acme/repo"),
@@ -743,6 +745,7 @@ pub fn corpus() -> Vec<CheckViolation> {
             sub_kind: AlignmentKind::Detached,
             branch: None,
             listed: Vec::new(),
+            next: None,
         },
         CheckViolation::Alignment {
             repo_path: path("/ws/github/acme/repo"),
@@ -750,6 +753,7 @@ pub fn corpus() -> Vec<CheckViolation> {
             sub_kind: AlignmentKind::DetachedWithUnpushedCommits,
             branch: None,
             listed: vec!["abc1234 wip commit".into()],
+            next: Some("keep this work on a branch, then return to the expected branch: `git -C /ws/github/acme/repo branch <name> <sha>`, then `rwv update`".into()),
         },
         CheckViolation::Alignment {
             repo_path: path("/ws/github/acme/repo"),
@@ -757,6 +761,7 @@ pub fn corpus() -> Vec<CheckViolation> {
             sub_kind: AlignmentKind::Unaligned,
             branch: None,
             listed: Vec::new(),
+            next: None,
         },
         CheckViolation::Alignment {
             repo_path: path("/ws/projects/proj"),
@@ -764,6 +769,7 @@ pub fn corpus() -> Vec<CheckViolation> {
             sub_kind: AlignmentKind::ProjectDetached,
             branch: None,
             listed: Vec::new(),
+            next: None,
         },
         CheckViolation::StaleCheckoutRegistration {
             workweave: Some(workweave()),

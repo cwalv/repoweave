@@ -593,6 +593,7 @@ fn moving_repos(
     dir: &Path,
     feature: bool,
     old: &RawRefName,
+    old_name: &BranchName,
 ) -> anyhow::Result<Vec<Moving>> {
     let project_vcs = project_vcs();
     let url_remote = project_vcs
@@ -613,6 +614,11 @@ fn moving_repos(
     let manifest = Manifest::from_path(&dir.join(Manifest::FILE_NAME))?;
     for (path, entry) in manifest.iter_entries() {
         if !matches!(entry.role, Role::Owned | Role::Fork) {
+            continue;
+        }
+        if !crate::names::other_projects_with_feature(ctx.primary_path(), project, old_name, path)?
+            .is_empty()
+        {
             continue;
         }
         let member_dir = ctx.active_path().join(path.as_path());
@@ -651,12 +657,13 @@ fn other_checkouts(repo: &Moving, old: &RawRefName) -> anyhow::Result<Vec<PathBu
 }
 
 /// `name` taken in the repo: a local branch, or one a remote has as last
-/// fetched unless `remote_is_free`. Reported as `name` exists; whether it was
-/// is returned.
+/// fetched unless `remote_is_free`. Reported as `name` exists, offering to open
+/// the branch only if `offer_open`; whether it was taken is returned.
 pub(crate) fn judge_name_taken(
     repo: &Moving,
     name: &BranchName,
     remote_is_free: bool,
+    offer_open: bool,
     verb: &'static str,
     report: &mut Report,
 ) -> anyhow::Result<bool> {
@@ -678,14 +685,17 @@ pub(crate) fn judge_name_taken(
         listing.push(format!("{name} is a local branch"));
     }
     listing.extend(copies.iter().map(|c| format!("{name} is on {}", c.remote)));
-    report.add(
-        repo.judging(State::NameExists)
-            .subject(name)
-            .listing(listing)
-            .bind("<W>", name)
-            .by_verb(verb)
-            .judge(repo.vcs.as_ref()),
-    );
+    let judging = repo
+        .judging(State::NameExists)
+        .subject(name)
+        .listing(listing)
+        .bind("<W>", name)
+        .by_verb(verb);
+    let judging = match offer_open {
+        true => judging,
+        false => judging.without(&[crate::diagnosis::ChoiceId::OpenIt]),
+    };
+    report.add(judging.judge(repo.vcs.as_ref()));
     Ok(true)
 }
 
@@ -725,7 +735,7 @@ fn judge_rename_of(
             return Ok(());
         }
     }
-    if judge_name_taken(repo, new, request.adopt, "branch rename", report)? {
+    if judge_name_taken(repo, new, request.adopt, true, "branch rename", report)? {
         return Ok(());
     }
     if !request.adopt {
@@ -1014,6 +1024,7 @@ pub fn run_rename(ctx: &WorkspaceContext, request: Rename) -> anyhow::Result<()>
         &dir,
         record.mode() == Mode::Feature,
         &old_raw,
+        &old,
     )?;
     let scan = NameScan::of(ctx.primary_path(), &project)?;
     if record.mode() == Mode::Feature {
