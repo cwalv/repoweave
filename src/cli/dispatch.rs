@@ -604,7 +604,7 @@ fn continues(
             do_continue: true,
             keep,
             ..
-        } => Some((OpVerb::CherryPick, *keep)),
+        } => Some((OpVerb::CherryPick, keep.map(Into::into))),
         _ => None,
     }
 }

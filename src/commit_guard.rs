@@ -73,12 +73,9 @@ fn judge(
         .bind_list("<paths>", &unmerged)
         .checkout(dir);
     let (judging, recorded) = with_recorded_operation(judging, workspace);
-    if recorded {
+    if let Some(verb) = recorded {
         without.push(ChoiceId::C32);
-        if !unmerged
-            .iter()
-            .any(|path| path == crate::manifest::Manifest::FILE_NAME)
-        {
+        if !keeps_a_side(verb, &unmerged) {
             without.push(ChoiceId::KeepSide);
         }
     } else {
@@ -91,12 +88,22 @@ fn judge(
     Err(judging.without(&without).judge(vcs).refused())
 }
 
+/// Whether `verb`'s continue takes a side of `rwv.toml` where the VCS left
+/// it conflicted: only the verbs that merge or replay a branch into one.
+fn keeps_a_side(verb: crate::op_state::OpVerb, unmerged: &[String]) -> bool {
+    use crate::op_state::OpVerb;
+    matches!(verb, OpVerb::Sync | OpVerb::Land | OpVerb::Pull)
+        && unmerged
+            .iter()
+            .any(|path| path == crate::manifest::Manifest::FILE_NAME)
+}
+
 /// `judging` with the continue and abort of the operation `workspace` records
-/// bound, and whether it records one.
+/// bound, and that operation's verb where it records one.
 pub(crate) fn with_recorded_operation(
     judging: crate::diagnosis::Judging,
     workspace: Option<&Path>,
-) -> (crate::diagnosis::Judging, bool) {
+) -> (crate::diagnosis::Judging, Option<crate::op_state::OpVerb>) {
     let recorded = workspace.and_then(|workspace| {
         crate::op_state::read_owner_header(workspace)
             .ok()
@@ -111,10 +118,10 @@ pub(crate) fn with_recorded_operation(
                 judging
                     .bind_list("<resume>", resume.split_whitespace())
                     .bind_list("<abort>", abort.split_whitespace()),
-                true,
+                Some(verb),
             )
         }
-        None => (judging, false),
+        None => (judging, None),
     }
 }
 
@@ -177,6 +184,22 @@ mod tests {
             None,
             &crate::repin::Naming::Unnamed,
         )
+    }
+
+    #[test]
+    fn only_sync_land_and_pull_offer_a_side_of_a_conflicted_manifest() {
+        use crate::op_state::OpVerb;
+        let manifest = vec!["rwv.toml".to_owned()];
+        for verb in [OpVerb::Sync, OpVerb::Land, OpVerb::Pull] {
+            assert!(super::keeps_a_side(verb, &manifest), "{verb:?}");
+            assert!(
+                !super::keeps_a_side(verb, &["NOTES.txt".to_owned()]),
+                "{verb:?}"
+            );
+        }
+        for verb in [OpVerb::CherryPick, OpVerb::UpdateRemote] {
+            assert!(!super::keeps_a_side(verb, &manifest), "{verb:?}");
+        }
     }
 
     #[test]

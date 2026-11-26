@@ -92,7 +92,7 @@ pub(crate) fn refuse_unresolved(
         .bind_list("<paths>", [LockFile::FILE_NAME])
         .checkout(dir);
     let (judging, recorded) = crate::commit_guard::with_recorded_operation(judging, workspace);
-    let without: &[ChoiceId] = if recorded {
+    let without: &[ChoiceId] = if recorded.is_some() {
         &[ChoiceId::C32]
     } else {
         &[ChoiceId::ResumeOperation, ChoiceId::AbortOperation]

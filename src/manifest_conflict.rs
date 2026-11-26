@@ -19,10 +19,33 @@ use std::path::Path;
 /// that text merge, or `rwv.toml` as it stands in the working copy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum Side {
+    /// In each region both sides changed, the branch checked out's value (or the branch a carry replays)
     Yours,
+    /// In each region both sides changed, the value of the side taken in
     Incoming,
+    /// Where the check stopped a text merge: that text merge, as the VCS made it
     TextMerge,
+    /// Where the check stopped a text merge: `rwv.toml` as it stands in the working copy
     Working,
+}
+
+/// What `rwv cherry-pick --continue --keep` keeps where the check stopped a
+/// text merge of `rwv.toml`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum CheckedSide {
+    /// The text merge the check stopped, as the VCS made it
+    TextMerge,
+    /// `rwv.toml` as it stands in the working copy
+    Working,
+}
+
+impl From<CheckedSide> for Side {
+    fn from(side: CheckedSide) -> Self {
+        match side {
+            CheckedSide::TextMerge => Self::TextMerge,
+            CheckedSide::Working => Self::Working,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

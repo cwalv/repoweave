@@ -7,6 +7,7 @@
     "$schema",
     "aligned",
     "backups",
+    "holds",
     "judged",
     "operator_branches",
     "records",
@@ -29,6 +30,13 @@
       "type": "array",
       "items": {
         "$ref": "#/definitions/RepoBackupsOutput"
+      }
+    },
+    "holds": {
+      "description": "Each checkout another process is writing, or an rwv write was cut short in, with what to do. Empty, not absent, when none is.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/CheckoutHold"
       }
     },
     "judged": {
@@ -361,6 +369,27 @@
         },
         "record": {
           "$ref": "#/definitions/RecordOutput"
+        }
+      }
+    },
+    "CheckoutHold": {
+      "description": "A checkout another process is writing (`busy`), or an rwv write was cut short in (`interrupted`), as `rwv status` reports it.",
+      "type": "object",
+      "required": [
+        "absolute_path",
+        "says",
+        "state"
+      ],
+      "properties": {
+        "absolute_path": {
+          "$ref": "#/definitions/WirePath"
+        },
+        "says": {
+          "description": "What it reads as, naming the verb that ends it.",
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
         }
       }
     },
