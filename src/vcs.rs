@@ -81,6 +81,7 @@ pub fn bring_now(
         (BringTo::Advance { .. } | BringTo::Switch { .. } | BringTo::Detach { .. }, None) => {
             op_key_for(dir)
         }
+        (BringTo::Rewritten { key, .. }, None) => Some(key.clone()),
     };
     let seen = finish_interrupted(&checkout, checkout.view()?, key.as_ref())?;
     let writing = match (&to, &key) {
