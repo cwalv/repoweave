@@ -375,7 +375,7 @@ fn conclude_step(
     said: String,
 ) -> Result<Integrated, VcsError> {
     let dir = at.dir;
-    skip_empty_copies(at, &state)?;
+    let skipped = skip_empty_copies(at, &state)?;
     let now = at.view()?;
     if let Some(stopped) = &now.stopped {
         let conflicts = conflicts_of(dir, &now)?;
@@ -427,7 +427,7 @@ fn conclude_step(
         Some(b) => now.on.branch() == Some(b),
         None => matches!(now.on, On::Detached { .. }),
     };
-    if !ok && on_it && tip.as_ref() == Some(&state.start) {
+    if !ok && !skipped && on_it && tip.as_ref() == Some(&state.start) {
         remove_state(dir, at.private_dir)?;
         let mut bracket = bracket;
         bracket.withdraw()?;
@@ -468,9 +468,10 @@ fn done(
 
 /// A copy git stopped because its result holds no change is skipped: the
 /// record reads it as dropped.
-fn skip_empty_copies(at: At<'_>, state: &State) -> Result<(), VcsError> {
+fn skip_empty_copies(at: At<'_>, state: &State) -> Result<bool, VcsError> {
+    let mut skipped = false;
     if state.operation != Operation::Copy || state.conclude == Conclude::ByCore {
-        return Ok(());
+        return Ok(skipped);
     }
     for _ in 0..=state.sources.len() {
         let now = at.view()?;
@@ -492,8 +493,9 @@ fn skip_empty_copies(at: At<'_>, state: &State) -> Result<(), VcsError> {
             ctx: "failed to run git cherry-pick --skip".to_owned(),
             source,
         })?;
+        skipped = true;
     }
-    Ok(())
+    Ok(skipped)
 }
 
 /// The outcome of an integration whose VCS operation is gone and whose
