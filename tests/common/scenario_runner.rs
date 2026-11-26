@@ -1014,14 +1014,25 @@ impl Step {
     /// The command a printed line quotes in backticks, beginning `prefix`
     /// and holding `holding`, run as printed.
     pub fn rwv_printed_quoted(at: &Place, prefix: &'static str, holding: &'static str) -> Step {
+        Step::rwv_printed_quoted_filling(at, prefix, holding, &[])
+    }
+
+    /// [`Step::rwv_printed_quoted`] with each placeholder the line leaves for
+    /// the operator to choose filled as `fill` says.
+    pub fn rwv_printed_quoted_filling(
+        at: &Place,
+        prefix: &'static str,
+        holding: &'static str,
+        fill: &'static [(&'static str, &'static str)],
+    ) -> Step {
         Step::new(
-            format!("the quoted `{prefix}...{holding}...`"),
+            format!("the quoted `{prefix}...{holding}...`, filled {fill:?}"),
             Action::RwvPrinted {
                 at: at.clone(),
                 found: Printed::Quoted,
                 prefix,
                 holding,
-                fill: &[],
+                fill,
             },
             Expect::undecided(),
         )

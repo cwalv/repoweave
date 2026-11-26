@@ -67,7 +67,7 @@ fn init_creates_project_directory() {
     let ws = make_empty_workspace(tmp.path());
 
     rwv()
-        .args(["init", "my-app"])
+        .args(["init", "my-app", "--history", "linear"])
         .current_dir(&ws)
         .assert()
         .success();
@@ -85,7 +85,7 @@ fn init_creates_empty_rwv_yaml() {
     let ws = make_empty_workspace(tmp.path());
 
     rwv()
-        .args(["init", "my-app"])
+        .args(["init", "my-app", "--history", "linear"])
         .current_dir(&ws)
         .assert()
         .success();
@@ -113,7 +113,7 @@ fn init_rwv_yaml_parses_via_manifest_loader() {
     let ws = make_empty_workspace(tmp.path());
 
     rwv()
-        .args(["init", "fresh-proj"])
+        .args(["init", "fresh-proj", "--history", "linear"])
         .current_dir(&ws)
         .assert()
         .success();
@@ -150,7 +150,7 @@ fn init_runs_git_init_in_project_dir() {
     let ws = make_empty_workspace(tmp.path());
 
     rwv()
-        .args(["init", "my-app"])
+        .args(["init", "my-app", "--history", "linear"])
         .current_dir(&ws)
         .assert()
         .success();
@@ -170,7 +170,7 @@ fn init_writes_gitattributes_with_the_lock_merge_driver() {
     let ws = make_empty_workspace(tmp.path());
 
     rwv()
-        .args(["init", "my-app"])
+        .args(["init", "my-app", "--history", "linear"])
         .current_dir(&ws)
         .assert()
         .success();
@@ -194,14 +194,14 @@ fn init_rejects_duplicate_project_name() {
 
     // First init should succeed.
     rwv()
-        .args(["init", "collision"])
+        .args(["init", "collision", "--history", "linear"])
         .current_dir(&ws)
         .assert()
         .success();
 
     // Second init with same name should fail.
     rwv()
-        .args(["init", "collision"])
+        .args(["init", "collision", "--history", "linear"])
         .current_dir(&ws)
         .assert()
         .failure()
@@ -215,7 +215,7 @@ fn init_collision_does_not_modify_existing_project() {
 
     // Create the project.
     rwv()
-        .args(["init", "keep-safe"])
+        .args(["init", "keep-safe", "--history", "linear"])
         .current_dir(&ws)
         .assert()
         .success();
@@ -227,7 +227,7 @@ fn init_collision_does_not_modify_existing_project() {
 
     // Attempt duplicate init.
     rwv()
-        .args(["init", "keep-safe"])
+        .args(["init", "keep-safe", "--history", "linear"])
         .current_dir(&ws)
         .assert()
         .failure();
@@ -254,7 +254,7 @@ fn init_with_invalid_name_refuses_before_creating_anything() {
     let ws = make_empty_workspace(tmp.path());
 
     rwv()
-        .args(["init", "a+b"])
+        .args(["init", "a+b", "--history", "linear"])
         .current_dir(&ws)
         .assert()
         .failure()
@@ -280,7 +280,7 @@ fn init_repeated_invalid_name_reports_the_same_refusal_not_a_stale_collision() {
 
     for _ in 0..2 {
         rwv()
-            .args(["init", "a+b"])
+            .args(["init", "a+b", "--history", "linear"])
             .current_dir(&ws)
             .assert()
             .failure()
@@ -299,13 +299,13 @@ fn init_retry_with_a_corrected_name_succeeds_after_a_refused_attempt() {
     let ws = make_empty_workspace(tmp.path());
 
     rwv()
-        .args(["init", "a+b"])
+        .args(["init", "a+b", "--history", "linear"])
         .current_dir(&ws)
         .assert()
         .failure();
 
     rwv()
-        .args(["init", "a-corrected-b"])
+        .args(["init", "a-corrected-b", "--history", "linear"])
         .current_dir(&ws)
         .assert()
         .success();
@@ -368,7 +368,14 @@ fn init_with_provider_sets_git_remote() {
     let ws = make_empty_workspace(tmp.path());
 
     rwv()
-        .args(["init", "my-lib", "--provider", "github/acme"])
+        .args([
+            "init",
+            "my-lib",
+            "--history",
+            "linear",
+            "--provider",
+            "github/acme",
+        ])
         .current_dir(&ws)
         .assert()
         .success();
@@ -407,7 +414,14 @@ fn init_with_provider_remote_contains_project_name() {
     let ws = make_empty_workspace(tmp.path());
 
     rwv()
-        .args(["init", "cool-tool", "--provider", "github/myorg"])
+        .args([
+            "init",
+            "cool-tool",
+            "--history",
+            "linear",
+            "--provider",
+            "github/myorg",
+        ])
         .current_dir(&ws)
         .assert()
         .success();
@@ -427,7 +441,7 @@ fn init_without_provider_has_no_remote() {
     let ws = make_empty_workspace(tmp.path());
 
     rwv()
-        .args(["init", "local-only"])
+        .args(["init", "local-only", "--history", "linear"])
         .current_dir(&ws)
         .assert()
         .success();
@@ -479,7 +493,14 @@ fn init_refused_for_its_provider_leaves_nothing_and_the_plain_init_succeeds() {
             let before = tree(&ws);
 
             let out = rwv()
-                .args(["init", "newproj", "--provider", provider])
+                .args([
+                    "init",
+                    "newproj",
+                    "--history",
+                    "linear",
+                    "--provider",
+                    provider,
+                ])
                 .current_dir(&ws)
                 .output()
                 .unwrap();
@@ -495,7 +516,7 @@ fn init_refused_for_its_provider_leaves_nothing_and_the_plain_init_succeeds() {
             );
 
             rwv()
-                .args(["init", "newproj"])
+                .args(["init", "newproj", "--history", "linear"])
                 .current_dir(&ws)
                 .assert()
                 .success();
@@ -514,7 +535,7 @@ fn init_activates_project() {
     let ws = make_empty_workspace(tmp.path());
 
     rwv()
-        .args(["init", "my-proj"])
+        .args(["init", "my-proj", "--history", "linear"])
         .current_dir(&ws)
         .assert()
         .success();
@@ -534,13 +555,13 @@ fn init_last_project_wins_activation() {
     let ws = make_empty_workspace(tmp.path());
 
     rwv()
-        .args(["init", "first-proj"])
+        .args(["init", "first-proj", "--history", "linear"])
         .current_dir(&ws)
         .assert()
         .success();
 
     rwv()
-        .args(["init", "second-proj"])
+        .args(["init", "second-proj", "--history", "linear"])
         .current_dir(&ws)
         .assert()
         .success();
@@ -764,7 +785,7 @@ fn init_bootstraps_empty_directory() {
 
     // `rwv init` should bootstrap the workspace and create the project.
     rwv()
-        .args(["init", "my-app"])
+        .args(["init", "my-app", "--history", "linear"])
         .current_dir(&ws)
         .assert()
         .success();
@@ -798,7 +819,7 @@ fn init_empty_dir_workspace_context_resolves_after() {
     std::fs::create_dir_all(&ws).unwrap();
 
     rwv()
-        .args(["init", "proj"])
+        .args(["init", "proj", "--history", "linear"])
         .current_dir(&ws)
         .assert()
         .success();
@@ -808,7 +829,7 @@ fn init_empty_dir_workspace_context_resolves_after() {
     // project as the proxy: it needs a workspace context and it would fail if
     // the bootstrap left the workspace in an unresolvable state.
     rwv()
-        .args(["init", "proj2"])
+        .args(["init", "proj2", "--history", "linear"])
         .current_dir(&ws)
         .assert()
         .success();
@@ -829,7 +850,7 @@ fn init_refuses_non_empty_non_workspace_directory() {
     std::fs::write(noisy.join("some-file.txt"), "random content").unwrap();
 
     rwv()
-        .args(["init", "proj"])
+        .args(["init", "proj", "--history", "linear"])
         .current_dir(&noisy)
         .assert()
         .failure()
@@ -857,14 +878,14 @@ fn init_existing_workspace_unaffected_by_bootstrap_path() {
 
     // First project — creates projects/first/.
     rwv()
-        .args(["init", "first"])
+        .args(["init", "first", "--history", "linear"])
         .current_dir(&ws)
         .assert()
         .success();
 
     // Second project — reuses the existing workspace without any re-bootstrap.
     rwv()
-        .args(["init", "second"])
+        .args(["init", "second", "--history", "linear"])
         .current_dir(&ws)
         .assert()
         .success();
@@ -931,7 +952,7 @@ fn init_commits_exactly_the_files_it_wrote_and_leaves_the_tree_clean() {
     let ws = make_empty_workspace(tmp.path());
 
     rwv()
-        .args(["init", "my-app"])
+        .args(["init", "my-app", "--history", "linear"])
         .current_dir(&ws)
         .assert()
         .success();
@@ -958,7 +979,7 @@ fn a_rerun_init_refuses_and_makes_no_second_commit() {
     let tmp = common::tempdir().unwrap();
     let ws = make_empty_workspace(tmp.path());
     rwv()
-        .args(["init", "again"])
+        .args(["init", "again", "--history", "linear"])
         .current_dir(&ws)
         .assert()
         .success();
@@ -966,7 +987,7 @@ fn a_rerun_init_refuses_and_makes_no_second_commit() {
     let before = common::git_in(&project, &["rev-parse", "HEAD"]);
 
     let out = rwv()
-        .args(["init", "again"])
+        .args(["init", "again", "--history", "linear"])
         .current_dir(&ws)
         .output()
         .unwrap();
@@ -984,7 +1005,7 @@ fn init_without_a_commit_identity_refuses_before_writing_anything() {
     std::fs::create_dir_all(&home).unwrap();
 
     let out = rwv()
-        .args(["init", "nobody"])
+        .args(["init", "nobody", "--history", "linear"])
         .current_dir(&ws)
         .env("HOME", &home)
         .env("XDG_CONFIG_HOME", &home)
@@ -1007,7 +1028,7 @@ fn init_takes_no_adopt_flag() {
     let ws = make_empty_workspace(tmp.path());
 
     rwv()
-        .args(["init", "--adopt", "foo"])
+        .args(["init", "--adopt", "--history", "linear", "foo"])
         .current_dir(&ws)
         .assert()
         .failure()
@@ -1033,9 +1054,12 @@ fn plain_repo(parent: &Path, name: &str) -> std::path::PathBuf {
 fn printed_clone_line(stderr: &str) -> Vec<String> {
     let line = stderr
         .split('`')
-        .find(|piece| piece.starts_with("rwv clone ") && piece.ends_with("--init-manifest"))
+        .find(|piece| piece.starts_with("rwv clone ") && piece.contains("--init-manifest"))
         .unwrap_or_else(|| panic!("no printed `rwv clone ... --init-manifest` in:\n{stderr}"));
-    line.split_whitespace().map(str::to_owned).collect()
+    line.replace("<linear|merge|ff-only>", "linear")
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect()
 }
 
 fn clone_refused(ws: &Path, source: &str) -> String {
@@ -1065,7 +1089,17 @@ fn clone_of_a_repo_with_no_manifest_refuses_leaves_nothing_and_its_printed_line_
     );
     assert!(!ws.join(".rwv-active").exists());
     let line = printed_clone_line(&first);
-    assert_eq!(line, ["rwv", "clone", source.as_str(), "--init-manifest"]);
+    assert_eq!(
+        line,
+        [
+            "rwv",
+            "clone",
+            source.as_str(),
+            "--init-manifest",
+            "--history",
+            "linear"
+        ]
+    );
 
     rwv().args(&line[1..]).current_dir(&ws).assert().success();
 
@@ -1079,6 +1113,10 @@ fn clone_of_a_repo_with_no_manifest_refuses_leaves_nothing_and_its_printed_line_
         common::git_in(&project, &["show", "HEAD:.gitattributes"]),
         "rwv.lock merge=rwv-lock"
     );
+    let manifest: toml::Value = common::git_in(&project, &["show", "HEAD:rwv.toml"])
+        .parse()
+        .unwrap();
+    assert_eq!(manifest["history"].as_str(), Some("linear"));
     assert_eq!(
         common::git_in(
             &project,
@@ -1110,7 +1148,13 @@ fn a_refused_clone_into_an_empty_directory_leaves_it_empty() {
         ("fresh", vec!["clone", without.as_str()]),
         (
             "fresh-init",
-            vec!["clone", with.as_str(), "--init-manifest"],
+            vec![
+                "clone",
+                with.as_str(),
+                "--init-manifest",
+                "--history",
+                "linear",
+            ],
         ),
     ] {
         let ws = tmp.path().join(dir);
@@ -1151,7 +1195,7 @@ fn init_manifest_on_a_repo_that_has_a_manifest_is_inapplicable_and_leaves_nothin
     let source = common::file_url(&bare);
 
     let out = rwv()
-        .args(["clone", &source, "--init-manifest"])
+        .args(["clone", &source, "--init-manifest", "--history", "linear"])
         .current_dir(&ws)
         .output()
         .unwrap();
@@ -1187,7 +1231,7 @@ fn init_below_an_ancestor_weave_refuses_and_both_printed_spellings_work() {
     std::fs::create_dir_all(&cwd).unwrap();
     let before = tree(&home);
 
-    let out = common::cli::run(&["init", "tooling"], &cwd);
+    let out = common::cli::run(&["init", "tooling", "--history", "linear"], &cwd);
     let stderr = common::cli::refused(&out, repoweave::refusal::RefusalKind::InitInsideWeave);
     assert_eq!(tree(&home), before, "the ancestor gained something");
     assert!(!home.join(".rwv-active").exists());
@@ -1216,7 +1260,10 @@ fn init_from_a_subdirectory_of_a_weave_refuses_and_writes_nothing() {
     let ws = make_empty_workspace(tmp.path());
     let before = tree(&ws);
 
-    let out = common::cli::run(&["init", "from-subdir"], &ws.join("github"));
+    let out = common::cli::run(
+        &["init", "from-subdir", "--history", "linear"],
+        &ws.join("github"),
+    );
     common::cli::refused(&out, repoweave::refusal::RefusalKind::InitInsideWeave);
     assert_eq!(tree(&ws), before);
 }
@@ -1229,7 +1276,7 @@ fn init_inside_a_workweave_refuses_and_the_primary_spelling_adds_the_project() {
     let tmp = common::tempdir().unwrap();
     let ws = tmp.path().join("ws");
     std::fs::create_dir_all(ws.join("projects")).unwrap();
-    common::cli::succeed(&["init", "demo"], &ws);
+    common::cli::succeed(&["init", "demo", "--history", "linear"], &ws);
     std::fs::create_dir_all(tmp.path().join(".workweaves")).unwrap();
     common::cli::succeed(&["workweave", "create", "--project", "demo", "w"], &ws);
     let ww = tmp.path().join(".workweaves/demo--w");
@@ -1239,7 +1286,7 @@ fn init_inside_a_workweave_refuses_and_the_primary_spelling_adds_the_project() {
     let workweave_before = tree(&ww);
 
     for dir in [&scratch, &ww] {
-        let out = common::cli::run(&["init", "kitproj"], dir);
+        let out = common::cli::run(&["init", "kitproj", "--history", "linear"], dir);
         let stderr = common::cli::refused(&out, repoweave::refusal::RefusalKind::InitInsideWeave);
         assert_eq!(tree(&ws), primary_before, "the primary gained something");
         assert_eq!(
@@ -1252,7 +1299,7 @@ fn init_inside_a_workweave_refuses_and_the_primary_spelling_adds_the_project() {
         assert!(advised.contains(&ws.display().to_string()), "{advised}");
     }
 
-    let out = common::cli::run(&["init", "kitproj"], &scratch);
+    let out = common::cli::run(&["init", "kitproj", "--history", "linear"], &scratch);
     let stderr = stderr_of(&out);
     let advised = common::advised_command(&stderr, "rwv -C");
     let out = common::run_advised(&advised, &scratch);
@@ -1272,7 +1319,7 @@ fn init_and_clone_agree_on_the_layout_in_an_empty_directory() {
     std::fs::create_dir_all(&a).unwrap();
     std::fs::create_dir_all(&b).unwrap();
 
-    common::cli::succeed(&["init", "cloned-proj"], &a);
+    common::cli::succeed(&["init", "cloned-proj", "--history", "linear"], &a);
     common::cli::succeed(&["clone", &common::file_url(&bare)], &b);
 
     for root in [&a, &b] {
@@ -1290,14 +1337,25 @@ fn init_with_dash_c_at_a_weave_root_adds_a_project() {
     let elsewhere = tmp.path().join("elsewhere");
     std::fs::create_dir_all(&elsewhere).unwrap();
 
-    common::cli::succeed(&["-C", ws.to_str().unwrap(), "init", "added"], &elsewhere);
+    common::cli::succeed(
+        &[
+            "-C",
+            ws.to_str().unwrap(),
+            "init",
+            "added",
+            "--history",
+            "linear",
+        ],
+        &elsewhere,
+    );
     assert!(ws.join("projects/added/rwv.toml").is_file());
     assert!(std::fs::read_dir(&elsewhere).unwrap().next().is_none());
 }
 
-/// Each next step `rwv init` prints runs in the new weave as printed, with its
-/// placeholders filled, and has its effect. Catches a step that names a verb or
-/// argument shape the project refuses.
+/// Every next step `rwv init` prints, filled in where it takes an operand and
+/// run in the new weave, does what it names: the member is added and the
+/// workweave created. Catches a printed step that fails as printed, or one
+/// that names a verb that does not exist.
 #[test]
 fn every_next_step_init_prints_runs_and_has_its_effect() {
     let tmp = common::tempdir().unwrap();
@@ -1306,35 +1364,19 @@ fn every_next_step_init_prints_runs_and_has_its_effect() {
     let bare = make_repo_with_commit(tmp.path(), "lib");
     std::fs::create_dir_all(tmp.path().join(".workweaves")).unwrap();
 
-    let out = common::cli::run(&["init", "app"], &ws);
+    let out = common::cli::run(&["init", "app", "--history", "linear"], &ws);
     assert!(out.status.success(), "{}", common::cli::describe(&out));
-    let stderr = stderr_of(&out);
-    let steps: Vec<String> = stderr
-        .lines()
-        .skip_while(|l| !l.starts_with("Next steps"))
-        .skip(1)
-        .map(|l| l.trim().to_owned())
-        .collect();
-    let verbs: Vec<&str> = steps
-        .iter()
-        .map(|s| s.split_whitespace().take(3).collect::<Vec<_>>().join(" "))
-        .map(|s| Box::leak(s.into_boxed_str()) as &str)
-        .collect();
+    let steps = next_steps(&out);
     assert_eq!(
-        verbs,
-        [
-            "rwv member add",
-            "rwv branch set-history",
-            "rwv workweave create"
-        ],
-        "{stderr}"
+        verbs_of(&steps),
+        ["rwv member add", "rwv workweave create"],
+        "{}",
+        stderr_of(&out)
     );
 
-    let manifest_path = ws.join("projects/app/rwv.toml");
     for step in &steps {
         let filled = step
             .replace("<url>", &common::file_url(&bare))
-            .replace("<linear|merge|ff-only>", "linear")
             .replace("<name>", "wk");
         let out = common::run_advised(&filled, &ws);
         assert!(
@@ -1343,13 +1385,146 @@ fn every_next_step_init_prints_runs_and_has_its_effect() {
             common::cli::describe(&out)
         );
     }
-    let manifest = Manifest::from_path(&manifest_path).unwrap();
+    let manifest = Manifest::from_path(&ws.join("projects/app/rwv.toml")).unwrap();
     assert!(!manifest.is_empty(), "member add registered nothing");
-    assert!(
-        std::fs::read_to_string(&manifest_path)
-            .unwrap()
-            .contains("linear"),
-        "set-history wrote nothing"
-    );
     assert!(tmp.path().join(".workweaves/app--wk").is_dir());
+}
+
+fn next_steps(out: &process::Output) -> Vec<String> {
+    stderr_of(out)
+        .lines()
+        .skip_while(|l| !l.starts_with("Next steps"))
+        .skip(1)
+        .map(|l| l.trim().to_owned())
+        .collect()
+}
+
+fn verbs_of(steps: &[String]) -> Vec<String> {
+    steps
+        .iter()
+        .map(|s| s.split_whitespace().take(3).collect::<Vec<_>>().join(" "))
+        .collect()
+}
+
+/// `--history` is required: left out, the parse fails before anything is
+/// written, and the usage line names the three values. Catches an init that
+/// creates a project with no `history`, which reaches its first landing that
+/// does not fast-forward and stops there.
+#[test]
+fn init_without_history_is_refused_by_the_parser_naming_the_three_values() {
+    let tmp = common::tempdir().unwrap();
+    let ws = tmp.path().join("ws");
+    std::fs::create_dir_all(&ws).unwrap();
+
+    let out = common::cli::run(&["init", "app"], &ws);
+
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "{}",
+        common::cli::describe(&out)
+    );
+    assert!(
+        stderr_of(&out).contains("--history <linear|merge|ff-only>"),
+        "{}",
+        stderr_of(&out)
+    );
+    assert_eq!(std::fs::read_dir(&ws).unwrap().count(), 0);
+}
+
+/// Each `--history` value is the top-level `history` of the first commit's
+/// `rwv.toml`. Catches a value parsed and not written, or written and left
+/// out of the commit.
+#[test]
+fn init_records_each_history_value_in_its_first_commit() {
+    for value in ["linear", "merge", "ff-only"] {
+        let tmp = common::tempdir().unwrap();
+        let ws = tmp.path().join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+        common::cli::succeed(&["init", "app", "--history", value], &ws);
+
+        let committed = common::git_in(ws.join("projects/app"), &["show", "HEAD:rwv.toml"]);
+        let parsed: toml::Value = committed.parse().unwrap();
+        assert_eq!(parsed["history"].as_str(), Some(value), "{committed}");
+    }
+}
+
+/// Two workweaves land work on one member in turn, so the second landing is
+/// not a fast-forward and needs the project's `history`. A project made by
+/// `rwv init --history linear` lands it with no `branch set-history` step.
+/// Catches an init whose recorded value does not reach the landing, which
+/// then refuses `history unset`.
+#[test]
+fn a_project_init_made_lands_work_that_does_not_fast_forward() {
+    let tmp = common::tempdir().unwrap();
+    let ws = tmp.path().join("ws");
+    std::fs::create_dir_all(&ws).unwrap();
+    let bare = make_repo_with_commit(tmp.path(), "lib");
+    common::cli::succeed(&["init", "app", "--history", "linear"], &ws);
+    common::cli::succeed(&["member", "add", &common::file_url(&bare)], &ws);
+    let member = Manifest::from_path(&ws.join("projects/app/rwv.toml"))
+        .unwrap()
+        .iter_repo_paths()
+        .next()
+        .unwrap()
+        .to_string();
+    for seat in ["one", "two"] {
+        common::cli::succeed(&["workweave", "create", seat], &ws);
+    }
+    let seat = |name: &str| tmp.path().join(format!(".workweaves/app--{name}"));
+    for name in ["one", "two"] {
+        let lib = seat(name).join(&member);
+        std::fs::write(lib.join(format!("{name}.txt")), name).unwrap();
+        common::git_in(&lib, &["add", "."]);
+        common::git_in(&lib, &["commit", "-q", "-m", name]);
+    }
+    common::cli::succeed(&["land"], &seat("one"));
+
+    let out = common::cli::run(&["land"], &seat("two"));
+
+    assert!(out.status.success(), "{}", common::cli::describe(&out));
+    let landed = common::git_in(ws.join(&member), &["log", "--format=%s", "-3"]);
+    assert!(landed.contains("one") && landed.contains("two"), "{landed}");
+}
+
+/// `--no-activate` creates the project and leaves the active one presented:
+/// `.rwv-active` and the weave-root link stay with it. The first next step is
+/// `rwv activate <name>`, which, run as printed, selects the new project.
+/// Catches an init that switches the active project under whatever uses it,
+/// and a printed step that does not select the new one.
+#[test]
+fn init_with_no_activate_leaves_the_active_project_and_prints_how_to_select_it() {
+    let tmp = common::tempdir().unwrap();
+    let ws = tmp.path().join("ws");
+    std::fs::create_dir_all(&ws).unwrap();
+    common::cli::succeed(&["init", "one", "--history", "linear"], &ws);
+    let link = ws.join("one.code-workspace");
+    let linked = std::fs::read_link(&link).unwrap();
+
+    let out = common::cli::run(
+        &["init", "two", "--history", "linear", "--no-activate"],
+        &ws,
+    );
+
+    assert!(out.status.success(), "{}", common::cli::describe(&out));
+    assert_eq!(
+        std::fs::read_to_string(ws.join(".rwv-active"))
+            .unwrap()
+            .trim(),
+        "one"
+    );
+    assert_eq!(std::fs::read_link(&link).unwrap(), linked);
+    assert!(!ws.join("two.code-workspace").exists());
+    assert!(!common::git_in(ws.join("projects/two"), &["rev-parse", "HEAD"]).is_empty());
+
+    let steps = next_steps(&out);
+    assert_eq!(steps.first().map(String::as_str), Some("rwv activate two"));
+    let ran = common::run_advised(&steps[0], &ws);
+    assert!(ran.status.success(), "{}", common::cli::describe(&ran));
+    assert_eq!(
+        std::fs::read_to_string(ws.join(".rwv-active"))
+            .unwrap()
+            .trim(),
+        "two"
+    );
 }

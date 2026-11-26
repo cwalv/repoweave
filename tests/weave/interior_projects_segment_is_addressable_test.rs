@@ -37,7 +37,7 @@ fn weave_holding(parent: &Path, dir_name: &str, name: &str) -> PathBuf {
     std::fs::create_dir_all(root.join("projects")).unwrap();
 
     common::rwv()
-        .args(["init", name])
+        .args(["init", name, "--history", "linear"])
         .current_dir(&root)
         .assert()
         .success();

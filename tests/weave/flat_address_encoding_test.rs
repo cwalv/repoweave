@@ -254,7 +254,7 @@ fn make_nested_project_weave(tmp: &Path) -> (PathBuf, PathBuf) {
     let ws = tmp.join("ws");
     std::fs::create_dir_all(&ws).unwrap();
     rwv()
-        .args(["init", "chatly/web-app"])
+        .args(["init", "chatly/web-app", "--history", "linear"])
         .current_dir(&ws)
         .assert()
         .success();

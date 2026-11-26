@@ -13,7 +13,7 @@ fn fresh() -> (tempfile::TempDir, std::path::PathBuf) {
     let tmp = common::tempdir().unwrap();
     let ws = tmp.path().join("ws");
     std::fs::create_dir_all(ws.join("projects")).unwrap();
-    common::cli::succeed(&["init", "p"], &ws);
+    common::cli::succeed(&["init", "p", "--history", "linear"], &ws);
     (tmp, ws)
 }
 

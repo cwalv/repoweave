@@ -174,7 +174,7 @@ fn a_project_name_error_routes_to_the_same_condition() {
     let ws = plain_weave(tmp.path());
 
     for name in ["bad--name", "a+b"] {
-        let stderr = refusal_stderr(&["init", name], &ws);
+        let stderr = refusal_stderr(&["init", name, "--history", "linear"], &ws);
         assert!(
             stderr.contains("not a valid project name"),
             "precondition: this is the typed name error:\n{stderr}"
@@ -488,7 +488,17 @@ fn a_provider_cannot_mint_url_routes_to_its_token() {
     let tmp = common::tempdir().unwrap();
     let ws = plain_weave(tmp.path());
 
-    let stderr = refusal_stderr(&["init", "newproj", "--provider", "local/acme"], &ws);
+    let stderr = refusal_stderr(
+        &[
+            "init",
+            "newproj",
+            "--history",
+            "linear",
+            "--provider",
+            "local/acme",
+        ],
+        &ws,
+    );
     assert!(
         stderr.contains("cannot name a repository"),
         "precondition: this is the provider-cannot-mint-url refusal:\n{stderr}"
@@ -925,19 +935,39 @@ fn each_argument_refusal_routes_to_its_own_token() {
             "malformed-repo-path",
         ),
         (
-            &["init", "elsewhere", "--provider", "nosuch/owner"],
+            &[
+                "init",
+                "elsewhere",
+                "--history",
+                "linear",
+                "--provider",
+                "nosuch/owner",
+            ],
             "unknown-registry",
         ),
         (
-            &["init", "elsewhere", "--provider", "noslash"],
+            &[
+                "init",
+                "elsewhere",
+                "--history",
+                "linear",
+                "--provider",
+                "noslash",
+            ],
             "malformed-provider",
         ),
         (
             &["member", "remove", "nonexistent/path/repo"],
             "repo-not-in-manifest",
         ),
-        (&["init", "web-app"], "project-dir-occupied"),
-        (&["init", "web-app/sub"], "nested-project-name"),
+        (
+            &["init", "web-app", "--history", "linear"],
+            "project-dir-occupied",
+        ),
+        (
+            &["init", "web-app/sub", "--history", "linear"],
+            "nested-project-name",
+        ),
         (&["-w", "a/b", "status"], "wrong-address-flag"),
         (
             &["-w", "noseparator", "status"],

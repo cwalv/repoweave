@@ -32,7 +32,7 @@ impl Weave {
             bin,
             path,
         };
-        let init = weave.rwv(&["init", "demo"]);
+        let init = weave.rwv(&["init", "demo", "--history", "linear"]);
         assert!(init.status.success());
         weave
     }

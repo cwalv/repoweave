@@ -29,7 +29,7 @@ fn init_project(parent: &Path, name: &str) -> std::path::PathBuf {
     let ws = parent.join("ws");
     std::fs::create_dir_all(ws.join("projects")).unwrap();
     common::rwv()
-        .args(["init", name])
+        .args(["init", name, "--history", "linear"])
         .current_dir(&ws)
         .assert()
         .success();

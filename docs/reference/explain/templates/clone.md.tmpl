@@ -44,7 +44,7 @@ placed every member at its pin.
 ## Invocation
 
 ```
-rwv clone <source> [--init-manifest] [--allow-non-empty-dir] [--no-reference]
+rwv clone <source> [--init-manifest --history <linear|merge|ff-only>] [--allow-non-empty-dir] [--no-reference]
           [-j <N>] [--json] [--no-materialize]
 ```
 
@@ -55,6 +55,9 @@ rwv clone <source> [--init-manifest] [--allow-non-empty-dir] [--no-reference]
   attribute line, commit those and nothing else as one commit (the first, for an
   empty repository), then clone as usual. Refused (`inapplicable-flag`) for a
   repository that has an `rwv.toml`.
+- `--history <linear|merge|ff-only>` — required with `--init-manifest`, and
+  only with it: the top-level `history` the written `rwv.toml` records, as
+  `rwv init --history` takes it.
 - `--allow-non-empty-dir` — clone into a non-empty directory that is not
   already a workspace (normally an error).
 - `--no-reference` — skip repos with `role: reference` (useful when mirrors
@@ -190,7 +193,8 @@ rwv clone github/owner/myproject --json | jq -r '.left[].path'
   weave of its own.
 - *`<source>` holds no `rwv.toml`, so it is not a project* (`not-a-project`) —
   the repository is not a project. Nothing was left on disk; the line it
-  prints, `rwv clone <source> --init-manifest`, makes it one.
+  prints, `rwv clone <source> --init-manifest --history <linear|merge|ff-only>`,
+  makes it one.
 - *no repoweave workspace found and … is not empty* — the current directory
   is not a workspace; use `--allow-non-empty-dir` to clone here anyway.
 - *is a plain path, which names no remote* — spell a local remote as

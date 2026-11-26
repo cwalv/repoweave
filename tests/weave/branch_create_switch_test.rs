@@ -702,7 +702,7 @@ fn a_first_project_publishes_to_its_only_remote_and_a_second_remote_needs_a_push
     };
     let (one, two) = (origin("one"), origin("two"));
 
-    succeed(&["init", "web"], &ws);
+    succeed(&["init", "web", "--history", "linear"], &ws);
     let project = ws.join("projects/web");
     common::git_in(&project, &["config", "user.email", "test@test.com"]);
     common::git_in(&project, &["config", "user.name", "Test"]);

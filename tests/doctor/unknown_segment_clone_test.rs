@@ -26,7 +26,7 @@ fn bare_weave(tmp: &tempfile::TempDir) -> PathBuf {
     let ws = tmp.path().join("ws");
     std::fs::create_dir_all(ws.join("projects")).unwrap();
     common::rwv()
-        .args(["init", "demo"])
+        .args(["init", "demo", "--history", "linear"])
         .current_dir(&ws)
         .assert()
         .success();
@@ -504,7 +504,7 @@ fn an_unparseable_non_active_manifest_never_yields_unknown_segment_clone() {
     let tmp = common::tempdir().unwrap();
     let ws = bare_weave(&tmp);
     common::rwv()
-        .args(["init", "other"])
+        .args(["init", "other", "--history", "linear"])
         .current_dir(&ws)
         .assert()
         .success();

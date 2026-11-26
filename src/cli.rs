@@ -145,6 +145,15 @@ pub enum Commands {
         /// The repository holds no `rwv.toml`: write the skeleton one and the lock merge driver's attribute line, and commit those as one commit (the first, for an empty repository), then clone as usual. Refused for a repository that has an `rwv.toml`
         #[arg(long)]
         init_manifest: bool,
+        /// With --init-manifest, the `history` the written `rwv.toml` records: linear, merge or ff-only, as `rwv init --history` takes it
+        #[arg(
+            long,
+            value_enum,
+            value_name = "linear|merge|ff-only",
+            requires = "init_manifest",
+            required_if_eq("init_manifest", "true")
+        )]
+        history: Option<crate::manifest::History>,
         /// Clone into a non-empty directory that is not a workspace
         #[arg(long)]
         allow_non_empty_dir: bool,
@@ -165,9 +174,15 @@ pub enum Commands {
     Init {
         /// Project name
         project: String,
+        /// How a repo holding new work takes in when it lands: rebased (linear), merged (merge), or refused unless it fast-forwards (ff-only). Recorded as the project's top-level `history` in its first commit
+        #[arg(long, value_enum, value_name = "linear|merge|ff-only")]
+        history: crate::manifest::History,
         /// Provider in registry/owner format (e.g., github/myorg)
         #[arg(long)]
         provider: Option<String>,
+        /// Create the project without selecting it: `.rwv-active` and the weave-root links stay with the project they present, and `rwv activate <project>` selects the new one later
+        #[arg(long)]
+        no_activate: bool,
     },
     /// Add a repo to the active project, remove one, pin one at a commit, or change a member's role or submodule setting
     Member {

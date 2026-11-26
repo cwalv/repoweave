@@ -21,7 +21,7 @@ fn adopt_fixture(parent: &Path) -> (PathBuf, PathBuf) {
     let ws = parent.join("ws");
     std::fs::create_dir_all(&ws).unwrap();
     rwv()
-        .args(["init", "proj"])
+        .args(["init", "proj", "--history", "linear"])
         .current_dir(&ws)
         .assert()
         .success();

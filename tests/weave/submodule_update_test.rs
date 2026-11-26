@@ -44,7 +44,7 @@ fn weave() -> Weave {
 
     let primary = tmp.path().join("primary");
     std::fs::create_dir_all(&primary).unwrap();
-    rwv(&primary, &["init", PROJECT]);
+    rwv(&primary, &["init", PROJECT, "--history", "linear"]);
     Weave {
         _tmp: tmp,
         primary,

@@ -271,6 +271,8 @@ A workweave that other workweaves land into, such as a long-lived seat that task
 rwv -C <workweave> branch set-history linear
 ```
 
+A project created from now on records its `history` when it is made: `rwv init <name> --history <h>` and `rwv clone <source> --init-manifest --history <h>` both require it, so only projects made by an earlier release need this step.
+
 ## Ending an operation an earlier release left
 
 A `.rwv-op` an earlier release wrote carries no record schema, so this release neither resumes nor rolls it back. Every verb that reads it refuses with `unreadable-op-record`, and `rwv status` reports it, in every workspace whose marker this release reads; inside a workweave whose marker is unmigrated, the marker refusal of Step 1 comes first. The record's refusal lists the lines that end the operation, in the order they run:

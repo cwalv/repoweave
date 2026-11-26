@@ -40,7 +40,7 @@ impl Weave {
             bin,
             path,
         };
-        let init = weave.rwv(&["init", "demo"]);
+        let init = weave.rwv(&["init", "demo", "--history", "linear"]);
         assert!(init.status.success(), "{}", stderr_of(&init));
         weave
     }
@@ -402,7 +402,7 @@ fn assert_routes_to(stderr: &str, token: &str) {
 #[test]
 fn activate_refuses_to_switch_away_from_a_conflicting_lock_written_past_its_link() {
     let weave = Weave::new();
-    let init = weave.rwv(&["init", "other"]);
+    let init = weave.rwv(&["init", "other", "--history", "linear"]);
     assert!(init.status.success(), "fixture init: {}", stderr_of(&init));
     let back = weave.rwv(&["activate", "demo"]);
     assert!(

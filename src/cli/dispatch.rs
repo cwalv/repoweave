@@ -1088,6 +1088,7 @@ pub fn run() -> anyhow::Result<()> {
         Some(Commands::Clone {
             source,
             init_manifest,
+            history,
             allow_non_empty_dir,
             no_reference,
             jobs,
@@ -1107,16 +1108,27 @@ pub fn run() -> anyhow::Result<()> {
                 &selection,
                 jobs,
                 output,
-                init_manifest,
+                history.filter(|_| init_manifest),
                 activate::ActivateOptions {
                     no_materialize,
                     ..Default::default()
                 },
             )?;
         }
-        Some(Commands::Init { project, provider }) => {
+        Some(Commands::Init {
+            project,
+            history,
+            provider,
+            no_activate,
+        }) => {
             // Bootstrap-then-resolve happens inside the handler — see init.rs.
-            init::init(&ProjectName::new(project)?, provider.as_deref(), origin_dir)?;
+            init::init(
+                &ProjectName::new(project)?,
+                history,
+                provider.as_deref(),
+                !no_activate,
+                origin_dir,
+            )?;
         }
         Some(Commands::Integration { action }) => {
             let (project, no_materialize) = match &action {

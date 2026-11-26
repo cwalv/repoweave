@@ -69,7 +69,7 @@ impl Weave {
                  branch = \"main\"\nrole = \"owned\"\n\n"
             ));
         }
-        let (ok, report) = rwv(&ws, &["init", "app"]);
+        let (ok, report) = rwv(&ws, &["init", "app", "--history", "linear"]);
         assert!(ok, "fixture: init failed:\n{report}");
         let project = ws.join("projects/app");
         common::git_in(&project, &["config", "user.email", "test@test.com"]);
@@ -404,10 +404,10 @@ fn weave_with_two_projects(tmp: &Path) -> PathBuf {
     let ws = tmp.join("ws");
     std::fs::create_dir_all(ws.join("projects")).unwrap();
     let a = origin_with_commit(tmp, "a");
-    rwv_ok(&ws, &["init", "pa"]);
+    rwv_ok(&ws, &["init", "pa", "--history", "linear"]);
     rwv_ok(&ws, &["member", "add", &a]);
     rwv_ok(&ws, &["lock", "--commit"]);
-    rwv_ok(&ws, &["init", "pb"]);
+    rwv_ok(&ws, &["init", "pb", "--history", "linear"]);
     ws
 }
 

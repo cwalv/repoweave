@@ -258,13 +258,13 @@ fn minting_a_project_over_an_occupied_path_refuses() {
     let ws = make_weave(tmp.path());
 
     rwv()
-        .args(["init", "chatly"])
+        .args(["init", "chatly", "--history", "linear"])
         .current_dir(&ws)
         .assert()
         .success();
 
     let out = rwv()
-        .args(["init", "chatly"])
+        .args(["init", "chatly", "--history", "linear"])
         .current_dir(&ws)
         .output()
         .unwrap();
@@ -290,7 +290,7 @@ fn minting_a_workweave_over_a_foreign_directory_refuses() {
     let tmp = common::tempdir().unwrap();
     let ws = make_weave(tmp.path());
     rwv()
-        .args(["init", "web-app"])
+        .args(["init", "web-app", "--history", "linear"])
         .current_dir(&ws)
         .assert()
         .success();
@@ -335,7 +335,7 @@ fn workweave_reuse_refuses_to_adopt_a_case_twin_directory() {
     let tmp = common::tempdir().unwrap();
     let ws = make_weave(tmp.path());
     rwv()
-        .args(["init", "web-app"])
+        .args(["init", "web-app", "--history", "linear"])
         .current_dir(&ws)
         .assert()
         .success();
@@ -485,14 +485,14 @@ fn a_confusable_sibling_warns_at_mint_and_is_still_created() {
     let ws = make_weave(tmp.path());
 
     rwv()
-        .args(["init", "chatly"])
+        .args(["init", "chatly", "--history", "linear"])
         .current_dir(&ws)
         .assert()
         .success();
     let folds = filesystem_folds_case(&ws.join("projects"));
 
     let out = rwv()
-        .args(["init", "Chatly"])
+        .args(["init", "Chatly", "--history", "linear"])
         .current_dir(&ws)
         .output()
         .unwrap();
@@ -552,7 +552,7 @@ fn a_recorded_repo_path_pair_is_reported_by_doctor_on_every_host() {
     let tmp = common::tempdir().unwrap();
     let ws = make_weave(tmp.path());
     rwv()
-        .args(["init", "chatly"])
+        .args(["init", "chatly", "--history", "linear"])
         .current_dir(&ws)
         .assert()
         .success();
@@ -593,7 +593,7 @@ fn a_confusable_sibling_is_reported_by_doctor() {
     let tmp = common::tempdir().unwrap();
     let ws = make_weave(tmp.path());
     rwv()
-        .args(["init", "chatly"])
+        .args(["init", "chatly", "--history", "linear"])
         .current_dir(&ws)
         .assert()
         .success();
@@ -602,7 +602,7 @@ fn a_confusable_sibling_is_reported_by_doctor() {
     if !folds {
         common::report_skip(NOT_FOLDING_HERE_DOCTOR);
         rwv()
-            .args(["init", "Chatly"])
+            .args(["init", "Chatly", "--history", "linear"])
             .current_dir(&ws)
             .assert()
             .success();
@@ -619,7 +619,7 @@ fn a_confusable_sibling_is_reported_by_doctor() {
     }
 
     let out = rwv()
-        .args(["init", "Chatly"])
+        .args(["init", "Chatly", "--history", "linear"])
         .current_dir(&ws)
         .output()
         .unwrap();
@@ -668,12 +668,12 @@ fn distinct_project_names_produce_no_finding() {
     let tmp = common::tempdir().unwrap();
     let ws = make_weave(tmp.path());
     rwv()
-        .args(["init", "chatly"])
+        .args(["init", "chatly", "--history", "linear"])
         .current_dir(&ws)
         .assert()
         .success();
     rwv()
-        .args(["init", "web-app"])
+        .args(["init", "web-app", "--history", "linear"])
         .current_dir(&ws)
         .assert()
         .success();
@@ -701,7 +701,7 @@ fn case_drift_between_the_record_and_the_disk_is_reported() {
     let tmp = common::tempdir().unwrap();
     let ws = make_weave(tmp.path());
     rwv()
-        .args(["init", "web-app"])
+        .args(["init", "web-app", "--history", "linear"])
         .current_dir(&ws)
         .assert()
         .success();

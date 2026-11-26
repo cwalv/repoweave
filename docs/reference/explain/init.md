@@ -22,7 +22,7 @@ makes the standard day-0 flow work immediately:
 
 ```
 mkdir my-ws && cd my-ws
-rwv init my-project        # bootstraps projects/ and initializes the project
+rwv init my-project --history linear   # bootstraps projects/ and initializes the project
 rwv member add <url>              # works — workspace context resolves
 ```
 
@@ -32,7 +32,7 @@ clear error naming the state and the corrective action.
 If CWD is already a workspace, `init` skips the bootstrap and creates the
 project directory inside the existing workspace.
 
-### New-project form (`rwv init <name>`)
+### New-project form (`rwv init <name> --history <h>`)
 
 1. Validates `<name>` against rwv's naming rules, before anything touches
    disk.
@@ -40,7 +40,8 @@ project directory inside the existing workspace.
 3. Resolves the weave root from CWD.
 4. Creates `projects/<name>/`.
 5. Initializes a repository in the new directory (for git, `git init`).
-6. Writes a skeletal `rwv.toml` (a bare `[repositories]` table).
+6. Writes a skeletal `rwv.toml`: a bare `[repositories]` table and the
+   top-level `history` `--history` names.
 7. Sets up the lock merge driver: `rwv.lock merge=rwv-lock` in
    `.gitattributes`, and `merge.rwv-lock.driver` naming `rwv lock
    --merge-driver %O %A %B` in the project repo's config.
@@ -51,7 +52,9 @@ project directory inside the existing workspace.
    `projects/<name>/`.
 10. Commits `rwv.toml`, `.gitattributes` and the authored integration files
     as the project repo's first commit, and nothing else. It does not push.
-11. Auto-activates the project (writes `.rwv-active`, surfaces symlinks).
+11. Activates the project (writes `.rwv-active`, surfaces symlinks), unless
+    `--no-activate` is given; then it prints `rwv activate <name>` as the
+    first next step instead.
 
 Before anything is written, `init` refuses when no commit author is
 configured, naming the setting. A commit refused after the files are written
@@ -61,11 +64,16 @@ project is not activated.
 ## Invocation
 
 ```
-rwv init <name> [--provider <registry/owner>]
+rwv init <name> --history <linear|merge|ff-only> [--provider <registry/owner>] [--no-activate]
 ```
 
 - `<name>` — project name. Creates `projects/<name>/` as a new repository (for git, `git init`) with a
   skeletal `rwv.toml`.
+- `--history <linear|merge|ff-only>` — required: how a repo holding new work
+  takes in when it lands, recorded as the project's top-level `history`.
+  Leaving it out is a usage error naming the three values.
+- `--no-activate` — create the project without selecting it, leaving
+  `.rwv-active` and the weave-root links with the project they present.
 - `--provider <registry/owner>` — configure a git remote for the new project
   repo. Format: `<registry>/<owner>` (e.g., `github/myorg`). The remote URL
   is derived from the named registry. Known registries: `github`, `gitlab`,
@@ -99,19 +107,19 @@ Bootstrap a fresh workspace and create the first project:
 
 ```
 mkdir my-ws && cd my-ws
-rwv init my-project
+rwv init my-project --history linear
 ```
 
 Create a project in an existing workspace:
 
 ```
-rwv init another-project
+rwv init another-project --history merge --no-activate
 ```
 
 Create a project and configure a GitHub remote:
 
 ```
-rwv init my-lib --provider github/myorg
+rwv init my-lib --history linear --provider github/myorg
 ```
 
 ## Common errors

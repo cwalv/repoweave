@@ -206,7 +206,7 @@ fn an_op_landing_after_the_check_does_not_stop_the_verb() {
 fn bootstrapped_workspace(root: &Path) -> PathBuf {
     let ws = root.join("ws");
     std::fs::create_dir_all(&ws).unwrap();
-    let (ok, out) = rwv(&["init", "base"], &ws);
+    let (ok, out) = rwv(&["init", "base", "--history", "linear"], &ws);
     assert!(ok, "fixture: bootstrapping the workspace:\n{out}");
     ws
 }
@@ -218,7 +218,7 @@ fn init_refuses_before_it_mints_the_project() {
     let ws = bootstrapped_workspace(tmp.path());
     std::fs::write(ws.join(".rwv-op"), owner_record_json(&ws)).unwrap();
 
-    let out = common::cli::run(&["init", "app"], &ws);
+    let out = common::cli::run(&["init", "app", "--history", "linear"], &ws);
     let refused = common::cli::refused(&out, repoweave::refusal::RefusalKind::OpInProgress);
     assert!(
         refused.contains("land in progress"),

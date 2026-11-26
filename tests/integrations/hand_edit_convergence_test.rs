@@ -85,7 +85,7 @@ impl Weave {
         let tmp = common::tempdir().unwrap();
         let ws = tmp.path().join("ws");
         std::fs::create_dir_all(ws.join("projects")).unwrap();
-        succeed(&["init", "demo"], &ws);
+        succeed(&["init", "demo", "--history", "linear"], &ws);
         let alpha = crate_origin(tmp.path(), "alpha");
         succeed(&["member", "add", &alpha], &ws);
         let project = ws.join("projects/demo");

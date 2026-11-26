@@ -498,7 +498,7 @@ fn init_sets_the_driver_up_and_a_linked_worktree_needs_nothing_more() {
     let root = tmp.path().join("ws");
     std::fs::create_dir_all(&root).unwrap();
     let out = common::rwv()
-        .args(["init", "web"])
+        .args(["init", "web", "--history", "linear"])
         .current_dir(&root)
         .output()
         .unwrap();
@@ -666,7 +666,7 @@ fn land_onto_an_unmigrated_target_names_the_directory_its_fix_runs_in() {
     std::fs::create_dir_all(&root).unwrap();
     let rwv_in =
         |dir: &Path, args: &[&str]| common::rwv().args(args).current_dir(dir).output().unwrap();
-    let out = rwv_in(&root, &["init", "web"]);
+    let out = rwv_in(&root, &["init", "web", "--history", "linear"]);
     assert!(out.status.success(), "{}", common::cli::describe(&out));
     let out = rwv_in(&root, &["lock", "--commit"]);
     assert!(out.status.success(), "{}", common::cli::describe(&out));

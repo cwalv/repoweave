@@ -1579,7 +1579,7 @@ impl WorkspaceContext {
         }
         let existing = spelled_project_names(self.primary_path());
         let hint = if existing.is_empty() {
-            " No project exists yet; `rwv init <name>` creates one.".to_owned()
+            " No project exists yet; `rwv init <name> --history <linear|merge|ff-only>` creates one.".to_owned()
         } else {
             let commands: Vec<String> = existing
                 .iter()
@@ -1803,7 +1803,7 @@ impl WorkspaceContext {
             crate::refuse!(
                 RefusalKind::NoActiveProject,
                 "no active project; run `rwv activate <name>` or pass `--project <name>` \
-                 (no projects exist under this workspace yet — `rwv init <name>` to create one)"
+                 (no projects exist under this workspace yet — `rwv init <name> --history <linear|merge|ff-only>` to create one)"
             );
         }
         crate::refuse!(

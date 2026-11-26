@@ -3183,7 +3183,7 @@ const SWEPT: &[(&str, &[&[&str]])] = &[
     ("prime", &[&["prime"]]),
     ("resolve", &[&["resolve"]]),
     ("clone", &[&["clone", "<other>"]]),
-    ("init", &[&["init", "fresh"]]),
+    ("init", &[&["init", "fresh", "--history", "linear"]]),
     ("member add", &[&["member", "add", "<other>"]]),
     ("member remove", &[&["member", "remove", LIB]]),
     (

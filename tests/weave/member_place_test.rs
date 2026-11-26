@@ -23,7 +23,7 @@ fn weave(tmp: &Path) -> (PathBuf, String) {
     let ws = tmp.join("ws");
     std::fs::create_dir_all(ws.join("projects")).unwrap();
     common::rwv()
-        .args(["init", "demo"])
+        .args(["init", "demo", "--history", "linear"])
         .current_dir(&ws)
         .assert()
         .success();
@@ -194,7 +194,7 @@ fn a_member_another_project_lists_is_refused() {
     let tmp = common::tempdir().unwrap();
     let (ws, _) = weave(tmp.path());
     common::rwv()
-        .args(["init", "other"])
+        .args(["init", "other", "--history", "linear"])
         .current_dir(&ws)
         .assert()
         .success();

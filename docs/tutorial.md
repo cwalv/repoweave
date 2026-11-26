@@ -14,7 +14,7 @@ git config --global init.defaultBranch main && git config --global protocol.file
 git config --global url."file://$SANDBOX/remotes/chatly/".insteadOf https://github.com/chatly/
 for repo in protocol server web web-app; do git init -q --bare $SANDBOX/remotes/chatly/$repo.git; done
 for repo in protocol server web; do git clone -q https://github.com/chatly/$repo.git $SANDBOX/work-$repo 2>/dev/null; git -C $SANDBOX/work-$repo commit -q --allow-empty -m "initial $repo"; git -C $SANDBOX/work-$repo push -q origin main; done
-mkdir $SANDBOX/seed && cd $SANDBOX/seed && rwv init web-app
+mkdir $SANDBOX/seed && cd $SANDBOX/seed && rwv init web-app --history linear
 rwv member set-url projects/web-app https://github.com/chatly/web-app.git
 for repo in protocol server web; do rwv member add https://github.com/chatly/$repo.git; done
 rwv push && cd $SANDBOX
@@ -49,7 +49,7 @@ rwv clone github/chatly/web-app
 └── .rwv-active                       # "web-app"
 ```
 
-The exit status says whether the state reproduced: `0` means every member sits at its pin, and `3` means a member is unpinned or its pinned commit is unreachable. `rwv clone` never moves a pin and writes no `rwv.lock`. A repository that holds no `rwv.toml` is refused as not a project and left untouched; the refusal prints `rwv clone <source> --init-manifest`, which writes a skeleton `rwv.toml`, commits it, and clones as usual.
+The exit status says whether the state reproduced: `0` means every member sits at its pin, and `3` means a member is unpinned or its pinned commit is unreachable. `rwv clone` never moves a pin and writes no `rwv.lock`. A repository that holds no `rwv.toml` is refused as not a project and left untouched; the refusal prints `rwv clone <source> --init-manifest --history <linear|merge|ff-only>`, which writes a skeleton `rwv.toml` recording that `history`, commits it, and clones as usual.
 
 `rwv status` shows each member's branch, its tip, the commit the lock pins, and how the two relate:
 
@@ -98,13 +98,13 @@ rwv log --against main
 
 ## 4. Take in newer work, then land
 
-Meanwhile the teammate published again. Pull it into the primary weave, and have `main` say how it accepts landings that need more than a fast-forward; that setting is recorded once, in the primary weave:
+Meanwhile the teammate published again. Pull it into the primary weave:
 
 ```bash
-(cd ~/work && rwv pull && rwv branch set-history linear)
+(cd ~/work && rwv pull)
 ```
 
-`linear` replays your commits on top of the target's; `merge` joins them with a merge commit; `ff-only` refuses unless the target's tip is already in your feature. No setting is assumed: a landing that needs one refuses until a branch records it, and `rwv land --history linear` supplies it for one run.
+`main` already says how it accepts landings that need more than a fast-forward: `rwv init web-app --history linear` recorded `linear` in `rwv.toml` when the project was made. `linear` replays your commits on top of the target's; `merge` joins them with a merge commit; `ff-only` refuses unless the target's tip is already in your feature. `rwv branch set-history <h>` in the primary weave changes it, and `rwv land --history <h>` uses another value for one run.
 
 `rwv sync` takes that new work into your feature:
 

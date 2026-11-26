@@ -235,7 +235,7 @@ fn init_authors_the_integration_files_its_empty_manifest_implies() {
     std::fs::create_dir_all(&ws).unwrap();
 
     rwv()
-        .args(["init", "myapp"])
+        .args(["init", "myapp", "--history", "linear"])
         .current_dir(&ws)
         .assert()
         .success();

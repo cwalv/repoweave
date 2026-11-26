@@ -121,7 +121,7 @@ impl Weave {
 fn make_weave(tmp: &Path) -> Weave {
     let ws = tmp.join("ws");
     std::fs::create_dir_all(ws.join("projects")).unwrap();
-    succeed(&["init", "demo"], &ws);
+    succeed(&["init", "demo", "--history", "linear"], &ws);
     let alpha_url = crate_origin(tmp, "alpha", "");
     let beta_url = crate_origin(tmp, "beta", "");
     succeed(&["member", "add", &alpha_url], &ws);

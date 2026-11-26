@@ -96,7 +96,7 @@ const ALPHA: &str = "local/origin/alpha";
 fn make_weave(tmp: &Path) -> Weave {
     let ws = tmp.join("ws");
     std::fs::create_dir_all(ws.join("projects")).unwrap();
-    succeed(&["init", "demo"], &ws);
+    succeed(&["init", "demo", "--history", "linear"], &ws);
     succeed(&["member", "add", &origin(tmp, "alpha")], &ws);
     Weave { ws }
 }

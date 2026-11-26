@@ -32,7 +32,7 @@ fn weave_with_a_file_url_member(tmp: &tempfile::TempDir) -> (PathBuf, PathBuf) {
     std::fs::create_dir_all(ws.join("projects")).unwrap();
 
     common::rwv()
-        .args(["init", "demo"])
+        .args(["init", "demo", "--history", "linear"])
         .current_dir(&ws)
         .assert()
         .success();

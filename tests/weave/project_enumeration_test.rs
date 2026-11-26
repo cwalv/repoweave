@@ -352,7 +352,7 @@ fn make_deep_project_weave(tmp: &Path) -> PathBuf {
     let ws = tmp.join("ws");
     std::fs::create_dir_all(&ws).unwrap();
     common::rwv()
-        .args(["init", "a/b/c"])
+        .args(["init", "a/b/c", "--history", "linear"])
         .current_dir(&ws)
         .output()
         .unwrap();
@@ -450,7 +450,7 @@ fn init_refuses_a_project_inside_a_project() {
     make_project(&ws, "acme");
 
     let out = common::rwv()
-        .args(["init", "acme/web-app"])
+        .args(["init", "acme/web-app", "--history", "linear"])
         .current_dir(&ws)
         .output()
         .unwrap();
@@ -479,7 +479,7 @@ fn init_accepts_a_project_under_a_bare_namespace_directory() {
     std::fs::create_dir_all(ws.join("projects").join("acme")).unwrap();
 
     let out = common::rwv()
-        .args(["init", "acme/web-app"])
+        .args(["init", "acme/web-app", "--history", "linear"])
         .current_dir(&ws)
         .output()
         .unwrap();

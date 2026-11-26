@@ -97,7 +97,11 @@ fn a_git_below_the_floor_refuses_before_anything_is_read_or_written() {
     let ws = weave();
     let before = entries(ws.path());
 
-    for args in [&["init", "demo"][..], &["status"][..], &["lock"][..]] {
+    for args in [
+        &["init", "demo", "--history", "linear"][..],
+        &["status"][..],
+        &["lock"][..],
+    ] {
         let out = rwv_with_path(&old.bin, args, ws.path());
         let stderr = common::cli::refused(&out, RefusalKind::UnsupportedVcsTool);
         assert!(
@@ -124,7 +128,7 @@ fn a_git_at_the_floor_is_accepted() {
     let at = stand_in("[ \"$1\" = version ] && echo 'git version 2.43.0' || exit 1");
     let ws = weave();
 
-    let out = rwv_with_path(&at.bin, &["init", "demo"], ws.path());
+    let out = rwv_with_path(&at.bin, &["init", "demo", "--history", "linear"], ws.path());
 
     let route = format!("rwv explain {}", RefusalKind::UnsupportedVcsTool.token());
     assert!(
@@ -156,7 +160,11 @@ fn no_git_refuses_as_missing_not_as_too_old() {
     let ws = weave();
     let before = entries(ws.path());
 
-    let out = rwv_with_path(empty.path(), &["init", "demo"], ws.path());
+    let out = rwv_with_path(
+        empty.path(),
+        &["init", "demo", "--history", "linear"],
+        ws.path(),
+    );
 
     let stderr = common::cli::refused(&out, RefusalKind::MissingVcsTool);
     assert!(

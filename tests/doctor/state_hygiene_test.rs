@@ -1455,7 +1455,7 @@ fn a_dir_workweave_moved_away() -> (tempfile::TempDir, PathBuf, PathBuf) {
     std::fs::create_dir_all(origin.parent().unwrap()).unwrap();
     common::init_bare_repo_with_commit(&origin);
     for args in [
-        vec!["init", "demo"],
+        vec!["init", "demo", "--history", "linear"],
         vec!["member", "add", &common::file_url(&origin)],
     ] {
         rwv_cmd().args(&args).current_dir(&ws).assert().success();
@@ -1650,7 +1650,7 @@ fn deleting_a_workweave_removed_by_hand_asks_the_submodule_stores_its_records_ke
     common::git_in(&seed, &["commit", "-qm", "add sub"]);
     common::git_in(&seed, &["push", "-q", "origin", "HEAD:main"]);
     for args in [
-        vec!["init", "demo"],
+        vec!["init", "demo", "--history", "linear"],
         vec!["member", "add", &common::file_url(&origin)],
         vec!["workweave", "create", "far"],
     ] {

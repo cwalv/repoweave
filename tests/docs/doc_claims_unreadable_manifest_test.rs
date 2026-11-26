@@ -56,7 +56,7 @@ impl Weave {
         let tmp = common::tempdir().unwrap();
         let ws = tmp.path().join("ws");
         std::fs::create_dir_all(ws.join("projects")).unwrap();
-        succeed(&["init", "app"], &ws);
+        succeed(&["init", "app", "--history", "linear"], &ws);
         succeed(&["member", "add", &origin(tmp.path(), "alpha")], &ws);
         let project = ws.join("projects/app");
         common::git_in(&project, &["config", "user.email", "test@test.com"]);

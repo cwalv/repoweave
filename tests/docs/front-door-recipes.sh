@@ -111,7 +111,7 @@ recipe_tutorial() {
   run "$page" 'cd github/chatly/protocol'
   run "$page" 'rwv log --against main'
   teammate_lands second
-  run "$page" '(cd ~/work && rwv pull && rwv branch set-history linear)'
+  run "$page" '(cd ~/work && rwv pull)'
   run "$page" 'rwv sync'
   run "$page" 'rwv land --retire'
   run "$page" 'rwv push'
@@ -237,7 +237,7 @@ recipe_create_a_project() {
   (export HOME=$SANDBOX/teammate-home && mkdir -p "$HOME" && cp "$SANDBOX/home/.gitconfig" "$HOME/" \
     && run "$page" 'mkdir -p ~/weave && cd ~/weave' 2 && test -d github/chatly/client) || fail "teammate clone"
   cd ~/weave || exit 2
-  run "$page" 'rwv init billing-service'
+  run "$page" 'rwv init billing-service --history linear'
   expect "init makes the new project active" test "$(cat .rwv-active)" = billing-service
   expect "both projects list the shared member" grep -q shared-types projects/web-app/rwv.toml projects/billing-service/rwv.toml
   expect "the shared clone is one checkout" test "$(git -C github/chatly/shared-types rev-parse --git-dir)" = .git
@@ -317,6 +317,7 @@ recipe_bring_home() {
   sandbox
   run "$TUTORIAL" 'mkdir ~/work && cd ~/work'
   ww=$HOME/.workweaves
+  rwv branch set-history --unset >/dev/null 2>&1 || fail "unset the history init recorded"
   for n in first ww1 ww2; do rwv workweave create $n >/dev/null 2>&1 || fail "create $n"; done
   commit_in "$ww/web-app--first/github/chatly/server" first.txt "server: first"
   commit_in "$ww/web-app--ww1/github/chatly/server" one.txt "server: one"

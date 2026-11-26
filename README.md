@@ -103,7 +103,7 @@ rwv push
 
 ```bash
 mkdir my-workspace && cd my-workspace
-rwv init tooling
+rwv init tooling --history linear
 rwv member set-url projects/tooling https://github.com/chatly/tooling.git
 rwv member add https://github.com/chatly/server.git
 rwv member add https://github.com/chatly/shared-types.git --role dependency
@@ -122,7 +122,7 @@ rwv push
 | `-w <project>--<name>`, `--workweave <project>--<name>` | Global: address a workweave by name from anywhere (precedes the subcommand) |
 | `rwv` | Show current context (weave, project, workweave, repos) |
 | `rwv clone <source>` | Clone a project and each of its repos at the commit `rwv.lock` pins; activate and install. Writes no lock. A repo the lock has no entry for, or pins at an unreachable commit, is cloned at its branch tip and listed, and the clone exits `3` — the check a CI job runs for a reproducible build |
-| `rwv init <project>` | Create a new project with empty `rwv.toml` and commit the files it wrote. Optional `--provider registry/owner` sets up the remote |
+| `rwv init <project> --history <h>` | Create a new project whose `rwv.toml` records how work lands (`linear`, `merge` or `ff-only`), and commit the files it wrote. Optional `--provider registry/owner` sets up the remote; `--no-activate` leaves the active project as it is |
 | `rwv activate <project>` | Set the active project — update `.rwv-active`, verify integration files, surface symlinks at the weave root, and run install hooks (`--no-materialize` to skip hooks). Moves no checkout: a member the project shares with the active project that holds edits or is not aligned for it refuses the switch, and `--update` aligns first |
 | `rwv materialize` | Run integration install hooks, clean up disabled-integration artifacts, and settle drifted attested files (`--regenerate-drifted`, `--adopt-drifted`, `--remove-undeclared-links`) without switching projects |
 | `rwv member add <url>` | Clone a repo, add to `rwv.toml`, re-run integrations, and commit the change with the repo's first pin. `<url>` is a URL (`file://` for a local remote) or registry shorthand; `--adopt <path>` registers a clone already under the weave root; `--role` sets the role, `--new` for `git init`, `--no-recurse-submodules` leaves the member's submodules uninitialized in new checkouts |

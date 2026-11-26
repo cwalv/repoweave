@@ -591,7 +591,14 @@ fn init_with_a_provider_records_the_remote_it_adds_as_the_project_url_remote() {
     std::fs::create_dir_all(ws.join("projects")).unwrap();
 
     let out = rwv()
-        .args(["init", "web", "--provider", "github/acme"])
+        .args([
+            "init",
+            "web",
+            "--history",
+            "linear",
+            "--provider",
+            "github/acme",
+        ])
         .current_dir(&ws)
         .output()
         .unwrap();

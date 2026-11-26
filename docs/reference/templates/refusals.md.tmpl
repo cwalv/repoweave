@@ -431,10 +431,11 @@ could mean "add a project to that weave" or "start a new weave here", and a
 guess between them writes into the wrong tree. A workweave holds one project, so
 a project is never added there.
 
-**Exits.** To start a new weave, run `rwv init <name>` from an empty directory
-that is not inside a weave. To add the project to the existing weave, run
-`rwv -C <weave-root> init <name>`; the message prints both lines for the weave
-it found. Nothing was written.
+**Exits.** To start a new weave, run `rwv init <name> --history <h>` from an
+empty directory that is not inside a weave. To add the project to the existing
+weave, run `rwv -C <weave-root> init <name> --history <h>`; the message prints
+both lines for the weave it found, with the run's own `--history`. Nothing was
+written.
 
 **Where this sits.** [Weave root](../explanation/joints/weave-root.md).
 
@@ -690,7 +691,7 @@ guess that a repository is meant to become one, so it refuses, removes the clone
 it made, and leaves nothing on disk.
 
 **Exits.** To make the repository a project, run the line the refusal prints,
-`rwv clone <source> --init-manifest`: it writes the skeleton `rwv.toml` and the
+`rwv clone <source> --init-manifest --history <linear|merge|ff-only>`: it writes the skeleton `rwv.toml`, recording that `history`, and the
 lock merge driver's attribute line, commits those and nothing else (the
 repository's first commit when it was empty), then clones as usual.
 
@@ -827,7 +828,7 @@ remote; it carries no creation surface of its own — no `--root`, no
 parameters — so a registry whose `clone_url` needs more than that, `local`
 being the case that exists, has nothing to mint from.
 
-**Exits.** Create the project without `--provider` (`rwv init <name>`), then
+**Exits.** Create the project without `--provider` (`rwv init <name> --history <h>`), then
 set the remote once the repository exists elsewhere.
 
 ### `registry-path-disagreement`

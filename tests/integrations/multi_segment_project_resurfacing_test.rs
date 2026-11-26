@@ -53,7 +53,7 @@ fn add_succeeds_after_init_for_a_multi_segment_project_name() {
     std::fs::create_dir_all(&ws).unwrap();
 
     rwv()
-        .args(["init", "acme/console"])
+        .args(["init", "acme/console", "--history", "linear"])
         .current_dir(&ws)
         .assert()
         .success();

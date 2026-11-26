@@ -77,7 +77,7 @@ fn a_fresh_init_prints_no_warning_and_leaves_doctor_nothing_to_report() {
     let ws = tmp.path().join("ws");
     std::fs::create_dir_all(&ws).unwrap();
 
-    let init = run(&["init", "myapp"], &ws);
+    let init = run(&["init", "myapp", "--history", "linear"], &ws);
 
     assert_no_warning("rwv init myapp", &init);
     assert_eq!(
@@ -98,7 +98,7 @@ fn init_add_fetch_activate_prints_no_warning_and_refuses_nothing() {
 
     let url = common::file_url(&remote);
     for args in [
-        &["init", "myapp"][..],
+        &["init", "myapp", "--history", "linear"][..],
         &["member", "add", &url],
         &["update"],
         &["activate", "myapp"],
@@ -246,7 +246,7 @@ fn activate_does_not_report_the_lock_its_install_hook_writes() {
     crate_repo(&source);
     let ws = tmp.path().join("ws");
     std::fs::create_dir_all(&ws).unwrap();
-    run(&["init", "myapp"], &ws);
+    run(&["init", "myapp", "--history", "linear"], &ws);
     run(&["member", "add", &common::file_url(&source)], &ws);
     let lock = ws.join("projects/myapp/Cargo.lock");
     assert!(

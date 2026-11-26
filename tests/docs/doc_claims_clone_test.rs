@@ -429,7 +429,7 @@ fn every_verb_taking_a_source_refuses_two_segments_naming_the_shorthand_and_a_fi
     let workspace = tmp.path().join("ws");
     std::fs::create_dir_all(workspace.join("projects")).unwrap();
     rwv()
-        .args(["init", "web"])
+        .args(["init", "web", "--history", "linear"])
         .current_dir(&workspace)
         .assert()
         .success();

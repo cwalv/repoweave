@@ -102,7 +102,7 @@ impl Weave {
         let tmp = common::tempdir().unwrap();
         let ws = tmp.path().join("ws");
         std::fs::create_dir_all(ws.join("projects")).unwrap();
-        succeed(&["init", "demo"], &ws);
+        succeed(&["init", "demo", "--history", "linear"], &ws);
         let alpha_url = plain_origin(tmp.path(), "alpha");
         succeed(&["member", "add", &alpha_url], &ws);
         let project = ws.join("projects/demo");
@@ -393,7 +393,7 @@ fn member_remove_delete_refuses_while_a_backup_holds_commits_only_the_clone_has(
 /// `commit`, which only a backup reaches.
 fn pin_in_another_project(weave: &Weave, commit: &str) {
     let ws = &weave.ws;
-    succeed(&["init", "other"], ws);
+    succeed(&["init", "other", "--history", "linear"], ws);
     succeed(
         &["member", "add", &weave.alpha_url, "--project", "other"],
         ws,

@@ -95,7 +95,7 @@ fn init_weave(tmp: &Path, projects: &[&str]) -> PathBuf {
     let ws = tmp.join("ws");
     std::fs::create_dir_all(ws.join("projects")).unwrap();
     for project in projects {
-        cli::succeed(&["init", project], &ws);
+        cli::succeed(&["init", project, "--history", "linear"], &ws);
     }
     ws
 }
@@ -261,15 +261,16 @@ fn init_over_unrelated_files_is_repaired_by_an_empty_directory() {
     std::fs::create_dir_all(&occupied).unwrap();
     std::fs::write(occupied.join("notes.txt"), "mine\n").unwrap();
 
-    let out = cli::run(&["init", "app"], &occupied);
+    let out = cli::run(&["init", "app", "--history", "linear"], &occupied);
     let stderr = cli::refused(&out, RefusalKind::OccupiedBootstrapDir);
     assert!(stderr.contains("in an empty directory"), "{stderr}");
     assert!(!occupied.join("projects").exists());
 
-    let advised = common::advised_command(&stderr, "rwv init");
+    let advised = common::advised_command(&stderr, "rwv init ");
+    assert_eq!(advised, "rwv init app --history linear");
     let empty = tmp.path().join("empty");
     std::fs::create_dir_all(&empty).unwrap();
-    let out = common::run_advised(&format!("{advised} app"), &empty);
+    let out = common::run_advised(&advised, &empty);
     assert!(out.status.success(), "{}", cli::describe(&out));
     assert!(empty.join("projects/app/rwv.toml").is_file());
 }

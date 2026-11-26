@@ -9,7 +9,7 @@ fn weave(tmp: &tempfile::TempDir) -> PathBuf {
     let ws = tmp.path().join("ws");
     std::fs::create_dir_all(ws.join("projects")).unwrap();
     common::rwv()
-        .args(["init", "demo"])
+        .args(["init", "demo", "--history", "linear"])
         .current_dir(&ws)
         .assert()
         .success();

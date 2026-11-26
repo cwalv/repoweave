@@ -116,7 +116,7 @@ pub fn run_clone(
     selection: &MemberSelection,
     jobs: usize,
     output: OutputMode,
-    init_manifest: bool,
+    init_manifest: Option<crate::manifest::History>,
     activation: ActivateOptions,
 ) -> anyhow::Result<()> {
     let project_vcs = project_vcs();
@@ -147,7 +147,7 @@ pub fn run_clone(
             crate::workspace::describe_existing(&project_dir)
         );
     }
-    if init_manifest {
+    if init_manifest.is_some() {
         crate::init::judge_commit_identity(project_vcs.as_ref(), workspace_root)?;
     }
     if output.is_json() {
@@ -174,8 +174,8 @@ pub fn run_clone(
         .join(crate::manifest::Manifest::FILE_NAME)
         .exists();
     match (has_manifest, init_manifest) {
-        (true, false) => {}
-        (true, true) => {
+        (true, None) => {}
+        (true, Some(_)) => {
             take_back_clone(&project_dir, &made)?;
             crate::refuse!(
                 RefusalKind::InapplicableFlag,
@@ -183,18 +183,19 @@ pub fn run_clone(
                  one. Nothing was left on disk. Run `rwv clone {source}`."
             );
         }
-        (false, false) => {
+        (false, None) => {
             take_back_clone(&project_dir, &made)?;
             crate::refuse!(
                 RefusalKind::NotAProject,
                 "{source} holds no `rwv.toml`, so it is not a project (an empty repository \
                  holds none). Nothing was left on disk. To make it one, run `rwv clone \
-                 {source} --init-manifest`."
+                 {source} --init-manifest --history <linear|merge|ff-only>`."
             );
         }
-        (false, true) => {
+        (false, Some(history)) => {
             crate::init::make_cloned_repo_a_project(
                 project_vcs.as_ref(),
+                history,
                 workspace_root,
                 &name,
                 &project_dir,

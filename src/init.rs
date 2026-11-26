@@ -40,8 +40,8 @@ use std::path::{Path, PathBuf};
 ///   anything is written, naming both ways to proceed.
 /// - Empty directory outside any weave → creates `projects/`.
 /// - Non-empty directory outside any weave → refused.
-fn bootstrap_workspace_if_empty(cwd: &Path, name: &str) -> anyhow::Result<()> {
-    refuse_inside_a_weave(cwd, name)?;
+fn bootstrap_workspace_if_empty(cwd: &Path, operands: &str) -> anyhow::Result<()> {
+    refuse_inside_a_weave(cwd, operands)?;
     require_workspace_or_empty(cwd, false).map_err(|_| {
         crate::refusal::refusal(
             crate::refusal::RefusalKind::OccupiedBootstrapDir,
@@ -49,8 +49,8 @@ fn bootstrap_workspace_if_empty(cwd: &Path, name: &str) -> anyhow::Result<()> {
                 "`rwv init` requires either an existing workspace or an empty directory; \
                  {} is not a workspace and is not empty. \
                  `rwv init` would create a workspace skeleton (projects/) and initialize a \
-                 project. To proceed: run `rwv init` in an empty directory, or `cd` into an \
-                 existing workspace.",
+                 project. To proceed: run `rwv init {operands}` in an empty directory, or `cd` \
+                 into an existing workspace.",
                 cwd.display()
             ),
         )
@@ -69,7 +69,9 @@ fn bootstrap_workspace_if_empty(cwd: &Path, name: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn refuse_inside_a_weave(cwd: &Path, name: &str) -> anyhow::Result<()> {
+/// `operands` is the run's own `<name> --history <h>`, so each spelling the
+/// refusal prints runs as printed.
+fn refuse_inside_a_weave(cwd: &Path, operands: &str) -> anyhow::Result<()> {
     let Ok(ctx) = WorkspaceContext::resolve_unbound(cwd) else {
         return Ok(());
     };
@@ -84,8 +86,8 @@ fn refuse_inside_a_weave(cwd: &Path, name: &str) -> anyhow::Result<()> {
         crate::refuse!(
             RefusalKind::InitInsideWeave,
             "{} is inside a workweave, which holds one project, so `rwv init` has nowhere \
-             to put '{name}' here. To add the project to the primary weave, run \
-             `rwv -C {primary} init {name}`. To start a separate weave, run `rwv init {name}` \
+             to put the project here. To add the project to the primary weave, run \
+             `rwv -C {primary} init {operands}`. To start a separate weave, run `rwv init {operands}` \
              from an empty directory that is not inside a weave.",
             cwd.display()
         )
@@ -93,9 +95,9 @@ fn refuse_inside_a_weave(cwd: &Path, name: &str) -> anyhow::Result<()> {
     crate::refuse!(
         RefusalKind::InitInsideWeave,
         "{} is inside the weave at {primary} but is not its root, and `rwv init` acts on \
-         the directory it runs in. To start a new weave, run `rwv init {name}` from an empty \
+         the directory it runs in. To start a new weave, run `rwv init {operands}` from an empty \
          directory that is not inside a weave. To add the project to the existing weave, run \
-         `rwv -C {primary} init {name}`.",
+         `rwv -C {primary} init {operands}`.",
         cwd.display()
     )
 }
@@ -113,7 +115,9 @@ fn refuse_inside_a_weave(cwd: &Path, name: &str) -> anyhow::Result<()> {
 ///   them).
 pub fn init(
     name: &crate::manifest::ProjectName,
+    history: crate::manifest::History,
     provider: Option<&str>,
+    activate: bool,
     origin_dir: &Path,
 ) -> anyhow::Result<()> {
     let remote_url = provider
@@ -128,7 +132,7 @@ pub fn init(
     // resolve is a first-resolution of the freshly-bootstrapped workspace,
     // not a re-resolution of the invocation context (which dispatch could
     // not compute pre-bootstrap).
-    bootstrap_workspace_if_empty(origin_dir, name.as_str())?;
+    bootstrap_workspace_if_empty(origin_dir, &format!("{name} --history {history}"))?;
     let ctx = WorkspaceContext::resolve_invocation(origin_dir, None)?;
     let project_dir = project_dir(ctx.primary_path(), name);
 
@@ -160,8 +164,7 @@ pub fn init(
     vcs.init_repo(&project_dir)
         .with_context(|| format!("failed to create a repo in {}", project_dir.display()))?;
 
-    std::fs::write(project_dir.join(Manifest::FILE_NAME), Manifest::SKELETON)
-        .with_context(|| format!("failed to write {}", Manifest::FILE_NAME))?;
+    write_skeleton(&project_dir, history)?;
 
     let declaration_file = match vcs.project(&project_dir)?.merge_driver() {
         Some(driver) => driver
@@ -213,16 +216,28 @@ pub fn init(
         &written,
         &format!("init {name}"),
     )?;
-    crate::activate::activate(name, &ctx)?;
-
+    let select = if activate {
+        crate::activate::activate(name, &ctx)?;
+        String::new()
+    } else {
+        format!("rwv activate {name}\n  ")
+    };
     eprintln!(
         "Next steps:\n  \
-         rwv member add <url>\n  \
-         rwv branch set-history <linear|merge|ff-only>\n  \
+         {select}rwv member add <url>\n  \
          rwv workweave create <name>"
     );
 
     Ok(())
+}
+
+/// Write the manifest a project starts life with, recording `history`.
+fn write_skeleton(project_dir: &Path, history: crate::manifest::History) -> anyhow::Result<()> {
+    let (text, _) = Manifest::edit_text(Manifest::SKELETON, |manifest| {
+        manifest.history = Some(history);
+    })?;
+    std::fs::write(project_dir.join(Manifest::FILE_NAME), text)
+        .with_context(|| format!("failed to write {}", Manifest::FILE_NAME))
 }
 
 /// Refuse before anything is written when a commit made from `dir` would have
@@ -248,13 +263,13 @@ pub(crate) fn judge_commit_identity(vcs: &dyn crate::vcs::Vcs, dir: &Path) -> an
 /// commit those and nothing else.
 pub(crate) fn make_cloned_repo_a_project(
     vcs: &dyn crate::vcs::Vcs,
+    history: crate::manifest::History,
     root: &Path,
     name: &crate::manifest::ProjectName,
     project_dir: &Path,
     source: &str,
 ) -> anyhow::Result<()> {
-    std::fs::write(project_dir.join(Manifest::FILE_NAME), Manifest::SKELETON)
-        .with_context(|| format!("failed to write {}", Manifest::FILE_NAME))?;
+    write_skeleton(project_dir, history)?;
     let mut written = BTreeSet::from([PathBuf::from(Manifest::FILE_NAME)]);
     if let Some(driver) = vcs.project(project_dir)?.merge_driver() {
         if let Some(declared) =
@@ -385,7 +400,7 @@ fn provider_remote_url(provider: &str, name: &str) -> anyhow::Result<CloneUrl> {
                 RefusalKind::ProviderCannotMintUrl,
                 format!(
                     "'{registry_name}' cannot name a repository from an owner and a project \
-                 name alone. Create the project without --provider (`rwv init {name}`), \
+                 name alone. Create the project without --provider (`rwv init {name} --history <linear|merge|ff-only>`), \
                  then set the remote once the repo exists."
                 ),
             )

@@ -470,7 +470,14 @@ fn a_fresh_project_with_no_members_takes_its_first_member() {
     let ws = tmp.path().join("ws");
     std::fs::create_dir_all(&ws).unwrap();
     let init = rwv()
-        .args(["-C", &ws.to_string_lossy(), "init", "fresh"])
+        .args([
+            "-C",
+            &ws.to_string_lossy(),
+            "init",
+            "fresh",
+            "--history",
+            "linear",
+        ])
         .output()
         .unwrap();
     succeeded(&init);

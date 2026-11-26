@@ -30,7 +30,7 @@ impl Weave {
         let origin = common::under(tmp.path(), "origins/acme/alpha.git");
         std::fs::create_dir_all(origin.parent().unwrap()).unwrap();
         common::init_bare_repo_with_commit(&origin);
-        rwv(&primary, &["init", "demo"]);
+        rwv(&primary, &["init", "demo", "--history", "linear"]);
         rwv(&primary, &["member", "add", &common::file_url(&origin)]);
         rwv(&primary, &["lock"]);
         rwv(

@@ -47,7 +47,7 @@ impl Weave {
         let tmp = common::tempdir().unwrap();
         let ws = tmp.path().join("ws");
         std::fs::create_dir_all(ws.join("projects")).unwrap();
-        succeed(&["init", "demo"], &ws);
+        succeed(&["init", "demo", "--history", "linear"], &ws);
         let weave = Weave { tmp, ws };
         let project = weave.project();
         common::git_in(&project, &["config", "user.email", "test@test.com"]);
@@ -317,7 +317,7 @@ fn init_records_the_branch_it_leaves_checked_out_as_declared() {
     let tmp = common::tempdir().unwrap();
     let ws = tmp.path().join("ws");
     std::fs::create_dir_all(ws.join("projects")).unwrap();
-    succeed(&["init", "demo"], &ws);
+    succeed(&["init", "demo", "--history", "linear"], &ws);
     let project = ws.join("projects/demo");
     assert_eq!(
         common::git_in(&project, &["show", &format!("{RECORDS}:main")]),
@@ -327,7 +327,7 @@ fn init_records_the_branch_it_leaves_checked_out_as_declared() {
         common::git_in(&project, &["rev-list", "--count", RECORDS]),
         "1"
     );
-    let rerun = run(&["init", "demo"], &ws);
+    let rerun = run(&["init", "demo", "--history", "linear"], &ws);
     assert!(!rerun.status.success(), "{}", describe(&rerun));
     assert_eq!(
         common::git_in(&project, &["rev-list", "--count", RECORDS]),

@@ -716,7 +716,7 @@ fn weave_with_misplaced_member(tmp: &Path) -> PathBuf {
     let ws = tmp.join("ws");
     std::fs::create_dir_all(ws.join("projects")).unwrap();
     rwv()
-        .args(["init", "demo"])
+        .args(["init", "demo", "--history", "linear"])
         .current_dir(&ws)
         .assert()
         .success();

@@ -96,7 +96,7 @@ fn nothing_writes_a_history_the_operator_did_not_name() {
     let tmp = common::tempdir().unwrap();
     let ws = tmp.path().join("ws");
     std::fs::create_dir_all(ws.join("projects")).unwrap();
-    succeed(&["init", "demo"], &ws);
+    succeed(&["init", "demo", "--history", "linear"], &ws);
     let project = ws.join("projects/demo");
     git_in(&project, &["config", "user.email", "test@test.com"]);
     git_in(&project, &["config", "user.name", "Test"]);
@@ -108,17 +108,18 @@ fn nothing_writes_a_history_the_operator_did_not_name() {
         committed(&project),
     ] {
         let manifest = parsed(&text);
-        assert_eq!(manifest.history, None, "{text}");
-        for (path, _) in manifest.iter_entries() {
-            assert_eq!(
-                manifest.history_for(path),
-                None,
-                "{path} reads as set:\n{text}"
-            );
+        assert_eq!(
+            manifest.history,
+            Some(repoweave::manifest::History::Linear),
+            "only the value init was given: {text}"
+        );
+        for (path, entry) in manifest.iter_entries() {
+            assert_eq!(entry.history, None, "{path} reads as set:\n{text}");
         }
-        assert!(
-            !common::cli::prose(&text).contains("history"),
-            "a history was written:\n{text}"
+        assert_eq!(
+            common::cli::prose(&text).matches("history").count(),
+            1,
+            "a history was written beside init's:\n{text}"
         );
     }
 }

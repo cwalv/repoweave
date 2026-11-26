@@ -31721,7 +31721,13 @@ pub fn j11_an_ordinary_repository_becomes_a_project() -> Journey {
         Step::rwv(&b(), &["clone", "url:origin:docs"])
             .expect(Exit::refuses_kind(RefusalKind::NotAProject))
             .claim(Claim::OutputContains("--init-manifest")),
-        Step::rwv_printed_quoted(&b(), "rwv clone ", "--init-manifest").expect(Exit::Succeeds),
+        Step::rwv_printed_quoted_filling(
+            &b(),
+            "rwv clone ",
+            "--init-manifest",
+            &[("<linear|merge|ff-only>", "linear")],
+        )
+        .expect(Exit::Succeeds),
         Step::rwv(
             &b(),
             &["member", "add", "url:origin:app", "--project", "docs"],

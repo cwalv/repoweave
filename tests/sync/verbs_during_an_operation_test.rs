@@ -34,7 +34,7 @@ fn sample(spelling: &str) -> Option<Vec<&'static str>> {
         "cherry-pick" => vec!["cherry-pick", "HEAD"],
         "clone" => vec!["clone", "file:///nowhere/web.git"],
         "fetch" => vec!["fetch"],
-        "init" => vec!["init", "other"],
+        "init" => vec!["init", "other", "--history", "linear"],
         "land" => vec!["land"],
         "lock" => vec!["lock"],
         "materialize" => vec!["materialize"],

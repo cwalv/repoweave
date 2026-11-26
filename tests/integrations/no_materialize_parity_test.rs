@@ -473,7 +473,10 @@ fn an_update_takes_no_materialize_for_the_project_it_selects() {
 fn init_takes_no_materialize_flag() {
     let weave = Weave::new();
 
-    let (ok, _, stderr) = weave.run_in(&weave.ws, &["init", "other", "--no-materialize"]);
+    let (ok, _, stderr) = weave.run_in(
+        &weave.ws,
+        &["init", "other", "--history", "linear", "--no-materialize"],
+    );
     assert!(
         !ok && stderr.contains("unexpected argument '--no-materialize'"),
         "`init --no-materialize` must be a usage error naming the flag:\n{stderr}"

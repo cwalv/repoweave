@@ -146,7 +146,14 @@ fn init_c_flag_bootstraps_in_addressed_directory() {
 
     // Run from /tmp but bootstrap in target.
     rwv()
-        .args(["-C", &target.to_string_lossy(), "init", "my-project"])
+        .args([
+            "-C",
+            &target.to_string_lossy(),
+            "init",
+            "my-project",
+            "--history",
+            "linear",
+        ])
         .current_dir(std::env::temp_dir())
         .assert()
         .success();
@@ -178,7 +185,14 @@ fn init_c_flag_creates_project_in_existing_workspace() {
     let ws = make_minimal_workspace(tmp.path(), "first-project");
 
     rwv()
-        .args(["-C", &ws.to_string_lossy(), "init", "second-project"])
+        .args([
+            "-C",
+            &ws.to_string_lossy(),
+            "init",
+            "second-project",
+            "--history",
+            "linear",
+        ])
         .current_dir(std::env::temp_dir())
         .assert()
         .success();
