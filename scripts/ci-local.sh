@@ -4,7 +4,7 @@
 # and contributors running checks locally. Anything that diverges between local
 # and CI belongs here so it stays in sync.
 #
-# Usage: scripts/ci-local.sh [--tier=inner|seat|landing|release | --stages=fmt,clippy,model-build,doc,drift,windows,apple,test,test-ambient-autocrlf,no-test-pause,test-inner,kill-matrix,windows-wine,git-floor,model-check] [--test-shard=K/N]
+# Usage: scripts/ci-local.sh [--tier=fixup|inner|seat|landing|release | --stages=fmt,clippy,model-build,doc,drift,windows,apple,test,test-ambient-autocrlf,no-test-pause,test-inner,kill-matrix,windows-wine,git-floor,model-check] [--reuses=<sha>] [--test-shard=K/N]
 #
 # With no argument, runs all stages in the order above but the last four — the
 # full gate, which CI, the release gate and the pre-push hook invoke.
@@ -33,6 +33,13 @@
 # suite without the scenario and kill_matrix binaries, which are most of its
 # wall time. Its terminal line names the tier, so its log is never read as a
 # seat gate; the seat tier is what a seat reports before landing.
+#
+# --tier=fixup runs fmt, clippy, model-build, doc and drift and no suite: it is
+# for a commit whose diff against its parent changes only lint, formatting or
+# comments, or is clippy's own --fix output, where the parent passed a seat
+# tier. --reuses=<sha> names that parent and the terminal line repeats it. Reuse
+# of the parent's suite result is the caller's judgement; the landing tier's
+# whole-suite run is what catches a wrong one.
 #
 # --tier=seat runs the default stages a change is most likely to redden and
 # the ones whose output it must commit, for iterating on that change in its
@@ -180,7 +187,8 @@ ALL_STAGES=(fmt clippy model-build doc drift windows apple test test-ambient-aut
 OPT_IN_STAGES=(test-inner kill-matrix windows-wine git-floor model-check)
 KNOWN_STAGES=("${ALL_STAGES[@]}" "${OPT_IN_STAGES[@]}")
 SEAT_STAGES=(fmt clippy model-build doc drift test no-test-pause)
-TIERS=(inner seat landing release)
+TIERS=(fixup inner seat landing release)
+FIXUP_STAGES=(fmt clippy model-build doc drift)
 INNER_STAGES=(fmt clippy model-build doc drift test-inner)
 INNER_EXCLUDED_BINARIES=(scenario kill_matrix)
 
@@ -206,7 +214,8 @@ done
 RELEASE_STAGES=("${ALL_STAGES[@]}" kill-matrix git-floor model-check)
 
 usage() {
-    printf 'Usage: %s [--tier=%s | --stages=%s] [--test-shard=K/N]\n' "$0" "$(IFS='|'; echo "${TIERS[*]}")" "$(join_by_comma "${ALL_STAGES[@]}")" >&2
+    printf 'Usage: %s [--tier=%s | --stages=%s] [--reuses=<sha>] [--test-shard=K/N]\n' "$0" "$(IFS='|'; echo "${TIERS[*]}")" "$(join_by_comma "${ALL_STAGES[@]}")" >&2
+    printf '  fixup: %s (reuses the parent'"'"'s suite result: --reuses=<sha>)\n' "$(join_by_comma "${FIXUP_STAGES[@]}")" >&2
     printf '  inner: %s\n' "$(join_by_comma "${INNER_STAGES[@]}")" >&2
     printf '  seat: %s\n' "$(join_by_comma "${SEAT_STAGES[@]}")" >&2
     printf '  landing: %s\n' "$(join_by_comma "${LANDING_STAGES[@]}")" >&2
@@ -217,10 +226,15 @@ usage() {
 tier=""
 selector=""
 test_shard=""
+reuses=""
 stages_csv="$(join_by_comma "${ALL_STAGES[@]}")"
 for arg in "$@"; do
     case "$arg" in
         --tier=* | --stages=*) ;;
+        --reuses=*)
+            reuses="${arg#--reuses=}"
+            continue
+            ;;
         --test-shard=*)
             test_shard="${arg#--test-shard=}"
             "$(dirname "$0")/test-shard.sh" --check "$test_shard" || exit 1
@@ -239,6 +253,7 @@ for arg in "$@"; do
     fi
     selector="$arg"
     case "$arg" in
+        --tier=fixup) tier=fixup stages_csv="$(join_by_comma "${FIXUP_STAGES[@]}")" ;;
         --tier=inner) tier=inner stages_csv="$(join_by_comma "${INNER_STAGES[@]}")" ;;
         --tier=seat) tier=seat stages_csv="$(join_by_comma "${SEAT_STAGES[@]}")" ;;
         --tier=landing) tier=landing stages_csv="$(join_by_comma "${LANDING_STAGES[@]}")" ;;
@@ -250,6 +265,23 @@ for arg in "$@"; do
         --stages=*) stages_csv="${arg#--stages=}" ;;
     esac
 done
+
+reused_sha=""
+if [ "$tier" = fixup ]; then
+    if [ -z "$reuses" ]; then
+        printf -- '--tier=fixup reuses the suite result of the parent commit and names it: --reuses=<sha>\n' >&2
+        usage
+        exit 1
+    fi
+    reused_sha="$(git rev-parse --verify --quiet "$reuses^{commit}")" || {
+        printf -- '--reuses=%s is not a commit here\n' "$reuses" >&2
+        exit 1
+    }
+elif [ -n "$reuses" ]; then
+    printf -- '--reuses is for --tier=fixup only\n' >&2
+    usage
+    exit 1
+fi
 
 SUITE_STAGES=(test test-ambient-autocrlf)
 if [ -n "$test_shard" ] && [ -z "$selector" ] && [ "${test_shard%/*}" != 1 ]; then
@@ -711,5 +743,5 @@ done
 if [ -z "$test_shard" ] && [ "${ran_stages[*]}" = "${ALL_STAGES[*]}" ]; then
     printf '\nAll checks passed.\n'
 else
-    printf '\nAll checks passed (%s%sstages: %s).\n' "${tier:+tier: $tier; }" "${test_shard:+test-shard: $test_shard; }" "$(join_by_comma "${ran_stages[@]}")"
+    printf '\nAll checks passed (%s%s%sstages: %s).\n' "${tier:+tier: $tier; }" "${reused_sha:+the suite result of $reused_sha is reused, not rerun; }" "${test_shard:+test-shard: $test_shard; }" "$(join_by_comma "${ran_stages[@]}")"
 fi

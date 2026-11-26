@@ -1544,7 +1544,7 @@ fn unknown_tier_is_refused_naming_the_valid_tiers() {
         let tier = arg.trim_start_matches("--tier=");
         assert!(
             stderr_of(&out).contains(&format!(
-                "unknown tier: {tier} (valid: inner,seat,landing,release)"
+                "unknown tier: {tier} (valid: fixup,inner,seat,landing,release)"
             )),
             "{}",
             stderr_of(&out)
@@ -1582,7 +1582,7 @@ fn tier_and_stages_together_are_refused_naming_both() {
         );
         assert!(
             stderr.contains("Usage: ")
-                && stderr.contains("--tier=inner|seat|landing|release | --stages="),
+                && stderr.contains("--tier=fixup|inner|seat|landing|release | --stages="),
             "{stderr}"
         );
         assert!(
@@ -2502,6 +2502,46 @@ fn every_binary_the_inner_tier_leaves_out_is_a_test_binary() {
                 .join("main.rs")
                 .is_file(),
             "{name} is not a test binary"
+        );
+    }
+}
+
+/// `--tier=fixup` runs the lint and drift stages and no suite, names the
+/// parent whose suite result it stands on, and refuses to run without one.
+#[test]
+fn the_fixup_tier_runs_the_lint_stages_alone_and_names_the_parent_it_reuses() {
+    let fixture = fixture_repo();
+    let parent = common::git_in(fixture.path(), &["rev-parse", "HEAD"]);
+    let stub = stub_bin_dir();
+    let out = run_ci_local(
+        fixture.path(),
+        stub.path(),
+        &["--tier=fixup", &format!("--reuses={parent}")],
+        &[],
+    );
+    assert!(out.status.success(), "{}", stderr_of(&out));
+    let stdout = stdout_of(&out);
+    assert!(!stdout.contains("STUB_CARGO: test"), "{stdout}");
+    assert_eq!(
+        stdout.trim_end().lines().last().unwrap_or(""),
+        format!(
+            "All checks passed (tier: fixup; the suite result of {parent} is reused, not rerun; \
+             stages: fmt,clippy,model-build,doc,drift)."
+        ),
+        "{stdout}"
+    );
+
+    for args in [
+        vec!["--tier=fixup"],
+        vec!["--tier=seat", "--reuses=HEAD"],
+        vec!["--tier=fixup", "--reuses=no-such-commit"],
+    ] {
+        let out = run_ci_local(fixture.path(), stub.path(), &args, &[]);
+        assert!(!out.status.success(), "{args:?} should be refused");
+        assert!(
+            !stdout_of(&out).contains("STUB_CARGO:"),
+            "{args:?}: {}",
+            stdout_of(&out)
         );
     }
 }
