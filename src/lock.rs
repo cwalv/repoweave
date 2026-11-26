@@ -469,11 +469,8 @@ pub fn lock(
     crate::diagnosis::settle_project_drift(&project, &project_dir)?;
     if commit.is_some() {
         let vcs = crate::vcs::project_vcs();
-        let seen = crate::vcs::finish_keyless_in(
-            vcs.as_ref(),
-            &project_dir,
-            crate::vcs::Operation::Commit,
-        )?;
+        let seen =
+            crate::vcs::finish_own_in(vcs.as_ref(), &project_dir, crate::vcs::Operation::Commit)?;
         crate::vcs::refuse_interrupted(&project_dir, seen)?;
     }
     let relocking = Relocking {

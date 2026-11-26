@@ -200,9 +200,11 @@ pub fn finish_keyless(
     checkout.view()
 }
 
-/// [`finish_keyless`] in the checkout at `dir` where no operation is in
-/// flight there: the checkout as it stands after.
-pub fn finish_keyless_in(
+/// Finish the write a kill cut short in the checkout at `dir` that this
+/// call's own place finishes: inside an operation, that operation's keyed
+/// write ([`finish_interrupted`]); outside one, the keyless write of
+/// `writing`'s row ([`finish_keyless`]). The checkout as it stands after.
+pub fn finish_own_in(
     vcs: &dyn Vcs,
     dir: &Path,
     writing: Operation,
@@ -210,7 +212,7 @@ pub fn finish_keyless_in(
     let checkout = vcs.open(dir)?;
     let seen = checkout.view()?;
     match op_key_for(dir) {
-        Some(_) => Ok(seen),
+        Some(key) => finish_interrupted(&checkout, seen, Some(&key)),
         None => finish_keyless(&checkout, seen, writing),
     }
 }
