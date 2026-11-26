@@ -73,7 +73,7 @@ const ALLOWLIST: &[Allowed] = &[
         count: 2,
         justification: "Both build the project repo's own path — not a manifest \
              member, and carrying no registry segment for `placement` to derive from. \
-             The branch-discipline scope names a checkout's location through \
+             A checkout's location is named through \
              `RepoPath::below`.",
     },
     Allowed {

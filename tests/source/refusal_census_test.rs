@@ -148,3 +148,31 @@ fn every_anyhow_constructor_spelling_is_a_bare_site() {
         assert!(!bare_constructor_on(not_minted), "{not_minted}");
     }
 }
+
+/// Refusals that decline on purpose and name no token are owed one, and the
+/// debt does not grow: a new declining site mints a token, or this number
+/// rises in the change that adds it.
+const OWED_SITES_CEILING: u32 = 32;
+
+#[test]
+fn the_owed_untokened_sites_do_not_outgrow_their_ceiling() {
+    let census =
+        std::fs::read_to_string(member().join("docs/internals/refusal-census.tsv")).unwrap();
+    let owed: u32 = census
+        .lines()
+        .filter_map(|line| {
+            let mut columns = line.split('\t');
+            let (_file, class, _instrument, sites) = (
+                columns.next()?,
+                columns.next()?,
+                columns.next()?,
+                columns.next()?,
+            );
+            (class == "(untokened:owed)").then(|| sites.parse::<u32>().unwrap())
+        })
+        .sum();
+    assert!(
+        owed <= OWED_SITES_CEILING,
+        "{owed} declining sites carry no refusal token; the ceiling is {OWED_SITES_CEILING}"
+    );
+}

@@ -155,7 +155,7 @@ abort attributes no tip to the operation (`Vcs::keep_in_slot`).
 
 ## Branch discipline in the doctor
 
-`rwv doctor`'s branch-discipline findings are judgments of the refs by this
+`rwv doctor`'s branch findings are judgments of the refs by this
 page's rules and are documented under their own kinds in
 `docs/reference/doctor-findings.md`; the kind is the key, not a section number
 here.

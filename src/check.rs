@@ -1,4 +1,4 @@
-//! Convention checks: orphaned clones, dangling refs, pins that disagree with their checkouts, index drift, working-tree drift, etc.
+//! Convention checks: orphaned clones, dangling refs, pins that disagree with their checkouts, record drift, working-tree drift, etc.
 //!
 //! `rwv doctor` builds a workspace-wide inventory from all projects, then runs
 //! a series of checks. Integration check hooks are run separately.
@@ -8139,7 +8139,7 @@ impl CheckViolation {
         ) {
             return None;
         }
-        // safe_to_fix defaults to true; live-class branch-discipline
+        // safe_to_fix defaults to true; live-class
         // findings override to false so `doctor --fix` leaves them alone.
         let mut safe_to_fix = true;
         let severity = v.severity();
