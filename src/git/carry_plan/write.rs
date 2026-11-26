@@ -789,6 +789,9 @@ fn standing_stopped_carry_conflict(
 /// names was pruned before the ref anchored it, the ref then dropped.
 fn keep_backup(checkout: &Path, planned: &super::Planned) -> Result<Option<String>, VcsError> {
     let plan = &planned.plan;
+    if let Some(name) = kept_already(checkout, planned)? {
+        return Ok(Some(name));
+    }
     let (backup, kept) = crate::git::whole_state::keep_whole_state(
         checkout,
         &branch_source(&plan.branch),
@@ -822,6 +825,44 @@ fn keep_backup(checkout: &Path, planned: &super::Planned) -> Result<Option<Strin
         }
     }
     Ok(Some(backup.name.as_str().to_owned()))
+}
+
+/// The carry backup a run cut short before its marker already kept of this
+/// same plan and whole state.
+fn kept_already(checkout: &Path, planned: &super::Planned) -> Result<Option<String>, VcsError> {
+    let prefix = format!(
+        "{}/{}/",
+        crate::git::RwvRef::Backup.namespace(),
+        planned.plan.branch
+    );
+    let listed = run(
+        checkout,
+        &["for-each-ref", "--format=%(refname) %(objectname)", &prefix],
+        &[],
+        None,
+    )?;
+    for line in listed.lines() {
+        let Some((refname, tip)) = line.split_once(' ') else {
+            continue;
+        };
+        let name = &refname[crate::git::RwvRef::Backup.namespace().len() + 1..];
+        if crate::git::backup::mark_of_name(&crate::vcs::BackupName::new(name))
+            != Some(BackupMark::Carry)
+        {
+            continue;
+        }
+        let held = crate::git::whole_state::read(checkout, &commit(tip)?)?;
+        let whole = &planned.whole;
+        if held.plan.as_ref() == Some(&planned.plan.id)
+            && held.files_at.as_ref() == Some(&planned.plan.from)
+            && held.working == whole.working
+            && held.next_commit == whole.next_commit
+            && held.intent_to_add == whole.intent_to_add
+        {
+            return Ok(Some(name.to_owned()));
+        }
+    }
+    Ok(None)
 }
 
 fn branch_source(branch: &str) -> BackupSource {
@@ -2016,6 +2057,52 @@ mod tests {
         );
         assert_eq!(fx.head(), "refs/heads/B");
         assert_eq!(fx.read("f1"), "A\nb\nc\nd\nE\n");
+    }
+
+    fn carry_backups(fx: &Fx) -> Vec<String> {
+        list_backups(fx)
+            .into_iter()
+            .filter(|b| b.contains("/carry-"))
+            .collect()
+    }
+
+    #[test]
+    fn a_rerun_over_the_same_state_keeps_the_backup_its_killed_run_kept() {
+        let fx = fixture();
+        fx.move_branch("f1", Some("A\nb\nc\nd\ne\n"));
+        fx.write("f1", "a\nb\nc\nd\nE\n");
+        fx.write("untracked", "u\n");
+        let mut frame = TestFrame {
+            kill_at: Some("planned"),
+            ..TestFrame::default()
+        };
+        assert!(carry(&mut frame, &fx.c, fx.start()).is_err());
+        assert_eq!(carry_backups(&fx).len(), 1);
+
+        let mut again = TestFrame::default();
+        assert!(matches!(
+            carry(&mut again, &fx.c, fx.start()).unwrap(),
+            Ended::Done(_)
+        ));
+        assert_eq!(carry_backups(&fx).len(), 1, "{:?}", carry_backups(&fx));
+    }
+
+    #[test]
+    fn a_rerun_over_a_changed_untracked_file_keeps_a_backup_of_its_own() {
+        let fx = fixture();
+        fx.move_branch("f1", Some("A\nb\nc\nd\ne\n"));
+        fx.write("f1", "a\nb\nc\nd\nE\n");
+        fx.write("untracked", "u\n");
+        let mut frame = TestFrame {
+            kill_at: Some("planned"),
+            ..TestFrame::default()
+        };
+        assert!(carry(&mut frame, &fx.c, fx.start()).is_err());
+        fx.write("untracked", "changed since\n");
+
+        let mut again = TestFrame::default();
+        carry(&mut again, &fx.c, fx.start()).unwrap();
+        assert_eq!(carry_backups(&fx).len(), 2, "{:?}", carry_backups(&fx));
     }
 
     #[test]

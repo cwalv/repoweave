@@ -208,7 +208,27 @@ pub(super) fn plan(
     let scratch = Scratch::take(checkout)?;
     let private = Private::new(checkout, &scratch)?;
     let snapshots = private.snapshots()?;
-    let identity = identity(checkout)?;
+    // Dated by the tip, not the clock, so the same edits over the same move
+    // plan the same commits: a rerun finds the backup it already kept.
+    let when = format!(
+        "@{} +0000",
+        run(
+            checkout,
+            &["log", "-1", "--format=%ct", onto.as_str()],
+            &[],
+            None
+        )?
+        .trim()
+    );
+    let identity: Vec<(&str, &str)> = identity(checkout)?
+        .iter()
+        .copied()
+        .chain([
+            ("GIT_AUTHOR_DATE", when.as_str()),
+            ("GIT_COMMITTER_DATE", when.as_str()),
+        ])
+        .collect();
+    let identity = identity.as_slice();
     let index_snapshot = commit_tree(
         checkout,
         &snapshots.index_tree,
