@@ -138,7 +138,7 @@ mod armed {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return true,
             Err(e) => panic!("cannot open {}: {e:#}", driver.display()),
         };
-        match file.try_lock_shared() {
+        match crate::liveness::LockedFile::new(file).try_shared() {
             Ok(()) => true,
             Err(std::fs::TryLockError::WouldBlock) => false,
             Err(std::fs::TryLockError::Error(e)) => {

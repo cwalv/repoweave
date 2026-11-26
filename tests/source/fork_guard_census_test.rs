@@ -103,3 +103,91 @@ fn the_git_command_builder_starts_every_child_through_the_fork_guard() {
         "git_command hands its starts to the fork guard"
     );
 }
+
+/// The files of modules declared only for tests (`#[cfg(test)]` before a
+/// `mod name;`), relative to `src/`, which the line scan reads as
+/// production since the gate sits in the declaring file.
+fn test_module_files() -> Vec<String> {
+    let src = common::src_scan::src_dir();
+    let mut out = Vec::new();
+    let mut stack = vec![src.clone()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            if path.extension().is_none_or(|e| e != "rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            let lines: Vec<&str> = text.lines().map(str::trim).collect();
+            for pair in lines.windows(2) {
+                if !pair[0].starts_with("#[cfg(test)]") {
+                    continue;
+                }
+                let Some(name) = ["mod ", "pub(crate) mod ", "pub(super) mod ", "pub mod "]
+                    .iter()
+                    .find_map(|p| pair[1].strip_prefix(p))
+                    .and_then(|rest| rest.strip_suffix(';'))
+                else {
+                    continue;
+                };
+                let stem = path.file_stem().unwrap().to_string_lossy();
+                let base = match stem.as_ref() {
+                    "lib" | "main" | "mod" => path.parent().unwrap().to_path_buf(),
+                    _ => path.parent().unwrap().join(stem.as_ref()),
+                };
+                for candidate in [
+                    base.join(format!("{name}.rs")),
+                    base.join(name).join("mod.rs"),
+                ] {
+                    if let Ok(rel) = candidate.strip_prefix(&src) {
+                        out.push(rel.to_string_lossy().replace('\\', "/"));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// A lock on a file is taken only through `liveness::LockedFile`, which lets
+/// it go through the fork guard.
+#[test]
+fn every_file_lock_rwv_takes_is_taken_in_liveness() {
+    const LOCKS: &[&str] = &[
+        ".try_lock()",
+        ".try_lock_shared()",
+        ".lock_shared()",
+        "LockFileEx",
+        "LockFile(",
+        "flock",
+        "fs2::",
+    ];
+    let tests_only = test_module_files();
+    let mut elsewhere = Vec::new();
+    let mut in_liveness = 0;
+    for line in production_lines()
+        .into_iter()
+        .filter(|l| !l.file.starts_with("bin/") && !tests_only.contains(&l.file))
+    {
+        if !LOCKS.iter().any(|lock| line.text.contains(lock)) {
+            continue;
+        }
+        match line.file.as_str() {
+            "liveness.rs" => in_liveness += 1,
+            _ => elsewhere.push(format!("{}: {}", line.site(), line.text.trim())),
+        }
+    }
+    assert!(
+        in_liveness >= 2,
+        "liveness takes no lock; the scan has stopped reaching it"
+    );
+    assert!(
+        elsewhere.is_empty(),
+        "file locks taken outside liveness::LockedFile:\n{}",
+        elsewhere.join("\n")
+    );
+}

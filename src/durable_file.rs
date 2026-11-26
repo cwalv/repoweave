@@ -105,7 +105,7 @@ pub(crate) fn held_advice(path: &Path) -> &'static str {
 pub(crate) struct ClaimFile {
     path: PathBuf,
     released: bool,
-    _lock: Option<std::fs::File>,
+    _lock: Option<crate::liveness::LockedFile>,
 }
 
 /// Take the claim at `path`, waiting up to [`CLAIM_WAIT`] for a live peer's to
@@ -125,33 +125,38 @@ pub(crate) fn claim(path: &Path) -> Result<ClaimFile, ClaimError> {
             }
         };
         match std::fs::OpenOptions::new().write(true).open(path) {
-            Ok(file) => match crate::liveness::try_hold(&file, path) {
-                crate::liveness::Hold::Taken if crate::liveness::is_current(&file, path) => {
-                    if !created {
-                        let _ = rewrite_holder(&file, &holder);
+            Ok(file) => {
+                let file = crate::liveness::LockedFile::new(file);
+                match crate::liveness::try_hold(&file, path) {
+                    crate::liveness::Hold::Taken
+                        if crate::liveness::is_current(file.file(), path) =>
+                    {
+                        if !created {
+                            let _ = rewrite_holder(file.file(), &holder);
+                        }
+                        return Ok(ClaimFile {
+                            path: path.to_path_buf(),
+                            released: false,
+                            _lock: Some(file),
+                        });
                     }
-                    return Ok(ClaimFile {
-                        path: path.to_path_buf(),
-                        released: false,
-                        _lock: Some(file),
-                    });
+                    crate::liveness::Hold::Unavailable if created => {
+                        return Ok(ClaimFile {
+                            path: path.to_path_buf(),
+                            released: false,
+                            _lock: None,
+                        });
+                    }
+                    crate::liveness::Hold::Unavailable
+                        if std::fs::read_to_string(path)
+                            .is_ok_and(|body| crate::liveness::holder_is_gone(&body)) =>
+                    {
+                        let _ = std::fs::remove_file(path);
+                        continue;
+                    }
+                    _ => {}
                 }
-                crate::liveness::Hold::Unavailable if created => {
-                    return Ok(ClaimFile {
-                        path: path.to_path_buf(),
-                        released: false,
-                        _lock: None,
-                    });
-                }
-                crate::liveness::Hold::Unavailable
-                    if std::fs::read_to_string(path)
-                        .is_ok_and(|body| crate::liveness::holder_is_gone(&body)) =>
-                {
-                    let _ = std::fs::remove_file(path);
-                    continue;
-                }
-                _ => {}
-            },
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             Err(e) if held_open(&e) => {
                 if std::time::Instant::now() >= deadline {
@@ -390,7 +395,7 @@ struct Publisher {
     link: fn(&Path, &Path) -> std::io::Result<()>,
     rename_no_replace: fn(&Path, &Path) -> std::io::Result<()>,
     /// The non-blocking lock a unix writer takes on its temp.
-    lock: fn(&std::fs::File) -> std::io::Result<()>,
+    lock: fn(&crate::liveness::LockedFile) -> std::io::Result<()>,
 }
 
 enum Published {
@@ -420,7 +425,7 @@ impl Publisher {
             } else {
                 rename_no_replace
             },
-            lock: |f| f.try_lock().map_err(std::io::Error::from),
+            lock: |f| f.try_exclusive().map_err(std::io::Error::from),
         }
     }
 
@@ -767,7 +772,7 @@ fn parent_of(path: &Path) -> &Path {
 /// by its writer so no sweep takes it for abandoned.
 struct Staged {
     path: PathBuf,
-    held: Option<std::fs::File>,
+    held: Option<crate::liveness::LockedFile>,
 }
 
 impl Staged {
@@ -830,7 +835,7 @@ fn is_temp_of(name: &str, published: &str) -> bool {
 fn staged_temp(
     path: &Path,
     bytes: &[u8],
-    lock: fn(&std::fs::File) -> std::io::Result<()>,
+    lock: fn(&crate::liveness::LockedFile) -> std::io::Result<()>,
 ) -> std::io::Result<Staged> {
     let file_name = path
         .file_name()
@@ -850,8 +855,16 @@ fn staged_temp(
     }
 }
 
-fn stage_into(mut f: std::fs::File, tmp_path: &Path, bytes: &[u8]) -> std::io::Result<Staged> {
-    match f.write_all(bytes).and_then(|()| f.sync_all()) {
+fn stage_into(
+    mut f: crate::liveness::LockedFile,
+    tmp_path: &Path,
+    bytes: &[u8],
+) -> std::io::Result<Staged> {
+    match f
+        .file_mut()
+        .write_all(bytes)
+        .and_then(|()| f.file().sync_all())
+    {
         Ok(()) => Ok(Staged {
             path: tmp_path.to_path_buf(),
             held: Some(f),
@@ -871,12 +884,14 @@ fn stage_into(mut f: std::fs::File, tmp_path: &Path, bytes: &[u8]) -> std::io::R
 #[cfg(unix)]
 fn open_held(
     tmp: &Path,
-    lock: fn(&std::fs::File) -> std::io::Result<()>,
-) -> std::io::Result<std::fs::File> {
-    let f = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(tmp)?;
+    lock: fn(&crate::liveness::LockedFile) -> std::io::Result<()>,
+) -> std::io::Result<crate::liveness::LockedFile> {
+    let f = crate::liveness::LockedFile::new(
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(tmp)?,
+    );
     crate::test_pause::point("durable-file-created");
     let _ = lock(&f);
     Ok(f)
@@ -887,8 +902,8 @@ fn open_held(
 #[cfg(windows)]
 fn open_held(
     tmp: &Path,
-    _lock: fn(&std::fs::File) -> std::io::Result<()>,
-) -> std::io::Result<std::fs::File> {
+    _lock: fn(&crate::liveness::LockedFile) -> std::io::Result<()>,
+) -> std::io::Result<crate::liveness::LockedFile> {
     use std::os::windows::fs::OpenOptionsExt;
     const FILE_SHARE_READ: u32 = 0x1;
     const FILE_SHARE_WRITE: u32 = 0x2;
@@ -898,7 +913,7 @@ fn open_held(
         .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
         .open(tmp)?;
     crate::test_pause::point("durable-file-created");
-    Ok(f)
+    Ok(crate::liveness::LockedFile::new(f))
 }
 
 /// Remove each temp beside `path` for a file whose name begins with its own
@@ -1104,11 +1119,39 @@ mod tests {
         assert_eq!(leftover_temps(tmp.path()), Vec::<String>::new());
     }
 
+    /// A claim let go while a child another thread forked sits between its
+    /// fork and its exec is let go only once the child has executed, so the
+    /// next claimant never finds it held after the release returns.
+    #[cfg(unix)]
+    #[test]
+    fn a_claim_let_go_while_a_child_is_between_fork_and_exec_waits_for_its_exec() {
+        if !crate::fork_guard::alone(
+            "durable_file::tests::a_claim_let_go_while_a_child_is_between_fork_and_exec_waits_for_its_exec",
+        ) {
+            return;
+        }
+        let tmp = crate::tempdir().unwrap();
+        let path = tmp.path().join("claim");
+        let held = claim(&path).unwrap();
+        let probe = crate::liveness::LockedFile::new(
+            std::fs::OpenOptions::new().write(true).open(&path).unwrap(),
+        );
+        let after_the_release =
+            crate::fork_guard::beside_a_child_between_fork_and_exec(move || {
+                drop(held);
+                crate::liveness::try_hold(&probe, &path)
+            });
+        assert!(
+            matches!(after_the_release, crate::liveness::Hold::Taken),
+            "the claim read held after it was let go"
+        );
+    }
+
     /// Each way a writer's lock on its temp can fail: taken first by a sweep,
     /// NFS's failed lock protocol, macOS's and Linux's "not supported", an
     /// interrupted call. None of them may fail or stall a publish.
     #[cfg(unix)]
-    const LOCK_FAILURES: [fn(&std::fs::File) -> std::io::Result<()>; 5] = [
+    const LOCK_FAILURES: [fn(&crate::liveness::LockedFile) -> std::io::Result<()>; 5] = [
         |_| Err(std::io::Error::from_raw_os_error(nix::libc::EWOULDBLOCK)),
         |_| Err(std::io::Error::from_raw_os_error(nix::libc::ENOLCK)),
         |_| Err(std::io::Error::from_raw_os_error(nix::libc::ENOTSUP)),

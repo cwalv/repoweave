@@ -17,7 +17,6 @@ use crate::vcs::{
     RecordKey, RecoverHow, Refusal, StepFailed, VcsError, Why,
 };
 use serde::{Deserialize, Serialize};
-use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 use std::time::{Duration, Instant, SystemTime};
@@ -187,8 +186,7 @@ fn hold_at(private_dir: &Path) -> crate::state_file::StatePath {
 /// of this wait's own handle a child takes makes no reader busy.
 #[cfg(test)]
 pub(super) fn wait_released(private_dir: &Path) {
-    let file = hold_at(private_dir).open_to_hold().unwrap();
-    file.lock_shared().unwrap();
+    liveness::LockedFile::new(hold_at(private_dir).open_to_hold().unwrap()).shared();
 }
 
 fn io(ctx: impl Into<String>, source: std::io::Error) -> VcsError {
@@ -243,17 +241,10 @@ fn refused(dir: &Path, why: Why) -> VcsError {
 /// A checkout's hold, kept exclusive for as long as this value lives.
 #[derive(Debug)]
 pub(super) struct CheckoutHold {
-    file: Option<File>,
+    _file: liveness::LockedFile,
     /// The filesystem keeps no advisory locks, so exclusion rests on the
     /// marker naming a live holder.
     by_body: bool,
-}
-
-impl Drop for CheckoutHold {
-    fn drop(&mut self) {
-        let file = self.file.take();
-        crate::fork_guard::release(|| drop(file));
-    }
 }
 
 impl CheckoutHold {
@@ -261,15 +252,16 @@ impl CheckoutHold {
     /// refusing `Busy`.
     pub(super) fn take(dir: &Path, private_dir: &Path) -> Result<Self, VcsError> {
         let at = hold_at(private_dir);
-        let file = at
-            .open_to_hold()
-            .map_err(|e| io(format!("failed to open {at}"), e))?;
+        let file = liveness::LockedFile::new(
+            at.open_to_hold()
+                .map_err(|e| io(format!("failed to open {at}"), e))?,
+        );
         let deadline = Instant::now() + crate::durable_file::CLAIM_WAIT;
         loop {
             let busy = match liveness::try_hold(&file, private_dir) {
                 liveness::Hold::Taken => {
                     return Ok(Self {
-                        file: Some(file),
+                        _file: file,
                         by_body: false,
                     })
                 }
@@ -284,7 +276,7 @@ impl CheckoutHold {
                     }),
                     _ => {
                         return Ok(Self {
-                            file: Some(file),
+                            _file: file,
                             by_body: true,
                         })
                     }
@@ -336,7 +328,7 @@ pub(super) fn observe(private_dir: &Path) -> (Option<Interrupted>, Option<Busy>)
     let mut by_body = false;
     let live = match at.open_existing() {
         Err(_) => false,
-        Ok(file) => match try_hold_shared(&file, private_dir) {
+        Ok(file) => match try_hold_shared(&liveness::LockedFile::new(file), private_dir) {
             liveness::Hold::Busy => true,
             liveness::Hold::Taken => false,
             liveness::Hold::Unavailable => {
@@ -376,7 +368,7 @@ pub(super) fn observe(private_dir: &Path) -> (Option<Interrupted>, Option<Busy>)
     (Some(marker.interrupted()), None)
 }
 
-fn try_hold_shared(file: &File, path: &Path) -> liveness::Hold {
+fn try_hold_shared(file: &liveness::LockedFile, path: &Path) -> liveness::Hold {
     liveness::try_hold_shared(file, path)
 }
 
@@ -859,60 +851,22 @@ mod tests {
     /// A hold let go while a child another thread forked sits between its
     /// fork and its exec is let go only once the child has executed, so no
     /// reader ever reads it busy after the drop returns.
-    #[cfg(unix)]
     #[test]
     fn a_hold_let_go_while_a_child_is_between_fork_and_exec_waits_for_its_exec() {
-        use std::io::{Read, Write};
-        use std::os::fd::AsRawFd;
-        use std::os::unix::process::CommandExt;
-        use std::sync::atomic::Ordering;
+        if !crate::fork_guard::alone(
+            "git::bracket::tests::a_hold_let_go_while_a_child_is_between_fork_and_exec_waits_for_its_exec",
+        ) {
+            return;
+        }
         let dir = crate::tempdir().unwrap();
         let private = dir.path().to_path_buf();
-        let (mut forked_read, forked_write) = std::io::pipe().unwrap();
-        let (go_read, mut go_write) = std::io::pipe().unwrap();
         let hold = super::CheckoutHold::take(&private, &private).unwrap();
-        let (forked_fd, go_fd) = (forked_write.as_raw_fd(), go_read.as_raw_fd());
-        let mut command = std::process::Command::new("true");
-        // SAFETY: the hook calls only write and read, both async-signal-safe.
-        unsafe {
-            command.pre_exec(move || {
-                let mut byte = [0u8; 1];
-                nix::libc::write(forked_fd, b"f".as_ptr().cast(), 1);
-                nix::libc::read(go_fd, byte.as_mut_ptr().cast(), 1);
-                Ok(())
-            });
-        }
-        let started = std::thread::spawn(move || {
-            crate::fork_guard::spawn(&mut command)
-                .unwrap()
-                .wait()
-                .unwrap()
-        });
-        let mut byte = [0u8; 1];
-        forked_read.read_exact(&mut byte).unwrap();
-        crate::fork_guard::WAITING.store(false, Ordering::SeqCst);
-        let (told, read) = std::sync::mpsc::channel();
-        let probe_at = private.clone();
-        let letting_go = std::thread::spawn(move || {
+        let after_the_drop = crate::fork_guard::beside_a_child_between_fork_and_exec(move || {
             drop(hold);
-            let probe = super::hold_at(&probe_at).open_to_hold().unwrap();
-            told.send(crate::liveness::try_hold_shared(&probe, &probe_at))
-                .unwrap();
+            let probe =
+                crate::liveness::LockedFile::new(super::hold_at(&private).open_to_hold().unwrap());
+            crate::liveness::try_hold_shared(&probe, &private)
         });
-        let after_the_drop = loop {
-            if let Ok(hold) = read.try_recv() {
-                break hold;
-            }
-            if crate::fork_guard::WAITING.load(Ordering::SeqCst) {
-                go_write.write_all(b"g").unwrap();
-                break read.recv().unwrap();
-            }
-            std::thread::yield_now();
-        };
-        go_write.write_all(b"g").ok();
-        letting_go.join().unwrap();
-        assert!(started.join().unwrap().success());
-        drop((forked_write, go_read));
         assert!(
             matches!(after_the_drop, crate::liveness::Hold::Taken),
             "the hold read busy after it was let go"

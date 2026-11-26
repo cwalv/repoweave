@@ -15,7 +15,7 @@ const PREFIX: &str = "rwv-scratch-";
 pub(super) struct Scratch {
     dir: PathBuf,
     stem: String,
-    _owner: std::fs::File,
+    _owner: liveness::LockedFile,
 }
 
 impl Scratch {
@@ -83,20 +83,25 @@ fn is_owner_name(name: &str) -> bool {
 /// Create `owner` and lock it. A sweep that found the file between its
 /// creation and the lock may have removed it, so the lock counts only on the
 /// file still standing.
-fn hold_owner(owner: &Path) -> std::io::Result<std::fs::File> {
+fn hold_owner(owner: &Path) -> std::io::Result<liveness::LockedFile> {
     hold_owner_within(owner, crate::durable_file::CLAIM_WAIT)
 }
 
-fn hold_owner_within(owner: &Path, wait: std::time::Duration) -> std::io::Result<std::fs::File> {
+fn hold_owner_within(
+    owner: &Path,
+    wait: std::time::Duration,
+) -> std::io::Result<liveness::LockedFile> {
     let deadline = std::time::Instant::now() + wait;
     loop {
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(owner)?;
+        let mut file = liveness::LockedFile::new(
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .open(owner)?,
+        );
         match liveness::try_hold(&file, owner) {
-            Hold::Taken if !liveness::is_current(&file, owner) => {
+            Hold::Taken if !liveness::is_current(file.file(), owner) => {
                 if std::time::Instant::now() >= deadline {
                     return Err(std::io::Error::other(format!(
                         "{} was replaced under its lock at every attempt for {}s",
@@ -116,7 +121,7 @@ fn hold_owner_within(owner: &Path, wait: std::time::Duration) -> std::io::Result
                 std::thread::sleep(crate::durable_file::CLAIM_POLL)
             }
             Hold::Taken | Hold::Unavailable => {
-                std::io::Write::write_all(&mut file, liveness::holder_body().as_bytes())?;
+                std::io::Write::write_all(file.file_mut(), liveness::holder_body().as_bytes())?;
                 return Ok(file);
             }
         }
@@ -238,10 +243,12 @@ mod tests {
         let git_dir = tmp.path().join(".git");
         let (dead_owner, dead_checkout) = plant(&git_dir, 4_000_001);
         let (live_owner, live_checkout) = plant(&git_dir, 4_000_002);
-        let live = std::fs::OpenOptions::new()
-            .write(true)
-            .open(&live_owner)
-            .unwrap();
+        let live = liveness::LockedFile::new(
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(&live_owner)
+                .unwrap(),
+        );
         assert!(matches!(
             liveness::try_hold(&live, &live_owner),
             Hold::Taken
@@ -280,10 +287,12 @@ mod tests {
         let tmp = repo();
         let owner = tmp.path().join(".git").join(format!("{PREFIX}4000003-0"));
         std::fs::write(&owner, "").unwrap();
-        let held = std::fs::OpenOptions::new()
-            .write(true)
-            .open(&owner)
-            .unwrap();
+        let held = liveness::LockedFile::new(
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(&owner)
+                .unwrap(),
+        );
         assert!(matches!(liveness::try_hold(&held, &owner), Hold::Taken));
         let e = hold_owner_within(&owner, std::time::Duration::from_millis(50)).unwrap_err();
         assert!(e.to_string().contains("stayed locked"), "{e}");

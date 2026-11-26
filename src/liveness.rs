@@ -22,11 +22,59 @@ pub(crate) enum Hold {
     Unavailable,
 }
 
-pub(crate) fn try_hold(file: &File, at: &Path) -> Hold {
+/// A file that may hold a lock on its open description. A child this
+/// process forks shares that description until it executes, so the file is
+/// let go only where no child is between its fork and its exec: every lock
+/// rwv takes on a file is taken through this type.
+#[derive(Debug)]
+pub(crate) struct LockedFile(Option<File>);
+
+impl LockedFile {
+    pub(crate) fn new(file: File) -> LockedFile {
+        LockedFile(Some(file))
+    }
+
+    pub(crate) fn file(&self) -> &File {
+        self.0
+            .as_ref()
+            .expect("a locked file is let go only when dropped")
+    }
+
+    pub(crate) fn file_mut(&mut self) -> &mut File {
+        self.0
+            .as_mut()
+            .expect("a locked file is let go only when dropped")
+    }
+
+    /// Take the lock exclusively, now or not at all.
+    pub(crate) fn try_exclusive(&self) -> Result<(), std::fs::TryLockError> {
+        try_lock(self.file())
+    }
+
+    /// Take the lock shared, now or not at all.
+    pub(crate) fn try_shared(&self) -> Result<(), std::fs::TryLockError> {
+        try_lock_shared(self.file())
+    }
+
+    /// Wait for the lock, shared.
+    #[cfg(test)]
+    pub(crate) fn shared(&self) {
+        self.file().lock_shared().unwrap();
+    }
+}
+
+impl Drop for LockedFile {
+    fn drop(&mut self) {
+        let file = self.0.take();
+        crate::fork_guard::release(|| drop(file));
+    }
+}
+
+pub(crate) fn try_hold(file: &LockedFile, at: &Path) -> Hold {
     if crate::test_pause::withheld_at("advisory-lock", at) {
         return Hold::Unavailable;
     }
-    match try_lock(file) {
+    match file.try_exclusive() {
         Ok(()) => Hold::Taken,
         Err(std::fs::TryLockError::WouldBlock) => Hold::Busy,
         Err(std::fs::TryLockError::Error(_)) => Hold::Unavailable,
@@ -35,11 +83,11 @@ pub(crate) fn try_hold(file: &File, at: &Path) -> Hold {
 
 /// [`try_hold`] shared: two shared holders never make each other busy, and
 /// an exclusive holder makes a shared one busy.
-pub(crate) fn try_hold_shared(file: &File, at: &Path) -> Hold {
+pub(crate) fn try_hold_shared(file: &LockedFile, at: &Path) -> Hold {
     if crate::test_pause::withheld_at("advisory-lock", at) {
         return Hold::Unavailable;
     }
-    match try_lock_shared(file) {
+    match file.try_shared() {
         Ok(()) => Hold::Taken,
         Err(std::fs::TryLockError::WouldBlock) => Hold::Busy,
         Err(std::fs::TryLockError::Error(_)) => Hold::Unavailable,
@@ -217,7 +265,7 @@ pub(crate) fn holder_is_gone(_body: &str) -> bool {
 /// names a process on another host or no process at all. `None` wherever the
 /// lock is the evidence, and wherever a process on this host answers.
 pub(crate) fn unreachable_holder(path: &Path) -> Option<String> {
-    let file = std::fs::OpenOptions::new().write(true).open(path).ok()?;
+    let file = LockedFile::new(std::fs::OpenOptions::new().write(true).open(path).ok()?);
     if !matches!(try_hold(&file, path), Hold::Unavailable) {
         return None;
     }
@@ -242,6 +290,7 @@ pub(crate) fn with_abandoned(path: &Path, then: impl FnOnce()) {
     let Ok(file) = std::fs::OpenOptions::new().write(true).open(path) else {
         return;
     };
+    let file = LockedFile::new(file);
     let gone = match try_hold(&file, path) {
         Hold::Taken => true,
         Hold::Busy => false,
@@ -433,13 +482,8 @@ mod tests {
         with_abandoned(&path, || removed = true);
         assert!(removed);
 
-        // A child another test thread forks inherits the descriptor
-        // `with_abandoned` locked until it execs, and the lock lasts while
-        // any copy is open, so it can read as held for that instant.
-        let held = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
-        while !matches!(try_hold(&held, &path), Hold::Taken) {
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
+        let held = LockedFile::new(std::fs::OpenOptions::new().write(true).open(&path).unwrap());
+        assert!(matches!(try_hold(&held, &path), Hold::Taken));
         let mut removed = false;
         with_abandoned(&path, || removed = true);
         assert!(!removed, "a file whose lock is held is not abandoned");
