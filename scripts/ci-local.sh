@@ -4,7 +4,7 @@
 # and contributors running checks locally. Anything that diverges between local
 # and CI belongs here so it stays in sync.
 #
-# Usage: scripts/ci-local.sh [--tier=seat|landing|release | --stages=check,windows,apple,test,test-ambient-autocrlf,no-test-pause,clippy,model-build,doc,fmt,drift,kill-matrix,windows-wine,git-floor,model-check] [--test-shard=K/N]
+# Usage: scripts/ci-local.sh [--tier=inner|seat|landing|release | --stages=fmt,clippy,model-build,doc,drift,windows,apple,test,test-ambient-autocrlf,no-test-pause,test-inner,kill-matrix,windows-wine,git-floor,model-check] [--test-shard=K/N]
 #
 # With no argument, runs all stages in the order above but the last four — the
 # full gate, which CI, the release gate and the pre-push hook invoke.
@@ -28,6 +28,11 @@
 # at 8G of memory with no swap and under MODEL_CHECK_TIMEOUT_SECS (default
 # 3600), and refuses where systemd-run is not on PATH: an exhaustive run grows by
 # orders of magnitude per bound, and uncapped it can take the host down with it.
+#
+# --tier=inner runs fmt, clippy, model-build, doc, drift and test-inner: the
+# suite without the scenario and kill_matrix binaries, which are most of its
+# wall time. Its terminal line names the tier, so its log is never read as a
+# seat gate; the seat tier is what a seat reports before landing.
 #
 # --tier=seat runs the default stages a change is most likely to redden and
 # the ones whose output it must commit, for iterating on that change in its
@@ -139,8 +144,14 @@ if [ "${RWV_GATE_WATCHED:-}" != "$PPID" ]; then
     }
     trap 'interrupted 130' INT
     trap 'interrupted 143' TERM
+    queued_secs=0
+    last_tick=$SECONDS
     while kill -0 "$gate_child" 2>/dev/null; do
-        if [ "$SECONDS" -ge "$gate_bound" ]; then
+        case "$(cat "$stage_file" 2>/dev/null || true)" in
+            "queued for a gate slot"*) queued_secs=$((queued_secs + SECONDS - last_tick)) ;;
+        esac
+        last_tick=$SECONDS
+        if [ $((SECONDS - queued_secs)) -ge "$gate_bound" ]; then
             running="$(cat "$stage_file" 2>/dev/null || true)"
             printf '\nscripts/ci-local.sh: RWV_GATE_TIMEOUT_SECS=%s reached while running: %s\nstopping the run'"'"'s process group; exit %s\n' "$gate_bound" "${running:-before the first stage}" "$GATE_TIMEOUT_EXIT" >&2
             stop_group
@@ -165,11 +176,13 @@ if [ -z "${RUST_TEST_THREADS:-}" ]; then
 fi
 export RUST_TEST_THREADS
 
-ALL_STAGES=(check windows apple test test-ambient-autocrlf no-test-pause clippy model-build doc fmt drift)
-OPT_IN_STAGES=(kill-matrix windows-wine git-floor model-check)
+ALL_STAGES=(fmt clippy model-build doc drift windows apple test test-ambient-autocrlf no-test-pause)
+OPT_IN_STAGES=(test-inner kill-matrix windows-wine git-floor model-check)
 KNOWN_STAGES=("${ALL_STAGES[@]}" "${OPT_IN_STAGES[@]}")
-SEAT_STAGES=(check test no-test-pause clippy model-build doc fmt drift)
-TIERS=(seat landing release)
+SEAT_STAGES=(fmt clippy model-build doc drift test no-test-pause)
+TIERS=(inner seat landing release)
+INNER_STAGES=(fmt clippy model-build doc drift test-inner)
+INNER_EXCLUDED_BINARIES=(scenario kill_matrix)
 
 join_by_comma() {
     local IFS=,
@@ -194,6 +207,7 @@ RELEASE_STAGES=("${ALL_STAGES[@]}" kill-matrix git-floor model-check)
 
 usage() {
     printf 'Usage: %s [--tier=%s | --stages=%s] [--test-shard=K/N]\n' "$0" "$(IFS='|'; echo "${TIERS[*]}")" "$(join_by_comma "${ALL_STAGES[@]}")" >&2
+    printf '  inner: %s\n' "$(join_by_comma "${INNER_STAGES[@]}")" >&2
     printf '  seat: %s\n' "$(join_by_comma "${SEAT_STAGES[@]}")" >&2
     printf '  landing: %s\n' "$(join_by_comma "${LANDING_STAGES[@]}")" >&2
     printf '  release: %s\n' "$(join_by_comma "${RELEASE_STAGES[@]}")" >&2
@@ -225,6 +239,7 @@ for arg in "$@"; do
     fi
     selector="$arg"
     case "$arg" in
+        --tier=inner) tier=inner stages_csv="$(join_by_comma "${INNER_STAGES[@]}")" ;;
         --tier=seat) tier=seat stages_csv="$(join_by_comma "${SEAT_STAGES[@]}")" ;;
         --tier=landing) tier=landing stages_csv="$(join_by_comma "${LANDING_STAGES[@]}")" ;;
         --tier=release) tier=release stages_csv="$(join_by_comma "${RELEASE_STAGES[@]}")" ;;
@@ -357,59 +372,168 @@ with_symlinked_tmpdir() {
     return "$status"
 }
 
-if run_stage check; then
-    header "cargo check"
-    cargo check
-fi
+# Host-wide gate slots. Every stage that runs the suite (test,
+# test-ambient-autocrlf, no-test-pause, kill-matrix, git-floor, model-check)
+# takes one of N slots first, so gates started together on one host queue
+# instead of each running a half-the-cores suite at once: N is
+# RWV_GATE_SLOTS, else the cores divided by RUST_TEST_THREADS, and
+# RWV_GATE_SLOTS=off runs unqueued. A slot is a flock on a file under
+# RWV_GATE_SLOT_DIR (default /tmp/rwv-gate-slots-<uid>), held by a helper
+# process that exits when the gate does, however it dies, so no slot outlives
+# its holder. Waiters take a free slot in lane order, then arrival order:
+# landing (the no-argument gate, --tier=landing, which the pre-push hook and
+# the choreographer run), short (one suite stage), seat, sweep
+# (--tier=release or a named kill-matrix, git-floor or model-check);
+# RWV_GATE_LANE names one explicitly. Queued time is outside
+# RWV_GATE_TIMEOUT_SECS, and a waiter prints who holds the slots. A host
+# without flock runs unqueued and says so.
+SLOT_STAGES=(test test-inner test-ambient-autocrlf kill-matrix git-floor model-check)
+SLOT_POLL_SECS=2
+SLOT_REPORT_SECS=60
+slot_holder_pid=""
+slot_waiter_file=""
 
-# Host clippy never sees a cfg(windows) or macOS-only item, so clippy.toml's
-# bans reach those only through a run for that target. Linting needs no
-# linker.
-if run_stage windows; then
-    cross_check windows x86_64-pc-windows-msvc
-fi
+gate_lane() {
+    local lane="${RWV_GATE_LANE:-}" suites=0 s
+    case "$lane" in
+        landing | short | seat | sweep) ;;
+        '')
+            for s in "${requested[@]}"; do
+                is_one_of "$s" "${SLOT_STAGES[@]}" && suites=$((suites + 1))
+            done
+            if [ "$tier" = landing ] || { [ -z "$selector" ] && [ -z "$test_shard" ]; }; then
+                lane=landing
+            elif [ "$tier" = release ] || is_one_of kill-matrix "${requested[@]}" || is_one_of git-floor "${requested[@]}" || is_one_of model-check "${requested[@]}"; then
+                lane=sweep
+            elif [ "$tier" = inner ]; then
+                lane=short
+            elif [ "$tier" = seat ] || [ "$suites" -gt 1 ]; then
+                lane=seat
+            else
+                lane=short
+            fi
+            ;;
+        *)
+            printf 'RWV_GATE_LANE must be landing, short, seat or sweep, not %s\n' "$lane" >&2
+            return 1
+            ;;
+    esac
+    printf '%s' "$lane"
+}
 
-if run_stage apple; then
-    cross_check apple aarch64-apple-darwin
-fi
+gate_slot_count() {
+    local slots="${RWV_GATE_SLOTS:-}" cores
+    case "$slots" in
+        '')
+            cores="$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc 2>/dev/null || echo 4)"
+            slots=$((cores / RUST_TEST_THREADS))
+            [ "$slots" -ge 1 ] || slots=1
+            ;;
+        off) ;;
+        *[!0-9]* | 0)
+            printf 'RWV_GATE_SLOTS must be a positive whole number or off, not %s\n' "$slots" >&2
+            return 1
+            ;;
+    esac
+    printf '%s' "$slots"
+}
 
-if run_stage test; then
-    # --no-fail-fast: without it cargo stops at the first failing binary and
-    # every later one goes unrun rather than green — this is what makes the
-    # red list a list.
-    if [ -z "$test_shard" ]; then
-        header "cargo test --release --no-fail-fast --features test-pause"
-        with_symlinked_tmpdir cargo test --release --no-fail-fast --features test-pause
-    else
-        header "cargo test --release --no-fail-fast --features test-pause (shard $test_shard)"
-        with_symlinked_tmpdir "$SHARD_SCRIPT" "$test_shard" --release --no-fail-fast --features test-pause
+slot_holders() {
+    local f
+    for f in "$1"/slots/*; do
+        [ -e "$f" ] || continue
+        flock -n "$f" true 2>/dev/null || printf '    %s: %s\n' "$(basename "$f")" "$(cat "$f" 2>/dev/null)"
+    done
+}
+
+# Starts a helper that locks slot file $1 and holds it until it is stopped or
+# this script is gone; returns once the helper has the lock or has failed.
+take_slot() {
+    local file="$1" ready="$2" gate="$$" lane="$3" stage="$4"
+    rm -f "$ready"
+    (
+        exec 9>>"$file"
+        flock -n 9 || exit 1
+        printf 'pid %s, %s lane, %s, in %s, since %s\n' "$gate" "$lane" "$stage" "$(pwd)" "$(date '+%H:%M:%S')" > "$file"
+        : > "$ready"
+        while kill -0 "$gate" 2>/dev/null; do sleep "$SLOT_POLL_SECS" 9>&-; done
+    ) 9>&- &
+    slot_holder_pid=$!
+    while kill -0 "$slot_holder_pid" 2>/dev/null && [ ! -e "$ready" ]; do
+        sleep 0.05
+    done
+    if [ -e "$ready" ]; then
+        rm -f "$ready"
+        return 0
     fi
-fi
+    wait "$slot_holder_pid" 2>/dev/null || true
+    slot_holder_pid=""
+    return 1
+}
 
-if run_stage test-ambient-autocrlf; then
-    header "cargo test --release --no-fail-fast --features test-pause (ambient core.autocrlf=true, as Git for Windows installs it)${test_shard:+ (shard $test_shard)}"
-    # GIT_CONFIG_SYSTEM, not GIT_CONFIG_GLOBAL: the system tier is where Git
-    # for Windows' installer sets it, below anyone's identity rather than in
-    # place of it, so a test that sandboxes its own HOME for an identity or a
-    # line-ending matrix of its own keeps both, as it would on Windows.
-    ambient_config="$(mktemp)"
-    printf '[core]\n\tautocrlf = true\n' > "$ambient_config"
-    ambient_status=0
-    if [ -z "$test_shard" ]; then
-        with_symlinked_tmpdir env GIT_CONFIG_SYSTEM="$ambient_config" cargo test --release --no-fail-fast --features test-pause || ambient_status=$?
-    else
-        with_symlinked_tmpdir env GIT_CONFIG_SYSTEM="$ambient_config" "$SHARD_SCRIPT" "$test_shard" --release --no-fail-fast --features test-pause || ambient_status=$?
+gate_slot_acquire() {
+    local stage="$1" slots dir lane key mine waiting_since i first others
+    slots="$(gate_slot_count)" || exit 1
+    [ "$slots" != off ] || return 0
+    [ -z "${RWV_GATE_SLOT_HELD:-}" ] || return 0
+    if ! command -v flock >/dev/null 2>&1; then
+        printf 'gate slots: flock is not on PATH, so this run is not queued behind other gates on this host\n'
+        return 0
     fi
-    rm -f "$ambient_config"
-    [ "$ambient_status" -eq 0 ] || exit "$ambient_status"
-fi
+    dir="${RWV_GATE_SLOT_DIR:-/tmp/rwv-gate-slots-$(id -u)}"
+    mkdir -p "$dir/slots" "$dir/waiting"
+    lane="$(gate_lane)" || exit 1
+    case "$lane" in landing) key=0 ;; short) key=1 ;; seat) key=2 ;; *) key=3 ;; esac
+    mine="$key-$(date +%s)-$(printf '%08d' "$$")-$stage"
+    slot_waiter_file="$dir/waiting/$mine"
+    printf '%s\n' "$$" > "$dir/.waiting.$$"
+    mv "$dir/.waiting.$$" "$slot_waiter_file"
+    waiting_since=$SECONDS
+    local reported=-$SLOT_REPORT_SECS
+    while :; do
+        first=""
+        for others in "$dir"/waiting/*; do
+            [ -e "$others" ] || continue
+            if ! kill -0 "$(cat "$others" 2>/dev/null)" 2>/dev/null; then
+                rm -f "$others"
+                continue
+            fi
+            [ -n "$first" ] || first="$others"
+        done
+        if [ "$first" = "$slot_waiter_file" ]; then
+            i=0
+            while [ "$i" -lt "$slots" ]; do
+                if take_slot "$dir/slots/$i" "$dir/.ready.$$" "$lane" "$stage"; then
+                    rm -f "$slot_waiter_file"
+                    slot_waiter_file=""
+                    export RWV_GATE_SLOT_HELD=1
+                    printf '%s' "$stage" > "$RWV_GATE_STAGE_FILE"
+                    printf 'gate slots: %s took slot %s of %s after %ss in the %s lane\n' "$stage" "$i" "$slots" "$((SECONDS - waiting_since))" "$lane"
+                    return 0
+                fi
+                i=$((i + 1))
+            done
+        fi
+        if [ $((SECONDS - reported)) -ge "$SLOT_REPORT_SECS" ]; then
+            printf 'queued for a gate slot before %s (%s lane, %s slots); held by:\n' "$stage" "$lane" "$slots" > "$RWV_GATE_STAGE_FILE"
+            cat "$RWV_GATE_STAGE_FILE"
+            slot_holders "$dir"
+            reported=$SECONDS
+        fi
+        sleep "$SLOT_POLL_SECS"
+    done
+}
 
-if run_stage no-test-pause; then
-    header "cargo test --no-fail-fast --test test_pause_build -- --include-ignored (built as releases build it: without test-pause)"
-    # No feature flags, as releases build. Debug, not the test stages' release
-    # profile: whether the pause is compiled in turns on the features, never
-    # on the profile, and the debug build compiles faster.
-    with_symlinked_tmpdir cargo test --no-fail-fast --test test_pause_build -- --include-ignored
+gate_slot_release() {
+    [ -z "$slot_holder_pid" ] || kill "$slot_holder_pid" 2>/dev/null || true
+    [ -z "$slot_holder_pid" ] || wait "$slot_holder_pid" 2>/dev/null || true
+    slot_holder_pid=""
+    unset RWV_GATE_SLOT_HELD
+}
+
+if run_stage fmt; then
+    header "cargo fmt --all -- --check"
+    cargo fmt --all -- --check
 fi
 
 if run_stage clippy; then
@@ -431,11 +555,6 @@ fi
 if run_stage doc; then
     header "cargo doc --no-deps --document-private-items --lib --bins --examples (rustdoc warnings deny)"
     RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --document-private-items --lib --bins --examples
-fi
-
-if run_stage fmt; then
-    header "cargo fmt --all -- --check"
-    cargo fmt --all -- --check
 fi
 
 if run_stage drift; then
@@ -463,9 +582,82 @@ if run_stage drift; then
     }
 fi
 
+# Host clippy never sees a cfg(windows) or macOS-only item, so clippy.toml's
+# bans reach those only through a run for that target. Linting needs no
+# linker.
+if run_stage windows; then
+    cross_check windows x86_64-pc-windows-msvc
+fi
+
+if run_stage apple; then
+    cross_check apple aarch64-apple-darwin
+fi
+
+if run_stage test; then
+    gate_slot_acquire test
+    # --no-fail-fast: without it cargo stops at the first failing binary and
+    # every later one goes unrun rather than green — this is what makes the
+    # red list a list.
+    if [ -z "$test_shard" ]; then
+        header "cargo test --release --no-fail-fast --features test-pause"
+        with_symlinked_tmpdir cargo test --release --no-fail-fast --features test-pause
+    else
+        header "cargo test --release --no-fail-fast --features test-pause (shard $test_shard)"
+        with_symlinked_tmpdir "$SHARD_SCRIPT" "$test_shard" --release --no-fail-fast --features test-pause
+    fi
+    gate_slot_release
+fi
+
+if run_stage test-ambient-autocrlf; then
+    gate_slot_acquire test-ambient-autocrlf
+    header "cargo test --release --no-fail-fast --features test-pause (ambient core.autocrlf=true, as Git for Windows installs it)${test_shard:+ (shard $test_shard)}"
+    # GIT_CONFIG_SYSTEM, not GIT_CONFIG_GLOBAL: the system tier is where Git
+    # for Windows' installer sets it, below anyone's identity rather than in
+    # place of it, so a test that sandboxes its own HOME for an identity or a
+    # line-ending matrix of its own keeps both, as it would on Windows.
+    ambient_config="$(mktemp)"
+    printf '[core]\n\tautocrlf = true\n' > "$ambient_config"
+    ambient_status=0
+    if [ -z "$test_shard" ]; then
+        with_symlinked_tmpdir env GIT_CONFIG_SYSTEM="$ambient_config" cargo test --release --no-fail-fast --features test-pause || ambient_status=$?
+    else
+        with_symlinked_tmpdir env GIT_CONFIG_SYSTEM="$ambient_config" "$SHARD_SCRIPT" "$test_shard" --release --no-fail-fast --features test-pause || ambient_status=$?
+    fi
+    rm -f "$ambient_config"
+    [ "$ambient_status" -eq 0 ] || exit "$ambient_status"
+    gate_slot_release
+fi
+
+if run_stage no-test-pause; then
+    header "cargo test --no-fail-fast --test test_pause_build -- --include-ignored (built as releases build it: without test-pause)"
+    # No feature flags, as releases build. Debug, not the test stages' release
+    # profile: whether the pause is compiled in turns on the features, never
+    # on the profile, and the debug build compiles faster.
+    with_symlinked_tmpdir cargo test --no-fail-fast --test test_pause_build -- --include-ignored
+fi
+
+if run_stage test-inner; then
+    gate_slot_acquire test-inner
+    if [ -n "$test_shard" ]; then
+        printf 'test-inner does not take --test-shard\n' >&2
+        exit 1
+    fi
+    inner_binaries=()
+    for inner_dir in tests/*/; do
+        inner_name="$(basename "$inner_dir")"
+        [ -f "$inner_dir/main.rs" ] || continue
+        is_one_of "$inner_name" "${INNER_EXCLUDED_BINARIES[@]}" || inner_binaries+=(--test "$inner_name")
+    done
+    header "cargo test --release --no-fail-fast --features test-pause --lib --bins --doc ${inner_binaries[*]} (inner: without the $(join_by_comma "${INNER_EXCLUDED_BINARIES[@]}") binaries)"
+    with_symlinked_tmpdir cargo test --release --no-fail-fast --features test-pause --lib --bins --doc "${inner_binaries[@]}"
+    gate_slot_release
+fi
+
 if run_stage kill-matrix; then
+    gate_slot_acquire kill-matrix
     header "cargo test --release --no-fail-fast --features test-pause --test kill_matrix (every cell)"
     with_symlinked_tmpdir env RWV_KILL_MATRIX=run cargo test --release --no-fail-fast --features test-pause --test kill_matrix
+    gate_slot_release
 fi
 
 if run_stage windows-wine; then
@@ -474,6 +666,7 @@ if run_stage windows-wine; then
 fi
 
 if run_stage git-floor; then
+    gate_slot_acquire git-floor
     header "cargo test --release --no-fail-fast --features test-pause (against the oldest git rwv runs on)${test_shard:+ (shard $test_shard)}"
     floor_bin="$("$(dirname "$0")/git-floor.sh")"
     floor_release="$("$(dirname "$0")/git-floor.sh" --print-release)"
@@ -488,9 +681,11 @@ if run_stage git-floor; then
     else
         with_symlinked_tmpdir env PATH="$floor_bin:$PATH" "$SHARD_SCRIPT" "$test_shard" --release --no-fail-fast --features test-pause
     fi
+    gate_slot_release
 fi
 
 if run_stage model-check; then
+    gate_slot_acquire model-check
     header "model-check: rwv-model release, in a systemd scope capped at MemoryMax=8G, MemorySwapMax=0"
     if ! command -v systemd-run >/dev/null 2>&1; then
         printf 'model-check: systemd-run is not on PATH. The model checker runs only inside a memory-capped systemd scope, so this stage refuses rather than run it uncapped or skip it; run it on a host with systemd.\n' >&2
@@ -503,6 +698,7 @@ if run_stage model-check; then
     capped=(systemd-run --user --scope -q -p MemoryMax=8G -p MemorySwapMax=0 timeout --kill-after=30 "$model_bound")
     CARGO_TARGET_DIR="$model_target" "${capped[@]}" cargo test --release --locked --manifest-path model/Cargo.toml
     "${capped[@]}" "$model_target/release/examples/rwv-model" release
+    gate_slot_release
 fi
 
 ran_stages=()

@@ -152,6 +152,14 @@ fn run_script(
     // The gate exports its thread count to the suite running this test;
     // inherited, it would stand in for the count the script derives.
     cmd.env_remove("RUST_TEST_THREADS");
+    // A gate running this suite holds a slot, and its environment says so;
+    // inherited, it would exempt every run here from the queue it is under
+    // test for, and the host's slot directory is not this test's.
+    for var in ["RWV_GATE_SLOT_HELD", "RWV_GATE_SLOTS", "RWV_GATE_LANE"] {
+        cmd.env_remove(var);
+    }
+    let slot_dir = common::tempdir().expect("tempdir");
+    cmd.env("RWV_GATE_SLOT_DIR", slot_dir.path());
     for (k, v) in extra_env {
         cmd.env(k, v);
     }
@@ -174,7 +182,13 @@ const NO_TEST_PAUSE_HEADER: &str = "==> cargo test --no-fail-fast --test test_pa
      -- --include-ignored (built as releases build it: without test-pause)";
 
 const HEADERS_IN_ORDER: &[&str] = &[
-    "==> cargo check",
+    "==> cargo fmt --all -- --check",
+    "==> cargo clippy --all-targets -- -D warnings",
+    "==> cargo clippy --all-targets --features test-pause -- -D warnings",
+    "==> cargo check --locked --manifest-path model/Cargo.toml --all-targets",
+    "==> cargo clippy --locked --manifest-path model/Cargo.toml --all-targets -- -D warnings",
+    "==> cargo doc --no-deps --document-private-items --lib --bins --examples (rustdoc warnings deny)",
+    "==> explain artifacts up to date (no drift after regeneration)",
     "==> cargo check --locked --all-targets --features test-pause --target x86_64-pc-windows-msvc",
     "==> cargo clippy --locked --all-targets --target x86_64-pc-windows-msvc -- -D warnings",
     "==> cargo check --locked --all-targets --features test-pause --target aarch64-apple-darwin",
@@ -182,13 +196,6 @@ const HEADERS_IN_ORDER: &[&str] = &[
     "==> cargo test --release --no-fail-fast --features test-pause",
     AMBIENT_AUTOCRLF_HEADER,
     NO_TEST_PAUSE_HEADER,
-    "==> cargo clippy --all-targets -- -D warnings",
-    "==> cargo clippy --all-targets --features test-pause -- -D warnings",
-    "==> cargo check --locked --manifest-path model/Cargo.toml --all-targets",
-    "==> cargo clippy --locked --manifest-path model/Cargo.toml --all-targets -- -D warnings",
-    "==> cargo doc --no-deps --document-private-items --lib --bins --examples (rustdoc warnings deny)",
-    "==> cargo fmt --all -- --check",
-    "==> explain artifacts up to date (no drift after regeneration)",
 ];
 
 /// Argv a `==> cargo ...` header claims to run: `cargo ` stripped, and any
@@ -261,7 +268,7 @@ fn assert_cargo_headers_agree_with_invocations(stdout: &str) {
 /// `assert_eq!` has nothing to object to. Only the comparison count catches
 /// the drop.
 #[test]
-#[should_panic(expected = "expected 14 header/invocation comparisons")]
+#[should_panic(expected = "expected 13 header/invocation comparisons")]
 fn header_invocation_floor_catches_a_header_the_position_scan_never_finds() {
     let stdout = "\n==> cargo check\nSTUB_CARGO: check\n\
 \n==> cargo check --locked --all-targets --target x86_64-pc-windows-msvc\nSTUB_CARGO: check --locked --all-targets --target x86_64-pc-windows-msvc\n\
@@ -309,22 +316,22 @@ fn default_run_executes_every_default_stage_in_order() {
 }
 
 #[test]
-fn stages_flag_check_only_runs_check_and_nothing_else() {
+fn stages_flag_fmt_only_runs_fmt_and_nothing_else() {
     let fixture = fixture_repo();
     let stub = stub_bin_dir();
-    let out = run_ci_local(fixture.path(), stub.path(), &["--stages=check"], &[]);
+    let out = run_ci_local(fixture.path(), stub.path(), &["--stages=fmt"], &[]);
     assert!(out.status.success(), "{}", stderr_of(&out));
     let stdout = stdout_of(&out);
-    assert!(stdout.contains("==> cargo check"));
+    assert!(stdout.contains("==> cargo fmt --all -- --check"));
     for h in &HEADERS_IN_ORDER[1..] {
         assert!(!stdout.contains(h), "unexpected header {h:?} in:\n{stdout}");
     }
     assert_eq!(stdout.matches("STUB_CARGO:").count(), 1);
-    assert!(stdout.contains("STUB_CARGO: check"));
+    assert!(stdout.contains("STUB_CARGO: fmt --all -- --check"));
     assert!(
         stdout
             .trim_end()
-            .ends_with("All checks passed (stages: check)."),
+            .ends_with("All checks passed (stages: fmt)."),
         "subset run should name the stage it ran, not print the full-gate line:\n{stdout}"
     );
 }
@@ -336,9 +343,9 @@ fn stages_flag_drift_only_skips_every_other_stage() {
     let out = run_ci_local(fixture.path(), stub.path(), &["--stages=drift"], &[]);
     assert!(out.status.success(), "{}", stderr_of(&out));
     let stdout = stdout_of(&out);
-    let last = HEADERS_IN_ORDER.len() - 1;
-    assert!(stdout.contains(HEADERS_IN_ORDER[last]));
-    for h in &HEADERS_IN_ORDER[..last] {
+    let drift = "==> explain artifacts up to date (no drift after regeneration)";
+    assert!(stdout.contains(drift));
+    for h in HEADERS_IN_ORDER.iter().filter(|h| **h != drift) {
         assert!(!stdout.contains(h), "unexpected header {h:?} in:\n{stdout}");
     }
     assert_eq!(stdout.matches("STUB_CARGO:").count(), 1);
@@ -361,7 +368,7 @@ fn stages_flag_drift_only_skips_every_other_stage() {
 #[test]
 fn subset_run_terminal_line_never_equals_the_full_run_line() {
     let stub = stub_bin_dir();
-    for stages in ["check", "drift", "windows", "check,drift"] {
+    for stages in ["fmt", "drift", "windows", "fmt,drift"] {
         let fixture = fixture_repo();
         let out = run_ci_local(
             fixture.path(),
@@ -389,7 +396,7 @@ fn stages_flag_naming_every_default_stage_explicitly_gets_the_full_run_line() {
     let out = run_ci_local(
         fixture.path(),
         stub.path(),
-        &["--stages=drift,fmt,doc,model-build,clippy,no-test-pause,test-ambient-autocrlf,test,apple,windows,check"],
+        &["--stages=drift,fmt,doc,model-build,clippy,no-test-pause,test-ambient-autocrlf,test,apple,windows"],
         &[("CI_LOCAL_TEST_WINDOWS_TARGET_INSTALLED", "1")],
     );
     assert!(out.status.success(), "{}", stderr_of(&out));
@@ -770,14 +777,14 @@ fn the_wine_stage_cannot_stand_in_for_a_default_stage_on_the_terminal_line() {
         &ci_local,
         fixture.path(),
         stub.path(),
-        &["--stages=check,windows,test,test-ambient-autocrlf,no-test-pause,clippy,doc,fmt,windows-wine"],
+        &["--stages=windows,test,test-ambient-autocrlf,no-test-pause,clippy,doc,fmt,windows-wine"],
         &[("CI_LOCAL_TEST_WINDOWS_TARGET_INSTALLED", "1")],
     );
     assert!(out.status.success(), "{}", stderr_of(&out));
     let stdout = stdout_of(&out);
     assert_eq!(
         stdout.trim_end().lines().last().unwrap_or(""),
-        "All checks passed (stages: check,windows,test,test-ambient-autocrlf,no-test-pause,clippy,doc,fmt,windows-wine).",
+        "All checks passed (stages: fmt,clippy,doc,windows,test,test-ambient-autocrlf,no-test-pause,windows-wine).",
         "{stdout}"
     );
 }
@@ -1501,7 +1508,7 @@ fn each_tier_names_itself_and_its_stages_on_the_terminal_line() {
     for (tier, line) in [
         (
             "seat",
-            "All checks passed (tier: seat; stages: check,test,no-test-pause,clippy,model-build,doc,fmt,drift).",
+            "All checks passed (tier: seat; stages: fmt,clippy,model-build,doc,drift,test,no-test-pause).",
         ),
         (
             "landing",
@@ -1509,7 +1516,7 @@ fn each_tier_names_itself_and_its_stages_on_the_terminal_line() {
         ),
         (
             "release",
-            "All checks passed (tier: release; stages: check,windows,apple,test,test-ambient-autocrlf,no-test-pause,clippy,model-build,doc,fmt,drift,kill-matrix,git-floor,model-check).",
+            "All checks passed (tier: release; stages: fmt,clippy,model-build,doc,drift,windows,apple,test,test-ambient-autocrlf,no-test-pause,kill-matrix,git-floor,model-check).",
         ),
     ] {
         let fixture = fixture_repo();
@@ -1537,7 +1544,7 @@ fn unknown_tier_is_refused_naming_the_valid_tiers() {
         let tier = arg.trim_start_matches("--tier=");
         assert!(
             stderr_of(&out).contains(&format!(
-                "unknown tier: {tier} (valid: seat,landing,release)"
+                "unknown tier: {tier} (valid: inner,seat,landing,release)"
             )),
             "{}",
             stderr_of(&out)
@@ -1558,10 +1565,10 @@ fn tier_and_stages_together_are_refused_naming_both() {
     let fixture = fixture_repo();
     let stub = stub_bin_dir();
     for args in [
-        ["--tier=seat", "--stages=check"],
-        ["--stages=check", "--tier=landing"],
+        ["--tier=seat", "--stages=fmt"],
+        ["--stages=fmt", "--tier=landing"],
         ["--tier=seat", "--tier=landing"],
-        ["--stages=check", "--stages=drift"],
+        ["--stages=fmt", "--stages=drift"],
     ] {
         let out = run_ci_local(fixture.path(), stub.path(), &args, &[]);
         assert!(!out.status.success(), "{args:?} should be refused");
@@ -1575,7 +1582,7 @@ fn tier_and_stages_together_are_refused_naming_both() {
         );
         assert!(
             stderr.contains("Usage: ")
-                && stderr.contains("--tier=seat|landing|release | --stages="),
+                && stderr.contains("--tier=inner|seat|landing|release | --stages="),
             "{stderr}"
         );
         assert!(
@@ -1875,13 +1882,13 @@ fn a_hung_stage_is_cut_off_at_the_bound_and_nothing_survives() {
     let out = run_ci_local(
         fixture.path(),
         stub.path(),
-        &["--stages=check"],
+        &["--stages=fmt"],
         &[("RWV_GATE_TIMEOUT_SECS", "2")],
     );
     assert_eq!(out.status.code(), Some(124), "{}", stderr_of(&out));
     let err = stderr_of(&out);
     assert!(
-        err.contains("RWV_GATE_TIMEOUT_SECS=2 reached while running: cargo check"),
+        err.contains("RWV_GATE_TIMEOUT_SECS=2 reached while running: cargo fmt --all -- --check"),
         "{err}"
     );
     let recorded = std::fs::read_to_string(&pids).expect("the stub ran");
@@ -1898,7 +1905,7 @@ fn a_bound_that_is_not_a_positive_whole_number_is_refused() {
         let out = run_ci_local(
             fixture.path(),
             stub.path(),
-            &["--stages=check"],
+            &["--stages=fmt"],
             &[("RWV_GATE_TIMEOUT_SECS", bound)],
         );
         assert_eq!(out.status.code(), Some(1), "{bound:?}");
@@ -2131,7 +2138,7 @@ fn the_stages_that_are_not_the_suite_run_in_the_first_shard_only() {
     let first = stdout_of(&run_shard(&suite, "1/3", &[]));
     let second = stdout_of(&run_shard(&suite, "2/3", &[]));
     for stage in [
-        "==> cargo check\n",
+        "==> cargo fmt --all -- --check",
         "==> cargo clippy --all-targets -- -D warnings",
     ] {
         assert!(first.contains(stage), "shard 1 runs {stage:?}: {first}");
@@ -2216,4 +2223,285 @@ fn only_test_shards_one_target_and_leaves_the_rest_and_the_doctests() {
         .unwrap();
     assert_eq!(out.status.code(), Some(1));
     assert!(stderr_of(&out).contains("lists no test target named no_such_target"));
+}
+
+/// A `cargo` that records which gate ran it and does not return while that
+/// gate's hold file stands.
+const HOLDING_CARGO: &str = "#!/bin/sh\n\
+printf '%s\\n' \"$GATE_NAME\" >> \"$GATE_ORDER_FILE\"\n\
+while [ -e \"$GATE_HOLD_DIR/$GATE_NAME\" ]; do sleep 0.1; done\n\
+exit 0\n";
+
+fn started_gates(order: &Path) -> Vec<String> {
+    std::fs::read_to_string(order)
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
+    for _ in 0..600 {
+        if done() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    panic!("timed out waiting for {what}");
+}
+
+/// With one slot, a second gate waits for the first however long it holds the
+/// slot and says it is queued, and of two waiting gates the one in the
+/// landing lane takes the slot first, though the seat-lane gate asked first.
+#[test]
+fn gates_over_the_slot_limit_queue_and_a_landing_gate_jumps_the_queue() {
+    let fixture = fixture_repo();
+    let stub = stub_bin_dir();
+    common::write_executable(&stub.path().join("cargo"), HOLDING_CARGO);
+    let work = common::tempdir().unwrap();
+    let hold = work.path().join("hold");
+    std::fs::create_dir(&hold).unwrap();
+    let order = work.path().join("order");
+    let slots = work.path().join("slots");
+    let real_path = std::env::var("PATH").unwrap_or_default();
+
+    let start = |name: &str, lane: &str| {
+        std::fs::write(hold.join(name), "").unwrap();
+        let log = std::fs::File::create(work.path().join(format!("{name}.log"))).unwrap();
+        let mut cmd = Command::new(ci_local_sh());
+        cmd.args(["--stages=test"])
+            .current_dir(fixture.path())
+            .env("PATH", format!("{}:{real_path}", stub.path().display()))
+            .env("RWV_GATE_SLOTS", "1")
+            .env("RWV_GATE_SLOT_DIR", &slots)
+            .env("RWV_GATE_LANE", lane)
+            .env("GATE_NAME", name)
+            .env("GATE_ORDER_FILE", &order)
+            .env("GATE_HOLD_DIR", &hold)
+            .env_remove("RWV_GATE_SLOT_HELD")
+            .env_remove("RUST_TEST_THREADS")
+            .stdout(log.try_clone().unwrap())
+            .stderr(log);
+        cmd.spawn().unwrap()
+    };
+    let log_of = |name: &str| {
+        std::fs::read_to_string(work.path().join(format!("{name}.log"))).unwrap_or_default()
+    };
+
+    let mut first = start("first", "seat");
+    wait_for("the first gate to run its suite", || {
+        started_gates(&order) == ["first"]
+    });
+    let mut seat = start("seat", "seat");
+    wait_for("the seat-lane gate to queue", || {
+        log_of("seat").contains("queued for a gate slot before test")
+    });
+    let mut landing = start("landing", "landing");
+    wait_for("the landing-lane gate to queue", || {
+        log_of("landing").contains("queued for a gate slot before test")
+    });
+    assert_eq!(
+        started_gates(&order),
+        ["first"],
+        "a gate over the limit ran"
+    );
+    assert!(
+        log_of("seat").contains("held by:\n    0: pid "),
+        "{}",
+        log_of("seat")
+    );
+
+    std::fs::remove_file(hold.join("first")).unwrap();
+    wait_for("the next gate to run", || started_gates(&order).len() == 2);
+    assert_eq!(started_gates(&order), ["first", "landing"]);
+    assert_eq!(seat.try_wait().unwrap().map(|s| s.code()), None);
+
+    std::fs::remove_file(hold.join("landing")).unwrap();
+    wait_for("the last gate to run", || started_gates(&order).len() == 3);
+    std::fs::remove_file(hold.join("seat")).unwrap();
+    for gate in [&mut first, &mut landing, &mut seat] {
+        assert!(gate.wait().unwrap().success());
+    }
+    assert_eq!(started_gates(&order), ["first", "landing", "seat"]);
+}
+
+/// A red fmt, clippy, doc or drift is reported before the suite runs: the
+/// lint stages come first, so a red among them ends the gate before any
+/// `cargo test`.
+#[test]
+fn a_red_lint_stage_ends_the_gate_before_the_suite_runs() {
+    let fixture = fixture_repo();
+    let stub = stub_bin_dir();
+    common::write_executable(
+        &stub.path().join("cargo"),
+        "#!/bin/sh\nprintf 'STUB_CARGO: %s\\n' \"$*\"\ncase \"$1\" in fmt) exit 1;; esac\nexit 0\n",
+    );
+    let out = run_ci_local(fixture.path(), stub.path(), &[], &[]);
+    assert!(!out.status.success(), "{}", stdout_of(&out));
+    let stdout = stdout_of(&out);
+    assert!(
+        stdout.contains("STUB_CARGO: fmt --all -- --check"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("STUB_CARGO: test"), "{stdout}");
+}
+
+/// Time spent waiting for a slot is not time the run has used: a gate bound
+/// shorter than its wait still completes.
+#[test]
+fn queued_time_does_not_count_against_the_gate_bound() {
+    let fixture = fixture_repo();
+    let stub = stub_bin_dir();
+    common::write_executable(&stub.path().join("cargo"), HOLDING_CARGO);
+    let work = common::tempdir().unwrap();
+    let hold = work.path().join("hold");
+    std::fs::create_dir(&hold).unwrap();
+    let order = work.path().join("order");
+    let slots = work.path().join("slots");
+    let real_path = std::env::var("PATH").unwrap_or_default();
+    let start = |name: &str, bound: &str| {
+        std::fs::write(hold.join(name), "").unwrap();
+        let mut cmd = Command::new(ci_local_sh());
+        cmd.args(["--stages=test"])
+            .current_dir(fixture.path())
+            .env("PATH", format!("{}:{real_path}", stub.path().display()))
+            .env("RWV_GATE_SLOTS", "1")
+            .env("RWV_GATE_SLOT_DIR", &slots)
+            .env("RWV_GATE_LANE", "seat")
+            .env("RWV_GATE_TIMEOUT_SECS", bound)
+            .env("GATE_NAME", name)
+            .env("GATE_ORDER_FILE", &order)
+            .env("GATE_HOLD_DIR", &hold)
+            .env_remove("RWV_GATE_SLOT_HELD")
+            .env_remove("RUST_TEST_THREADS")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        cmd.spawn().unwrap()
+    };
+    let mut holder = start("holder", "600");
+    wait_for("the holder to run", || started_gates(&order) == ["holder"]);
+    let mut waiter = start("waiter", "3");
+    std::thread::sleep(std::time::Duration::from_secs(5));
+    assert_eq!(waiter.try_wait().unwrap().map(|s| s.code()), None);
+    std::fs::remove_file(hold.join("holder")).unwrap();
+    wait_for("the waiter to run", || started_gates(&order).len() == 2);
+    std::fs::remove_file(hold.join("waiter")).unwrap();
+    assert!(holder.wait().unwrap().success());
+    assert_eq!(waiter.wait().unwrap().code(), Some(0));
+}
+
+/// A slot is released when its holder dies however it dies: a gate killed
+/// outright leaves no stale slot for the next to wait on.
+#[test]
+fn a_slot_is_released_when_its_holder_is_killed() {
+    let fixture = fixture_repo();
+    let stub = stub_bin_dir();
+    common::write_executable(&stub.path().join("cargo"), HOLDING_CARGO);
+    let work = common::tempdir().unwrap();
+    let hold = work.path().join("hold");
+    std::fs::create_dir(&hold).unwrap();
+    let order = work.path().join("order");
+    let slots = work.path().join("slots");
+    let real_path = std::env::var("PATH").unwrap_or_default();
+    let start = |name: &str| {
+        std::fs::write(hold.join(name), "").unwrap();
+        let mut cmd = Command::new(ci_local_sh());
+        cmd.args(["--stages=test"])
+            .current_dir(fixture.path())
+            .env("PATH", format!("{}:{real_path}", stub.path().display()))
+            .env("RWV_GATE_SLOTS", "1")
+            .env("RWV_GATE_SLOT_DIR", &slots)
+            .env("RWV_GATE_LANE", "seat")
+            .env("GATE_NAME", name)
+            .env("GATE_ORDER_FILE", &order)
+            .env("GATE_HOLD_DIR", &hold)
+            .env_remove("RWV_GATE_SLOT_HELD")
+            .env_remove("RUST_TEST_THREADS")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        cmd.spawn().unwrap()
+    };
+    let mut first = start("first");
+    wait_for("the first gate to run", || {
+        started_gates(&order) == ["first"]
+    });
+    let held = std::fs::read_to_string(slots.join("slots/0")).unwrap();
+    let pid = held
+        .split_whitespace()
+        .nth(1)
+        .unwrap()
+        .trim_end_matches(',')
+        .to_owned();
+    let mut second = start("second");
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    assert_eq!(started_gates(&order), ["first"]);
+    assert!(Command::new("kill")
+        .args(["-9", &pid])
+        .status()
+        .unwrap()
+        .success());
+    wait_for("the second gate to take the freed slot", || {
+        started_gates(&order) == ["first", "second"]
+    });
+    std::fs::remove_file(hold.join("first")).unwrap();
+    std::fs::remove_file(hold.join("second")).unwrap();
+    assert!(second.wait().unwrap().success());
+    let _ = first.wait();
+}
+
+/// `--tier=inner` is the lint stages and the suite without the scenario and
+/// kill_matrix binaries, and its terminal line says so.
+#[test]
+fn the_inner_tier_runs_the_suite_without_the_slow_binaries() {
+    let fixture = fixture_repo();
+    for area in ["docs", "sync", "scenario", "kill_matrix"] {
+        let dir = fixture.path().join("tests").join(area);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("main.rs"), "").unwrap();
+    }
+    let stub = stub_bin_dir();
+    let out = run_ci_local(fixture.path(), stub.path(), &["--tier=inner"], &[]);
+    assert!(out.status.success(), "{}", stderr_of(&out));
+    let stdout = stdout_of(&out);
+    let suite = stdout
+        .lines()
+        .find(|line| line.starts_with("STUB_CARGO: test "))
+        .unwrap_or_else(|| panic!("no suite ran:\n{stdout}"));
+    assert!(suite.contains("--test docs"), "{suite}");
+    assert!(suite.contains("--test sync"), "{suite}");
+    assert!(!suite.contains("--test scenario"), "{suite}");
+    assert!(!suite.contains("--test kill_matrix"), "{suite}");
+    assert!(
+        stdout.trim_end().ends_with(
+            "All checks passed (tier: inner; stages: fmt,clippy,model-build,doc,drift,test-inner)."
+        ),
+        "{stdout}"
+    );
+}
+
+/// A binary the inner tier leaves out is one that exists: a stale name in the
+/// script's list would silently shrink nothing and mislead whoever reads it.
+#[test]
+fn every_binary_the_inner_tier_leaves_out_is_a_test_binary() {
+    let script = std::fs::read_to_string(ci_local_sh()).unwrap();
+    let line = script
+        .lines()
+        .find(|line| line.starts_with("INNER_EXCLUDED_BINARIES=("))
+        .expect("the script lists the binaries the inner tier excludes");
+    let names: Vec<&str> = line
+        .trim_start_matches("INNER_EXCLUDED_BINARIES=(")
+        .trim_end_matches(')')
+        .split_whitespace()
+        .collect();
+    assert!(!names.is_empty());
+    for name in names {
+        assert!(
+            repo_root()
+                .join("tests")
+                .join(name)
+                .join("main.rs")
+                .is_file(),
+            "{name} is not a test binary"
+        );
+    }
 }
