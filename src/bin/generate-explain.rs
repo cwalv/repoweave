@@ -4052,12 +4052,9 @@ const NON_TOKEN_WORDS: &[(&str, &str)] = &[
     ("billing-service", "an example project name"),
     ("mobile-app", "an example project name"),
     ("web-app", "an example project name"),
-    ("default-push", "a Mercurial path name"),
     ("git-repo", "another tool"),
     ("maturin-import-hook", "a Python package"),
     ("write-file-atomic", "an npm package"),
-    ("remote-url-mismatch", "a rename a page weighs"),
-    ("vcs-seam", "a gate of this repository's build"),
 ];
 
 /// Verbs an operator page names to say rwv does not have them.
