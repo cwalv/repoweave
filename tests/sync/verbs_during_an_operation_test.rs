@@ -24,6 +24,7 @@ fn sample(spelling: &str) -> Option<Vec<&'static str>> {
     Some(match spelling {
         "activate" => vec!["activate", PROJECT],
         "backup drop" => vec!["backup", "drop", LIB, "--all"],
+        "backup restore" => vec!["backup", "restore", LIB, "main/none"],
         "backup prune" => vec!["backup", "prune"],
         "branch create" => vec!["branch", "create", "zz"],
         "branch delete" => vec!["branch", "delete", "zz"],
