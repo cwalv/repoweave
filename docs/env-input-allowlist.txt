@@ -5,6 +5,7 @@
 # The inventory is $HOME and, on Windows, PATHEXT.
 #
 # Scope: this allowlist covers std::env::var and std::env::var_os reads
+# and std::env::vars/vars_os enumerations (listed as `vars()` and `vars_os()`)
 # in non-test production code under src/. The dirs crate reads $HOME via
 # OS identity APIs (dirs::home_dir), not via std::env::var; it is excluded
 # from this textual check and documented here. std::env::args and
@@ -19,6 +20,7 @@
 # No age-based expiry — use structural triggers (name the removal change
 # or the condition, not a date).
 
+env-input:vars_os()  # enumerates the environment for the GITHEAD_<id> names git exports to the merge it runs, a handoff from git to the process it started; no rwv verb sets or documents one
 env-input:PATHEXT  # Windows' definition of executable, read as the `which` crate reads it for dispatch, so plugin discovery lists the verbs dispatch resolves; never a handoff surface
 env-input:RWV_WORKSPACE  # read by the bundled rwv-each plugin, which is the child this handoff surface is set for; rwv itself never reads it
 env-input:RWV_WORKWEAVE  # read by the bundled rwv-each plugin, which is the child this handoff surface is set for; rwv itself never reads it

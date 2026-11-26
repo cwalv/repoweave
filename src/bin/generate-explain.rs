@@ -1642,9 +1642,11 @@ fn collect_rs_files_inner(dir: &Path, out: &mut Vec<PathBuf>) {
 ///
 /// Returns error messages (one per unlisted read); empty means clean.
 fn check_env_input_reads(src_dir: &Path, allowlist: &HashSet<String>) -> Vec<String> {
-    // Matches std::env::var("VARNAME") and std::env::var_os("VARNAME") in
-    // non-comment, non-test source lines.
-    let re = Regex::new(r#"std::env::var(?:_os)?\("([^"]+)"\)"#).unwrap();
+    // A read of a named variable, on one line or split across several, and a
+    // read of the whole environment, which the allowlist names `vars()` or
+    // `vars_os()`.
+    let named = Regex::new(r#"std::env::var(?:_os)?\(\s*"([^"]+)"\s*,?\s*\)"#).unwrap();
+    let whole = Regex::new(r"std::env::(vars(?:_os)?)\(\)").unwrap();
 
     let mut errors: Vec<String> = Vec::new();
 
@@ -1662,25 +1664,31 @@ fn check_env_input_reads(src_dir: &Path, allowlist: &HashSet<String>) -> Vec<Str
 
         let production_content = before_test_module(&content);
 
-        // Scan line by line, skipping comment lines (// and ///) so that doc
-        // examples and annotations don't produce false positives.
-        for line in production_content.lines() {
-            let trimmed = line.trim_start();
-            if trimmed.starts_with("//") {
-                continue;
-            }
-            for cap in re.captures_iter(line) {
-                let var_name = &cap[1];
-                if !allowlist.contains(var_name) {
-                    errors.push(format!(
-                        "env-input: unlisted std::env::var read of {:?} in {} \
-                         (add `env-input:{var_name}` to docs/env-input-allowlist.txt \
-                         with a reason, or remove the env read if it violates the \
-                         policy: argv addresses; env vars are handoff surfaces, not inputs)",
-                        var_name,
-                        path.display()
-                    ));
-                }
+        // Comment lines (// and ///) are dropped so that doc examples and
+        // annotations don't produce false positives.
+        let code: String = production_content
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let reads = named
+            .captures_iter(&code)
+            .map(|cap| cap[1].to_owned())
+            .chain(
+                whole
+                    .captures_iter(&code)
+                    .map(|cap| format!("{}()", &cap[1])),
+            );
+        for var_name in reads {
+            if !allowlist.contains(&var_name) {
+                errors.push(format!(
+                    "env-input: unlisted std::env read of {:?} in {} \
+                     (add `env-input:{var_name}` to docs/env-input-allowlist.txt \
+                     with a reason, or remove the env read if it violates the \
+                     policy: argv addresses; env vars are handoff surfaces, not inputs)",
+                    var_name,
+                    path.display()
+                ));
             }
         }
     }
@@ -6285,6 +6293,29 @@ mod tests {
             "allowlisted env read should not be reported, got:\n{}",
             errors.join("\n")
         );
+    }
+
+    /// A read split across lines, and a read of the whole environment, are
+    /// reads too: the scan matches neither only as one-line literals.
+    #[test]
+    fn env_input_check_sees_a_split_read_and_a_whole_environment_read() {
+        let tmp = crate::tempdir().expect("tempdir");
+        let src = tmp.path().join("src");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(
+            src.join("lib.rs"),
+            "pub fn f() {\n    let _ = std::env::var(\n        \"SPLIT_VAR\",\n    );\n    let _ = std::env::vars_os().count();\n}\n",
+        )
+        .unwrap();
+        let errors = check_env_input_reads(&src, &HashSet::new());
+        let combined = errors.join("\n");
+        assert!(combined.contains("SPLIT_VAR"), "{combined}");
+        assert!(combined.contains("vars_os()"), "{combined}");
+        let allow: HashSet<String> = ["SPLIT_VAR", "vars_os()"]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        assert!(check_env_input_reads(&src, &allow).is_empty());
     }
 
     /// An unlisted env read fails the check (seeded-failure proof).
