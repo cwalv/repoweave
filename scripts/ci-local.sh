@@ -4,10 +4,13 @@
 # and contributors running checks locally. Anything that diverges between local
 # and CI belongs here so it stays in sync.
 #
-# Usage: scripts/ci-local.sh [--tier=seat|landing|release | --stages=check,windows,apple,test,test-ambient-autocrlf,no-test-pause,clippy,doc,fmt,drift,kill-matrix,windows-wine,git-floor,model-check] [--test-shard=K/N]
+# Usage: scripts/ci-local.sh [--tier=seat|landing|release | --stages=check,windows,apple,test,test-ambient-autocrlf,no-test-pause,clippy,model-build,doc,fmt,drift,kill-matrix,windows-wine,git-floor,model-check] [--test-shard=K/N]
 #
 # With no argument, runs all stages in the order above but the last four — the
 # full gate, which CI, the release gate and the pre-push hook invoke.
+# model-build checks and lints the model crate in model/ across all targets,
+# the example binary included, which no test stage builds: a model that stops
+# compiling cannot land unseen.
 # kill-matrix runs only when named, or by --tier=release, which is every default
 # stage, kill-matrix, git-floor and model-check: kill-matrix runs tests/kill_matrix's cells,
 # each verb killed at each pause point it passes and then continued and
@@ -162,10 +165,10 @@ if [ -z "${RUST_TEST_THREADS:-}" ]; then
 fi
 export RUST_TEST_THREADS
 
-ALL_STAGES=(check windows apple test test-ambient-autocrlf no-test-pause clippy doc fmt drift)
+ALL_STAGES=(check windows apple test test-ambient-autocrlf no-test-pause clippy model-build doc fmt drift)
 OPT_IN_STAGES=(kill-matrix windows-wine git-floor model-check)
 KNOWN_STAGES=("${ALL_STAGES[@]}" "${OPT_IN_STAGES[@]}")
-SEAT_STAGES=(check test no-test-pause clippy doc fmt drift)
+SEAT_STAGES=(check test no-test-pause clippy model-build doc fmt drift)
 TIERS=(seat landing release)
 
 join_by_comma() {
@@ -415,6 +418,14 @@ if run_stage clippy; then
     # The build the test stages run, which compiles what the feature adds.
     header "cargo clippy --all-targets --features test-pause -- -D warnings"
     cargo clippy --all-targets --features test-pause -- -D warnings
+fi
+
+if run_stage model-build; then
+    model_target="$(pwd)/target/model-check"
+    header "cargo check --locked --manifest-path model/Cargo.toml --all-targets"
+    CARGO_TARGET_DIR="$model_target" cargo check --locked --manifest-path model/Cargo.toml --all-targets
+    header "cargo clippy --locked --manifest-path model/Cargo.toml --all-targets -- -D warnings"
+    CARGO_TARGET_DIR="$model_target" cargo clippy --locked --manifest-path model/Cargo.toml --all-targets -- -D warnings
 fi
 
 if run_stage doc; then

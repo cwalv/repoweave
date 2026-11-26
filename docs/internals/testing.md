@@ -411,8 +411,10 @@ the release gate and the pre-push hook run. Two named tiers split it, and a thir
 
 - `scripts/ci-local.sh --tier=seat` runs the stages a change is most likely
   to redden and the ones whose output it must commit — `check`, `test`,
-  `no-test-pause`, `clippy`, `doc`, `fmt`, `drift` — for iterating on a
-  change in its own checkout.
+  `no-test-pause`, `clippy`, `model-build`, `doc`, `fmt`, `drift` — for
+  iterating on a change in its own checkout. `model-build` checks and lints
+  the model crate across all targets, its example binary included, which no
+  test stage builds.
 - `scripts/ci-local.sh --tier=landing` runs exactly the default stages seat
   skips — `windows`, `apple` and `test-ambient-autocrlf`, two cross-target
   checks and a second whole-suite run — once per landing.

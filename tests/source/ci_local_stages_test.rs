@@ -184,6 +184,8 @@ const HEADERS_IN_ORDER: &[&str] = &[
     NO_TEST_PAUSE_HEADER,
     "==> cargo clippy --all-targets -- -D warnings",
     "==> cargo clippy --all-targets --features test-pause -- -D warnings",
+    "==> cargo check --locked --manifest-path model/Cargo.toml --all-targets",
+    "==> cargo clippy --locked --manifest-path model/Cargo.toml --all-targets -- -D warnings",
     "==> cargo doc --no-deps --document-private-items --lib --bins --examples (rustdoc warnings deny)",
     "==> cargo fmt --all -- --check",
     "==> explain artifacts up to date (no drift after regeneration)",
@@ -259,7 +261,7 @@ fn assert_cargo_headers_agree_with_invocations(stdout: &str) {
 /// `assert_eq!` has nothing to object to. Only the comparison count catches
 /// the drop.
 #[test]
-#[should_panic(expected = "expected 12 header/invocation comparisons")]
+#[should_panic(expected = "expected 14 header/invocation comparisons")]
 fn header_invocation_floor_catches_a_header_the_position_scan_never_finds() {
     let stdout = "\n==> cargo check\nSTUB_CARGO: check\n\
 \n==> cargo check --locked --all-targets --target x86_64-pc-windows-msvc\nSTUB_CARGO: check --locked --all-targets --target x86_64-pc-windows-msvc\n\
@@ -387,7 +389,7 @@ fn stages_flag_naming_every_default_stage_explicitly_gets_the_full_run_line() {
     let out = run_ci_local(
         fixture.path(),
         stub.path(),
-        &["--stages=drift,fmt,doc,clippy,no-test-pause,test-ambient-autocrlf,test,apple,windows,check"],
+        &["--stages=drift,fmt,doc,model-build,clippy,no-test-pause,test-ambient-autocrlf,test,apple,windows,check"],
         &[("CI_LOCAL_TEST_WINDOWS_TARGET_INSTALLED", "1")],
     );
     assert!(out.status.success(), "{}", stderr_of(&out));
@@ -1499,7 +1501,7 @@ fn each_tier_names_itself_and_its_stages_on_the_terminal_line() {
     for (tier, line) in [
         (
             "seat",
-            "All checks passed (tier: seat; stages: check,test,no-test-pause,clippy,doc,fmt,drift).",
+            "All checks passed (tier: seat; stages: check,test,no-test-pause,clippy,model-build,doc,fmt,drift).",
         ),
         (
             "landing",
@@ -1507,7 +1509,7 @@ fn each_tier_names_itself_and_its_stages_on_the_terminal_line() {
         ),
         (
             "release",
-            "All checks passed (tier: release; stages: check,windows,apple,test,test-ambient-autocrlf,no-test-pause,clippy,doc,fmt,drift,kill-matrix,git-floor,model-check).",
+            "All checks passed (tier: release; stages: check,windows,apple,test,test-ambient-autocrlf,no-test-pause,clippy,model-build,doc,fmt,drift,kill-matrix,git-floor,model-check).",
         ),
     ] {
         let fixture = fixture_repo();
