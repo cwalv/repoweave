@@ -580,6 +580,10 @@ impl Integration for UvWorkspace {
         ))
     }
 
+    fn install_outputs(&self) -> &'static [&'static str] {
+        &[".venv"]
+    }
+
     fn activate_hook(&self, ctx: &IntegrationContext) -> anyhow::Result<HookOutcome> {
         let paths = ctx.detect_repos_with_manifest("pyproject.toml");
         if paths.is_empty() {

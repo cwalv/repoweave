@@ -542,3 +542,62 @@ fn delete_of_a_root_holding_only_what_rwv_made_names_nothing() {
     assert!(!stderr.contains("rwv did not create"), "{stderr}");
     assert!(!s1.exists());
 }
+
+/// A seat of a weave whose `lib` is a cargo package, so the seat's root
+/// holds the links rwv surfaces for the cargo workspace beside the
+/// `node_modules` npm's install hook leaves there.
+fn cargo_seat(weave: &Weave) -> PathBuf {
+    let lib = common::under(&weave.root, LIB);
+    std::fs::write(
+        lib.join("Cargo.toml"),
+        "[package]\nname = \"lib\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(lib.join("src")).unwrap();
+    std::fs::write(lib.join("src/lib.rs"), "").unwrap();
+    common::git_in(&lib, &["add", "-A"]);
+    common::git_in(&lib, &["commit", "-qm", "cargo"]);
+    succeed(&weave.root, &["lock"]);
+    succeed(&weave.root, &["doctor", "--fix"]);
+    let project = project_dir(&weave.root);
+    common::git_in(&project, &["add", "-A"]);
+    common::commit_staged(&project, "cargo");
+    let s1 = weave.seat("s1");
+    for link in ["Cargo.toml", "Cargo.lock"] {
+        assert!(
+            std::fs::read_link(s1.join(link)).is_ok(),
+            "rwv surfaces {link} at the seat's root"
+        );
+    }
+    std::fs::create_dir_all(s1.join("node_modules").join("left-pad")).unwrap();
+    s1
+}
+
+#[test]
+fn retire_names_none_of_the_links_rwv_surfaced_or_what_its_install_hooks_made() {
+    let weave = weave();
+    let s1 = cargo_seat(&weave);
+
+    let out = run(&s1, &["land", "--retire"]);
+
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    assert!(!stderr.contains("rwv did not create"), "{stderr}");
+    assert!(!s1.exists());
+}
+
+#[test]
+fn retire_beside_rwvs_surfaced_links_names_only_what_the_operator_left() {
+    let weave = weave();
+    let s1 = cargo_seat(&weave);
+    std::fs::write(s1.join("NOTE-AT-ROOT.md"), "mine\n").unwrap();
+
+    let out = run(&s1, &["land", "--retire"]);
+
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("with 1 entries rwv did not create: NOTE-AT-ROOT.md\n"),
+        "{stderr}"
+    );
+}

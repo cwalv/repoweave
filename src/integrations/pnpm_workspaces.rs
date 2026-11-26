@@ -194,6 +194,10 @@ impl Integration for PnpmWorkspaces {
         ))
     }
 
+    fn install_outputs(&self) -> &'static [&'static str] {
+        &["node_modules"]
+    }
+
     fn activate_hook(&self, ctx: &IntegrationContext) -> anyhow::Result<HookOutcome> {
         let paths = ctx.detect_repos_with_manifest("package.json");
         if paths.is_empty() {

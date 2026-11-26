@@ -4774,12 +4774,26 @@ enum Deleter {
 
 /// Say, before the workweave's root goes whole, which of its entries rwv did
 /// not create: none of the project, a member's first path component, a file
-/// an integration owns, or rwv's own state.
+/// an integration owns, a link rwv surfaced, what an enabled integration's
+/// install hook makes, or rwv's own state.
 fn name_foreign_root_entries(workweave_dir: &Path, project: &ProjectName, primary: &Manifest) {
     let own = load_manifest(workweave_dir, project).ok();
     let mut made: std::collections::BTreeSet<String> =
         std::collections::BTreeSet::from([crate::workspace::PROJECTS_DIR.to_owned()]);
+    let builtin = crate::integrations::builtin_integrations();
+    let integrations: Vec<&dyn crate::integration::Integration> =
+        builtin.iter().map(|b| b.as_ref()).collect();
+    let default_config = crate::manifest::IntegrationConfig::default();
     for manifest in [Some(primary), own.as_ref()].into_iter().flatten() {
+        made.extend(
+            crate::integration_runner::enabled_integrations(
+                &integrations,
+                manifest,
+                &default_config,
+            )
+            .flat_map(|(integration, _)| integration.install_outputs().iter())
+            .map(|name| (*name).to_owned()),
+        );
         made.extend(manifest.iter_entries().filter_map(|(path, _)| {
             path.as_path()
                 .components()
@@ -4795,9 +4809,13 @@ fn name_foreign_root_entries(workweave_dir: &Path, project: &ProjectName, primar
     let Ok(entries) = std::fs::read_dir(workweave_dir) else {
         return;
     };
-    let mut foreign: Vec<String> = entries
+    let names: Vec<String> = entries
         .flatten()
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    made.extend(crate::activate::surfaced_names(workweave_dir, &names));
+    let mut foreign: Vec<String> = names
+        .into_iter()
         .filter(|name| !made.contains(name) && !name.starts_with(".rwv"))
         .collect();
     if foreign.is_empty() {

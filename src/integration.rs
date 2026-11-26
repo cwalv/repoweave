@@ -904,6 +904,12 @@ pub trait Integration {
         Ok(HookOutcome::Done)
     }
 
+    /// The entries [`Integration::activate_hook`]'s tool makes at the
+    /// workspace root, which rwv therefore counts as its own there.
+    fn install_outputs(&self) -> &'static [&'static str] {
+        &[]
+    }
+
     /// Bring content whose right value is a fact about this host, not about
     /// `rwv.toml`, to this host's answer.
     ///
