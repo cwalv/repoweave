@@ -14,9 +14,8 @@
 //! `rustc-wrapper = "sccache"`):
 //!   (a) the source activated: the seat gets the same bytes, no drift left.
 //!   (b) the source never activated: the seat stays empty-handed too.
-//!   (d) the file is tracked (operator committed it): a dirty local edit at
-//!       the source never reaches the seat, which keeps the checked-out,
-//!       committed bytes.
+//!   (d) the file is never tracked, and the seat holds the config fitted for
+//!       it.
 //!
 //! `sccache` only needs to resolve on `PATH` — `detected_wrapper` is a
 //! `which::which` lookup, nothing here ever runs it — so the stand-in is a
@@ -216,12 +215,11 @@ fn workweave_create_leaves_an_unactivated_wrapper_config_missing_in_both() {
     );
 }
 
-/// (d) The operator committed `.cargo/config.toml` instead of gitignoring
-/// it. A dirty, uncommitted local edit at the source must not reach the
-/// seat: the worktree checkout already holds the tracked, committed bytes,
-/// and the carry must not overwrite a file the VCS already tracks.
+/// (d) The wrapper config is a fact about one host, so it is never tracked:
+/// the operator's `git add -A` leaves it out, and the seat holds the fitted
+/// config with nothing uncommitted.
 #[test]
-fn workweave_create_does_not_overwrite_a_tracked_wrapper_config() {
+fn workweave_create_gives_the_seat_its_own_wrapper_config_which_is_never_tracked() {
     require_cargo!();
     let tmp = common::tempdir().unwrap();
     let ws = tmp.path().join("ws");
@@ -247,9 +245,6 @@ fn workweave_create_does_not_overwrite_a_tracked_wrapper_config() {
          [integrations.cargo-workspace]\nrustc-wrapper = \"sccache\"\n",
     )
     .unwrap();
-    // No `.gitignore` entry for `.cargo/config.toml` here — the operator's
-    // choice to commit it, which `cargo-workspace`'s own doc names as a
-    // supported policy.
     std::fs::write(project_dir.join(".gitignore"), "/Cargo.lock\n").unwrap();
     git_init_with_commit(&project_dir);
     common::record_trunk(&project_dir);
@@ -261,13 +256,14 @@ fn workweave_create_does_not_overwrite_a_tracked_wrapper_config() {
         config.is_file(),
         "fixture: activation should have authored it"
     );
+    let fitted = common::read_normalized(&config);
     common::git_in(&project_dir, &["add", "-A"]);
     common::git_in(&project_dir, &["commit", "-m", "activate"]);
-    let tracked = common::read_normalized(&config);
-
-    // Dirty, uncommitted edit — never committed, so the worktree checkout
-    // below cannot see it.
-    std::fs::write(&config, "# an operator's local, uncommitted edit\n").unwrap();
+    assert_eq!(
+        common::git_in(&project_dir, &["ls-files", "--", ".cargo"]),
+        "",
+        "the wrapper config is never tracked"
+    );
 
     let create = rwv_with_path(
         &["workweave", "create", "--project", "web-app", "agent-1"],
@@ -283,9 +279,15 @@ fn workweave_create_does_not_overwrite_a_tracked_wrapper_config() {
     );
     assert_eq!(
         common::read_normalized(&seat_config),
-        tracked,
-        "the seat should hold the tracked, committed content, not the source's \
-         dirty uncommitted edit — a tracked file is never a carry target"
+        fitted,
+        "the seat holds the config fitted for it:\n{create}"
+    );
+    assert_eq!(
+        common::git_in(
+            &seat.join("projects/web-app"),
+            &["status", "--porcelain", "--untracked-files=all"]
+        ),
+        ""
     );
 }
 

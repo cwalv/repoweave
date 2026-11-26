@@ -108,7 +108,8 @@ fn a_member_verb_commits_the_generated_files_an_integration_writes_into_a_new_di
         "the commit left a generated file behind:\n{status}"
     );
     let tracked = git_in(project(&w), &["ls-tree", "-r", "--name-only", "HEAD"]);
-    assert!(tracked.contains("gita/repos.csv"), "{tracked}");
+    assert!(tracked.contains("gita/groups.csv"), "{tracked}");
+    assert!(!tracked.contains("gita/repos.csv"), "{tracked}");
 }
 
 #[test]
