@@ -4844,6 +4844,38 @@ const CARRY_POINTS: [&str; 11] = [
     "carry-unmarked",
 ];
 
+/// The carry held at `point` and killed, once the VCS process it left
+/// running has ended: killed inside its file writes, the carry leaves its
+/// git running, and every verb refuses that checkout as busy until it ends.
+fn killed_at(f: &Fixture, args: &[&str], point: &str) {
+    held_at(f, &f.ww, args, point).kill();
+    let marker = private_file(&f.ww_lib, "rwv-marker");
+    while let Some(group) = std::fs::read(&marker)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .and_then(|m| m["group"].as_u64())
+    {
+        if !runs(group) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+#[cfg(unix)]
+fn runs(group: u64) -> bool {
+    let Ok(pid) = i32::try_from(group) else {
+        return false;
+    };
+    let pid = nix::unistd::Pid::from_raw(pid);
+    nix::unistd::getpgid(Some(pid)) == Ok(pid)
+}
+
+#[cfg(not(unix))]
+fn runs(_group: u64) -> bool {
+    false
+}
+
 fn private_file(repo: &Path, name: &str) -> PathBuf {
     repoweave::path_spelling::printed_path(common::git_in(
         repo,
@@ -4861,7 +4893,7 @@ fn a_carry_killed_at_each_step_is_finished_by_the_flag() {
     for point in CARRY_POINTS {
         let f = fixture();
         edited_against_a_move(&f);
-        held_at(&f, &f.ww, &MERGE, point).kill();
+        killed_at(&f, &MERGE, point);
 
         let out = common::cli::run(&MERGE, &f.ww);
 
@@ -4913,7 +4945,7 @@ fn a_carry_killed_at_each_step_is_walked_away_from_by_its_backup() {
     for point in &CARRY_POINTS[1..] {
         let f = fixture();
         edited_against_a_move(&f);
-        held_at(&f, &f.ww, &MERGE, point).kill();
+        killed_at(&f, &MERGE, point);
         let backup = common::git_in(
             &f.ww_lib,
             &[
