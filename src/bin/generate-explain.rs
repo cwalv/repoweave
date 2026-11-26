@@ -2979,7 +2979,7 @@ fn is_ident(s: &str) -> bool {
 /// accepted and dropped.
 ///
 /// A rustdoc bracketed link yields the same pair as a plain mention, since
-/// ``[`VcsError::NotARepo`]`` and `` `VcsError::NotARepo` `` hold the same
+/// ``[`VcsError::Open`]`` and `` `VcsError::Open` `` hold the same
 /// backtick span.
 fn qualified_doc_refs(text: &str) -> Vec<(&str, &str)> {
     text.split('`')
@@ -8622,8 +8622,8 @@ mod tests {
     #[test]
     fn qualified_doc_refs_matches_only_type_member() {
         assert_eq!(
-            qualified_doc_refs("holds `VcsError::NotARepo` and [`Vcs::observe_head`]"),
-            vec![("VcsError", "NotARepo"), ("Vcs", "observe_head")]
+            qualified_doc_refs("holds `VcsError::Open` and [`Vcs::observe_head`]"),
+            vec![("VcsError", "Open"), ("Vcs", "observe_head")]
         );
         assert_eq!(
             qualified_doc_refs("`Vcs::observe_head()`"),

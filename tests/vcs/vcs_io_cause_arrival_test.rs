@@ -70,10 +70,10 @@ fn doctor_fix_names_the_io_cause_of_a_gitattributes_it_cannot_rewrite() {
 /// no formatting of its own still hands it to the operator.
 #[test]
 fn vcs_error_io_display_emits_its_source() {
-    let rendered = repoweave::vcs::VcsError::Io {
-        ctx: "failed to read /w/p/.gitattributes".into(),
-        source: std::io::Error::new(std::io::ErrorKind::PermissionDenied, "unreadable-by-anyone"),
-    }
+    let rendered = repoweave::vcs::VcsError::io(
+        "failed to read /w/p/.gitattributes",
+        std::io::Error::new(std::io::ErrorKind::PermissionDenied, "unreadable-by-anyone"),
+    )
     .to_string();
 
     assert!(

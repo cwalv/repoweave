@@ -1188,7 +1188,7 @@ fn emit_landing_report(handler: &dyn OutputHandler, report: &op_state::LandingRe
 fn emit_relock(handler: &dyn OutputHandler, relock: &crate::land::Relock) {
     if handler.emit_text() {
         eprintln!(
-            "  {}: lock behind HEAD by {} — the landing records {} in place of the pin {}",
+            "  {}: lock behind the checkout by {} — the landing records {} in place of the pin {}",
             RepoKey::Member(relock.repo.clone()),
             display_count(relock.commits),
             relock.now.short(),
@@ -1315,9 +1315,12 @@ pub const LAND_JSON_SCHEMA_URL: &str = crate::schema_url::schema_url!("land");
 /// turns a contained lock entry into "nothing outstanding".
 fn source_position_phrase(position: Option<Containment>, baseline: ReplayBaseline) -> String {
     match position {
-        Some(c) => format!("the source's own HEAD is {}", c.describe(baseline.label())),
+        Some(c) => format!(
+            "the source's own checkout is {}",
+            c.describe(baseline.label())
+        ),
         None => format!(
-            "the source's own HEAD could not be measured against {}",
+            "the source's own checkout could not be measured against {}",
             baseline.label()
         ),
     }
@@ -1333,7 +1336,7 @@ impl fmt::Display for RepoSyncOutcome {
                 source_position,
             } => write!(
                 f,
-                "nothing to replay: HEAD is {shape}; {source}",
+                "nothing to replay: the checkout is {shape}; {source}",
                 shape = Containment::Ahead(*commits_ahead).plainly(baseline.label()),
                 source = source_position_phrase(*source_position, *baseline),
             ),
@@ -1698,11 +1701,12 @@ fn manifest_repo_failure_message(
                 ConflictOp::Rebase if !conflict.files.is_empty() => format!(
                     "  edit {} in {checkout}, then mark them resolved:\n    {}\n",
                     conflict.files.join(", "),
-                    conflict
-                        .vcs
-                        .hint(crate::vcs::VcsAction::MarkResolved)
-                        .replace("<checkout>", &crate::workspace::quoted(&conflict.checkout))
-                        .replace("<paths>", &conflict.files.join(" ")),
+                    crate::vcs::spelled(
+                        conflict.vcs,
+                        crate::vcs::Action::MarkResolved(&["<paths>"])
+                    )
+                    .replace("<checkout>", &crate::workspace::quoted(&conflict.checkout))
+                    .replace("<paths>", &conflict.files.join(" ")),
                 ),
                 op => {
                     let hint =
@@ -1968,10 +1972,10 @@ fn manifest_at_revision(
     let content = vcs
         .open_store(project_dir)
         .and_then(|store| store.history().text(revision.id(), Manifest::FILE_NAME))
+        .map_err(anyhow::Error::from)
         .and_then(|text| {
-            text.ok_or_else(|| VcsError::RevisionNotFound {
-                repo: project_dir.to_path_buf(),
-                rev: format!("{}:{}", revision.id(), Manifest::FILE_NAME),
+            text.ok_or_else(|| {
+                crate::refusal::file_not_at(project_dir, revision.id(), Manifest::FILE_NAME)
             })
         })
         .with_context(|| {
@@ -1994,7 +1998,7 @@ fn manifest_at_revision(
 
 /// R4, first half: every live checkout derived from `store`, judged on the
 /// `checkout` axis — a recorded workweave's as in another workspace, any
-/// other as in a raw worktree. Only a verb in the primary destroys a store,
+/// other as in a raw linked checkout. Only a verb in the primary destroys a store,
 /// so the choices that run there run here.
 ///
 /// `git worktree add` writes its administration *into* the canonical store
@@ -2015,7 +2019,7 @@ fn judge_store_checkouts(
         .map(|view| view.checkout_dirs())
         .with_context(|| {
             format!(
-                "{repo_path}: cannot enumerate the worktrees registered against {}; \
+                "{repo_path}: cannot enumerate the checkouts registered against {}; \
                  refusing to destroy a store whose claims could not be read",
                 store.display()
             )
@@ -2102,7 +2106,7 @@ fn checkout_judging(
                 .listing([checkout.display()])
                 .only_forms(&[crate::diagnosis::Form::C16Detach])
         }
-        None => State::CheckoutInRawWorktree
+        None => State::CheckoutInRawLinkedCheckout
             .of(repo)
             .listing([checkout.display()])
             .checkout(store)
@@ -2323,7 +2327,7 @@ impl CheckoutRemoval {
             Removal::Absent => {}
             Removal::RegisteredWorktree { checkout, releaser } => {
                 crate::workweave::release_checkout(vcs, &checkout, repo_path.as_str(), releaser)
-                    .with_context(|| format!("worktree remove for {repo_path} failed"))?;
+                    .with_context(|| format!("removing the checkout of {repo_path} failed"))?;
             }
             Removal::LinkedWorkspace { dest, .. } | Removal::Store(dest) => {
                 std::fs::remove_dir_all(&dest)
@@ -2407,7 +2411,7 @@ pub(crate) fn plan_checkout_removal(
                         );
                         if !is_ancestor && !on_a_branch {
                             crate::refuse!(RefusalKind::DroppedRepoHasUniqueCommits,
-                                "{repo_path}: {dropped} but worktree has commits not in canonical clone; {}",
+                                "{repo_path}: {dropped} but its checkout has commits not in the canonical clone; {}",
                                 cause.then_rerun("push/merge them", ctx.active_path(), repo_path.as_str())
                             );
                         }
@@ -3962,7 +3966,7 @@ fn judge_source_relations(
                 .checkout(&dir)
                 .bind("<m>", &r.repo_path)
                 .bind("<repo>", &r.repo_path)
-                .subject(format!("HEAD {} the lock's pin", r.relation))
+                .subject(format!("the checkout {} the lock's pin", r.relation))
                 .by_verb(verb)
                 .judge(vcs.as_ref()),
         );
@@ -4938,7 +4942,7 @@ fn guard_and_mark<'a>(
         sync_from: Some(op_state::SyncFrom::Target(landing.target.to_string())),
         source_tip: Some(
             crate::vcs::head_commit(&*project_vcs, &cwd_project_dir)
-                .context("failed to read the source's project HEAD")?
+                .context("failed to read the commit the source's project checkout stands on")?
                 .id()
                 .clone(),
         ),
@@ -6394,7 +6398,7 @@ fn run_replay(ctx: &OpContext<'_>) -> anyhow::Result<()> {
     // CWD project tip — read before any side effects so Phase 1' has the
     // pre-op starting state for its `cwd_tip == source_tip` short-circuit.
     let cwd_project_tip = crate::vcs::head_commit(&*ctx.project_vcs, &ctx.cwd_project_dir)
-        .context("failed to read CWD project HEAD")?;
+        .context("failed to read the commit this project checkout stands on")?;
 
     // === Phase 1' (project repo) — strategy on the project repo ===
 
@@ -6891,7 +6895,7 @@ fn pin_source_snapshot(
     let source_project_tip = match project_tip {
         Some(tip) => tip,
         None => crate::vcs::head_commit(source_vcs, source_project_dir)
-            .context("failed to read source project HEAD")?,
+            .context("failed to read the commit the source's project checkout stands on")?,
     };
 
     let source_manifest = manifest_at_revision(source_vcs, source_project_dir, &source_project_tip)
@@ -6923,10 +6927,11 @@ fn pin_source_snapshot(
             None if source_manifest.is_empty() => LockFile::from_json_str("{\"repositories\":{}}")
                 .context("failed to build the empty lock of a project with no members")?,
             None => {
-                return Err(VcsError::RevisionNotFound {
-                    repo: source_project_dir.to_path_buf(),
-                    rev: format!("{}:{}", source_project_tip.id(), LockFile::FILE_NAME),
-                })
+                return Err(crate::refusal::file_not_at(
+                    source_project_dir,
+                    source_project_tip.id(),
+                    LockFile::FILE_NAME,
+                ))
                 .with_context(|| {
                     format!(
                         "failed to read source lock at revision {} in {}",
@@ -9986,10 +9991,16 @@ fn restore_op_ref_moves(
                         named,
                         format!(
                             "put '{branch}' back where the op found it:\n\t{}",
-                            vcs.hint(crate::vcs::VcsAction::BranchAt)
-                                .replace("<checkout>", &checkout)
-                                .replace("<name>", &branch)
-                                .replace("<sha>", &from)
+                            crate::vcs::spelled(
+                                vcs.as_ref(),
+                                crate::vcs::Action::CreateBranch {
+                                    name: "<name>",
+                                    at: "<sha>"
+                                }
+                            )
+                            .replace("<checkout>", &checkout)
+                            .replace("<name>", &branch)
+                            .replace("<sha>", &from)
                         ),
                     ));
                 } else {
@@ -11453,10 +11464,16 @@ fn report_carried(
                     named,
                     format!(
                         "put '{branch}' back where this operation carried it:\n\t{}",
-                        vcs.hint(crate::vcs::VcsAction::BranchAt)
-                            .replace("<checkout>", &one.dir.display().to_string())
-                            .replace("<name>", branch)
-                            .replace("<sha>", one.to.as_str())
+                        crate::vcs::spelled(
+                            vcs.as_ref(),
+                            crate::vcs::Action::CreateBranch {
+                                name: "<name>",
+                                at: "<sha>"
+                            }
+                        )
+                        .replace("<checkout>", &one.dir.display().to_string())
+                        .replace("<name>", branch)
+                        .replace("<sha>", one.to.as_str())
                     ),
                 ));
             }
@@ -11496,10 +11513,16 @@ fn refuse_abort(
                     lines.push(format!(
                         "  {}: put {what} back where this landing left it:\n\t{}",
                         RepoOperand::of(&moved.repo, project),
-                        vcs.hint(crate::vcs::VcsAction::BranchAt)
-                            .replace("<checkout>", &moved.dir.display().to_string())
-                            .replace("<name>", branch.as_str())
-                            .replace("<sha>", moved.wrote.as_str())
+                        crate::vcs::spelled(
+                            vcs.as_ref(),
+                            crate::vcs::Action::CreateBranch {
+                                name: "<name>",
+                                at: "<sha>"
+                            }
+                        )
+                        .replace("<checkout>", &moved.dir.display().to_string())
+                        .replace("<name>", branch.as_str())
+                        .replace("<sha>", moved.wrote.as_str())
                     ));
                 }
                 continue;
@@ -12155,7 +12178,7 @@ fn run_step(
                         .and_then(|kept| {
                             if let Some(kept) = kept {
                                 outln!(
-                                    "  {}: the commits its detached HEAD held are kept as backup \
+                                    "  {}: the commits its checkout held on no branch are kept as backup \
                                      {} (`rwv backup list`)",
                                     at.label,
                                     kept.backup().name
@@ -12350,9 +12373,10 @@ fn detach_choice(vcs: &dyn Vcs, held: &[PathBuf], branch: &str) -> String {
             .collect::<Vec<_>>()
             .join(", "),
         held.iter()
-            .map(|at| vcs
-                .hint(crate::vcs::VcsAction::Detach)
-                .replace("<checkout>", &at.display().to_string()))
+            .map(
+                |at| crate::vcs::spelled(vcs, crate::vcs::Action::Detach { at: None })
+                    .replace("<checkout>", &at.display().to_string())
+            )
             .collect::<Vec<_>>()
             .join("\n\t")
     )
@@ -12482,24 +12506,23 @@ struct Reported<'a> {
 /// where abort was not run.
 fn setting_aside(vcs: &dyn Vcs, in_the_way: InTheWay, dir: &Path, there: bool) -> String {
     let there = if there { " there" } else { "" };
-    let (how, action) = match in_the_way {
+    let (how, spelled) = match in_the_way {
         InTheWay::Edits => (
             format!("commit or set aside its edits{there}"),
-            crate::vcs::VcsAction::StashUntracked,
+            vcs.hint(crate::vcs::VcsAction::StashUntracked).to_owned(),
         ),
         InTheWay::Ignored => (
             format!("commit or set aside its edits{there}, its ignored files among them"),
-            crate::vcs::VcsAction::StashIgnored,
+            vcs.hint(crate::vcs::VcsAction::StashIgnored).to_owned(),
         ),
         InTheWay::Unresolved => (
             format!("finish or abandon what is in progress{there} first"),
-            crate::vcs::VcsAction::Status,
+            crate::vcs::spelled(vcs, crate::vcs::Action::ShowEdits),
         ),
     };
     format!(
         "{how}, as this shows:\n\t{}",
-        vcs.hint(action)
-            .replace("<checkout>", &dir.display().to_string())
+        spelled.replace("<checkout>", &dir.display().to_string())
     )
 }
 
@@ -12550,10 +12573,16 @@ fn report_abort_outcome(
                     "it is gone".to_owned(),
                     format!(
                         "put '{branch}' back at the savepoint:\n\t{}",
-                        vcs.hint(crate::vcs::VcsAction::BranchAt)
-                            .replace("<checkout>", &dir)
-                            .replace("<name>", branch.as_str())
-                            .replace("<sha>", savepoint.as_str())
+                        crate::vcs::spelled(
+                            vcs,
+                            crate::vcs::Action::CreateBranch {
+                                name: "<name>",
+                                at: "<sha>"
+                            }
+                        )
+                        .replace("<checkout>", &dir)
+                        .replace("<name>", branch.as_str())
+                        .replace("<sha>", savepoint.as_str())
                     ),
                 )
             } else {
@@ -12615,7 +12644,7 @@ fn report_abort_outcome(
         VerifiedRestoreOutcome::SwitchedBack { off, then } => {
             let off = off
                 .as_ref()
-                .map_or_else(|| "a detached HEAD".to_owned(), |b| format!("'{b}'"));
+                .map_or_else(|| "no branch".to_owned(), |b| format!("'{b}'"));
             outln!("  {label}: switched back off {off}, which is left where it stands");
             report_abort_outcome(vcs, at, then, savepoint, tally);
         }
@@ -12936,8 +12965,8 @@ fn ff_advance_repo(
     }
     // Verify that target_repo's HEAD is an ancestor of (or equal to) cwd_tip.
     // If not, this is a concurrent-modification scenario — bail.
-    let target_tip =
-        crate::vcs::head_commit(vcs, target_repo).context("failed to read target HEAD")?;
+    let target_tip = crate::vcs::head_commit(vcs, target_repo)
+        .context("failed to read the commit the target's checkout stands on")?;
 
     if target_tip == *cwd_tip {
         return Ok(FfAdvance {
@@ -12963,12 +12992,12 @@ fn ff_advance_repo(
     // fails the `head_commit` read above, but it is answered rather than
     // folded in so the arm cannot be quietly re-collapsed.
     let on = match crate::vcs::head_attachment(vcs, target_repo)
-        .context("failed to read target HEAD ref")?
+        .context("failed to read the branch the target's checkout stands on")?
     {
         HeadAttachment::Attached(a) => a,
         HeadAttachment::Detached(d) => crate::refuse!(
             RefusalKind::HeadNotOnBranch,
-            "target repo at {} is not on a branch (detached HEAD at {}); refusing to \
+            "target repo at {} is not on a branch (it stands at {}); refusing to \
              land onto it. Nothing would record the advance to {}. Check out the branch \
              that should receive this work (`git switch <branch>` in the target), then \
              re-run.",
@@ -13075,7 +13104,7 @@ fn ff_advance_repo(
                 Some(off) => off,
                 None => match &now {
                     Some(now) => does_not_fast_forward(now, cwd_tip),
-                    None => format!("its HEAD no longer reads: {e:#}"),
+                    None => format!("its checkout's commit no longer reads: {e:#}"),
                 },
             };
             return Err(target_moved_line_for(label, target_repo, how, started_as).refused());
@@ -13780,7 +13809,7 @@ mod tests {
         .expect_err("a detached target has no branch for the landing to advance");
         let msg = format!("{err:#}");
         assert!(
-            msg.contains("is not on a branch (detached HEAD at"),
+            msg.contains("is not on a branch (it stands at"),
             "the refusal must name the detached-target precondition, not some other \
              failure; got:\n{msg}"
         );
@@ -13934,7 +13963,7 @@ mod tests {
     }
 
     #[test]
-    fn a_registered_worktree_no_workweave_records_is_judged_a_raw_worktree() {
+    fn a_registered_worktree_no_workweave_records_is_judged_a_raw_linked_checkout() {
         let tmp = crate::tempdir().unwrap();
         let (store, primary) = store_fixture(tmp.path());
 
@@ -13956,7 +13985,7 @@ mod tests {
             .collect();
         assert_eq!(
             lines,
-            [(State::CheckoutInRawWorktree, "github/example/server")]
+            [(State::CheckoutInRawLinkedCheckout, "github/example/server")]
         );
         let out = report.render("sync");
         assert!(
@@ -13976,7 +14005,7 @@ mod tests {
         let err = judged_checkouts(&not_a_repo, tmp.path())
             .expect_err("an unreadable store must not be destroyed on the strength of a guess");
         assert!(
-            format!("{err:#}").contains("cannot enumerate the worktrees registered against"),
+            format!("{err:#}").contains("cannot enumerate the checkouts registered against"),
             "the refusal must say the enumeration failed; got:\n{err:#}"
         );
     }
@@ -14050,7 +14079,7 @@ mod tests {
             .unwrap_or_default();
         assert_eq!(
             judged,
-            [State::CheckoutInRawWorktree],
+            [State::CheckoutInRawLinkedCheckout],
             "R4's registration arm must be what refused — not the local-only scan, \
              which this fixture satisfies; got:\n{err:#}"
         );
@@ -14551,11 +14580,11 @@ mod tests {
             },
             SyncFailure::MergeFailed {
                 error: "x".into(),
-                cause: VcsError::NotARepo(PathBuf::from("/x")),
+                cause: VcsError::not_a_checkout(PathBuf::from("/x")),
             },
             SyncFailure::RebaseFailed {
                 error: "x".into(),
-                cause: VcsError::NotARepo(PathBuf::from("/x")),
+                cause: VcsError::not_a_checkout(PathBuf::from("/x")),
             },
         ];
         for f in &all {
@@ -14595,7 +14624,7 @@ mod tests {
             SyncFailure::for_integration(
                 Integration::Merge,
                 "e".into(),
-                VcsError::NotARepo(PathBuf::from("/x"))
+                VcsError::not_a_checkout(PathBuf::from("/x"))
             ),
             SyncFailure::MergeFailed { .. }
         ));
@@ -14603,7 +14632,7 @@ mod tests {
             SyncFailure::for_integration(
                 Integration::Rebase,
                 "e".into(),
-                VcsError::NotARepo(PathBuf::from("/x"))
+                VcsError::not_a_checkout(PathBuf::from("/x"))
             ),
             SyncFailure::RebaseFailed { .. }
         ));

@@ -552,7 +552,7 @@ fn a_judged_line_matches_its_state_whole_and_not_a_longer_one() {
 #[test]
 fn a_refusal_naming_a_kind_ends_in_that_kinds_route() {
     let kind = Exit::refuses_kind(RefusalKind::HeadNotOnBranch);
-    let printed = "Error: rwv branch create: the project repo is on a detached HEAD\n\n\
+    let printed = "Error: rwv branch create: the project repo stands on no branch\n\n\
                    rwv explain head-not-on-branch\n";
     assert_eq!(refused_by_rwv(1, printed).meets(kind), Ok(()));
     let other = "Error: rwv branch create: no\n\nrwv explain invalid-ref-name\n";
@@ -5893,7 +5893,7 @@ fn dc27_envelope_routes_once_per_kind_last_and_changes_nothing() {
         format!("rwv member remove: {lib_path}: edits dirty\n    scratch.txt\n"),
         format!("rwv member remove: {lib_path}: checkout in another workspace (proj--other)\n"),
         format!(
-            "rwv member remove: {lib_path}: checkout in a raw worktree\n    {}\n",
+            "rwv member remove: {lib_path}: checkout in a raw linked checkout\n    {}\n",
             raw.display()
         ),
         "choices:\n".to_owned(),
@@ -5968,7 +5968,7 @@ fn dc27_envelope_routes_once_per_kind_last_and_changes_nothing() {
         [
             ("edits", "dirty"),
             ("checkout", "in another workspace"),
-            ("checkout", "in a raw worktree"),
+            ("checkout", "in a raw linked checkout"),
         ],
         "{envelope:#}"
     );

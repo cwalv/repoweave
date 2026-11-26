@@ -89,10 +89,12 @@ fn index_info(entries: &[&Entry]) -> Vec<u8> {
 }
 
 fn commit_id(store: &Path, s: &str) -> Result<CommitId, VcsError> {
-    CommitId::parse(s).map_err(|_| VcsError::CommandFailed {
-        args: vec!["cat-file".into()],
-        repo: store.to_path_buf(),
-        stderr: format!("{s} is not a commit id"),
+    CommitId::parse(s).map_err(|_| {
+        VcsError::command_failed(
+            vec!["cat-file".into()],
+            store.to_path_buf(),
+            format!("{s} is not a commit id"),
+        )
     })
 }
 
@@ -149,9 +151,11 @@ pub(super) fn snapshot(checkout: &Path, forced: &[String]) -> Result<Snapshot, V
         ["rev-parse", "--path-format=absolute", "--git-path", "index"],
         checkout,
     )?;
-    let io = |e: std::io::Error| VcsError::Io {
-        ctx: format!("failed to copy the index of {}", checkout.display()),
-        source: e,
+    let io = |e: std::io::Error| {
+        VcsError::io(
+            format!("failed to copy the index of {}", checkout.display()),
+            e,
+        )
     };
     let record = scratch.path("record-index");
     let work = scratch.path("work-index");
@@ -426,14 +430,16 @@ pub(super) fn read(store: &Path, commit: &CommitId) -> Result<Held, VcsError> {
     let unborn = k.message.lines().any(|l| l == UNBORN);
     let mut parents = k.parents.into_iter();
     let files_at = if unborn { None } else { parents.next() };
-    let record_id = parents.next().ok_or_else(|| VcsError::CommandFailed {
-        args: vec![
-            "cat-file".into(),
-            "commit".into(),
-            commit.as_str().to_owned(),
-        ],
-        repo: store.to_path_buf(),
-        stderr: "a whole-state backup names no next-commit record".into(),
+    let record_id = parents.next().ok_or_else(|| {
+        VcsError::command_failed(
+            vec![
+                "cat-file".into(),
+                "commit".into(),
+                commit.as_str().to_owned(),
+            ],
+            store.to_path_buf(),
+            "a whole-state backup names no next-commit record",
+        )
     })?;
     let third = parents.next().map(|p| commit_id(store, &p)).transpose()?;
     let named_target = k
@@ -444,15 +450,15 @@ pub(super) fn read(store: &Path, commit: &CommitId) -> Result<Held, VcsError> {
     let (plan, restore_target) = match named_target {
         Some(named) if third.as_ref().is_some_and(|t| t.as_str() == named) => (None, third),
         Some(_) => {
-            return Err(VcsError::CommandFailed {
-                args: vec![
+            return Err(VcsError::command_failed(
+                vec![
                     "cat-file".into(),
                     "commit".into(),
                     commit.as_str().to_owned(),
                 ],
-                repo: store.to_path_buf(),
-                stderr: "a whole-state backup names a restore target it does not hold".into(),
-            })
+                store.to_path_buf(),
+                "a whole-state backup names a restore target it does not hold",
+            ))
         }
         None => (third, None),
     };

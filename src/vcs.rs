@@ -15,6 +15,7 @@ use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 
+mod advice;
 mod backup_read;
 mod bring;
 mod handle;
@@ -25,14 +26,15 @@ mod store_view;
 pub(crate) mod testing;
 mod view;
 
+pub use advice::{spelled, Action, Arg, Args, Spelling};
 pub use backup_read::{
     BackupGuard, BackupHeld, BackupPath, BackupRead, BackupReading, BackupRestore, BackupVersion,
     Differs, HeldState, LeftWhy, RestoredBackup,
 };
 pub use bring::{
     BringPlan, BringTo, Brought, Carried, CommitWhat, Committed, Conflict, EditsOutcome,
-    EditsPolicy, Held, HeldWhy, KeptVersion, Now, OpRecord, Outcome, RecoverHow, Recovered,
-    Refusal, Version, Why,
+    EditsPolicy, Held, HeldWhy, KeptVersion, Meaning, Now, OpRecord, Outcome, RecoverHow,
+    Recovered, Refusal, Version, Why,
 };
 pub use handle::{Checkout, CheckoutOps, Identity, Store, StoreId, StoreOps};
 pub use history::{Annotation, CommitInfo, History, Range, Relation, Spelled, SpelledBy};
@@ -597,64 +599,28 @@ pub struct DiffBeyond {
 /// commit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum VcsAction {
-    AddAll,
-    Commit,
     Stash,
     StashUntracked,
     StashIgnored,
-    Status,
-    MarkResolved,
     Unstage,
-    FollowSubmodule,
-    CompareMarked,
-    CompareOutside,
-    RemoveWorktree,
-    BranchAt,
-    SwitchTo,
-    SwitchDetached,
-    Detach,
     CherryPick,
     CherryPickOntoCheckedOut,
     CherryPickMainline,
     Revert,
     MergeNoFastForward,
-    PushCommitAs,
-    SetPublishRemote,
-    AddRemote,
-    UnsetUpstream,
-    SetCommitIdentity,
-    TurnOnCheckoutRecording,
 }
 
 impl VcsAction {
-    pub const ALL: [VcsAction; 27] = [
-        Self::AddAll,
-        Self::Commit,
+    pub const ALL: [VcsAction; 9] = [
         Self::Stash,
         Self::StashUntracked,
         Self::StashIgnored,
-        Self::Status,
-        Self::MarkResolved,
         Self::Unstage,
-        Self::FollowSubmodule,
-        Self::CompareMarked,
-        Self::CompareOutside,
-        Self::RemoveWorktree,
-        Self::BranchAt,
-        Self::SwitchTo,
-        Self::SwitchDetached,
-        Self::Detach,
         Self::CherryPick,
         Self::CherryPickOntoCheckedOut,
         Self::CherryPickMainline,
         Self::Revert,
         Self::MergeNoFastForward,
-        Self::PushCommitAs,
-        Self::SetPublishRemote,
-        Self::AddRemote,
-        Self::UnsetUpstream,
-        Self::SetCommitIdentity,
-        Self::TurnOnCheckoutRecording,
     ];
 }
 
@@ -898,33 +864,16 @@ pub(crate) fn project_vcs() -> Box<dyn Vcs> {
 
 /// Typed errors returned by [`Vcs`] trait methods.
 ///
-/// Specific variants (`NotARepo`, `RevisionNotFound`, ...) let callers
-/// pattern-match on the failure mode and choose recovery — re-lock for
-/// `RevisionNotFound`, retry-or-abort for `Io`, surface stderr for
-/// `CommandFailed`.
+/// A backend maps to the most specific variant it can detect; core reads a
+/// refusal's reason and never matches a failure's text.
 ///
-/// Implementations should map to the most specific variant they can detect
-/// and fall back to `CommandFailed` for everything else.
+/// What fits no other variant is [`VcsError::Failed`].
 #[derive(Debug)]
 pub enum VcsError {
-    /// Path is not a VCS repository (or doesn't exist).
-    NotARepo(PathBuf),
-    /// A checkout is meant to be at `repo` and its records do not read: the
-    /// VCS answers for an enclosing checkout, or cannot read the one here.
-    Unreadable { repo: PathBuf, detail: String },
-    /// The checkout at `repo` no longer links to the state it was opened
-    /// with: its handle describes another checkout, and is opened again.
-    Replaced { repo: PathBuf },
-    /// A named revision (SHA, tag, branch) couldn't be resolved.
-    RevisionNotFound { repo: PathBuf, rev: String },
+    /// `repo` could not be opened as a checkout.
+    Open { repo: PathBuf, failure: OpenFailure },
     /// The store at `repo` holds no object `id` names.
     NotInStore { repo: PathBuf, id: String },
-    /// `spelled` names more than one commit in `repo`, one per meaning.
-    AmbiguousRevision {
-        repo: PathBuf,
-        spelled: Spelled,
-        meanings: Vec<String>,
-    },
     /// In-flight VCS operation (rebase / merge / cherry-pick) hit a conflict.
     ///
     /// The repo is left in the VCS-native in-flight state — for git, that means
@@ -989,7 +938,7 @@ pub enum VcsError {
     ///
     /// Git refuses this natively rather than clobbering it; `paths` is
     /// pulled out of git's own refusal so a caller can name the specific
-    /// files instead of re-parsing [`VcsError::CommandFailed`] stderr itself.
+    /// files instead of re-parsing [`VcsError::Failed`] stderr itself.
     UntrackedCollision { repo: PathBuf, paths: Vec<String> },
     /// The checkout holds no record of where it last stood, so a move of its
     /// branch cannot be told from edits.
@@ -1018,14 +967,14 @@ pub enum VcsError {
         repo: PathBuf,
         refusal: Box<Refusal>,
     },
-    /// I/O failure spawning or reading process output.
-    Io { ctx: String, source: io::Error },
-    /// Underlying VCS command failed for a reason not modeled above.
-    /// Carries args and stderr so the caller can surface them.
-    CommandFailed {
-        args: Vec<String>,
-        repo: PathBuf,
-        stderr: String,
+    /// What failed and the backend's account of it, for the operator; core
+    /// never matches either. `ran` is whether the VCS ran and answered with a
+    /// failure, as against a failure to run it or read what it said: a
+    /// backend may read the first as an answer, never the second.
+    Failed {
+        what: String,
+        detail: String,
+        ran: bool,
     },
 }
 
@@ -1034,12 +983,9 @@ pub enum VcsError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum VcsErrorKind {
-    NotARepo,
+    NotACheckout,
     CheckoutUnreadable,
-    CheckoutReplaced,
-    RevisionNotFound,
     NotInStore,
-    AmbiguousRevision,
     RebaseConflict,
     StaleRefWitness,
     MidOperation,
@@ -1049,18 +995,15 @@ pub enum VcsErrorKind {
     BranchRewritten,
     MoveTakenInPart,
     Refused,
-    Io,
-    CommandFailed,
+    #[serde(rename = "vcs-failed")]
+    Failed,
 }
 
 impl VcsErrorKind {
-    pub const ALL: [Self; 17] = [
-        Self::NotARepo,
+    pub const ALL: [Self; 13] = [
+        Self::NotACheckout,
         Self::CheckoutUnreadable,
-        Self::CheckoutReplaced,
-        Self::RevisionNotFound,
         Self::NotInStore,
-        Self::AmbiguousRevision,
         Self::RebaseConflict,
         Self::StaleRefWitness,
         Self::MidOperation,
@@ -1070,8 +1013,7 @@ impl VcsErrorKind {
         Self::BranchRewritten,
         Self::MoveTakenInPart,
         Self::Refused,
-        Self::Io,
-        Self::CommandFailed,
+        Self::Failed,
     ];
 }
 
@@ -1084,12 +1026,15 @@ impl fmt::Display for VcsErrorKind {
 impl VcsError {
     pub fn kind(&self) -> VcsErrorKind {
         match self {
-            Self::NotARepo(_) => VcsErrorKind::NotARepo,
-            Self::Unreadable { .. } => VcsErrorKind::CheckoutUnreadable,
-            Self::Replaced { .. } => VcsErrorKind::CheckoutReplaced,
-            Self::RevisionNotFound { .. } => VcsErrorKind::RevisionNotFound,
+            Self::Open {
+                failure: OpenFailure::NotACheckout,
+                ..
+            } => VcsErrorKind::NotACheckout,
+            Self::Open {
+                failure: OpenFailure::Unreadable { .. },
+                ..
+            } => VcsErrorKind::CheckoutUnreadable,
             Self::NotInStore { .. } => VcsErrorKind::NotInStore,
-            Self::AmbiguousRevision { .. } => VcsErrorKind::AmbiguousRevision,
             Self::RebaseConflict { .. } => VcsErrorKind::RebaseConflict,
             Self::StaleRefWitness { .. } => VcsErrorKind::StaleRefWitness,
             Self::MidOperation { .. } => VcsErrorKind::MidOperation,
@@ -1099,8 +1044,7 @@ impl VcsError {
             Self::BranchRewritten { .. } => VcsErrorKind::BranchRewritten,
             Self::MoveTakenInPart { .. } => VcsErrorKind::MoveTakenInPart,
             Self::Refused { .. } => VcsErrorKind::Refused,
-            Self::Io { .. } => VcsErrorKind::Io,
-            Self::CommandFailed { .. } => VcsErrorKind::CommandFailed,
+            Self::Failed { .. } => VcsErrorKind::Failed,
         }
     }
 }
@@ -1114,28 +1058,16 @@ impl VcsError {
 #[derive(Debug, Serialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum VcsErrorOutput {
-    NotARepo {
+    NotACheckout {
         path: crate::path_spelling::WirePath,
     },
     CheckoutUnreadable {
         repo: crate::path_spelling::WirePath,
         detail: String,
     },
-    CheckoutReplaced {
-        repo: crate::path_spelling::WirePath,
-    },
-    RevisionNotFound {
-        repo: crate::path_spelling::WirePath,
-        rev: String,
-    },
     NotInStore {
         repo: crate::path_spelling::WirePath,
         id: String,
-    },
-    AmbiguousRevision {
-        repo: crate::path_spelling::WirePath,
-        rev: String,
-        meanings: Vec<String>,
     },
     RebaseConflict {
         repo: crate::path_spelling::WirePath,
@@ -1175,50 +1107,29 @@ pub enum VcsErrorOutput {
         repo: crate::path_spelling::WirePath,
         why: String,
     },
-    Io {
-        ctx: String,
-        /// Display form of the underlying `io::Error`. The native source is
-        /// dropped at the wire boundary since `io::Error` does not serialize.
-        /// Named `message` (not `error`) to make clear this is free-form display
-        /// text, not a typed discriminant that consumers can branch on.
-        message: String,
-    },
-    CommandFailed {
-        args: Vec<String>,
-        repo: crate::path_spelling::WirePath,
-        stderr: String,
-    },
+    #[serde(rename = "vcs-failed")]
+    Failed { what: String, detail: String },
 }
 
 impl From<&VcsError> for VcsErrorOutput {
     fn from(e: &VcsError) -> Self {
         match e {
-            VcsError::NotARepo(p) => Self::NotARepo {
-                path: crate::path_spelling::WirePath::of(p),
+            VcsError::Open {
+                repo,
+                failure: OpenFailure::NotACheckout,
+            } => Self::NotACheckout {
+                path: crate::path_spelling::WirePath::of(repo),
             },
-            VcsError::Unreadable { repo, detail } => Self::CheckoutUnreadable {
+            VcsError::Open {
+                repo,
+                failure: OpenFailure::Unreadable { detail },
+            } => Self::CheckoutUnreadable {
                 repo: crate::path_spelling::WirePath::of(repo),
                 detail: detail.clone(),
-            },
-            VcsError::Replaced { repo } => Self::CheckoutReplaced {
-                repo: crate::path_spelling::WirePath::of(repo),
-            },
-            VcsError::RevisionNotFound { repo, rev } => Self::RevisionNotFound {
-                repo: crate::path_spelling::WirePath::of(repo),
-                rev: rev.clone(),
             },
             VcsError::NotInStore { repo, id } => Self::NotInStore {
                 repo: crate::path_spelling::WirePath::of(repo),
                 id: id.clone(),
-            },
-            VcsError::AmbiguousRevision {
-                repo,
-                spelled,
-                meanings,
-            } => Self::AmbiguousRevision {
-                repo: crate::path_spelling::WirePath::of(repo),
-                rev: spelled.to_string(),
-                meanings: meanings.clone(),
             },
             VcsError::RebaseConflict { repo, op } => Self::RebaseConflict {
                 repo: crate::path_spelling::WirePath::of(repo),
@@ -1269,15 +1180,88 @@ impl From<&VcsError> for VcsErrorOutput {
                 repo: crate::path_spelling::WirePath::of(repo),
                 why: refusal.why.to_string(),
             },
-            VcsError::Io { ctx, source } => Self::Io {
-                ctx: ctx.clone(),
-                message: source.to_string(),
+            VcsError::Failed { what, detail, .. } => Self::Failed {
+                what: what.clone(),
+                detail: detail.clone(),
             },
-            VcsError::CommandFailed { args, repo, stderr } => Self::CommandFailed {
-                args: args.clone(),
-                repo: crate::path_spelling::WirePath::of(repo),
-                stderr: stderr.clone(),
+        }
+    }
+}
+
+/// Why a directory could not be opened as a checkout.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenFailure {
+    /// Nothing there is a checkout of its own, or the directory is absent.
+    NotACheckout,
+    /// A checkout is meant to be there and its records do not read: the VCS
+    /// answers for an enclosing checkout, or cannot read the one here.
+    Unreadable { detail: String },
+}
+
+impl VcsError {
+    /// Git ran `args` in `repo` and exited with a failure, saying `stderr`.
+    pub fn command_failed(
+        args: Vec<String>,
+        repo: impl AsRef<Path>,
+        stderr: impl Into<String>,
+    ) -> Self {
+        let stderr: String = stderr.into();
+        Self::Failed {
+            what: format!(
+                "VCS action (git: `git -C {} {}`) failed",
+                crate::check::shell_word(&repo.as_ref().display().to_string()),
+                args.iter()
+                    .map(|arg| crate::check::shell_word(arg))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            ),
+            detail: stderr.trim().to_owned(),
+            ran: true,
+        }
+    }
+
+    /// `what` could not be run, or what it said could not be read.
+    pub fn io(what: impl Into<String>, source: io::Error) -> Self {
+        Self::Failed {
+            what: what.into(),
+            detail: source.to_string(),
+            ran: false,
+        }
+    }
+
+    pub fn not_a_checkout(repo: impl Into<PathBuf>) -> Self {
+        Self::Open {
+            repo: repo.into(),
+            failure: OpenFailure::NotACheckout,
+        }
+    }
+
+    pub fn unreadable(repo: impl Into<PathBuf>, detail: impl Into<String>) -> Self {
+        Self::Open {
+            repo: repo.into(),
+            failure: OpenFailure::Unreadable {
+                detail: detail.into(),
             },
+        }
+    }
+
+    /// A refusal of a write on `repo` for `why`, nothing written.
+    pub fn refused(repo: impl Into<PathBuf>, why: Why) -> Self {
+        Self::Refused {
+            repo: repo.into(),
+            refusal: Box::new(Refusal {
+                why,
+                now: None,
+                effect: None,
+            }),
+        }
+    }
+
+    /// Why a write refused, where this is a refusal.
+    pub fn why(&self) -> Option<&Why> {
+        match self {
+            Self::Refused { refusal, .. } => Some(&refusal.why),
+            _ => None,
         }
     }
 }
@@ -1285,35 +1269,21 @@ impl From<&VcsError> for VcsErrorOutput {
 impl fmt::Display for VcsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NotARepo(p) => write!(f, "{} is not a vcs repository", p.display()),
-            Self::Unreadable { repo, detail } => write!(
+            Self::Open {
+                repo,
+                failure: OpenFailure::NotACheckout,
+            } => write!(f, "{} is not a vcs repository", repo.display()),
+            Self::Open {
+                repo,
+                failure: OpenFailure::Unreadable { detail },
+            } => write!(
                 f,
                 "{} is meant to be a checkout and its records do not read: {detail}",
                 repo.display()
             ),
-            Self::Replaced { repo } => write!(
-                f,
-                "the checkout at {} was replaced while rwv held it",
-                repo.display()
-            ),
-            Self::RevisionNotFound { repo, rev } => {
-                write!(f, "revision '{rev}' not found in {}", repo.display())
-            }
             Self::NotInStore { repo, id } => {
                 write!(f, "{} holds no object {id}", repo.display())
             }
-            Self::AmbiguousRevision {
-                repo,
-                spelled,
-                meanings,
-            } => write!(
-                f,
-                "{} revision '{spelled}' names more than one commit in {}: {}; spell the one \
-                 you mean in full",
-                spelled.by(),
-                repo.display(),
-                meanings.join(", ")
-            ),
             Self::RebaseConflict { repo, op } => {
                 write!(
                     f,
@@ -1332,7 +1302,7 @@ impl fmt::Display for VcsError {
             ),
             Self::MidOperation { repo, operation } => write!(
                 f,
-                "{} is {operation}; finish or cancel it before rwv moves HEAD",
+                "{} is {operation}; finish or cancel it before rwv moves the checkout",
                 repo.display()
             ),
             Self::HookRejected { repo, stderr } => write!(
@@ -1390,7 +1360,7 @@ impl fmt::Display for VcsError {
                 f,
                 "{} took part of its branch's move by something its history does not show, and \
                  these files still hold the commit it moved from, which rwv cannot tell from a \
-                 return to it: {}; setting the differences aside leaves the checkout at HEAD \
+                 return to it: {}; setting the differences aside leaves its files matching what it stands on \
                  and ends this",
                 repo.display(),
                 paths.join(", ")
@@ -1398,29 +1368,12 @@ impl fmt::Display for VcsError {
             Self::Refused { repo, refusal } => {
                 write!(f, "rwv did not write {}: {}", repo.display(), refusal.why)
             }
-            Self::Io { ctx, source } => write!(f, "{ctx}: {source}"),
-            Self::CommandFailed { args, repo, stderr } => write!(
-                f,
-                "VCS action (git: `git -C {} {}`) failed: {}",
-                crate::check::shell_word(&repo.display().to_string()),
-                args.iter()
-                    .map(|arg| crate::check::shell_word(arg))
-                    .collect::<Vec<_>>()
-                    .join(" "),
-                stderr.trim()
-            ),
+            Self::Failed { what, detail, .. } => write!(f, "{what}: {detail}"),
         }
     }
 }
 
-impl std::error::Error for VcsError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Io { source, .. } => Some(source),
-            _ => None,
-        }
-    }
-}
+impl std::error::Error for VcsError {}
 
 /// Whether an op's own steps run in a checkout, so an operation stopped there
 /// may be one it started.
@@ -2810,7 +2763,7 @@ pub enum RemoteBranchCopies {
 /// not-a-repo-at-all — which is how `rwv push` came to report "is on a
 /// detached HEAD" for a directory that was not a repo. Two of the four are
 /// errors rather than
-/// states ([`VcsError::NotARepo`], [`VcsError::CommandFailed`]), so
+/// states ([`VcsError::Open`], [`VcsError::Failed`]), so
 /// [`head_attachment`] is total over the remaining three and every
 /// caller's `match` is exhaustive. The value that meant all four does not
 /// exist.
@@ -3227,11 +3180,8 @@ impl DestroyProof {
         consent: DiscardUnlandedConsent,
     ) -> Result<Self, VcsError> {
         let _ = consent;
-        let tip =
-            Self::tip_at(vcs, store, &site, branch)?.ok_or_else(|| VcsError::RevisionNotFound {
-                repo: store.to_path_buf(),
-                rev: branch.as_str().to_owned(),
-            })?;
+        let tip = Self::tip_at(vcs, store, &site, branch)?
+            .ok_or_else(|| VcsError::refused(store, Why::Moved))?;
         let (backup, _) =
             vcs.open_store(store)?
                 .keep(&BackupSource::Branch(branch.clone()), tip.id(), None)?;
@@ -3575,7 +3525,7 @@ pub enum DiscardOutcome {
     HoldsUncapturedChange,
 }
 
-/// What [`Vcs::prune_stale_worktree_registration`] did with one registration.
+/// What [`Vcs::prune_stale_checkout_registration`] did with one registration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RegistrationPrune {
     /// The registration is gone; its directory already was.
@@ -3671,10 +3621,9 @@ pub trait Vcs: Send + Sync {
     /// The checkout at `dir`, resolved once: its directory, the directory its
     /// VCS keeps its own state in, and its store.
     ///
-    /// [`VcsError::NotARepo`] where `dir` holds no checkout of its own,
-    /// though it sits inside another's. [`VcsError::Unreadable`] where a
-    /// checkout is meant to be at `dir` and its records do not read: the VCS
-    /// answers for an enclosing checkout, or cannot read the one here.
+    /// [`OpenFailure::NotACheckout`] where `dir` holds no checkout of its
+    /// own, though it sits inside another's; [`OpenFailure::Unreadable`]
+    /// where a checkout is meant to be at `dir` and its records do not read.
     fn open(&self, dir: &Path) -> Result<Checkout, VcsError>;
 
     /// The store at `at`: a store with no checkout of its own, or the
@@ -3917,6 +3866,10 @@ pub trait Vcs: Send + Sync {
     /// The line an operator runs for `action`, with its placeholders unfilled.
     fn hint(&self, action: VcsAction) -> &'static str;
 
+    /// The line an operator runs in `<checkout>` for `action`; `None` where
+    /// the VCS has no command for it.
+    fn advice(&self, action: &Action) -> Option<Spelling>;
+
     /// Rebase commits in the range `upstream..` of `repo`'s current branch
     /// onto `onto`, resolving declared derived content per `derived`.
     ///
@@ -4029,7 +3982,7 @@ pub trait Vcs: Send + Sync {
     ///   check lives at the caller (which already inspects [`mid_op`] to
     ///   decide between [`rebase`] and this method), so a call on a repo
     ///   that is NOT mid-rebase is a caller bug, not an in-band condition —
-    ///   returns [`VcsError::CommandFailed`] rather than silently no-op'ing.
+    ///   returns [`VcsError::Failed`] rather than silently no-op'ing.
     /// - When the resumed rebase completes (all remaining picks apply
     ///   cleanly, or drop as empty via `--empty=drop` set by [`rebase`]):
     ///   `Ok(())`.
@@ -4134,7 +4087,7 @@ pub trait Vcs: Send + Sync {
     /// clobbering if a fast-forward isn't possible.
     ///
     /// Safe-by-construction: when `to` is not a descendant of the current
-    /// HEAD, the operation fails with [`VcsError::CommandFailed`] (the VCS
+    /// HEAD, the operation fails with [`VcsError::Failed`] (the VCS
     /// is asked to do an FF-only advance and refuses). The working tree and
     /// branch ref are touched only on success. No conflict markers are ever
     /// left in the working tree.
@@ -4407,7 +4360,7 @@ pub trait Vcs: Send + Sync {
     /// For git: reads `git worktree list --porcelain`, then runs
     /// `git worktree remove` without `--force` on the registered path, which
     /// on a missing directory deletes the administrative entry alone.
-    fn prune_stale_worktree_registration(
+    fn prune_stale_checkout_registration(
         &self,
         repo: &Path,
         worktree: &Path,

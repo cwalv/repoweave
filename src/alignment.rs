@@ -197,7 +197,10 @@ fn state_path(
 ) -> anyhow::Result<Option<crate::state_file::StatePath>> {
     let checkout = match vcs.open(project_dir) {
         Ok(checkout) => checkout,
-        Err(crate::vcs::VcsError::NotARepo(_)) => return Ok(None),
+        Err(crate::vcs::VcsError::Open {
+            failure: crate::vcs::OpenFailure::NotACheckout,
+            ..
+        }) => return Ok(None),
         Err(e) => return Err(e.into()),
     };
     Ok(Some(

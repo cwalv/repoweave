@@ -182,21 +182,18 @@ fn hold_at(private_dir: &Path) -> crate::state_file::StatePath {
 }
 
 fn io(ctx: impl Into<String>, source: std::io::Error) -> VcsError {
-    VcsError::Io {
-        ctx: ctx.into(),
-        source,
-    }
+    VcsError::io(ctx.into(), source)
 }
 
 pub(super) fn read_marker(private_dir: &Path) -> Result<Option<Marker>, VcsError> {
     let at = marker_at(private_dir);
     match at.read() {
-        Ok(bytes) => serde_json::from_slice(&bytes)
-            .map(Some)
-            .map_err(|e| VcsError::Unreadable {
-                repo: private_dir.to_path_buf(),
-                detail: format!("{at} does not read: {e:#}"),
-            }),
+        Ok(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(|e| {
+            VcsError::unreadable(
+                private_dir.to_path_buf(),
+                format!("{at} does not read: {e:#}"),
+            )
+        }),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(io(format!("failed to read {at}"), e)),
     }
@@ -205,9 +202,11 @@ pub(super) fn read_marker(private_dir: &Path) -> Result<Option<Marker>, VcsError
 fn write_marker(private_dir: &Path, marker: &Marker) -> Result<(), VcsError> {
     let at = marker_at(private_dir);
     let bytes = serde_json::to_vec(marker).expect("a marker serializes");
-    at.publish(&bytes).map_err(|e| VcsError::Io {
-        ctx: format!("failed to write {at}"),
-        source: std::io::Error::other(format!("{e:#}")),
+    at.publish(&bytes).map_err(|e| {
+        VcsError::io(
+            format!("failed to write {at}"),
+            std::io::Error::other(format!("{e:#}")),
+        )
     })
 }
 

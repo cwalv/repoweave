@@ -142,14 +142,12 @@ impl GitVcs {
         onto: &CommitId,
     ) -> Result<(String, String), VcsError> {
         let path = Self::record_path(repo, old, onto)?;
-        std::fs::write(&path, b"").map_err(|source| VcsError::Io {
-            ctx: format!("failed to start {}", path.display()),
-            source,
+        std::fs::write(&path, b"").map_err(|source| {
+            VcsError::io(format!("failed to start {}", path.display()), source)
         })?;
         let todo = Self::todo_path(repo, old, onto)?;
-        std::fs::write(&todo, b"").map_err(|source| VcsError::Io {
-            ctx: format!("failed to start {}", todo.display()),
-            source,
+        std::fs::write(&todo, b"").map_err(|source| {
+            VcsError::io(format!("failed to start {}", todo.display()), source)
         })?;
         Ok((
             format!(
@@ -218,10 +216,10 @@ impl GitVcs {
                 }))
             }
             Err(source) => {
-                return Err(VcsError::Io {
-                    ctx: format!("failed to read {}", path.display()),
+                return Err(VcsError::io(
+                    format!("failed to read {}", path.display()),
                     source,
-                })
+                ))
             }
         };
         let mut pairs = Vec::new();
@@ -247,10 +245,10 @@ impl GitVcs {
                 }))
             }
             Err(source) => {
-                return Err(VcsError::Io {
-                    ctx: format!("failed to read the todo of {}", path.display()),
+                return Err(VcsError::io(
+                    format!("failed to read the todo of {}", path.display()),
                     source,
-                })
+                ))
             }
         };
         Ok(read_pairs(&pairs, &todo, &olds, onto, &written))
@@ -273,10 +271,10 @@ impl GitVcs {
             Ok(text) => text,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(written.is_empty()),
             Err(source) => {
-                return Err(VcsError::Io {
-                    ctx: format!("failed to read {}", path.display()),
+                return Err(VcsError::io(
+                    format!("failed to read {}", path.display()),
                     source,
-                })
+                ))
             }
         };
         let mut images = Vec::new();
@@ -304,9 +302,11 @@ impl GitVcs {
         let Some(dir) = held.parent() else {
             return Ok(());
         };
-        let io = |source| VcsError::Io {
-            ctx: format!("failed to clear the replay records in {}", dir.display()),
-            source,
+        let io = |source| {
+            VcsError::io(
+                format!("failed to clear the replay records in {}", dir.display()),
+                source,
+            )
         };
         for entry in std::fs::read_dir(dir).map_err(io)? {
             let entry = entry.map_err(io)?;
@@ -336,10 +336,8 @@ impl GitVcs {
             text.push_str(&format!("{} {}\n", was.as_str(), last.as_str()));
         }
         let path = Self::rewritten_record_path(repo, old, onto)?;
-        std::fs::write(&path, text.as_bytes()).map_err(|source| VcsError::Io {
-            ctx: format!("failed to write {}", path.display()),
-            source,
-        })
+        std::fs::write(&path, text.as_bytes())
+            .map_err(|source| VcsError::io(format!("failed to write {}", path.display()), source))
     }
 
     pub(super) fn copy_with_changes(
@@ -491,10 +489,7 @@ impl GitVcs {
             .args(args)
             .current_dir(repo)
             .output()
-            .map_err(|e| VcsError::Io {
-                ctx: "failed to spawn git checkout -B".to_owned(),
-                source: e,
-            })?;
+            .map_err(|e| VcsError::io("failed to spawn git checkout -B".to_owned(), e))?;
         if !output.status.success() {
             return Err(failed(
                 &args,

@@ -49,7 +49,7 @@ pub(crate) fn standing(
     vcs: &dyn Vcs,
     attached: &AttachedRef,
     url_remote: Option<&RemoteHandle>,
-) -> Result<(Standing, Option<RemoteHandle>), VcsError> {
+) -> anyhow::Result<(Standing, Option<RemoteHandle>)> {
     standing_of_branch(
         vcs,
         attached.repo(),
@@ -64,7 +64,7 @@ pub(crate) fn standing_of_branch(
     repo: &Path,
     branch: &RawRefName,
     url_remote: Option<&RemoteHandle>,
-) -> Result<(Standing, Option<RemoteHandle>), VcsError> {
+) -> anyhow::Result<(Standing, Option<RemoteHandle>)> {
     let Some(target) = vcs
         .store_view(repo)
         .map(|view| view.push_target(branch, url_remote))?
@@ -100,10 +100,7 @@ pub(crate) fn standing_of_branch(
             let tip = vcs
                 .store_view(repo)
                 .map(|view| view.resolved_tip(branch))?
-                .ok_or_else(|| VcsError::RevisionNotFound {
-                    repo: repo.to_path_buf(),
-                    rev: branch.as_str().to_owned(),
-                })?;
+                .ok_or_else(|| crate::refusal::revision_not_found(repo, branch))?;
             let store = vcs.open_store(repo)?;
             let history = store.history();
             let beyond = |tip: &ResolvedRevisionId, base: &ResolvedRevisionId| {

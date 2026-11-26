@@ -2101,7 +2101,7 @@
             "kind": {
               "type": "string",
               "enum": [
-                "stale-worktree-registration"
+                "stale-checkout-registration"
               ]
             },
             "path": {

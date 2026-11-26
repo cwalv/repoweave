@@ -384,7 +384,9 @@ fn walk_ref_moves(
                 dir,
                 now: None,
                 held_at: Vec::new(),
-                error: Some(VcsError::NotARepo(workspace.join(moved.repo.to_string()))),
+                error: Some(VcsError::not_a_checkout(
+                    workspace.join(moved.repo.to_string()),
+                )),
             });
             continue;
         };

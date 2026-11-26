@@ -1382,11 +1382,11 @@ fn repair_bindings() -> Vec<(&'static str, Binding)> {
         ),
         // --- repair_member_gaps ----------------------------------------
         (
-            "created the worktree for",
+            "created the checkout of",
             Findings(&["workweave-drift/missing", "workweave-drift/symlink"]),
         ),
         (
-            "relinked the worktree for",
+            "relinked the checkout of",
             Findings(&[
                 "workweave-drift/dangling-link",
                 "workweave-drift/dangling-link-unfetched",
@@ -1491,8 +1491,8 @@ fn repair_bindings() -> Vec<(&'static str, Binding)> {
             Findings(&["record-drift/safe-to-fix", "working-tree-drift/safe-to-fix"]),
         ),
         (
-            "stale-worktree-registration for",
-            Findings(&["stale-worktree-registration/directory-gone"]),
+            "stale-checkout-registration for",
+            Findings(&["stale-checkout-registration/directory-gone"]),
         ),
         (
             "orphaned-savepoint for",

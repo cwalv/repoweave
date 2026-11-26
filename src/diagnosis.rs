@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::vcs::{Vcs, VcsAction};
+use crate::vcs::{Action, Vcs, VcsAction};
 
 /// The verb whose refusals name `rwv activate <project> --update` where other
 /// refusals name `rwv update`: a line judged for it is one that switching to
@@ -120,7 +120,7 @@ impl Axis {
             },
             Self::Checkout => &KindRow {
                 condition: "Another checkout derives from the clone a verb would delete: a \
-                            workweave's, or a worktree added with the VCS directly.",
+                            workweave's, or a linked checkout added with the VCS directly.",
                 why: "Deleting a clone's store takes every ref and object with it at once, for \
                       every checkout derived from it, so a live one would be left pointing at \
                       nothing.",
@@ -487,7 +487,7 @@ pub enum State {
     EditsCommitMidOperation,
     EditsReplayDiffers,
     CheckoutInAnotherWorkspace,
-    CheckoutInRawWorktree,
+    CheckoutInRawLinkedCheckout,
     PushBranchDiverged,
     PushBranchBehind,
     PushBranchAhead,
@@ -595,7 +595,7 @@ impl State {
         Self::EditsCommitMidOperation,
         Self::EditsReplayDiffers,
         Self::CheckoutInAnotherWorkspace,
-        Self::CheckoutInRawWorktree,
+        Self::CheckoutInRawLinkedCheckout,
         Self::PushBranchDiverged,
         Self::PushBranchBehind,
         Self::PushBranchAhead,
@@ -702,7 +702,7 @@ impl State {
                 axis: Axis::Edits,
                 name: "drift left in place",
                 means: "the checkout's branch moved under it from another checkout, and the \
-                        refresh that brings it to its HEAD wrote none of these paths, listed, \
+                        refresh that brings it to its commit wrote none of these paths, listed, \
                         for the reason named: a path changed after it was read or something \
                         on disk was in the way, the branch moved again, the checkout holds \
                         unresolved conflicts, or the write failed. They still hold the old \
@@ -770,7 +770,7 @@ impl State {
                 means: "the merge or set-aside of edits onto a branch's moved tip pointed the \
                         checkout at the tip its files hold, named in the subject with the branch \
                         it left, and did not finish: the VCS refused the next step, its reason \
-                        quoted, or the run was stopped. HEAD names what the files hold, so the \
+                        quoted, or the run was stopped. The checkout's commit names what the files hold, so the \
                         listed edits are the only difference from it and a commit or a \
                         set-aside made here records them and nothing of the move. Running the merge or \
                         the set-aside again carries them onto wherever the branch is then",
@@ -821,7 +821,7 @@ impl State {
                 axis: Axis::Edits,
                 name: "mid-operation",
                 means: "a rebase, merge, cherry-pick, revert or bisect is in progress, \
-                        named. It is the checkout's only line: where its HEAD stands and \
+                        named. It is the checkout's only line: where its commit stands and \
                         what it holds are the operation's until it ends",
                 refused_by: "`rwv sync` and `rwv land`, for a repo they would rebase or \
                              fast-forward; `rwv workweave delete` and `rwv land --retire`, for \
@@ -906,14 +906,14 @@ impl State {
                     ("workweave create", Form::C16Detach),
                 ],
             },
-            Self::CheckoutInRawWorktree => &StateRow {
+            Self::CheckoutInRawLinkedCheckout => &StateRow {
                 axis: Axis::Checkout,
-                name: "in a raw worktree",
-                means: "a worktree no workweave records derives from the clone, named by \
+                name: "in a raw linked checkout",
+                means: "a linked checkout no workweave records derives from the clone, named by \
                         path; or the branch is checked out there",
                 refused_by: "`rwv member remove --delete` in the primary, and replay's prune \
                              of a dropped member there; `rwv branch delete`, for a branch \
-                             checked out in a raw worktree",
+                             checked out in a raw linked checkout",
                 offers: &[Form::C16Raw],
                 verb_offers: &[],
             },
@@ -1509,7 +1509,7 @@ impl State {
             Self::AlignmentProjectDetached => &StateRow {
                 axis: Axis::Alignment,
                 name: "project detached",
-                means: "the project repo's HEAD is on no branch and the workspace was not made \
+                means: "the project repo's checkout is on no branch and the workspace was not made \
                         detached; the commits it holds that no branch reaches are listed",
                 refused_by: "`rwv update`; `rwv branch create` with no spelling, `rwv branch \
                              rename` and `rwv workweave create`, which need a checked-out \
@@ -2071,19 +2071,19 @@ impl ChoiceId {
         match self {
             Self::C1 => &ChoiceRow {
                 id: Some("C1"),
-                phrase: "take in theirs",
+                phrase: "take in the incoming commits",
                 keeps_work: "fast-forward only",
             },
             Self::C2 => &ChoiceRow {
                 id: Some("C2"),
-                phrase: "merge yours and theirs, theirs first (commits they dropped come back, \
-                         unless only their rewrite held them)",
+                phrase: "merge yours and the incoming, the incoming first (commits it dropped come \
+                         back, unless only its rewrite held them)",
                 keeps_work: "a merge discards nothing; never across lineages; `rwv abort` undoes \
                              it",
             },
             Self::C3 => &ChoiceRow {
                 id: Some("C3"),
-                phrase: "take theirs; yours is kept in a backup",
+                phrase: "take the incoming; yours is kept in a backup",
                 keeps_work: "backup first",
             },
             Self::C5 => &ChoiceRow {
@@ -2218,12 +2218,12 @@ impl ChoiceId {
             Self::C24 => &ChoiceRow {
                 id: Some("C24"),
                 phrase: "look at it without a weave branch",
-                keeps_work: "the left HEAD holds nothing unpreserved",
+                keeps_work: "the commit left holds nothing unpreserved",
             },
             Self::C25 => &ChoiceRow {
                 id: Some("C25"),
                 phrase: "pin it at a commit you choose on its declared branch",
-                keeps_work: "re-pins by name; backup for a detached HEAD",
+                keeps_work: "re-pins by name; backup for a checkout on no branch",
             },
             Self::C26 => &ChoiceRow {
                 id: Some("C26"),
@@ -2309,7 +2309,7 @@ impl ChoiceId {
             },
             Self::RecordCommitted => &ChoiceRow {
                 id: None,
-                phrase: "record the committed HEAD, leaving these uncommitted edits out of the \
+                phrase: "record the checkout's commit, leaving these uncommitted edits out of the \
                          lock",
                 keeps_work: "the edits stay in the checkout, uncommitted",
             },
@@ -2478,17 +2478,18 @@ impl ChoiceId {
             },
             Self::StashUnreadDrift => &ChoiceRow {
                 id: None,
-                phrase: "set aside every difference from HEAD, the edits with the move's reverse, \
-                         so the checkout stands at HEAD; take back only your own files from \
-                         what was set aside afterwards",
+                phrase: "set aside every difference from what the checkout stands on, the edits \
+                         with the move's reverse, so its files match it; take back only your own \
+                         files from what was set aside afterwards",
                 keeps_work: "what is set aside keeps every difference, edits included",
             },
             Self::UnmarkThenStashUnreadDrift => &ChoiceRow {
                 id: None,
                 phrase: "unmark the listed paths marked to be added with no content recorded, \
                          which leaves each an untracked file, then set aside every difference \
-                         from HEAD, the edits with the move's reverse, so the checkout stands at \
-                         HEAD; take back only your own files from what was set aside afterwards",
+                         from what the checkout stands on, the edits with the move's reverse, so \
+                         its files match it; take back only your own files from what was set aside \
+                         afterwards",
                 keeps_work: "unmarking leaves each file on disk; what is set aside keeps every \
                              other difference, edits included",
             },
@@ -2594,6 +2595,8 @@ pub enum Step {
     Rwv(&'static str),
     /// A VCS action, spelled by the backend.
     Vcs(VcsAction),
+    /// An action, spelled by the backend where it has a spelling.
+    Do(Action),
     /// Another form, run after the steps before it.
     Then(Form),
     /// A flag to rerun the refused verb with.
@@ -2763,6 +2766,7 @@ impl FormRow {
                 Step::Then(next) => printable(*next),
                 Step::Rwv(_)
                 | Step::Vcs(_)
+                | Step::Do(_)
                 | Step::Rerun(_)
                 | Step::RerunWithout(_)
                 | Step::Resume(_)
@@ -2911,7 +2915,7 @@ impl Form {
 
     pub fn row(self) -> &'static FormRow {
         use ChoiceId as C;
-        use Step::{Rerun, RerunWithout, Resume, Rwv, Then, Vcs};
+        use Step::{Do, Rerun, RerunWithout, Resume, Rwv, Then, Vcs};
         use VcsAction as A;
         use Where as W;
         match self {
@@ -2979,7 +2983,14 @@ impl Form {
             },
             Self::C27ThenReset => &FormRow {
                 choice: C::C27,
-                steps: &[Vcs(A::PushCommitAs), Then(Self::C3UpdateRemote)],
+                steps: &[
+                    Do(Action::PushAs {
+                        remote: "<r>",
+                        at: "<sha>",
+                        branch: "<name>",
+                    }),
+                    Then(Self::C3UpdateRemote),
+                ],
                 at: W::Any,
                 shipped: true,
             },
@@ -3157,25 +3168,28 @@ impl Form {
             },
             Self::C13 => &FormRow {
                 choice: C::C13,
-                steps: &[Vcs(A::Commit), Vcs(A::Stash)],
+                steps: &[Do(Action::CommitEdits { untracked: false }), Vcs(A::Stash)],
                 at: W::Checkout,
                 shipped: true,
             },
             Self::C13Untracked => &FormRow {
                 choice: C::C13,
-                steps: &[Vcs(A::AddAll), Vcs(A::Commit), Vcs(A::StashUntracked)],
+                steps: &[
+                    Do(Action::CommitEdits { untracked: true }),
+                    Vcs(A::StashUntracked),
+                ],
                 at: W::Checkout,
                 shipped: true,
             },
             Self::C13Commit => &FormRow {
                 choice: C::CommitEdits,
-                steps: &[Vcs(A::Commit)],
+                steps: &[Do(Action::CommitEdits { untracked: false })],
                 at: W::Checkout,
                 shipped: true,
             },
             Self::C13CommitUntracked => &FormRow {
                 choice: C::CommitEdits,
-                steps: &[Vcs(A::AddAll), Vcs(A::Commit)],
+                steps: &[Do(Action::CommitEdits { untracked: true })],
                 at: W::Checkout,
                 shipped: true,
             },
@@ -3187,13 +3201,19 @@ impl Form {
             },
             Self::C14Keep => &FormRow {
                 choice: C::C14,
-                steps: &[Vcs(A::BranchAt), Then(Self::C6)],
+                steps: &[
+                    Do(Action::CreateBranch {
+                        name: "<name>",
+                        at: "<sha>",
+                    }),
+                    Then(Self::C6),
+                ],
                 at: W::Any,
                 shipped: true,
             },
             Self::C14Return => &FormRow {
                 choice: C::C14,
-                steps: &[Vcs(A::SwitchTo)],
+                steps: &[Do(Action::SwitchTo("<E>"))],
                 at: W::Any,
                 shipped: true,
             },
@@ -3229,7 +3249,7 @@ impl Form {
             },
             Self::C16Raw => &FormRow {
                 choice: C::C16,
-                steps: &[Vcs(A::RemoveWorktree)],
+                steps: &[Do(Action::RemoveCheckout("<worktree>"))],
                 at: W::Checkout,
                 shipped: true,
             },
@@ -3241,25 +3261,34 @@ impl Form {
             },
             Self::StopTakingIn => &FormRow {
                 choice: C::StopTakingIn,
-                steps: &[Vcs(A::UnsetUpstream)],
+                steps: &[Do(Action::StopTakingIn("<b>"))],
                 at: W::Any,
                 shipped: true,
             },
             Self::SetPublishRemote => &FormRow {
                 choice: C::SetPublishRemote,
-                steps: &[Vcs(A::SetPublishRemote)],
+                steps: &[Do(Action::PublishTo("<r>"))],
                 at: W::Any,
                 shipped: true,
             },
             Self::AddRemote => &FormRow {
                 choice: C::AddRemote,
-                steps: &[Vcs(A::AddRemote)],
+                steps: &[Do(Action::AddRemote {
+                    name: "<r>",
+                    url: "<url>",
+                })],
                 at: W::Any,
                 shipped: true,
             },
             Self::C18 => &FormRow {
                 choice: C::C18,
-                steps: &[Vcs(A::BranchAt), Then(Self::C6)],
+                steps: &[
+                    Do(Action::CreateBranch {
+                        name: "<name>",
+                        at: "<sha>",
+                    }),
+                    Then(Self::C6),
+                ],
                 at: W::Any,
                 shipped: true,
             },
@@ -3325,7 +3354,9 @@ impl Form {
             },
             Self::C24 => &FormRow {
                 choice: C::C24,
-                steps: &[Vcs(A::SwitchDetached)],
+                steps: &[Do(Action::Detach {
+                    at: Some("<r>/<b>"),
+                })],
                 at: W::Any,
                 shipped: true,
             },
@@ -3355,7 +3386,11 @@ impl Form {
             },
             Self::C27 => &FormRow {
                 choice: C::C27,
-                steps: &[Vcs(A::PushCommitAs)],
+                steps: &[Do(Action::PushAs {
+                    remote: "<r>",
+                    at: "<sha>",
+                    branch: "<name>",
+                })],
                 at: W::Any,
                 shipped: true,
             },
@@ -3388,7 +3423,7 @@ impl Form {
             },
             Self::C32 => &FormRow {
                 choice: C::C32,
-                steps: &[Vcs(A::Status)],
+                steps: &[Do(Action::ShowEdits)],
                 at: W::Checkout,
                 shipped: true,
             },
@@ -3532,19 +3567,19 @@ impl Form {
             },
             Self::ResolveConflicts => &FormRow {
                 choice: C::ResolveConflicts,
-                steps: &[Vcs(A::MarkResolved)],
+                steps: &[Do(Action::MarkResolved(&["<paths>"]))],
                 at: W::Checkout,
                 shipped: true,
             },
             Self::CompareMarked => &FormRow {
                 choice: C::CompareMarked,
-                steps: &[Vcs(A::CompareMarked)],
+                steps: &[Do(Action::CompareAgain(&["<assumed>"]))],
                 at: W::Checkout,
                 shipped: true,
             },
             Self::CompareSkipped => &FormRow {
                 choice: C::CompareSkipped,
-                steps: &[Vcs(A::CompareOutside)],
+                steps: &[Do(Action::CompareAgain(&["<skipped>"]))],
                 at: W::Checkout,
                 shipped: true,
             },
@@ -3571,7 +3606,7 @@ impl Form {
             },
             Self::FollowSubmodule => &FormRow {
                 choice: C::FollowSubmodule,
-                steps: &[Vcs(A::FollowSubmodule)],
+                steps: &[Do(Action::FollowNested(&["<paths>"]))],
                 at: W::Checkout,
                 shipped: true,
             },
@@ -3625,13 +3660,13 @@ impl Form {
             },
             Self::DriftResolveThenLand => &FormRow {
                 choice: C::LandAgain,
-                steps: &[Vcs(A::Status), Rwv("rwv land")],
+                steps: &[Do(Action::ShowEdits), Rwv("rwv land")],
                 at: W::Here,
                 shipped: true,
             },
             Self::MarkResolved => &FormRow {
                 choice: C::MarkResolved,
-                steps: &[Vcs(A::MarkResolved)],
+                steps: &[Do(Action::MarkResolved(&["<paths>"]))],
                 at: W::Checkout,
                 shipped: true,
             },
@@ -3661,7 +3696,7 @@ impl Form {
             },
             Self::StageParsingManifest => &FormRow {
                 choice: C::StageParsingManifest,
-                steps: &[Vcs(A::MarkResolved)],
+                steps: &[Do(Action::MarkResolved(&["<paths>"]))],
                 at: W::Checkout,
                 shipped: true,
             },
@@ -3679,7 +3714,10 @@ impl Form {
             },
             Self::StageOwnManifest => &FormRow {
                 choice: C::StageOwnManifest,
-                steps: &[Vcs(A::MarkResolved), Step::Recorded("<resume>")],
+                steps: &[
+                    Do(Action::MarkResolved(&["<paths>"])),
+                    Step::Recorded("<resume>"),
+                ],
                 at: W::Checkout,
                 shipped: true,
             },
@@ -3721,7 +3759,13 @@ impl Form {
             },
             Self::C14KeepThenSwitch => &FormRow {
                 choice: C::C14,
-                steps: &[Vcs(A::BranchAt), Then(Self::C30Switch)],
+                steps: &[
+                    Do(Action::CreateBranch {
+                        name: "<name>",
+                        at: "<sha>",
+                    }),
+                    Then(Self::C30Switch),
+                ],
                 at: W::Here,
                 shipped: true,
             },
@@ -3779,6 +3823,7 @@ impl Form {
                 Step::Rwv(command) => vec![*command],
                 Step::Then(next) => next.rwv_commands(),
                 Step::Vcs(_)
+                | Step::Do(_)
                 | Step::Rerun(_)
                 | Step::RerunWithout(_)
                 | Step::Resume(_)
@@ -3816,11 +3861,11 @@ impl Form {
         match self {
             Self::C3HeldByDeclared => Some("; `<b>` already holds each commit only yours has"),
             Self::C15ThenReset => Some(
-                ", then take theirs: `<b>` keeps a recorded copy of each, the originals only a \
+                ", then take the incoming: `<b>` keeps a recorded copy of each, the originals only a \
                  backup",
             ),
             Self::C27ThenReset => Some(
-                ", then take theirs: the remote keeps each original under that name, so every \
+                ", then take the incoming: the remote keeps each original under that name, so every \
                  project commit being pushed stays checkoutable",
             ),
             _ => None,
@@ -3842,6 +3887,7 @@ impl Form {
             .flat_map(|step| match step {
                 Step::Rwv(command) => vec![(*command).to_owned()],
                 Step::Vcs(action) => vec![vcs.hint(*action).to_owned()],
+                Step::Do(action) => vcs.advice(action).into_iter().map(|s| s.0).collect(),
                 Step::Then(next) => next.for_verb(verb).lines(vcs, verb),
                 Step::Rerun(flag) => vec![format!("rerun with {flag}")],
                 Step::RerunWithout(flag) => vec![format!("rerun without {flag}")],
@@ -5390,14 +5436,11 @@ pub fn carried_over(
     dir: &Path,
     back: &crate::vcs::SetBack,
     edits: &[String],
-) -> Result<crate::vcs::UncomparedPaths, crate::vcs::VcsError> {
+) -> anyhow::Result<crate::vcs::UncomparedPaths> {
     let tip = vcs
         .store_view(dir)
         .map(|view| view.resolved_tip(&crate::vcs::RawRefName::new(back.branch.clone())))?
-        .ok_or_else(|| crate::vcs::VcsError::RevisionNotFound {
-            repo: dir.to_path_buf(),
-            rev: back.branch.clone(),
-        })?;
+        .ok_or_else(|| crate::refusal::revision_not_found(dir, &back.branch))?;
     let mut paths = vcs
         .open_store(dir)?
         .history()
@@ -5405,7 +5448,7 @@ pub fn carried_over(
     paths.extend(edits.iter().cloned());
     paths.sort();
     paths.dedup();
-    vcs.uncompared_paths(dir, &paths)
+    Ok(vcs.uncompared_paths(dir, &paths)?)
 }
 
 /// The error a [`Report`] refuses with.
@@ -5714,6 +5757,11 @@ fn spelled(form: Form, vcs: &dyn Vcs, vcs_name: &str) -> String {
     for step in form.row().steps {
         match step {
             Step::Vcs(action) => actions.push(format!("`{}`", vcs.hint(*action))),
+            Step::Do(action) => {
+                if let Some(spelled) = vcs.advice(action) {
+                    actions.push(format!("`{spelled}`"));
+                }
+            }
             Step::Rwv(command) => {
                 flush(&mut actions, &mut parts);
                 parts.push(format!("`{command}`"));
@@ -5895,7 +5943,7 @@ mod tests {
                 .judge(vcs.as_ref()),
         );
         report.add(
-            State::CheckoutInRawWorktree
+            State::CheckoutInRawLinkedCheckout
                 .of("github/o/lib")
                 .listing(["/x/wt"])
                 .checkout(Path::new("/w/github/o/lib"))
@@ -5913,7 +5961,7 @@ mod tests {
             report.render("remove"),
             "rwv remove: github/o/lib: edits dirty\n\
              \x20   a.txt\n\
-             rwv remove: github/o/lib: checkout in a raw worktree\n\
+             rwv remove: github/o/lib: checkout in a raw linked checkout\n\
              \x20   /x/wt\n\
              rwv remove: github/o/app: edits dirty\n\
              \x20   b.txt\n\

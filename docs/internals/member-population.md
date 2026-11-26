@@ -371,7 +371,7 @@ the canonical clone. rwv no longer operates on that shape:
   `dependency` or `reference` member is relinked detached at the start revision
   and takes no branch. A stale
   registration of a removed slot is dropped first
-  (`Vcs::prune_stale_worktree_registration`), never a locked one. No branch is
+  (`Vcs::prune_stale_checkout_registration`), never a locked one. No branch is
   deleted or moved on any of these paths.
 - **Existing checkouts.** A `reference` checkout made before read-only
   settling, in the primary or a workweave, is writable; `doctor` reports it as

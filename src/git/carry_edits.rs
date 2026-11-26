@@ -17,21 +17,18 @@ fn git(args: impl Into<Argv>, repo: &Path) -> Result<Output, VcsError> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .output()
-        .map_err(|e| VcsError::Io {
-            ctx: format!("failed to run git {args:?}"),
-            source: e,
-        })
+        .map_err(|e| VcsError::io(format!("failed to run git {args:?}"), e))
 }
 
 fn succeeded(args: impl Into<Argv>, repo: &Path) -> Result<Vec<u8>, VcsError> {
     let args = args.into();
     let output = git(args.clone(), repo)?;
     if !output.status.success() {
-        return Err(VcsError::CommandFailed {
-            args: args.into_words(),
-            repo: repo.to_path_buf(),
-            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-        });
+        return Err(VcsError::command_failed(
+            args.into_words(),
+            repo.to_path_buf(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        ));
     }
     Ok(output.stdout)
 }

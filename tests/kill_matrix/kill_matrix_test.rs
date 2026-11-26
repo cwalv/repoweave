@@ -1241,7 +1241,7 @@ fn converged(shape: &Shape) -> Vec<Step> {
                 .claim(Claim::OutputContains(
                     "[error: workweave-drift/missing] core: workweave drift in proj--",
                 ))
-                .claim(Claim::OutputContains("missing worktree local/remotes/docs"))
+                .claim(Claim::OutputContains("missing checkout local/remotes/docs"))
                 .claim(Claim::OutputContains("`rwv doctor --fix`")),
         );
         steps.push(Step::rwv(&at, &["doctor", "--fix"]).expect(Exit::Succeeds));

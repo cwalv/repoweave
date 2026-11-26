@@ -836,7 +836,7 @@ fn a_gone_registration_kept_under_a_held_workspace_is_reported() {
     let out = rwv(&stopped.primary.root, &["doctor", "--json"]);
     let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     let reported = json["violations"].as_array().unwrap().iter().any(|v| {
-        v["kind"] == "stale-worktree-registration" && v.to_string().contains("held-by-operation")
+        v["kind"] == "stale-checkout-registration" && v.to_string().contains("held-by-operation")
     });
     assert!(reported, "{json:#}");
 }

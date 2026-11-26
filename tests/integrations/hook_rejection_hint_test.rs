@@ -90,7 +90,7 @@ fn a_silent_hook_refusing_a_manifest_repo_is_still_named_to_the_operator() {
          nothing:\n{text}"
     );
     assert!(
-        text.contains("a git hook in this repo rejected the worktree creation"),
+        text.contains("a hook in this repo refused the checkout's creation"),
         "operator was not told a hook refused:\n{text}"
     );
 }
@@ -132,7 +132,7 @@ fn a_silent_hook_refusing_the_project_repo_is_still_named_to_the_operator() {
          nothing:\n{text}"
     );
     assert!(
-        text.contains("a git hook in the project repo rejected the worktree creation"),
+        text.contains("a hook in the project repo refused the checkout's creation"),
         "operator was not told a hook refused:\n{text}"
     );
 }

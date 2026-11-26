@@ -1150,7 +1150,7 @@ fn a_workweave_moved_by_hand_is_recorded_where_it_stands_under_its_marker_name()
     assert!(
         !String::from_utf8_lossy(&out.stdout)
             .lines()
-            .any(|line| line.contains("stale-worktree-registration") && line.ends_with("pruned")),
+            .any(|line| line.contains("stale-checkout-registration") && line.ends_with("pruned")),
         "{}",
         common::cli::describe(&out)
     );

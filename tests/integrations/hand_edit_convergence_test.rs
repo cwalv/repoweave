@@ -719,14 +719,14 @@ fn a_refused_url_add_in_a_workweave_names_its_worktree_and_its_clone() {
     assert!(worktree.join(".git").is_file() && clone.join(".git").is_dir());
     assert!(
         stderr.contains(&format!(
-            "kept the worktree it made at {}: once the cause below is fixed",
+            "kept the checkout it made at {}: once the cause below is fixed",
             worktree.display()
         )) && stderr.contains(&format!(
             "`rwv member remove {beta} --delete` in this workweave"
         )) && stderr.contains(&format!("kept the clone it made at {}", clone.display()))
             && stderr.contains(&format!(
                 "`rwv member remove {beta} --delete` in the primary weave removes it once that \
-                 worktree is removed"
+                 checkout is removed"
             )),
         "{stderr}"
     );
@@ -798,7 +798,7 @@ fn a_refused_adopt_in_a_workweave_names_only_the_worktree_it_made() {
     let worktree = common::under(&workweave, &beta);
     assert!(
         stderr.contains(&format!(
-            "kept the worktree it made at {}",
+            "kept the checkout it made at {}",
             worktree.display()
         )),
         "{stderr}"

@@ -81,10 +81,11 @@ fn create_worktree_in_workweave(
         Err(_) => {
             eprintln!(
                 "rwv member add: canonical clone at {} has no commits yet; \
-                 skipping worktree creation in workweave \
-                 (after the first commit, `rwv member pin {repo_path} HEAD` then \
+                 skipping the checkout's creation in workweave \
+                 (after the first commit, `rwv member pin {repo_path} {current}` then \
                  `rwv doctor --fix` here create it)",
-                canonical_clone.display()
+                canonical_clone.display(),
+                current = crate::vcs::spelled(vcs, crate::vcs::Action::NameCurrentCommit),
             );
             return Ok(());
         }
@@ -104,13 +105,13 @@ fn create_worktree_in_workweave(
     )
     .with_context(|| {
         format!(
-            "failed to create worktree at {} from canonical clone {}",
+            "failed to create the linked checkout at {} from canonical clone {}",
             dest.display(),
             canonical_clone.display()
         )
     })?;
     if let Some(files) = born.files {
-        eprintln!("Created the worktree for '{repo_path}' in this workweave ({files})");
+        eprintln!("Created the checkout of '{repo_path}' in this workweave ({files})");
     }
     Ok(())
 }
@@ -948,7 +949,7 @@ fn adopt_placement(
         if vcs.open(&checkout).is_ok() && !shares_store(vcs, &checkout, &canonical) {
             crate::refuse!(
                 RefusalKind::ForeignCloneInWorkweave,
-                "rwv member add --adopt: '{}' is a clone of its own, not a worktree of the primary's \
+                "rwv member add --adopt: '{}' is a clone of its own, not a linked checkout of the primary's \
                  clone at '{}'. --adopt registers the clone under the primary weave root; move \
                  '{}' there, or name '{}' directly.",
                 checkout.display(),
@@ -1061,7 +1062,7 @@ impl AddLeftovers {
         }
         if let Some(worktree) = &self.worktree {
             lines.push(format!(
-                "kept the worktree it made at {}: once the cause below is fixed, \
+                "kept the checkout it made at {}: once the cause below is fixed, \
                  `{rerun}` reuses it, or `rwv member remove {repo_path} --delete` in this \
                  workweave removes it",
                 worktree.display()
@@ -1069,7 +1070,7 @@ impl AddLeftovers {
         }
         if let Some(clone) = &self.clone {
             let after_worktree = if self.worktree.is_some() {
-                " once that worktree is removed"
+                " once that checkout is removed"
             } else {
                 ""
             };
@@ -1915,18 +1916,22 @@ pub fn run_add_new(
                 Some(upstream) => {
                     return Err(crate::untokened!(
                     InternalInvariant,
-                    "rwv member add: the clone at {} has a detached HEAD right after creation, \
-                     taken from the upstream at {upstream}; point that upstream's HEAD at a \
-                     branch (`git -C {upstream} symbolic-ref HEAD refs/heads/<branch>`) \
-                     before retrying `rwv member add {address} --new`",
+                    "rwv member add: the clone at {} stands on no branch right after creation, \
+                     taken from the upstream at {upstream}; make a branch that upstream's \
+                     default branch (`{point}`) before retrying `rwv member add {address} --new`",
                     dest.display(),
                     upstream = upstream.display(),
+                    point = crate::vcs::spelled(
+                        vcs.as_ref(),
+                        crate::vcs::Action::PointDefaultBranch("<branch>")
+                    )
+                    .replace("<checkout>", &crate::workspace::quoted(upstream)),
                 ))
                 }
                 None => {
                     return Err(crate::untokened!(
                         InternalInvariant,
-                        "rwv member add: repo at {} has a detached HEAD right after creation; \
+                        "rwv member add: repo at {} stands on no branch right after creation; \
                      inspect with `git -C {} status` before retrying `rwv member add {} --new`",
                         dest.display(),
                         dest.display(),

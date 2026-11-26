@@ -117,8 +117,8 @@ fn refuse_symlinked_members_of(workspace_dir: &Path, manifest: &Manifest) -> any
         RefusalKind::WorkweaveDrift,
         "workweave {dir} holds {n} member(s) as a symlink, a shape rwv no longer operates on:\n  \
          {list}\n\n\
-         Every member is now a worktree. Run `rwv -C {dir} doctor --fix` to replace each \
-         link with a worktree at the revision the workweave's rwv.lock pins; doctor names \
+         Every member is now a linked checkout. Run `rwv -C {dir} doctor --fix` to replace each \
+         link with a linked checkout at the revision the workweave's rwv.lock pins; doctor names \
          what a revision the canonical clone does not hold needs first. The clone a link \
          points at is left untouched.",
         dir = workspace_dir.display(),
@@ -340,7 +340,7 @@ pub fn ensure_registered_workweave(
             RefusalKind::StaleRegistryEntry,
             "workweave `{}` is recorded at {} but the directory has no \
              `.rwv-workweave` marker — refusing to touch it. Run `rwv doctor --fix`, \
-             which restores the marker from the index and the worktree relation, \
+             which restores the marker from the index and the checkout relation, \
              then retry.",
             name.as_str(),
             raw.as_path().display()
@@ -351,7 +351,7 @@ pub fn ensure_registered_workweave(
              does not match this workspace — refusing to touch a foreign \
              workweave. This can arise from a hand-edited registry; run \
              `rwv doctor --fix` to restore the marker from the index and the \
-             worktree relation, then retry.",
+             checkout relation, then retry.",
             name.as_str(),
             raw.as_path().display()
         ),
@@ -359,7 +359,7 @@ pub fn ensure_registered_workweave(
             RefusalKind::StaleRegistryEntry,
             "workweave `{}` is recorded at {} but the marker records project \
              `{}`, not `{}` — refusing to touch it; run `rwv doctor --fix` to \
-             restore the marker from the index and the worktree relation, then retry",
+             restore the marker from the index and the checkout relation, then retry",
             name.as_str(),
             raw.as_path().display(),
             actual.as_str(),
@@ -369,7 +369,7 @@ pub fn ensure_registered_workweave(
             RefusalKind::StaleRegistryEntry,
             "workweave `{}` is recorded at {} but its marker could not be \
              read ({detail}); refusing to touch it. Run `rwv doctor --fix` to \
-             restore it from the index and the worktree relation, then retry.",
+             restore it from the index and the checkout relation, then retry.",
             name.as_str(),
             raw.as_path().display()
         ),
@@ -468,7 +468,7 @@ pub fn prune_orphan_worktrees_for(vcs: &dyn Vcs, pairs: &[(PathBuf, PathBuf)]) {
             // both the on-disk tree and the `.git/worktrees/` registration.
             if let Err(e) = vcs.remove_worktree(repo_abs, worktree_path) {
                 eprintln!(
-                    "rwv workweave rollback: warning: could not remove worktree {}: {e:#}",
+                    "rwv workweave rollback: warning: could not remove the linked checkout {}: {e:#}",
                     worktree_path.display()
                 );
                 // Fall through to prune to at least clear the admin entry.
@@ -477,7 +477,7 @@ pub fn prune_orphan_worktrees_for(vcs: &dyn Vcs, pairs: &[(PathBuf, PathBuf)]) {
         // Always prune stale entries regardless of remove outcome.
         if let Err(e) = prune_registrations_under(vcs, repo_abs, worktree_path) {
             eprintln!(
-                "rwv workweave rollback: warning: git worktree prune failed in {}: {e:#}",
+                "rwv workweave rollback: warning: pruning the records of gone checkouts failed in {}: {e:#}",
                 repo_abs.display()
             );
         }
@@ -663,20 +663,25 @@ impl CreateRollbackGuard {
             if worktree_path.exists() {
                 if let Err(e) = self.vcs.remove_worktree(repo_abs, worktree_path) {
                     eprintln!(
-                        "rwv workweave rollback: warning: could not remove worktree {}: {e:#}",
+                        "rwv workweave rollback: warning: could not remove the linked checkout {}: {e:#}",
                         worktree_path.display()
                     );
                     failures.push(format!(
-                        "worktree {path} — remove manually with: git -C {repo} worktree remove --force {path}",
+                        "linked checkout {path} — remove it by hand: {}",
+                        crate::vcs::spelled(
+                            self.vcs.as_ref(),
+                            crate::vcs::Action::RemoveCheckout("<worktree>")
+                        )
+                        .replace("<checkout>", &crate::workspace::quoted(repo_abs))
+                        .replace("<worktree>", &crate::workspace::quoted(worktree_path)),
                         path = worktree_path.display(),
-                        repo = repo_abs.display(),
                     ));
                 }
             }
             // Always prune stale admin entries regardless of remove outcome.
             if let Err(e) = prune_registrations_under(self.vcs.as_ref(), repo_abs, worktree_path) {
                 eprintln!(
-                    "rwv workweave rollback: warning: git worktree prune failed in {}: {e:#}",
+                    "rwv workweave rollback: warning: pruning the records of gone checkouts failed in {}: {e:#}",
                     repo_abs.display()
                 );
             }
@@ -722,7 +727,7 @@ impl CreateRollbackGuard {
                 prune_registrations_under(self.vcs.as_ref(), repo_abs, &self.workweave_dir)
             {
                 eprintln!(
-                    "rwv workweave rollback: warning: git worktree prune failed in {}: {e:#}",
+                    "rwv workweave rollback: warning: pruning the records of gone checkouts failed in {}: {e:#}",
                     repo_abs.display()
                 );
             }
@@ -847,7 +852,7 @@ impl Drop for CreateRollbackGuard {
         for repo_abs in &self.prune_on_rollback {
             if let Err(e) = prune_registrations_under(vcs, repo_abs, &self.workweave_dir) {
                 eprintln!(
-                    "rwv workweave rollback: warning: git worktree prune failed in {}: {e:#}",
+                    "rwv workweave rollback: warning: pruning the records of gone checkouts failed in {}: {e:#}",
                     repo_abs.display()
                 );
             }
@@ -1183,29 +1188,25 @@ pub(crate) fn materialize_member(
                 branch: Some(branch),
             });
         }
-    } else if vcs.prune_stale_worktree_registration(&canonical, &dest)? == RegistrationPrune::Locked
+    } else if vcs.prune_stale_checkout_registration(&canonical, &dest)? == RegistrationPrune::Locked
     {
         crate::refuse!(
             RefusalKind::WorkweaveDrift,
             "{repo_path}: the canonical clone at {} holds a locked registration of {}, whose \
-             directory is gone, so no worktree can be made there. Unlock it with `git -C {} \
-             worktree unlock {}` if nothing else uses it, then re-run.",
+             directory is gone, so no linked checkout can be made there. Unlock it with `{}` if \
+             nothing else uses it, then re-run.",
             canonical.display(),
             dest.display(),
-            canonical.display(),
-            dest.display(),
+            crate::vcs::spelled(vcs, crate::vcs::Action::UnlockCheckout("<worktree>"))
+                .replace("<checkout>", &crate::workspace::quoted(&canonical))
+                .replace("<worktree>", &crate::workspace::quoted(&dest)),
         );
     }
 
     let resolve_start = || -> anyhow::Result<ResolvedRevisionId> {
         vcs.open(&canonical)?
             .resolve_spelled(&crate::vcs::Spelled::in_lock(start))?
-            .ok_or_else(|| {
-                anyhow::Error::from(VcsError::RevisionNotFound {
-                    repo: canonical.clone(),
-                    rev: start.to_owned(),
-                })
-            })
+            .ok_or_else(|| crate::refusal::revision_not_found(&canonical, start))
             .with_context(|| format!("failed to resolve {start} in canonical clone"))
     };
     if !in_place && matches!(role, Role::Dependency | Role::Reference) {
@@ -1251,7 +1252,7 @@ pub(crate) fn materialize_member(
         let files = outcome.placement;
         outcome
             .into_result()
-            .with_context(|| format!("worktree add for {repo_path} failed"))?;
+            .with_context(|| format!("creating the linked checkout of {repo_path} failed"))?;
         files
     };
     crate::settle::settle(vcs, &dest, role)?;
@@ -1382,7 +1383,7 @@ pub(crate) fn replace_standalone_member(
         Ok(born) => {
             remove_tree_outlasting_child_handles(&aside).with_context(|| {
                 format!(
-                    "created the worktree for {repo_path}, but the full clone it replaced is \
+                    "created the checkout of {repo_path}, but the full clone it replaced is \
                      still at {}",
                     aside.display()
                 )
@@ -1421,7 +1422,7 @@ fn refuse_unless_replaceable(
 
     if aside.symlink_metadata().is_ok() {
         reasons.push(format!(
-            "{} already exists, and the clone is moved there while its worktree is \
+            "{} already exists, and the clone is moved there while its linked checkout is \
              created. An interrupted repair leaves one behind: check that nothing in it is \
              needed, then remove it.",
             aside.display()
@@ -1435,7 +1436,7 @@ fn refuse_unless_replaceable(
     {
         None => {
             reasons.push(format!(
-                "there is no canonical clone at {} to link a worktree into; \
+                "there is no canonical clone at {} to link a checkout into; \
                  `rwv update --project {project}` in the primary weave materializes it.",
                 canonical.display()
             ));
@@ -1443,8 +1444,8 @@ fn refuse_unless_replaceable(
         }
         Some(store) if !is_own_store(&store, canonical) => {
             reasons.push(format!(
-                "the canonical slot {} is itself a worktree of {}, not a full clone to link \
-                 a worktree into; `rwv doctor` reports it as clone-topology.",
+                "the canonical slot {} is itself a linked checkout of {}, not a full clone to link \
+                 a checkout into; `rwv doctor` reports it as clone-topology.",
                 canonical.display(),
                 store.display()
             ));
@@ -1463,7 +1464,7 @@ fn refuse_unless_replaceable(
         .collect();
     if !dependents.is_empty() {
         reasons.push(format!(
-            "other worktrees link into its store, and removing it would orphan them; \
+            "other checkouts link into its store, and removing it would orphan them; \
              remove them first:{}",
             listed(&dependents)
         ));
@@ -1509,7 +1510,9 @@ fn refuse_unless_replaceable(
     let view = crate::vcs::read_view(vcs, standalone)?;
     let at = match view.on.commit() {
         None => {
-            reasons.push("its HEAD names no commit to create the worktree at.".to_owned());
+            reasons.push(
+                "its checkout stands on no commit to create the linked checkout at.".to_owned(),
+            );
             None
         }
         Some(at) => Some(ResolvedRevisionId::from(at.clone())),
@@ -1519,7 +1522,7 @@ fn refuse_unless_replaceable(
         Some(at) if reasons.is_empty() => Ok(at),
         _ => crate::refuse!(
             RefusalKind::StandaloneInWorkweave,
-            "not replacing the full clone at {} with a worktree of the canonical clone:\n  - {}\n\n\
+            "not replacing the full clone at {} with a linked checkout of the canonical clone:\n  - {}\n\n\
              Nothing was changed. Re-run `rwv doctor --fix` once each of these is resolved.",
             standalone.display(),
             reasons.join("\n  - "),
@@ -2230,7 +2233,7 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<PathBuf>
             }
             Err(e) => {
                 let hook_hint = if is_hook_rejection(&e) {
-                    "\n  note: a git hook in this repo rejected the worktree creation; \
+                    "\n  note: a hook in this repo refused the checkout's creation; \
                      check the repo's .git/hooks/ directory or core.hooksPath config"
                 } else {
                     ""
@@ -2281,18 +2284,22 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<PathBuf>
     let project_dir = project_dir(source_root, project);
     {
         std::fs::create_dir_all(project_wt_dest.parent().unwrap())?;
-        if project_vcs.prune_stale_worktree_registration(&project_dir, &project_wt_dest)?
+        if project_vcs.prune_stale_checkout_registration(&project_dir, &project_wt_dest)?
             == RegistrationPrune::Locked
         {
             crate::refuse!(
                 RefusalKind::WorkweaveDrift,
                 "the project clone at {} holds a locked registration of {}, whose directory \
-                 is gone, so no worktree can be made there. Unlock it with `git -C {} worktree \
-                 unlock {}` if nothing else uses it, then re-run.",
+                 is gone, so no linked checkout can be made there. Unlock it with `{}` if nothing \
+                 else uses it, then re-run.",
                 project_dir.display(),
                 project_wt_dest.display(),
-                project_dir.display(),
-                project_wt_dest.display(),
+                crate::vcs::spelled(
+                    project_vcs.as_ref(),
+                    crate::vcs::Action::UnlockCheckout("<worktree>")
+                )
+                .replace("<checkout>", &crate::workspace::quoted(&project_dir))
+                .replace("<worktree>", &crate::workspace::quoted(&project_wt_dest)),
             );
         }
         // Record the project repo for the post-rollback prune pass BEFORE the
@@ -2339,7 +2346,7 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<PathBuf>
             }
             Err(e) => {
                 let hook_hint = if is_hook_rejection(&e) {
-                    "; a git hook in the project repo rejected the worktree creation — \
+                    "; a hook in the project repo refused the checkout's creation — \
                      check .git/hooks/ or core.hooksPath config"
                 } else {
                     ""
@@ -2358,7 +2365,7 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<PathBuf>
                 };
                 return Err(crate::untokened!(
                     EnvironmentPassthrough,
-                    "could not create project worktree projects/{}: {e:#}{hook_hint}{cleanup_note}",
+                    "could not create the project's checkout projects/{}: {e:#}{hook_hint}{cleanup_note}",
                     project.as_str()
                 ));
             }
@@ -3388,7 +3395,7 @@ fn refuse_if_checkouts_host_foreign_worktrees(
         }
         if !foreign.is_empty() {
             let mut lines = vec![format!(
-                "{label}: checkout is itself a canonical store with {} dependent worktree(s):",
+                "{label}: checkout is itself a canonical store with {} dependent linked checkout(s):",
                 foreign.len()
             )];
             for wt in &foreign {
@@ -3441,12 +3448,12 @@ fn refuse_if_checkouts_host_foreign_worktrees(
             RefusalKind::StandaloneInWorkweave,
             "rwv workweave delete: refusing — inverted clone topology detected.\n\
              The following checkout(s) inside workweave {} are themselves canonical \
-             stores that other worktrees link into; deleting this workweave would orphan \
+             stores that other checkouts link into; deleting this workweave would orphan \
              those dependents:\n  {}\n\n\
              Run `rwv doctor` for a full topology audit and remediation guidance. \
              This refusal is NOT bypassable with --discard-uncommitted or \
              --discard-unlanded: those consent to losing this workweave's work, \
-             not to corrupting unrelated worktrees whose object store we happen to be \
+             not to corrupting unrelated checkouts whose object store we happen to be \
              hosting.",
             workweave_label,
             hazards.join("\n  "),
@@ -3728,7 +3735,7 @@ pub(crate) fn prune_registrations_under(
     let dir = CanonicalPath::of(dir);
     for registered in vcs.store_view(repo).map(|view| view.gone_checkouts())? {
         if dir.contains(&CanonicalPath::of(&registered)) {
-            vcs.prune_stale_worktree_registration(repo, &registered)?;
+            vcs.prune_stale_checkout_registration(repo, &registered)?;
         }
     }
     Ok(())
@@ -3947,7 +3954,7 @@ fn keep_work_before_discarding(
         if discard_unlanded {
             if let Some(witness) = vcs.backup_unpreserved_head(&worktree).with_context(|| {
                 format!(
-                    "{label}: the commits its detached HEAD holds could not be kept as a backup"
+                    "{label}: the commits its checkout holds on no branch could not be kept as a backup"
                 )
             })? {
                 discarded.detached_commits.push(KeptWork {
@@ -5208,11 +5215,11 @@ mod tests {
     /// git's stderr.
     #[test]
     fn a_command_failure_that_merely_says_hook_is_not_a_hook_rejection() {
-        let e = anyhow::Error::from(VcsError::CommandFailed {
-            args: vec!["worktree".to_owned(), "add".to_owned()],
-            repo: PathBuf::from("/srv/webhook-service"),
-            stderr: "fatal: '/srv/webhook-service/hooks/wt' already exists".to_owned(),
-        });
+        let e = anyhow::Error::from(VcsError::command_failed(
+            vec!["worktree".to_owned(), "add".to_owned()],
+            PathBuf::from("/srv/webhook-service"),
+            "fatal: '/srv/webhook-service/hooks/wt' already exists".to_owned(),
+        ));
         assert!(
             e.to_string().contains("hook"),
             "fixture must say the word, or it does not test what it claims: {e}"
@@ -5451,7 +5458,7 @@ mod tests {
         let fake = FakeVcs::new();
         fake.fail_next(
             VcsCall::MaterializeWorktreeOnRef,
-            VcsError::NotARepo(store.clone()),
+            VcsError::not_a_checkout(store.clone()),
         );
 
         let outcome = birth_ephemeral_worktree(
@@ -5483,7 +5490,10 @@ mod tests {
         let fake = FakeVcs::new();
         fake.put_branch(&store, &raw, fake_rev('a'));
         fake.declare_ancestor(&fake_rev('a'), &fake_rev('b'));
-        fake.fail_next(VcsCall::DeleteBranch, VcsError::NotARepo(store.clone()));
+        fake.fail_next(
+            VcsCall::DeleteBranch,
+            VcsError::not_a_checkout(store.clone()),
+        );
 
         retire_lineage_branch(
             &fake,

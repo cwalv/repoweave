@@ -404,7 +404,7 @@ fn resolve(
             crate::lock::refuse_detached(&aligner, &project)?;
             crate::refuse!(
                 RefusalKind::HeadNotOnBranch,
-                "rwv push: project repo at projects/{project}/ is on a detached HEAD; \
+                "rwv push: project repo at projects/{project}/ stands on no branch; \
                  check out the branch to publish first"
             );
         }

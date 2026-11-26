@@ -245,9 +245,10 @@ impl CheckoutOps for GitCheckout {
 
     fn private_dir(&self) -> Result<&Path, VcsError> {
         if git_dir_link(&self.dir).as_ref() != Some(&self.link) {
-            return Err(VcsError::Replaced {
-                repo: self.dir.clone(),
-            });
+            return Err(VcsError::refused(
+                self.dir.clone(),
+                crate::vcs::Why::Replaced,
+            ));
         }
         Ok(&self.private_dir)
     }
@@ -360,19 +361,16 @@ pub(super) fn open(dir: &Path) -> Result<Checkout, VcsError> {
     match store_path_in(dir).symlink_metadata() {
         Ok(_) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Err(VcsError::NotARepo(dir.to_path_buf()))
+            return Err(VcsError::not_a_checkout(dir.to_path_buf()))
         }
         Err(source) => {
-            return Err(VcsError::Io {
-                ctx: format!("failed to read {}", store_path_in(dir).display()),
+            return Err(VcsError::io(
+                format!("failed to read {}", store_path_in(dir).display()),
                 source,
-            })
+            ))
         }
     }
-    let unreadable = |detail: String| VcsError::Unreadable {
-        repo: dir.to_path_buf(),
-        detail,
-    };
+    let unreadable = |detail: String| VcsError::unreadable(dir.to_path_buf(), detail);
     let Some(link) = git_dir_link(dir) else {
         return Err(unreadable(format!(
             "{} names no git directory",
@@ -422,11 +420,8 @@ pub(in crate::git) fn open_store(at: &Path) -> Result<Store, VcsError> {
         &run_in,
     )
     .map_err(|e| match at.exists() {
-        true => VcsError::Unreadable {
-            repo: at.to_path_buf(),
-            detail: format!("{e:#}"),
-        },
-        false => VcsError::NotARepo(at.to_path_buf()),
+        true => VcsError::unreadable(at.to_path_buf(), format!("{e:#}")),
+        false => VcsError::not_a_checkout(at.to_path_buf()),
     })?;
     Ok(registered(&printed_path(&common_dir), &run_in, false)?)
 }
@@ -513,7 +508,13 @@ mod tests {
         let (main, _) = clone_with_linked(tmp.path());
         let inner = main.join("sub");
         std::fs::create_dir(&inner).unwrap();
-        assert!(matches!(open(&inner), Err(VcsError::NotARepo(_))));
+        assert!(matches!(
+            open(&inner),
+            Err(VcsError::Open {
+                failure: crate::vcs::OpenFailure::NotACheckout,
+                ..
+            })
+        ));
     }
 
     #[test]
@@ -522,7 +523,13 @@ mod tests {
         let (main, _) = clone_with_linked(tmp.path());
         let inner = main.join("sub");
         std::fs::create_dir_all(inner.join(".git")).unwrap();
-        assert!(matches!(open(&inner), Err(VcsError::Unreadable { .. })));
+        assert!(matches!(
+            open(&inner),
+            Err(VcsError::Open {
+                failure: crate::vcs::OpenFailure::Unreadable { .. },
+                ..
+            })
+        ));
     }
 
     #[test]
@@ -544,6 +551,6 @@ mod tests {
         let held = open(&linked).unwrap();
         held.private_dir().unwrap();
         std::fs::copy(other.join(".git"), linked.join(".git")).unwrap();
-        assert!(matches!(held.private_dir(), Err(VcsError::Replaced { .. })));
+        assert!(matches!(held.private_dir(), Err(VcsError::Refused { .. })));
     }
 }

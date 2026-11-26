@@ -28,10 +28,7 @@ impl Scratch {
             repo,
         )?);
         let dir = owner.parent().map(Path::to_path_buf).unwrap_or_default();
-        let io = |e: std::io::Error| VcsError::Io {
-            ctx: format!("failed to hold {}", owner.display()),
-            source: e,
-        };
+        let io = |e: std::io::Error| VcsError::io(format!("failed to hold {}", owner.display()), e);
         let abandoned: Vec<String> = std::fs::read_dir(&dir)
             .map_err(io)?
             .flatten()

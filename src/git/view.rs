@@ -22,10 +22,12 @@ pub(super) fn read(at: &Layout) -> Result<CheckoutView, VcsError> {
             tip: status.head.clone(),
         },
         None => On::Detached {
-            at: status.head.clone().ok_or_else(|| VcsError::CommandFailed {
-                args: vec!["status".to_owned(), "--porcelain=v2".to_owned()],
-                repo: at.dir.to_path_buf(),
-                stderr: "HEAD names no branch and no commit".to_owned(),
+            at: status.head.clone().ok_or_else(|| {
+                VcsError::command_failed(
+                    vec!["status".to_owned(), "--porcelain=v2".to_owned()],
+                    at.dir.to_path_buf(),
+                    "HEAD names no branch and no commit".to_owned(),
+                )
             })?,
         },
     };
@@ -60,10 +62,8 @@ fn symbolic_head(at: &Layout, reftable: bool) -> Result<Option<RawRefName>, VcsE
         GitVcs::run_trimmed_or_absent(["symbolic-ref", "-q", "HEAD"], at.dir, Absent::Revision)?
     } else {
         let head = at.private_dir.join("HEAD");
-        let text = std::fs::read_to_string(&head).map_err(|source| VcsError::Io {
-            ctx: format!("failed to read {}", head.display()),
-            source,
-        })?;
+        let text = std::fs::read_to_string(&head)
+            .map_err(|source| VcsError::io(format!("failed to read {}", head.display()), source))?;
         text.trim()
             .strip_prefix("ref:")
             .map(|r| r.trim().to_owned())
@@ -102,16 +102,13 @@ fn lossy(dir: &Path, args: &[&str]) -> Result<String, VcsError> {
         .args(args)
         .current_dir(dir)
         .output()
-        .map_err(|e| VcsError::Io {
-            ctx: format!("failed to spawn git {args:?}"),
-            source: e,
-        })?;
+        .map_err(|e| VcsError::io(format!("failed to spawn git {args:?}"), e))?;
     if !out.status.success() {
-        return Err(VcsError::CommandFailed {
-            args: args.iter().map(|arg| (*arg).to_owned()).collect(),
-            repo: dir.to_path_buf(),
-            stderr: String::from_utf8_lossy(&out.stderr).trim().to_owned(),
-        });
+        return Err(VcsError::command_failed(
+            args.iter().map(|arg| (*arg).to_owned()).collect(),
+            dir.to_path_buf(),
+            String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+        ));
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }

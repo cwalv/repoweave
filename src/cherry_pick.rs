@@ -1397,8 +1397,7 @@ fn off_branch(
     branch: &str,
     found: Option<&str>,
 ) -> anyhow::Error {
-    let switch = vcs
-        .hint(crate::vcs::VcsAction::SwitchTo)
+    let switch = crate::vcs::spelled(vcs, crate::vcs::Action::SwitchTo("<E>"))
         .replace("<checkout>", &dir.display().to_string())
         .replace("<E>", branch);
     let found = found.map_or_else(|| "no branch".to_owned(), |b| format!("'{b}'"));
@@ -1907,10 +1906,7 @@ fn commit_project(
         .open_store(dir)?
         .history()
         .text(pre_head, Manifest::FILE_NAME)?
-        .ok_or_else(|| VcsError::RevisionNotFound {
-            repo: dir.to_path_buf(),
-            rev: format!("{pre_head}:{}", Manifest::FILE_NAME),
-        })?;
+        .ok_or_else(|| crate::refusal::file_not_at(dir, pre_head, Manifest::FILE_NAME))?;
     let mut differs = Vec::new();
     if applied
         && !ported.conflicted.is_empty()

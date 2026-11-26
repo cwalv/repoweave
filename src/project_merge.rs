@@ -430,11 +430,18 @@ pub(crate) fn conflict_stop(
         text.push_str(line);
         text.push('\n');
     }
-    text.push_str(&format!(
-        "then run `{resume}`, or `{}` to put everything back as it was, keeping first as a \
-         backup each edit and commit it would discard",
-        crate::op_state::abort_command_at(workspace)
-    ));
+    let abort = crate::op_state::abort_command_at(workspace);
+    let keeps = text.contains(&format!("{resume} --keep"));
+    text.push_str(&match keeps {
+        true => format!(
+            "or `{abort}` to put everything back as it was, keeping first as a backup each edit \
+             and commit it would discard"
+        ),
+        false => format!(
+            "then run `{resume}`, or `{abort}` to put everything back as it was, keeping first \
+             as a backup each edit and commit it would discard"
+        ),
+    });
     crate::refusal::refusal(RefusalKind::OpParked, text)
 }
 
@@ -1185,7 +1192,7 @@ pub(crate) fn settle_replayed_manifest(
         }
         crate::vcs::HeadAttachment::Attached(_) => None,
         _ => Some(format!(
-            "HEAD is detached, not on '{}', the branch the replay wrote",
+            "the checkout is on no branch, not on '{}', the branch the replay wrote",
             rebase.branch
         )),
     }

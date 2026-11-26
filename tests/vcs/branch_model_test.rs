@@ -194,7 +194,7 @@ fn a_symbolic_head_that_names_no_branch_is_an_error_not_an_attachment() {
     common::git_in(repo.path(), &["symbolic-ref", "HEAD", "refs/foo/bar"]);
 
     let err = repoweave::vcs::head_attachment(&*git_vcs(), repo.path()).unwrap_err();
-    assert_eq!(err.kind(), VcsErrorKind::CommandFailed);
+    assert_eq!(err.kind(), VcsErrorKind::Failed);
     assert!(
         err.to_string().contains("refs/foo/bar"),
         "the error should name what it found, got: {err}"
@@ -204,12 +204,15 @@ fn a_symbolic_head_that_names_no_branch_is_an_error_not_an_attachment() {
 #[test]
 fn head_attachment_on_a_non_repo_is_not_a_detached_head() {
     // The shipped `current_ref` returned `Ok(None)` here, which is why
-    // `rwv push` reported "is on a detached HEAD" for a directory with no
+    // `rwv push` reported "stands on no branch" for a directory with no
     // git in it at all.
     let dir = common::tempdir().unwrap();
 
     match repoweave::vcs::head_attachment(&*git_vcs(), dir.path()) {
-        Err(VcsError::NotARepo(p)) => assert_eq!(p, dir.path()),
+        Err(VcsError::Open {
+            repo: p,
+            failure: repoweave::vcs::OpenFailure::NotACheckout,
+        }) => assert_eq!(p, dir.path()),
         other => panic!("expected NotARepo, got {other:?}"),
     }
 }
@@ -220,7 +223,7 @@ fn head_attachment_kinds_are_distinguishable_in_json_output() {
     // point of the split is lost if the wire form re-collapses it.
     let dir = common::tempdir().unwrap();
     let err = repoweave::vcs::head_attachment(&*git_vcs(), dir.path()).unwrap_err();
-    assert_eq!(err.kind(), VcsErrorKind::NotARepo);
+    assert_eq!(err.kind(), VcsErrorKind::NotACheckout);
 }
 
 #[test]
@@ -730,7 +733,10 @@ fn remote_default_branch_on_a_non_repo_is_an_error_not_an_absence() {
     let dir = common::tempdir().unwrap();
     let origin = a_remote_named_origin();
     match git_vcs().remote_default_branch(dir.path(), &origin) {
-        Err(VcsError::NotARepo(p)) => assert_eq!(p, dir.path()),
+        Err(VcsError::Open {
+            repo: p,
+            failure: repoweave::vcs::OpenFailure::NotACheckout,
+        }) => assert_eq!(p, dir.path()),
         other => panic!("expected NotARepo, got {other:?}"),
     }
 }

@@ -2,7 +2,7 @@
 //!
 //! Exercises the three check kinds:
 //!
-//!   1. `stale-worktree-registration` — registered worktree whose path is
+//!   1. `stale-checkout-registration` — registered worktree whose path is
 //!      gone. `--fix` drops the registration (information-preserving:
 //!      the only state dropped is a pointer to an already-missing dir).
 //!   2. `stale-op-state` — a `.rwv-op` file is present at a workspace
@@ -159,15 +159,15 @@ fn write_op_state_for_verb(workspace_dir: &Path, op_id: &str, verb: &str) {
 }
 
 // ===========================================================================
-// 1. stale-worktree-registration
+// 1. stale-checkout-registration
 // ===========================================================================
 
 /// Scenario: a manifest repo has a worktree registration whose on-disk
 /// directory has been hand-deleted. `rwv doctor` must report
-/// stale-worktree-registration; `--fix` must drop the registration
+/// stale-checkout-registration; `--fix` must drop the registration
 /// and a re-run must be clean (idempotent).
 #[test]
-fn stale_worktree_registration_reported_and_fixable() {
+fn stale_checkout_registration_reported_and_fixable() {
     let tmp = common::tempdir().unwrap();
     let root = make_workspace(tmp.path(), "ws");
 
@@ -190,8 +190,8 @@ fn stale_worktree_registration_reported_and_fixable() {
     let out = rwv_cmd().arg("doctor").current_dir(&root).output().unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
-        stdout.contains("stale-worktree-registration"),
-        "doctor should report stale-worktree-registration; got:\n{stdout}"
+        stdout.contains("stale-checkout-registration"),
+        "doctor should report stale-checkout-registration; got:\n{stdout}"
     );
 
     // With --fix: doctor prunes the registration.
@@ -202,7 +202,7 @@ fn stale_worktree_registration_reported_and_fixable() {
         .unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
-        stdout.contains("[fixed]") && stdout.contains("stale-worktree-registration"),
+        stdout.contains("[fixed]") && stdout.contains("stale-checkout-registration"),
         "doctor --fix should announce the prune; got:\n{stdout}"
     );
 
@@ -210,7 +210,7 @@ fn stale_worktree_registration_reported_and_fixable() {
     let out = rwv_cmd().arg("doctor").current_dir(&root).output().unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
-        !stdout.contains("stale-worktree-registration"),
+        !stdout.contains("stale-checkout-registration"),
         "after --fix, doctor should not re-report; got:\n{stdout}"
     );
 }
@@ -258,9 +258,9 @@ fn a_registration_whose_directory_stands_is_kept_until_the_directory_moves() {
         .unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
-        stdout.contains("[warning: stale-worktree-registration/directory-stands]")
+        stdout.contains("[warning: stale-checkout-registration/directory-stands]")
             && stdout.contains("so `rwv doctor --fix` keeps its registration")
-            && !stdout.contains("[fixed] core: stale-worktree-registration"),
+            && !stdout.contains("[fixed] core: stale-checkout-registration"),
         "{stdout}"
     );
     assert!(registered(), "{stdout}");
@@ -275,7 +275,7 @@ fn a_registration_whose_directory_stands_is_kept_until_the_directory_moves() {
         .unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
-        stdout.contains("[fixed] core: stale-worktree-registration for"),
+        stdout.contains("[fixed] core: stale-checkout-registration for"),
         "{stdout}"
     );
     assert!(!registered(), "{stdout}");
@@ -283,7 +283,7 @@ fn a_registration_whose_directory_stands_is_kept_until_the_directory_moves() {
 
     let out = rwv_cmd().arg("doctor").current_dir(&root).output().unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(!stdout.contains("stale-worktree-registration"), "{stdout}");
+    assert!(!stdout.contains("stale-checkout-registration"), "{stdout}");
 }
 
 // ===========================================================================
@@ -734,8 +734,8 @@ fn fix_is_idempotent_across_all_three_kinds() {
         .unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
-        !stdout.contains("stale-worktree-registration"),
-        "stale-worktree-registration should be gone after first --fix; got:\n{stdout}"
+        !stdout.contains("stale-checkout-registration"),
+        "stale-checkout-registration should be gone after first --fix; got:\n{stdout}"
     );
     // Live op-state must still surface; the converted savepoint must not.
     assert!(
@@ -1297,8 +1297,8 @@ fn json_output_includes_state_hygiene_kinds() {
         .filter_map(|v| v["kind"].as_str())
         .collect();
     assert!(
-        kinds.contains(&"stale-worktree-registration"),
-        "JSON output must include stale-worktree-registration; kinds: {kinds:?}"
+        kinds.contains(&"stale-checkout-registration"),
+        "JSON output must include stale-checkout-registration; kinds: {kinds:?}"
     );
     assert!(
         kinds.contains(&"stale-op-state"),
@@ -1509,7 +1509,7 @@ fn a_workweave_moved_where_no_scan_looks_keeps_its_registrations_until_recorded(
     assert!(
         violations
             .iter()
-            .any(|v| v["kind"] == "stale-worktree-registration"
+            .any(|v| v["kind"] == "stale-checkout-registration"
                 && v["sub_kind"] == "workweave-directory-gone"
                 && v["recorded_in"] == "demo--far"),
         "{violations:?}"
@@ -1539,7 +1539,7 @@ fn a_workweave_moved_where_no_scan_looks_keeps_its_registrations_until_recorded(
     assert!(
         !violations
             .iter()
-            .any(|v| v["kind"] == "stale-worktree-registration"),
+            .any(|v| v["kind"] == "stale-checkout-registration"),
         "{violations:?}"
     );
 }
@@ -1591,7 +1591,7 @@ fn a_workweave_whose_directory_is_gone_is_deleted_as_the_finding_names() {
     assert!(
         !violations
             .iter()
-            .any(|v| v["kind"] == "stale-worktree-registration"
+            .any(|v| v["kind"] == "stale-checkout-registration"
                 || v["kind"] == "workweave-tree-integrity"),
         "{violations:?}"
     );

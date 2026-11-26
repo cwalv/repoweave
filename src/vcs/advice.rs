@@ -1,0 +1,168 @@
+//! What an operator can do by hand, in VCS-general words, for a backend to
+//! spell.
+
+use super::StoppedKind;
+
+/// One word of an action: a `<placeholder>` core fills from what it judged,
+/// or one the operator fills.
+pub type Arg = &'static str;
+
+/// Several words of an action, each its own argument where it stands.
+pub type Args = &'static [Arg];
+
+/// An action an operator runs by hand in one checkout, `<checkout>` in its
+/// spelling. No action drops a commit or an edit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Action {
+    MarkResolved(Args),
+    Remove(Args),
+    ContinueStopped(StoppedKind),
+    CancelStopped(StoppedKind),
+    ClearBusyMark,
+    TurnOnRecording,
+    /// Compare the files again that the VCS was told to treat as unchanged,
+    /// or as outside the checkout.
+    CompareAgain(Args),
+    PruneRegistrations,
+    CreateBranch {
+        name: Arg,
+        at: Arg,
+    },
+    SwitchTo(Arg),
+    /// Stand on no branch: at `at`, else where the checkout stands.
+    Detach {
+        at: Option<Arg>,
+    },
+    /// Record the checkout's edits as a commit; untracked files too where
+    /// `untracked`.
+    CommitEdits {
+        untracked: bool,
+    },
+    /// List what the checkout holds that its commit does not.
+    ShowEdits,
+    /// Remove the linked checkout at the path.
+    RemoveCheckout(Arg),
+    /// Publish `at` to `remote` as its branch `branch`.
+    PushAs {
+        remote: Arg,
+        at: Arg,
+        branch: Arg,
+    },
+    /// Make `remote` where branches publish to unless told otherwise.
+    PublishTo(Arg),
+    AddRemote {
+        name: Arg,
+        url: Arg,
+    },
+    /// Stop the branch taking in from the remote branch it names.
+    StopTakingIn(Arg),
+    /// Record who authors commits made here.
+    SetIdentity,
+    /// Put the nested checkouts at the paths where the commit records them.
+    FollowNested(Args),
+    /// The word an rwv command takes for the commit the checkout stands on.
+    NameCurrentCommit,
+    /// Release the store's lock on its record of the linked checkout at the
+    /// path, run in the store.
+    UnlockCheckout(Arg),
+    /// Make the store's default branch, the one a clone of it checks out,
+    /// the branch named, run in the store.
+    PointDefaultBranch(Arg),
+}
+
+/// How a backend spells an [`Action`]: one line the operator runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Spelling(pub String);
+
+impl std::fmt::Display for Spelling {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl Action {
+    /// The action in VCS-general words, for a backend with no spelling of it.
+    pub fn said(self) -> &'static str {
+        match self {
+            Action::MarkResolved(_) => "mark the paths resolved",
+            Action::Remove(_) => "remove the paths",
+            Action::ContinueStopped(_) => "continue the stopped operation",
+            Action::CancelStopped(_) => "cancel the stopped operation",
+            Action::ClearBusyMark => "clear the VCS's in-use mark",
+            Action::TurnOnRecording => "turn on the checkout's record of its moves",
+            Action::CompareAgain(_) => "have the VCS compare the paths again",
+            Action::PruneRegistrations => "prune the records of checkouts that are gone",
+            Action::CreateBranch { .. } => "create the branch at the commit",
+            Action::SwitchTo(_) => "switch to the branch",
+            Action::Detach { .. } => "stand on no branch",
+            Action::CommitEdits { .. } => "commit the edits",
+            Action::ShowEdits => "list the checkout's edits",
+            Action::RemoveCheckout(_) => "remove the linked checkout",
+            Action::PushAs { .. } => "publish the commit to the remote as the branch",
+            Action::PublishTo(_) => "make the remote where branches publish",
+            Action::AddRemote { .. } => "add the remote",
+            Action::StopTakingIn(_) => "stop the branch taking in from its remote branch",
+            Action::SetIdentity => "record who authors commits",
+            Action::FollowNested(_) => "put the nested checkouts where the commit records them",
+            Action::NameCurrentCommit => "the id of the commit the checkout stands on",
+            Action::UnlockCheckout(_) => "unlock the store's record of the linked checkout",
+            Action::PointDefaultBranch(_) => "make the branch the store's default branch",
+        }
+    }
+}
+
+/// `action` as `vcs` spells it, else in VCS-general words.
+pub fn spelled(vcs: &dyn super::Vcs, action: Action) -> String {
+    vcs.advice(&action)
+        .map_or_else(|| action.said().to_owned(), |spelling| spelling.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_action_a_vcs_cannot_spell_is_said_in_general_words() {
+        let fake = crate::vcs::testing::FakeVcs::new();
+        assert_eq!(
+            spelled(&fake, Action::ClearBusyMark),
+            "clear the VCS's in-use mark"
+        );
+        assert_eq!(
+            spelled(&fake, Action::MarkResolved(&["<paths>"])),
+            "mark the paths resolved"
+        );
+    }
+
+    #[test]
+    fn git_spells_each_action_in_the_checkout_and_says_what_it_cannot() {
+        let git = crate::git::git_vcs();
+        assert_eq!(
+            spelled(git.as_ref(), Action::MarkResolved(&["<paths>"])),
+            "git -C <checkout> add -- <paths>"
+        );
+        assert_eq!(
+            spelled(git.as_ref(), Action::CancelStopped(StoppedKind::Search)),
+            "git -C <checkout> bisect reset"
+        );
+        assert_eq!(
+            spelled(git.as_ref(), Action::ContinueStopped(StoppedKind::Replay)),
+            "git -C <checkout> rebase --continue"
+        );
+        assert_eq!(
+            spelled(git.as_ref(), Action::ContinueStopped(StoppedKind::Carry)),
+            "continue the stopped operation",
+            "a carry is rwv's own stop: no git command continues it"
+        );
+        assert_eq!(
+            spelled(
+                git.as_ref(),
+                Action::CreateBranch {
+                    name: "my branch",
+                    at: "<sha>"
+                }
+            ),
+            "git -C <checkout> branch \"my branch\" <sha>"
+        );
+    }
+}

@@ -1099,7 +1099,7 @@ pub fn run_set_branch(
     }
     if let Some(witness) = &witness {
         notes.push(format!(
-            "the commits its detached HEAD held are kept as {}",
+            "the commits its checkout held on no branch are kept as {}",
             witness.backup().name
         ));
     }

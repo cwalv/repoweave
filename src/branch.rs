@@ -457,7 +457,7 @@ pub fn run_set_mode(ctx: &WorkspaceContext, request: SetMode) -> anyhow::Result<
         None => checked_out(vcs.as_ref(), &dir)?.ok_or_else(|| {
             refusal(
                 RefusalKind::HeadNotOnBranch,
-                "rwv branch set-mode: the project repo is on a detached HEAD, which has no \
+                "rwv branch set-mode: the project repo stands on no branch, which has no \
                  branch to record; name the branch: `rwv branch set-mode <W> <mode>`",
             )
         })?,
@@ -1098,11 +1098,9 @@ fn member_entries(
     let text = vcs
         .open_store(dir)
         .and_then(|store| store.history().text(tip.id(), Manifest::FILE_NAME))
+        .map_err(anyhow::Error::from)
         .and_then(|text| {
-            text.ok_or_else(|| crate::vcs::VcsError::RevisionNotFound {
-                repo: dir.to_path_buf(),
-                rev: format!("{}:{}", tip.id(), Manifest::FILE_NAME),
-            })
+            text.ok_or_else(|| crate::refusal::file_not_at(dir, tip.id(), Manifest::FILE_NAME))
         })
         .map_err(|e| format!("{e:#}"))?;
     let manifest = Manifest::from_toml_str(&text).map_err(|e| format!("{e:#}"))?;

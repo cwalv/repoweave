@@ -107,7 +107,9 @@ fn a_dirty_member_at_lock_prints_dirty_which_records_the_committed_head() {
     let choice = printed(&text, "rwv lock --dirty");
     assert_eq!(choice, "rwv lock --dirty");
     assert!(
-        text.contains("record the committed HEAD, leaving these uncommitted edits out of the lock"),
+        text.contains(
+            "record the checkout's commit, leaving these uncommitted edits out of the lock"
+        ),
         "{text}"
     );
 

@@ -204,7 +204,7 @@ pub(crate) fn judge_commit_identity(vcs: &dyn crate::vcs::Vcs, dir: &Path) -> an
         Owed,
         "`rwv init` commits the files it writes, and no author is configured for that \
          commit. Nothing was written. Configure one (`{}`), then run it again.",
-        vcs.hint(crate::vcs::VcsAction::SetCommitIdentity)
+        crate::vcs::spelled(vcs, crate::vcs::Action::SetIdentity)
     ))
 }
 

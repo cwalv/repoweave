@@ -515,10 +515,7 @@ fn run_status(
     for (key, value) in env {
         command.env(key, value);
     }
-    let spawn_failed = |e| VcsError::Io {
-        ctx: format!("failed to spawn git {args:?}"),
-        source: e,
-    };
+    let spawn_failed = |e| VcsError::io(format!("failed to spawn git {args:?}"), e);
     let mut child = command.spawn().map_err(spawn_failed)?;
     let stdin = child.stdin.take();
     let (written, output) = std::thread::scope(|s| {
@@ -553,18 +550,18 @@ fn run(
 }
 
 fn failed(args: &[&str], dir: &Path, stderr: String) -> VcsError {
-    VcsError::CommandFailed {
-        args: args.iter().map(|a| (*a).to_owned()).collect(),
-        repo: dir.to_path_buf(),
+    VcsError::command_failed(
+        args.iter().map(|a| (*a).to_owned()).collect(),
+        dir.to_path_buf(),
         stderr,
-    }
+    )
 }
 
 fn unreadable(id: &CommitId, what: &str) -> VcsError {
-    VcsError::Io {
-        ctx: format!("reading the carry plan {}", id.as_str()),
-        source: std::io::Error::new(std::io::ErrorKind::InvalidData, what.to_owned()),
-    }
+    VcsError::io(
+        format!("reading the carry plan {}", id.as_str()),
+        std::io::Error::new(std::io::ErrorKind::InvalidData, what.to_owned()),
+    )
 }
 
 fn parse_commit(text: &str, plan: &CommitId) -> Result<CommitId, VcsError> {
@@ -576,12 +573,14 @@ fn nul_fields(bytes: &[u8]) -> Result<Vec<String>, VcsError> {
         .split(|b| *b == 0)
         .filter(|f| !f.is_empty())
         .map(|f| {
-            String::from_utf8(f.to_vec()).map_err(|_| VcsError::Io {
-                ctx: "reading a path git listed".to_owned(),
-                source: std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    format!("not UTF-8: {}", String::from_utf8_lossy(f)),
-                ),
+            String::from_utf8(f.to_vec()).map_err(|_| {
+                VcsError::io(
+                    "reading a path git listed".to_owned(),
+                    std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        format!("not UTF-8: {}", String::from_utf8_lossy(f)),
+                    ),
+                )
             })
         })
         .collect()
@@ -855,10 +854,8 @@ struct Private<'a> {
 impl<'a> Private<'a> {
     fn new(checkout: &'a Path, scratch: &'a Scratch) -> Result<Self, VcsError> {
         let hooks = scratch.path("hooks");
-        std::fs::create_dir_all(&hooks).map_err(|e| VcsError::Io {
-            ctx: format!("creating {hooks}"),
-            source: e,
-        })?;
+        std::fs::create_dir_all(&hooks)
+            .map_err(|e| VcsError::io(format!("creating {hooks}"), e))?;
         Ok(Self {
             checkout,
             scratch,
@@ -872,12 +869,7 @@ impl<'a> Private<'a> {
         match super::scratch::copy_index(&index, Path::new(&copy)) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => {
-                return Err(VcsError::Io {
-                    ctx: format!("copying {}", index.display()),
-                    source: e,
-                })
-            }
+            Err(e) => return Err(VcsError::io(format!("copying {}", index.display()), e)),
         }
         Ok(copy)
     }

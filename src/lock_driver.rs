@@ -188,8 +188,8 @@ pub enum DriverOutcome {
     Conflicted,
 }
 
-/// Merge the lock files `base`, `ours` and `theirs` as the VCS hands them to a
-/// merge driver, writing the result over `ours`, from the project repo
+/// Merge the lock files `base`, `yours` and `incoming` as the VCS hands them to a
+/// merge driver, writing the result over `yours`, from the project repo
 /// checkout `dir` the VCS runs the driver in.
 ///
 /// Pins merge three-way by [`merge_pins`]. Which branch each side declares a
@@ -199,20 +199,25 @@ pub enum DriverOutcome {
 /// turns on what each side declares. A member left unsettled leaves the whole
 /// file conflicted: both locks, between conflict markers, which no verb reads
 /// as a lock.
-pub fn run(base: &Path, ours: &Path, theirs: &Path, dir: &Path) -> anyhow::Result<DriverOutcome> {
+pub fn run(
+    base: &Path,
+    yours: &Path,
+    incoming: &Path,
+    dir: &Path,
+) -> anyhow::Result<DriverOutcome> {
     let read = |path: &Path| -> anyhow::Result<String> {
         std::fs::read_to_string(path).map_err(|e| {
             crate::untokened!(
                 HookInput,
                 "rwv lock --merge-driver: cannot read {}: {e:#}; this form is the command a VCS \
-                 runs to merge rwv.lock, given the base, ours and theirs files it wrote",
+                 runs to merge rwv.lock, given the base, yours and incoming files it wrote",
                 path.display()
             )
         })
     };
-    let (base_text, ours_text, theirs_text) = (read(base)?, read(ours)?, read(theirs)?);
+    let (base_text, yours_text, incoming_text) = (read(base)?, read(yours)?, read(incoming)?);
     let vcs = crate::vcs::project_vcs();
-    let decided = decide(vcs.as_ref(), dir, [&base_text, &ours_text, &theirs_text]);
+    let decided = decide(vcs.as_ref(), dir, [&base_text, &yours_text, &incoming_text]);
     let (written, outcome) = match decided {
         Ok(lock) => {
             let mut json =
@@ -225,24 +230,25 @@ pub fn run(base: &Path, ours: &Path, theirs: &Path, dir: &Path) -> anyhow::Resul
                 eprintln!("rwv lock --merge-driver: {line}");
             }
             (
-                conflicted(&ours_text, &theirs_text),
+                conflicted(&yours_text, &incoming_text),
                 DriverOutcome::Conflicted,
             )
         }
     };
-    std::fs::write(ours, written).with_context(|| format!("failed to write {}", ours.display()))?;
+    std::fs::write(yours, written)
+        .with_context(|| format!("failed to write {}", yours.display()))?;
     Ok(outcome)
 }
 
-fn conflicted(ours: &str, theirs: &str) -> String {
-    let mut text = String::from("<<<<<<< ours\n");
-    for side in [ours, "=======\n", theirs] {
+fn conflicted(yours: &str, incoming: &str) -> String {
+    let mut text = String::from("<<<<<<< yours\n");
+    for side in [yours, "=======\n", incoming] {
         text.push_str(side);
         if !text.ends_with('\n') {
             text.push('\n');
         }
     }
-    text.push_str(">>>>>>> theirs\n");
+    text.push_str(">>>>>>> incoming\n");
     text
 }
 
@@ -259,22 +265,22 @@ fn pins_of(text: &str) -> Option<(Held, BTreeMap<RepoPath, LockEntry>)> {
 }
 
 fn decide(vcs: &dyn Vcs, dir: &Path, texts: [&str; 3]) -> Result<LockFile, Vec<String>> {
-    let [base, ours, theirs] = texts.map(pins_of);
-    let (Some(base), Some(ours), Some(theirs)) = (base, ours, theirs) else {
+    let [base, yours, incoming] = texts.map(pins_of);
+    let (Some(base), Some(yours), Some(incoming)) = (base, yours, incoming) else {
         return Err(vec![
             "a side's rwv.lock does not parse, or pins a member by name; left conflicted"
                 .to_owned(),
         ]);
     };
     let (mut base_held, base_entries) = base;
-    let (mut ours_held, ours_entries) = ours;
-    let (mut theirs_held, theirs_entries) = theirs;
+    let (mut yours_held, yours_entries) = yours;
+    let (mut incoming_held, incoming_entries) = incoming;
 
     let sides = vcs.merging_commits(dir);
     let mut ours_manifest = None;
     if let Some((ours_commit, theirs_commit)) = &sides {
-        ours_held.declared = declared_at(vcs, dir, ours_commit);
-        theirs_held.declared = declared_at(vcs, dir, theirs_commit);
+        yours_held.declared = declared_at(vcs, dir, ours_commit);
+        incoming_held.declared = declared_at(vcs, dir, theirs_commit);
         if let Ok([only]) = <[CommitId; 1]>::try_from(
             vcs.open_store(dir)
                 .and_then(|store| store.history().merge_bases(ours_commit, theirs_commit))
@@ -288,16 +294,16 @@ fn decide(vcs: &dyn Vcs, dir: &Path, texts: [&str; 3]) -> Result<LockFile, Vec<S
     let members: BTreeSet<&RepoPath> = base_held
         .pins
         .keys()
-        .chain(ours_held.pins.keys())
-        .chain(theirs_held.pins.keys())
+        .chain(yours_held.pins.keys())
+        .chain(incoming_held.pins.keys())
         .collect();
     let mut merged_declared = BTreeMap::new();
     let mut undecided = BTreeSet::new();
     for member in members {
         let branch = three_way(
             base_held.declared.get(member),
-            ours_held.declared.get(member),
-            theirs_held.declared.get(member),
+            yours_held.declared.get(member),
+            incoming_held.declared.get(member),
         );
         match branch {
             Some(Some(branch)) => {
@@ -317,8 +323,8 @@ fn decide(vcs: &dyn Vcs, dir: &Path, texts: [&str; 3]) -> Result<LockFile, Vec<S
     let merged = merge_pins(
         &PinMerge {
             base: Some(&base_held),
-            first: &ours_held,
-            second: &theirs_held,
+            first: &yours_held,
+            second: &incoming_held,
             merged_declared: &merged_declared,
             member_merges: &BTreeMap::new(),
         },
@@ -370,7 +376,7 @@ fn decide(vcs: &dyn Vcs, dir: &Path, texts: [&str; 3]) -> Result<LockFile, Vec<S
         repositories: BTreeMap::new(),
     };
     for (member, pin) in &merged.pins {
-        let entry = [&ours_entries, &theirs_entries, &base_entries]
+        let entry = [&yours_entries, &incoming_entries, &base_entries]
             .into_iter()
             .filter_map(|entries| entries.get(member))
             .find(|entry| entry.version.as_commit_id().as_ref() == Some(pin))
@@ -384,13 +390,13 @@ fn decide(vcs: &dyn Vcs, dir: &Path, texts: [&str; 3]) -> Result<LockFile, Vec<S
 /// when both sides changed it differently.
 fn three_way<'a, T: PartialEq>(
     base: Option<&'a T>,
-    ours: Option<&'a T>,
-    theirs: Option<&'a T>,
+    yours: Option<&'a T>,
+    incoming: Option<&'a T>,
 ) -> Option<Option<&'a T>> {
-    if ours == theirs || theirs == base {
-        Some(ours)
-    } else if ours == base {
-        Some(theirs)
+    if yours == incoming || incoming == base {
+        Some(yours)
+    } else if yours == base {
+        Some(incoming)
     } else {
         None
     }

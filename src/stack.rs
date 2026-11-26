@@ -574,12 +574,16 @@ impl Carrier<'_> {
             }
             RepoKey::Member(_) => String::new(),
         };
+        let then = match entries.contains(&format!("{resume} --keep")) {
+            true => "or ".to_owned(),
+            false => format!("then run `{resume}`, or "),
+        };
         crate::refusal::refusal(
             RefusalKind::OpParked,
             format!(
                 "rwv {verb}: carrying '{dependent}' along in {repo} stopped on a conflict at {}.\n\
-                 {}{entries}then run `{resume}`, or `rwv abort` to put everything back as it \
-                 was; no dependent's branch moves until every one is carried",
+                 {}{entries}{then}`rwv abort` to put everything back as it was; no dependent's \
+                 branch moves until every one is carried",
                 dir.display(),
                 crate::manifest_conflict::resolution_hint(
                     vcs,

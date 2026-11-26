@@ -4,17 +4,18 @@ use crate::op_state::SavepointKey;
 use crate::path_spelling::{printed_path, CanonicalPath};
 use crate::registry::{CloneUrl, RecordedRemote};
 use crate::vcs::{
-    AbsentRemote, Annotation, AttachedRef, BackupMark, BackupName, BackupSource, BackupWitness,
-    BranchChange, CommitId, ConflictOp, ContentIdentity, Copied, DerivedContentPolicy,
-    DerivedContentResolution, DiffBeyond, DiscardOutcome, FileChange, HeadAttachment, Holds,
-    InTheWay, LocalRefName, LockDriverPart, LockDriverSetup, MemberBirth, MidOperation, On,
-    PathStanding, PinOutcome, PruningFetch, RawRefName, RawRevisionId, RecordedSubmodule,
-    RecordsAdvance, RecordsPublish, RecordsSite, RefMerge, RefOrigin, RefRestoreOutcome,
-    RefSavepoint, RefreshScope, RefreshWrite, RegistrationPrune, RemoteBranchCopies,
-    RemoteBranchMove, RemoteDefaultBranch, RemoteHandle, RemoteNameTaken, RemoteRef, Replayed,
-    ResolvedRevisionId, SubmoduleBirth, SubmoduleCheckout, SubmoduleFollow, ToolReadiness,
-    TrackedFile, TrackedFileKind, TreeMerges, UnconfirmedRemote, Upstream, UrlRemote, Vcs,
-    VcsAction, VcsError, VerifiedRestoreOutcome, WorkspacePopulation,
+    AbsentRemote, Action, Annotation, Arg, AttachedRef, BackupMark, BackupName, BackupSource,
+    BackupWitness, BranchChange, CommitId, ConflictOp, ContentIdentity, Copied,
+    DerivedContentPolicy, DerivedContentResolution, DiffBeyond, DiscardOutcome, FileChange,
+    HeadAttachment, Holds, InTheWay, LocalRefName, LockDriverPart, LockDriverSetup, MemberBirth,
+    MidOperation, On, PathStanding, PinOutcome, PruningFetch, RawRefName, RawRevisionId,
+    RecordedSubmodule, RecordsAdvance, RecordsPublish, RecordsSite, RefMerge, RefOrigin,
+    RefRestoreOutcome, RefSavepoint, RefreshScope, RefreshWrite, RegistrationPrune,
+    RemoteBranchCopies, RemoteBranchMove, RemoteDefaultBranch, RemoteHandle, RemoteNameTaken,
+    RemoteRef, Replayed, ResolvedRevisionId, Spelling, StoppedKind, SubmoduleBirth,
+    SubmoduleCheckout, SubmoduleFollow, ToolReadiness, TrackedFile, TrackedFileKind, TreeMerges,
+    UnconfirmedRemote, Upstream, UrlRemote, Vcs, VcsAction, VcsError, VerifiedRestoreOutcome,
+    WorkspacePopulation,
 };
 use crate::vcs::{Attribution, CheckoutRestorePlan, Integrates, OwnStep, RefRestorePlan};
 use crate::vcs::{Checkout, Identity, Registration, SavepointDrop, Store};
@@ -65,13 +66,13 @@ fn git_command() -> GitCommand {
 
 impl From<NotUtf8> for VcsError {
     fn from(e: NotUtf8) -> VcsError {
-        VcsError::Io {
-            ctx: format!("{} {} is not valid UTF-8", e.subject(), e.path().display()),
-            source: std::io::Error::new(
+        VcsError::io(
+            format!("{} {} is not valid UTF-8", e.subject(), e.path().display()),
+            std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
                 format!("non-utf8 {}", e.subject()),
             ),
-        }
+        )
     }
 }
 
@@ -292,10 +293,12 @@ fn with_trailers_replaced(message: &[u8], key: &str, annotations: &[Annotation])
 }
 
 fn commit_id_printed(out: &str, args: &[&str], repo: &Path) -> Result<CommitId, VcsError> {
-    CommitId::parse(out.trim()).map_err(|e| VcsError::CommandFailed {
-        args: args.iter().map(|a| (*a).to_owned()).collect(),
-        repo: repo.to_path_buf(),
-        stderr: format!("{e:#}"),
+    CommitId::parse(out.trim()).map_err(|e| {
+        VcsError::command_failed(
+            args.iter().map(|a| (*a).to_owned()).collect(),
+            repo.to_path_buf(),
+            format!("{e:#}"),
+        )
     })
 }
 
@@ -782,30 +785,23 @@ fn index_has_entries(repo: &Path) -> Result<bool, VcsError> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|e| VcsError::Io {
-            ctx: format!("failed to spawn git {args:?}"),
-            source: e,
-        })?;
+        .map_err(|e| VcsError::io(format!("failed to spawn git {args:?}"), e))?;
     let mut first = [0u8; 1];
     let read = child
         .stdout
         .take()
         .expect("stdout was piped")
         .read(&mut first)
-        .map_err(|e| VcsError::Io {
-            ctx: format!("failed to read git {args:?}"),
-            source: e,
-        })?;
-    let status = child.wait().map_err(|e| VcsError::Io {
-        ctx: format!("failed to wait for git {args:?}"),
-        source: e,
-    })?;
+        .map_err(|e| VcsError::io(format!("failed to read git {args:?}"), e))?;
+    let status = child
+        .wait()
+        .map_err(|e| VcsError::io(format!("failed to wait for git {args:?}"), e))?;
     if read == 0 && !status.success() {
-        return Err(VcsError::CommandFailed {
-            args: args.iter().map(|a| (*a).to_owned()).collect(),
-            repo: repo.to_path_buf(),
-            stderr: String::new(),
-        });
+        return Err(VcsError::command_failed(
+            args.iter().map(|a| (*a).to_owned()).collect(),
+            repo.to_path_buf(),
+            String::new(),
+        ));
     }
     Ok(read > 0)
 }
@@ -828,16 +824,13 @@ fn listed_fields(args: &[&str], repo: &Path) -> Result<Vec<Vec<u8>>, VcsError> {
         .args(args)
         .current_dir(repo)
         .output()
-        .map_err(|e| VcsError::Io {
-            ctx: format!("failed to spawn git {args:?}"),
-            source: e,
-        })?;
+        .map_err(|e| VcsError::io(format!("failed to spawn git {args:?}"), e))?;
     if !output.status.success() {
-        return Err(VcsError::CommandFailed {
-            args: args.iter().map(|a| (*a).to_owned()).collect(),
-            repo: repo.to_path_buf(),
-            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-        });
+        return Err(VcsError::command_failed(
+            args.iter().map(|a| (*a).to_owned()).collect(),
+            repo.to_path_buf(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        ));
     }
     Ok(output
         .stdout
@@ -849,13 +842,15 @@ fn listed_fields(args: &[&str], repo: &Path) -> Result<Vec<Vec<u8>>, VcsError> {
 
 /// `field` as a path the reading names, refused where it is not UTF-8.
 fn named_path(repo: &Path, field: Vec<u8>) -> Result<String, VcsError> {
-    String::from_utf8(field).map_err(|e| VcsError::Io {
-        ctx: format!(
-            "{}: a path that differs from HEAD is named {:?}, which is not UTF-8",
-            repo.display(),
-            String::from_utf8_lossy(e.as_bytes())
-        ),
-        source: std::io::Error::new(std::io::ErrorKind::InvalidData, "path not UTF-8"),
+    String::from_utf8(field).map_err(|e| {
+        VcsError::io(
+            format!(
+                "{}: a path that differs from HEAD is named {:?}, which is not UTF-8",
+                repo.display(),
+                String::from_utf8_lossy(e.as_bytes())
+            ),
+            std::io::Error::new(std::io::ErrorKind::InvalidData, "path not UTF-8"),
+        )
     })
 }
 
@@ -881,9 +876,11 @@ fn changed_against(
     }
     args.push(rev);
     let fields = listed_fields(&args, repo)?;
-    let unreadable = || VcsError::Io {
-        ctx: format!("unreadable diff-index record in {}", repo.display()),
-        source: std::io::Error::new(std::io::ErrorKind::InvalidData, "malformed -z stream"),
+    let unreadable = || {
+        VcsError::io(
+            format!("unreadable diff-index record in {}", repo.display()),
+            std::io::Error::new(std::io::ErrorKind::InvalidData, "malformed -z stream"),
+        )
     };
     let mut changed = BTreeMap::new();
     for record in fields.chunks(2) {
@@ -1345,9 +1342,11 @@ fn refresh_paths_if_left(
     let _ = std::fs::remove_file(&index);
     let target = match target {
         Ok(target) => target,
-        Err(VcsError::CommandFailed { stderr, .. }) => {
-            return Ok(RefreshWrite::Declined { vcs_said: stderr })
-        }
+        Err(VcsError::Failed {
+            detail: stderr,
+            ran: true,
+            ..
+        }) => return Ok(RefreshWrite::Declined { vcs_said: stderr }),
         Err(e) => return Err(e),
     };
     refresh_stat_data(repo);
@@ -1388,12 +1387,14 @@ fn refresh_paths_if_left(
             repo,
         )?);
         let files_index = scratch.path("files");
-        scratch::copy_index(&own, Path::new(&files_index)).map_err(|e| VcsError::Io {
-            ctx: format!(
-                "failed to copy the index {} to {files_index}",
-                own.display()
-            ),
-            source: e,
+        scratch::copy_index(&own, Path::new(&files_index)).map_err(|e| {
+            VcsError::io(
+                format!(
+                    "failed to copy the index {} to {files_index}",
+                    own.display()
+                ),
+                e,
+            )
         })?;
         env.push(("GIT_INDEX_FILE", files_index));
     }
@@ -1419,10 +1420,7 @@ fn refresh_paths_if_left(
         .stderr(Stdio::piped())
         .output();
     drop(scratch);
-    let output = output.map_err(|e| VcsError::Io {
-        ctx: format!("failed to spawn git {args:?}"),
-        source: e,
-    })?;
+    let output = output.map_err(|e| VcsError::io(format!("failed to spawn git {args:?}"), e))?;
     if !output.status.success() {
         return Ok(RefreshWrite::Declined {
             vcs_said: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
@@ -1537,35 +1535,34 @@ impl GitVcs {
     /// column, may begin with whitespace. Callers reading a single value want
     /// [`GitVcs::run_trimmed`].
     ///
-    /// Maps process I/O failure to [`VcsError::Io`] and non-zero exit to
-    /// [`VcsError::CommandFailed`] with the args and stderr captured. The
-    /// stderr is carried for the operator, never matched: a caller that tells
-    /// failures apart asks by exit status, a machine format or the
-    /// repository's state.
+    /// A failure to spawn or read is [`VcsError::Failed`] with `ran` false; a
+    /// non-zero exit is one with `ran` true, naming the command and carrying
+    /// its stderr. The stderr is carried for the operator, never matched: a
+    /// caller that tells failures apart asks by exit status, a machine format
+    /// or the repository's state.
     fn run(args: impl Into<Argv>, dir: &Path) -> Result<String, VcsError> {
         let args = args.into();
         let output = git_command()
             .args(&args)
             .current_dir(dir)
             .output()
-            .map_err(|e| VcsError::Io {
-                ctx: format!("failed to spawn git {args:?}"),
-                source: e,
-            })?;
+            .map_err(|e| VcsError::io(format!("failed to spawn git {args:?}"), e))?;
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-            return Err(VcsError::CommandFailed {
-                args: args.into_words(),
-                repo: dir.to_path_buf(),
+            return Err(VcsError::command_failed(
+                args.into_words(),
+                dir.to_path_buf(),
                 stderr,
-            });
+            ));
         }
 
-        String::from_utf8(output.stdout).map_err(|_| VcsError::CommandFailed {
-            args: args.into_words(),
-            repo: dir.to_path_buf(),
-            stderr: "git output not valid UTF-8".to_string(),
+        String::from_utf8(output.stdout).map_err(|_| {
+            VcsError::command_failed(
+                args.into_words(),
+                dir.to_path_buf(),
+                "git output not valid UTF-8".to_string(),
+            )
         })
     }
 
@@ -1635,12 +1632,7 @@ impl GitVcs {
         let registrations = match std::fs::read_dir(&dir) {
             Ok(registrations) => registrations,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => {
-                return Err(VcsError::Io {
-                    ctx: format!("failed to list {}", dir.display()),
-                    source: e,
-                })
-            }
+            Err(e) => return Err(VcsError::io(format!("failed to list {}", dir.display()), e)),
         };
         let link = store_path_in(checkout);
         Ok(registrations
@@ -1666,27 +1658,24 @@ impl GitVcs {
             .args(&args)
             .current_dir(dir)
             .output()
-            .map_err(|e| VcsError::Io {
-                ctx: format!("failed to spawn git {args:?}"),
-                source: e,
-            })?;
+            .map_err(|e| VcsError::io(format!("failed to spawn git {args:?}"), e))?;
         if absent.answers(&output) {
             return Ok(None);
         }
         if !output.status.success() {
-            return Err(VcsError::CommandFailed {
-                args: args.into_words(),
-                repo: dir.to_path_buf(),
-                stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-            });
+            return Err(VcsError::command_failed(
+                args.into_words(),
+                dir.to_path_buf(),
+                String::from_utf8_lossy(&output.stderr).into_owned(),
+            ));
         }
-        String::from_utf8(output.stdout)
-            .map(Some)
-            .map_err(|_| VcsError::CommandFailed {
-                args: args.into_words(),
-                repo: dir.to_path_buf(),
-                stderr: "git output not valid UTF-8".to_string(),
-            })
+        String::from_utf8(output.stdout).map(Some).map_err(|_| {
+            VcsError::command_failed(
+                args.into_words(),
+                dir.to_path_buf(),
+                "git output not valid UTF-8".to_string(),
+            )
+        })
     }
 
     fn run_trimmed_or_absent(
@@ -1705,19 +1694,16 @@ impl GitVcs {
             .args(&args)
             .current_dir(dir)
             .output()
-            .map_err(|e| VcsError::Io {
-                ctx: format!("failed to spawn git {args:?}"),
-                source: e,
-            })?;
+            .map_err(|e| VcsError::io(format!("failed to spawn git {args:?}"), e))?;
         let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
         if output.status.success() {
             return Ok(stderr);
         }
-        Err(VcsError::CommandFailed {
-            args: args.into_words(),
-            repo: dir.to_path_buf(),
+        Err(VcsError::command_failed(
+            args.into_words(),
+            dir.to_path_buf(),
             stderr,
-        })
+        ))
     }
 
     /// Whether `repo`'s config holds any `branch.<branch>.*` key.
@@ -1759,14 +1745,14 @@ impl GitVcs {
     fn only_remote(repo: &Path) -> Result<RemoteHandle, VcsError> {
         match Self::remote_names(repo)?.as_slice() {
             [only] => Ok(RemoteHandle::new(only.clone())),
-            names => Err(VcsError::CommandFailed {
-                args: vec!["remote".into()],
-                repo: repo.to_path_buf(),
-                stderr: format!(
+            names => Err(VcsError::command_failed(
+                vec!["remote".into()],
+                repo.to_path_buf(),
+                format!(
                     "expected the one remote a clone makes, found {}",
                     names.len()
                 ),
-            }),
+            )),
         }
     }
 
@@ -1805,23 +1791,25 @@ impl GitVcs {
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .status()
-            .map_err(|e| VcsError::Io {
-                ctx: format!("failed to spawn git merge-base in {}", repo.display()),
-                source: e,
+            .map_err(|e| {
+                VcsError::io(
+                    format!("failed to spawn git merge-base in {}", repo.display()),
+                    e,
+                )
             })?;
         match status.code() {
             Some(0) => Ok(true),
             Some(1) => Ok(false),
-            _ => Err(VcsError::CommandFailed {
-                args: vec![
+            _ => Err(VcsError::command_failed(
+                vec![
                     "merge-base".to_owned(),
                     "--is-ancestor".to_owned(),
                     from.to_owned(),
                     to.to_owned(),
                 ],
-                repo: repo.to_path_buf(),
-                stderr: format!("git merge-base exited {status}"),
-            }),
+                repo.to_path_buf(),
+                format!("git merge-base exited {status}"),
+            )),
         }
     }
 
@@ -1848,7 +1836,11 @@ impl GitVcs {
                     log.push_str(&report);
                     fetched.push(RemoteHandle::new(remote));
                 }
-                Err(VcsError::CommandFailed { stderr, .. }) => {
+                Err(VcsError::Failed {
+                    detail: stderr,
+                    ran: true,
+                    ..
+                }) => {
                     unconfirmed.push(UnconfirmedRemote {
                         remote: remote.to_owned(),
                         cause: stderr
@@ -1910,9 +1902,8 @@ impl GitVcs {
                 BranchChange::Created { to }
                 | BranchChange::Advanced { to, .. }
                 | BranchChange::Rewritten { to, .. } => {
-                    Some(CommitId::parse(to).map_err(|_| VcsError::Unreadable {
-                        repo: repo.to_path_buf(),
-                        detail: format!("not a commit id: {to}"),
+                    Some(CommitId::parse(to).map_err(|_| {
+                        VcsError::unreadable(repo.to_path_buf(), format!("not a commit id: {to}"))
                     })?)
                 }
                 BranchChange::Pruned { .. } => None,
@@ -1949,11 +1940,11 @@ impl GitVcs {
         tip: &str,
     ) -> Result<crate::vcs::Backup, VcsError> {
         let tip = ResolvedRevisionId::from_rev_parse_output(tip).ok_or_else(|| {
-            VcsError::CommandFailed {
-                args: vec!["rev-parse".to_owned()],
-                repo: repo.to_path_buf(),
-                stderr: format!("not a commit id: {tip}"),
-            }
+            VcsError::command_failed(
+                vec!["rev-parse".to_owned()],
+                repo.to_path_buf(),
+                format!("not a commit id: {tip}"),
+            )
         })?;
         Self::write_backup_ref(
             repo,
@@ -2026,7 +2017,7 @@ impl GitVcs {
         loop {
             let written_before = registrations.written();
             let failure = match attempt() {
-                Err(failure @ VcsError::CommandFailed { .. }) => failure,
+                Err(failure @ VcsError::Failed { ran: true, .. }) => failure,
                 result => return result,
             };
             let peers: Vec<PathBuf> = registrations
@@ -2040,14 +2031,14 @@ impl GitVcs {
                     std::thread::sleep(UNWRITTEN_REGISTRATION_POLL);
                     continue;
                 }
-                let VcsError::CommandFailed { args, repo, stderr } = failure else {
+                let VcsError::Failed { what, detail, ran } = failure else {
                     unreachable!("only a failed command is waited on")
                 };
-                return Err(VcsError::CommandFailed {
-                    args,
-                    repo,
-                    stderr: format!(
-                        "{stderr}\n{} has been empty for {}s: the `git worktree add` that \
+                return Err(VcsError::Failed {
+                    what,
+                    ran,
+                    detail: format!(
+                        "{detail}\n{} has been empty for {}s: the `git worktree add` that \
                          was writing it stopped before finishing, and git cannot list this \
                          repository's worktrees until that registration is completed or \
                          removed",
@@ -2163,7 +2154,12 @@ impl GitVcs {
         dest: &Path,
         registered_before: bool,
     ) -> VcsError {
-        let VcsError::CommandFailed { stderr, .. } = &e else {
+        let VcsError::Failed {
+            detail: stderr,
+            ran: true,
+            ..
+        } = &e
+        else {
             return e;
         };
         if registered_before {
@@ -2187,7 +2183,7 @@ impl GitVcs {
         repo: &Path,
         to: &ResolvedRevisionId,
     ) -> VcsError {
-        if !matches!(e, VcsError::CommandFailed { .. }) {
+        if !matches!(e, VcsError::Failed { ran: true, .. }) {
             return e;
         }
         match self.untracked_paths_in_the_way(repo, to) {
@@ -2202,7 +2198,7 @@ impl GitVcs {
     /// The untracked working-tree files an advance to `to` would overwrite:
     /// the paths it newly writes, intersected with what is untracked on disk.
     ///
-    /// `None` leaves the caller's raw [`VcsError::CommandFailed`] standing,
+    /// `None` leaves the caller's raw [`VcsError::Failed`] standing,
     /// which is the answer for every ff-only failure that is not this
     /// condition — a tracked file modified, a directory in the way, a
     /// submodule. Those carry git's own account of themselves; this one
@@ -2282,10 +2278,11 @@ impl GitVcs {
         let args = ["rev-parse", "--verify", "--quiet", &deref];
         match Self::run_trimmed_or_absent(args, repo, Absent::Revision)? {
             Some(printed) => commit_id_printed(&printed, &args, repo),
-            None => Err(VcsError::RevisionNotFound {
-                repo: repo.to_path_buf(),
-                rev: spelled.to_owned(),
-            }),
+            None => Err(VcsError::command_failed(
+                args.iter().map(|a| (*a).to_owned()).collect(),
+                repo,
+                format!("{spelled} names no commit"),
+            )),
         }
     }
 
@@ -2343,11 +2340,11 @@ impl GitVcs {
     fn local_branch_name_from_full_ref(full: &str, repo: &Path) -> Result<RawRefName, VcsError> {
         match full.strip_prefix(LOCAL_BRANCH_NAMESPACE) {
             Some(name) if !name.is_empty() => Ok(RawRefName::new(name)),
-            _ => Err(VcsError::CommandFailed {
-                args: vec!["symbolic-ref".to_owned(), "HEAD".to_owned()],
-                repo: repo.to_path_buf(),
-                stderr: format!("HEAD is symbolic but names no local branch: {full:?}"),
-            }),
+            _ => Err(VcsError::command_failed(
+                vec!["symbolic-ref".to_owned(), "HEAD".to_owned()],
+                repo.to_path_buf(),
+                format!("HEAD is symbolic but names no local branch: {full:?}"),
+            )),
         }
     }
 
@@ -2548,18 +2545,16 @@ impl Vcs for GitVcs {
     }
 
     fn init_repo(&self, dest: &Path) -> Result<(), VcsError> {
-        std::fs::create_dir_all(dest).map_err(|e| VcsError::Io {
-            ctx: format!("failed to create directory {}", dest.display()),
-            source: e,
+        std::fs::create_dir_all(dest).map_err(|e| {
+            VcsError::io(format!("failed to create directory {}", dest.display()), e)
         })?;
         Self::run(["init", "--initial-branch=main"], dest)?;
         Ok(())
     }
 
     fn init_bare_repo(&self, dest: &Path) -> Result<(), VcsError> {
-        std::fs::create_dir_all(dest).map_err(|e| VcsError::Io {
-            ctx: format!("failed to create directory {}", dest.display()),
-            source: e,
+        std::fs::create_dir_all(dest).map_err(|e| {
+            VcsError::io(format!("failed to create directory {}", dest.display()), e)
         })?;
         Self::run(["init", "--bare", "--initial-branch=main"], dest)?;
         Ok(())
@@ -2616,9 +2611,11 @@ impl Vcs for GitVcs {
             .args(args)
             .current_dir(on.repo())
             .output()
-            .map_err(|e| VcsError::Io {
-                ctx: format!("failed to spawn git rev-parse in {}", on.repo().display()),
-                source: e,
+            .map_err(|e| {
+                VcsError::io(
+                    format!("failed to spawn git rev-parse in {}", on.repo().display()),
+                    e,
+                )
             })?;
         if !output.status.success() {
             return Ok(None);
@@ -2674,9 +2671,11 @@ impl Vcs for GitVcs {
             .args(args)
             .current_dir(on.repo())
             .output()
-            .map_err(|e| VcsError::Io {
-                ctx: format!("failed to spawn git rev-parse in {}", on.repo().display()),
-                source: e,
+            .map_err(|e| {
+                VcsError::io(
+                    format!("failed to spawn git rev-parse in {}", on.repo().display()),
+                    e,
+                )
             })?;
         if !output.status.success() {
             return Ok(None);
@@ -2751,10 +2750,8 @@ impl Vcs for GitVcs {
             .map(|entry| (entry.staged, entry.worktree))
             .collect();
         let delete_working_file = || {
-            std::fs::remove_file(&file).map_err(|e| VcsError::Io {
-                ctx: format!("failed to remove {}", file.display()),
-                source: e,
-            })
+            std::fs::remove_file(&file)
+                .map_err(|e| VcsError::io(format!("failed to remove {}", file.display()), e))
         };
         match columns.as_slice() {
             [] => {}
@@ -2820,7 +2817,7 @@ impl Vcs for GitVcs {
             Ok(_) => Ok(true),
             // `--error-unmatch` exits non-zero for every "no" this question
             // has: untracked, ignored, outside the repo, not a repo at all.
-            Err(VcsError::CommandFailed { .. }) => Ok(false),
+            Err(VcsError::Failed { ran: true, .. }) => Ok(false),
             Err(e) => Err(e),
         }
     }
@@ -2831,7 +2828,10 @@ impl Vcs for GitVcs {
         if !is_file
             || match handle::open(repo) {
                 Ok(_) => false,
-                Err(VcsError::NotARepo(_)) => true,
+                Err(VcsError::Open {
+                    failure: crate::vcs::OpenFailure::NotACheckout,
+                    ..
+                }) => true,
                 Err(e) => return Err(e),
             }
             || matches!(self.head_attachment(repo)?, HeadAttachment::Unborn(_))
@@ -2864,45 +2864,94 @@ impl Vcs for GitVcs {
         git_conflict_resolution_hint(op)
     }
 
+    fn advice(&self, action: &Action) -> Option<Spelling> {
+        let words = |args: &[Arg]| {
+            args.iter()
+                .map(|a| match a.contains(char::is_whitespace) {
+                    true => format!("\"{a}\""),
+                    false => (*a).to_owned(),
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let stopped = |kind: &StoppedKind| match kind {
+            StoppedKind::Replay => Some("rebase"),
+            StoppedKind::Merge => Some("merge"),
+            StoppedKind::Copy => Some("cherry-pick"),
+            StoppedKind::Undo => Some("revert"),
+            StoppedKind::Search => Some("bisect"),
+            StoppedKind::Carry | StoppedKind::Other => None,
+        };
+        let line = match action {
+            Action::MarkResolved(paths) => format!("add -- {}", words(paths)),
+            Action::Remove(_) | Action::ClearBusyMark => return None,
+            Action::ContinueStopped(kind) => match stopped(kind)? {
+                "bisect" => return None,
+                op => format!("{op} --continue"),
+            },
+            Action::CancelStopped(kind) => match stopped(kind)? {
+                "bisect" => "bisect reset".to_owned(),
+                op => format!("{op} --abort"),
+            },
+            Action::TurnOnRecording => "config core.logAllRefUpdates true".to_owned(),
+            Action::CompareAgain(paths) => format!(
+                "update-index --no-assume-unchanged --no-skip-worktree -- {}",
+                words(paths)
+            ),
+            Action::PruneRegistrations => "worktree prune".to_owned(),
+            Action::CreateBranch { name, at } => {
+                format!("branch {} {}", words(&[name]), words(&[at]))
+            }
+            Action::SwitchTo(branch) => format!("switch {}", words(&[branch])),
+            Action::Detach { at: None } => "switch --detach".to_owned(),
+            Action::Detach { at: Some(at) } => format!("switch --detach {}", words(&[at])),
+            Action::CommitEdits { untracked: false } => "commit".to_owned(),
+            Action::CommitEdits { untracked: true } => {
+                return Some(Spelling(
+                    "git -C <checkout> add --all && git -C <checkout> commit".to_owned(),
+                ))
+            }
+            Action::ShowEdits => "status".to_owned(),
+            Action::RemoveCheckout(dir) => format!("worktree remove {}", words(&[dir])),
+            Action::PushAs { remote, at, branch } => {
+                format!("push {} {at}:refs/heads/{branch}", words(&[remote]))
+            }
+            Action::PublishTo(remote) => {
+                format!("config remote.pushDefault {}", words(&[remote]))
+            }
+            Action::AddRemote { name, url } => {
+                format!("remote add {}", words(&[name, url]))
+            }
+            Action::StopTakingIn(branch) => {
+                format!("branch --unset-upstream {}", words(&[branch]))
+            }
+            Action::SetIdentity => return Some(Spelling(
+                "git config --global user.name <name> && git config --global user.email <email>"
+                    .to_owned(),
+            )),
+            Action::FollowNested(paths) => {
+                format!("submodule update --checkout -- {}", words(paths))
+            }
+            Action::NameCurrentCommit => return Some(Spelling("HEAD".to_owned())),
+            Action::UnlockCheckout(dir) => format!("worktree unlock {}", words(&[dir])),
+            Action::PointDefaultBranch(branch) => {
+                format!("symbolic-ref HEAD refs/heads/{branch}")
+            }
+        };
+        Some(Spelling(format!("git -C <checkout> {line}")))
+    }
+
     fn hint(&self, action: VcsAction) -> &'static str {
         match action {
-            VcsAction::AddAll => "git -C <checkout> add --all",
-            VcsAction::Commit => "git -C <checkout> commit",
             VcsAction::Stash => "git -C <checkout> stash push",
             VcsAction::StashUntracked => "git -C <checkout> stash push --include-untracked",
             VcsAction::StashIgnored => "git -C <checkout> stash push --all",
-            VcsAction::Status => "git -C <checkout> status",
             VcsAction::Unstage => "git -C <checkout> restore --staged -- <paths>",
-            VcsAction::FollowSubmodule => {
-                "git -C <checkout> submodule update --checkout -- <paths>"
-            }
-            VcsAction::CompareMarked => {
-                "git -C <checkout> update-index --no-assume-unchanged -- <assumed>"
-            }
-            VcsAction::CompareOutside => {
-                "git -C <checkout> update-index --no-skip-worktree -- <skipped>"
-            }
-            VcsAction::RemoveWorktree => "git -C <checkout> worktree remove <worktree>",
-            VcsAction::BranchAt => "git -C <checkout> branch <name> <sha>",
-            VcsAction::SwitchTo => "git -C <checkout> switch <E>",
-            VcsAction::SwitchDetached => "git -C <checkout> switch --detach <r>/<b>",
-            VcsAction::Detach => "git -C <checkout> switch --detach",
             VcsAction::CherryPick => "git -C <checkout> cherry-pick -x <ids>",
             VcsAction::CherryPickOntoCheckedOut => "git -C <b-checkout> cherry-pick -x <ids>",
             VcsAction::CherryPickMainline => "git -C <checkout> cherry-pick -m 1 <ids>",
             VcsAction::Revert => "git -C <checkout> revert <ids>",
             VcsAction::MergeNoFastForward => "git -C <checkout> merge --no-ff <pin>",
-            VcsAction::PushCommitAs => "git -C <checkout> push <r> <sha>:refs/heads/<name>",
-            VcsAction::SetPublishRemote => "git -C <checkout> config remote.pushDefault <r>",
-            VcsAction::AddRemote => "git -C <checkout> remote add <r> <url>",
-            VcsAction::UnsetUpstream => "git -C <checkout> branch --unset-upstream <b>",
-            VcsAction::MarkResolved => "git -C <checkout> add -- <paths>",
-            VcsAction::TurnOnCheckoutRecording => {
-                "git -C <checkout> config core.logAllRefUpdates true"
-            }
-            VcsAction::SetCommitIdentity => {
-                "git config --global user.name <name> && git config --global user.email <email>"
-            }
         }
     }
 
@@ -2951,13 +3000,15 @@ impl Vcs for GitVcs {
             .env("GIT_SEQUENCE_EDITOR", &todo)
             .current_dir(repo)
             .output()
-            .map_err(|e| VcsError::Io {
-                ctx: format!(
-                    "failed to spawn git rebase --onto {} {}",
-                    onto.id().as_str(),
-                    upstream.id().as_str()
-                ),
-                source: e,
+            .map_err(|e| {
+                VcsError::io(
+                    format!(
+                        "failed to spawn git rebase --onto {} {}",
+                        onto.id().as_str(),
+                        upstream.id().as_str()
+                    ),
+                    e,
+                )
             })?;
 
         if output.status.success() {
@@ -2978,11 +3029,11 @@ impl Vcs for GitVcs {
         // Report the operation, not the policy: the `-c` pairs are how the
         // policy is spelled to git, not something the operator asked for.
         let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-        Err(VcsError::CommandFailed {
-            args: rebase_args.iter().map(|a| (*a).to_owned()).collect(),
-            repo: repo.to_path_buf(),
+        Err(VcsError::command_failed(
+            rebase_args.iter().map(|a| (*a).to_owned()).collect(),
+            repo.to_path_buf(),
             stderr,
-        })
+        ))
     }
 
     fn replayed(
@@ -3037,15 +3088,15 @@ impl Vcs for GitVcs {
         // rebase and this method, so reaching this function on a clean repo
         // is a bug, not an in-band condition.
         if Self::mid_op_state(repo) != Some(MidOperation::Conflict(ConflictOp::Rebase)) {
-            return Err(VcsError::CommandFailed {
-                args: vec!["rebase".to_owned(), "--continue".to_owned()],
-                repo: repo.to_path_buf(),
-                stderr: format!(
+            return Err(VcsError::command_failed(
+                vec!["rebase".to_owned(), "--continue".to_owned()],
+                repo.to_path_buf(),
+                format!(
                     "rebase_continue called on {} which is not {}",
                     repo.display(),
                     MidOperation::Conflict(ConflictOp::Rebase)
                 ),
-            });
+            ));
         }
 
         let mut args = rebase_config_args(derived);
@@ -3063,12 +3114,14 @@ impl Vcs for GitVcs {
             .env("GIT_SEQUENCE_EDITOR", "true")
             .current_dir(repo)
             .output()
-            .map_err(|e| VcsError::Io {
-                ctx: format!(
-                    "failed to spawn git rebase --continue in {}",
-                    repo.display()
-                ),
-                source: e,
+            .map_err(|e| {
+                VcsError::io(
+                    format!(
+                        "failed to spawn git rebase --continue in {}",
+                        repo.display()
+                    ),
+                    e,
+                )
             })?;
 
         if output.status.success() {
@@ -3089,11 +3142,11 @@ impl Vcs for GitVcs {
         }
 
         let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-        Err(VcsError::CommandFailed {
-            args: vec!["rebase".to_owned(), "--continue".to_owned()],
-            repo: repo.to_path_buf(),
+        Err(VcsError::command_failed(
+            vec!["rebase".to_owned(), "--continue".to_owned()],
+            repo.to_path_buf(),
             stderr,
-        })
+        ))
     }
 
     fn derived_content_dropped_by_replay(
@@ -3224,10 +3277,7 @@ impl Vcs for GitVcs {
             .args(merge_args)
             .current_dir(repo)
             .output()
-            .map_err(|e| VcsError::Io {
-                ctx: format!("failed to spawn git {merge_args:?}"),
-                source: e,
-            })?;
+            .map_err(|e| VcsError::io(format!("failed to spawn git {merge_args:?}"), e))?;
 
         if output.status.success() {
             return Ok(());
@@ -3237,11 +3287,11 @@ impl Vcs for GitVcs {
         // is how this call silences git's own hint, not something the
         // operator asked for.
         let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-        let err = VcsError::CommandFailed {
-            args: merge_args.iter().map(|a| (*a).to_owned()).collect(),
-            repo: repo.to_path_buf(),
+        let err = VcsError::command_failed(
+            merge_args.iter().map(|a| (*a).to_owned()).collect(),
+            repo.to_path_buf(),
             stderr,
-        };
+        );
         Err(self.classify_untracked_collision(err, repo, to))
     }
 
@@ -3591,7 +3641,7 @@ impl Vcs for GitVcs {
         Ok(())
     }
 
-    fn prune_stale_worktree_registration(
+    fn prune_stale_checkout_registration(
         &self,
         repo: &Path,
         worktree: &Path,
@@ -3636,12 +3686,8 @@ impl Vcs for GitVcs {
             return Ok(false);
         };
         let link = store_path_in(checkout);
-        std::fs::write(&link, format!("gitdir: {}\n", registration.display())).map_err(|e| {
-            VcsError::Io {
-                ctx: format!("failed to write {}", link.display()),
-                source: e,
-            }
-        })?;
+        std::fs::write(&link, format!("gitdir: {}\n", registration.display()))
+            .map_err(|e| VcsError::io(format!("failed to write {}", link.display()), e))?;
         let checkout_arg = GitArg::from_path(checkout, "worktree path")?;
         Self::run(
             Argv::from(["worktree", "repair"]).path(&checkout_arg),
@@ -3658,7 +3704,7 @@ impl Vcs for GitVcs {
         create_at: Option<&ResolvedRevisionId>,
     ) -> Result<(), VcsError> {
         let store = Self::work_dir_for_store(store);
-        let io = |ctx: String| move |source| VcsError::Io { ctx, source };
+        let io = |ctx: String| move |source| VcsError::io(ctx, source);
         let (Some(parent), Some(leaf)) = (checkout.parent(), checkout.file_name()) else {
             return Err(io(format!("{} names no directory", checkout.display()))(
                 std::io::Error::from(std::io::ErrorKind::InvalidInput),
@@ -3866,11 +3912,11 @@ impl Vcs for GitVcs {
     ) -> Result<(), VcsError> {
         let _ = departure;
         if self.local_branch_tip(repo, name)?.is_some() {
-            return Err(VcsError::CommandFailed {
-                args: local_branch_tip_args(name.as_str()),
-                repo: repo.to_path_buf(),
-                stderr: format!("a local branch named '{name}' already exists"),
-            });
+            return Err(VcsError::command_failed(
+                local_branch_tip_args(name.as_str()),
+                repo.to_path_buf(),
+                format!("a local branch named '{name}' already exists"),
+            ));
         }
         Self::run(
             [
@@ -3920,15 +3966,15 @@ impl Vcs for GitVcs {
             // revision" instead of the silent exit 1 that the absence branch
             // reads as "no such ref", so a reported form omitting it would
             // not reproduce the answer it claims to explain.
-            return Err(VcsError::CommandFailed {
-                args: local_branch_tip_args(name.as_str()),
-                repo: Self::work_dir_for_store(repo),
-                stderr: format!(
+            return Err(VcsError::command_failed(
+                local_branch_tip_args(name.as_str()),
+                Self::work_dir_for_store(repo),
+                format!(
                     "no local branch named '{name}': attaching to a branch that \
                      does not exist would create it, and rwv attaches only to a branch \
                      that exists"
                 ),
-            });
+            ));
         }
         Self::run(["checkout", "--no-guess", name.as_str(), "--"], repo)?;
         Ok(())
@@ -4383,11 +4429,11 @@ impl GitVcs {
         };
         Self::run([verb, "--abort"], repo)?;
         if self.mid_op(repo).is_some() {
-            return Err(VcsError::CommandFailed {
-                args: vec![verb.to_owned(), "--abort".to_owned()],
-                repo: repo.to_path_buf(),
-                stderr: format!("the {stopped} in progress is still in progress"),
-            });
+            return Err(VcsError::command_failed(
+                vec![verb.to_owned(), "--abort".to_owned()],
+                repo.to_path_buf(),
+                format!("the {stopped} in progress is still in progress"),
+            ));
         }
         Ok(())
     }
@@ -4753,19 +4799,25 @@ impl GitVcs {
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .status()
-            .map_err(|e| VcsError::Io {
-                ctx: format!(
-                    "failed to spawn git update-index --refresh in {}",
-                    repo.display()
-                ),
-                source: e,
+            .map_err(|e| {
+                VcsError::io(
+                    format!(
+                        "failed to spawn git update-index --refresh in {}",
+                        repo.display()
+                    ),
+                    e,
+                )
             })?;
         let refused = match Self::run(
             vec!["read-tree", "-n", "-m", "-u", "HEAD", to.as_str()],
             repo,
         ) {
             Ok(_) => None,
-            Err(VcsError::CommandFailed { args, stderr, .. }) => {
+            Err(VcsError::Failed {
+                what: args,
+                detail: stderr,
+                ran: true,
+            }) => {
                 let lock = printed_path(
                     Self::run(
                         vec![
@@ -4779,10 +4831,10 @@ impl GitVcs {
                     .trim_end(),
                 );
                 if lock.exists() {
-                    return Err(VcsError::CommandFailed {
-                        args,
-                        repo: repo.to_path_buf(),
-                        stderr: format!("{} is held by another process: {stderr}", lock.display()),
+                    return Err(VcsError::Failed {
+                        what: args,
+                        detail: format!("{} is held by another process: {stderr}", lock.display()),
+                        ran: true,
                     });
                 }
                 if !Self::run(vec!["ls-files", "--unmerged", "-z"], repo)?.is_empty() {
@@ -4908,7 +4960,11 @@ impl GitVcs {
                 if self.mid_op(repo).is_some() {
                     if let Err(refused) = self.cancel_stopped(repo, *stopped) {
                         let why = match refused {
-                            VcsError::CommandFailed { stderr, .. } => stderr.trim().to_owned(),
+                            VcsError::Failed {
+                                detail: stderr,
+                                ran: true,
+                                ..
+                            } => stderr.trim().to_owned(),
                             other => other.to_string(),
                         };
                         return Ok(VerifiedRestoreOutcome::CancelRefused {
@@ -5108,7 +5164,7 @@ impl GitVcs {
             Ok(sha) => Ok(ResolvedRevisionId::from_rev_parse_output(&sha)),
             // `--quiet` makes "no such ref" an exit code with no stderr,
             // which is the absence this method reports rather than an error.
-            Err(VcsError::CommandFailed { .. }) => Ok(None),
+            Err(VcsError::Failed { ran: true, .. }) => Ok(None),
             Err(e) => Err(e),
         }
     }
@@ -5195,16 +5251,13 @@ impl GitVcs {
             .args(&args)
             .current_dir(repo)
             .output()
-            .map_err(|e| VcsError::Io {
-                ctx: format!("failed to spawn git {args:?}"),
-                source: e,
-            })?;
+            .map_err(|e| VcsError::io(format!("failed to spawn git {args:?}"), e))?;
         if !out.status.success() {
-            return Err(VcsError::CommandFailed {
-                args: args.iter().map(|s| (*s).to_owned()).collect(),
-                repo: repo.to_path_buf(),
-                stderr: String::from_utf8_lossy(&out.stderr).trim().to_owned(),
-            });
+            return Err(VcsError::command_failed(
+                args.iter().map(|s| (*s).to_owned()).collect(),
+                repo.to_path_buf(),
+                String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+            ));
         }
         let stdout = String::from_utf8_lossy(&out.stdout);
         let mut fields = stdout.split('\0').filter(|field| !field.is_empty());
@@ -5618,44 +5671,39 @@ impl GitVcs {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .map_err(|e| VcsError::Io {
-                ctx: format!("failed to spawn git {args:?}"),
-                source: e,
-            })?;
+            .map_err(|e| VcsError::io(format!("failed to spawn git {args:?}"), e))?;
         let mut stdin = child.stdin.take().expect("stdin was piped");
         let (written, output) = std::thread::scope(|s| {
             let writer = s.spawn(move || stdin.write_all(input));
             let output = child.wait_with_output();
             (writer.join().expect("stdin writer panicked"), output)
         });
-        let output = output.map_err(|e| VcsError::Io {
-            ctx: format!("failed to read git {args:?}"),
-            source: e,
-        })?;
+        let output = output.map_err(|e| VcsError::io(format!("failed to read git {args:?}"), e))?;
         if !output.status.success() {
-            return Err(VcsError::CommandFailed {
-                args: args.into_words(),
-                repo: dir.to_path_buf(),
-                stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-            });
+            return Err(VcsError::command_failed(
+                args.into_words(),
+                dir.to_path_buf(),
+                String::from_utf8_lossy(&output.stderr).into_owned(),
+            ));
         }
-        written.map_err(|e| VcsError::Io {
-            ctx: format!("failed to feed git {args:?}"),
-            source: e,
-        })?;
-        String::from_utf8(output.stdout).map_err(|_| VcsError::CommandFailed {
-            args: args.into_words(),
-            repo: dir.to_path_buf(),
-            stderr: "git output not valid UTF-8".to_string(),
+        written.map_err(|e| VcsError::io(format!("failed to feed git {args:?}"), e))?;
+        String::from_utf8(output.stdout).map_err(|_| {
+            VcsError::command_failed(
+                args.into_words(),
+                dir.to_path_buf(),
+                "git output not valid UTF-8".to_string(),
+            )
         })
     }
 
     fn index_entries(workspace: &Path) -> Result<Vec<IndexEntry>, VcsError> {
         let listing = Self::run_with_stdin(["ls-files", "--stage", "-z"], workspace, &[])?;
-        let malformed = |record: &str| VcsError::CommandFailed {
-            args: vec!["ls-files".to_owned(), "--stage".to_owned(), "-z".to_owned()],
-            repo: workspace.to_path_buf(),
-            stderr: format!("unrecognized index entry {record:?}"),
+        let malformed = |record: &str| {
+            VcsError::command_failed(
+                vec!["ls-files".to_owned(), "--stage".to_owned(), "-z".to_owned()],
+                workspace.to_path_buf(),
+                format!("unrecognized index entry {record:?}"),
+            )
         };
         let mut entries = Vec::new();
         for record in listing.split_terminator('\0') {
@@ -5666,10 +5714,12 @@ impl GitVcs {
                 .try_into()
                 .map_err(|_| malformed(record))?;
             if stage == "0" {
-                let mode = FileMode::parse(mode).ok_or_else(|| VcsError::CommandFailed {
-                    args: vec!["ls-files".to_owned(), "--stage".to_owned(), "-z".to_owned()],
-                    repo: workspace.to_path_buf(),
-                    stderr: format!("unrecognized mode {mode} for {path}"),
+                let mode = FileMode::parse(mode).ok_or_else(|| {
+                    VcsError::command_failed(
+                        vec!["ls-files".to_owned(), "--stage".to_owned(), "-z".to_owned()],
+                        workspace.to_path_buf(),
+                        format!("unrecognized mode {mode} for {path}"),
+                    )
                 })?;
                 entries.push(IndexEntry {
                     mode,
@@ -5693,11 +5743,11 @@ impl GitVcs {
         let fields: Vec<&str> = report.split_terminator('\0').collect();
         for triple in fields.chunks(3) {
             let [path, attr, value] = triple else {
-                return Err(VcsError::CommandFailed {
-                    args: args.iter().map(|s| (*s).to_owned()).collect(),
-                    repo: workspace.to_path_buf(),
-                    stderr: format!("unrecognized check-attr record {triple:?}"),
-                });
+                return Err(VcsError::command_failed(
+                    args.iter().map(|s| (*s).to_owned()).collect(),
+                    workspace.to_path_buf(),
+                    format!("unrecognized check-attr record {triple:?}"),
+                ));
             };
             if let Some(slot) = CONVERSION_ATTRIBUTES.iter().position(|a| a == attr) {
                 by_path.entry((*path).to_owned()).or_default()[slot] = (*value).to_owned();
@@ -5712,20 +5762,17 @@ impl GitVcs {
             .args(args)
             .current_dir(workspace)
             .output()
-            .map_err(|e| VcsError::Io {
-                ctx: format!("failed to spawn git {args:?}"),
-                source: e,
-            })?;
+            .map_err(|e| VcsError::io(format!("failed to spawn git {args:?}"), e))?;
         // `--get-regexp` exits 1 when no key matches.
         let found = match out.status.code() {
             Some(0) => String::from_utf8_lossy(&out.stdout).into_owned(),
             Some(1) if out.stdout.is_empty() => String::new(),
             _ => {
-                return Err(VcsError::CommandFailed {
-                    args: args.iter().map(|s| (*s).to_owned()).collect(),
-                    repo: workspace.to_path_buf(),
-                    stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
-                })
+                return Err(VcsError::command_failed(
+                    args.iter().map(|s| (*s).to_owned()).collect(),
+                    workspace.to_path_buf(),
+                    String::from_utf8_lossy(&out.stderr).into_owned(),
+                ))
             }
         };
         let mut config = ConversionConfig::default();
@@ -5794,11 +5841,11 @@ impl GitVcs {
             .map(str::to_owned)
             .collect();
         if hashes.len() != paths.len() {
-            return Err(VcsError::CommandFailed {
-                args: args.iter().map(|s| (*s).to_owned()).collect(),
-                repo: workspace.to_path_buf(),
-                stderr: format!("{} hashes for {} paths", hashes.len(), paths.len()),
-            });
+            return Err(VcsError::command_failed(
+                args.iter().map(|s| (*s).to_owned()).collect(),
+                workspace.to_path_buf(),
+                format!("{} hashes for {} paths", hashes.len(), paths.len()),
+            ));
         }
         Ok(hashes)
     }
@@ -5820,10 +5867,7 @@ impl GitVcs {
             .args(args)
             .current_dir(workspace)
             .output()
-            .map_err(|e| VcsError::Io {
-                ctx: format!("failed to spawn git {args:?}"),
-                source: e,
-            })?;
+            .map_err(|e| VcsError::io(format!("failed to spawn git {args:?}"), e))?;
         if out.status.success() {
             return Ok(());
         }
@@ -6085,10 +6129,8 @@ impl WorkspacePopulation for GitVcs {
             .into_iter()
             .flatten()
         {
-            std::fs::create_dir_all(dir).map_err(|e| VcsError::Io {
-                ctx: format!("failed to create {}", dir.display()),
-                source: e,
-            })?;
+            std::fs::create_dir_all(dir)
+                .map_err(|e| VcsError::io(format!("failed to create {}", dir.display()), e))?;
         }
         let repository_arg = GitArg::from_path(&repository, "submodule repository")?;
         let source_arg = GitArg::from_path(&source, "module data")?;
@@ -6161,10 +6203,7 @@ impl WorkspacePopulation for GitVcs {
         let dest = workspace.join(&submodule.path);
         let io = |what: &Path| {
             let what = what.to_path_buf();
-            move |e| VcsError::Io {
-                ctx: format!("failed to remove {}", what.display()),
-                source: e,
-            }
+            move |e| VcsError::io(format!("failed to remove {}", what.display()), e)
         };
         crate::workweave::remove_tree_outlasting_child_handles(&dest).map_err(io(&dest))?;
         std::fs::create_dir_all(&dest).map_err(io(&dest))?;
@@ -6222,11 +6261,11 @@ impl WorkspacePopulation for GitVcs {
                 Err(e) => last = Some(e),
             }
         }
-        Err(last.unwrap_or(VcsError::CommandFailed {
-            args: vec!["fetch".into(), submodule.commit.as_str().to_owned()],
-            repo: source,
-            stderr: "the submodule's repository has no remote to fetch from".into(),
-        }))
+        Err(last.unwrap_or(VcsError::command_failed(
+            vec!["fetch".into(), submodule.commit.as_str().to_owned()],
+            source,
+            "the submodule's repository has no remote to fetch from",
+        )))
     }
 }
 
@@ -6609,7 +6648,7 @@ mod branch_model_tests {
             .expect_err("the destination is taken, so the second add failed");
 
         assert!(
-            matches!(err, VcsError::CommandFailed { .. }),
+            matches!(err, VcsError::Failed { ran: true, .. }),
             "no hook ran; a registration this call did not create must not read \
              as a rejection, got: {err:?}"
         );
@@ -6636,7 +6675,7 @@ mod branch_model_tests {
             "fixture must put the word in the error text, or it proves nothing: {err}"
         );
         assert!(
-            matches!(err, VcsError::CommandFailed { .. }),
+            matches!(err, VcsError::Failed { ran: true, .. }),
             "an occupied destination is not a hook rejection however the path is \
              spelled, got: {err:?}"
         );
@@ -7195,7 +7234,7 @@ mod branch_model_tests {
 
             assert_eq!(
                 err.kind(),
-                VcsErrorKind::CommandFailed,
+                VcsErrorKind::Failed,
                 "{name}: expected a refusal"
             );
             assert!(
@@ -7240,24 +7279,24 @@ mod branch_model_tests {
             )
             .unwrap_err();
 
-        let VcsError::CommandFailed { args, repo, .. } = err else {
+        let VcsError::Failed { what, .. } = err else {
             panic!("expected the refusal to report the query that refused");
         };
-
+        let args = vec![
+            "rev-parse".to_owned(),
+            "--verify".to_owned(),
+            "--quiet".to_owned(),
+            "refs/heads/absent^{commit}".to_owned(),
+        ];
+        let repo = GitVcs::work_dir_for_store(&work);
+        let VcsError::Failed { what: expected, .. } =
+            VcsError::command_failed(args.clone(), &repo, "")
+        else {
+            unreachable!()
+        };
         assert_eq!(
-            args,
-            vec![
-                "rev-parse".to_owned(),
-                "--verify".to_owned(),
-                "--quiet".to_owned(),
-                "refs/heads/absent^{commit}".to_owned(),
-            ],
-            "the reported argv must be the one local_branch_tip ran"
-        );
-        assert_eq!(
-            repo,
-            GitVcs::work_dir_for_store(&work),
-            "the reported directory must be the one the query ran in"
+            what, expected,
+            "the reported command must be the one local_branch_tip ran, where it ran"
         );
 
         // Run exactly what was reported and confirm it reproduces "absent":
@@ -7266,7 +7305,7 @@ mod branch_model_tests {
         assert!(
             matches!(
                 GitVcs::run(&borrowed, &repo),
-                Err(VcsError::CommandFailed { .. })
+                Err(VcsError::Failed { ran: true, .. })
             ),
             "the reported command must reproduce the absence the refusal rests on"
         );
@@ -7550,7 +7589,7 @@ mod branch_model_tests {
                 })
             })
             .expect_err("a non-fast-forward push must refuse without a lease");
-        assert_eq!(err.kind(), VcsErrorKind::CommandFailed);
+        assert_eq!(err.kind(), VcsErrorKind::Failed);
 
         let err = handle::open_store(&clone)
             .and_then(|store| {
@@ -7561,7 +7600,7 @@ mod branch_model_tests {
                 })
             })
             .expect_err("a lease on a tip the remote has moved past must refuse");
-        assert_eq!(err.kind(), VcsErrorKind::CommandFailed);
+        assert_eq!(err.kind(), VcsErrorKind::Failed);
         assert_eq!(
             git_bare(&bare, &["rev-parse", "main"]),
             foreign.id().as_str(),
@@ -8703,10 +8742,12 @@ mod peer_registration_tests {
         let commondir = fx.commondir_of_peer();
         let written = std::fs::read(&commondir).unwrap();
         let attempts = std::cell::Cell::new(0);
-        let lost = || VcsError::CommandFailed {
-            args: vec!["worktree".to_owned(), "list".to_owned()],
-            repo: fx.store.clone(),
-            stderr: "fatal: failed to read x/commondir: Success".to_owned(),
+        let lost = || {
+            VcsError::command_failed(
+                vec!["worktree".to_owned(), "list".to_owned()],
+                fx.store.clone(),
+                "fatal: failed to read x/commondir: Success".to_owned(),
+            )
         };
 
         let outcome =
@@ -8758,7 +8799,12 @@ mod peer_registration_tests {
             .expect_err("a registration nobody finishes stays a failure");
 
         assert!(started.elapsed() >= Duration::from_millis(80));
-        let VcsError::CommandFailed { stderr, .. } = err else {
+        let VcsError::Failed {
+            detail: stderr,
+            ran: true,
+            ..
+        } = err
+        else {
             panic!("expected git's own failure, got {err:?}");
         };
         assert!(stderr.starts_with("fatal: failed to read"), "{stderr}");
@@ -9470,7 +9516,10 @@ mod wording_tests {
 
         let ambiguous = checkout.resolve(&crate::vcs::Spelled::by_operator("same"));
         assert!(
-            matches!(ambiguous, Err(VcsError::AmbiguousRevision { .. })),
+            matches!(
+                ambiguous.as_ref().map_err(VcsError::why),
+                Err(Some(crate::vcs::Why::Ambiguous { .. }))
+            ),
             "a tag and a branch naming different commits are two meanings: {ambiguous:?}"
         );
 
@@ -9480,7 +9529,10 @@ mod wording_tests {
         let elsewhere = not_a_repo();
         assert!(matches!(
             GitVcs.open(elsewhere.path()),
-            Err(VcsError::NotARepo(_))
+            Err(VcsError::Open {
+                failure: crate::vcs::OpenFailure::NotACheckout,
+                ..
+            })
         ));
     }
 
@@ -9492,7 +9544,12 @@ mod wording_tests {
         let fresh = crate::tempdir().unwrap();
         git(fresh.path(), &["init", "-q", "-b", "trunk"]);
         let unborn = GitVcs.head_revision(fresh.path());
-        let Err(VcsError::CommandFailed { stderr, .. }) = &unborn else {
+        let Err(VcsError::Failed {
+            detail: stderr,
+            ran: true,
+            ..
+        }) = &unborn
+        else {
             panic!("{unborn:?}");
         };
         assert!(stderr.contains("unborn HEAD"), "{stderr}");
@@ -9503,7 +9560,12 @@ mod wording_tests {
 
         let elsewhere = not_a_repo();
         let failed = GitVcs.head_revision(elsewhere.path());
-        let Err(VcsError::CommandFailed { stderr, .. }) = &failed else {
+        let Err(VcsError::Failed {
+            detail: stderr,
+            ran: true,
+            ..
+        }) = &failed
+        else {
             panic!("{failed:?}");
         };
         assert!(!stderr.contains("unborn HEAD"), "{stderr}");
@@ -9730,7 +9792,7 @@ mod wording_tests {
         let first = fx.commit(&fx.here, None, "first");
         let unreached = fx.publish(&fx.here, &first);
         assert!(
-            matches!(unreached, Err(VcsError::CommandFailed { .. })),
+            matches!(unreached, Err(VcsError::Failed { ran: true, .. })),
             "{unreached:?}"
         );
     }
@@ -9782,10 +9844,12 @@ mod wording_tests {
             .join("peer")
             .join("commondir");
         let written = std::fs::read(&commondir).unwrap();
-        let failure = |stderr: &str| VcsError::CommandFailed {
-            args: vec!["worktree".to_owned(), "list".to_owned()],
-            repo: store.clone(),
-            stderr: stderr.to_owned(),
+        let failure = |stderr: &str| {
+            VcsError::command_failed(
+                vec!["worktree".to_owned(), "list".to_owned()],
+                store.clone(),
+                stderr.to_owned(),
+            )
         };
         let attempts = std::cell::Cell::new(0);
 

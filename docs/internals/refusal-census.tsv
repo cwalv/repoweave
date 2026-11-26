@@ -300,7 +300,7 @@ src/sync.rs	(untokened:environment-passthrough)	-	8
 src/sync.rs	(untokened:internal-invariant)	-	15
 src/sync.rs	(untokened:tally)	-	3
 src/sync.rs	abort-in-its-workspace	-	2
-src/sync.rs	checkout in a raw worktree	-	1
+src/sync.rs	checkout in a raw linked checkout	-	1
 src/sync.rs	checkout in another workspace	tests/weave/workweave_idempotent_test.rs	2
 src/sync.rs	clone-topology	-	1
 src/sync.rs	dropped-repo-has-unique-commits	tests/doctor/state_hygiene_test.rs	5

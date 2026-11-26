@@ -21,11 +21,11 @@ pub(super) const FALLBACK_IDENTITY: [(&str, &str); 4] = [
 ];
 
 pub(super) fn failed(args: &[&str], repo: &Path, stderr: String) -> VcsError {
-    VcsError::CommandFailed {
-        args: args.iter().map(|a| (*a).to_owned()).collect(),
-        repo: repo.to_path_buf(),
+    VcsError::command_failed(
+        args.iter().map(|a| (*a).to_owned()).collect(),
+        repo.to_path_buf(),
         stderr,
-    }
+    )
 }
 
 /// What `git push --porcelain` reports for one ref: its status line is
@@ -71,7 +71,7 @@ impl GitVcs {
         let args = ["rev-parse", "--verify", "--quiet", spec.as_str()];
         match Self::run_trimmed(args, repo) {
             Ok(out) => commit_id(&out, &args, repo).map(Some),
-            Err(VcsError::CommandFailed { .. }) => Ok(None),
+            Err(VcsError::Failed { ran: true, .. }) => Ok(None),
             Err(e) => Err(e),
         }
     }
@@ -131,10 +131,7 @@ impl GitVcs {
             .args(args)
             .current_dir(repo)
             .output()
-            .map_err(|e| VcsError::Io {
-                ctx: format!("failed to spawn git {args:?}"),
-                source: e,
-            })?;
+            .map_err(|e| VcsError::io(format!("failed to spawn git {args:?}"), e))?;
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
         match pushed_ref(&stdout, &refname) {
@@ -205,20 +202,16 @@ impl GitVcs {
         for (key, value) in env {
             command.env(key, value);
         }
-        let mut child = command.spawn().map_err(|e| VcsError::Io {
-            ctx: format!("failed to spawn git {args:?}"),
-            source: e,
-        })?;
+        let mut child = command
+            .spawn()
+            .map_err(|e| VcsError::io(format!("failed to spawn git {args:?}"), e))?;
         let mut stdin = child.stdin.take().expect("stdin was piped");
         let (written, output) = std::thread::scope(|s| {
             let writer = s.spawn(move || stdin.write_all(input));
             let output = child.wait_with_output();
             (writer.join().expect("stdin writer panicked"), output)
         });
-        let output = output.map_err(|e| VcsError::Io {
-            ctx: format!("failed to read git {args:?}"),
-            source: e,
-        })?;
+        let output = output.map_err(|e| VcsError::io(format!("failed to read git {args:?}"), e))?;
         if !output.status.success() {
             return Err(failed(
                 args,
@@ -226,10 +219,7 @@ impl GitVcs {
                 String::from_utf8_lossy(&output.stderr).into_owned(),
             ));
         }
-        written.map_err(|e| VcsError::Io {
-            ctx: format!("failed to feed git {args:?}"),
-            source: e,
-        })?;
+        written.map_err(|e| VcsError::io(format!("failed to feed git {args:?}"), e))?;
         Ok(output.stdout)
     }
 
@@ -308,10 +298,7 @@ impl GitVcs {
             .args(["config", "--type=bool", "--get", "commit.gpgsign"])
             .current_dir(repo)
             .output()
-            .map_err(|e| VcsError::Io {
-                ctx: "failed to spawn git config".to_owned(),
-                source: e,
-            })?;
+            .map_err(|e| VcsError::io("failed to spawn git config".to_owned(), e))?;
         Ok(String::from_utf8_lossy(&output.stdout).trim() == "true")
     }
 
@@ -320,10 +307,7 @@ impl GitVcs {
             .args(["var", "GIT_COMMITTER_IDENT"])
             .current_dir(repo)
             .output()
-            .map_err(|e| VcsError::Io {
-                ctx: "failed to spawn git var".to_owned(),
-                source: e,
-            })?;
+            .map_err(|e| VcsError::io("failed to spawn git var".to_owned(), e))?;
         Ok(output.status.success())
     }
 }

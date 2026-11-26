@@ -1,5 +1,5 @@
 //! The three records of a workweave root: its marker, the project clone's
-//! index, and the worktree relation between the root's project checkout and
+//! index, and the checkout relation between the root's project checkout and
 //! that clone. Where two of them agree and the third does not, the third is
 //! restored from the two.
 //!
@@ -101,7 +101,7 @@ impl Disagreement {
     pub fn what(&self) -> String {
         match &self.repair {
             Repair::RestoreMarker { found, .. } => format!(
-                "the project clone's index lists {} and its project checkout is a worktree of \
+                "the project clone's index lists {} and its project checkout is a linked checkout of \
                  that clone, but the marker {found}",
                 self.root.as_path().display()
             ),
@@ -121,7 +121,7 @@ impl Disagreement {
             Repair::RestoreMarker { expected, .. } => {
                 expected.write(self.root.as_path())?;
                 Ok(format!(
-                    "restored {} from the project clone's index and the worktree relation",
+                    "restored {} from the project clone's index and the checkout relation",
                     WorkweaveMarker::path_in(self.root.as_path())
                 ))
             }
@@ -145,7 +145,7 @@ impl Disagreement {
         crate::refusal::refusal(
             RefusalKind::StaleRegistryEntry,
             format!(
-                "the marker, the index and the worktree relation disagree about {}: {}. A \
+                "the marker, the index and the checkout relation disagree about {}: {}. A \
                  verb that destroys a workweave acts on records that agree, so it restores \
                  nothing and deletes nothing. Run `rwv doctor --fix`, then retry.",
                 self.root.as_path().display(),
@@ -298,8 +298,8 @@ pub fn require_agreement(
         return Err(crate::refusal::refusal(
             RefusalKind::StaleRegistryEntry,
             format!(
-                "the marker, the index and the worktree relation disagree about {}: its \
-                 project checkout is not a worktree of the project clone this workspace \
+                "the marker, the index and the checkout relation disagree about {}: its \
+                 project checkout is not a linked checkout of the project clone this workspace \
                  keeps for `{project}`. A verb that destroys a workweave acts on records \
                  that agree, so it deletes nothing. Run `rwv doctor --fix`, then retry.",
                 dir.display()

@@ -649,15 +649,25 @@ pub(crate) fn continue_at_stop(
             crate::workspace::project_rel_path(project),
             dir.display()
         );
+        let keeps = lines
+            .iter()
+            .any(|line| line.contains(&format!("{resume} --keep")));
         for line in lines {
             text.push_str(&line);
             text.push('\n');
         }
-        text.push_str(&format!(
-            "then run `{resume}`, or `{}` to put everything back as it was, keeping first as a \
-             backup each edit and commit it would discard",
-            crate::op_state::abort_command_at(workspace)
-        ));
+        let abort = crate::op_state::abort_command_at(workspace);
+        let tail = match keeps {
+            true => format!(
+                "or `{abort}` to put everything back as it was, keeping first as a backup each \
+                 edit and commit it would discard"
+            ),
+            false => format!(
+                "then run `{resume}`, or `{abort}` to put everything back as it was, keeping \
+                 first as a backup each edit and commit it would discard"
+            ),
+        };
+        text.push_str(&tail);
         crate::refusal::refusal(crate::refusal::RefusalKind::OpParked, text)
     };
     let path = dir.join(Manifest::FILE_NAME);
@@ -936,7 +946,7 @@ pub(crate) fn resolution_hint(
 }
 
 pub(crate) fn mark_resolved(vcs: &dyn Vcs, dir: &Path) -> String {
-    vcs.hint(VcsAction::MarkResolved)
+    crate::vcs::spelled(vcs, crate::vcs::Action::MarkResolved(&["<paths>"]))
         .replace("<checkout>", &crate::workspace::quoted(dir))
         .replace("<paths>", Manifest::FILE_NAME)
 }

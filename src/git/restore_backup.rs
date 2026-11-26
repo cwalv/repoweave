@@ -184,9 +184,10 @@ fn snapshot_of(dir: &Path, scratch: &Scratch, state: &State) -> Result<Snapshot,
 fn backup_commit(dir: &Path, name: &BackupName) -> Result<CommitId, VcsError> {
     GitVcs::ref_tip(dir, &super::backup::backup_ref(name))?
         .map(|t| t.id().clone())
-        .ok_or_else(|| VcsError::RevisionNotFound {
-            repo: dir.to_path_buf(),
-            rev: format!("backup {name}"),
+        .ok_or_else(|| VcsError::Failed {
+            what: format!("reading backup {name} in {}", dir.display()),
+            detail: "the store holds no such backup".to_owned(),
+            ran: false,
         })
 }
 
@@ -725,10 +726,10 @@ fn write_records(
             ));
         }
         Err(source) => {
-            return Err(VcsError::Io {
-                ctx: format!("failed to create {}", lock.display()),
+            return Err(VcsError::io(
+                format!("failed to create {}", lock.display()),
                 source,
-            })
+            ))
         }
     };
     let written = locked_write(
@@ -770,9 +771,8 @@ fn locked_write(
     let scratch = Scratch::take(dir)?;
     let copy = scratch.path("restore-index");
     if index.exists() {
-        super::scratch::copy_index(index, Path::new(&copy)).map_err(|source| VcsError::Io {
-            ctx: format!("failed to copy {}", index.display()),
-            source,
+        super::scratch::copy_index(index, Path::new(&copy)).map_err(|source| {
+            VcsError::io(format!("failed to copy {}", index.display()), source)
         })?;
     }
     let mut names = Vec::new();
@@ -829,21 +829,14 @@ fn locked_write(
             return Err(bracket_failed(bracket, apply.clone(), said));
         }
     }
-    let bytes = std::fs::read(&copy).map_err(|source| VcsError::Io {
-        ctx: format!("failed to read {copy}"),
-        source,
-    })?;
+    let bytes = std::fs::read(&copy)
+        .map_err(|source| VcsError::io(format!("failed to read {copy}"), source))?;
     use std::io::Write;
     held.write_all(&bytes)
         .and_then(|()| held.sync_all())
-        .map_err(|source| VcsError::Io {
-            ctx: format!("failed to write {}", lock.display()),
-            source,
-        })?;
-    std::fs::rename(lock, index).map_err(|source| VcsError::Io {
-        ctx: format!("failed to replace {}", index.display()),
-        source,
-    })
+        .map_err(|source| VcsError::io(format!("failed to write {}", lock.display()), source))?;
+    std::fs::rename(lock, index)
+        .map_err(|source| VcsError::io(format!("failed to replace {}", index.display()), source))
 }
 
 fn head_now(dir: &Path) -> (Option<crate::vcs::RawRefName>, Option<CommitId>) {
@@ -1284,15 +1277,15 @@ pub(super) fn drop_backup(
             && b.backup().tip.id() == w.backup().tip.id()
     });
     if !same || w.store() != id {
-        return Err(VcsError::CommandFailed {
-            args: vec!["drop_backup".to_owned()],
-            repo: store.to_path_buf(),
-            stderr: format!(
+        return Err(VcsError::command_failed(
+            vec!["drop_backup".to_owned()],
+            store.to_path_buf(),
+            format!(
                 "the proof is about {}, not backup {} of this store",
                 proof.describe(),
                 w.backup().name
             ),
-        });
+        ));
     }
     let guard = guard_backups(store, std::slice::from_ref(&w.backup().name))?;
     if let Some(held) = guard.into_iter().next().and_then(|g| g.held) {

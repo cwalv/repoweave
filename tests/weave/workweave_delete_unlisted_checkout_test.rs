@@ -386,7 +386,7 @@ fn delete_refuses_when_an_unlisted_checkout_hosts_a_foreign_worktree_even_with_w
         stderr.contains("\n\nrwv explain standalone-in-workweave\n")
             && stderr.contains(&format!(
                 "local/owner/stray {OUTSIDE}: checkout is itself a canonical store with 1 \
-                 dependent worktree(s):"
+                 dependent linked checkout(s):"
             )),
         "{stderr}"
     );

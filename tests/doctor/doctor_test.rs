@@ -664,7 +664,7 @@ fn check_flags_unreadable_head() {
         .failure();
     let out = String::from_utf8_lossy(&assert.get_output().stdout).into_owned();
     assert!(
-        out.contains("HEAD unreadable"),
+        out.contains("the checkout's commit does not read"),
         "expected B4 unreadable-HEAD diagnostic, got stdout: {out}"
     );
 }
@@ -1425,7 +1425,7 @@ mod doctor_json {
             repo_path: String,
             project: String,
         },
-        StaleWorktreeRegistration {
+        StaleCheckoutRegistration {
             path: String,
             absolute_path: String,
             workweave: Option<String>,
@@ -2242,8 +2242,8 @@ fn doctor_unborn_head_member_names_state_not_raw_git_error() {
     // than leaking git's raw "ambiguous argument 'HEAD'" error.
     //
     // The check subsystem collects `head_read_failures` and formats each
-    // one as `{repo_path}: HEAD unreadable ({err_msg})`. The `err_msg` is
-    // the `VcsError::CommandFailed.stderr` field, which now
+    // one as `{repo_path}: the checkout's commit does not read ({err_msg})`. The `err_msg` is
+    // the `VcsError::Failed` detail, which now
     // contains "unborn HEAD ..." instead of the raw git message.
     let tmp = common::tempdir().unwrap();
     let root = make_workspace(tmp.path(), "ws");

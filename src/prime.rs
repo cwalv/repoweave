@@ -114,7 +114,7 @@ pub fn render_context(ctx: &WorkspaceContext) -> String {
     );
     out.push_str("| `rwv materialize` | Settle drift, repair symlinks, run install hooks |\n");
     out.push_str(
-        "| `rwv workweave create NAME` | Create a workweave (worktree-based workspace) |\n",
+        "| `rwv workweave create NAME` | Create a workweave (a workspace of linked checkouts) |\n",
     );
     out.push_str("| `rwv member add URL [--role ROLE]` | Add a repo to the active project |\n");
     out.push_str("| `rwv member remove PATH` | Remove a repo from the active project |\n");

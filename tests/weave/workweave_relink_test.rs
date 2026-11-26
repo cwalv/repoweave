@@ -218,7 +218,7 @@ fn a_deleted_canonical_clone_is_restored_by_update_then_the_workweave_checkout_i
     let fixed = doctor_fix(&w.primary);
     assert!(
         fixed.contains(&format!(
-            "relinked the worktree for {MEMBER} in workweave {BRANCH}: on branch `{BRANCH}`, \
+            "relinked the checkout of {MEMBER} in workweave {BRANCH}: on branch `{BRANCH}`, \
              created at"
         )),
         "--fix says the branch was created at the lock's revision: {fixed}"
@@ -276,7 +276,7 @@ fn a_surviving_registration_is_relinked_keeping_head_index_and_branch() {
     let printed = advice(
         &w.workweave,
         &["doctor"],
-        "worktree link to a missing git directory",
+        "checkout link to a missing VCS directory",
     );
     assert_names(&printed, &["`rwv doctor --fix`"]);
 
@@ -376,7 +376,7 @@ fn follow_log(branch: Branch) {
         ],
     );
 
-    let printed = advice(&w.workweave, &["doctor"], "missing worktree");
+    let printed = advice(&w.workweave, &["doctor"], "missing checkout");
     assert_names(&printed, &["`rwv doctor --fix`"]);
     doctor_fix(&w.workweave);
     assert_restored(&w, &tip, &before, unlanded.as_deref());
@@ -394,7 +394,7 @@ fn log_names_a_removed_checkout_whose_branch_did_not_move_and_doctor_restores_it
 
 fn follow_doctor_fix(branch: Branch) {
     let (w, tip, before, unlanded) = removed_checkout(branch);
-    let printed = advice(&w.workweave, &["doctor"], "missing worktree");
+    let printed = advice(&w.workweave, &["doctor"], "missing checkout");
     assert_names(&printed, &["`rwv doctor --fix`"]);
     doctor_fix(&w.workweave);
     assert_restored(&w, &tip, &before, unlanded.as_deref());
@@ -530,7 +530,7 @@ fn a_pin_lost_with_the_deleted_clone_is_given_up_under_consent_keeping_the_files
     let printed = advice(
         &w.primary,
         &["doctor"],
-        "worktree link to a missing git directory",
+        "checkout link to a missing VCS directory",
     );
     assert_names(
         &printed,
@@ -548,7 +548,7 @@ fn a_pin_lost_with_the_deleted_clone_is_given_up_under_consent_keeping_the_files
         .unwrap();
     let relinked = text(&out);
     assert!(
-        relinked.contains("the canonical clone's HEAD; its pinned revision")
+        relinked.contains("the commit the canonical clone stands on; its pinned revision")
             && relinked.contains("was given up"),
         "{relinked}"
     );

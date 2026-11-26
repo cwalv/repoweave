@@ -47,23 +47,6 @@ to which page holds it, so the split costs a reader nothing.
 
 ---
 
-### `ambiguous-revision`
-
-**Condition.** A revision as it was spelled — typed on the command line, or
-written in a manifest or a lock — names more than one commit in the
-repository: two refs answer to it, a tag and a branch of the same name for
-instance, and they point at different commits. Carries the spelling as `rev`
-and each meaning, with the commit it names, as `meanings`.
-
-**What it means.** rwv does not choose between them. Git would pick one by its
-own precedence and warn; a spelling that means two things is refused instead,
-so the commit acted on is never one the writer did not mean.
-
-**Exits.** Spell the one you mean in full: `refs/tags/<name>` or
-`refs/heads/<name>` on the command line, or the full commit id. Where the lock
-or manifest holds the ambiguous name, pin it again with `rwv member pin <repo>
-<rev>` using the full spelling, or rename the ref that was not meant.
-
 ### `branch-rewritten`
 
 **Condition.** A checkout on a branch differs from its HEAD, and the record of
@@ -79,17 +62,6 @@ edits made in the checkout. It judges neither, and offers no commit.
 **Exits.** Set every difference aside without recording any of it: that leaves
 the checkout at `head`, which ends this. Take back only your own files from
 what was set aside afterwards. (For git, `git stash push`.)
-
-### `checkout-replaced`
-
-**Condition.** A checkout rwv opened no longer links to the state it was
-opened with: something replaced it while rwv held it.
-
-**What it means.** Another process repointed or recreated the checkout between
-rwv opening it and using it. rwv does not act on a checkout it cannot tell
-from the one it read.
-
-**Exits.** Run the rwv command again; it opens the checkout afresh.
 
 ### `checkout-unreadable`
 
@@ -126,24 +98,30 @@ and `git config core.logAllRefUpdates true` turns recording on.) Differences
 that are only the branch's move are taken back with the recipe on
 [Shared-refs drift](../explanation/joints/shared-refs-drift.md).
 
-### `command-failed`
+### `vcs-failed`
 
-**Condition.** A VCS command failed for a reason rwv has no more specific name
-for. Carries the arguments rwv passed and the VCS's own stderr.
+**Condition.** A VCS call failed for a reason rwv has no more specific name
+for: the VCS ran and reported a failure, or rwv could not run it, could not
+read what it wrote, or could not read or write a file the operation needed.
+Carries `what` failed and the `detail`.
 
-**What it means.** This is a wide fallback:
-implementations map to the most specific kind they can detect and land here for
-everything else. Its presence is not itself a diagnosis — the stderr it carries
-is.
+**What it means.** This is a wide fallback: a backend maps to the most specific
+kind it can detect and lands here for everything else. Its presence is not
+itself a diagnosis — the detail it carries is. Where the VCS ran, `what` names
+the command as an operator could type it and `detail` is the VCS's own account,
+unedited. Where it could not run, `what` names what was attempted and on what
+path, and `detail` is the operating system's account: `what` naming the VCS
+command with a not-found `detail` means the VCS is not on `PATH`; with a
+permission `detail`, it is, and is not executable by you.
 
-**Exits.** Read the `stderr` field; it is the VCS's own account, unedited. Run
-the same command by hand (`args` is exactly what rwv passed) to see it in
-context.
+**Exits.** Read `what` and `detail` together. Run the same command by hand to
+see it in context, or fix what the operating system reported (a missing VCS,
+a permission denied on the repo or its parent, a full or read-only filesystem,
+a path another process removed) and re-run.
 
 **Note for consumers.** Do not branch on this kind expecting a stable
 condition. A failure that gains a specific kind in a later release stops
-arriving as `command-failed`, and that is the intended direction of change:
-this set grows at `command-failed`'s expense.
+arriving as `vcs-failed`, and that is the intended direction of change.
 
 ### `hook-rejected`
 
@@ -161,30 +139,6 @@ output) to confirm the cause.
 destination is registered, so remove the worktree with the VCS, or prune the record if the directory is
 already gone, before re-running. (For git, `git -C <repo> worktree remove
 <path>`, or `git -C <repo> worktree prune`.)
-
-### `io`
-
-**Condition.** An I/O operation underneath a VCS call failed: rwv could not
-spawn git, could not read what git wrote, or could not read or write a file the
-operation needed.
-
-**What it means.** This is the most-raised kind in the register, and the
-broadest — it covers spawning the subprocess, decoding its output, and the
-handful of files rwv reads or writes around a git call (`.gitattributes`, a
-destination directory). `ctx` says which of those was being attempted and on
-what path; `message` is the operating system's own account, carried across the
-wire boundary as text because an `io::Error` does not serialize.
-
-**Read `ctx` and `message` together.** Neither is sufficient alone: `ctx` names
-rwv's intent, `message` names the failure. A `ctx` of `failed to spawn git …`
-with a not-found `message` means git is not on `PATH`; the same `ctx` with a
-permission `message` means it is, and is not executable by you.
-
-**Exits.** Depends entirely on `message`, and the usual causes are outside rwv:
-git missing from `PATH`, a permission denied on the repo or its parent, a full
-or read-only filesystem, or a path that another process removed while the
-operation was running. Fix the underlying condition and re-run — rwv wrote
-nothing on this path, so there is nothing to undo.
 
 ### `merge-failed`
 
@@ -233,9 +187,9 @@ neither, refreshes nothing, and offers no commit.
 ends this. Take back only your own files from what was set aside afterwards.
 (For git, `git stash push`.)
 
-### `not-a-repo`
+### `not-a-checkout`
 
-**Condition.** A path rwv needed to be a repository is not one, or is not there.
+**Condition.** A path rwv needed to be a checkout is not one, or is not there.
 
 **What it means.** rwv reached a path the manifest or lock names and found
 nothing it can operate on. The common causes are a clone that never completed,
@@ -302,42 +256,33 @@ typed error to carry, and the message is the VCS's own account.
 
 ### `refused`
 
-**Condition.** A write rwv makes in one checkout (moving it, committing in
-it, or recovering an interrupted write there) refused before it wrote
-anything, or wrote only what the refusal's account names. `why` says what it
-found: the checkout or its branch moved since it was read, another rwv call is
-writing it, the VCS marks it in use, an operation is stopped or interrupted
-there, edits stand on paths the write would change, the move is not a
-fast-forward, or a hook refused it.
+**Condition.** The VCS declined something rwv asked of one checkout, and wrote
+nothing (or only what the refusal's account names): a write (moving it,
+committing in it, or recovering an interrupted write there), or a reading of a
+spelling that would have to pick one meaning. `why` says what it found: the
+checkout or its branch moved since it was read, another rwv call is writing
+it, the VCS marks it in use, an operation is stopped or interrupted there,
+edits stand on paths the write would change, the move is not a fast-forward, a
+hook refused it, the checkout was replaced while rwv held it, or a spelling
+names more than one commit.
 
 **What it means.** rwv compares what it read with what stands at the moment
 it writes, under the checkout's own hold, and writes nothing over a state
-that changed. An edit is never overwritten.
+that changed. An edit is never overwritten. A spelling two refs answer to with
+different commits — a tag and a branch of the same name, for instance, typed
+on the command line or written in a manifest or a lock — is refused rather
+than read by the VCS's own precedence: `why` names each meaning in its full
+spelling, with the commit it names, so the commit acted on is never one the
+writer did not mean.
 
 **Exits.** Run the verb again, which reads the checkout afresh. Where another
 rwv call is writing it, wait for that call. Where edits stand on paths the
 write would change, commit them or set them aside first. Where an rwv write
-was interrupted there, run the verb the refusal names, which finishes it.
-
-### `revision-not-found`
-
-**Condition.** A named revision — SHA, tag, or branch — did not resolve in the
-repository.
-
-**What it means.** Most often the lock pins a revision the local clone has never
-fetched, or one that was rewritten or garbage-collected upstream after the lock
-was written.
-
-**Exits.** Fetch the revision into the clone first, with
-`rwv fetch --repo <repo>`: an unfetched-but-existing revision is the common
-case. `rwv update` does not contact the remote for a clone already on disk, so
-it does not resolve this; it re-clones only a checkout that is missing. If the
-revision still does not resolve, it is gone rather than absent, and the lock
-has to move — `rwv member pin <repo> <rev>` pins a reachable revision, and `rwv lock
---repo <repo>` records the working tip, by name.
-
-**Where this sits.** [Lock as derived](../explanation/joints/lock-as-derived.md)
-covers why the lock is recorded afresh rather than repaired.
+was interrupted there, run the verb the refusal names, which finishes it. For
+an ambiguous spelling, spell the one you mean in full — one of the spellings
+`why` names, or the full commit id; where the lock or manifest holds it, pin
+it again with `rwv member pin <repo> <rev>` using the full spelling, or rename
+the ref that was not meant.
 
 ### `stale-ref-witness`
 

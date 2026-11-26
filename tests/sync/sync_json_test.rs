@@ -403,7 +403,7 @@ fn outcome_failed_ff_impossible_uses_ff_impossible_tag() {
         "/abs/foo",
         &RepoSyncOutcome::Failed(SyncFailure::MergeFailed {
             error: "diverged".into(),
-            cause: VcsError::NotARepo(PathBuf::from("/abs/foo")),
+            cause: VcsError::not_a_checkout(PathBuf::from("/abs/foo")),
         }),
     );
     // Critical: must be `merge-failed`, not `fast-forward-impossible`.
@@ -417,7 +417,7 @@ fn outcome_failed_rebase_failed_serializes() {
         "/abs/foo",
         &RepoSyncOutcome::Failed(SyncFailure::RebaseFailed {
             error: "rebase conflict".into(),
-            cause: VcsError::NotARepo(PathBuf::from("/abs/foo")),
+            cause: VcsError::not_a_checkout(PathBuf::from("/abs/foo")),
         }),
     );
     assert_eq!(v["failure"]["kind"], "rebase-failed");
@@ -449,11 +449,11 @@ fn strategy_failures_always_carry_cause_on_the_wire() {
     for failure in [
         SyncFailure::MergeFailed {
             error: "diverged".into(),
-            cause: VcsError::NotARepo(PathBuf::from("/abs/foo")),
+            cause: VcsError::not_a_checkout(PathBuf::from("/abs/foo")),
         },
         SyncFailure::RebaseFailed {
             error: "rebase stopped".into(),
-            cause: VcsError::NotARepo(PathBuf::from("/abs/foo")),
+            cause: VcsError::not_a_checkout(PathBuf::from("/abs/foo")),
         },
     ] {
         let v = serialize_outcome(
@@ -462,7 +462,7 @@ fn strategy_failures_always_carry_cause_on_the_wire() {
             &RepoSyncOutcome::Failed(failure),
         );
         assert_eq!(
-            v["failure"]["cause"]["kind"], "not-a-repo",
+            v["failure"]["cause"]["kind"], "not-a-checkout",
             "a strategy failure must serialize its cause: {v}"
         );
     }
@@ -525,24 +525,11 @@ fn vcs_kind_via_serde(err: &VcsError) -> String {
 fn every_vcs_error() -> Vec<VcsError> {
     let repo = || PathBuf::from("/x");
     let all = vec![
-        VcsError::NotARepo(repo()),
-        VcsError::Unreadable {
-            repo: repo(),
-            detail: "unreadable".into(),
-        },
-        VcsError::Replaced { repo: repo() },
-        VcsError::RevisionNotFound {
-            repo: repo(),
-            rev: "v1".into(),
-        },
+        VcsError::not_a_checkout(repo()),
+        VcsError::unreadable(repo(), "unreadable"),
         VcsError::NotInStore {
             repo: repo(),
             id: "a".repeat(40),
-        },
-        VcsError::AmbiguousRevision {
-            repo: repo(),
-            spelled: repoweave::vcs::Spelled::in_lock("v1"),
-            meanings: vec!["refs/tags/v1".into(), "refs/heads/v1".into()],
         },
         VcsError::RebaseConflict {
             repo: repo(),
@@ -586,24 +573,13 @@ fn every_vcs_error() -> Vec<VcsError> {
                 effect: None,
             }),
         },
-        VcsError::Io {
-            ctx: "spawn".into(),
-            source: std::io::Error::other("boom"),
-        },
-        VcsError::CommandFailed {
-            args: vec!["status".into()],
-            repo: repo(),
-            stderr: "oops".into(),
-        },
+        VcsError::io("spawn", std::io::Error::other("boom")),
+        VcsError::command_failed(vec!["status".into()], repo(), "oops"),
     ];
     for err in &all {
         match err {
-            VcsError::NotARepo(_)
-            | VcsError::Unreadable { .. }
-            | VcsError::Replaced { .. }
-            | VcsError::RevisionNotFound { .. }
+            VcsError::Open { .. }
             | VcsError::NotInStore { .. }
-            | VcsError::AmbiguousRevision { .. }
             | VcsError::RebaseConflict { .. }
             | VcsError::StaleRefWitness { .. }
             | VcsError::MidOperation { .. }
@@ -613,8 +589,8 @@ fn every_vcs_error() -> Vec<VcsError> {
             | VcsError::BranchRewritten { .. }
             | VcsError::MoveTakenInPart { .. }
             | VcsError::Refused { .. }
-            | VcsError::Io { .. }
-            | VcsError::CommandFailed { .. } => {}
+            | VcsError::Failed { ran: false, .. }
+            | VcsError::Failed { ran: true, .. } => {}
         }
     }
     all
@@ -944,10 +920,10 @@ fn sync_failure_cause_is_structured_not_stringly() {
 /// this composition breaking.
 #[test]
 fn an_io_cause_reaches_the_sync_json_payload() {
-    let cause = VcsError::Io {
-        ctx: "failed to spawn git rev-parse".into(),
-        source: std::io::Error::other("permission denied"),
-    };
+    let cause = VcsError::io(
+        "failed to spawn git rev-parse",
+        std::io::Error::other("permission denied"),
+    );
     let v = serialize_outcome(
         "github/cwalv/foo",
         "/abs/foo",
@@ -958,12 +934,12 @@ fn an_io_cause_reaches_the_sync_json_payload() {
     );
     let wire_cause = &v["failure"]["cause"];
     assert_eq!(
-        wire_cause["kind"], "io",
+        wire_cause["kind"], "vcs-failed",
         "an io cause must keep its discriminant on the wire: {v}"
     );
-    let message = wire_cause["message"]
+    let message = wire_cause["detail"]
         .as_str()
-        .unwrap_or_else(|| panic!("io cause must carry a `message` on the wire: {v}"));
+        .unwrap_or_else(|| panic!("io cause must carry a `detail` on the wire: {v}"));
     assert!(
         message.contains("permission denied"),
         "the operator reading `sync --json` must be told what actually \
@@ -971,29 +947,16 @@ fn an_io_cause_reaches_the_sync_json_payload() {
     );
 }
 
-/// VcsErrorOutput::Io carries `message` (renamed from `error`) to signal
-/// it is a free-form display string from io::Error, not a typed discriminant.
+/// A failure carries `what` failed and the free-form `detail`, never a typed
+/// discriminant beyond its kind.
 #[test]
-fn vcs_error_io_output_uses_message_not_error() {
-    let err = VcsError::Io {
-        ctx: "spawn git".into(),
-        source: std::io::Error::other("permission denied"),
-    };
+fn vcs_error_failed_output_carries_what_and_detail() {
+    let err = VcsError::io("spawn git", std::io::Error::other("permission denied"));
     let wire = VcsErrorOutput::from(&err);
     let v = serde_json::to_value(&wire).unwrap();
-    assert_eq!(v["kind"], "io");
-    assert!(
-        v.get("message").is_some(),
-        "VcsErrorOutput::Io must have `message` field: {v}"
-    );
-    assert!(
-        v.get("error").is_none(),
-        "VcsErrorOutput::Io must NOT have legacy `error` field: {v}"
-    );
-    assert!(
-        v["message"].as_str().unwrap().contains("permission denied"),
-        "message should contain io::Error display: {v}"
-    );
+    assert_eq!(v["kind"], "vcs-failed");
+    assert_eq!(v["what"], "spawn git");
+    assert_eq!(v["detail"], "permission denied");
 }
 
 // ---------------------------------------------------------------------------

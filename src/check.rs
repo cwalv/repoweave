@@ -419,7 +419,7 @@ pub enum CheckViolation {
     /// A worktree registration in a repo that no longer leads to a
     /// worktree: its directory is gone, stands without its link back to the
     /// repo, or moved. [`RegistrationDirectoryKind`] says which.
-    StaleWorktreeRegistration {
+    StaleCheckoutRegistration {
         /// The workweave the *registering* repo (the one that holds the
         /// stale `.git/worktrees/` entry) lives in; `None` when it is in the
         /// primary weave.
@@ -764,7 +764,7 @@ impl CheckViolation {
                 SubmoduleCommitKind::Fetched => Auto,
                 SubmoduleCommitKind::Unfetched => ReportOnly,
             },
-            CheckViolation::StaleWorktreeRegistration { sub_kind, .. } => match sub_kind {
+            CheckViolation::StaleCheckoutRegistration { sub_kind, .. } => match sub_kind {
                 RegistrationDirectoryKind::DirectoryGone
                 | RegistrationDirectoryKind::DirectoryMoved => Auto,
                 RegistrationDirectoryKind::DirectoryStands
@@ -863,7 +863,7 @@ impl CheckViolation {
             | CheckViolation::UnreadableOwnedState { .. }
             | CheckViolation::WorkweaveTreeIntegrity { .. }
             | CheckViolation::Alignment { .. }
-            | CheckViolation::StaleWorktreeRegistration { .. }
+            | CheckViolation::StaleCheckoutRegistration { .. }
             | CheckViolation::StaleOpState { .. }
             | CheckViolation::UnreadableOpRecord { .. }
             | CheckViolation::DeadOpLease { .. }
@@ -943,8 +943,8 @@ impl CheckViolation {
             CheckViolation::Provenance { .. } => ViolationKind::Provenance,
             CheckViolation::CloneTopology { .. } => ViolationKind::CloneTopology,
             CheckViolation::Alignment { .. } => ViolationKind::Alignment,
-            CheckViolation::StaleWorktreeRegistration { .. } => {
-                ViolationKind::StaleWorktreeRegistration
+            CheckViolation::StaleCheckoutRegistration { .. } => {
+                ViolationKind::StaleCheckoutRegistration
             }
             CheckViolation::StaleOpState { .. } => ViolationKind::StaleOpState,
             CheckViolation::UnreadableOpRecord { .. } => ViolationKind::UnreadableOpRecord,
@@ -1003,7 +1003,7 @@ pub enum ViolationKind {
     Provenance,
     CloneTopology,
     Alignment,
-    StaleWorktreeRegistration,
+    StaleCheckoutRegistration,
     StaleOpState,
     UnreadableOpRecord,
     DeadOpLease,
@@ -1054,7 +1054,7 @@ impl ViolationKind {
         Self::Provenance,
         Self::CloneTopology,
         Self::Alignment,
-        Self::StaleWorktreeRegistration,
+        Self::StaleCheckoutRegistration,
         Self::StaleOpState,
         Self::UnreadableOpRecord,
         Self::DeadOpLease,
@@ -1236,8 +1236,8 @@ impl PinKind {
             Self::Behind => {
                 "The checkout is at an ancestor of its pin: the lock records commits the \
                  checkout lacks. **What to do:** `rwv update` moves the checkout to the pin, \
-                 or `rwv member pin <repo> HEAD` pins the checkout's commit by name, moving \
-                 the pin back."
+                 or `rwv member pin <repo> <rev>` with the checkout's commit pins it by \
+                 name, moving the pin back."
             }
             Self::Ahead => {
                 "The checkout holds commits beyond its pin, and each is pushed or pinned by \
@@ -1252,8 +1252,8 @@ impl PinKind {
             }
             Self::Diverged => {
                 "Neither the checkout nor its pin is an ancestor of the other. **What to \
-                 do:** `rwv member pin <repo> HEAD` pins the checkout's commit by name, \
-                 `rwv member pin <repo> <rev>` pins another commit you choose, or `rwv update` \
+                 do:** `rwv member pin <repo> <rev>` pins the checkout's commit, or another \
+                 commit you choose, by name, or `rwv update` \
                  moves the checkout to the pin once its own commits are kept on a branch."
             }
         }
@@ -1343,7 +1343,7 @@ impl AlignmentKind {
                  choose, or start its branch at one."
             }
             Self::ProjectDetached => {
-                "The project repo's HEAD is on no branch, and the workspace was not made \
+                "The project repo's checkout is on no branch, and the workspace was not made \
                  detached, so no record says how its members should sit. The commits it \
                  holds that no branch reaches are listed. **What to do:** keep them on a \
                  branch if there are any, then switch the project repo back to a branch."
@@ -2328,7 +2328,7 @@ pub enum ViolationOutput {
         branch: Option<String>,
         listed: Vec<String>,
     },
-    StaleWorktreeRegistration {
+    StaleCheckoutRegistration {
         path: String,
         absolute_path: WirePath,
         /// The workweave's identity, `<project>--<name>`; `None` for the primary weave.
@@ -2841,14 +2841,14 @@ impl ViolationOutput {
                 branch,
                 listed,
             },
-            CheckViolation::StaleWorktreeRegistration {
+            CheckViolation::StaleCheckoutRegistration {
                 workweave,
                 repo,
                 worktree_path,
                 recorded_in,
                 stands_at,
                 sub_kind,
-            } => Self::StaleWorktreeRegistration {
+            } => Self::StaleCheckoutRegistration {
                 absolute_path: abs_in(&workweave, workspace_dir, workweave_dirs, &repo),
                 path: repo.to_string(),
                 workweave: workweave.clone(),
@@ -6083,7 +6083,7 @@ fn repair_member_gaps(
                     Err(e) => {
                         fix_errors.push(format!(
                             "workweave-drift fix failed for {}/{}: the canonical clone's \
-                             HEAD is unreadable: {e:#}",
+                             commit does not read: {e:#}",
                             gap.workweave, gap.repo
                         ));
                         continue;
@@ -6109,9 +6109,9 @@ fn repair_member_gaps(
             crate::workweave::BranchPolicy::Restore,
         ) {
             Ok(born) if abandoned.is_some() => outln!(
-                "[fixed] core: relinked the worktree for {repo} in workweave {ww}: {how}, the \
-                 canonical clone's HEAD; its pinned revision {pin} is in no clone and was given \
-                 up, and the checkout's files stand as edits against that HEAD",
+                "[fixed] core: relinked the checkout of {repo} in workweave {ww}: {how}, the \
+                 commit the canonical clone stands on; its pinned revision {pin} is in no clone and was given \
+                 up, and the checkout's files stand as edits against that commit",
                 repo = gap.repo,
                 ww = gap.workweave,
                 how = born.summary(),
@@ -6121,13 +6121,13 @@ fn repair_member_gaps(
                     .map_or("(none)", crate::vcs::short_revision),
             ),
             Ok(born) if gap.slot == GapSlot::DanglingLink => outln!(
-                "[fixed] core: relinked the worktree for {repo} in workweave {ww}: {how}",
+                "[fixed] core: relinked the checkout of {repo} in workweave {ww}: {how}",
                 repo = gap.repo,
                 ww = gap.workweave,
                 how = born.summary(),
             ),
             Ok(born) => outln!(
-                "[fixed] core: created the worktree for {repo} in workweave {ww}: {how}{was}{files}",
+                "[fixed] core: created the checkout of {repo} in workweave {ww}: {how}{was}{files}",
                 repo = gap.repo,
                 ww = gap.workweave,
                 how = born.summary(),
@@ -6181,7 +6181,7 @@ fn repair_standalone_members(
             ) {
                 Ok(born) => outln!(
                     "[fixed] core: replaced the full clone of {repo} in workweave {workweave} \
-                     with a worktree of the canonical clone at {at}{files}",
+                     with a linked checkout of the canonical clone at {at}{files}",
                     at = born.at.id().short(),
                     files = crate::share::files_note(born.files),
                 ),
@@ -6229,9 +6229,9 @@ pub struct StateHygieneOpStateTarget {
 ///
 /// **Classification policy:**
 ///
-/// - **stale-worktree-registration**: produced by
+/// - **stale-checkout-registration**: produced by
 ///   the gone entries of [`crate::vcs::StoreView::checkouts`]. `--fix` (in `run_check`)
-///   runs [`crate::vcs::Vcs::prune_stale_worktree_registration`]; this scanner
+///   runs [`crate::vcs::Vcs::prune_stale_checkout_registration`]; this scanner
 ///   only reports.
 /// - **stale-op-state**: an in-tree `.rwv-op` file (any one). Reported
 ///   with its `started_at` field intact. **Never auto-fixed** — another
@@ -6349,7 +6349,7 @@ pub fn scan_state_hygiene(
                 } else {
                     RegistrationDirectoryKind::DirectoryGone
                 };
-                let finding = CheckViolation::StaleWorktreeRegistration {
+                let finding = CheckViolation::StaleCheckoutRegistration {
                     workweave: repo.workweave.clone(),
                     repo: repo.repo.clone(),
                     worktree_path,
@@ -6514,7 +6514,7 @@ pub fn scan_state_hygiene(
         .collect();
     let mut keeps_registrations: BTreeSet<PathBuf> = BTreeSet::new();
     for mut finding in gone_registrations {
-        let CheckViolation::StaleWorktreeRegistration {
+        let CheckViolation::StaleCheckoutRegistration {
             worktree_path,
             sub_kind,
             ..
@@ -6628,7 +6628,7 @@ pub fn forget_gone_workspace(primary: &Path, gone: &Path) -> anyhow::Result<()> 
                 continue;
             }
             vcs.release_registration_hold(store, &checkout)?;
-            if vcs.prune_stale_worktree_registration(store, &checkout)?
+            if vcs.prune_stale_checkout_registration(store, &checkout)?
                 == crate::vcs::RegistrationPrune::Pruned
             {
                 released += 1;
@@ -7019,9 +7019,9 @@ fn unreached_savepoint_tips(
 ///
 /// The accepted `--fix` paths are deliberately narrow:
 ///
-/// - [`CheckViolation::StaleWorktreeRegistration`] with
+/// - [`CheckViolation::StaleCheckoutRegistration`] with
 ///   [`RegistrationDirectoryKind::DirectoryGone`] →
-///   [`crate::vcs::Vcs::prune_stale_worktree_registration`] of its path in
+///   [`crate::vcs::Vcs::prune_stale_checkout_registration`] of its path in
 ///   the registering repo. Information-preserving by construction: the only
 ///   state dropped is a pointer to a directory that does not exist, and a
 ///   locked registration, or one whose directory has come back, is kept.
@@ -7048,7 +7048,7 @@ pub fn fix_state_hygiene(
     repo_abs: &Path,
 ) -> anyhow::Result<bool> {
     match violation {
-        CheckViolation::StaleWorktreeRegistration {
+        CheckViolation::StaleCheckoutRegistration {
             stands_at: Some(stands_at),
             sub_kind: RegistrationDirectoryKind::DirectoryMoved,
             ..
@@ -7058,14 +7058,19 @@ pub fn fix_state_hygiene(
             })?;
             Ok(true)
         }
-        CheckViolation::StaleWorktreeRegistration {
+        CheckViolation::StaleCheckoutRegistration {
             worktree_path,
             sub_kind: RegistrationDirectoryKind::DirectoryGone,
             ..
         } => {
             let outcome = vcs
-                .prune_stale_worktree_registration(repo_abs, worktree_path)
-                .with_context(|| format!("worktree prune failed in {}", repo_abs.display()))?;
+                .prune_stale_checkout_registration(repo_abs, worktree_path)
+                .with_context(|| {
+                    format!(
+                        "pruning the records of gone checkouts failed in {}",
+                        repo_abs.display()
+                    )
+                })?;
             Ok(outcome == crate::vcs::RegistrationPrune::Pruned)
         }
         CheckViolation::OrphanedSavepoint { key, .. } => {
@@ -7300,7 +7305,7 @@ pub fn find_violations(input: &CheckInput) -> Vec<CheckViolation> {
 ///
 /// Membership is deliberate and closed:
 ///
-/// * RECLAMATION — `stale-registry-entry`, `stale-worktree-registration`,
+/// * RECLAMATION — `stale-registry-entry`, `stale-checkout-registration`,
 ///   `dead-op-lease`, redundant orphaned savepoints, live orphaned savepoints
 ///   (kept as backups).
 ///
@@ -7310,7 +7315,7 @@ pub fn find_violations(input: &CheckInput) -> Vec<CheckViolation> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum CollapsedClass {
     StaleRegistryEntry,
-    StaleWorktreeRegistration,
+    StaleCheckoutRegistration,
     DeadOpLease,
     RedundantSavepoint,
     LiveSavepoint,
@@ -7325,10 +7330,10 @@ impl CollapsedClass {
                 sub_kind: WorkweaveTreeIntegrityKind::StaleRegistryEntry { .. },
                 ..
             } => Some(Self::StaleRegistryEntry),
-            CheckViolation::StaleWorktreeRegistration {
+            CheckViolation::StaleCheckoutRegistration {
                 sub_kind: RegistrationDirectoryKind::DirectoryGone,
                 ..
-            } => Some(Self::StaleWorktreeRegistration),
+            } => Some(Self::StaleCheckoutRegistration),
             CheckViolation::DeadOpLease { .. } => Some(Self::DeadOpLease),
             CheckViolation::OrphanedSavepoint { sub_kind, .. } => match sub_kind {
                 OrphanedSavepointKind::Redundant => Some(Self::RedundantSavepoint),
@@ -7342,7 +7347,7 @@ impl CollapsedClass {
     fn auto_fixed(self) -> bool {
         match self {
             Self::StaleRegistryEntry
-            | Self::StaleWorktreeRegistration
+            | Self::StaleCheckoutRegistration
             | Self::DeadOpLease
             | Self::RedundantSavepoint
             | Self::LiveSavepoint => true,
@@ -7360,8 +7365,8 @@ impl CollapsedClass {
                  prunes them",
                 verb = if n == 1 { "s" } else { "" },
             ),
-            Self::StaleWorktreeRegistration => format!(
-                "{n} stale-worktree-registration finding{s} — worktree \
+            Self::StaleCheckoutRegistration => format!(
+                "{n} stale-checkout-registration finding{s} — worktree \
                  registration{s} pointing at missing directories; \
                  `rwv doctor --fix` prunes them"
             ),
@@ -7581,6 +7586,9 @@ impl CheckViolation {
                 actual,
                 listed,
             } => {
+                let current = actual
+                    .as_ref()
+                    .map_or_else(|| "<rev>".to_owned(), |at| at.id().to_string());
                 let compared = match (locked, actual) {
                     (Some(locked), Some(actual)) => format!(
                         "locked={} actual={}",
@@ -7601,7 +7609,7 @@ impl CheckViolation {
                     ),
                     PinKind::Behind => format!(
                         "{project}: {repo} {compared}; the checkout is behind its pin: `rwv \
-                         update` moves it to the pin, or `rwv member pin {repo} HEAD` pins the \
+                         update` moves it to the pin, or `rwv member pin {repo} {current}` pins the \
                          checkout's commit by name"
                     ),
                     PinKind::Ahead => format!(
@@ -7615,7 +7623,7 @@ impl CheckViolation {
                     ),
                     PinKind::Diverged => format!(
                         "{project}: {repo} {compared}; the checkout has diverged from its \
-                         pin: `rwv member pin {repo} HEAD` pins its commit by name, or `rwv \
+                         pin: `rwv member pin {repo} {current}` pins its commit by name, or `rwv \
                          update` moves it to the pin"
                     ),
                 }
@@ -7632,7 +7640,7 @@ impl CheckViolation {
                          then `rwv doctor --fix`, which relinks it onto that revision. If it is \
                          in no clone — its commits went with a deleted clone — \
                          `rwv doctor --fix --abandon-lost-pins` relinks it onto the \
-                         workweave's branch created at the canonical clone's HEAD, keeping \
+                         workweave's branch created at the commit the canonical clone stands on, keeping \
                          every file, so those commits' changes stand as edits",
                     workweave
                         .as_ref()
@@ -7640,14 +7648,14 @@ impl CheckViolation {
                 );
                 let (kind_str, hint) = match kind {
                     DriftKind::Missing => (
-                        "missing worktree",
+                        "missing checkout",
                         " — the canonical clone holds the workweave's branch or the \
-                             revision rwv.lock pins; `rwv doctor --fix` creates the worktree \
+                             revision rwv.lock pins; `rwv doctor --fix` creates the checkout \
                              on that branch at its own tip, or at that revision where the \
                              branch is gone",
                     ),
                     DriftKind::DanglingLink => (
-                        "worktree link to a missing git directory at",
+                        "checkout link to a missing VCS directory at",
                         " — git cannot open the checkout, though its files stand; \
                              `rwv doctor --fix` relinks it through the registration the \
                              canonical clone kept, else onto the workweave's branch at its \
@@ -7655,29 +7663,29 @@ impl CheckViolation {
                              pins, leaving every file in place",
                     ),
                     DriftKind::DanglingLinkUnfetched => (
-                        "worktree link to a missing git directory at",
+                        "checkout link to a missing VCS directory at",
                         fetch_then_fix.as_str(),
                     ),
                     DriftKind::MissingUnfetched => (
-                        "missing worktree",
+                        "missing checkout",
                         " — the canonical clone does not hold the revision rwv.lock \
                              pins, or is not on disk; `rwv update` run in that workweave \
                              fetches the revision into it, cloning it first if need be, and \
-                             creates the worktree",
+                             creates the checkout",
                     ),
                     DriftKind::Symlink => (
-                        "symlink instead of a worktree at",
+                        "symlink instead of a checkout at",
                         " — rwv no longer operates on a symlinked member; \
-                             `rwv doctor --fix` replaces the link with a worktree at the \
+                             `rwv doctor --fix` replaces the link with a linked checkout at the \
                              revision rwv.lock pins, leaving what it points at untouched",
                     ),
                     DriftKind::SymlinkUnfetched => (
-                        "symlink instead of a worktree at",
+                        "symlink instead of a checkout at",
                         " — rwv no longer operates on a symlinked member, and the \
                              canonical clone does not hold the revision rwv.lock pins, or is \
                              not on disk; `rwv update` run in that workweave fetches the \
                              revision into it, cloning it first if need be, and replaces the \
-                             link with a worktree",
+                             link with a linked checkout",
                     ),
                     DriftKind::Extra => (
                         "leftover checkout of",
@@ -7723,7 +7731,7 @@ impl CheckViolation {
                 format!("{project}: failed to read the lock merge driver setup: {error}")
             }
             CheckViolation::HeadUnreadable { repo, error } => {
-                format!("{repo}: HEAD unreadable ({error})")
+                format!("{repo}: the checkout's commit does not read ({error})")
             }
             CheckViolation::ProjectsDirUnreadable { path, error } => format!(
                 "{}: projects directory unreadable ({error}); every project under it \
@@ -8010,7 +8018,7 @@ impl CheckViolation {
                              name; rwv now spells this workweave `{expected_dir_name}`. \
                              Retire this workweave and create it again — rwv does not rename \
                              a live workweave into place, and moving it by hand strands the \
-                             worktrees inside it",
+                             linked checkouts inside it",
                         workweave_dir.display(),
                     ),
                     WorkweaveTreeIntegrityKind::MisnamedDir {
@@ -8102,7 +8110,7 @@ impl CheckViolation {
                     "{project}: {repo}: recorded at `{repo}`, but its URL places at \
                          `{expected_path}` under the canonical layout (report-only; converge \
                          it in the primary weave, where `rwv doctor` names the steps — moving \
-                         the checkout here breaks it, since it is a worktree of the canonical \
+                         the checkout here breaks it, since it is a linked checkout of the canonical \
                          clone; a `reference` or `fork` role exempts this comparison)",
                 ),
                 ProvenanceKind::PlacementDisagreement {
@@ -8120,7 +8128,7 @@ impl CheckViolation {
                         String::new()
                     } else {
                         format!(
-                            "first land and retire each workweave holding a worktree of it, \
+                            "first land and retire each workweave holding a linked checkout of it, \
                              which the move would strand ({}): commit or set aside its edits and \
                              run `rwv land --retire` from it; then ",
                             retire_first
@@ -8146,8 +8154,8 @@ impl CheckViolation {
                     CloneTopologyKind::StandaloneInWorkweave { store_path } => format!(
                         "clone-topology: standalone clone of `{repo}` lives in a workweave \
                              ({}); the canonical store should be at `<weave>/{repo}` not under \
-                             `.workweaves/` (`rwv doctor --fix` replaces it with a worktree of \
-                             the canonical clone unless it holds commits, files or worktrees \
+                             `.workweaves/` (`rwv doctor --fix` replaces it with a linked checkout of \
+                             the canonical clone unless it holds commits, files or linked checkouts \
                              the canonical clone lacks)",
                         store_path.display(),
                     ),
@@ -8176,7 +8184,7 @@ impl CheckViolation {
                     ),
                     CloneTopologyKind::WeaveCloneIsWorktree { actual_store_path } => format!(
                         "clone-topology: weave-path slot for `{repo}` at {} is itself a \
-                             linked worktree of {}; the canonical store has migrated out of \
+                             linked checkout of {}; the canonical store has migrated out of \
                              the manifest slot (report-only; repair requires object-store \
                              re-parenting — re-clone into the canonical slot)",
                         workspace_path.display(),
@@ -8234,7 +8242,7 @@ impl CheckViolation {
                     ),
                 }
             }
-            CheckViolation::StaleWorktreeRegistration {
+            CheckViolation::StaleCheckoutRegistration {
                 workweave,
                 repo,
                 worktree_path,
@@ -8248,12 +8256,12 @@ impl CheckViolation {
                 };
                 match sub_kind {
                     RegistrationDirectoryKind::DirectoryGone => format!(
-                        "{location}: stale-worktree-registration: missing path \
+                        "{location}: stale-checkout-registration: missing path \
                          {} (run `rwv doctor --fix` to prune)",
                         worktree_path.display()
                     ),
                     RegistrationDirectoryKind::DirectoryStands => format!(
-                        "{location}: stale-worktree-registration: {} stands without \
+                        "{location}: stale-checkout-registration: {} stands without \
                          the `.git` file that links it to the repo, so `rwv doctor \
                          --fix` keeps its registration. Move the directory away to \
                          keep its files, then run `rwv doctor --fix` to prune it",
@@ -8265,7 +8273,7 @@ impl CheckViolation {
                             .map(|id| (id.name.to_string(), id.project.to_string()))
                             .unwrap_or_default();
                         format!(
-                            "{location}: stale-worktree-registration: the checkout registered \
+                            "{location}: stale-checkout-registration: the checkout registered \
                              at {} is in the directory workweave `{name}` is recorded at, \
                              which is gone, so `rwv doctor --fix` keeps the registration and \
                              what it holds of the checkout. If the workweave moved, run `rwv \
@@ -8276,14 +8284,14 @@ impl CheckViolation {
                         )
                     }
                     RegistrationDirectoryKind::HeldByOperation => format!(
-                        "{location}: stale-worktree-registration: nothing stands at {}, in a \
+                        "{location}: stale-checkout-registration: nothing stands at {}, in a \
                          workspace an operation's record or lease holds, so `rwv doctor --fix` \
                          keeps the registration while the operation stands; its abort or \
                          `--continue` reads what is left of the checkout",
                         worktree_path.display()
                     ),
                     RegistrationDirectoryKind::DirectoryMoved => format!(
-                        "{location}: stale-worktree-registration: the checkout registered \
+                        "{location}: stale-checkout-registration: the checkout registered \
                          at {} stands at {}, its directory moved by hand (run `rwv doctor \
                          --fix` to record it where it stands)",
                         worktree_path.display(),
@@ -8475,7 +8483,7 @@ impl CheckViolation {
                 safe_to_fix = false;
                 format!(
                     "{workweave}/{repo}: canonical clone for `{repo}` is absent \
-                         (expected at {}), so git cannot open this worktree; run \
+                         (expected at {}), so the VCS cannot open this checkout; run \
                          `rwv update --project {project}` at the primary weave to clone it \
                          again, then `rwv doctor --fix` there, which relinks this checkout \
                          keeping its files — where its pinned commits went with the deleted \
@@ -8732,7 +8740,7 @@ pub fn read_drift(vcs: &dyn crate::vcs::Vcs, repo: &Path) -> Result<DriftReading
                     format!(
                         "VCS action ({}: `{}`)",
                         vcs.identity().name,
-                        vcs.hint(crate::vcs::VcsAction::TurnOnCheckoutRecording)
+                        crate::vcs::spelled(vcs, crate::vcs::Action::TurnOnRecording)
                             .replace("<checkout>", &repo.display().to_string())
                     )
                 }),
@@ -8904,7 +8912,7 @@ impl DriftRefresh {
         let route = match left.why {
             LeftWhy::Unresolved => format!(
                 "resolve the conflicted paths `{}` lists, then run `{again}`",
-                vcs.hint(crate::vcs::VcsAction::Status)
+                crate::vcs::spelled(vcs, crate::vcs::Action::ShowEdits)
                     .replace("<checkout>", &dir.display().to_string())
             ),
             _ => format!("run `{again}`, which reads them afresh"),
@@ -9041,7 +9049,9 @@ pub fn refresh_drift(
             },
         }),
         Err(VcsError::UntrackedCollision { .. }) => Ok(left_in_place(LeftWhy::Changed)),
-        Err(VcsError::CommandFailed { stderr, .. }) => Ok(left_in_place(LeftWhy::Failed(stderr))),
+        Err(VcsError::Failed {
+            detail, ran: true, ..
+        }) => Ok(left_in_place(LeftWhy::Failed(detail))),
         Err(e) => Err(e),
     }
 }
@@ -9250,7 +9260,7 @@ impl EditedDriftMerge {
             said.push_str(&format!(
                 "; these did not merge and are left conflicted, holding both versions: \
                  resolve each, then `{}`: {}",
-                vcs.hint(crate::vcs::VcsAction::MarkResolved)
+                crate::vcs::spelled(vcs, crate::vcs::Action::MarkResolved(&["<paths>"]))
                     .replace("<checkout>", &dir.display().to_string())
                     .replace("<paths>", &conflicted.join(" ")),
                 conflicted.join(", ")
@@ -9821,7 +9831,7 @@ fn announce_pre_schema_rewrite(project: &ProjectName, committed: bool) {
     let note = if committed {
         ", committing only that rewrite"
     } else {
-        "; HEAD holds none, so there is nothing to commit"
+        "; its commit holds none, so there is nothing to commit"
     };
     outln!("[fixed] core: {project}: rewrote the member-entry keys in rwv.toml{note}");
 }
@@ -10200,7 +10210,9 @@ fn settle_held_drift(
             Ok(Some(back)) => back,
             Ok(None) => continue,
             Err(e) => {
-                fix_errors.push(format!("{location}: its HEAD could not be read: {e:#}"));
+                fix_errors.push(format!(
+                    "{location}: its checkout's commit could not be read: {e:#}"
+                ));
                 held_checkouts.insert(repo_abs.clone());
                 continue;
             }
@@ -10476,7 +10488,7 @@ fn apply_finding_repairs(
     let (registrations, violations): (Vec<_>, Vec<_>) = violations.into_iter().partition(|v| {
         matches!(
             v,
-            CheckViolation::StaleWorktreeRegistration {
+            CheckViolation::StaleCheckoutRegistration {
                 sub_kind: RegistrationDirectoryKind::DirectoryGone
                     | RegistrationDirectoryKind::DirectoryMoved,
                 ..
@@ -10493,7 +10505,7 @@ fn apply_finding_repairs(
         .collect();
     let mut kept = Vec::with_capacity(violations.len() + registrations.len());
     for v in registrations {
-        let CheckViolation::StaleWorktreeRegistration {
+        let CheckViolation::StaleCheckoutRegistration {
             workweave,
             repo,
             stands_at,
@@ -10507,13 +10519,13 @@ fn apply_finding_repairs(
                 Ok(true) => {
                     match stands_at {
                         Some(stands_at) => outln!(
-                            "[fixed] core: stale-worktree-registration for {}: recorded the \
+                            "[fixed] core: stale-checkout-registration for {}: recorded the \
                              checkout where it stands, at {}",
                             location_of(workweave, repo),
                             stands_at.display()
                         ),
                         None => outln!(
-                            "[fixed] core: stale-worktree-registration for {}: pruned",
+                            "[fixed] core: stale-checkout-registration for {}: pruned",
                             location_of(workweave, repo)
                         ),
                     }
@@ -10581,7 +10593,7 @@ fn apply_finding_repairs(
                     Ok(StaleEntryFix::MarkerRestored) => {
                         outln!(
                             "[fixed] core: restored the marker of workweave `{}` at {} in \
-                             project `{}` from the index and the worktree relation",
+                             project `{}` from the index and the checkout relation",
                             workweave_name,
                             recorded_path.display(),
                             project
@@ -12369,7 +12381,7 @@ fn collect_doctor_violations(
     let total_scans = index_scan.len();
     let progress_every = total_scans.div_ceil(20).max(1);
     if progress == ScanProgress::Heartbeat && total_scans > 0 {
-        eprintln!("doctor: scanning {total_scans} worktree(s) for drift...");
+        eprintln!("doctor: scanning {total_scans} checkout(s) for drift...");
     }
 
     for (i, (ww_label, repo_abs, repo_path)) in index_scan.iter().enumerate() {
@@ -12421,7 +12433,7 @@ fn collect_doctor_violations(
                 unjudged.push(format!(
                     "{repo_path}: its drift could not be read, so nothing it holds is judged an \
                      edit, and a commit there could record the move's reverse: {e:#}; {unmark}`{}` \
-                     keeps every difference and leaves the checkout at HEAD",
+                     keeps every difference and leaves the checkout's files matching what it stands on",
                     at(crate::vcs::VcsAction::Stash)
                 ));
                 continue;

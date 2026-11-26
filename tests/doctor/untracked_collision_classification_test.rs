@@ -91,11 +91,16 @@ fn a_tracked_modification_is_not_an_untracked_collision() {
     }
     assert_eq!(
         err.kind(),
-        VcsErrorKind::CommandFailed,
+        VcsErrorKind::Failed,
         "with no kind of its own, this falls back to the raw failure: {err}"
     );
-    let VcsError::CommandFailed { stderr, .. } = &err else {
-        unreachable!("kind() just reported command-failed");
+    let VcsError::Failed {
+        detail: stderr,
+        ran: true,
+        ..
+    } = &err
+    else {
+        unreachable!("kind() just reported failed");
     };
     assert!(
         stderr.contains("Your local changes to the following files"),
@@ -180,7 +185,7 @@ fn a_diverged_tip_is_not_an_untracked_collision() {
     }
     assert_eq!(
         err.kind(),
-        VcsErrorKind::CommandFailed,
+        VcsErrorKind::Failed,
         "divergence has no kind of its own here: {err}"
     );
 }

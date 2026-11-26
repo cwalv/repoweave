@@ -389,10 +389,12 @@ impl GitVcs {
             } => (branch, expect, to, warrant),
         };
         let refname = local_branch(branch.as_str());
-        let refused = |stderr: String| VcsError::CommandFailed {
-            args: vec!["update-ref".to_owned(), refname.clone()],
-            repo: run_in.to_path_buf(),
-            stderr,
+        let refused = |stderr: String| {
+            VcsError::command_failed(
+                vec!["update-ref".to_owned(), refname.clone()],
+                run_in.to_path_buf(),
+                stderr,
+            )
         };
         let from = match (&expect, &warrant) {
             (Expect::Absent, MoveWarrant::Birth) => None,
@@ -405,11 +407,7 @@ impl GitVcs {
             (Expect::Tip(from), MoveWarrant::Kept(kept)) => {
                 let keeps_it = kept.backup().tip.id() == from && kept.store() == store;
                 if !keeps_it {
-                    return Err(VcsError::StaleRefWitness {
-                        repo: run_in.to_path_buf(),
-                        expected: format!("a backup of {}", from.short()),
-                        observed: format!("a backup of {}", kept.backup().tip.id().short()),
-                    });
+                    return Err(VcsError::refused(run_in, crate::vcs::Why::Moved));
                 }
                 Some(from)
             }
@@ -449,15 +447,15 @@ impl GitVcs {
             .get(branch.as_str())
             .and_then(BranchSettings::upstream);
         if now.as_ref() != expect {
-            return Err(VcsError::CommandFailed {
-                args: vec!["config".to_owned(), format!("branch.{branch}.merge")],
-                repo: run_in.to_path_buf(),
-                stderr: format!(
+            return Err(VcsError::command_failed(
+                vec!["config".to_owned(), format!("branch.{branch}.merge")],
+                run_in.to_path_buf(),
+                format!(
                     "'{branch}' takes in from {} now, not {}",
                     spelled(now.as_ref()),
                     spelled(expect)
                 ),
-            });
+            ));
         }
         let (remote, merge) = (
             format!("branch.{branch}.remote"),
@@ -489,10 +487,12 @@ impl GitVcs {
         to: &RawRefName,
         expect: &CommitId,
     ) -> Result<Effect, VcsError> {
-        let refused = |stderr: String| VcsError::CommandFailed {
-            args: vec!["branch".to_owned(), "--move".to_owned(), from.to_string()],
-            repo: run_in.to_path_buf(),
-            stderr,
+        let refused = |stderr: String| {
+            VcsError::command_failed(
+                vec!["branch".to_owned(), "--move".to_owned(), from.to_string()],
+                run_in.to_path_buf(),
+                stderr,
+            )
         };
         if GitVcs.local_branch_tip(run_in, to)?.is_some() {
             return Err(refused(format!(
@@ -528,10 +528,12 @@ impl GitVcs {
         filing: &[SavepointFiling],
     ) -> Result<Effect, VcsError> {
         let filed = Self::savepoints_under(run_in, key)?;
-        let refused = |stderr: String| VcsError::CommandFailed {
-            args: vec!["update-ref".to_owned(), "--stdin".to_owned()],
-            repo: run_in.to_path_buf(),
-            stderr,
+        let refused = |stderr: String| {
+            VcsError::command_failed(
+                vec!["update-ref".to_owned(), "--stdin".to_owned()],
+                run_in.to_path_buf(),
+                stderr,
+            )
         };
         let mut transaction = String::new();
         for filing in filing {
@@ -666,14 +668,16 @@ impl GitVcs {
 
 impl GitVcs {
     pub(super) fn drop_unclaimed(run_in: &Path, unclaimed: &Unclaimed) -> Result<Effect, VcsError> {
-        let refused = |stderr: String| VcsError::CommandFailed {
-            args: vec![
-                "update-ref".to_owned(),
-                "-d".to_owned(),
-                unclaimed.spelled.clone(),
-            ],
-            repo: run_in.to_path_buf(),
-            stderr,
+        let refused = |stderr: String| {
+            VcsError::command_failed(
+                vec![
+                    "update-ref".to_owned(),
+                    "-d".to_owned(),
+                    unclaimed.spelled.clone(),
+                ],
+                run_in.to_path_buf(),
+                stderr,
+            )
         };
         if !unclaimed
             .spelled
@@ -716,19 +720,21 @@ impl GitVcs {
         proof: DestroyProof,
     ) -> Result<Effect, VcsError> {
         let Some(subject) = proof.branch_subject() else {
-            return Err(VcsError::CommandFailed {
-                args: vec!["delete_local".to_owned()],
-                repo: run_in.to_path_buf(),
-                stderr: format!("the proof is about {}, not a branch", proof.describe()),
-            });
+            return Err(VcsError::command_failed(
+                vec!["delete_local".to_owned()],
+                run_in.to_path_buf(),
+                format!("the proof is about {}, not a branch", proof.describe()),
+            ));
         };
         let branch = subject.branch.clone();
         let tip = subject.tip.id().clone();
         let refname = local_branch(branch.as_str());
-        let refused = |stderr: String| VcsError::CommandFailed {
-            args: vec!["update-ref".to_owned(), "-d".to_owned(), refname.clone()],
-            repo: run_in.to_path_buf(),
-            stderr,
+        let refused = |stderr: String| {
+            VcsError::command_failed(
+                vec!["update-ref".to_owned(), "-d".to_owned(), refname.clone()],
+                run_in.to_path_buf(),
+                stderr,
+            )
         };
         if subject.site != &Site::Local || handle::open_store(proof.store())?.id() != store {
             return Err(refused(format!(
@@ -772,28 +778,25 @@ impl GitVcs {
             }
             Publish::Gone(proof) => {
                 let Some(subject) = proof.branch_subject() else {
-                    return Err(VcsError::CommandFailed {
-                        args: vec!["push".to_owned()],
-                        repo: run_in.to_path_buf(),
-                        stderr: format!("the proof is about {}, not a branch", proof.describe()),
-                    });
+                    return Err(VcsError::command_failed(
+                        vec!["push".to_owned()],
+                        run_in.to_path_buf(),
+                        format!("the proof is about {}, not a branch", proof.describe()),
+                    ));
                 };
                 let Site::Remote(remote) = subject.site else {
-                    return Err(VcsError::CommandFailed {
-                        args: vec!["push".to_owned()],
-                        repo: run_in.to_path_buf(),
-                        stderr: format!("the proof is about {}, not a remote's", proof.describe()),
-                    });
+                    return Err(VcsError::command_failed(
+                        vec!["push".to_owned()],
+                        run_in.to_path_buf(),
+                        format!("the proof is about {}, not a remote's", proof.describe()),
+                    ));
                 };
                 if handle::open_store(proof.store())?.id() != store {
-                    return Err(VcsError::CommandFailed {
-                        args: vec!["push".to_owned()],
-                        repo: run_in.to_path_buf(),
-                        stderr: format!(
-                            "the proof is about {}, in another store",
-                            proof.describe()
-                        ),
-                    });
+                    return Err(VcsError::command_failed(
+                        vec!["push".to_owned()],
+                        run_in.to_path_buf(),
+                        format!("the proof is about {}, in another store", proof.describe()),
+                    ));
                 }
                 let branch = local_branch(subject.branch.as_str());
                 let lease = format!("--force-with-lease={branch}:{}", subject.tip.id());
@@ -887,11 +890,11 @@ fn rebasing_in(private_dir: &Path) -> Option<RawRefName> {
 }
 
 fn unreadable(repo: &Path, line: &str) -> VcsError {
-    VcsError::CommandFailed {
-        args: vec!["for-each-ref".into()],
-        repo: repo.to_path_buf(),
-        stderr: format!("unreadable: {line}"),
-    }
+    VcsError::command_failed(
+        vec!["for-each-ref".into()],
+        repo.to_path_buf(),
+        format!("unreadable: {line}"),
+    )
 }
 
 #[cfg(test)]
@@ -1321,7 +1324,7 @@ mod tests {
                 MoveWarrant::Kept(of_a),
             ))
             .unwrap_err();
-        assert!(matches!(err, VcsError::StaleRefWitness { .. }), "{err:?}");
+        assert_eq!(err.why(), Some(&crate::vcs::Why::Moved), "{err:?}");
         let (of_b, _) = store(&main).keep(&source, &b, None).unwrap();
         store(&main)
             .move_branch(mv("side", Expect::Tip(b), &a, MoveWarrant::Kept(of_b)))

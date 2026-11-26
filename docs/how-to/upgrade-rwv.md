@@ -9,7 +9,7 @@ Before replacing the binaries, finish or abort every in-flight operation using t
 rwv status
 rwv abort                           # in each workspace whose operation is in progress
 rwv doctor --fix --all
-rwv doctor --all
+rwv doctor --all                    # finish every checkout it reports `set back` (see below) before upgrading
 
 # 2. After installing the new binaries, in the primary:
 rwv -C <primary> doctor --fix       # migrate every .rwv-workweave marker, the workweave index and its basedir, reference worktrees, and this checkout's rwv.toml member keys and lock merge driver (Steps 1, 3, 8 and 9)
@@ -40,6 +40,8 @@ rwv -C <primary> doctor --fix       # drops the savepoints an ended operation le
 rwv -C <primary> doctor --all
 ```
 
+A checkout an earlier release left `set back` (its edits merged or set aside onto a branch's moved tip, the run stopped before it finished) is read by this release as a checkout on no branch, with its edits as plain edits: nothing says which branch it left or that the merge is unfinished. Before installing, finish each checkout the old binary's `rwv doctor --all` reports `set back`, with the line its finding prints, until `rwv doctor --all` reports none.
+
 An in-flight `.rwv-op` or `.rwv-op-lease` file from an older release has no cross-version migration path — resolve it with `--continue` or `rwv abort` on the old binary before upgrading. One left in progress is refused as `unreadable-op-record`, and the refusal prints the lines that end it, in the order they run (see [Ending an operation an earlier release left](#ending-an-operation-an-earlier-release-left)).
 
 For resting state on disk, installing a newer `rwv` does not touch existing files until a command reads them. Each file is migrated according to who owns it:
@@ -54,6 +56,18 @@ For resting state on disk, installing a newer `rwv` does not touch existing file
 | `rwv.lock` | Generated output | `rwv lock` writes a file that does not parse afresh, pinning nothing; `rwv member pin` gives each member its pin again |
 | What a workspace last aligned its members for | Written by `rwv` itself | `rwv update`, once in the weave root and once in each workweave |
 | A weave branch with no record | Written by `rwv` itself | `rwv branch set-mode main declared` records the trunk; `rwv branch set-mode <project>--<name> feature --target main` records a workweave's branch |
+
+## Names a machine consumer reads
+
+A script that branches on `--json` output or on `rwv explain` tokens reads these under their new names:
+
+| Earlier name, as it was spelled | Name now |
+|---|---|
+| stale-worktree-registration (a `rwv doctor` finding) | `stale-checkout-registration` |
+| in a raw worktree (a checkout state in a refusal) | `in a raw linked checkout` |
+| not-a-repo (a VCS failure kind) | `not-a-checkout` |
+| io, command-failed (VCS failure kinds) | `vcs-failed`, carrying `what` and `detail` |
+| checkout-replaced, ambiguous-revision (VCS failure kinds) | `refused`, its `why` naming the reason |
 
 ## Install the new binaries
 

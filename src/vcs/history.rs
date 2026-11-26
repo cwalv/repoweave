@@ -274,9 +274,11 @@ impl dyn History + '_ {
     pub fn text(&self, at: &CommitId, path: &str) -> Result<Option<String>, VcsError> {
         self.file(at, path)?
             .map(|bytes| {
-                String::from_utf8(bytes).map_err(|_| VcsError::Io {
-                    ctx: format!("{path} at {} is not UTF-8", at.short()),
-                    source: std::io::Error::from(std::io::ErrorKind::InvalidData),
+                String::from_utf8(bytes).map_err(|_| {
+                    VcsError::io(
+                        format!("{path} at {} is not UTF-8", at.short()),
+                        std::io::Error::from(std::io::ErrorKind::InvalidData),
+                    )
                 })
             })
             .transpose()

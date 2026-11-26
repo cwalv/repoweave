@@ -105,13 +105,7 @@ pub(crate) fn committed_files(
         .text(at.id(), Manifest::FILE_NAME)
         .map_err(anyhow::Error::from)
         .and_then(|text| {
-            text.ok_or_else(|| {
-                VcsError::RevisionNotFound {
-                    repo: dir.to_path_buf(),
-                    rev: format!("{}:{}", at.id(), Manifest::FILE_NAME),
-                }
-                .into()
-            })
+            text.ok_or_else(|| crate::refusal::file_not_at(dir, at.id(), Manifest::FILE_NAME))
         })
         .and_then(|text| Manifest::from_toml_str(&text));
     let lock = match history.text(at.id(), LockFile::FILE_NAME)? {
@@ -1106,11 +1100,11 @@ fn switch_detached(
             None,
         )
         .map(drop),
-        HeadAttachment::Unborn(_) => Err(VcsError::CommandFailed {
-            args: vec!["switch".to_owned(), "--detach".to_owned()],
-            repo: dir.to_path_buf(),
-            stderr: "the project repo has no commit to leave".to_owned(),
-        }),
+        HeadAttachment::Unborn(_) => Err(VcsError::command_failed(
+            vec!["switch".to_owned(), "--detach".to_owned()],
+            dir.to_path_buf(),
+            "the project repo has no commit to leave".to_owned(),
+        )),
     }
     .map_err(|e| refused_move(vcs, project, dir, e))?;
     let manifest = Manifest::from_path(&dir.join(Manifest::FILE_NAME));

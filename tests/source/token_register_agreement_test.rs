@@ -336,7 +336,7 @@ fn the_register_walk_is_not_vacuous() {
         ("kind", "edits"),
         ("doctor", "orphaned-clone"),
         ("issue", "tool-missing"),
-        ("vcs", "not-a-repo"),
+        ("vcs", "not-a-checkout"),
         ("sync", "merge-failed"),
     ] {
         assert!(
@@ -613,7 +613,7 @@ fn every_published_token_is_servable_or_a_recorded_exception() {
         })
         .filter(|t| !t.contains(' '))
         .collect();
-    for witness in ["op-in-progress", "orphaned-clone", "command-failed"] {
+    for witness in ["op-in-progress", "orphaned-clone", "vcs-failed"] {
         assert!(
             served.contains(witness),
             "the entry walk did not read `{witness}`; it has stopped reading the pages"

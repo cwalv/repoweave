@@ -103,7 +103,7 @@ pub struct Stopped {
     pub cut_short: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum StoppedKind {
     Replay,
     Merge,
@@ -216,14 +216,14 @@ impl CheckoutView {
     /// yet since nothing can be pinned or moved from there.
     pub fn head(&self, dir: &Path) -> Result<ResolvedRevisionId, VcsError> {
         match &self.on {
-            On::Branch { name, tip: None } => Err(VcsError::CommandFailed {
-                args: Vec::new(),
-                repo: dir.to_path_buf(),
-                stderr: format!(
+            On::Branch { name, tip: None } => Err(VcsError::command_failed(
+                Vec::new(),
+                dir.to_path_buf(),
+                format!(
                     "unborn HEAD (no commits yet, on branch '{name}'): \
                      make an initial commit, then pin it with `rwv member pin`"
                 ),
-            }),
+            )),
             on => Ok(ResolvedRevisionId::from(
                 on.commit()
                     .cloned()

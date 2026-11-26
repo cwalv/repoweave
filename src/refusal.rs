@@ -236,6 +236,9 @@ pub enum RefusalKind {
     MissingVcsTool,
     /// The settings file `rwv setup claude` edits is absent.
     ClaudeSettingsMissing,
+    /// A revision as spelled names no commit, or a commit holds no file rwv
+    /// reads from it.
+    RevisionNotFound,
     /// Something rwv did not create sits where a link belongs.
     SurfacingPathOccupied,
     /// A switch away from a project whose tool write at the weave root
@@ -299,6 +302,26 @@ impl std::error::Error for Refusal {
 /// Tag `err` as a refusal of `kind`, changing nothing about what it renders.
 pub fn refusing(kind: RefusalKind, err: anyhow::Error) -> anyhow::Error {
     anyhow::Error::new(Refusal { kind, inner: err })
+}
+
+/// `spelled` names no commit in the repository at `repo`.
+pub fn revision_not_found(repo: &std::path::Path, spelled: impl fmt::Display) -> anyhow::Error {
+    refusal(
+        RefusalKind::RevisionNotFound,
+        format!("revision '{spelled}' not found in {}", repo.display()),
+    )
+}
+
+/// The commit `at` in the repository at `repo` holds no `file`.
+pub fn file_not_at(repo: &std::path::Path, at: &crate::vcs::CommitId, file: &str) -> anyhow::Error {
+    refusal(
+        RefusalKind::RevisionNotFound,
+        format!(
+            "the commit {} in {} holds no {file}",
+            at.short(),
+            repo.display()
+        ),
+    )
 }
 
 /// A refusal of `kind` whose message is `message`.
@@ -565,6 +588,21 @@ pub fn report(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_spelling_or_a_file_that_names_nothing_is_refused_as_revision_not_found() {
+        let id = crate::vcs::CommitId::parse(&"a".repeat(40)).unwrap();
+        let spelled = revision_not_found(std::path::Path::new("/w/app"), "nosuch");
+        let file = file_not_at(std::path::Path::new("/w/app"), &id, "rwv.toml");
+        assert_eq!(kind_of(&spelled), Some(RefusalKind::RevisionNotFound));
+        assert_eq!(kind_of(&file), Some(RefusalKind::RevisionNotFound));
+        assert_eq!(RefusalKind::RevisionNotFound.token(), "revision-not-found");
+        assert_eq!(
+            file.to_string(),
+            "the commit aaaaaaaaaaaa in /w/app holds no rwv.toml",
+            "no VCS spelling of a path at a commit"
+        );
+    }
     use anyhow::Context;
 
     #[test]

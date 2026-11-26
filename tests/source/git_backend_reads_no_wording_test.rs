@@ -342,7 +342,8 @@ fn tracked_names(sources: &[Source]) -> BTreeSet<String> {
     }
 }
 
-/// The name a `let <name> = …;` binds when `at` lies in its value.
+/// The name a `let <name> = …;` binds when `at` lies in its value; a
+/// `VcsError` built from the text carries it to the operator and binds none.
 fn let_binding_holding(code: &[u8], at: usize) -> Option<String> {
     let mut depth = 0;
     for i in (0..at).rev() {
@@ -357,6 +358,10 @@ fn let_binding_holding(code: &[u8], at: usize) -> Option<String> {
                 && i > 0
                 && !matches!(code[i - 1], b'=' | b'!' | b'<' | b'>') =>
             {
+                let rhs = String::from_utf8_lossy(&code[i + 1..]);
+                if rhs.trim_start().starts_with("VcsError::") {
+                    return None;
+                }
                 let lhs = String::from_utf8_lossy(&code[..i]);
                 let statement = lhs.rsplit([';', '{', '}']).next()?.trim();
                 let bound = statement.strip_prefix("let ")?.trim();
@@ -557,7 +562,7 @@ fn readings_in(code: &str) -> Vec<usize> {
 fn each_shape_of_reading_git_words_is_seen() {
     let code = r#"fn site() {
     if stderr.contains("commondir") {}
-    Err(VcsError::CommandFailed { stderr, .. }) if stderr.trim().is_empty() => {}
+    Err(VcsError::Failed { detail: stderr, ran: true, .. }) if stderr.trim().is_empty() => {}
     if output.stdout.is_empty() && output.stderr.is_empty() {}
     let text = String::from_utf8_lossy(&output.stderr).into_owned();
     if text.lines().any(|l| l.starts_with("error:")) {}
@@ -575,7 +580,9 @@ fn is_revision_not_found(message: &str) -> bool {
 fn carrying_or_showing_git_words_is_not_a_reading() {
     let code = r#"fn site() {
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    return Err(VcsError::CommandFailed { args, repo, stderr });
+    return Err(VcsError::command_failed(args, repo, stderr));
+    let err = VcsError::command_failed(args, repo, stderr);
+    if err.kind() == kind {}
     command.stderr(Stdio::piped());
     let shown = format!("{stderr}\n{} has been empty", path.display());
     let cause = stderr.trim().lines().next().map_or("fetch failed", str::trim_end);
@@ -583,7 +590,7 @@ fn carrying_or_showing_git_words_is_not_a_reading() {
     Err(failed(&args, repo, stderr))
 }
 fn failed(args: &[&str], repo: &Path, stderr: String) -> VcsError {
-    VcsError::CommandFailed { args, repo, stderr }
+    VcsError::command_failed(args, repo, stderr)
 }
 "#;
     assert_eq!(readings_in(code), Vec::<usize>::new());

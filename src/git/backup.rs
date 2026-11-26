@@ -84,11 +84,11 @@ pub(super) fn backup_ref(name: &BackupName) -> String {
 }
 
 fn failed(args: &[&str], repo: &Path, stderr: String) -> VcsError {
-    VcsError::CommandFailed {
-        args: args.iter().map(|a| (*a).to_owned()).collect(),
-        repo: repo.to_path_buf(),
+    VcsError::command_failed(
+        args.iter().map(|a| (*a).to_owned()).collect(),
+        repo.to_path_buf(),
         stderr,
-    }
+    )
 }
 
 impl GitVcs {
@@ -99,7 +99,7 @@ impl GitVcs {
         let spec = format!("{refname}^{{commit}}");
         match Self::run_trimmed(["rev-parse", "--verify", "--quiet", &spec], repo) {
             Ok(out) => Ok(ResolvedRevisionId::from_rev_parse_output(&out)),
-            Err(VcsError::CommandFailed { .. }) => Ok(None),
+            Err(VcsError::Failed { ran: true, .. }) => Ok(None),
             Err(e) => Err(e),
         }
     }

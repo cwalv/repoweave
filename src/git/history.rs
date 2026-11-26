@@ -426,14 +426,16 @@ impl GitHistory {
                 0 => {}
                 1 => return Ok(commits.into_iter().next().cloned()),
                 _ => {
-                    return Err(VcsError::AmbiguousRevision {
-                        repo: dir.to_path_buf(),
-                        spelled: spelled.clone(),
-                        meanings: meanings
-                            .into_iter()
-                            .map(|(name, commit)| format!("{name} ({})", commit.short()))
-                            .collect(),
-                    })
+                    return Err(VcsError::refused(
+                        dir,
+                        crate::vcs::Why::Ambiguous {
+                            spelled: spelled.clone(),
+                            meanings: meanings
+                                .into_iter()
+                                .map(|(spelling, commit)| crate::vcs::Meaning { spelling, commit })
+                                .collect(),
+                        },
+                    ))
                 }
             }
         }
@@ -611,25 +613,18 @@ fn output_in(dir: &Path, args: &[&str], input: &[u8]) -> Result<Output, VcsError
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = command.spawn().map_err(|e| VcsError::Io {
-        ctx: format!("failed to spawn git {args:?}"),
-        source: e,
-    })?;
+    let mut child = command
+        .spawn()
+        .map_err(|e| VcsError::io(format!("failed to spawn git {args:?}"), e))?;
     let mut stdin = child.stdin.take().expect("stdin was piped");
     let (written, output) = std::thread::scope(|s| {
         let writer = s.spawn(move || stdin.write_all(input));
         let output = child.wait_with_output();
         (writer.join().expect("stdin writer panicked"), output)
     });
-    let output = output.map_err(|e| VcsError::Io {
-        ctx: format!("failed to read git {args:?}"),
-        source: e,
-    })?;
+    let output = output.map_err(|e| VcsError::io(format!("failed to read git {args:?}"), e))?;
     if output.status.success() {
-        written.map_err(|e| VcsError::Io {
-            ctx: format!("failed to feed git {args:?}"),
-            source: e,
-        })?;
+        written.map_err(|e| VcsError::io(format!("failed to feed git {args:?}"), e))?;
     }
     Ok(output)
 }
@@ -833,14 +828,21 @@ mod tests {
             checkout.resolve(&Spelled::in_lock("same")).unwrap(),
             Some(second.clone())
         );
-        match checkout.resolve(&Spelled::in_lock("v1")) {
-            Err(VcsError::AmbiguousRevision {
-                spelled, meanings, ..
-            }) => {
+        let refused = checkout.resolve(&Spelled::in_lock("v1"));
+        let said = refused.as_ref().map_err(ToString::to_string).err();
+        match refused.as_ref().map_err(VcsError::why) {
+            Err(Some(crate::vcs::Why::Ambiguous { spelled, meanings })) => {
                 assert_eq!(spelled.by(), SpelledBy::Lock);
                 assert_eq!(meanings.len(), 2, "{meanings:?}");
-                assert!(meanings.iter().any(|m| m.starts_with("refs/tags/v1")));
-                assert!(meanings.iter().any(|m| m.starts_with("refs/heads/v1")));
+                let said = said.unwrap();
+                assert!(
+                    said.contains(&format!("refs/tags/v1 ({})", first.short())),
+                    "{said}"
+                );
+                assert!(
+                    said.contains(&format!("refs/heads/v1 ({})", second.short())),
+                    "{said}"
+                );
             }
             other => panic!("{other:?}"),
         }

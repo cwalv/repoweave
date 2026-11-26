@@ -286,7 +286,7 @@ fn judging(
     };
     let push_branch = push_branch_tip(vcs, dir);
     let heads = format!(
-        "HEAD {} and the pin {}",
+        "the checkout's commit {} and the pin {}",
         head.id().short(),
         pin.id().short()
     );
@@ -303,14 +303,14 @@ fn judging(
     let judged = match standing {
         Standing::At => return None,
         Standing::Behind { by } => judging(State::PinBehind).subject(format!(
-            "HEAD {} is {} behind the pin {}",
+            "the checkout's commit {} is {} behind the pin {}",
             head.id().short(),
             commits_text(*by),
             pin.id().short()
         )),
         Standing::Diverged => {
             let mut judging = judging(State::PinDiverged).subject(format!(
-                "neither HEAD nor the pin is an ancestor of the other: {heads}"
+                "neither the checkout's commit nor the pin is an ancestor of the other: {heads}"
             ));
             let mut only = vec![ChoiceId::C25];
             judging = judging.bind("<rev>", head.id().as_str());
@@ -333,7 +333,7 @@ fn judging(
         }
         Standing::Ahead(beyond) => {
             let mut judging = judging(State::PinAhead).subject(format!(
-                "HEAD {} is {} beyond the pin {}",
+                "the checkout's commit {} is {} beyond the pin {}",
                 head.id().short(),
                 commits_text(beyond.count),
                 pin.id().short()
@@ -350,7 +350,7 @@ fn judging(
         Standing::Unpinned(beyond) => {
             let mut judging = judging(State::PinUnpinned)
                 .subject(format!(
-                    "HEAD {} is {} beyond the pin {}",
+                    "the checkout's commit {} is {} beyond the pin {}",
                     head.id().short(),
                     commits_text(beyond.count),
                     pin.id().short()

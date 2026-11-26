@@ -1262,7 +1262,10 @@ fn a_merge_as_refs_in_a_checkout_reads_attributes_from_the_kept_commit_not_its_f
 fn reading_the_setup_outside_a_repo_is_an_error_not_an_absence() {
     let dir = common::tempdir().unwrap();
     match git_vcs().lock_driver_setup(dir.path()) {
-        Err(VcsError::NotARepo(p)) => assert_eq!(p, dir.path()),
+        Err(VcsError::Open {
+            repo: p,
+            failure: repoweave::vcs::OpenFailure::NotACheckout,
+        }) => assert_eq!(p, dir.path()),
         other => panic!("expected NotARepo, got {other:?}"),
     }
 }
@@ -1873,7 +1876,7 @@ fn rebase_continue_on_clean_repo_returns_error_not_silent_noop() {
     // generic "wrong state" class, consistent with `rebase`'s own fall-through
     // when the underlying command failed for a reason not further classified.
     assert!(
-        matches!(err, VcsError::CommandFailed { .. }),
+        matches!(err, VcsError::Failed { ran: true, .. }),
         "expected CommandFailed, got {err:?}"
     );
 
@@ -2153,7 +2156,7 @@ fn discard_captured_change_never_discards_what_was_not_captured() {
 }
 
 // ============================================================================
-// prune_stale_worktree_registration
+// prune_stale_checkout_registration
 // ============================================================================
 
 /// A store at `<tmp>/store` with a worktree registered at `<tmp>/wt`.
@@ -2186,7 +2189,7 @@ fn prune_drops_the_registration_of_a_removed_worktree() {
     fs::remove_dir_all(&worktree).unwrap();
 
     let outcome = git_vcs()
-        .prune_stale_worktree_registration(&store, &worktree)
+        .prune_stale_checkout_registration(&store, &worktree)
         .unwrap();
 
     assert_eq!(outcome, RegistrationPrune::Pruned);
@@ -2201,7 +2204,7 @@ fn prune_keeps_a_locked_registration() {
     fs::remove_dir_all(&worktree).unwrap();
 
     let outcome = git_vcs()
-        .prune_stale_worktree_registration(&store, &worktree)
+        .prune_stale_checkout_registration(&store, &worktree)
         .unwrap();
 
     assert_eq!(outcome, RegistrationPrune::Locked);
@@ -2219,7 +2222,7 @@ fn prune_keeps_a_registration_whose_directory_stands() {
     );
 
     let outcome = git_vcs()
-        .prune_stale_worktree_registration(&store, &worktree)
+        .prune_stale_checkout_registration(&store, &worktree)
         .unwrap();
 
     assert_eq!(outcome, RegistrationPrune::DirectoryPresent);
@@ -2233,7 +2236,7 @@ fn prune_of_an_unregistered_path_changes_nothing() {
     fs::remove_dir_all(&worktree).unwrap();
 
     let outcome = git_vcs()
-        .prune_stale_worktree_registration(&store, &tmp.path().join("elsewhere"))
+        .prune_stale_checkout_registration(&store, &tmp.path().join("elsewhere"))
         .unwrap();
 
     assert_eq!(outcome, RegistrationPrune::NotRegistered);
@@ -2518,11 +2521,11 @@ fn edits_dirty_for_an_untracked_file_prints_choices_that_clear_it() {
 /// type, never as a debug-formatted argument list.
 #[test]
 fn a_failed_command_reads_as_the_line_that_ran() {
-    let err = VcsError::CommandFailed {
-        args: vec!["rebase".to_owned(), "--onto".to_owned(), "a b".to_owned()],
-        repo: PathBuf::from("/w/lib"),
-        stderr: "error: cannot rebase\n".to_owned(),
-    };
+    let err = VcsError::command_failed(
+        vec!["rebase".to_owned(), "--onto".to_owned(), "a b".to_owned()],
+        PathBuf::from("/w/lib"),
+        "error: cannot rebase\n".to_owned(),
+    );
     assert_eq!(
         err.to_string(),
         "VCS action (git: `git -C /w/lib rebase --onto 'a b'`) failed: error: cannot rebase"

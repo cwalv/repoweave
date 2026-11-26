@@ -61,10 +61,7 @@ pub(crate) fn members_manifest(project_dir: &std::path::Path) -> anyhow::Result<
         .open_store(project_dir)?
         .history()
         .text(head.id(), Manifest::FILE_NAME)?
-        .ok_or_else(|| crate::vcs::VcsError::RevisionNotFound {
-            repo: project_dir.to_path_buf(),
-            rev: format!("{}:{}", head.id(), Manifest::FILE_NAME),
-        })?;
+        .ok_or_else(|| crate::refusal::file_not_at(project_dir, head.id(), Manifest::FILE_NAME))?;
     Manifest::from_toml_str(&text)
 }
 

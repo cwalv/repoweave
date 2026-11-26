@@ -292,19 +292,19 @@ impl crate::vcs::StoreOps for FakeStore {
         let mut branches = self.state.branches.lock().unwrap();
         let expected = subject.tip.id();
         match branches.get(&key) {
-            Some(tip) if tip.id() != expected => Err(VcsError::CommandFailed {
-                args: vec![
+            Some(tip) if tip.id() != expected => Err(VcsError::command_failed(
+                vec![
                     "delete".to_owned(),
                     format!("refs/heads/{}", subject.branch),
                     expected.to_string(),
                 ],
-                repo: proof.store().to_path_buf(),
-                stderr: format!(
+                proof.store().to_path_buf(),
+                format!(
                     "cannot lock ref 'refs/heads/{}': is at {} but expected {expected}",
                     subject.branch,
                     tip.id()
                 ),
-            }),
+            )),
             _ => {
                 branches.remove(&key);
                 Ok(crate::vcs::Effect::Branch {
@@ -486,7 +486,7 @@ impl Vcs for FakeVcs {
     /// in a map keyed by the path a caller hands it, not in a store two paths
     /// could share, which is what keeps a branch keyed to the path under test.
     fn open(&self, dir: &Path) -> Result<crate::vcs::Checkout, VcsError> {
-        Err(VcsError::NotARepo(dir.to_path_buf()))
+        Err(VcsError::not_a_checkout(dir.to_path_buf()))
     }
 
     /// Every path is a store, holding the branches put under it; its history
@@ -603,6 +603,10 @@ impl Vcs for FakeVcs {
 
     fn conflict_resolution_hint(&self, _op: ConflictOp) -> String {
         unsupported("conflict_resolution_hint")
+    }
+
+    fn advice(&self, _action: &crate::vcs::Action) -> Option<crate::vcs::Spelling> {
+        None
     }
 
     fn hint(&self, _action: VcsAction) -> &'static str {
@@ -1034,12 +1038,12 @@ impl Vcs for FakeVcs {
         unsupported("record_project_url_remote")
     }
 
-    fn prune_stale_worktree_registration(
+    fn prune_stale_checkout_registration(
         &self,
         _repo: &Path,
         _worktree: &Path,
     ) -> Result<RegistrationPrune, VcsError> {
-        unsupported("prune_stale_worktree_registration")
+        unsupported("prune_stale_checkout_registration")
     }
 
     fn release_registration_hold(&self, _repo: &Path, _worktree: &Path) -> Result<(), VcsError> {
@@ -1277,7 +1281,10 @@ mod tests {
     fn a_scripted_failure_is_returned_once_and_not_again() {
         let fake = FakeVcs::new();
         let store = Path::new("/store");
-        fake.fail_next(VcsCall::ReadStore, VcsError::NotARepo(store.to_path_buf()));
+        fake.fail_next(
+            VcsCall::ReadStore,
+            VcsError::not_a_checkout(store.to_path_buf()),
+        );
 
         assert!(fake.store_view(store).is_err());
         assert!(fake.store_view(store).is_ok());
@@ -1289,7 +1296,7 @@ mod tests {
         let fake = FakeVcs::new();
         fake.fail_next(
             VcsCall::DeleteBranch,
-            VcsError::NotARepo(PathBuf::from("/store")),
+            VcsError::not_a_checkout(PathBuf::from("/store")),
         );
     }
 
@@ -1419,7 +1426,7 @@ mod tests {
         let fake = FakeVcs::answering_population();
         fake.fail_next(
             VcsCall::MaterializeUnpopulatedWorktreeOnRef,
-            VcsError::NotARepo(PathBuf::from("/store")),
+            VcsError::not_a_checkout(PathBuf::from("/store")),
         );
 
         let created = fake

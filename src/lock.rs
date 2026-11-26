@@ -165,7 +165,7 @@ pub fn generate_lock(
         if let Some(d) = detached {
             let short = d.at().id().short();
             eprintln!(
-                "warning: pinning detached HEAD {short} in {repo_path}: \
+                "warning: pinning {short}, a checkout on no branch, in {repo_path}: \
                  no branch names this commit; a later fetch materializes it attached to \
                  a branch at this pin, never detached. \
                  Create/checkout a branch if this is unintended."
@@ -717,7 +717,12 @@ fn judge_member(
                     Relation::Ahead(_) => None,
                     relation @ (Relation::Behind(_)
                     | Relation::Diverged { .. }
-                    | Relation::Unrelated) => Some(backwards_subject("HEAD", &head, pin, relation)),
+                    | Relation::Unrelated) => Some(backwards_subject(
+                        "the checkout's commit",
+                        &head,
+                        pin,
+                        relation,
+                    )),
                 },
                 _ => Some(format!(
                     "the pin {} is in no ref here",
@@ -735,7 +740,7 @@ fn judge_member(
                     let repin =
                         crate::member_pin::pin_refusals(aligner, &member, &candidate, aligns)?
                             .is_empty()
-                            .then_some("HEAD");
+                            .then_some(head.id().as_str());
                     refusals.add(backwards_line(path, dir, subject, repin).judge(vcs.as_ref()));
                     return Ok(Judgment::kept(lines));
                 }

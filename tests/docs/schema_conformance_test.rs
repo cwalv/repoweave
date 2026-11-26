@@ -1411,24 +1411,14 @@ fn status_corpus() -> Vec<(&'static str, Value)> {
 fn every_vcs_error() -> Vec<VcsErrorOutput> {
     let repo = wire(ABS);
     let mut errors = vec![
-        VcsErrorOutput::NotARepo { path: repo.clone() },
+        VcsErrorOutput::NotACheckout { path: repo.clone() },
         VcsErrorOutput::CheckoutUnreadable {
             repo: repo.clone(),
             detail: "unreadable".to_owned(),
         },
-        VcsErrorOutput::CheckoutReplaced { repo: repo.clone() },
-        VcsErrorOutput::RevisionNotFound {
-            repo: repo.clone(),
-            rev: sha('a'),
-        },
         VcsErrorOutput::NotInStore {
             repo: repo.clone(),
             id: sha('a'),
-        },
-        VcsErrorOutput::AmbiguousRevision {
-            repo: repo.clone(),
-            rev: "v1".to_owned(),
-            meanings: vec!["refs/tags/v1".to_owned(), "refs/heads/v1".to_owned()],
         },
         VcsErrorOutput::RebaseConflict {
             repo: repo.clone(),
@@ -1476,14 +1466,9 @@ fn every_vcs_error() -> Vec<VcsErrorOutput> {
             repo: repo.clone(),
             why: "it moved since it was read".to_owned(),
         },
-        VcsErrorOutput::Io {
-            ctx: "read HEAD".to_owned(),
-            message: "permission denied".to_owned(),
-        },
-        VcsErrorOutput::CommandFailed {
-            args: vec!["rev-parse".to_owned(), "HEAD".to_owned()],
-            repo: repo.clone(),
-            stderr: "fatal".to_owned(),
+        VcsErrorOutput::Failed {
+            what: "read HEAD".to_owned(),
+            detail: "permission denied".to_owned(),
         },
     ];
     errors.extend(
@@ -1499,12 +1484,9 @@ fn every_vcs_error() -> Vec<VcsErrorOutput> {
 /// compiling until whoever added it also adds a sample above.
 fn vcs_error_tag(e: &VcsErrorOutput) -> &'static str {
     match e {
-        VcsErrorOutput::NotARepo { .. } => "not-a-repo",
+        VcsErrorOutput::NotACheckout { .. } => "not-a-checkout",
         VcsErrorOutput::CheckoutUnreadable { .. } => "checkout-unreadable",
-        VcsErrorOutput::CheckoutReplaced { .. } => "checkout-replaced",
-        VcsErrorOutput::RevisionNotFound { .. } => "revision-not-found",
         VcsErrorOutput::NotInStore { .. } => "not-in-store",
-        VcsErrorOutput::AmbiguousRevision { .. } => "ambiguous-revision",
         VcsErrorOutput::RebaseConflict { .. } => "rebase-conflict",
         VcsErrorOutput::StaleRefWitness { .. } => "stale-ref-witness",
         VcsErrorOutput::MidOperation { .. } => "mid-operation",
@@ -1514,8 +1496,7 @@ fn vcs_error_tag(e: &VcsErrorOutput) -> &'static str {
         VcsErrorOutput::BranchRewritten { .. } => "branch-rewritten",
         VcsErrorOutput::MoveTakenInPart { .. } => "move-taken-in-part",
         VcsErrorOutput::Refused { .. } => "refused",
-        VcsErrorOutput::Io { .. } => "io",
-        VcsErrorOutput::CommandFailed { .. } => "command-failed",
+        VcsErrorOutput::Failed { .. } => "vcs-failed",
     }
 }
 

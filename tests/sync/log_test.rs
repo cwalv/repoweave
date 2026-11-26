@@ -330,7 +330,10 @@ fn diff_anchors_at_the_merge_base_so_a_moved_pin_shows_no_reversals() {
     let text = stdout(&w.rwv(&["log", "--against", "main", "--diff"]));
     assert!(text.starts_with("diff against main\n"), "{text}");
     assert!(
-        section(&text, LIB).contains(&format!("(diff range: {}..HEAD)", &f.fork[..12])),
+        section(&text, LIB).contains(&format!(
+            "(diff from {} to the checkout's commit)",
+            &f.fork[..12]
+        )),
         "{text}"
     );
 }

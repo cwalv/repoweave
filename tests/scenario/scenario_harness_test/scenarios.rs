@@ -2750,7 +2750,7 @@ pub fn worktree_add_force_on_weave_branch() -> Scenario {
             .expect(Exit::Succeeds),
             Step::rwv_printed(&ww("wt"), "rwv update").expect(Exit::Succeeds),
             Step::rwv(&ww("wt"), &["land", "--retire"])
-                .expect(Exit::refuses(Repo::App, State::CheckoutInRawWorktree))
+                .expect(Exit::refuses(Repo::App, State::CheckoutInRawLinkedCheckout))
                 .claim(Claim::OutputContains("worktree remove")),
             Step::rwv_printed(&ww("wt"), "git -C").expect(Exit::Succeeds),
             Step::rwv(&ww("wt"), &["land", "--continue"])
@@ -9386,7 +9386,7 @@ pub fn landing_writes_no_relock_of_its_own(how: ProjectLands) -> Scenario {
         Step::rwv(&ww("w"), land)
             .expect(Exit::Succeeds)
             .claim(Claim::OutputContains(
-                "lock behind HEAD by 1 commit — the landing records",
+                "lock behind the checkout by 1 commit — the landing records",
             ))
             .claim(Claim::PinContains {
                 site: main_lock(),
@@ -9620,7 +9620,7 @@ pub fn a_landing_records_new_work_over_a_pin_put_back(resumed: bool) -> Scenario
         landed
             .expect(Exit::Succeeds)
             .claim(Claim::OutputContains(
-                "lock behind HEAD by 2 commits — the landing records",
+                "lock behind the checkout by 2 commits — the landing records",
             ))
             .claim(Claim::OutputContains("in place of the pin"))
             .claim(Claim::ReportedPinsLanded {
@@ -11677,7 +11677,7 @@ pub fn main_diverged_conflicting_held() -> Scenario {
         .clone()
         .claim(Claim::OutputInOrder(&[
             "`dev` holds each commit of 'main' its upstream lacks",
-            "take theirs; yours is kept in a backup; `dev` already holds each commit only yours \
+            "take the incoming; yours is kept in a backup; `dev` already holds each commit only yours \
              has",
             "rwv update --remote --reset-to-upstream local/remotes/lib:main",
         ]))
@@ -11723,11 +11723,11 @@ pub fn main_diverged_conflicting_copied() -> Scenario {
             "pins",
             "which after the reset only a backup holds; copied and reset, the tip's pin carries \
              a recorded copy of it",
-            "copy these commits onto `dev`, then take theirs",
+            "copy these commits onto `dev`, then take the incoming",
             "cherry-pick -x",
             "rwv lock --commit",
             "rwv update --remote --reset-to-upstream local/remotes/lib:main",
-            "publish this commit under a branch name you choose, then take theirs",
+            "publish this commit under a branch name you choose, then take the incoming",
             "push origin",
             "rwv update --remote --reset-to-upstream local/remotes/lib:main",
         ]))
@@ -14206,7 +14206,7 @@ pub fn land_refuses_a_receiving_branch_diverged_from_its_upstream() -> Scenario 
 /// A moved member's receiving branch is checked out in a third workspace, a
 /// workweave of the same project: the landing fast-forwards it in place
 /// there, and the target's own checkout, detached, follows the new pin.
-/// Checked out in a raw worktree, which belongs to no workspace, the landing
+/// Checked out in a raw linked checkout, which belongs to no workspace, the landing
 /// refuses it before anything moves.
 pub fn land_into_a_receiving_branch_checked_out_in_a_third_workspace() -> Scenario {
     scenario(
@@ -14222,7 +14222,7 @@ pub fn land_into_a_receiving_branch_checked_out_in_a_third_workspace() -> Scenar
                 &["worktree", "add", "-q", "../lib-raw", "main"],
             ),
             Step::rwv(&ww("w"), &["land"])
-                .expect(Exit::refuses(Repo::Lib, State::CheckoutInRawWorktree))
+                .expect(Exit::refuses(Repo::Lib, State::CheckoutInRawLinkedCheckout))
                 .claim(Claim::LocalStateUnchanged(a()))
                 .claim(Claim::LocalStateUnchanged(ww("w"))),
             Step::git(&a(), Repo::Lib, &["worktree", "remove", "../lib-raw"]),
@@ -22486,6 +22486,7 @@ pub fn check_a_text_merge(how: TextMerge) -> Scenario {
             .claim(Claim::OutputContains("rwv.toml is still in conflict"))
             .claim(Claim::OutputContains(differs))
             .claim(Claim::OutputContains("--keep text-merge"))
+            .claim(Claim::OutputLacks("then run `rwv"))
             .claim(Claim::OutputLacks("wrote"))
     };
     let fixed = |at: &Place| {
@@ -26273,7 +26274,7 @@ fn abort_keeps_another_seats_commit(
 
 /// A `linear` sync stopped at the check of its replayed project tip, whose
 /// `rwv.toml` names a member `main` added back that the stop has yet to
-/// place: `rwv doctor` there reports no missing worktree and its `--fix`
+/// place: `rwv doctor` there reports no missing checkout and its `--fix`
 /// makes none; the operation's continue places it.
 pub fn doctor_at_a_stop_offers_no_fix_for_a_member_the_operation_places() -> Scenario {
     let at = ww("w");
@@ -29871,7 +29872,10 @@ pub fn a_fix_is_not_carried_off_the_replayed_tip(
             &["checkout", "-q", "-b", "side"],
             "the branch the replay wrote",
         ),
-        OffTheReplayedTip::Detached => (&["checkout", "-q", "--detach"], "HEAD is detached"),
+        OffTheReplayedTip::Detached => (
+            &["checkout", "-q", "--detach"],
+            "the checkout is on no branch",
+        ),
     };
     steps.extend([
         Step::git(&ww("w"), Repo::Proj, args),

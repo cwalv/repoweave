@@ -58,18 +58,15 @@ fn is_ancestor(dir: &Path, a: &CommitId, b: &CommitId) -> Result<bool, VcsError>
         .args(["merge-base", "--is-ancestor", a.as_str(), b.as_str()])
         .current_dir(dir)
         .output()
-        .map_err(|e| VcsError::Io {
-            ctx: "failed to spawn git merge-base".to_owned(),
-            source: e,
-        })?;
+        .map_err(|e| VcsError::io("failed to spawn git merge-base".to_owned(), e))?;
     match out.status.code() {
         Some(0) => Ok(true),
         Some(1) => Ok(false),
-        _ => Err(VcsError::CommandFailed {
-            args: vec!["merge-base".into(), "--is-ancestor".into()],
-            repo: dir.to_path_buf(),
-            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
-        }),
+        _ => Err(VcsError::command_failed(
+            vec!["merge-base".into(), "--is-ancestor".into()],
+            dir.to_path_buf(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )),
     }
 }
 
@@ -790,11 +787,11 @@ fn bring_up_steps(
             };
             bracket.withdraw()?;
             if why == Why::Moved && holding(Holds::LeftTip).len() == files.len() {
-                return Err(VcsError::CommandFailed {
-                    args: vec!["read-tree".to_owned(), "-m".to_owned(), "-u".to_owned()],
-                    repo: dir.clone(),
-                    stderr: vcs_said,
-                });
+                return Err(VcsError::command_failed(
+                    vec!["read-tree".to_owned(), "-m".to_owned(), "-u".to_owned()],
+                    dir.clone(),
+                    vcs_said,
+                ));
             }
             return Err(refused(&dir, why, None));
         }
@@ -1302,10 +1299,8 @@ pub(super) fn commit(
         ["rev-parse", "--path-format=absolute", "--git-path", "index"],
         dir,
     )?;
-    super::scratch::copy_index(Path::new(&real), Path::new(&index)).map_err(|e| VcsError::Io {
-        ctx: format!("failed to copy the index {real}"),
-        source: e,
-    })?;
+    super::scratch::copy_index(Path::new(&real), Path::new(&index))
+        .map_err(|e| VcsError::io(format!("failed to copy the index {real}"), e))?;
     let in_index =
         |args: &[&str]| GitVcs::run_bytes_in(args, dir, &[], &[("GIT_INDEX_FILE", index.as_str())]);
     let paths: Vec<String> = match &what {
@@ -2016,9 +2011,11 @@ fn checkout_record(dir: &Path, id: crate::vcs::RecordId) -> Result<Option<OpReco
         }
         super::checkout_record::RecordBody::RestoredBackup { .. } => None,
         super::checkout_record::RecordBody::Carry { at, carries, .. } => Some(Outcome::Brought {
-            stands_on: CommitId::parse(at).map_err(|_| VcsError::Unreadable {
-                repo: dir.to_path_buf(),
-                detail: format!("the carry's record names {at}, not a commit"),
+            stands_on: CommitId::parse(at).map_err(|_| {
+                VcsError::unreadable(
+                    dir.to_path_buf(),
+                    format!("the carry's record names {at}, not a commit"),
+                )
             })?,
             wrote: Vec::new(),
             edits: EditsOutcome::Carried {
@@ -2053,9 +2050,8 @@ pub(super) fn record(store: &Path, key: &RecordKey) -> Result<Option<OpRecord>, 
     let Ok(text) = GitVcs::run(["cat-file", "blob", &format!("{name}:outcome")], store) else {
         return Ok(None);
     };
-    let stored: StoredOutcome = serde_json::from_str(&text).map_err(|e| VcsError::Unreadable {
-        repo: store.to_path_buf(),
-        detail: format!("{name} does not read: {e:#}"),
+    let stored: StoredOutcome = serde_json::from_str(&text).map_err(|e| {
+        VcsError::unreadable(store.to_path_buf(), format!("{name} does not read: {e:#}"))
     })?;
     let done = match stored {
         StoredOutcome::Brought {
@@ -2164,10 +2160,10 @@ fn recover_carry(
         },
         write::Finished::Moved => return Err(refusal(dir, Why::Moved, &read()?)),
         write::Finished::NotInStore => {
-            return Err(VcsError::Unreadable {
-                repo: dir.to_path_buf(),
-                detail: "the carry's backup or plan is not in the store".into(),
-            })
+            return Err(VcsError::unreadable(
+                dir.to_path_buf(),
+                "the carry's backup or plan is not in the store",
+            ))
         }
     })
 }
@@ -2331,9 +2327,8 @@ fn brought(
 fn seam_hold(stop: write::Stop) -> Result<Hold, VcsError> {
     Ok(match stop {
         write::Stop::ConflictsBeforeMovingOn { to } => Hold::ConflictsBeforeMovingOn {
-            to: CommitId::parse(&to).map_err(|_| VcsError::Unreadable {
-                repo: PathBuf::new(),
-                detail: format!("{to} is not a commit id"),
+            to: CommitId::parse(&to).map_err(|_| {
+                VcsError::unreadable(PathBuf::new(), format!("{to} is not a commit id"))
             })?,
         },
         write::Stop::BranchGone => Hold::BranchGone,

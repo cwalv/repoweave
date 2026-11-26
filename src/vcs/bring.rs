@@ -3,7 +3,7 @@
 
 use super::{
     BackupName, BackupWitness, BusyBy, CheckoutView, CommitId, Effect, FoundBranch, Hold,
-    RawRefName, RecordKey, StoreView, Unknown,
+    RawRefName, RecordKey, Spelled, StoreView, Unknown,
 };
 use crate::alignment::Departure;
 use std::path::PathBuf;
@@ -251,6 +251,19 @@ pub enum Why {
     },
     Replaced,
     Unsupported,
+    /// The spelling names different commits by different meanings.
+    Ambiguous {
+        spelled: Spelled,
+        meanings: Vec<Meaning>,
+    },
+}
+
+/// One thing a spelling can mean: a name the VCS spells in full, and the
+/// commit it names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Meaning {
+    pub spelling: String,
+    pub commit: CommitId,
 }
 
 impl std::fmt::Display for Why {
@@ -291,6 +304,17 @@ impl std::fmt::Display for Why {
             ),
             Self::Replaced => f.write_str("the checkout was replaced"),
             Self::Unsupported => f.write_str("the VCS has no such move"),
+            Self::Ambiguous { spelled, meanings } => write!(
+                f,
+                "{} revision '{spelled}' names more than one commit: {}; spell the one you mean \
+                 in full",
+                spelled.by(),
+                meanings
+                    .iter()
+                    .map(|m| format!("{} ({})", m.spelling, m.commit.short()))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
         }
     }
 }

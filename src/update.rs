@@ -687,7 +687,7 @@ fn materialize_workweave_members(
             Ok(born) => {
                 created = true;
                 let line = format!(
-                    "rwv {verb}: gave this workweave its worktree for {repo_path}: {}{}",
+                    "rwv {verb}: gave this workweave its checkout of {repo_path}: {}{}",
                     born.summary(),
                     crate::share::files_note(born.files),
                 );
@@ -709,7 +709,7 @@ fn materialize_workweave_members(
     crate::refuse!(
         RefusalKind::PartialRunAborted,
         "update brought the pinned revisions into the canonical clones but could not \
-         create {} worktree(s) in this workweave:\n  {}",
+         create {} checkout(s) in this workweave:\n  {}",
         failures.len(),
         failures.join("\n  ")
     )
@@ -1423,15 +1423,12 @@ fn make_pin_local(
             }
         }
     }
-    let found = resolve_pin(vcs, store, pin).and_then(|found| {
-        found.ok_or_else(|| VcsError::RevisionNotFound {
-            repo: store.to_path_buf(),
-            rev: pin.to_string(),
-        })
-    });
+    let found = resolve_pin(vcs, store, pin)
+        .map_err(anyhow::Error::from)
+        .and_then(|found| found.ok_or_else(|| crate::refusal::revision_not_found(store, pin)));
     match found {
         Ok(_) => reached,
-        Err(e) => MemberStep::Failed(anyhow::Error::from(e).context(format!(
+        Err(e) => MemberStep::Failed(e.context(format!(
             "{}: {pin} is not on {url_remote} either",
             repo_path.as_str(),
         ))),

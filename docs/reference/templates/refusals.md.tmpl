@@ -914,6 +914,26 @@ operation than the one that stopped.
 message names both sides — or `rwv abort` if the record is the thing that is
 wrong.
 
+### `revision-not-found`
+
+**Condition.** A revision as it was spelled — on the command line, or in a
+manifest or a lock — names no commit in the repository, or a commit rwv reads
+a file from holds no such file. The message names the spelling, or the commit
+and the file.
+
+**Why.** rwv acts on a commit only when a spelling names one; it does not
+guess another. Most often the lock pins a revision the local clone has never
+fetched, or one rewritten upstream after the lock was written.
+
+**Exits.** Fetch the revision into the clone first, with
+`rwv fetch --repo <repo>`: an unfetched-but-existing revision is the common
+case. If it still names nothing, it is gone rather than absent, and the lock
+has to move: `rwv member pin <repo> <rev>` pins a reachable revision, and
+`rwv lock --repo <repo>` records the working tip.
+
+**Where this sits.** [Lock as derived](../explanation/joints/lock-as-derived.md)
+covers why the lock is recorded afresh rather than repaired.
+
 ### `savepoint-unfiled`
 
 **Condition.** An operation that moves repos (`rwv land`, `rwv sync`, `rwv pull`,

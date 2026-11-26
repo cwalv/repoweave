@@ -2161,7 +2161,7 @@ Schema:
             "kind": {
               "type": "string",
               "enum": [
-                "not-a-repo"
+                "not-a-checkout"
               ]
             },
             "path": {
@@ -2194,46 +2194,6 @@ Schema:
         {
           "type": "object",
           "required": [
-            "kind",
-            "repo"
-          ],
-          "properties": {
-            "kind": {
-              "type": "string",
-              "enum": [
-                "checkout-replaced"
-              ]
-            },
-            "repo": {
-              "$ref": "#/definitions/WirePath"
-            }
-          }
-        },
-        {
-          "type": "object",
-          "required": [
-            "kind",
-            "repo",
-            "rev"
-          ],
-          "properties": {
-            "kind": {
-              "type": "string",
-              "enum": [
-                "revision-not-found"
-              ]
-            },
-            "repo": {
-              "$ref": "#/definitions/WirePath"
-            },
-            "rev": {
-              "type": "string"
-            }
-          }
-        },
-        {
-          "type": "object",
-          "required": [
             "id",
             "kind",
             "repo"
@@ -2250,35 +2210,6 @@ Schema:
             },
             "repo": {
               "$ref": "#/definitions/WirePath"
-            }
-          }
-        },
-        {
-          "type": "object",
-          "required": [
-            "kind",
-            "meanings",
-            "repo",
-            "rev"
-          ],
-          "properties": {
-            "kind": {
-              "type": "string",
-              "enum": [
-                "ambiguous-revision"
-              ]
-            },
-            "meanings": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            },
-            "repo": {
-              "$ref": "#/definitions/WirePath"
-            },
-            "rev": {
-              "type": "string"
             }
           }
         },
@@ -2497,51 +2428,21 @@ Schema:
         {
           "type": "object",
           "required": [
-            "ctx",
+            "detail",
             "kind",
-            "message"
+            "what"
           ],
           "properties": {
-            "ctx": {
+            "detail": {
               "type": "string"
             },
             "kind": {
               "type": "string",
               "enum": [
-                "io"
+                "vcs-failed"
               ]
             },
-            "message": {
-              "description": "Display form of the underlying `io::Error`. The native source is dropped at the wire boundary since `io::Error` does not serialize. Named `message` (not `error`) to make clear this is free-form display text, not a typed discriminant that consumers can branch on.",
-              "type": "string"
-            }
-          }
-        },
-        {
-          "type": "object",
-          "required": [
-            "args",
-            "kind",
-            "repo",
-            "stderr"
-          ],
-          "properties": {
-            "args": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            },
-            "kind": {
-              "type": "string",
-              "enum": [
-                "command-failed"
-              ]
-            },
-            "repo": {
-              "$ref": "#/definitions/WirePath"
-            },
-            "stderr": {
+            "what": {
               "type": "string"
             }
           }

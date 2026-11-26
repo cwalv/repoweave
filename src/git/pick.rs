@@ -48,10 +48,9 @@ impl GitVcs {
         for (key, value) in env {
             command.env(key, value);
         }
-        let output = command.output().map_err(|e| VcsError::Io {
-            ctx: format!("failed to spawn git {args:?}"),
-            source: e,
-        })?;
+        let output = command
+            .output()
+            .map_err(|e| VcsError::io(format!("failed to spawn git {args:?}"), e))?;
         if output.status.success() {
             return Ok(Copied::Commit(Self::head_commit(checkout)?));
         }
@@ -86,10 +85,7 @@ impl GitVcs {
             .args(&args)
             .current_dir(checkout)
             .output()
-            .map_err(|e| VcsError::Io {
-                ctx: format!("failed to spawn git {args:?}"),
-                source: e,
-            })?;
+            .map_err(|e| VcsError::io(format!("failed to spawn git {args:?}"), e))?;
         let unmerged = Self::unmerged(checkout)?;
         if !output.status.success() && unmerged.is_empty() {
             return Err(failed(
@@ -115,10 +111,7 @@ impl GitVcs {
             .args(args)
             .current_dir(checkout)
             .output()
-            .map_err(|e| VcsError::Io {
-                ctx: format!("failed to spawn git {args:?}"),
-                source: e,
-            })?;
+            .map_err(|e| VcsError::io(format!("failed to spawn git {args:?}"), e))?;
         if !output.status.success() {
             return Ok(None);
         }
@@ -149,10 +142,7 @@ impl GitVcs {
             .args(args)
             .current_dir(checkout)
             .output()
-            .map_err(|e| VcsError::Io {
-                ctx: format!("failed to spawn git {args:?}"),
-                source: e,
-            })?;
+            .map_err(|e| VcsError::io(format!("failed to spawn git {args:?}"), e))?;
         match output.status.code() {
             Some(0) => Ok(true),
             Some(1) => Ok(false),

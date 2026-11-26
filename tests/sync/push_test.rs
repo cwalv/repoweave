@@ -245,7 +245,7 @@ fn push_refuses_when_lock_disagrees_with_local_state() {
     // swap them and an operator resets the wrong side.
     assert!(
         stderr.contains(&format!(
-            "local/org/a: pin unpinned (HEAD {short_head} is 1 commit beyond the pin {short_lock})\n"
+            "local/org/a: pin unpinned (the checkout's commit {short_head} is 1 commit beyond the pin {short_lock})\n"
         )),
         "expected each label attached to its own 12-character id; got: {stderr}"
     );

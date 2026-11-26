@@ -767,13 +767,10 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
         .text(&source, Manifest::FILE_NAME);
     let source_text = source_manifest.as_ref().ok().cloned().flatten();
     let theirs = match source_manifest
-        .and_then(|text| {
-            text.ok_or_else(|| VcsError::RevisionNotFound {
-                repo: dir.to_path_buf(),
-                rev: format!("{source}:{}", Manifest::FILE_NAME),
-            })
-        })
         .map_err(anyhow::Error::from)
+        .and_then(|text| {
+            text.ok_or_else(|| crate::refusal::file_not_at(dir, &source, Manifest::FILE_NAME))
+        })
         .and_then(|text| Manifest::from_toml_str(&text))
     {
         Ok(theirs) => Some(theirs),

@@ -48,10 +48,10 @@ impl StoreId {
         match crate::liveness::directory_identity(dir) {
             Ok(Some((volume, index))) => Ok(Self::File { volume, index }),
             Ok(None) => Ok(Self::Spelling(CanonicalPath::of(dir))),
-            Err(source) => Err(VcsError::Io {
-                ctx: format!("failed to read the identity of {}", dir.display()),
+            Err(source) => Err(VcsError::io(
+                format!("failed to read the identity of {}", dir.display()),
                 source,
-            }),
+            )),
         }
     }
 }
@@ -181,14 +181,14 @@ pub trait CheckoutOps: Send + Sync + std::fmt::Debug {
 
     /// The directory where the VCS keeps this checkout's own state.
     ///
-    /// Refuses [`VcsError::Replaced`] when the checkout's pointer to it no
+    /// Refuses [`Why::Replaced`](super::Why::Replaced) when the checkout's pointer to it no
     /// longer names the directory it named at open: core reopens.
     fn private_dir(&self) -> Result<&Path, VcsError>;
 
     /// The commit `spelled` names as read from this checkout, `None` where it
     /// names none.
     ///
-    /// Refuses [`VcsError::AmbiguousRevision`] where the spelling names
+    /// Refuses [`Why::Ambiguous`](super::Why::Ambiguous) where the spelling names
     /// different commits by different meanings, naming each.
     fn resolve(&self, spelled: &Spelled) -> Result<Option<CommitId>, VcsError>;
 

@@ -909,10 +909,7 @@ struct CarryScratch {
 impl CarryScratch {
     fn new(checkout: &Path, fresh: bool) -> Result<Self, VcsError> {
         let dir = git_path(checkout, SCRATCH)?;
-        let io = |e: std::io::Error| VcsError::Io {
-            ctx: format!("preparing {}", dir.display()),
-            source: e,
-        };
+        let io = |e: std::io::Error| VcsError::io(format!("preparing {}", dir.display()), e);
         if fresh {
             match std::fs::remove_dir_all(&dir) {
                 Ok(()) => {}
@@ -971,10 +968,7 @@ impl CarryScratch {
         if input.is_some() {
             command.stdin(Stdio::piped());
         }
-        let spawn_failed = |e| VcsError::Io {
-            ctx: format!("failed to spawn git {args:?}"),
-            source: e,
-        };
+        let spawn_failed = |e| VcsError::io(format!("failed to spawn git {args:?}"), e);
         let mut child = command.spawn().map_err(spawn_failed)?;
         if let (Some(mut stdin), Some(input)) = (child.stdin.take(), input) {
             stdin.write_all(input).map_err(spawn_failed)?;
@@ -1217,18 +1211,12 @@ impl IndexLock {
         {
             Ok(file) => Ok(Some(Self { path, index, file })),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(None),
-            Err(e) => Err(VcsError::Io {
-                ctx: format!("creating {}", path.display()),
-                source: e,
-            }),
+            Err(e) => Err(VcsError::io(format!("creating {}", path.display()), e)),
         }
     }
 
     fn commit(mut self, built: &Path) -> Result<(), VcsError> {
-        let io = |e: std::io::Error| VcsError::Io {
-            ctx: format!("writing {}", self.path.display()),
-            source: e,
-        };
+        let io = |e: std::io::Error| VcsError::io(format!("writing {}", self.path.display()), e);
         let bytes = std::fs::read(built).map_err(io)?;
         self.file.write_all(&bytes).map_err(io)?;
         self.file.sync_all().map_err(io)?;
@@ -1273,12 +1261,7 @@ fn write_index(
     match super::super::scratch::copy_index(&lock.index, &built) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => {
-            return Err(VcsError::Io {
-                ctx: format!("copying {}", lock.index.display()),
-                source: e,
-            })
-        }
+        Err(e) => return Err(VcsError::io(format!("copying {}", lock.index.display()), e)),
     }
     let zero = "0".repeat(plan.from.as_str().len());
     let mut info = Vec::new();
@@ -1444,20 +1427,22 @@ pub(in crate::git) fn unresolved(checkout: &Path) -> Result<bool, VcsError> {
 }
 
 fn commit(text: &str) -> Result<CommitId, VcsError> {
-    CommitId::parse(text).map_err(|_| VcsError::Io {
-        ctx: "reading a commit id the carry recorded".into(),
-        source: std::io::Error::new(std::io::ErrorKind::InvalidData, text.to_owned()),
+    CommitId::parse(text).map_err(|_| {
+        VcsError::io(
+            "reading a commit id the carry recorded",
+            std::io::Error::new(std::io::ErrorKind::InvalidData, text.to_owned()),
+        )
     })
 }
 
 fn unreadable_record(checkout: &Path, what: &str) -> VcsError {
-    VcsError::Io {
-        ctx: format!(
+    VcsError::io(
+        format!(
             "reading the carry's checkout record in {}",
             checkout.display()
         ),
-        source: std::io::Error::new(std::io::ErrorKind::InvalidData, what.to_owned()),
-    }
+        std::io::Error::new(std::io::ErrorKind::InvalidData, what.to_owned()),
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -1704,10 +1689,7 @@ mod tests {
     }
 
     fn killed() -> VcsError {
-        VcsError::Io {
-            ctx: "killed".into(),
-            source: std::io::Error::other("killed"),
-        }
+        VcsError::io("killed", std::io::Error::other("killed"))
     }
 
     impl Frame for TestFrame {
@@ -1745,10 +1727,7 @@ mod tests {
             if self.kill_at_files {
                 return Err(killed());
             }
-            command.output().map_err(|e| VcsError::Io {
-                ctx: "git".into(),
-                source: e,
-            })
+            command.output().map_err(|e| VcsError::io("git", e))
         }
     }
 

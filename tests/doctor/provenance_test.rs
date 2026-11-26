@@ -913,7 +913,7 @@ fn a_workweave_holding_the_clone_is_landed_and_retired_before_the_move() {
     );
     let in_primary = placement_advice(&ws);
     for step in [
-        "land and retire each workweave holding a worktree of it",
+        "land and retire each workweave holding a linked checkout of it",
         "`demo--feat`",
         "commit or set aside its edits and run `rwv land --retire` from it",
         "then move the checkout to",

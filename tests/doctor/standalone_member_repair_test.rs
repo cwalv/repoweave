@@ -240,7 +240,7 @@ fn doctor_fix_replaces_the_clone_with_a_worktree_at_the_commit_it_had_checked_ou
     );
     let fixed = format!(
         "[fixed] core: replaced the full clone of {MEMBER} in workweave {PROJECT}--{SEAT} with a \
-         worktree of the canonical clone at {} (",
+         linked checkout of the canonical clone at {} (",
         &checked_out[..12]
     );
     let counts = out
@@ -552,7 +552,7 @@ fn refuses_while_worktrees_link_into_the_clone() {
         ],
     );
 
-    assert_refused_and_untouched(&weave, "other worktrees link into its store", "dependent");
+    assert_refused_and_untouched(&weave, "other checkouts link into its store", "dependent");
 }
 
 #[test]
@@ -690,7 +690,7 @@ fn refuses_while_the_clone_has_no_commit_checked_out() {
         )),
         "{out}"
     );
-    assert!(out.contains("its HEAD names no commit"), "{out}");
+    assert!(out.contains("its checkout stands on no commit"), "{out}");
     assert!(weave.clone.join(".git").is_dir(), "still a full clone");
     assert_eq!(
         common::git_in(

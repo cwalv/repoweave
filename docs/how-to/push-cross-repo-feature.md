@@ -60,7 +60,7 @@ choices:
     rwv lock --commit
   pin it at a commit you choose on its declared branch
     rwv member pin github/chatly/server abc1234def56789a0b1c2d3e4f5a6b7c8d9e0f12 --commit
-  take theirs; yours is kept in a backup
+  take the incoming; yours is kept in a backup
     rwv update --remote --reset-to-upstream github/chatly/server --commit
 
 rwv explain pin

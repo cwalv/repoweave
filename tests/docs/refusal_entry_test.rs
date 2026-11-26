@@ -232,7 +232,7 @@ fn every_token_has_one_entry_per_condition_across_the_pages() {
     for (page, witness) in [
         ("refusals.md", "op-in-progress"),
         ("doctor-findings.md", "orphaned-clone"),
-        ("vcs-errors.md", "command-failed"),
+        ("vcs-errors.md", "vcs-failed"),
     ] {
         assert_eq!(
             documented.get(witness).map(Vec::as_slice),

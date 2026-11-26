@@ -69,17 +69,14 @@ fn path(private_dir: &Path) -> crate::state_file::StatePath {
 pub(super) fn read(private_dir: &Path) -> Result<Option<CheckoutRecord>, VcsError> {
     let at = path(private_dir);
     match at.read() {
-        Ok(bytes) => serde_json::from_slice(&bytes)
-            .map(Some)
-            .map_err(|e| VcsError::Unreadable {
-                repo: private_dir.to_path_buf(),
-                detail: format!("{at} does not read: {e:#}"),
-            }),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(VcsError::Io {
-            ctx: format!("failed to read {at}"),
-            source: e,
+        Ok(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(|e| {
+            VcsError::unreadable(
+                private_dir.to_path_buf(),
+                format!("{at} does not read: {e:#}"),
+            )
         }),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(VcsError::io(format!("failed to read {at}"), e)),
     }
 }
 
@@ -87,9 +84,11 @@ pub(super) fn read(private_dir: &Path) -> Result<Option<CheckoutRecord>, VcsErro
 pub(super) fn write(private_dir: &Path, record: &CheckoutRecord) -> Result<(), VcsError> {
     let at = path(private_dir);
     let bytes = serde_json::to_vec(record).expect("a record serializes");
-    at.publish(&bytes).map_err(|e| VcsError::Io {
-        ctx: format!("failed to write {at}"),
-        source: std::io::Error::other(format!("{e:#}")),
+    at.publish(&bytes).map_err(|e| {
+        VcsError::io(
+            format!("failed to write {at}"),
+            std::io::Error::other(format!("{e:#}")),
+        )
     })
 }
 
@@ -101,10 +100,7 @@ pub(super) fn release(private_dir: &Path, id: RecordId) -> Result<bool, VcsError
             match at.remove() {
                 Ok(()) => Ok(true),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
-                Err(e) => Err(VcsError::Io {
-                    ctx: format!("failed to remove {at}"),
-                    source: e,
-                }),
+                Err(e) => Err(VcsError::io(format!("failed to remove {at}"), e)),
             }
         }
         _ => Ok(false),

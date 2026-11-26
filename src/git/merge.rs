@@ -68,10 +68,7 @@ impl GitVcs {
             .args(&args)
             .current_dir(repo)
             .output()
-            .map_err(|e| VcsError::Io {
-                ctx: format!("failed to spawn git {args:?}"),
-                source: e,
-            })?;
+            .map_err(|e| VcsError::io(format!("failed to spawn git {args:?}"), e))?;
         let conflicted = match output.status.code() {
             Some(0) => false,
             Some(1) => true,
@@ -123,10 +120,7 @@ impl GitVcs {
             .args(args)
             .current_dir(checkout)
             .output()
-            .map_err(|e| VcsError::Io {
-                ctx: format!("failed to spawn git {args:?}"),
-                source: e,
-            })?;
+            .map_err(|e| VcsError::io(format!("failed to spawn git {args:?}"), e))?;
         if output.status.success() {
             return Ok(Vec::new());
         }
@@ -187,10 +181,7 @@ impl GitVcs {
             .args(args)
             .current_dir(checkout)
             .output()
-            .map_err(|e| VcsError::Io {
-                ctx: format!("failed to spawn git {args:?}"),
-                source: e,
-            })?;
+            .map_err(|e| VcsError::io(format!("failed to spawn git {args:?}"), e))?;
         if !output.status.success() {
             return Ok(None);
         }

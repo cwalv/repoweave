@@ -137,7 +137,7 @@ pub fn run_pin(
         .flatten()
     {
         eprintln!(
-            "rwv member pin: {path}: the commits its detached HEAD holds are kept as {}",
+            "rwv member pin: {path}: the commits its checkout holds on no branch are kept as {}",
             witness.backup().name
         );
     }

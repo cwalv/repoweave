@@ -316,7 +316,7 @@ const ALLOWLIST: &[Allowed] = &[
         callers: &[
             ("remove_worktree", 4),
             ("prune_orphan_worktrees_for", 2),
-            ("prune_stale_worktree_registration", 5),
+            ("prune_stale_checkout_registration", 5),
         ],
         justification: "remove_worktree. NOTE the `--force`: git will remove \
             a DIRTY worktree here, so what protects each caller has to be \
@@ -358,13 +358,13 @@ const ALLOWLIST: &[Allowed] = &[
             removal; the commits a detached HEAD holds that no branch reaches \
             are kept as a backup first, and the branch it was on keeps the \
             rest. \
-            The second site is prune_stale_worktree_registration, WITHOUT \
+            The second site is prune_stale_checkout_registration, WITHOUT \
             `--force`, and only after it has read the registration as \
             unlocked and found nothing at its path, so git drops the \
             administrative entry alone; a locked registration or a standing \
             directory makes git refuse even if those reads were wrong. Its \
             callers are doctor --fix's registration repair, \
-            fix_state_hygiene for a stale-worktree-registration finding; \
+            fix_state_hygiene for a stale-checkout-registration finding; \
             workweave::materialize_member, which drops the \
             registration of the very slot it is about to give a worktree, \
             only when nothing stands there; workweave::create_workweave, \

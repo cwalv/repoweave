@@ -113,7 +113,7 @@ fn every_entry_is_reachable_through_some_spelling() {
             Some("workweave-tree-integrity"),
             "dangling-parent",
         ),
-        ("vcs-errors.md", None, "command-failed"),
+        ("vcs-errors.md", None, "vcs-failed"),
     ] {
         assert!(
             entries

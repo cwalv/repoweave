@@ -4398,7 +4398,7 @@ mod tests {
         let vcs = crate::vcs::testing::FakeVcs::new();
         vcs.fail_next(
             crate::vcs::testing::VcsCall::HoldsCommittedContent,
-            crate::vcs::VcsError::NotARepo(root.join("projects/web-app")),
+            crate::vcs::VcsError::not_a_checkout(root.join("projects/web-app")),
         );
 
         let issues = verify_surfacing(&vcs, root, &project, &load_manifest(root, &project));

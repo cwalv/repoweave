@@ -334,7 +334,7 @@ fn read_repo(
                 section.repo.endpoints = endpoints;
                 section.repo.commits = commits;
             }
-            Err(VcsError::RevisionNotFound { rev, .. }) => {
+            Err(RangeFailure::NamesNothing(rev)) => {
                 section.refused = Some(
                     State::NameNoSuchBranch
                         .of(judged_as)
@@ -347,7 +347,9 @@ fn read_repo(
         Measure::Beyond { branch, diff, base } => {
             let head = match head {
                 Ok(head) => head,
-                Err(e) => return section.noting(format!("HEAD unreadable: {e:#}")),
+                Err(e) => {
+                    return section.noting(format!("the checkout's commit does not read: {e:#}"))
+                }
             };
             let base = match base {
                 Base::NotPinned => return section.noting(format!("not in {branch}")),
@@ -407,20 +409,17 @@ fn log_range(
     vcs: &dyn Vcs,
     repo: &Path,
     range: Option<&str>,
-) -> Result<(Vec<LogEndpoint>, Vec<LogCommit>), VcsError> {
+) -> Result<(Vec<LogEndpoint>, Vec<LogCommit>), RangeFailure> {
     let checkout = vcs.open(repo)?;
     let store = checkout.store();
     let mut endpoints = Vec::new();
-    let mut side = |spelled: &str| -> Result<CommitId, VcsError> {
+    let mut side = |spelled: &str| -> Result<CommitId, RangeFailure> {
         if spelled.is_empty() {
             return Ok(checkout.view()?.head(repo)?.id().clone());
         }
         let id = checkout
             .resolve(&Spelled::by_operator(spelled))?
-            .ok_or_else(|| VcsError::RevisionNotFound {
-                repo: repo.to_path_buf(),
-                rev: spelled.to_owned(),
-            })?;
+            .ok_or_else(|| RangeFailure::NamesNothing(spelled.to_owned()))?;
         endpoints.push(LogEndpoint {
             spelled: spelled.to_owned(),
             id: id.clone(),
@@ -462,6 +461,29 @@ fn log_range(
     Ok((endpoints, commits))
 }
 
+/// Why a log range could not be read: an endpoint names nothing, or the VCS
+/// failed.
+#[derive(Debug)]
+enum RangeFailure {
+    NamesNothing(String),
+    Vcs(VcsError),
+}
+
+impl From<VcsError> for RangeFailure {
+    fn from(e: VcsError) -> Self {
+        Self::Vcs(e)
+    }
+}
+
+impl std::fmt::Display for RangeFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NamesNothing(spelled) => write!(f, "{spelled} names no commit"),
+            Self::Vcs(e) => write!(f, "{e}"),
+        }
+    }
+}
+
 fn print_text(query: &LogQuery, sections: &[Section]) {
     outln!("{}", query.header());
     for section in sections {
@@ -478,7 +500,7 @@ fn print_text(query: &LogQuery, sections: &[Section]) {
                 outln!("  {}", query.nothing());
             } else {
                 if let Some(base) = &repo.diff_base {
-                    outln!("  (diff range: {}..HEAD)", base.short());
+                    outln!("  (diff from {} to the checkout's commit)", base.short());
                 }
                 outln!("{diff}");
             }
@@ -502,7 +524,7 @@ mod tests {
     fn log(
         dir: &Path,
         range: Option<&str>,
-    ) -> Result<(Vec<LogEndpoint>, Vec<LogCommit>), VcsError> {
+    ) -> Result<(Vec<LogEndpoint>, Vec<LogCommit>), RangeFailure> {
         log_range(&*crate::git::git_vcs(), dir, range)
     }
 
@@ -579,8 +601,8 @@ mod tests {
         let (tmp, ..) = diverged();
 
         match log(tmp.path(), Some("main..nosuch")) {
-            Err(VcsError::RevisionNotFound { rev, .. }) => assert_eq!(rev, "nosuch"),
-            other => panic!("expected RevisionNotFound, got {other:?}"),
+            Err(RangeFailure::NamesNothing(rev)) => assert_eq!(rev, "nosuch"),
+            other => panic!("expected an endpoint naming nothing, got {other:?}"),
         }
     }
 
@@ -590,10 +612,10 @@ mod tests {
 
         for spelled in ["--all", "main..--all", "-1"] {
             match log(tmp.path(), Some(spelled)) {
-                Err(VcsError::RevisionNotFound { rev, .. }) => {
+                Err(RangeFailure::NamesNothing(rev)) => {
                     assert!(spelled.contains(&rev), "{spelled}: {rev}");
                 }
-                other => panic!("{spelled}: expected RevisionNotFound, got {other:?}"),
+                other => panic!("{spelled}: expected an endpoint naming nothing, got {other:?}"),
             }
         }
     }
@@ -605,7 +627,7 @@ mod tests {
 
         assert!(matches!(
             log(tmp.path(), Some("nosuch")),
-            Err(VcsError::RevisionNotFound { .. })
+            Err(RangeFailure::NamesNothing(_))
         ));
     }
 }
