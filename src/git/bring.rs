@@ -2157,7 +2157,7 @@ fn write_stored(
         dir,
         format!("100644 blob {}\toutcome\n", blob.trim()).as_bytes(),
     )?;
-    let earlier = GitVcs::run_trimmed(["rev-parse", "--verify", "-q", &name], dir).ok();
+    let earlier = GitVcs::run_trimmed(["rev-parse", "--verify", "-q", name], dir).ok();
     let mut args = vec![
         "-c".to_owned(),
         "user.name=rwv".to_owned(),
@@ -2173,7 +2173,7 @@ fn write_stored(
     }
     args.extend(["-m".to_owned(), "rwv record".to_owned()]);
     let commit = GitVcs::run_trimmed(args, dir)?;
-    GitVcs::run(["update-ref", &name, &commit], dir)?;
+    GitVcs::run(["update-ref", name, &commit], dir)?;
     Ok(())
 }
 
