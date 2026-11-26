@@ -13130,6 +13130,12 @@ fn ff_advance_repo(
     started_as: &[String],
 ) -> anyhow::Result<FfAdvance> {
     crate::test_pause::point("advance-target");
+    let target = vcs.open(target_repo)?;
+    crate::vcs::finish_interrupted(
+        &target,
+        target.view()?,
+        crate::vcs::op_key_for(cwd_repo).as_ref(),
+    )?;
     if let Some(off) = off_its_branch(vcs, target_repo, branch)? {
         return Err(target_moved_line_for(label, target_repo, off, started_as).refused());
     }
