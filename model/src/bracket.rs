@@ -64,8 +64,8 @@ pub struct Mutants {
     pub finish_overwrites: bool,
     pub no_group_rule: bool,
     pub recover_ignores_moved: bool,
-    /// A set-aside's S0 backup is not keyed to the operation, so a rerun
-    /// after a kill before the marker takes a second one.
+    /// A set-aside's S0 takes a new backup on every run, even where one it
+    /// took before the kill holds the same state.
     pub backup_unkeyed: bool,
 }
 
@@ -177,8 +177,11 @@ pub struct S {
     edits_left: u8,
     moves_left: u8,
     kills: u8,
-    /// Backups this operation's S0 wrote across its runs.
-    backups_taken: u8,
+    /// Every backup this operation's S0 wrote across its runs, by what it
+    /// holds.
+    backups_taken: BTreeSet<([C; P], [Idx; P])>,
+    /// S0 wrote a backup of a state one it wrote already holds.
+    backup_twice: bool,
     /// The operation ended: unmarked, or its marker abandoned.
     ended: bool,
     reruns_left: u8,
@@ -311,16 +314,15 @@ fn step(s: &mut S, cfg: &Cfg) -> String {
             }
         }
         Pc::SetAsideBackup => {
-            if s.backup.is_some() && !cfg.mutants.backup_unkeyed {
-                goto(s, Pc::Mark);
-                "the operation's keyed backup found: reused".into()
+            let now = (s.f.clone(), s.ix.clone());
+            let held = s.backups_taken.contains(&now);
+            s.backup = Some(now.clone());
+            goto(s, Pc::Mark);
+            if held && !cfg.mutants.backup_unkeyed {
+                "a backup of this state from before the kill found: reused".into()
             } else {
-                if let Some((f, i)) = s.backup.take() {
-                    ids_of(&f, &i, &mut s.kept);
-                }
-                s.backup = Some((s.f.clone(), s.ix.clone()));
-                s.backups_taken += 1;
-                goto(s, Pc::Mark);
+                s.backup_twice |= held;
+                s.backups_taken.insert(now);
                 "SetAside backup".into()
             }
         }
@@ -537,6 +539,9 @@ fn present(s: &S) -> BTreeSet<u8> {
     if let Some((f, i)) = &s.backup {
         ids_of(f, i, &mut out);
     }
+    for (f, i) in &s.backups_taken {
+        ids_of(f, i, &mut out);
+    }
     if let Some(tree) = &s.commit_tree {
         for i in tree {
             crate::content::ids_idx(i, &mut out);
@@ -612,7 +617,8 @@ impl BracketModel {
             edits_left: self.cfg.edits,
             moves_left: self.cfg.moves,
             kills: 0,
-            backups_taken: 0,
+            backups_taken: BTreeSet::new(),
+            backup_twice: false,
             ended: false,
             reruns_left: self.cfg.reruns,
         };
@@ -794,10 +800,11 @@ impl Model for BracketModel {
 
     fn check(&self, t: &S, label: &str) -> Vec<Violation> {
         let mut v = Vec::new();
-        if t.backups_taken > 1 {
+        if t.backup_twice {
             v.push(Violation {
                 kind: "DUPLICATE-BACKUP",
-                key: "a rerun took a second backup of the checkout for one operation".into(),
+                key: "a rerun took a second backup of a state one backup of the operation holds"
+                    .into(),
                 recovery: None,
             });
         }
