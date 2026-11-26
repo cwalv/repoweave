@@ -2794,6 +2794,10 @@ pub enum ViolationOutput {
         #[serde(skip_serializing_if = "Option::is_none")]
         branch: Option<String>,
         listed: Vec<String>,
+        /// What the state's first choice runs, as the text report prints it
+        /// after the finding: its phrase, then each command in backticks.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        next: Option<String>,
     },
     StaleCheckoutRegistration {
         path: String,
@@ -3352,13 +3356,14 @@ impl ViolationOutput {
                 sub_kind,
                 branch,
                 listed,
-                next: _,
+                next,
             } => Self::Alignment {
                 repo_path: WirePath::of(&repo_path),
                 project,
                 sub_kind,
                 branch,
                 listed,
+                next,
             },
             CheckViolation::StaleCheckoutRegistration {
                 workweave,
@@ -8397,7 +8402,11 @@ impl CheckViolation {
                 sub_kind.state().row().means
             ),
             CheckViolation::LockMergeDriverUnreadable { project, error } => {
-                format!("{project}: failed to read the lock merge driver setup: {error}")
+                format!(
+                    "{project}: failed to read the lock merge driver setup (git's `check-attr` of \
+                     `rwv.lock` at the project repo's HEAD, or the repo's `config`): {error}; once \
+                     it reads, `rwv doctor` gives the real answer"
+                )
             }
             CheckViolation::HeadUnreadable { repo, error } => {
                 format!("{repo}: the checkout's commit does not read ({error})")

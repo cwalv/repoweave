@@ -295,3 +295,37 @@ fn a_project_with_no_aligned_record_is_cleared_by_the_advised_update() {
     let after = output_of(&["status"], s.primary());
     assert!(!after.contains("project unaligned"), "{after}");
 }
+
+/// The first choice the text report prints after an alignment finding is a
+/// field of the same finding in `--json`, for each state that prints one.
+/// Catches a JSON report that leaves a consumer less than the text reader.
+#[test]
+fn the_json_finding_carries_the_first_choice_the_text_report_prints() {
+    let s = seat();
+    let ww = s.workweave();
+    let owned = ww.join(OWNED);
+    common::git_in(&owned, &["switch", "-c", "wip"]);
+    commit(&owned, "stray.txt");
+
+    let text = output_of(&["doctor"], &ww);
+    let out = common::rwv()
+        .args(["doctor", "--json"])
+        .current_dir(&ww)
+        .output()
+        .unwrap();
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let nexts: Vec<&str> = doc["violations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|v| v["kind"] == "alignment" && v["repo_path"].as_str().unwrap().ends_with(OWNED))
+        .map(|v| v["next"].as_str().expect("the finding carries `next`"))
+        .collect();
+    assert_eq!(nexts.len(), 1, "{doc:#}");
+    assert!(nexts[0].contains('`'), "{}", nexts[0]);
+    assert!(
+        text.contains(&format!("; {}", nexts[0])),
+        "{text}\n{}",
+        nexts[0]
+    );
+}
