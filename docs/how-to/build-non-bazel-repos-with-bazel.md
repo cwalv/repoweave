@@ -78,13 +78,43 @@ Edits, new files, renames and deletions in a member are in the next build on a r
 
 ## MODULE.bazel.lock
 
-Bazel writes `MODULE.bazel.lock` as a real file at each weave root. It is not in the project repo, each workweave has its own, and `rwv land --retire` removes a workweave's with the rest of its untracked entries. To keep none, add `common --lockfile_mode=off` to the `.bazelrc`.
+Bazel writes `MODULE.bazel.lock` as a real file at each weave root and rewrites it in place whenever the registry content it records changes. It is not in the project repo, each workweave builds its own, and `rwv land --retire` removes a workweave's with the rest of its untracked entries. Two checkouts' locks differ only in how much each has built, never in a value, so per-checkout locks are fine for building.
 
-Surfacing a committed lock through `static-files` does not share it reliably: Bazel 8.0.0 writes through the surfaced link, but Bazel 9.3.3 leaves the committed file unchanged after a dependency is added, so a shared lock goes stale without a message. Treat the lock as per-checkout state.
+A committed lock is what lets `bazel build --lockfile_mode=error` work as a CI check in a clean clone or a workweave. Without one, that build fails with exit status 48 (`Missing checksum for registry file ... not permitted with --lockfile_mode=error`) until a default-mode build has written a lock. To commit it, move the lock the first build wrote into the project directory, then surface it:
+
+```bash
+bazel build @zlib//...
+mv MODULE.bazel.lock projects/edge/
+git -C projects/edge add MODULE.bazel.lock
+git -C projects/edge commit -m "Commit the lockfile"
+rwv integration set static-files files '["MODULE.bazel", ".bazelrc", "MODULE.bazel.lock"]'
+```
+
+The root entry is then a link, and Bazel writes through it: after a dependency change the project's copy is the file that changes, to commit with the change. A build with `--lockfile_mode=error` passes in the primary, a clean clone and a workweave while the lock matches the module graph, and exits 48 naming `bazel mod deps --lockfile_mode=update` when it does not. This holds for Bazel 8.0.0 and 9.3.3.
+
+Declaring the lock in `files` before it exists in the project directory is reported, not silent: `rwv integration set` warns that the file is missing, `rwv doctor` reports `config-rejected`, and once Bazel has written a real file at the weave root it also reports `surfacing` and leaves that file alone. Move the file into the project directory and run `rwv doctor --fix`.
+
+To keep no lock, add `common --lockfile_mode=off` to the `.bazelrc`.
+
+## Members that already use Bazel
+
+A member with its own `MODULE.bazel` needs no overlay and no link. Wire it straight at the member with two lines in the project's root `MODULE.bazel`, the name and version its own `module()` states:
+
+```python
+bazel_dep(name = "bzlib", version = "0.1.0")
+local_path_override(module_name = "bzlib", path = "github/acme/bzlib")
+```
+
+Overlays and other members can depend on it, and it can depend on overlaid modules; each workweave resolves the relative path to its own copy, so edits to it, to the modules it consumes and to the overlays that consume it are all in the next build, and neither weave sees the other's. Add the `bazel_dep` of the member to the overlay that consumes it (`bazel_dep(name = "bzlib", version = "0.1.0")` in that overlay's `MODULE.bazel`) and build `@bzlib//...` or the overlay's targets.
+
+Bazel reads a module's own `.bazelrc` and its `local_path_override`, `archive_override` and similar lines only when that module is the root. Consumed from the weave, the member's are ignored: a flag the member's `.bazelrc` sets is not set, and an override it declares does not apply. Restate what the weave needs in the project's root `MODULE.bazel` and `.bazelrc`.
+
+Every module of the weave needs its own `local_path_override` in the root `MODULE.bazel`. A `bazel_dep` without one builds the registry's copy of that module, with no message, and ignores your edits to the member.
 
 ## Limits
 
 - **Bazel 8.0.0 or newer.** The version also makes an empty glob an error, so a member missing from disk or a dangling `_` fails loudly instead of building nothing. A member that is absent is also reported by `rwv doctor` as `dangling-reference`.
+- **A `bazel_dep` without its `local_path_override`** in the root `MODULE.bazel` resolves from the registry: the build succeeds and uses the registry's copy, not your member. `rwv doctor` does not report it.
 - **Module patterns only.** `bazel build //...` from the weave root fails: the overlay BUILD files load as packages of the root module. Build `@<module>//...`.
 - **A file named `BUILD` or `BUILD.bazel` inside a member** makes that directory a package of the overlay module and silently removes it from the root package's globs. The library can build without those files, and the failure shows up later as a link error that does not name the file. The overlay cannot read that directory; the file has to be renamed upstream or in a fork. rwv does not report it.
 - **A `.bazelignore` over a path Bazel reads** (such as `github`) makes builds with `--watchfs` miss every change under it until `bazel shutdown`, with no message. Leave the member directories out of `.bazelignore`, or do not use `--watchfs`. rwv does not report it.
