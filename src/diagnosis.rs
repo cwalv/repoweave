@@ -5974,9 +5974,9 @@ mod tests {
              \x20   b.txt\n\
              choices:\n\
              \x20 commit your edits, or set them aside\n\
-             \x20   git -C /w/github/o/lib commit\n\
+             \x20   git -C /w/github/o/lib commit --all -m <message>\n\
              \x20   git -C /w/github/o/lib stash push\n\
-             \x20   git -C /w/github/o/app commit\n\
+             \x20   git -C /w/github/o/app commit --all -m <message>\n\
              \x20   git -C /w/github/o/app stash push\n\
              \x20 free the other checkout\n\
              \x20   git -C /w/github/o/lib worktree remove /x/wt\n\

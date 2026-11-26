@@ -479,7 +479,7 @@ impl std::fmt::Display for RangeFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::NamesNothing(spelled) => write!(f, "{spelled} names no commit"),
-            Self::Vcs(e) => write!(f, "{e}"),
+            Self::Vcs(e) => write!(f, "{e:#}"),
         }
     }
 }

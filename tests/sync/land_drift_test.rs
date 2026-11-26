@@ -2821,12 +2821,12 @@ fn a_commit_made_where_the_set_back_record_is_gone_records_the_edit_alone() {
     let line = stderr
         .lines()
         .map(str::trim)
-        .find(|l| l.starts_with("git -C ") && l.ends_with(" commit"))
-        .unwrap_or_else(|| panic!("{stderr}"));
+        .find(|l| l.starts_with("git -C ") && l.ends_with(" commit --all -m <message>"))
+        .unwrap_or_else(|| panic!("{stderr}"))
+        .replace("<message>", "mine");
     let words: Vec<&str> = line.split_whitespace().collect();
     let ran = std::process::Command::new(words[0])
         .args(&words[1..])
-        .args(["-a", "-m", "mine"])
         .output()
         .unwrap();
     assert!(ran.status.success(), "{}", common::cli::describe(&ran));
