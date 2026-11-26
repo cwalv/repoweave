@@ -2079,9 +2079,12 @@ impl GitVcs {
                         "{detail}\n{} has been empty for {}s: the `git worktree add` that \
                          was writing it stopped before finishing, and git cannot list this \
                          repository's worktrees until that registration is completed or \
-                         removed",
+                         removed. Remove the registration, {}, then run `rwv doctor --fix`, \
+                         which links the checkout it was registering again, leaving its files \
+                         in place, or makes it where it is missing",
                         unwritten.join(COMMONDIR).display(),
-                        wait.as_secs_f64()
+                        wait.as_secs_f64(),
+                        unwritten.display()
                     ),
                 });
             }

@@ -1694,3 +1694,77 @@ fn deleting_a_workweave_removed_by_hand_asks_the_submodule_stores_its_records_ke
     rwv_cmd().args(&args).current_dir(&ws).assert().success();
     assert!(!kept.exists());
 }
+
+/// A `git worktree add` killed between registering a checkout and writing
+/// its `commondir` leaves a registration git cannot read, which stops every
+/// verb that lists the member's worktrees. The failure names the repair, and
+/// following it leaves doctor with nothing to report.
+#[test]
+fn an_unwritten_registration_names_the_repair_that_clears_it() {
+    let tmp = common::tempdir().unwrap();
+    let ws = tmp.path().join("ws");
+    std::fs::create_dir_all(ws.join("projects")).unwrap();
+    let origin = tmp.path().join("origins").join("lib.git");
+    std::fs::create_dir_all(origin.parent().unwrap()).unwrap();
+    common::init_bare_repo_with_commit(&origin);
+    for args in [
+        vec!["init".to_owned(), "demo".to_owned()],
+        vec!["member".to_owned(), "add".to_owned(), common::file_url(&origin)],
+        vec![
+            "workweave".to_owned(),
+            "create".to_owned(),
+            "ww1".to_owned(),
+            "--dir".to_owned(),
+            tmp.path().join("ww1").to_string_lossy().into_owned(),
+        ],
+    ] {
+        rwv_cmd().args(&args).current_dir(&ws).assert().success();
+    }
+    let member = std::fs::read_dir(ws.join("local"))
+        .unwrap()
+        .flatten()
+        .find_map(|owner| std::fs::read_dir(owner.path()).ok()?.flatten().next())
+        .expect("the member's canonical clone")
+        .path();
+    let registrations = member.join(".git").join("worktrees");
+    let registration = std::fs::read_dir(&registrations)
+        .unwrap()
+        .flatten()
+        .next()
+        .expect("the workweave's registration")
+        .path();
+    std::fs::write(registration.join("commondir"), "").unwrap();
+
+    let out = rwv_cmd()
+        .args(["workweave", "create", "ww2", "--dir"])
+        .arg(tmp.path().join("ww2"))
+        .current_dir(&ws)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("Remove the registration")
+            && stderr.contains("then run `rwv doctor --fix`"),
+        "the failure names the repair: {stderr}"
+    );
+
+    std::fs::remove_dir_all(&registration).unwrap();
+    rwv_cmd()
+        .args(["doctor", "--fix"])
+        .current_dir(&ws)
+        .assert()
+        .success();
+    let report = rwv_cmd().arg("doctor").current_dir(&ws).output().unwrap();
+    assert!(
+        report.status.success(),
+        "{}",
+        String::from_utf8_lossy(&report.stdout)
+    );
+    rwv_cmd()
+        .args(["workweave", "create", "ww2", "--dir"])
+        .arg(tmp.path().join("ww2"))
+        .current_dir(&ws)
+        .assert()
+        .success();
+}
