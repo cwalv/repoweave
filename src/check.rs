@@ -7893,6 +7893,25 @@ fn clone_at_placement(
         .then_some(placed)
 }
 
+/// The member paths the manifests of `project`'s recorded workweaves list: a
+/// member added in a workweave has its canonical clone in the primary before
+/// the primary's manifest lists it, so that clone is the workweave's, not an
+/// orphan.
+fn members_its_workweaves_list(primary: &Path, project: &ProjectName) -> Vec<RepoPath> {
+    let Ok(Some(index)) = crate::workweave_index::read(primary, project) else {
+        return Vec::new();
+    };
+    index
+        .workweaves
+        .values()
+        .filter_map(|ww| {
+            Manifest::from_path(&project_dir(ww.path.as_path(), project).join(Manifest::FILE_NAME))
+                .ok()
+        })
+        .flat_map(|manifest| manifest.iter_repo_paths().cloned().collect::<Vec<_>>())
+        .collect()
+}
+
 /// Collect all convention violations from the check inputs.
 ///
 /// This is a pure function: it takes data in, returns violations out.
@@ -13166,6 +13185,7 @@ fn load_doctor_world(
                 for repo_path in project.manifest.iter_repo_paths() {
                     known_repos.insert(repo_path.clone());
                 }
+                known_repos.extend(members_its_workweaves_list(&workspace_dir, name));
                 projects.push(project);
             }
             Err(e) => {

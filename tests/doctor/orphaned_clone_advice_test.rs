@@ -251,3 +251,35 @@ fn an_orphan_whose_remote_is_gone_is_removed_as_the_advice_names() {
 
     assert_eq!(doctor_findings(&ws), Vec::new());
 }
+
+/// A member added in a workweave has its canonical clone in the primary
+/// before the primary's manifest lists it. That clone belongs to the
+/// workweave whose manifest lists it, so the primary reports no orphan.
+#[test]
+fn the_canonical_clone_of_a_member_a_workweave_added_is_no_orphan() {
+    let tmp = common::tempdir().unwrap();
+    let ws = bare_weave(&tmp);
+    let seat = tmp.path().join("ww1");
+    common::rwv()
+        .args(["workweave", "create", "ww1", "--dir"])
+        .arg(&seat)
+        .current_dir(&ws)
+        .assert()
+        .success();
+    let url = origin(&tmp);
+    common::rwv()
+        .args(["member", "add", &url])
+        .current_dir(&seat)
+        .assert()
+        .success();
+    assert!(
+        ws.join("local/acme/x").is_dir(),
+        "the canonical clone is in the primary"
+    );
+
+    let findings = doctor_findings(&ws);
+    assert!(
+        !findings.iter().any(|(kind, _)| kind == "orphaned-clone"),
+        "{findings:?}"
+    );
+}

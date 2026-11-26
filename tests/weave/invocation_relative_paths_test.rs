@@ -311,7 +311,10 @@ fn the_url_route_named_for_a_repository_outside_the_weave_adds_it() {
         .current_dir(&w.primary)
         .assert()
         .success();
-    assert_eq!(manifest_keys(&w.primary.join("projects/test-project")).len(), 1);
+    assert_eq!(
+        manifest_keys(&w.primary.join("projects/test-project")).len(),
+        1
+    );
 }
 
 #[test]
