@@ -2228,10 +2228,10 @@ pub(super) const POINTS: &[Row] = &[
     },
     Row {
         point: "doctor-repairs-begun",
-        cells: &[],
+        cells: &[("doctor_merge_edited_drift", Start), ("doctor_set_aside_edited_drift", Start)],
         same_as: &[],
         timing_dependent: false,
-        elsewhere: "reached only by `rwv doctor --fix`, which records no operation: there is nothing to continue or abort. tests/doctor/repair_target_changed_test.rs holds it there while a workweave's marker vanishes.",
+        elsewhere: "reached only by `rwv doctor --fix`, which records no operation: doctor_merge_edited_drift reruns the verb. tests/doctor/repair_target_changed_test.rs holds it there while a workweave's marker vanishes.",
     },
     Row {
         point: "doctor-savepoints-listed",

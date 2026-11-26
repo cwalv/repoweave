@@ -17,7 +17,7 @@ use repoweave::integration::{
 };
 use repoweave::integrations::*;
 use repoweave::manifest::{IntegrationConfig, Manifest, ProjectName, Role, WorkweaveConfig};
-use repoweave::workspace::{ContainerKind, WorkspaceSession};
+use repoweave::workspace::WorkspaceSession;
 use std::collections::HashMap;
 use std::path::Path;
 use tempfile::TempDir;

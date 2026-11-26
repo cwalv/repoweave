@@ -269,102 +269,53 @@ fn an_authoring_verb_takes_over_a_resolver_only_cargo_toml_and_defers_to_unmarke
     assert_cleared(&ws, None, file, remedy);
 }
 
+/// A config holding keys of the operator's may be tracked, so rwv never fits
+/// the wrapper key into it: no verb writes there, and doctor reports nothing
+/// for rwv to write.
+///
 /// Unix only: the `cargo` and `sccache` stand-ins are shebang scripts a child
 /// resolves off `PATH`, the boundary `common::cargo_stand_in_path` states.
 #[cfg(unix)]
 #[test]
-fn an_unmarked_wrapper_key_is_deferred_to_and_a_config_without_rwv_keys_is_taken_over() {
+fn a_config_holding_the_operators_keys_is_left_to_the_operator() {
     const UNMARKED_WRAPPER: &str = "[net]\n\
                                     git-fetch-with-cli = true\n\
                                     \n\
                                     [build]\n\
                                     rustc-wrapper = \"other\"\n";
-    const MARKED_WRAPPER: &str = "# managed by rwv\nrustc-wrapper = \"sccache\"";
 
     let tmp = common::tempdir().unwrap();
     let ws = weave(tmp.path(), "rustc-wrapper = \"sccache\"\n");
     let bin = tmp.path().join("bin");
     let stand_in_path = common::cargo_stand_in_path(&bin);
-    let sccache = bin.join("sccache");
-    common::write_executable(&sccache, "#!/bin/sh\nexec \"$@\"\n");
-
+    common::write_executable(&bin.join("sccache"), "#!/bin/sh\nexec \"$@\"\n");
     let path = Some(stand_in_path.as_os_str());
     let config = ws.join("projects/app/.cargo/config.toml");
     let file = "config.toml";
 
     rwv(&ws, path, &["doctor", "--fix"]);
-    std::fs::write(&config, UNMARKED_WRAPPER).unwrap();
-    let held = user_held_message(&ws, path, file, "an unmarked wrapper key");
-    assert!(
-        held.contains("An authoring verb leaves an unmarked key as it is")
-            && held.contains("directly above the conflicting")
-            && held.contains("delete the key and run an authoring verb"),
-        "an unmarked key's finding must name the remedies that hand it over: {held}"
-    );
-    for verb in [
-        &[
-            "member",
-            "set-role",
-            "github/acme/beta",
-            "fork",
-            "--no-materialize",
-        ][..],
-        &["materialize"],
-    ] {
-        rwv(&ws, path, verb);
-        assert_eq!(
-            read(&config),
-            UNMARKED_WRAPPER,
-            "`rwv {}` must defer to an unmarked wrapper key",
-            verb.join(" ")
-        );
-    }
-    user_held_message(&ws, path, file, "an unmarked wrapper key after the verbs");
-
-    std::fs::write(
-        &config,
-        UNMARKED_WRAPPER.replace("rustc-wrapper", "# managed by rwv\nrustc-wrapper"),
-    )
-    .unwrap();
-    rwv(&ws, path, &["doctor", "--fix"]);
-    let remedy = "the marker line, then `rwv doctor --fix`";
-    let marked = read(&config);
-    assert!(
-        marked.contains(MARKED_WRAPPER) && marked.contains("[net]"),
-        "{remedy} must correct the key and keep the operator's tables:\n{marked}"
-    );
-    assert_cleared(&ws, path, file, remedy);
-
     let keyless = UNMARKED_WRAPPER.replace("rustc-wrapper = \"other\"\n", "");
-    std::fs::write(&config, &keyless).unwrap();
-    let held = user_held_message(&ws, path, file, "a config holding none of rwv's keys");
-    assert!(
-        held.contains("none of the keys rwv writes there")
-            && held.contains("the next authoring verb"),
-        "a config holding none of rwv's keys must name the authoring verb that writes them: {held}"
-    );
-    rwv(&ws, path, &["doctor", "--fix"]);
-    assert_eq!(
-        read(&config),
-        keyless,
-        "`rwv doctor --fix` must leave a config holding none of rwv's keys to the authoring verb"
-    );
-    rwv(
-        &ws,
-        path,
-        &[
-            "member",
-            "set-role",
-            "github/acme/beta",
-            "owned",
-            "--no-materialize",
-        ],
-    );
-    let remedy = "deleting the key, then an authoring verb";
-    let written = read(&config);
-    assert!(
-        written.contains(MARKED_WRAPPER) && written.contains("[net]"),
-        "{remedy} must write the key under the marker and keep the operator's tables:\n{written}"
-    );
-    assert_cleared(&ws, path, file, remedy);
+    for held in [UNMARKED_WRAPPER.to_owned(), keyless] {
+        std::fs::write(&config, &held).unwrap();
+        assert_cleared(&ws, path, file, "a config of the operator's");
+        for verb in [
+            &["doctor", "--fix"][..],
+            &[
+                "member",
+                "set-role",
+                "github/acme/beta",
+                "fork",
+                "--no-materialize",
+            ],
+            &["materialize"],
+        ] {
+            rwv(&ws, path, verb);
+            assert_eq!(
+                read(&config),
+                held,
+                "`rwv {}` must leave the operator's config as it is",
+                verb.join(" ")
+            );
+        }
+    }
 }

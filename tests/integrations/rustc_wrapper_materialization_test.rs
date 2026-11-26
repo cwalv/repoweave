@@ -305,17 +305,12 @@ fn the_wrapper_key_is_not_fitted_into_a_config_holding_the_operators_keys() {
     assert!(!doctor.contains(".cargo/config.toml"), "{doctor}");
 }
 
-/// With no weave lock to keep, the resolve starts from the members' own locks:
-/// rwv seeds the weave's `Cargo.lock` with every registry package they pin and
-/// asks cargo to fetch onto it, never to resolve afresh.
-#[test]
-fn a_missing_weave_lock_is_seeded_from_the_members_locks() {
-    let tmp = common::tempdir().unwrap();
-    let url = crate_remote(tmp.path());
-    let ws = weave(tmp.path(), &url);
-    let bin = tmp.path().join("bin");
+/// A stand-in cargo that logs each subcommand to `log`, and the member lock
+/// pinning `serde 1.0.1`.
+fn logged_cargo_and_member_lock(tmp: &Path, ws: &Path) -> (std::ffi::OsString, PathBuf) {
+    let bin = tmp.join("bin");
     let path = common::cargo_stand_in_path(&bin);
-    let log = tmp.path().join("cargo.log");
+    let log = tmp.join("cargo.log");
     common::write_executable(
         &bin.join("cargo"),
         format!(
@@ -333,18 +328,56 @@ fn a_missing_weave_lock_is_seeded_from_the_members_locks() {
          checksum = \"0000000000000000000000000000000000000000000000000000000000000000\"\n",
     )
     .unwrap();
+    (path, log)
+}
 
-    let report = rwv(&ws, &path, &["doctor", "--fix"]);
-
+fn assert_seeded(ws: &Path, log: &Path, report: &str) {
     let lock = std::fs::read_to_string(ws.join("projects/app/Cargo.lock")).unwrap();
     assert!(
         lock.contains("name = \"serde\"\nversion = \"1.0.1\""),
         "{report}\n{lock}"
     );
     assert!(!lock.contains("name = \"lib\""), "{lock}");
-    let ran = std::fs::read_to_string(&log).unwrap();
+    let ran = std::fs::read_to_string(log).unwrap();
     assert!(
         ran.contains("fetch") && !ran.contains("generate-lockfile"),
         "{ran}"
     );
+}
+
+/// With no weave lock to keep, the resolve starts from the members' own locks:
+/// rwv seeds the weave's `Cargo.lock` with every registry package they pin and
+/// asks cargo to fetch onto it, never to resolve afresh.
+#[test]
+fn a_missing_weave_lock_is_seeded_from_the_members_locks() {
+    let tmp = common::tempdir().unwrap();
+    let url = crate_remote(tmp.path());
+    let ws = weave(tmp.path(), &url);
+    let (path, log) = logged_cargo_and_member_lock(tmp.path(), &ws);
+
+    let report = rwv(&ws, &path, &["doctor", "--fix"]);
+
+    assert_seeded(&ws, &log, &report);
+}
+
+/// `materialize --regenerate-drifted` over a drifted weave lock discards it
+/// and reseeds from the members' locks: the versions come back to theirs, not
+/// to the newest.
+#[test]
+fn regenerate_drifted_reseeds_the_weave_lock_from_the_members_locks() {
+    let tmp = common::tempdir().unwrap();
+    let url = crate_remote(tmp.path());
+    let ws = weave(tmp.path(), &url);
+    let (path, log) = logged_cargo_and_member_lock(tmp.path(), &ws);
+    rwv(&ws, &path, &["doctor", "--fix"]);
+    let lock = ws.join("projects/app/Cargo.lock");
+    let drifted = std::fs::read_to_string(&lock)
+        .unwrap()
+        .replace("version = \"1.0.1\"", "version = \"1.0.200\"");
+    std::fs::write(&lock, drifted).unwrap();
+    std::fs::remove_file(&log).unwrap();
+
+    let report = rwv(&ws, &path, &["materialize", "--regenerate-drifted"]);
+
+    assert_seeded(&ws, &log, &report);
 }

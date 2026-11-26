@@ -281,7 +281,7 @@ recipe_add_an_integration() {
   rwv member add https://github.com/example/some-lib.git --role dependency >/dev/null 2>&1 || fail "add a member"
   run "$page" 'rwv integration set-enabled pnpm-workspaces true'
   expect "enabling committed the key and the files it authored" test -z "$(git -C projects/web-app status --short)"
-  run "$page" 'rwv materialize       # strip disabled-integration artifacts and run install hooks'
+  run "$page" 'rwv materialize       # run install hooks'
   says "a misspelled name is refused naming the accepted ones" "unknown integration" rwv integration set-enabled nosuch true
   echo '{}' > projects/web-app/turbo.json
   run "$page" 'rwv integration set-enabled static-files true'
@@ -289,7 +289,7 @@ recipe_add_an_integration() {
   expect "the listed file is surfaced" test -L turbo.json
   expect "every setter committed what it did" test -z "$(git -C projects/web-app status --short)"
   run "$page" 'rwv integration set-enabled npm-workspaces false' 2
-  run "$page" 'rwv doctor            # disabled-integration-artifact lists what materialize will remove'
+  expect "disabling committed the strip with the key" test -z "$(git -C projects/web-app status --short)"
   run "$HOWTO/cache-builds-across-workweaves.md" 'rwv integration set cargo-workspace rustc-wrapper '"'"'"sccache"'"'"''
   expect "the setting is committed" test -z "$(git -C projects/web-app status --short)"
 }
