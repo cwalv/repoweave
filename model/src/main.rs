@@ -31,6 +31,9 @@ const USAGE: &str = "usage:
                   [--mut-no-group-rule] [--mut-recover-ignores-moved] [COMMON]
                   WHAT: working | next-commit | merge | merge-next-commit | whole | whole-detached
   rwv-model seats [--ops N] [--no-compare] [--no-reread]
+  rwv-model recovers [--calls N] [--mut-any-key] [--mut-op-finishes-keyless]
+                  [--mut-keyless-move-refused] [--mut-keyless-commit-refused]
+                  [--mut-keyless-any-row] [COMMON]
   rwv-model release | smoke
 COMMON: [--max-states N] [--traces N] [--expect KIND] [--sample N] [--each-init] [--unreduced] [--contracts]
         [--check-reduction]";
@@ -245,6 +248,20 @@ fn explore_one(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String
             println!("restore {cfg:?}");
             explore(&restore::RestoreModel::new(cfg), &limits)
         }
+        Some("recovers") => {
+            let cfg = rwv_model::recovers::Cfg {
+                calls: a.num("--calls", 3)? as u8,
+                mutants: rwv_model::recovers::Mutants {
+                    any_key: a.has("--mut-any-key"),
+                    op_finishes_keyless: a.has("--mut-op-finishes-keyless"),
+                    keyless_move_refused: a.has("--mut-keyless-move-refused"),
+                    keyless_commit_refused: a.has("--mut-keyless-commit-refused"),
+                    keyless_any_row: a.has("--mut-keyless-any-row"),
+                },
+            };
+            println!("recovers {cfg:?}");
+            explore(&rwv_model::recovers::RecoversModel::new(cfg), &limits)
+        }
         Some("seats") => {
             let cfg = seats::Cfg {
                 compare: !a.has("--no-compare"),
@@ -385,6 +402,12 @@ fn set(name: &str) -> Option<&'static [&'static str]> {
 }
 
 const RELEASE: &[&str] = &[
+    "recovers --calls 4",
+    "recovers --calls 1 --mut-any-key --expect WRONG-WRITE",
+    "recovers --calls 1 --mut-op-finishes-keyless --expect WRONG-WRITE",
+    "recovers --calls 1 --mut-keyless-any-row --expect WRONG-WRITE",
+    "recovers --calls 1 --mut-keyless-move-refused --expect RECOVERY-FAILS",
+    "recovers --calls 1 --mut-keyless-commit-refused --expect RECOVERY-FAILS",
     "linked align --left other-op --edits 15 --kills 15 --concurrent",
     "linked align --left unkeyed --edits 15 --kills 15 --concurrent",
     "linked prune --left other-op --edits 15 --kills 15 --concurrent",
@@ -461,6 +484,7 @@ const RELEASE: &[&str] = &[
 ];
 
 const SMOKE: &[&str] = &[
+    "recovers --calls 2",
     "carry --edits 1 --init0 3 --init1 1",
     "carry --edits 2 --concurrent --init0 0 --init1 0 --mut-k2-before-c6 --expect LOSS",
     "bracket bring-up --edits 1 --concurrent",

@@ -96,6 +96,20 @@ A violation prints the shortest trace from an initial state, and for
   compare-and-swap, the set-back record last, and the same restore run
   again as the recovery. `MARKERS-UNSEEN` is its own kind: a conflicted
   path's next-commit entry replaced by stage 0 without `--resolve`.
+- `recovers.rs`: who finishes an interrupted bring or commit. A write keyed
+  to an operation is finished only by that operation's own steps; a keyless
+  one by a verb outside any operation that makes writes of its row
+  (bring-ups by every such verb, advances, switches and detaches by the
+  moving verbs, commits by `rwv lock --commit`). Every interrupted write a
+  checkout can hold, met by every caller, with operations' records
+  discarded between calls: no call finishes a write of another operation
+  still standing, of none from inside one, or of another row
+  (`WRONG-WRITE`), and every interrupted write whose operation stands or
+  that had none has a verb that finishes it with no flag
+  (`RECOVERY-FAILS`). Bounds: two operations, the write keyed to one or to
+  none, up to four calls; the release run exhausts them in under a
+  millisecond. `recovers_keyless` in `src/vcs.rs` is held to it by
+  `model_link_test`.
 - `seats.rs`: two seats landing into one checkout beside the operator's own
   git commands, each under the checkout's hold with a re-read and compare
   before the VCS write.
@@ -219,7 +233,10 @@ exhaust inside the cap, and one mutant per property: a copy of the model
 with one decision reverted (K2 decided before C6's read; no process-group
 rule; the walk-away marking `Planned` first; a finish that overwrites; the
 walk-away writing next-commit entries without comparing them with its
-keep-first backup; a recover that ignores `Moved`; a seat with no compare).
+keep-first backup; a recover that ignores `Moved`; a seat with no compare;
+a call finishing a write whatever key it holds; an operation finishing a
+keyless write; a verb finishing a keyless write of another row; the moving
+verbs, or `rwv lock --commit`, leaving one of their own row).
 Each mutant must be caught; a mutant the set stops catching means the model
 stopped checking that property.
 
