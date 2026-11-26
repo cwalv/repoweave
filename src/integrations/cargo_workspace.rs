@@ -376,16 +376,14 @@ impl CargoWorkspace {
         let members = toml_array_strings(&doc, &["workspace", "members"])?;
         let mut locks = BTreeSet::new();
         for member in members.iter().filter(|m| !m.contains(['*', '?', '['])) {
-            let mut dir = workspace_root.join(crate::path_spelling::native_relative(member));
-            while dir.starts_with(workspace_root) && dir != workspace_root {
-                let lock = dir.join("Cargo.lock");
-                if lock.is_file() {
-                    locks.insert(lock);
-                    break;
-                }
-                if !dir.pop() {
-                    break;
-                }
+            let member = crate::path_spelling::native_relative(member);
+            if let Some(lock) = Path::new(&member)
+                .ancestors()
+                .filter(|dir| !dir.as_os_str().is_empty())
+                .map(|dir| workspace_root.join(dir).join("Cargo.lock"))
+                .find(|lock| lock.is_file())
+            {
+                locks.insert(lock);
             }
         }
         let texts: Vec<String> = locks
@@ -3552,10 +3550,8 @@ fn merged_lock(locks: &[String]) -> Option<String> {
             };
             let mut table = table.clone();
             if let Some(deps) = table.get_mut("dependencies").and_then(|d| d.as_array_mut()) {
-                let spelled: Option<Vec<String>> = deps
-                    .iter()
-                    .map(|d| d.as_str().and_then(|dep| full(dep)))
-                    .collect();
+                let spelled: Option<Vec<String>> =
+                    deps.iter().map(|d| d.as_str().and_then(&full)).collect();
                 let Some(spelled) = spelled else {
                     continue;
                 };

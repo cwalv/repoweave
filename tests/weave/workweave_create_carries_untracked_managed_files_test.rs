@@ -284,7 +284,7 @@ fn workweave_create_gives_the_seat_its_own_wrapper_config_which_is_never_tracked
     );
     assert_eq!(
         common::git_in(
-            &seat.join("projects/web-app"),
+            seat.join("projects/web-app"),
             &["status", "--porcelain", "--untracked-files=all"]
         ),
         ""
