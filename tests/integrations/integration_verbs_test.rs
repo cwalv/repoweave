@@ -297,3 +297,70 @@ fn a_tracked_repos_csv_is_untracked_by_the_next_materialization() {
     assert!(project(&w).join("gita/repos.csv").is_file(), "{said}");
     assert_eq!(status(&w), "", "{said}");
 }
+
+/// A `.code-workspace` holding an exclude key the integration no longer
+/// derives, committed: the drift `doctor --fix` repairs.
+fn workspace_file_with_a_stale_key(w: &PushWorkspace) -> std::path::PathBuf {
+    succeeded(&run(
+        &w,
+        &["integration", "set-enabled", "vscode-workspace", "true"],
+    ));
+    let file = project(w).join(WORKSPACE_FILE);
+    let mut doc: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    doc["rwv.generated"]["files.exclude"]
+        .as_array_mut()
+        .unwrap()
+        .push("projects/other".into());
+    doc["settings"]["files.exclude"]["projects/other"] = true.into();
+    std::fs::write(&file, serde_json::to_string_pretty(&doc).unwrap()).unwrap();
+    git_in(project(w), &["commit", "-qam", "a key the scan once wrote"]);
+    file
+}
+
+/// `doctor --fix` commits what it regenerates, in one commit naming the
+/// finding, and leaves the repo clean.
+#[test]
+fn doctor_fix_commits_its_regeneration_naming_the_finding() {
+    let w = weave();
+    let file = workspace_file_with_a_stale_key(&w);
+    let before = commits(&w);
+
+    let said = succeeded(&run(&w, &["doctor", "--fix"]));
+
+    assert!(!std::fs::read_to_string(&file)
+        .unwrap()
+        .contains("projects/other"));
+    assert_eq!(commits(&w), before + 1, "{said}");
+    let message = git_in(project(&w), &["log", "-1", "--format=%B"]);
+    assert!(
+        message.contains("managed-file-drift: vscode-workspace")
+            && message.contains(WORKSPACE_FILE),
+        "{message}"
+    );
+    assert_eq!(status(&w), "", "{said}");
+}
+
+/// A regenerated file that also held edits of the operator's keeps the
+/// regeneration uncommitted, and `doctor --fix` says so.
+#[test]
+fn doctor_fix_leaves_a_regenerated_file_holding_operator_edits_uncommitted() {
+    let w = weave();
+    let file = workspace_file_with_a_stale_key(&w);
+    let mut doc: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    doc["settings"]["editor.tabSize"] = 7.into();
+    std::fs::write(&file, serde_json::to_string_pretty(&doc).unwrap()).unwrap();
+    let before = commits(&w);
+
+    let said = succeeded(&run(&w, &["doctor", "--fix"]));
+
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        !text.contains("projects/other") && text.contains("editor.tabSize"),
+        "{text}"
+    );
+    assert_eq!(commits(&w), before, "{said}");
+    assert!(said.contains("left uncommitted"), "{said}");
+    assert!(status(&w).contains(WORKSPACE_FILE), "{}", status(&w));
+}

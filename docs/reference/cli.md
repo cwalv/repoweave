@@ -945,6 +945,7 @@ Each verb below commits to the project repo (`projects/<name>/`) as part of its 
 | `rwv member add`, `remove`, `place`, `set-role`, `set-recurse-submodules`, `set-branch`, `set-url` | The entry change with the pin, the lock and the regenerated files it implies |
 | `rwv integration set`, `set-enabled` | The key, with the managed files an enabled integration authors or the files a disabled one stripped |
 | `rwv materialize` | The strip it makes after a hand edit of `rwv.toml` disabled an integration |
+| `rwv doctor --fix` | What its repairs rewrote: the regenerated integration files, one commit per project repo naming the findings repaired, with a file that also held edits of yours left uncommitted and named; and the rewrite of `rwv.toml` keys or the `.gitattributes` line an earlier release wrote |
 | `rwv land`, `rwv cherry-pick` | The project commit recording every member's revision |
 | `rwv sync`, `rwv pull` | The relock of what the operation composed |
 | `rwv lock --commit`, `rwv member pin --commit`, `rwv update --remote --commit` | `rwv.lock`, with `rwv.toml` when it differs from the committed one |

@@ -2027,7 +2027,10 @@ for — is not, because the content on disk may be something you meant: rwv
 cannot tell an edit you made from an edit you want discarded, and the finding
 carries `safe_to_fix: false` rather than guess.
 
-**What to do:** `rwv doctor --fix` for the first. For the second the message
+**What to do:** `rwv doctor --fix` for the first. It commits what it
+rewrote in the project repo, one commit naming the findings it repaired; a
+rewritten file that also held edits of yours keeps the rewrite uncommitted,
+and the fix names it for your commit. For the second the message
 names the three exits and they are all `rwv materialize`'s:
 `--adopt-drifted` records the current content as the accepted generation,
 `--regenerate-drifted` discards it and regenerates from present inputs, or

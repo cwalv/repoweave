@@ -521,36 +521,64 @@ fn settle_per_weave(
     }
 }
 
-/// Commit the strip of `stripped`, the project files a disabled integration
-/// authored: each one that held no uncommitted change of its own before the
-/// strip, so the commit carries the strip and nothing the operator wrote.
-fn commit_strip(
+/// What rwv's own writes to a project repo came to: the files it committed,
+/// and the files it wrote that also held edits of the operator's, left for
+/// their commit.
+#[derive(Debug, Default)]
+pub(crate) struct RwvWrites {
+    pub(crate) committed: Vec<String>,
+    pub(crate) left: Vec<String>,
+}
+
+/// The tracked files of `project_dir` with uncommitted changes, `None`
+/// where it is not a repository.
+pub(crate) fn changed_tracked(
     project_vcs: &dyn Vcs,
     project_dir: &Path,
-    stripped: &[String],
-    dirty_before: &BTreeSet<String>,
-) -> anyhow::Result<()> {
-    if stripped.is_empty() || project_vcs.open(project_dir).is_err() {
-        return Ok(());
+) -> anyhow::Result<Option<BTreeSet<String>>> {
+    if project_vcs.open(project_dir).is_err() {
+        return Ok(None);
     }
-    let changed: BTreeSet<String> = crate::vcs::read_view(project_vcs, project_dir)
-        .map(|view| view.tracked_paths())
-        .context("failed to read project repo status")?
-        .into_iter()
-        .collect();
-    let carried: Vec<&str> = stripped
+    Ok(Some(
+        crate::vcs::read_view(project_vcs, project_dir)
+            .map(|view| view.tracked_paths())
+            .context("failed to read project repo status")?
+            .into_iter()
+            .collect(),
+    ))
+}
+
+/// Commit `written`, the project files rwv just wrote, with `message`: each
+/// one that changed and held no uncommitted change of its own before
+/// (`dirty_before`), so the commit carries rwv's writes and nothing the
+/// operator wrote. A written file that did hold one is left uncommitted.
+pub(crate) fn commit_rwv_writes(
+    project_vcs: &dyn Vcs,
+    project_dir: &Path,
+    written: &[String],
+    dirty_before: &BTreeSet<String>,
+    message: &str,
+) -> anyhow::Result<RwvWrites> {
+    let Some(changed) = changed_tracked(project_vcs, project_dir)? else {
+        return Ok(RwvWrites::default());
+    };
+    let (carried, left): (Vec<&str>, Vec<&str>) = written
         .iter()
-        .filter(|path| changed.contains(*path) && !dirty_before.contains(*path))
+        .filter(|path| changed.contains(*path))
         .map(String::as_str)
-        .collect();
+        .partition(|path| !dirty_before.contains(*path));
+    let left: Vec<String> = left.into_iter().map(str::to_owned).collect();
     if carried.is_empty() {
-        return Ok(());
+        return Ok(RwvWrites {
+            committed: Vec::new(),
+            left,
+        });
     }
     project_vcs
         .stage_paths(project_dir, &carried)
-        .context("failed to record the strip for its commit")?;
+        .context("failed to record rwv's writes for their commit")?;
     let message = format!(
-        "materialize: strip what disabled integrations authored\n\n{}",
+        "{message}\n\n{}",
         carried
             .iter()
             .map(|path| format!("  - {path}"))
@@ -568,13 +596,19 @@ fn commit_strip(
     match committed {
         Ok(true) => {
             eprintln!("Committed {}", carried.join(", "));
-            Ok(())
+            Ok(RwvWrites {
+                committed: carried.into_iter().map(str::to_owned).collect(),
+                left,
+            })
         }
-        Ok(false) => Ok(()),
+        Ok(false) => Ok(RwvWrites {
+            committed: Vec::new(),
+            left,
+        }),
         Err(refused) => Err(match project_vcs.unstage_paths(project_dir, &carried) {
-            Ok(()) => refused.context("failed to commit the strip"),
+            Ok(()) => refused.context("failed to commit rwv's writes"),
             Err(e) => refused.context(format!(
-                "failed to commit the strip, and taking {} back out failed ({e:#})",
+                "failed to commit rwv's writes, and taking {} back out failed ({e:#})",
                 carried.join(", ")
             )),
         }),
@@ -1035,7 +1069,13 @@ fn author_and_surface(
                     .map(|view| view.reported_paths().into_iter().collect())
                     .unwrap_or_default();
             let stripped = strip_disabled_integrations(root, integrations, manifest, ctx_base)?;
-            commit_strip(project_vcs, ctx_base.output_dir(), &stripped, &dirty_before)?;
+            commit_rwv_writes(
+                project_vcs,
+                ctx_base.output_dir(),
+                &stripped,
+                &dirty_before,
+                "materialize: strip what disabled integrations authored",
+            )?;
             forget_unproduced_attestations(integrations, manifest, ctx_base)?;
             // Before the drift check, so a tool's write that missed its link is
             // judged in the project copy the check reads, as one that went

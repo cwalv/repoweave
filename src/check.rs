@@ -12404,18 +12404,73 @@ fn collect_doctor_issues(
             // unconditionally, so from a workweave it would rewrite the
             // PRIMARY project's managed files — `activate_intent_at` takes the
             // weave dir, and `workspace_dir` is `ctx.active_path()`.
-            match crate::activate::activate_intent_at(&project.name, workspace_dir) {
-                Ok(_) => outln!(
-                    "[fixed] core: regenerated integration content for project `{}` (drift detected)",
-                    project.name
-                ),
+            let project_dir = crate::workspace::project_dir(workspace_dir, &project.name);
+            let owned: Vec<String> =
+                crate::activate::owned_paths(workspace_dir, &project.name, &project.manifest)
+                    .into_iter()
+                    .collect();
+            let bytes_of = |path: &String| {
+                std::fs::read(project_dir.join(crate::path_spelling::native_relative(path))).ok()
+            };
+            let before: Vec<Option<Vec<u8>>> = owned.iter().map(bytes_of).collect();
+            let project_vcs = crate::vcs::project_vcs();
+            let dirty_before = crate::activate::changed_tracked(project_vcs.as_ref(), &project_dir)
+                .ok()
+                .flatten()
+                .unwrap_or_default();
+            match crate::activate::activate_intent_at(&project.name, workspace_dir).and_then(|_| {
+                let written: Vec<String> = owned
+                    .iter()
+                    .zip(&before)
+                    .filter(|(path, was)| bytes_of(path) != **was)
+                    .map(|(path, _)| path.clone())
+                    .collect();
+                let repaired: Vec<String> = fixable_issues
+                    .iter()
+                    .map(|issue| format!("{}: {}", issue.kind.tag(), issue.source))
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .into_iter()
+                    .collect();
+                crate::activate::commit_rwv_writes(
+                    project_vcs.as_ref(),
+                    &project_dir,
+                    &written,
+                    &dirty_before,
+                    &format!(
+                        "doctor --fix: regenerate integration content\n\nRepaired {}",
+                        repaired.join(", ")
+                    ),
+                )
+            }) {
+                Ok(writes) => {
+                    outln!(
+                        "[fixed] core: regenerated integration content for project `{}` (drift detected){}",
+                        project.name,
+                        match writes.committed.is_empty() {
+                            true => String::new(),
+                            false => format!(", and committed {}", writes.committed.join(", ")),
+                        }
+                    );
+                    if !writes.left.is_empty() {
+                        outln!(
+                            "[warning] core: project `{}`: {} also held edits of your own, so \
+                             the regeneration there is left uncommitted; commit it with yours",
+                            project.name,
+                            writes.left.join(", ")
+                        );
+                    }
+                }
                 Err(e) => issues.push(Issue {
                     kind: IssueKind::CoreFinding,
                     source: IssueSource::Core,
                     severity: Severity::Error,
-                    message: crate::integration::IssueMessage::failed(format!(
-                        "doctor --fix: failed to regenerate integration content for `{}`",
-                        project.name), &e),
+                    message: crate::integration::IssueMessage::failed(
+                        format!(
+                            "doctor --fix: failed to regenerate integration content for `{}`",
+                            project.name
+                        ),
+                        &e,
+                    ),
                     safe_to_fix: true,
                 }),
             }
