@@ -911,14 +911,9 @@ fn the_already_ahead_line_reports_a_source_that_sits_at_its_lock_entry() {
     assert_eq!(
         already_ahead_line(&stdout),
         format!(
-<<<<<<< HEAD
-            "{MANIFEST_REPO_PATH}: nothing to replay: the checkout is 2 commits ahead of the source \
-             lock entry, which it contains; the source's own checkout is equal to the source lock \
-=======
             "{MANIFEST_REPO_PATH}: already holds what it would replay: the checkout is 2 commits \
              ahead of the source lock entry, which it contains; the source's own checkout is equal \
              to the source lock \
->>>>>>> 507818b31 (A landing reads as one run: one prefix, one completion line, an already-ahead member and a member left at its pin stated as facts)
              entry"
         ),
     );

@@ -1335,11 +1335,7 @@ impl fmt::Display for RepoSyncOutcome {
                 source_position,
             } => write!(
                 f,
-<<<<<<< HEAD
-                "nothing to replay: the checkout is {shape}; {source}",
-=======
                 "already holds what it would replay: the checkout is {shape}; {source}",
->>>>>>> 507818b31 (A landing reads as one run: one prefix, one completion line, an already-ahead member and a member left at its pin stated as facts)
                 shape = Containment::Ahead(*commits_ahead).plainly(baseline.label()),
                 source = source_position_phrase(*source_position, *baseline),
             ),

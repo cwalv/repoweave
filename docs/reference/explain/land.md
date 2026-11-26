@@ -2508,5 +2508,5 @@ The landing writes no relock commit of the source's own. Where an `owned` or `fo
 and the one project commit it lands records that tip; the refusals and the member changes it reports are judged against that tip too. A checkout the target's pin already reaches brings nothing to land, so its pin lands as the source committed it: a pin put back by `rwv member pin` lands as named. A `dependency` or `reference` member's pin lands as committed whatever its checkout holds, since it moves only by name; `rwv status` reports that checkout as `pin` `ahead`. That commit, where it is not a merge commit, reads:
 
 ```
-lock: relock for the landing of <source>
+lock: relock for the landing of <feature>
 ```

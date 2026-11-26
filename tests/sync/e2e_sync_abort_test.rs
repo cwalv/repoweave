@@ -1306,11 +1306,7 @@ fn sync_to_reports_already_ahead_when_cwd_is_past_lock_target() {
 
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
-<<<<<<< HEAD
-        stdout.contains("nothing to replay: the checkout is"),
-=======
         stdout.contains("already holds what it would replay: the checkout is"),
->>>>>>> 507818b31 (A landing reads as one run: one prefix, one completion line, an already-ahead member and a member left at its pin stated as facts)
         "sync should report nothing to replay when CWD is past the lock target; got stdout: {stdout}"
     );
     assert!(
