@@ -23,7 +23,8 @@ const USAGE: &str = "usage:
   rwv-model linked PLAN [--left nothing|other-op|unkeyed] [--concurrent] [--edits N] [--kills N]
                   [--mut-unkeyed-recovered] [--mut-abort-abandons] [--mut-delete-despite-failure]
                   [--mut-abort-skips-own] [--mut-create-after-drop] [--mut-abort-leaves-removed]
-                  [--mut-no-group-rule] [--mut-undo-by-journal] [COMMON]
+                  [--mut-no-group-rule] [--mut-undo-by-journal]
+                  [--mut-doctor-finishes-keyed] [COMMON]
                   PLAN: align | prune | mixed | retire
   rwv-model restore WHAT [--resolve] [--concurrent] [--edits N] [--moves N] [--kills N]
                   [--init0 I] [--init1 I] [--mut-files-unchecked] [--mut-index-unchecked]
@@ -174,6 +175,7 @@ fn linked_cfg(a: &Args) -> Result<linked::Cfg, String> {
             abort_leaves_removed: a.has("--mut-abort-leaves-removed"),
             no_group_rule: a.has("--mut-no-group-rule"),
             undo_by_journal: a.has("--mut-undo-by-journal"),
+            doctor_finishes_keyed: a.has("--mut-doctor-finishes-keyed"),
         },
     })
 }
@@ -462,6 +464,7 @@ const RELEASE: &[&str] = &[
     "linked prune --left other-op --kills 0 --edits 0 --mut-abort-leaves-removed --expect WRONG-WRITE",
     "linked prune --kills 1 --edits 0 --mut-no-group-rule --expect RACE",
     "linked align --left other-op --kills 0 --edits 0 --mut-undo-by-journal --expect WRONG-WRITE",
+    "linked prune --kills 1 --edits 0 --mut-doctor-finishes-keyed --expect WRONG-WRITE",
     "linked mixed --left unkeyed --edits 2 --kills 2 --concurrent --check-reduction",
     "linked retire --left other-op --edits 2 --kills 2 --concurrent --check-reduction",
     "seats --ops 8 --max-states 30000000",

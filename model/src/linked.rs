@@ -85,6 +85,8 @@ pub struct Mutants {
     /// Abort undoes each write the operation journaled, whether or not it
     /// wrote there.
     pub undo_by_journal: bool,
+    /// `rwv doctor --fix` finishes a marker an operation's key names.
+    pub doctor_finishes_keyed: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -160,6 +162,8 @@ enum Verb {
     Continue,
     Abort,
     DoctorFix,
+    /// The operation whose key the left marker carries, continued.
+    OtherOp,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
@@ -521,36 +525,57 @@ fn step(cfg: &Cfg, s: &mut S) -> String {
     let p = s.proc.expect("a live verb");
     let label = format!("rwv {:?}", p.verb);
     let what = match p.pc {
-        Pc::Start => match p.verb {
-            Verb::Run => {
-                s.record = Some(Record::Running);
-                proc(s).pc = Pc::Slot(0);
-                "the operation's record".into()
-            }
-            Verb::Continue | Verb::Abort if s.record.is_none() => {
-                s.proc = None;
-                "no operation stands".into()
-            }
-            Verb::Continue => {
-                proc(s).pc = Pc::FinishOwn(0);
-                "continue".into()
-            }
-            Verb::Abort => {
-                s.record = Some(Record::Aborting);
-                proc(s).pc = Pc::FinishOwn(0);
-                "abort journaled".into()
-            }
-            Verb::DoctorFix => {
-                for ri in 0..SLOTS {
-                    let busy = s.slots[ri].child.is_some() && !cfg.mutants.no_group_rule;
-                    if s.slots[ri].marker.is_some() && !busy {
+        Pc::Start => {
+            match p.verb {
+                Verb::Run => {
+                    s.record = Some(Record::Running);
+                    proc(s).pc = Pc::Slot(0);
+                    "the operation's record".into()
+                }
+                Verb::Continue | Verb::Abort if s.record.is_none() => {
+                    s.proc = None;
+                    "no operation stands".into()
+                }
+                Verb::Continue => {
+                    proc(s).pc = Pc::FinishOwn(0);
+                    "continue".into()
+                }
+                Verb::Abort => {
+                    s.record = Some(Record::Aborting);
+                    proc(s).pc = Pc::FinishOwn(0);
+                    "abort journaled".into()
+                }
+                Verb::DoctorFix => {
+                    for ri in 0..SLOTS {
+                        let busy = s.slots[ri].child.is_some() && !cfg.mutants.no_group_rule;
+                        let Some(m) = s.slots[ri].marker else {
+                            continue;
+                        };
+                        let keyed = m.key != Key::Unkeyed;
+                        if busy || keyed && !cfg.mutants.doctor_finishes_keyed {
+                            continue;
+                        }
+                        if keyed {
+                            s.wrong = Some("doctor finished a write an operation's own --continue or abort owns");
+                        }
                         resolve(s, ri);
                     }
+                    s.proc = None;
+                    "every interrupted write no operation's key names finished; keyed ones reported"
+                        .into()
                 }
-                s.proc = None;
-                "every interrupted write finished".into()
+                Verb::OtherOp => {
+                    for ri in 0..SLOTS {
+                        let busy = s.slots[ri].child.is_some() && !cfg.mutants.no_group_rule;
+                        if s.slots[ri].marker.is_some_and(|m| m.key == Key::OtherOp) && !busy {
+                            resolve(s, ri);
+                        }
+                    }
+                    s.proc = None;
+                    "the other operation's --continue finishes its own write".into()
+                }
             }
-        },
+        }
         Pc::FinishOwn(i) => finish_own(cfg, s, i),
         Pc::Slot(i) => {
             let ri = i as usize;
@@ -768,11 +793,10 @@ impl LinkedModel {
                 let l = child_step(&mut t, ri);
                 (t, l)
             } else {
-                let foreign = s
-                    .slots
-                    .iter()
-                    .any(|x| x.marker.is_some_and(|m| m.key != Key::Own));
-                let verb = if s.record.is_none() || foreign {
+                let has = |k: Key| s.slots.iter().any(|x| x.marker.is_some_and(|m| m.key == k));
+                let verb = if has(Key::OtherOp) {
+                    Verb::OtherOp
+                } else if s.record.is_none() || has(Key::Unkeyed) {
                     Verb::DoctorFix
                 } else if policy == Policy::Abort {
                     Verb::Abort
@@ -919,6 +943,15 @@ impl Model for LinkedModel {
                     out.push((
                         start(s, Verb::DoctorFix),
                         "operator runs rwv doctor --fix".into(),
+                    ));
+                }
+                if s.slots
+                    .iter()
+                    .any(|x| x.marker.is_some_and(|m| m.key == Key::OtherOp))
+                {
+                    out.push((
+                        start(s, Verb::OtherOp),
+                        "operator continues the other operation".into(),
                     ));
                 }
             }
