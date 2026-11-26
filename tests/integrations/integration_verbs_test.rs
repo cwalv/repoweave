@@ -69,7 +69,7 @@ fn set_enabled_authors_the_managed_files_and_commits_them_with_the_key() {
     assert!(committed_manifest(&w).contains("[integrations.gita]\nenabled = true"));
     assert!(project(&w).join("gita/repos.csv").is_file());
     let tracked = git_in(project(&w), &["ls-tree", "-r", "--name-only", "HEAD"]);
-    assert!(tracked.contains("gita/repos.csv"), "{tracked}");
+    assert!(tracked.contains("gita/groups.csv"), "{tracked}");
     assert_eq!(status(&w), "");
 }
 
@@ -244,4 +244,56 @@ fn a_second_project_leaves_the_first_ones_tracked_files_and_doctor_clean() {
         git_in(&one, &["status", "--porcelain", "--untracked-files=all"]),
         ""
     );
+}
+
+/// gita's `repos.csv` names each repo by its absolute path in one weave, so it
+/// is never tracked: a workweave elsewhere writes its own, with no drift and
+/// nothing uncommitted, and a project that tracks one from before is
+/// converged by the next materialization.
+#[test]
+fn gita_repos_csv_is_generated_per_weave_and_never_tracked() {
+    let w = weave();
+    succeeded(&run(&w, &["integration", "set-enabled", "gita", "true"]));
+    assert!(!tracked(&w).contains("gita/repos.csv"), "{}", tracked(&w));
+    assert_eq!(status(&w), "");
+
+    let said = succeeded(&run(
+        &w,
+        &["workweave", "create", "--project", "proj", "seat"],
+    ));
+    assert!(!said.contains("drift"), "{said}");
+    let seat = w.workspace.parent().unwrap().join(".workweaves/proj--seat");
+    let seat_project = seat.join("projects").join(&w.project_name);
+    let csv = std::fs::read_to_string(seat_project.join("gita/repos.csv")).unwrap();
+    assert!(csv.contains(&*seat.to_string_lossy()), "{csv}");
+    assert_eq!(
+        git_in(
+            &seat_project,
+            &["status", "--porcelain", "--untracked-files=all"]
+        ),
+        ""
+    );
+    let doctor = text(
+        &common::rwv()
+            .args(["doctor"])
+            .current_dir(&seat)
+            .output()
+            .unwrap(),
+    );
+    assert!(!doctor.contains("gita/repos.csv"), "{doctor}");
+}
+
+#[test]
+fn a_tracked_repos_csv_is_untracked_by_the_next_materialization() {
+    let w = weave();
+    succeeded(&run(&w, &["integration", "set-enabled", "gita", "true"]));
+    git_in(project(&w), &["add", "-f", "gita/repos.csv"]);
+    git_in(project(&w), &["commit", "-qm", "repos.csv, tracked"]);
+    assert!(tracked(&w).contains("gita/repos.csv"));
+
+    let said = succeeded(&run(&w, &["materialize"]));
+
+    assert!(!tracked(&w).contains("gita/repos.csv"), "{said}");
+    assert!(project(&w).join("gita/repos.csv").is_file(), "{said}");
+    assert_eq!(status(&w), "", "{said}");
 }

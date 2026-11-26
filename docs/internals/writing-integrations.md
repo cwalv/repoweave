@@ -34,6 +34,7 @@ pub trait Integration {
         Ok(HookOutcome::Done)
     }
     fn fit_to_host(&self, _ctx: &IntegrationContext) -> anyhow::Result<()> { Ok(()) }
+    fn per_weave_files(&self, _ctx: &IntegrationContext) -> Vec<String> { Vec::new() }
     fn generated_files(&self, _ctx: &IntegrationContext) -> Vec<SurfacedFile> { Vec::new() }
     fn managed_files(&self, ctx: &IntegrationContext) -> Vec<SurfacedFile> {
         self.generated_files(ctx)
@@ -122,6 +123,12 @@ defense, never the only report.
   pass. It owns only what a machine decides; content the manifest decides
   belongs to `activate`. An `Err` becomes `integration-failed` and stops the
   install hooks for that run.
+- **`per_weave_files`** — files whose content depends on this host or on
+  where the weave sits (gita's `repos.csv`, absolute paths; cargo-workspace's
+  wrapper config). A tracked file must read the same in every clone, so these
+  are never tracked: the activation that writes them adds each to the project
+  repo's local ignore file, and untracks one the repo tracks from before in a
+  commit of its own. Content that is the same everywhere is not per-weave.
 - **`generated_files`** — paths this integration *fully* owns, relative to
   `output_dir`: whole-write and whole-delete safe, and eligible for
   `.gitignore`. Each is a `SurfacedFile`, constructed with

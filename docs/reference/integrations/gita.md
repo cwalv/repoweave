@@ -22,7 +22,7 @@ The table takes only `enabled`:
 enabled = true
 ```
 
-After enabling it, `rwv doctor` reports both CSVs as `managed-file-missing`, and `rwv doctor --fix` writes them into `projects/<project>/gita/` and surfaces them at the weave or workweave root as `gita/repos.csv` and `gita/groups.csv`. From then on the authoring verbs (`rwv member add`, `rwv member remove`, `rwv update --remote`, `rwv member set-role`) keep them current.
+`rwv integration set-enabled gita true` writes both CSVs into `projects/<project>/gita/` and surfaces them at the weave or workweave root as `gita/repos.csv` and `gita/groups.csv`. From then on the authoring verbs (`rwv member add`, `rwv member remove`, `rwv update --remote`, `rwv member set-role`) keep them current.
 
 gita looks for its files in `$GITA_PROJECT_HOME/gita/`, so point `GITA_PROJECT_HOME` at the weave or workweave root itself, not at its `gita/` directory:
 
@@ -63,7 +63,7 @@ gita ll owned          # dashboard for owned repos only
 gita super owned pull  # pull only owned repos
 ```
 
-Both files are fully rwv-owned and rewritten in full by each authoring pass. Because `repos.csv` holds absolute paths, a committed copy names the repos of the checkout it was written in; in any other weave or workweave the verify pass reports it as `managed-file-drift`, and `rwv doctor --fix` rewrites it.
+Both files are fully rwv-owned and rewritten in full by each authoring pass. `repos.csv` holds absolute paths, so it is never tracked: each weave and workweave writes its own at every materialization, `rwv` keeps it out of the project repo through the repo's local ignore file, and a project that tracks one from before is converged by the next materialization or authoring pass, which untracks it in a commit of its own. `groups.csv` names repos and roles only, and is committed with the setting.
 
 ### Why not `gita freeze` / `gita clone`?
 

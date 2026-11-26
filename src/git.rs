@@ -2807,6 +2807,11 @@ impl Vcs for GitVcs {
         args.extend_from_slice(paths);
         Self::run(&args, repo).map(|_| ())
     }
+    fn untrack_paths(&self, repo: &Path, paths: &[&str]) -> Result<(), VcsError> {
+        let mut args: Vec<&str> = vec!["rm", "-q", "--cached", "--"];
+        args.extend_from_slice(paths);
+        Self::run(&args, repo).map(|_| ())
+    }
     fn discard_captured_change(
         &self,
         repo: &Path,

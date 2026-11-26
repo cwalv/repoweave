@@ -245,9 +245,13 @@ performs — the named binary is looked up on `PATH`:
 rustc-wrapper = "sccache"
 ```
 
-The conditionality keeps the setting portable across machines: Cargo
-hard-errors on a wrapper it cannot spawn, so an unconditional key would
-break machines without the tool. Installing or removing the wrapper
+Cargo hard-errors on a wrapper it cannot spawn, so the key exists only on
+hosts that have the tool, and the file holding it is never tracked: each
+weave writes its own, `rwv` keeps it out of the project repo through the
+repo's local ignore file, and no commit carries it. A project that tracks the
+file from before is converged by the next materialization or authoring pass,
+which untracks it in a commit of its own. Only `rustc-wrapper` in `rwv.toml`
+travels. Installing or removing the wrapper
 takes effect at the **next** such pass, not immediately; until then the
 verify pass reports the difference as a finding `rwv doctor --fix` repairs
 (`managed-file-missing` when the file is absent, `managed-file-drift` when
@@ -257,9 +261,11 @@ When `.cargo` or `.cargo/config.toml` in the project directory is a symlink,
 the key is not fitted: the verb prints a warning naming the link and
 continues, because a write through it could land outside the weave.
 
-Hybrid ownership is the same as for patch entries: an unmarked
-user-authored `[build] rustc-wrapper` key holds the pen — `rwv` neither
-overwrites nor strips it, and verify reports it as `managed-file-user-held`.
+When `projects/<project>/.cargo/config.toml` holds keys of your own, `rwv`
+does not fit the wrapper key into it, since a file of yours may be tracked
+and a key only some hosts can run must not ride in it: the verb prints a
+warning, and builds run without the wrapper. Set `RUSTC_WRAPPER` in the
+environment instead, or move your keys elsewhere.
 
 ### `[workspace.package]`
 

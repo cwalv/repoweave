@@ -8,6 +8,8 @@ use std::path::Path;
 
 pub struct Gita;
 
+const REPOS_CSV: &str = "gita/repos.csv";
+
 impl Gita {
     /// The exact bytes rwv authors for each CSV, or `None` when the project has
     /// no active repos and gita authors nothing.
@@ -68,10 +70,7 @@ impl Gita {
         }
 
         Some(vec![
-            (
-                "gita/repos.csv",
-                String::from_utf8(repos.into_inner().ok()?).ok()?,
-            ),
+            (REPOS_CSV, String::from_utf8(repos.into_inner().ok()?).ok()?),
             (
                 "gita/groups.csv",
                 String::from_utf8(groups.into_inner().ok()?).ok()?,
@@ -215,9 +214,34 @@ impl Integration for Gita {
             .collect()
     }
 
+    /// `gita/repos.csv` names each repo by its absolute path in this weave.
+    fn per_weave_files(&self, _ctx: &IntegrationContext) -> Vec<String> {
+        vec![REPOS_CSV.to_owned()]
+    }
+
+    /// Write `gita/repos.csv` for where this weave sits.
+    fn fit_to_host(&self, ctx: &IntegrationContext) -> anyhow::Result<()> {
+        let Some(authored) = Self::authored_csvs(ctx) else {
+            return Ok(());
+        };
+        for (name, body) in authored.into_iter().filter(|(name, _)| *name == REPOS_CSV) {
+            let path = ctx
+                .output_dir()
+                .join(crate::path_spelling::native_relative(name));
+            if std::fs::read(&path).is_ok_and(|on_disk| on_disk == body.as_bytes()) {
+                continue;
+            }
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::write(&path, body)?;
+        }
+        Ok(())
+    }
+
     fn generated_files(&self, _ctx: &IntegrationContext) -> Vec<SurfacedFile> {
         vec![
-            SurfacedFile::written_at_source("gita/repos.csv"),
+            SurfacedFile::written_at_source(REPOS_CSV),
             SurfacedFile::written_at_source("gita/groups.csv"),
         ]
     }

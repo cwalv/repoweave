@@ -923,6 +923,13 @@ pub trait Integration {
         Ok(())
     }
 
+    /// The files under `output_dir` whose content depends on this host or on
+    /// where this weave sits. Each weave generates its own, and none is ever
+    /// tracked: a tracked one would differ between clones and block landing.
+    fn per_weave_files(&self, _ctx: &IntegrationContext) -> Vec<String> {
+        Vec::new()
+    }
+
     /// Return the filenames (relative to `output_dir`) that this integration
     /// **fully owns** — rwv writes 100% of the content, no user-authored
     /// surface, whole-write and whole-delete safe, gitignore-eligible.

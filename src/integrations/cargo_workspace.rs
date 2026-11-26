@@ -115,17 +115,10 @@
 //! reports the difference as drift. Same per-key marker discipline as the
 //! patch entries: an unmarked user-authored key holds the pen.
 //!
-//! **Housekeeping — project-dir untracked state.** Under `cargo-config`
-//! surface the project dir carries a generated `.cargo/config.toml`
-//! alongside the pre-existing `Cargo.toml` and `.rwv-owned-digests`. All
-//! three are treated the same way: they are part of the composition (or
-//! its bookkeeping) and are committable persistent state, matching how
-//! the managed `Cargo.toml` is treated. rwv does NOT auto-manage a
-//! `.gitignore` for them — the operator commits them if they want the
-//! composition reproducible from the repo, or gitignores them locally if
-//! they prefer to regenerate on activation. This matches the existing
-//! Cargo.lock / `.rwv-owned-digests` treatment: rwv publishes the file at
-//! a stable location; operator policy decides what git sees.
+//! **Per-weave state.** The wrapper key is a fact about one host, so a
+//! `.cargo/config.toml` holding it and nothing of the operator's is declared
+//! per-weave ([`Integration::per_weave_files`]): never tracked, each weave
+//! writing its own. A config holding operator keys is never given the key.
 //!
 //! **(d) Nested-workspace hard error.** Refinement: a repo listed under
 //! `members.<repo>` is exempt from the `declares_workspace()` check on its
@@ -1004,6 +997,22 @@ impl Integration for CargoWorkspace {
         Self::apply_rustc_wrapper(ctx, &cfg)
     }
 
+    /// `.cargo/config.toml` under a configured wrapper, unless it holds keys
+    /// of the operator's.
+    fn per_weave_files(&self, ctx: &IntegrationContext) -> Vec<String> {
+        let Ok(cfg) = ctx.config().settings::<CargoWorkspaceConfig>() else {
+            return Vec::new();
+        };
+        let path = ctx.output_dir().join(".cargo").join("config.toml");
+        if cfg.rustc_wrapper.is_none()
+            || !Self::has_active_cargo_work(ctx, &cfg)
+            || Self::cargo_config_holds_operator_keys(&path)
+        {
+            return Vec::new();
+        }
+        vec![".cargo/config.toml".to_owned()]
+    }
+
     /// `Cargo.lock` is fully-owned — gitignore-eligible, whole-deletable.
     fn generated_files(&self, ctx: &IntegrationContext) -> Vec<SurfacedFile> {
         let Ok(cfg) = ctx.config().settings::<CargoWorkspaceConfig>() else {
@@ -1341,7 +1350,7 @@ impl CargoWorkspace {
         // entries, value included — a stale wrapper NAME is drift just as a
         // stale entry set is. Detection answers for THIS host, which is the
         // knob's contract: the key exists exactly where the binary does.
-        let expected_wrapper = Self::detected_wrapper(cfg);
+        let expected_wrapper = Self::fitted_wrapper(cfg, &path);
         if let Some(name) = &expected_wrapper {
             expected_keys.insert(("build".to_string(), format!("rustc-wrapper = \"{name}\"")));
         }
@@ -2347,7 +2356,17 @@ impl CargoWorkspace {
         cfg: &CargoWorkspaceConfig,
     ) -> anyhow::Result<()> {
         let path = ctx.output_dir().join(".cargo").join("config.toml");
-        match Self::detected_wrapper(cfg) {
+        let fitted = Self::fitted_wrapper(cfg, &path);
+        if let (Some(name), None) = (Self::detected_wrapper(cfg), &fitted) {
+            eprintln!(
+                "[warning] cargo-workspace: rustc-wrapper `{name}` was not fitted to this \
+                     host: {} holds keys of your own, and a key only some hosts can run must \
+                     not ride in a file the project may track; set RUSTC_WRAPPER in the \
+                     environment instead",
+                path.display()
+            );
+        }
+        match fitted {
             Some(name) => Self::merge_rustc_wrapper(&path, &name)
                 .with_context(|| format!("merge-rustc-wrapper {}", path.display())),
             None => {
@@ -2357,6 +2376,12 @@ impl CargoWorkspace {
                     .with_context(|| format!("prune-cargo-config {}", ctx.output_dir().display()))
             }
         }
+    }
+
+    /// The wrapper the config at `path` holds on this host: the detected one,
+    /// unless the file holds keys of the operator's.
+    fn fitted_wrapper(cfg: &CargoWorkspaceConfig, path: &Path) -> Option<String> {
+        Self::detected_wrapper(cfg).filter(|_| !Self::cargo_config_holds_operator_keys(path))
     }
 
     /// The configured wrapper iff the host can run it — the one lookup the
@@ -2452,6 +2477,22 @@ impl CargoWorkspace {
 
     /// Whether `path` carries an entry [`Self::strip_marked_patch_entries`] or
     /// [`Self::strip_marked_rustc_wrapper`] would remove.
+    /// Whether `path` holds a key without rwv's marker: an operator's file,
+    /// which a project may track.
+    fn cargo_config_holds_operator_keys(path: &Path) -> bool {
+        fn unmarked(table: &toml_edit::Table) -> bool {
+            table.iter().any(|(key, item)| match item {
+                toml_edit::Item::Table(inner) => unmarked(inner),
+                toml_edit::Item::None => false,
+                _ => !TomlDoc::key_has_marker(table, key),
+            })
+        }
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|text| text.parse::<toml_edit::DocumentMut>().ok())
+            .is_some_and(|doc| unmarked(doc.as_table()))
+    }
+
     fn cargo_config_holds_marked_entries(path: &Path) -> bool {
         let Some(doc) = std::fs::read_to_string(path)
             .ok()

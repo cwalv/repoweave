@@ -211,3 +211,96 @@ fn workweave_create_fits_the_wrapper_key_in_the_new_seat() {
         "create's materialization must write the wrapper key in the seat and link it:\n{report}"
     );
 }
+
+fn status(dir: &Path) -> String {
+    common::git_in(dir, &["status", "--porcelain", "--untracked-files=all"])
+}
+
+fn tracks(dir: &Path, path: &str) -> bool {
+    !common::git_in(dir, &["ls-files", "--", path]).is_empty()
+}
+
+/// The wrapper key is a fact about one host, so the file holding it is never
+/// tracked: fitted, it leaves the project repo clean and out of every commit.
+#[test]
+fn a_fitted_wrapper_config_is_never_tracked() {
+    let tmp = common::tempdir().unwrap();
+    let url = crate_remote(tmp.path());
+    let ws = weave(tmp.path(), &url);
+    let bin = tmp.path().join("bin");
+    let path = common::cargo_stand_in_path(&bin);
+    let project = ws.join("projects/app");
+
+    install_sccache(&bin);
+    let report = rwv(&ws, &path, &["doctor", "--fix"]);
+    rwv(&ws, &path, &["materialize"]);
+
+    assert!(
+        surfaced_config(&ws, "app").is_some_and(|c| c.contains(WRAPPER_KEY)),
+        "{report}"
+    );
+    assert!(!tracks(&project, ".cargo/config.toml"), "{report}");
+    assert!(!status(&project).contains(".cargo"), "{}", status(&project));
+}
+
+/// A project that tracks the wrapper config from before is converged: the
+/// next materialization untracks it in a commit of its own, so a host
+/// without the wrapper stays clean and a seat made there is clean from birth.
+#[test]
+fn a_tracked_wrapper_config_is_untracked_and_a_host_without_the_wrapper_stays_clean() {
+    let tmp = common::tempdir().unwrap();
+    let url = crate_remote(tmp.path());
+    let ws = weave(tmp.path(), &url);
+    let bin = tmp.path().join("bin");
+    let path = common::cargo_stand_in_path(&bin);
+    let project = ws.join("projects/app");
+    install_sccache(&bin);
+    rwv(&ws, &path, &["doctor", "--fix"]);
+    common::git_in(&project, &["add", "-A"]);
+    common::git_in(&project, &["add", "-f", ".cargo/config.toml"]);
+    common::git_in(&project, &["commit", "-m", "the wrapper config, tracked"]);
+    assert!(tracks(&project, ".cargo/config.toml"));
+
+    uninstall_sccache(&bin);
+    let report = rwv(&ws, &path, &["materialize"]);
+
+    assert!(!tracks(&project, ".cargo/config.toml"), "{report}");
+    assert_eq!(status(&project), "", "{report}");
+    let report = rwv(
+        &ws,
+        &path,
+        &["workweave", "create", "--project", "app", "seat"],
+    );
+    let seat = tmp.path().join(".workweaves/app--seat/projects/app");
+    assert_eq!(status(&seat), "", "{report}");
+}
+
+/// A config holding keys of the operator's may be tracked, so the key only
+/// some hosts can run is never fitted into it.
+#[test]
+fn the_wrapper_key_is_not_fitted_into_a_config_holding_the_operators_keys() {
+    let tmp = common::tempdir().unwrap();
+    let url = crate_remote(tmp.path());
+    let ws = weave(tmp.path(), &url);
+    let bin = tmp.path().join("bin");
+    let path = common::cargo_stand_in_path(&bin);
+    let project = ws.join("projects/app");
+    std::fs::create_dir_all(project.join(".cargo")).unwrap();
+    std::fs::write(project.join(".cargo/config.toml"), "[build]\njobs = 2\n").unwrap();
+    common::git_in(&project, &["add", "-A"]);
+    common::git_in(&project, &["commit", "-m", "the operator's cargo config"]);
+    rwv(&ws, &path, &["doctor", "--fix"]);
+    common::git_in(&project, &["add", "-A"]);
+    common::git_in(&project, &["commit", "-m", "authored"]);
+
+    install_sccache(&bin);
+    let report = rwv(&ws, &path, &["materialize"]);
+
+    let config = std::fs::read_to_string(project.join(".cargo/config.toml")).unwrap();
+    assert!(!config.contains("rustc-wrapper"), "{report}\n{config}");
+    assert!(report.contains("was not fitted to this host"), "{report}");
+    assert!(tracks(&project, ".cargo/config.toml"));
+    assert!(!status(&project).contains(".cargo"), "{}", status(&project));
+    let doctor = rwv(&ws, &path, &["doctor"]);
+    assert!(!doctor.contains(".cargo/config.toml"), "{doctor}");
+}

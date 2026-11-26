@@ -339,6 +339,20 @@ pub fn run_host_fits(
     })
 }
 
+/// [`Integration::per_weave_files`] of each enabled integration.
+pub fn per_weave_files(
+    integrations: &[&dyn Integration],
+    manifest: &Manifest,
+    ctx_base: &IntegrationContextBase,
+) -> Vec<String> {
+    let default_config = IntegrationConfig::default();
+    enabled_integrations(integrations, manifest, &default_config)
+        .flat_map(|(integration, config)| {
+            integration.per_weave_files(&ctx_base.build_context(config, manifest))
+        })
+        .collect()
+}
+
 /// Run deactivation for each enabled integration, collecting issues.
 ///
 /// Deactivation only needs the root path (no per-integration context).

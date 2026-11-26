@@ -455,6 +455,72 @@ fn strip_disabled_integrations(
     Ok(stripped)
 }
 
+/// Keep each per-weave file of `integrations` out of the project repo: ignored
+/// there, and, where the repo tracks one, untracked in a commit of its own.
+fn settle_per_weave(
+    project_vcs: &dyn Vcs,
+    integrations: &[&dyn Integration],
+    manifest: &Manifest,
+    ctx_base: &IntegrationContextBase,
+) -> anyhow::Result<()> {
+    let names = crate::integration_runner::per_weave_files(integrations, manifest, ctx_base);
+    let dir = ctx_base.output_dir();
+    if names.is_empty() || project_vcs.open(dir).is_err() {
+        return Ok(());
+    }
+    for name in &names {
+        crate::workweave_index::ensure_ignored_in_dir(dir, &format!("/{name}"))?;
+    }
+    let tracked: Vec<&str> = names
+        .iter()
+        .filter(|name| {
+            project_vcs
+                .is_tracked(dir, Path::new(name))
+                .unwrap_or(false)
+        })
+        .map(String::as_str)
+        .collect();
+    if tracked.is_empty() {
+        return Ok(());
+    }
+    project_vcs
+        .untrack_paths(dir, &tracked)
+        .context("failed to untrack the files this weave generates for itself")?;
+    let message = format!(
+        "untrack what each weave generates for itself\n\n{}",
+        tracked
+            .iter()
+            .map(|path| format!("  - {path}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+    match crate::repin::commit(
+        project_vcs,
+        dir,
+        &tracked,
+        &message,
+        None,
+        &crate::repin::Naming::Unnamed,
+    ) {
+        Ok(committed) => {
+            if committed {
+                eprintln!(
+                    "Committed {}: untracked, since each weave generates its own",
+                    tracked.join(", ")
+                );
+            }
+            Ok(())
+        }
+        Err(refused) => Err(match project_vcs.unstage_paths(dir, &tracked) {
+            Ok(()) => refused.context("failed to commit the untracking"),
+            Err(e) => refused.context(format!(
+                "failed to commit the untracking, and putting {} back failed ({e:#})",
+                tracked.join(", ")
+            )),
+        }),
+    }
+}
+
 /// Commit the strip of `stripped`, the project files a disabled integration
 /// authored: each one that held no uncommitted change of its own before the
 /// strip, so the commit carries the strip and nothing the operator wrote.
@@ -953,6 +1019,7 @@ fn author_and_surface(
         ActivationMode::Intent => {
             let issues = run_activations(integrations, manifest, ctx_base);
             report_and_check_activation_issues(&issues)?;
+            settle_per_weave(project_vcs, integrations, manifest, ctx_base)?;
         }
         ActivationMode::Context => {
             // Ahead of the verify pass, so it does not report as drift what
@@ -960,6 +1027,7 @@ fn author_and_surface(
             if materializing {
                 fit_to_host(integrations, manifest, ctx_base)?;
             }
+            settle_per_weave(project_vcs, integrations, manifest, ctx_base)?;
         }
         ActivationMode::Materialize(consent) => {
             let dirty_before: BTreeSet<String> =
@@ -981,6 +1049,7 @@ fn author_and_surface(
             )?;
             settle_arrived_drift(ctx_base.output_dir(), consent)?;
             fit_to_host(integrations, manifest, ctx_base)?;
+            settle_per_weave(project_vcs, integrations, manifest, ctx_base)?;
         }
     }
 

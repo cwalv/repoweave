@@ -3901,6 +3901,13 @@ pub trait Vcs: Send + Sync {
     /// `git reset -q -- <paths>`.
     fn unstage_paths(&self, repo: &Path, paths: &[&str]) -> Result<(), VcsError>;
 
+    /// Mark `paths` (relative to `repo`) absent from the next commit, leaving
+    /// the working files as they stand: the next commit stops tracking them.
+    ///
+    /// For git: runs
+    /// `git rm -q --cached -- <paths>`.
+    fn untrack_paths(&self, repo: &Path, paths: &[&str]) -> Result<(), VcsError>;
+
     /// Put `path` (relative to `repo`) back to what the working copy's parent
     /// commit records — absent, where it records nothing — when `captured`
     /// is all of the uncommitted change to it: the working file holds exactly

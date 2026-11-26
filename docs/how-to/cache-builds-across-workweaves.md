@@ -8,7 +8,7 @@ cargo install sccache
 rwv integration set cargo-workspace rustc-wrapper '"sccache"'
 ```
 
-`rwv integration set` commits the key and regenerates `.cargo/config.toml` so cargo routes through sccache when it is installed.
+`rwv integration set` commits the key and generates `.cargo/config.toml` so cargo routes through sccache when it is installed. The generated file is a fact about one host, so it is never tracked: each weave and workweave writes its own, and a host without `sccache` builds without it, with nothing uncommitted.
 
 ## Summary by ecosystem
 

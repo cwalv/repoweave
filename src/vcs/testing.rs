@@ -647,6 +647,10 @@ impl Vcs for FakeVcs {
         unsupported("unstage_paths")
     }
 
+    fn untrack_paths(&self, _repo: &Path, _paths: &[&str]) -> Result<(), VcsError> {
+        unsupported("untrack_paths")
+    }
+
     fn discard_captured_change(
         &self,
         _repo: &Path,
