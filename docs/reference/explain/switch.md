@@ -35,6 +35,10 @@ Every repo it would move is judged before anything moves, and every refusal is
 reported together. The project repo moves as the VCS moves it, carrying edits
 the move does not overwrite; a member that holds edits moves the same way.
 
+A switch, detach or advance that an earlier `rwv switch` or `rwv update` left
+cut short by a kill is finished first, in each repo this run moves. Any other
+interrupted write there refuses, naming the verb that finishes it.
+
 - a branch checked out in another workspace is refused (`checkout`), naming the
   workspace and `rwv switch` there, or `rwv workweave delete`; `--detach <rev>`
   is the way to look at it

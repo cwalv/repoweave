@@ -128,7 +128,10 @@ rwv lock [--dirty] [--repo <selector>]... [--commit [-m <MSG>]] [--project <name
   `rwv.toml` (`lock: refresh 2 repos, record rwv.toml`, `lock: drop <repo>` for a removal, or `lock: record
   rwv.toml` when no pin moved). Uncommitted changes to other tracked files
   of the project repo, recorded for the next commit or not, stay out of the commit and as they are,
-  named in one line.
+  named in one line. A lock commit an earlier `rwv lock --commit` left cut
+  short by a kill is finished first; any other interrupted write in the
+  project repo refuses before `rwv.lock` is written, naming the verb that
+  finishes it.
 - `-m, --message <MSG>` — the commit message for `--commit`, in place of the
   generated one. Without `--commit` it is a usage error (exit 2).
 - `--project <name>` — operate on this project rather than the active project.

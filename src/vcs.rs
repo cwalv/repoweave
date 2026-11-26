@@ -69,20 +69,14 @@ pub fn bring_now(
             op_key_for(dir)
         }
     };
-    let mut seen = finish_interrupted(&checkout, checkout.view()?, key.as_ref())?;
-    let own_kind = match &to {
-        BringTo::Advance { .. } if key.is_none() => Some(Operation::Advance),
-        BringTo::Switch { .. } if key.is_none() => Some(Operation::Switch),
-        BringTo::Detach { .. } if key.is_none() => Some(Operation::Detach),
-        _ => None,
+    let seen = finish_interrupted(&checkout, checkout.view()?, key.as_ref())?;
+    let writing = match (&to, &key) {
+        (BringTo::Advance { .. }, None) => Operation::Advance,
+        (BringTo::Switch { .. }, None) => Operation::Switch,
+        (BringTo::Detach { .. }, None) => Operation::Detach,
+        _ => Operation::BringUp,
     };
-    let keyless = seen.interrupted.as_ref().is_some_and(|i| {
-        i.key.is_none() && (i.operation == Operation::BringUp || Some(i.operation) == own_kind)
-    });
-    if keyless {
-        checkout.recover(&seen, RecoverHow::Resolve)?;
-        seen = checkout.view()?;
-    }
+    let seen = finish_keyless(&checkout, seen, writing)?;
     if let Some(operation) = seen.stopped.as_ref().and_then(|s| s.kind.mid_operation()) {
         return Err(VcsError::MidOperation {
             repo: dir.to_path_buf(),
@@ -153,6 +147,94 @@ pub fn finish_interrupted(
     }
     checkout.recover(&seen, RecoverHow::Resolve)?;
     checkout.view()
+}
+
+/// Whether a verb about to make a `writing` write outside any operation
+/// finishes the keyless `interrupted` write it meets: every such verb
+/// finishes a bring-up, and a move or a commit is finished by a verb that
+/// makes writes of its own row: advances, switches and detaches are one row.
+pub fn recovers_keyless(interrupted: Operation, writing: Operation) -> bool {
+    let row = |o: Operation| match o {
+        Operation::Advance | Operation::Switch | Operation::Detach => Some(Operation::Advance),
+        Operation::Commit => Some(Operation::Commit),
+        _ => None,
+    };
+    interrupted == Operation::BringUp || row(interrupted).is_some_and(|r| row(writing) == Some(r))
+}
+
+/// Finish the keyless write a kill cut short in the checkout where
+/// [`recovers_keyless`] says a `writing` write outside any operation
+/// finishes it: the checkout as it stands after, or as `seen`.
+pub fn finish_keyless(
+    checkout: &Checkout,
+    seen: CheckoutView,
+    writing: Operation,
+) -> Result<CheckoutView, VcsError> {
+    let finishes = seen
+        .interrupted
+        .as_ref()
+        .is_some_and(|i| i.key.is_none() && recovers_keyless(i.operation, writing));
+    if !finishes {
+        return Ok(seen);
+    }
+    checkout.recover(&seen, RecoverHow::Resolve)?;
+    checkout.view()
+}
+
+/// [`finish_keyless`] in the checkout at `dir` where no operation is in
+/// flight there: the checkout as it stands after.
+pub fn finish_keyless_in(
+    vcs: &dyn Vcs,
+    dir: &Path,
+    writing: Operation,
+) -> Result<CheckoutView, VcsError> {
+    let checkout = vcs.open(dir)?;
+    let seen = checkout.view()?;
+    match op_key_for(dir) {
+        Some(_) => Ok(seen),
+        None => finish_keyless(&checkout, seen, writing),
+    }
+}
+
+/// Refuse `Interrupted` where `seen`, the checkout at `dir`, holds an
+/// interrupted write.
+pub fn refuse_interrupted(dir: &Path, seen: CheckoutView) -> Result<(), VcsError> {
+    if seen.interrupted.is_none() {
+        return Ok(());
+    }
+    Err(VcsError::Refused {
+        repo: dir.to_path_buf(),
+        refusal: Box::new(Refusal {
+            why: Why::Interrupted,
+            now: Some(Now::Checkout(Box::new(seen))),
+            effect: None,
+        }),
+    })
+}
+
+/// The verb that finishes `interrupted`: its own operation's for a keyed
+/// write, and for a keyless one the verb that makes writes of its row.
+pub fn recovering_verb(interrupted: &Interrupted) -> &'static str {
+    match (&interrupted.key, interrupted.operation) {
+        (Some(_), _) => "the operation's own `--continue` or `rwv abort`",
+        (None, Operation::BringUp) => "`rwv doctor --fix`",
+        (None, Operation::Advance | Operation::Switch | Operation::Detach) => {
+            "`rwv switch` or `rwv update`"
+        }
+        (None, Operation::Commit) => "`rwv lock --commit`",
+        (None, Operation::Carry) => "`rwv doctor --fix --merge-edited-drift`",
+        (None, Operation::SetAside) => "`rwv doctor --fix --set-aside-edited-drift`",
+        (None, Operation::CreateCheckout | Operation::RemoveCheckout) => "`rwv doctor --fix`",
+        (
+            None,
+            Operation::Replay
+            | Operation::Merge
+            | Operation::Copy
+            | Operation::Resume
+            | Operation::Restore
+            | Operation::RestoreBackup,
+        ) => "`rwv doctor --fix --abandon-interrupted`",
+    }
 }
 
 /// [`finish_interrupted`] in the checkout at `dir` for the operation `op`,
@@ -1366,7 +1448,16 @@ impl fmt::Display for VcsError {
                 paths.join(", ")
             ),
             Self::Refused { repo, refusal } => {
-                write!(f, "rwv did not write {}: {}", repo.display(), refusal.why)
+                write!(f, "rwv did not write {}: {}", repo.display(), refusal.why)?;
+                match (&refusal.why, &refusal.now) {
+                    (Why::Interrupted, Some(Now::Checkout(view))) => match &view.interrupted {
+                        Some(interrupted) => {
+                            write!(f, "; {} finishes it", recovering_verb(interrupted))
+                        }
+                        None => Ok(()),
+                    },
+                    _ => Ok(()),
+                }
             }
             Self::Failed { what, detail, .. } => write!(f, "{what}: {detail}"),
         }

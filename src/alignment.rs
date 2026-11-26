@@ -1209,6 +1209,7 @@ impl Aligner {
         plan: &Plan,
         repo: &dyn std::fmt::Display,
     ) -> anyhow::Result<Applied> {
+        crate::vcs::finish_keyless_in(m.vcs, m.dir, crate::vcs::Operation::Switch)?;
         let facts: Vec<Fact> = match &plan.target {
             Target::Detached { why, .. } => why.fact().into_iter().collect(),
             _ => Vec::new(),

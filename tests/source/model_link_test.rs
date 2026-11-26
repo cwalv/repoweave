@@ -203,3 +203,31 @@ fn the_linked_write_explorer_runs_every_step_of_the_create_and_remove_tables() {
         assert_eq!(ran, table, "{op:?}");
     }
 }
+
+/// The rule `rwv-model recovers` explores, for a verb outside any
+/// operation meeting a keyless interrupted write, is the code's.
+#[test]
+fn the_code_finishes_exactly_the_keyless_writes_the_recovers_model_does() {
+    use repoweave::vcs::{recovers_keyless, Operation as Code};
+    use rwv_model::recovers::{finishes, Caller, Kind, Mutants};
+    let code = |k: Kind| match k {
+        Kind::BringUp => Code::BringUp,
+        Kind::Advance => Code::Advance,
+        Kind::Switch => Code::Switch,
+        Kind::Detach => Code::Detach,
+        Kind::Commit => Code::Commit,
+    };
+    for interrupted in Kind::ALL {
+        for writing in Kind::ALL {
+            let caller = Caller {
+                op: None,
+                kind: writing,
+            };
+            assert_eq!(
+                recovers_keyless(code(interrupted), code(writing)),
+                finishes(None, interrupted, caller, &Mutants::default()),
+                "{interrupted:?} met by a {writing:?} outside any operation"
+            );
+        }
+    }
+}

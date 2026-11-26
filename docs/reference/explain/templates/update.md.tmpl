@@ -66,7 +66,8 @@ needs, `rwv doctor --fix` gives back without the network.
 
 A present clone is not skipped. `update` aligns it: it puts the clone in the
 state the checked-out project branch expects, resolving the locked revision *in
-that clone's own object store*.
+that clone's own object store*. A switch, detach or advance an earlier `rwv
+update` or `rwv switch` left cut short by a kill is finished first.
 
 | Workspace and role | Expected state |
 |---|---|

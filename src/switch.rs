@@ -909,6 +909,7 @@ pub fn run_switch(ctx: &WorkspaceContext, request: Switch) -> anyhow::Result<()>
     crate::diagnosis::settle_project_drift(&project, &dir)?;
     let vcs = project_vcs();
     let vcs = vcs.as_ref();
+    crate::vcs::finish_keyless_in(vcs, &dir, crate::vcs::Operation::Switch)?;
     let text = match &request {
         Switch::Detach(rev) => return switch_detached(ctx, vcs, &project, &dir, rev),
         Switch::Branch(branch) => branch,

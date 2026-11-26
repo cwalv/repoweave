@@ -19,6 +19,7 @@ mod e2e_sync_lock_replay_test;
 mod e2e_two_workweaves_test;
 mod fetch_test;
 mod history_unset_feature_target_test;
+mod keyless_recovery_test;
 mod land_drift_test;
 mod land_memberless_project_test;
 mod late_added_member_test;

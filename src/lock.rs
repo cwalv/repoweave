@@ -465,10 +465,17 @@ pub fn lock(
 ) -> anyhow::Result<()> {
     crate::branch::require_record(ctx)?;
     let (project, _) = scope(ctx)?;
-    crate::diagnosis::settle_project_drift(
-        &project,
-        &crate::workspace::project_dir(ctx.active_path(), &project),
-    )?;
+    let project_dir = crate::workspace::project_dir(ctx.active_path(), &project);
+    crate::diagnosis::settle_project_drift(&project, &project_dir)?;
+    if commit.is_some() {
+        let vcs = crate::vcs::project_vcs();
+        let seen = crate::vcs::finish_keyless_in(
+            vcs.as_ref(),
+            &project_dir,
+            crate::vcs::Operation::Commit,
+        )?;
+        crate::vcs::refuse_interrupted(&project_dir, seen)?;
+    }
     let relocking = Relocking {
         verb: "lock",
         acting,
