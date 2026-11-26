@@ -213,10 +213,10 @@ sub-kind — the name `rwv explain <token>` serves the finding's entry under. Un
 ```
 
 The `$schema` URL points to the committed schema artifact. Variants are
-discriminated by the `kind` tag — `alignment`, `cargo-patch-shadowing`, `cargo-version-skew`, `claim-holder-unreachable`, `claim-owner-unreachable`, `claim-unopenable`, `claim-unreadable`, `clone-topology`, `confusable-siblings`, `dangling-active-project`, `dangling-reference`, `dead-op-lease`, `head-unreadable`, `history-disagreement`, `legacy-manifest-format`, `legacy-workweave-marker`, `lock-merge-driver-unreadable`, `lock-pinned-by-name`, `member-permissions`, `missing-canonical-clone`, `missing-lock-merge-driver`, `orphaned-clone`, `orphaned-savepoint`, `phantom-merge-driver`, `pin`, `projectless-dir`, `projects-dir-unreadable`, `provenance`, `record-drift`, `role-disagreement`, `stale-checkout-registration`, `stale-op-state`, `uninitialized-submodule`, `unknown-segment-clone`, `unmigrated-workweave`, `unnameable-project`, `unparseable-project`, `unreadable-active-project`, `unreadable-holder`, `unreadable-op-record`, `unreadable-owned-state`, `unreadable-workweave-index`, `unrecognized-savepoint-ref`, `weave-root-identity-conflict`, `working-tree-drift`, `workweave-drift`, `workweave-tree-integrity`.
+discriminated by the `kind` tag — `alignment`, `cargo-patch-shadowing`, `cargo-version-skew`, `claim-holder-unreachable`, `claim-owner-unreachable`, `claim-unopenable`, `claim-unreadable`, `clone-topology`, `confusable-siblings`, `dangling-active-project`, `dangling-reference`, `dead-op-lease`, `head-unreadable`, `history-disagreement`, `interrupted-checkout-write`, `legacy-manifest-format`, `legacy-workweave-marker`, `lock-merge-driver-unreadable`, `lock-pinned-by-name`, `member-permissions`, `missing-canonical-clone`, `missing-lock-merge-driver`, `op-stopped`, `orphaned-clone`, `orphaned-savepoint`, `phantom-merge-driver`, `pin`, `projectless-dir`, `projects-dir-unreadable`, `provenance`, `record-drift`, `role-disagreement`, `stale-checkout-registration`, `uninitialized-submodule`, `unknown-segment-clone`, `unmigrated-workweave`, `unnameable-project`, `unparseable-project`, `unreadable-active-project`, `unreadable-holder`, `unreadable-op-record`, `unreadable-owned-state`, `unreadable-workweave-index`, `unrecognized-savepoint-ref`, `weave-root-identity-conflict`, `working-tree-drift`, `workweave-drift`, `workweave-tree-integrity`.
 Every per-repo variant carries `path` (manifest-relative) and
 `absolute_path` (fully resolved). Variants with subkinds
-(`alignment`, `clone-topology`, `dead-op-lease`, `member-permissions`, `missing-lock-merge-driver`, `orphaned-savepoint`, `pin`, `provenance`, `record-drift`, `stale-checkout-registration`, `uninitialized-submodule`, `unparseable-project`, `weave-root-identity-conflict`, `working-tree-drift`, `workweave-drift`, `workweave-tree-integrity`) carry an additional `sub_kind` field.
+(`alignment`, `clone-topology`, `dead-op-lease`, `interrupted-checkout-write`, `member-permissions`, `missing-lock-merge-driver`, `orphaned-savepoint`, `pin`, `provenance`, `record-drift`, `stale-checkout-registration`, `uninitialized-submodule`, `unparseable-project`, `weave-root-identity-conflict`, `working-tree-drift`, `workweave-drift`, `workweave-tree-integrity`) carry an additional `sub_kind` field.
 `workweave-tree-integrity` carries `workweave_dir` and a `sub_kind`
 (`dangling-parent`, `duplicate-name`, `foreign-primary`, `foreign-primary-other-workspace`, `misnamed-dir`, `nested-workweave-dir`, `parent-chain-anomaly`, `stale-registry-entry`, `unreadable-marker`, `unregistered-dir`, `unregistered-workweave`).
 
@@ -665,6 +665,39 @@ Schema:
         }
       ]
     },
+    "InterruptedCheckoutWriteKind": {
+      "description": "Which write of a linked checkout stopped part way.",
+      "oneOf": [
+        {
+          "description": "Making the checkout.",
+          "type": "string",
+          "enum": [
+            "create"
+          ]
+        },
+        {
+          "description": "Removing it.",
+          "type": "string",
+          "enum": [
+            "remove"
+          ]
+        },
+        {
+          "description": "Making it, as a step of an operation.",
+          "type": "string",
+          "enum": [
+            "create-in-an-operation"
+          ]
+        },
+        {
+          "description": "Removing it, as a step of an operation.",
+          "type": "string",
+          "enum": [
+            "remove-in-an-operation"
+          ]
+        }
+      ]
+    },
     "IssueKindOutput": {
       "description": "`IssueKind` on the wire.\n\nExternally tagged, which is the shape the findings page already documents for `sub_kind`: a kind with no fields of its own is a plain string, and one that carries fields is a single-key object whose key is the tag.",
       "oneOf": [
@@ -863,6 +896,33 @@ Schema:
           ]
         }
       ]
+    },
+    "OpOfWrite": {
+      "description": "The operation a step of which an interrupted linked write is.",
+      "type": "object",
+      "required": [
+        "id",
+        "verb"
+      ],
+      "properties": {
+        "held_in": {
+          "description": "The workspace that holds its record; absent where none does.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/WirePath"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "verb": {
+          "$ref": "#/definitions/OpVerb"
+        }
+      }
     },
     "OpVerb": {
       "description": "Which top-level verb started this op.",
@@ -2398,6 +2458,7 @@ Schema:
           "type": "object",
           "required": [
             "kind",
+            "manifest_unsettled",
             "started_at",
             "verb",
             "workspace_dir"
@@ -2406,8 +2467,12 @@ Schema:
             "kind": {
               "type": "string",
               "enum": [
-                "stale-op-state"
+                "op-stopped"
               ]
+            },
+            "manifest_unsettled": {
+              "description": "The op is stopped at the check of a text merge of `rwv.toml`, which stands until `--continue --keep` settles it.",
+              "type": "boolean"
             },
             "started_at": {
               "description": "Raw `started_at` string from the op-state file (RFC3339 UTC).",
@@ -2630,6 +2695,60 @@ Schema:
               "enum": [
                 "claim-unopenable"
               ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "checkout",
+            "kind",
+            "store",
+            "sub_kind"
+          ],
+          "properties": {
+            "checkout": {
+              "description": "Absolute path to the checkout.",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/WirePath"
+                }
+              ]
+            },
+            "failed": {
+              "description": "The VCS's own account of the step that failed, where one failed without a kill.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "interrupted-checkout-write"
+              ]
+            },
+            "op": {
+              "description": "The operation a step of which the write is: only its own `--continue` or `rwv abort` finishes it.",
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/OpOfWrite"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "store": {
+              "description": "Absolute path to the store the checkout is linked to.",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/WirePath"
+                }
+              ]
+            },
+            "sub_kind": {
+              "$ref": "#/definitions/InterruptedCheckoutWriteKind"
             }
           }
         },

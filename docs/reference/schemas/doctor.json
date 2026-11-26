@@ -416,6 +416,39 @@
         }
       ]
     },
+    "InterruptedCheckoutWriteKind": {
+      "description": "Which write of a linked checkout stopped part way.",
+      "oneOf": [
+        {
+          "description": "Making the checkout.",
+          "type": "string",
+          "enum": [
+            "create"
+          ]
+        },
+        {
+          "description": "Removing it.",
+          "type": "string",
+          "enum": [
+            "remove"
+          ]
+        },
+        {
+          "description": "Making it, as a step of an operation.",
+          "type": "string",
+          "enum": [
+            "create-in-an-operation"
+          ]
+        },
+        {
+          "description": "Removing it, as a step of an operation.",
+          "type": "string",
+          "enum": [
+            "remove-in-an-operation"
+          ]
+        }
+      ]
+    },
     "IssueKindOutput": {
       "description": "[`IssueKind`] on the wire.\n\nExternally tagged, which is the shape the findings page already documents for `sub_kind`: a kind with no fields of its own is a plain string, and one that carries fields is a single-key object whose key is the tag.",
       "oneOf": [
@@ -614,6 +647,33 @@
           ]
         }
       ]
+    },
+    "OpOfWrite": {
+      "description": "The operation a step of which an interrupted linked write is.",
+      "type": "object",
+      "required": [
+        "id",
+        "verb"
+      ],
+      "properties": {
+        "held_in": {
+          "description": "The workspace that holds its record; absent where none does.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/WirePath"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "verb": {
+          "$ref": "#/definitions/OpVerb"
+        }
+      }
     },
     "OpVerb": {
       "description": "Which top-level verb started this op.",
@@ -2149,6 +2209,7 @@
           "type": "object",
           "required": [
             "kind",
+            "manifest_unsettled",
             "started_at",
             "verb",
             "workspace_dir"
@@ -2157,8 +2218,12 @@
             "kind": {
               "type": "string",
               "enum": [
-                "stale-op-state"
+                "op-stopped"
               ]
+            },
+            "manifest_unsettled": {
+              "description": "The op is stopped at the check of a text merge of `rwv.toml`, which stands until `--continue --keep` settles it.",
+              "type": "boolean"
             },
             "started_at": {
               "description": "Raw `started_at` string from the op-state file (RFC3339 UTC).",
@@ -2381,6 +2446,60 @@
               "enum": [
                 "claim-unopenable"
               ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "checkout",
+            "kind",
+            "store",
+            "sub_kind"
+          ],
+          "properties": {
+            "checkout": {
+              "description": "Absolute path to the checkout.",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/WirePath"
+                }
+              ]
+            },
+            "failed": {
+              "description": "The VCS's own account of the step that failed, where one failed without a kill.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "interrupted-checkout-write"
+              ]
+            },
+            "op": {
+              "description": "The operation a step of which the write is: only its own `--continue` or `rwv abort` finishes it.",
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/OpOfWrite"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "store": {
+              "description": "Absolute path to the store the checkout is linked to.",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/WirePath"
+                }
+              ]
+            },
+            "sub_kind": {
+              "$ref": "#/definitions/InterruptedCheckoutWriteKind"
             }
           }
         },
