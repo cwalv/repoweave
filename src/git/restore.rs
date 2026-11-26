@@ -489,7 +489,7 @@ fn steps(
             if GitVcs.mid_op(dir).is_some() {
                 if let Err(refused) = GitVcs.cancel_stopped(dir, *stopped) {
                     let why = match refused {
-                        VcsError::CommandFailed { stderr, .. } => stderr.trim().to_owned(),
+                        VcsError::Failed { detail, .. } => detail.trim().to_owned(),
                         other => other.to_string(),
                     };
                     return Ok(VerifiedRestoreOutcome::CancelRefused {
@@ -576,11 +576,7 @@ fn fail(bracket: &mut Bracket, said: String) -> VcsError {
             vcs_said: said.clone(),
         })
     });
-    VcsError::CommandFailed {
-        args: vec!["read-tree".to_owned()],
-        repo,
-        stderr: said,
-    }
+    VcsError::command_failed(vec!["read-tree".to_owned()], repo, said)
 }
 
 /// W2: the tip left kept where nothing else reaches it, then HEAD's branch
@@ -634,9 +630,11 @@ pub(super) fn resolve(
     to: &CommitId,
     savepoint: &str,
 ) -> Result<Recovered, VcsError> {
-    let key: SavepointKey = savepoint.parse().map_err(|_| VcsError::Unreadable {
-        repo: dir.to_path_buf(),
-        detail: format!("the restore marker names the savepoint {savepoint}"),
+    let key: SavepointKey = savepoint.parse().map_err(|_| {
+        VcsError::unreadable(
+            dir.to_path_buf(),
+            format!("the restore marker names the savepoint {savepoint}"),
+        )
     })?;
     let mut kept = Vec::new();
     if let Some(op) = GitVcs.mid_op(dir) {

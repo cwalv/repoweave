@@ -41,26 +41,25 @@ pub(super) struct State {
 pub(super) fn read_state(private_dir: &Path) -> Result<Option<State>, VcsError> {
     let path = StateFile::Integration.in_dir(private_dir);
     match path.read() {
-        Ok(bytes) => serde_json::from_slice(&bytes)
-            .map(Some)
-            .map_err(|e| VcsError::Unreadable {
-                repo: private_dir.to_path_buf(),
-                detail: format!("{path} does not read: {e:#}"),
-            }),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(source) => Err(VcsError::Io {
-            ctx: format!("failed to read {path}"),
-            source,
+        Ok(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(|e| {
+            VcsError::unreadable(
+                private_dir.to_path_buf(),
+                format!("{path} does not read: {e:#}"),
+            )
         }),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(source) => Err(VcsError::io(format!("failed to read {path}"), source)),
     }
 }
 
 fn write_state(private_dir: &Path, state: &State) -> Result<(), VcsError> {
     let path = StateFile::Integration.in_dir(private_dir);
     let bytes = serde_json::to_vec(state).expect("a state serializes");
-    path.publish(&bytes).map_err(|e| VcsError::Io {
-        ctx: format!("failed to write {path}"),
-        source: std::io::Error::other(format!("{e:#}")),
+    path.publish(&bytes).map_err(|e| {
+        VcsError::io(
+            format!("failed to write {path}"),
+            std::io::Error::other(format!("{e:#}")),
+        )
     })
 }
 
@@ -69,12 +68,7 @@ fn remove_state(dir: &Path, private_dir: &Path) -> Result<(), VcsError> {
     match path.remove() {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(source) => {
-            return Err(VcsError::Io {
-                ctx: format!("failed to remove {path}"),
-                source,
-            })
-        }
+        Err(source) => return Err(VcsError::io(format!("failed to remove {path}"), source)),
     }
     GitVcs::remove_replay_records(dir)
 }
@@ -237,7 +231,7 @@ pub(super) fn integrate(
     ))?;
     crate::test_pause::point("integrate-marked");
     write_state(at.private_dir, &state)?;
-    let mut command = GitCommand::new();
+    let mut command = super::git_command();
     command.current_dir(dir);
     match &how {
         Integration::Replay {
@@ -431,16 +425,16 @@ fn conclude_step(
         remove_state(dir, at.private_dir)?;
         let mut bracket = bracket;
         bracket.withdraw()?;
-        return Err(VcsError::CommandFailed {
-            args: vec![match state.operation {
+        return Err(VcsError::command_failed(
+            vec![match state.operation {
                 Operation::Replay => "rebase",
                 Operation::Merge => "merge",
                 _ => "cherry-pick",
             }
             .to_owned()],
-            repo: dir.to_path_buf(),
-            stderr: said,
-        });
+            dir,
+            said,
+        ));
     }
     let Some(tip) = tip.filter(|_| on_it) else {
         let now = at.view()?;
@@ -493,14 +487,13 @@ fn skip_empty_copies(at: At<'_>, state: &State) -> Result<bool, VcsError> {
         if !empty {
             break;
         }
-        let mut command = GitCommand::new();
+        let mut command = super::git_command();
         command
             .current_dir(at.dir)
             .args(["cherry-pick", "--skip"])
             .env("GIT_EDITOR", "true");
-        command.output().map_err(|source| VcsError::Io {
-            ctx: "failed to run git cherry-pick --skip".to_owned(),
-            source,
+        command.output().map_err(|source| {
+            VcsError::io("failed to run git cherry-pick --skip".to_owned(), source)
         })?;
         skipped = true;
     }
@@ -590,9 +583,8 @@ fn commits_between(dir: &Path, from: &CommitId, to: &CommitId) -> Result<Vec<Com
         .lines()
         .filter(|l| !l.trim().is_empty())
         .map(|l| {
-            CommitId::parse(l.trim()).map_err(|_| VcsError::Unreadable {
-                repo: dir.to_path_buf(),
-                detail: format!("rev-list printed {l}"),
+            CommitId::parse(l.trim()).map_err(|_| {
+                VcsError::unreadable(dir.to_path_buf(), format!("rev-list printed {l}"))
             })
         })
         .collect()
@@ -736,7 +728,7 @@ pub(super) fn resume(at: At<'_>, seen: &CheckoutView) -> Result<Resumed, VcsErro
 }
 
 fn continue_command(at: At<'_>, state: &State) -> Result<GitCommand, VcsError> {
-    let mut command = GitCommand::new();
+    let mut command = super::git_command();
     command.current_dir(at.dir).env("GIT_EDITOR", "true");
     match state.operation {
         Operation::Replay => {
@@ -871,24 +863,24 @@ fn commit_standing(
         args.extend(["-p".to_owned(), p.as_str().to_owned()]);
     }
     args.extend(["-m".to_owned(), message]);
-    let mut command = GitCommand::new();
+    let mut command = super::git_command();
     command.current_dir(dir).args(args);
     let out = bracket.run(command, None)?;
     if !out.status.success() {
         let said = String::from_utf8_lossy(&out.stderr).into_owned();
-        return Err(VcsError::CommandFailed {
-            args: vec!["commit".to_owned()],
-            repo: dir.to_path_buf(),
-            stderr: said,
-        });
+        return Err(VcsError::command_failed(
+            vec!["commit".to_owned()],
+            dir,
+            said,
+        ));
     }
     let id = CommitId::parse(String::from_utf8_lossy(&out.stdout).trim()).map_err(|_| {
-        VcsError::Unreadable {
-            repo: dir.to_path_buf(),
-            detail: "commit-tree printed no commit".to_owned(),
-        }
+        VcsError::unreadable(
+            dir.to_path_buf(),
+            "commit-tree printed no commit".to_owned(),
+        )
     })?;
-    let mut finish = GitCommand::new();
+    let mut finish = super::git_command();
     finish.current_dir(dir);
     match &state.branch {
         Some(b) => finish.args([
@@ -912,11 +904,11 @@ fn commit_standing(
     let out = bracket.run(finish, None)?;
     if !out.status.success() {
         let said = String::from_utf8_lossy(&out.stderr).into_owned();
-        return Err(VcsError::CommandFailed {
-            args: vec!["commit".to_owned()],
-            repo: dir.to_path_buf(),
-            stderr: said,
-        });
+        return Err(VcsError::command_failed(
+            vec!["commit".to_owned()],
+            dir,
+            said,
+        ));
     }
     Ok(id)
 }
@@ -1123,9 +1115,11 @@ pub(super) fn write_commit(
             .lines()
             .find_map(|l| l.strip_prefix("author "))
             .and_then(|a| a.rsplit_once("> "))
-            .ok_or_else(|| VcsError::Unreadable {
-                repo: run_in.to_path_buf(),
-                detail: format!("{of} has an unreadable author"),
+            .ok_or_else(|| {
+                VcsError::unreadable(
+                    run_in.to_path_buf(),
+                    format!("{of} has an unreadable author"),
+                )
             })?;
         let (ident, date) = author;
         let (name, email) = ident.rsplit_once(" <").unwrap_or((ident, ""));
@@ -2469,7 +2463,7 @@ mod tests {
             .integrate(&c.view().unwrap(), replay(d, key(1)))
             .expect_err("the pre-rebase hook refuses the replay");
         assert!(
-            matches!(refused, VcsError::CommandFailed { .. }),
+            matches!(refused, VcsError::Failed { ran: true, .. }),
             "{refused:?}"
         );
         let now = c.view().unwrap();

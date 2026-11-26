@@ -246,7 +246,8 @@ pub fn recovering_verb(interrupted: &Interrupted) -> &'static str {
             | Operation::Copy
             | Operation::Resume
             | Operation::Restore
-            | Operation::RestoreBackup,
+            | Operation::RestoreBackup
+            | Operation::Rewritten,
         ) => "`rwv doctor --fix --abandon-interrupted`",
     }
 }
