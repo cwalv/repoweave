@@ -10,6 +10,15 @@
 
 ## Concepts
 
+### Workweaves & branches
+
+- [Records and modes](./joints/branch-records.md) — how a weave branch is used, written once as its record and published with it
+- [Workweave hierarchy](./joints/workweave-hierarchy.md) — the tree of provenance between workweaves, flat `<project>--<workweave>` branch naming, and the records that say where each branch lands
+- [Workweave lifecycle](./joints/workweave-lifecycle.md) — creating, syncing, landing (`land --retire`), and deleting workweaves
+- [Alignment](./joints/alignment.md) — where members sit for the checked-out branch, and what is reported when they do not
+- [The deletion rule](./joints/deletion-rule.md) — what deleting a branch, a workweave or a store keeps, refuses and asks first
+- [Shared-refs drift](./joints/shared-refs-drift.md) — what happens when a checked-out branch ref moves underneath a worktree and how `rwv` classifies drift
+
 ### Layout & files
 
 - [Clone topology](./joints/clone-topology.md) — the invariants beneath every other check: one canonical store per member repo, linked worktrees, and disjoint branches
@@ -17,15 +26,6 @@
 - [Symlinks as structure](./joints/symlinks-as-structure.md) — how weave-root symlinks surface ecosystem workspace files and shared directories
 - [File ownership](./joints/file-ownership.md) — surfacing (how a file reaches the weave root) vs. content ownership (who authors the bytes) and per-key ownership modes
 - [Destructive operations](./destructive-operations.md) — why every state-discarding path requires a narrow, single-check override flag
-
-### Workweaves & branches
-
-- [Workweave hierarchy](./joints/workweave-hierarchy.md) — the tree of provenance between workweaves, flat `<project>--<workweave>` branch naming, and the records that say where each branch lands
-- [Workweave lifecycle](./joints/workweave-lifecycle.md) — creating, syncing, landing (`land --retire`), and deleting workweaves
-- [Records and modes](./joints/branch-records.md) — how a weave branch is used, written once as its record and published with it
-- [Alignment](./joints/alignment.md) — where members sit for the checked-out branch, and what is reported when they do not
-- [The deletion rule](./joints/deletion-rule.md) — what deleting a branch, a workweave or a store keeps, refuses and asks first
-- [Shared-refs drift](./joints/shared-refs-drift.md) — what happens when a checked-out branch ref moves underneath a worktree and how `rwv` classifies drift
 
 ### Lock & sync
 

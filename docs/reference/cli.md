@@ -935,6 +935,22 @@ Register Claude Code hooks in `~/.claude/settings.json` (`SessionStart` and `Pre
 
 Generate shell completions (bash, zsh, fish, etc.). Source the output in your shell rc file.
 
+## Verbs that commit the project repo
+
+Each verb below commits to the project repo (`projects/<name>/`) as part of its work, and leaves every other uncommitted edit where it is. The verb's own section says what its commit holds.
+
+| Verb | Commit |
+|---|---|
+| `rwv init` | The new project's first commit: `rwv.toml`, `.gitattributes` and the integration files |
+| `rwv member add`, `remove`, `place`, `set-role`, `set-recurse-submodules`, `set-branch`, `set-url` | The entry change with the pin, the lock and the regenerated files it implies |
+| `rwv integration set`, `set-enabled` | The key, with the managed files an enabled integration authors or the files a disabled one stripped |
+| `rwv materialize` | The strip it makes after a hand edit of `rwv.toml` disabled an integration |
+| `rwv land`, `rwv cherry-pick` | The project commit recording every member's revision |
+| `rwv sync`, `rwv pull` | The relock of what the operation composed |
+| `rwv lock --commit`, `rwv member pin --commit`, `rwv update --remote --commit` | `rwv.lock`, with `rwv.toml` when it differs from the committed one |
+
+Every other verb commits nothing to the project repo.
+
 ## Exit status
 
 | Status | Meaning |

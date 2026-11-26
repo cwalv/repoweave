@@ -2,6 +2,24 @@
 
 **Monorepo ergonomics without the monorepo, built for parallel agents.** **repoweave** coordinates work across repositories that share a project — from a ten-repo polyrepo down to a single `owned` member repo paired with a `projects/<name>/` coordination envelope, read-only `reference` repos, and parallel agent workweaves. It gives you:
 
+## Core vocabulary
+
+These terms recur throughout the docs and are used below before their sections:
+
+- **primary weave** — the weave you cloned or initialized, as opposed to a workweave made from it.
+- **weave** — a repoweave workspace; a directory containing `projects/` and cloned member repos.
+- **workweave** — a worktree-derived sandbox of a weave (isolated parallel cross-repo work) on its own branch.
+- **feature** and **declared** — the two modes a project branch is recorded in. A feature lands into a target branch; a declared branch's members follow the branches its `rwv.toml` entries name. A release line is a declared branch.
+- **record** — what a weave branch stores about itself: its mode (feature or declared), the branch it lands into, and its `history` setting. `rwv branch set-mode` writes it and `rwv status` shows it on its `record:` line.
+- **history** — the setting on a target branch that says how a landing joins work to it: `linear` (rebase), `merge` or `ff-only`. See [records and modes](./explanation/joints/branch-records.md).
+- **registry** — the first segment of a member repo's path (`github`, `gitlab`, `bitbucket`, `local`), naming where it lives.
+- **landing** — `rwv land`: a feature's work composed onto its target, with one project commit recording every member's tip.
+- **project** — the small coordination repo under `projects/<name>/`, carrying `rwv.toml` and `rwv.lock`.
+- **member repo** — a repo listed in a project's `rwv.toml`. The repos you actually work in; regular clones at `<registry>/<owner>/<repo>/`.
+- **lock** (`rwv.lock`) — pins each member repo to a specific 40-character commit SHA. Derived from member-repo tips; never edited by hand.
+
+For the full vocabulary, see [reference/glossary](./reference/glossary.md).
+
 - **A committable manifest and lock.** `rwv.toml` says which repos belong; `rwv.lock` pins every revision. `sha256sum rwv.lock` is the project fingerprint — the multi-repo equivalent of `git rev-parse HEAD`.
 - **One command reproduces the workspace.** `rwv clone <url>` clones the project and every repo it lists at its pinned commit, surfaces ecosystem workspace files at the weave root where they apply, and runs install commands. For toolchain pins, env activation, or full OS-level reproduction, drop a `.mise.toml` / `.envrc` / `devcontainer.json` into the project repo (they're cross-cutting artifacts) — `rwv clone` carries them with everything else. See [adjacent-tools](./adjacent-tools.md).
 - **A dedicated `projects/<name>/` envelope for intent and cross-cutting artifacts.** Keeping `rwv.toml`, `rwv.lock`, deliberative design records, issue trackers, `CLAUDE.md`, operational scripts, k8s manifests, devcontainer configs, `.mise.toml` toolchain pins, and Nix flakes in `projects/<name>/` gives them versioned correspondence with your code without polluting any product repository's commit history or public landing page — and they come along on every `rwv clone`.
@@ -38,20 +56,6 @@ Pins move only by a verb that says so: `rwv lock` and `rwv land` record where me
 - **Pre-built binaries:** download from [GitHub Releases](https://github.com/cwalv/repoweave/releases) (Linux x86_64/aarch64, macOS x86_64/aarch64, Windows x86_64)
 - **Cargo** (not published to crates.io; builds from this repo): `cargo install --git https://github.com/cwalv/repoweave`
 - **pip / uvx:** `pip install repoweave` (or `uvx repoweave`)
-
-## Core vocabulary
-
-These terms recur throughout the docs:
-
-- **weave** — a repoweave workspace; a directory containing `projects/` and cloned member repos.
-- **workweave** — a worktree-derived sandbox of a weave (isolated parallel cross-repo work) on its own branch.
-- **feature** and **declared** — the two modes a project branch is recorded in. A feature lands into a target branch; a declared branch's members follow the branches its `rwv.toml` entries name. A release line is a declared branch.
-- **landing** — `rwv land`: a feature's work composed onto its target, with one project commit recording every member's tip.
-- **project** — the small coordination repo under `projects/<name>/`, carrying `rwv.toml` and `rwv.lock`.
-- **member repo** — a repo listed in a project's `rwv.toml`. The repos you actually work in; regular clones at `<registry>/<owner>/<repo>/`.
-- **lock** (`rwv.lock`) — pins each member repo to a specific 40-character commit SHA. Derived from member-repo tips; never edited by hand.
-
-For the full vocabulary, see [reference/glossary](./reference/glossary.md).
 
 ## Who is this for?
 
