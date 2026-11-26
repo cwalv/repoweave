@@ -55,7 +55,14 @@ pub fn bring_now(
     key: Option<&RecordKey>,
 ) -> Result<Brought, VcsError> {
     let checkout = vcs.open(dir)?;
-    let seen = checkout.view()?;
+    let key = match (&to, key) {
+        (_, Some(key)) => Some(key.clone()),
+        (BringTo::BranchTip { .. } | BringTo::TakeFilesAsEdits, None) => None,
+        (BringTo::Advance { .. } | BringTo::Switch { .. } | BringTo::Detach { .. }, None) => {
+            op_key_for(dir)
+        }
+    };
+    let seen = finish_interrupted(&checkout, checkout.view()?, key.as_ref())?;
     if let Some(operation) = seen.stopped.as_ref().and_then(|s| s.kind.mid_operation()) {
         return Err(VcsError::MidOperation {
             repo: dir.to_path_buf(),
@@ -63,7 +70,7 @@ pub fn bring_now(
         });
     }
     let plan = checkout.plan_bring(&seen, to)?;
-    checkout.bring(plan, key).map_err(|e| match e {
+    checkout.bring(plan, key.as_ref()).map_err(|e| match e {
         VcsError::Refused { repo, refusal } => match &refusal.why {
             Why::EditsHeld(held) if held.iter().all(|h| h.why == HeldWhy::InTheWay) => {
                 VcsError::UntrackedCollision {
@@ -75,6 +82,74 @@ pub fn bring_now(
         },
         other => other,
     })
+}
+
+/// The key of the operation in flight in the workspace holding the checkout
+/// at `dir`, for the writes that operation makes there: `None` outside an
+/// operation. One key per checkout and operation.
+pub fn op_key_for(dir: &Path) -> Option<RecordKey> {
+    let mut at = dir;
+    loop {
+        if at
+            .join(crate::op_state::OP_STATE_FILE)
+            .symlink_metadata()
+            .is_ok()
+        {
+            let header = crate::op_state::read_owner_header(at).ok().flatten()?;
+            let spelled = crate::path_spelling::CanonicalPath::of(dir);
+            let n = spelled
+                .as_path()
+                .as_os_str()
+                .as_encoded_bytes()
+                .iter()
+                .copied()
+                .fold(0x811c_9dc5u32, |h, b| {
+                    (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
+                });
+            return Some(RecordKey::Op { op: header.id, n });
+        }
+        if at.join("projects").is_dir() {
+            return None;
+        }
+        at = at.parent()?;
+    }
+}
+
+/// Finish the write of rwv's own that a kill cut short in the checkout under
+/// `key`, the operation's own, as that operation's next write there does
+/// before its own: the checkout as it stands after, or as `seen` where
+/// nothing of the operation's was interrupted. A write under another key, or
+/// none, is left for the verb that recovers it.
+pub fn finish_interrupted(
+    checkout: &Checkout,
+    seen: CheckoutView,
+    key: Option<&RecordKey>,
+) -> Result<CheckoutView, VcsError> {
+    let ours = match (&seen.interrupted, key) {
+        (Some(interrupted), Some(RecordKey::Op { op, .. })) => matches!(
+            &interrupted.key,
+            Some(RecordKey::Op { op: theirs, .. }) if theirs == op
+        ),
+        _ => false,
+    };
+    if !ours {
+        return Ok(seen);
+    }
+    checkout.recover(&seen, RecoverHow::Resolve)?;
+    checkout.view()
+}
+
+/// [`finish_interrupted`] in the checkout at `dir` for the operation `op`,
+/// as that operation's abort does before it restores anything.
+pub fn finish_interrupted_of(dir: &Path, op: &crate::op_state::OpId) -> Result<(), VcsError> {
+    let Ok(checkout) = project_vcs().open(dir) else {
+        return Ok(());
+    };
+    let key = RecordKey::Op {
+        op: op.clone(),
+        n: 0,
+    };
+    finish_interrupted(&checkout, checkout.view()?, Some(&key)).map(drop)
 }
 
 /// [`bring_now`] onto `branch`, which stands in the checkout's store at
@@ -3897,6 +3972,9 @@ pub trait Vcs: Send + Sync {
         key: &SavepointKey,
         attribution: &Attribution<'_>,
     ) -> Result<VerifiedRestoreOutcome, VcsError> {
+        let checkout = self.open(repo)?;
+        let seen = checkout.view()?;
+        finish_interrupted(&checkout, seen, op_key_for(repo).as_ref())?;
         let plan = self.plan_checkout_restore(repo, key, attribution)?;
         self.execute_checkout_restore(repo, key, &plan)
     }

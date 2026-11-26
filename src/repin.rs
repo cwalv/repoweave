@@ -205,7 +205,8 @@ fn commit_unguarded(
     };
     recorded.extend(annotations);
     let checkout = vcs.open(dir)?;
-    let seen = checkout.view()?;
+    let key = crate::vcs::op_key_for(dir);
+    let seen = crate::vcs::finish_interrupted(&checkout, checkout.view()?, key.as_ref())?;
     if seen.stopped.is_some() {
         return Ok(vcs.commit_only(dir, paths, message, &recorded)?);
     }
@@ -219,7 +220,7 @@ fn commit_unguarded(
         crate::vcs::CommitWhat::Paths(paths.iter().map(|p| (*p).to_owned()).collect()),
         message,
         &recorded,
-        None,
+        key.as_ref(),
     )?;
     Ok(true)
 }

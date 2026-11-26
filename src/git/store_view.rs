@@ -48,6 +48,7 @@ impl GitVcs {
         let mut kept = Kept::default();
         let savepoint_prefix = RwvRef::PreOp.prefix();
         let backup_prefix = RwvRef::Backup.prefix();
+        let records_prefix = RwvRef::Records.prefix();
         let rwv_root = format!("{}/", super::rwv_ref::ROOT);
         let mut unclassified: Vec<(String, String)> = Vec::new();
         let listing = Self::run(
@@ -115,6 +116,8 @@ impl GitVcs {
                 }
             } else if let Some(below) = refname.strip_prefix(&backup_prefix) {
                 kept.backups.push(Self::backup_named(below, tip));
+            } else if refname.starts_with(&records_prefix) {
+                continue;
             } else if let Some(below) = refname.strip_prefix(&savepoint_prefix) {
                 match savepoint_entry(below, tip.clone()) {
                     Some((key, entry)) => kept.savepoints.entry(key).or_default().push(entry),

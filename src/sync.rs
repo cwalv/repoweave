@@ -9453,6 +9453,27 @@ fn abort_op(
             )?;
         }
     }
+    let mut checkouts: Vec<PathBuf> = cwd_project
+        .manifest
+        .iter_repo_paths()
+        .map(|repo| workspace_dir.join(repo.as_path()))
+        .chain(std::iter::once(cwd_project_dir.clone()))
+        .collect();
+    if let Some(other) = &other_workspace {
+        checkouts.extend(
+            cwd_project
+                .manifest
+                .iter_repo_paths()
+                .map(|repo| other.as_path().join(repo.as_path()))
+                .chain(std::iter::once(project_dir(
+                    other.as_path(),
+                    &op_project_name,
+                ))),
+        );
+    }
+    for dir in checkouts.iter().filter(|dir| dir.exists()) {
+        crate::vcs::finish_interrupted_of(dir, &op_id)?;
+    }
     let stores = MemberStores {
         workspaces: [
             header.target.as_ref().map(|t| t.as_path().to_path_buf()),
