@@ -516,3 +516,48 @@ fn a_clone_passes_over_a_missing_tool_and_the_kind_gate_fails_it() {
     let (ok, report) = run(&["doctor", "--kind", "tool-missing"], &with_npm);
     assert!(ok, "control: with npm installed the gate passes:\n{report}");
 }
+
+/// `--fix --kind` repairs the named kinds and nothing else in scope: a weave
+/// whose integration file is missing and whose `projects/` holds an empty
+/// directory gets the file regenerated and keeps the directory until
+/// `projectless-dir` is named.
+#[test]
+fn fix_with_kind_repairs_only_the_named_kinds() {
+    let tmp = common::tempdir().unwrap();
+    let ws = tmp.path().join("ws");
+    std::fs::create_dir_all(ws.join("projects")).unwrap();
+    common::rwv()
+        .args(["init", "demo"])
+        .current_dir(&ws)
+        .assert()
+        .success();
+    let surfaced = ws.join("demo.code-workspace");
+    let generated = ws.join("projects").join("demo").join("demo.code-workspace");
+    let _ = std::fs::remove_file(&surfaced);
+    std::fs::remove_file(&generated).unwrap();
+    let empty = ws.join("projects").join("empty");
+    std::fs::create_dir(&empty).unwrap();
+
+    let fix = |kind: &str| {
+        common::rwv()
+            .args(["doctor", "--fix", "--kind", kind])
+            .current_dir(&ws)
+            .assert()
+            .success()
+    };
+
+    fix("managed-file-missing");
+    assert!(generated.is_file(), "the named kind is repaired");
+    assert!(
+        empty.is_dir(),
+        "a finding of a kind `--kind` does not name is left as it stands"
+    );
+
+    std::fs::remove_file(&generated).unwrap();
+    fix("projectless-dir");
+    assert!(!empty.exists(), "naming its kind repairs it");
+    assert!(
+        !generated.exists(),
+        "an integration issue of a kind `--kind` does not name is left as it stands"
+    );
+}

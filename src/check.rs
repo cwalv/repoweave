@@ -10639,13 +10639,16 @@ fn announce_pre_schema_rewrite(project: &ProjectName, committed: bool) {
 fn apply_workspace_repairs(
     ctx: &crate::workspace::WorkspaceContext,
     world: &DoctorWorld,
+    kind_filter: Option<&KindFilter>,
     fix_errors: &mut FixErrors,
 ) {
     let vcs = world.vcs.as_ref();
+    let repairs = |kind| repairs(kind_filter, kind);
 
     match primary_pointer(ctx.primary_path()) {
         Some(PointerContent::Selects(active_name))
-            if !project_dir(ctx.primary_path(), &active_name).is_dir() =>
+            if !project_dir(ctx.primary_path(), &active_name).is_dir()
+                && repairs(ViolationKind::DanglingActiveProject) =>
         {
             match crate::workspace::clear_active_project(ctx.primary_path()) {
                 Ok(()) => outln!(
@@ -10658,7 +10661,9 @@ fn apply_workspace_repairs(
                 )),
             }
         }
-        Some(PointerContent::Unreadable { path, .. }) => {
+        Some(PointerContent::Unreadable { path, .. })
+            if repairs(ViolationKind::UnreadableActiveProject) =>
+        {
             match crate::workspace::clear_active_project(ctx.primary_path()) {
                 Ok(()) => outln!(
                     "[fixed] core: removed {} (it named no project rwv can select)",
@@ -10670,12 +10675,17 @@ fn apply_workspace_repairs(
                 )),
             }
         }
-        Some(PointerContent::Selects(_)) | None => {}
+        Some(PointerContent::Selects(_) | PointerContent::Unreadable { .. }) | None => {}
     }
 
     // Only the registered-workweave arm is repairable — see
     // `WeaveRootIdentityConflictKind` for why the split is not symmetric.
-    for v in scan_weave_root_identity(ctx.primary_path(), ctx.active_path()) {
+    let identity_conflicts = if repairs(ViolationKind::WeaveRootIdentityConflict) {
+        scan_weave_root_identity(ctx.primary_path(), ctx.active_path())
+    } else {
+        Vec::new()
+    };
+    for v in identity_conflicts {
         if let CheckViolation::WeaveRootIdentityConflict {
             root,
             sub_kind:
@@ -10704,7 +10714,12 @@ fn apply_workspace_repairs(
         }
     }
 
-    for project in &world.input.projects {
+    let driver_projects = if repairs(ViolationKind::MissingLockMergeDriver) {
+        world.input.projects.as_slice()
+    } else {
+        &[]
+    };
+    for project in driver_projects {
         let project_repo = project_dir(&world.workspace_dir, &project.name);
         if !project_repo.is_dir()
             || !crate::lock_driver::driver_state(vcs, &project_repo).is_ok_and(|s| s.is_some())
@@ -12300,7 +12315,13 @@ fn disabled_integration_issues(
 /// Under [`Repair::Report`] nothing here mints an [`IssueKind::CoreFinding`] —
 /// every core finding is a `CheckViolation` — which is what lets `--json`
 /// carry the two channels as disjoint arrays.
-fn collect_doctor_issues(world: &DoctorWorld, repair: Repair) -> Vec<Issue> {
+/// Under `kind_filter`, a repair runs only for a project holding an issue of a
+/// kind the filter names.
+fn collect_doctor_issues(
+    world: &DoctorWorld,
+    repair: Repair,
+    kind_filter: Option<&KindFilter>,
+) -> Vec<Issue> {
     use crate::integration::Severity;
     use crate::integration_runner::run_checks;
 
@@ -12364,7 +12385,11 @@ fn collect_doctor_issues(world: &DoctorWorld, repair: Repair) -> Vec<Issue> {
             !(issue.kind == IssueKind::MalformedSettings
                 && malformed_per_check.contains(&issue.source))
         }));
-        if fix && !fixable_issues.is_empty() && !user_held_content {
+        let fix_content = fix
+            && fixable_issues
+                .iter()
+                .any(|issue| kind_filter.is_none_or(|filter| filter.admits_issue(issue)));
+        if fix_content && !user_held_content {
             // The repair primitive must be pointed at the same weave the
             // detector scanned. `activate_intent` targets primary
             // unconditionally, so from a workweave it would rewrite the
@@ -12386,7 +12411,7 @@ fn collect_doctor_issues(world: &DoctorWorld, repair: Repair) -> Vec<Issue> {
                 }),
             }
         } else {
-            if fix && !fixable_issues.is_empty() {
+            if fix_content {
                 issues.push(Issue {
                     kind: IssueKind::CoreFinding,
                     source: IssueSource::Core,
@@ -12434,7 +12459,11 @@ fn collect_doctor_issues(world: &DoctorWorld, repair: Repair) -> Vec<Issue> {
         // A real file or dir occupying a surfacing path is user-held and never
         // auto-clobbered.
         issues.extend(surf_user_held);
-        if fix && !surf_fixable.is_empty() {
+        if fix
+            && surf_fixable
+                .iter()
+                .any(|issue| kind_filter.is_none_or(|filter| filter.admits_issue(issue)))
+        {
             // Authors no content — it only (re)creates the owner-scoped
             // symlinks, which is what workweave-create runs at creation.
             // `--project` scopes doctor to a project without switching to it,
@@ -12601,6 +12630,12 @@ impl KindFilter {
     }
 }
 
+/// Whether `--fix` under `filter` repairs findings of `kind`: every kind when
+/// no `--kind` narrows the run, only the named ones otherwise.
+fn repairs(filter: Option<&KindFilter>, kind: ViolationKind) -> bool {
+    filter.is_none_or(|filter| filter.kinds.contains(kind.to_string().as_str()))
+}
+
 /// Each violation kind that carries a `sub_kind`, with every tag that field
 /// can hold, read off the wire type's schema as [`KindFilter`] reads the kinds.
 pub fn finding_sub_kinds() -> std::collections::BTreeMap<String, std::collections::BTreeSet<String>>
@@ -12748,23 +12783,34 @@ pub fn run_check(
     };
     let fix = repair == Repair::Apply;
 
-    if fix {
+    let repairs = |kind| fix && repairs(kind_filter, kind);
+    let project_scope = match scope {
+        Scope::Weave => None,
+        Scope::ActiveProject => ctx.active_project(),
+    };
+    if repairs(ViolationKind::LegacyWorkweaveMarker) {
         apply_prelude_repairs(ctx, &mut fix_errors);
+    }
+    if repairs(ViolationKind::InterruptedCheckoutWrite) {
         repair_interrupted_checkout_writes(ctx, &mut fix_errors);
-        let project_scope = match scope {
-            Scope::Weave => None,
-            Scope::ActiveProject => ctx.active_project(),
-        };
+    }
+    if repairs(ViolationKind::UnparseableProject) {
         repair_pre_schema_manifests(ctx, project_scope);
+    }
+    if repairs(ViolationKind::WorkweaveDrift) {
         repair_member_gaps(ctx, project_scope, abandon_lost_pins, &mut fix_errors);
+    }
+    if repairs(ViolationKind::CloneTopology) {
         repair_standalone_members(ctx, project_scope, &mut fix_errors);
+    }
+    if repairs(ViolationKind::UninitializedSubmodule) {
         repair_uninitialized_submodules(ctx, project_scope);
     }
 
     let world = load_doctor_world(ctx, scope)?;
 
     if fix {
-        apply_workspace_repairs(ctx, &world, &mut fix_errors);
+        apply_workspace_repairs(ctx, &world, kind_filter, &mut fix_errors);
     }
 
     let mut findings = collect_doctor_violations(ctx, &world, ScanProgress::Heartbeat);
@@ -12791,32 +12837,36 @@ pub fn run_check(
         );
     }
     if fix {
-        let violations = std::mem::take(&mut findings.violations);
-        let violations = apply_finding_repairs(
+        let (in_scope, out_of_scope): (Vec<_>, Vec<_>) = std::mem::take(&mut findings.violations)
+            .into_iter()
+            .partition(|v| repairs(v.kind()));
+        let mut violations = apply_finding_repairs(
             ctx,
             &world,
-            violations,
+            in_scope,
             &findings.repo_locations,
             claim_releases,
             &mut held,
             &mut fix_errors,
         );
-        findings.violations = repair_member_permissions(
-            ctx,
-            &world.input.projects,
-            world.project_scope(),
-            violations,
-            &mut fix_errors,
-        );
-        relist_this_root(ctx, &mut fix_errors);
+        if repairs(ViolationKind::MemberPermissions) {
+            violations = repair_member_permissions(
+                ctx,
+                &world.input.projects,
+                world.project_scope(),
+                violations,
+                &mut fix_errors,
+            );
+        }
+        if repairs(ViolationKind::WorkweaveTreeIntegrity) {
+            relist_this_root(ctx, &mut fix_errors);
+        }
+        violations.extend(out_of_scope);
+        findings.violations = violations;
     }
 
-    let issue_repair = match kind_filter {
-        Some(_) => Repair::Report,
-        None => repair,
-    };
     let findings = findings
-        .with_issues(collect_doctor_issues(&world, issue_repair))
+        .with_issues(collect_doctor_issues(&world, repair, kind_filter))
         .admitting(kind_filter);
     let lines = text_report(findings, fix_errors, &world.workspace_dir);
 
@@ -13771,7 +13821,7 @@ pub fn run_check_json(
 ) -> anyhow::Result<Verdict> {
     let world = load_doctor_world(ctx, scope)?;
     let findings = collect_doctor_violations(ctx, &world, ScanProgress::Silent)
-        .with_issues(collect_doctor_issues(&world, Repair::Report))
+        .with_issues(collect_doctor_issues(&world, Repair::Report, None))
         .admitting(kind_filter);
     let verdict = doctor_verdict(
         kind_filter,

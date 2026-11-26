@@ -308,8 +308,8 @@ pub enum Commands {
         /// flag, `--fix` finishes what it can and names the rest.
         #[arg(long, requires = "fix")]
         abandon_interrupted: bool,
-        /// Filter the report to the named finding kind (repeatable). Kind names are the wire spellings `--json` emits for violations and integration issues (e.g. `alignment`, `orphaned-savepoint`, `tool-missing`); an unknown name refuses, listing the valid set. Kinds whose classes normally collapse to a per-class count line render itemized under the filter — this is the drill-down. The exit code reflects the filtered view; with `--json`, any finding in it exits non-zero, warnings included.
-        #[arg(long = "kind", value_name = "KIND", conflicts_with_all = ["locked", "fix"])]
+        /// Filter the report to the named finding kind (repeatable). Kind names are the wire spellings `--json` emits for violations and integration issues (e.g. `alignment`, `orphaned-savepoint`, `tool-missing`); an unknown name refuses, listing the valid set. Kinds whose classes normally collapse to a per-class count line render itemized under the filter — this is the drill-down. With `--fix`, only findings of the named kinds are repaired. The exit code reflects the filtered view; with `--json`, any finding in it exits non-zero, warnings included.
+        #[arg(long = "kind", value_name = "KIND", conflicts_with = "locked")]
         kind: Vec<String>,
         /// Operate on this project instead of the active project (does not change `.rwv-active`)
         #[arg(long)]

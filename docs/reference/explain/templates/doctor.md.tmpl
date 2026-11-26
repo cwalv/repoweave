@@ -42,8 +42,9 @@ rwv doctor [--all] [--locked] [--json] [--fix] [--abandon-lost-pins]
   the valid set. The exit code reflects the filtered view, text and `--json`
   alike: any finding in it exits non-zero, warnings included — so CI fails on
   a missing ecosystem tool with `rwv doctor --kind tool-missing`, while the
-  same warning leaves an unfiltered run green. Mutually exclusive with
-  `--locked` and `--fix`.
+  same warning leaves an unfiltered run green. With `--fix`, only findings
+  of the named kinds are repaired, so one drifted file can be repaired
+  without the other repairs in scope. Mutually exclusive with `--locked`.
 - `--fix` repairs every finding marked **Auto-fixable** in
   `docs/reference/doctor-findings.md`. That page carries the mark on each
   finding it documents, alongside what the repair does and why the findings
