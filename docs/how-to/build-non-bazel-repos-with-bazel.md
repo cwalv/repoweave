@@ -78,7 +78,9 @@ Edits, new files, renames and deletions in a member are in the next build on a r
 
 ## MODULE.bazel.lock
 
-Bazel writes `MODULE.bazel.lock` as a real file at each weave root. It is not in the project repo, each workweave has its own, and `rwv land --retire` removes a workweave's with the rest of its untracked entries. To share one, commit it as `projects/<project>/MODULE.bazel.lock` and add `"MODULE.bazel.lock"` to the `static-files` list; Bazel then writes through the surfaced link. To keep none, add `common --lockfile_mode=off` to the `.bazelrc`.
+Bazel writes `MODULE.bazel.lock` as a real file at each weave root. It is not in the project repo, each workweave has its own, and `rwv land --retire` removes a workweave's with the rest of its untracked entries. To keep none, add `common --lockfile_mode=off` to the `.bazelrc`.
+
+Surfacing a committed lock through `static-files` does not share it reliably: Bazel 8.0.0 writes through the surfaced link, but Bazel 9.3.3 leaves the committed file unchanged after a dependency is added, so a shared lock goes stale without a message. Treat the lock as per-checkout state.
 
 ## Limits
 
