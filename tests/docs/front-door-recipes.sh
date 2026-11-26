@@ -174,6 +174,11 @@ recipe_readme() {
   cd "$SANDBOX/rd1/my-workspace" || exit 2
   expect "the landing retired the workweave" test ! -d "$SANDBOX/rd1/.workweaves/web-app--payments"
   run "$page" 'rwv pull'
+  mkdir -p "$HOME/.claude" && echo '{}' > "$HOME/.claude/settings.json"  # Claude Code has run once
+  run "$page" 'rwv setup claude'
+  expect "the session hooks are registered" grep -q 'rwv prime' "$HOME/.claude/settings.json"
+  run "$page" '# 1. Create an isolated workspace for the agent'
+  expect "the agent's workweave is retired" test ! -d "$SANDBOX/rd1/.workweaves/web-app--fix-auth"
   cd "$SANDBOX/rd2" || exit 2
   run "$page" 'mkdir my-workspace && cd my-workspace' 2
   expect "Day 0 project published" git -C "$SANDBOX/remotes/chatly/tooling.git" rev-parse --verify -q main

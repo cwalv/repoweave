@@ -407,13 +407,43 @@ fn a_record_that_names_no_op_is_ended_by_the_verb_its_error_names() {
 /// verbatim, and the discard then names the member left mid-rebase.
 #[test]
 fn a_record_an_earlier_release_left_is_ended_by_the_lines_its_refusal_prints_in_order() {
-    let parked = park();
-    let target = parked.primary.root.clone();
-    rewrite_record(&parked, |record| {
+    ended_by_the_lines_its_refusal_prints_in_order(|record| {
         let record = record.as_object_mut().unwrap();
         record.remove("schema");
         record.remove("release");
     });
+}
+
+/// The same, over the record v0.25.0 wrote: flat, with `sync-to` for the
+/// verb, a `strategy`, the two tip tables and `overrides`, and none of the
+/// fields a later release added.
+#[test]
+fn a_flat_v0_25_0_record_is_ended_by_the_lines_its_refusal_prints_in_order() {
+    ended_by_the_lines_its_refusal_prints_in_order(|record| {
+        let held = |key: &str| record[key].clone();
+        *record = serde_json::json!({
+            "id": held("id"),
+            "verb": "sync-to",
+            "strategy": "rebase",
+            "project": held("project"),
+            "source": held("source"),
+            "target": held("target"),
+            "retire": false,
+            "phase": "replay",
+            "advanced_tips": {},
+            "converged_tips": {},
+            "overrides": [],
+            "started_at": held("started_at"),
+        });
+    });
+}
+
+fn ended_by_the_lines_its_refusal_prints_in_order(
+    earlier_release_record: impl FnOnce(&mut serde_json::Value),
+) {
+    let parked = park();
+    let target = parked.primary.root.clone();
+    rewrite_record(&parked, earlier_release_record);
     let marker = parked.seat.root.join(".rwv-workweave");
     let mut json: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&marker).unwrap()).unwrap();
@@ -425,7 +455,7 @@ fn a_record_an_earlier_release_left_is_ended_by_the_lines_its_refusal_prints_in_
         parked.primary.project.join(".rwv-workweave-index"),
         serde_json::json!({
             "workweaves": { "s1": parked.seat.root.to_string_lossy() },
-            "receipts": {},
+            "receipts": [],
         })
         .to_string(),
     )

@@ -18,6 +18,7 @@ use std::path::Path;
 
 use crate::common;
 use repoweave::diagnosis::State;
+use repoweave::refusal::RefusalKind;
 
 fn rwv() -> Command {
     common::rwv()
@@ -229,7 +230,9 @@ fn workweave_recreate_refuses_on_local_modifications() {
         .assert()
         .failure()
         .stderr(predicate::str::contains("name taken"))
-        .stderr(predicate::str::contains("uncommitted changes"));
+        .stderr(predicate::str::contains("uncommitted changes"))
+        .stderr(predicate::str::contains("use another name"))
+        .stderr(predicate::str::contains("rwv workweave delete").not());
 
     // Dirty file must still be there.
     assert!(
@@ -350,9 +353,9 @@ fn head_sha(dir: &Path) -> String {
         .to_string()
 }
 
-/// A directory holding no `.rwv-workweave` marker is no workweave of this
-/// project, so a create at its name is refused as `name` taken and changes
-/// nothing.
+/// A directory holding no `.rwv-workweave` marker is no workweave rwv can
+/// address, so a create at its name refuses `target-dir-occupied` and changes
+/// nothing; the create under another name, which the refusal names, succeeds.
 #[test]
 fn workweave_recreate_refuses_when_marker_missing() {
     let tmp = common::tempdir().unwrap();
@@ -371,18 +374,143 @@ fn workweave_recreate_refuses_when_marker_missing() {
     std::fs::remove_file(ww_dir.join(".rwv-workweave")).unwrap();
     std::fs::write(weave_repo.join("scratch.txt"), "local work\n").unwrap();
 
-    rwv()
+    let out = rwv()
         .args(["workweave", "create", "--project", "web-app", "reset"])
         .current_dir(&ws)
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains("name taken"))
-        .stderr(predicate::str::contains("no .rwv-workweave marker"));
+        .output()
+        .unwrap();
+    let stderr = common::cli::refused(&out, RefusalKind::TargetDirOccupied);
+    assert!(stderr.contains("no .rwv-workweave marker"), "{stderr}");
+    assert!(stderr.contains("under another name"), "{stderr}");
     assert_eq!(
         std::fs::read_to_string(weave_repo.join("scratch.txt")).unwrap(),
         "local work\n"
     );
     assert!(!ww_dir.join(".rwv-workweave").exists());
+
+    rwv()
+        .args(["workweave", "create", "--project", "web-app", "reset-2"])
+        .current_dir(&ws)
+        .assert()
+        .success();
+    assert!(weaveroot.join("web-app--reset-2/.rwv-workweave").is_file());
+}
+
+/// A `--dir` naming a directory or a file that is no workweave refuses
+/// `target-dir-occupied`, and the exit it prints, another `--dir`, creates the
+/// workweave. Another name would land on the same occupant, so it is not
+/// offered.
+#[test]
+fn an_occupied_dir_refuses_target_dir_occupied_and_another_dir_creates_it() {
+    let tmp = common::tempdir().unwrap();
+    let ws = make_workspace(tmp.path(), "web-app");
+    let occupied_dir = tmp.path().join("occupied");
+    std::fs::create_dir_all(&occupied_dir).unwrap();
+    std::fs::write(occupied_dir.join("f"), "x\n").unwrap();
+    let occupied_file = tmp.path().join("occupied-file");
+    std::fs::write(&occupied_file, "x\n").unwrap();
+
+    for occupant in [&occupied_dir, &occupied_file] {
+        let out = rwv()
+            .args([
+                "workweave",
+                "create",
+                "--project",
+                "web-app",
+                "two",
+                "--dir",
+            ])
+            .arg(occupant)
+            .current_dir(&ws)
+            .output()
+            .unwrap();
+        let stderr = common::cli::refused(&out, RefusalKind::TargetDirOccupied);
+        assert!(
+            stderr.contains("under another directory with `--dir`"),
+            "{stderr}"
+        );
+        assert!(!stderr.contains("another name"), "{stderr}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(occupied_dir.join("f")).unwrap(),
+        "x\n"
+    );
+
+    let elsewhere = tmp.path().join("elsewhere");
+    rwv()
+        .args([
+            "workweave",
+            "create",
+            "--project",
+            "web-app",
+            "two",
+            "--dir",
+        ])
+        .arg(&elsewhere)
+        .current_dir(&ws)
+        .assert()
+        .success();
+    assert!(elsewhere.join(".rwv-workweave").is_file());
+    assert!(elsewhere.join("github/org/repo/README").is_file());
+}
+
+/// A `--dir` naming another workweave's directory refuses `name taken`
+/// offering another directory, never another name, which would land on the
+/// same directory; the printed choice, run, creates the workweave.
+#[test]
+fn a_dir_holding_another_workweave_offers_another_dir() {
+    let tmp = common::tempdir().unwrap();
+    let ws = make_workspace(tmp.path(), "web-app");
+    let held = tmp.path().join("held");
+    rwv()
+        .args([
+            "workweave",
+            "create",
+            "--project",
+            "web-app",
+            "one",
+            "--dir",
+        ])
+        .arg(&held)
+        .current_dir(&ws)
+        .assert()
+        .success();
+
+    let out = rwv()
+        .args([
+            "workweave",
+            "create",
+            "--project",
+            "web-app",
+            "two",
+            "--dir",
+        ])
+        .arg(&held)
+        .current_dir(&ws)
+        .output()
+        .unwrap();
+    let stderr = common::cli::refused(&out, State::NameTaken);
+    assert!(
+        stderr.contains("name another directory with `--dir`"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("use another name"), "{stderr}");
+
+    let elsewhere = tmp.path().join("elsewhere");
+    rwv()
+        .args([
+            "workweave",
+            "create",
+            "--project",
+            "web-app",
+            "two",
+            "--dir",
+        ])
+        .arg(&elsewhere)
+        .current_dir(&ws)
+        .assert()
+        .success();
+    assert!(elsewhere.join(".rwv-workweave").is_file());
 }
 
 /// After the workweave directory is removed (e.g. `rm -rf`) but the
@@ -639,4 +767,180 @@ fn workweave_delete_keeps_a_branch_whose_commits_have_not_landed() {
         common::git_in(&primary_repo, &["branch", "--list", "web-app--committed"]).is_empty(),
         "--discard-unlanded deletes the branch"
     );
+}
+
+/// A workweave member that is a full clone holding commits no remote has
+/// stops a delete; the repair the refusal names, run as printed, makes the
+/// member a checkout of the primary's clone, keeping the commits, and the
+/// delete then runs.
+#[test]
+fn a_delete_stopped_by_a_standalone_clone_runs_after_the_repair_it_names() {
+    let tmp = common::tempdir().unwrap();
+    let ws = make_workspace(tmp.path(), "web-app");
+    rwv()
+        .args(["workweave", "create", "--project", "web-app", "solo"])
+        .current_dir(&ws)
+        .assert()
+        .success();
+    let ww_dir = tmp.path().join(".workweaves/web-app--solo");
+    let member = ww_dir.join("github/org/repo");
+    let canonical = ws.join("github/org/repo");
+    common::git_in(
+        &canonical,
+        &["worktree", "remove", "--force", member.to_str().unwrap()],
+    );
+    common::git_in(
+        ww_dir.join("github/org").as_path(),
+        &[
+            "clone",
+            "--branch",
+            "web-app--solo",
+            canonical.to_str().unwrap(),
+            "repo",
+        ],
+    );
+    common::git_in(&member, &["config", "user.email", "test@test.com"]);
+    common::git_in(&member, &["config", "user.name", "Test"]);
+    std::fs::write(member.join("only-here.txt"), "x\n").unwrap();
+    common::git_in(&member, &["add", "."]);
+    common::git_in(&member, &["commit", "-m", "only here"]);
+    let only_here = head_sha(&member);
+
+    let out = rwv()
+        .args(["workweave", "delete", "solo", "--project", "web-app"])
+        .current_dir(&ws)
+        .output()
+        .unwrap();
+    let stderr = common::cli::refused(&out, RefusalKind::StandaloneInWorkweave);
+    let printed: Vec<&str> = stderr
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("git ") || line.starts_with("rwv "))
+        .filter(|line| !line.starts_with("rwv explain"))
+        .collect();
+    assert_eq!(printed.len(), 2, "{stderr}");
+    for line in &printed {
+        let words: Vec<&str> = line.split_whitespace().skip(1).collect();
+        let ran = match line.starts_with("rwv ") {
+            true => common::rwv_std().args(&words).current_dir(&ws).output(),
+            false => common::git().args(&words).current_dir(&ws).output(),
+        }
+        .unwrap();
+        assert!(
+            ran.status.success(),
+            "{line}: {}{}",
+            String::from_utf8_lossy(&ran.stdout),
+            String::from_utf8_lossy(&ran.stderr)
+        );
+    }
+    assert_eq!(
+        common::git_in(&canonical, &["rev-parse", "web-app--solo"]),
+        only_here
+    );
+
+    let out = rwv()
+        .args([
+            "workweave",
+            "delete",
+            "solo",
+            "--project",
+            "web-app",
+            "--discard-uncommitted",
+        ])
+        .current_dir(&ws)
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(3),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!ww_dir.exists());
+    assert_eq!(
+        common::git_in(&canonical, &["rev-parse", "web-app--solo"]),
+        only_here,
+        "the unlanded branch keeps the commits"
+    );
+}
+
+/// A member holding a branch below the name a workweave's branch takes,
+/// `<project>--<workweave>/<segment>`, refuses the create as
+/// `pre-flat-branch-shape`, routes to its page, names that branch and the
+/// release to step through, and leaves no workweave behind.
+#[test]
+fn a_branch_in_the_pre_flat_shape_refuses_a_create_with_its_route() {
+    let tmp = common::tempdir().unwrap();
+    let ws = make_workspace(tmp.path(), "web-app");
+    common::git_in(ws.join("github/org/repo"), &["branch", "web-app--old/x"]);
+
+    let out = rwv()
+        .args(["workweave", "create", "--project", "web-app", "old"])
+        .current_dir(&ws)
+        .output()
+        .unwrap();
+    let stderr = common::cli::refused(&out, RefusalKind::PreFlatBranchShape);
+    assert!(stderr.contains("web-app--old/x"), "{stderr}");
+    assert!(stderr.contains("`web-app--old/<segment>`"), "{stderr}");
+    assert!(stderr.contains("Install rwv 0.25.0"), "{stderr}");
+    assert!(!stderr.contains('{'), "{stderr}");
+    assert!(!tmp.path().join(".workweaves/web-app--old").exists());
+}
+
+/// `rwv update` in a workweave, placing a member the workweave lacks on the
+/// workweave's branch, refuses the same way when that member holds a branch
+/// in the pre-flat shape.
+#[test]
+fn a_branch_in_the_pre_flat_shape_refuses_an_update_placing_a_member() {
+    let tmp = common::tempdir().unwrap();
+    let ws = make_workspace(tmp.path(), "web-app");
+    rwv()
+        .args(["workweave", "create", "--project", "web-app", "w"])
+        .current_dir(&ws)
+        .assert()
+        .success();
+    let ww_dir = tmp.path().join(".workweaves/web-app--w");
+    let lib = ws.join("github/org/lib");
+    init_repo_with_commit(&lib);
+    common::git_in(&lib, &["branch", "web-app--w/x"]);
+    let seat_project = ww_dir.join("projects/web-app");
+    let manifest = seat_project.join("rwv.toml");
+    let mut text = std::fs::read_to_string(&manifest).unwrap();
+    text.push_str(&format!(
+        "\n[repositories.\"github/org/lib\"]\ntype = \"git\"\nurl = \"file://{}\"\nbranch = \"main\"\nrole = \"owned\"\n",
+        common::url_path(&lib)
+    ));
+    std::fs::write(&manifest, text).unwrap();
+    common::git_in(&seat_project, &["add", "rwv.toml"]);
+    common::git_in(
+        &seat_project,
+        &[
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "user.name=T",
+            "commit",
+            "-m",
+            "add lib",
+        ],
+    );
+
+    let pin = rwv()
+        .args(["member", "pin", "github/org/lib", "main", "--commit"])
+        .current_dir(&ww_dir)
+        .output()
+        .unwrap();
+    assert!(
+        pin.status.success(),
+        "{}",
+        String::from_utf8_lossy(&pin.stderr)
+    );
+
+    let out = rwv()
+        .args(["update"])
+        .current_dir(&ww_dir)
+        .output()
+        .unwrap();
+    let stderr = common::cli::refused(&out, RefusalKind::PreFlatBranchShape);
+    assert!(stderr.contains("web-app--w/x"), "{stderr}");
 }

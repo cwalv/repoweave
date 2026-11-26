@@ -895,9 +895,10 @@ pub fn preflight_check_heads(
     {
         missing.push(format!(
             "project {name} has no commits yet — commit its files \
-             (`git -C projects/{name} add -A`, then \
-             `git -C projects/{name} commit -m init`) before creating a workweave.",
+             (`git -C {dir} add -A`, then \
+             `git -C {dir} commit -m init`) before creating a workweave.",
             name = project.as_str(),
+            dir = crate::workspace::quoted(&project_dir),
         ));
     }
 
@@ -908,9 +909,10 @@ pub fn preflight_check_heads(
         if vcs.open(&repo_abs).is_ok() && crate::vcs::head_commit(&*vcs, &repo_abs).is_err() {
             missing.push(format!(
                 "repo {path} has no commits yet — run \
-                 `git -C {path} commit --allow-empty -m init` to create an initial \
+                 `git -C {dir} commit --allow-empty -m init` to create an initial \
                  commit before creating a workweave.",
                 path = repo_path.as_str(),
+                dir = crate::workspace::quoted(&repo_abs),
             ));
         }
     }
@@ -1596,10 +1598,11 @@ pub(crate) fn birth_ephemeral_worktree(
             "cannot create branch `{ephemeral}` in {store}: {n} branch(es) already occupy \
              its namespace, and git cannot hold both `refs/heads/{ephemeral}` and \
              `refs/heads/{ephemeral}/...`:\n  {list}\n\n\
-             These carry the shape `{{project}}--{{workweave}}/<segment>`, which rwv minted \
-             before version {bridge} and no longer migrates. Install rwv {bridge}, run `rwv doctor \
-             --fix --all` until `rwv doctor --all` reports clean, then upgrade again; a branch \
-             you made yourself is yours to rename or delete.",
+             These carry the shape `{ephemeral}/<segment>` an earlier release gave a \
+             workweave's branches; rwv {bridge} is the newest release that migrates it. \
+             Install rwv {bridge}, run `rwv doctor --fix --all` until `rwv doctor --all` \
+             reports clean, then install this release again; a branch you made yourself is \
+             yours to rename or delete.",
             store = store.display(),
             n = occupied.len(),
             bridge = PRE_FLAT_BRIDGE,
@@ -1996,7 +1999,7 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<PathBuf>
                         .to_owned(),
                 );
             }
-            return Err(name_taken(project, name, listed)
+            return Err(name_taken(project, name, listed, Exit::AnotherName)
                 .bind("<project>", project)
                 .bind("<ww>", name)
                 .in_primary(primary_root, source_root)
@@ -2020,6 +2023,7 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<PathBuf>
                 source_root,
                 crate::workspace::describe_existing(&workweave_dir),
                 recorded_name_at(primary_root, project, &workweave_dir)?.as_ref(),
+                Exit::from_directory(placement),
             )
             .judge(project_vcs.as_ref())
             .refused());
@@ -2064,6 +2068,7 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<PathBuf>
                 spelling: spelling.as_ref(),
                 at: at.as_deref(),
                 entries: &entries,
+                way_out: Exit::from_directory(placement),
             },
             &workweave_dir,
         );
@@ -2142,6 +2147,7 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<PathBuf>
         .map(|branch| EphemeralRefName::chosen(branch.as_str()));
 
     let mut errors: Vec<String> = Vec::new();
+    let mut error_kinds: Vec<Option<RefusalKind>> = Vec::new();
     let mut submodule_warnings: Vec<String> = Vec::new();
 
     // Materialize each repo in the manifest. Forks come from source_root so
@@ -2241,6 +2247,7 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<PathBuf>
                 };
                 let msg = format!("{}: {e:#}{hook_hint}", repo_path.as_str());
                 eprintln!("rwv workweave create: error: {msg}");
+                error_kinds.push(crate::refusal::kind_of(&e));
                 errors.push(msg);
             }
         }
@@ -2262,8 +2269,12 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<PathBuf>
                 cleanup_failures.join("\n  ")
             )
         };
-        return Err(crate::untokened!(Tally, "workweave create completed with {failed} failure(s) out of {total} repo(s){cleanup_note}"
-        ));
+        let tally =
+            format!("workweave create completed with {failed} failure(s) out of {total} repo(s){cleanup_note}");
+        return Err(match crate::refusal::shared_kind(&error_kinds) {
+            Some(kind) => crate::refusal::refusal(kind, tally),
+            None => crate::untokened!(Tally, "{tally}"),
+        });
     }
 
     if !submodule_warnings.is_empty() {
@@ -2728,6 +2739,7 @@ struct ReuseRequest<'a> {
     spelling: Option<&'a crate::switch::Spelling>,
     at: Option<&'a str>,
     entries: &'a [crate::member_branch::BranchEntry],
+    way_out: Exit,
 }
 
 /// Return the workweave at `workweave_dir` when it is clean, its marker names
@@ -2744,24 +2756,39 @@ fn reuse_existing_workweave(
         source_root,
         project,
         name,
+        way_out,
         ..
     } = *request;
     let recorded_as = recorded_name_at(primary_root, project, workweave_dir)?;
-    let taken = |held_by: Vec<String>| {
-        deletable_as(
-            name_taken(project, name, held_by)
+    let taken_holding = |held_by: Vec<String>, edits: bool| {
+        let judging = deletable_as(
+            name_taken(project, name, held_by, way_out)
                 .bind("<project>", project)
                 .in_primary(primary_root, source_root),
             recorded_as.as_ref(),
-        )
+        );
+        match edits {
+            true => judging.without(&[crate::diagnosis::ChoiceId::C9]),
+            false => judging,
+        }
         .judge(project_vcs().as_ref())
         .refused()
     };
+    let taken = |held_by: Vec<String>| taken_holding(held_by, false);
     let Some(marker) = WorkweaveMarker::read(workweave_dir)? else {
-        return Err(taken(vec![format!(
-            "{} has no .rwv-workweave marker, so it is no workweave of this project",
+        let exit = match way_out {
+            Exit::AnotherName => "another name, or another directory with `--dir`",
+            Exit::AnotherDir => "another directory with `--dir`",
+        };
+        crate::refuse!(
+            RefusalKind::TargetDirOccupied,
+            "cannot create workweave `{}` for project `{}`: {} holds no .rwv-workweave marker, \
+             so it is no workweave rwv can address. Clear it yourself, or create the workweave \
+             under {exit}.",
+            name.as_str(),
+            project.as_str(),
             workweave_dir.display()
-        )]));
+        );
     };
     if marker.project() != project {
         return Err(taken(vec![format!(
@@ -2806,6 +2833,7 @@ fn reuse_existing_workweave(
             project_rel_path(project)
         ));
     }
+    let edits = !differing.is_empty();
     differing.extend(spelling_differences(
         request,
         project_vcs.as_ref(),
@@ -2813,7 +2841,7 @@ fn reuse_existing_workweave(
         &manifest,
     )?);
     if !differing.is_empty() {
-        return Err(taken(differing));
+        return Err(taken_holding(differing, edits));
     }
     record_what_a_stopped_create_left(request, project_vcs.as_ref())?;
     eprintln!(
@@ -2975,12 +3003,36 @@ fn name_taken(
     project: &ProjectName,
     name: &WorkweaveName,
     held_by: impl IntoIterator<Item = String>,
+    way_out: Exit,
 ) -> crate::diagnosis::Judging {
+    let dead = match way_out {
+        Exit::AnotherName => crate::diagnosis::ChoiceId::AnotherDir,
+        Exit::AnotherDir => crate::diagnosis::ChoiceId::AnotherName,
+    };
     crate::diagnosis::State::NameTaken
         .of(project_rel_path(project))
         .subject(name)
         .by_verb("workweave create")
         .listing(held_by)
+        .without(&[dead])
+}
+
+/// What frees a create from what holds its slot: a name the project records
+/// elsewhere, or a directory named by the name, is left by another name; a
+/// directory `--dir` named stays whatever name is asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Exit {
+    AnotherName,
+    AnotherDir,
+}
+
+impl Exit {
+    fn from_directory(placement: &Placement) -> Self {
+        match placement {
+            Placement::Dir(_) => Self::AnotherDir,
+            Placement::Basedir(_) | Placement::DefaultBasedir => Self::AnotherName,
+        }
+    }
 }
 
 /// What a refusal over a directory some other workweave holds offers: deleting
@@ -2993,11 +3045,13 @@ fn occupied_by_another_workweave(
     source_root: &Path,
     occupant: String,
     recorded_as: Option<&WorkweaveName>,
+    way_out: Exit,
 ) -> crate::diagnosis::Judging {
     let judging = name_taken(
         project,
         name,
         [format!("{occupant}, a different workweave's directory")],
+        way_out,
     )
     .bind("<project>", project)
     .in_primary(primary_root, source_root);
@@ -3351,12 +3405,14 @@ pub(crate) fn resolved_worktree_parent(
 /// records the checkout as its own worktree).
 fn refuse_if_checkouts_host_foreign_worktrees(
     project_vcs: &dyn Vcs,
+    ws_root: &Path,
     workweave_dir: &Path,
     project: &ProjectName,
     manifest: &Manifest,
 ) -> anyhow::Result<()> {
     let mut hazards: Vec<String> = Vec::new();
     let mut stranded: Vec<String> = Vec::new();
+    let mut bring_in: Vec<String> = Vec::new();
 
     let mut check = |vcs: &dyn Vcs, checkout: &Path, label: String| {
         if !checkout.exists() {
@@ -3405,6 +3461,8 @@ fn refuse_if_checkouts_host_foreign_worktrees(
             hazards.push(lines.join("\n"));
             return;
         }
+        let weave_clone = crate::workspace::quoted(&ws_root.join(&label));
+        let held_in = crate::workspace::quoted(checkout);
         let holding = match vcs
             .open_store(checkout)
             .and_then(|store| Ok((store.view()?, store)))
@@ -3415,7 +3473,12 @@ fn refuse_if_checkouts_host_foreign_worktrees(
                 .filter_map(|(branch, facts)| {
                     match store.history().commits(&view.unpushed(&facts.tip)) {
                         Ok(commits) if commits.is_empty() => None,
-                        Ok(commits) => Some(format!("{branch} ({} commit(s))", commits.len())),
+                        Ok(commits) => {
+                            bring_in.push(format!(
+                                "git -C {weave_clone} fetch {held_in} {branch}:{branch}"
+                            ));
+                            Some(format!("{branch} ({} commit(s))", commits.len()))
+                        }
                         Err(_) => Some(format!("{branch} (could not be read)")),
                     }
                 })
@@ -3466,11 +3529,16 @@ fn refuse_if_checkouts_host_foreign_worktrees(
             "rwv workweave delete: refusing — the following checkout(s) inside workweave {} \
              are themselves canonical stores holding commits no remote has, and a backup \
              written there would go with them:\n  {}\n\n\
-             Push those commits, or move the clone out of the workweave, then delete. \
+             Bring those commits into the weave's own clone of each, so that \
+             `rwv doctor --fix` run in the workweave makes the checkout a worktree of it, \
+             then delete:\n  {}\n  rwv -C {} doctor --fix\n\
+             Or move the clone out of the workweave, then delete. \
              `rwv doctor` reports the clone as `standalone-in-workweave`. \
              --discard-uncommitted and --discard-unlanded do not waive this refusal.",
             workweave_label,
             stranded.join("\n  "),
+            bring_in.join("\n  "),
+            crate::workspace::quoted(workweave_dir),
         )
     }
     Ok(())
@@ -4338,6 +4406,7 @@ fn delete_workweave_inner_at(
     if workweave_dir.exists() {
         refuse_if_checkouts_host_foreign_worktrees(
             project_vcs.as_ref(),
+            ws_root,
             &workweave_dir,
             project,
             &manifest,
@@ -5711,6 +5780,7 @@ mod tests {
             tmp.path(),
             occupant,
             recorded_as.as_ref(),
+            Exit::AnotherName,
         );
         let mut report = crate::diagnosis::Report::default();
         report.add(judging.judge(git_vcs().as_ref()));

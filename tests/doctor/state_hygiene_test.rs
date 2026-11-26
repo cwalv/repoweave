@@ -1500,7 +1500,9 @@ fn doctor_report(dir: &Path, args: &[&str]) -> (Vec<serde_json::Value>, String) 
 
 /// The registrations of a workweave moved where no scan looks are kept by
 /// the primary's `doctor --fix`, so what they hold of each checkout survives,
-/// and `doctor --fix` run inside it then records it where it stands.
+/// and `doctor --fix` run inside it, the one command the finding names, then
+/// records it where it stands and leaves the primary's `doctor --all` with
+/// nothing but the checkout's own staged edit.
 #[test]
 fn a_workweave_moved_where_no_scan_looks_keeps_its_registrations_until_recorded() {
     let (_tmp, ws, moved) = a_dir_workweave_moved_away();
@@ -1535,13 +1537,12 @@ fn a_workweave_moved_where_no_scan_looks_keeps_its_registrations_until_recorded(
         common::git_in(&member, &["status", "--porcelain"]).trim(),
         "A  staged.txt"
     );
-    let (violations, _) = doctor_report(&ws, &["doctor", "--all"]);
-    assert!(
-        !violations
-            .iter()
-            .any(|v| v["kind"] == "stale-checkout-registration"),
-        "{violations:?}"
-    );
+    let (violations, report) = doctor_report(&ws, &["doctor", "--all"]);
+    let left: Vec<&serde_json::Value> = violations
+        .iter()
+        .filter(|v| v["kind"] != "record-drift" && v["kind"] != "working-tree-drift")
+        .collect();
+    assert!(left.is_empty(), "{report}");
 }
 
 /// The same workweave gone for good: the `workweave delete` the finding

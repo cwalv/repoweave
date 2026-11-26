@@ -140,6 +140,59 @@ fn a_bare_create_is_a_feature_under_the_minted_name_with_members_at_their_pins()
     }
 }
 
+/// What a workweave's checkouts are on, as `rwv prime` states it: the project
+/// checkout on the branch `--new-branch` names, or detached under
+/// `--detach`; on a feature, an `owned` member on the branch of the same name
+/// and a `dependency` member detached at its pin.
+#[test]
+fn new_branch_and_detach_place_the_checkouts_as_prime_says() {
+    let w = common::build_workspace(PROJECT, &[(LIB, "owned"), (APP, "dependency")]);
+    let ws = &w.workspace;
+    let app_pin = tip(&ws.join(APP), "HEAD");
+
+    let out = succeed(
+        &[
+            "workweave",
+            "create",
+            "--project",
+            PROJECT,
+            "ww",
+            "--new-branch",
+            "feat-y",
+        ],
+        ws,
+    );
+    let seat = workweave_of(ws, "ww");
+    assert_eq!(
+        head_branch(&project_dir(&seat)).as_deref(),
+        Some("feat-y"),
+        "{out}"
+    );
+    assert_eq!(
+        head_branch(&seat.join(LIB)).as_deref(),
+        Some("feat-y"),
+        "{out}"
+    );
+    assert_eq!(head_branch(&seat.join(APP)), None, "{out}");
+    assert_eq!(tip(&seat.join(APP), "HEAD"), app_pin);
+
+    let out = succeed(
+        &[
+            "workweave",
+            "create",
+            "--project",
+            PROJECT,
+            "look",
+            "--detach",
+            "main",
+        ],
+        ws,
+    );
+    let seat = workweave_of(ws, "look");
+    assert_eq!(head_branch(&project_dir(&seat)), None, "{out}");
+    assert_eq!(head_branch(&seat.join(LIB)), None, "{out}");
+}
+
 #[test]
 fn the_parent_does_not_switch_and_its_uncommitted_files_stay_where_they_are_reported() {
     let w = weave(&[LIB]);

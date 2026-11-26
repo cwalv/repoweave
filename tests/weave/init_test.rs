@@ -1122,6 +1122,30 @@ fn clone_of_a_repo_with_no_manifest_refuses_leaves_nothing_and_its_printed_line_
     );
 }
 
+/// A clone into a directory that is no weave yet, refused for want of a
+/// manifest, leaves that directory as it found it, `projects/` included.
+#[test]
+fn a_refused_clone_into_an_empty_directory_leaves_it_empty() {
+    let tmp = common::tempdir().unwrap();
+    let without = common::file_url(plain_repo(tmp.path(), "plain"));
+    let with = common::file_url(make_repo_with_commit(tmp.path(), "has-manifest"));
+    for (dir, args) in [
+        ("fresh", vec!["clone", without.as_str()]),
+        (
+            "fresh-init",
+            vec!["clone", with.as_str(), "--init-manifest"],
+        ),
+    ] {
+        let ws = tmp.path().join(dir);
+        std::fs::create_dir_all(&ws).unwrap();
+        let out = rwv().args(&args).current_dir(&ws).output().unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{stderr}");
+        assert!(stderr.contains("Nothing was left on disk"), "{stderr}");
+        assert_eq!(tree(&ws), Vec::<std::path::PathBuf>::new(), "{stderr}");
+    }
+}
+
 #[test]
 fn clone_of_an_empty_repo_refuses_and_its_printed_line_makes_the_first_commit() {
     let tmp = common::tempdir().unwrap();

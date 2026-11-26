@@ -635,6 +635,7 @@ fn materialize_workweave_members(
         None
     };
     let mut failures: Vec<String> = Vec::new();
+    let mut kinds: Vec<Option<RefusalKind>> = Vec::new();
     let mut created = false;
     for (repo_path, entry) in manifest.iter_entries() {
         if !selection.covers(repo_path, entry.role) {
@@ -664,6 +665,7 @@ fn materialize_workweave_members(
                 match crate::vcs::head_commit(&*vcs, &canonical) {
                     Ok(head) => head.id().as_str().to_owned(),
                     Err(e) => {
+                        kinds.push(None);
                         failures.push(format!("{repo_path}: {e:#}"));
                         continue;
                     }
@@ -699,14 +701,17 @@ fn materialize_workweave_members(
                     placements.push(PlacementOutput::new(repo_path, &slot, files));
                 }
             }
-            Err(e) => failures.push(format!("{repo_path}: {e:#}")),
+            Err(e) => {
+                kinds.push(crate::refusal::kind_of(&e));
+                failures.push(format!("{repo_path}: {e:#}"));
+            }
         }
     }
     if failures.is_empty() {
         return Ok(created);
     }
     crate::refuse!(
-        RefusalKind::PartialRunAborted,
+        crate::refusal::shared_kind(&kinds).unwrap_or(RefusalKind::PartialRunAborted),
         "update brought the pinned revisions into the canonical clones but could not \
          create {} checkout(s) in this workweave:\n  {}",
         failures.len(),

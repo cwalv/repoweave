@@ -966,9 +966,9 @@ pub struct ProjectScan {
     pub projects: Vec<ProjectName>,
     /// Manifest-carrying directories nothing can address, sorted by path.
     pub unnameable: Vec<UnnameableProjectDir>,
-    /// Directories holding no manifest at any depth below them, sorted by
-    /// path. Outermost only: a directory listed here has no listed
-    /// descendant.
+    /// Directories holding no manifest, of this release or an earlier one, at
+    /// any depth below them, sorted by path. Outermost only: a directory
+    /// listed here has no listed descendant.
     pub projectless: Vec<PathBuf>,
 }
 
@@ -1006,6 +1006,9 @@ fn collect_projects_below(dir: &Path, rel: &Path, scan: &mut ProjectScan) -> boo
                 error,
             }),
         }
+        return true;
+    }
+    if dir.join(Manifest::LEGACY_FILE_NAME).is_file() {
         return true;
     }
 

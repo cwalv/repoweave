@@ -984,3 +984,49 @@ fn member_set_url_on_the_project_repo_adds_the_remote_when_the_repo_has_none_for
         "{held:?}"
     );
 }
+
+/// A project url whose remote name another url already holds refuses `name
+/// taken` with the choice to add the remote under a name no remote has; that
+/// line, run with the name filled in, lets the same set-url record it.
+#[test]
+fn member_set_url_on_the_project_repo_prints_a_choice_that_clears_a_taken_remote_name() {
+    let weave = Weave::new();
+    let first = weave.scratch("team/first.git");
+    let second = weave.scratch("team/second.git");
+    std::fs::create_dir_all(weave.scratch("team")).unwrap();
+    init_bare(&first);
+    init_bare(&second);
+    let set = weave.rwv(&[
+        "member",
+        "set-url",
+        "projects/alpha",
+        &common::file_url(&first),
+    ]);
+    assert!(set.status.success(), "{}", text(&set.stderr));
+    let second_url = common::file_url(&second);
+
+    let out = weave.rwv(&["member", "set-url", "projects/alpha", &second_url]);
+    let stderr = common::cli::refused(&out, repoweave::diagnosis::State::NameTaken);
+    let printed: Vec<&str> = stderr
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("git "))
+        .collect();
+    assert_eq!(printed.len(), 1, "{stderr}");
+    assert!(printed[0].contains("<r>"), "{stderr}");
+
+    let line = printed[0].replace("<r>", "second");
+    let ran = std::process::Command::new("sh")
+        .args(["-c", &line])
+        .current_dir(weave.root())
+        .output()
+        .unwrap();
+    assert!(ran.status.success(), "{line}: {}", text(&ran.stderr));
+
+    let again = weave.rwv(&["member", "set-url", "projects/alpha", &second_url]);
+    assert!(again.status.success(), "{}", text(&again.stderr));
+    assert_eq!(
+        common::git_in(weave.project(), &["config", "rwv.url-remote"]),
+        "second"
+    );
+}

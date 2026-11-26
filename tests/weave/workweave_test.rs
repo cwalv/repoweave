@@ -9,6 +9,7 @@ use predicates::prelude::*;
 use std::path::Path;
 
 use crate::common;
+use repoweave::refusal::RefusalKind;
 
 /// Build a `Command` for the `rwv` binary.
 fn rwv() -> Command {
@@ -2616,7 +2617,7 @@ role = "owned"
 }
 
 /// When the no-marker detection fires (workweave dir exists, marker absent),
-/// the create is refused as `name` taken and says there is no marker.
+/// the create is refused as `target-dir-occupied` and says there is no marker.
 #[test]
 fn no_marker_diagnostic_names_partial_create_as_likely_cause() {
     let tmp = common::tempdir().unwrap();
@@ -2634,7 +2635,7 @@ fn no_marker_diagnostic_names_partial_create_as_likely_cause() {
         .current_dir(&ws)
         .assert()
         .failure()
-        .stderr(predicate::str::contains("name taken"))
+        .stderr(predicate::str::contains("rwv explain target-dir-occupied"))
         .stderr(predicate::str::contains("no .rwv-workweave marker"));
 }
 
@@ -3189,6 +3190,55 @@ fn create_workweave_fails_actionably_when_manifest_repo_has_no_commits() {
         // Error must name the specific repo path.
         "github/org/empty",
     );
+}
+
+/// The line a repo-without-commits refusal prints, run as written from a
+/// directory other than the weave root, gives the repo its commit, and the
+/// create then succeeds.
+#[test]
+fn the_commit_a_repo_without_commits_names_runs_from_anywhere_and_clears_it() {
+    let tmp = common::tempdir().unwrap();
+    {
+        let project = "multiproj";
+        let ws = make_workspace_with_uncommitted_manifest_repo(tmp.path(), project);
+        let out = rwv()
+            .args(["workweave", "create", "--project", project, "first"])
+            .current_dir(&ws)
+            .output()
+            .unwrap();
+        let stderr = common::cli::refused(&out, RefusalKind::RepoWithoutCommits);
+        let line = stderr
+            .lines()
+            .find_map(|l| {
+                l.split_once("`git ")
+                    .map(|(_, rest)| rest.split('`').next().unwrap())
+            })
+            .unwrap_or_else(|| panic!("no commit line:\n{stderr}"));
+        let ran = std::process::Command::new("sh")
+            .args(["-c", &format!("git {line}")])
+            .current_dir(tmp.path())
+            .env("GIT_AUTHOR_NAME", "Test")
+            .env("GIT_AUTHOR_EMAIL", "test@test.com")
+            .env("GIT_COMMITTER_NAME", "Test")
+            .env("GIT_COMMITTER_EMAIL", "test@test.com")
+            .output()
+            .unwrap();
+        assert!(
+            ran.status.success(),
+            "git {line}: {}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
+        let created = rwv()
+            .args(["workweave", "create", "--project", project, "first"])
+            .current_dir(&ws)
+            .output()
+            .unwrap();
+        assert!(
+            created.status.success(),
+            "{project}: {}",
+            String::from_utf8_lossy(&created.stderr)
+        );
+    }
 }
 
 #[test]

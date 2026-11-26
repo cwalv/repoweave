@@ -19,7 +19,7 @@ use crate::workspace::{projects_dir, Resolution};
 use anyhow::Context;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Schema URL embedded in `rwv clone --json` output. Pins to the committed
 /// artifact under `docs/reference/schemas/clone.json`.
@@ -61,9 +61,15 @@ impl CloneJsonOutput {
 
 /// Remove the project repo this clone just made at `project_dir`, which the
 /// clone refused to start in when anything was there.
-fn take_back_clone(project_dir: &Path) -> anyhow::Result<()> {
+/// Remove the clone at `project_dir` and each directory in `made`, deepest
+/// first: what the clone added to the weave, and nothing that stood before.
+fn take_back_clone(project_dir: &Path, made: &[PathBuf]) -> anyhow::Result<()> {
     std::fs::remove_dir_all(project_dir)
-        .with_context(|| format!("failed to remove {}", project_dir.display()))
+        .with_context(|| format!("failed to remove {}", project_dir.display()))?;
+    for dir in made {
+        std::fs::remove_dir(dir).with_context(|| format!("failed to remove {}", dir.display()))?;
+    }
+    Ok(())
 }
 
 /// Resolve `source` to a clone URL.
@@ -118,6 +124,12 @@ pub fn run_clone(
     let url = resolve_source(source)?;
     let name = crate::manifest::ProjectName::new(registry::repo_name_from_source(url.as_str()))?;
     let projects_dir = projects_dir(workspace_root);
+    let made: Vec<PathBuf> = crate::workspace::project_dir(workspace_root, &name)
+        .ancestors()
+        .skip(1)
+        .take_while(|dir| *dir != workspace_root && !dir.exists())
+        .map(Path::to_path_buf)
+        .collect();
     std::fs::create_dir_all(&projects_dir).context("failed to create projects/ directory")?;
     if let Some(crate::workspace::RootObservation::Primary { pointer, .. }) =
         crate::workspace::observe_root(workspace_root)
@@ -161,7 +173,7 @@ pub fn run_clone(
     match (has_manifest, init_manifest) {
         (true, false) => {}
         (true, true) => {
-            take_back_clone(&project_dir)?;
+            take_back_clone(&project_dir, &made)?;
             crate::refuse!(
                 RefusalKind::InapplicableFlag,
                 "`--init-manifest` writes the `rwv.toml` a repository lacks, and {source} has \
@@ -169,7 +181,7 @@ pub fn run_clone(
             );
         }
         (false, false) => {
-            take_back_clone(&project_dir)?;
+            take_back_clone(&project_dir, &made)?;
             crate::refuse!(
                 RefusalKind::NotAProject,
                 "{source} holds no `rwv.toml`, so it is not a project (an empty repository \

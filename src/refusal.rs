@@ -369,6 +369,14 @@ macro_rules! untokened {
     }};
 }
 
+/// The one refusal every failure in `kinds` names, when they all name the
+/// same one: a tally of them is that refusal, and routes to its page.
+pub fn shared_kind(kinds: &[Option<RefusalKind>]) -> Option<RefusalKind> {
+    let (first, rest) = kinds.split_first()?;
+    let kind = (*first)?;
+    rest.iter().all(|k| *k == Some(kind)).then_some(kind)
+}
+
 /// The kind this error carries, outermost first.
 ///
 /// A wrapping `.context()` sits above the tag rather than replacing it, so a

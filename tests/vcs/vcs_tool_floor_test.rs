@@ -202,3 +202,16 @@ fn an_external_verb_is_looked_up_without_git() {
 
     common::cli::refused(&out, RefusalKind::UnknownVerb);
 }
+
+/// The install prerequisites name the floor the refusals above hold.
+#[test]
+fn the_prerequisites_name_the_floor_rwv_refuses_below() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    for page in ["README.md", "docs/introduction.md"] {
+        let text = std::fs::read_to_string(root.join(page)).unwrap();
+        assert!(
+            text.contains(&format!("**Prerequisites:** git {FLOOR} or newer")),
+            "{page} names another git floor than {FLOOR}"
+        );
+    }
+}

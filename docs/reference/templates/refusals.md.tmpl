@@ -13,8 +13,11 @@ A refusal that judged repos prints one line for each repo and the axis it was
 judged on, `rwv <verb>: <repo>: <kind> <state>`, with what the state lists
 beneath it: files, paths, what a remote answered. Then `choices:` lists what
 each state can run, the commands spelled out, and names the directory to run a
-choice in where that is not the one the verb ran in. Then one route line per
-distinct kind. The kinds are the first entries below; each lists its states and
+choice in where that is not the one the verb ran in. A choice runs as printed;
+where it leaves a `<...>` placeholder, the value is one only you can choose, such
+as a branch or workweave name, a target, a history or a revision, and rwv never
+guesses it. Then
+one route line per distinct kind. The kinds are the first entries below; each lists its states and
 every choice a state prints. Under `--json`, the verb's envelope carries the
 same repos in its `refused` array, each with its `path`, `axis`, `state`,
 `subject`, `listed`, `facts` and `choices`; a verb that refused before printing
@@ -1023,7 +1026,9 @@ surfaces it.
 rwv could name and retire, this one is not addressable, so there is no verb
 that can clear it.
 
-**Exits.** Clear the directory yourself, or choose another with `--dir`.
+**Exits.** Clear the directory yourself, or choose another with `--dir`. Where
+the directory came from the workweave's name, another name chooses another
+directory too.
 
 ### `unaccepted-generated-content`
 

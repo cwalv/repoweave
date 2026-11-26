@@ -166,6 +166,9 @@ pub fn validate_ref_name(s: &str) -> Result<(), RefNameError> {
     if s == "@" {
         return malformed("`@` alone is not a ref name");
     }
+    if s == "HEAD" {
+        return malformed("`HEAD` names the checked-out commit, never a branch");
+    }
     if s.contains("..") {
         return malformed("contains `..`");
     }

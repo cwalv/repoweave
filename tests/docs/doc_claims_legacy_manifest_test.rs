@@ -217,3 +217,82 @@ fn a_legacy_role_spelling_is_reported_once() {
         "the legacy role spelling must be reported exactly once, saw {hits} in:\n{combined}"
     );
 }
+
+/// `(kind, path)` of every finding `rwv doctor --all --json` reports.
+fn findings(workspace: &Path) -> Vec<(String, String)> {
+    let out = rwv()
+        .args(["doctor", "--all", "--json"])
+        .current_dir(workspace)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let report: serde_json::Value = serde_json::from_str(&stdout)
+        .unwrap_or_else(|e| panic!("doctor --json must parse ({e}):\n{stdout}"));
+    report["violations"]
+        .as_array()
+        .expect("the report carries a violations array")
+        .iter()
+        .map(|v| {
+            (
+                v["kind"].as_str().unwrap_or_default().to_owned(),
+                v["path"].as_str().unwrap_or_default().to_owned(),
+            )
+        })
+        .collect()
+}
+
+/// While a project's manifest does not load, whether in the pre-TOML file or
+/// in a shape this release refuses, no clone can be shown to belong to no
+/// project: the member clone is not reported orphaned, and the directory
+/// holding the old manifest is not reported projectless. Once the manifest
+/// reads, the clone is its member.
+#[test]
+fn a_manifest_that_does_not_load_leaves_no_clone_orphaned_and_its_directory_not_projectless() {
+    for (manifest_name, manifest) in [
+        ("rwv.yaml", LEGACY_MANIFEST),
+        ("rwv.toml", LEGACY_ROLE_MANIFEST),
+    ] {
+        let tmp = common::tempdir().unwrap();
+        let (workspace, project_dir, manifest_path) =
+            make_workspace(tmp.path(), "ws", manifest_name, manifest);
+        let member = workspace.join("github/acme/lib");
+        std::fs::create_dir_all(&member).unwrap();
+        common::git_in(&member, &["init", "--initial-branch=main"]);
+        common::git_in(
+            &member,
+            &[
+                "remote",
+                "add",
+                "origin",
+                "https://example.com/acme/lib.git",
+            ],
+        );
+
+        let unread = findings(&workspace);
+        let kinds: Vec<&str> = unread.iter().map(|(kind, _)| kind.as_str()).collect();
+        assert!(
+            !kinds.contains(&"orphaned-clone"),
+            "{manifest_name}: {unread:?}"
+        );
+        assert!(
+            !kinds.contains(&"projectless-dir"),
+            "{manifest_name}: {unread:?}"
+        );
+        assert!(
+            kinds.contains(&"legacy-manifest-format") || kinds.contains(&"unparseable-project"),
+            "{manifest_name}: the manifest that did not load is the finding: {unread:?}"
+        );
+
+        std::fs::remove_file(&manifest_path).unwrap();
+        std::fs::write(
+            project_dir.join("rwv.toml"),
+            LEGACY_ROLE_MANIFEST.replace("\"primary\"", "\"owned\""),
+        )
+        .unwrap();
+        let read = findings(&workspace);
+        assert!(
+            !read.iter().any(|(kind, _)| kind == "orphaned-clone"),
+            "{manifest_name}: {read:?}"
+        );
+    }
+}

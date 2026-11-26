@@ -1483,6 +1483,13 @@ fn repair_bindings() -> Vec<(&'static str, Binding)> {
             Findings(&["workweave-tree-integrity/unregistered-workweave"]),
         ),
         (
+            "recorded the workweave this run stands in",
+            Findings(&[
+                "workweave-tree-integrity/unregistered-workweave",
+                "workweave-tree-integrity/stale-registry-entry",
+            ]),
+        ),
+        (
             "drift in",
             Findings(&["record-drift/safe-to-fix", "working-tree-drift/safe-to-fix"]),
         ),

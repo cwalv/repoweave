@@ -9816,6 +9816,30 @@ fn apply_prelude_repairs(ctx: &crate::workspace::WorkspaceContext, fix_errors: &
     }
 }
 
+/// List the root this run stands in where its marker and its project checkout
+/// now agree and the index does not: a repair above can be what makes the
+/// checkout a worktree of the project clone again, which the reconcile ahead
+/// of the run could not yet see.
+fn relist_this_root(ctx: &crate::workspace::WorkspaceContext, fix_errors: &mut FixErrors) {
+    match crate::workspace::disagreement_at(ctx.active_path()) {
+        Ok(None) => {}
+        Ok(Some(disagreement)) => match disagreement.apply() {
+            Ok(line) => outln!("[fixed] core: recorded the workweave this run stands in: {line}"),
+            Err(e) => fix_errors.push(crate::integration::IssueMessage::failed(
+                disagreement.what(),
+                &e,
+            )),
+        },
+        Err(e) => fix_errors.push(crate::integration::IssueMessage::failed(
+            format!(
+                "could not read the records of {}",
+                ctx.active_path().display()
+            ),
+            &e,
+        )),
+    }
+}
+
 /// Rewrite each pre-schema `rwv.toml` of this workspace before the world is
 /// loaded, so the repairs that read a project, the lock merge driver's among
 /// them, see it in the same run. A rewrite withheld or failed here is left
@@ -11772,6 +11796,7 @@ pub fn run_check(
             violations,
             &mut fix_errors,
         );
+        relist_this_root(ctx, &mut fix_errors);
     }
 
     let issue_repair = match kind_filter {
@@ -12027,8 +12052,11 @@ fn load_doctor_world(
     }
 
     // Orphan detection is weave-wide by construction: a repo is orphaned only
-    // if it belongs to *no* project, which a partial load cannot establish.
-    let check_orphans = scope == Scope::Weave || active_project.is_none();
+    // if it belongs to *no* project, which a partial load cannot establish,
+    // and a project whose manifest did not load may claim any clone.
+    let check_orphans = (scope == Scope::Weave || active_project.is_none())
+        && unparseable_projects.is_empty()
+        && scan_workspace_for_legacy_manifests(&workspace_dir).is_empty();
 
     let unknown_segment_repos = crate::workspace::scan_unknown_segment_repos(&workspace_dir);
 

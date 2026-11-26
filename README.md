@@ -151,7 +151,7 @@ rwv push
 | `rwv update --remote` | Advance each repo to its branch HEAD and re-snapshot `rwv.lock` (network bump; analogous to `cargo update`). `--commit` commits the lock and the regenerated files, with `rwv.toml` when it has uncommitted changes |
 | `rwv workweave create <name>` | Create an isolated working copy (worktrees on ephemeral branches) and run its install hooks (`--no-materialize` skips them). `--dir <path>` places it at exactly that path; `--basedir <path>` places it under that directory for one run |
 | `rwv workweave set-default-create-basedir <path>` | Set the directory new workweaves of the project are created under by default |
-| `rwv workweave delete <name>` | Delete a workweave (remove worktrees, clean up ephemeral branches) |
+| `rwv workweave delete <name>` | Delete a workweave (remove worktrees, delete its branches; a branch holding commits that have not landed is kept and listed, exit 3) |
 | `rwv workweave list` | List the project's workweaves |
 | `rwv resolve` | Print the weave root path (useful for scripting: `cd $(rwv resolve)`) |
 | `rwv prime` | Print structured workspace context for agent system prompts |

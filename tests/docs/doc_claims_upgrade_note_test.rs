@@ -183,3 +183,47 @@ fn doctor_fix_dash_c_primary_migrates_the_marker_from_inside_the_workweave() {
         "migrated marker must carry a backfilled parent, got:\n{migrated}"
     );
 }
+
+/// The marker v0.25.0 wrote is JSON with `primary`, `project` and `parent`
+/// and no `name`. It is refused as a legacy marker the same way a YAML one
+/// is, and the line the refusal names, run from the workweave, gives it the
+/// name its directory spells.
+#[test]
+fn the_marker_v0_25_0_wrote_is_refused_and_migrated_by_the_line_the_refusal_names() {
+    let tmp = common::tempdir().unwrap();
+    let primary = make_workspace(tmp.path(), "ws");
+    let ww_dir = tmp.path().join(".workweaves").join("my-app--feat");
+    std::fs::create_dir_all(&ww_dir).unwrap();
+    let primary_spelled = repoweave::path_spelling::resolve(&primary).unwrap();
+    let marker_path = ww_dir.join(".rwv-workweave");
+    std::fs::write(
+        &marker_path,
+        serde_json::to_string_pretty(&serde_json::json!({
+            "primary": primary_spelled,
+            "project": "my-app",
+            "parent": primary_spelled,
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let refused = common::rwv()
+        .arg("doctor")
+        .current_dir(&ww_dir)
+        .assert()
+        .failure();
+    let refusal = String::from_utf8_lossy(&refused.get_output().stderr).into_owned();
+    assert!(refusal.contains("legacy workweave marker"), "{refusal}");
+    let line = refusal
+        .lines()
+        .map(str::trim)
+        .find(|line| line.starts_with("rwv -C ") && line.ends_with("doctor --fix"))
+        .unwrap_or_else(|| panic!("the refusal names no repair:\n{refusal}"));
+
+    common::run_advised(line, &ww_dir);
+
+    let migrated: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&marker_path).unwrap()).unwrap();
+    assert_eq!(migrated["name"], "feat", "{migrated}");
+    assert_eq!(migrated["project"], "my-app");
+}

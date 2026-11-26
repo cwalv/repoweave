@@ -229,6 +229,48 @@ fn a_printed_choice_fills_every_placeholder_its_judging_binds() {
     );
 }
 
+/// A printed `rwv` choice runs as written once the operator fills the values
+/// only the operator can choose: judged with nothing bound, every `rwv` line
+/// any state prints for any verb leaves no other placeholder. A choice whose
+/// judged value went unbound is not printed rather than printed dead.
+#[test]
+fn an_unbound_choice_leaves_only_operator_chosen_placeholders() {
+    let vcs = repoweave::git::git_vcs();
+    let mut read = 0usize;
+    let mut dead: Vec<String> = Vec::new();
+    for state in State::ALL {
+        let verbs = std::iter::once(None)
+            .chain(state.row().verb_offers.iter().map(|(verb, _)| Some(*verb)));
+        for verb in verbs {
+            let mut judging = state.of("github/o/lib");
+            if let Some(verb) = verb {
+                judging = judging.by_verb(verb);
+            }
+            let mut report = Report::default();
+            report.add(judging.judge(vcs.as_ref()));
+            for line in report
+                .output()
+                .into_iter()
+                .flat_map(|judged| judged.choices)
+                .flat_map(|choice| choice.run)
+                .filter(|line| line.starts_with("rwv "))
+            {
+                read += 1;
+                for placeholder in placeholders(&line) {
+                    if !repoweave::diagnosis::OPERATOR_CHOSEN.contains(&placeholder.as_str()) {
+                        dead.push(format!("{state:?} as {verb:?}: {placeholder} in `{line}`"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(read > 0, "no printed rwv line was read");
+    assert!(
+        dead.is_empty(),
+        "these choices print a placeholder only a judgment can fill:\n{dead:#?}"
+    );
+}
+
 /// `--dirty` is offered for a member's edits at the two verbs that take it,
 /// and never for the project repo's or at another verb.
 #[test]

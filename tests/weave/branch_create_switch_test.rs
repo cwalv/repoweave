@@ -278,6 +278,24 @@ fn a_reserved_or_taken_name_refuses_and_creates_nothing() {
     assert_eq!(tip(&project, "rwv-records"), records_before);
 }
 
+/// `HEAD` names the checked-out commit and, on a remote, a pointer to its
+/// default branch; it is no branch a switch could open, so a create refuses it
+/// as an unusable name rather than as a name some repo has.
+#[test]
+fn head_is_no_branch_name_and_a_create_of_it_offers_no_switch() {
+    let w = weave(&[LIB]);
+    let ws = &w.workspace;
+    let project = project_dir(ws);
+    git_ok(&ws.join(LIB), &["remote", "set-head", "origin", "main"]);
+    git_ok(&project, &["remote", "set-head", "origin", "main"]);
+
+    let out = refuse(&["branch", "create", "HEAD"], ws);
+    assert_eq!(routes(&out), ["invalid-ref-name"], "{out}");
+    assert!(!out.contains("rwv switch"), "{out}");
+    assert!(!has_branch(&project, "HEAD"));
+    assert_eq!(head_branch(&project).as_deref(), Some("main"));
+}
+
 #[test]
 fn a_feature_cannot_take_a_name_a_live_branch_declares_for_a_member() {
     let w = weave(&[LIB]);

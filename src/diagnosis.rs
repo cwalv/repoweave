@@ -1040,15 +1040,18 @@ impl State {
                         or the directory the workweave would take is another workweave's, or \
                         holds a workweave that is not clean, was made from another parent, or \
                         holds something other than what this spelling would make; or a \
-                        member's clone has a remote holding the name its url remote would take, \
-                        with another url",
-                refused_by: "`rwv workweave create`; for a member's url remote, `rwv fetch`, \
+                        member's or the project repo's clone has a remote holding the name \
+                        its url remote would take, with another url",
+                refused_by: "`rwv workweave create`; for a url remote, `rwv fetch`, \
                              `rwv pull`, `rwv update`, `rwv update --remote`, \
-                             `rwv backup prune`, `rwv init` and `rwv member add`",
+                             `rwv backup prune`, `rwv init`, `rwv member add` and \
+                             `rwv member set-url`",
                 offers: &[],
                 verb_offers: &[
                     ("workweave create", Form::AnotherName),
+                    ("workweave create", Form::AnotherDir),
                     ("workweave create", Form::C9WorkweaveDelete),
+                    ("member set-url", Form::AddRemote),
                     ("fetch", Form::AddRemote),
                     ("pull", Form::AddRemote),
                     ("backup prune", Form::AddRemote),
@@ -2020,6 +2023,7 @@ pub enum ChoiceId {
     C39,
     C40,
     AnotherName,
+    AnotherDir,
     OpenIt,
     DoctorFix,
     RecordCommitted,
@@ -2295,6 +2299,11 @@ impl ChoiceId {
             Self::AnotherName => &ChoiceRow {
                 id: None,
                 phrase: "use another name",
+                keeps_work: "nothing changes",
+            },
+            Self::AnotherDir => &ChoiceRow {
+                id: None,
+                phrase: "name another directory with `--dir`",
                 keeps_work: "nothing changes",
             },
             Self::OpenIt => &ChoiceRow {
@@ -2704,6 +2713,7 @@ pub enum Form {
     C39,
     C40,
     AnotherName,
+    AnotherDir,
     OpenSwitch,
     OpenWorkweave,
     DoctorFix,
@@ -2776,7 +2786,7 @@ impl FormRow {
 }
 
 impl Form {
-    pub const ALL: [Form; 134] = [
+    pub const ALL: [Form; 135] = [
         Self::C1Pull,
         Self::C1UpdateRemote,
         Self::C1UpdateRemoteCommit,
@@ -2867,6 +2877,7 @@ impl Form {
         Self::C39,
         Self::C40,
         Self::AnotherName,
+        Self::AnotherDir,
         Self::OpenSwitch,
         Self::OpenWorkweave,
         Self::DoctorFix,
@@ -3502,6 +3513,12 @@ impl Form {
             },
             Self::AnotherName => &FormRow {
                 choice: C::AnotherName,
+                steps: &[],
+                at: W::Here,
+                shipped: true,
+            },
+            Self::AnotherDir => &FormRow {
+                choice: C::AnotherDir,
                 steps: &[],
                 at: W::Here,
                 shipped: true,
@@ -4279,9 +4296,9 @@ impl Judging {
             })
             .filter(|form| {
                 form.rwv_commands().iter().all(|command| {
-                    JUDGED_PLACEHOLDERS.iter().all(|placeholder| {
-                        !command.contains(placeholder) || self.bindings.contains_key(placeholder)
-                    })
+                    unfilled(command, &self.bindings)
+                        .iter()
+                        .all(|placeholder| OPERATOR_CHOSEN.contains(placeholder))
                 })
             })
             .filter(|form| {
@@ -4351,10 +4368,41 @@ pub(crate) fn in_workspace(line: &str, workspace: &Path) -> String {
 }
 
 /// The placeholders only a judgment can fill, from the repo, branch or
-/// workspace it judged: a form that spells one the judgment did not bind is
-/// not offered, where the operator-chosen ones (`<T>`, `<rev>`, `<h>`) print
-/// for the operator to fill.
+/// workspace it judged: a form whose phrase spells one the judgment did not
+/// bind is not offered.
 const JUDGED_PLACEHOLDERS: &[&str] = &["<m>", "<target>", "<dep>", "<repo>", "<R>"];
+
+/// The placeholders a printed `rwv` command may leave for the operator to
+/// fill: values only the operator can choose, which rwv never guesses. A form
+/// whose `rwv` command keeps any other placeholder unbound is not offered.
+pub const OPERATOR_CHOSEN: &[&str] = &[
+    "<W>",
+    "<ww>",
+    "<b>",
+    "<T>",
+    "<h>",
+    "<rev>",
+    "<new>",
+    "<n>",
+    "<role>",
+    "<bool>",
+    "<url>",
+    "<as>",
+    "<r>",
+    "<name>",
+    "<message>",
+    "<branch>",
+];
+
+/// The `<placeholder>` words `command` still spells once `bindings` fill it.
+fn unfilled<'a>(command: &'a str, bindings: &BTreeMap<&'static str, String>) -> Vec<&'a str> {
+    command
+        .split_whitespace()
+        .flat_map(|word| word.split('='))
+        .filter(|word| word.len() > 2 && word.starts_with('<') && word.ends_with('>'))
+        .filter(|word| !bindings.contains_key(word))
+        .collect()
+}
 
 /// What separates the values [`Judging::bind_each`] binds.
 const EACH: &str = "\u{1f}";

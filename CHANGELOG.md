@@ -238,7 +238,9 @@ the file by value; a file edited since the stop is never written over.
 A refusal that judged repo states is printed, and carried under `--json`, as one
 record per repo and axis (`edits`, `checkout`, `push-branch`, `name`, `publish`,
 `target`, `history`, `protected`, `port`), with the facts and the choices that
-clear it; every printed choice runs as written. `rwv explain <token>` serves
+clear it. A printed choice runs as written once you fill the `<...>` placeholders
+it leaves, which name values only you can choose: a branch or workweave name, a
+target, a history, a revision. `rwv explain <token>` serves
 each token. Refusals removed with the removal of what they judged include
 `dirty-checkout`, `unmerged-commits`, `uncommitted-work`, the `mid-operation`
 refusal (the VCS-error kind of that name, which `rwv explain mid-operation`
@@ -424,14 +426,15 @@ steps, pause points or abort. `--tier=release` is every default stage, it, and
 ### Refusals removed
 
 Removed with what they judged: `dirty-project-dir`, `foreign-workweave-in-target-dir`,
-`lock-state-mismatch`, `not-fast-forwardable`, `owned-branch-moved`,
+`health-floor-too-low`, `lock-state-mismatch`, `missing-lock`,
+`not-fast-forwardable`, `owned-branch-moved`,
 `project-push-withheld`, `project-repo-off-canonical-branch`,
 `receipt-revision-uncanonical`, `replace-target-holds-work`,
 `retire-not-converged`, `retire-unpruned-checkout`, `store-claims-unreadable`,
 `store-still-claimed`, `target-diverged-mid-op`, `target-lock-behind`,
 `unowned-branch-in-namespace`, `unpushable-repo-branch`, `version-is-a-pin` and
-`workweave-name-taken`. New: `not-a-project`, `unknown-integration-setting` and
-`unreadable-op-lease`.
+`workweave-name-taken`. New: `not-a-project`, `pre-flat-branch-shape`,
+`remotes-unconfirmed`, `unknown-integration-setting` and `unreadable-op-lease`.
 
 ### Git 2.43 or newer is required
 

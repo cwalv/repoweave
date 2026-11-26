@@ -941,7 +941,7 @@ fn weave_an_earlier_release_left(ws: &Path, tmp: &Path, listed: &[&str]) -> [Pat
         serde_json::to_string_pretty(&serde_json::json!({
             "container": tmp.join(".workweaves").to_string_lossy(),
             "workweaves": old,
-            "receipts": {},
+            "receipts": [],
         }))
         .unwrap(),
     )
