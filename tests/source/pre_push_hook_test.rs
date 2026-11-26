@@ -432,3 +432,189 @@ fn the_tag_version_check_reads_the_pushed_commit_not_the_working_tree() {
     assert!(stdout.contains("tag v0.0.1 matches Cargo.toml"));
     assert!(stdout.contains("CI is green on"));
 }
+
+const FLOOR: &str = "0.27.0";
+
+fn good_line(version: &str, open_regression: u32) -> String {
+    format!(
+        "{{\"version\":\"{version}\",\"range\":{{\"from_tag\":\"v0.26.0\",\"to_version\":\"{version}\"}},\
+         \"date\":\"2026-12-01\",\"items\":12,\
+         \"findings\":{{\"coverage\":1,\"repair_test\":0,\"claim\":2,\"register\":0,\"allowlist\":0}},\
+         \"open_regression\":{open_regression},\"filed\":3}}\n"
+    )
+}
+
+/// The fixture committed at `version`, with `record` (when given) as
+/// `release-reviews.jsonl` in that same commit; returns the tag push line.
+fn release_push(fixture: &Path, version: &str, record: Option<&str>) -> String {
+    std::fs::write(
+        fixture.join("Cargo.toml"),
+        format!("[package]\nname = \"fixture\"\nversion = \"{version}\"\n"),
+    )
+    .unwrap();
+    if let Some(record) = record {
+        std::fs::write(fixture.join("release-reviews.jsonl"), record).unwrap();
+    }
+    common::git_in(fixture, &["add", "-A"]);
+    common::git_in(fixture, &["commit", "-q", "-m", "release"]);
+    let head = head_sha(fixture);
+    format!("refs/tags/v{version} {head} refs/tags/v{version} {ZERO_SHA}\n")
+}
+
+fn assert_refused_for_review(out: &std::process::Output, needle: &str) {
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "hook must refuse:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(
+        stderr.contains(needle),
+        "refusal should say {needle:?}:\n{stderr}"
+    );
+    assert!(stdout.contains("no passing release-review record"));
+    assert!(
+        !stdout.contains("CI is green"),
+        "refusal must precede the CI query:\n{stdout}"
+    );
+    assert_eq!(stub_cargo_count(out), 0);
+}
+
+#[test]
+fn a_tag_at_the_floor_with_a_good_record_passes() {
+    let fixture = fixture_repo();
+    let push = release_push(fixture.path(), FLOOR, Some(&good_line(FLOOR, 0)));
+
+    let out = run_hook(fixture.path(), &push);
+
+    assert_green(&out, 1);
+    assert!(String::from_utf8_lossy(&out.stdout).contains("release-review record is in order"));
+}
+
+#[test]
+fn a_tag_at_the_floor_with_no_record_file_is_refused() {
+    let fixture = fixture_repo();
+    let push = release_push(fixture.path(), FLOOR, None);
+
+    let out = run_hook(fixture.path(), &push);
+
+    assert_refused_for_review(&out, "has no line for 0.27.0");
+}
+
+#[test]
+fn a_tag_with_a_record_only_for_another_version_is_refused() {
+    let fixture = fixture_repo();
+    let push = release_push(fixture.path(), "0.27.1", Some(&good_line("0.27.0", 0)));
+
+    let out = run_hook(fixture.path(), &push);
+
+    assert_refused_for_review(&out, "has no line for 0.27.1");
+}
+
+#[test]
+fn a_tag_with_open_regression_findings_is_refused() {
+    let fixture = fixture_repo();
+    let push = release_push(fixture.path(), FLOOR, Some(&good_line(FLOOR, 2)));
+
+    let out = run_hook(fixture.path(), &push);
+
+    assert_refused_for_review(&out, "2 open regression-class finding(s)");
+}
+
+#[test]
+fn a_malformed_record_line_is_refused() {
+    let fixture = fixture_repo();
+    let push = release_push(fixture.path(), FLOOR, Some("{\"version\":\"0.27.0\"}\n"));
+
+    let out = run_hook(fixture.path(), &push);
+
+    assert_refused_for_review(&out, "line 1: keys are");
+}
+
+#[test]
+fn two_lines_for_one_version_are_refused() {
+    let fixture = fixture_repo();
+    let twice = format!("{}{}", good_line(FLOOR, 0), good_line(FLOOR, 0));
+    let push = release_push(fixture.path(), FLOOR, Some(&twice));
+
+    let out = run_hook(fixture.path(), &push);
+
+    assert_refused_for_review(&out, "2 lines for 0.27.0");
+}
+
+#[test]
+fn a_tag_below_the_floor_needs_no_record() {
+    let fixture = fixture_repo();
+    let push = release_push(fixture.path(), "0.26.9", None);
+
+    let out = run_hook(fixture.path(), &push);
+
+    assert_green(&out, 1);
+}
+
+#[test]
+fn the_record_is_read_from_the_pushed_commit_not_the_working_tree() {
+    let fixture = fixture_repo();
+    let push = release_push(fixture.path(), FLOOR, None);
+    std::fs::write(
+        fixture.path().join("release-reviews.jsonl"),
+        good_line(FLOOR, 0),
+    )
+    .unwrap();
+
+    let out = run_hook(fixture.path(), &push);
+
+    assert_refused_for_review(&out, "has no line for 0.27.0");
+}
+
+#[test]
+fn a_line_made_by_the_record_verb_passes_the_check() {
+    let fixture = fixture_repo();
+    let script = repo_root().join("scripts/release-review.py");
+    let file = fixture.path().join("release-reviews.jsonl");
+    let out = Command::new("python3")
+        .args(["-I"])
+        .arg(&script)
+        .args(["record", "--version", FLOOR, "--from-tag", "v0.26.0"])
+        .args(["--items", "5", "--coverage", "1", "--repair-test", "0"])
+        .args(["--claim", "0", "--register", "0", "--allowlist", "0"])
+        .args([
+            "--open-regression",
+            "0",
+            "--filed",
+            "1",
+            "--date",
+            "2026-12-01",
+        ])
+        .arg("--file")
+        .arg(&file)
+        .output()
+        .expect("record verb runs");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let record = std::fs::read_to_string(&file).unwrap();
+    let push = release_push(fixture.path(), FLOOR, Some(&record));
+
+    assert_green(&run_hook(fixture.path(), &push), 1);
+}
+
+#[test]
+fn the_release_workflow_enforces_the_same_floor_as_the_hook() {
+    let floor_arg = format!("check --floor {FLOOR}");
+    let hook = std::fs::read_to_string(pre_push_hook()).unwrap();
+    let workflow =
+        std::fs::read_to_string(repo_root().join(".github/workflows/release.yml")).unwrap();
+    assert!(hook.contains(&floor_arg), "hook lost the floor rule");
+    assert!(
+        workflow.contains(&floor_arg),
+        "release.yml lost the floor rule"
+    );
+    let plan = workflow.split("\n  plan:").nth(1).expect("plan job");
+    assert!(
+        plan.starts_with("\n    needs:\n      - custom-release-review"),
+        "plan must wait on the review check, before anything builds"
+    );
+}

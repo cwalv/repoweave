@@ -30,6 +30,15 @@ while read -r local_ref local_sha remote_ref remote_sha; do
       fi
       echo "pre-push: tag $tag matches Cargo.toml"
 
+      # From 0.27.0 on a release carries a record that its review ran. Read
+      # from the tagged commit, like the version above.
+      if ! git cat-file blob "$local_sha:release-reviews.jsonl" 2>/dev/null \
+        | python3 -I "$(dirname "$0")/../scripts/release-review.py" check --floor 0.27.0 "$tag"; then
+        echo "pre-push: refusing to push $tag — no passing release-review record in the tagged commit."
+        exit 1
+      fi
+      echo "pre-push: release-review record is in order for $tag"
+
       # Release artifacts target darwin and windows-msvc as well as linux, so
       # the local checks below — one platform, one Go, one filesystem — do not
       # answer whether this commit is releasable. The CI run on this exact
