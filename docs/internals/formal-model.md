@@ -71,7 +71,9 @@ A violation prints the shortest trace from an initial state, and for
 - `bracket.rs`: `BringUp`, `Advance`, `Rewritten` (whose step has `Advance`'s shape: one VCS process moving the branch and the files by compare-and-swap), `Switch`, `Detach`, `SetAside` and
   `Commit`, each with its steps, the per-path finish
   rule (at the start write the target, at the target done, otherwise leave it
-  and keep it in the finish's backup), the compare-and-swap of what the
+  and keep it in the finish's backup), the checking two-way move refusing
+  only a path at neither end (one whose file and next-commit entry already
+  hold the target is nothing to write), the compare-and-swap of what the
   operation moves, the git process that outlives a kill of rwv, `Moved` and
   `Abandon`.
 - `linked.rs`: creates and removes of linked checkouts made as steps of
@@ -116,7 +118,11 @@ A violation prints the shortest trace from an initial state, and for
   `model_link_test`.
 - `integrate.rs`: `Replay`, `Merge` and `Copy` (`integrate`), `Resume`
   and abort's `Restore`, inside one core operation over one or two repos:
-  the journal, the savepoints, each repo's integrate under its bracket,
+  the journal, the savepoints (filed again by a continue, a repo's first
+  filing standing, so a kill before they are all filed leaves none
+  unfiled when an integration starts; an integration in a repo with no
+  savepoint, or abort moving one back without it, is a wrong write), each
+  repo's integrate under its bracket,
   `resume` of a stop, `recover` of an interrupted call, the relock and the
   release, and abort's lines (untouched, move back keeping the tip left,
   cancel keeping a whole-state backup first, foreign left). The VCS
