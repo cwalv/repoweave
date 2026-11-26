@@ -205,7 +205,8 @@ The reductions in use:
 |---|---|---|
 | `seats` | operator moves left | the two seats swapped into fingerprint order, the hold's index with them: the seats run one program |
 | `integrate` | kills, hand commands, moves | typed-version tokens renamed by first appearance; `kept` trimmed to tokens still owed (it is read only to decide whether an owed token is lost) |
-| `carry`, `bracket`, `restore`, `checkouts` | kills, edits, moves, resets, carries, walk-aways as the explorer has them | the same token renaming and trimming over every content the state holds |
+| `carry`, `bracket`, `restore` | kills, edits, moves, resets, carries, walk-aways as the explorer has them | the same token renaming and trimming over every content the state holds |
+| `checkouts` | kills, edits, commits | typed-version tokens renamed by first appearance in the directory's files, the compare's, the keep-first's and the marker's; a token no file holds is named by which of the commits only HEAD reaches, the backups of files, the backups of those commits and what is owed hold it. Backups of files and of commits are two sets, so renaming the one renames the other alike |
 
 Token renaming is sound because tokens are compared only for equality and
 membership: renaming is a bijection over the whole state, so every merge,
@@ -331,7 +332,7 @@ The bounds each explorer reaches there:
 | `bracket` | bring-up, advance, switch, detach, commit: 15 edits, 15 moves, 15 kills, concurrent; set-aside: edits 1, moves 1, kills 3, a rerun, concurrent | set-aside 15.7M states, 3.9 GB |
 | `restore` | each target at edits 1, moves 1, kills 1; working, next-commit, merge and whole at edits 2, moves 1, kills 2, concurrent | |
 | `integrate` | replay over 2 repos at kills 2, hand 1, moves 1; copy and merge over 2 repos at kills 3, hand 2, moves 1; replay over 1 repo at kills 4, hand 3, moves 2; replay and copy concurrent at kills 2, hand 2, moves 1 | copy 12.0M states, 673 MB |
-| `checkouts` | create and remove at edits 3, commits 2, kills 4, concurrent | |
+| `checkouts` | create at edits 12, commits 8, kills 12; remove at edits 10, commits 6, kills 10, with and without consent; each concurrent | remove with consent 25.8M states, 1.7 GB, 6 minutes |
 | `recovers` | 4 calls | |
 | `linked` | every plan and leftover marker at 15 edits, 15 kills, concurrent | 293K states, 46 MB |
 | `seats` | 8 operator moves | 16.3M states, 1.0 GB |
@@ -375,5 +376,4 @@ budget and run on their own.
   checkout taking it, are not modeled. For `RemoveCheckout`: the index
   (an edit is a file), and a checkout on a branch, whose commits the branch
   keeps reachable, so only a detached HEAD's commits are at stake.
-- `checkouts` and `recovers` declare no reductions: `checkouts` keeps typed
-  versions and commits in one set, so renaming one would rename the other.
+- `recovers` declares no reductions.

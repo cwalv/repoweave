@@ -17,7 +17,7 @@
 use std::collections::BTreeSet;
 
 use crate::content::{content, ids, Commit, C, P};
-use crate::explore::{Model, Violation};
+use crate::explore::{Budget, Model, Renaming, Violation};
 use crate::tables::{self, Operation};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -140,7 +140,11 @@ pub struct S {
     k: Option<Start>,
     marker: Option<(Start, bool)>,
     child: Option<(Pc, u8)>,
+    /// The typed versions a backup holds from the checkout's files.
     kept: BTreeSet<u8>,
+    /// The typed versions a backup holds from commits only the checkout's
+    /// HEAD reached.
+    kept_commits: BTreeSet<u8>,
     proc: Option<Proc>,
     window: bool,
     wrong_write: bool,
@@ -263,7 +267,7 @@ fn step(s: &mut S, cfg: &Cfg) -> String {
                     ids(c, &mut s.kept);
                 }
                 let u = s.unreached.clone();
-                s.kept.extend(u);
+                s.kept_commits.extend(u);
             }
             goto(s, Pc::Mark);
             "keep-first backups of edits and unreached commits".into()
@@ -338,8 +342,9 @@ fn step(s: &mut S, cfg: &Cfg) -> String {
             for c in &files(s) {
                 ids(c, &mut gone);
             }
+            let backed_up: BTreeSet<u8> = s.kept.union(&s.kept_commits).copied().collect();
             let window =
-                !gone.is_subset(&s.kept) && (files(s) != [C::Abs, C::Abs] || s.head != pr.head);
+                !gone.is_subset(&backed_up) && (files(s) != [C::Abs, C::Abs] || s.head != pr.head);
             s.window |= window;
             s.reg = false;
             s.dir = None;
@@ -415,6 +420,7 @@ fn child_step(s: &mut S, cfg: &Cfg) -> String {
     s.dir = t.dir;
     s.unreached = t.unreached;
     s.kept = t.kept;
+    s.kept_commits = t.kept_commits;
     s.window = t.window;
     s.child = next.filter(|(n, _)| git_process(cfg.op, *n));
     format!("git child left running: {l}")
@@ -448,7 +454,7 @@ fn operator(s: &S, op: Op) -> Vec<(S, String)> {
 }
 
 fn present(s: &S) -> BTreeSet<u8> {
-    let mut out = s.kept.clone();
+    let mut out: BTreeSet<u8> = s.kept.union(&s.kept_commits).copied().collect();
     for c in &files(s) {
         ids(c, &mut out);
     }
@@ -532,6 +538,7 @@ impl CheckoutsModel {
             marker: None,
             child: None,
             kept: BTreeSet::new(),
+            kept_commits: BTreeSet::new(),
             proc: Some(Proc {
                 verb: Verb::Run,
                 pc: Pc::Start,
@@ -749,7 +756,7 @@ impl Model for CheckoutsModel {
 
     fn show(&self, s: &S) -> String {
         format!(
-            "reg {} dir {:?} head {} unreached {:?} marker {:?}{} kept {:?} obl {:?}",
+            "reg {} dir {:?} head {} unreached {:?} marker {:?}{} kept {:?} kept commits {:?} obl {:?}",
             s.reg,
             s.dir,
             s.head,
@@ -761,8 +768,86 @@ impl Model for CheckoutsModel {
                 ""
             },
             s.kept,
+            s.kept_commits,
             s.obl
         )
+    }
+
+    fn canonical(&self, s: &mut S) {
+        let mut r = Renaming::default();
+        if let Some(dir) = s.dir.as_mut() {
+            rename_files(&mut r, dir);
+        }
+        rename_files(&mut r, &mut s.seen.files);
+        if let Some(k) = s.k.as_mut() {
+            rename_files(&mut r, &mut k.files);
+        }
+        if let Some((start, _)) = s.marker.as_mut() {
+            rename_files(&mut r, &mut start.files);
+        }
+        let mut unmet: Vec<((bool, bool, bool, bool), u8)> = s
+            .unreached
+            .iter()
+            .chain(&s.kept)
+            .chain(&s.kept_commits)
+            .chain(&s.obl)
+            .copied()
+            .filter(|id| !r.met(*id))
+            .collect::<BTreeSet<u8>>()
+            .into_iter()
+            .map(|id| {
+                let held_in = (
+                    s.unreached.contains(&id),
+                    s.kept.contains(&id),
+                    s.kept_commits.contains(&id),
+                    s.obl.contains(&id),
+                );
+                (held_in, id)
+            })
+            .collect();
+        unmet.sort();
+        for (_, mut id) in unmet {
+            r.name(&mut id);
+        }
+        r.set(&mut s.unreached);
+        r.set(&mut s.kept);
+        r.set(&mut s.kept_commits);
+        r.set(&mut s.obl);
+        s.next_id = r.next();
+    }
+
+    fn budget(&self, s: &S) -> Budget {
+        [
+            self.cfg.kills.saturating_sub(s.kills),
+            s.edits_left,
+            s.commits_left,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ]
+    }
+
+    fn set_budget(&self, s: &mut S, b: Budget) {
+        s.kills = self.cfg.kills - b[0];
+        s.edits_left = b[1];
+        s.commits_left = b[2];
+    }
+}
+
+/// Renames every typed version in `files`.
+fn rename_files(r: &mut Renaming, files: &mut [C; P]) {
+    for c in files.iter_mut() {
+        rename(r, c);
+    }
+}
+
+fn rename(r: &mut Renaming, c: &mut C) {
+    match c {
+        C::T(id, _) => r.name(id),
+        C::Merged(x) | C::Markers(x) => rename(r, x),
+        _ => {}
     }
 }
 
