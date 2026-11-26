@@ -1588,7 +1588,7 @@ fn each_tier_names_itself_and_its_stages_on_the_terminal_line() {
         ),
         (
             "release",
-            "All checks passed (tier: release; stages: fmt,clippy,model-build,doc,drift,windows,apple,test,test-ambient-autocrlf,no-test-pause,kill-matrix,git-floor,model-check).",
+            "All checks passed (tier: release; stages: fmt,clippy,model-build,doc,drift,windows,apple,test,test-ambient-autocrlf,no-test-pause,kill-matrix,tool-matrix,git-floor,model-check).",
         ),
     ] {
         let fixture = fixture_repo();
@@ -1778,6 +1778,61 @@ fn the_kill_matrix_stage_alone_turns_the_cells_on() {
         .expect("a kill-matrix stage");
     assert!(
         stage.contains("env RWV_KILL_MATRIX=run cargo test"),
+        "{stage}"
+    );
+}
+
+const TOOL_MATRIX_HEADER: &str = "--test tool_matrix (every row)";
+
+/// The rows need every ecosystem tool installed, so no default run and no
+/// tier but release reaches them; the stage names itself when asked for.
+#[test]
+fn only_the_named_stage_and_the_release_tier_run_the_tool_matrix() {
+    let stub = stub_bin_dir();
+    for (args, runs) in [
+        (&[][..], false),
+        (&["--tier=seat"][..], false),
+        (&["--tier=landing"][..], false),
+        (&["--tier=inner"][..], false),
+        (&["--tier=release"][..], true),
+        (&["--stages=tool-matrix"][..], true),
+    ] {
+        let fixture = fixture_repo();
+        let (_scripts, ci_local) = ci_local_beside_a_stub_floor_script();
+        let out = run_script(
+            &ci_local,
+            fixture.path(),
+            stub.path(),
+            args,
+            &[("CI_LOCAL_TEST_WINDOWS_TARGET_INSTALLED", "1")],
+        );
+        assert!(out.status.success(), "{args:?}: {}", stderr_of(&out));
+        assert_eq!(
+            stdout_of(&out).contains(TOOL_MATRIX_HEADER),
+            runs,
+            "{args:?}:\n{}",
+            stdout_of(&out)
+        );
+    }
+}
+
+/// The rows run only where the script says so, in the one stage built for
+/// them.
+#[test]
+fn the_tool_matrix_stage_alone_turns_the_rows_on() {
+    let script = std::fs::read_to_string(ci_local_sh()).unwrap();
+    assert_eq!(
+        script.matches("RWV_TOOL_MATRIX=run").count(),
+        2,
+        "one comment, one use"
+    );
+    let stage = script
+        .split("if run_stage tool-matrix; then")
+        .nth(1)
+        .and_then(|rest| rest.split("\nfi\n").next())
+        .expect("a tool-matrix stage");
+    assert!(
+        stage.contains("env RWV_TOOL_MATRIX=run cargo test"),
         "{stage}"
     );
 }
@@ -2550,12 +2605,12 @@ fn a_slot_is_released_when_its_holder_is_killed() {
     let _ = first.wait();
 }
 
-/// `--tier=inner` is the lint stages and the suite without the scenario and
-/// kill_matrix binaries, and its terminal line says so.
+/// `--tier=inner` is the lint stages and the suite without the scenario,
+/// kill_matrix and tool_matrix binaries, and its terminal line says so.
 #[test]
 fn the_inner_tier_runs_the_suite_without_the_slow_binaries() {
     let fixture = fixture_repo();
-    for area in ["docs", "sync", "scenario", "kill_matrix"] {
+    for area in ["docs", "sync", "scenario", "kill_matrix", "tool_matrix"] {
         let dir = fixture.path().join("tests").join(area);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("main.rs"), "").unwrap();
@@ -2572,6 +2627,7 @@ fn the_inner_tier_runs_the_suite_without_the_slow_binaries() {
     assert!(suite.contains("--test sync"), "{suite}");
     assert!(!suite.contains("--test scenario"), "{suite}");
     assert!(!suite.contains("--test kill_matrix"), "{suite}");
+    assert!(!suite.contains("--test tool_matrix"), "{suite}");
     assert!(
         stdout.trim_end().ends_with(
             "All checks passed (tier: inner; stages: fmt,clippy,model-build,doc,drift,test-inner)."

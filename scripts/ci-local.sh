@@ -4,7 +4,7 @@
 # and contributors running checks locally. Anything that diverges between local
 # and CI belongs here so it stays in sync.
 #
-# Usage: scripts/ci-local.sh [--tier=fixup|inner|seat|landing|release | --stages=fmt,clippy,model-build,doc,drift,windows,apple,test,test-ambient-autocrlf,no-test-pause,test-inner,kill-matrix,windows-wine,git-floor,model-check] [--reuses=<sha>] [--test-shard=K/N]
+# Usage: scripts/ci-local.sh [--tier=fixup|inner|seat|landing|release | --stages=fmt,clippy,model-build,doc,drift,windows,apple,test,test-ambient-autocrlf,no-test-pause,test-inner,kill-matrix,tool-matrix,windows-wine,git-floor,model-check] [--reuses=<sha>] [--test-shard=K/N]
 #
 # With no argument, runs all stages in the order above but the last four — the
 # full gate, which CI, the release gate and the pre-push hook invoke.
@@ -12,12 +12,18 @@
 # the example binary included, which no test stage builds: a model that stops
 # compiling cannot land unseen.
 # kill-matrix runs only when named, or by --tier=release, which is every default
-# stage, kill-matrix, git-floor and model-check: kill-matrix runs tests/kill_matrix's cells,
+# stage, kill-matrix, tool-matrix, git-floor and model-check: kill-matrix runs tests/kill_matrix's cells,
 # each verb killed at each pause point it passes and then continued and
 # aborted, which take about a quarter of an hour. Run it before a release and when a change touches an
 # operation's steps, pause points or abort. The test stages do not run those
 # cells: the binary's test of them returns at once, naming this stage, unless
 # RWV_KILL_MATRIX=run, which this stage sets.
+# tool-matrix runs only when named, or by --tier=release: it runs tests/tool_matrix's
+# rows, each ecosystem tool's mutating verbs run for real against a weave and a
+# workweave built through rwv verbs, with the surfacing invariants checked after.
+# It needs cargo, go, uv, npm, node and pnpm on PATH and fails, never skips, without
+# them. The test stages do not run those rows: the binary's tests return at once,
+# naming this stage, unless RWV_TOOL_MATRIX=run, which this stage sets.
 # windows-wine runs only when named: it is scripts/windows-wine.sh, which
 # downloads several GB on first use and reports reds that belong to Wine
 # rather than to the code. git-floor runs only when named, or by --tier=release:
@@ -30,8 +36,8 @@
 # orders of magnitude per bound, and uncapped it can take the host down with it.
 #
 # --tier=inner runs fmt, clippy, model-build, doc, drift and test-inner: the
-# suite without the scenario and kill_matrix binaries, which are most of its
-# wall time. Its terminal line names the tier, so its log is never read as a
+# suite without the scenario, kill_matrix and tool_matrix binaries, the first
+# two most of its wall time. Its terminal line names the tier, so its log is never read as a
 # seat gate; the seat tier is what a seat reports before landing.
 #
 # --tier=fixup runs fmt, clippy, model-build, doc and drift and no suite: it is
@@ -210,13 +216,13 @@ fi
 export RUST_TEST_THREADS
 
 ALL_STAGES=(fmt clippy model-build doc drift windows apple test test-ambient-autocrlf no-test-pause)
-OPT_IN_STAGES=(test-inner kill-matrix windows-wine git-floor model-check)
+OPT_IN_STAGES=(test-inner kill-matrix tool-matrix windows-wine git-floor model-check)
 KNOWN_STAGES=("${ALL_STAGES[@]}" "${OPT_IN_STAGES[@]}")
 SEAT_STAGES=(fmt clippy model-build doc drift test no-test-pause)
 TIERS=(fixup inner seat landing release)
 FIXUP_STAGES=(fmt clippy model-build doc drift)
 INNER_STAGES=(fmt clippy model-build doc drift test-inner)
-INNER_EXCLUDED_BINARIES=(scenario kill_matrix)
+INNER_EXCLUDED_BINARIES=(scenario kill_matrix tool_matrix)
 
 join_by_comma() {
     local IFS=,
@@ -237,7 +243,7 @@ for s in "${ALL_STAGES[@]}"; do
     is_one_of "$s" "${SEAT_STAGES[@]}" || LANDING_STAGES+=("$s")
 done
 
-RELEASE_STAGES=("${ALL_STAGES[@]}" kill-matrix git-floor model-check)
+RELEASE_STAGES=("${ALL_STAGES[@]}" kill-matrix tool-matrix git-floor model-check)
 
 usage() {
     printf 'Usage: %s [--tier=%s | --stages=%s] [--reuses=<sha>] [--test-shard=K/N]\n' "$0" "$(IFS='|'; echo "${TIERS[*]}")" "$(join_by_comma "${ALL_STAGES[@]}")" >&2
@@ -431,7 +437,7 @@ with_symlinked_tmpdir() {
 }
 
 # Host-wide gate slots. Every stage that runs the suite (test,
-# test-ambient-autocrlf, no-test-pause, kill-matrix, git-floor, model-check)
+# test-ambient-autocrlf, no-test-pause, kill-matrix, tool-matrix, git-floor, model-check)
 # takes one of N slots first, so gates started together on one host queue
 # instead of each running a half-the-cores suite at once: N is
 # RWV_GATE_SLOTS, else the cores divided by RUST_TEST_THREADS, and
@@ -441,11 +447,11 @@ with_symlinked_tmpdir() {
 # its holder. Waiters take a free slot in lane order, then arrival order:
 # landing (the no-argument gate, --tier=landing, which the pre-push hook and a
 # landing run), short (one suite stage), seat, sweep
-# (--tier=release or a named kill-matrix, git-floor or model-check);
+# (--tier=release or a named kill-matrix, tool-matrix, git-floor or model-check);
 # RWV_GATE_LANE names one explicitly. Queued time is outside
 # RWV_GATE_TIMEOUT_SECS, and a waiter prints who holds the slots. A host
 # without flock runs unqueued and says so.
-SLOT_STAGES=(test test-inner test-ambient-autocrlf kill-matrix git-floor model-check)
+SLOT_STAGES=(test test-inner test-ambient-autocrlf kill-matrix tool-matrix git-floor model-check)
 SLOT_POLL_SECS=2
 SLOT_REPORT_SECS=60
 slot_holder_pid=""
@@ -461,7 +467,7 @@ gate_lane() {
             done
             if [ "$tier" = landing ] || { [ -z "$selector" ] && [ -z "$test_shard" ]; }; then
                 lane=landing
-            elif [ "$tier" = release ] || is_one_of kill-matrix "${requested[@]}" || is_one_of git-floor "${requested[@]}" || is_one_of model-check "${requested[@]}"; then
+            elif [ "$tier" = release ] || is_one_of kill-matrix "${requested[@]}" || is_one_of tool-matrix "${requested[@]}" || is_one_of git-floor "${requested[@]}" || is_one_of model-check "${requested[@]}"; then
                 lane=sweep
             elif [ "$tier" = inner ]; then
                 lane=short
@@ -750,6 +756,13 @@ if run_stage kill-matrix; then
     gate_slot_acquire kill-matrix
     header "cargo test --release --no-fail-fast --features test-pause --test kill_matrix (every cell)"
     with_symlinked_tmpdir env RWV_KILL_MATRIX=run cargo test --release --no-fail-fast --features test-pause --test kill_matrix
+    gate_slot_release
+fi
+
+if run_stage tool-matrix; then
+    gate_slot_acquire tool-matrix
+    header "cargo test --release --no-fail-fast --features test-pause --test tool_matrix (every row)"
+    with_symlinked_tmpdir env RWV_TOOL_MATRIX=run cargo test --release --no-fail-fast --features test-pause --test tool_matrix
     gate_slot_release
 fi
 

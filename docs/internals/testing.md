@@ -112,7 +112,10 @@ members, clone, init, activation and project resolution; `integrations` the
 ecosystem integrations, hooks and surfacing; `scenario` the scenario harness;
 `kill_matrix` the matrix that kills every verb at every pause point it passes and
 continues or aborts it, in a binary of its own because it runs as long as the rest
-of the scenario binary and the gate runs binaries side by side.
+of the scenario binary and the gate runs binaries side by side; `tool_matrix` the
+matrix that runs each ecosystem tool's mutating verbs for real in a weave and a
+workweave and checks the surfacing invariants after, in a binary of its own
+because its rows need every tool installed and the gate runs it only as a stage.
 `test_pause_build` is a binary of its own because the gate's `no-test-pause`
 stage builds it without the `test-pause` feature, and a binary of one file is
 all that stage should compile.
@@ -420,7 +423,7 @@ says so. Named tiers split the script:
 
 - `scripts/ci-local.sh --tier=inner` runs `fmt`, `clippy`, `model-build`, `doc`,
   `drift` and `test-inner`, the suite without the binaries
-  `INNER_EXCLUDED_BINARIES` names (`scenario`, `kill_matrix`); a test pins that
+  `INNER_EXCLUDED_BINARIES` names (`scenario`, `kill_matrix`, `tool_matrix`); a test pins that
   each name is a real binary. Its last line names the tier.
 - `scripts/ci-local.sh --tier=fixup --reuses=<sha>` runs `fmt`, `clippy`,
   `model-build`, `doc` and `drift` and no suite, for a commit that changes
@@ -481,6 +484,19 @@ The kill matrix is not in the full gate. `scripts/ci-local.sh
 and prints the stage that runs it. Run it before a release and when a change
 touches an operation's steps, pause points or abort.
 
+Nor is the tool matrix. `scripts/ci-local.sh --stages=tool-matrix` runs the rows
+of `tests/tool_matrix` and sets `RWV_TOOL_MATRIX=run`, without which each row
+returns at once and prints the stage that runs it. With it set a missing tool
+fails the row, so the stage needs a host with cargo, go, uv, npm, node and pnpm.
+The rows work offline: every dependency is a path or workspace dependency
+between the two members of the fixture weave, and every cache is in its temp
+root. A row prints one `MEASURED` line to stderr per surfaced name, saying
+whether the tool's write left the link or a real file. The checker the rows share
+is `tests/common/surfacing_invariants.rs`; `surfacing_checker_test.rs` shows each
+of its checks firing on a root built to break it, and runs in the `test` stage.
+Run the stage before a release and when a change touches surfacing, an
+integration's declared files, or how a tool's write is taken into the project.
+
 Nor is the git floor. `scripts/ci-local.sh --stages=git-floor` runs the suite
 against the oldest git release rwv runs on, built on first use into a cache
 outside the repository ([git-floor.md](git-floor.md)); CI runs it as its own
@@ -494,7 +510,7 @@ change touches an operation's step table, pause points or recovery.
 `tests/source/model_link_test.rs`, in the `test` stage, holds the model's
 step tables to the pause points the code passes.
 
-`--tier=release` is every default stage, `kill-matrix`, `git-floor` and
+`--tier=release` is every default stage, `kill-matrix`, `tool-matrix`, `git-floor` and
 `model-check`, the gate to run before a release. The source test that `POINTS` matches
 the source, and the test that every point a shape passes has a cell or a
 `same_as` entry, stay in the `test` stage.

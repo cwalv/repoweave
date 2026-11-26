@@ -859,7 +859,9 @@ gate. With no argument it runs every default stage; `--tier=seat` and
 `--tier=landing` split those stages between iterating on a change and landing
 it (`docs/internals/testing.md`); `--stages=kill-matrix`, which `--tier=release` adds,
 runs the kill matrix, to be run before a release and when a change touches an
-operation's steps, pause points or abort; `--stages=git-floor`, which
+operation's steps, pause points or abort; `--stages=tool-matrix`, which `--tier=release` also
+adds, runs each ecosystem tool's mutating verbs against a weave and a workweave
+and checks what they did to the surfaced files; `--stages=git-floor`, which
 `--tier=release` also adds, runs the suite against the oldest git rwv runs on;
 `--stages=model-check`, which `--tier=release` also adds, runs the formal model
 of the bracketed checkout writes in `model/` inside a memory-capped scope

@@ -15,6 +15,7 @@ pub mod scenario_runner;
 pub mod scenario_sandbox;
 pub mod scenario_steps;
 pub mod src_scan;
+pub mod surfacing_invariants;
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -1360,11 +1361,31 @@ pub fn advised_command(text: &str, prefix: &str) -> String {
 /// through [`git`]. The argv is split on whitespace, so a path the command
 /// carries must hold none.
 pub fn run_advised(command: &str, cwd: impl AsRef<std::path::Path>) -> std::process::Output {
+    run_advised_with_env(command, cwd, &[])
+}
+
+/// [`run_advised`] with `envs` set on the command, for a repair whose hooks
+/// run tools that must see the fixture's caches and offline settings.
+pub fn run_advised_with_env(
+    command: &str,
+    cwd: impl AsRef<std::path::Path>,
+    envs: &[(String, String)],
+) -> std::process::Output {
     let mut argv = command.split_whitespace();
     let program = argv.next().expect("an advised command is not empty");
     match program {
-        "rwv" => rwv().args(argv).current_dir(cwd).output().unwrap(),
-        "git" => git().args(argv).current_dir(cwd).output().unwrap(),
+        "rwv" => rwv()
+            .args(argv)
+            .envs(envs.iter().map(|(k, v)| (k, v)))
+            .current_dir(cwd)
+            .output()
+            .unwrap(),
+        "git" => git()
+            .args(argv)
+            .envs(envs.iter().map(|(k, v)| (k, v)))
+            .current_dir(cwd)
+            .output()
+            .unwrap(),
         other => panic!("no runner for the advised program `{other}`"),
     }
 }
