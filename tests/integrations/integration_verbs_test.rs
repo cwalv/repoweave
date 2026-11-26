@@ -302,7 +302,7 @@ fn a_tracked_repos_csv_is_untracked_by_the_next_materialization() {
 /// derives, committed: the drift `doctor --fix` repairs.
 fn workspace_file_with_a_stale_key(w: &PushWorkspace) -> std::path::PathBuf {
     succeeded(&run(
-        &w,
+        w,
         &["integration", "set-enabled", "vscode-workspace", "true"],
     ));
     let file = project(w).join(WORKSPACE_FILE);
