@@ -1,15 +1,13 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+#[path = "build_describe.rs"]
+mod build_describe;
+
 fn main() {
-    if let Ok(output) = Command::new("git")
-        .args(["describe", "--tags", "--always", "--dirty"])
-        .output()
-    {
-        if output.status.success() {
-            let describe = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            println!("cargo:rustc-env=RWV_GIT_DESCRIBE={describe}");
-        }
+    let package_dir = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap_or_default());
+    if let Some(describe) = build_describe::describe(&package_dir) {
+        println!("cargo:rustc-env=RWV_GIT_DESCRIBE={describe}");
     }
     // A worktree checkout's `.git` is a file pointing at the real git dir
     // elsewhere, so HEAD and refs must be resolved through git rather than

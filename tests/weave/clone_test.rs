@@ -940,3 +940,65 @@ fn clone_refuses_a_source_named_like_no_project_before_cloning() {
         "nothing is cloned for a name that is refused"
     );
 }
+
+/// A clone into a weave with no project yet, whose `.rwv-active` names no
+/// project, refuses before it writes anything, and names only the repair
+/// that exists there: with no project to select, `rwv activate` cannot be it.
+/// Following that repair, the clone runs.
+#[test]
+fn clone_over_an_unreadable_pointer_with_no_project_names_only_the_repair_that_exists() {
+    let tmp = common::tempdir().unwrap();
+    let workspace = empty_workspace(tmp.path(), "ws");
+    std::fs::create_dir(workspace.join("projects")).unwrap();
+    std::fs::write(workspace.join(".rwv-active"), "two words\n").unwrap();
+    let source = publish_project(tmp.path(), "proj", &[], Lock::Absent);
+
+    let out = clone_output(&source.url, &workspace, &[]);
+    let stderr = stderr_of(&out);
+    assert!(!out.status.success(), "{stderr}");
+    assert!(stderr.contains("rwv doctor --fix"), "{stderr}");
+    assert!(
+        !stderr.contains("rwv activate"),
+        "no project exists to activate: {stderr}"
+    );
+    assert!(
+        !workspace.join("projects").join("proj").exists(),
+        "a refused clone leaves nothing behind"
+    );
+
+    rwv()
+        .args(["doctor", "--fix"])
+        .current_dir(&workspace)
+        .assert();
+    rwv()
+        .args(["clone", &source.url])
+        .current_dir(&workspace)
+        .assert()
+        .success();
+}
+
+/// A pointer naming a project that is not in the weave presents nothing, so a
+/// clone activates the project it brings rather than calling the missing one
+/// active.
+#[test]
+fn clone_over_a_pointer_to_a_missing_project_activates_the_clone() {
+    let tmp = common::tempdir().unwrap();
+    let workspace = empty_workspace(tmp.path(), "ws");
+    std::fs::create_dir(workspace.join("projects")).unwrap();
+    std::fs::write(workspace.join(".rwv-active"), "gone\n").unwrap();
+    let source = publish_project(tmp.path(), "proj", &[], Lock::Absent);
+
+    let out = clone_output(&source.url, &workspace, &[]);
+    assert!(out.status.success(), "{}", stderr_of(&out));
+    assert!(
+        !stdout_of(&out).contains("already active"),
+        "{}",
+        stdout_of(&out)
+    );
+    assert_eq!(
+        std::fs::read_to_string(workspace.join(".rwv-active"))
+            .unwrap()
+            .trim(),
+        "proj"
+    );
+}

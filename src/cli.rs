@@ -62,10 +62,10 @@ pub struct Cli {
 
 #[derive(Args)]
 pub struct RepoSelectorArgs {
-    /// Limit the operation to repos with this role. Repeat to union multiple roles. Combined as a union with --repo.
+    /// Select the repos with this role. Repeat to union multiple roles. Combined as a union with --repo.
     #[arg(long = "role")]
     pub roles: Vec<String>,
-    /// Limit the operation to repos matching this selector. Bare strings match exactly; `re:<pat>` matches as regex; `glob:<pat>` matches as glob. Repeat for union. Combined as a union with --role.
+    /// Select the repos matching this selector. Bare strings match exactly; `re:<pat>` matches as regex; `glob:<pat>` matches as glob. Repeat for union. Combined as a union with --role.
     #[arg(long = "repo")]
     pub repos: Vec<String>,
 }

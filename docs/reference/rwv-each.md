@@ -11,19 +11,20 @@ Every release channel installs `rwv-each` in the same directory as `rwv`: the in
 ## Synopsis
 
 ```text
-rwv [-C PATH | -w PROJECT--NAME] each [--role ROLE]... [--repo SEL]...
+rwv [-C PATH] [-w PROJECT--NAME] each [--role ROLE]... [--repo SEL]...
                                       [-j N] [--group] [--fail-fast] [--dry-run] [--json]
                                       [--timeout DURATION] [--joblog FILE] [--results DIR]
                                       [--progress]
                                       [--] COMMAND [ARGS...]
-rwv [-C PATH | -w PROJECT--NAME] each [options] --shell 'COMMAND STRING'
+rwv [-C PATH] [-w PROJECT--NAME] each [options] --shell 'COMMAND STRING'
+rwv each -V | --version
 ```
 
 Options come before the command. The first word that is not an option starts the command, and everything after it is passed to the command unchanged; `--` is accepted but never required. `rwv each` with no command is a usage error (exit 2).
 
 ## Which checkout, which repos
 
-`rwv each` has no addressing flags of its own. Address it the way you address any `rwv` verb — `rwv -w myproj--hotfix each …` runs in that workweave's checkouts, never in the primary's. A relative `--joblog FILE` or `--results DIR` resolves against the directory `rwv` was invoked from, or the `-C`/`-w` directory, as a relative path argument to any verb does.
+`rwv each` has no addressing flags of its own. Address it the way you address any `rwv` verb: `-C` locates the workspace and `-w` selects a workweave within it, so the two compose, and `rwv -w myproj--hotfix each …` runs in that workweave's checkouts, never in the primary's. A relative `--joblog FILE` or `--results DIR` resolves against the directory `rwv` was invoked from, or the `-C`/`-w` directory, as a relative path argument to any verb does.
 
 | Flag | Selects |
 |---|---|

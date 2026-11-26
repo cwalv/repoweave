@@ -18,6 +18,7 @@ use crate::common;
 /// The crate's own `build.rs`, so a regression in the shipped script fails
 /// this test without a second copy to keep in sync.
 const BUILD_RS: &str = include_str!("../../build.rs");
+const BUILD_DESCRIBE_RS: &str = include_str!("../../build_describe.rs");
 
 /// A from-scratch crate carrying the real `build.rs` and nothing else, so a
 /// build exercises that script without pulling in `repoweave`'s own
@@ -32,6 +33,7 @@ fn write_probe_crate(dir: &Path) {
     .unwrap();
     std::fs::write(dir.join("src/lib.rs"), "").unwrap();
     std::fs::write(dir.join("build.rs"), BUILD_RS).unwrap();
+    std::fs::write(dir.join("build_describe.rs"), BUILD_DESCRIBE_RS).unwrap();
 }
 
 /// `cargo build -v` in `dir`, isolated to `target_dir` so it cannot collide
@@ -122,5 +124,57 @@ fn build_script_rerun_survives_a_worktree_checkout() {
         "control failed: moving HEAD in the worktree should still re-run the \
          build script — if it doesn't, the fix stopped watching real git \
          state instead of resolving the path:\n{after_commit_log}"
+    );
+}
+
+/// The `RWV_GIT_DESCRIBE` value the build script of the crate at `dir` sets,
+/// read from the environment cargo's `-vv` log shows the crate compiled with.
+fn described(dir: &Path, target_dir: &Path) -> Option<String> {
+    let out = std::process::Command::new("cargo")
+        .args(["build", "-vv"])
+        .current_dir(dir)
+        .env("CARGO_TARGET_DIR", target_dir)
+        .output()
+        .expect("cargo build failed to start");
+    let log = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(out.status.success(), "probe build failed:\n{log}");
+    log.lines()
+        .find_map(|line| line.split(" RWV_GIT_DESCRIBE=").nth(1))
+        .and_then(|rest| rest.split_whitespace().next())
+        .map(str::to_owned)
+}
+
+/// A source archive unpacked inside some other checkout is not that
+/// checkout: the build embeds no describe at all rather than the enclosing
+/// repository's. The same crate as its own repository is described, so the
+/// script still reads git where it should.
+#[test]
+fn a_crate_inside_an_enclosing_repository_is_not_described_as_it() {
+    let root = common::tempdir().expect("tempdir");
+    let enclosing = root.path().join("enclosing");
+    std::fs::create_dir_all(&enclosing).unwrap();
+    common::git_in(&enclosing, &["init", "-q"]);
+    std::fs::write(enclosing.join("README"), "outer\n").unwrap();
+    common::git_in(&enclosing, &["add", "-A"]);
+    common::git_in(&enclosing, &["commit", "-q", "-m", "outer"]);
+    common::git_in(&enclosing, &["tag", "outer-tag"]);
+    let unpacked = enclosing.join("vendor").join("probe");
+    write_probe_crate(&unpacked);
+
+    assert_eq!(
+        described(&unpacked, &root.path().join("target-unpacked")),
+        None,
+        "an unpacked source tree must not take the enclosing repository's describe"
+    );
+
+    let own = root.path().join("own");
+    write_probe_crate(&own);
+    common::git_in(&own, &["init", "-q"]);
+    common::git_in(&own, &["add", "-A"]);
+    common::git_in(&own, &["commit", "-q", "-m", "init"]);
+    common::git_in(&own, &["tag", "own-tag"]);
+    assert_eq!(
+        described(&own, &root.path().join("target-own")).as_deref(),
+        Some("own-tag")
     );
 }

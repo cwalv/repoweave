@@ -2539,11 +2539,27 @@ impl ActivePointer {
             ActivePointer::Absent => Ok(None),
             ActivePointer::Present(PointerContent::Selects(project)) => Ok(Some(project)),
             ActivePointer::Present(PointerContent::Unreadable { path, detail }) => {
+                let projects = discover_projects(path.dir());
+                let select = match projects.as_slice() {
+                    [] => String::new(),
+                    [only] => format!("Run `rwv activate {only}` to select its one project, or "),
+                    _ => format!(
+                        "Run `rwv activate <project>` to select one of {}, or ",
+                        projects
+                            .iter()
+                            .map(ToString::to_string)
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                };
+                let remove = if select.is_empty() {
+                    "Run `rwv doctor --fix` to remove the file"
+                } else {
+                    "`rwv doctor --fix` to remove the file"
+                };
                 crate::refuse!(
                     RefusalKind::UnreadableActiveProject,
-                    "{} names no project rwv can select ({detail}). Run \
-                     `rwv activate <project>` to select a project, or `rwv doctor --fix` to \
-                     remove the file.",
+                    "{} names no project rwv can select ({detail}). {select}{remove}.",
                     path
                 )
             }

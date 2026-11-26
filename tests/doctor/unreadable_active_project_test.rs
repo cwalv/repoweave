@@ -42,7 +42,7 @@ fn assert_refused_naming_the_repairs(ws: &Path, args: &[&str]) {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "{args:?} must refuse: {stderr}");
     assert_routes_to(&stderr, "unreadable-active-project");
-    for needle in [".rwv-active", "rwv activate <project>", "rwv doctor --fix"] {
+    for needle in [".rwv-active", "rwv activate web-app", "rwv doctor --fix"] {
         assert!(
             stderr.contains(needle),
             "{args:?}: missing `{needle}`: {stderr}"
