@@ -38,7 +38,7 @@
 # for a commit whose diff against its parent changes only lint, formatting or
 # comments, or is clippy's own --fix output, where the parent passed a seat
 # tier. --reuses=<sha> names that parent and the terminal line repeats it. Reuse
-# of the parent's suite result is the caller's judgement; the landing tier's
+# of the parent's suite result is the caller's judgment; the landing tier's
 # whole-suite run is what catches a wrong one.
 #
 # --tier=seat runs the default stages a change is most likely to redden and

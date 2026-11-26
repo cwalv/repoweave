@@ -426,7 +426,7 @@ says so. Named tiers split the script:
   `model-build`, `doc` and `drift` and no suite, for a commit that changes
   only lint, formatting or comments (or is clippy's own `--fix` output) on a
   parent that passed a seat tier. The reuse of that parent's suite result is
-  the caller's judgement; the line names the parent, and the landing tier's
+  the caller's judgment; the line names the parent, and the landing tier's
   whole-suite run is the backstop.
 - `scripts/ci-local.sh --tier=seat` runs the stages a change is most likely
   to redden and the ones whose output it must commit — `fmt`, `clippy`,
