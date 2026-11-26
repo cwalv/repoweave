@@ -1934,21 +1934,22 @@ fn write_record(dir: &Path, key: &RecordKey, outcome: &Outcome) -> Result<(), Vc
         dir,
         format!("100644 blob {}\toutcome\n", blob.trim()).as_bytes(),
     )?;
-    let commit = GitVcs::run_trimmed(
-        [
-            "-c",
-            "user.name=rwv",
-            "-c",
-            "user.email=rwv@localhost",
-            "commit-tree",
-            tree.trim(),
-            "-p",
-            keeps.as_str(),
-            "-m",
-            "rwv record",
-        ],
-        dir,
-    )?;
+    let earlier = GitVcs::run_trimmed(["rev-parse", "--verify", "-q", &name], dir).ok();
+    let mut args = vec![
+        "-c".to_owned(),
+        "user.name=rwv".to_owned(),
+        "-c".to_owned(),
+        "user.email=rwv@localhost".to_owned(),
+        "commit-tree".to_owned(),
+        tree.trim().to_owned(),
+        "-p".to_owned(),
+        keeps.as_str().to_owned(),
+    ];
+    if let Some(earlier) = &earlier {
+        args.extend(["-p".to_owned(), earlier.clone()]);
+    }
+    args.extend(["-m".to_owned(), "rwv record".to_owned()]);
+    let commit = GitVcs::run_trimmed(args, dir)?;
     GitVcs::run(["update-ref", &name, &commit], dir)?;
     Ok(())
 }
