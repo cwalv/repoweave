@@ -5,6 +5,7 @@
   "type": "object",
   "required": [
     "$schema",
+    "base_not_held",
     "carried",
     "complete",
     "excepted",
@@ -15,6 +16,13 @@
   "properties": {
     "$schema": {
       "type": "string"
+    },
+    "base_not_held": {
+      "description": "Each `owned` or `fork` member whose range starts past commits this branch holds no copy of, which the port does not bring.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/BaseNotHeldOutput"
+      }
     },
     "carried": {
       "description": "Each `dependency` or `reference` member whose pin the port carries.",
@@ -180,6 +188,30 @@
           ]
         }
       ]
+    },
+    "BaseNotHeldOutput": {
+      "type": "object",
+      "required": [
+        "commits",
+        "path",
+        "pin"
+      ],
+      "properties": {
+        "commits": {
+          "description": "Each commit the pin reaches that this branch holds no copy of, oldest first.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "path": {
+          "type": "string"
+        },
+        "pin": {
+          "description": "The parent's pin, which the port's range starts from.",
+          "type": "string"
+        }
+      }
     },
     "CarriedOutput": {
       "type": "object",
