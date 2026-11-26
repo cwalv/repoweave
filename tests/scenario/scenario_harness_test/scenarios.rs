@@ -5449,13 +5449,13 @@ pub fn update_remote_refuses_a_checkout_on_another_branch(take_in: TakeIn) -> Sc
 /// Where `lib`'s checkout is when `update --remote` takes in an upstream
 /// with `main` checked out nowhere.
 #[derive(Debug, Clone, Copy)]
-pub enum LibCheckout {
+pub enum DetachedLib {
     /// Detached at `main`'s tip; `--merge-upstream` merges `main` as refs.
-    DetachedMerged,
+    AtTipMerged,
     /// Detached at `main`'s tip; `--reset-to-upstream` resets `main` as a ref.
-    DetachedReset,
+    AtTipReset,
     /// Detached behind `main`, which already holds its upstream.
-    DetachedBehind,
+    Behind,
 }
 
 /// `update --remote` with `lib`'s `main` checked out nowhere records `main`'s
@@ -5463,10 +5463,10 @@ pub enum LibCheckout {
 /// follows `main`, so pin, checkout and branch agree; `rwv update` then
 /// returns the checkout to `main` and the weave is doctor-clean.
 pub fn update_remote_as_refs_leaves_pin_checkout_and_branch_agreeing(
-    checkout: LibCheckout,
+    checkout: DetachedLib,
 ) -> Scenario {
     let mut steps = Vec::new();
-    if !matches!(checkout, LibCheckout::DetachedBehind) {
+    if !matches!(checkout, DetachedLib::Behind) {
         steps.extend([
             Step::new_machine(Machine::B),
             Step::commit(&b(), Repo::Lib, "beta-lib"),
@@ -5479,22 +5479,20 @@ pub fn update_remote_as_refs_leaves_pin_checkout_and_branch_agreeing(
         Step::rwv(&a(), &["lock", "--commit"]).expect(Exit::Succeeds),
     ]);
     let verb: &'static [&'static str] = match checkout {
-        LibCheckout::DetachedReset => &[
+        DetachedLib::AtTipReset => &[
             "update",
             "--remote",
             "--reset-to-upstream",
             "local/remotes/lib",
         ],
-        LibCheckout::DetachedBehind => &["update", "--remote"],
-        LibCheckout::DetachedMerged => &["update", "--remote", "--merge-upstream"],
+        DetachedLib::Behind => &["update", "--remote"],
+        DetachedLib::AtTipMerged => &["update", "--remote", "--merge-upstream"],
     };
     steps.push(match checkout {
-        LibCheckout::DetachedMerged | LibCheckout::DetachedReset => {
+        DetachedLib::AtTipMerged | DetachedLib::AtTipReset => {
             Step::git(&a(), Repo::Lib, &["switch", "-q", "--detach"])
         }
-        LibCheckout::DetachedBehind => {
-            Step::git(&a(), Repo::Lib, &["switch", "-q", "--detach", "HEAD~1"])
-        }
+        DetachedLib::Behind => Step::git(&a(), Repo::Lib, &["switch", "-q", "--detach", "HEAD~1"]),
     });
     steps.push(
         Step::rwv(&a(), verb)

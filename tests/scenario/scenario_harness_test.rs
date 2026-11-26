@@ -2351,14 +2351,12 @@ every_scenario!(
     update_remote_refuses_a_checkout_on_another_branch(scenarios::TakeIn::Reset),
     update_remote_refuses_a_checkout_on_another_branch(scenarios::TakeIn::AlreadyAhead),
     update_remote_as_refs_leaves_pin_checkout_and_branch_agreeing(
-        scenarios::LibCheckout::DetachedMerged
+        scenarios::DetachedLib::AtTipMerged
     ),
     update_remote_as_refs_leaves_pin_checkout_and_branch_agreeing(
-        scenarios::LibCheckout::DetachedReset
+        scenarios::DetachedLib::AtTipReset
     ),
-    update_remote_as_refs_leaves_pin_checkout_and_branch_agreeing(
-        scenarios::LibCheckout::DetachedBehind
-    ),
+    update_remote_as_refs_leaves_pin_checkout_and_branch_agreeing(scenarios::DetachedLib::Behind),
     reset_acts_only_on_the_named_repo,
     history_set_unset,
     history_disagreement,
@@ -2716,9 +2714,9 @@ fn a_member_merge_that_conflicts_leaves_no_project_commit_until_it_continues() {
 #[test]
 fn update_remote_with_a_branch_checked_out_nowhere_leaves_pin_checkout_and_branch_agreeing() {
     for checkout in [
-        scenarios::LibCheckout::DetachedMerged,
-        scenarios::LibCheckout::DetachedReset,
-        scenarios::LibCheckout::DetachedBehind,
+        scenarios::DetachedLib::AtTipMerged,
+        scenarios::DetachedLib::AtTipReset,
+        scenarios::DetachedLib::Behind,
     ] {
         runner::run(
             scenarios::update_remote_as_refs_leaves_pin_checkout_and_branch_agreeing(checkout),
