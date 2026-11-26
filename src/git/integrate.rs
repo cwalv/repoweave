@@ -2037,6 +2037,125 @@ mod tests {
     }
 
     #[test]
+    fn abort_switching_back_off_a_branch_with_nothing_edited_keeps_no_working_copy() {
+        let (t, _) = fixture(false);
+        let d = t.path();
+        git(d, &["switch", "-q", "main"]);
+        let c = open(d);
+        let sp = crate::op_state::SavepointKey::Op(crate::op_state::OpId::new_now());
+        c.store()
+            .file_savepoints(
+                &sp,
+                &[crate::vcs::SavepointFiling::Checkout {
+                    dir: d.to_path_buf(),
+                }],
+            )
+            .unwrap();
+        git(d, &["switch", "-q", "topic"]);
+        let plan = c
+            .store()
+            .plan_restore(
+                &sp,
+                vec![crate::vcs::RestoreTarget {
+                    what: crate::vcs::RestoreWhat::Checkout {
+                        checkout: c.clone(),
+                        seen: Box::new(c.view().unwrap()),
+                    },
+                    wrote: Vec::new(),
+                    own_stop: None,
+                }],
+            )
+            .unwrap();
+        assert!(
+            matches!(plan.lines[0].1, crate::vcs::RestoreLine::SwitchBack { .. }),
+            "{:?}",
+            plan.lines
+        );
+        c.store()
+            .restore(plan, &crate::vcs::RestoreConsent::default())
+            .unwrap();
+        assert_eq!(git(d, &["branch", "--show-current"]), "main");
+        let marks: Vec<_> = GitVcs::store_view(d)
+            .unwrap()
+            .kept
+            .backups
+            .iter()
+            .map(|b| b.mark)
+            .collect();
+        assert!(
+            !marks.contains(&Some(BackupMark::AbortedWorkingCopy)),
+            "{marks:?}"
+        );
+    }
+
+    #[test]
+    fn a_restore_cut_short_after_its_files_moved_finishes_without_keeping_its_own_writes() {
+        let (t, base) = fixture(false);
+        let d = t.path();
+        let c = open(d);
+        let op = crate::op_state::OpId::new_now();
+        let sp = crate::op_state::SavepointKey::Op(op.clone());
+        c.store()
+            .file_savepoints(
+                &sp,
+                &[crate::vcs::SavepointFiling::Checkout {
+                    dir: d.to_path_buf(),
+                }],
+            )
+            .unwrap();
+        let start = id(d, "topic");
+        let k = RecordKey::Op { op, n: 1 };
+        let c = replayed(d, &base, &k);
+        let wrote = id(d, "topic");
+        let hook = d.join(".git").join("hooks").join("reference-transaction");
+        std::fs::write(
+            &hook,
+            "#!/bin/sh\n[ \"$1\" = prepared ] || exit 0\ngrep -q ' refs/heads/topic$' && exit 1\nexit 0\n",
+        )
+        .unwrap();
+        #[cfg(unix)]
+        std::fs::set_permissions(
+            &hook,
+            <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o755),
+        )
+        .unwrap();
+        let plan = c
+            .store()
+            .plan_restore(
+                &sp,
+                vec![crate::vcs::RestoreTarget {
+                    what: crate::vcs::RestoreWhat::Checkout {
+                        checkout: c.clone(),
+                        seen: Box::new(c.view().unwrap()),
+                    },
+                    wrote: vec![wrote.clone()],
+                    own_stop: None,
+                }],
+            )
+            .unwrap();
+        c.store()
+            .restore(plan, &crate::vcs::RestoreConsent::default())
+            .expect_err("the hook refuses the branch's move back");
+        std::fs::remove_file(&hook).unwrap();
+        let view = c.view().unwrap();
+        assert!(view.interrupted.is_some(), "{view:?}");
+        assert_eq!(id(d, "topic"), wrote);
+        c.recover(&view, RecoverHow::Resolve).unwrap();
+        assert_eq!(id(d, "topic"), start);
+        let marks: Vec<_> = GitVcs::store_view(d)
+            .unwrap()
+            .kept
+            .backups
+            .iter()
+            .map(|b| b.mark)
+            .collect();
+        assert!(
+            !marks.contains(&Some(BackupMark::AbortedWorkingCopy)),
+            "{marks:?}"
+        );
+    }
+
+    #[test]
     fn abort_moving_back_only_its_own_tip_keeps_no_working_copy() {
         let (line, marks) = abort_a_clean_replay(|_| {});
         assert!(

@@ -356,6 +356,27 @@ fn keep_whole(
     Ok(())
 }
 
+/// Whether an interrupted restore's checkout holds nothing but what it set
+/// out from or wrote itself: no edit, or every file and next-commit entry at
+/// `to`, the savepoint its files were being brought to. The tip it leaves is
+/// kept by the move back itself.
+fn holds_only_its_own_writes(
+    dir: &Path,
+    now: &crate::vcs::CheckoutView,
+    to: &CommitId,
+) -> Result<bool, VcsError> {
+    if now.edits.is_empty() {
+        return Ok(true);
+    }
+    let untracked = now
+        .edits
+        .iter()
+        .any(|e| e.kind == crate::vcs::EditKind::Untracked);
+    Ok(!untracked
+        && super::changed_against(dir, to.as_str(), false)?.is_empty()
+        && super::changed_against(dir, to.as_str(), true)?.is_empty())
+}
+
 /// One checkout's line under its bracket: K, M, then W1 (the files, or the
 /// VCS's cancel kept first) and W2 (HEAD and the branch back).
 fn run_line(
@@ -367,8 +388,9 @@ fn run_line(
     kept: &mut Vec<BackupWitness>,
 ) -> Result<VerifiedRestoreOutcome, VcsError> {
     let (to, cancel) = savepoint_and_cancel(plan);
-    let leaves_only_its_own =
-        now.edits.is_empty() && now.on.commit().is_none_or(|tip| wrote.contains(tip));
+    let tip_stays_reached = matches!(plan, CheckoutRestorePlan::SwitchBack { off: Some(_), .. })
+        || now.on.commit().is_none_or(|tip| wrote.contains(tip));
+    let leaves_only_its_own = now.edits.is_empty() && tip_stays_reached;
     if !cancel && !leaves_only_its_own {
         keep_whole(dir, now, Some(&to), &[], kept)?;
     }
@@ -605,7 +627,9 @@ pub(super) fn resolve(
                 }),
             });
         }
-        keep_whole(dir, &now, Some(to), &[], &mut kept)?;
+        if !holds_only_its_own_writes(dir, &now, to)? {
+            keep_whole(dir, &now, Some(to), &[], &mut kept)?;
+        }
         let attribution = Attribution {
             integrates: Integrates::Yes,
             own_steps: &[],
