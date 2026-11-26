@@ -2086,8 +2086,18 @@ fn cells_of(shape: &Shape) -> Vec<(&'static str, Phase)> {
         .collect()
 }
 
+/// Shapes and points where the verb has made its relock and aligns members
+/// off any savepoint: an abort there finishes the alignment forward rather
+/// than putting a member back off the committed lock, so the cell continues
+/// only. `cherry_pick_killed_after_each_move_continues_with_what_it_made`
+/// walks the continue.
+const ALIGNED_AFTER_THE_RELOCK: &[(&str, &str)] = &[("cherry_pick", "detach-moved")];
+
 fn endings(shape: &Shape, phase: Phase, point: &str) -> Vec<Ending> {
-    if already_ended(shape, point) || AFTER_THE_RECORD.contains(&point) {
+    if already_ended(shape, point)
+        || AFTER_THE_RECORD.contains(&point)
+        || ALIGNED_AFTER_THE_RELOCK.contains(&(shape.id, point))
+    {
         return vec![Ending::Continue];
     }
     let mut endings = if phase == DuringAbort {
