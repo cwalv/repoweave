@@ -2198,9 +2198,11 @@ mod tests {
         .unwrap();
         let start = id(d, "topic");
         let c = open(d);
-        let refused = c.integrate(&c.view().unwrap(), replay(d, key(1)));
+        let refused = c
+            .integrate(&c.view().unwrap(), replay(d, key(1)))
+            .expect_err("the pre-rebase hook refuses the replay");
         assert!(
-            matches!(refused, Err(VcsError::CommandFailed { .. })),
+            matches!(refused, VcsError::CommandFailed { .. }),
             "{refused:?}"
         );
         let now = c.view().unwrap();
