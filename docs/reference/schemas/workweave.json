@@ -240,7 +240,7 @@
           ]
         },
         {
-          "description": "Its published copy holds commits the branch it lands into does not reach: a pull request may be open against it.",
+          "description": "Its published copy holds a change the branch it lands into does not carry: a pull request may be open against it.",
           "type": "string",
           "enum": [
             "open-head"

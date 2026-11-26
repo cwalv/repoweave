@@ -28,15 +28,16 @@ record, reported with its reason:
 2. **It is not pinned.** No live lock outside `W`'s own pins a commit only this branch
    reaches.
 3. **For the project branch,** it is not an open pull request's head (published, its push
-   branch landed on neither the target nor the target's remote-tracking branch), and no
-   member branch that belongs survives.
+   branch landed on neither the target nor the target's remote-tracking branch, and
+   holding a change neither carries: a copy a replay or a squash left, which they carry
+   as other commits, is no open head), and no member branch that belongs survives.
 4. **`W` has no dependents:** no other branch's record lands into it.
 
 | Survivor reason | Meaning |
 |---|---|
 | `unlanded` | commits the target lacks; with the fact `patch-equivalent` where the target holds commits carrying the same changes |
 | `pinned` | a live lock pins a commit only it reaches |
-| `open-head` | its published copy is a pull request head that has landed nowhere |
+| `open-head` | its published copy is a pull request head holding a change the target carries nowhere |
 | `members` | the project branch, while a member branch that belongs survives |
 | `unconfirmed` | its remote could not be fetched, so nothing on it is deleted |
 

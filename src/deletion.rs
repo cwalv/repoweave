@@ -39,8 +39,8 @@ pub enum Reason {
     Unlanded,
     /// A live lock pins a commit that only it reaches.
     Pinned,
-    /// Its published copy holds commits the branch it lands into does not
-    /// reach: a pull request may be open against it.
+    /// Its published copy holds a change the branch it lands into does not
+    /// carry: a pull request may be open against it.
     OpenHead,
     /// A member branch that belongs to it survives.
     Members,
@@ -1159,23 +1159,28 @@ impl<'a> Rule<'a> {
     }
 
     /// The commits on the published copy that the branch it lands into does
-    /// not reach, when the project branch has a published copy at all.
+    /// not reach, when the project branch has a published copy holding a
+    /// change that branch does not carry.
     fn open_head(&self, repo: &Repo) -> anyhow::Result<Option<Vec<String>>> {
         let Some(pushed) = self.push_branch_of(repo)? else {
             return Ok(None);
         };
-        let onto = tips(&landing_refs(
+        let refs = landing_refs(
             repo.vcs.as_ref(),
             &repo.dir,
             &repo.names_in_target,
             repo.url_remote.as_ref(),
-        )?);
+        )?;
+        let onto = tips(&refs);
         let store = repo.vcs.open_store(&repo.dir)?;
         let history = store.history();
         for target in &onto {
             if history.is_ancestor(pushed.tip.id(), target.id())? {
                 return Ok(None);
             }
+        }
+        if self.carries_every_change(repo, &pushed, &refs) {
+            return Ok(None);
         }
         let lines = match onto.first() {
             Some(base) => history

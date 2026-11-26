@@ -203,8 +203,8 @@ belongs, so `main` and a release line's member branches are never touched.
 A branch that belongs is deleted when everything on it has landed on the branch
 `<W>` lands into (the record's target, or `--target <T>`, which a branch that
 is not a feature needs), when no live lock pins a commit that only it reaches,
-and, for the project branch, when its published copy has landed and no member
-branch that belongs survives. Members are judged first. Otherwise it survives
+and, for the project branch, when its published copy has landed or holds no
+change that branch does not carry, and no member branch that belongs survives. Members are judged first. Otherwise it survives
 with its record, reported with its reason: `unlanded`, `pinned`, `open-head`,
 `members` or `unconfirmed`. The exit status is then **3**, and `--json` lists
 each survivor and why. A branch is a target's: `<T>` needs a record that reads
@@ -718,7 +718,7 @@ The delete's carries `branch`, `landed_on`, `deleted` (`path`, `branch`, `site`,
           ]
         },
         {
-          "description": "Its published copy holds commits the branch it lands into does not reach: a pull request may be open against it.",
+          "description": "Its published copy holds a change the branch it lands into does not carry: a pull request may be open against it.",
           "type": "string",
           "enum": [
             "open-head"

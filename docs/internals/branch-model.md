@@ -117,8 +117,9 @@ A branch that belongs is **deleted** when:
 2. no live lock in any project pins a commit only it reaches
    (`pins::stranded_by`);
 3. for the project branch, no published copy is an **open head**, a push branch
-   holding commits the target does not reach, which a pull request may be open
-   against, and none of its member branches survive.
+   holding commits the target does not reach and a change it does not carry
+   (`Rule::carries_every_change`), which a pull request may be open against, and
+   none of its member branches survive.
 
 Otherwise it **survives** with a `Reason`: `Unlanded`, `Pinned`, `OpenHead`,
 `Members` or `Unconfirmed` (a remote it has a copy on could not be fetched, or

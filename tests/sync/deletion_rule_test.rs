@@ -1341,10 +1341,10 @@ fn a_published_feature_editing_retired(
         succeed(&["lock", "--commit"], ws);
         succeed(&["push"], ws);
     }
-    let out = run(&["land", "--retire"], &ww);
+    let out = succeed(&["land", "--retire"], &ww);
     assert!(
-        out.status.success() || out.status.code() == Some(3),
-        "{}",
+        !has_branch(&project_dir(ws), TOPIC),
+        "the landed project branch goes with the retire; {}",
         describe(&out)
     );
     String::from_utf8_lossy(&out.stderr).into_owned()
@@ -1406,8 +1406,10 @@ fn a_published_feature_fast_forwarded_is_reported_and_its_printed_route_clears_i
 
 /// A published feature a linear landing replayed onto a `main` that moved:
 /// its published copy holds the commits before the replay, which `main`
-/// carries as other commits. It is named for that, never as unlanded work
-/// to give up, and its printed route clears it.
+/// carries as other commits. The retire ends with status 0, the project
+/// branch gone with it since its copy is no open pull request head; the
+/// copy is named for that, never as unlanded work to give up, and its
+/// printed route clears it.
 #[test]
 fn a_published_feature_a_linear_landing_replayed_is_named_carried_and_its_route_clears_it() {
     let w = weave(&[LIB]);
