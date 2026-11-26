@@ -1144,6 +1144,13 @@ fn run_hooks(
         hooks.skipped.iter().for_each(SkippedEffect::report);
         skipped.extend(hooks.skipped);
         report_and_check_activate_hook_issues(&hooks.issues)?;
+        if let Err(e) = project_vcs.rerecord_unchanged(ctx_base.output_dir()) {
+            eprintln!(
+                "[warning] core: {}: files the install hooks rewrote without changing may \
+                 read as edited: {e:#}",
+                ctx_base.output_dir().display()
+            );
+        }
         // A tool the hooks ran may have written past its link — a first
         // generation by a renaming writer replaces the link that dangled.
         let after_hooks = match mode {

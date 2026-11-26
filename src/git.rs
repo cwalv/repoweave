@@ -3595,6 +3595,25 @@ impl Vcs for GitVcs {
         refresh_paths_if_left(repo, left, head, paths, scope)
     }
 
+    fn rerecord_unchanged(&self, repo: &Path) -> Result<(), VcsError> {
+        let unchanged: Vec<String> = listed_fields(&["diff-files", "--name-only", "-z"], repo)?
+            .into_iter()
+            .filter_map(|path| String::from_utf8(path).ok())
+            .filter(|path| {
+                let stored = Self::run(["hash-object", "--path", path, "--", path], repo);
+                let recorded = Self::run(["rev-parse", &format!(":{path}")], repo);
+                matches!((stored, recorded), (Ok(stored), Ok(recorded)) if stored == recorded)
+            })
+            .collect();
+        if unchanged.is_empty() {
+            return Ok(());
+        }
+        let mut args = vec!["update-index", "--"];
+        args.extend(unchanged.iter().map(String::as_str));
+        Self::run(args, repo)?;
+        Ok(())
+    }
+
     fn staged_against_head(&self, repo: &Path) -> Result<Vec<String>, VcsError> {
         carry_edits::staged_against_head(repo, "--ita-visible-in-index")
     }

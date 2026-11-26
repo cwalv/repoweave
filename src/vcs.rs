@@ -4403,6 +4403,15 @@ pub trait Vcs: Send + Sync {
         Ok(Vec::new())
     }
 
+    /// Re-record each tracked file of the checkout at `repo` whose content,
+    /// stored as the VCS stores it, is what its record already holds: a
+    /// rewrite that changed only how the file sits on disk, its line endings
+    /// under an end-of-line conversion included, stops reading as an edit. No
+    /// recorded content changes.
+    fn rerecord_unchanged(&self, _repo: &Path) -> Result<(), VcsError> {
+        Ok(())
+    }
+
     /// Give each of `paths` `head`'s content in the index, or with
     /// [`RefreshScope::FilesOnly`] in the working tree alone, removing those
     /// `head` lacks; only where each still holds `left`'s content in the index

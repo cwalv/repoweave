@@ -978,6 +978,26 @@ fn run_recording_tmpdir(
     cargo_exit: &str,
     extra_stub: &[(&str, &str)],
 ) -> (Vec<SeenTmpdir>, Output) {
+    run_recording(
+        cwd,
+        &[("TMPDIR", handed.to_str().unwrap())],
+        &[],
+        args,
+        cargo_exit,
+        extra_stub,
+    )
+}
+
+/// [`run_recording_tmpdir`] with `env` set and `unset` removed from the
+/// script's environment, in place of handing it a `TMPDIR`.
+fn run_recording(
+    cwd: &Path,
+    env: &[(&str, &str)],
+    unset: &[&str],
+    args: &[&str],
+    cargo_exit: &str,
+    extra_stub: &[(&str, &str)],
+) -> (Vec<SeenTmpdir>, Output) {
     let stub = stub_bin_dir();
     common::write_executable(&stub.path().join("cargo"), STUB_CARGO_RECORDING_TMPDIR);
     for (name, body) in extra_stub {
@@ -985,17 +1005,30 @@ fn run_recording_tmpdir(
     }
     let log_dir = common::tempdir().expect("tempdir");
     let log = log_dir.path().join("seen");
-    let out = run_ci_local(
-        cwd,
-        stub.path(),
-        args,
-        &[
-            ("TMPDIR", handed.to_str().unwrap()),
-            ("CI_LOCAL_TEST_TMPDIR_LOG", log.to_str().unwrap()),
-            ("CI_LOCAL_TEST_CARGO_EXIT", cargo_exit),
-            ("GIT_CONFIG_GLOBAL", "/dev/null"),
-        ],
-    );
+    let real_path = std::env::var("PATH").unwrap_or_default();
+    let mut cmd = Command::new(ci_local_sh());
+    cmd.args(args)
+        .current_dir(cwd)
+        .env("PATH", format!("{}:{real_path}", stub.path().display()))
+        .env("CI_LOCAL_TEST_TMPDIR_LOG", &log)
+        .env("CI_LOCAL_TEST_CARGO_EXIT", cargo_exit)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null");
+    for var in [
+        "CI_LOCAL_TEST_DRIFT_FILE",
+        "CI_LOCAL_TEST_WINDOWS_TARGET_INSTALLED",
+        "CI_LOCAL_TEST_WINE_EXIT",
+        "GIT_CONFIG_SYSTEM",
+        "RUST_TEST_THREADS",
+    ]
+    .iter()
+    .chain(unset)
+    {
+        cmd.env_remove(var);
+    }
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    let out = cmd.output().expect("ci-local.sh should run");
     let seen = std::fs::read_to_string(&log)
         .unwrap_or_default()
         .lines()
@@ -1011,6 +1044,51 @@ fn run_recording_tmpdir(
         })
         .collect();
     (seen, out)
+}
+
+/// With no `TMPDIR` from the runner, the suite's temp root is under the user's
+/// cache directory, on the home directory's disk, never `/tmp`, which a host
+/// may mount as tmpfs, where no reflink placement is exercised.
+#[test]
+fn with_no_tmpdir_the_suite_runs_under_the_users_cache_directory() {
+    let fixture = fixture_repo();
+    let home = common::tempdir().expect("tempdir");
+    let (seen, out) = run_recording(
+        fixture.path(),
+        &[("HOME", home.path().to_str().unwrap())],
+        &["TMPDIR", "XDG_CACHE_HOME"],
+        &["--stages=test"],
+        "0",
+        &[],
+    );
+    assert!(out.status.success(), "{}", stderr_of(&out));
+    let root = home.path().join(".cache/rwv-gate-tmp");
+    assert_eq!(seen.len(), 1, "{}", stdout_of(&out));
+    assert_eq!(
+        seen[0].tmpdir.parent().and_then(Path::parent),
+        Some(root.as_path()),
+        "{}",
+        seen[0].tmpdir.display()
+    );
+}
+
+/// A `TMPDIR` with a `projects/` directory at or above it is refused before
+/// any stage runs: rwv run in a fixture there would resolve to that weave.
+#[test]
+fn a_tmpdir_inside_a_weave_is_refused_before_any_stage_runs() {
+    let fixture = fixture_repo();
+    let weave = common::tempdir().expect("tempdir");
+    std::fs::create_dir_all(weave.path().join("projects")).unwrap();
+    let inside = weave.path().join("seat/tmp");
+    std::fs::create_dir_all(&inside).unwrap();
+    let (seen, out) = run_recording_tmpdir(fixture.path(), &inside, &["--stages=test"], "0", &[]);
+    assert_eq!(out.status.code(), Some(2), "{}", stderr_of(&out));
+    assert!(
+        stderr_of(&out).contains("is inside a weave"),
+        "{}",
+        stderr_of(&out)
+    );
+    assert!(seen.is_empty(), "a stage ran: {}", stdout_of(&out));
 }
 
 fn entries(dir: &Path) -> Vec<String> {

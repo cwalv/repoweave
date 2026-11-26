@@ -113,6 +113,32 @@
 
 set -euo pipefail
 
+# The temp root every stage makes its fixtures under. A runner's TMPDIR is
+# used as given. With none, the root is under the user's cache directory, on
+# the disk the home directory is on, not /tmp, which some hosts mount as
+# tmpfs: there the suite's reflink placement is never exercised. A root with a
+# `projects/` directory at or above it is refused, because rwv resolves upward
+# to the first such directory and every test of a verb run outside a
+# workspace would find that weave instead.
+if [ -z "${TMPDIR:-}" ]; then
+    if [ -n "${HOME:-}" ]; then
+        TMPDIR="${XDG_CACHE_HOME:-$HOME/.cache}/rwv-gate-tmp"
+    else
+        TMPDIR=/tmp
+    fi
+    mkdir -p "$TMPDIR"
+fi
+export TMPDIR
+gate_tmp_ancestor="$(cd -P "$TMPDIR" && pwd)"
+while :; do
+    if [ -d "$gate_tmp_ancestor/projects" ]; then
+        printf 'TMPDIR=%s is inside a weave: %s holds projects/, so rwv run in a test fixture would resolve to it. Point TMPDIR at a directory with no projects/ at or above it.\n' "$TMPDIR" "$gate_tmp_ancestor" >&2
+        exit 2
+    fi
+    [ "$gate_tmp_ancestor" = / ] && break
+    gate_tmp_ancestor="$(dirname "$gate_tmp_ancestor")"
+done
+
 GATE_TIMEOUT_EXIT=124
 GATE_TIMEOUT_DEFAULT_SECS=10800
 GATE_TERM_GRACE_SECS=10
