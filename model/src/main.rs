@@ -56,6 +56,7 @@ const USAGE: &str = "usage:
                   [--mut-keyless-any-row] [COMMON]
   rwv-model threaded [--ops N] [--no-compare] [--no-apply] [--no-reread]
   rwv-model release | smoke
+  rwv-model lines release | smoke   (one configuration per line, to run each on its own)
 COMMON: [--max-states N] [--traces N] [--expect KIND] [--sample N] [--each-init] [--jobs N] [--unreduced] [--contracts]
         [--check-reduction]";
 
@@ -741,6 +742,18 @@ fn main() {
                 0
             }
         }
+        Some("lines") => match argv.get(1).and_then(|n| set(n)) {
+            Some(lines) => {
+                for line in lines {
+                    println!("{line}");
+                }
+                0
+            }
+            None => {
+                eprintln!("lines wants a set: release or smoke\n{USAGE}");
+                64
+            }
+        },
         Some(name) if set(name).is_some() => {
             let mut failed = Vec::new();
             for line in set(name).unwrap_or_default() {
