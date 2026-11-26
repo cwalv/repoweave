@@ -35,7 +35,7 @@ const USAGE: &str = "usage:
                   [--mut-keyless-move-refused] [--mut-keyless-commit-refused]
                   [--mut-keyless-any-row] [COMMON]
   rwv-model release | smoke
-COMMON: [--max-states N] [--traces N] [--expect KIND] [--sample N] [--each-init] [--unreduced] [--contracts]
+COMMON: [--max-states N] [--traces N] [--expect KIND] [--sample N] [--each-init] [--jobs N] [--unreduced] [--contracts]
         [--check-reduction]";
 
 struct Args(Vec<String>);
@@ -301,17 +301,27 @@ fn outcome(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String> {
                 })
                 .map(|(_, x)| x.clone())
                 .collect();
-        let mut total: Option<Outcome> = None;
+        let mut pairs = Vec::new();
         for i0 in fixed("--init0")? {
             for i1 in fixed("--init1")? {
-                let mut argv = base.clone();
-                argv.extend([
-                    "--init0".into(),
-                    i0.to_string(),
-                    "--init1".into(),
-                    i1.to_string(),
-                ]);
-                let o = explore_one(&Args(argv), expect)?;
+                pairs.push((i0, i1));
+            }
+        }
+        let jobs = a.num("--jobs", 1)?.max(1) as usize;
+        let explore_pair = |(i0, i1): (usize, usize)| {
+            let mut argv = base.clone();
+            argv.extend([
+                "--init0".into(),
+                i0.to_string(),
+                "--init1".into(),
+                i1.to_string(),
+            ]);
+            explore_one(&Args(argv), expect)
+        };
+        let mut total: Option<Outcome> = None;
+        if jobs == 1 {
+            for (i0, i1) in pairs {
+                let o = explore_pair((i0, i1))?;
                 println!("  pair {i0}/{i1}: {}", o.line());
                 total = Some(match total {
                     None => o,
@@ -322,6 +332,33 @@ fn outcome(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String> {
                 {
                     break;
                 }
+            }
+        } else {
+            let next = std::sync::atomic::AtomicUsize::new(0);
+            let done: Vec<std::sync::Mutex<Option<Result<Outcome, String>>>> =
+                pairs.iter().map(|_| std::sync::Mutex::new(None)).collect();
+            std::thread::scope(|scope| {
+                for _ in 0..jobs.min(pairs.len()) {
+                    scope.spawn(|| loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(pair) = pairs.get(i) else {
+                            return;
+                        };
+                        let o = explore_pair(*pair);
+                        *done[i].lock().expect("a pair's slot") = Some(o);
+                    });
+                }
+            });
+            for ((i0, i1), slot) in pairs.iter().zip(done) {
+                let o = slot
+                    .into_inner()
+                    .expect("a pair's slot")
+                    .expect("every pair explored")?;
+                println!("  pair {i0}/{i1}: {}", o.line());
+                total = Some(match total {
+                    None => o,
+                    Some(t) => t.plus(o),
+                });
             }
         }
         total.ok_or("no starting edits")?

@@ -223,7 +223,8 @@ with binaries, which `cargo install --git` of it needs.
 the starting edits of each path (`--init0`, `--init1`, indices into
 `content::initial_edits`; `--each-init` explores every pair on its own and
 sums the outcomes, which costs the same time as one run over all of them and
-a fraction of the memory, since their spaces barely overlap). `--expect KIND`
+a fraction of the memory, since their spaces barely overlap; `--jobs N`
+explores N pairs at once, each in its own thread, and prints them in order). `--expect KIND`
 turns a run into a check that
 the kind is found, and stops at the first. `--sample N` prints every N-th
 state reached, which is how to find which part of a space is large.
