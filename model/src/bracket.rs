@@ -11,8 +11,8 @@
 
 use std::collections::BTreeSet;
 
-use crate::content::{content, ids, ids_of, initial_edits, Commit, Idx, C, P};
-use crate::explore::{Model, Violation};
+use crate::content::{content, ids, ids_of, initial_edits, rename, rename_idx, Commit, Idx, C, P};
+use crate::explore::{Budget, Model, Renaming, Violation};
 use crate::tables::{self, Operation};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -679,6 +679,65 @@ impl BracketModel {
 
 impl Model for BracketModel {
     type State = S;
+
+    fn budget(&self, s: &S) -> Budget {
+        [
+            self.cfg.kills.saturating_sub(s.kills),
+            s.edits_left,
+            s.moves_left,
+            s.reruns_left,
+            0,
+            0,
+            0,
+            0,
+        ]
+    }
+
+    fn set_budget(&self, s: &mut S, b: Budget) {
+        s.kills = self.cfg.kills - b[0];
+        s.edits_left = b[1];
+        s.moves_left = b[2];
+        s.reruns_left = b[3];
+    }
+
+    fn canonical(&self, s: &mut S) {
+        fn tree(f: &mut [C; P], ix: &mut [Idx; P], r: &mut Renaming) {
+            for p in 0..P {
+                rename(&mut f[p], r);
+                rename_idx(&mut ix[p], r);
+            }
+        }
+        let obl = s.obl.clone();
+        s.kept.retain(|t| obl.contains(t));
+        let mut r = Renaming::default();
+        tree(&mut s.f, &mut s.ix, &mut r);
+        if let Some((f, ix)) = s.backup.as_mut() {
+            tree(f, ix, &mut r);
+        }
+        if let Some(ix) = s.commit_tree.as_mut() {
+            for i in ix.iter_mut() {
+                rename_idx(i, &mut r);
+            }
+        }
+        let mut taken: Vec<_> = std::mem::take(&mut s.backups_taken)
+            .into_iter()
+            .map(|b| {
+                let mut shape = b.clone();
+                tree(&mut shape.0, &mut shape.1, &mut Renaming::default());
+                (shape, b)
+            })
+            .collect();
+        taken.sort();
+        for (_, (mut f, mut ix)) in taken {
+            tree(&mut f, &mut ix, &mut r);
+            s.backups_taken.insert((f, ix));
+        }
+        let mut both: BTreeSet<u8> = s.obl.intersection(&s.kept).copied().collect();
+        r.set(&mut both);
+        r.set(&mut s.obl);
+        r.set(&mut s.kept);
+        s.next_id = r.next();
+    }
 
     fn initial(&self) -> Vec<(S, String)> {
         let clean_f: [C; P] = std::array::from_fn(start_c);
