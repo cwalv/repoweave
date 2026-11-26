@@ -435,6 +435,42 @@
       "type": "string",
       "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
     },
+    "EditCounts": {
+      "description": "A checkout's uncommitted files by what differs.",
+      "type": "object",
+      "required": [
+        "changed",
+        "marked_for_commit",
+        "unresolved",
+        "untracked"
+      ],
+      "properties": {
+        "changed": {
+          "description": "Tracked files whose working copy differs from the version recorded for the next commit.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "marked_for_commit": {
+          "description": "Files whose version recorded for the next commit differs from the commit the checkout stands on.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "unresolved": {
+          "description": "Files left conflicted by a merge, rebase or the like.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "untracked": {
+          "description": "Files the VCS does not track and is not told to ignore.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
+        }
+      }
+    },
     "FactKind": {
       "description": "A fact about a judged repo. Facts are reported; they never select a choice.",
       "oneOf": [
@@ -1015,6 +1051,7 @@
       "type": "object",
       "required": [
         "absolute_path",
+        "edits",
         "lock_pinned_by_name",
         "path",
         "project",
@@ -1030,6 +1067,14 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "edits": {
+          "description": "The checkout's uncommitted files, counted; all zero for a clean checkout or one not on disk. Ignored files are not counted.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/EditCounts"
+            }
           ]
         },
         "lock_pinned_by_name": {

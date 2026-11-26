@@ -42,6 +42,8 @@ pub(super) fn read(at: &Layout) -> Result<CheckoutView, VcsError> {
             edits.push(Edit {
                 path,
                 kind: EditKind::NotCompared,
+                next_commit: false,
+                file: false,
             });
         }
     }
@@ -180,26 +182,36 @@ impl Status {
                 Record::Ordinary { xy, path } => edits.push(Edit {
                     path: path.clone(),
                     kind: changed(*xy),
+                    next_commit: xy[0] != b'.',
+                    file: xy[1] != b'.',
                 }),
                 Record::Moved { xy, path, from } => {
                     edits.push(Edit {
                         path: path.clone(),
                         kind: EditKind::Added,
+                        next_commit: xy[0] != b'.',
+                        file: xy[1] != b'.',
                     });
                     if xy.contains(&b'R') {
                         edits.push(Edit {
                             path: from.clone(),
                             kind: EditKind::Removed,
+                            next_commit: xy[0] == b'R',
+                            file: xy[1] == b'R',
                         });
                     }
                 }
                 Record::Unmerged { xy, nested, path } => edits.push(Edit {
                     path: path.clone(),
                     kind: EditKind::Unresolved(conflict(*xy, *nested, replaying)),
+                    next_commit: true,
+                    file: true,
                 }),
                 Record::Untracked(path) => edits.push(Edit {
                     path: path.clone(),
                     kind: EditKind::Untracked,
+                    next_commit: false,
+                    file: true,
                 }),
             }
         }

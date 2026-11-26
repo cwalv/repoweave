@@ -3,8 +3,8 @@
 ## Purpose
 
 Report per-repo workspace state for the active project (or all projects in a
-weave): branch tip, lock SHA, lock relation, mid-operation state, role, and
-URL. This is the read-only orientation verb — it never mutates anything on
+weave): branch tip, lock SHA, lock relation, mid-operation state, the
+checkout's uncommitted files, role, and URL. This is the read-only orientation verb — it never mutates anything on
 disk. Agents call it to decide what to do next (sync, recover from a mid-op,
 inspect drift) without touching git plumbing themselves.
 
@@ -31,7 +31,14 @@ Run `rwv status --help` for the full clap surface.
 ## Output
 
 Default text output is a fixed-column table: one repo per row, with
-`path branch tip lock: <sha> [<relation>] [<mid-op>]`.
+`path branch tip lock: <sha> [<relation>] [<mid-op>] [edits: ...]`. The
+`[edits: ...]` marker counts the checkout's uncommitted files: `changed`
+(tracked files whose working copy differs from the version marked for the
+next commit), `marked for commit`, `unresolved` and `untracked`; ignored
+files are not counted, and a clean checkout shows no marker. `--json` carries
+the same counts as each repo's `edits`. Status reports plain dirt; `rwv
+doctor`'s `working-tree-drift` judges whether edits stand in the way of the
+lock.
 
 Where an `owned` or `fork` member of a checked-out feature holds commits beyond
 its pin (`pin` `ahead` or `unpinned`), a line below the table reads `rwv land

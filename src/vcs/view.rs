@@ -59,6 +59,10 @@ pub enum Unknown {
 pub struct Edit {
     pub path: String,
     pub kind: EditKind,
+    /// The version recorded for the next commit differs from the commit.
+    pub next_commit: bool,
+    /// The file differs from the version recorded for the next commit.
+    pub file: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

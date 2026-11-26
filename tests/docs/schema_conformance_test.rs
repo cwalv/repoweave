@@ -1158,6 +1158,12 @@ fn status_repos() -> Vec<RepoStatus> {
                 lock_pinned_by_name: sparse,
                 relation,
                 mid_op: MidOperation::all().nth(i),
+                edits: repoweave::status::EditCounts {
+                    changed: i,
+                    marked_for_commit: i + 1,
+                    unresolved: i % 2,
+                    untracked: 2 * i,
+                },
                 role: repoweave::manifest::Role::ALL[i % repoweave::manifest::Role::ALL.len()],
                 url: "https://github.com/acme/repo.git".to_owned(),
                 project: repoweave::manifest::ProjectName::new("proj").unwrap(),

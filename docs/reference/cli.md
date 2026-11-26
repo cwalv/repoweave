@@ -213,6 +213,7 @@ Show per-repo state for the CWD workspace: each repo's branch, tip and lock rela
 | lock SHA | SHA from `rwv.lock` (first 12 chars), `-` if no lock |
 | relation | `ok` / `ahead` / `behind` / `diverged` / `no-lock` / `unknown` / `missing` / `unreachable` |
 | mid-op | `mid-rebase` / `mid-merge` / `mid-cherry-pick` / `mid-revert` / `mid-bisect` when the repo is stopped in that operation; absent otherwise |
+| edits | `[edits: <n> changed, <n> marked for commit, <n> unresolved, <n> untracked]`, each part only when nonzero: the checkout's uncommitted files, ignored files not counted; absent for a clean checkout. `--json` carries the counts as `edits` on every repo. `rwv doctor`'s `working-tree-drift` judges whether such edits stand in the way of the lock |
 
 `--json` emits the envelope `{"$schema": "...", "repos": [...]}`. Each record includes `lock_pinned_by_name` (`true` when an older or hand-edited `rwv.lock` entry holds a tag or branch name rather than a 40-character hex commit SHA; `rwv lock` rewrites it to a commit SHA). See [JSON envelope convention](#--json-envelope-convention).
 

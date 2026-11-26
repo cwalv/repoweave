@@ -37,6 +37,7 @@ mod repair_target_changed_test;
 mod standalone_member_repair_test;
 mod state_hygiene_test;
 mod status_broken_clone_test;
+mod status_edits_test;
 mod status_mid_op_test;
 mod status_op_disclosure_test;
 mod status_operator_branches_test;

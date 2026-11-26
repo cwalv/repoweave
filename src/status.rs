@@ -237,6 +237,9 @@ pub struct RepoStatus {
     pub lock_pinned_by_name: bool,
     pub relation: LockRelation,
     pub mid_op: Option<MidOperation>,
+    /// The checkout's uncommitted files, counted; all zero for a clean
+    /// checkout or one not on disk. Ignored files are not counted.
+    pub edits: EditCounts,
     pub role: Role,
     pub url: String,
     pub project: ProjectName,
@@ -245,6 +248,58 @@ pub struct RepoStatus {
     /// `None` in the primary weave (no marker, hence no recorded parent).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<ParentInfo>,
+}
+
+/// A checkout's uncommitted files by what differs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct EditCounts {
+    /// Tracked files whose working copy differs from the version recorded for
+    /// the next commit.
+    pub changed: usize,
+    /// Files whose version recorded for the next commit differs from the
+    /// commit the checkout stands on.
+    pub marked_for_commit: usize,
+    /// Files left conflicted by a merge, rebase or the like.
+    pub unresolved: usize,
+    /// Files the VCS does not track and is not told to ignore.
+    pub untracked: usize,
+}
+
+impl EditCounts {
+    fn of(vcs: &dyn Vcs, repo_abs: &Path) -> Self {
+        let Ok(view) = crate::vcs::read_view(vcs, repo_abs) else {
+            return Self::default();
+        };
+        let mut counts = Self::default();
+        for edit in view.reported() {
+            match edit.kind {
+                crate::vcs::EditKind::Untracked => counts.untracked += 1,
+                crate::vcs::EditKind::Unresolved(_) => counts.unresolved += 1,
+                _ => {
+                    counts.changed += usize::from(edit.file);
+                    counts.marked_for_commit += usize::from(edit.next_commit);
+                }
+            }
+        }
+        counts
+    }
+
+    fn shown(&self) -> String {
+        let parts: Vec<String> = [
+            (self.changed, "changed"),
+            (self.marked_for_commit, "marked for commit"),
+            (self.unresolved, "unresolved"),
+            (self.untracked, "untracked"),
+        ]
+        .into_iter()
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, what)| format!("{n} {what}"))
+        .collect();
+        match parts.is_empty() {
+            true => String::new(),
+            false => format!("  [edits: {}]", parts.join(", ")),
+        }
+    }
 }
 
 /// Classify a repo's HEAD tip against its lock SHA into a [`LockRelation`].
@@ -455,6 +510,7 @@ pub fn run_status(
                     lock_pinned_by_name,
                     relation: LockRelation::Missing,
                     mid_op: None,
+                    edits: EditCounts::default(),
                     role: entry.role,
                     url: entry.url.to_string(),
                     project: pname.clone(),
@@ -516,6 +572,7 @@ pub fn run_status(
                     lock_pinned_by_name,
                     relation: LockRelation::Unreachable,
                     mid_op,
+                    edits: EditCounts::of(vcs.as_ref(), &repo_abs),
                     role: entry.role,
                     url: entry.url.to_string(),
                     project: pname.clone(),
@@ -675,6 +732,7 @@ pub fn run_status(
                     .is_some_and(|e| !e.version.is_commit_id()),
                 relation,
                 mid_op,
+                edits: EditCounts::of(vcs.as_ref(), &repo_abs),
                 role: entry.role,
                 url: entry.url.to_string(),
                 project: pname.clone(),
@@ -1056,13 +1114,14 @@ fn print_table(entries: &[RepoStatus]) {
         };
 
         outln!(
-            "{:<path_w$}  {:<branch_w$}  {:<tip_w$}  lock: {:<lock_w$}  [{}]{}{}",
+            "{:<path_w$}  {:<branch_w$}  {:<tip_w$}  lock: {:<lock_w$}  [{}]{}{}{}",
             entry.path,
             branch,
             tip,
             lock,
             entry.relation,
             mid,
+            entry.edits.shown(),
             by_name,
             path_w = path_w,
             branch_w = branch_w,
@@ -1096,6 +1155,7 @@ mod tests {
                 lock_pinned_by_name: false,
                 relation: LockRelation::Ok,
                 mid_op: None,
+                edits: EditCounts::default(),
                 role: Role::Owned,
                 url: "https://example.com/repo.git".into(),
                 project: ProjectName::new("demo").unwrap(),
@@ -1210,6 +1270,7 @@ mod tests {
                 lock_pinned_by_name: false,
                 relation: LockRelation::Ok,
                 mid_op: None,
+                edits: EditCounts::default(),
                 role: Role::Owned,
                 url: "https://example.com/repo.git".into(),
                 project: ProjectName::new("demo").unwrap(),
