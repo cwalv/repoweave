@@ -2490,7 +2490,6 @@ fn an_untracked_directory_where_an_edit_removed_a_file_is_held_by_the_backup() {
 #[cfg(unix)]
 #[test]
 fn a_carry_runs_no_post_checkout_hook() {
-    use std::os::unix::fs::PermissionsExt;
     let f = fixture();
     edited_against_a_move(&f);
     let hooks = common::git_in(
@@ -2499,8 +2498,7 @@ fn a_carry_runs_no_post_checkout_hook() {
     );
     std::fs::create_dir_all(&hooks).unwrap();
     let hook = Path::new(&hooks).join("post-checkout");
-    std::fs::write(&hook, "#!/bin/sh\necho hooked >> README.md\n").unwrap();
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::write_executable(&hook, "#!/bin/sh\necho hooked >> README.md\n");
 
     let out = common::cli::run(&MERGE, &f.ww);
 

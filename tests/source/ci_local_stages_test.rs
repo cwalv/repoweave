@@ -831,7 +831,7 @@ fn run_recording_git_config(
     cargo_exit: &str,
 ) -> (Vec<SeenGitConfig>, Output) {
     let stub = stub_bin_dir();
-    std::fs::write(stub.path().join("cargo"), STUB_CARGO_RECORDING_GIT_CONFIG).unwrap();
+    common::write_executable(&stub.path().join("cargo"), STUB_CARGO_RECORDING_GIT_CONFIG);
     let log_dir = common::tempdir().expect("tempdir");
     let log = log_dir.path().join("seen");
     let out = run_ci_local(
