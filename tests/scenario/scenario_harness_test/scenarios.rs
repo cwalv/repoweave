@@ -20398,14 +20398,15 @@ fn published_feature_p_with_moved_main() -> Vec<Step> {
     ]
 }
 
-/// A published feature landed under `linear` and retired: its branch is
-/// deleted, so the `rebased` backup of the rebase no republish can use goes
-/// with it.
+/// A published feature landed under `linear` and retired: its branches are
+/// deleted, the project's too since its published copy is no open head, so
+/// the retire ends 0 and the `rebased` backup of the rebase no republish can
+/// use goes with it.
 pub fn history_retired_published_seat_drops_its_rebased_backups() -> Scenario {
     let mut steps = published_feature_p_with_moved_main();
     steps.push(
         Step::rwv(&ww("p"), &["land", "--retire"])
-            .expect(Exit::Code(3))
+            .expect(Exit::Succeeds)
             .may_strand(&[Repo::App, Repo::Proj])
             .may_rewrite(&[Repo::App, Repo::Proj])
             .claim(Claim::NoBackup {
