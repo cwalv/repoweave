@@ -187,5 +187,17 @@ fn the_models_explorers_run_every_step_of_their_tables() {
         .into_iter()
         .filter(|o| o.explored())
         .collect();
-    assert_eq!(explored.len(), 8, "{explored:?}");
+    assert_eq!(explored.len(), 10, "{explored:?}");
+}
+
+#[test]
+fn the_linked_write_explorer_runs_every_step_of_the_create_and_remove_tables() {
+    let run = rwv_model::linked::steps_run();
+    for op in [Operation::CreateCheckout, Operation::RemoveCheckout] {
+        let table: BTreeSet<(Operation, &str)> =
+            tables::steps(op).iter().map(|s| (op, s.name)).collect();
+        let ran: BTreeSet<(Operation, &str)> =
+            run.iter().filter(|(o, _)| *o == op).copied().collect();
+        assert_eq!(ran, table, "{op:?}");
+    }
 }

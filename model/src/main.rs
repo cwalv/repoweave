@@ -8,7 +8,7 @@
 //! a usage error.
 
 use rwv_model::explore::{explore, Limits, Outcome};
-use rwv_model::{bracket, carry, seats};
+use rwv_model::{bracket, carry, linked, seats};
 
 const USAGE: &str = "usage:
   rwv-model carry [--concurrent] [--edits N] [--seat N] [--resets N] [--carries N]
@@ -19,6 +19,10 @@ const USAGE: &str = "usage:
   rwv-model bracket OPERATION [--concurrent] [--edits N] [--moves N] [--kills N] [--mut-finish-overwrites]
                   [--mut-no-group-rule] [--mut-recover-ignores-moved] [COMMON]
                   OPERATION: bring-up | advance | switch | set-aside | commit
+  rwv-model linked PLAN [--left nothing|other-op|unkeyed] [--concurrent] [--edits N] [--kills N]
+                  [--mut-unkeyed-recovered] [--mut-abort-resolves] [--mut-delete-despite-failure]
+                  [--mut-abort-skips-own] [--mut-create-after-drop] [COMMON]
+                  PLAN: align | prune | mixed | retire
   rwv-model seats [--ops N] [--no-compare] [--no-reread]
   rwv-model release | smoke
 COMMON: [--max-states N] [--traces N] [--expect KIND] [--sample N] [--each-init] [--unreduced] [--contracts]
@@ -45,11 +49,12 @@ impl Args {
 }
 
 fn expectation(kind: Option<&str>) -> Result<Option<&'static str>, String> {
-    const KINDS: [&str; 5] = [
+    const KINDS: [&str; 6] = [
         "LOSS",
         "PLANNED-UNTRUTHFUL",
         "RECOVERY-FAILS",
         "RACE",
+        "STALE-MARKER",
         "WRONG-WRITE",
     ];
     match kind {
@@ -118,6 +123,38 @@ fn bracket_cfg(a: &Args) -> Result<bracket::Cfg, String> {
     })
 }
 
+fn linked_cfg(a: &Args) -> Result<linked::Cfg, String> {
+    let plan =
+        a.0.get(1)
+            .and_then(|p| linked::Plan::parse(p))
+            .ok_or_else(|| "linked wants a plan".to_string())?;
+    let left = match a.value("--left") {
+        None | Some("nothing") => linked::Left::Nothing,
+        Some("other-op") => linked::Left::OtherOp,
+        Some("unkeyed") => linked::Left::Unkeyed,
+        Some(v) => {
+            return Err(format!(
+                "--left takes nothing, other-op or unkeyed, not {v}"
+            ))
+        }
+    };
+    let small = |f: &str, d: u64| a.num(f, d).map(|v| v.min(u8::MAX as u64) as u8);
+    Ok(linked::Cfg {
+        plan,
+        left,
+        concurrent: a.has("--concurrent"),
+        edits: small("--edits", 1)?,
+        kills: small("--kills", 1)?,
+        mutants: linked::Mutants {
+            unkeyed_recovered: a.has("--mut-unkeyed-recovered"),
+            abort_resolves: a.has("--mut-abort-resolves"),
+            delete_despite_failure: a.has("--mut-delete-despite-failure"),
+            abort_skips_own: a.has("--mut-abort-skips-own"),
+            create_after_drop: a.has("--mut-create-after-drop"),
+        },
+    })
+}
+
 fn explore_one(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String> {
     let limits = Limits {
         max_states: a.num("--max-states", 20_000_000)? as usize,
@@ -140,6 +177,11 @@ fn explore_one(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String
             let cfg = bracket_cfg(a)?;
             println!("bracket {cfg:?}");
             explore(&bracket::BracketModel::new(cfg), &limits)
+        }
+        Some("linked") => {
+            let cfg = linked_cfg(a)?;
+            println!("linked {cfg:?}");
+            explore(&linked::LinkedModel::new(cfg), &limits)
         }
         Some("seats") => {
             let cfg = seats::Cfg {
@@ -278,6 +320,21 @@ fn set(name: &str) -> Option<&'static [&'static str]> {
 }
 
 const RELEASE: &[&str] = &[
+    "linked align --left other-op --edits 15 --kills 15 --concurrent",
+    "linked align --left unkeyed --edits 15 --kills 15 --concurrent",
+    "linked prune --left other-op --edits 15 --kills 15 --concurrent",
+    "linked prune --left unkeyed --edits 15 --kills 15 --concurrent",
+    "linked mixed --left nothing --edits 15 --kills 15 --concurrent",
+    "linked mixed --left unkeyed --edits 15 --kills 15 --concurrent",
+    "linked retire --left nothing --edits 15 --kills 15 --concurrent",
+    "linked retire --left other-op --edits 15 --kills 15 --concurrent",
+    "linked prune --left unkeyed --kills 0 --edits 0 --mut-unkeyed-recovered --expect WRONG-WRITE",
+    "linked prune --kills 1 --edits 0 --mut-abort-resolves --expect WRONG-WRITE",
+    "linked retire --left other-op --kills 0 --edits 1 --concurrent --mut-delete-despite-failure --expect LOSS",
+    "linked prune --kills 1 --edits 0 --mut-abort-skips-own --expect STALE-MARKER",
+    "linked align --kills 1 --edits 0 --mut-create-after-drop --expect STALE-MARKER",
+    "linked mixed --left unkeyed --edits 2 --kills 2 --concurrent --check-reduction",
+    "linked retire --left other-op --edits 2 --kills 2 --concurrent --check-reduction",
     "seats --ops 8 --max-states 30000000",
     "seats --ops 4 --check-reduction",
     "seats --ops 4 --no-compare --check-reduction",

@@ -7,5 +7,6 @@ pub mod bracket;
 pub mod carry;
 pub mod content;
 pub mod explore;
+pub mod linked;
 pub mod seats;
 pub mod tables;
