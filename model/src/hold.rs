@@ -92,6 +92,9 @@ pub struct Mutants {
     pub git_before_handshake: bool,
     pub other_host_gone: bool,
     pub group_members_count: bool,
+    /// A writer's read of its own checkout under its own hold takes the
+    /// lock test, as a reader's does.
+    pub own_read_lock_test: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -351,6 +354,47 @@ fn reader_steps(s: &S, cfg: &Cfg) -> Vec<(S, String)> {
     out
 }
 
+/// What writer `k` reads of the checkout it holds.
+fn own_read(s: &S, cfg: &Cfg) -> Reading {
+    if cfg.mutants.own_read_lock_test {
+        return read(s, cfg);
+    }
+    if !s.marker {
+        return Reading::Clean;
+    }
+    match group_busy(s, cfg) {
+        true => Reading::BusyLeftRunning,
+        false => Reading::Interrupted,
+    }
+}
+
+fn own_misread(s: &S, r: Reading) -> Option<&'static str> {
+    match r {
+        Reading::BusyRwv | Reading::BusyUnreachable => {
+            Some("a writer reads its own hold as another's")
+        }
+        Reading::Interrupted if s.child == Child::RunningGit => {
+            Some("a writer reads interrupted while the git a killed call led still runs")
+        }
+        Reading::Clean if s.marker => Some("a writer reads no marker where one stands"),
+        _ => None,
+    }
+}
+
+/// Each writer holding the checkout reads it under its own hold.
+fn own_reads(s: &S, cfg: &Cfg) -> Vec<(S, String)> {
+    (0..cfg.writers as usize)
+        .filter(|k| matches!(s.writers[*k], Wpc::Held | Wpc::Checked))
+        .filter_map(|k| {
+            let r = own_read(s, cfg);
+            let why = own_misread(s, r)?;
+            let mut t = s.clone();
+            t.last = Last::WrongRead(why);
+            Some((t, format!("writer {k} reads {r:?} under its own hold")))
+        })
+        .collect()
+}
+
 fn writer_steps(s: &S, cfg: &Cfg) -> Vec<(S, String)> {
     let mut out = Vec::new();
     for k in 0..cfg.writers as usize {
@@ -472,6 +516,7 @@ impl Model for HoldModel {
         out.extend(hook_spawn(&base, &self.cfg));
         out.extend(reader_steps(&base, &self.cfg));
         out.extend(writer_steps(&base, &self.cfg));
+        out.extend(own_reads(&base, &self.cfg));
         for (t, _) in out.iter_mut() {
             if t.last == Last::Fine && t.child == Child::RunningGit && !t.group_named && !t.a_alive
             {
