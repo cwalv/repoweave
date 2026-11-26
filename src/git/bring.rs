@@ -2087,6 +2087,7 @@ mod tests {
         git(&home, &["init", "-q", "--initial-branch=main"]);
         git(&home, &["config", "user.name", "t"]);
         git(&home, &["config", "user.email", "t@t"]);
+        super::super::LineEndings::Verbatim.pin(&home);
         std::fs::write(home.join("a.txt"), "a1\n").unwrap();
         std::fs::write(home.join("b.txt"), "b1\n").unwrap();
         git(&home, &["add", "."]);
