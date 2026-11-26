@@ -446,6 +446,15 @@ fn conclude_step(
         let now = at.view()?;
         return Err(bracket.refuse(Why::Moved, now));
     };
+    if tip == state.start
+        && state.operation == Operation::Merge
+        && state.order == Some(MergeOrder::IncomingFirst)
+    {
+        let mut bracket = bracket;
+        let message = state.message.clone().unwrap_or_default();
+        let id = commit_standing(dir, &mut bracket, &state, message)?;
+        return done(at, bracket, before, &state, id);
+    }
     done(at, bracket, before, &state, tip)
 }
 
