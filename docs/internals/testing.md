@@ -407,12 +407,31 @@ Gates, scans, and summaries are tested like the code they guard:
 ## The gate and its tiers
 
 `scripts/ci-local.sh` with no argument is the full gate, and it is what CI,
-the release gate and the pre-push hook run. Two named tiers split it, and a third adds the kill matrix and the git floor:
+the release gate and the pre-push hook run. Its stages run lint-first: `fmt`,
+`clippy`, `model-build`, `doc`, `drift`, the two cross-target checks, then the
+suite stages, so a lint or drift red is reported before any suite pass. The
+stages that run the suite take a host-wide slot first (`RWV_GATE_SLOTS`, or the
+cores divided by `RUST_TEST_THREADS`; `off` runs unqueued; `RWV_GATE_SLOT_DIR`
+and `RWV_GATE_LANE` are the other knobs), a flock held by a helper process that
+dies with the gate. Waiters take a free slot by lane (landing, short, seat,
+sweep) and then by arrival; a waiter prints who holds the slots, and queued time
+is outside `RWV_GATE_TIMEOUT_SECS`. A host without `flock` runs unqueued and
+says so. Named tiers split the script:
 
+- `scripts/ci-local.sh --tier=inner` runs `fmt`, `clippy`, `model-build`, `doc`,
+  `drift` and `test-inner`, the suite without the binaries
+  `INNER_EXCLUDED_BINARIES` names (`scenario`, `kill_matrix`); a test pins that
+  each name is a real binary. Its last line names the tier.
+- `scripts/ci-local.sh --tier=fixup --reuses=<sha>` runs `fmt`, `clippy`,
+  `model-build`, `doc` and `drift` and no suite, for a commit that changes
+  only lint, formatting or comments (or is clippy's own `--fix` output) on a
+  parent that passed a seat tier. The reuse of that parent's suite result is
+  the caller's judgement; the line names the parent, and the landing tier's
+  whole-suite run is the backstop.
 - `scripts/ci-local.sh --tier=seat` runs the stages a change is most likely
-  to redden and the ones whose output it must commit — `check`, `test`,
-  `no-test-pause`, `clippy`, `model-build`, `doc`, `fmt`, `drift` — for
-  iterating on a change in its own checkout. `model-build` checks and lints
+  to redden and the ones whose output it must commit — `fmt`, `clippy`,
+  `model-build`, `doc`, `drift`, `test` and `no-test-pause` — for iterating on
+  a change in its own checkout. `model-build` checks and lints
   the model crate across all targets, its example binary included, which no
   test stage builds.
 - `scripts/ci-local.sh --tier=landing` runs exactly the default stages seat
