@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 const GITLINK: &str = "160000";
-const PLAN_SUBJECT: &str = "rwv carry plan";
+pub(super) const PLAN_SUBJECT: &str = "rwv carry plan";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Entry {

@@ -453,3 +453,24 @@ fn edits_kept_before_a_discard_read_back_through_show() {
     );
     assert_eq!(next, "staged\n");
 }
+
+/// A path that is a directory in one version and a file in the other is
+/// restored both ways: what goes is removed before what comes is written.
+///
+/// Writing the files before the removals in `write_files` reddens this
+/// test: the file meets the directory still standing.
+#[test]
+fn a_file_and_a_directory_trade_places_both_ways() {
+    let weave = Weave::new();
+    std::fs::create_dir_all(weave.alpha().join("d")).unwrap();
+    weave.write("d/x", "in a directory\n");
+    weave.git(&["add", "d/x"]);
+    weave.git(&["commit", "-qm", "d is a directory"]);
+    std::fs::remove_dir_all(weave.alpha().join("d")).unwrap();
+    weave.write("d", "a file now\n");
+    let kept = weave.backup_of_edits();
+    assert_eq!(weave.read("d/x"), "in a directory\n");
+    weave.git(&["reset", "-q", "--hard"]);
+    weave.restore(&[&kept]);
+    assert_eq!(weave.read("d"), "a file now\n");
+}

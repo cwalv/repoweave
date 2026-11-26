@@ -443,6 +443,39 @@ fn merged(dir: &Path, base: &CommitId, standing: &str, backup: &str) -> Result<M
     Ok((files, stages))
 }
 
+/// The paths a carry's plan (a third parent whose subject names it so; a
+/// restore's keep-first backup has its target there instead) wrote that the
+/// backup does not hold, by exact
+/// name; never one whose name folds, where the checkout folds case, to a path
+/// the backup holds, so a case-only rename does not lose the restored file.
+fn created_by_plan(
+    dir: &Path,
+    held: &whole_state::Held,
+    b: &State,
+) -> Result<BTreeSet<String>, VcsError> {
+    let Some(plan) = &held.plan else {
+        return Ok(BTreeSet::new());
+    };
+    let subject = GitVcs::run_trimmed(["log", "-1", "--format=%s", plan.as_str()], dir)?;
+    if subject != super::carry_plan::PLAN_SUBJECT {
+        return Ok(BTreeSet::new());
+    }
+    let written = tree_entries(dir, &format!("{}^{{tree}}:work", plan.as_str()))?;
+    let folds = GitVcs::run_trimmed(["config", "--bool", "core.ignorecase"], dir)
+        .is_ok_and(|v| v == "true");
+    let held_folded: BTreeSet<String> = b
+        .files
+        .keys()
+        .chain(b.recs.keys())
+        .map(|p| p.to_lowercase())
+        .collect();
+    Ok(written
+        .into_keys()
+        .filter(|p| !b.files.contains_key(p) && !b.recs.contains_key(p))
+        .filter(|p| !folds || !held_folded.contains(&p.to_lowercase()))
+        .collect())
+}
+
 /// What the restore leaves standing: what stands, with each chosen path's
 /// version replaced as `what` says.
 fn target(
@@ -458,6 +491,10 @@ fn target(
         BackupRestore::Whole => {
             for p in known_paths(b, base) {
                 put(&mut t.files, &p, b.files.get(&p));
+            }
+            for p in created_by_plan(dir, held, b)? {
+                t.files.remove(&p);
+                t.recs.remove(&p);
             }
             let every: BTreeSet<String> = b.recs.keys().chain(now.recs.keys()).cloned().collect();
             for p in every {
@@ -616,6 +653,20 @@ fn write_files(
     let write = classify(&paths, &uncompared, &now.files, &kf.files, &t.files, out);
     let (present, absent): (Vec<String>, Vec<String>) =
         write.into_iter().partition(|p| t.files.contains_key(p));
+    for p in absent {
+        match std::fs::remove_file(dir.join(&p)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(bracket_failed(bracket, vec![p], format!("{e:#}"))),
+        }
+        let mut parent = Path::new(&p).parent();
+        while let Some(at) = parent.filter(|a| !a.as_os_str().is_empty()) {
+            if std::fs::remove_dir(dir.join(at)).is_err() {
+                break;
+            }
+            parent = at.parent();
+        }
+    }
     if !present.is_empty() {
         let scratch = Scratch::take(&dir)?;
         let index = scratch.path("restore-files");
@@ -641,13 +692,6 @@ fn write_files(
             if let Err(said) = ran(&done) {
                 return Err(bracket_failed(bracket, present.clone(), said));
             }
-        }
-    }
-    for p in absent {
-        match std::fs::remove_file(dir.join(&p)) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(bracket_failed(bracket, vec![p], format!("{e:#}"))),
         }
     }
     Ok(())
@@ -1335,5 +1379,69 @@ mod tests {
             matches!(&refused, VcsError::Refused { refusal, .. } if matches!(refusal.why, Why::HeldBy(_))),
             "{refused:?}"
         );
+    }
+
+    /// A whole restore of a carry's backup removes what the carry's plan
+    /// wrote that the backup does not hold.
+    ///
+    /// Making `created_by_plan` name nothing reddens this test.
+    #[test]
+    fn a_whole_restore_removes_what_a_carrys_plan_created() {
+        let d = crate::tempdir().unwrap();
+        let p = d.path();
+        git(p, &["init", "-q", "-b", "main"]);
+        git(p, &["config", "user.email", "t@t"]);
+        git(p, &["config", "user.name", "t"]);
+        std::fs::write(p.join("a"), "a\n").unwrap();
+        git(p, &["add", "a"]);
+        git(p, &["commit", "-qm", "base"]);
+        let base = CommitId::parse(&git(p, &["rev-parse", "HEAD"])).unwrap();
+        std::fs::write(p.join("a"), "edited\n").unwrap();
+        let before = whole_state::snapshot(p, &[]).unwrap();
+        std::fs::write(p.join("new"), "the branch added it\n").unwrap();
+        git(p, &["add", "new"]);
+        let carried = git(p, &["write-tree"]);
+        let plan_tree = {
+            let listing = format!("040000 tree {carried}\twork\n");
+            let out = super::super::git_command_in_test()
+                .args(["mktree"])
+                .current_dir(p)
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .and_then(|mut c| {
+                    use std::io::Write;
+                    c.stdin.take().unwrap().write_all(listing.as_bytes())?;
+                    c.wait_with_output()
+                })
+                .unwrap();
+            String::from_utf8_lossy(&out.stdout).trim().to_owned()
+        };
+        let plan = CommitId::parse(&git(
+            p,
+            &[
+                "commit-tree",
+                &plan_tree,
+                "-m",
+                super::super::carry_plan::PLAN_SUBJECT,
+            ],
+        ))
+        .unwrap();
+        let (k, _) = whole_state::keep_whole_state(
+            p,
+            &BackupSource::Branch(RawRefName::new("main")),
+            None,
+            Some(&base),
+            &before,
+            Some(&plan),
+        )
+        .unwrap();
+        let checkout = GitVcs.open(p).unwrap();
+        checkout
+            .restore_backup(&checkout.view().unwrap(), &k.name, BackupRestore::Whole)
+            .unwrap();
+        assert!(!p.join("new").exists());
+        assert_eq!(git(p, &["ls-files", "new"]), "");
+        assert_eq!(std::fs::read_to_string(p.join("a")).unwrap(), "edited\n");
     }
 }
