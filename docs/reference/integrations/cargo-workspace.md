@@ -14,7 +14,7 @@ etc.) are user policy and are never written or stripped by `rwv`.
 | Auto-detects | repos with `Cargo.toml` (plus active repos configured under `members`) |
 | Manages | `Cargo.toml` and optional `.cargo/config.toml` (hybrid merge — see below) |
 | Generates | `Cargo.lock`, written by Cargo ([commit policy](./index.md#committed-files-and-committability)) |
-| Install hook | `cargo fetch`, or `cargo generate-lockfile` when no lock records a resolve yet |
+| Install hook | `cargo fetch`, onto a lock seeded from the members' own `Cargo.lock` files when none records a resolve yet; `cargo generate-lockfile` only when no member has one |
 
 ## Configuration
 
@@ -332,7 +332,7 @@ A Cargo workspace weave produces three distinct lock/manifest artifacts with sep
 | Artifact | Produced by | Pins | Committable |
 |---|---|---|---|
 | `Cargo.toml` (managed) | Authoring verbs (`rwv member add`, `rwv member remove`, `rwv update --remote`, `rwv member set-role`, `doctor --fix`) | Workspace shape — which repos are members | Yes |
-| `Cargo.lock` | Install hook (`cargo generate-lockfile` for the first resolve, `cargo fetch` after) | External crate versions from crates.io | Operator's choice ([details](./index.md#committed-files-and-committability)) |
+| `Cargo.lock` | Install hook (`cargo fetch`, seeded from the members' locks for the first resolve) | External crate versions from crates.io | Operator's choice ([details](./index.md#committed-files-and-committability)) |
 | `rwv.lock` | `rwv lock` | Internal repo revisions (git SHAs) | Yes |
 
 `Cargo.lock` answers "which version of `serde`?" ([commit policy](./index.md#committed-files-and-committability)); `rwv.lock` answers "which commit of `github/chatly/protocol`?". They operate at different layers — external ecosystem vs. internal repo graph — and neither subsumes the other.
@@ -345,7 +345,15 @@ it, is the same for every integration: see [Hook points](./index.md#hook-points)
 - **`cargo fetch`** when the `Cargo.lock` Cargo reads at the weave root
   already records a resolve: it keeps every version the lock pins and adds
   only what current membership requires.
-- **`cargo generate-lockfile`** when no lock records a resolve yet.
+- **A seeded `cargo fetch`** when no lock records a resolve yet — a fresh
+  clone, or a lock `rwv materialize --regenerate-drifted` discarded. `rwv`
+  first writes a lock holding every registry and git package the members'
+  own `Cargo.lock` files pin, so cargo resolves from the versions the members
+  build against and adds only what the weave needs besides; the weave builds
+  what each member's own CI builds.
+- **`cargo generate-lockfile`** only when no member has a `Cargo.lock` either.
+  An explicit update — `cargo update` at the weave root — is the step that
+  moves versions forward.
 - **Accepted generation** — after a run whose write reached
   `projects/<project>/Cargo.lock`, `rwv` records a digest of the lock and of
   the inputs it was generated from (`rwv.toml`, `rwv.lock`) in

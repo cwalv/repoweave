@@ -12,7 +12,7 @@ For the conceptual frame, see the [workspace lens](../../explanation/lenses/work
 | [`pnpm-workspaces`](./pnpm-workspaces.md) | no | member repos with `package.json` | `pnpm-workspace.yaml` (hybrid), `pnpm-lock.yaml` | `pnpm install` |
 | [`go-work`](./go-work.md) | yes | member repos with `go.mod` | `go.work` (hybrid); surfaces `go.work.sum` | — |
 | [`uv-workspace`](./uv-workspace.md) | yes | member repos with `pyproject.toml` | `pyproject.toml` (hybrid), `uv.lock` | `uv sync` |
-| [`cargo-workspace`](./cargo-workspace.md) | yes | member repos with `Cargo.toml` | `Cargo.toml` (hybrid), `Cargo.lock` | `cargo fetch` (`cargo generate-lockfile` when no lock exists yet) |
+| [`cargo-workspace`](./cargo-workspace.md) | yes | member repos with `Cargo.toml` | `Cargo.toml` (hybrid), `Cargo.lock` | `cargo fetch` (seeded from the members' locks when no lock exists yet) |
 | [`gita`](./gita.md) | no (opt-in) | all active member repos | `gita/repos.csv`, `gita/groups.csv` | — |
 | [`vscode-workspace`](./vscode-workspace.md) | yes | — (every project) | `{project}.code-workspace` (hybrid) | — |
 | [`static-files`](./static-files.md) | no | n/a (configured explicitly) | surfaces declared files at the weave root | — |

@@ -198,8 +198,10 @@ fully rwv-owned derived state with no user author (§"Lockfiles are fully owned"
 [lock-as-derived](./lock-as-derived.md)); committing one does not transfer the pen, so a clone
 regenerating it is a refresh of derived state, not re-authoring of committed content. (A refresh
 is not a re-resolve: an existing `Cargo.lock` is materialized with `cargo fetch`, which honors
-the versions it already records. `cargo generate-lockfile`, which rebuilds a lock with the latest
-compatible version of every package, runs only where no lock exists.) The clone-time no-clobber guarantee is
+the versions it already records. Where no lock exists, `rwv` seeds one from the members' own
+`Cargo.lock` files and fetches onto it, so the first resolve keeps the versions the members pin;
+`cargo generate-lockfile`, which picks the latest compatible version of every package, runs only
+where no member has a lock either.) The clone-time no-clobber guarantee is
 exactly the authoring-path guarantee: managed regions, rwv-computed generated artifacts (a
 `.code-workspace`, gita CSVs — written only by an authoring verb), and static-files entries
 (surfaced, never written) all survive a clone byte-for-byte.

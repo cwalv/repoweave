@@ -304,3 +304,47 @@ fn the_wrapper_key_is_not_fitted_into_a_config_holding_the_operators_keys() {
     let doctor = rwv(&ws, &path, &["doctor"]);
     assert!(!doctor.contains(".cargo/config.toml"), "{doctor}");
 }
+
+/// With no weave lock to keep, the resolve starts from the members' own locks:
+/// rwv seeds the weave's `Cargo.lock` with every registry package they pin and
+/// asks cargo to fetch onto it, never to resolve afresh.
+#[test]
+fn a_missing_weave_lock_is_seeded_from_the_members_locks() {
+    let tmp = common::tempdir().unwrap();
+    let url = crate_remote(tmp.path());
+    let ws = weave(tmp.path(), &url);
+    let bin = tmp.path().join("bin");
+    let path = common::cargo_stand_in_path(&bin);
+    let log = tmp.path().join("cargo.log");
+    common::write_executable(
+        &bin.join("cargo"),
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$1\" >> '{}'\ncase \"$1\" in\n  \
+             generate-lockfile|fetch|update)\n    [ -s Cargo.lock ] || printf 'version = 4\\n' > \
+             Cargo.lock ;;\nesac\nexit 0\n",
+            log.display()
+        ),
+    );
+    std::fs::write(
+        ws.join("github/acme/lib/Cargo.lock"),
+        "version = 4\n\n[[package]]\nname = \"lib\"\nversion = \"0.1.0\"\ndependencies = [\n \
+         \"serde\",\n]\n\n[[package]]\nname = \"serde\"\nversion = \"1.0.1\"\n\
+         source = \"registry+https://github.com/rust-lang/crates.io-index\"\n\
+         checksum = \"0000000000000000000000000000000000000000000000000000000000000000\"\n",
+    )
+    .unwrap();
+
+    let report = rwv(&ws, &path, &["doctor", "--fix"]);
+
+    let lock = std::fs::read_to_string(ws.join("projects/app/Cargo.lock")).unwrap();
+    assert!(
+        lock.contains("name = \"serde\"\nversion = \"1.0.1\""),
+        "{report}\n{lock}"
+    );
+    assert!(!lock.contains("name = \"lib\""), "{lock}");
+    let ran = std::fs::read_to_string(&log).unwrap();
+    assert!(
+        ran.contains("fetch") && !ran.contains("generate-lockfile"),
+        "{ran}"
+    );
+}

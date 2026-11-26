@@ -364,6 +364,37 @@ impl CargoWorkspace {
             .collect()
     }
 
+    /// A lock holding every registry and git package the members' own
+    /// `Cargo.lock` files pin, so cargo's resolve starts from the versions the
+    /// members build against rather than from the newest: `None` when no
+    /// member has a lock.
+    ///
+    /// Each dependency is spelled `name version (source)`, which stays
+    /// unambiguous when two members pin different versions of one crate.
+    fn seed_from_member_locks(manifest_text: &str, workspace_root: &Path) -> Option<String> {
+        let doc = manifest_text.parse::<toml_edit::DocumentMut>().ok()?;
+        let members = toml_array_strings(&doc, &["workspace", "members"])?;
+        let mut locks = BTreeSet::new();
+        for member in members.iter().filter(|m| !m.contains(['*', '?', '['])) {
+            let mut dir = workspace_root.join(crate::path_spelling::native_relative(member));
+            while dir.starts_with(workspace_root) && dir != workspace_root {
+                let lock = dir.join("Cargo.lock");
+                if lock.is_file() {
+                    locks.insert(lock);
+                    break;
+                }
+                if !dir.pop() {
+                    break;
+                }
+            }
+        }
+        let texts: Vec<String> = locks
+            .iter()
+            .filter_map(|lock| std::fs::read_to_string(lock).ok())
+            .collect();
+        merged_lock(&texts)
+    }
+
     /// Whether `lock_path` holds a dependency resolve that must survive.
     ///
     /// Unreadable or unparseable takes the same arm as absent: there is no
@@ -913,6 +944,11 @@ impl Integration for CargoWorkspace {
         // that file whose resolve would otherwise be discarded.
         let surfaced = ctx.workspace_root().join("Cargo.lock");
         let subcommand = if Self::lock_records_a_resolve(&surfaced) {
+            "fetch"
+        } else if let Some(seed) = Self::seed_from_member_locks(&managed_text, ctx.workspace_root())
+        {
+            std::fs::write(&lock_path, seed)
+                .with_context(|| format!("seeding {}", lock_path.display()))?;
             "fetch"
         } else {
             "generate-lockfile"
@@ -3478,9 +3514,120 @@ fn version_satisfies(requirement: &str, version: &str) -> bool {
 // Unit tests
 // ===========================================================================
 
+/// The union of the registry and git packages `locks` pin, as one lock: path
+/// packages are each member's own and left for cargo to resolve.
+fn merged_lock(locks: &[String]) -> Option<String> {
+    type Id = (String, String, String);
+    let mut version = 0i64;
+    let mut packages: BTreeMap<Id, toml_edit::Table> = BTreeMap::new();
+    for text in locks {
+        let Ok(doc) = text.parse::<toml_edit::DocumentMut>() else {
+            continue;
+        };
+        version = version.max(doc.get("version").and_then(|v| v.as_integer()).unwrap_or(1));
+        let Some(listed) = doc.get("package").and_then(|p| p.as_array_of_tables()) else {
+            continue;
+        };
+        let id_of = |t: &toml_edit::Table| -> Option<Id> {
+            Some((
+                t.get("name")?.as_str()?.to_owned(),
+                t.get("version")?.as_str()?.to_owned(),
+                t.get("source")?.as_str()?.to_owned(),
+            ))
+        };
+        let ids: Vec<Id> = listed.iter().filter_map(id_of).collect();
+        let full = |dep: &str| -> Option<String> {
+            let mut words = dep.split(' ');
+            let name = words.next()?;
+            let pinned = words.next();
+            let mut found = ids
+                .iter()
+                .filter(|(n, v, _)| n == name && pinned.is_none_or(|p| p == v));
+            let (n, v, src) = found.next()?;
+            found.next().is_none().then(|| format!("{n} {v} ({src})"))
+        };
+        for table in listed.iter() {
+            let Some(id) = id_of(table) else {
+                continue;
+            };
+            let mut table = table.clone();
+            if let Some(deps) = table.get_mut("dependencies").and_then(|d| d.as_array_mut()) {
+                let spelled: Option<Vec<String>> = deps
+                    .iter()
+                    .map(|d| d.as_str().and_then(|dep| full(dep)))
+                    .collect();
+                let Some(spelled) = spelled else {
+                    continue;
+                };
+                *deps = spelled.into_iter().collect();
+            }
+            packages.entry(id).or_insert(table);
+        }
+    }
+    if packages.is_empty() {
+        return None;
+    }
+    let mut out = toml_edit::DocumentMut::new();
+    out.insert("version", toml_edit::value(version.max(3)));
+    let mut array = toml_edit::ArrayOfTables::new();
+    for (position, mut table) in packages.into_values().enumerate() {
+        table.set_position(position + 1);
+        array.push(table);
+    }
+    out.insert("package", toml_edit::Item::ArrayOfTables(array));
+    Some(out.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn merged_lock_keeps_every_pinned_registry_version_and_spells_each_dependency_whole() {
+        let reg = "registry+https://github.com/rust-lang/crates.io-index";
+        let a = format!(
+            "version = 3\n\n[[package]]\nname = \"a\"\nversion = \"0.1.0\"\n\
+             dependencies = [\"foo\"]\n\n[[package]]\nname = \"foo\"\nversion = \"1.0.0\"\n\
+             source = \"{reg}\"\ndependencies = [\"bar\"]\n\n[[package]]\nname = \"bar\"\n\
+             version = \"0.2.0\"\nsource = \"{reg}\"\n"
+        );
+        let b = format!(
+            "version = 4\n\n[[package]]\nname = \"foo\"\nversion = \"1.1.0\"\n\
+             source = \"{reg}\"\n\n[[package]]\nname = \"bar\"\nversion = \"0.2.0\"\n\
+             source = \"{reg}\"\n"
+        );
+
+        let merged = merged_lock(&[a, b]).unwrap();
+
+        let doc: toml_edit::DocumentMut = merged.parse().unwrap();
+        assert_eq!(doc["version"].as_integer(), Some(4));
+        let ids: Vec<(String, String)> = doc["package"]
+            .as_array_of_tables()
+            .unwrap()
+            .iter()
+            .map(|t| {
+                (
+                    t["name"].as_str().unwrap().to_owned(),
+                    t["version"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            ids,
+            [("bar", "0.2.0"), ("foo", "1.0.0"), ("foo", "1.1.0")]
+                .map(|(n, v)| (n.to_owned(), v.to_owned()))
+        );
+        assert!(
+            merged.contains(&format!("\"bar 0.2.0 ({reg})\"")),
+            "{merged}"
+        );
+    }
+
+    #[test]
+    fn no_member_lock_seeds_nothing() {
+        assert_eq!(merged_lock(&[]), None);
+        assert_eq!(merged_lock(&["version = 4\n".to_owned()]), None);
+    }
 
     #[test]
     fn detects_simple_workspace_header() {
