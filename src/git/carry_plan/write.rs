@@ -1174,6 +1174,7 @@ fn test_pause_per_file() -> Vec<String> {
 
 /// Set for the test-only smudge filter the binary becomes when C5 is armed
 /// to pause at a file: the file counting the files written.
+#[cfg(feature = "test-pause")]
 pub(crate) const TEST_PAUSE_FILTER_COUNTER: &str = "RWV_TEST_CARRY_FILE_COUNTER";
 
 /// The binary run as C5's test-only smudge filter: passes the content
