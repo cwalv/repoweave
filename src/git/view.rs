@@ -333,7 +333,15 @@ fn recorded_stop(at: &Layout, on: &On) -> Result<Option<Stopped>, VcsError> {
             branch.as_str().to_owned(),
             at.as_str().to_owned(),
         ),
-        RecordBody::SetAside { .. } => return Ok(None),
+        RecordBody::SetAside { stands_on, .. } => match stop {
+            super::checkout_record::StoredHold::SetBack { branch } => (
+                StoppedKind::Carry,
+                "carry",
+                branch.as_str().to_owned(),
+                stands_on.as_str().to_owned(),
+            ),
+            _ => return Ok(None),
+        },
     };
     if !matches!(on, On::Detached { at } if at.as_str() == stands) {
         return Ok(None);

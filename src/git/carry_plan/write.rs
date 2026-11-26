@@ -798,7 +798,7 @@ fn keep_backup(checkout: &Path, planned: &super::Planned) -> Result<Option<Strin
         Some(BackupMark::Carry),
         Some(&plan.from),
         &planned.whole,
-        Some(&plan.id),
+        crate::git::whole_state::Beside::Plan(&plan.id),
     )?;
     for object in [
         &kept.commit,
@@ -1255,7 +1255,7 @@ fn finish_backup(checkout: &Path, plan: &Plan) -> Result<String, VcsError> {
         Some(BackupMark::Carry),
         files_at.as_ref(),
         &now,
-        None,
+        crate::git::whole_state::Beside::Nothing,
     )?;
     Ok(backup.name.as_str().to_owned())
 }

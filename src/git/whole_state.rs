@@ -311,6 +311,52 @@ pub(super) fn commit(
 
 /// Keep `snapshot` as a backup of `source` marked `mark`, its files standing
 /// on `files_at`, `beside` what it keeps beside them.
+/// The backup of `source` marked `mark` that already holds exactly
+/// `snapshot` over `files_at`, beside no plan: what a run cut short before
+/// its marker kept, which the run again reuses.
+pub(super) fn already_kept(
+    checkout: &Path,
+    source: &BackupSource,
+    mark: BackupMark,
+    files_at: &CommitId,
+    snapshot: &Snapshot,
+) -> Result<Option<(Backup, CommitId)>, VcsError> {
+    let component = match source {
+        BackupSource::Branch(b) => b.as_str().to_owned(),
+        BackupSource::DetachedHead => "HEAD".to_owned(),
+    };
+    let prefix = format!("{}/{component}/", super::RwvRef::Backup.namespace());
+    let listed = GitVcs::run_trimmed(
+        [
+            "for-each-ref",
+            "--format=%(refname) %(objectname)",
+            prefix.as_str(),
+        ],
+        checkout,
+    )?;
+    for line in listed.lines() {
+        let Some((refname, tip)) = line.split_once(' ') else {
+            continue;
+        };
+        let name = &refname[super::RwvRef::Backup.namespace().len() + 1..];
+        if super::backup::mark_of_name(&crate::vcs::BackupName::new(name)) != Some(mark) {
+            continue;
+        }
+        let tip = commit_id(checkout, tip)?;
+        let held = read(checkout, &tip)?;
+        let same = held.files_at.as_ref() == Some(files_at)
+            && held.plan.is_none()
+            && held.working == snapshot.working
+            && held.next_commit == snapshot.next_commit
+            && held.stages == snapshot.stages
+            && held.intent_to_add == snapshot.intent_to_add;
+        if same {
+            return Ok(Some((GitVcs::backup_named(name, tip.clone()), tip)));
+        }
+    }
+    Ok(None)
+}
+
 pub(super) fn keep_whole_state(
     checkout: &Path,
     source: &BackupSource,
