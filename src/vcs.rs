@@ -78,7 +78,22 @@ pub fn bring_now(
         i.key.is_none() && (i.operation == Operation::BringUp || Some(i.operation) == own_kind)
     });
     if keyless {
-        checkout.recover(&seen, RecoverHow::Resolve)?;
+        let keeps_what_stands = matches!(
+            to,
+            BringTo::BranchTip {
+                edits: EditsPolicy::Carry | EditsPolicy::SetAside
+            }
+        );
+        match checkout.recover(&seen, RecoverHow::Resolve) {
+            Err(VcsError::Refused { refusal, .. })
+                if keeps_what_stands && refusal.why == Why::Moved =>
+            {
+                checkout.recover(&checkout.view()?, RecoverHow::Abandon)?;
+            }
+            other => {
+                other?;
+            }
+        }
         seen = checkout.view()?;
     }
     if let Some(operation) = seen.stopped.as_ref().and_then(|s| s.kind.mid_operation()) {
