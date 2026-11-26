@@ -19,6 +19,7 @@ mod flat_address_encoding_test;
 mod init_test;
 mod interior_projects_segment_is_addressable_test;
 mod invocation_relative_paths_test;
+mod linked_checkout_kill_test;
 mod manifest_named_member_scan_test;
 mod manifest_test;
 mod member_and_workweave_surface_test;

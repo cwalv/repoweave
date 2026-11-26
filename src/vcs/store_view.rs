@@ -25,6 +25,17 @@ pub struct StoreView {
     /// spells it with in full.
     pub others: BTreeMap<String, OtherRef>,
     pub roles: RemoteRoles,
+    /// Creates and removes of linked checkouts whose marker stands.
+    pub linked_writes: Vec<LinkedWrite>,
+}
+
+/// A create or remove of the linked checkout at `dir` that a live call holds
+/// (`busy`) or a kill interrupted (`interrupted`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkedWrite {
+    pub dir: PathBuf,
+    pub interrupted: Option<super::Interrupted>,
+    pub busy: Option<super::Busy>,
 }
 
 /// Remotes the store was told to use for a role, each one the store has.

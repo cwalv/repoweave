@@ -102,6 +102,7 @@ fn create_worktree_in_workweave(
         recurse_submodules,
         start.id().as_str(),
         crate::workweave::BranchPolicy::Restore,
+        None,
     )
     .with_context(|| {
         format!(
@@ -1394,7 +1395,7 @@ pub fn run_remove(
     if let Some(plan) = plan {
         let checkout = ctx.active_path().join(repo_path.as_path());
         let deleted = plan.removes_anything();
-        plan.perform(vcs.as_ref(), &repo_path)?;
+        plan.perform(vcs.as_ref(), &repo_path, None)?;
         if deleted {
             eprintln!("Deleted '{}'", checkout.display());
         }

@@ -92,9 +92,9 @@ ones from other machines included).
    a drop judged before its branch existed must lose its compare-and-swap and
    judge again;
 3. applies the drop rule in the same commit (below);
-4. writes the commit through `Vcs::write_commit`, with no working tree, and
-   moves the local branch with `Vcs::advance_records`, a compare-and-swap on
-   the tip read in step 1.
+4. writes the commit through `ProjectStore::write_records`, with no working
+   tree, and moves the local branch with `ProjectStore::advance_records`, a
+   compare-and-swap on the tip read in step 1.
 
 A lost compare-and-swap (`RecordsAdvance::Lost`) repeats from step 1, so
 `decide` runs again against what the winner wrote. `WRITE_ATTEMPTS` bounds the
@@ -139,7 +139,7 @@ the machine, and an entry changed here for a colleague's branch is sent by a
 push of that branch. A conflicted or unreadable entry is never sent, so the
 remote keeps its value, and a conflict stays on the machine whose merge met it.
 
-`Vcs::publish_records` pushes the commit as a fast-forward leased to the tip it
+`ProjectStore::publish_records` pushes the commit as a fast-forward leased to the tip it
 was built on and answers `RecordsPublish`:
 
 | Answer | Effect |
@@ -154,9 +154,10 @@ verb creates it remotely.
 ## The seam
 
 Core never names the branch or a ref. It reads and writes through
-`Vcs::records_branch` (the name, for `BranchName::parse`), `records_tip`
-(`RecordsSite::Local` or `Remote`), `files_at`, `write_commit`,
-`advance_records` and `publish_records`. The git spelling is in
+the project repo's `ProjectStore` (`Vcs::project_store`):
+`records_branch` (the name, for `BranchName::parse`), `records_tip`
+(`RecordsSite::Local` or `Remote`), `write_records`, `advance_records` and
+`publish_records`, with the store's `History::files` for an entry's text. The git spelling is in
 `src/git/records.rs`: the local ref is `refs/heads/rwv-records`, a remote's is
 its remote-tracking ref, and the compare-and-swap is `update-ref` with the old
 value. A backend with no branches would keep the same entries in whatever
@@ -171,4 +172,4 @@ no-working-tree commit, and the fast-forward-only publish.
   (`src/test_pause.rs`, compiled only under the `test-pause` feature) let a
   race between a publish and a writer be driven from outside the process.
 - Nothing outside `src/records.rs` and `src/git/records.rs` spells the records
-  branch's name; core reaches it through `Vcs::records_branch`.
+  branch's name; core reaches it through `ProjectStore::records_branch`.

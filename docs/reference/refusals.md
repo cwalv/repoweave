@@ -71,6 +71,7 @@ included, on [Doctor findings](./doctor-findings.md):
 - [`history-disagreement`](./doctor-findings.md#history-disagreement)
 - [`alignment`](./doctor-findings.md#alignment)
 - [`missing-lock-merge-driver`](./doctor-findings.md#missing-lock-merge-driver)
+- [`interrupted-checkout-write`](./doctor-findings.md#interrupted-checkout-write)
 
 The others follow.
 

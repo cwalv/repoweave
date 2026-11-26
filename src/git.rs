@@ -7,15 +7,13 @@ use crate::vcs::{
     AbsentRemote, Action, Annotation, Arg, AttachedRef, BackupMark, BackupName, BackupSource,
     BackupWitness, BranchChange, CommitId, ConflictOp, ContentIdentity, Copied,
     DerivedContentPolicy, DerivedContentResolution, DiffBeyond, DiscardOutcome, FileChange,
-    HeadAttachment, Holds, InTheWay, LocalRefName, LockDriverPart, LockDriverSetup, MemberBirth,
-    MidOperation, On, PathStanding, PinOutcome, PruningFetch, RawRefName, RawRevisionId,
-    RecordedSubmodule, RecordsAdvance, RecordsPublish, RecordsSite, RefMerge, RefOrigin,
-    RefRestoreOutcome, RefSavepoint, RefreshScope, RefreshWrite, RegistrationPrune,
-    RemoteBranchCopies, RemoteBranchMove, RemoteDefaultBranch, RemoteHandle, RemoteNameTaken,
-    RemoteRef, Replayed, ResolvedRevisionId, Spelling, StoppedKind, SubmoduleBirth,
-    SubmoduleCheckout, SubmoduleFollow, ToolReadiness, TrackedFile, TrackedFileKind,
-    UnconfirmedRemote, Upstream, UrlRemote, Vcs, VcsAction, VcsError, VerifiedRestoreOutcome,
-    WorkspacePopulation,
+    HeadAttachment, Holds, InTheWay, LocalRefName, LockDriverPart, MemberBirth, MidOperation, On,
+    PathStanding, PinOutcome, PruningFetch, RawRefName, RawRevisionId, RecordedSubmodule, RefMerge,
+    RefOrigin, RefRestoreOutcome, RefSavepoint, RefreshScope, RefreshWrite, RemoteBranchCopies,
+    RemoteBranchMove, RemoteDefaultBranch, RemoteHandle, RemoteNameTaken, RemoteRef, Replayed,
+    ResolvedRevisionId, Spelling, StoppedKind, SubmoduleBirth, SubmoduleCheckout, SubmoduleFollow,
+    ToolReadiness, TrackedFile, TrackedFileKind, UnconfirmedRemote, Upstream, UrlRemote, Vcs,
+    VcsAction, VcsError, VerifiedRestoreOutcome, WorkspacePopulation,
 };
 use crate::vcs::{Attribution, CheckoutRestorePlan, Integrates, OwnStep, RefRestorePlan};
 use crate::vcs::{Checkout, Identity, Registration, SavepointDrop, Store};
@@ -39,8 +37,10 @@ mod handle;
 mod history;
 mod integrate;
 pub(crate) use integrate::INTEGRATION_FILE;
+mod linked;
 mod merge;
 mod pick;
+mod project;
 mod records;
 mod replay;
 mod restore;
@@ -2637,6 +2637,10 @@ impl Vcs for GitVcs {
         handle::open_store(at)
     }
 
+    fn project_store(&self) -> Option<&dyn crate::vcs::ProjectStore> {
+        Some(self)
+    }
+
     fn init_repo(&self, dest: &Path) -> Result<(), VcsError> {
         std::fs::create_dir_all(dest).map_err(|e| {
             VcsError::io(format!("failed to create directory {}", dest.display()), e)
@@ -2745,18 +2749,6 @@ impl Vcs for GitVcs {
         })
     }
 
-    fn record_project_url_remote(
-        &self,
-        repo: &Path,
-        remote: &RemoteHandle,
-    ) -> Result<(), VcsError> {
-        Self::run(
-            ["config", "--local", PROJECT_URL_REMOTE_KEY, remote.name()],
-            repo,
-        )?;
-        Ok(())
-    }
-
     fn upstream_tip(&self, on: &AttachedRef) -> Result<Option<ResolvedRevisionId>, VcsError> {
         self.verify_attachment(on)?;
         let args = ["rev-parse", "--verify", "--quiet", "@{upstream}^{commit}"];
@@ -2778,15 +2770,6 @@ impl Vcs for GitVcs {
             commit_id_printed(printed.trim(), &args, on.repo())?,
             Some("upstream".to_owned()),
         )))
-    }
-
-    fn remove_worktree(&self, repo: &Path, worktree_path: &Path) -> Result<(), VcsError> {
-        let worktree = GitArg::from_path(worktree_path, "worktree path")?;
-        Self::run_awaiting_peers(
-            Argv::from(["worktree", "remove", "--force"]).path(&worktree),
-            repo,
-        )?;
-        Ok(())
     }
 
     fn ignored_file_names(&self, repo: &Path) -> Result<Vec<String>, VcsError> {
@@ -3261,71 +3244,6 @@ impl Vcs for GitVcs {
         }
     }
 
-    fn lock_driver_setup(&self, repo: &Path) -> Result<LockDriverSetup, VcsError> {
-        handle::open(repo)?;
-        let born = Self::run_or_absent(
-            ["rev-parse", "--verify", "-q", "HEAD^{commit}"],
-            repo,
-            Absent::Revision,
-        )?
-        .is_some();
-        let mut args = Argv::from(["check-attr", "-z"]);
-        if born {
-            args = args.text("--source").text("HEAD");
-        }
-        let fields = nul_terminated_fields(&Self::run(
-            args.text("merge")
-                .text("--")
-                .text(crate::manifest::LockFile::FILE_NAME),
-            repo,
-        )?);
-        Ok(LockDriverSetup {
-            declaration: match fields.get(2).map(String::as_str) {
-                Some(RWV_MERGE_DRIVER_NAME) => LockDriverPart::Current,
-                Some(name) if SUPERSEDED_LOCK_DRIVERS.contains(&name) => LockDriverPart::Superseded,
-                _ => LockDriverPart::Absent,
-            },
-            definition: lock_driver_config_part(repo)?,
-        })
-    }
-
-    fn lock_driver_declaration_file(&self) -> &'static str {
-        ATTRIBUTES_FILE
-    }
-
-    fn declare_lock_driver_in(&self, text: Option<&str>) -> Option<String> {
-        declare_lock_driver_in(text)
-    }
-
-    fn define_lock_driver(&self, repo: &Path) -> Result<(), VcsError> {
-        Self::run(
-            [
-                "config",
-                RWV_MERGE_DRIVER_CONFIG_KEY,
-                RWV_MERGE_DRIVER_COMMAND,
-            ],
-            repo,
-        )?;
-        Self::run(
-            [
-                "config",
-                RWV_MERGE_DRIVER_NAME_KEY,
-                RWV_MERGE_DRIVER_NAME_DESC,
-            ],
-            repo,
-        )?;
-        for key in SUPERSEDED_DRIVER_KEYS {
-            if config_value(repo, Some("--local"), key)?.is_some() {
-                Self::run(["config", "--local", "--unset-all", key], repo)?;
-            }
-        }
-        Ok(())
-    }
-
-    fn merging_commits(&self, repo: &Path) -> Option<(CommitId, CommitId)> {
-        merging_heads(repo)
-    }
-
     fn advance_if_fast_forward(
         &self,
         repo: &Path,
@@ -3700,125 +3618,6 @@ impl Vcs for GitVcs {
         (!same_location(&recorded, checkout)).then_some(recorded)
     }
 
-    fn record_checkout_moved(&self, checkout: &Path) -> Result<(), VcsError> {
-        Self::run_awaiting_peers(["worktree", "repair"], checkout)?;
-        Ok(())
-    }
-
-    fn prune_stale_checkout_registration(
-        &self,
-        repo: &Path,
-        worktree: &Path,
-    ) -> Result<RegistrationPrune, VcsError> {
-        let Some(record) = Self::worktree_records(repo)?
-            .into_iter()
-            .find(|record| same_location(&record.path, worktree))
-        else {
-            return Ok(RegistrationPrune::NotRegistered);
-        };
-        if record.locked {
-            return Ok(RegistrationPrune::Locked);
-        }
-        if record.path.symlink_metadata().is_ok() || worktree.symlink_metadata().is_ok() {
-            return Ok(RegistrationPrune::DirectoryPresent);
-        }
-        let registered = GitArg::from_path(&record.path, "worktree path")?;
-        Self::run_awaiting_peers(Argv::from(["worktree", "remove"]).path(&registered), repo)?;
-        Ok(RegistrationPrune::Pruned)
-    }
-
-    fn release_registration_hold(&self, repo: &Path, worktree: &Path) -> Result<(), VcsError> {
-        let Some(record) = Self::worktree_records(repo)?
-            .into_iter()
-            .find(|record| same_location(&record.path, worktree))
-        else {
-            return Ok(());
-        };
-        if record.locked {
-            let registered = GitArg::from_path(&record.path, "worktree path")?;
-            Self::run_awaiting_peers(Argv::from(["worktree", "unlock"]).path(&registered), repo)?;
-        }
-        Ok(())
-    }
-
-    fn reattach_registered_worktree(
-        &self,
-        store: &Path,
-        checkout: &Path,
-    ) -> Result<bool, VcsError> {
-        let Some(registration) = Self::registration_dir(store, checkout)? else {
-            return Ok(false);
-        };
-        let link = store_path_in(checkout);
-        std::fs::write(&link, format!("gitdir: {}\n", registration.display()))
-            .map_err(|e| VcsError::io(format!("failed to write {}", link.display()), e))?;
-        let checkout_arg = GitArg::from_path(checkout, "worktree path")?;
-        Self::run(
-            Argv::from(["worktree", "repair"]).path(&checkout_arg),
-            &Self::work_dir_for_store(store),
-        )?;
-        Ok(true)
-    }
-
-    fn register_worktree_in_place(
-        &self,
-        store: &Path,
-        checkout: &Path,
-        branch: &RawRefName,
-        create_at: Option<&ResolvedRevisionId>,
-    ) -> Result<(), VcsError> {
-        let store = Self::work_dir_for_store(store);
-        let io = |ctx: String| move |source| VcsError::io(ctx, source);
-        let (Some(parent), Some(leaf)) = (checkout.parent(), checkout.file_name()) else {
-            return Err(io(format!("{} names no directory", checkout.display()))(
-                std::io::Error::from(std::io::ErrorKind::InvalidInput),
-            ));
-        };
-        // `git worktree add` will not register a directory that already holds
-        // files, so the registration is made on an empty sibling under the
-        // same leaf name and its link moved into `checkout`.
-        let staging = parent.join(format!(".{}.rwv-relink", leaf.to_string_lossy()));
-        let staged = staging.join(leaf);
-        std::fs::create_dir(&staging).map_err(io(format!(
-            "failed to create {} to register {}",
-            staging.display(),
-            checkout.display()
-        )))?;
-        let staged_arg = GitArg::from_path(&staged, "worktree path")?;
-        let add = Argv::from(["worktree", "add", "--no-checkout"]);
-        let add = match create_at {
-            Some(at) => add
-                .text("-b")
-                .text(branch.as_str())
-                .path(&staged_arg)
-                .text(at.id().as_str()),
-            None => add.path(&staged_arg).text(branch.as_str()),
-        };
-        if let Err(e) = Self::add_awaiting_peers(add, &store, &staged) {
-            let _ = std::fs::remove_dir_all(&staging);
-            return Err(e);
-        }
-        let link = store_path_in(checkout);
-        if std::fs::symlink_metadata(&link).is_ok() {
-            std::fs::remove_file(&link)
-                .map_err(io(format!("failed to remove {}", link.display())))?;
-        }
-        std::fs::rename(store_path_in(&staged), &link).map_err(io(format!(
-            "failed to move the new link into {}",
-            link.display()
-        )))?;
-        std::fs::remove_dir(&staged)
-            .and_then(|()| std::fs::remove_dir(&staging))
-            .map_err(io(format!("failed to remove {}", staging.display())))?;
-        let checkout_arg = GitArg::from_path(checkout, "worktree path")?;
-        Self::run(
-            Argv::from(["worktree", "repair"]).path(&checkout_arg),
-            &store,
-        )?;
-        Self::run(["reset", "--quiet"], checkout)?;
-        Ok(())
-    }
-
     fn holds_only_its_own(
         &self,
         repo: &Path,
@@ -3831,46 +3630,6 @@ impl Vcs for GitVcs {
 
     fn show_kept(&self, checkout: &Path, base: &CommitId, kept: &[&BackupName]) -> String {
         Self::show_kept_command(checkout, base, kept)
-    }
-
-    fn records_branch(&self) -> &'static str {
-        records::RECORDS_BRANCH
-    }
-
-    fn records_tip(
-        &self,
-        repo: &Path,
-        site: RecordsSite<'_>,
-    ) -> Result<Option<CommitId>, VcsError> {
-        Self::records_tip_at(&Self::work_dir_for_store(repo), site)
-    }
-
-    fn advance_records(
-        &self,
-        repo: &Path,
-        expected: Option<&CommitId>,
-        to: &CommitId,
-    ) -> Result<RecordsAdvance, VcsError> {
-        Self::advance_records_ref(&Self::work_dir_for_store(repo), expected, to)
-    }
-
-    fn publish_records(
-        &self,
-        repo: &Path,
-        remote: &RemoteHandle,
-        commit: &CommitId,
-    ) -> Result<RecordsPublish, VcsError> {
-        Self::publish_records_commit(&Self::work_dir_for_store(repo), remote, commit)
-    }
-
-    fn write_commit(
-        &self,
-        repo: &Path,
-        parents: &[CommitId],
-        changes: &[FileChange],
-        message: &str,
-    ) -> Result<CommitId, VcsError> {
-        Self::write_tree_commit(&Self::work_dir_for_store(repo), parents, changes, message)
     }
 
     fn rebase_stopped_commit_detail(&self, repo: &Path) -> String {
@@ -3899,16 +3658,6 @@ impl Vcs for GitVcs {
                 None => crate::vcs::BackupSource::DetachedHead,
             },
         })
-    }
-
-    fn materialize_worktree_on_ref(
-        &self,
-        store: &Path,
-        dest: &Path,
-        name: &RawRefName,
-        start_point: &ResolvedRevisionId,
-    ) -> Result<RefOrigin, VcsError> {
-        self.add_worktree(store, dest, name, start_point, WorktreeFiles::Written)
     }
 
     fn clone_attached_at(
@@ -3998,7 +3747,7 @@ impl Vcs for GitVcs {
     }
 
     fn attach_head_to(&self, repo: &Path, name: &LocalRefName) -> Result<(), VcsError> {
-        // Classify before acting, the way `materialize_worktree_on_ref`
+        // Classify before acting, the way `add_worktree`
         // does. Omitting `-b` does NOT make git refuse an absent branch —
         // measured, all three on git 2.43:
         //
@@ -4042,15 +3791,6 @@ impl Vcs for GitVcs {
         }
         Self::run(["checkout", "--no-guess", name.as_str(), "--"], repo)?;
         Ok(())
-    }
-
-    fn materialize_worktree_detached(
-        &self,
-        store: &Path,
-        dest: &Path,
-        at: &ResolvedRevisionId,
-    ) -> Result<(), VcsError> {
-        self.add_detached_worktree(store, dest, at, WorktreeFiles::Written)
     }
 
     fn remote_default_branch(
@@ -4232,36 +3972,6 @@ impl Vcs for GitVcs {
             }
         }
         Ok(any.then_some(sides))
-    }
-
-    fn record_conflict(
-        &self,
-        checkout: &Path,
-        path: &str,
-        sides: &crate::vcs::ConflictSides,
-    ) -> Result<(), VcsError> {
-        let mode = Self::run(["ls-files", "-s", "--", path], checkout)?
-            .split_whitespace()
-            .next()
-            .map_or_else(|| "100644".to_owned(), str::to_owned);
-        let path_arg = format!("--path={path}");
-        let mut info = format!("0 {}\t{path}\n", "0".repeat(40));
-        let [yours_stage, incoming_stage] = yours_and_incoming_stages(self, checkout)?;
-        for (stage, text) in [
-            ("1", &sides.base),
-            (yours_stage, &sides.yours),
-            (incoming_stage, &sides.incoming),
-        ] {
-            let Some(text) = text else { continue };
-            let blob = Self::run_with_stdin(
-                ["hash-object", "-w", path_arg.as_str(), "--stdin"],
-                checkout,
-                text.as_bytes(),
-            )?;
-            info.push_str(&format!("{mode} {} {stage}\t{path}\n", blob.trim()));
-        }
-        Self::run_with_stdin(["update-index", "--index-info"], checkout, info.as_bytes())?;
-        Ok(())
     }
 
     fn conflict_picks(
@@ -5342,7 +5052,7 @@ impl GitVcs {
 
 /// Whether `worktree add` writes the checkout's files.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum WorktreeFiles {
+pub(super) enum WorktreeFiles {
     Written,
     Unwritten,
 }
@@ -5621,13 +5331,14 @@ fn executable_bit_matches(_meta: &std::fs::Metadata, _executable: bool) -> bool 
 }
 
 impl GitVcs {
-    fn add_worktree(
+    pub(super) fn add_worktree(
         &self,
         store: &Path,
         dest: &Path,
         name: &RawRefName,
         start_point: &ResolvedRevisionId,
         files: WorktreeFiles,
+        run: &mut dyn FnMut(&Argv, &Path) -> Result<String, VcsError>,
     ) -> Result<RefOrigin, VcsError> {
         let store = Self::work_dir_for_store(store);
         let dest_arg = GitArg::from_path(dest, "worktree path")?;
@@ -5656,8 +5367,14 @@ impl GitVcs {
             // ADOPT. The branch is checked out as it stands, never deleted
             // and made again: deleting a ref takes a `DestroyProof`, and a
             // name match is not one.
-            Self::add_awaiting_peers(Argv::from(add).path(&dest_arg).text(branch), &store, dest)
-                .map_err(classify)?;
+            let argv = Argv::from(add).path(&dest_arg).text(branch);
+            Self::awaiting_peer_registration(
+                &store,
+                Some(dest),
+                UNWRITTEN_REGISTRATION_WAIT,
+                || run(&argv, &store),
+            )
+            .map_err(classify)?;
             return Ok(RefOrigin::Adopted);
         }
         // AUTHOR. If this fails after git has already written the ref (a
@@ -5679,18 +5396,19 @@ impl GitVcs {
                     .path(&dest_arg)
                     .text(start)
             };
-            Self::run(argv, &store)
+            run(&argv, &store)
         })
         .map_err(classify)?;
         Ok(RefOrigin::Authored)
     }
 
-    fn add_detached_worktree(
+    pub(super) fn add_detached_worktree(
         &self,
         store: &Path,
         dest: &Path,
         at: &ResolvedRevisionId,
         files: WorktreeFiles,
+        run: &mut dyn FnMut(&Argv, &Path) -> Result<String, VcsError>,
     ) -> Result<(), VcsError> {
         let store = Self::work_dir_for_store(store);
         let dest_arg = GitArg::from_path(dest, "worktree path")?;
@@ -5701,8 +5419,8 @@ impl GitVcs {
             WorktreeFiles::Unwritten => &["worktree", "add", "--detach", "--no-checkout"],
         };
         Self::awaiting_peer_registration(&store, Some(dest), UNWRITTEN_REGISTRATION_WAIT, || {
-            Self::run(
-                Argv::from(add).path(&dest_arg).text(at.id().as_str()),
+            run(
+                &Argv::from(add).path(&dest_arg).text(at.id().as_str()),
                 &store,
             )
         })
@@ -5931,32 +5649,6 @@ impl GitVcs {
 }
 
 impl WorkspacePopulation for GitVcs {
-    fn materialize_unpopulated_worktree_on_ref(
-        &self,
-        store: &Path,
-        dest: &Path,
-        name: &RawRefName,
-        start_point: &ResolvedRevisionId,
-    ) -> Result<RefOrigin, VcsError> {
-        let ref_origin =
-            self.add_worktree(store, dest, name, start_point, WorktreeFiles::Unwritten)?;
-        // `--no-checkout` leaves no index; reading the tree into one is what
-        // makes the workspace record its revision before any file exists.
-        Self::run(["read-tree", "HEAD"], dest)?;
-        Ok(ref_origin)
-    }
-
-    fn materialize_unpopulated_worktree_detached(
-        &self,
-        store: &Path,
-        dest: &Path,
-        at: &ResolvedRevisionId,
-    ) -> Result<(), VcsError> {
-        self.add_detached_worktree(store, dest, at, WorktreeFiles::Unwritten)?;
-        Self::run(["read-tree", "HEAD"], dest)?;
-        Ok(())
-    }
-
     fn tracked_files(&self, workspace: &Path) -> Result<Vec<TrackedFile>, VcsError> {
         Self::describe(workspace, &Self::index_entries(workspace)?)
     }
@@ -6573,14 +6265,109 @@ mod branch_model_tests {
     // -----------------------------------------------------------------------
 
     #[test]
-    fn create_worktree_on_authors_the_ref_and_says_so() {
+    fn a_create_whose_git_fails_after_writing_leaves_its_marker_naming_the_failure() {
+        let store = repo();
+        crate::write_executable(
+            &store.path().join(".git/hooks/post-checkout"),
+            "#!/bin/sh\necho the hook said no >&2\nexit 1\n",
+        );
+        let start = GitVcs.head_revision(store.path()).unwrap();
+        let (_dest_home, dest) = worktree_dest();
+
+        let failed = crate::vcs::create_on(
+            &GitVcs,
+            &found(store.path(), "p--ww", &start),
+            &dest,
+            crate::vcs::CheckoutFiles::Written,
+            None,
+        )
+        .unwrap_err();
+
+        assert!(
+            matches!(&failed, VcsError::HookRejected { stderr, .. } if stderr.contains("the hook said no")),
+            "{failed:?}"
+        );
+        let writes = GitVcs.store_view(store.path()).unwrap().linked_writes;
+        assert_eq!(writes.len(), 1, "{writes:?}");
+        let stopped = writes[0].interrupted.as_ref().expect("interrupted");
+        assert_eq!(stopped.operation, crate::vcs::Operation::CreateCheckout);
+        let said = &stopped
+            .failed
+            .as_ref()
+            .expect("the failure is recorded")
+            .vcs_said;
+        assert!(said.contains("the hook said no"), "{said}");
+        assert!(dest.join("f").exists());
+
+        std::fs::remove_file(store.path().join(".git/hooks/post-checkout")).unwrap();
+        let recovered = (&GitVcs as &dyn Vcs)
+            .linked_in(store.path(), |linked| {
+                linked.recover(&dest, crate::vcs::RecoverHow::Resolve)
+            })
+            .unwrap();
+        assert!(
+            matches!(
+                recovered,
+                crate::vcs::LinkedRecovered::Finished { kept: None }
+            ),
+            "{recovered:?}"
+        );
+        assert!(GitVcs
+            .store_view(store.path())
+            .unwrap()
+            .linked_writes
+            .is_empty());
+    }
+
+    #[test]
+    fn a_create_whose_git_fails_before_writing_withdraws_its_marker() {
+        let store = repo();
+        let start = GitVcs.head_revision(store.path()).unwrap();
+        let (_dest_home, dest) = worktree_dest();
+        git(
+            store.path(),
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "p--ww",
+                dest.to_str().unwrap(),
+            ],
+        );
+        let (_other_home, other) = worktree_dest();
+
+        crate::vcs::create_on(
+            &GitVcs,
+            &found(store.path(), "p--ww", &start),
+            &other,
+            crate::vcs::CheckoutFiles::Written,
+            None,
+        )
+        .unwrap_err();
+
+        assert!(GitVcs
+            .store_view(store.path())
+            .unwrap()
+            .linked_writes
+            .is_empty());
+        assert!(!other.exists());
+    }
+
+    #[test]
+    fn create_checkout_authors_the_ref_and_says_so() {
         let store = repo();
         let start = GitVcs.head_revision(store.path()).unwrap();
         let (_dest_home, dest) = worktree_dest();
 
-        let origin = GitVcs
-            .create_worktree_on(&found(store.path(), "p--ww", &start), &dest)
-            .unwrap();
+        let origin = crate::vcs::create_on(
+            &GitVcs,
+            &found(store.path(), "p--ww", &start),
+            &dest,
+            crate::vcs::CheckoutFiles::Written,
+            None,
+        )
+        .unwrap();
 
         assert_eq!(origin, RefOrigin::Authored);
         // Which ref is this checkout on?
@@ -6591,7 +6378,7 @@ mod branch_model_tests {
     }
 
     #[test]
-    fn create_worktree_on_adopts_a_pre_existing_ref_without_destroying_it() {
+    fn create_checkout_adopts_a_pre_existing_ref_without_destroying_it() {
         // The shipped retry force-deleted the branch and re-created it,
         // which destroyed a ref on nothing but a name match. A DESTROY
         // needs a proof; this path has none, so it must adopt.
@@ -6603,9 +6390,14 @@ mod branch_model_tests {
         git(store.path(), &["checkout", "main"]);
 
         let (_dest_home, dest) = worktree_dest();
-        let origin = GitVcs
-            .create_worktree_on(&found(store.path(), "p--ww", &start), &dest)
-            .unwrap();
+        let origin = crate::vcs::create_on(
+            &GitVcs,
+            &found(store.path(), "p--ww", &start),
+            &dest,
+            crate::vcs::CheckoutFiles::Written,
+            None,
+        )
+        .unwrap();
 
         assert_eq!(origin, RefOrigin::Adopted);
         assert_eq!(
@@ -6620,7 +6412,7 @@ mod branch_model_tests {
     }
 
     #[test]
-    fn create_worktree_on_adopts_the_branch_when_a_tag_shares_its_name() {
+    fn create_checkout_adopts_the_branch_when_a_tag_shares_its_name() {
         let store = repo();
         let start = GitVcs.head_revision(store.path()).unwrap();
         git(store.path(), &["branch", "p--ww"]);
@@ -6630,9 +6422,14 @@ mod branch_model_tests {
         git(store.path(), &["tag", "p--ww", start.id().as_str()]);
 
         let (_dest_home, dest) = worktree_dest();
-        GitVcs
-            .create_worktree_on(&found(store.path(), "p--ww", &start), &dest)
-            .unwrap();
+        crate::vcs::create_on(
+            &GitVcs,
+            &found(store.path(), "p--ww", &start),
+            &dest,
+            crate::vcs::CheckoutFiles::Written,
+            None,
+        )
+        .unwrap();
 
         assert_eq!(
             GitVcs.head_attachment(&dest).unwrap().to_string(),
@@ -6667,9 +6464,14 @@ mod branch_model_tests {
         let (_dest_home, dest) = worktree_dest();
         plant_silent_refusing_hook(store.path());
 
-        let err = GitVcs
-            .create_worktree_on(&found(store.path(), "p--ww", &start), &dest)
-            .expect_err("the hook refused, so the add failed");
+        let err = crate::vcs::create_on(
+            &GitVcs,
+            &found(store.path(), "p--ww", &start),
+            &dest,
+            crate::vcs::CheckoutFiles::Written,
+            None,
+        )
+        .expect_err("the hook refused, so the add failed");
 
         let VcsError::HookRejected { stderr, .. } = &err else {
             panic!("a refusing hook must classify as HookRejected, got: {err:?}");
@@ -6691,18 +6493,28 @@ mod branch_model_tests {
         let start = GitVcs.head_revision(store.path()).unwrap();
         let (_dest_home, dest) = worktree_dest();
 
-        GitVcs
-            .create_worktree_on(&found(store.path(), "p--ww", &start), &dest)
-            .expect("first add succeeds and registers dest");
+        crate::vcs::create_on(
+            &GitVcs,
+            &found(store.path(), "p--ww", &start),
+            &dest,
+            crate::vcs::CheckoutFiles::Written,
+            None,
+        )
+        .expect("first add succeeds and registers dest");
 
-        let err = GitVcs
-            .create_worktree_on(&found(store.path(), "p--ww2", &start), &dest)
-            .expect_err("the destination is taken, so the second add failed");
+        let err = crate::vcs::create_on(
+            &GitVcs,
+            &found(store.path(), "p--ww2", &start),
+            &dest,
+            crate::vcs::CheckoutFiles::Written,
+            None,
+        )
+        .expect_err("the destination is taken, so the second add failed");
 
         assert!(
-            matches!(err, VcsError::Failed { ran: true, .. }),
-            "no hook ran; a registration this call did not create must not read \
-             as a rejection, got: {err:?}"
+            matches!(err, VcsError::Refused { ref refusal, .. } if refusal.why == crate::vcs::Why::Moved),
+            "a checkout stands at the path, so the create refuses before any git \
+             runs, and nothing reads as a hook's rejection, got: {err:?}"
         );
     }
 
@@ -6718,16 +6530,21 @@ mod branch_model_tests {
         std::fs::create_dir_all(&dest).unwrap();
         std::fs::write(dest.join("occupant"), "in the way").unwrap();
 
-        let err = GitVcs
-            .create_worktree_on(&found(store.path(), "p--ww", &start), &dest)
-            .expect_err("the destination is occupied, so the add failed");
+        let err = crate::vcs::create_on(
+            &GitVcs,
+            &found(store.path(), "p--ww", &start),
+            &dest,
+            crate::vcs::CheckoutFiles::Written,
+            None,
+        )
+        .expect_err("the destination is occupied, so the add failed");
 
         assert!(
             err.to_string().contains("hook"),
             "fixture must put the word in the error text, or it proves nothing: {err}"
         );
         assert!(
-            matches!(err, VcsError::Failed { ran: true, .. }),
+            matches!(err, VcsError::Refused { ref refusal, .. } if refusal.why == crate::vcs::Why::Moved),
             "an occupied destination is not a hook rejection however the path is \
              spelled, got: {err:?}"
         );
@@ -7069,12 +6886,17 @@ mod branch_model_tests {
         std::fs::create_dir_all(&dest).unwrap();
         std::fs::write(dest.join("in-the-way"), "x").unwrap();
 
-        let err = GitVcs
-            .create_worktree_on(&found(store.path(), "p--ww", &start), &dest)
-            .unwrap_err();
+        let err = crate::vcs::create_on(
+            &GitVcs,
+            &found(store.path(), "p--ww", &start),
+            &dest,
+            crate::vcs::CheckoutFiles::Written,
+            None,
+        )
+        .unwrap_err();
         assert!(
-            format!("{err}").contains("already exists"),
-            "the real failure is surfaced, not swallowed: {err}"
+            matches!(err, VcsError::Refused { ref refusal, .. } if refusal.why == crate::vcs::Why::Moved),
+            "an occupied destination refuses before git runs: {err}"
         );
         assert!(
             dest.join("in-the-way").exists(),
@@ -7950,16 +7772,28 @@ mod population_tests {
     /// A workspace of `repo` with nothing written, on a branch of its own.
     fn unpopulated(repo: &Path, name: &str) -> PathBuf {
         let dest = repo.with_file_name(name);
-        population()
-            .create_unpopulated_worktree_on(&found(repo, name), &dest)
-            .unwrap();
+        crate::vcs::create_on(
+            &GitVcs,
+            &found(repo, name),
+            &dest,
+            crate::vcs::CheckoutFiles::Unwritten,
+            None,
+        )
+        .unwrap();
         dest
     }
 
     /// A workspace of `repo` git checked out itself.
     fn checked_out(repo: &Path, name: &str) -> PathBuf {
         let dest = repo.with_file_name(name);
-        GIT.create_worktree_on(&found(repo, name), &dest).unwrap();
+        crate::vcs::create_on(
+            &GIT,
+            &found(repo, name),
+            &dest,
+            crate::vcs::CheckoutFiles::Written,
+            None,
+        )
+        .unwrap();
         dest
     }
 
@@ -8028,9 +7862,14 @@ mod population_tests {
         let repo = repo.as_path();
         let dest = repo.with_file_name("w");
 
-        let born = population()
-            .create_unpopulated_worktree_on(&found(repo, "p--w"), &dest)
-            .unwrap();
+        let born = crate::vcs::create_on(
+            &GitVcs,
+            &found(repo, "p--w"),
+            &dest,
+            crate::vcs::CheckoutFiles::Unwritten,
+            None,
+        )
+        .unwrap();
 
         assert_eq!(born, RefOrigin::Authored);
         let on_disk: Vec<_> = std::fs::read_dir(&dest)
@@ -8056,9 +7895,14 @@ mod population_tests {
         std::fs::write(repo.join("a.txt"), "moved\n").unwrap();
         git(repo, &["commit", "-q", "-am", "moved"]);
 
-        let born = population()
-            .create_unpopulated_worktree_on(&found(repo, "p--w"), &repo.with_file_name("w"))
-            .unwrap();
+        let born = crate::vcs::create_on(
+            &GitVcs,
+            &found(repo, "p--w"),
+            &repo.with_file_name("w"),
+            crate::vcs::CheckoutFiles::Unwritten,
+            None,
+        )
+        .unwrap();
 
         assert_eq!(born, RefOrigin::Adopted);
         assert_eq!(git(repo, &["rev-parse", "p--w"]), before);
@@ -8748,7 +8592,7 @@ mod peer_registration_tests {
         let fx = Fixture::new();
         let finishing = fx.leave_peer_unwritten(LATER);
 
-        let removed = GitVcs.remove_worktree(&fx.store, &fx.path("other"));
+        let removed = crate::workweave::remove_linked(&GitVcs, &fx.store, &fx.path("other"), None);
         finishing.join().unwrap();
 
         removed.expect("the peer finished within the wait");
@@ -8826,8 +8670,13 @@ mod peer_registration_tests {
         let finishing = fx.leave_peer_unwritten(LATER);
 
         let dest = fx.path("new");
-        let origin =
-            GitVcs.materialize_worktree_on_ref(&fx.store, &dest, &RawRefName::new("p--w"), &start);
+        let origin = crate::vcs::create_on(
+            &GitVcs,
+            &crate::vcs::FoundBranch::named(fx.store.clone(), "p--w", start.clone()),
+            &dest,
+            crate::vcs::CheckoutFiles::Written,
+            None,
+        );
         finishing.join().unwrap();
 
         assert_eq!(origin.unwrap(), RefOrigin::Authored);
@@ -8883,8 +8732,13 @@ mod peer_registration_tests {
         let finishing = fx.leave_peer_unwritten(LATER);
 
         let dest = fx.path("new");
-        let origin =
-            GitVcs.materialize_worktree_on_ref(&fx.store, &dest, &RawRefName::new("p--w"), &start);
+        let origin = crate::vcs::create_on(
+            &GitVcs,
+            &crate::vcs::FoundBranch::named(fx.store.clone(), "p--w", start.clone()),
+            &dest,
+            crate::vcs::CheckoutFiles::Written,
+            None,
+        );
         finishing.join().unwrap();
 
         assert_eq!(origin.unwrap(), RefOrigin::Adopted);
@@ -9169,9 +9023,12 @@ mod remote_role_tests {
             "two remotes and none recorded is a choice nobody made"
         );
 
-        GitVcs
-            .record_project_url_remote(repo.path(), &handle(repo.path(), "second"))
-            .unwrap();
+        crate::vcs::ProjectStore::record_url_remote(
+            &GitVcs,
+            &GitVcs.open_store(repo.path()).unwrap(),
+            &handle(repo.path(), "second"),
+        )
+        .unwrap();
         let recorded = GitVcs::store_view(repo.path())
             .map(|view| view.project_url_remote())
             .unwrap();
@@ -9458,6 +9315,7 @@ mod wording_tests {
 
     use super::records::{pushed_ref, PushedRef, RECORDS_BRANCH};
     use super::*;
+    use crate::vcs::RecordsPublish;
     use std::time::Duration;
 
     fn git(dir: &Path, args: &[&str]) -> String {

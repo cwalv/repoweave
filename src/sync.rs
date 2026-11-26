@@ -2162,7 +2162,7 @@ pub(crate) fn prune_dropped_repo(
 ) -> anyhow::Result<()> {
     let removal = plan_checkout_removal(vcs, ctx, repo_path, RemovalCause::DroppedFromLock, None)?;
     let store = removal.linked_into();
-    removal.perform(vcs, repo_path)?;
+    removal.perform(vcs, repo_path, Some(ctx.active_path()))?;
     if let Some(store) = store {
         let op = crate::op_state::read_owner(ctx.active_path())
             .ok()
@@ -2325,12 +2325,42 @@ impl CheckoutRemoval {
         }
     }
 
-    pub(crate) fn perform(self, vcs: &dyn Vcs, repo_path: &RepoPath) -> anyhow::Result<()> {
+    /// Remove it, as a step of the op `journal_in` holds or leases to,
+    /// where one is in progress there.
+    pub(crate) fn perform(
+        self,
+        vcs: &dyn Vcs,
+        repo_path: &RepoPath,
+        journal_in: Option<&Path>,
+    ) -> anyhow::Result<()> {
         match self.0 {
             Removal::Absent => {}
             Removal::RegisteredWorktree { checkout, releaser } => {
-                crate::workweave::release_checkout(vcs, &checkout, repo_path.as_str(), releaser)
-                    .with_context(|| format!("removing the checkout of {repo_path} failed"))?;
+                let step = match journal_in {
+                    Some(workspace) => crate::op_state::journal_linked(
+                        workspace,
+                        op_state::LinkedWrite {
+                            repo: RepoKey::Member(repo_path.clone()),
+                            store: checkout.store().to_path_buf(),
+                            dir: checkout.path().to_path_buf(),
+                            kind: op_state::LinkedKind::Remove,
+                            done: false,
+                        },
+                    )?,
+                    None => None,
+                };
+                crate::workweave::require_saved(vcs, checkout.path(), step.as_ref())?;
+                crate::workweave::release_checkout(
+                    vcs,
+                    &checkout,
+                    repo_path.as_str(),
+                    releaser,
+                    step.as_ref(),
+                )
+                .with_context(|| format!("removing the checkout of {repo_path} failed"))?;
+                if let (Some(workspace), Some(step)) = (journal_in, &step) {
+                    crate::op_state::linked_done(workspace, step)?;
+                }
             }
             Removal::LinkedWorkspace { dest, .. } | Removal::Store(dest) => {
                 std::fs::remove_dir_all(&dest)
@@ -7611,9 +7641,22 @@ fn run_advance_target(ctx: &OpContext<'_>) -> anyhow::Result<()> {
         }
         let (branch, cwd_tip) = planned(&key)?;
         if !target_repo.exists() {
-            if matches!(target_ctx.checkout, Checkout::Workweave { .. }) {
-                journal_made(ctx, repo_path)?;
-            }
+            let step = match target_ctx.checkout {
+                Checkout::Workweave { .. } => {
+                    journal_made(ctx, repo_path)?;
+                    op_state::journal_linked(
+                        &ctx.owner_workspace_dir,
+                        op_state::LinkedWrite {
+                            repo: key.clone(),
+                            store: target_ctx.primary_path().join(repo_path.as_path()),
+                            dir: target_repo.clone(),
+                            kind: op_state::LinkedKind::Create,
+                            done: false,
+                        },
+                    )?
+                }
+                Checkout::Primary { .. } => None,
+            };
             match &target_ctx.checkout {
                 Checkout::Workweave {
                     name, dir, project, ..
@@ -7629,9 +7672,13 @@ fn run_advance_target(ctx: &OpContext<'_>) -> anyhow::Result<()> {
                         entry.recurse_submodules,
                         cwd_tip.id().as_str(),
                         crate::workweave::BranchPolicy::Restore,
+                        step.as_ref(),
                     )
                 }) {
                     Ok(born) => {
+                        if let Some(step) = &step {
+                            op_state::linked_done(&ctx.owner_workspace_dir, step)?;
+                        }
                         if let Some(files) = born.files {
                             ctx.handler.record_placement(PlacementOutput::new(
                                 repo_path,
@@ -10035,9 +10082,11 @@ pub(crate) struct RepoAt {
 
 /// What becomes of a checkout of the target's workspace the landing made.
 pub(crate) enum MadePlan {
-    /// Removed from `store`, its commits left on their branches.
+    /// Removed from `store`, its commits left on their branches, as the
+    /// undo of the landing's step `made`.
     Remove {
         store: PathBuf,
+        made: Option<crate::vcs::RecordKey>,
     },
     /// Holding what no commit holds, `in_the_way` of removing it.
     Holds(InTheWay),
@@ -10586,6 +10635,18 @@ fn plan_made(record: &op_state::OwnerRecord, target_dir: &Path, label: &str, pla
     };
     for path in take_in.made_in_target() {
         let dir = target_dir.join(path.as_path());
+        let at = CanonicalPath::of(&dir);
+        let Some(made) = take_in
+            .linked_writes(&record.id)
+            .find(|(_, write)| {
+                write.kind == op_state::LinkedKind::Create
+                    && write.done
+                    && CanonicalPath::of(&write.dir) == at
+            })
+            .map(|(key, _)| key)
+        else {
+            continue;
+        };
         let vcs = match record.backend(&RepoKey::Member(path.clone())) {
             Ok(vcs) => vcs,
             Err(e) => {
@@ -10606,6 +10667,7 @@ fn plan_made(record: &op_state::OwnerRecord, target_dir: &Path, label: &str, pla
                 } else {
                     MadePlan::Remove {
                         store: store.as_path().to_path_buf(),
+                        made: Some(made.clone()),
                     }
                 }
             }
@@ -12177,32 +12239,34 @@ fn run_step(
             delete_savepoint(at.vcs.as_ref(), &at.dir, &key);
         }
         AbortStep::RemoveMade { at, plan } => match plan {
-            MadePlan::Remove { store } => {
+            MadePlan::Remove { store, made } => {
                 if !write {
                     return;
                 }
                 let removed = match made_holds(at.vcs.as_ref(), &at.dir) {
-                    Ok(None) => at
-                        .vcs
-                        .backup_unpreserved_head(&at.dir)
-                        .and_then(|kept| {
-                            if let Some(kept) = kept {
-                                outln!(
-                                    "  {}: the commits its checkout held on no branch are kept as backup \
-                                     {} (`rwv backup list`)",
-                                    at.label,
-                                    kept.backup().name
-                                );
-                            }
-                            at.vcs.remove_worktree(&store, &at.dir)
-                        })
-                        .map(|()| {
-                            let _ = crate::workweave::prune_registrations_under(
-                                at.vcs.as_ref(),
-                                &store,
-                                &at.dir,
+                    Ok(None) => crate::workweave::remove_linked(
+                        at.vcs.as_ref(),
+                        &store,
+                        &at.dir,
+                        made.as_ref(),
+                    )
+                    .map(|removed| {
+                        if let Some(kept) = removed.kept {
+                            outln!(
+                                "  {}: the commits its checkout held on no branch are kept as \
+                                 backup {} (`rwv backup list`)",
+                                at.label,
+                                kept.name
                             );
-                        }),
+                        }
+                    })
+                    .map(|()| {
+                        let _ = crate::workweave::prune_registrations_under(
+                            at.vcs.as_ref(),
+                            &store,
+                            &at.dir,
+                        );
+                    }),
                     Ok(Some(_)) => {
                         eprintln!(
                             "  {}: the checkout this landing made holds what no commit does \
@@ -13181,6 +13245,63 @@ mod tests {
     use super::*;
     use crate::git::git_vcs;
     use crate::path_spelling::resolve;
+
+    #[test]
+    fn abort_removes_only_a_target_checkout_its_landing_saw_made() {
+        let tmp = crate::tempdir().unwrap();
+        let store = tmp.path().join("store");
+        init_repo(&store);
+        commit(&store, "one");
+        let target = tmp.path().join("target");
+        let dir = target.join("app");
+        git(
+            &store,
+            &["worktree", "add", "-q", "--detach", dir.to_str().unwrap()],
+        );
+        let path = RepoPath::new("app").unwrap();
+        let op: crate::op_state::OpId = "7".parse().unwrap();
+        let mut record = crate::op_state::OwnerRecord::new_land(
+            &op,
+            None,
+            ProjectName::new("proj").unwrap(),
+            tmp.path(),
+            Some(&target),
+            false,
+        );
+        record
+            .backends
+            .insert(RepoKey::Member(path.clone()), crate::manifest::VcsType::Git);
+        let take_in = record.take_in.get_or_insert_with(Default::default);
+        take_in.journal(op_state::Intent::MakeInTarget { path: path.clone() });
+        let n = take_in.journal(op_state::Intent::Linked(op_state::LinkedWrite {
+            repo: RepoKey::Member(path.clone()),
+            store: store.clone(),
+            dir: dir.clone(),
+            kind: op_state::LinkedKind::Create,
+            done: false,
+        }));
+        let removals = |record: &crate::op_state::OwnerRecord| {
+            let mut plan = AbortPlan { steps: Vec::new() };
+            plan_made(record, &target, "", &mut plan);
+            plan.steps
+                .iter()
+                .filter(|step| matches!(step, AbortStep::RemoveMade { .. }))
+                .count()
+        };
+
+        assert_eq!(
+            removals(&record),
+            0,
+            "a create the landing never saw through"
+        );
+
+        for step in &mut record.take_in.as_mut().unwrap().steps {
+            if let (true, op_state::Intent::Linked(write)) = (step.n == n, &mut step.intent) {
+                write.done = true;
+            }
+        }
+        assert_eq!(removals(&record), 1, "a create the landing made");
+    }
 
     #[test]
     fn a_merge_killed_after_its_commit_is_not_committed_twice() {
@@ -14339,7 +14460,7 @@ mod tests {
             Some(DiscardUnpublishedConsent::granted()),
         )
         .expect("consent lets what the submodule store holds go")
-        .perform(git_vcs().as_ref(), &dropped())
+        .perform(git_vcs().as_ref(), &dropped(), None)
         .unwrap();
         assert!(!store.exists());
     }

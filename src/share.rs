@@ -11,6 +11,7 @@
 use crate::manifest::{RepoPath, Role};
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::ReadStore;
+use crate::vcs::{Birth, CheckoutFiles};
 use crate::vcs::{
     CommitId, FoundBranch, RecordedSubmodule, RefOrigin, ResolvedRevisionId, SubmoduleBirth,
     SubmoduleCheckout, SubmoduleFollow, TrackedFile, Vcs, VcsError, WorkspacePopulation,
@@ -100,7 +101,7 @@ fn may_link(role: Role, backend_declares: bool, source_is_reference: bool) -> bo
 
 /// What creating a workspace with shared files came to.
 pub(crate) struct Populated {
-    /// What [`Vcs::create_worktree_on`] would have answered.
+    /// Whether the checkout's branch was authored or adopted.
     pub(crate) created: Result<RefOrigin, VcsError>,
     /// How the workspace's files were placed once it existed. `Ok(None)` for a
     /// backend that answers no population questions, or a creation that
@@ -108,23 +109,25 @@ pub(crate) struct Populated {
     pub(crate) filled: anyhow::Result<Option<FilePlacement>>,
 }
 
-/// Create the workspace [`Vcs::create_worktree_on`] would, for a member of
-/// `role`, with every file another workspace of the repository holds placed
-/// from it and the rest written by the backend.
+/// Create a checkout on `found` at `dest`, for a member of `role`, with
+/// every file another workspace of the repository holds placed from it and
+/// the rest written by the backend.
 pub(crate) fn create_worktree_populated(
     vcs: &dyn Vcs,
     found: &FoundBranch,
     dest: &Path,
     role: Role,
     fs: &dyn FilePrimitives,
+    key: Option<&crate::vcs::RecordKey>,
 ) -> Populated {
+    let create = |files| crate::vcs::create_on(vcs, found, dest, files, key);
     let Some(population) = vcs.population() else {
         return Populated {
-            created: vcs.create_worktree_on(found, dest),
+            created: create(CheckoutFiles::Written),
             filled: Ok(None),
         };
     };
-    let created = population.create_unpopulated_worktree_on(found, dest);
+    let created = create(CheckoutFiles::Unwritten);
     let filled = match &created {
         Ok(_) => {
             let sources = sources(vcs, dest, found.start());
@@ -145,12 +148,18 @@ pub(crate) fn create_detached_populated(
     at: &ResolvedRevisionId,
     role: Role,
     fs: &dyn FilePrimitives,
+    key: Option<&crate::vcs::RecordKey>,
 ) -> anyhow::Result<Option<FilePlacement>> {
+    let create = |files| {
+        vcs.linked_in(store, |linked| {
+            linked.create_checkout(dest, Birth::Detached(at), files, key)
+        })
+    };
     let Some(population) = vcs.population() else {
-        vcs.materialize_worktree_detached(store, dest, at)?;
+        create(CheckoutFiles::Written)?;
         return Ok(None);
     };
-    population.materialize_unpopulated_worktree_detached(store, dest, at)?;
+    create(CheckoutFiles::Unwritten)?;
     let sources = sources(vcs, dest, at);
     fill(population, dest, role, &sources, fs).map(Some)
 }
@@ -1116,7 +1125,8 @@ mod tests {
         ) -> (PathBuf, FilePlacement) {
             let dest = self.root.join(name);
             let found = FoundBranch::named(self.store.join(".git"), name, at.clone());
-            let populated = create_worktree_populated(git_vcs().as_ref(), &found, &dest, role, fs);
+            let populated =
+                create_worktree_populated(git_vcs().as_ref(), &found, &dest, role, fs, None);
             assert_eq!(populated.created.unwrap(), RefOrigin::Authored);
             (
                 dest,
@@ -1524,13 +1534,14 @@ mod tests {
             Path::new("/dest"),
             Role::Reference,
             &FakePrimitives::default(),
+            None,
         );
 
         assert_eq!(populated.created.unwrap(), RefOrigin::Authored);
         assert!(populated.filled.unwrap().is_none());
         assert_eq!(
             fake.calls(),
-            vec![crate::vcs::testing::VcsCall::MaterializeWorktreeOnRef]
+            vec![crate::vcs::testing::VcsCall::CreateCheckout]
         );
     }
 

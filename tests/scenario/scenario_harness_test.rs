@@ -1592,6 +1592,7 @@ every_scenario!(
     check_a_text_merge(scenarios::TextMerge::SettingMovedLand),
     check_a_text_merge(scenarios::TextMerge::SettingMovedPull),
     check_a_text_merge(scenarios::TextMerge::SettingMovedByHand),
+    check_a_text_merge(scenarios::TextMerge::SettingMovedConcludedOutside),
     check_a_text_merge(scenarios::TextMerge::SettingMovedKeptAsText),
     check_a_text_merge(scenarios::TextMerge::SettingMovedKeepsAComment),
     check_a_text_merge(scenarios::TextMerge::SettingMovedBesideAListBothChanged),
@@ -2261,6 +2262,7 @@ every_scenario!(
     cherry_pick_port_edits_a_hand_ordered_manifest_in_place,
     cherry_pick_two_tables_stop,
     cherry_pick_two_tables_stop_aborts,
+    abort_over_a_half_made_member_checkout,
     cherry_pick_a_table_both_sides_changed_takes_the_text_merge,
     cherry_pick_a_manifest_conflict_stops,
     cherry_pick_a_key_the_text_merge_moved_stops,
@@ -8780,6 +8782,14 @@ fn text_merge_setting_moved_by_hand() {
 }
 
 #[test]
+fn text_merge_setting_moved_concluded_outside() {
+    runner::run(scenarios::check_a_text_merge(
+        scenarios::TextMerge::SettingMovedConcludedOutside,
+    ))
+    .assert_fully_decided_green();
+}
+
+#[test]
 fn replayed_tip_keep_text_merge_edited() {
     runner::run(scenarios::check_a_replayed_tip(
         scenarios::TipVerb::Sync,
@@ -9520,4 +9530,9 @@ fn a_prescribed_subject_matches_its_line_with_trailing_text_but_not_a_longer_wor
     assert!(!subject_matches("b-library", "b-lib"));
     assert!(!subject_matches("add b-lib", "b-lib"));
     assert!(!subject_matches("", "b-lib"));
+}
+
+#[test]
+fn abort_over_a_half_made_member_checkout() {
+    runner::run(scenarios::abort_over_a_half_made_member_checkout()).assert_fully_decided_green();
 }

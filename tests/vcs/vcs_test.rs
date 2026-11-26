@@ -878,8 +878,25 @@ fn conflict_resolution_hint_does_not_mention_rwv_abort() {
 // The lock merge driver's setup
 // ============================================================================
 
+fn driver_state(dir: &Path) -> Result<LockDriverSetup, VcsError> {
+    let vcs = git_vcs();
+    let checkout = vcs.open(dir)?;
+    let driver = vcs
+        .project(dir)?
+        .merge_driver()
+        .expect("git runs a merge driver");
+    driver.state(&checkout)
+}
+
+fn install_driver(dir: &Path) {
+    let vcs = git_vcs();
+    let checkout = vcs.open(dir).unwrap();
+    let driver = vcs.project(dir).unwrap().merge_driver().unwrap();
+    driver.install(&checkout).unwrap();
+}
+
 fn setup(dir: &Path) -> LockDriverSetup {
-    git_vcs().lock_driver_setup(dir).unwrap()
+    driver_state(dir).unwrap()
 }
 
 fn commit_attributes(dir: &Path, text: &str) {
@@ -947,7 +964,7 @@ fn the_definition_is_current_only_when_it_names_rwvs_command() {
     common::git_in(p, &["config", "merge.rwv-ours.driver", "true"]);
     assert_eq!(setup(p).definition, LockDriverPart::Superseded);
 
-    git_vcs().define_lock_driver(p).unwrap();
+    install_driver(p);
     assert_eq!(setup(p).definition, LockDriverPart::Current);
     assert_eq!(
         common::git_in(p, &["config", "--get", "merge.rwv-lock.driver"]).trim(),
@@ -963,7 +980,7 @@ fn the_definition_is_current_only_when_it_names_rwvs_command() {
         "defining the driver replaces the earlier definition"
     );
 
-    git_vcs().define_lock_driver(p).unwrap();
+    install_driver(p);
     assert_eq!(setup(p).definition, LockDriverPart::Current);
 
     common::git_in(p, &["config", "merge.rwv-lock.driver", "true"]);
@@ -978,7 +995,7 @@ fn the_definition_is_current_only_when_it_names_rwvs_command() {
 fn a_linked_worktree_shares_its_clones_definition() {
     let dir = init_repo();
     let p = dir.path();
-    git_vcs().define_lock_driver(p).unwrap();
+    install_driver(p);
     let linked = dir.path().join("linked");
     common::git_in(
         p,
@@ -1300,7 +1317,7 @@ fn a_merge_as_refs_in_a_checkout_reads_attributes_from_the_kept_commit_not_its_f
 #[test]
 fn reading_the_setup_outside_a_repo_is_an_error_not_an_absence() {
     let dir = common::tempdir().unwrap();
-    match git_vcs().lock_driver_setup(dir.path()) {
+    match driver_state(dir.path()) {
         Err(VcsError::Open {
             repo: p,
             failure: repoweave::vcs::OpenFailure::NotACheckout,
@@ -2195,7 +2212,7 @@ fn discard_captured_change_never_discards_what_was_not_captured() {
 }
 
 // ============================================================================
-// prune_stale_checkout_registration
+// RegistrationRepair::DropGone
 // ============================================================================
 
 /// A store at `<tmp>/store` with a worktree registered at `<tmp>/wt`.
@@ -2222,14 +2239,25 @@ fn registers(store: &Path, worktree: &Path) -> bool {
         .any(|registered| Path::new(registered) == worktree)
 }
 
+fn drop_gone(store: &Path, checkout: &Path) -> RegistrationPrune {
+    let repaired = git_vcs()
+        .linked_in(store, |linked| {
+            linked.repair_registrations(repoweave::vcs::RegistrationRepair::DropGone { checkout })
+        })
+        .unwrap();
+    match repaired {
+        repoweave::vcs::Repaired::Done => RegistrationPrune::Pruned,
+        repoweave::vcs::Repaired::Left(left) => left,
+        other => panic!("dropping a registration answered {other:?}"),
+    }
+}
+
 #[test]
 fn prune_drops_the_registration_of_a_removed_worktree() {
     let (_tmp, store, worktree) = store_with_a_worktree();
     fs::remove_dir_all(&worktree).unwrap();
 
-    let outcome = git_vcs()
-        .prune_stale_checkout_registration(&store, &worktree)
-        .unwrap();
+    let outcome = drop_gone(&store, &worktree);
 
     assert_eq!(outcome, RegistrationPrune::Pruned);
     assert!(!registers(&store, &worktree));
@@ -2242,9 +2270,7 @@ fn prune_keeps_a_locked_registration() {
     common::git_in(&store, &["worktree", "lock", worktree.to_str().unwrap()]);
     fs::remove_dir_all(&worktree).unwrap();
 
-    let outcome = git_vcs()
-        .prune_stale_checkout_registration(&store, &worktree)
-        .unwrap();
+    let outcome = drop_gone(&store, &worktree);
 
     assert_eq!(outcome, RegistrationPrune::Locked);
     assert!(registers(&store, &worktree));
@@ -2260,9 +2286,7 @@ fn prune_keeps_a_registration_whose_directory_stands() {
         "fixture: git calls the registration prunable"
     );
 
-    let outcome = git_vcs()
-        .prune_stale_checkout_registration(&store, &worktree)
-        .unwrap();
+    let outcome = drop_gone(&store, &worktree);
 
     assert_eq!(outcome, RegistrationPrune::DirectoryPresent);
     assert!(registers(&store, &worktree));
@@ -2274,9 +2298,7 @@ fn prune_of_an_unregistered_path_changes_nothing() {
     let (tmp, store, worktree) = store_with_a_worktree();
     fs::remove_dir_all(&worktree).unwrap();
 
-    let outcome = git_vcs()
-        .prune_stale_checkout_registration(&store, &tmp.path().join("elsewhere"))
-        .unwrap();
+    let outcome = drop_gone(&store, &tmp.path().join("elsewhere"));
 
     assert_eq!(outcome, RegistrationPrune::NotRegistered);
     assert!(registers(&store, &worktree));

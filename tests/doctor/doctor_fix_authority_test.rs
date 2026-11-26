@@ -1527,6 +1527,21 @@ fn repair_bindings() -> Vec<(&'static str, Binding)> {
                 "dead-op-lease/owner-op-id-mismatch",
             ]),
         ),
+        // --- finish_checkout_write ---------------------------------------
+        (
+            "interrupted-checkout-write {token} at {}: finished it",
+            Findings(&[
+                "interrupted-checkout-write/create",
+                "interrupted-checkout-write/remove",
+            ]),
+        ),
+        (
+            "interrupted-checkout-write {token} at {}: it had written",
+            Findings(&[
+                "interrupted-checkout-write/create",
+                "interrupted-checkout-write/remove",
+            ]),
+        ),
         // --- collect_doctor_issues (integration pass) ------------------
         (
             "regenerated integration content",

@@ -33,7 +33,9 @@ impl StoreOps for GitStore {
     }
 
     fn view(&self) -> Result<StoreView, VcsError> {
-        GitVcs::store_view(&self.run_in())
+        let mut view = GitVcs::store_view(&self.run_in())?;
+        view.linked_writes = super::linked::writes(&self.common_dir)?;
+        Ok(view)
     }
 
     fn history(&self) -> &dyn History {
@@ -206,6 +208,10 @@ impl StoreOps for GitStore {
         super::integrate::compose_rewrites(&self.run_in(), key, rewrites, tip)
     }
 
+    fn linked(&self) -> Option<&dyn crate::vcs::LinkedCheckouts> {
+        Some(self)
+    }
+
     fn add_remote(
         &self,
         absent: &crate::vcs::AbsentRemote,
@@ -223,6 +229,50 @@ impl StoreOps for GitStore {
                 copies: std::collections::BTreeMap::new(),
             }),
         ))
+    }
+}
+
+impl crate::vcs::LinkedCheckouts for GitStore {
+    fn create_checkout(
+        &self,
+        dir: &Path,
+        on: crate::vcs::Birth<'_>,
+        files: crate::vcs::CheckoutFiles,
+        key: Option<&crate::vcs::RecordKey>,
+    ) -> Result<crate::vcs::Born, VcsError> {
+        super::linked::create(
+            &GitVcs,
+            &self.run_in(),
+            &self.common_dir,
+            dir,
+            on,
+            files,
+            key,
+        )
+    }
+
+    fn remove_checkout(
+        &self,
+        c: Checkout,
+        seen: &CheckoutView,
+        key: Option<&crate::vcs::RecordKey>,
+    ) -> Result<crate::vcs::Removed, VcsError> {
+        super::linked::remove(&self.run_in(), &self.common_dir, c, seen, key)
+    }
+
+    fn repair_registrations(
+        &self,
+        repair: crate::vcs::RegistrationRepair<'_>,
+    ) -> Result<crate::vcs::Repaired, VcsError> {
+        super::linked::repair(&self.run_in(), repair)
+    }
+
+    fn recover(
+        &self,
+        dir: &Path,
+        how: crate::vcs::RecoverHow,
+    ) -> Result<crate::vcs::LinkedRecovered, VcsError> {
+        super::linked::recover(&self.run_in(), &self.common_dir, dir, how)
     }
 }
 

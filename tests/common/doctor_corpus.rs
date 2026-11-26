@@ -24,10 +24,10 @@
 
 use repoweave::check::{
     AlignmentKind, CheckViolation, CloneTopologyKind, DeadOpLeaseKind, DriftKind,
-    MissingLockMergeDriverKind, OrphanedSavepointKind, PermissionsKind, PinKind,
-    PlacementConvergence, ProvenanceKind, RecordDriftKind, RegistrationDirectoryKind,
-    SubmoduleCommitKind, UnmigratedPart, UnparseableProjectKind, WeaveRootIdentityConflictKind,
-    WorkingTreeDriftKind, WorkweaveTreeIntegrityKind,
+    InterruptedCheckoutWriteKind, MissingLockMergeDriverKind, OpOfWrite, OrphanedSavepointKind,
+    PermissionsKind, PinKind, PlacementConvergence, ProvenanceKind, RecordDriftKind,
+    RegistrationDirectoryKind, SubmoduleCommitKind, UnmigratedPart, UnparseableProjectKind,
+    WeaveRootIdentityConflictKind, WorkingTreeDriftKind, WorkweaveTreeIntegrityKind,
 };
 use repoweave::integration::{Issue, IssueKind, IssueSource, Severity};
 use repoweave::integration::{MemberIncompatibility, Observed};
@@ -274,6 +274,16 @@ pub fn case_token(v: &CheckViolation) -> String {
         CheckViolation::ClaimUnreadable { .. } => "claim-unreadable".into(),
         CheckViolation::ClaimHolderUnreachable { .. } => "claim-holder-unreachable".into(),
         CheckViolation::ClaimUnopenable { .. } => "claim-unopenable".into(),
+        CheckViolation::InterruptedCheckoutWrite { sub_kind, .. } => match sub_kind {
+            InterruptedCheckoutWriteKind::Create => "interrupted-checkout-write/create".into(),
+            InterruptedCheckoutWriteKind::Remove => "interrupted-checkout-write/remove".into(),
+            InterruptedCheckoutWriteKind::CreateInAnOperation => {
+                "interrupted-checkout-write/create-in-an-operation".into()
+            }
+            InterruptedCheckoutWriteKind::RemoveInAnOperation => {
+                "interrupted-checkout-write/remove-in-an-operation".into()
+            }
+        },
         CheckViolation::OrphanedSavepoint { sub_kind, .. } => match sub_kind {
             OrphanedSavepointKind::Redundant => "orphaned-savepoint/redundant".into(),
             OrphanedSavepointKind::Live => "orphaned-savepoint/live".into(),
@@ -815,6 +825,7 @@ pub fn corpus() -> Vec<CheckViolation> {
             workspace_dir: path("/ws"),
             verb: OpVerb::Land,
             started_at: "2026-01-01T00:00:00Z".into(),
+            manifest_unsettled: true,
         },
         CheckViolation::UnreadableOpRecord {
             workspace_dir: path("/ws"),
@@ -852,6 +863,38 @@ pub fn corpus() -> Vec<CheckViolation> {
         CheckViolation::ClaimUnopenable {
             file: path("/store/rwv-landings/0/.rwv-landing.lock"),
             error: "Permission denied (os error 13)".into(),
+        },
+        CheckViolation::InterruptedCheckoutWrite {
+            store: path("/store"),
+            checkout: path("/ws/w/repo"),
+            sub_kind: InterruptedCheckoutWriteKind::Create,
+            failed: Some("hook refused".into()),
+            op: None,
+        },
+        CheckViolation::InterruptedCheckoutWrite {
+            store: path("/store"),
+            checkout: path("/ws/w/repo"),
+            sub_kind: InterruptedCheckoutWriteKind::Remove,
+            failed: None,
+            op: None,
+        },
+        CheckViolation::InterruptedCheckoutWrite {
+            store: path("/store"),
+            checkout: path("/ws/w/repo"),
+            sub_kind: InterruptedCheckoutWriteKind::CreateInAnOperation,
+            failed: None,
+            op: None,
+        },
+        CheckViolation::InterruptedCheckoutWrite {
+            store: path("/store"),
+            checkout: path("/ws/w/repo"),
+            sub_kind: InterruptedCheckoutWriteKind::RemoveInAnOperation,
+            failed: None,
+            op: Some(OpOfWrite {
+                id: "7".into(),
+                verb: OpVerb::Land,
+                held_in: Some(repoweave::path_spelling::WirePath::of(&path("/ws/w"))),
+            }),
         },
         CheckViolation::OrphanedSavepoint {
             workweave: Some(workweave()),

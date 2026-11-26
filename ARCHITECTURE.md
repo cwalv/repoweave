@@ -489,10 +489,10 @@ landing, whether its target moved since, toward refusing.
 `ForeignTip`, a repo moved between plan and write, which is reported rather
 than reset and keeps the record.
 
-A merge or replay of the project repo can stop with `rwv.toml` unmerged, as a
-conflict stop (the VCS left regions in conflict) or a check stop (the VCS merged
-the text with no conflict, and the merge of both sides' values differs from
-it). `src/manifest_conflict.rs` reads the sides and resolves a stop on
+A merge or replay of the project repo can stop at `rwv.toml`, as a conflict
+stop (the VCS left regions in conflict) or a check stop (the VCS merged the
+text with no conflict, and the merge of both sides' values differs from it,
+held only in the operation's record). `src/manifest_conflict.rs` reads the sides and resolves a stop on
 `--continue` with `--keep`; the stop is journaled in `take_in.manifest_stop`.
 [`docs/internals/sync-phase-machine.md`](docs/internals/sync-phase-machine.md)
 describes both stops.
@@ -502,9 +502,11 @@ any operation, are refs under `refs/rwv/backup/<branch>/<id>` (see
 `src/git/backup.rs`; `src/backup.rs` is `rwv backup`, with the pin rule).
 The records branch (`rwv-records`) is the other state rwv keeps in the project
 repo's refs: one TOML file per weave branch, committed with object writes and
-no working tree (`Vcs::write_commit`), advanced by `Vcs::advance_records`, a
-compare-and-swap on the local branch, and read from the remote-tracking tips of
-the records remotes (`Vcs::records_tip`). A read-only verb folds those tips in
+no working tree (`ProjectStore::write_records`), advanced by
+`ProjectStore::advance_records`, a compare-and-swap on the local branch, and
+read from the remote-tracking tips of the records remotes
+(`ProjectStore::records_tip`; the project repo's backend answers
+`Vcs::project_store`). A read-only verb folds those tips in
 memory (`Store::view`); a verb that writes a record, aligns, locks, lands or
 publishes commits the fold first (`Store::write`).
 
@@ -587,15 +589,15 @@ states what each capability requires of a second backend):
 
 | Capability | Methods |
 |---|---|
-| Roles of remotes, as opaque handles | `url_remote`, `StoreOps::add_remote`, `record_project_url_remote`, `push_branch`, `upstream`, `push_target`; read from the `StoreView`: `project_url_remote`, `home_remote`, `branch_push_targets`, `push_target`, `takes_in_from`, `copies_of`, `recorded_urls` |
+| Roles of remotes, as opaque handles | `url_remote`, `StoreOps::add_remote`, `ProjectStore::record_url_remote`, `push_branch`, `upstream`, `push_target`; read from the `StoreView`: `project_url_remote`, `home_remote`, `branch_push_targets`, `push_target`, `takes_in_from`, `copies_of`, `recorded_urls` |
 | Facts computed from ancestry | `relation`, `reached_by_remote`, `reached_by_no_branch`, `unpushed_commits`, `unpushed_beyond`, `pushed_range`, `held_by_no_remote`, `History::patch_equivalents`, `History::merge_bases`, `History::relation`, `History::commits` over a `Range`, `stray_commits` |
-| Commits and refs with no working tree | `write_commit`, `History::files`, `History::file`, `StoreOps::move_branch`, `advance_records`, `records_branch`, `records_tip`, `publish_records`, `record_conflict` |
+| Commits and refs with no working tree | `History::files`, `History::file`, `StoreOps::move_branch`, `ProjectStore::write_records`, `advance_records`, `records_branch`, `records_tip`, `publish_records` |
 | History-changing operations | `rebase`, `replayed`, `record_replayed`, `copy_replayed`, `take_rewritten`, `forget_replays`, `merge_as_refs`, `commit_merge`, `start_merge`, `end_merge`, `copy_commit`, `continue_copy`, `conflict_picks`, `conflict_sides`, `tree_merges` |
-| Operations in progress | `branch_under_rebase`, `rebase_in_flight`, `merge_in_flight`, `copy_in_flight`, `merging_commits`, `cancel_in_flight_op`, `ending_stopped` |
+| Operations in progress | `branch_under_rebase`, `rebase_in_flight`, `merge_in_flight`, `copy_in_flight`, `MergeDriver::merging_commits`, `cancel_in_flight_op`, `ending_stopped` |
 | Savepoints and backups per ref | `StoreOps::file_savepoints`, `StoreOps::drop_savepoints`, `plan_ref_restore`, `execute_ref_restore`, `plan_checkout_restore`, `execute_checkout_restore`, `StoreOps::keep`, `StoreOps::drop_backup`, `keep_in_slot`, `backup_edits`, `backup_unpreserved_head`, `show_kept` |
-| Checkouts and stores | `Vcs::open`, `Vcs::open_store`, `CheckoutOps::private_dir`, the `StoreView`'s `checkouts` (`holders`, `home`), `checkout_recorded_elsewhere`, `record_checkout_moved`, `nested_stores`, `stores_kept_for`, `holds_only_what_it_fetched`, `materialize_worktree_detached` |
+| Checkouts and stores | `Vcs::open`, `Vcs::open_store`, `CheckoutOps::private_dir`, the `StoreView`'s `checkouts` (`holders`, `home`), `checkout_recorded_elsewhere`, `nested_stores`, `stores_kept_for`, `holds_only_what_it_fetched`; `StoreOps::linked` (`LinkedCheckouts::create_checkout`, `remove_checkout`, `repair_registrations`, `recover`) |
 | Working copy | `carry_edits_onto`, `check_out_branch`, `set_edits_aside`, `set_back`, `snapshot_edits`, `copy_uncommitted`, `uncompared_paths` |
-| Lock driver | `lock_driver_setup`, `declare_lock_driver_in`, `define_lock_driver`, `lock_driver_declaration_file` |
+| Lock driver | `MergeDriver::state`, `install`, `declare`, `merging_commits` |
 | Operator text | `hint`, printed as "VCS action (git: ...)" |
 | Tool readiness | `minimum_release`, `tool_readiness` |
 

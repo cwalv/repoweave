@@ -37,8 +37,8 @@ rwv doctor --json | jq -r '.issues[] |
     (if (.kind | type) == "string" then .kind else (.kind | keys[0]) end)'
 ```
 
-Seventeen kinds carry a `sub_kind` — `alignment`, `clone-topology`,
-`dead-op-lease`, `record-drift`, `member-permissions`,
+Eighteen kinds carry a `sub_kind` — `alignment`, `clone-topology`,
+`dead-op-lease`, `interrupted-checkout-write`, `record-drift`, `member-permissions`,
 `missing-lock-merge-driver`, `orphaned-savepoint`, `pin`, `provenance`,
 `stale-checkout-registration`, `unparseable-project`, `uninitialized-submodule`,
 `weave-root-identity-conflict`,
@@ -123,6 +123,8 @@ Schema is `docs/reference/schemas/doctor.json`.
 | [`claim-unreadable`](#claim-unreadable) | Warning | Report-only by default (`--release-unreadable-claims`) |
 | [`claim-holder-unreachable`](#claim-holder-unreachable) | Warning | Report-only by default (`--release-unreachable-claims`) |
 | [`claim-unopenable`](#claim-unopenable) | Warning | Report-only |
+| [`interrupted-checkout-write`](#interrupted-checkout-write) / `create`, `remove` | Error | Auto-fixable |
+| [`interrupted-checkout-write`](#interrupted-checkout-write) / `create-in-an-operation`, `remove-in-an-operation` | Error | Report-only |
 | [`cargo-version-skew`](#cargo-version-skew) | Warning | Report-only |
 | [`cargo-patch-shadowing`](#cargo-patch-shadowing) | Warning | Report-only |
 
@@ -1802,6 +1804,52 @@ stands there is not a file, rwv did not put it there: remove it.
 
 Both findings are warnings and both are report-only. rwv observes across
 sovereign repos; it does not mandate to them.
+
+### `interrupted-checkout-write`
+
+A create or remove of a checkout linked to a store stopped part way, killed or failed in a VCS step, and its marker stands in the store's shared state with no live holder.
+
+**Why.** A create cut short leaves a checkout registered with only some of its files written; a remove cut short leaves one partly deleted. Each is finished by what its marker records, and only by that: a file written there since is kept, never written over, and a checkout whose HEAD has moved since is not finished at all, since a commit made there is not the write's to finish over. `rwv status` and `rwv doctor` report it, and `rwv doctor --fix` finishes it, saying what it kept.
+
+**States.** A verb that judges a repo in one of these prints `rwv <verb>: <repo>: interrupted-checkout-write <state>`, with what the state lists beneath it, and refuses unless its row below says it completes.
+
+| State | Means | Refused by |
+|---|---|---|
+| `create` | a create of this checkout stopped after registering it and before writing every file | every verb that makes, removes or writes a checkout at that path, `rwv workweave delete` and a landing's `--retire` included; an operation's own `--continue` and `rwv abort` finish one a step of that operation began instead; `rwv status` and `rwv doctor` report it |
+| `remove` | a remove of this checkout stopped after keeping its work and before deleting all of it | every verb that makes, removes or writes a checkout at that path, `rwv workweave delete` and a landing's `--retire` included; an operation's own `--continue` and `rwv abort` finish one a step of that operation began instead; `rwv status` and `rwv doctor` report it |
+
+**Choices.** Each state's choices print under `choices:` in this order, with a directory named where a choice does not run where the verb did. A state with no row here prints none.
+
+| State | Choice | Spelled | Where | Keeps work because |
+|---|---|---|---|---|
+| `create` | finish the interrupted create or remove as its marker records | `rwv doctor --fix` | here | writes no file over one that stands and keeps first as a backup what was written there since; a checkout whose HEAD moved is left |
+| `remove` | finish the interrupted create or remove as its marker records | `rwv doctor --fix` | here | writes no file over one that stands and keeps first as a backup what was written there since; a checkout whose HEAD moved is left |
+
+**Where this sits.** [Destructive operations](../explanation/destructive-operations.md); [Workweave lifecycle](../explanation/joints/workweave-lifecycle.md).
+
+#### `create`
+
+**Error. Auto-fixable.** A create of a checkout stopped part way: rwv was killed, or the VCS failed, after the checkout was registered and before every file was written. Its marker stands in the store's shared state, and the path reads as no checkout any verb can use.
+
+**What to do:** `rwv doctor --fix`. It writes each file the create had not yet written and leaves every file that stands there as it is; anything there that differs from the commit the create was making is kept first as a backup it names. A checkout whose HEAD has moved since the create started is left as it stands and reported again: the commit made there is not the create's to finish over.
+
+#### `remove`
+
+**Error. Auto-fixable.** A remove of a checkout stopped part way: rwv was killed, or the VCS failed, after it kept the checkout's work and began deleting it. Its marker stands in the store's shared state.
+
+**What to do:** `rwv doctor --fix`. It finishes the removal, first keeping as a backup it names anything written there since the remove kept its own. A checkout whose HEAD has moved since the remove started is left as it stands and reported again: a commit made there after the remove began is not the remove's to delete.
+
+#### `create-in-an-operation`
+
+**Error. Report-only.** A create or remove of a checkout that a step of an operation began stopped part way: rwv was killed, or the VCS failed, in the middle of it. Its marker names the operation, and the finding names it and the workspace that holds its record.
+
+**What to do:** that operation's own `--continue` or `rwv abort`, run in the workspace the finding names. Each first finishes the write by the per-path rule, keeping first as a backup it names whatever was written there since; an abort then makes again any checkout the operation removed. `rwv doctor --fix` leaves it, from any workspace.
+
+#### `remove-in-an-operation`
+
+**Error. Report-only.** A create or remove of a checkout that a step of an operation began stopped part way: rwv was killed, or the VCS failed, in the middle of it. Its marker names the operation, and the finding names it and the workspace that holds its record.
+
+**What to do:** that operation's own `--continue` or `rwv abort`, run in the workspace the finding names. Each first finishes the write by the per-path rule, keeping first as a backup it names whatever was written there since; an abort then makes again any checkout the operation removed. `rwv doctor --fix` leaves it, from any workspace.
 
 ### `cargo-version-skew`
 

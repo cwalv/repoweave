@@ -673,6 +673,16 @@ fn materialize_workweave_members(
             }
             None => continue,
         };
+        let step = crate::op_state::journal_linked(
+            ctx.active_path(),
+            crate::op_state::LinkedWrite {
+                repo: crate::manifest::RepoKey::Member(repo_path.clone()),
+                store: ctx.primary_path().join(repo_path.as_path()),
+                dir: slot.clone(),
+                kind: crate::op_state::LinkedKind::Create,
+                done: false,
+            },
+        )?;
         match crate::workweave::materialize_member(
             vcs.as_ref(),
             ctx.primary_path(),
@@ -684,8 +694,12 @@ fn materialize_workweave_members(
             entry.recurse_submodules,
             &start,
             crate::workweave::BranchPolicy::Restore,
+            step.as_ref(),
         ) {
             Ok(born) => {
+                if let Some(step) = &step {
+                    crate::op_state::linked_done(ctx.active_path(), step)?;
+                }
                 created = true;
                 let line = format!(
                     "rwv {verb}: gave this workweave its checkout of {repo_path}: {}{}",

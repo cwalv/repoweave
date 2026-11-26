@@ -585,8 +585,8 @@ refuses; `rwv abort` and a fresh `rwv land` are the route.
 
 ## The `rwv.toml` stops
 
-An operation that merges or replays the project repo can stop with `rwv.toml`
-unmerged. Two stops exist, told apart by `ManifestStopKind` in
+An operation that merges or replays the project repo can stop at `rwv.toml`.
+Two stops exist, told apart by `ManifestStopKind` in
 `take_in.manifest_stop` (`src/op_state.rs`), the journal the stop writes when it
 is entered and clears when a continue takes it past. The reading, the stop's
 printed lines and the continue's resolution live in `src/manifest_conflict.rs`.
@@ -614,15 +614,24 @@ removed member back). The check applies under merge history before the merge
 commit (`manifest_conflict::check_merge_in_flight`), to the replayed tip of a
 rebase once the rebase has ended (`project_merge::replayed_tip_differs`,
 `manifest_conflict::check_tip`), and to the text merge of a cherry-pick's ported
-tables (`check_ported_text_merge`). The merge stops record `rwv.toml` as
-unmerged (`Vcs::record_conflict`), leaving the working file as the VCS merged
-it, and journal the stop with that file. rwv writes nothing to `rwv.toml` at
-this stop. The ways on are `--keep text-merge`, which marks the text merge as
-the VCS made it resolved (for a replayed tip, journals it as `tip_settled`, so
-it is not judged again), and an `rwv.toml` the operator edited and marked
-resolved. `--keep yours` and `--keep incoming` refuse at a check stop, and
-`--keep text-merge` refuses at any other. A cherry-pick's `rwv.toml` stop takes
-no `--keep`.
+tables (`check_ported_text_merge`). The merge and cherry-pick checks journal
+the stop with the working file as the VCS merged it and leave the VCS's own
+record of the path as its merge made it: the journal alone holds the stop, so
+`reading` takes a `checked` stop from it and not from the index, and what is
+staged settles nothing. The stop stands until one of two spellings settles it:
+`--keep text-merge`, which marks the text merge resolved as the VCS made it,
+refused where the working file was edited since; and `--keep working`, which
+marks `rwv.toml` as it stands in the working copy resolved. A bare continue
+refuses naming both, whatever is staged. Where the merge or copy was concluded
+with the VCS directly while the stop stood, the continue refuses naming the
+commit that holds the text merge (`concluded_outside`), and only
+`--keep text-merge`, against a commit that holds it, goes on; `rwv abort` is
+the other way. At the replayed tip, `--keep text-merge` journals the tip as
+`tip_settled`, so it is not judged again, and an `rwv.toml` the operator
+edited and marked resolved is taken as before. `--keep yours` and
+`--keep incoming` refuse at a check stop, and `--keep text-merge` and
+`--keep working` refuse at any other. A cherry-pick's check stop takes
+`--keep text-merge` and `--keep working` the same way.
 
 A text that does not parse stops as `unparseable-project` `mid-operation`
 before any comparison. The journal is what lets a continue tell a stop rwv

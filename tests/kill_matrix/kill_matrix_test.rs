@@ -1196,7 +1196,12 @@ fn after_the_record(shape: &Shape, point: &str) -> bool {
 /// leaves nothing to continue or abort, `rwv status` shows a member the verb
 /// left without a checkout as missing, `rwv doctor --all` names `rwv doctor
 /// --fix` as what makes it, and a verb run again ends as an unkilled run does.
-const AFTER_THE_RECORD: &[&str] = &["aligning-source"];
+/// A kill inside the create of that member's checkout leaves its marker, with
+/// no operation's key: `rwv status` and `rwv doctor --all` report it as
+/// `interrupted-checkout-write` `create`, and `rwv doctor --fix` finishes it.
+const AFTER_THE_RECORD: &[&str] = &["aligning-source", "create-marked", "create-added"];
+
+const IN_A_CREATE: &[&str] = &["create-marked", "create-added"];
 
 /// Shapes whose verb, at [`AFTER_THE_RECORD`], has yet to make the checkout
 /// of a member the composed manifest added.
@@ -1214,7 +1219,7 @@ fn aligns_by_update(shape: &Shape) -> bool {
     shape.start.first() == Some(&"pull")
 }
 
-fn converged(shape: &Shape) -> Vec<Step> {
+fn converged(shape: &Shape, point: &str) -> Vec<Step> {
     let at = (shape.at)();
     let pending = |step: Step| match aligns_by_update(shape) {
         true => step.may_leave_unresolved(&[Repo::Docs]),
@@ -1225,7 +1230,9 @@ fn converged(shape: &Shape) -> Vec<Step> {
         pending(Step::rwv(&at, shape.resume).expect(Exit::refuses_kind(RefusalKind::NoOpRecorded))),
     ];
     let mut status = Step::rwv(&at, &["status"]).claim(Claim::OutputLacks("in progress"));
-    if ALIGNS_A_MEMBER_IT_ADDS.contains(&shape.id) {
+    if IN_A_CREATE.contains(&point) {
+        status = status.claim(Claim::OutputContains("interrupted-checkout-write create"));
+    } else if ALIGNS_A_MEMBER_IT_ADDS.contains(&shape.id) {
         status = status.claim(Claim::OutputContains("[missing]"));
     }
     steps.push(pending(status.expect(Exit::Succeeds)));
@@ -1235,7 +1242,15 @@ fn converged(shape: &Shape) -> Vec<Step> {
             Step::rwv(&at, &["update"]).expect(Exit::Succeeds),
         ));
     }
-    if ALIGNS_A_MEMBER_IT_ADDS.contains(&shape.id) {
+    if IN_A_CREATE.contains(&point) {
+        steps.push(
+            Step::rwv(&a(), &["doctor", "--all"])
+                .claim(Claim::OutputContains("interrupted-checkout-write create"))
+                .claim(Claim::OutputContains("local/remotes/docs"))
+                .claim(Claim::OutputContains("`rwv doctor --fix`")),
+        );
+        steps.push(Step::rwv(&at, &["doctor", "--fix"]).expect(Exit::Succeeds));
+    } else if ALIGNS_A_MEMBER_IT_ADDS.contains(&shape.id) {
         steps.push(
             Step::rwv(&a(), &["doctor", "--all"])
                 .claim(Claim::OutputContains(
@@ -1280,7 +1295,7 @@ fn rerun(shape: &Shape) -> Vec<Step> {
 
 fn continued(shape: &Shape, phase: Phase, point: &str) -> Vec<Step> {
     if after_the_record(shape, point) {
-        return converged(shape);
+        return converged(shape, point);
     }
     let mut steps = Vec::new();
     if !recorded(shape, point) {
@@ -2198,6 +2213,20 @@ pub(super) const POINTS: &[Row] = &[
         elsewhere: "only a landing composes its source before advancing the target.",
     },
     Row {
+        point: "create-added",
+        cells: &[("land_linear_manifest_stop", Resumed), ("sync_linear_manifest_stop", Resumed), ("sync_merge_adding", Start)],
+        same_as: &[],
+        timing_dependent: false,
+        elsewhere: "a member checkout is made only by the alignment of a sync or landing whose merged manifest adds the member; outside an operation a killed create is finished by `rwv doctor --fix`, held by tests/weave/linked_checkout_kill_test.rs and the model's checkouts explorer.",
+    },
+    Row {
+        point: "create-marked",
+        cells: &[("land_linear_manifest_stop", Resumed), ("sync_linear_manifest_stop", Resumed), ("sync_merge_adding", Start)],
+        same_as: &[],
+        timing_dependent: false,
+        elsewhere: "a member checkout is made only by the alignment of a sync or landing whose merged manifest adds the member; outside an operation a killed create is finished by `rwv doctor --fix`, held by tests/weave/linked_checkout_kill_test.rs and the model's checkouts explorer.",
+    },
+    Row {
         point: "doctor-repairs-begun",
         cells: &[],
         same_as: &[],
@@ -2371,6 +2400,27 @@ pub(super) const POINTS: &[Row] = &[
         same_as: &[],
         timing_dependent: false,
         elsewhere: "as remap-moved.",
+    },
+    Row {
+        point: "remove-deleted",
+        cells: &[("land_linear_retiring", Start)],
+        same_as: &[],
+        timing_dependent: false,
+        elsewhere: "a member checkout is removed inside an operation only by a landing's --retire; outside one a killed removal is finished by `rwv doctor --fix`, held by tests/weave/linked_checkout_kill_test.rs and the model's checkouts explorer.",
+    },
+    Row {
+        point: "remove-kept",
+        cells: &[("land_linear_retiring", Start)],
+        same_as: &[],
+        timing_dependent: false,
+        elsewhere: "a member checkout is removed inside an operation only by a landing's --retire; outside one a killed removal is finished by `rwv doctor --fix`, held by tests/weave/linked_checkout_kill_test.rs and the model's checkouts explorer.",
+    },
+    Row {
+        point: "remove-marked",
+        cells: &[("land_linear_retiring", Start)],
+        same_as: &[],
+        timing_dependent: false,
+        elsewhere: "a member checkout is removed inside an operation only by a landing's --retire; outside one a killed removal is finished by `rwv doctor --fix`, held by tests/weave/linked_checkout_kill_test.rs and the model's checkouts explorer.",
     },
     Row {
         point: "reparent",

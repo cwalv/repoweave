@@ -212,11 +212,30 @@ is what turns one that holds the last reference to its commits into a backup.
   replay ended, and `remapped`, the pins the carry's project replay moved).
 - `tip_settled`: the project `Rebasing` whose replayed `rwv.toml` the operator
   settled at a check stop; that tip is not judged again.
-- `manifest_stop`: the stop the op is at with `rwv.toml` unmerged
+- `manifest_stop`: the stop the op is at, `rwv.toml` unmerged or its text merge
+  checked; a `checked` stop is held here alone
   (`ManifestStop`: `kind`, `checked` or `conflicted`, and `working`, the file as
   the stop left it), journaled as the stop is entered and cleared when a
   continue takes it past. See the stops in [the phase
   machine](./sync-phase-machine.md#the-rwvtoml-stops).
+- `linked` steps: each create or remove of a linked checkout the op makes
+  while its record stands (`LinkedWrite`: repo, store, checkout dir, `kind`
+  create or remove, and `done`, set once the write is seen through),
+  journaled before the write; the write's marker in the store's shared state
+  carries the step's `RecordKey::Op`. The op's `--continue` and `rwv abort`
+  first take up every marker keyed to the op (`finish_own_linked_writes`):
+  each is finished by the per-path rule and its step marked done. An abort
+  then makes again every checkout a done removal took, the seat's project
+  checkout first, then each member, on the workweave's branch where it
+  stands; a member the restored manifest lists only once the abort has run
+  is made after it (`remake_removed`). Abort removes a checkout the op made
+  in the target only where a done create of the op names it, never by the
+  journaled `MakeInTarget` alone. A removal under the op's key refuses a
+  checkout the op filed no savepoint of under `SavepointKey::Op` on the
+  branch it stands on (`require_saved`), so abort's restore always has the
+  checkout's pre-op state to put back. A marker with no key, or another op's, is
+  left for the write that meets it to refuse and for `rwv doctor` to report
+  as `interrupted-checkout-write`.
 - `reports`: one `LandingReport` per move, tagged by `kind` in kebab case.
   The variants and their fields are the type's in `src/op_state.rs`.
 

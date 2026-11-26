@@ -160,6 +160,7 @@ impl GitVcs {
             kept,
             others: Self::others(run_in, unclassified)?,
             roles,
+            linked_writes: Vec::new(),
         })
     }
 

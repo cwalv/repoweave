@@ -1,0 +1,636 @@
+//! Linked checkouts as git keeps them: worktrees of one store. Creating and
+//! removing one is bracketed under a hold and marker in the store's shared
+//! state, keyed by the worktree's path, since the worktree's own git dir is
+//! what the write makes or deletes.
+
+use super::argv::{Argv, GitArg};
+use super::bracket::{read_marker, Bracket, CheckoutHold, Intent, Marker, Standpoint};
+use super::{same_location, store_path_in, whole_state, GitVcs, WorktreeFiles};
+use crate::path_spelling::CanonicalPath;
+use crate::vcs::{
+    Backup, BackupSource, Birth, Born, Checkout, CheckoutFiles, CheckoutView, CommitId, Effect,
+    LinkedRecovered, On, Operation, RawRefName, RecordKey, RecoverHow, Refusal, Registered,
+    RegistrationPrune, RegistrationRepair, Removed, Repaired, ResolvedRevisionId, VcsError, Why,
+};
+use std::path::{Path, PathBuf};
+
+const LINKED_DIR: &str = "rwv-linked";
+
+/// The directory in the store's shared state holding the hold and marker of
+/// a create or remove of the checkout at `dir`.
+fn key_dir(common_dir: &Path, dir: &Path) -> Result<PathBuf, VcsError> {
+    let spelled = CanonicalPath::of(dir)
+        .as_path()
+        .to_string_lossy()
+        .into_owned();
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in spelled.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    let leaf = dir
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let key = common_dir
+        .join(LINKED_DIR)
+        .join(format!("{leaf}-{hash:016x}"));
+    std::fs::create_dir_all(&key)
+        .map_err(|source| VcsError::io(format!("failed to create {}", key.display()), source))?;
+    Ok(key)
+}
+
+fn refused(dir: &Path, why: Why) -> VcsError {
+    VcsError::Refused {
+        repo: dir.to_path_buf(),
+        refusal: Box::new(Refusal {
+            why,
+            now: None,
+            effect: None,
+        }),
+    }
+}
+
+fn io(ctx: String) -> impl FnOnce(std::io::Error) -> VcsError {
+    move |source| VcsError::io(ctx, source)
+}
+
+/// Run `argv` in `dir` as the bracket's led VCS process.
+fn led(bracket: &mut Bracket, argv: &Argv, dir: &Path) -> Result<String, VcsError> {
+    let mut command = super::git_command();
+    command.args(argv).current_dir(dir);
+    let out = bracket.run(command, None)?;
+    if !out.status.success() {
+        return Err(VcsError::command_failed(
+            argv.clone().into_words(),
+            dir,
+            String::from_utf8_lossy(&out.stderr),
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+fn registered(run_in: &Path, dir: &Path) -> Result<Option<super::WorktreeRecord>, VcsError> {
+    Ok(GitVcs::worktree_records(run_in)?
+        .into_iter()
+        .find(|record| same_location(&record.path, dir)))
+}
+
+fn head_of(dir: &Path) -> Option<CommitId> {
+    GitVcs::run_trimmed(["rev-parse", "--verify", "-q", "HEAD^{commit}"], dir)
+        .ok()
+        .and_then(|h| CommitId::parse(&h).ok())
+}
+
+fn branch_of(dir: &Path) -> Option<RawRefName> {
+    GitVcs::run_trimmed(["symbolic-ref", "-q", "HEAD"], dir)
+        .ok()
+        .and_then(|r| r.strip_prefix("refs/heads/").map(RawRefName::new))
+}
+
+fn holds_nothing(dir: &Path) -> Result<bool, VcsError> {
+    match std::fs::read_dir(dir) {
+        Ok(mut entries) => Ok(entries.next().is_none()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(true),
+        Err(e) => Err(io(format!("failed to read {}", dir.display()))(e)),
+    }
+}
+
+/// Delete everything in `dir` but the link to its store, so a kill leaves a
+/// checkout git can still read.
+fn delete_all_but_link(dir: &Path) -> Result<(), VcsError> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(io(format!("failed to read {}", dir.display()))(e)),
+    };
+    for entry in entries {
+        let entry = entry.map_err(io(format!("failed to read {}", dir.display())))?;
+        if entry.file_name() == ".git" {
+            continue;
+        }
+        let path = entry.path();
+        let removed = match entry.file_type() {
+            Ok(kind) if kind.is_dir() => {
+                crate::workweave::remove_tree_outlasting_child_handles(&path)
+            }
+            _ => std::fs::remove_file(&path),
+        };
+        removed.map_err(io(format!("failed to remove {}", path.display())))?;
+    }
+    Ok(())
+}
+
+/// The paths `now` adds or changes against `base`, both trees.
+fn changed(run_in: &Path, base: &str, now: &str) -> Result<bool, VcsError> {
+    if base == now {
+        return Ok(false);
+    }
+    let out = GitVcs::run_trimmed(
+        [
+            "diff-tree",
+            "-r",
+            "--no-renames",
+            "--name-only",
+            "--diff-filter=AMT",
+            base,
+            now,
+        ],
+        run_in,
+    )?;
+    Ok(!out.is_empty())
+}
+
+fn source_of(on: Option<&RawRefName>) -> BackupSource {
+    match on {
+        Some(branch) => BackupSource::Branch(branch.clone()),
+        None => BackupSource::DetachedHead,
+    }
+}
+
+fn registration(dir: &Path, holds: Option<RawRefName>, at: Option<CommitId>) -> Registered {
+    Registered {
+        dir: dir.to_path_buf(),
+        holds,
+        at,
+        gone: false,
+        home: false,
+    }
+}
+
+/// Every create or remove whose marker stands in the store's shared state.
+pub(super) fn writes(common_dir: &Path) -> Result<Vec<crate::vcs::LinkedWrite>, VcsError> {
+    let root = common_dir.join(LINKED_DIR);
+    let entries = match std::fs::read_dir(&root) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(io(format!("failed to read {}", root.display()))(e)),
+    };
+    let mut writes = Vec::new();
+    for entry in entries {
+        let key = entry
+            .map_err(io(format!("failed to read {}", root.display())))?
+            .path();
+        let Some(marker) = read_marker(&key)? else {
+            continue;
+        };
+        let dir = match marker.intent {
+            Intent::CreateCheckout { dir, .. } | Intent::RemoveCheckout { dir, .. } => dir,
+            Intent::BringUp { .. }
+            | Intent::Advance { .. }
+            | Intent::Switch { .. }
+            | Intent::Detach { .. }
+            | Intent::SetAside { .. }
+            | Intent::Commit { .. }
+            | Intent::RestoreBackup { .. }
+            | Intent::Carry(_)
+            | Intent::Replay { .. }
+            | Intent::Merge { .. }
+            | Intent::Copy { .. }
+            | Intent::Resume { .. }
+            | Intent::Restore { .. } => continue,
+        };
+        let (interrupted, busy) = super::bracket::observe(&key);
+        writes.push(crate::vcs::LinkedWrite {
+            dir,
+            interrupted,
+            busy,
+        });
+    }
+    writes.sort_by(|a, b| a.dir.cmp(&b.dir));
+    Ok(writes)
+}
+
+pub(super) fn create(
+    git: &GitVcs,
+    run_in: &Path,
+    common_dir: &Path,
+    dir: &Path,
+    on: Birth<'_>,
+    files: CheckoutFiles,
+    step: Option<&RecordKey>,
+) -> Result<Born, VcsError> {
+    let key = key_dir(common_dir, dir)?;
+    let mut bracket = Bracket::open_where_nothing_stands(dir, &key)?;
+    let (branch, at) = match on {
+        Birth::OnBranch(found) => (Some(found.name().clone()), found.start().id().clone()),
+        Birth::Detached(at) => (None, at.id().clone()),
+    };
+    bracket.mark(Marker::new(
+        Operation::CreateCheckout,
+        step.cloned(),
+        Standpoint {
+            on: branch.clone(),
+            tip: Some(at.clone()),
+        },
+        Intent::CreateCheckout {
+            dir: dir.to_path_buf(),
+            at: at.clone(),
+        },
+    ))?;
+    crate::test_pause::point("create-marked");
+    let worktree_files = match files {
+        CheckoutFiles::Written => WorktreeFiles::Written,
+        CheckoutFiles::Unwritten => WorktreeFiles::Unwritten,
+    };
+    let added = {
+        let mut run = |argv: &Argv, in_dir: &Path| led(&mut bracket, argv, in_dir);
+        match on {
+            Birth::OnBranch(found) => git
+                .add_worktree(
+                    found.store(),
+                    dir,
+                    found.name(),
+                    found.start(),
+                    worktree_files,
+                    &mut run,
+                )
+                .map(Some),
+            Birth::Detached(at) => git
+                .add_detached_worktree(run_in, dir, at, worktree_files, &mut run)
+                .map(|()| None),
+        }
+        .and_then(|ref_origin| {
+            if files == CheckoutFiles::Unwritten {
+                run(&Argv::from(["read-tree", "HEAD"]), dir)?;
+            }
+            Ok(ref_origin)
+        })
+    };
+    let ref_origin = match added {
+        Ok(ref_origin) => ref_origin,
+        Err(e) if registered(run_in, dir)?.is_none() && holds_nothing(dir)? => {
+            bracket.withdraw()?;
+            return Err(e);
+        }
+        Err(e) => {
+            return Err(match bracket.failed(Vec::new(), format!("{e:#}")) {
+                VcsError::Refused { refusal, .. } if refusal.why == Why::Interrupted => e,
+                unrecorded => unrecorded,
+            });
+        }
+    };
+    crate::test_pause::point("create-added");
+    bracket.unmark()?;
+    let mut effects = vec![Effect::Registration {
+        reg: registration(dir, branch.clone(), Some(at.clone())),
+        present: true,
+    }];
+    if let (Some(crate::vcs::RefOrigin::Authored), Some(name)) = (ref_origin, &branch) {
+        effects.push(Effect::Branch {
+            name: name.clone(),
+            from: None,
+            to: Some(at),
+        });
+    }
+    Ok(Born {
+        ref_origin,
+        effect: Effect::Many(effects),
+    })
+}
+
+pub(super) fn remove(
+    run_in: &Path,
+    common_dir: &Path,
+    c: Checkout,
+    seen: &CheckoutView,
+    step: Option<&RecordKey>,
+) -> Result<Removed, VcsError> {
+    let dir = c.dir().to_path_buf();
+    let key = key_dir(common_dir, &dir)?;
+    let (mut bracket, now) = Bracket::open(
+        &dir,
+        &key,
+        seen,
+        || c.view(),
+        |a, b| Standpoint::of(a) == Standpoint::of(b) && a.edits == b.edits,
+    )?;
+    if now.interrupted.is_some() {
+        return Err(bracket.refuse(Why::Interrupted, now));
+    }
+    let own_hold = CheckoutHold::take(&dir, c.private_dir()?)?;
+    let head = now.on.commit().cloned();
+    let branch = now.on.branch().cloned();
+    let unreached = match (&now.on, &head) {
+        (On::Detached { .. }, Some(at)) => {
+            !crate::vcs::reached_by_no_branch(c.store(), at, crate::vcs::RemoteTracking::Counted)?
+                .is_empty()
+        }
+        _ => false,
+    };
+    let snapshot = whole_state::snapshot(&dir, &[])?;
+    let whole = whole_state::commit(&dir, head.as_ref(), &snapshot, whole_state::Beside::Nothing)?;
+    let kept = if whole.clean && !unreached {
+        None
+    } else {
+        let tip = ResolvedRevisionId::from(whole.commit.clone());
+        Some(GitVcs::write_backup_ref(
+            &dir,
+            &source_of(branch.as_ref()),
+            &tip,
+            None,
+        )?)
+    };
+    crate::test_pause::point("remove-kept");
+    bracket.mark(Marker::new(
+        Operation::RemoveCheckout,
+        step.cloned(),
+        Standpoint::of(&now),
+        Intent::RemoveCheckout {
+            dir: dir.clone(),
+            kept: kept.as_ref().map(|k| k.tip.id().clone()),
+        },
+    ))?;
+    crate::test_pause::point("remove-marked");
+    drop(own_hold);
+    drop(c);
+    delete_all_but_link(&dir)?;
+    let dir_arg = GitArg::from_path(&dir, "worktree path")?;
+    led(
+        &mut bracket,
+        &Argv::from(["worktree", "remove", "--force"]).path(&dir_arg),
+        run_in,
+    )?;
+    crate::test_pause::point("remove-deleted");
+    bracket.unmark()?;
+    let mut effects = vec![Effect::Registration {
+        reg: registration(&dir, branch, head),
+        present: false,
+    }];
+    if let Some(entry) = &kept {
+        effects.push(Effect::Backup {
+            entry: entry.clone(),
+            kept: true,
+        });
+    }
+    Ok(Removed {
+        kept,
+        effect: Effect::Many(effects),
+    })
+}
+
+pub(super) fn recover(
+    run_in: &Path,
+    common_dir: &Path,
+    dir: &Path,
+    how: RecoverHow,
+) -> Result<LinkedRecovered, VcsError> {
+    let key = key_dir(common_dir, dir)?;
+    if read_marker(&key)?.is_none() {
+        return Ok(LinkedRecovered::NothingInterrupted);
+    }
+    let Some((bracket, marker)) = Bracket::take_over(dir, &key, how)? else {
+        return Ok(LinkedRecovered::NothingInterrupted);
+    };
+    if how == RecoverHow::Abandon {
+        bracket.unmark()?;
+        return Ok(LinkedRecovered::Abandoned);
+    }
+    match marker.intent.clone() {
+        Intent::CreateCheckout { at, .. } => finish_create(run_in, dir, bracket, &marker, &at),
+        Intent::RemoveCheckout { kept, .. } => {
+            finish_remove(run_in, dir, bracket, &marker, kept.as_ref())
+        }
+        Intent::BringUp { .. }
+        | Intent::Advance { .. }
+        | Intent::Switch { .. }
+        | Intent::Detach { .. }
+        | Intent::SetAside { .. }
+        | Intent::Commit { .. }
+        | Intent::RestoreBackup { .. }
+        | Intent::Carry(_)
+        | Intent::Replay { .. }
+        | Intent::Merge { .. }
+        | Intent::Copy { .. }
+        | Intent::Resume { .. }
+        | Intent::Restore { .. } => Err(refused(dir, Why::Unsupported)),
+    }
+}
+
+fn finish_create(
+    run_in: &Path,
+    dir: &Path,
+    bracket: Bracket,
+    marker: &Marker,
+    at: &CommitId,
+) -> Result<LinkedRecovered, VcsError> {
+    let Some(record) = registered(run_in, dir)? else {
+        bracket.unmark()?;
+        return Ok(LinkedRecovered::NothingWritten);
+    };
+    if !store_path_in(dir).exists() {
+        let registration =
+            GitVcs::registration_dir(run_in, dir)?.ok_or_else(|| refused(dir, Why::Moved))?;
+        std::fs::create_dir_all(dir).map_err(io(format!("failed to create {}", dir.display())))?;
+        let link = store_path_in(dir);
+        std::fs::write(&link, format!("gitdir: {}\n", registration.display()))
+            .map_err(io(format!("failed to write {}", link.display())))?;
+    }
+    if head_of(dir).as_ref() != Some(at) || branch_of(dir) != marker.start.on {
+        return Err(refused(dir, Why::Moved));
+    }
+    let snapshot = whole_state::snapshot(dir, &[])?;
+    let tree = GitVcs::run_trimmed(["rev-parse", "HEAD^{tree}"], dir)?;
+    GitVcs::run(["read-tree", "HEAD"], dir)?;
+    let _ = super::git_command()
+        .args(["checkout-index", "-a", "-q"])
+        .current_dir(dir)
+        .output();
+    let kept = if changed(run_in, &tree, &snapshot.working)? {
+        let (backup, _) = whole_state::keep_whole_state(
+            dir,
+            &source_of(marker.start.on.as_ref()),
+            None,
+            Some(at),
+            &snapshot,
+            whole_state::Beside::Nothing,
+        )?;
+        Some(backup)
+    } else {
+        None
+    };
+    if record.locked {
+        let dir_arg = GitArg::from_path(dir, "worktree path")?;
+        GitVcs::run(Argv::from(["worktree", "unlock"]).path(&dir_arg), run_in)?;
+    }
+    bracket.unmark()?;
+    Ok(LinkedRecovered::Finished { kept })
+}
+
+fn finish_remove(
+    run_in: &Path,
+    dir: &Path,
+    mut bracket: Bracket,
+    marker: &Marker,
+    k: Option<&CommitId>,
+) -> Result<LinkedRecovered, VcsError> {
+    let Some(record) = registered(run_in, dir)? else {
+        bracket.unmark()?;
+        return Ok(LinkedRecovered::Finished { kept: None });
+    };
+    let linked = store_path_in(dir).exists();
+    let mut kept: Option<Backup> = None;
+    if linked {
+        let head = head_of(dir);
+        if head != marker.start.tip || branch_of(dir) != marker.start.on {
+            return Err(refused(dir, Why::Moved));
+        }
+        let snapshot = whole_state::snapshot(dir, &[])?;
+        let (working, next_commit) = match k {
+            Some(k) => {
+                let held = whole_state::read(run_in, k)?;
+                (held.working, held.next_commit)
+            }
+            None => {
+                let tree = GitVcs::run_trimmed(["rev-parse", "HEAD^{tree}"], dir)?;
+                (tree.clone(), tree)
+            }
+        };
+        if changed(run_in, &working, &snapshot.working)?
+            || changed(run_in, &next_commit, &snapshot.next_commit)?
+        {
+            let (backup, _) = whole_state::keep_whole_state(
+                dir,
+                &source_of(marker.start.on.as_ref()),
+                None,
+                head.as_ref(),
+                &snapshot,
+                whole_state::Beside::Nothing,
+            )?;
+            kept = Some(backup);
+        }
+        delete_all_but_link(dir)?;
+        let dir_arg = GitArg::from_path(dir, "worktree path")?;
+        led(
+            &mut bracket,
+            &Argv::from(["worktree", "remove", "--force"]).path(&dir_arg),
+            run_in,
+        )?;
+    } else {
+        if dir.exists() {
+            crate::workweave::remove_tree_outlasting_child_handles(dir)
+                .map_err(io(format!("failed to remove {}", dir.display())))?;
+        }
+        let registered_arg = GitArg::from_path(&record.path, "worktree path")?;
+        led(
+            &mut bracket,
+            &Argv::from(["worktree", "remove"]).path(&registered_arg),
+            run_in,
+        )?;
+    }
+    bracket.unmark()?;
+    Ok(LinkedRecovered::Finished { kept })
+}
+
+pub(super) fn repair(run_in: &Path, repair: RegistrationRepair<'_>) -> Result<Repaired, VcsError> {
+    match repair {
+        RegistrationRepair::DropGone { checkout } => {
+            let Some(record) = registered(run_in, checkout)? else {
+                return Ok(Repaired::Left(RegistrationPrune::NotRegistered));
+            };
+            if record.locked {
+                return Ok(Repaired::Left(RegistrationPrune::Locked));
+            }
+            if record.path.symlink_metadata().is_ok() || checkout.symlink_metadata().is_ok() {
+                return Ok(Repaired::Left(RegistrationPrune::DirectoryPresent));
+            }
+            let registered = GitArg::from_path(&record.path, "worktree path")?;
+            GitVcs::run_awaiting_peers(
+                Argv::from(["worktree", "remove"]).path(&registered),
+                run_in,
+            )?;
+            Ok(Repaired::Done)
+        }
+        RegistrationRepair::ReleaseHold { checkout } => {
+            if let Some(record) = registered(run_in, checkout)?.filter(|r| r.locked) {
+                let registered = GitArg::from_path(&record.path, "worktree path")?;
+                GitVcs::run_awaiting_peers(
+                    Argv::from(["worktree", "unlock"]).path(&registered),
+                    run_in,
+                )?;
+            }
+            Ok(Repaired::Done)
+        }
+        RegistrationRepair::Reattach { checkout } => {
+            let Some(registration) = GitVcs::registration_dir(run_in, checkout)? else {
+                return Ok(Repaired::NoRecord);
+            };
+            let link = store_path_in(checkout);
+            std::fs::write(&link, format!("gitdir: {}\n", registration.display()))
+                .map_err(io(format!("failed to write {}", link.display())))?;
+            let checkout_arg = GitArg::from_path(checkout, "worktree path")?;
+            GitVcs::run(
+                Argv::from(["worktree", "repair"]).path(&checkout_arg),
+                run_in,
+            )?;
+            Ok(Repaired::Done)
+        }
+        RegistrationRepair::RegisterInPlace {
+            checkout,
+            branch,
+            create_at,
+        } => {
+            register_in_place(run_in, checkout, branch, create_at)?;
+            Ok(Repaired::Done)
+        }
+        RegistrationRepair::RecordMoved { checkout } => {
+            GitVcs::run_awaiting_peers(["worktree", "repair"], checkout)?;
+            Ok(Repaired::Done)
+        }
+    }
+}
+
+fn register_in_place(
+    store: &Path,
+    checkout: &Path,
+    branch: &RawRefName,
+    create_at: Option<&ResolvedRevisionId>,
+) -> Result<(), VcsError> {
+    let (Some(parent), Some(leaf)) = (checkout.parent(), checkout.file_name()) else {
+        return Err(io(format!("{} names no directory", checkout.display()))(
+            std::io::Error::from(std::io::ErrorKind::InvalidInput),
+        ));
+    };
+    // `git worktree add` will not register a directory that already holds
+    // files, so the registration is made on an empty sibling under the
+    // same leaf name and its link moved into `checkout`.
+    let staging = parent.join(format!(".{}.rwv-relink", leaf.to_string_lossy()));
+    let staged = staging.join(leaf);
+    std::fs::create_dir(&staging).map_err(io(format!(
+        "failed to create {} to register {}",
+        staging.display(),
+        checkout.display()
+    )))?;
+    let staged_arg = GitArg::from_path(&staged, "worktree path")?;
+    let add = Argv::from(["worktree", "add", "--no-checkout"]);
+    let add = match create_at {
+        Some(at) => add
+            .text("-b")
+            .text(branch.as_str())
+            .path(&staged_arg)
+            .text(at.id().as_str()),
+        None => add.path(&staged_arg).text(branch.as_str()),
+    };
+    if let Err(e) = GitVcs::add_awaiting_peers(add, store, &staged) {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(e);
+    }
+    let link = store_path_in(checkout);
+    if std::fs::symlink_metadata(&link).is_ok() {
+        std::fs::remove_file(&link).map_err(io(format!("failed to remove {}", link.display())))?;
+    }
+    std::fs::rename(store_path_in(&staged), &link).map_err(io(format!(
+        "failed to move the new link into {}",
+        link.display()
+    )))?;
+    std::fs::remove_dir(&staged)
+        .and_then(|()| std::fs::remove_dir(&staging))
+        .map_err(io(format!("failed to remove {}", staging.display())))?;
+    let checkout_arg = GitArg::from_path(checkout, "worktree path")?;
+    GitVcs::run(
+        Argv::from(["worktree", "repair"]).path(&checkout_arg),
+        store,
+    )?;
+    GitVcs::run(["reset", "--quiet"], checkout)?;
+    Ok(())
+}

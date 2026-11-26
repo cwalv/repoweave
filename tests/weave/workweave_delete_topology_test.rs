@@ -359,7 +359,7 @@ fn delete_proceeds_when_canonical_checkout_has_no_foreign_dependents() {
     // in delete's project-repo arm fails the first line and only it. The
     // second line is weaker — this fixture's `github/org/repo` inside the
     // workweave is a plain CLONE, not a worktree, so delete's manifest-repo
-    // arm never calls `remove_worktree` for it and a detach injected there
+    // arm never calls `remove_linked` for it and a detach injected there
     // goes unobserved. It pins "delete did not wander into an unrelated
     // canonical", not "delete's worktree pruning preserves attachment". A
     // fixture whose manifest repo is a real worktree is what would close that.

@@ -454,7 +454,7 @@ pub enum Commands {
         /// Operate on this project instead of the active project (does not change `.rwv-active`)
         #[arg(long)]
         project: Option<String>,
-        /// With `--continue`, where the VCS left regions of `rwv.toml` in conflict: take this side's value for every entry in them both sides changed differently, `yours` (the branch checked out, or the branch a carry replays) or `incoming` (the side it takes in), and write the merge of both sides, marked resolved, what the VCS merged outside them standing, refused where `rwv.toml` was edited since the stop; or, where the check stopped a text merge of `rwv.toml` that differs from the merge of the values, `text-merge` marks that text merge resolved as the VCS made it, writing nothing
+        /// With `--continue`, where the VCS left regions of `rwv.toml` in conflict: take this side's value for every entry in them both sides changed differently, `yours` (the branch checked out, or the branch a carry replays) or `incoming` (the side it takes in), and write the merge of both sides, marked resolved, what the VCS merged outside them standing, refused where `rwv.toml` was edited since the stop; or, where the check stopped a text merge of `rwv.toml` that differs from the merge of the values, `text-merge` marks that text merge resolved as the VCS made it, writing nothing, and `working` marks `rwv.toml` as it stands in the working copy resolved. The check's stop stands until one of these two settles it
         #[arg(long, value_name = "SIDE", value_enum, requires = "do_continue")]
         keep: Option<crate::manifest_conflict::Side>,
         /// Resume a sync a conflict stopped, after resolving it; every parameter comes from the op record
@@ -508,7 +508,7 @@ pub enum Commands {
         /// Operate on this project instead of the active project (does not change `.rwv-active`)
         #[arg(long)]
         project: Option<String>,
-        /// With `--continue`, where the VCS left regions of `rwv.toml` in conflict: take this side's value for every entry in them both sides changed differently, `yours` (the branch checked out, or the branch a carry replays) or `incoming` (the side it takes in), and write the merge of both sides, marked resolved, what the VCS merged outside them standing, refused where `rwv.toml` was edited since the stop; or, where the check stopped a text merge of `rwv.toml` that differs from the merge of the values, `text-merge` marks that text merge resolved as the VCS made it, writing nothing
+        /// With `--continue`, where the VCS left regions of `rwv.toml` in conflict: take this side's value for every entry in them both sides changed differently, `yours` (the branch checked out, or the branch a carry replays) or `incoming` (the side it takes in), and write the merge of both sides, marked resolved, what the VCS merged outside them standing, refused where `rwv.toml` was edited since the stop; or, where the check stopped a text merge of `rwv.toml` that differs from the merge of the values, `text-merge` marks that text merge resolved as the VCS made it, writing nothing, and `working` marks `rwv.toml` as it stands in the working copy resolved. The check's stop stands until one of these two settles it
         #[arg(long, value_name = "SIDE", value_enum, requires = "do_continue")]
         keep: Option<crate::manifest_conflict::Side>,
         /// With `--continue`, retire the workweave even if a store nested in one of its
@@ -566,6 +566,9 @@ pub enum Commands {
         /// Operate on this project instead of the active project (does not change `.rwv-active`)
         #[arg(long)]
         project: Option<String>,
+        /// With `--continue`, where the check stopped a text merge of `rwv.toml` that differs from the merge of the values: `text-merge` marks that text merge resolved as the VCS made it, writing nothing, and `working` marks `rwv.toml` as it stands in the working copy resolved. The check's stop stands until one of these two settles it
+        #[arg(long, value_name = "SIDE", value_enum, requires = "do_continue")]
+        keep: Option<crate::manifest_conflict::Side>,
         /// Resume a port a conflict stopped, after resolving it; every parameter comes from the op record
         #[arg(long = "continue")]
         do_continue: bool,
@@ -597,7 +600,7 @@ pub enum Commands {
         /// Move the project branch to its upstream, keeping the tip it leaves in a backup. Refused where the upstream is gone, a record lands into the branch, or the checkout has edits. A member's branch moves with `rwv update --remote --reset-to-upstream <m>`
         #[arg(long, conflicts_with = "do_continue")]
         reset_to_upstream: bool,
-        /// With `--continue`, where the VCS left regions of `rwv.toml` in conflict: take this side's value for every entry in them both sides changed differently, `yours` (the branch checked out, or the branch a carry replays) or `incoming` (the side it takes in), and write the merge of both sides, marked resolved, what the VCS merged outside them standing, refused where `rwv.toml` was edited since the stop; or, where the check stopped a text merge of `rwv.toml` that differs from the merge of the values, `text-merge` marks that text merge resolved as the VCS made it, writing nothing
+        /// With `--continue`, where the VCS left regions of `rwv.toml` in conflict: take this side's value for every entry in them both sides changed differently, `yours` (the branch checked out, or the branch a carry replays) or `incoming` (the side it takes in), and write the merge of both sides, marked resolved, what the VCS merged outside them standing, refused where `rwv.toml` was edited since the stop; or, where the check stopped a text merge of `rwv.toml` that differs from the merge of the values, `text-merge` marks that text merge resolved as the VCS made it, writing nothing, and `working` marks `rwv.toml` as it stands in the working copy resolved. The check's stop stands until one of these two settles it
         #[arg(long, value_name = "SIDE", value_enum, requires = "do_continue")]
         keep: Option<crate::manifest_conflict::Side>,
         /// Resume the pull a conflict stopped, from the workspace it runs in

@@ -242,6 +242,13 @@ Schema:
           "enum": [
             "port"
           ]
+        },
+        {
+          "description": "A create or remove of a linked checkout that stopped part way.",
+          "type": "string",
+          "enum": [
+            "interrupted-checkout-write"
+          ]
         }
       ]
     },

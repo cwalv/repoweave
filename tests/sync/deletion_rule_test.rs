@@ -1142,3 +1142,133 @@ fn a_pre_schema_tip_the_rule_acts_on_is_refused_naming_where_to_fix_it() {
     let pushed = run(&["push", "--branch", "old"], &w.workspace);
     common::cli::refused(&pushed, State::UnparseableProjectAt);
 }
+
+/// A retire that removes the member's checkout in full, then stops on the
+/// project checkout, whose registration is locked: once the operator
+/// unlocks it, `rwv abort` finishes the removal it left interrupted and
+/// makes both checkouts again on the workweave's branches where they stood.
+#[test]
+fn abort_makes_again_the_checkouts_a_stopped_retire_removed() {
+    let w = weave(&[LIB]);
+    let ww = create_workweave(&w.workspace, "feat");
+    let tip = commit_in(&ww.join(LIB), "work.txt");
+    let project = project_dir(&ww);
+    common::git_in(&project, &["worktree", "lock", "."]);
+
+    let out = run(&["land", "--retire"], &ww);
+    assert!(!out.status.success(), "{}", describe(&out));
+    assert!(!ww.join(LIB).exists(), "{}", describe(&out));
+    common::git_in(&project, &["worktree", "unlock", "."]);
+
+    let out = run(&["abort"], &ww);
+
+    assert!(out.status.success(), "{}", describe(&out));
+    let said = describe(&out);
+    assert!(said.contains("made again the checkout"), "{said}");
+    assert_eq!(
+        common::git_in(ww.join(LIB), &["rev-parse", "HEAD"]),
+        tip,
+        "{said}"
+    );
+    assert!(project.join("rwv.toml").exists(), "{said}");
+    let doctor = describe(&run(&["doctor", "--all"], &w.workspace));
+    assert!(!doctor.contains("interrupted-checkout-write"), "{doctor}");
+    assert!(!doctor.contains("workweave-drift"), "{doctor}");
+}
+
+/// A retire killed as it removes the member's checkout, then an edit the
+/// operator makes there, then `rwv abort`: the checkout is back at its
+/// pre-op tip, and the edit is in the backup the abort reports.
+#[test]
+#[cfg(feature = "test-pause")]
+fn abort_after_a_killed_removal_keeps_an_edit_made_since_in_the_backup_it_names() {
+    let w = weave(&[LIB]);
+    let ww = create_workweave(&w.workspace, "feat");
+    let tip = commit_in(&ww.join(LIB), "work.txt");
+    let mut land = common::rwv_std();
+    land.args(["land", "--retire"]).current_dir(&ww);
+    let pause = w.workspace.parent().unwrap().join("pause");
+    let held = common::pause::Paused::spawn(land, "remove-marked", &pause)
+        .unwrap_or_else(|e| panic!("never reached remove-marked: {e}"));
+    held.kill();
+    let member = ww.join(LIB);
+    std::fs::write(member.join("work.txt"), "typed after the kill\n").unwrap();
+
+    let out = run(&["abort"], &ww);
+
+    let said = describe(&out);
+    assert!(out.status.success(), "{said}");
+    assert_eq!(
+        common::git_in(&member, &["rev-parse", "HEAD"]),
+        tip,
+        "{said}"
+    );
+    assert_eq!(
+        common::git_in(&member, &["status", "--porcelain"]),
+        "",
+        "{said}"
+    );
+    let backup = said
+        .lines()
+        .find(|line| line.contains("what was written there since is kept as backup"))
+        .and_then(|line| line.split("kept as backup ").nth(1))
+        .and_then(|rest| rest.split_whitespace().next())
+        .unwrap_or_else(|| panic!("no backup named: {said}"));
+    let reference = format!("refs/rwv/backup/{backup}");
+    assert_eq!(
+        common::git_in(
+            w.workspace.join(LIB),
+            &["show", &format!("{reference}:work.txt")]
+        ),
+        "typed after the kill",
+        "{said}"
+    );
+}
+
+/// A retire killed as it removes the member's checkout leaves a marker
+/// keyed to its landing: `rwv doctor --fix` in another workspace reports it,
+/// naming the operation and the workspace that holds it, and leaves it for
+/// that landing's own `--continue` or `rwv abort`.
+#[test]
+#[cfg(feature = "test-pause")]
+fn doctor_fix_elsewhere_leaves_a_removal_another_operation_began() {
+    let w = weave(&[LIB]);
+    let ww = create_workweave(&w.workspace, "feat");
+    commit_in(&ww.join(LIB), "work.txt");
+    let mut land = common::rwv_std();
+    land.args(["land", "--retire"]).current_dir(&ww);
+    let pause = w.workspace.parent().unwrap().join("pause");
+    let held = common::pause::Paused::spawn(land, "remove-marked", &pause)
+        .unwrap_or_else(|e| panic!("never reached remove-marked: {e}"));
+    held.kill();
+    let header: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(ww.join(".rwv-op")).unwrap()).unwrap();
+    let op = header["id"].as_str().unwrap().to_owned();
+    let markers = || {
+        let linked = w.workspace.join(LIB).join(".git/rwv-linked");
+        std::fs::read_dir(linked)
+            .map(|keys| {
+                keys.filter(|k| k.as_ref().unwrap().path().join("rwv-marker").exists())
+                    .count()
+            })
+            .unwrap_or(0)
+    };
+    assert_eq!(markers(), 1);
+
+    let fixed = describe(&run(&["doctor", "--fix"], &w.workspace));
+
+    assert_eq!(markers(), 1, "{fixed}");
+    assert!(ww.join(LIB).join("work.txt").exists(), "{fixed}");
+    assert!(
+        fixed.contains("interrupted-checkout-write remove")
+            && fixed.contains(&format!(
+                "a step of operation {op}, held in {}",
+                ww.display()
+            )),
+        "{fixed}"
+    );
+    assert!(
+        !fixed.contains("[fixed] core: interrupted-checkout-write"),
+        "{fixed}"
+    );
+}

@@ -12,7 +12,28 @@ use crate::check::MissingLockMergeDriverKind;
 use crate::diagnosis::{ChoiceId, Report, State};
 use crate::lock_merge::{merge_pins, Held, PinFinding, PinMerge, Reach};
 use crate::manifest::{LockEntry, LockFile, Manifest, RepoPath};
-use crate::vcs::{vcs_for, CommitId, LockDriverPart, Vcs};
+use crate::vcs::{vcs_for, Checkout, CommitId, DeclareIn, LockDriverPart, MergeDriver, Vcs};
+
+/// How the lock merge driver stands in the project repo `dir`; `None` where
+/// its backend runs none, so the lock merges as text.
+pub(crate) fn driver_state(
+    vcs: &dyn Vcs,
+    dir: &Path,
+) -> Result<Option<crate::vcs::LockDriverSetup>, crate::vcs::VcsError> {
+    let Some(driver) = vcs.project(dir)?.merge_driver() else {
+        return Ok(None);
+    };
+    driver.state(&vcs.open(dir)?).map(Some)
+}
+
+/// Define the lock merge driver in the project repo `dir`'s store, where its
+/// backend runs one.
+pub(crate) fn install(vcs: &dyn Vcs, dir: &Path) -> Result<(), crate::vcs::VcsError> {
+    match vcs.project(dir)?.merge_driver() {
+        Some(driver) => driver.install(&vcs.open(dir)?),
+        None => Ok(()),
+    }
+}
 
 /// Refuse when `dir`'s lock merge driver is not set up as this release sets
 /// it up, one line per part that is not. `workspace` is the workspace `dir`
@@ -23,10 +44,13 @@ pub(crate) fn refuse_unmigrated(
     dir: &Path,
     workspace: Option<&Path>,
 ) -> anyhow::Result<()> {
-    if !vcs.open(dir).is_ok() {
+    let Ok(checkout) = vcs.open(dir) else {
         return Ok(());
-    }
-    let setup = vcs.lock_driver_setup(dir).with_context(|| {
+    };
+    let Some(driver) = vcs.project(dir)?.merge_driver() else {
+        return Ok(());
+    };
+    let setup = driver.state(&checkout).with_context(|| {
         format!(
             "failed to read the lock merge driver setup in {}",
             dir.display()
@@ -100,20 +124,18 @@ pub(crate) struct Migrated {
 /// withheld, the working copy then left alone too, while an operation is in
 /// progress.
 pub(crate) fn migrate(vcs: &dyn Vcs, dir: &Path) -> anyhow::Result<Migrated> {
-    let setup = vcs.lock_driver_setup(dir)?;
     let mut migrated = Migrated::default();
+    let Some(driver) = vcs.project(dir)?.merge_driver() else {
+        return Ok(migrated);
+    };
+    let checkout = vcs.open(dir)?;
+    let setup = driver.state(&checkout)?;
     if setup.declaration != LockDriverPart::Current {
-        let file = vcs.lock_driver_declaration_file();
         let head = crate::vcs::head_commit(vcs, dir).ok();
-        let committed = head.as_ref().and_then(|head| {
-            vcs.open_store(dir)
-                .and_then(|store| store.history().text(head.id(), file))
-                .ok()
-                .flatten()
-        });
-        let rewritten = head
-            .as_ref()
-            .and_then(|_| vcs.declare_lock_driver_in(committed.as_deref()));
+        let rewritten = match &head {
+            Some(head) => driver.declare(&checkout, DeclareIn::Commit(head.id()))?,
+            None => None,
+        };
         match (&rewritten, crate::vcs::mid_operation(vcs, dir)) {
             (Some(_), Some(op)) => {
                 migrated.withheld = Some(format!(
@@ -121,12 +143,13 @@ pub(crate) fn migrate(vcs: &dyn Vcs, dir: &Path) -> anyhow::Result<Migrated> {
                     op.operation()
                 ))
             }
-            (Some(text), None) => {
-                vcs.stage_content(dir, Path::new(file), text.as_bytes())?;
+            (Some(declared), None) => {
+                vcs.stage_content(dir, &declared.file, declared.text.as_bytes())?;
+                let file = declared.file.to_string_lossy();
                 migrated.committed = crate::repin::commit(
                     vcs,
                     dir,
-                    &[file],
+                    &[file.as_ref()],
                     "chore: set up the rwv.lock merge driver (rwv doctor --fix)",
                     None,
                     &crate::repin::Naming::Unnamed,
@@ -136,14 +159,14 @@ pub(crate) fn migrate(vcs: &dyn Vcs, dir: &Path) -> anyhow::Result<Migrated> {
             (None, _) => {}
         }
         if migrated.withheld.is_none() {
-            migrated.declared = declare_in_working_copy(vcs, dir)?;
+            migrated.declared = driver.declare(&checkout, DeclareIn::WorkingCopy)?.is_some();
         }
     }
     if setup.definition != LockDriverPart::Current {
-        vcs.define_lock_driver(dir)?;
+        driver.install(&checkout)?;
         migrated.defined = true;
     }
-    let after = vcs.lock_driver_setup(dir)?;
+    let after = driver.state(&checkout)?;
     if after.definition != LockDriverPart::Current {
         migrated.outranked.push(format!(
             "{}'s merge driver is still defined otherwise: a configuration scope that outranks \
@@ -154,30 +177,11 @@ pub(crate) fn migrate(vcs: &dyn Vcs, dir: &Path) -> anyhow::Result<Migrated> {
     if after.declaration != LockDriverPart::Current && migrated.withheld.is_none() {
         migrated.outranked.push(format!(
             "{} is still assigned another merge driver: an attribute source that outranks the \
-             project repo's {} assigns it; remove that assignment",
+             project repo's own declaration assigns it; remove that assignment",
             LockFile::FILE_NAME,
-            vcs.lock_driver_declaration_file()
         ));
     }
     Ok(migrated)
-}
-
-/// Rewrite the working copy's declaration; `true` when it changed.
-pub(crate) fn declare_in_working_copy(vcs: &dyn Vcs, dir: &Path) -> anyhow::Result<bool> {
-    let path = dir.join(vcs.lock_driver_declaration_file());
-    let working = match std::fs::read_to_string(&path) {
-        Ok(text) => Some(text),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => {
-            return Err(anyhow::Error::new(e).context(format!("failed to read {}", path.display())))
-        }
-    };
-    let Some(rewritten) = vcs.declare_lock_driver_in(working.as_deref()) else {
-        return Ok(false);
-    };
-    crate::durable_file::replace(&path, rewritten.as_bytes())
-        .with_context(|| format!("failed to write {}", path.display()))?;
-    Ok(true)
 }
 
 /// How the driver ended: the merged lock written, or the file left
@@ -276,7 +280,13 @@ fn decide(vcs: &dyn Vcs, dir: &Path, texts: [&str; 3]) -> Result<LockFile, Vec<S
     let (mut yours_held, yours_entries) = yours;
     let (mut incoming_held, incoming_entries) = incoming;
 
-    let sides = vcs.merging_commits(dir);
+    let sides = vcs
+        .open(dir)
+        .ok()
+        .zip(vcs.project_store().and_then(|p| p.merge_driver()))
+        .and_then(|(checkout, driver): (Checkout, &dyn MergeDriver)| {
+            driver.merging_commits(&checkout)
+        });
     let mut ours_manifest = None;
     if let Some((ours_commit, theirs_commit)) = &sides {
         yours_held.declared = declared_at(vcs, dir, ours_commit);

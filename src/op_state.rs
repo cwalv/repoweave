@@ -502,6 +502,30 @@ pub enum Intent {
     AdvanceInTarget { repo: RepoKey, to: CommitId },
     /// Make a member checkout in the target's workspace.
     MakeInTarget { path: crate::manifest::RepoPath },
+    /// Make or remove the checkout at `dir` linked to `store`, a checkout of
+    /// `repo`.
+    Linked(LinkedWrite),
+}
+
+/// A create or remove of a linked checkout an op makes, and whether the op
+/// saw it through: a create or remove is the op's own to undo only once it
+/// is `done`, or while its marker, keyed to the op, stands.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LinkedWrite {
+    pub repo: RepoKey,
+    pub store: PathBuf,
+    pub dir: PathBuf,
+    pub kind: LinkedKind,
+    #[serde(default)]
+    pub done: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LinkedKind {
+    Create,
+    Remove,
 }
 
 impl TakeInRecord {
@@ -509,13 +533,25 @@ impl TakeInRecord {
         &self.steps
     }
 
-    /// Journal `intent` as the op's next step.
-    pub fn journal(&mut self, intent: Intent) {
-        self.steps.push(Step {
-            n: self.next_step,
-            intent,
-        });
+    /// Journal `intent` as the op's next step, returning its number.
+    pub fn journal(&mut self, intent: Intent) -> u32 {
+        let n = self.next_step;
+        self.steps.push(Step { n, intent });
         self.next_step += 1;
+        n
+    }
+
+    /// The linked writes the op journaled, each with its step's key.
+    pub fn linked_writes<'a>(
+        &'a self,
+        op: &'a OpId,
+    ) -> impl Iterator<Item = (crate::vcs::RecordKey, &'a LinkedWrite)> + 'a {
+        self.steps
+            .iter()
+            .filter_map(move |step| match &step.intent {
+                Intent::Linked(write) => Some((step.key(op), write)),
+                _ => None,
+            })
     }
 
     /// Drop each step whose intent `drop` names.
@@ -2033,6 +2069,65 @@ pub fn journal_tip_settled(workspace_dir: &Path, rebasing: Rebasing) -> anyhow::
     write_owner(workspace_dir, &record)
 }
 
+/// Journal `write` as the next step of the op `workspace_dir` holds or
+/// leases to, before the write is made, and return the step's key; `None`
+/// where no op is in progress there.
+pub fn journal_linked(
+    workspace_dir: &Path,
+    write: LinkedWrite,
+) -> anyhow::Result<Option<crate::vcs::RecordKey>> {
+    let Some(owner) = resolve_to_owner(workspace_dir)? else {
+        return Ok(None);
+    };
+    let at = owner.owner_workspace.as_path().to_path_buf();
+    let mut record = owner.record;
+    let n = record
+        .take_in
+        .get_or_insert_with(Default::default)
+        .journal(Intent::Linked(write));
+    write_owner(&at, &record)?;
+    Ok(Some(crate::vcs::RecordKey::Op {
+        op: record.id.clone(),
+        n,
+    }))
+}
+
+/// Record in the op `workspace_dir` holds or leases to that its linked
+/// write `key` is done.
+pub fn linked_done(workspace_dir: &Path, key: &crate::vcs::RecordKey) -> anyhow::Result<()> {
+    let crate::vcs::RecordKey::Op { op, n } = key else {
+        return Ok(());
+    };
+    let Some(owner) = resolve_to_owner(workspace_dir)? else {
+        return Ok(());
+    };
+    if &owner.record.id != op {
+        return Ok(());
+    }
+    let at = owner.owner_workspace.as_path().to_path_buf();
+    let mut record = owner.record;
+    let Some(take_in) = record.take_in.as_mut() else {
+        return Ok(());
+    };
+    for step in &mut take_in.steps {
+        if let (true, Intent::Linked(write)) = (step.n == *n, &mut step.intent) {
+            write.done = true;
+        }
+    }
+    write_owner(&at, &record)
+}
+
+/// Whether the op at `workspace_dir` is stopped at the check of a text merge
+/// of `rwv.toml`, a stop its record alone holds.
+pub fn manifest_unsettled(workspace_dir: &Path) -> bool {
+    read_owner(workspace_dir)
+        .ok()
+        .flatten()
+        .and_then(|record| record.take_in)
+        .and_then(|take_in| take_in.manifest_stop)
+        .is_some_and(|stop| stop.kind == ManifestStopKind::Checked)
+}
+
 /// Journal the `rwv.toml` stop the op at `workspace_dir` is at, or, with
 /// `None`, that it is past it.
 pub fn journal_manifest_stop(
@@ -2091,7 +2186,9 @@ pub fn journal_carrying(workspace_dir: &Path, carrying: Carrying) -> anyhow::Res
                     *held = carrying.clone();
                 }
             }
-            false => take_in.journal(Intent::Carry(carrying)),
+            false => {
+                take_in.journal(Intent::Carry(carrying));
+            }
         }
     }
     write_owner(workspace_dir, &record)
@@ -2998,7 +3095,7 @@ mod tests {
     /// file, then `vcs.rs`, then `manifest.rs`; a type declared in another
     /// module is read by its name alone, and a hand-written serde impl is not
     /// read at all, so a change inside one is not seen here.
-    const PINNED_SHAPE: (u32, &str) = (9, "8b75833d4c8036ad");
+    const PINNED_SHAPE: (u32, &str) = (9, "16f435502a82ab9e");
 
     fn declaration_of<'a>(source: &'a [&'a str], name: &str) -> Option<Vec<&'a str>> {
         let start = source.iter().position(|line| {

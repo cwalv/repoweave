@@ -1133,7 +1133,9 @@ fn named_by_intent(intent: &Intent) -> Vec<&str> {
         | Intent::Merge { .. }
         | Intent::Copy { .. }
         | Intent::Resume { .. }
-        | Intent::Restore { .. } => Vec::new(),
+        | Intent::Restore { .. }
+        | Intent::CreateCheckout { .. }
+        | Intent::RemoveCheckout { .. } => Vec::new(),
     }
 }
 

@@ -239,7 +239,8 @@ fn run_set_project_url(
     let clone_url = clone_url(&url.parse()?)?;
     let vcs = crate::vcs::project_vcs();
     let remote = crate::url_remote::ensure(vcs.as_ref(), project, VERB, &project_dir, &clone_url)?;
-    vcs.record_project_url_remote(&project_dir, &remote)?;
+    vcs.project(&project_dir)?
+        .record_url_remote(&vcs.open_store(&project_dir)?, &remote)?;
     eprintln!("rwv {VERB}: projects/{project}: url remote {remote} ({clone_url})");
     Ok(())
 }

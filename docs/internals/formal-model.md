@@ -141,6 +141,16 @@ A violation prints the shortest trace from an initial state, and for
   recovery is checked twice from every state no rwv call holds: following
   `--continue` (with `--take-as-finished` and `--abandon-interrupted` where
   a refusal names them) and following `rwv abort`.
+- `checkouts.rs`: `CreateCheckout` and `RemoveCheckout`, bracketed in the
+  store's shared state. Create registers, then populates each path; remove
+  keeps first every edit and every commit only the checkout's HEAD reaches,
+  marks, deletes each path, then the registration. The operator edits paths
+  and commits on the checkout's detached HEAD before, during and after the
+  call; removing the registration ends that HEAD, so its commits count only
+  while the registration stands. `recover(Resolve)` refuses `Moved` when HEAD
+  moved after the kill, and otherwise finishes with the per-path finish rule:
+  a path the operator wrote after the kill is kept in the finish's backup,
+  and create leaves it standing, never repopulating over it.
 - `seats.rs`: two seats landing into one checkout beside the operator's own
   git commands, each under the checkout's hold with a re-read and compare
   before the VCS write.
@@ -275,7 +285,9 @@ the tip left, canceling without its whole-state backup, or moving a tip it
 did not write; a fold that reads a missing pick pair as dropped; a relock
 of a result the record does not account for; a relock that commits again
 where the tip already holds its lock; a relock written and committed before
-its intent is journaled).
+its intent is journaled;
+a checkout's recover that repopulates or deletes over what the operator
+wrote after the kill; a removal that keeps nothing first).
 Each mutant must be caught; a mutant the set stops catching means the model
 stopped checking that property.
 
@@ -352,3 +364,9 @@ cap: set-aside at edits 2, moves 1, kills 3 takes 27.9M states and 6.4 GB.
   (`--concurrent`) is explored at one kill: on two repos it exhausts at
   31 million states and 2.5 GB in about 200 seconds, so the release set runs
   it on one repo.
+- For `CreateCheckout`: the registration and the directory are written in
+  one step, so a kill between git's own registration write and its `mkdir`
+  is not reached; a branch the new checkout is born on, and another
+  checkout taking it, are not modeled. For `RemoveCheckout`: the index
+  (an edit is a file), and a checkout on a branch, whose commits the branch
+  keeps reachable, so only a detached HEAD's commits are at stake.

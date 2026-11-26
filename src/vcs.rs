@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 mod advice;
 mod backup_read;
 mod bring;
+mod capability;
 mod handle;
 mod history;
 mod integrate;
@@ -38,6 +39,10 @@ pub use bring::{
     EditsPolicy, Held, HeldWhy, KeptVersion, Meaning, Now, OpRecord, Outcome, RecoverHow,
     Recovered, Refusal, Version, Why,
 };
+pub use capability::{
+    Birth, Born, CheckoutFiles, Declaration, DeclareIn, LinkedCheckouts, LinkedRecovered,
+    MergeDriver, ProjectStore, RegistrationRepair, Removed, Repaired,
+};
 pub use handle::{Checkout, CheckoutOps, Identity, Store, StoreId, StoreOps};
 pub use history::{
     Annotation, CommitInfo, ContentAt, History, Range, Relation, Spelled, SpelledBy,
@@ -57,8 +62,8 @@ pub use restore::{
 };
 pub use store_view::{
     create_branch, destroy, retake_in_from, BranchFacts, BranchMove, Effect, Expect, Kept,
-    MoveWarrant, Named, OtherKind, OtherRef, Publish, ReadStore, Registered, RemoteFacts,
-    RemoteRoles, SavepointDrop, SavepointEntry, SavepointFiling, StoreView, Unclaimed,
+    LinkedWrite, MoveWarrant, Named, OtherKind, OtherRef, Publish, ReadStore, Registered,
+    RemoteFacts, RemoteRoles, SavepointDrop, SavepointEntry, SavepointFiling, StoreView, Unclaimed,
 };
 pub use view::{
     head_attachment, head_commit, mid_op, mid_operation, named_head, read_view, Busy, BusyBy,
@@ -3447,7 +3452,7 @@ impl DestroyProof {
 //
 //   - WHICH paths are derived is the repo's own declaration, recorded in
 //     tracked metadata so it travels with a clone (for git: `.gitattributes`
-//     — see [`Vcs::lock_driver_setup`]). Per-repo, self-contained.
+//     — see [`MergeDriver::state`]). Per-repo, self-contained.
 //   - HOW a derived path resolves is a definition the declaration only names
 //     and cannot carry. rwv is the carrier, supplying it per operation.
 //
@@ -3605,7 +3610,7 @@ pub enum DiscardOutcome {
     HoldsUncapturedChange,
 }
 
-/// What [`Vcs::prune_stale_checkout_registration`] did with one registration.
+/// What [`RegistrationRepair::DropGone`] did with one registration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RegistrationPrune {
     /// The registration is gone; its directory already was.
@@ -3693,6 +3698,58 @@ pub enum LeftBehind {
 /// implementation is a private type; [`crate::git::git_vcs`] hands out the
 /// only handle to it, so a caller documents against this trait and can be
 /// given a different backend.
+/// Create a checkout on `found` at `dest` through the linked checkouts of
+/// its store, saying whether this call authored the branch.
+pub fn create_on(
+    vcs: &dyn Vcs,
+    found: &FoundBranch,
+    dest: &Path,
+    files: CheckoutFiles,
+    key: Option<&RecordKey>,
+) -> Result<RefOrigin, VcsError> {
+    vcs.linked_in(found.store(), |linked| {
+        linked.create_checkout(dest, Birth::OnBranch(found), files, key)
+    })
+    .map(|born| {
+        born.ref_origin
+            .expect("a checkout born on a branch says whether it authored it")
+    })
+}
+
+impl dyn Vcs + '_ {
+    /// Run `f` on the linked checkouts of the store at `store`, refusing
+    /// [`Why::Unsupported`] where its backend makes none.
+    pub fn linked_in<T>(
+        &self,
+        store: &Path,
+        f: impl FnOnce(&dyn LinkedCheckouts) -> Result<T, VcsError>,
+    ) -> Result<T, VcsError> {
+        let handle = self.open_store(store)?;
+        let linked = handle.linked().ok_or_else(|| VcsError::Refused {
+            repo: store.to_path_buf(),
+            refusal: Box::new(Refusal {
+                why: Why::Unsupported,
+                now: None,
+                effect: None,
+            }),
+        })?;
+        f(linked)
+    }
+
+    /// [`Vcs::project_store`] for the project repo at `repo`, refusing
+    /// [`Why::Unsupported`] for a backend that keeps no project repo.
+    pub fn project(&self, repo: &Path) -> Result<&dyn ProjectStore, VcsError> {
+        self.project_store().ok_or_else(|| VcsError::Refused {
+            repo: repo.to_path_buf(),
+            refusal: Box::new(Refusal {
+                why: Why::Unsupported,
+                now: None,
+                effect: None,
+            }),
+        })
+    }
+}
+
 pub trait Vcs: Send + Sync {
     /// The backend's name, its tool's floor and whether the installed tool
     /// reaches it, read once per process.
@@ -3710,6 +3767,10 @@ pub trait Vcs: Send + Sync {
     /// directory a checkout keeps it in. Every open of one store in a process
     /// returns the one [`Store`].
     fn open_store(&self, at: &Path) -> Result<Store, VcsError>;
+
+    /// The records branch and the lock's merge driver, where this backend
+    /// keeps a project repo.
+    fn project_store(&self) -> Option<&dyn ProjectStore>;
 
     /// Create an empty repository at `dest`, creating the directory and any
     /// missing parents first.
@@ -3773,14 +3834,6 @@ pub trait Vcs: Send + Sync {
     /// segment, `origin` for a repo with no remote yet), and a name that
     /// holds another url is [`UrlRemote::NameTaken`].
     fn url_remote(&self, repo: &Path, url: &CloneUrl) -> Result<UrlRemote, VcsError>;
-
-    /// Record `remote` as the project repo's url remote, in the repo's own
-    /// configuration (git: `rwv.url-remote` in the local config).
-    fn record_project_url_remote(&self, repo: &Path, remote: &RemoteHandle)
-        -> Result<(), VcsError>;
-
-    /// Remove a worktree previously created at `worktree_path`.
-    fn remove_worktree(&self, repo: &Path, worktree_path: &Path) -> Result<(), VcsError>;
 
     /// The paths the VCS's ignore rules hide from a checkout view's edits:
     /// files no commit records that status does not report. Together the two
@@ -4130,39 +4183,6 @@ pub trait Vcs: Send + Sync {
         landed: &ResolvedRevisionId,
     ) -> Result<Vec<String>, VcsError>;
 
-    /// How the lock merge driver stands in the project repo `repo`.
-    ///
-    /// The declaration is the one in force for the lock as of the
-    /// checked-out commit, or the working copy where no commit is checked out
-    /// yet: the committed form is the one that travels with the branch. The
-    /// definition is read from every scope of configuration the VCS consults.
-    ///
-    /// For git: `merge` as `check-attr` reads it, `rwv-lock` for `rwv.lock`,
-    /// and `merge.rwv-lock.driver` naming `rwv lock --merge-driver %O %A %B`.
-    /// `rwv-ours` or `ours`, a local `merge.rwv-ours.*` entry, or
-    /// `merge.rwv-lock.driver` naming another command, is superseded.
-    fn lock_driver_setup(&self, repo: &Path) -> Result<LockDriverSetup, VcsError>;
-
-    /// The file, relative to a project repo's root, that declares the lock
-    /// merge driver.
-    fn lock_driver_declaration_file(&self) -> &'static str;
-
-    /// `text`, the content of [`Vcs::lock_driver_declaration_file`] (`None`
-    /// for no file), rewritten to declare the lock merge driver once, last
-    /// where no other line of the file can outrank it, and nothing superseded
-    /// beside it; `None` when it already does exactly that.
-    fn declare_lock_driver_in(&self, text: Option<&str>) -> Option<String>;
-
-    /// Define the lock merge driver's command in `repo`'s clone, replacing a
-    /// superseded definition. Every checkout of the clone shares it.
-    fn define_lock_driver(&self, repo: &Path) -> Result<(), VcsError>;
-
-    /// The two commits a merge in progress in `repo` joins, checked-out side
-    /// first, when the VCS names both to a merge driver it runs; `None` for a
-    /// replay, a copy, or a merge computed without a checkout, whose sides
-    /// are not two heads.
-    fn merging_commits(&self, repo: &Path) -> Option<(CommitId, CommitId)>;
-
     /// Fast-forward `repo`'s current branch to `to`, refusing rather than
     /// clobbering if a fast-forward isn't possible.
     ///
@@ -4424,55 +4444,6 @@ pub trait Vcs: Send + Sync {
     /// for anything that is no linked checkout.
     fn checkout_recorded_elsewhere(&self, checkout: &Path) -> Option<PathBuf>;
 
-    /// Record in its store that the linked checkout at `checkout` stands
-    /// there, for one [`Vcs::checkout_recorded_elsewhere`] answers for. What
-    /// the store keeps of the checkout (where it stood, its record of the
-    /// next commit) moves with it.
-    ///
-    /// For git: `git worktree repair` run in the checkout.
-    fn record_checkout_moved(&self, checkout: &Path) -> Result<(), VcsError>;
-
-    /// Drop `repo`'s registration of the worktree at `worktree` when nothing
-    /// stands at that path and the registration is not locked; otherwise
-    /// leave it and say why. A path whose directory is gone is free for a
-    /// new worktree only once its registration is.
-    ///
-    /// For git: reads `git worktree list --porcelain`, then runs
-    /// `git worktree remove` without `--force` on the registered path, which
-    /// on a missing directory deletes the administrative entry alone.
-    fn prune_stale_checkout_registration(
-        &self,
-        repo: &Path,
-        worktree: &Path,
-    ) -> Result<RegistrationPrune, VcsError>;
-
-    /// Release the hold `repo` keeps on its registration of the worktree at
-    /// `worktree`, which keeps a registration whose directory is away from
-    /// being dropped; a registration with no hold is left as it is.
-    ///
-    /// For git: `git worktree unlock` on the registered path, when it is
-    /// locked.
-    fn release_registration_hold(&self, repo: &Path, worktree: &Path) -> Result<(), VcsError>;
-
-    /// Point `checkout` back at `store`'s record of it, where `store` has
-    /// one; `false` where it has none. HEAD, index and files are kept as they
-    /// stand: the checkout is relinked, not checked out.
-    fn reattach_registered_worktree(&self, store: &Path, checkout: &Path)
-        -> Result<bool, VcsError>;
-
-    /// Register `checkout`, a directory of files whose link to a store
-    /// resolves nowhere, as a worktree of `store` on branch `branch`:
-    /// created at `create_at` when given, attached where it stands
-    /// otherwise. No file in `checkout` is written, so what differs from the
-    /// branch tip reads as an edit.
-    fn register_worktree_in_place(
-        &self,
-        store: &Path,
-        checkout: &Path,
-        branch: &RawRefName,
-        create_at: Option<&ResolvedRevisionId>,
-    ) -> Result<(), VcsError>;
-
     /// Return a human-readable detail string identifying the commit that
     /// stopped an in-flight rebase in `repo`, for use in conflict-bail messages.
     ///
@@ -4542,14 +4513,6 @@ pub trait Vcs: Send + Sync {
     /// For git: `git -C <repo> <op> --abort`, `git -C <repo> bisect reset`.
     fn ending_stopped(&self, repo: &Path, stopped: MidOperation) -> String;
 
-    /// Materialize a worktree of `store` at `dest`, detached at `at`.
-    fn materialize_worktree_detached(
-        &self,
-        store: &Path,
-        dest: &Path,
-        at: &ResolvedRevisionId,
-    ) -> Result<(), VcsError>;
-
     // ---- MOVE --------------------------------------------------------------
 
     /// Fast-forward the ref `on` witnesses, refusing rather than clobbering
@@ -4606,37 +4569,6 @@ pub trait Vcs: Send + Sync {
     }
 
     // ---- ATTACH ------------------------------------------------------------
-
-    /// Materialize a worktree at `dest` on `found`.
-    ///
-    /// This is a **birth**: no consent token, because there was no prior
-    /// attachment to lose. The store, the name, and the start point all come
-    /// from `found`.
-    ///
-    /// Says whether this call **authored** the ref or took one that was
-    /// already there. Rollback keys on that: a create that adopted a branch
-    /// must not delete it on the way out.
-    fn create_worktree_on(&self, found: &FoundBranch, dest: &Path) -> Result<RefOrigin, VcsError> {
-        self.materialize_worktree_on_ref(found.store(), dest, found.name(), found.start())
-    }
-
-    /// VCS-specific half of [`create_worktree_on`]: create a worktree at
-    /// `dest` on branch `name`, starting at `start_point`.
-    ///
-    /// Returns [`RefOrigin::Authored`] when the branch was created by this
-    /// call and [`RefOrigin::Adopted`] when a branch of that name already
-    /// existed. Implementations must **not** delete a pre-existing branch to
-    /// force the authoring path: destroying a ref needs a [`DestroyProof`],
-    /// and this call has none.
-    ///
-    /// [`create_worktree_on`]: Vcs::create_worktree_on
-    fn materialize_worktree_on_ref(
-        &self,
-        store: &Path,
-        dest: &Path,
-        name: &RawRefName,
-        start_point: &ResolvedRevisionId,
-    ) -> Result<RefOrigin, VcsError>;
 
     /// Materialize `url` at `dest` with the checkout attached to `name`,
     /// positioned at the lock scalar `pin` when the new clone holds it, else at
@@ -4858,59 +4790,13 @@ pub trait Vcs: Send + Sync {
         })
     }
 
-    // ---- records ----------------------------------------------------------
-
-    /// The name of the branch that holds the weave branches' records.
-    ///
-    /// It shares no history with a weave branch and is never one: a weave
-    /// branch named like it, or below it, is refused.
-    fn records_branch(&self) -> &'static str;
-
-    /// The tip of the records branch at `site`, or `None` where it has none.
-    fn records_tip(&self, repo: &Path, site: RecordsSite<'_>)
-        -> Result<Option<CommitId>, VcsError>;
-
-    /// Move the local records branch from `expected` (`None`: it does not
-    /// exist) to `to`, only if it still holds `expected`.
-    fn advance_records(
-        &self,
-        repo: &Path,
-        expected: Option<&CommitId>,
-        to: &CommitId,
-    ) -> Result<RecordsAdvance, VcsError>;
-
-    /// Publish `commit` as the new tip of `remote`'s records branch, a
-    /// fast-forward of the tip it was built on: a remote whose records branch
-    /// holds anything else is [`RecordsPublish::RemoteMoved`], and one that
-    /// refuses the branch is [`RecordsPublish::Rejected`]. A remote that
-    /// cannot be reached is an error. No other ref of the remote is written.
-    fn publish_records(
-        &self,
-        repo: &Path,
-        remote: &RemoteHandle,
-        commit: &CommitId,
-    ) -> Result<RecordsPublish, VcsError>;
-
-    /// A commit with `message` on top of `parents` (none: a commit with no
-    /// history), referenced by nothing, whose tree is the first parent's
-    /// (empty where there is none) with `changes` applied in order. The author
-    /// is the configured one, else rwv. A caller that removes a name and adds
-    /// one below it lists the removal first, for a backend that cannot hold both.
-    fn write_commit(
-        &self,
-        repo: &Path,
-        parents: &[CommitId],
-        changes: &[FileChange],
-        message: &str,
-    ) -> Result<CommitId, VcsError>;
-
     // ---- population -------------------------------------------------------
 
     /// The population questions, when this backend answers them.
     ///
     /// `None` is a complete answer, not a degraded one: every workspace is
-    /// still created by [`Vcs::create_worktree_on`], which writes its own
-    /// files.
+    /// still created by [`LinkedCheckouts::create_checkout`], which writes
+    /// its own files.
     fn population(&self) -> Option<&dyn WorkspacePopulation> {
         None
     }
@@ -5015,19 +4901,6 @@ pub trait Vcs: Send + Sync {
         path: &str,
     ) -> Result<Option<ConflictSides>, VcsError>;
 
-    /// Record `sides` as the sides of `path` in `checkout`, leaving it
-    /// unmerged; its working file is left as it stands.
-    ///
-    /// For git: `hash-object -w --path=<path>` for each side, then
-    /// `update-index --index-info` at stages 1, 2 and 3, stages 2 and 3
-    /// swapped in a rebase.
-    fn record_conflict(
-        &self,
-        checkout: &Path,
-        path: &str,
-        sides: &ConflictSides,
-    ) -> Result<(), VcsError>;
-
     /// `text`, a working file of `path` the VCS left conflicted in
     /// `checkout`, with every region in conflict taken from yours, then from
     /// incoming; `None` where `text` holds no region in conflict, or one that
@@ -5112,44 +4985,6 @@ pub trait Vcs: Send + Sync {
 /// checkout writes. A backend answers all of these or, through
 /// [`Vcs::population`], none.
 pub trait WorkspacePopulation: Send + Sync {
-    /// [`Vcs::create_worktree_on`], writing no tracked file.
-    ///
-    /// The same branch handling: says whether this call authored the ref. The
-    /// new workspace already records what it is a checkout of, so
-    /// [`WorkspacePopulation::tracked_files`] answers for it before anything
-    /// is written.
-    fn create_unpopulated_worktree_on(
-        &self,
-        found: &FoundBranch,
-        dest: &Path,
-    ) -> Result<RefOrigin, VcsError> {
-        self.materialize_unpopulated_worktree_on_ref(
-            found.store(),
-            dest,
-            found.name(),
-            found.start(),
-        )
-    }
-
-    /// VCS-specific half of
-    /// [`WorkspacePopulation::create_unpopulated_worktree_on`], under the
-    /// contract of [`Vcs::materialize_worktree_on_ref`].
-    fn materialize_unpopulated_worktree_on_ref(
-        &self,
-        store: &Path,
-        dest: &Path,
-        name: &RawRefName,
-        start_point: &ResolvedRevisionId,
-    ) -> Result<RefOrigin, VcsError>;
-
-    /// [`Vcs::materialize_worktree_detached`], writing no tracked file.
-    fn materialize_unpopulated_worktree_detached(
-        &self,
-        store: &Path,
-        dest: &Path,
-        at: &ResolvedRevisionId,
-    ) -> Result<(), VcsError>;
-
     /// Every tracked file `workspace` records, with what a checkout writes
     /// for it. A path mid-merge records no single content and is omitted.
     ///

@@ -524,6 +524,11 @@ fn continues(
             keep,
             ..
         } => Some((OpVerb::Pull, *keep)),
+        Commands::CherryPick {
+            do_continue: true,
+            keep,
+            ..
+        } => Some((OpVerb::CherryPick, *keep)),
         _ => None,
     }
 }
@@ -941,6 +946,11 @@ pub fn run() -> anyhow::Result<()> {
 
     if let Some((typed, keep)) = continues(cli.command.as_ref()) {
         let ctx = WorkspaceContext::resolve_invocation(origin_dir, None)?;
+        crate::workweave::finish_own_linked_writes(
+            &ctx,
+            &typed.to_string(),
+            crate::workweave::OpEnding::Continue,
+        )?;
         crate::manifest_conflict::continue_at_stop(&ctx, typed, keep)?;
     }
 
@@ -1545,7 +1555,13 @@ pub fn run() -> anyhow::Result<()> {
             if discard_unreadable_record {
                 sync::run_discard_unreadable_record(&ctx)?;
             } else {
+                let removed = crate::workweave::finish_own_linked_writes(
+                    &ctx,
+                    "abort",
+                    crate::workweave::OpEnding::Abort,
+                )?;
                 sync::run_abort(&ctx, leave_target)?;
+                crate::workweave::remake_removed(&ctx, &removed)?;
             }
         }
         Some(Commands::Branch { action }) => match action {
@@ -1781,6 +1797,7 @@ pub fn run() -> anyhow::Result<()> {
             except,
             json,
             project,
+            keep: _,
             do_continue,
         }) => {
             let project_override = project.map(crate::manifest::ProjectName::new).transpose()?;

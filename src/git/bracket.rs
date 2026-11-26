@@ -77,6 +77,16 @@ pub(super) enum Intent {
         tree: String,
         message: String,
     },
+    CreateCheckout {
+        dir: PathBuf,
+        at: CommitId,
+    },
+    RemoveCheckout {
+        dir: PathBuf,
+        /// The keep-first backup of what the checkout held, where it held
+        /// anything no branch does.
+        kept: Option<CommitId>,
+    },
     RestoreBackup {
         backup: String,
         keep_first: String,
@@ -461,6 +471,35 @@ impl Bracket {
             return Err(bracket.refuse(Why::Moved, now));
         }
         Ok((bracket, now))
+    }
+
+    /// The frame's hold and compare for a write that makes a checkout at
+    /// `dir`: take the hold in `private_dir`, and refuse `Interrupted` where
+    /// a marker stands there, `Moved` where anything stands at `dir` but an
+    /// empty directory.
+    pub(super) fn open_where_nothing_stands(
+        dir: &Path,
+        private_dir: &Path,
+    ) -> Result<Self, VcsError> {
+        let hold = CheckoutHold::take(dir, private_dir)?;
+        let bracket = Self {
+            dir: dir.to_path_buf(),
+            private_dir: private_dir.to_path_buf(),
+            hold,
+            marker: None,
+        };
+        if read_marker(private_dir)?.is_some() {
+            return Err(refused(dir, Why::Interrupted));
+        }
+        let stands = match std::fs::read_dir(dir) {
+            Ok(mut entries) => entries.next().is_some(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+            Err(_) => true,
+        };
+        if stands {
+            return Err(refused(dir, Why::Moved));
+        }
+        Ok(bracket)
     }
 
     /// Take over the marker standing in the checkout, for `recover`: refuses

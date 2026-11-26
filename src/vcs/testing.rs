@@ -27,14 +27,11 @@ use std::sync::{Arc, Mutex};
 /// The trait methods [`FakeVcs`] models, and the key a script or a hook is
 /// registered under.
 ///
-/// Named for the *required* method rather than the provided wrapper above it:
-/// `create_worktree_on` carries the found branch but delegates the VCS work,
-/// so that delegation is what a fake can intercept.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum VcsCall {
     ReadStore,
-    MaterializeWorktreeOnRef,
-    MaterializeUnpopulatedWorktreeOnRef,
+    CreateCheckout,
+    CreateUnpopulatedCheckout,
     DeleteBranch,
     HoldsCommittedContent,
 }
@@ -439,6 +436,60 @@ impl crate::vcs::StoreOps for FakeStore {
     ) -> Result<crate::vcs::Effect, VcsError> {
         unsupported("compose_rewrites")
     }
+
+    fn linked(&self) -> Option<&dyn crate::vcs::LinkedCheckouts> {
+        Some(self)
+    }
+}
+
+impl crate::vcs::LinkedCheckouts for FakeStore {
+    fn create_checkout(
+        &self,
+        _dir: &Path,
+        on: crate::vcs::Birth<'_>,
+        files: crate::vcs::CheckoutFiles,
+        _key: Option<&crate::vcs::RecordKey>,
+    ) -> Result<crate::vcs::Born, VcsError> {
+        let crate::vcs::Birth::OnBranch(found) = on else {
+            unsupported("create_checkout detached")
+        };
+        self.state.enter(match files {
+            crate::vcs::CheckoutFiles::Written => VcsCall::CreateCheckout,
+            crate::vcs::CheckoutFiles::Unwritten => VcsCall::CreateUnpopulatedCheckout,
+        })?;
+        Ok(crate::vcs::Born {
+            ref_origin: Some(self.state.author_or_adopt(
+                found.store(),
+                found.name(),
+                found.start(),
+            )),
+            effect: Effect::none(),
+        })
+    }
+
+    fn remove_checkout(
+        &self,
+        _c: Checkout,
+        _seen: &CheckoutView,
+        _key: Option<&crate::vcs::RecordKey>,
+    ) -> Result<crate::vcs::Removed, VcsError> {
+        unsupported("remove_checkout")
+    }
+
+    fn repair_registrations(
+        &self,
+        _repair: crate::vcs::RegistrationRepair<'_>,
+    ) -> Result<crate::vcs::Repaired, VcsError> {
+        unsupported("repair_registrations")
+    }
+
+    fn recover(
+        &self,
+        _dir: &Path,
+        _how: crate::vcs::RecoverHow,
+    ) -> Result<crate::vcs::LinkedRecovered, VcsError> {
+        unsupported("recover")
+    }
 }
 
 fn unsupported(method: &str) -> ! {
@@ -543,15 +594,8 @@ impl Vcs for FakeVcs {
         }))
     }
 
-    fn materialize_worktree_on_ref(
-        &self,
-        store: &Path,
-        _dest: &Path,
-        name: &RawRefName,
-        start_point: &ResolvedRevisionId,
-    ) -> Result<RefOrigin, VcsError> {
-        self.enter(VcsCall::MaterializeWorktreeOnRef)?;
-        Ok(self.author_or_adopt(store, name, start_point))
+    fn project_store(&self) -> Option<&dyn crate::vcs::ProjectStore> {
+        None
     }
 
     /// `None` unless built by [`FakeVcs::answering_population`]: a backend
@@ -571,10 +615,6 @@ impl Vcs for FakeVcs {
 
     fn clone_repo(&self, _url: &CloneUrl, _dest: &Path) -> Result<RemoteHandle, VcsError> {
         unsupported("clone_repo")
-    }
-
-    fn remove_worktree(&self, _repo: &Path, _worktree_path: &Path) -> Result<(), VcsError> {
-        unsupported("remove_worktree")
     }
 
     fn ignored_file_names(&self, _repo: &Path) -> Result<Vec<String>, VcsError> {
@@ -740,26 +780,6 @@ impl Vcs for FakeVcs {
         unsupported("derived_content_dropped_by_replay")
     }
 
-    fn lock_driver_setup(&self, _repo: &Path) -> Result<crate::vcs::LockDriverSetup, VcsError> {
-        unsupported("lock_driver_setup")
-    }
-
-    fn lock_driver_declaration_file(&self) -> &'static str {
-        ".fake-attributes"
-    }
-
-    fn declare_lock_driver_in(&self, _text: Option<&str>) -> Option<String> {
-        None
-    }
-
-    fn define_lock_driver(&self, _repo: &Path) -> Result<(), VcsError> {
-        unsupported("define_lock_driver")
-    }
-
-    fn merging_commits(&self, _repo: &Path) -> Option<(CommitId, CommitId)> {
-        None
-    }
-
     fn advance_if_fast_forward(
         &self,
         _repo: &Path,
@@ -835,55 +855,6 @@ impl Vcs for FakeVcs {
         String::new()
     }
 
-    fn materialize_worktree_detached(
-        &self,
-        _store: &Path,
-        _dest: &Path,
-        _at: &ResolvedRevisionId,
-    ) -> Result<(), VcsError> {
-        unsupported("materialize_worktree_detached")
-    }
-
-    fn records_branch(&self) -> &'static str {
-        unsupported("records_branch")
-    }
-
-    fn records_tip(
-        &self,
-        _repo: &Path,
-        _site: RecordsSite<'_>,
-    ) -> Result<Option<CommitId>, VcsError> {
-        unsupported("records_tip")
-    }
-
-    fn advance_records(
-        &self,
-        _repo: &Path,
-        _expected: Option<&CommitId>,
-        _to: &CommitId,
-    ) -> Result<RecordsAdvance, VcsError> {
-        unsupported("advance_records")
-    }
-
-    fn publish_records(
-        &self,
-        _repo: &Path,
-        _remote: &RemoteHandle,
-        _commit: &CommitId,
-    ) -> Result<RecordsPublish, VcsError> {
-        unsupported("publish_records")
-    }
-
-    fn write_commit(
-        &self,
-        _repo: &Path,
-        _parents: &[CommitId],
-        _changes: &[FileChange],
-        _message: &str,
-    ) -> Result<CommitId, VcsError> {
-        unsupported("write_commit")
-    }
-
     fn start_merge(
         &self,
         _checkout: &Path,
@@ -950,15 +921,6 @@ impl Vcs for FakeVcs {
         _path: &str,
     ) -> Result<Option<crate::vcs::ConflictSides>, VcsError> {
         unsupported("conflict_sides")
-    }
-
-    fn record_conflict(
-        &self,
-        _checkout: &Path,
-        _path: &str,
-        _sides: &crate::vcs::ConflictSides,
-    ) -> Result<(), VcsError> {
-        unsupported("record_conflict")
     }
 
     fn conflict_picks(
@@ -1070,50 +1032,8 @@ impl Vcs for FakeVcs {
         unsupported("url_remote")
     }
 
-    fn record_project_url_remote(
-        &self,
-        _repo: &Path,
-        _remote: &RemoteHandle,
-    ) -> Result<(), VcsError> {
-        unsupported("record_project_url_remote")
-    }
-
-    fn prune_stale_checkout_registration(
-        &self,
-        _repo: &Path,
-        _worktree: &Path,
-    ) -> Result<RegistrationPrune, VcsError> {
-        unsupported("prune_stale_checkout_registration")
-    }
-
-    fn release_registration_hold(&self, _repo: &Path, _worktree: &Path) -> Result<(), VcsError> {
-        unsupported("release_registration_hold")
-    }
-
     fn checkout_recorded_elsewhere(&self, _checkout: &Path) -> Option<PathBuf> {
         unsupported("checkout_recorded_elsewhere")
-    }
-
-    fn record_checkout_moved(&self, _checkout: &Path) -> Result<(), VcsError> {
-        unsupported("record_checkout_moved")
-    }
-
-    fn reattach_registered_worktree(
-        &self,
-        _store: &Path,
-        _checkout: &Path,
-    ) -> Result<bool, VcsError> {
-        unsupported("reattach_registered_worktree")
-    }
-
-    fn register_worktree_in_place(
-        &self,
-        _store: &Path,
-        _checkout: &Path,
-        _branch: &RawRefName,
-        _create_at: Option<&ResolvedRevisionId>,
-    ) -> Result<(), VcsError> {
-        unsupported("register_worktree_in_place")
     }
 
     fn rebase_stopped_commit_detail(&self, _repo: &Path) -> String {
@@ -1167,26 +1087,6 @@ impl Vcs for FakeVcs {
 }
 
 impl WorkspacePopulation for FakeVcs {
-    fn materialize_unpopulated_worktree_on_ref(
-        &self,
-        store: &Path,
-        _dest: &Path,
-        name: &RawRefName,
-        start_point: &ResolvedRevisionId,
-    ) -> Result<RefOrigin, VcsError> {
-        self.enter(VcsCall::MaterializeUnpopulatedWorktreeOnRef)?;
-        Ok(self.author_or_adopt(store, name, start_point))
-    }
-
-    fn materialize_unpopulated_worktree_detached(
-        &self,
-        _store: &Path,
-        _dest: &Path,
-        _at: &ResolvedRevisionId,
-    ) -> Result<(), VcsError> {
-        unsupported("materialize_unpopulated_worktree_detached")
-    }
-
     fn tracked_files(&self, _workspace: &Path) -> Result<Vec<TrackedFile>, VcsError> {
         unsupported("tracked_files")
     }
@@ -1288,15 +1188,21 @@ mod tests {
         let store = Path::new("/store");
         let name = RawRefName::new("p--w");
 
-        fake.before_next(VcsCall::MaterializeWorktreeOnRef, {
+        fake.before_next(VcsCall::CreateCheckout, {
             let name = name.clone();
             move |vcs| vcs.put_branch(Path::new("/store"), &name, rev('a'))
         });
 
         assert_eq!(fake.store_view(store).unwrap().resolved_tip(&name), None);
         assert_eq!(
-            fake.materialize_worktree_on_ref(store, Path::new("/dest"), &name, &rev('b'))
-                .unwrap(),
+            crate::vcs::create_on(
+                &fake,
+                &FoundBranch::named(store.to_path_buf(), name.as_str(), rev('b')),
+                Path::new("/dest"),
+                crate::vcs::CheckoutFiles::Written,
+                None,
+            )
+            .unwrap(),
             RefOrigin::Adopted
         );
         assert_eq!(fake.branch_tip(store, &name).unwrap(), rev('a'));
@@ -1309,12 +1215,18 @@ mod tests {
         let name = RawRefName::new("p--w");
 
         assert_eq!(
-            fake.materialize_worktree_on_ref(store, Path::new("/dest"), &name, &rev('b'))
-                .unwrap(),
+            crate::vcs::create_on(
+                &fake,
+                &FoundBranch::named(store.to_path_buf(), name.as_str(), rev('b')),
+                Path::new("/dest"),
+                crate::vcs::CheckoutFiles::Written,
+                None,
+            )
+            .unwrap(),
             RefOrigin::Authored
         );
         assert_eq!(fake.branch_tip(store, &name).unwrap(), rev('b'));
-        assert_eq!(fake.calls(), vec![VcsCall::MaterializeWorktreeOnRef]);
+        assert_eq!(fake.calls(), vec![VcsCall::CreateCheckout]);
     }
 
     #[test]
@@ -1362,7 +1274,7 @@ mod tests {
         let store = Path::new("/store");
         let name = RawRefName::new("p--w");
 
-        fake.before_next(VcsCall::MaterializeWorktreeOnRef, {
+        fake.before_next(VcsCall::CreateCheckout, {
             let name = name.clone();
             move |vcs| {
                 assert!(
@@ -1376,13 +1288,19 @@ mod tests {
         });
 
         assert_eq!(
-            fake.materialize_worktree_on_ref(store, Path::new("/dest"), &name, &rev('b'))
-                .unwrap(),
+            crate::vcs::create_on(
+                &fake,
+                &FoundBranch::named(store.to_path_buf(), name.as_str(), rev('b')),
+                Path::new("/dest"),
+                crate::vcs::CheckoutFiles::Written,
+                None,
+            )
+            .unwrap(),
             RefOrigin::Adopted
         );
         assert_eq!(
             fake.calls(),
-            vec![VcsCall::MaterializeWorktreeOnRef, VcsCall::ReadStore]
+            vec![VcsCall::CreateCheckout, VcsCall::ReadStore]
         );
     }
 
@@ -1430,11 +1348,15 @@ mod tests {
             let create = |r: &FoundBranch, dest: &str| {
                 let dest = Path::new(dest);
                 if unpopulated {
-                    fake.population()
-                        .unwrap()
-                        .create_unpopulated_worktree_on(r, dest)
+                    crate::vcs::create_on(
+                        &fake,
+                        r,
+                        dest,
+                        crate::vcs::CheckoutFiles::Unwritten,
+                        None,
+                    )
                 } else {
-                    fake.create_worktree_on(r, dest)
+                    crate::vcs::create_on(&fake, r, dest, crate::vcs::CheckoutFiles::Written, None)
                 }
             };
 
@@ -1453,9 +1375,9 @@ mod tests {
             );
 
             let served = if unpopulated {
-                VcsCall::MaterializeUnpopulatedWorktreeOnRef
+                VcsCall::CreateUnpopulatedCheckout
             } else {
-                VcsCall::MaterializeWorktreeOnRef
+                VcsCall::CreateCheckout
             };
             assert_eq!(fake.calls(), vec![served, served]);
         }
@@ -1465,14 +1387,17 @@ mod tests {
     fn a_failed_unpopulated_create_authors_nothing() {
         let fake = FakeVcs::answering_population();
         fake.fail_next(
-            VcsCall::MaterializeUnpopulatedWorktreeOnRef,
+            VcsCall::CreateUnpopulatedCheckout,
             VcsError::not_a_checkout(PathBuf::from("/store")),
         );
 
-        let created = fake
-            .population()
-            .unwrap()
-            .create_unpopulated_worktree_on(&found("p--w", rev('b')), Path::new("/one"));
+        let created = crate::vcs::create_on(
+            &fake,
+            &found("p--w", rev('b')),
+            Path::new("/one"),
+            crate::vcs::CheckoutFiles::Unwritten,
+            None,
+        );
 
         assert!(created.is_err());
         assert_eq!(

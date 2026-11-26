@@ -335,6 +335,7 @@ pub fn run_status(
     };
 
     let mut entries: Vec<RepoStatus> = Vec::new();
+    let mut member_stores: Vec<std::path::PathBuf> = Vec::new();
     let mut unreadable_projects: Vec<UnreadableProject> = Vec::new();
     let mut judged = crate::diagnosis::Report::default();
     let mut entry_changes = String::new();
@@ -419,6 +420,7 @@ pub fn run_status(
         };
 
         for (repo_path, entry) in &project.manifest.repositories {
+            member_stores.push(ctx.primary_path().join(repo_path.as_path()));
             if !filter.matches(repo_path, entry.role) {
                 continue;
             }
@@ -669,10 +671,40 @@ pub fn run_status(
         }
     }
 
+    let mut stores: Vec<std::path::PathBuf> = entries
+        .iter()
+        .map(|entry| std::path::PathBuf::from(entry.absolute_path.as_str()))
+        .collect();
+    stores.append(&mut member_stores);
+    for pname in project_names_for_ctx(ctx) {
+        stores.push(project_dir(&workspace_dir, &pname));
+        stores.push(project_dir(ctx.primary_path(), &pname));
+    }
+    for line in crate::check::interrupted_checkout_judgings(
+        crate::vcs::project_vcs().as_ref(),
+        ctx.primary_path(),
+        &stores,
+    ) {
+        judged.add(line);
+    }
+
     let (op, unreadable_op) = match op_state::resolve_to_owner(&workspace_dir) {
         Ok(op) => (op, None),
         Err(e) => (None, Some(format!("{e:#}"))),
     };
+    if let Some(owner) = op
+        .as_ref()
+        .filter(|owner| op_state::manifest_unsettled(owner.owner_workspace.as_path()))
+    {
+        if let Some(project) = ctx.active_project() {
+            let dir = project_dir(owner.owner_workspace.as_path(), project);
+            judged.add(crate::diagnosis::judge_settle_stop(
+                crate::vcs::project_vcs().as_ref(),
+                crate::workspace::project_rel_path(project),
+                &dir,
+            ));
+        }
+    }
     if op.is_some() {
         judged = judged.without_choices();
     }

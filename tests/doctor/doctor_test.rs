@@ -1461,6 +1461,11 @@ mod doctor_json {
             file: String,
             error: String,
         },
+        InterruptedCheckoutWrite {
+            store: String,
+            checkout: String,
+            sub_kind: String,
+        },
         OrphanedSavepoint {
             path: String,
             absolute_path: String,

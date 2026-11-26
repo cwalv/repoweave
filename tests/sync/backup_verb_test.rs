@@ -231,11 +231,13 @@ fn a_discarded_workweave_branch_is_kept_as_a_backup_that_list_shows_and_drop_dro
     assert_eq!(refs_under(&weave.alpha(), "refs/rwv/backup/"), vec![]);
 }
 
-/// `--discard-uncommitted` keeps the edits as a commit on the checkout's HEAD:
-/// a tracked change and an untracked file, but not an ignored one.
+/// `--discard-uncommitted` keeps the edits in the backup the checkout's
+/// removal keeps first: a tracked change and an untracked file, but not an
+/// ignored one.
 ///
-/// Dropping the `backup_edits` call from `keep_work_before_discarding` leaves
-/// the delete discarding the edits with nothing kept, and reddens this test.
+/// Dropping the keep-first backup from the removal of a linked checkout
+/// leaves the delete discarding the edits with nothing kept, and reddens this
+/// test.
 #[test]
 fn discard_uncommitted_keeps_the_edits_as_a_backup() {
     let weave = Weave::new();
@@ -295,11 +297,11 @@ fn discard_uncommitted_keeps_the_edits_as_a_backup() {
 }
 
 /// Commits a detached HEAD holds that no branch reaches are lost with the
-/// worktree, so `--discard-unlanded` keeps them too, under `HEAD/`.
+/// worktree, so `--discard-unlanded` keeps them too, under `HEAD/`, in the
+/// one backup the removal keeps first.
 ///
-/// Dropping the `backup_unpreserved_head` call from
-/// `keep_work_before_discarding` leaves them reached by nothing and reddens
-/// this test.
+/// Dropping the keep-first backup from the removal of a linked checkout
+/// leaves them reached by nothing and reddens this test.
 #[test]
 fn a_detached_head_with_commits_no_branch_reaches_is_kept_as_a_backup() {
     let weave = Weave::new();
@@ -333,12 +335,12 @@ fn a_detached_head_with_commits_no_branch_reaches_is_kept_as_a_backup() {
     weave.give_up("peek");
 
     let kept = weave.backups_of(ALPHA);
-    assert_eq!(
-        kept.iter().map(|(_, tip)| tip.as_str()).collect::<Vec<_>>(),
-        vec![loose.as_str()],
-        "{kept:?}"
-    );
+    assert_eq!(kept.len(), 1, "{kept:?}");
     assert!(kept[0].0.starts_with("HEAD/"), "{kept:?}");
+    common::git_in(
+        weave.alpha(),
+        &["merge-base", "--is-ancestor", &loose, &kept[0].1],
+    );
 }
 
 /// dc10-store-destroy: a clone whose only unreached commits are a backup's is

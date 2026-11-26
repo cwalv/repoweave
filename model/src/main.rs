@@ -8,7 +8,7 @@
 //! a usage error.
 
 use rwv_model::explore::{explore, Limits, Outcome};
-use rwv_model::{bracket, carry, integrate, linked, restore, seats};
+use rwv_model::{bracket, carry, checkouts, integrate, linked, restore, seats};
 
 const USAGE: &str = "usage:
   rwv-model carry [--concurrent] [--edits N] [--seat N] [--resets N] [--carries N]
@@ -27,6 +27,10 @@ const USAGE: &str = "usage:
                   [--mut-no-group-rule] [--mut-undo-by-journal]
                   [--mut-doctor-finishes-keyed] [COMMON]
                   PLAN: align | prune | mixed | retire
+  rwv-model checkouts OPERATION [--concurrent] [--edits N] [--commits N] [--kills N] [--consent]
+                  [--mut-finish-overwrites] [--mut-no-group-rule] [--mut-recover-ignores-moved]
+                  [--mut-no-keep-first] [COMMON]
+                  OPERATION: create | remove
   rwv-model restore WHAT [--resolve] [--concurrent] [--edits N] [--moves N] [--kills N]
                   [--init0 I] [--init1 I] [--mut-files-unchecked] [--mut-index-unchecked]
                   [--mut-no-keep-first] [--mut-conflicted-unrefused] [--mut-writes-not-compared]
@@ -196,6 +200,28 @@ fn linked_cfg(a: &Args) -> Result<linked::Cfg, String> {
     })
 }
 
+fn checkouts_cfg(a: &Args) -> Result<checkouts::Cfg, String> {
+    let op =
+        a.0.get(1)
+            .and_then(|o| checkouts::Op::parse(o))
+            .ok_or_else(|| "checkouts wants an operation".to_string())?;
+    let small = |f: &str, d: u64| a.num(f, d).map(|v| v.min(u8::MAX as u64) as u8);
+    Ok(checkouts::Cfg {
+        op,
+        concurrent: a.has("--concurrent"),
+        edits: small("--edits", 1)?,
+        commits: small("--commits", 1)?,
+        kills: small("--kills", 2)?,
+        consent: a.has("--consent"),
+        mutants: checkouts::Mutants {
+            finish_overwrites: a.has("--mut-finish-overwrites"),
+            no_group_rule: a.has("--mut-no-group-rule"),
+            recover_ignores_moved: a.has("--mut-recover-ignores-moved"),
+            no_keep_first: a.has("--mut-no-keep-first"),
+        },
+    })
+}
+
 fn restore_cfg(a: &Args) -> Result<restore::Cfg, String> {
     let what =
         a.0.get(1)
@@ -296,6 +322,11 @@ fn explore_one(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String
             let cfg = linked_cfg(a)?;
             println!("linked {cfg:?}");
             explore(&linked::LinkedModel::new(cfg), &limits)
+        }
+        Some("checkouts") => {
+            let cfg = checkouts_cfg(a)?;
+            println!("checkouts {cfg:?}");
+            explore(&checkouts::CheckoutsModel::new(cfg), &limits)
         }
         Some("restore") => {
             let cfg = restore_cfg(a)?;
@@ -558,6 +589,15 @@ const RELEASE: &[&str] = &[
     "bracket bring-up --edits 1 --concurrent --mut-finish-overwrites --expect LOSS",
     "bracket advance --edits 1 --concurrent --mut-no-group-rule --expect RACE",
     "bracket advance --edits 1 --moves 1 --mut-recover-ignores-moved --expect WRONG-WRITE",
+    "checkouts create --edits 3 --commits 2 --concurrent --kills 4",
+    "checkouts remove --consent --edits 3 --commits 2 --concurrent --kills 4",
+    "checkouts remove --edits 3 --commits 2 --concurrent --kills 4",
+    "checkouts create --mut-finish-overwrites --expect LOSS",
+    "checkouts remove --consent --mut-finish-overwrites --expect LOSS",
+    "checkouts create --mut-recover-ignores-moved --expect WRONG-WRITE",
+    "checkouts remove --consent --edits 2 --mut-recover-ignores-moved --expect LOSS",
+    "checkouts remove --consent --mut-no-group-rule --expect RACE",
+    "checkouts remove --consent --mut-no-keep-first --expect LOSS",
     "restore working --edits 1 --moves 1 --kills 1",
     "restore working --resolve --edits 1 --moves 1 --kills 1",
     "restore next-commit --edits 1 --moves 1 --kills 1",
@@ -611,6 +651,7 @@ const SMOKE: &[&str] = &[
     "carry --edits 1 --init0 3 --init1 1",
     "carry --edits 2 --concurrent --init0 0 --init1 0 --mut-k2-before-c6 --expect LOSS",
     "bracket bring-up --edits 1 --concurrent",
+    "checkouts remove --consent --concurrent",
     "restore whole --edits 1 --init0 30 --init1 51 --concurrent",
     "integrate replay --repos 2 --picks 1 --kills 1 --hand 1",
     "seats --ops 2",

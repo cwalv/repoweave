@@ -70,14 +70,14 @@ Every other member's tracked files are writable by their owner.
 
 Population goes through the `Vcs` trait. `Vcs::population()` returns
 `Option<&dyn WorkspacePopulation>`; `None` is a complete answer, and a backend
-that gives it gets plain creation through `Vcs::create_worktree_on`. A backend
+that gives it gets plain creation through `LinkedCheckouts::create_checkout`
+with `CheckoutFiles::Written`. A backend
 answers every population question or none, so no caller can half-populate a
 workspace. Git is the first backend, not the definition: each question is one a
 repository can be asked without naming git's mechanism.
 
-1. **`create_unpopulated_worktree_on`** (with its VCS half
-   `materialize_unpopulated_worktree_on_ref`): `create_worktree_on`'s
-   branch handling, writing no tracked file. The new workspace already
+1. **`LinkedCheckouts::create_checkout` with `CheckoutFiles::Unwritten`**:
+   the same birth and branch handling, writing no tracked file. The new workspace already
    records what it is a checkout of. Git: `worktree add --no-checkout`, then
    `read-tree HEAD`, so the index holds the revision before any file exists.
    The next question reads attributes from that index (`check-attr --cached`),
@@ -363,15 +363,15 @@ the canonical clone. rwv no longer operates on that shape:
   checkout is gone or whose worktree link dangles (`workweave-drift`
   `missing` and `dangling-link`, and `rwv update` in the workweave). It acts on
   what the canonical clone still holds: a registration of the slot is
-  reattached (`Vcs::reattach_registered_worktree`, git's `worktree repair`);
+  reattached (`RegistrationRepair::Reattach`, git's `worktree repair`);
   else the workweave's branch is checked out where it stands
   (`BranchPolicy::Restore` in `birth_ephemeral_worktree`, or
-  `Vcs::register_worktree_in_place` for a slot that keeps its files); else the
+  `RegistrationRepair::RegisterInPlace` for a slot that keeps its files); else the
   branch is created at the start revision. A
   `dependency` or `reference` member is relinked detached at the start revision
   and takes no branch. A stale
   registration of a removed slot is dropped first
-  (`Vcs::prune_stale_checkout_registration`), never a locked one. No branch is
+  (`RegistrationRepair::DropGone`), never a locked one. No branch is
   deleted or moved on any of these paths.
 - **Existing checkouts.** A `reference` checkout made before read-only
   settling, in the primary or a workweave, is writable; `doctor` reports it as

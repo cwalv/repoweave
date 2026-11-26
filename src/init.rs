@@ -141,9 +141,13 @@ pub fn init(
     std::fs::write(project_dir.join(Manifest::FILE_NAME), Manifest::SKELETON)
         .with_context(|| format!("failed to write {}", Manifest::FILE_NAME))?;
 
-    let declaration_file = crate::lock_driver::declare_in_working_copy(vcs.as_ref(), &project_dir)?
-        .then(|| PathBuf::from(vcs.lock_driver_declaration_file()));
-    vcs.define_lock_driver(&project_dir).with_context(|| {
+    let declaration_file = match vcs.project(&project_dir)?.merge_driver() {
+        Some(driver) => driver
+            .declare(&vcs.open(&project_dir)?, crate::vcs::DeclareIn::WorkingCopy)?
+            .map(|declared| declared.file),
+        None => None,
+    };
+    crate::lock_driver::install(vcs.as_ref(), &project_dir).with_context(|| {
         format!(
             "failed to define the lock merge driver in {}",
             project_dir.display()
@@ -153,7 +157,8 @@ pub fn init(
     if let Some(url) = remote_url {
         let remote = crate::url_remote::ensure(vcs.as_ref(), name, "init", &project_dir, &url)
             .with_context(|| format!("failed to add the remote in {}", project_dir.display()))?;
-        vcs.record_project_url_remote(&project_dir, &remote)
+        vcs.project(&project_dir)
+            .and_then(|project| project.record_url_remote(&vcs.open_store(&project_dir)?, &remote))
             .with_context(|| {
                 format!(
                     "failed to record the url remote in {}",
@@ -222,8 +227,12 @@ pub(crate) fn make_cloned_repo_a_project(
     std::fs::write(project_dir.join(Manifest::FILE_NAME), Manifest::SKELETON)
         .with_context(|| format!("failed to write {}", Manifest::FILE_NAME))?;
     let mut written = BTreeSet::from([PathBuf::from(Manifest::FILE_NAME)]);
-    if crate::lock_driver::declare_in_working_copy(vcs, project_dir)? {
-        written.insert(PathBuf::from(vcs.lock_driver_declaration_file()));
+    if let Some(driver) = vcs.project(project_dir)?.merge_driver() {
+        if let Some(declared) =
+            driver.declare(&vcs.open(project_dir)?, crate::vcs::DeclareIn::WorkingCopy)?
+        {
+            written.insert(declared.file);
+        }
     }
     crate::activate::author_integration_files(root, name)?;
     let manifest = Manifest::from_path(&project_dir.join(Manifest::FILE_NAME))?;

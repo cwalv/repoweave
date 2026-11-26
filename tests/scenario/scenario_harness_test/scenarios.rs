@@ -14944,7 +14944,7 @@ pub fn cherry_pick_two_tables_stop() -> Scenario {
             Repo::Proj,
             &["diff", "--name-only", "--diff-filter=U"],
         )
-        .claim(Claim::OutputLine("rwv.toml")),
+        .claim(Claim::OutputLacks("rwv.toml")),
         Step::hand_edit(
             &ww("p"),
             Repo::Proj,
@@ -14966,8 +14966,7 @@ pub fn cherry_pick_two_tables_stop() -> Scenario {
             "branch = \"stable-app\"",
             "branch = \"hand-app\"",
         ),
-        Step::rwv_printed_holding(&ww("p"), "git -C", "add").expect(Exit::Succeeds),
-        Step::rwv(&ww("p"), &["cherry-pick", "--continue"])
+        Step::rwv_printed_holding(&ww("p"), "rwv ", "--keep working")
             .expect(Exit::Succeeds)
             .claim(Claim::OutputContains("ported")),
         Step::git(&ww("p"), Repo::Proj, &["show", "HEAD:rwv.toml"])
@@ -15022,7 +15021,8 @@ pub fn cherry_pick_a_table_both_sides_changed_takes_the_text_merge() -> Scenario
 
 /// [`PortedText::KeyMovedUnderANewTable`]: a key only the picked commit
 /// changed lands in another table in git's text merge, which parses. The
-/// port stops listing it, and a staged resolution and the continue commit it.
+/// port stops listing it, and the continue taking the working copy's
+/// resolution commits it.
 pub fn cherry_pick_a_key_the_text_merge_moved_stops() -> Scenario {
     let mut steps = text_merged_port(PortedText::KeyMovedUnderANewTable);
     steps.extend([
@@ -15043,7 +15043,7 @@ pub fn cherry_pick_a_key_the_text_merge_moved_stops() -> Scenario {
             Repo::Proj,
             &["diff", "--name-only", "--diff-filter=U"],
         )
-        .claim(Claim::OutputLine("rwv.toml")),
+        .claim(Claim::OutputLacks("rwv.toml")),
         Step::hand_edit(
             &ww("p"),
             Repo::Proj,
@@ -15051,8 +15051,10 @@ pub fn cherry_pick_a_key_the_text_merge_moved_stops() -> Scenario {
             &format!("{CARGO_EXCLUDES}[integrations.go-work]\n"),
             &format!("{CARGO_EXCLUDES}enabled = false\n[integrations.go-work]\n"),
         ),
-        Step::rwv_printed_holding(&ww("p"), "git -C", "add").expect(Exit::Succeeds),
         Step::rwv(&ww("p"), &["cherry-pick", "--continue"])
+            .expect(Exit::refuses_kind(RefusalKind::OpParked))
+            .claim(Claim::OutputContains("--keep working")),
+        Step::rwv_printed_holding(&ww("p"), "rwv ", "--keep working")
             .expect(Exit::Succeeds)
             .claim(Claim::OutputContains("ported")),
         Step::git(&ww("p"), Repo::Proj, &["show", "HEAD:rwv.toml"]).claim(Claim::OutputContains(
@@ -15071,6 +15073,14 @@ pub fn cherry_pick_a_manifest_conflict_stops() -> Scenario {
             .expect(Exit::refuses_kind(RefusalKind::OpParked))
             .claim(Claim::OutputOnce("add -- rwv.toml"))
             .claim(Claim::OutputLacks("git add <files>")),
+        Step::rwv(
+            &ww("p"),
+            &["cherry-pick", "--continue", "--keep", "working"],
+        )
+        .expect(Exit::refuses_kind(RefusalKind::OpParked))
+        .claim(Claim::OutputContains(
+            "no text merge of rwv.toml is stopped for a check here",
+        )),
         Step::hand_edit(
             &ww("p"),
             Repo::Proj,
@@ -22440,8 +22450,13 @@ pub enum TextMerge {
     SettingMovedLand,
     /// [`TextMerge::SettingMoved`] at a pull.
     SettingMovedPull,
-    /// [`TextMerge::SettingMoved`] settled by a staged hand edit.
+    /// [`TextMerge::SettingMoved`] with the incoming side staged by hand:
+    /// staging settles nothing, and `--keep working` takes it.
     SettingMovedByHand,
+    /// [`TextMerge::SettingMoved`] concluded with the VCS directly: the next
+    /// continue refuses, naming the text merge the commit holds, until
+    /// `--keep text-merge` keeps it.
+    SettingMovedConcludedOutside,
     /// [`TextMerge::SettingMoved`] settled by the printed `--keep text-merge`.
     SettingMovedKeptAsText,
     /// [`TextMerge::SettingMovedKeptAsText`] in a checkout that converts line
@@ -22502,13 +22517,16 @@ pub fn check_a_text_merge(how: TextMerge) -> Scenario {
     let still = |at: &Place, resume: &'static [&'static str]| {
         Step::rwv(at, resume)
             .expect(Exit::refuses_kind(RefusalKind::OpParked))
-            .claim(Claim::OutputContains("rwv.toml is still in conflict"))
+            .claim(Claim::OutputContains(
+                "the check's stop at rwv.toml stands until --keep settles it",
+            ))
             .claim(Claim::OutputContains(differs))
             .claim(Claim::OutputContains("--keep text-merge"))
             .claim(Claim::OutputLacks("then run `rwv"))
+            .claim(Claim::OutputContains("--keep working"))
             .claim(Claim::OutputLacks("wrote"))
     };
-    let fixed = |at: &Place| {
+    let fixed = |at: &Place, resume: &'static [&'static str]| {
         [
             Step::hand_edit(
                 at,
@@ -22524,7 +22542,13 @@ pub fn check_a_text_merge(how: TextMerge) -> Scenario {
                 "role = \"fork\"\n",
                 "role = \"fork\"\nhistory = \"merge\"\n",
             ),
-            Step::rwv_printed_holding(at, "git -C ", "add -- rwv.toml").expect(Exit::Succeeds),
+            Step::git(at, Repo::Proj, &["add", "rwv.toml"]).expect(Exit::Succeeds),
+            still(at, resume),
+            Step::rwv_printed_holding(at, "rwv ", "--keep working")
+                .expect(Exit::Succeeds)
+                .claim(Claim::OutputContains(
+                    "took rwv.toml as it stands in the working copy",
+                )),
         ]
     };
     let (name, steps) = match how {
@@ -22545,7 +22569,8 @@ pub fn check_a_text_merge(how: TextMerge) -> Scenario {
                         "to keep the text merge as the VCS made it:",
                     ))
                     .claim(Claim::OutputContains(
-                        "or edit rwv.toml into what you mean and mark it resolved, then continue:",
+                        "or edit rwv.toml into what you mean, then take it as it stands in the \
+                         working copy:",
                     ))
                     .claim(Claim::OutputLacks("git add <files>"))
                     .claim(Claim::OutputContains(
@@ -22554,7 +22579,16 @@ pub fn check_a_text_merge(how: TextMerge) -> Scenario {
                     .claim(Claim::OutputLacks("merge conflict in")),
                 Step::git(&ww("w"), Repo::Proj, &["ls-files", "-u", "--", "rwv.toml"])
                     .expect(Exit::Succeeds)
-                    .claim(Claim::OutputContains("rwv.toml")),
+                    .claim(Claim::OutputLacks("rwv.toml")),
+                Step::rwv(&ww("w"), &["status"])
+                    .expect(Exit::Succeeds)
+                    .claim(Claim::OutputContains("projects/proj: edits unresolved"))
+                    .claim(Claim::OutputContains("  rwv.toml")),
+                Step::rwv(&ww("w"), &["doctor"])
+                    .expect(Exit::Succeeds)
+                    .claim(Claim::OutputContains(
+                        "rwv.toml is unresolved: the check stopped a text merge of it",
+                    )),
                 still(&ww("w"), &["sync", "--continue"]),
                 Step::rwv(&ww("w"), &["sync", "--continue", "--keep", "yours"])
                     .expect(Exit::refuses_kind(RefusalKind::OpParked))
@@ -22564,12 +22598,8 @@ pub fn check_a_text_merge(how: TextMerge) -> Scenario {
                     ))
                     .claim(Claim::OutputLacks("wrote")),
             ]);
-            steps.extend(fixed(&ww("w")));
-            steps.extend([
-                Step::rwv(&ww("w"), &["sync", "--continue"]).expect(Exit::Succeeds),
-                one(&ww("w"), "history"),
-                app_history(&ww("w")),
-            ]);
+            steps.extend(fixed(&ww("w"), &["sync", "--continue"]));
+            steps.extend([one(&ww("w"), "history"), app_history(&ww("w"))]);
             (
                 "a sync's merge whose text merge of rwv.toml moved a setting stops",
                 steps,
@@ -22586,12 +22616,8 @@ pub fn check_a_text_merge(how: TextMerge) -> Scenario {
                 .claim(Claim::OutputContains(differs)),
                 still(&ww("w"), &["land", "--continue"]),
             ]);
-            steps.extend(fixed(&ww("w")));
-            steps.extend([
-                Step::rwv(&ww("w"), &["land", "--continue"]).expect(Exit::Succeeds),
-                one(&a(), "history"),
-                app_history(&a()),
-            ]);
+            steps.extend(fixed(&ww("w"), &["land", "--continue"]));
+            steps.extend([one(&a(), "history"), app_history(&a())]);
             (
                 "a landing's merge whose text merge of rwv.toml moved a setting stops",
                 steps,
@@ -22614,12 +22640,8 @@ pub fn check_a_text_merge(how: TextMerge) -> Scenario {
                     .claim(Claim::OutputContains(differs)),
                 still(&b(), &["pull", "--continue"]),
             ];
-            steps.extend(fixed(&b()));
-            steps.extend([
-                Step::rwv(&b(), &["pull", "--continue"]).expect(Exit::Succeeds),
-                one(&b(), "history"),
-                app_history(&b()),
-            ]);
+            steps.extend(fixed(&b(), &["pull", "--continue"]));
+            steps.extend([one(&b(), "history"), app_history(&b())]);
             (
                 "a pull whose text merge of rwv.toml moved a setting stops",
                 steps,
@@ -22631,17 +22653,55 @@ pub fn check_a_text_merge(how: TextMerge) -> Scenario {
                 Step::rwv(&ww("w"), &["sync", "--history", "merge"])
                     .expect(Exit::refuses_kind(RefusalKind::OpParked))
                     .claim(Claim::OutputContains(differs)),
-                Step::git(&ww("w"), Repo::Proj, &["checkout", "--theirs", "rwv.toml"])
+                Step::git(
+                    &ww("w"),
+                    Repo::Proj,
+                    &["checkout", "MERGE_HEAD", "--", "rwv.toml"],
+                )
+                .expect(Exit::Succeeds),
+                still(&ww("w"), &["sync", "--continue"]),
+                Step::rwv(&ww("w"), &["sync", "--continue", "--keep", "working"])
                     .expect(Exit::Succeeds),
-                Step::rwv_printed_holding(&ww("w"), "git -C ", "add -- rwv.toml")
-                    .expect(Exit::Succeeds),
-                Step::rwv(&ww("w"), &["sync", "--continue"]).expect(Exit::Succeeds),
                 Step::git(&ww("w"), Repo::Proj, &["show", "HEAD:rwv.toml"])
                     .expect(Exit::Succeeds)
                     .claim(Claim::OutputLacks("local/remotes/docs")),
             ]);
             (
-                "a text merge of rwv.toml the check stopped is settled by a staged hand edit",
+                "a text merge of rwv.toml the check stopped is settled by --keep working, whatever \
+                 is staged",
+                steps,
+            )
+        }
+        T::SettingMovedConcludedOutside => {
+            let mut steps = moved();
+            steps.extend([
+                Step::rwv(&ww("w"), &["sync", "--history", "merge"])
+                    .expect(Exit::refuses_kind(RefusalKind::OpParked))
+                    .claim(Claim::OutputContains(differs)),
+                Step::git(&ww("w"), Repo::Proj, &["commit", "--no-edit"]).expect(Exit::Succeeds),
+                Step::rwv(&ww("w"), &["sync", "--continue"])
+                    .expect(Exit::refuses_kind(RefusalKind::OpParked))
+                    .claim(Claim::OutputContains("was concluded outside rwv"))
+                    .claim(Claim::OutputContains(
+                        "holds the text merge the check judged to differ",
+                    ))
+                    .claim(Claim::OutputContains("--keep text-merge"))
+                    .claim(Claim::OutputContains("rwv abort")),
+                Step::rwv(&ww("w"), &["sync", "--continue", "--keep", "working"])
+                    .expect(Exit::refuses_kind(RefusalKind::OpParked))
+                    .claim(Claim::OutputContains("was concluded outside rwv")),
+                Step::rwv_printed_holding(&ww("w"), "rwv ", "--keep text-merge")
+                    .expect(Exit::Succeeds)
+                    .claim(Claim::OutputContains(
+                        "kept the text merge of rwv.toml that commit",
+                    )),
+                Step::git(&ww("w"), Repo::Proj, &["show", "HEAD:rwv.toml"])
+                    .expect(Exit::Succeeds)
+                    .claim(Claim::OutputContains("history = \"merge\"")),
+            ]);
+            (
+                "a text merge of rwv.toml the check stopped, committed with the VCS, is refused \
+                 until kept",
                 steps,
             )
         }
@@ -22694,10 +22754,9 @@ pub fn check_a_text_merge(how: TextMerge) -> Scenario {
                 Step::rwv(&ww("w"), &["sync", "--continue", "--keep", "text-merge"])
                     .expect(Exit::refuses_kind(RefusalKind::OpParked))
                     .claim(Claim::OutputContains("rwv.toml was edited since the stop"))
+                    .claim(Claim::OutputContains("--keep working"))
                     .claim(Claim::OutputLacks("kept the text merge")),
-                Step::git(&ww("w"), Repo::Proj, &["ls-files", "-u", "--", "rwv.toml"])
-                    .expect(Exit::Succeeds)
-                    .claim(Claim::OutputContains("rwv.toml")),
+                still(&ww("w"), &["sync", "--continue"]),
                 Step::rwv(&ww("w"), &["abort"]).expect(Exit::Succeeds),
             ]);
             (
@@ -22772,13 +22831,13 @@ pub fn check_a_text_merge(how: TextMerge) -> Scenario {
                     .claim(Claim::OutputContains(
                         "keeping first as a backup each edit and commit it would discard",
                     ))
-                    .claim(Claim::OutputLacks("copy"))
+                    .claim(Claim::OutputLacks("workweave copy"))
+                    .claim(Claim::OutputLacks(".env"))
                     .claim(Claim::OutputLacks("--keep yours")),
                 still(&ww("w"), &["sync", "--continue"]),
             ]);
-            steps.extend(fixed(&ww("w")));
+            steps.extend(fixed(&ww("w"), &["sync", "--continue"]));
             steps.extend([
-                Step::rwv(&ww("w"), &["sync", "--continue"]).expect(Exit::Succeeds),
                 app_history(&ww("w")),
                 Step::git(&ww("w"), Repo::Proj, &["show", "HEAD:rwv.toml"])
                     .expect(Exit::Succeeds)
@@ -32519,4 +32578,36 @@ pub fn j22_an_in_place_feature_is_landed_from_the_primary() -> Journey {
                 .claim(Claim::OutputLacks("payments")),
         ],
     }
+}
+
+/// A landing into a workweave that lacks a member the seat added makes that
+/// member's checkout there, as a step of the landing: killed part way
+/// through that create, `rwv abort` finishes the create its own step began,
+/// then removes the checkout the landing made, and nothing is left for
+/// `rwv doctor` to report.
+pub fn abort_over_a_half_made_member_checkout() -> Scenario {
+    let steps = vec![
+        Step::rwv(&a(), &["member", "remove", DOCS]).expect(Exit::Succeeds),
+        create("w1"),
+        Step::rwv(
+            &ww("w1"),
+            &["workweave", "create", "--project", "proj", "w2"],
+        )
+        .expect(Exit::Succeeds),
+        Step::rwv(&ww("w2"), &["member", "add", "url:origin:docs"]).expect(Exit::Succeeds),
+        Step::rwv_paused(&ww("w2"), &["land"], "create-added", "held"),
+        Step::kill("held"),
+        Step::rwv(&ww("w2"), &["abort"])
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputContains(
+                "finished the interrupted write of the checkout",
+            ))
+            .claim(Claim::OutputContains("proj--w1/local/remotes/docs")),
+        Step::git(&ww("w1"), Repo::Docs, &["status"]).expect(Exit::Code(128)),
+        Step::rwv(&a(), &["doctor", "--all"])
+            .expect(Exit::Findings)
+            .claim(Claim::OutputLacks("interrupted-checkout-write"))
+            .claim(Claim::OutputLacks("stale-op-state")),
+    ];
+    scenario("abort over a half-made member checkout", steps)
 }

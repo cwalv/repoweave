@@ -159,7 +159,10 @@ pub fn run_clone(
         .clone_repo(&url, &project_dir)
         .with_context(|| format!("failed to clone project source '{url}'"))?;
     project_vcs
-        .record_project_url_remote(&project_dir, &url_remote)
+        .project(&project_dir)
+        .and_then(|project| {
+            project.record_url_remote(&project_vcs.open_store(&project_dir)?, &url_remote)
+        })
         .with_context(|| {
             format!(
                 "failed to record the url remote in {}",
@@ -208,14 +211,12 @@ pub fn run_clone(
         )
     })?;
 
-    project_vcs
-        .define_lock_driver(&project_dir)
-        .with_context(|| {
-            format!(
-                "failed to define the lock merge driver in {}",
-                project_dir.display()
-            )
-        })?;
+    crate::lock_driver::install(project_vcs.as_ref(), &project_dir).with_context(|| {
+        format!(
+            "failed to define the lock merge driver in {}",
+            project_dir.display()
+        )
+    })?;
 
     let run = match bring_members(
         "clone",

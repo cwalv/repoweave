@@ -9,7 +9,7 @@
 //! than `pub` looks alike.
 //!
 //! Residue: this pins the shape of the answer, not which variant a backend
-//! returns for which state. That is the behavior tests on `create_worktree_on`
+//! returns for which state. That is the behavior tests on `create_on`
 //! (adopts a pre-existing branch; authors a new one).
 
 use crate::common;
@@ -23,28 +23,22 @@ fn the_harness_can_read_a_worktree_birth_as_a_ref_origin() {
     let (compiled, stderr) = compile(
         r#"
         use repoweave::vcs::{
-            RawRefName, RefOrigin, ResolvedRevisionId, Vcs, VcsError, WorkspacePopulation,
+            create_on, Birth, CheckoutFiles, FoundBranch, LinkedCheckouts, RefOrigin, Vcs,
+            VcsError,
         };
         use std::path::Path;
-        pub fn adopted(
-            vcs: &dyn Vcs,
-            store: &Path,
-            dest: &Path,
-            name: &RawRefName,
-            at: &ResolvedRevisionId,
-        ) -> Result<bool, VcsError> {
-            Ok(vcs.materialize_worktree_on_ref(store, dest, name, at)? == RefOrigin::Adopted)
+        pub fn adopted(vcs: &dyn Vcs, found: &FoundBranch, dest: &Path) -> Result<bool, VcsError> {
+            Ok(create_on(vcs, found, dest, CheckoutFiles::Written, None)? == RefOrigin::Adopted)
         }
         pub fn authored_unpopulated(
-            vcs: &dyn WorkspacePopulation,
-            store: &Path,
+            linked: &dyn LinkedCheckouts,
+            found: &FoundBranch,
             dest: &Path,
-            name: &RawRefName,
-            at: &ResolvedRevisionId,
         ) -> Result<bool, VcsError> {
-            match vcs.materialize_unpopulated_worktree_on_ref(store, dest, name, at)? {
-                RefOrigin::Authored => Ok(true),
-                RefOrigin::Adopted => Ok(false),
+            let born = linked.create_checkout(dest, Birth::OnBranch(found), CheckoutFiles::Unwritten, None)?;
+            match born.ref_origin {
+                Some(RefOrigin::Authored) => Ok(true),
+                Some(RefOrigin::Adopted) | None => Ok(false),
             }
         }
         "#,
@@ -53,42 +47,36 @@ fn the_harness_can_read_a_worktree_birth_as_a_ref_origin() {
 }
 
 #[test]
-fn materialize_worktree_on_ref_does_not_answer_with_a_bool() {
+fn a_birth_on_a_branch_does_not_answer_with_a_bool() {
     assert_fails_with(
         "E0308",
-        "a populated worktree birth answers with a RefOrigin",
+        "a worktree birth answers with a RefOrigin",
         r#"
-        use repoweave::vcs::{RawRefName, ResolvedRevisionId, Vcs, VcsError};
+        use repoweave::vcs::{create_on, CheckoutFiles, FoundBranch, Vcs, VcsError};
         use std::path::Path;
-        pub fn authored(
-            vcs: &dyn Vcs,
-            store: &Path,
-            dest: &Path,
-            name: &RawRefName,
-            at: &ResolvedRevisionId,
-        ) -> Result<bool, VcsError> {
-            vcs.materialize_worktree_on_ref(store, dest, name, at)
+        pub fn authored(vcs: &dyn Vcs, found: &FoundBranch, dest: &Path) -> Result<bool, VcsError> {
+            create_on(vcs, found, dest, CheckoutFiles::Written)
         }
         "#,
     );
 }
 
 #[test]
-fn materialize_unpopulated_worktree_on_ref_does_not_answer_with_a_bool() {
+fn a_born_checkout_s_origin_is_not_a_bool() {
     assert_fails_with(
         "E0308",
-        "an unpopulated worktree birth answers with a RefOrigin",
+        "a created checkout names its branch's origin, never a bool",
         r#"
-        use repoweave::vcs::{RawRefName, ResolvedRevisionId, VcsError, WorkspacePopulation};
+        use repoweave::vcs::{Birth, CheckoutFiles, FoundBranch, LinkedCheckouts, VcsError};
         use std::path::Path;
         pub fn authored(
-            vcs: &dyn WorkspacePopulation,
-            store: &Path,
+            linked: &dyn LinkedCheckouts,
+            found: &FoundBranch,
             dest: &Path,
-            name: &RawRefName,
-            at: &ResolvedRevisionId,
-        ) -> Result<bool, VcsError> {
-            vcs.materialize_unpopulated_worktree_on_ref(store, dest, name, at)
+        ) -> Result<Option<bool>, VcsError> {
+            Ok(linked
+                .create_checkout(dest, Birth::OnBranch(found), CheckoutFiles::Unwritten, None)?
+                .ref_origin)
         }
         "#,
     );
@@ -100,18 +88,35 @@ fn an_implementation_cannot_answer_a_worktree_birth_with_a_bool() {
         "E0053",
         "a backend names whether it authored or adopted, it does not pick a polarity for true",
         r#"
-        use repoweave::vcs::{RawRefName, ResolvedRevisionId, VcsError, WorkspacePopulation};
+        use repoweave::vcs::{
+            Birth, CheckoutFiles, CheckoutView, Checkout, LinkedCheckouts, LinkedRecovered,
+            RecordKey, RecoverHow, RegistrationRepair, Removed, Repaired, VcsError,
+        };
         use std::path::Path;
         pub struct Backend;
-        impl WorkspacePopulation for Backend {
-            fn materialize_unpopulated_worktree_on_ref(
+        impl LinkedCheckouts for Backend {
+            fn create_checkout(
                 &self,
-                _store: &Path,
-                _dest: &Path,
-                _name: &RawRefName,
-                _start_point: &ResolvedRevisionId,
+                _dir: &Path,
+                _on: Birth<'_>,
+                _files: CheckoutFiles,
+                _key: Option<&RecordKey>,
             ) -> Result<bool, VcsError> {
                 Ok(true)
+            }
+            fn remove_checkout(
+                &self,
+                _c: Checkout,
+                _seen: &CheckoutView,
+                _key: Option<&RecordKey>,
+            ) -> Result<Removed, VcsError> {
+                unimplemented!()
+            }
+            fn repair_registrations(&self, _r: RegistrationRepair<'_>) -> Result<Repaired, VcsError> {
+                unimplemented!()
+            }
+            fn recover(&self, _dir: &Path, _how: RecoverHow) -> Result<LinkedRecovered, VcsError> {
+                unimplemented!()
             }
         }
         "#,

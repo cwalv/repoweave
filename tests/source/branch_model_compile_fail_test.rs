@@ -393,10 +393,10 @@ fn a_birth_takes_the_branch_found_not_a_name() {
         "E0308",
         "a worktree is placed on a FoundBranch, which carries its store and start point",
         r#"
-        use repoweave::vcs::{RawRefName, Vcs};
+        use repoweave::vcs::{create_on, CheckoutFiles, RawRefName, Vcs};
         use std::path::Path;
         pub fn birth(vcs: &dyn Vcs, name: &RawRefName, dest: &Path) {
-            let _ = vcs.create_worktree_on(name, dest);
+            let _ = create_on(vcs, name, dest, CheckoutFiles::Written, None);
         }
         "#,
     );

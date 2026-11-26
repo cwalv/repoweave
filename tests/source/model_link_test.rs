@@ -174,6 +174,16 @@ fn the_models_explorers_run_every_step_of_their_tables() {
             .collect();
         assert_eq!(bracket::steps_run(op), table, "{op:?}");
     }
+    for op in [
+        rwv_model::checkouts::Op::Create,
+        rwv_model::checkouts::Op::Remove,
+    ] {
+        let table: BTreeSet<&str> = tables::steps(op.operation())
+            .iter()
+            .map(|s| s.name)
+            .collect();
+        assert_eq!(rwv_model::checkouts::steps_run(op), table, "{op:?}");
+    }
     let carry = rwv_model::carry::steps_run();
     for op in [Operation::Carry, Operation::RestoreBackup] {
         for st in tables::steps(op) {

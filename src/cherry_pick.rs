@@ -1917,7 +1917,6 @@ fn commit_project(
         let text_merge = std::fs::read_to_string(&manifest_path)
             .with_context(|| format!("{label}: failed to read the merged rwv.toml"))?;
         if let Some(lines) = crate::manifest_conflict::check_ported_text_merge(
-            vcs,
             dir,
             &op.workspace,
             &sides,
@@ -1982,12 +1981,24 @@ fn commit_project(
             } else {
                 "rwv.toml is unmerged"
             };
+            let settle = if differs.is_empty() {
+                format!(
+                    "then mark it resolved:\n  {}\n",
+                    crate::manifest_conflict::mark_resolved(vcs, dir)
+                )
+            } else {
+                let resume = crate::op_state::resume_command(OpVerb::CherryPick);
+                format!(
+                    "then take it as it stands in the working copy:\n  {resume} --keep working\n\
+                     or {}:\n  {resume} --keep text-merge\n",
+                    crate::manifest_conflict::KEEP_TEXT_MERGE
+                )
+            };
             format!(
                 "{listed}{holds}, and {} changed on both sides; set them as wanted there ({}), \
-                 then mark it resolved:\n  {}\n",
+                 {settle}",
                 ported.conflicted.join(", "),
                 shown.join("; "),
-                crate::manifest_conflict::mark_resolved(vcs, dir),
             )
         } else {
             String::new()

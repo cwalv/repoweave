@@ -162,6 +162,8 @@ pub trait StoreOps: Send + Sync + std::fmt::Debug {
     /// while it holds the tip it was read at, keeping that tip first as a
     /// backup where nothing else reaches it.
     fn drop_unclaimed(&self, unclaimed: &Unclaimed) -> Result<Effect, VcsError>;
+    /// Checkouts linked to this store, where the backend makes them.
+    fn linked(&self) -> Option<&dyn super::LinkedCheckouts>;
 
     /// Add the remote [`super::Vcs::url_remote`] found absent.
     fn add_remote(&self, absent: &AbsentRemote) -> Result<(RemoteHandle, Effect), VcsError>;

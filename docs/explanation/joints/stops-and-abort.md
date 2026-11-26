@@ -43,15 +43,15 @@ the operation left it.
 |---|---|---|
 | conflict | a merge, rebase or copy in one checkout conflicted; the stop names the checkout | resolve it, mark it resolved, `--continue`; or `rwv abort` |
 | `rwv.toml` conflict | the project repo's `rwv.toml` is unmerged; each entry in conflict is listed with both values | `--continue --keep yours` or `--keep incoming`, which takes that side for every entry in conflict; or edit `rwv.toml` into what you mean, mark it resolved, then `--continue`; or `rwv abort` |
-| check stop | the VCS merged `rwv.toml` as text without a conflict, and the result differs from the merge of both sides' values (under `linear`, `edits` `replay differs`), or does not parse (`unparseable-project` `mid-operation`) | mark an `rwv.toml` that parses resolved, then `--continue`; `--continue --keep text-merge` marks the VCS's text merge resolved as it stands; or `rwv abort` |
+| check stop | the VCS merged `rwv.toml` as text without a conflict, and the result differs from the merge of both sides' values (under `linear`, `edits` `replay differs`), or does not parse (`unparseable-project` `mid-operation`) | at the merge check, `--continue --keep text-merge` marks the VCS's text merge resolved as it stands and `--continue --keep working` the working copy's `rwv.toml`, and nothing marked resolved settles it; at the replayed tip, `--keep text-merge`, or mark an `rwv.toml` that parses resolved, then `--continue`; or `rwv abort` |
 | lost race | a landing's target or receiving branch moved since the landing read it (`target` `moved mid-operation`) | `rwv abort` only; `--continue` refuses it |
 | crash | the process died anywhere | `--continue` or `rwv abort`; a `--continue` that finds its work done ends the operation |
 
 At a check stop rwv writes nothing to `rwv.toml`: it names what differs and leaves the
 file as the VCS made it. `--keep` is accepted only where there is something to choose:
 `yours` or `incoming` where regions of `rwv.toml` are in conflict, taking that side for
-every entry both sides changed differently, and `--continue --keep text-merge` at the
-check stop. At any other stop a `--keep` is refused. To mix the two
+every entry both sides changed differently, and `--continue --keep text-merge` or
+`--keep working` at the check stop. At any other stop a `--keep` is refused. To mix the two
 sides, keep one, then run the setter for each entry you want otherwise once the
 operation has ended (`rwv member set-branch`, `set-url`, `set-role`,
 `set-recurse-submodules`, `rwv branch set-history`); an edit of the file at the stop,

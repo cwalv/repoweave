@@ -165,6 +165,11 @@ const INTENDED_REUSE: &[(&str, &[&str], &str)] = &[
         "the canonical clone a checkout derives from is gone",
     ),
     (
+        "interrupted-checkout-write",
+        &["doctor", "kind"],
+        "a create or remove of a linked checkout stopped part way",
+    ),
+    (
         "missing-lock-merge-driver",
         &["doctor", "kind"],
         "the project repo's lock merge driver is not set up as this release sets it up",

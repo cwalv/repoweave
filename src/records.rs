@@ -38,12 +38,13 @@ pub enum NameError {
 impl BranchName {
     pub fn parse(vcs: &dyn Vcs, text: &str) -> Result<Self, NameError> {
         crate::naming::validate_ref_name(text).map_err(NameError::Invalid)?;
-        let records = vcs.records_branch();
-        if text == records
-            || text
-                .strip_prefix(records)
-                .is_some_and(|rest| rest.starts_with('/'))
-        {
+        let reserved = vcs.project_store().map(|project| project.records_branch());
+        if reserved.is_some_and(|records| {
+            text == records
+                || text
+                    .strip_prefix(records)
+                    .is_some_and(|rest| rest.starts_with('/'))
+        }) {
             return Err(NameError::Reserved);
         }
         Ok(Self(text.to_owned()))
@@ -613,6 +614,7 @@ struct Fold {
 /// The records of one project repo.
 pub struct Store<'a> {
     vcs: &'a dyn Vcs,
+    project: &'a dyn crate::vcs::ProjectStore,
     repo: &'a Path,
     handle: crate::vcs::Store,
     remotes: Vec<RemoteHandle>,
@@ -632,6 +634,7 @@ impl<'a> Store<'a> {
         }
         Ok(Self {
             vcs,
+            project: vcs.project(repo)?,
             repo,
             handle: vcs.open_store(repo)?,
             remotes,
@@ -650,8 +653,8 @@ impl<'a> Store<'a> {
         let mut tips = Vec::new();
         for remote in &self.remotes {
             if let Some(tip) = self
-                .vcs
-                .records_tip(self.repo, RecordsSite::Remote(remote))?
+                .project
+                .records_tip(&self.handle, RecordsSite::Remote(remote))?
             {
                 tips.push((remote.clone(), tip));
             }
@@ -774,7 +777,7 @@ impl<'a> Store<'a> {
 
     /// The records as they stand, computed in memory: nothing is written.
     pub fn view(&self) -> Result<View, VcsError> {
-        let local = self.vcs.records_tip(self.repo, RecordsSite::Local)?;
+        let local = self.project.records_tip(&self.handle, RecordsSite::Local)?;
         Ok(View {
             snapshot: self.fold(local, &self.remote_tips()?)?.snapshot,
         })
@@ -839,8 +842,9 @@ impl<'a> Store<'a> {
         unchanged: Unchanged,
     ) -> Result<Written, WriteError> {
         for _ in 0..WRITE_ATTEMPTS {
-            let local = self.vcs.records_tip(self.repo, RecordsSite::Local)?;
-            let fold = self.fold(local.clone(), &remotes()?)?;
+            let local = self.project.records_tip(&self.handle, RecordsSite::Local)?;
+            let read = remotes()?;
+            let fold = self.fold(local.clone(), &read)?;
             let folded = View {
                 snapshot: fold.snapshot.clone(),
             };
@@ -876,8 +880,8 @@ impl<'a> Store<'a> {
             let mut tip = match fold.heads.as_slice() {
                 [] => None,
                 [only] if fold.snapshot == first_snapshot => Some(only.clone()),
-                heads => Some(self.vcs.write_commit(
-                    self.repo,
+                heads => Some(self.project.write_records(
+                    &self.handle,
                     heads,
                     &changes_between(&first_snapshot, &fold.snapshot),
                     &commit_message("merge records"),
@@ -910,8 +914,8 @@ impl<'a> Store<'a> {
                 if !drops.is_empty() {
                     parts.push(format!("drop {}", drops.join(", ")));
                 }
-                tip = Some(self.vcs.write_commit(
-                    self.repo,
+                tip = Some(self.project.write_records(
+                    &self.handle,
                     &tip.iter().cloned().collect::<Vec<_>>(),
                     &changes_between(&before, &after),
                     &commit_message(&parts.join("; ")),
@@ -919,15 +923,34 @@ impl<'a> Store<'a> {
             }
             let committed = tip != local;
             if let (true, Some(to)) = (committed, &tip) {
-                if self.vcs.advance_records(self.repo, local.as_ref(), to)? == RecordsAdvance::Lost
-                {
+                let (advance, _) =
+                    self.project
+                        .advance_records(&self.handle, local.as_ref(), to)?;
+                if advance == RecordsAdvance::Lost {
                     continue;
                 }
+            }
+            let began = (committed && local.is_none()).then(|| {
+                let mut from: Vec<RemoteHandle> = Vec::new();
+                for (remote, _) in &read.0 {
+                    if !from.contains(remote) {
+                        from.push(remote.clone());
+                    }
+                }
+                if from.is_empty() {
+                    Began::Started
+                } else {
+                    Began::Restored { from }
+                }
+            });
+            if let Some(began) = &began {
+                eprintln!("{began}");
             }
             return Ok(Written {
                 view: View { snapshot: after },
                 committed,
                 dropped: drops,
+                began,
             });
         }
         Err(WriteError::Busy)
@@ -1043,14 +1066,17 @@ impl<'a> Store<'a> {
             if !dropped.is_empty() {
                 parts.push(format!("drop {}", dropped.join(", ")));
             }
-            let commit = self.vcs.write_commit(
-                self.repo,
+            let commit = self.project.write_records(
+                &self.handle,
                 &remote_tip.iter().cloned().collect::<Vec<_>>(),
                 &changes_between(&base, &next),
                 &commit_message(&parts.join("; ")),
             )?;
             crate::test_pause::point("records-publish");
-            match self.vcs.publish_records(self.repo, remote, &commit)? {
+            match self
+                .project
+                .publish_records(&self.handle, remote, &commit)?
+            {
                 RecordsPublish::Published => return Ok(Published::Sent { dropped }),
                 RecordsPublish::Rejected(why) => return Ok(Published::Rejected(why)),
                 RecordsPublish::RemoteMoved => refetch()?,
@@ -1063,8 +1089,8 @@ impl<'a> Store<'a> {
     /// it names one.
     pub fn writer_of(&self, branch: &BranchName) -> Result<Option<String>, VcsError> {
         let mut tips: Vec<CommitId> = self
-            .vcs
-            .records_tip(self.repo, RecordsSite::Local)?
+            .project
+            .records_tip(&self.handle, RecordsSite::Local)?
             .into_iter()
             .collect();
         tips.extend(self.remote_tips()?.distinct());
@@ -1150,6 +1176,34 @@ pub struct Written {
     pub committed: bool,
     /// The branches whose entries the write dropped.
     pub dropped: Vec<String>,
+    /// How the local records branch came to be, where this write made it.
+    pub began: Option<Began>,
+}
+
+/// How a write found no local records branch and made one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Began {
+    /// From the copies these remotes hold, folded.
+    Restored { from: Vec<RemoteHandle> },
+    /// No copy stood anywhere: a new history, which any copy found later
+    /// folds with.
+    Started,
+}
+
+impl std::fmt::Display for Began {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Restored { from } => write!(
+                f,
+                "records branch restored from {}",
+                from.iter()
+                    .map(RemoteHandle::name)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            Self::Started => write!(f, "records branch started"),
+        }
+    }
 }
 
 fn commit_message(subject: &str) -> String {
@@ -1271,12 +1325,64 @@ mod tests {
 
         let unreadable =
             |_: &[String]| -> anyhow::Result<BTreeSet<String>> { anyhow::bail!("unreadable") };
-        let tip = vcs.records_tip(&dir, RecordsSite::Local).unwrap();
+        let tip = vcs
+            .project(&dir)
+            .unwrap()
+            .records_tip(&vcs.open_store(&dir).unwrap(), RecordsSite::Local)
+            .unwrap();
         assert!(matches!(
             store.write_dropping(|_| Ok(Vec::new()), &unreadable),
             Err(WriteError::Judging(_))
         ));
-        assert_eq!(vcs.records_tip(&dir, RecordsSite::Local).unwrap(), tip);
+        assert_eq!(
+            vcs.project(&dir)
+                .unwrap()
+                .records_tip(&vcs.open_store(&dir).unwrap(), RecordsSite::Local)
+                .unwrap(),
+            tip
+        );
+    }
+
+    #[test]
+    fn a_write_that_makes_the_local_records_branch_says_whether_it_started_or_restored_it() {
+        let (tmp, dir) = store_repo();
+        let vcs = crate::git::git_vcs();
+        let declared = |store: &Store<'_>, n: &str| {
+            store
+                .write(|_| {
+                    Ok(vec![Write {
+                        branch: name(n),
+                        record: Record::Declared,
+                    }])
+                })
+                .unwrap()
+        };
+        let store = Store::open(vcs.as_ref(), &dir).unwrap();
+        assert_eq!(declared(&store, "a").began, Some(Began::Started));
+        assert_eq!(declared(&store, "b").began, None);
+
+        let clone = tmp.path().join("clone");
+        let out = std::process::Command::new("git")
+            .args(["clone", "-q"])
+            .arg(&dir)
+            .arg(&clone)
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        let store = Store::open(vcs.as_ref(), &clone).unwrap();
+        let restored = declared(&store, "c");
+        assert_eq!(
+            restored.began,
+            Some(Began::Restored {
+                from: vec![RemoteHandle::new("origin")]
+            })
+        );
+        assert_eq!(
+            restored.began.unwrap().to_string(),
+            "records branch restored from origin"
+        );
+        assert!(restored.view.entry(&name("a")).is_some());
+        assert_eq!(declared(&store, "d").began, None);
     }
 
     #[test]
@@ -1285,7 +1391,11 @@ mod tests {
         let vcs = crate::git::git_vcs();
         let store = Store::open(vcs.as_ref(), &dir).unwrap();
         declare(&store, &["a"]);
-        let tip = vcs.records_tip(&dir, RecordsSite::Local).unwrap();
+        let tip = vcs
+            .project(&dir)
+            .unwrap()
+            .records_tip(&vcs.open_store(&dir).unwrap(), RecordsSite::Local)
+            .unwrap();
         let again = |_: &View| {
             Ok(vec![Write {
                 branch: name("a"),
@@ -1293,9 +1403,21 @@ mod tests {
             }])
         };
         assert!(!store.write(again).unwrap().committed);
-        assert_eq!(vcs.records_tip(&dir, RecordsSite::Local).unwrap(), tip);
+        assert_eq!(
+            vcs.project(&dir)
+                .unwrap()
+                .records_tip(&vcs.open_store(&dir).unwrap(), RecordsSite::Local)
+                .unwrap(),
+            tip
+        );
         assert!(store.write_created(again).unwrap().committed);
-        assert_ne!(vcs.records_tip(&dir, RecordsSite::Local).unwrap(), tip);
+        assert_ne!(
+            vcs.project(&dir)
+                .unwrap()
+                .records_tip(&vcs.open_store(&dir).unwrap(), RecordsSite::Local)
+                .unwrap(),
+            tip
+        );
     }
 
     fn feature(target: &str, as_mode: Mode) -> Record {

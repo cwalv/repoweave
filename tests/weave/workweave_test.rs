@@ -3355,6 +3355,51 @@ fn hook_rejected_create_leaves_no_registration_and_no_branch() {
 
     // 3. No ephemeral branch left behind in the primary repo.
     assert_no_branches_with_prefix(&repo_path, "myproject--ww-hook");
+
+    // 4. The create's failed step left its marker; the rollback finished and
+    // removed that checkout through it, so none stands.
+    let markers: Vec<_> = std::fs::read_dir(repo_path.join(".git/rwv-linked"))
+        .map(|keys| {
+            keys.map(|k| k.unwrap().path().join("rwv-marker"))
+                .filter(|m| m.exists())
+                .collect()
+        })
+        .unwrap_or_default();
+    assert!(markers.is_empty(), "{markers:?}");
+}
+
+/// A hook refusing the project repo's checkout fails its create after git
+/// wrote it: the create leaves its marker with the failure, and the
+/// rollback finishes and removes that checkout through it.
+#[test]
+fn a_create_the_project_hook_refuses_leaves_no_marker_and_no_checkout() {
+    let tmp = common::tempdir().unwrap();
+    let ws = make_workspace_with_project_repo(tmp.path(), "myproject");
+    let project_dir = ws.join("projects/myproject");
+    plant_failing_post_checkout_hook(&project_dir);
+    let weaveroot = tmp.path().join(".workweaves");
+    std::fs::create_dir_all(&weaveroot).unwrap();
+
+    let out = rwv()
+        .args(["workweave", "create", "--project", "myproject", "ww-hook"])
+        .current_dir(&ws)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+
+    assert!(!out.status.success(), "{said}");
+    assert!(said.contains("hook"), "{said}");
+    assert!(!weaveroot.join("myproject--ww-hook").exists(), "{said}");
+    let markers: Vec<_> = std::fs::read_dir(project_dir.join(".git/rwv-linked"))
+        .map(|keys| {
+            keys.map(|k| k.unwrap().path().join("rwv-marker"))
+                .filter(|m| m.exists())
+                .collect()
+        })
+        .unwrap_or_default();
+    assert!(markers.is_empty(), "{markers:?}\n{said}");
+    let listing = common::git_in(&project_dir, &["worktree", "list", "--porcelain"]);
+    assert!(!listing.contains("ww-hook"), "{listing}");
 }
 
 /// Multi-repo partial failure: when repo1 succeeds and repo2 fails (via a

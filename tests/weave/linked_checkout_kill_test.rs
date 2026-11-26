@@ -1,0 +1,370 @@
+//! A create or remove of a workweave's checkout killed mid-write, an edit
+//! the operator makes there before anything recovers it, then
+//! `rwv doctor --fix`: the edit survives, in the checkout or in a reported
+//! backup, and a checkout whose HEAD moved after the kill is left for the
+//! operator.
+
+#![cfg(feature = "test-pause")]
+
+use std::path::{Path, PathBuf};
+
+use crate::common;
+use common::pause::Paused;
+
+fn init_repo(path: &Path) {
+    std::fs::create_dir_all(path).unwrap();
+    common::git_in(path, &["init", "--initial-branch=main"]);
+    common::git_in(path, &["config", "user.email", "test@test.com"]);
+    common::git_in(path, &["config", "user.name", "Test"]);
+    std::fs::write(path.join("README"), "init\n").unwrap();
+    std::fs::write(path.join("NOTES"), "notes\n").unwrap();
+    common::git_in(path, &["add", "."]);
+    common::git_in(path, &["commit", "-m", "initial"]);
+}
+
+fn weave(tmp: &Path) -> PathBuf {
+    let ws = tmp.join("ws");
+    let repo = ws.join("github/org/repo");
+    init_repo(&repo);
+    let project = ws.join("projects/web-app");
+    init_repo(&project);
+    std::fs::write(
+        project.join("rwv.toml"),
+        format!(
+            "[repositories.\"github/org/repo\"]\ntype = \"git\"\nurl = \"file://{}\"\n\
+             branch = \"main\"\nrole = \"owned\"\n",
+            common::url_path(&repo)
+        ),
+    )
+    .unwrap();
+    common::git_in(&project, &["add", "rwv.toml"]);
+    common::git_in(&project, &["commit", "-m", "add manifest"]);
+    common::record_trunk(&project);
+    std::fs::create_dir_all(tmp.join(".workweaves")).unwrap();
+    ws
+}
+
+/// The checkout a standing create or remove marker names, in either store.
+fn marked_checkout(ws: &Path) -> PathBuf {
+    for store in [ws.join("github/org/repo"), ws.join("projects/web-app")] {
+        let Ok(keys) = std::fs::read_dir(store.join(".git/rwv-linked")) else {
+            continue;
+        };
+        for key in keys {
+            let marker = key.unwrap().path().join("rwv-marker");
+            if let Ok(text) = std::fs::read_to_string(&marker) {
+                let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+                let intent = json["intent"].as_object().unwrap();
+                let (_, body) = intent.iter().next().unwrap();
+                return PathBuf::from(body["dir"].as_str().unwrap());
+            }
+        }
+    }
+    panic!("no create or remove marker stands under {}", ws.display());
+}
+
+fn no_marker_stands(ws: &Path) -> bool {
+    [ws.join("github/org/repo"), ws.join("projects/web-app")]
+        .iter()
+        .all(|store| {
+            std::fs::read_dir(store.join(".git/rwv-linked"))
+                .map(|keys| {
+                    keys.into_iter()
+                        .all(|k| !k.unwrap().path().join("rwv-marker").exists())
+                })
+                .unwrap_or(true)
+        })
+}
+
+/// What `file` holds in each backup `store` keeps.
+fn backed_up(store: &Path, file: &str) -> Vec<String> {
+    common::git_in(
+        store,
+        &["for-each-ref", "--format=%(refname)", "refs/rwv/backup"],
+    )
+    .lines()
+    .filter_map(|r| {
+        let out = common::git()
+            .args(["show", &format!("{r}:{file}")])
+            .current_dir(store)
+            .output()
+            .unwrap();
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    })
+    .collect()
+}
+
+fn store_of(ws: &Path, checkout: &Path) -> PathBuf {
+    if checkout.ends_with("github/org/repo") {
+        ws.join("github/org/repo")
+    } else {
+        ws.join("projects/web-app")
+    }
+}
+
+fn killed_at(ws: &Path, tmp: &Path, args: &[&str], point: &str) {
+    let mut cmd = common::rwv_std();
+    cmd.args(args).current_dir(ws);
+    let held = Paused::spawn(cmd, point, &tmp.join("pause"))
+        .unwrap_or_else(|e| panic!("never reached {point}: {e}"));
+    held.kill();
+}
+
+fn doctor_fix(ws: &Path) -> String {
+    let out = common::rwv_std()
+        .args(["doctor", "--fix"])
+        .current_dir(ws)
+        .output()
+        .unwrap();
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+}
+
+fn run(ws: &Path, args: &[&str]) -> (bool, String) {
+    let out = common::rwv_std()
+        .args(args)
+        .current_dir(ws)
+        .output()
+        .unwrap();
+    (
+        out.status.success(),
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        ),
+    )
+}
+
+#[test]
+fn a_killed_create_is_reported_by_status_and_doctor_before_any_fix_finishes_it() {
+    let tmp = common::tempdir().unwrap();
+    let ws = weave(tmp.path());
+    killed_at(
+        &ws,
+        tmp.path(),
+        &["workweave", "create", "--project", "web-app", "w"],
+        "create-added",
+    );
+    let checkout = marked_checkout(&ws);
+    let _ = std::fs::remove_file(checkout.join("NOTES"));
+
+    let (_, status) = run(&ws, &["status"]);
+    let (doctor_ok, doctor) = run(&ws, &["doctor"]);
+    let (_, json) = run(&ws, &["doctor", "--json"]);
+
+    let named = checkout.display().to_string();
+    assert!(
+        status.contains(&named) && status.contains("rwv doctor --fix"),
+        "{status}"
+    );
+    assert!(
+        doctor.contains("interrupted-checkout-write create") && doctor.contains(&named),
+        "{doctor}"
+    );
+    assert!(!doctor_ok, "{doctor}");
+    assert!(json.contains("\"interrupted-checkout-write\""), "{json}");
+    assert!(!no_marker_stands(&ws), "a read finished it: {doctor}");
+    assert!(
+        !checkout.join("NOTES").exists(),
+        "a read wrote a file: {doctor}"
+    );
+
+    let said = doctor_fix(&ws);
+    assert!(
+        said.contains("[fixed] core: interrupted-checkout-write create at"),
+        "{said}"
+    );
+    assert!(no_marker_stands(&ws), "{said}");
+    let (_, again) = run(&ws, &["doctor"]);
+    assert!(!again.contains("interrupted-checkout-write"), "{again}");
+}
+
+#[test]
+fn a_killed_remove_is_reported_by_doctor_as_a_remove() {
+    let tmp = common::tempdir().unwrap();
+    let ws = weave(tmp.path());
+    let created = common::rwv_std()
+        .args(["workweave", "create", "--project", "web-app", "w"])
+        .current_dir(&ws)
+        .output()
+        .unwrap();
+    assert!(created.status.success(), "{created:?}");
+    killed_at(
+        &ws,
+        tmp.path(),
+        &["workweave", "delete", "--project", "web-app", "w"],
+        "remove-marked",
+    );
+    let checkout = marked_checkout(&ws);
+
+    let (_, doctor) = run(&ws, &["doctor"]);
+
+    assert!(
+        doctor.contains("interrupted-checkout-write remove")
+            && doctor.contains(&checkout.display().to_string()),
+        "{doctor}"
+    );
+    assert!(checkout.exists(), "{doctor}");
+}
+
+#[test]
+fn an_edit_made_in_a_killed_create_survives_its_recovery() {
+    let tmp = common::tempdir().unwrap();
+    let ws = weave(tmp.path());
+    killed_at(
+        &ws,
+        tmp.path(),
+        &["workweave", "create", "--project", "web-app", "w"],
+        "create-added",
+    );
+    let checkout = marked_checkout(&ws);
+    let _ = std::fs::remove_file(checkout.join("NOTES"));
+    std::fs::write(checkout.join("README"), "typed after the kill\n").unwrap();
+
+    let said = doctor_fix(&ws);
+
+    assert!(no_marker_stands(&ws), "{said}");
+    assert_eq!(
+        std::fs::read_to_string(checkout.join("README")).unwrap(),
+        "typed after the kill\n",
+        "{said}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(checkout.join("NOTES")).unwrap(),
+        "notes\n",
+        "the path the kill left unwritten is written: {said}"
+    );
+    assert!(
+        backed_up(&store_of(&ws, &checkout), "README").contains(&"typed after the kill\n".into()),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_killed_create_whose_head_moved_is_left_for_the_operator() {
+    let tmp = common::tempdir().unwrap();
+    let ws = weave(tmp.path());
+    killed_at(
+        &ws,
+        tmp.path(),
+        &["workweave", "create", "--project", "web-app", "w"],
+        "create-added",
+    );
+    let checkout = marked_checkout(&ws);
+    common::git_in(&checkout, &["config", "user.email", "test@test.com"]);
+    common::git_in(&checkout, &["config", "user.name", "Test"]);
+    std::fs::write(checkout.join("README"), "committed after the kill\n").unwrap();
+    common::git_in(&checkout, &["commit", "-qam", "after the kill"]);
+    let head = common::git_in(&checkout, &["rev-parse", "HEAD"]);
+
+    let said = doctor_fix(&ws);
+
+    assert!(!no_marker_stands(&ws), "{said}");
+    assert!(said.contains(&checkout.display().to_string()), "{said}");
+    assert_eq!(common::git_in(&checkout, &["rev-parse", "HEAD"]), head);
+    assert_eq!(
+        std::fs::read_to_string(checkout.join("README")).unwrap(),
+        "committed after the kill\n"
+    );
+}
+
+#[test]
+fn an_edit_made_in_a_killed_remove_is_kept_before_the_removal_finishes() {
+    let tmp = common::tempdir().unwrap();
+    let ws = weave(tmp.path());
+    let created = common::rwv_std()
+        .args(["workweave", "create", "--project", "web-app", "w"])
+        .current_dir(&ws)
+        .output()
+        .unwrap();
+    assert!(created.status.success(), "{created:?}");
+    killed_at(
+        &ws,
+        tmp.path(),
+        &["workweave", "delete", "--project", "web-app", "w"],
+        "remove-marked",
+    );
+    let checkout = marked_checkout(&ws);
+    std::fs::write(checkout.join("README"), "typed after the kill\n").unwrap();
+
+    let said = doctor_fix(&ws);
+
+    assert!(no_marker_stands(&ws), "{said}");
+    assert!(!checkout.exists(), "{said}");
+    assert!(
+        backed_up(&store_of(&ws, &checkout), "README").contains(&"typed after the kill\n".into()),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_killed_remove_whose_head_moved_is_left_for_the_operator() {
+    let tmp = common::tempdir().unwrap();
+    let ws = weave(tmp.path());
+    let created = common::rwv_std()
+        .args(["workweave", "create", "--project", "web-app", "w"])
+        .current_dir(&ws)
+        .output()
+        .unwrap();
+    assert!(created.status.success(), "{created:?}");
+    killed_at(
+        &ws,
+        tmp.path(),
+        &["workweave", "delete", "--project", "web-app", "w"],
+        "remove-marked",
+    );
+    let checkout = marked_checkout(&ws);
+    common::git_in(&checkout, &["config", "user.email", "test@test.com"]);
+    common::git_in(&checkout, &["config", "user.name", "Test"]);
+    std::fs::write(checkout.join("README"), "committed after the kill\n").unwrap();
+    common::git_in(&checkout, &["commit", "-qam", "after the kill"]);
+    let head = common::git_in(&checkout, &["rev-parse", "HEAD"]);
+
+    let said = doctor_fix(&ws);
+
+    assert!(!no_marker_stands(&ws), "{said}");
+    assert_eq!(
+        common::git_in(&checkout, &["rev-parse", "HEAD"]),
+        head,
+        "{said}"
+    );
+}
+
+#[test]
+fn a_delete_refuses_a_removal_no_operation_of_its_own_began_until_doctor_finishes_it() {
+    let tmp = common::tempdir().unwrap();
+    let ws = weave(tmp.path());
+    let created = common::rwv_std()
+        .args(["workweave", "create", "--project", "web-app", "w"])
+        .current_dir(&ws)
+        .output()
+        .unwrap();
+    assert!(created.status.success(), "{created:?}");
+    killed_at(
+        &ws,
+        tmp.path(),
+        &["workweave", "delete", "--project", "web-app", "w"],
+        "remove-marked",
+    );
+    let checkout = marked_checkout(&ws);
+
+    let (deleted, said) = run(&ws, &["workweave", "delete", "--project", "web-app", "w"]);
+
+    assert!(!deleted, "{said}");
+    assert!(
+        said.contains("an rwv write there was interrupted"),
+        "{said}"
+    );
+    assert!(!no_marker_stands(&ws), "{said}");
+    assert!(checkout.exists(), "{said}");
+
+    let fixed = doctor_fix(&ws);
+    assert!(no_marker_stands(&ws), "{fixed}");
+    assert!(!checkout.exists(), "{fixed}");
+}

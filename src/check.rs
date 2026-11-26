@@ -456,6 +456,9 @@ pub enum CheckViolation {
         /// preserved verbatim so the operator sees the same value
         /// `op_state::read_owner` would.
         started_at: String,
+        /// The op is stopped at the check of a text merge of `rwv.toml`,
+        /// which stands until `--continue --keep` settles it.
+        manifest_unsettled: bool,
     },
 
     /// A `.rwv-op` file this rwv cannot read: not even the op it names
@@ -534,6 +537,23 @@ pub enum CheckViolation {
         file: PathBuf,
         /// What the file records about its holder when it was reported.
         held_by: String,
+    },
+
+    /// A create or remove of a linked checkout that stopped part way, its
+    /// marker standing in the store's shared state with no live holder.
+    /// `--fix` finishes one no operation keyed, as the marker says, keeping
+    /// first as a backup whatever was written there since; one whose HEAD
+    /// moved is left. One a step of an operation keyed is that operation's
+    /// own `--continue` or `rwv abort` to finish, and `--fix` leaves it.
+    InterruptedCheckoutWrite {
+        store: PathBuf,
+        checkout: PathBuf,
+        sub_kind: InterruptedCheckoutWriteKind,
+        /// The VCS's own account of the step that failed, where one failed
+        /// without a kill.
+        failed: Option<String>,
+        /// The operation a step of which the write is.
+        op: Option<OpOfWrite>,
     },
 
     /// A landing claim, or a takeover guard beside one, that this rwv cannot
@@ -757,6 +777,7 @@ impl CheckViolation {
             CheckViolation::ClaimUnopenable { .. } | CheckViolation::UnmigratedWorkweave { .. } => {
                 ReportOnly
             }
+            CheckViolation::InterruptedCheckoutWrite { sub_kind, .. } => sub_kind.fix_disposition(),
             CheckViolation::UnreadableHolder { .. } => Consented("--forget-gone-workspace"),
 
             CheckViolation::UnparseableProject { sub_kind, .. } => sub_kind.fix_disposition(),
@@ -885,6 +906,7 @@ impl CheckViolation {
             | CheckViolation::UnreadableHolder { .. } => Warning,
 
             CheckViolation::UnparseableProject { sub_kind, .. } => sub_kind.severity(),
+            CheckViolation::InterruptedCheckoutWrite { sub_kind, .. } => sub_kind.severity(),
             CheckViolation::Pin { sub_kind, .. } => sub_kind.severity(),
             CheckViolation::WorkweaveDrift { kind, .. } => match kind {
                 DriftKind::Extra => Warning,
@@ -955,6 +977,9 @@ impl CheckViolation {
             CheckViolation::ClaimUnreadable { .. } => ViolationKind::ClaimUnreadable,
             CheckViolation::ClaimHolderUnreachable { .. } => ViolationKind::ClaimHolderUnreachable,
             CheckViolation::ClaimUnopenable { .. } => ViolationKind::ClaimUnopenable,
+            CheckViolation::InterruptedCheckoutWrite { .. } => {
+                ViolationKind::InterruptedCheckoutWrite
+            }
             CheckViolation::OrphanedSavepoint { .. } => ViolationKind::OrphanedSavepoint,
             CheckViolation::UnrecognizedSavepointRef { .. } => {
                 ViolationKind::UnrecognizedSavepointRef
@@ -1013,6 +1038,7 @@ pub enum ViolationKind {
     ClaimUnreadable,
     ClaimHolderUnreachable,
     ClaimUnopenable,
+    InterruptedCheckoutWrite,
     OrphanedSavepoint,
     UnrecognizedSavepointRef,
     ConfusableSiblings,
@@ -1024,7 +1050,7 @@ pub enum ViolationKind {
 }
 
 impl ViolationKind {
-    pub const ALL: [Self; 47] = [
+    pub const ALL: [Self; 48] = [
         Self::OrphanedClone,
         Self::UnknownSegmentClone,
         Self::DanglingReference,
@@ -1064,6 +1090,7 @@ impl ViolationKind {
         Self::ClaimUnreadable,
         Self::ClaimHolderUnreachable,
         Self::ClaimUnopenable,
+        Self::InterruptedCheckoutWrite,
         Self::OrphanedSavepoint,
         Self::UnrecognizedSavepointRef,
         Self::ConfusableSiblings,
@@ -1412,6 +1439,96 @@ pub enum DriftKind {
     /// not on disk, or holds neither the workweave's branch nor the pinned
     /// revision.
     DanglingLinkUnfetched,
+}
+
+/// Which write of a linked checkout stopped part way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum InterruptedCheckoutWriteKind {
+    /// Making the checkout.
+    Create,
+    /// Removing it.
+    Remove,
+    /// Making it, as a step of an operation.
+    CreateInAnOperation,
+    /// Removing it, as a step of an operation.
+    RemoveInAnOperation,
+}
+
+impl InterruptedCheckoutWriteKind {
+    pub const ALL: [Self; 4] = [
+        Self::Create,
+        Self::Remove,
+        Self::CreateInAnOperation,
+        Self::RemoveInAnOperation,
+    ];
+
+    pub fn severity(self) -> crate::integration::Severity {
+        crate::integration::Severity::Error
+    }
+
+    pub fn fix_disposition(self) -> FixDisposition {
+        match self {
+            Self::Create | Self::Remove => FixDisposition::Auto,
+            Self::CreateInAnOperation | Self::RemoveInAnOperation => FixDisposition::ReportOnly,
+        }
+    }
+
+    pub(crate) fn state(self) -> crate::diagnosis::State {
+        use crate::diagnosis::State;
+        match self {
+            Self::Create | Self::CreateInAnOperation => State::InterruptedCheckoutWriteCreate,
+            Self::Remove | Self::RemoveInAnOperation => State::InterruptedCheckoutWriteRemove,
+        }
+    }
+
+    pub(crate) fn of(operation: crate::vcs::Operation, in_an_operation: bool) -> Option<Self> {
+        match (operation, in_an_operation) {
+            (crate::vcs::Operation::CreateCheckout, false) => Some(Self::Create),
+            (crate::vcs::Operation::RemoveCheckout, false) => Some(Self::Remove),
+            (crate::vcs::Operation::CreateCheckout, true) => Some(Self::CreateInAnOperation),
+            (crate::vcs::Operation::RemoveCheckout, true) => Some(Self::RemoveInAnOperation),
+            _ => None,
+        }
+    }
+
+    pub fn entry(self) -> &'static str {
+        match self {
+            Self::Create => {
+                "A create of a checkout stopped part way: rwv was killed, or the VCS failed, \
+                 after the checkout was registered and before every file was written. Its \
+                 marker stands in the store's shared state, and the path reads as no \
+                 checkout any verb can use.\n\n\
+                 **What to do:** `rwv doctor --fix`. It writes each file the create had not \
+                 yet written and leaves every file that stands there as it is; anything there \
+                 that differs from the commit the create was making is kept first as a \
+                 backup it names. A checkout whose HEAD has moved since the create started \
+                 is left as it stands and reported again: the commit made there is not the \
+                 create's to finish over."
+            }
+            Self::Remove => {
+                "A remove of a checkout stopped part way: rwv was killed, or the VCS failed, \
+                 after it kept the checkout's work and began deleting it. Its marker stands in \
+                 the store's shared state.\n\n\
+                 **What to do:** `rwv doctor --fix`. It finishes the removal, first keeping \
+                 as a backup it names anything written there since the remove kept its own. \
+                 A checkout whose HEAD has moved since the remove started is left as it \
+                 stands and reported again: a commit made there after the remove began is \
+                 not the remove's to delete."
+            }
+            Self::CreateInAnOperation | Self::RemoveInAnOperation => {
+                "A create or remove of a checkout that a step of an operation began stopped part \
+                 way: rwv was killed, or the VCS failed, in the middle of it. Its marker names \
+                 the operation, and the finding names it and the workspace that holds its \
+                 record.\n\n\
+                 **What to do:** that operation's own `--continue` or `rwv abort`, run in the \
+                 workspace the finding names. Each first finishes the write by the per-path \
+                 rule, keeping first as a backup it names whatever was written there since; an \
+                 abort then makes again any checkout the operation removed. `rwv doctor --fix` \
+                 leaves it, from any workspace."
+            }
+        }
+    }
 }
 
 /// Which part of a project repo's lock merge driver setup is missing or left
@@ -2355,6 +2472,9 @@ pub enum ViolationOutput {
         verb: crate::op_state::OpVerb,
         /// Raw `started_at` string from the op-state file (RFC3339 UTC).
         started_at: String,
+        /// The op is stopped at the check of a text merge of `rwv.toml`,
+        /// which stands until `--continue --keep` settles it.
+        manifest_unsettled: bool,
     },
     UnreadableOpRecord {
         /// Absolute path to the workspace dir that holds the `.rwv-op` file.
@@ -2402,6 +2522,22 @@ pub enum ViolationOutput {
         file: WirePath,
         /// Rendered read error.
         error: String,
+    },
+    InterruptedCheckoutWrite {
+        /// Absolute path to the store the checkout is linked to.
+        store: WirePath,
+        /// Absolute path to the checkout.
+        checkout: WirePath,
+        #[serde(rename = "sub_kind")]
+        sub_kind: InterruptedCheckoutWriteKind,
+        /// The VCS's own account of the step that failed, where one failed
+        /// without a kill.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        failed: Option<String>,
+        /// The operation a step of which the write is: only its own
+        /// `--continue` or `rwv abort` finishes it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        op: Option<OpOfWrite>,
     },
     OrphanedSavepoint {
         path: String,
@@ -2864,10 +3000,12 @@ impl ViolationOutput {
                 workspace_dir: ws_dir,
                 verb,
                 started_at,
+                manifest_unsettled,
             } => Self::StaleOpState {
                 workspace_dir: WirePath::of(&ws_dir),
                 verb,
                 started_at,
+                manifest_unsettled,
             },
             CheckViolation::UnreadableOpRecord {
                 workspace_dir: ws_dir,
@@ -2911,6 +3049,19 @@ impl ViolationOutput {
             CheckViolation::ClaimUnopenable { file, error } => Self::ClaimUnopenable {
                 file: WirePath::of(&file),
                 error,
+            },
+            CheckViolation::InterruptedCheckoutWrite {
+                store,
+                checkout,
+                sub_kind,
+                failed,
+                op,
+            } => Self::InterruptedCheckoutWrite {
+                store: WirePath::of(&store),
+                checkout: WirePath::of(&checkout),
+                sub_kind,
+                failed,
+                op,
             },
             CheckViolation::OrphanedSavepoint {
                 workweave,
@@ -5943,10 +6094,21 @@ fn scan_member_gaps(
     ctx: &crate::workspace::WorkspaceContext,
     project_scope: Option<&ProjectName>,
 ) -> Vec<MemberGap> {
+    scan_gaps(ctx, project_scope, false)
+}
+
+/// The member gaps of the workweaves in scope; `in_its_op` includes the
+/// gaps of a workweave an operation stands in, which places its own.
+fn scan_gaps(
+    ctx: &crate::workspace::WorkspaceContext,
+    project_scope: Option<&ProjectName>,
+    in_its_op: bool,
+) -> Vec<MemberGap> {
     let mut gaps = Vec::new();
     for (workweave, workweave_dir, loaded) in workweaves_in_scope(ctx, project_scope) {
         let branch = crate::vcs::EphemeralRefName::mint(&workweave.flat()).to_raw();
-        let placed_by_its_op = matches!(crate::op_state::read_owner(&workweave_dir), Ok(Some(_)));
+        let placed_by_its_op =
+            !in_its_op && matches!(crate::op_state::read_owner(&workweave_dir), Ok(Some(_)));
         for (repo, entry) in loaded.manifest.iter_entries() {
             let slot_path = workweave_dir.join(repo.as_path());
             let slot = if crate::workweave::is_symlinked_member(&slot_path) {
@@ -6073,6 +6235,37 @@ fn scan_leftover_checkouts(
 /// for `rwv update`, which doctor does not run — except a dangling checkout
 /// under `abandon_lost_pins`, which is relinked onto the workweave's branch
 /// created at the canonical clone's HEAD, its pinned commits given up.
+/// Make again the member checkout at `dir`, a slot of a workweave whose
+/// checkout is gone, on the workweave's branch where the canonical clone
+/// holds it; whether there was one to make.
+pub(crate) fn remake_member(
+    ctx: &crate::workspace::WorkspaceContext,
+    dir: &Path,
+    in_its_op: bool,
+) -> anyhow::Result<bool> {
+    let at = crate::path_spelling::CanonicalPath::of(dir);
+    let Some(gap) = scan_gaps(ctx, None, in_its_op).into_iter().find(|gap| {
+        crate::path_spelling::CanonicalPath::of(&gap.workweave_dir.join(gap.repo.as_path())) == at
+    }) else {
+        return Ok(false);
+    };
+    let vcs = crate::vcs::vcs_for(gap.vcs_type);
+    crate::workweave::materialize_member(
+        vcs.as_ref(),
+        ctx.primary_path(),
+        &gap.workweave_dir,
+        &gap.workweave.project,
+        &gap.workweave.name,
+        &gap.repo,
+        gap.role,
+        gap.recurse_submodules,
+        gap.revision.as_deref().unwrap_or_default(),
+        crate::workweave::BranchPolicy::Restore,
+        None,
+    )?;
+    Ok(true)
+}
+
 fn repair_member_gaps(
     ctx: &crate::workspace::WorkspaceContext,
     project_scope: Option<&ProjectName>,
@@ -6116,6 +6309,7 @@ fn repair_member_gaps(
             gap.recurse_submodules,
             revision,
             crate::workweave::BranchPolicy::Restore,
+            None,
         ) {
             Ok(born) if abandoned.is_some() => outln!(
                 "[fixed] core: relinked the checkout of {repo} in workweave {ww}: {how}, the \
@@ -6240,7 +6434,7 @@ pub struct StateHygieneOpStateTarget {
 ///
 /// - **stale-checkout-registration**: produced by
 ///   the gone entries of [`crate::vcs::StoreView::checkouts`]. `--fix` (in `run_check`)
-///   runs [`crate::vcs::Vcs::prune_stale_checkout_registration`]; this scanner
+///   runs [`crate::vcs::RegistrationRepair::DropGone`]; this scanner
 ///   only reports.
 /// - **stale-op-state**: an in-tree `.rwv-op` file (any one). Reported
 ///   with its `started_at` field intact. **Never auto-fixed** — another
@@ -6275,6 +6469,7 @@ pub fn scan_state_hygiene(
                     workspace_dir: target.workspace_dir.clone(),
                     verb: state.verb,
                     started_at: state.started_at.clone(),
+                    manifest_unsettled: crate::op_state::manifest_unsettled(&target.workspace_dir),
                 });
             }
             Err(e) => {
@@ -6636,10 +6831,15 @@ pub fn forget_gone_workspace(primary: &Path, gone: &Path) -> anyhow::Result<()> 
             if !CanonicalPath::of(gone).contains(&CanonicalPath::of(&checkout)) {
                 continue;
             }
-            vcs.release_registration_hold(store, &checkout)?;
-            if vcs.prune_stale_checkout_registration(store, &checkout)?
-                == crate::vcs::RegistrationPrune::Pruned
-            {
+            let pruned = vcs.linked_in(store, |linked| {
+                linked.repair_registrations(crate::vcs::RegistrationRepair::ReleaseHold {
+                    checkout: &checkout,
+                })?;
+                linked.repair_registrations(crate::vcs::RegistrationRepair::DropGone {
+                    checkout: &checkout,
+                })
+            })?;
+            if pruned == crate::vcs::Repaired::Done {
                 released += 1;
                 outln!(
                     "[fixed] core: forgot the checkout {} that {} registered",
@@ -6736,9 +6936,9 @@ fn scan_unmigrated_workweaves(
             if !crate::manifest::pre_schema_keys(&manifest).is_empty() {
                 parts.push(UnmigratedPart::PreSchemaKeys);
             }
-            let declared = vcs
-                .lock_driver_setup(&checkout)
-                .map(|setup| setup.declaration == crate::vcs::LockDriverPart::Current);
+            let declared = crate::lock_driver::driver_state(vcs, &checkout).map(|setup| {
+                setup.is_none_or(|setup| setup.declaration == crate::vcs::LockDriverPart::Current)
+            });
             if declared.is_ok_and(|current| !current) {
                 parts.push(UnmigratedPart::LockAttribute);
             }
@@ -7030,7 +7230,7 @@ fn unreached_savepoint_tips(
 ///
 /// - [`CheckViolation::StaleCheckoutRegistration`] with
 ///   [`RegistrationDirectoryKind::DirectoryGone`] →
-///   [`crate::vcs::Vcs::prune_stale_checkout_registration`] of its path in
+///   [`crate::vcs::RegistrationRepair::DropGone`] of its path in
 ///   the registering repo. Information-preserving by construction: the only
 ///   state dropped is a pointer to a directory that does not exist, and a
 ///   locked registration, or one whose directory has come back, is kept.
@@ -7062,9 +7262,12 @@ pub fn fix_state_hygiene(
             sub_kind: RegistrationDirectoryKind::DirectoryMoved,
             ..
         } => {
-            vcs.record_checkout_moved(stands_at).with_context(|| {
-                format!("could not record {} where it stands", stands_at.display())
-            })?;
+            vcs.linked_in(repo_abs, |linked| {
+                linked.repair_registrations(crate::vcs::RegistrationRepair::RecordMoved {
+                    checkout: stands_at,
+                })
+            })
+            .with_context(|| format!("could not record {} where it stands", stands_at.display()))?;
             Ok(true)
         }
         CheckViolation::StaleCheckoutRegistration {
@@ -7073,14 +7276,18 @@ pub fn fix_state_hygiene(
             ..
         } => {
             let outcome = vcs
-                .prune_stale_checkout_registration(repo_abs, worktree_path)
+                .linked_in(repo_abs, |linked| {
+                    linked.repair_registrations(crate::vcs::RegistrationRepair::DropGone {
+                        checkout: worktree_path,
+                    })
+                })
                 .with_context(|| {
                     format!(
                         "pruning the records of gone checkouts failed in {}",
                         repo_abs.display()
                     )
                 })?;
-            Ok(outcome == crate::vcs::RegistrationPrune::Pruned)
+            Ok(outcome == crate::vcs::Repaired::Done)
         }
         CheckViolation::OrphanedSavepoint { key, .. } => {
             vcs.open_store(repo_abs)
@@ -8321,14 +8528,26 @@ impl CheckViolation {
                 workspace_dir,
                 verb,
                 started_at,
-            } => format!(
-                "{}/.rwv-op: stale-op-state present (started_at={started_at}); \
+                manifest_unsettled,
+            } => {
+                let resume = crate::op_state::resume_command_at(verb, &workspace_dir);
+                let unsettled = if manifest_unsettled {
+                    format!(
+                        " rwv.toml is unresolved: the check stopped a text merge of it, and the \
+                         stop stands until `{resume} --keep text-merge` or `{resume} --keep \
+                         working` settles it."
+                    )
+                } else {
+                    String::new()
+                };
+                format!(
+                    "{}/.rwv-op: stale-op-state present (started_at={started_at});{unsettled} \
                      resume with `{resume}`; or {abort}. \
                      Never auto-fixed — another terminal may be mid-conflict-resolution.",
-                workspace_dir.display(),
-                resume = crate::op_state::resume_command_at(verb, &workspace_dir),
-                abort = crate::op_state::abort_rolls_back_at(&workspace_dir),
-            ),
+                    workspace_dir.display(),
+                    abort = crate::op_state::abort_rolls_back_at(&workspace_dir),
+                )
+            }
             CheckViolation::UnreadableOpRecord {
                 workspace_dir,
                 error,
@@ -8408,6 +8627,50 @@ impl CheckViolation {
                  there: remove it.",
                 file.display()
             ),
+            CheckViolation::InterruptedCheckoutWrite {
+                checkout,
+                sub_kind,
+                failed,
+                op,
+                ..
+            } => {
+                let failed = failed
+                    .as_ref()
+                    .map(|said| format!(" (the VCS said: {})", said.trim()))
+                    .unwrap_or_default();
+                let ending = match &op {
+                    None => format!(
+                        "run `rwv doctor --fix` to {}",
+                        crate::diagnosis::ChoiceId::FinishCheckoutWrite.row().phrase
+                    ),
+                    Some(OpOfWrite {
+                        id,
+                        verb,
+                        held_in: Some(workspace),
+                    }) => {
+                        let workspace = Path::new(workspace.as_str());
+                        format!(
+                            "a step of operation {id}, held in {}: its `{}` or `{}` finishes \
+                             it, and `rwv doctor --fix` leaves it",
+                            workspace.display(),
+                            crate::op_state::resume_command_at(*verb, workspace),
+                            crate::op_state::abort_command_at(workspace)
+                        )
+                    }
+                    Some(OpOfWrite {
+                        id, held_in: None, ..
+                    }) => format!(
+                        "a step of operation {id}, whose record no workspace of this weave \
+                         holds; `rwv doctor --fix` leaves it"
+                    ),
+                };
+                format!(
+                    "{}: interrupted-checkout-write {}: {}{failed} ({ending})",
+                    checkout.display(),
+                    sub_kind.state().row().name,
+                    sub_kind.state().row().means,
+                )
+            }
             CheckViolation::OrphanedSavepoint {
                 workweave,
                 repo,
@@ -9964,7 +10227,9 @@ fn apply_workspace_repairs(
 
     for project in &world.input.projects {
         let project_repo = project_dir(&world.workspace_dir, &project.name);
-        if !project_repo.is_dir() || vcs.lock_driver_setup(&project_repo).is_err() {
+        if !project_repo.is_dir()
+            || !crate::lock_driver::driver_state(vcs, &project_repo).is_ok_and(|s| s.is_some())
+        {
             continue;
         }
         match crate::lock_driver::migrate(vcs, &project_repo) {
@@ -10518,6 +10783,205 @@ fn unreachable_claim_findings(
                 .map(|held_by| CheckViolation::ClaimHolderUnreachable { file, held_by })
         })
         .collect()
+}
+
+/// Each create or remove of a checkout linked to the store `repo` draws
+/// from that stopped part way with no live holder, once per store.
+fn interrupted_checkout_writes(
+    vcs: &dyn crate::vcs::Vcs,
+    primary: &Path,
+    repo: &Path,
+    reported: &mut std::collections::HashSet<(PathBuf, String)>,
+) -> Vec<CheckViolation> {
+    let Ok(store) = vcs.open_store(repo) else {
+        return Vec::new();
+    };
+    if !reported.insert((store.shared_dir().to_path_buf(), "linked-writes".to_owned())) {
+        return Vec::new();
+    }
+    let Ok(view) = vcs.store_view(repo) else {
+        return Vec::new();
+    };
+    view.linked_writes
+        .into_iter()
+        .filter(|write| write.busy.is_none())
+        .filter_map(|write| {
+            let stopped = write.interrupted?;
+            Some(CheckViolation::InterruptedCheckoutWrite {
+                store: repo.to_path_buf(),
+                checkout: write.dir,
+                sub_kind: InterruptedCheckoutWriteKind::of(
+                    stopped.operation,
+                    matches!(stopped.key, Some(crate::vcs::RecordKey::Op { .. })),
+                )?,
+                failed: stopped.failed.map(|failed| failed.vcs_said),
+                op: match stopped.key {
+                    Some(crate::vcs::RecordKey::Op { op, .. }) => Some(op_of_write(primary, op)),
+                    _ => None,
+                },
+            })
+        })
+        .collect()
+}
+
+/// The operation `id`, and the workspace of the weave at `primary` whose
+/// record it is.
+fn op_of_write(primary: &Path, id: crate::op_state::OpId) -> OpOfWrite {
+    let mut workspaces = vec![primary.to_path_buf()];
+    workspaces.extend(
+        crate::workweave::list_workweave_dirs(primary)
+            .into_iter()
+            .map(|(_, dir)| dir),
+    );
+    let held = workspaces.into_iter().find_map(|workspace| {
+        let header = crate::op_state::read_owner_header(&workspace).ok()??;
+        (header.id == id).then_some((header.verb, workspace))
+    });
+    OpOfWrite {
+        id: id.to_string(),
+        verb: held
+            .as_ref()
+            .map_or(crate::op_state::OpVerb::Sync, |(verb, _)| *verb),
+        held_in: held.map(|(_, workspace)| WirePath::of(&workspace)),
+    }
+}
+
+/// The operation a step of which an interrupted linked write is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct OpOfWrite {
+    pub id: String,
+    pub verb: crate::op_state::OpVerb,
+    /// The workspace that holds its record; absent where none does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub held_in: Option<WirePath>,
+}
+
+/// The state of each create or remove of a checkout linked to the stores
+/// `repos` draw from that stopped part way, as `rwv status` judges it.
+pub(crate) fn interrupted_checkout_judgings(
+    vcs: &dyn crate::vcs::Vcs,
+    primary: &Path,
+    repos: &[PathBuf],
+) -> Vec<crate::diagnosis::Judged> {
+    let mut reported = std::collections::HashSet::new();
+    repos
+        .iter()
+        .flat_map(|repo| interrupted_checkout_writes(vcs, primary, repo, &mut reported))
+        .filter_map(|finding| match finding {
+            CheckViolation::InterruptedCheckoutWrite {
+                checkout,
+                sub_kind,
+                op: None,
+                ..
+            } => Some(
+                sub_kind
+                    .state()
+                    .of(checkout.display())
+                    .checkout(&checkout)
+                    .judge(vcs),
+            ),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The primary weave's clone of every member each project there lists, and
+/// each project repo: the stores every workspace's checkouts link to.
+fn primary_stores(primary: &Path) -> Vec<PathBuf> {
+    let mut stores = Vec::new();
+    for name in crate::workspace::discover_projects(primary) {
+        let dir = project_dir(primary, &name);
+        if let Ok(project) = crate::manifest::Project::from_dir_skip_lock(&dir, name) {
+            stores.extend(
+                project
+                    .manifest
+                    .iter_repo_paths()
+                    .map(|path| primary.join(path.as_path())),
+            );
+        }
+        stores.push(dir);
+    }
+    stores
+}
+
+/// Finish every create or remove of a checkout linked to a store of the
+/// weave that stopped part way, before any repair makes a checkout: each is
+/// an `interrupted-checkout-write` finding, finished as that finding says.
+fn repair_interrupted_checkout_writes(
+    ctx: &crate::workspace::WorkspaceContext,
+    fix_errors: &mut FixErrors,
+) {
+    let vcs = crate::vcs::project_vcs();
+    let mut seen = std::collections::HashSet::new();
+    let mut stores = vec![ctx.active_path().to_path_buf()];
+    stores.extend(primary_stores(ctx.primary_path()));
+    for store in stores {
+        for finding in
+            interrupted_checkout_writes(vcs.as_ref(), ctx.primary_path(), &store, &mut seen)
+        {
+            if let CheckViolation::InterruptedCheckoutWrite {
+                store,
+                checkout,
+                sub_kind,
+                op: None,
+                ..
+            } = finding
+            {
+                finish_checkout_write(vcs.as_ref(), &store, &checkout, sub_kind, fix_errors);
+            }
+        }
+    }
+}
+
+/// Finish the create or remove of the checkout at `checkout` that stopped
+/// part way; whether it is gone from the findings.
+fn finish_checkout_write(
+    vcs: &dyn crate::vcs::Vcs,
+    store: &Path,
+    checkout: &Path,
+    sub_kind: InterruptedCheckoutWriteKind,
+    fix_errors: &mut FixErrors,
+) -> bool {
+    let token = crate::wire_token::wire_token(&sub_kind);
+    match vcs.linked_in(store, |linked| {
+        linked.recover(checkout, crate::vcs::RecoverHow::Resolve)
+    }) {
+        Ok(crate::vcs::LinkedRecovered::Finished { kept }) => {
+            outln!(
+                "[fixed] core: interrupted-checkout-write {token} at {}: finished it",
+                checkout.display()
+            );
+            if let Some(kept) = kept {
+                outln!(
+                    "  what was written there since is kept as backup {} (`rwv backup list`)",
+                    kept.name
+                );
+            }
+            true
+        }
+        Ok(crate::vcs::LinkedRecovered::NothingWritten) => {
+            outln!(
+                "[fixed] core: interrupted-checkout-write {token} at {}: it had written \
+                 nothing; cleared",
+                checkout.display()
+            );
+            true
+        }
+        Ok(
+            crate::vcs::LinkedRecovered::NothingInterrupted
+            | crate::vcs::LinkedRecovered::Abandoned,
+        ) => true,
+        Err(e) => {
+            fix_errors.push(crate::integration::IssueMessage::failed(
+                format!(
+                    "could not finish the interrupted {token} of the checkout {}",
+                    checkout.display()
+                ),
+                &e,
+            ));
+            false
+        }
+    }
 }
 
 fn apply_finding_repairs(
@@ -11739,6 +12203,7 @@ pub fn run_check(
 
     if fix {
         apply_prelude_repairs(ctx, &mut fix_errors);
+        repair_interrupted_checkout_writes(ctx, &mut fix_errors);
         let project_scope = match scope {
             Scope::Weave => None,
             Scope::ActiveProject => ctx.active_project(),
@@ -12608,6 +13073,17 @@ fn collect_doctor_violations(
         &moved_checkouts(ctx),
         &gone_workweaves(ctx),
     ));
+    let mut linked_stores: Vec<PathBuf> = hygiene_targets.iter().map(|t| t.abs.clone()).collect();
+    linked_stores.extend(primary_stores(ctx.primary_path()));
+    let mut linked_seen = std::collections::HashSet::new();
+    for store in &linked_stores {
+        violations.extend(interrupted_checkout_writes(
+            vcs,
+            ctx.primary_path(),
+            store,
+            &mut linked_seen,
+        ));
+    }
 
     if matches!(ctx.checkout, Checkout::Primary { .. }) {
         violations.extend(scan_unmigrated_workweaves(
@@ -12622,13 +13098,16 @@ fn collect_doctor_violations(
         if !project_repo.is_dir() {
             continue;
         }
-        match vcs.lock_driver_setup(&project_repo) {
-            Ok(setup) => violations.extend(MissingLockMergeDriverKind::of(setup).into_iter().map(
-                |sub_kind| CheckViolation::MissingLockMergeDriver {
-                    project: project.name.clone(),
-                    sub_kind,
-                },
-            )),
+        match crate::lock_driver::driver_state(vcs, &project_repo) {
+            Ok(None) => {}
+            Ok(Some(setup)) => {
+                violations.extend(MissingLockMergeDriverKind::of(setup).into_iter().map(
+                    |sub_kind| CheckViolation::MissingLockMergeDriver {
+                        project: project.name.clone(),
+                        sub_kind,
+                    },
+                ))
+            }
             Err(e) => violations.push(CheckViolation::LockMergeDriverUnreadable {
                 project: project.name.clone(),
                 error: format!("{e:#}"),

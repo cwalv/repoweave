@@ -72,6 +72,8 @@ pub enum Axis {
     MissingLockMergeDriver,
     /// A project commit `rwv cherry-pick` cannot port as it stands.
     Port,
+    /// A create or remove of a linked checkout that stopped part way.
+    InterruptedCheckoutWrite,
 }
 
 /// An axis's page prose: what it judges, why, and where the rule sits.
@@ -82,7 +84,7 @@ pub struct KindRow {
 }
 
 impl Axis {
-    pub const ALL: [Axis; 14] = [
+    pub const ALL: [Axis; 15] = [
         Self::Edits,
         Self::Checkout,
         Self::PushBranch,
@@ -97,6 +99,7 @@ impl Axis {
         Self::Protected,
         Self::MissingLockMergeDriver,
         Self::Port,
+        Self::InterruptedCheckoutWrite,
     ];
 
     pub fn token(self) -> String {
@@ -309,6 +312,20 @@ impl Axis {
                       leaves the member out of the pick and records it as it stands.",
                 sits: "[Lock as derived](../explanation/joints/lock-as-derived.md).",
             },
+            Self::InterruptedCheckoutWrite => &KindRow {
+                condition: "A create or remove of a checkout linked to a store stopped part \
+                            way, killed or failed in a VCS step, and its marker stands in the \
+                            store's shared state with no live holder.",
+                why: "A create cut short leaves a checkout registered with only some of its \
+                      files written; a remove cut short leaves one partly deleted. Each is \
+                      finished by what its marker records, and only by that: a file written \
+                      there since is kept, never written over, and a checkout whose HEAD has \
+                      moved since is not finished at all, since a commit made there is not \
+                      the write's to finish over. `rwv status` and `rwv doctor` report it, \
+                      and `rwv doctor --fix` finishes it, saying what it kept.",
+                sits: "[Destructive operations](../explanation/destructive-operations.md); \
+                       [Workweave lifecycle](../explanation/joints/workweave-lifecycle.md).",
+            },
         }
     }
 
@@ -325,6 +342,15 @@ impl Axis {
             | Self::Target
             | Self::History
             | Self::Port => None,
+            Self::InterruptedCheckoutWrite => Some(Finding::of(
+                crate::check::ViolationKind::InterruptedCheckoutWrite,
+                crate::check::InterruptedCheckoutWriteKind::ALL.map(|sub_kind| SubKindRow {
+                    token: crate::wire_token::wire_token(&sub_kind),
+                    severity: sub_kind.severity(),
+                    fix: sub_kind.fix_disposition(),
+                    entry: sub_kind.entry(),
+                }),
+            )),
             Self::HistoryDisagreement => Some(Finding::whole(
                 crate::check::ViolationKind::HistoryDisagreement,
                 FindingMarks {
@@ -375,6 +401,11 @@ impl Axis {
         }
     }
 }
+
+const INTERRUPTED_CHECKOUT_WRITE_REFUSED_BY: &str = "every verb that makes, removes or writes a \
+     checkout at that path, `rwv workweave delete` and a landing's `--retire` included; an \
+     operation's own `--continue` and `rwv abort` finish one a step of that operation began \
+     instead; `rwv status` and `rwv doctor` report it";
 
 const LOCK_DRIVER_REFUSED_BY: &str = "every verb that writes the project repo or its lock, \
 before it writes anything: `rwv lock`, `rwv sync`, `rwv land` (for the project checkout it \
@@ -517,6 +548,8 @@ pub enum State {
     MissingLockMergeDriverAttributeLegacy,
     MissingLockMergeDriverConfigAbsent,
     MissingLockMergeDriverConfigLegacy,
+    InterruptedCheckoutWriteCreate,
+    InterruptedCheckoutWriteRemove,
     PinWouldBeUnreachable,
     PinHeldByNoBranch,
     TargetNoTarget,
@@ -581,7 +614,7 @@ pub struct StateRow {
 }
 
 impl State {
-    pub const ALL: [State; 90] = [
+    pub const ALL: [State; 92] = [
         Self::EditsDirty,
         Self::EditsDriftLeftInPlace,
         Self::EditsMovedAndEdited,
@@ -639,6 +672,8 @@ impl State {
         Self::MissingLockMergeDriverAttributeLegacy,
         Self::MissingLockMergeDriverConfigAbsent,
         Self::MissingLockMergeDriverConfigLegacy,
+        Self::InterruptedCheckoutWriteCreate,
+        Self::InterruptedCheckoutWriteRemove,
         Self::TargetNoTarget,
         Self::TargetUnrecorded,
         Self::TargetConflict,
@@ -1325,6 +1360,24 @@ impl State {
                         so git merges the lock as text",
                 refused_by: LOCK_DRIVER_REFUSED_BY,
                 offers: &[Form::MigrateLockDriver],
+                verb_offers: &[],
+            },
+            Self::InterruptedCheckoutWriteCreate => &StateRow {
+                axis: Axis::InterruptedCheckoutWrite,
+                name: "create",
+                means: "a create of this checkout stopped after registering it and before \
+                        writing every file",
+                refused_by: INTERRUPTED_CHECKOUT_WRITE_REFUSED_BY,
+                offers: &[Form::FinishCheckoutWrite],
+                verb_offers: &[],
+            },
+            Self::InterruptedCheckoutWriteRemove => &StateRow {
+                axis: Axis::InterruptedCheckoutWrite,
+                name: "remove",
+                means: "a remove of this checkout stopped after keeping its work and before \
+                        deleting all of it",
+                refused_by: INTERRUPTED_CHECKOUT_WRITE_REFUSED_BY,
+                offers: &[Form::FinishCheckoutWrite],
                 verb_offers: &[],
             },
             Self::MissingLockMergeDriverConfigLegacy => &StateRow {
@@ -2029,6 +2082,7 @@ pub enum ChoiceId {
     RecordCommitted,
     KeepRecordedHistory,
     MigrateLockDriver,
+    FinishCheckoutWrite,
     LostRace,
     LeaveTarget,
     CarryAgain,
@@ -2533,6 +2587,12 @@ impl ChoiceId {
                          only that, and replace the config",
                 keeps_work: "commits only the rewritten line; other edits stay uncommitted",
             },
+            Self::FinishCheckoutWrite => &ChoiceRow {
+                id: None,
+                phrase: "finish the interrupted create or remove as its marker records",
+                keeps_work: "writes no file over one that stands and keeps first as a backup \
+                             what was written there since; a checkout whose HEAD moved is left",
+            },
         }
     }
 }
@@ -2722,6 +2782,7 @@ pub enum Form {
     UpdateRemoteDirty,
     KeepRecordedHistory,
     MigrateLockDriver,
+    FinishCheckoutWrite,
     LostRace,
     LostRaceSync,
     LostRaceLanding,
@@ -2786,7 +2847,7 @@ impl FormRow {
 }
 
 impl Form {
-    pub const ALL: [Form; 135] = [
+    pub const ALL: [Form; 136] = [
         Self::C1Pull,
         Self::C1UpdateRemote,
         Self::C1UpdateRemoteCommit,
@@ -2886,6 +2947,7 @@ impl Form {
         Self::UpdateRemoteDirty,
         Self::KeepRecordedHistory,
         Self::MigrateLockDriver,
+        Self::FinishCheckoutWrite,
         Self::LostRace,
         Self::LostRaceSync,
         Self::LostRaceLanding,
@@ -3569,6 +3631,12 @@ impl Form {
                 choice: C::MigrateLockDriver,
                 steps: &[Rwv("rwv doctor --fix")],
                 at: W::Checkout,
+                shipped: true,
+            },
+            Self::FinishCheckoutWrite => &FormRow {
+                choice: C::FinishCheckoutWrite,
+                steps: &[Rwv("rwv doctor --fix")],
+                at: W::Here,
                 shipped: true,
             },
             Self::MergeEditedDrift => &FormRow {
@@ -5182,6 +5250,14 @@ fn unresolved(repo: impl fmt::Display, conflicted: Vec<String>) -> Judging {
         .listing(conflicted)
 }
 
+/// The project repo's `rwv.toml`, judged `unresolved` while a check's stop
+/// at it stands in the operation record.
+pub fn judge_settle_stop(vcs: &dyn Vcs, repo: impl fmt::Display, dir: &Path) -> Judged {
+    unresolved(repo, vec![crate::manifest::Manifest::FILE_NAME.to_owned()])
+        .checkout(dir)
+        .judge(vcs)
+}
+
 /// `dir`'s conflicted files, judged `unresolved` whatever else it holds.
 pub fn judge_unresolved(
     vcs: &dyn Vcs,
@@ -6121,7 +6197,7 @@ mod tests {
     #[test]
     fn a_findings_entry_opens_each_sub_kind_with_the_registers_marks() {
         let entries = finding_entries_markdown(crate::manifest::VcsType::Git);
-        let [(Axis::UnparseableProject, entry), (Axis::Pin, pin), (Axis::HistoryDisagreement, history), (Axis::Alignment, alignment), (Axis::MissingLockMergeDriver, driver)] =
+        let [(Axis::UnparseableProject, entry), (Axis::Pin, pin), (Axis::HistoryDisagreement, history), (Axis::Alignment, alignment), (Axis::MissingLockMergeDriver, driver), (Axis::InterruptedCheckoutWrite, interrupted)] =
             &entries[..]
         else {
             panic!("each axis with a finding yields its entry, in order: {entries:?}");
@@ -6135,6 +6211,11 @@ mod tests {
             "{history}"
         );
         assert!(!history.contains("\n#### "), "{history}");
+        assert!(
+            interrupted.contains("#### `create`\n\n**Error. Auto-fixable.**")
+                && interrupted.contains("#### `remove`\n\n**Error. Auto-fixable.**"),
+            "{interrupted}"
+        );
         assert!(
             driver.contains("\n#### `config-legacy`\n\n**Warning. Auto-fixable.** "),
             "{driver}"

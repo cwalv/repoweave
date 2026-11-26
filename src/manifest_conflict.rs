@@ -14,14 +14,15 @@ use anyhow::Context;
 use std::path::Path;
 
 /// What `--continue --keep` keeps: in each region of a conflict the VCS
-/// left, the branch checked out's side or the side it takes in, or, where
+/// left, the branch checked out's side or the side it takes in; or, where
 /// the check stopped a text merge that differs from the merge of the values,
-/// that text merge.
+/// that text merge, or `rwv.toml` as it stands in the working copy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum Side {
     Yours,
     Incoming,
     TextMerge,
+    Working,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,6 +37,7 @@ impl Side {
             Self::Yours => "yours",
             Self::Incoming => "incoming",
             Self::TextMerge => "text-merge",
+            Self::Working => "working",
         }
     }
 }
@@ -48,6 +50,8 @@ const BY_HAND: &str = "edit rwv.toml into what you mean, then mark it resolved";
 pub(crate) const KEEP_TEXT_MERGE: &str = "keep the text merge as the VCS made it";
 pub(crate) const STAGE_OWN: &str =
     "edit rwv.toml into what you mean and mark it resolved, then continue";
+pub(crate) const TAKE_WORKING: &str =
+    "edit rwv.toml into what you mean, then take it as it stands in the working copy";
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct EntryConflict {
@@ -297,14 +301,15 @@ fn put(table: &mut toml::Table, path: &[String], value: Option<toml::Value>) {
     };
 }
 
-/// How `rwv.toml` in `dir` reads at `stop`, `None` where it is not unmerged
-/// there.
+/// How `rwv.toml` in `dir` reads at `stop`: `None` where no check's stop
+/// stands and the VCS holds it merged.
 pub(crate) fn reading(
     vcs: &dyn Vcs,
     dir: &Path,
     stop: Option<&ManifestStop>,
 ) -> anyhow::Result<Option<Reading>> {
-    if !unmerged(vcs, dir)? {
+    let checked = stop.is_some_and(|stop| stop.kind == ManifestStopKind::Checked);
+    if !checked && !unmerged(vcs, dir)? {
         return Ok(None);
     }
     let Some(stop) = stop else {
@@ -458,16 +463,11 @@ pub(crate) fn check_tip(sides: &ConflictSides, tip: &str) -> anyhow::Result<Opti
     })
 }
 
-/// Record `rwv.toml` in `dir` as unmerged from `sides`, its working file left
-/// as the VCS merged it, and journal the check's stop on the op at
-/// `workspace`.
-fn stop_checked(
-    vcs: &dyn Vcs,
-    dir: &Path,
-    workspace: &Path,
-    sides: &ConflictSides,
-) -> anyhow::Result<()> {
-    vcs.record_conflict(dir, Manifest::FILE_NAME, sides)?;
+/// Journal the check's stop at `rwv.toml` in `dir` on the op at `workspace`,
+/// with `sides` and the working file as the VCS merged it. The VCS's own
+/// record of the path is left as its merge made it: the stop stands while
+/// the op's record holds it.
+fn stop_checked(dir: &Path, workspace: &Path, sides: &ConflictSides) -> anyhow::Result<()> {
     let working = std::fs::read_to_string(dir.join(Manifest::FILE_NAME))
         .context("failed to read the merged rwv.toml")?;
     crate::op_state::journal_manifest_stop(
@@ -484,10 +484,9 @@ fn stop_checked(
 /// no conflict, for a port that carries the tables of `rwv.toml` and keeps
 /// `ours`' entries and `history`: it is judged against the merge of the
 /// values of `sides` with those standing on every side. Where it does not
-/// parse or differs, record `rwv.toml` as unmerged from `sides`, its working
-/// file left as the VCS merged it, and return the lines saying how.
+/// parse or differs, journal the check's stop, the working file left as the
+/// VCS merged it, and return the lines saying how.
 pub(crate) fn check_ported_text_merge(
-    vcs: &dyn Vcs,
     dir: &Path,
     workspace: &Path,
     sides: &ConflictSides,
@@ -523,7 +522,7 @@ pub(crate) fn check_ported_text_merge(
     if lines.is_empty() {
         return Ok(None);
     }
-    stop_checked(vcs, dir, workspace, sides)?;
+    stop_checked(dir, workspace, sides)?;
     Ok(Some(lines))
 }
 
@@ -574,9 +573,9 @@ pub(crate) fn text_merge_differs(sides: &ConflictSides, text_merge: &str) -> any
 }
 
 /// Check the merge in flight in `dir`, where it left `rwv.toml` merged,
-/// against the merge of the values of its sides. Where they differ, record
-/// `rwv.toml` as unmerged, its working file left as the VCS merged it, and
-/// journal the stop on the op at `workspace`; return whether it did.
+/// against the merge of the values of its sides. Where they differ, journal
+/// the check's stop on the op at `workspace`, the working file left as the
+/// VCS merged it; return whether it did.
 pub(crate) fn check_merge_in_flight(
     vcs: &dyn Vcs,
     dir: &Path,
@@ -602,7 +601,7 @@ pub(crate) fn check_merge_in_flight(
     if differing(&sides, &text_merge)?.is_none() {
         return Ok(false);
     }
-    stop_checked(vcs, dir, workspace, &sides)?;
+    stop_checked(dir, workspace, &sides)?;
     Ok(true)
 }
 
@@ -634,6 +633,25 @@ pub(crate) fn continue_at_stop(
         crate::op_state::resume(ctx.active_path())?;
         return Ok(());
     };
+    let checked = record
+        .take_in
+        .as_ref()
+        .and_then(|take_in| take_in.manifest_stop.as_ref())
+        .is_some_and(|stop| stop.kind == ManifestStopKind::Checked);
+    if typed == OpVerb::CherryPick && !checked {
+        return match keep {
+            None => Ok(()),
+            Some(side) => Err(crate::refusal::refusal(
+                crate::refusal::RefusalKind::OpParked,
+                format!(
+                    "no text merge of rwv.toml is stopped for a check here, so `--keep {}` has \
+                     nothing to settle; run `{}` without it",
+                    side.word(),
+                    crate::op_state::resume_command(typed)
+                ),
+            )),
+        };
+    }
     let workspace = ctx.active_path();
     crate::sync::hold_on_drift(
         vcs,
@@ -692,12 +710,13 @@ pub(crate) fn continue_at_stop(
             return settle_tip(vcs, &dir, workspace, rebase, keep, &done, &refused, &resume);
         }
         match keep {
-            Some(Side::TextMerge) => {
+            Some(side @ (Side::TextMerge | Side::Working)) => {
                 return Err(refused(
                     "no text merge of rwv.toml is stopped for a check here",
                     vec![format!(
-                        "`--keep text-merge` keeps a text merge the check stopped; run \
-                         `{resume}` without it"
+                        "`--keep {}` settles a text merge the check stopped; run `{resume}` \
+                         without it",
+                        side.word()
                     )],
                 ))
             }
@@ -712,12 +731,26 @@ pub(crate) fn continue_at_stop(
     let carried = carried_branch(workspace);
     let still = |reading: &Reading| {
         refused(
-            "rwv.toml is still in conflict",
+            match reading {
+                Reading::Checked { .. } => {
+                    "the check's stop at rwv.toml stands until --keep settles it"
+                }
+                Reading::Conflicted { .. } | Reading::Unreadable { .. } => {
+                    "rwv.toml is still in conflict"
+                }
+            },
             reading_lines(vcs, &dir, reading, Some(&resume), carried.as_deref()),
         )
     };
     if record.verb != typed {
         return Err(still(&reading));
+    }
+    if let (Reading::Checked { text_merge, lines }, true) =
+        (&reading, nothing_in_flight(vcs, &dir)?)
+    {
+        return concluded_outside(
+            vcs, &dir, workspace, text_merge, lines, keep, &done, &resume,
+        );
     }
     if !in_flight_is_the_operations(vcs, &dir, &record)? {
         return Err(refused(
@@ -734,13 +767,32 @@ pub(crate) fn continue_at_stop(
         }
         (Reading::Checked { text_merge, .. }, Some(Side::TextMerge)) => {
             if std::fs::read_to_string(&path).ok().as_ref() != Some(text_merge) {
-                return Err(edited_text_merge(vcs, &dir, &refused));
+                return Err(edited_text_merge(&resume, &refused));
             }
             resolved()?;
             eprintln!(
                 "{done}: kept the text merge of rwv.toml as the VCS made it, marked resolved"
             );
             return Ok(());
+        }
+        (Reading::Checked { .. }, Some(Side::Working)) => {
+            if !path.exists() {
+                return Err(refused(
+                    "rwv.toml is absent from the working copy, so `--keep working` has nothing \
+                     to take",
+                    reading_lines(vcs, &dir, &reading, Some(&resume), carried.as_deref()),
+                ));
+            }
+            resolved()?;
+            eprintln!("{done}: took rwv.toml as it stands in the working copy, marked resolved");
+            return Ok(());
+        }
+        (Reading::Conflicted { .. } | Reading::Unreadable { .. }, Some(Side::Working)) => {
+            return Err(refused(
+                "`--keep working` takes rwv.toml where the check stopped a text merge the VCS \
+                 made with no conflict; here the VCS left it unmerged",
+                reading_lines(vcs, &dir, &reading, Some(&resume), carried.as_deref()),
+            ))
         }
         (Reading::Checked { .. }, Some(side)) => {
             return Err(refused(
@@ -888,18 +940,90 @@ fn settle_tip(
 }
 
 fn edited_text_merge(
-    vcs: &dyn Vcs,
-    dir: &Path,
+    resume: &str,
     refused: &dyn Fn(&str, Vec<String>) -> anyhow::Error,
 ) -> anyhow::Error {
     refused(
         "rwv.toml was edited since the stop, so it no longer holds the text merge as the VCS \
          made it",
         vec![
-            "to take it as it stands, mark it resolved, then run the continue again:".to_owned(),
-            format!("  {}", mark_resolved(vcs, dir)),
+            "to take it as it stands in the working copy:".to_owned(),
+            format!("  {resume} --keep working"),
         ],
     )
+}
+
+/// Whether no merge, replay or copy is in progress in `dir`.
+fn nothing_in_flight(vcs: &dyn Vcs, dir: &Path) -> anyhow::Result<bool> {
+    Ok(vcs.merge_in_flight(dir)?.is_none()
+        && vcs.rebase_in_flight(dir)?.is_none()
+        && vcs.copy_in_flight(dir)?.is_none())
+}
+
+/// A check's stop that still stands where what it stopped was concluded
+/// with the VCS directly: the commit made holds whatever rwv.toml was
+/// staged, which the check judged wrong where it is the text merge. Only
+/// `--keep text-merge` against a commit holding that text merge goes on.
+#[allow(clippy::too_many_arguments)]
+fn concluded_outside(
+    vcs: &dyn Vcs,
+    dir: &Path,
+    workspace: &Path,
+    text_merge: &str,
+    lines: &[String],
+    keep: Option<Side>,
+    done: &str,
+    resume: &str,
+) -> anyhow::Result<()> {
+    let head = crate::vcs::head_commit(vcs, dir)?;
+    let committed = vcs
+        .open_store(dir)?
+        .history()
+        .text(head.id(), Manifest::FILE_NAME)
+        .ok()
+        .flatten();
+    let holds_text_merge = committed.as_deref() == Some(text_merge);
+    if holds_text_merge && keep == Some(Side::TextMerge) {
+        crate::op_state::journal_manifest_stop(workspace, None)?;
+        eprintln!(
+            "{done}: kept the text merge of rwv.toml that commit {} holds, as the VCS made it",
+            head.id().short()
+        );
+        return Ok(());
+    }
+    let abort = crate::op_state::abort_command_at(workspace);
+    let mut text = if holds_text_merge {
+        format!(
+            "what the check stopped at rwv.toml in {} was concluded outside rwv: commit {} \
+             holds the text merge the check judged to differ from the merge of the values:\n",
+            dir.display(),
+            head.id().short()
+        )
+    } else {
+        format!(
+            "what the check stopped at rwv.toml in {} was concluded outside rwv: commit {} \
+             holds an rwv.toml other than the text merge the check stopped:\n",
+            dir.display(),
+            head.id().short()
+        )
+    };
+    for line in lines {
+        text.push_str(line);
+        text.push('\n');
+    }
+    if holds_text_merge {
+        text.push_str(&format!(
+            "to {KEEP_TEXT_MERGE}, as that commit holds it:\n  {resume} --keep text-merge\n"
+        ));
+    }
+    text.push_str(&format!(
+        "to put everything back as it was, keeping first as a backup each edit and commit it \
+         would discard:\n  {abort}"
+    ));
+    Err(crate::refusal::refusal(
+        crate::refusal::RefusalKind::OpParked,
+        text,
+    ))
 }
 
 /// Whether the merge or replay in flight in `dir` takes in a commit the
@@ -1013,10 +1137,16 @@ fn unmerged(vcs: &dyn Vcs, dir: &Path) -> anyhow::Result<bool> {
 }
 
 fn entered(vcs: &dyn Vcs, dir: &Path, workspace: &Path) -> anyhow::Result<Option<Reading>> {
+    let mut stop = journaled_stop(workspace)?;
+    if stop
+        .as_ref()
+        .is_some_and(|stop| stop.kind == ManifestStopKind::Checked)
+    {
+        return reading(vcs, dir, stop.as_ref());
+    }
     if !unmerged(vcs, dir)? {
         return Ok(None);
     }
-    let mut stop = journaled_stop(workspace)?;
     if stop.is_none() {
         if let Ok(working) = std::fs::read_to_string(dir.join(Manifest::FILE_NAME)) {
             let sides = match vcs.conflict_sides(dir, Manifest::FILE_NAME) {
@@ -1058,11 +1188,10 @@ pub(crate) fn reading_lines(
         Reading::Checked { lines: listed, .. } => {
             lines.extend(listed.iter().cloned());
             match resume {
-                Some(resume) => lines.extend([
-                    format!("to {KEEP_TEXT_MERGE}:"),
-                    format!("  {resume} --keep text-merge"),
-                    format!("or {STAGE_OWN}:"),
-                ]),
+                Some(resume) => {
+                    lines.extend(settle_checked(resume));
+                    return lines;
+                }
                 None => lines.push(format!("rwv.toml: {BY_HAND}:")),
             }
         }
@@ -1147,6 +1276,16 @@ pub(crate) fn reading_lines(
         lines.push(format!("  {}", mark_resolved(vcs, dir)));
     }
     lines
+}
+
+/// The two ways a check's stop is settled, each spelled in full.
+fn settle_checked(resume: &str) -> [String; 4] {
+    [
+        format!("to {KEEP_TEXT_MERGE}:"),
+        format!("  {resume} --keep text-merge"),
+        format!("or {TAKE_WORKING}:"),
+        format!("  {resume} --keep working"),
+    ]
 }
 
 fn shown(value: Option<&toml::Value>) -> String {

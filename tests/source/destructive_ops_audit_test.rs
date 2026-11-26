@@ -315,13 +315,9 @@ const ALLOWLIST: &[Allowed] = &[
     Allowed {
         file: "git.rs",
         pattern: "remove_dir_all",
-        count: 2,
+        count: 1,
         callers: &[],
-        justification: "register_worktree_in_place: removes the staging \
-            directory it created empty in the same call, only when the \
-            `git worktree add --no-checkout` into it failed. It holds nothing \
-            but what that add wrote; the checkout being registered is never \
-            under it. keep_working_copy_before_cancel: removes an untracked \
+        justification: "keep_working_copy_before_cancel: removes an untracked \
             directory the restore plan named as in the way of canceling a \
             stopped operation, in the same function and after the snapshot \
             of the whole working copy, untracked and in-the-way ignored \
@@ -330,14 +326,9 @@ const ALLOWLIST: &[Allowed] = &[
     Allowed {
         file: "git.rs",
         pattern: "remove_file",
-        count: 4,
+        count: 3,
         callers: &[],
-        justification: "register_worktree_in_place: removes the checkout's \
-            `.git` link file, which names a git directory that is not there \
-            — the only state it is reached in — so the link git just wrote \
-            for the new registration can take its place. No tracked or \
-            untracked file of the checkout is touched. \
-            discard_captured_change: deletes a working file the \
+        justification: "discard_captured_change: deletes a working file the \
             parent commit does not record — the second half of a move whose \
             first half copied it elsewhere. Gated inside the method, not on \
             its callers: the file is read back and must hold exactly the \
@@ -387,76 +378,74 @@ const ALLOWLIST: &[Allowed] = &[
             a killed call's is swept only once its owner lock is free.",
     },
     Allowed {
-        file: "git.rs",
+        file: "git/linked.rs",
         pattern: "\"worktree\", \"remove\"",
-        count: 2,
-        callers: &[
-            ("remove_worktree", 4),
-            ("prune_orphan_worktrees_for", 2),
-            ("prune_stale_checkout_registration", 5),
-        ],
-        justification: "remove_worktree. NOTE the `--force`: git will remove \
-            a DIRTY worktree here, so what protects each caller has to be \
-            named per caller — the previous blanket \"every caller checks \
-            for uncommitted changes and unique commits first\" was measured \
-            false for the rollback callers, which check neither. \
-            (1) workweave::release_checkout, the one release of a \
-            workweave's member checkout, reached two ways. From \
-            delete_workweave's member loop: behind the dirty refusal unless \
+        count: 4,
+        callers: &[("remove_linked", 5), ("drop_gone", 3)],
+        justification: "remove_checkout and its recover, under the bracket \
+            in the store's shared state. NOTE the `--force`: git removes a \
+            DIRTY worktree, so the removal keeps first, in one reported \
+            backup, every edit, the next-commit record and the commits a \
+            detached HEAD holds that no branch reaches, before its marker; \
+            the call refuses a checkout another rwv write holds or a kill \
+            left interrupted, and compares the checkout with the view it was \
+            planned against. recover finishes a killed removal only where \
+            HEAD stands where the marker read it (else `Moved`), and keeps \
+            first anything written since the keep-first backup, path by \
+            path, before deleting it. Every caller reaches it through \
+            workweave::remove_linked: (1) workweave::release_checkout, the \
+            one release of a workweave's member checkout, from \
+            delete_workweave's member loop behind the dirty refusal unless \
             --discard-uncommitted and the detached-commits refusal unless \
-            DiscardUnlandedConsent (see the workweave.rs/remove_dir_all \
-            entry), after resolving each worktree's actual canonical-store \
-            parent (Vcs::store_of) and refusing when that \
-            checkout is itself a canonical store with dependents outside the \
-            workweave — the tier-0 topology precondition, not bypassable by \
-            any waiver. From CheckoutRemoval::perform's RegisteredWorktree \
-            arm, for prune_dropped_repo and for rwv member remove --delete in a \
-            workweave: plan_checkout_removal is that arm's only constructor, \
-            and builds it only behind the uncommitted-changes refusal and \
-            the divergence refusal of its `canonical.exists()` branch. \
-            (2) delete_workweave's project repo: behind the same two \
-            refusals as (1)'s delete route. \
-            (3) create rollback — CreateRollbackGuard::drop and \
-            rollback_and_collect_failures: NO dirty check, and none is \
-            wanted. These iterate `self.registered_worktrees`, which holds \
-            exactly the worktrees THIS create registered moments earlier; \
-            nothing an operator could have dirtied is in the set. \
-            (4) create's pre-create orphan prune: the same call, but reached \
-            only on the path where workweave_dir does NOT exist, so the \
-            `worktree_path.exists()` guard inside \
-            prune_orphan_worktrees_for is false for every pair and only \
-            the drop of that pair's own registration of an absent dir runs. \
-            (5) rwv abort's removal of a checkout of the target's workspace \
-            the landing made (sync::run_step, AbortStep::RemoveMade): only a \
-            checkout the record journals as made by this landing; planned \
-            only where it is a linked worktree, not its own store, and holds \
-            no operation in progress, no ignored file and no uncommitted \
-            change, and that same check is read again immediately before the \
-            removal; the commits a detached HEAD holds that no branch reaches \
-            are kept as a backup first, and the branch it was on keeps the \
-            rest. \
-            The second site is prune_stale_checkout_registration, WITHOUT \
-            `--force`, and only after it has read the registration as \
-            unlocked and found nothing at its path, so git drops the \
-            administrative entry alone; a locked registration or a standing \
-            directory makes git refuse even if those reads were wrong. Its \
-            callers are doctor --fix's registration repair, \
-            fix_state_hygiene for a stale-checkout-registration finding; \
-            workweave::materialize_member, which drops the \
-            registration of the very slot it is about to give a worktree, \
-            only when nothing stands there; workweave::create_workweave, \
-            which does the same for the project checkout's destination; \
-            check::forget_gone_workspace, reached only through `rwv doctor --fix \
-            --forget-gone-workspace <dir>`, the operator's consent that the \
-            workspace at <dir> is gone for good, refused when anything stands \
-            at <dir> or an index records it, and dropping only registrations \
-            at or inside <dir> after releasing the hold on each; and \
-            workweave::prune_registrations_under, which drops only \
-            registrations at or inside a directory its caller removed or never \
-            made, each read as stale first: the clean-ups of a workweave delete, \
-            a create's rollback, an abort's removal of a checkout it made, and a \
-            relink at an emptied slot. A registration elsewhere is another \
-            checkout's, which may only have moved.",
+            DiscardUnlandedConsent, after the tier-0 topology precondition, \
+            and from CheckoutRemoval::perform's RegisteredWorktree arm, built \
+            only behind the uncommitted-changes and divergence refusals; \
+            (2) delete_workweave's project repo, behind the same refusals; \
+            (3) create rollback, CreateRollbackGuard::drop and \
+            rollback_and_collect_failures, over the worktrees this create \
+            registered moments earlier; (4) create's pre-create orphan prune, \
+            reached only where workweave_dir does not exist, so its \
+            `worktree_path.exists()` guard is false for every pair; (5) rwv \
+            abort's removal of a checkout the landing made \
+            (sync::run_step, AbortStep::RemoveMade), only one the record \
+            journals as made by this landing, holding no operation in \
+            progress, ignored file or uncommitted change; (6) create \
+            rollback's remove_interrupted_under, only for a create or remove \
+            under the workweave being rolled back whose marker stands with no \
+            live holder, recovered first by the per-path rule (keeping what \
+            was written since) and removed only where recover finished it. \
+            The fourth site is RegistrationRepair::DropGone, WITHOUT \
+            `--force`, only after it read the registration as unlocked and \
+            found nothing at its path, so git drops the administrative entry \
+            alone. Its callers are workweave::drop_gone (materialize_member \
+            and create_workweave, for the slot they are about to fill, and \
+            prune_registrations_under, for registrations at or inside a \
+            directory its caller removed or never made), check's \
+            fix_state_hygiene for a stale-checkout-registration finding, and \
+            check::forget_gone_workspace under `--forget-gone-workspace`.",
+    },
+    Allowed {
+        file: "git/linked.rs",
+        pattern: "remove_dir_all",
+        count: 1,
+        callers: &[],
+        justification: "register_in_place: removes the staging directory it \
+            created empty in the same call, only when the `git worktree add \
+            --no-checkout` into it failed. It holds nothing but what that add \
+            wrote; the checkout being registered is never under it.",
+    },
+    Allowed {
+        file: "git/linked.rs",
+        pattern: "remove_file",
+        count: 2,
+        callers: &[],
+        justification: "delete_all_but_link: the removal's own deletion of a \
+            checkout's files, after its keep-first backup and marker (see the \
+            `worktree remove` entry of this file), or recover's finish of a \
+            killed one, after it kept what was written since. \
+            register_in_place: removes the checkout's `.git` link file, which \
+            names a git directory that is not there, so the link git just \
+            wrote for the new registration can take its place.",
     },
     Allowed {
         file: "git/restore_backup.rs",

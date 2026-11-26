@@ -98,9 +98,14 @@ impl Weave {
             at.clone(),
         );
         let dest = self.tmp.path().join(name);
-        let origin = population(vcs)
-            .create_unpopulated_worktree_on(&found, &dest)
-            .unwrap();
+        let origin = repoweave::vcs::create_on(
+            vcs,
+            &found,
+            &dest,
+            repoweave::vcs::CheckoutFiles::Unwritten,
+            None,
+        )
+        .unwrap();
         assert_eq!(origin, RefOrigin::Authored, "fixture check: the ref is new");
         dest
     }
