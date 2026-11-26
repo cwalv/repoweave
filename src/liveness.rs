@@ -57,7 +57,7 @@ impl LockedFile {
     }
 
     /// Wait for the lock, shared.
-    #[cfg(all(test, unix))]
+    #[cfg(test)]
     pub(crate) fn shared(&self) {
         self.file().lock_shared().unwrap();
     }
