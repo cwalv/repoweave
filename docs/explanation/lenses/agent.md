@@ -97,7 +97,7 @@ Three properties make this pattern work:
 
 ### When an agent's landing stops
 
-A landing that meets a conflict stops with exit status `1`, keeps the workweave, and records the operation. `rwv status` names it and the two commands that end it, and with `--json` each repo the operation stopped in carries `mid_op`. The agent resolves the named file, marks it resolved, and runs `rwv land --continue`; or it runs `rwv abort`, which restores every repo either workspace touched and keeps whatever it discards as a backup, so nothing the agent did is lost. `rwv doctor` reports an operation left half-done as `stale-op-state` and repairs nothing about it: another process may be resolving it.
+A landing that meets a conflict stops with exit status `1`, keeps the workweave, and records the operation. `rwv status` names it and the two commands that end it, and with `--json` each repo the operation stopped in carries `mid_op`. The agent resolves the named file, marks it resolved, and runs `rwv land --continue`; or it runs `rwv abort`, which restores every repo either workspace touched and keeps whatever it discards as a backup, so nothing the agent did is lost. `rwv doctor` reports an operation left half-done as `op-stopped` and repairs nothing about it: another process may be resolving it.
 
 ### Dedicated long-lived agent workweaves
 

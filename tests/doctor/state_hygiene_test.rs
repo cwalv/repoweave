@@ -5,7 +5,7 @@
 //!   1. `stale-checkout-registration` — registered worktree whose path is
 //!      gone. `--fix` drops the registration (information-preserving:
 //!      the only state dropped is a pointer to an already-missing dir).
-//!   2. `stale-op-state` — a `.rwv-op` file is present at a workspace
+//!   2. `op-stopped` — a `.rwv-op` file is present at a workspace
 //!      root. **Report-only forever** — never auto-fixed.
 //!   3. `orphaned-savepoint` — a `refs/rwv/pre-op/<op-id>` ref whose
 //!      op-id is not present in any live `.rwv-op` file. Classified
@@ -287,14 +287,14 @@ fn a_registration_whose_directory_stands_is_kept_until_the_directory_moves() {
 }
 
 // ===========================================================================
-// 2. stale-op-state (report-only forever)
+// 2. op-stopped (report-only forever)
 // ===========================================================================
 
 /// A `.rwv-op` file at the workspace root is reported. `--fix` does NOT
 /// remove it — the file may belong to a sync in flight in another
 /// terminal that needs to roll back.
 #[test]
-fn stale_op_state_reported_untouched_by_fix() {
+fn op_stopped_reported_untouched_by_fix() {
     let tmp = common::tempdir().unwrap();
     let root = make_workspace(tmp.path(), "ws");
 
@@ -309,13 +309,14 @@ fn stale_op_state_reported_untouched_by_fix() {
     // Hand-write a `.rwv-op` file with a synthetic op_id.
     write_op_state(&root, "9999999999999999999");
 
-    // Without --fix: doctor reports stale-op-state.
+    // Without --fix: doctor reports op-stopped.
     let out = rwv_cmd().arg("doctor").current_dir(&root).output().unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
-        stdout.contains("stale-op-state"),
-        "doctor should report stale-op-state; got:\n{stdout}"
+        stdout.contains(": op-stopped — an rwv ") && stdout.contains(" is stopped here since "),
+        "doctor should report op-stopped, naming the stop; got:\n{stdout}"
     );
+    assert!(!stdout.contains("stale-op-state"), "{stdout}");
     assert!(
         stdout.contains("rwv abort") || stdout.contains("--continue"),
         "report should mention the resolution path; got:\n{stdout}"
@@ -329,8 +330,8 @@ fn stale_op_state_reported_untouched_by_fix() {
         .unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
-        stdout.contains("stale-op-state"),
-        "doctor --fix must still report stale-op-state (never auto-fixed); got:\n{stdout}"
+        stdout.contains("op-stopped"),
+        "doctor --fix must still report op-stopped (never auto-fixed); got:\n{stdout}"
     );
     assert!(
         root.join(".rwv-op").exists(),
@@ -338,7 +339,7 @@ fn stale_op_state_reported_untouched_by_fix() {
     );
 }
 
-/// Every verb the published doctor schema admits on a stale-op-state
+/// Every verb the published doctor schema admits on a op-stopped
 /// finding, read out of the generated artifact rather than restated here.
 fn published_op_verbs() -> Vec<String> {
     let schema_path =
@@ -371,7 +372,7 @@ fn resume_words(verb: &str) -> String {
 /// refusal. So the finding has to name the record's own verb, and must not
 /// name any other.
 #[test]
-fn stale_op_state_hint_names_the_verb_that_started_the_op() {
+fn op_stopped_hint_names_the_verb_that_started_the_op() {
     let verbs = published_op_verbs();
     assert!(
         verbs.len() >= 2,
@@ -725,7 +726,7 @@ fn fix_is_idempotent_across_all_three_kinds() {
     );
 
     // Second --fix pass — must be a no-op. The only finding that should
-    // surface is the stale-op-state report (still present); nothing should
+    // surface is the op-stopped report (still present); nothing should
     // change on disk.
     let out = rwv_cmd()
         .args(["doctor", "--fix"])
@@ -739,7 +740,7 @@ fn fix_is_idempotent_across_all_three_kinds() {
     );
     // Live op-state must still surface; the converted savepoint must not.
     assert!(
-        stdout.contains("stale-op-state"),
+        stdout.contains("op-stopped"),
         "live op-state must continue to be reported; got:\n{stdout}"
     );
     assert!(
@@ -840,10 +841,10 @@ fn live_op_state_protects_matching_savepoint() {
     let out = rwv_cmd().arg("doctor").current_dir(&root).output().unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
 
-    // stale-op-state is reported (the .rwv-op file is present)…
+    // op-stopped is reported (the .rwv-op file is present)…
     assert!(
-        stdout.contains("stale-op-state"),
-        "stale-op-state must be reported; got:\n{stdout}"
+        stdout.contains("op-stopped"),
+        "op-stopped must be reported; got:\n{stdout}"
     );
     // …but the matching savepoint must NOT be tagged as orphaned.
     assert!(
@@ -1301,8 +1302,8 @@ fn json_output_includes_state_hygiene_kinds() {
         "JSON output must include stale-checkout-registration; kinds: {kinds:?}"
     );
     assert!(
-        kinds.contains(&"stale-op-state"),
-        "JSON output must include stale-op-state; kinds: {kinds:?}"
+        kinds.contains(&"op-stopped"),
+        "JSON output must include op-stopped; kinds: {kinds:?}"
     );
     assert!(
         kinds.contains(&"orphaned-savepoint"),

@@ -348,7 +348,7 @@ fn the_page_walk_actually_reads_the_page() {
         "record-drift/safe-to-fix",
         "alignment/on-branch",
         "workweave-tree-integrity/unregistered-workweave",
-        "stale-op-state",
+        "op-stopped",
     ] {
         assert!(
             register.contains_key(expected),

@@ -274,7 +274,7 @@ fn run_line(line: &str, dir: &Path) -> std::process::Output {
     run(&words[1..], dir)
 }
 
-/// A landing killed once it released its target, and the stale-op-state
+/// A landing killed once it released its target, and the op-stopped
 /// line `rwv doctor` prints in that target.
 fn landing_killed_at_ending() -> (Weave, String) {
     let weave = weave_where(false);
@@ -291,7 +291,7 @@ fn landing_killed_at_ending() -> (Weave, String) {
     let doctor = describe(&run(&["doctor"], &weave.primary));
     let finding = doctor
         .lines()
-        .find(|l| l.contains("stale-op-state present"))
+        .find(|l| l.contains(": op-stopped — "))
         .unwrap_or_else(|| panic!("{doctor}"))
         .to_owned();
     (weave, finding)
@@ -302,7 +302,7 @@ fn landing_killed_at_ending() -> (Weave, String) {
 #[test]
 fn doctors_resume_line_runs_from_where_it_printed_it() {
     let (weave, finding) = landing_killed_at_ending();
-    let resume = backticked_after(&finding, "resume with");
+    let resume = backticked_after(&finding, "Resume with");
     let resumed = run_line(resume, &weave.primary);
     assert!(
         resumed.status.success(),

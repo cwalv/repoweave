@@ -1431,7 +1431,7 @@ mod doctor_json {
             workweave: Option<String>,
             worktree_path: String,
         },
-        StaleOpState {
+        OpStopped {
             workspace_dir: String,
             started_at: String,
         },

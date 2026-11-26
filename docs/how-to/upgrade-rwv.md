@@ -64,6 +64,7 @@ A script that branches on `--json` output or on `rwv explain` tokens reads these
 | Earlier name, as it was spelled | Name now |
 |---|---|
 | stale-worktree-registration (a `rwv doctor` finding) | `stale-checkout-registration` |
+| stale-op-state (a `rwv doctor` finding) | [`op-stopped`](../reference/doctor-findings.md#op-stopped) |
 | in a raw worktree (a checkout state in a refusal) | `in a raw linked checkout` |
 | not-a-repo (a VCS failure kind) | `not-a-checkout` |
 | io, command-failed (VCS failure kinds) | `vcs-failed`, carrying `what` and `detail` |

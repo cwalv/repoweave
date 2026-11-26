@@ -550,7 +550,7 @@ fn doctor_corpus_supplement() -> (Vec<CheckViolation>, Vec<Issue>) {
         OpVerb::CherryPick,
     ]
     .into_iter()
-    .map(|verb| CheckViolation::StaleOpState {
+    .map(|verb| CheckViolation::OpStopped {
         workspace_dir: common::doctor_corpus::path("/ws"),
         verb,
         started_at: "2026-01-01T00:00:00Z".to_owned(),

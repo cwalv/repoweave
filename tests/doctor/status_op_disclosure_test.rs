@@ -3,7 +3,7 @@
 //! `.rwv-op` was previously invisible to `rwv status` — a git-clean
 //! worktree licensed an operator into re-running with a different flag while
 //! an op sat parked, discoverable only by attempting a mutation (the
-//! in-flight refusal) or by `rwv doctor`'s `StaleOpState` finding. This file
+//! in-flight refusal) or by `rwv doctor`'s `OpStopped` finding. This file
 //! pins the read-only disclosure both ways: an op in progress shows, text and
 //! `--json`; a workspace with no op shows nothing.
 //!

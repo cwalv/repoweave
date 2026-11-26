@@ -445,7 +445,7 @@ pub enum CheckViolation {
     /// inspect, resume, or roll back (`rwv abort`). **Never auto-fixed**:
     /// another terminal may be mid-conflict-resolution; rwv has no daemon to
     /// know which workspace the op-state legitimately belongs to.
-    StaleOpState {
+    OpStopped {
         /// Absolute path to the workspace dir that holds the `.rwv-op` file.
         workspace_dir: PathBuf,
         /// The verb that started the stalled op. `--continue` only resumes
@@ -476,7 +476,7 @@ pub enum CheckViolation {
     /// A `.rwv-op-lease` file whose recorded owner workspace has no matching
     /// `.rwv-op` with the same op id — the **structural dead-lease** case.
     ///
-    /// Unlike [`CheckViolation::StaleOpState`], this **is** auto-fixable: the classification
+    /// Unlike [`CheckViolation::OpStopped`], this **is** auto-fixable: the classification
     /// is by *structural comparison* — the lease pointer resolves to no
     /// paired owner record (either because the owner file is gone or because
     /// it now belongs to a different op id). No wall-clock input; no timeout;
@@ -747,7 +747,7 @@ impl CheckViolation {
             | CheckViolation::RoleDisagreement { .. }
             | CheckViolation::HistoryDisagreement { .. }
             | CheckViolation::LegacyManifestFormat { .. }
-            | CheckViolation::StaleOpState { .. }
+            | CheckViolation::OpStopped { .. }
             | CheckViolation::UnreadableOpRecord { .. }
             | CheckViolation::CargoVersionSkew { .. }
             | CheckViolation::CargoPatchShadowing { .. }
@@ -887,7 +887,7 @@ impl CheckViolation {
             | CheckViolation::WorkweaveTreeIntegrity { .. }
             | CheckViolation::Alignment { .. }
             | CheckViolation::StaleCheckoutRegistration { .. }
-            | CheckViolation::StaleOpState { .. }
+            | CheckViolation::OpStopped { .. }
             | CheckViolation::UnreadableOpRecord { .. }
             | CheckViolation::DeadOpLease { .. }
             | CheckViolation::ClaimOwnerUnreachable { .. }
@@ -970,7 +970,7 @@ impl CheckViolation {
             CheckViolation::StaleCheckoutRegistration { .. } => {
                 ViolationKind::StaleCheckoutRegistration
             }
-            CheckViolation::StaleOpState { .. } => ViolationKind::StaleOpState,
+            CheckViolation::OpStopped { .. } => ViolationKind::OpStopped,
             CheckViolation::UnreadableOpRecord { .. } => ViolationKind::UnreadableOpRecord,
             CheckViolation::DeadOpLease { .. } => ViolationKind::DeadOpLease,
             CheckViolation::ClaimOwnerUnreachable { .. } => ViolationKind::ClaimOwnerUnreachable,
@@ -1031,7 +1031,7 @@ pub enum ViolationKind {
     CloneTopology,
     Alignment,
     StaleCheckoutRegistration,
-    StaleOpState,
+    OpStopped,
     UnreadableOpRecord,
     DeadOpLease,
     ClaimOwnerUnreachable,
@@ -1083,7 +1083,7 @@ impl ViolationKind {
         Self::CloneTopology,
         Self::Alignment,
         Self::StaleCheckoutRegistration,
-        Self::StaleOpState,
+        Self::OpStopped,
         Self::UnreadableOpRecord,
         Self::DeadOpLease,
         Self::ClaimOwnerUnreachable,
@@ -2464,7 +2464,7 @@ pub enum ViolationOutput {
         #[serde(rename = "sub_kind")]
         sub_kind: RegistrationDirectoryKind,
     },
-    StaleOpState {
+    OpStopped {
         /// Absolute path to the workspace dir that holds the `.rwv-op` file.
         workspace_dir: WirePath,
         /// The verb that started the stalled op — the one `--continue`
@@ -2996,12 +2996,12 @@ impl ViolationOutput {
                 recorded_in,
                 sub_kind,
             },
-            CheckViolation::StaleOpState {
+            CheckViolation::OpStopped {
                 workspace_dir: ws_dir,
                 verb,
                 started_at,
                 manifest_unsettled,
-            } => Self::StaleOpState {
+            } => Self::OpStopped {
                 workspace_dir: WirePath::of(&ws_dir),
                 verb,
                 started_at,
@@ -6436,7 +6436,7 @@ pub struct StateHygieneOpStateTarget {
 ///   the gone entries of [`crate::vcs::StoreView::checkouts`]. `--fix` (in `run_check`)
 ///   runs [`crate::vcs::RegistrationRepair::DropGone`]; this scanner
 ///   only reports.
-/// - **stale-op-state**: an in-tree `.rwv-op` file (any one). Reported
+/// - **op-stopped**: an in-tree `.rwv-op` file (any one). Reported
 ///   with its `started_at` field intact. **Never auto-fixed** — another
 ///   terminal may be mid-conflict-resolution and rwv has no daemon to
 ///   know.
@@ -6465,7 +6465,7 @@ pub fn scan_state_hygiene(
         match crate::op_state::read_owner_header(&target.workspace_dir) {
             Ok(None) => {}
             Ok(Some(state)) => {
-                violations.push(CheckViolation::StaleOpState {
+                violations.push(CheckViolation::OpStopped {
                     workspace_dir: target.workspace_dir.clone(),
                     verb: state.verb,
                     started_at: state.started_at.clone(),
@@ -7246,7 +7246,7 @@ fn unreached_savepoint_tips(
 ///   op), so no in-flight op can be disrupted. Structural — no wall-clock
 ///   input.
 ///
-/// All other variants (`StaleOpState`) return `Ok(false)`: not
+/// All other variants (`OpStopped`) return `Ok(false)`: not
 /// auto-fixable, the caller should report only.
 /// Returns `Ok(true)` when a fix was actually applied; `Ok(false)` when
 /// the violation isn't in the `--fix` set; `Err` only when the
@@ -8524,7 +8524,7 @@ impl CheckViolation {
                     ),
                 }
             }
-            CheckViolation::StaleOpState {
+            CheckViolation::OpStopped {
                 workspace_dir,
                 verb,
                 started_at,
@@ -8541,9 +8541,9 @@ impl CheckViolation {
                     String::new()
                 };
                 format!(
-                    "{}/.rwv-op: stale-op-state present (started_at={started_at});{unsettled} \
-                     resume with `{resume}`; or {abort}. \
-                     Never auto-fixed — another terminal may be mid-conflict-resolution.",
+                    "{}: op-stopped — an rwv {verb} is stopped here since {started_at}.\
+                     {unsettled} Resume with `{resume}`; or {abort}. `--fix` leaves it: \
+                     whoever stopped it may be resolving it now.",
                     workspace_dir.display(),
                     abort = crate::op_state::abort_rolls_back_at(&workspace_dir),
                 )
@@ -8575,7 +8575,7 @@ impl CheckViolation {
                     ),
                 };
                 // Surface lease age as observability-only context, matching
-                // the StaleOpState pattern (RFC3339 raw + humanized elapsed).
+                // the OpStopped pattern (RFC3339 raw + humanized elapsed).
                 // Never used as a decision input — classification is structural.
                 let age_str = match created_at.as_deref() {
                     Some(ts) => format!(

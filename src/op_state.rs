@@ -2731,7 +2731,7 @@ fn rollback_acquired(owner_workspace_dir: &Path, acquired_leases: &[PathBuf]) {
 /// same op id — the structural dead-lease case.
 ///
 /// Structural because it is derived from ancestry-of-state, not from elapsed
-/// time: the operator's precedent (matching the stale-op-state
+/// time: the operator's precedent (matching the op-stopped
 /// doctor check) is that time may be *surfaced* to the operator, never
 /// consumed as policy. A dead lease arises from:
 ///
@@ -2742,7 +2742,7 @@ fn rollback_acquired(owner_workspace_dir: &Path, acquired_leases: &[PathBuf]) {
 /// - manual `rm .rwv-op` without also clearing the lease.
 ///
 /// The reverse pattern (owner record with no matching lease anywhere) is
-/// caught by the existing `StaleOpState` doctor finding — that scan already
+/// caught by the existing `OpStopped` doctor finding — that scan already
 /// walks every workspace and reports every `.rwv-op` it sees. So the *only*
 /// gap this new check covers is the lease-side dangling-pointer case.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2901,7 +2901,7 @@ fn unix_secs_to_ymd_hms(secs: u64) -> (u64, u64, u64, u64, u64, u64) {
 
 /// Human-readable elapsed time since `started_at` (RFC3339).
 ///
-/// Used by doctor reports for both `StaleOpState` and `DeadOpLease` findings.
+/// Used by doctor reports for both `OpStopped` and `DeadOpLease` findings.
 /// Observability only — never a decision input.
 pub(crate) fn elapsed_since(started_at: &str) -> String {
     if let Some(elapsed_secs) = parse_rfc3339_to_unix(started_at).map(|start| {

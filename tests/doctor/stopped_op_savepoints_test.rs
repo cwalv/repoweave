@@ -242,7 +242,7 @@ fn the_primarys_doctor_reports_the_op_of_a_seat_no_container_holds() {
         .as_array()
         .unwrap()
         .iter()
-        .any(|v| v["kind"] == "stale-op-state" && v["workspace_dir"] == seat.as_str());
+        .any(|v| v["kind"] == "op-stopped" && v["workspace_dir"] == seat.as_str());
     assert!(reported, "{json:#}");
 }
 

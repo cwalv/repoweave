@@ -226,7 +226,7 @@ fn assert_doctor_reports_no_op_state(parked: &Parked) {
             .iter()
             .filter_map(|v| v["kind"].as_str())
             .collect();
-        for kind in ["stale-op-state", "dead-op-lease", "orphaned-savepoint"] {
+        for kind in ["op-stopped", "dead-op-lease", "orphaned-savepoint"] {
             assert!(
                 !kinds.contains(&kind),
                 "doctor in {} still reports {kind}:\n{}",

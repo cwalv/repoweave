@@ -10,14 +10,14 @@
 //!
 //! Held constant across every [`Issue`] sample: `severity` is always
 //! `Warning`, `safe_to_fix` is always `true`, `integration` is always
-//! `"go-work"`. The one [`CheckViolation::StaleOpState`] sample carries
+//! `"go-work"`. The one [`CheckViolation::OpStopped`] sample carries
 //! `OpVerb::Land` — no other verb is sampled here.
 //! `tests/docs/schema_conformance_test.rs`'s `doctor_corpus_supplement` produces
 //! the values this corpus never does — `Severity::Error`, `safe_to_fix:
 //! false`, `OpVerb::Sync` — for that file's schema conformance only; nothing
 //! here inherits them.
 //!
-//! [`case_token`] is verb-free, so a second `StaleOpState` sample would
+//! [`case_token`] is verb-free, so a second `OpStopped` sample would
 //! silently overwrite the first wherever a consumer keys on it —
 //! `tests/doctor/doctor_fix_authority_test.rs`'s `register()` collects samples into
 //! a `BTreeMap<String, _>`.
@@ -262,7 +262,7 @@ pub fn case_token(v: &CheckViolation) -> String {
                 "stale-checkout-registration/held-by-operation".into()
             }
         },
-        CheckViolation::StaleOpState { .. } => "stale-op-state".into(),
+        CheckViolation::OpStopped { .. } => "op-stopped".into(),
         CheckViolation::UnreadableOpRecord { .. } => "unreadable-op-record".into(),
         CheckViolation::DeadOpLease { sub_kind, .. } => match sub_kind {
             DeadOpLeaseKind::OwnerRecordAbsent => "dead-op-lease/owner-record-absent".into(),
@@ -821,7 +821,7 @@ pub fn corpus() -> Vec<CheckViolation> {
             stands_at: Some(path("/is")),
             sub_kind: RegistrationDirectoryKind::DirectoryMoved,
         },
-        CheckViolation::StaleOpState {
+        CheckViolation::OpStopped {
             workspace_dir: path("/ws"),
             verb: OpVerb::Land,
             started_at: "2026-01-01T00:00:00Z".into(),

@@ -26371,7 +26371,7 @@ pub fn doctor_at_a_stop_offers_no_fix_for_a_member_the_operation_places() -> Sce
             Step::rwv(&at, &["doctor"])
                 .expect(Exit::Succeeds)
                 .claim(Claim::OutputLacks("local/remotes/docs"))
-                .claim(Claim::OutputContains("stale-op-state")),
+                .claim(Claim::OutputContains("op-stopped")),
             Step::rwv(&at, &["doctor", "--fix"])
                 .expect(Exit::Succeeds)
                 .claim(Claim::OutputLacks("local/remotes/docs")),
@@ -32607,7 +32607,7 @@ pub fn abort_over_a_half_made_member_checkout() -> Scenario {
         Step::rwv(&a(), &["doctor", "--all"])
             .expect(Exit::Findings)
             .claim(Claim::OutputLacks("interrupted-checkout-write"))
-            .claim(Claim::OutputLacks("stale-op-state")),
+            .claim(Claim::OutputLacks("op-stopped")),
     ];
     scenario("abort over a half-made member checkout", steps)
 }

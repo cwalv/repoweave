@@ -203,8 +203,8 @@ pub enum LinkedRecovered {
 }
 
 /// Checkouts linked to one store, each with its own files and private state:
-/// a backend without them clones per workspace and moves commits with
-/// [`super::StoreOps::take_from`].
+/// a backend without them clones per workspace and moves commits between
+/// those clones.
 ///
 /// Creating and removing one is bracketed in the store's shared state, keyed
 /// by the checkout's path: a kill leaves the marker, and

@@ -116,7 +116,7 @@ Schema is `docs/reference/schemas/doctor.json`.
 | [`orphaned-savepoint`](#orphaned-savepoint) / `redundant` | Warning | Auto-fixable |
 | [`orphaned-savepoint`](#orphaned-savepoint) / `live` | Warning | Auto-fixable |
 | [`unrecognized-savepoint-ref`](#unrecognized-savepoint-ref) | Warning | Auto-fixable |
-| [`stale-op-state`](#stale-op-state) | Warning | Report-only |
+| [`op-stopped`](#op-stopped) | Warning | Report-only |
 | [`unreadable-op-record`](#unreadable-op-record) | Warning | Report-only |
 | [`dead-op-lease`](#dead-op-lease) (`owner-record-absent`, `owner-op-id-mismatch`) | Warning | Auto-fixable |
 | [`claim-owner-unreachable`](#claim-owner-unreachable) | Warning | Auto-fixable |
@@ -1661,11 +1661,14 @@ backup where no branch reaches it (`rwv backup list` shows it, `rwv backup drop`
 discards it), then removes the ref. A ref that points at no commit is left and
 reported.
 
-### `stale-op-state`
+### `op-stopped`
 
-**Warning. Report-only.** A `.rwv-op` file is present at a weave root.
-The finding reports the file's age, its path, and the `verb` that started the
-op (`sync`, `land`, `pull`, `update-remote` or `cherry-pick`). A file whose op id, verb, project, workspaces and
+**Warning. Report-only.** An operation is stopped at a workspace: its
+`.rwv-op` record stands there. The finding names the verb that started it
+(`sync`, `land`, `pull`, `update-remote` or `cherry-pick`), when it started,
+the workspace, and the continue and abort that end it. Where the operation is
+stopped at the check of a text merge of `rwv.toml`, it says so, with the two
+`--keep` spellings that settle it. A file whose op id, verb, project, workspaces and
 start time parse is reported, and its savepoints held live, even when the
 rest of it does not parse, since `rwv abort` can still restore from them. A
 file whose op id does not parse, or that another release's record schema
@@ -1706,7 +1709,7 @@ holds that no branch reaches as a backup before dropping it.
 
 **Warning. Auto-fixable.** A `.rwv-op-lease` whose recorded owner workspace
 is there and has no matching `.rwv-op`. A lease whose owner is not there is
-[`unreadable-holder`](#unreadable-holder) instead. Unlike `stale-op-state`, this one *is* auto-fixable,
+[`unreadable-holder`](#unreadable-holder) instead. Unlike `op-stopped`, this one *is* auto-fixable,
 because the classification is structural rather than temporal: the lease
 pointer resolves to no paired owner record. No wall clock, no timeout, no
 liveness guess. Dropping a lease whose owner is provably absent cannot clobber
