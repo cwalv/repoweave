@@ -12980,7 +12980,7 @@ fn ff_advance_repo(
         crate::vcs::BringTo::Advance {
             to: cwd_tip.id().clone(),
         },
-        None,
+        crate::vcs::op_key_for(cwd_repo).as_ref(),
     );
     crate::test_pause::point("target-fast-forwarded");
     if let Err(e) = advanced {

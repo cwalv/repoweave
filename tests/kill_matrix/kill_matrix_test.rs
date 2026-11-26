@@ -994,8 +994,20 @@ const BEFORE_THE_RECORD: &[&str] = &[
     "fetch-under-claim",
 ];
 
-fn recorded(point: &str) -> bool {
-    !BEFORE_THE_RECORD.contains(&point) && !AFTER_THE_RECORD.contains(&point)
+/// Shapes whose verb passes these points before it has written its record:
+/// `rwv pull` takes its upstream into the project repo first, as a move
+/// outside any operation, which the verb run again finishes.
+const BEFORE_THE_RECORD_IN: &[(&str, &str)] = &[
+    ("pull_merge_upstream", "advance-marked"),
+    ("pull_merge_upstream", "advance-moved"),
+    ("pull_reset_to_upstream", "advance-marked"),
+    ("pull_reset_to_upstream", "advance-moved"),
+];
+
+fn recorded(shape: &Shape, point: &str) -> bool {
+    !BEFORE_THE_RECORD.contains(&point)
+        && !AFTER_THE_RECORD.contains(&point)
+        && !BEFORE_THE_RECORD_IN.contains(&(shape.id, point))
 }
 
 /// Points a verb passes once its operation record is gone: a kill there
@@ -1089,7 +1101,7 @@ fn continued(shape: &Shape, phase: Phase, point: &str) -> Vec<Step> {
         return converged(shape);
     }
     let mut steps = Vec::new();
-    if !recorded(point) {
+    if !recorded(shape, point) {
         steps.extend(rerun(shape));
         steps.extend(kept_by_a_reset(shape));
         steps.extend(ends_clean(shape, retires_its_seat(shape)));
@@ -1155,14 +1167,14 @@ fn aborted_keeping(
     in_target: bool,
     kept: &'static [&'static str],
 ) -> Vec<Step> {
-    let ends = if recorded(point) {
+    let ends = if recorded(shape, point) {
         Exit::Succeeds
     } else {
         Exit::refuses_kind(RefusalKind::NoOpRecorded)
     };
     let mut steps = Vec::new();
     let mut ender = Step::rwv(&typed_at, &["abort"]);
-    if in_target && recorded(point) {
+    if in_target && recorded(shape, point) {
         match in_the_target(shape, point) {
             InTheTarget::Ends => {}
             InTheTarget::NotYet => {
@@ -2314,7 +2326,7 @@ fn every_shape_has_a_cell() {
 fn every_shape_aborts_and_continues_once_after_a_doctor_fix_elsewhere() {
     for shape in SHAPES {
         let point = doctor_elsewhere_point(shape);
-        assert!(recorded(point), "{}", shape.id);
+        assert!(recorded(shape, point), "{}", shape.id);
         let after_doctor: Vec<_> = cell_runs(shape)
             .into_iter()
             .filter(|(_, _, ending)| {

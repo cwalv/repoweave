@@ -139,6 +139,22 @@ pub fn finish_interrupted(
     checkout.view()
 }
 
+/// Finish a keyless `operation` of rwv's own that a kill cut short in the
+/// checkout at `dir`, as a verb that makes that write outside any operation
+/// does before its own.
+pub fn finish_keyless(vcs: &dyn Vcs, dir: &Path, operation: Operation) -> Result<(), VcsError> {
+    let checkout = vcs.open(dir)?;
+    let seen = checkout.view()?;
+    if seen
+        .interrupted
+        .as_ref()
+        .is_some_and(|i| i.key.is_none() && i.operation == operation)
+    {
+        checkout.recover(&seen, RecoverHow::Resolve)?;
+    }
+    Ok(())
+}
+
 /// [`finish_interrupted`] in the checkout at `dir` for the operation `op`,
 /// as that operation's abort does before it restores anything.
 pub fn finish_interrupted_of(dir: &Path, op: &crate::op_state::OpId) -> Result<(), VcsError> {
