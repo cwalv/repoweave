@@ -1450,13 +1450,7 @@ fn already_ended(shape: &Shape, point: &str) -> bool {
 /// the next run of the deletion rule anywhere drops it
 /// (`a_stale_record_is_dropped_by_the_next_deletion_rule`). Killed there or
 /// at its end, the next `rwv doctor --fix` keeps the seat's two pre-rebase
-/// tips as backups. A merge of edited drift killed after it kept the edits as
-/// a backup keeps them a second time when it runs again, a defect: a rerun
-/// must not back up its own half-done writes. The comparison is exact, so
-/// this fails when the second backup stops appearing, and the arm for
-/// `doctor_merge_edited_drift` is then deleted. A set-aside killed before its
-/// marker is written takes a second backup of the working copy when it runs
-/// again, the same defect, and its arm goes the same way.
+/// tips as backups.
 fn left_by_the_kill(shape: &Shape, point: &str) -> &'static str {
     if retires_its_seat(shape) && point == "records-write" {
         "  only unkilled: refs/heads/rwv-records [records: drop proj--w1 #3]\n  \
@@ -1466,19 +1460,6 @@ fn left_by_the_kill(shape: &Shape, point: &str) -> &'static str {
     } else if retires_its_seat(shape) && point == "ending" {
         "  only continued: refs/rwv/backup/HEAD/<tip> [w1-proj #3]\n  \
          only continued: refs/rwv/backup/HEAD/<tip> [w1-app #2]\n"
-    } else if shape.id == "doctor_merge_edited_drift"
-        && matches!(point, "drift-merge-carry" | "drift-merge-set-back")
-    {
-        "  only continued: refs/rwv/backup/HEAD/<tip> [rwv backup of uncommitted edits #4]\n  \
-         only continued: refs/rwv/backup/HEAD/<tip> [rwv backup of uncommitted edits #4]\n"
-    } else if shape.id == "doctor_set_aside_edited_drift"
-        && matches!(
-            point,
-            "setaside-backup" | "durable-file-created" | "durable-file-staged"
-        )
-    {
-        "  only continued: refs/rwv/backup/proj--w/set-aside-<tip> [rwv backup of the working copy #5]\n  \
-         only continued: refs/rwv/backup/proj--w/set-aside-<tip> [rwv backup of the working copy #5]\n"
     } else {
         ""
     }
@@ -2008,70 +1989,70 @@ pub(super) const POINTS: &[Row] = &[
     },
     Row {
         point: "carry-attached",
-        cells: &[],
+        cells: &[("doctor_merge_edited_drift", Start)],
         same_as: &[],
         timing_dependent: false,
         elsewhere: "as carry-backup.",
     },
     Row {
         point: "carry-attaching",
-        cells: &[],
+        cells: &[("doctor_merge_edited_drift", Start)],
         same_as: &[],
         timing_dependent: false,
         elsewhere: "as carry-backup.",
     },
     Row {
         point: "carry-backup",
-        cells: &[],
+        cells: &[("doctor_merge_edited_drift", Start)],
         same_as: &[],
         timing_dependent: false,
         elsewhere: "reached only by `rwv doctor --fix --merge-edited-drift`, which records no operation: there is nothing to continue or abort. tests/sync/land_drift_test.rs kills the carry at each of its points and finishes it by running the flag again (a_carry_killed_at_each_step_is_finished_by_the_flag), and walks away from it by restoring its backup whole (a_carry_killed_at_each_step_is_walked_away_from_by_its_backup).",
     },
     Row {
         point: "carry-index-written",
-        cells: &[],
+        cells: &[("doctor_merge_edited_drift", Start)],
         same_as: &[],
         timing_dependent: false,
         elsewhere: "as carry-backup.",
     },
     Row {
         point: "carry-marked",
-        cells: &[],
+        cells: &[("doctor_merge_edited_drift", Start)],
         same_as: &[],
         timing_dependent: false,
         elsewhere: "as carry-backup.",
     },
     Row {
         point: "carry-result-recorded",
-        cells: &[],
+        cells: &[("doctor_merge_edited_drift", Start)],
         same_as: &[],
         timing_dependent: false,
         elsewhere: "as carry-backup.",
     },
     Row {
         point: "carry-set-back",
-        cells: &[],
+        cells: &[("doctor_merge_edited_drift", Start)],
         same_as: &[],
         timing_dependent: false,
         elsewhere: "as carry-backup.",
     },
     Row {
         point: "carry-unmarked",
-        cells: &[],
+        cells: &[("doctor_merge_edited_drift", Start)],
         same_as: &[],
         timing_dependent: false,
         elsewhere: "as carry-backup.",
     },
     Row {
         point: "carry-writing",
-        cells: &[],
+        cells: &[("doctor_merge_edited_drift", Start)],
         same_as: &[],
         timing_dependent: false,
         elsewhere: "as carry-backup.",
     },
     Row {
         point: "carry-written",
-        cells: &[],
+        cells: &[("doctor_merge_edited_drift", Start)],
         same_as: &[],
         timing_dependent: false,
         elsewhere: "as carry-backup.",
@@ -2162,7 +2143,7 @@ pub(super) const POINTS: &[Row] = &[
     },
     Row {
         point: "durable-file-created",
-        cells: &[("cherry_pick", Start), ("land_linear", Start), ("land_merge", Start), ("pull_merge_upstream", Start), ("pull_merge_upstream_adding", Start), ("pull_reset_to_upstream", Start), ("sync_linear", Start), ("sync_merge", Start), ("sync_merge_adding", Start), ("update_remote_merge_and_reset_to_upstream", Start), ("update_remote_merge_upstream", Start), ("update_remote_reset_to_upstream", Start), ("doctor_set_aside_edited_drift", Start), ("switch_to_stable", Start)],
+        cells: &[("cherry_pick", Start), ("land_linear", Start), ("land_merge", Start), ("pull_merge_upstream", Start), ("pull_merge_upstream_adding", Start), ("pull_reset_to_upstream", Start), ("sync_linear", Start), ("sync_merge", Start), ("sync_merge_adding", Start), ("update_remote_merge_and_reset_to_upstream", Start), ("update_remote_merge_upstream", Start), ("update_remote_reset_to_upstream", Start), ("doctor_set_aside_edited_drift", Start), ("switch_to_stable", Start), ("doctor_merge_edited_drift", Start)],
         same_as: &["land_linear_as_refs", "land_linear_carrying", "land_linear_in_place", "land_linear_in_place_drifted", "land_linear_manifest_stop", "land_linear_own_stop", "land_linear_retiring", "land_linear_waiting", "land_merge_carrying", "land_merge_own_stop", "sync_linear_carrying", "sync_linear_following", "sync_linear_manifest_stop", "sync_linear_own_stop", "sync_merge_carrying", "sync_merge_own_stop"],
         timing_dependent: false,
         elsewhere: "every verb that records an operation writes it through the durable file; one shape of each verb and history stands for the rest, which differ only in what they go on to do.",
@@ -2176,7 +2157,7 @@ pub(super) const POINTS: &[Row] = &[
     },
     Row {
         point: "durable-file-staged",
-        cells: &[("cherry_pick", Start), ("land_linear", Start), ("land_merge", Start), ("pull_merge_upstream", Start), ("pull_merge_upstream_adding", Start), ("pull_reset_to_upstream", Start), ("sync_linear", Start), ("sync_merge", Start), ("sync_merge_adding", Start), ("update_remote_merge_and_reset_to_upstream", Start), ("update_remote_merge_upstream", Start), ("update_remote_reset_to_upstream", Start), ("doctor_set_aside_edited_drift", Start), ("switch_to_stable", Start)],
+        cells: &[("cherry_pick", Start), ("land_linear", Start), ("land_merge", Start), ("pull_merge_upstream", Start), ("pull_merge_upstream_adding", Start), ("pull_reset_to_upstream", Start), ("sync_linear", Start), ("sync_merge", Start), ("sync_merge_adding", Start), ("update_remote_merge_and_reset_to_upstream", Start), ("update_remote_merge_upstream", Start), ("update_remote_reset_to_upstream", Start), ("doctor_set_aside_edited_drift", Start), ("switch_to_stable", Start), ("doctor_merge_edited_drift", Start)],
         same_as: &["land_linear_as_refs", "land_linear_carrying", "land_linear_in_place", "land_linear_in_place_drifted", "land_linear_manifest_stop", "land_linear_own_stop", "land_linear_retiring", "land_linear_waiting", "land_merge_carrying", "land_merge_own_stop", "sync_linear_carrying", "sync_linear_following", "sync_linear_manifest_stop", "sync_linear_own_stop", "sync_merge_carrying", "sync_merge_own_stop"],
         timing_dependent: false,
         elsewhere: "as durable-file-created.",

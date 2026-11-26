@@ -3289,22 +3289,19 @@ pub fn end_state(sb: &Sandbox) -> String {
                 .unwrap_or_else(|| sha.to_owned())
         };
         let tip_named = |raw: &str| -> String {
+            let is_tip = |id: &str| id.len() == 12 && id.bytes().all(|b| b.is_ascii_hexdigit());
             raw.lines()
                 .map(|line| match line.split_once(' ') {
-                    Some((name, rest))
-                        if name.rsplit('/').next().is_some_and(|last| {
-                            let id = last.strip_prefix("set-aside-").unwrap_or(last);
-                            id.len() == 12 && id.bytes().all(|b| b.is_ascii_hexdigit())
-                        }) =>
-                    {
-                        let cut = name.rfind('/').unwrap_or(0);
-                        let prefix = match name[cut..].contains("set-aside-") {
-                            true => "set-aside-",
-                            false => "",
-                        };
-                        format!("{}/{prefix}<tip> {rest}\n", &name[..cut])
+                    Some((name, rest)) => {
+                        let cut = name.rfind('/').map_or(0, |at| at + 1);
+                        let (dir, last) = name.split_at(cut);
+                        let tip_at = last.rfind('-').map_or(0, |at| at + 1);
+                        match is_tip(&last[tip_at..]) {
+                            true => format!("{dir}{}<tip> {rest}\n", &last[..tip_at]),
+                            false => format!("{line}\n"),
+                        }
                     }
-                    _ => format!("{line}\n"),
+                    None => format!("{line}\n"),
                 })
                 .collect()
         };
