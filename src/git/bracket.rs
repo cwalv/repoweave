@@ -181,6 +181,16 @@ fn hold_at(private_dir: &Path) -> crate::state_file::StatePath {
     StateFile::CheckoutHold.in_dir(private_dir)
 }
 
+/// Wait until no description of the hold file holds it exclusively: the
+/// hold's own handle is gone, and so is every copy a child forked meanwhile
+/// took and keeps until it executes. Shared, as a reader probes, so a copy
+/// of this wait's own handle a child takes makes no reader busy.
+#[cfg(test)]
+pub(super) fn wait_released(private_dir: &Path) {
+    let file = hold_at(private_dir).open_to_hold().unwrap();
+    file.lock_shared().unwrap();
+}
+
 fn io(ctx: impl Into<String>, source: std::io::Error) -> VcsError {
     VcsError::io(ctx.into(), source)
 }
@@ -233,10 +243,17 @@ fn refused(dir: &Path, why: Why) -> VcsError {
 /// A checkout's hold, kept exclusive for as long as this value lives.
 #[derive(Debug)]
 pub(super) struct CheckoutHold {
-    _file: File,
+    file: Option<File>,
     /// The filesystem keeps no advisory locks, so exclusion rests on the
     /// marker naming a live holder.
     by_body: bool,
+}
+
+impl Drop for CheckoutHold {
+    fn drop(&mut self) {
+        let file = self.file.take();
+        crate::fork_guard::release(|| drop(file));
+    }
 }
 
 impl CheckoutHold {
@@ -252,7 +269,7 @@ impl CheckoutHold {
             let busy = match liveness::try_hold(&file, private_dir) {
                 liveness::Hold::Taken => {
                     return Ok(Self {
-                        _file: file,
+                        file: Some(file),
                         by_body: false,
                     })
                 }
@@ -267,7 +284,7 @@ impl CheckoutHold {
                     }),
                     _ => {
                         return Ok(Self {
-                            _file: file,
+                            file: Some(file),
                             by_body: true,
                         })
                     }
@@ -659,7 +676,7 @@ mod led {
                 Ok(())
             });
         }
-        let mut child = command.spawn()?;
+        let mut child = crate::fork_guard::spawn(&mut command)?;
         drop(read_end);
         if let Err(e) = named(child.id()) {
             drop(write_end);
@@ -714,7 +731,7 @@ mod led {
             })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let mut child = command.spawn()?;
+        let mut child = crate::fork_guard::spawn(&mut command)?;
         let job = match job::Job::around(&child) {
             Ok(job) => job,
             Err(e) => {
@@ -839,35 +856,107 @@ mod led {
 mod tests {
     use super::led;
 
+    /// A hold let go while a child another thread forked sits between its
+    /// fork and its exec is let go only once the child has executed, so no
+    /// reader ever reads it busy after the drop returns.
+    #[cfg(unix)]
+    #[test]
+    fn a_hold_let_go_while_a_child_is_between_fork_and_exec_waits_for_its_exec() {
+        use std::io::{Read, Write};
+        use std::os::fd::AsRawFd;
+        use std::os::unix::process::CommandExt;
+        use std::sync::atomic::Ordering;
+        let dir = crate::tempdir().unwrap();
+        let private = dir.path().to_path_buf();
+        let (mut forked_read, forked_write) = std::io::pipe().unwrap();
+        let (go_read, mut go_write) = std::io::pipe().unwrap();
+        let hold = super::CheckoutHold::take(&private, &private).unwrap();
+        let (forked_fd, go_fd) = (forked_write.as_raw_fd(), go_read.as_raw_fd());
+        let mut command = std::process::Command::new("true");
+        // SAFETY: the hook calls only write and read, both async-signal-safe.
+        unsafe {
+            command.pre_exec(move || {
+                let mut byte = [0u8; 1];
+                nix::libc::write(forked_fd, b"f".as_ptr().cast(), 1);
+                nix::libc::read(go_fd, byte.as_mut_ptr().cast(), 1);
+                Ok(())
+            });
+        }
+        let started = std::thread::spawn(move || {
+            crate::fork_guard::spawn(&mut command)
+                .unwrap()
+                .wait()
+                .unwrap()
+        });
+        let mut byte = [0u8; 1];
+        forked_read.read_exact(&mut byte).unwrap();
+        crate::fork_guard::WAITING.store(false, Ordering::SeqCst);
+        let (told, read) = std::sync::mpsc::channel();
+        let probe_at = private.clone();
+        let letting_go = std::thread::spawn(move || {
+            drop(hold);
+            let probe = super::hold_at(&probe_at).open_to_hold().unwrap();
+            told.send(crate::liveness::try_hold_shared(&probe, &probe_at))
+                .unwrap();
+        });
+        let after_the_drop = loop {
+            if let Ok(hold) = read.try_recv() {
+                break hold;
+            }
+            if crate::fork_guard::WAITING.load(Ordering::SeqCst) {
+                go_write.write_all(b"g").unwrap();
+                break read.recv().unwrap();
+            }
+            std::thread::yield_now();
+        };
+        go_write.write_all(b"g").ok();
+        letting_go.join().unwrap();
+        assert!(started.join().unwrap().success());
+        drop((forked_write, go_read));
+        assert!(
+            matches!(after_the_drop, crate::liveness::Hold::Taken),
+            "the hold read busy after it was let go"
+        );
+    }
+
     #[test]
     fn a_handshake_pipe_already_on_the_handshake_descriptor_still_reaches_git() {
         use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+        const ALONE: &str = "RWV_TEST_HANDSHAKE_ALONE";
+        if std::env::var_os(ALONE).is_none() {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "git::bracket::tests::a_handshake_pipe_already_on_the_handshake_descriptor_still_reaches_git",
+                    "--test-threads=1",
+                    "--nocapture",
+                ])
+                .env(ALONE, "1")
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&out.stdout);
+            assert!(out.status.success() && said.contains("1 passed"), "{said}");
+            return;
+        }
         let (read_end, write_end) = std::io::pipe().unwrap();
         let read_end = OwnedFd::from(read_end);
-        // Other test threads open and close descriptors meanwhile, so the
-        // lowest free one at or above the handshake's is taken until it is
-        // the handshake's own.
-        let on_nine = (0..200)
-            .find_map(|_| {
-                // SAFETY: F_DUPFD_CLOEXEC makes a new descriptor and takes
-                // none; the value made from it owns it.
-                let moved = unsafe {
-                    nix::libc::fcntl(
-                        read_end.as_raw_fd(),
-                        nix::libc::F_DUPFD_CLOEXEC,
-                        led::HANDSHAKE_FD,
-                    )
-                };
-                assert!(moved >= 0, "{}", std::io::Error::last_os_error());
-                // SAFETY: `moved` is an open descriptor no other value owns.
-                let owned = unsafe { OwnedFd::from_raw_fd(moved) };
-                if moved == led::HANDSHAKE_FD {
-                    return Some(owned);
-                }
-                std::thread::sleep(std::time::Duration::from_millis(5));
-                None
-            })
-            .expect("the handshake descriptor came free within a second");
+        // SAFETY: F_DUPFD_CLOEXEC makes a new descriptor and takes none; the
+        // value made from it owns it.
+        let moved = unsafe {
+            nix::libc::fcntl(
+                read_end.as_raw_fd(),
+                nix::libc::F_DUPFD_CLOEXEC,
+                led::HANDSHAKE_FD,
+            )
+        };
+        assert_eq!(
+            moved,
+            led::HANDSHAKE_FD,
+            "{}",
+            std::io::Error::last_os_error()
+        );
+        // SAFETY: `moved` is an open descriptor no other value owns.
+        let on_nine = unsafe { OwnedFd::from_raw_fd(moved) };
         drop(read_end);
         let mut command = super::super::git_command();
         command.args(["--version"]);

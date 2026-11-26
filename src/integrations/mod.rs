@@ -78,12 +78,13 @@ pub(crate) fn run_install_tool(
     let Some(program) = ToolProgram::of(tool) else {
         return Ok(None);
     };
-    program
-        .command()
-        .args(args)
-        .current_dir(root)
-        .stdout(std::io::stderr())
-        .status()
-        .map(Some)
-        .with_context(|| format!("failed to run {program}"))
+    crate::fork_guard::status(
+        program
+            .command()
+            .args(args)
+            .current_dir(root)
+            .stdout(std::io::stderr()),
+    )
+    .map(Some)
+    .with_context(|| format!("failed to run {program}"))
 }

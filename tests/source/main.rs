@@ -30,6 +30,7 @@ mod drift_issues_pen_compile_fail_test;
 mod error_alternate_flag_test;
 mod fixture_encoding_test;
 mod fixture_lock_test;
+mod fork_guard_census_test;
 mod git_arg_seal_test;
 mod git_backend_reads_no_wording_test;
 mod git_seam_closure_test;

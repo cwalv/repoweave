@@ -149,6 +149,7 @@ pub mod explain;
 pub mod feature_sync;
 pub mod fetch;
 pub mod fetch_claim;
+pub(crate) mod fork_guard;
 pub mod git;
 pub mod init;
 pub mod integration;

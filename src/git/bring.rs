@@ -1417,10 +1417,10 @@ pub(super) fn recover(
     how: RecoverHow,
 ) -> Result<Recovered, VcsError> {
     let dir = at.dir;
-    if seen.interrupted.is_none() {
-        return Err(refused(dir, Why::Moved, Some(seen.clone())));
-    }
     let Some((bracket, marker)) = Bracket::take_over(dir, at.private_dir, how)? else {
+        if seen.interrupted.is_none() {
+            return Err(refused(dir, Why::Moved, Some(seen.clone())));
+        }
         return Ok(Recovered::NothingWritten { view: at.view()? });
     };
     if index_lock_held(dir) {
@@ -2777,6 +2777,7 @@ mod tests {
             )
             .unwrap();
         }
+        super::super::bracket::wait_released(&private(&f.linked));
         let cut = view(&f.linked);
         let interrupted = cut
             .interrupted
@@ -2832,6 +2833,7 @@ mod tests {
                 .unwrap();
         }
         std::fs::write(f.linked.join("a.txt"), "typed after the kill\n").unwrap();
+        super::super::bracket::wait_released(&private(&f.linked));
         let cut = view(&f.linked);
         let recovered = open(&f.linked).recover(&cut, RecoverHow::Resolve).unwrap();
         let Recovered::Finished { kept, .. } = recovered else {
@@ -2877,6 +2879,7 @@ mod tests {
                 .unwrap();
             git(&f.linked, &["commit", "-q", "-m", "made"]);
         }
+        super::super::bracket::wait_released(&private(&f.linked));
         let cut = view(&f.linked);
         let recovered = open(&f.linked).recover(&cut, RecoverHow::Resolve).unwrap();
         assert!(
@@ -2884,6 +2887,50 @@ mod tests {
             "{recovered:?}"
         );
         assert!(recovered.view().interrupted.is_none());
+    }
+
+    /// `recover` decides from the marker it reads under its own hold, so a
+    /// view read while the writer still held the checkout, which shows it
+    /// busy and not interrupted, is no reason to refuse once the writer is
+    /// gone.
+    #[test]
+    fn recover_given_a_view_read_while_the_writer_held_the_checkout_finishes_it() {
+        let f = fixture();
+        let seen = view(&f.linked);
+        std::fs::write(f.linked.join("b.txt"), "b2\n").unwrap();
+        let at = super::At {
+            dir: &f.linked,
+            private_dir: &private(&f.linked),
+            common_dir: &f.home.join(".git"),
+        };
+        let during = {
+            let (mut bracket, _) =
+                Bracket::open(&f.linked, at.private_dir, &seen, || at.view(), |_, _| true).unwrap();
+            git(&f.linked, &["add", "b.txt"]);
+            let tree = git(&f.linked, &["write-tree"]);
+            bracket
+                .mark(Marker::new(
+                    Operation::Commit,
+                    None,
+                    Standpoint::of(&seen),
+                    Intent::Commit {
+                        parent: Some(f.first.clone()),
+                        tree,
+                        message: "made".to_owned(),
+                    },
+                ))
+                .unwrap();
+            git(&f.linked, &["commit", "-q", "-m", "made"]);
+            view(&f.linked)
+        };
+        assert!(during.busy.is_some() && during.interrupted.is_none());
+        let recovered = open(&f.linked)
+            .recover(&during, RecoverHow::Resolve)
+            .unwrap();
+        assert!(
+            matches!(recovered, Recovered::Finished { .. }),
+            "{recovered:?}"
+        );
     }
 
     #[test]
@@ -2913,6 +2960,7 @@ mod tests {
             std::fs::write(f.linked.join("b.txt"), "b2\n").unwrap();
             git(&f.linked, &["commit", "-q", "-am", "made"]);
         }
+        super::super::bracket::wait_released(&private(&f.linked));
         let cut = view(&f.linked);
         let c = open(&f.linked);
         assert_eq!(
@@ -2959,6 +3007,7 @@ mod tests {
             other => panic!("{other:?}"),
         }
         bracket.unmark().unwrap();
+        super::super::bracket::wait_released(&private(&f.linked));
         assert!(view(&f.linked).busy.is_none());
     }
 

@@ -170,6 +170,10 @@ fn names_a_gone_work_tree(dir: &Path) -> bool {
 
 pub(super) struct GitCommand {
     on_start: fn(&Command),
+    spawner: fn(&mut Command) -> io::Result<Child>,
+    stdin_set: bool,
+    stdout_set: bool,
+    stderr_set: bool,
     command: Command,
 }
 
@@ -182,16 +186,31 @@ impl GitCommand {
         #[cfg(test)]
         if speech::translated() {
             speech::translate(&mut command);
-            return GitCommand {
-                command,
-                on_start: |_| {},
-            };
+            return GitCommand::of(command);
         }
         command.env("LC_ALL", MESSAGE_LOCALE);
+        GitCommand::of(command)
+    }
+
+    fn of(command: Command) -> GitCommand {
         GitCommand {
             command,
             on_start: |_| {},
+            spawner: Command::spawn,
+            stdin_set: false,
+            stdout_set: false,
+            stderr_set: false,
         }
+    }
+
+    /// Have `spawner` start the child each time, the one door every start
+    /// goes through.
+    pub(super) fn spawned_by(
+        mut self,
+        spawner: fn(&mut Command) -> io::Result<Child>,
+    ) -> GitCommand {
+        self.spawner = spawner;
+        self
     }
 
     /// Have `hook` see the command each time just before it starts.
@@ -229,32 +248,44 @@ impl GitCommand {
 
     pub(super) fn stdin(&mut self, stdin: Stdio) -> &mut GitCommand {
         self.command.stdin(stdin);
+        self.stdin_set = true;
         self
     }
 
     pub(super) fn stdout(&mut self, stdout: Stdio) -> &mut GitCommand {
         self.command.stdout(stdout);
+        self.stdout_set = true;
         self
     }
 
     pub(super) fn stderr(&mut self, stderr: Stdio) -> &mut GitCommand {
         self.command.stderr(stderr);
+        self.stderr_set = true;
         self
     }
 
+    /// Run to the end with what the child writes collected, standard input
+    /// closed unless given, as `Command::output` runs it.
     pub(super) fn output(&mut self) -> io::Result<Output> {
-        (self.on_start)(&self.command);
-        self.command.output()
+        if !self.stdin_set {
+            self.command.stdin(Stdio::null());
+        }
+        if !self.stdout_set {
+            self.command.stdout(Stdio::piped());
+        }
+        if !self.stderr_set {
+            self.command.stderr(Stdio::piped());
+        }
+        self.spawn()?.wait_with_output()
     }
 
     pub(super) fn status(&mut self) -> io::Result<ExitStatus> {
-        (self.on_start)(&self.command);
-        self.command.status()
+        self.spawn()?.wait()
     }
 
     pub(super) fn spawn(&mut self) -> io::Result<Child> {
         (self.on_start)(&self.command);
-        self.command.spawn()
+        (self.spawner)(&mut self.command)
     }
 
     /// The command run by `/bin/sh -c script git <args>`, in the same

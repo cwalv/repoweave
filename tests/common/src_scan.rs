@@ -69,7 +69,7 @@ fn scan(rel: &str, text: &str, out: &mut Vec<SourceLine>) {
     let mut i = 0;
     while i < lines.len() {
         let trimmed = lines[i].trim_start();
-        if trimmed.starts_with("#[cfg(test)]") {
+        if trimmed.starts_with("#[cfg(test)]") || trimmed.starts_with("#[cfg(all(test,") {
             i = end_of_gated_item(&lines, i + 1);
             continue;
         }
