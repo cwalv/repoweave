@@ -103,11 +103,7 @@ pub fn bring_now(
 pub fn op_key_for(dir: &Path) -> Option<RecordKey> {
     let mut at = dir;
     loop {
-        if at
-            .join(crate::op_state::OP_STATE_FILE)
-            .symlink_metadata()
-            .is_ok()
-        {
+        if crate::state_file::StateFile::OpRecord.in_dir(at).exists() {
             let header = crate::op_state::read_owner_header(at).ok().flatten()?;
             let spelled = crate::path_spelling::CanonicalPath::of(dir);
             let n = spelled
@@ -121,7 +117,7 @@ pub fn op_key_for(dir: &Path) -> Option<RecordKey> {
                 });
             return Some(RecordKey::Op { op: header.id, n });
         }
-        if at.join("projects").is_dir() {
+        if crate::workspace::projects_dir(at).is_dir() {
             return None;
         }
         at = at.parent()?;
