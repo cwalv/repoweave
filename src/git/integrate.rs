@@ -1694,6 +1694,7 @@ mod tests {
                 what: crate::vcs::RestoreWhat::Checkout {
                     checkout: c.clone(),
                     seen: Box::new(seen),
+                    left: None,
                 },
                 wrote: Vec::new(),
                 own_stop: Some(k.clone()),
@@ -1758,6 +1759,7 @@ mod tests {
                 what: crate::vcs::RestoreWhat::Checkout {
                     checkout: c.clone(),
                     seen: Box::new(seen),
+                    left: None,
                 },
                 wrote: Vec::new(),
                 own_stop: Some(k),
@@ -1913,6 +1915,7 @@ mod tests {
                 what: crate::vcs::RestoreWhat::Checkout {
                     checkout: c.clone(),
                     seen: Box::new(c.view().unwrap()),
+                    left: None,
                 },
                 wrote: vec![wrote],
                 own_stop: None,
@@ -2007,6 +2010,7 @@ mod tests {
                     what: crate::vcs::RestoreWhat::Checkout {
                         checkout: c.clone(),
                         seen: Box::new(c.view().unwrap()),
+                        left: None,
                     },
                     wrote,
                     own_stop: None,
@@ -2051,6 +2055,7 @@ mod tests {
                 what: crate::vcs::RestoreWhat::Checkout {
                     checkout: c.clone(),
                     seen: Box::new(c.view().unwrap()),
+                    left: Some(crate::vcs::Attached::Branch(RawRefName::new("topic"))),
                 },
                 wrote: Vec::new(),
                 own_stop: None,
@@ -2116,6 +2121,7 @@ mod tests {
                 what: crate::vcs::RestoreWhat::Checkout {
                     checkout: c.clone(),
                     seen: Box::new(c.view().unwrap()),
+                    left: None,
                 },
                 wrote: vec![wrote.clone()],
                 own_stop: None,
@@ -2140,6 +2146,69 @@ mod tests {
         assert!(
             !marks.contains(&Some(BackupMark::AbortedWorkingCopy)),
             "{marks:?}"
+        );
+    }
+
+    #[test]
+    fn a_checkout_someone_else_attached_to_a_branch_the_op_moved_is_left_and_the_branch_blocks() {
+        let (t, _) = fixture(false);
+        let d = t.path();
+        git(d, &["switch", "-q", "--detach", "main"]);
+        let main = id(d, "main");
+        let c = open(d);
+        let op = crate::op_state::OpId::new_now();
+        let sp = crate::op_state::SavepointKey::Op(op.clone());
+        let target = crate::op_state::SavepointKey::LandInPlace(op);
+        c.store()
+            .file_savepoints(
+                &sp,
+                &[crate::vcs::SavepointFiling::Checkout {
+                    dir: d.to_path_buf(),
+                }],
+            )
+            .unwrap();
+        c.store()
+            .file_savepoints(
+                &target,
+                &[crate::vcs::SavepointFiling::Branch {
+                    name: RawRefName::new("main"),
+                    tip: main.clone(),
+                }],
+            )
+            .unwrap();
+        git(d, &["branch", "-f", "main", "topic"]);
+        let moved = id(d, "main");
+        git(d, &["switch", "-q", "main"]);
+        let plan = c
+            .store()
+            .plan_restore(vec![
+                crate::vcs::RestoreTarget {
+                    key: sp.clone(),
+                    what: crate::vcs::RestoreWhat::Checkout {
+                        checkout: c.clone(),
+                        seen: Box::new(c.view().unwrap()),
+                        left: None,
+                    },
+                    wrote: vec![moved.clone()],
+                    own_stop: None,
+                },
+                crate::vcs::RestoreTarget {
+                    key: target.clone(),
+                    what: crate::vcs::RestoreWhat::Branch(RawRefName::new("main")),
+                    wrote: vec![moved.clone()],
+                    own_stop: None,
+                },
+            ])
+            .unwrap();
+        assert!(
+            matches!(&plan.lines[0].1, crate::vcs::RestoreLine::Foreign { at } if *at == Some(moved.clone())),
+            "{:?}",
+            plan.lines
+        );
+        assert!(
+            matches!(&plan.lines[1].1, crate::vcs::RestoreLine::CannotSwitchBack { held_at, .. } if held_at.len() == 1),
+            "{:?}",
+            plan.lines
         );
     }
 
@@ -2363,6 +2432,7 @@ mod tests {
                     what: crate::vcs::RestoreWhat::Checkout {
                         checkout: c.clone(),
                         seen: Box::new(c.view().unwrap()),
+                        left: Some(crate::vcs::Attached::Branch(RawRefName::new("topic"))),
                     },
                     wrote: Vec::new(),
                     own_stop: None,
@@ -2520,6 +2590,7 @@ mod tests {
                 what: crate::vcs::RestoreWhat::Checkout {
                     checkout: c.clone(),
                     seen: Box::new(seen),
+                    left: None,
                 },
                 wrote: Vec::new(),
                 own_stop: Some(k.clone()),

@@ -31,8 +31,29 @@ pub enum RestoreWhat {
     Checkout {
         checkout: Checkout,
         seen: Box<CheckoutView>,
+        /// Where the operation's own recorded move left the checkout
+        /// attached; `None` where it recorded none. A checkout attached as
+        /// neither this nor its savepoint was attached by someone else, and
+        /// is left where it stands.
+        left: Option<Attached>,
     },
     Branch(RawRefName),
+}
+
+/// How a checkout is attached: on a branch, or detached.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Attached {
+    Branch(RawRefName),
+    Detached,
+}
+
+impl Attached {
+    pub fn of(view: &CheckoutView) -> Self {
+        match view.on.branch() {
+            Some(branch) => Self::Branch(branch.clone()),
+            None => Self::Detached,
+        }
+    }
 }
 
 /// What restoring each target would do, read without writing. Only

@@ -52,7 +52,8 @@ pub use reach::{
 };
 pub(crate) use restore::RestoreStep;
 pub use restore::{
-    LineOutcome, RestoreConsent, RestoreLine, RestorePlan, RestoreTarget, RestoreWhat, Restored,
+    Attached, LineOutcome, RestoreConsent, RestoreLine, RestorePlan, RestoreTarget, RestoreWhat,
+    Restored,
 };
 pub use store_view::{
     create_branch, destroy, retake_in_from, BranchFacts, BranchMove, Effect, Expect, Kept,

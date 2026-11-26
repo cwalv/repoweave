@@ -104,7 +104,11 @@ pub(super) fn plan(run_in: &Path, targets: Vec<RestoreTarget>) -> Result<Restore
     for target in checkouts.into_iter().chain(branches) {
         let key = &target.key;
         let (line, step) = match &target.what {
-            RestoreWhat::Checkout { checkout, seen } => {
+            RestoreWhat::Checkout {
+                checkout,
+                seen,
+                left,
+            } => {
                 let dir = checkout.dir();
                 if !dir.exists() {
                     (RestoreLine::CheckoutGone, RestoreStep::Nothing)
@@ -136,6 +140,15 @@ pub(super) fn plan(run_in: &Path, targets: Vec<RestoreTarget>) -> Result<Restore
                         }
                     };
                     (line, RestoreStep::Nothing)
+                } else if !own_stop(seen, &target, None, dir)
+                    && !attached_as_left(dir, key, seen, left.as_ref())?
+                {
+                    (
+                        RestoreLine::Foreign {
+                            at: seen.on.commit().cloned(),
+                        },
+                        RestoreStep::Nothing,
+                    )
                 } else {
                     let attribution = Attribution {
                         integrates: Integrates::Yes,
@@ -206,6 +219,26 @@ pub(super) fn plan(run_in: &Path, targets: Vec<RestoreTarget>) -> Result<Restore
     Ok(RestorePlan { lines, steps })
 }
 
+/// Whether the checkout is attached as the operation left it: as at its
+/// savepoint, or as its own recorded move `left` it. Where it has no
+/// savepoint, nothing says otherwise.
+fn attached_as_left(
+    dir: &Path,
+    key: &SavepointKey,
+    seen: &CheckoutView,
+    left: Option<&crate::vcs::Attached>,
+) -> Result<bool, VcsError> {
+    let now = crate::vcs::Attached::of(seen);
+    if left == Some(&now) {
+        return Ok(true);
+    }
+    Ok(match GitVcs.checkout_savepoint(dir, key)? {
+        None => true,
+        Some((super::SavedCheckout::On(branch), _)) => now == crate::vcs::Attached::Branch(branch),
+        Some((super::SavedCheckout::Detached, _)) => now == crate::vcs::Attached::Detached,
+    })
+}
+
 /// Whether the plan leaves the branch the checkout is on.
 fn switches_off_a_branch(plan: &CheckoutRestorePlan) -> bool {
     match plan {
@@ -253,7 +286,7 @@ pub(super) fn restore(
         let outcome = match (&what, step) {
             (_, RestoreStep::Nothing) => LineOutcome::Done(line.clone()),
             (
-                RestoreWhat::Checkout { checkout, seen },
+                RestoreWhat::Checkout { checkout, seen, .. },
                 RestoreStep::Checkout {
                     key,
                     plan: p,
