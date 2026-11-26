@@ -176,6 +176,52 @@ fn lock_in_primary_records_each_members_head_over_its_pin() {
     assert_eq!(entry_b.version.as_str(), &sha_b);
 }
 
+/// `rwv lock` records what is there and nothing of when or in what order it
+/// ran: a second run with nothing changed in between leaves `rwv.lock`
+/// byte-identical, with its members in the order the first wrote them.
+#[test]
+fn lock_run_twice_leaves_the_lock_byte_identical() {
+    let tmp = common::tempdir().unwrap();
+    let root = make_workspace(tmp.path(), "ws");
+    let paths = [
+        "github/acme/server",
+        "github/acme/client",
+        "github/acme/docs",
+    ];
+    for path in paths {
+        init_git_repo(&root.join(path));
+    }
+    let project_dir = root.join("projects").join("my-app");
+    write_manifest(
+        &project_dir,
+        &[
+            (paths[0], "https://github.com/acme/server.git"),
+            (paths[1], "https://github.com/acme/client.git"),
+            (paths[2], "https://github.com/acme/docs.git"),
+        ],
+    );
+    first_pins(&root);
+    for (path, file) in paths.iter().zip(["a.txt", "b.txt", "c.txt"]) {
+        advance(&root.join(path), file);
+    }
+
+    let lock_path = project_dir.join("rwv.lock");
+    let mut written = Vec::new();
+    for _ in 0..2 {
+        rwv_cmd()
+            .arg("lock")
+            .current_dir(&project_dir)
+            .assert()
+            .success();
+        written.push(std::fs::read(&lock_path).unwrap());
+    }
+    assert_eq!(
+        String::from_utf8_lossy(&written[0]),
+        String::from_utf8_lossy(&written[1]),
+        "the second `rwv lock` changed rwv.lock"
+    );
+}
+
 /// A member the lock does not pin keeps none: only a verb that names a commit
 /// (`member add`, `member pin`, `update --remote`) gives a first pin.
 #[test]
