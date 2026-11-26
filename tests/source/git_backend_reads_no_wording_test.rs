@@ -12,9 +12,11 @@
 //! argument of. A chain that matches a pattern against the text, compares it,
 //! or asks whether git wrote anything at all is a decision on git's words.
 //!
-//! A call is matched to a definition by name and receiver alone: a method
-//! call to the first function of that name taking `self`, a bare call to the
-//! first one taking none, a path call to the first of either.
+//! A call is matched to a definition by name and receiver alone, looked for
+//! first in the calling file, as a bare call resolves to its own module's
+//! function: a method call to the first function of that name taking
+//! `self`, a bare call to the first one taking none, a path call to the
+//! first of either.
 //!
 //! Residue: text that reaches a decision another way (a struct field, a
 //! closure capture, a function outside the backend) is not followed, nor is
@@ -397,7 +399,13 @@ fn parameter_receiving(sources: &[Source], code: &[u8], at: usize) -> Option<Str
         .into_iter()
         .filter(|&comma| comma < at - open - 1)
         .count();
-    sources.iter().find_map(|source| {
+    let here = sources
+        .iter()
+        .filter(|source| std::ptr::eq(source.code.as_slice(), code));
+    let elsewhere = sources
+        .iter()
+        .filter(|source| !std::ptr::eq(source.code.as_slice(), code));
+    here.chain(elsewhere).find_map(|source| {
         occurrences(&source.code, &format!("fn {callee}"))
             .into_iter()
             .find_map(|definition| {
@@ -621,4 +629,33 @@ fn failed(self, paths: Vec<String>, said: String) -> VcsError {
 }
 "#;
     assert_eq!(readings_in(code), Vec::<usize>::new());
+}
+
+#[test]
+fn a_bare_call_resolves_to_its_own_files_function_first() {
+    let files = [
+        (
+            "git/a.rs",
+            "fn fail(paths: &[String], said: String) -> VcsError {\n    if paths.is_empty() {}\n    VcsError::Step { said }\n}\n",
+        ),
+        (
+            "git/b.rs",
+            "fn site() {\n    let said = String::from_utf8_lossy(&out.stderr).into_owned();\n    Err(fail(said))\n}\nfn fail(said: String) -> VcsError {\n    VcsError::Step { said }\n}\n",
+        ),
+    ];
+    let lines: Vec<SourceLine> = files
+        .iter()
+        .flat_map(|(file, code)| {
+            code.lines().enumerate().map(|(i, text)| SourceLine {
+                file: (*file).to_owned(),
+                line: i + 1,
+                text: text.to_owned(),
+            })
+        })
+        .collect();
+    let sites: Vec<(String, usize)> = word_readings(&sources_of(&lines))
+        .into_iter()
+        .map(|s| (s.file, s.line))
+        .collect();
+    assert_eq!(sites, Vec::<(String, usize)>::new());
 }

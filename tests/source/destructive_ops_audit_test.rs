@@ -79,6 +79,83 @@ const FORBIDDEN: &[&str] = &[
 
 const ALLOWLIST: &[Allowed] = &[
     Allowed {
+        file: "git/integrate.rs",
+        pattern: "\"update-ref\"",
+        count: 4,
+        callers: &[],
+        justification: "(1) a copy concluded by core: writes \
+            CHERRY_PICK_HEAD, the pseudo-ref naming the last commit copied, \
+            after `cherry-pick --no-commit` applied the copies, so the \
+            checkout stands stopped in the copy until core concludes it; no \
+            branch or HEAD moves. (2) resume of a copy whose result is the \
+            start's own tree: deletes that pseudo-ref after `cherry-pick \
+            --quit`, ending the stop with nothing to commit; no branch or \
+            HEAD moves. (3) and (4) the conclusion core composes: moves the \
+            branch (or a detached HEAD, with --no-deref) from the start the \
+            integration recorded to the commit just written on it, by \
+            compare-and-swap, so a tip moved meanwhile fails it.",
+    },
+    Allowed {
+        file: "git/restore.rs",
+        pattern: "\"--hard\"",
+        count: 1,
+        callers: &[],
+        justification: "the cancel line's clearing: `reset --hard HEAD` \
+            where the VCS would refuse its cancel, only after keep_whole \
+            kept the checkout's whole state (HEAD, next-commit record and \
+            files, the paths it clears forced in) as a backup.",
+    },
+    Allowed {
+        file: "git/restore.rs",
+        pattern: "remove_dir_all",
+        count: 1,
+        callers: &[],
+        justification: "clear: removes each untracked path in the way of \
+            the cancel line's cancel or the reset line's two-way move, after \
+            keep_whole kept the whole state with those paths forced in, \
+            ignored ones included.",
+    },
+    Allowed {
+        file: "git/restore.rs",
+        pattern: "remove_file",
+        count: 1,
+        callers: &[],
+        justification: "clear: the same removal as its remove_dir_all, for \
+            a path in the way that is a file.",
+    },
+    Allowed {
+        file: "git/restore.rs",
+        pattern: "\"checkout\"",
+        count: 1,
+        callers: &[],
+        justification: "the reset line's W1: `checkout -q HEAD -- <paths>` \
+            puts back the edited paths, only after the head was read at the \
+            tip the plan saw and the whole state was kept as a backup \
+            before the marker, so the two-way move that follows meets no \
+            edit.",
+    },
+    Allowed {
+        file: "git/restore.rs",
+        pattern: "\"read-tree\", \"-m\"",
+        count: 1,
+        callers: &[],
+        justification: "the reset line's W1: the checking two-way merge \
+            `read-tree -m -u <from> <savepoint>` under the hold and marker; \
+            git refuses, writing nothing, where a file differs from its \
+            entry on a path the move changes or an untracked file is in \
+            the way; no --reset.",
+    },
+    Allowed {
+        file: "git/restore.rs",
+        pattern: "\"update-ref\"",
+        count: 2,
+        callers: &[],
+        justification: "head_back, W2: moves the branch HEAD names (or a \
+            detached HEAD, with --no-deref) from the tip the restore found \
+            to the savepoint, by compare-and-swap, after keep_in_slot kept \
+            the tip it leaves where nothing else reaches it.",
+    },
+    Allowed {
         file: "clone.rs",
         pattern: "remove_dir_all",
         count: 1,
@@ -569,22 +646,30 @@ const ALLOWLIST: &[Allowed] = &[
     Allowed {
         file: "git/bring.rs",
         pattern: "\"read-tree\", \"-m\"",
-        count: 1,
+        count: 2,
         callers: &[],
-        justification: "set_aside_steps' move: the checking two-way merge \
+        justification: "(1) set_aside_steps' move: the checking two-way merge \
             `read-tree -m -u <files_at> <tip>` on the checkout's own index, \
             under the checkout's hold and marker, after the set-aside paths \
             were kept in a whole-state backup and taken out. git refuses, \
             writing nothing, where any file differs from its entry on a path \
             the move changes, so an edit made after the backup is never \
-            overwritten; no --reset.",
+            overwritten; no --reset. (2) rewritten_step: the same checking \
+            two-way merge from the tip to the rewrite of it the op-keyed \
+            record names, under the hold and marker, planned only where no \
+            edit stands on a path the move writes; git's own check refuses \
+            an edit made since.",
     },
     Allowed {
         file: "git/bring.rs",
         pattern: "\"update-ref\"",
-        count: 7,
+        count: 8,
         callers: &[],
-        justification: "(1) append_standing and (2) take_files_as_edits: a \
+        justification: "(8) rewritten_step: moves the branch from the tip \
+            to the rewrite of it the op-keyed record names, by \
+            compare-and-swap from the tip the plan read, after the files \
+            moved; a branch moved meanwhile fails it. \
+            (1) append_standing and (2) take_files_as_edits: a \
             HEAD reflog entry by a compare-and-swap whose old and new values \
             are both the tip, so it moves no ref and fails where HEAD names \
             anything else. (3) resolve_move's advance: moves the branch \

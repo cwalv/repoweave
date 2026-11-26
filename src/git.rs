@@ -43,8 +43,8 @@ mod merge;
 mod pick;
 mod records;
 mod replay;
-mod restore_backup;
 mod restore;
+mod restore_backup;
 #[cfg(test)]
 mod restore_plan_tests;
 mod rwv_ref;

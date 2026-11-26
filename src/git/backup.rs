@@ -332,30 +332,6 @@ impl GitVcs {
         )
         .map(|_| ())
     }
-
-    pub(super) fn snapshot_working_tree(
-        repo: &Path,
-    ) -> Result<Option<ResolvedRevisionId>, VcsError> {
-        Self::snapshot_working_tree_forcing(repo, &[])
-    }
-
-    /// [`Self::snapshot_working_tree`], the ignored paths `forced` names
-    /// included: the whole state, kept as `whole_state` keeps one, `None`
-    /// where nothing differs from HEAD.
-    pub(super) fn snapshot_working_tree_forcing(
-        repo: &Path,
-        forced: &[String],
-    ) -> Result<Option<ResolvedRevisionId>, VcsError> {
-        let head = Self::ref_tip(repo, "HEAD")?.map(|h| h.id().clone());
-        let now = super::whole_state::snapshot(repo, forced)?;
-        let kept = super::whole_state::commit(
-            repo,
-            head.as_ref(),
-            &now,
-            super::whole_state::Beside::Nothing,
-        )?;
-        Ok((!kept.clean).then(|| ResolvedRevisionId::from(kept.commit)))
-    }
 }
 
 #[cfg(test)]
@@ -420,10 +396,17 @@ mod tests {
         git(p, &["add", "f"]);
         crate::git::scratch::edit_within_the_second_its_entry_was_recorded(p, "f");
 
-        let snapshot = GitVcs::snapshot_working_tree(p).unwrap().unwrap();
+        let now = super::super::whole_state::snapshot(p, &[]).unwrap();
+        let kept = super::super::whole_state::commit(
+            p,
+            None,
+            &now,
+            super::super::whole_state::Beside::Nothing,
+        )
+        .unwrap();
 
         assert_eq!(
-            git(p, &["rev-parse", &format!("{}:f", snapshot.id().as_str())]),
+            git(p, &["rev-parse", &format!("{}:f", kept.commit.as_str())]),
             git(p, &["hash-object", "f"])
         );
     }

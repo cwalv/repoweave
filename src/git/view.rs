@@ -391,6 +391,7 @@ fn recorded_stop(at: &Layout, on: &On) -> Result<Option<Stopped>, VcsError> {
         }),
         hold: Some(stop.hold()),
         cut_short: false,
+        at: None,
     }))
 }
 

@@ -1128,7 +1128,12 @@ fn named_by_intent(intent: &Intent) -> Vec<&str> {
         | Intent::Advance { .. }
         | Intent::Switch { .. }
         | Intent::Detach { .. }
-        | Intent::Commit { .. } => Vec::new(),
+        | Intent::Commit { .. }
+        | Intent::Replay { .. }
+        | Intent::Merge { .. }
+        | Intent::Copy { .. }
+        | Intent::Resume { .. }
+        | Intent::Restore { .. } => Vec::new(),
     }
 }
 
