@@ -284,6 +284,36 @@ fn adopt_from_a_workweave_subdirectory_names_the_primarys_clone_at_that_member_p
     );
 }
 
+/// Adopting a bare repository outside the weave, which an operator means as a
+/// local remote, is refused naming the URL route, and that route runs: the
+/// repository becomes a member's remote.
+#[test]
+fn the_url_route_named_for_a_repository_outside_the_weave_adds_it() {
+    let tmp = common::tempdir().unwrap();
+    let w = adopt_weave(tmp.path());
+    clone_at(tmp.path(), "stray", &tmp.path().join("outside/stray"));
+
+    let out = common::rwv()
+        .args(["member", "add", "--adopt", "../remotes/stray.git"])
+        .current_dir(&w.primary)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_routes_to(&stderr, "adopt-path-outside-weave");
+    let printed = stderr
+        .split("`rwv member add ")
+        .nth(1)
+        .and_then(|rest| rest.split('`').next())
+        .unwrap_or_else(|| panic!("no URL route in: {stderr}"));
+
+    common::rwv()
+        .args(["member", "add", printed])
+        .current_dir(&w.primary)
+        .assert()
+        .success();
+    assert_eq!(manifest_keys(&w.primary.join("projects/test-project")).len(), 1);
+}
+
 #[test]
 fn adopt_of_a_location_under_neither_weave_root_refuses_naming_both() {
     let tmp = common::tempdir().unwrap();
@@ -298,6 +328,15 @@ fn adopt_of_a_location_under_neither_weave_root_refuses_naming_both() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success());
     assert_routes_to(&stderr, "adopt-path-outside-weave");
+    let url = repoweave::path_spelling::mint_file_url(
+        &repoweave::path_spelling::resolve(&tmp.path().join("outside/stray"))
+            .unwrap()
+            .to_string_lossy(),
+    );
+    assert!(
+        stderr.contains(&format!("rwv member add {url}")),
+        "the refusal names the URL route for a repository outside the weave: {stderr}"
+    );
     common::assert_names_operator_path(
         &stderr,
         repoweave::path_spelling::resolve(&w.primary).unwrap(),
@@ -372,6 +411,19 @@ fn adopt_of_a_workweave_clone_that_is_not_the_primarys_refuses_naming_both() {
         manifest_keys(&w.workweave.join("projects/test-project")),
         vec!["github/o/dup".to_owned()]
     );
+    assert!(stderr.contains("then run `rwv doctor --fix`"), "{stderr}");
+    let report = common::rwv()
+        .arg("doctor")
+        .current_dir(&w.workweave)
+        .output()
+        .unwrap();
+    let report = String::from_utf8_lossy(&report.stdout);
+    for line in report.lines().filter(|l| l.contains("clone-topology")) {
+        assert!(
+            line.contains("rwv doctor --fix"),
+            "every clone-topology line the adopt leaves names the repair that clears it: {line}"
+        );
+    }
     let fixed = common::rwv()
         .args(["doctor", "--fix"])
         .current_dir(&w.workweave)

@@ -928,8 +928,10 @@ fn adopt_placement(
             RefusalKind::AdoptPathOutsideWeave,
             "rwv member add --adopt: '{}' is not under {roots}. A relative path is read from the \
              directory rwv runs in (or -C/-w), and a symlink in it is followed; name the clone \
-             by a path inside the weave.",
-            named.as_path().display()
+             by a path inside the weave. To make the repository there a member's remote \
+             instead, drop --adopt and give its URL: `rwv member add {}`.",
+            named.as_path().display(),
+            crate::path_spelling::mint_file_url(&named.as_path().to_string_lossy())
         );
     };
     let repo_path = match spelled {
@@ -952,7 +954,8 @@ fn adopt_placement(
                 RefusalKind::ForeignCloneInWorkweave,
                 "rwv member add --adopt: '{}' is a clone of its own, not a linked checkout of the primary's \
                  clone at '{}'. --adopt registers the clone under the primary weave root; move \
-                 '{}' there, or name '{}' directly.",
+                 '{}' there, or name '{}' directly, then run `rwv doctor --fix`, which replaces \
+                 this workweave's clone with a linked checkout of it.",
                 checkout.display(),
                 canonical.display(),
                 checkout.display(),

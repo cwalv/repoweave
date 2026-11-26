@@ -8843,8 +8843,10 @@ impl CheckViolation {
                     } => format!(
                         "clone-topology: weave-path clone of `{repo}` at {} is disconnected \
                              — workweave checkouts of this repo use a different canonical store \
-                             ({}); the weave clone publishes an unread object DAG \
-                             (report-only; repair requires object-store re-parenting)",
+                             ({}); the weave clone publishes an unread object DAG. Where that \
+                             store is a workweave's own clone, `rwv doctor --fix` replaces it with \
+                             a linked checkout of the weave clone, which clears this; otherwise \
+                             repair requires object-store re-parenting",
                         weave_store_path.display(),
                         other_store_path.display(),
                     ),
