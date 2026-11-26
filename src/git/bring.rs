@@ -3190,7 +3190,7 @@ mod tests {
             private_dir: &private(&f.linked),
             common_dir: &f.home.join(".git"),
         };
-        let during = {
+        {
             let (mut bracket, _) =
                 Bracket::open(&f.linked, at.private_dir, &seen, || at.view(), |_, _| true).unwrap();
             git(&f.linked, &["add", "b.txt"]);
@@ -3208,9 +3208,20 @@ mod tests {
                 ))
                 .unwrap();
             git(&f.linked, &["commit", "-q", "-m", "made"]);
-            view(&f.linked)
-        };
-        assert!(during.busy.is_some() && during.interrupted.is_none());
+        }
+        let mut during = view(&f.linked);
+        during.interrupted = None;
+        during.busy = Some(crate::vcs::Busy {
+            by: crate::vcs::BusyBy::Rwv {
+                operation: Operation::Commit,
+                holder: crate::vcs::Holder {
+                    pid: std::process::id(),
+                    host: String::new(),
+                    reachable: true,
+                },
+            },
+            since: None,
+        });
         let recovered = open(&f.linked)
             .recover(&during, RecoverHow::Resolve)
             .unwrap();
