@@ -478,7 +478,7 @@ fn generator_produces_no_drift_against_committed_artifacts() {
 /// Verify that the `{{MSG:auto_relock}}` splice mechanism works end-to-end:
 ///
 /// 1. The assembled `land.md` must contain the exact string that
-///    `repoweave::sync::auto_relock_commit_message` emits (with the `<source>`
+///    `repoweave::sync::auto_relock_commit_message` emits (with the `<feature>`
 ///    sentinel the generator uses).  This proves the doc and the code share one
 ///    origin and will never silently diverge again.
 ///
@@ -494,9 +494,9 @@ fn msg_auto_relock_splice_resolves_and_matches_code() {
         "docs/reference/explain/land.md must exist (run cargo run --example generate-explain)",
     );
 
-    // The sentinel form the generator uses: auto_relock_commit_message("<source>").
+    // The sentinel form the generator uses: auto_relock_commit_message("<feature>").
     let expected =
-        repoweave::sync::auto_relock_commit_message(repoweave::op_state::OpVerb::Land, "<source>");
+        repoweave::sync::auto_relock_commit_message(repoweave::op_state::OpVerb::Land, "<feature>");
     assert!(
         content.contains(&expected),
         "land.md does not contain the auto-relock commit message '{expected}'; \
