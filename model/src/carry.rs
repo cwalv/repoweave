@@ -30,6 +30,9 @@ pub struct Mutants {
     pub restore_index_unchecked: bool,
     pub c5_unchecked: bool,
     pub head_lock_unadvised: bool,
+    /// C1 writes a new K even where the state it keeps matches a K a
+    /// killed run of the carry wrote.
+    pub k_always_new: bool,
 }
 
 /// What the branch's move does to path 1: path 0 is always edited by it.
@@ -273,6 +276,11 @@ pub struct S {
     edits_left: u8,
     seat_left: u8,
     resets_left: u8,
+    /// Each K the store holds, by a fingerprint of what it keeps: its
+    /// commits are dated by the tip, so the same state makes the same K.
+    k_written: BTreeSet<u64>,
+    /// C1 wrote a K the store already held.
+    k_twice: bool,
 }
 
 /// A file standing where the index has no entry: untracked, so not in
@@ -839,15 +847,23 @@ fn step(s: &mut S, cfg: &Cfg) -> String {
         Pc::C1 => {
             s.carries += 1;
             s.rwv_wrote = 0;
-            s.backups.push(Backup {
+            let b = Backup {
                 f: s.f.clone(),
                 ix: s.ix.clone(),
                 plan: pr.plan.clone(),
-            });
+            };
+            let held = !s.k_written.insert(crate::explore::fingerprint(&b));
+            let reused = held && !cfg.mutants.k_always_new;
+            s.k_twice |= held && !reused;
+            s.backups.push(b);
             let k = (s.backups.len() - 1) as u8;
             proc(s).k = Some(k);
             goto(s, Pc::C2);
-            format!("backup K#{k}")
+            if reused {
+                format!("backup K#{k}: the K a killed run kept of this state, reused")
+            } else {
+                format!("backup K#{k}")
+            }
         }
         Pc::C2 => {
             s.marker = Some(Marker {
@@ -1703,6 +1719,8 @@ impl Model for CarryModel {
                     edits_left: self.cfg.edits,
                     seat_left: self.cfg.seat,
                     resets_left: self.cfg.resets,
+                    k_written: BTreeSet::new(),
+                    k_twice: false,
                 };
                 out.push((s, format!("{n0} / {n1}")));
             }
@@ -1716,6 +1734,13 @@ impl Model for CarryModel {
 
     fn check(&self, t: &S, label: &str) -> Vec<Violation> {
         let mut v = Vec::new();
+        if t.k_twice {
+            v.push(Violation {
+                kind: "DUPLICATE-K",
+                key: "C1 wrote a second K of a state a K already keeps".into(),
+                recovery: None,
+            });
+        }
         let lost = loss(t);
         if !lost.is_empty() {
             v.push(Violation {
