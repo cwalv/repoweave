@@ -79,9 +79,10 @@ A violation prints the shortest trace from an initial state, and for
   its steps, inside its file write (a create's files part written, a
   removal's part deleted), or as rwv alone with its git running on.
   `--continue` finishes the operation's own interrupted writes; `rwv abort`
-  leaves its own interrupted removal as it stood, then puts back every
-  checkout it wrote: one it made is removed, one it removed (in full or
-  part) is made again. Abort undoes only where the operation marked a
+  finishes them too, keeping first what was written there since, then puts
+  back every checkout it wrote at its pre-op state: one it made is removed,
+  one it removed (in full or part, or written to since) is kept and made
+  again, as `git rebase --abort` resets what was done at its stop. Abort undoes only where the operation marked a
   write, not every write it journaled. A write another call left (another
   operation's key, or none) refuses `Interrupted` until `rwv doctor --fix`
   finishes it; a live git refuses `Busy`. A retire keeps the workweave when

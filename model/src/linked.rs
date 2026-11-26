@@ -67,8 +67,10 @@ pub enum Left {
 pub struct Mutants {
     /// `--continue` and abort also finish a marker no key names.
     pub unkeyed_recovered: bool,
-    /// Abort finishes its own interrupted removal instead of leaving it.
-    pub abort_resolves: bool,
+    /// Abort leaves its own interrupted removal as it stood, edits made
+    /// there since the kill in place, instead of finishing it and making
+    /// the checkout again.
+    pub abort_abandons: bool,
     /// A retire deletes the workweave though a removal failed.
     pub delete_despite_failure: bool,
     /// Abort ends the operation without taking up its own markers.
@@ -144,6 +146,11 @@ struct Slot {
 impl Slot {
     fn whole(&self) -> bool {
         self.reg && matches!(self.file, Some(F::Tgt | F::T(_)))
+    }
+
+    /// At the branch's content: what an abort makes again.
+    fn pristine(&self) -> bool {
+        self.reg && self.file == Some(F::Tgt)
     }
 }
 
@@ -449,7 +456,7 @@ fn call_step(cfg: &Cfg, s: &mut S, i: u8, act: Act, pc: CallPc) -> String {
             if late(cfg, act) && s.record.is_none() {
                 proc(s).pc = Pc::Late(i + 1);
             } else if s.record == Some(Record::Aborting) {
-                proc(s).pc = Pc::Undo(i + 1);
+                proc(s).pc = Pc::Undo(i);
             } else {
                 after_slot(cfg, s, i);
             }
@@ -488,7 +495,7 @@ fn finish_own(cfg: &Cfg, s: &mut S, i: u8) -> String {
     if !m.ours {
         s.wrong = Some("the operation finished a write another call began");
     }
-    let l = if aborting && m.act == Act::Remove && !cfg.mutants.abort_resolves {
+    let l = if aborting && m.act == Act::Remove && cfg.mutants.abort_abandons {
         s.slots[ri].marker = None;
         if s.slots[ri].file.is_none() {
             s.slots[ri].reg = true;
@@ -500,9 +507,6 @@ fn finish_own(cfg: &Cfg, s: &mut S, i: u8) -> String {
             format!("slot {ri}: abort leaves its own removal as it stood")
         }
     } else {
-        if aborting && m.act == Act::Remove && s.slots[ri].file.is_some() {
-            s.wrong = Some("abort removed files its interrupted removal had not");
-        }
         resolve(s, ri);
         format!(
             "slot {ri}: the operation's own interrupted {:?} finished",
@@ -575,15 +579,25 @@ fn step(cfg: &Cfg, s: &mut S) -> String {
                 format!("slot {ri}: the checkout the operation made is removed")
             } else if cfg.plan.act(ri) == Act::Remove
                 && (s.slots[ri].touched || cfg.mutants.undo_by_journal && s.slots[ri].journaled)
-                && !s.slots[ri].whole()
+                && !s.slots[ri].pristine()
+                && !(cfg.mutants.abort_abandons && s.slots[ri].whole())
                 && s.slots[ri].marker.is_none()
                 && !cfg.mutants.abort_leaves_removed
             {
-                proc(s).pc = Pc::Call(i, Act::Create, CallPc::Hold);
-                format!("slot {ri}: the checkout the operation removed is made again")
+                if s.slots[ri].file.is_some() && !cfg.mutants.abort_abandons {
+                    proc(s).pc = Pc::Call(i, Act::Remove, CallPc::Hold);
+                    format!("slot {ri}: what stands in the checkout the operation removed is kept and taken out")
+                } else {
+                    proc(s).pc = Pc::Call(i, Act::Create, CallPc::Hold);
+                    format!("slot {ri}: the checkout the operation removed is made again")
+                }
             } else {
+                if s.slots[ri].touched && s.slots[ri].pristine() != cfg.existed(ri) {
+                    s.wrong =
+                        Some("abort left a checkout the operation touched off its pre-op state");
+                }
                 proc(s).pc = Pc::Undo(i + 1);
-                format!("slot {ri}: nothing to undo")
+                format!("slot {ri}: put back")
             }
         }
         Pc::DeleteWorkweave => {
@@ -600,12 +614,6 @@ fn step(cfg: &Cfg, s: &mut S) -> String {
             }
         }
         Pc::Drop => {
-            if s.record == Some(Record::Aborting)
-                && (0..SLOTS).any(|i| s.slots[i].touched && s.slots[i].whole() != cfg.existed(i))
-            {
-                s.wrong =
-                    Some("abort ended with a checkout the operation touched off its pre-op state");
-            }
             for slot in s.slots.iter_mut() {
                 slot.journaled = false;
                 slot.touched = false;

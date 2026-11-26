@@ -21,7 +21,7 @@ const USAGE: &str = "usage:
                   [--mut-no-group-rule] [--mut-recover-ignores-moved] [COMMON]
                   OPERATION: bring-up | advance | switch | detach | set-aside | commit
   rwv-model linked PLAN [--left nothing|other-op|unkeyed] [--concurrent] [--edits N] [--kills N]
-                  [--mut-unkeyed-recovered] [--mut-abort-resolves] [--mut-delete-despite-failure]
+                  [--mut-unkeyed-recovered] [--mut-abort-abandons] [--mut-delete-despite-failure]
                   [--mut-abort-skips-own] [--mut-create-after-drop] [--mut-abort-leaves-removed]
                   [--mut-no-group-rule] [--mut-undo-by-journal] [COMMON]
                   PLAN: align | prune | mixed | retire
@@ -167,7 +167,7 @@ fn linked_cfg(a: &Args) -> Result<linked::Cfg, String> {
         kills: small("--kills", 1)?,
         mutants: linked::Mutants {
             unkeyed_recovered: a.has("--mut-unkeyed-recovered"),
-            abort_resolves: a.has("--mut-abort-resolves"),
+            abort_abandons: a.has("--mut-abort-abandons"),
             delete_despite_failure: a.has("--mut-delete-despite-failure"),
             abort_skips_own: a.has("--mut-abort-skips-own"),
             create_after_drop: a.has("--mut-create-after-drop"),
@@ -418,7 +418,7 @@ const RELEASE: &[&str] = &[
     "linked retire --left nothing --edits 15 --kills 15 --concurrent",
     "linked retire --left other-op --edits 15 --kills 15 --concurrent",
     "linked prune --left unkeyed --kills 0 --edits 0 --mut-unkeyed-recovered --expect WRONG-WRITE",
-    "linked prune --kills 1 --edits 0 --mut-abort-resolves --expect WRONG-WRITE",
+    "linked prune --kills 1 --edits 1 --mut-abort-abandons --expect WRONG-WRITE",
     "linked retire --left other-op --kills 0 --edits 1 --concurrent --mut-delete-despite-failure --expect LOSS",
     "linked prune --kills 1 --edits 0 --mut-abort-skips-own --expect STALE-MARKER",
     "linked align --kills 1 --edits 0 --mut-create-after-drop --expect STALE-MARKER",
