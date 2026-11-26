@@ -5363,58 +5363,86 @@ pub fn pull_project_merge_resolves_derived_to_the_upstream() -> Scenario {
     )
 }
 
-pub fn merge_upstream_as_refs() -> Scenario {
-    scenario(
-        "update --remote --merge-upstream: a branch checked out nowhere merges as refs",
-        vec![
-            Step::commit(&a(), Repo::Lib, "lib-local"),
-            Step::git(&a(), Repo::Lib, &["switch", "-q", "-c", "side"]),
-            Step::forge(Forge::Commit {
-                repo: Repo::Lib,
-                branch: "main",
-                mark: "lib-remote",
-            }),
-            Step::rwv(&a(), &["update", "--remote", "--repo", "local/remotes/lib"])
-                .expect(Exit::refuses(Repo::Lib, State::PushBranchDiverged))
-                .claim(Claim::OutputContains("--merge-upstream")),
-            Step::rwv(
-                &a(),
-                &[
-                    "update",
-                    "--remote",
-                    "--merge-upstream",
-                    "--repo",
-                    "local/remotes/lib",
-                ],
-            )
+/// What `update --remote` does with `lib`'s `main`, checked out nowhere.
+#[derive(Debug, Clone, Copy)]
+pub enum TakeIn {
+    /// `--merge-upstream` merges it with its diverged upstream.
+    Merge,
+    /// `--reset-to-upstream` moves it to its diverged upstream.
+    Reset,
+    /// Nothing: it is already ahead of its upstream.
+    AlreadyAhead,
+}
+
+/// `lib`'s `main` is checked out nowhere while its checkout is on `side`:
+/// the pin would move to `main` and leave the checkout behind it, so
+/// `update --remote` refuses before anything moves, naming `rwv update`;
+/// once that returns the checkout to `main`, the verb runs there and the
+/// weave is doctor-clean.
+pub fn update_remote_refuses_a_checkout_on_another_branch(take_in: TakeIn) -> Scenario {
+    let mut steps = vec![Step::commit(&a(), Repo::Lib, "lib-local")];
+    if !matches!(take_in, TakeIn::AlreadyAhead) {
+        steps.push(Step::forge(Forge::Commit {
+            repo: Repo::Lib,
+            branch: "main",
+            mark: "lib-remote",
+        }));
+    }
+    steps.push(Step::git(&a(), Repo::Lib, &["switch", "-q", "-c", "side"]));
+    let verb: &'static [&'static str] = match take_in {
+        TakeIn::Merge => &[
+            "update",
+            "--remote",
+            "--merge-upstream",
+            "--repo",
+            "local/remotes/lib",
+        ],
+        TakeIn::Reset => &[
+            "update",
+            "--remote",
+            "--reset-to-upstream",
+            "local/remotes/lib",
+        ],
+        TakeIn::AlreadyAhead => &["update", "--remote", "--repo", "local/remotes/lib"],
+    };
+    let mut rerun = Step::rwv(&a(), verb)
+        .expect(Exit::Succeeds)
+        .may_rewrite(&[Repo::Lib])
+        .may_rewind(&[Repo::Lib])
+        .claim(Claim::OnBranch {
+            at: a(),
+            repo: Repo::Lib,
+            branch: "main",
+        });
+    if !matches!(take_in, TakeIn::AlreadyAhead) {
+        rerun = rerun.claim(Claim::Contains {
+            at: a(),
+            repo: Repo::Lib,
+            rev: "HEAD",
+            mark: "lib-remote",
+        });
+    }
+    steps.extend([
+        Step::rwv(&a(), verb)
+            .expect(Exit::refuses(Repo::Lib, State::AlignmentOnBranch))
+            .claim(Claim::OutputContains("rwv update\n"))
+            .claim(Claim::LocalStateUnchanged(a())),
+        Step::rwv(&a(), &["update"])
             .expect(Exit::Succeeds)
             .claim(Claim::OnBranch {
                 at: a(),
                 repo: Repo::Lib,
-                branch: "side",
-            })
-            .claim(Claim::Contains {
-                at: a(),
-                repo: Repo::Lib,
-                rev: "main",
-                mark: "lib-remote",
-            })
-            .claim(Claim::Contains {
-                at: a(),
-                repo: Repo::Lib,
-                rev: "main",
-                mark: "lib-local",
+                branch: "main",
             }),
-            Step::git(&a(), Repo::Lib, &["rev-parse", "--verify", "-q", "main^2"])
-                .expect(Exit::Succeeds),
-            Step::git(&a(), Repo::Lib, &["diff", "--quiet", "HEAD"]).expect(Exit::Succeeds),
-            Step::git(
-                &a(),
-                Repo::Lib,
-                &["ls-files", "--error-unmatch", "lib-remote.txt"],
-            )
-            .expect(Exit::Code(1)),
-        ],
+        rerun,
+        Step::rwv(&a(), &["doctor", "--all"])
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputLacks("[error"))
+            .claim(Claim::OutputLacks("[warning")),
+    ]);
+    scenario(
+        "update --remote: a checkout on another branch than one checked out nowhere is refused",
+        steps,
     )
 }
 
@@ -5428,8 +5456,6 @@ pub enum LibCheckout {
     DetachedReset,
     /// Detached behind `main`, which already holds its upstream.
     DetachedBehind,
-    /// On a branch of its own; `--merge-upstream` merges `main` as refs.
-    OnSide,
 }
 
 /// `update --remote` with `lib`'s `main` checked out nowhere records `main`'s
@@ -5460,9 +5486,7 @@ pub fn update_remote_as_refs_leaves_pin_checkout_and_branch_agreeing(
             "local/remotes/lib",
         ],
         LibCheckout::DetachedBehind => &["update", "--remote"],
-        LibCheckout::DetachedMerged | LibCheckout::OnSide => {
-            &["update", "--remote", "--merge-upstream"]
-        }
+        LibCheckout::DetachedMerged => &["update", "--remote", "--merge-upstream"],
     };
     steps.push(match checkout {
         LibCheckout::DetachedMerged | LibCheckout::DetachedReset => {
@@ -5471,7 +5495,6 @@ pub fn update_remote_as_refs_leaves_pin_checkout_and_branch_agreeing(
         LibCheckout::DetachedBehind => {
             Step::git(&a(), Repo::Lib, &["switch", "-q", "--detach", "HEAD~1"])
         }
-        LibCheckout::OnSide => Step::git(&a(), Repo::Lib, &["switch", "-q", "-c", "side"]),
     });
     steps.push(
         Step::rwv(&a(), verb)
@@ -5479,33 +5502,24 @@ pub fn update_remote_as_refs_leaves_pin_checkout_and_branch_agreeing(
             .may_rewrite(&[Repo::Lib])
             .may_rewind(&[Repo::Lib]),
     );
-    match checkout {
-        LibCheckout::OnSide => steps.extend([
-            Step::git(&a(), Repo::Lib, &["rev-parse", "--verify", "-q", "main^2"])
-                .expect(Exit::Succeeds),
-            Step::rwv(&a(), &["doctor", "--all"])
-                .expect(Exit::Findings)
-                .claim(Claim::OutputContains("[error: pin/behind]")),
-        ]),
-        _ => steps.extend([
-            Step::git(&a(), Repo::Lib, &["symbolic-ref", "-q", "HEAD"]).expect(Exit::Code(1)),
-            Step::git(
-                &a(),
-                Repo::Lib,
-                &["merge-base", "--is-ancestor", "main", "HEAD"],
-            )
-            .expect(Exit::Succeeds),
-            Step::git(
-                &a(),
-                Repo::Lib,
-                &["merge-base", "--is-ancestor", "HEAD", "main"],
-            )
-            .expect(Exit::Succeeds),
-            Step::rwv(&a(), &["doctor", "--all"])
-                .expect(Exit::Succeeds)
-                .claim(Claim::OutputLacks("[error")),
-        ]),
-    }
+    steps.extend([
+        Step::git(&a(), Repo::Lib, &["symbolic-ref", "-q", "HEAD"]).expect(Exit::Code(1)),
+        Step::git(
+            &a(),
+            Repo::Lib,
+            &["merge-base", "--is-ancestor", "main", "HEAD"],
+        )
+        .expect(Exit::Succeeds),
+        Step::git(
+            &a(),
+            Repo::Lib,
+            &["merge-base", "--is-ancestor", "HEAD", "main"],
+        )
+        .expect(Exit::Succeeds),
+        Step::rwv(&a(), &["doctor", "--all"])
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputLacks("[error")),
+    ]);
     steps.extend([
         Step::rwv(&a(), &["update"])
             .expect(Exit::Succeeds)

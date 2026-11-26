@@ -450,3 +450,81 @@ fn update_inside_a_workweave_falls_through_to_the_canonical_clone_when_the_membe
         "the run must not have materialized a slot as a side effect"
     );
 }
+
+// ============================================================================
+// A branch checked out nowhere, merged as refs before another member stops.
+// ============================================================================
+
+fn commit_file(repo: &Path, file: &str, text: &str) {
+    std::fs::write(repo.join(file), text).unwrap();
+    common::git_in(repo, &["add", "."]);
+    common::git_in(repo, &["commit", "-qm", file]);
+}
+
+fn push_from_a_clone_of(bare: &Path, file: &str, text: &str) {
+    let work = bare.with_extension("pushing");
+    common::git_in(
+        bare.parent().unwrap(),
+        &["clone", bare.to_str().unwrap(), work.to_str().unwrap()],
+    );
+    common::git_in(&work, &["config", "user.email", "test@test.com"]);
+    common::git_in(&work, &["config", "user.name", "Test"]);
+    commit_file(&work, file, text);
+    common::git_in(&work, &["push", "origin", "main"]);
+}
+
+/// `a-lib`'s `main`, checked out nowhere, merges as refs; `b-app` then stops
+/// on its conflict. The continue finds `main` already holding its upstream:
+/// it pins `main`'s tip and the detached checkout follows it.
+#[test]
+fn a_continue_pins_a_branch_merged_as_refs_before_the_stop_and_its_detached_checkout_follows() {
+    let lib = "github/acme/a-lib";
+    let app = "github/acme/b-app";
+    let ws = common::build_workspace("my-app", &[(lib, "owned"), (app, "owned")]);
+    let bare_of = |path: &str| {
+        ws.manifest_bares
+            .iter()
+            .find(|(p, _)| p == path)
+            .map(|(_, bare)| bare.clone())
+            .unwrap()
+    };
+    let lib_dir = ws.workspace.join(lib);
+    let app_dir = ws.workspace.join(app);
+
+    push_from_a_clone_of(&bare_of(lib), "lib-remote.txt", "remote");
+    commit_file(&lib_dir, "lib-local.txt", "local");
+    common::git_in(&lib_dir, &["switch", "-q", "--detach"]);
+    push_from_a_clone_of(&bare_of(app), "README", "beta");
+    commit_file(&app_dir, "README", "alpha");
+
+    rwv()
+        .args(["update", "--remote", "--merge-upstream"])
+        .current_dir(&ws.workspace)
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("rwv update --remote --continue"));
+    common::git_in(&lib_dir, &["rev-parse", "--verify", "-q", "main^2"]);
+
+    common::git_in(&app_dir, &["checkout", "--theirs", "README"]);
+    common::git_in(&app_dir, &["add", "README"]);
+    rwv()
+        .args(["update", "--remote", "--continue"])
+        .current_dir(&ws.workspace)
+        .assert()
+        .success();
+
+    let main = common::git_in(&lib_dir, &["rev-parse", "main"]);
+    common::assert_detached(&lib_dir);
+    assert_eq!(common::git_in(&lib_dir, &["rev-parse", "HEAD"]), main);
+    let lock: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            ws.workspace
+                .join("projects")
+                .join(&ws.project_name)
+                .join("rwv.lock"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(lock["repositories"][lib]["version"], main.as_str());
+}

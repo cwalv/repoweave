@@ -876,7 +876,8 @@ fn feature_upstream_tip(item: &WorkItem) -> anyhow::Result<Option<ResolvedRevisi
 
 /// Refuse, before any member moves, every member whose declared branch exists
 /// nowhere, every feature branch that takes in from a branch of another name,
-/// and every member whose re-pin does not descend from the commit the lock
+/// every member whose branch is checked out nowhere while its checkout is on
+/// another branch, which the pin would leave behind, and every member whose re-pin does not descend from the commit the lock
 /// pins for it: recording it would move the pin backward, and only a verb that
 /// names the member may do that. The re-pin is the branch's own tip where the
 /// branch already holds the upstream's or merges it, else the upstream's tip;
@@ -923,6 +924,21 @@ fn refuse_backwards(
                     continue;
                 }
                 _ => {}
+            }
+            if let (Some((Site::Refs(_), _)), Ok(HeadAttachment::Attached(_))) =
+                (site_of(item), crate::vcs::head_attachment(vcs, dir))
+            {
+                let member = crate::alignment::Member {
+                    path: &item.repo_path,
+                    entry: &item.entry,
+                    dir,
+                    vcs,
+                };
+                let plan = aligner.plan(&member, lock)?;
+                if let Some(off) = aligner.refusal(&member, &plan, &item.repo_path)? {
+                    report.add(off);
+                    continue;
+                }
             }
         }
         let Ok(Some(tip)) = tip else { continue };

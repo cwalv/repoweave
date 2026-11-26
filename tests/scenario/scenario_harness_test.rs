@@ -2347,7 +2347,9 @@ every_scenario!(
     pull_project_merge_resolves_derived_to_the_upstream,
     merge_conflict_aborts,
     resolve_app_conflict_and_continue,
-    merge_upstream_as_refs,
+    update_remote_refuses_a_checkout_on_another_branch(scenarios::TakeIn::Merge),
+    update_remote_refuses_a_checkout_on_another_branch(scenarios::TakeIn::Reset),
+    update_remote_refuses_a_checkout_on_another_branch(scenarios::TakeIn::AlreadyAhead),
     update_remote_as_refs_leaves_pin_checkout_and_branch_agreeing(
         scenarios::LibCheckout::DetachedMerged
     ),
@@ -2357,7 +2359,6 @@ every_scenario!(
     update_remote_as_refs_leaves_pin_checkout_and_branch_agreeing(
         scenarios::LibCheckout::DetachedBehind
     ),
-    update_remote_as_refs_leaves_pin_checkout_and_branch_agreeing(scenarios::LibCheckout::OnSide),
     reset_acts_only_on_the_named_repo,
     history_set_unset,
     history_disagreement,
@@ -2718,7 +2719,6 @@ fn update_remote_with_a_branch_checked_out_nowhere_leaves_pin_checkout_and_branc
         scenarios::LibCheckout::DetachedMerged,
         scenarios::LibCheckout::DetachedReset,
         scenarios::LibCheckout::DetachedBehind,
-        scenarios::LibCheckout::OnSide,
     ] {
         runner::run(
             scenarios::update_remote_as_refs_leaves_pin_checkout_and_branch_agreeing(checkout),
@@ -2728,8 +2728,15 @@ fn update_remote_with_a_branch_checked_out_nowhere_leaves_pin_checkout_and_branc
 }
 
 #[test]
-fn a_branch_checked_out_nowhere_merges_as_refs_and_touches_no_working_tree() {
-    runner::run(scenarios::merge_upstream_as_refs()).assert_fully_decided_green();
+fn update_remote_refuses_a_checkout_on_another_branch_than_one_checked_out_nowhere() {
+    for take_in in [
+        scenarios::TakeIn::Merge,
+        scenarios::TakeIn::Reset,
+        scenarios::TakeIn::AlreadyAhead,
+    ] {
+        runner::run(scenarios::update_remote_refuses_a_checkout_on_another_branch(take_in))
+            .assert_fully_decided_green();
+    }
 }
 
 #[test]

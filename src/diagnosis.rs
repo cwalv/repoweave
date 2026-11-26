@@ -1435,8 +1435,10 @@ impl State {
                 refused_by: "`rwv update` reports it for a checkout it did not move, one with \
                              uncommitted changes or an operation in progress; `rwv status` \
                              reports it; `rwv activate` refuses it for a member shared with \
-                             the project the weave root presents, and `rwv update` and `rwv \
-                             pull` for one of a project the weave root does not present",
+                             the project the weave root presents, `rwv update` and `rwv \
+                             pull` for one of a project the weave root does not present, and \
+                             `rwv update --remote` for one whose expected branch is checked out \
+                             nowhere, since the pin it records would leave the checkout behind",
                 offers: &[Form::C6],
                 verb_offers: &[(ACTIVATE, Form::C6Activate)],
             },
@@ -1448,8 +1450,8 @@ impl State {
                         holds the commits listed that no other branch, remote-tracking branch \
                         or backup reaches",
                 refused_by: "`rwv update` reports it and leaves the checkout; `rwv status` \
-                             reports it; `rwv activate`, `rwv update` and `rwv pull` refuse it \
-                             as `on branch` is refused",
+                             reports it; `rwv activate`, `rwv update`, `rwv update --remote` \
+                             and `rwv pull` refuse it as `on branch` is refused",
                 offers: &[Form::C15OntoCheckedOut, Form::C14Keep],
                 verb_offers: &[],
             },
