@@ -28,6 +28,7 @@ Task-shaped recipes. Each page leads with the command; the conceptual model is i
 - [Review a PR with a workweave](./review-pr-with-workweave.md) — detached PR checkout, build, review fixes, and cleanup
 - [Hand a task to an agent](./hand-task-to-agent.md) — `rwv setup claude`, `rwv prime`, and parallel workweave isolation
 - [Cache builds across workweaves](./cache-builds-across-workweaves.md) — reflink/hardlink sharing, `sccache`, `pnpm` store, and `uv` cache
+- [Build non-Bazel repos with Bazel as one monorepo](./build-non-bazel-repos-with-bazel.md) — overlay modules, a committed `_` link, a surfaced `MODULE.bazel`, plain `bazel` by module pattern
 
 ## Recovery
 

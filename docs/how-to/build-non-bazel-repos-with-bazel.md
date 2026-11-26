@@ -1,0 +1,99 @@
+# Build non-Bazel repos with Bazel as one monorepo
+
+Build member repos that carry no Bazel files from the weave root, with one `bazel` invocation, as if they were a monorepo, without modifying them. For each member you write a small overlay module in the project repo; a committed symlink inside it reads the member's files, and every workweave reaches its own member through the same link text. rwv has no Bazel integration; the recipe uses `static-files` and what git and Bazel do by themselves.
+
+Requires Bazel 8.0.0 or newer (see [Limits](#limits)). The example project is `edge`, with `github/madler/zlib` as a member.
+
+```bash
+rwv member add github/madler/zlib
+mkdir -p projects/edge/overlays/zlib
+# write the three files below, then:
+ln -s ../../../../github/madler/zlib projects/edge/overlays/zlib/_
+git -C projects/edge add overlays MODULE.bazel .bazelrc
+git -C projects/edge commit -m "Bazel overlays"
+rwv integration set-enabled static-files true
+rwv integration set static-files files '["MODULE.bazel", ".bazelrc"]'
+bazel build @zlib//...
+```
+
+The files, all in the project repo:
+
+```python
+# projects/edge/overlays/zlib/MODULE.bazel
+module(name = "zlib", version = "1.3.1", bazel_compatibility = [">=8.0.0"])
+bazel_dep(name = "rules_cc", version = "0.2.20")
+```
+
+```python
+# projects/edge/overlays/zlib/BUILD.bazel
+load("@rules_cc//cc:defs.bzl", "cc_library")
+
+cc_library(
+    name = "zlib",
+    srcs = glob(["_/*.c", "_/*.h"], exclude = ["_/zlib.h", "_/zconf.h"]),
+    hdrs = ["_/zlib.h", "_/zconf.h"],
+    includes = ["_"],
+    local_defines = ["HAVE_UNISTD_H"],
+    visibility = ["//visibility:public"],
+)
+```
+
+```python
+# projects/edge/MODULE.bazel
+module(name = "edge", version = "0.0.0")
+
+bazel_dep(name = "zlib", version = "1.3.1")
+local_path_override(module_name = "zlib", path = "projects/edge/overlays/zlib")
+```
+
+```
+# projects/edge/.bazelrc
+common --symlink_prefix=.bazel-
+```
+
+`MODULE.bazel` and `.bazelrc` must exist in `projects/edge/` before `static-files` lists them. Once listed, the weave root holds `MODULE.bazel -> projects/edge/MODULE.bazel` and `.bazelrc -> projects/edge/.bazelrc`, and every new workweave gets both. Add one overlay directory, one `bazel_dep` and `local_path_override` pair, and one link per further member.
+
+## How it fits together
+
+- **The overlay** is a Bazel module that lives in the project repo, not in the member. Its `MODULE.bazel` names it and states `bazel_compatibility = [">=8.0.0"]`, so an older Bazel stops with a message naming the module.
+- **The link `_`** points from the overlay directory to the member, relative: `../../../../github/<owner>/<repo>` from `projects/<project>/overlays/<name>/`. It is committed, so the link text is identical in the primary, in every workweave and in a fresh `rwv clone`, and each checkout's link reaches that checkout's own member. Your edits in a workweave's member are what that workweave's build sees; the primary's build sees only the primary's.
+- **BUILD files read member files as `_/<path>`** and only from the overlay's root package, so a member's relative includes (`#include "../include/x.h"`) resolve as they do in the member. Subpackages of the overlay take member files by label, through a `filegroup` the root package exposes. A header the build generates is a root `genrule` whose `outs` sit where the sources include it from (`outs = ["_/src/config.h"]`, with `includes = ["_/src"]`). Nothing is written in a member.
+- **The root `MODULE.bazel`** makes the project the root module and points each `bazel_dep` at its overlay with `local_path_override`.
+- **`.bazelrc`** moves Bazel's convenience links to dot names. With the defaults, Bazel's `bazel-<name>` link at the weave root points into its execroot, which holds a link back to the weave's `projects/`; `rwv doctor` follows it and reports `unknown-segment-clone` with exit status 1. Dot-named links are not scanned.
+
+For writing the BUILD files themselves, see the Bazel documentation on [BUILD files](https://bazel.build/concepts/build-files), [modules](https://bazel.build/external/module) and the [C++ rules](https://bazel.build/reference/be/c-cpp). rwv adds nothing there.
+
+## Build
+
+Run Bazel from the weave root, or from a workweave root, and name modules by pattern:
+
+```bash
+bazel build @zlib//...
+bazel run @zlib//:example   # once the overlay defines a cc_binary named example
+```
+
+Edits, new files, renames and deletions in a member are in the next build on a running server, with or without `--watchfs`. `rwv land --retire` removes a workweave without following the link into the member, and the Bazel server for the workweave can be stopped first with `bazel shutdown` from its root.
+
+`rwv status` and `rwv doctor` say nothing about the overlay links or the surfaced `MODULE.bazel`; they are ordinary tracked files and links.
+
+## MODULE.bazel.lock
+
+Bazel writes `MODULE.bazel.lock` as a real file at each weave root. It is not in the project repo, each workweave has its own, and `rwv land --retire` removes a workweave's with the rest of its untracked entries. To share one, commit it as `projects/<project>/MODULE.bazel.lock` and add `"MODULE.bazel.lock"` to the `static-files` list; Bazel then writes through the surfaced link. To keep none, add `common --lockfile_mode=off` to the `.bazelrc`.
+
+## Limits
+
+- **Bazel 8.0.0 or newer.** The version also makes an empty glob an error, so a member missing from disk or a dangling `_` fails loudly instead of building nothing. A member that is absent is also reported by `rwv doctor` as `dangling-reference`.
+- **Module patterns only.** `bazel build //...` from the weave root fails: the overlay BUILD files load as packages of the root module. Build `@<module>//...`.
+- **A file named `BUILD` or `BUILD.bazel` inside a member** makes that directory a package of the overlay module and silently removes it from the root package's globs. The library can build without those files, and the failure shows up later as a link error that does not name the file. The overlay cannot read that directory; the file has to be renamed upstream or in a fork. rwv does not report it.
+- **A `.bazelignore` over a path Bazel reads** (such as `github`) makes builds with `--watchfs` miss every change under it until `bazel shutdown`, with no message. Leave the member directories out of `.bazelignore`, or do not use `--watchfs`. rwv does not report it.
+- **A member whose path changes or that is removed** leaves a dangling link and a stale `local_path_override` in the project repo; update or remove the overlay, its link and its lines in the root `MODULE.bazel` and commit.
+- **Windows** needs `core.symlinks` and Developer Mode, as rwv's own surfacing does; without them git writes the link as a text file and the overlay reads nothing.
+- **Not covered:** a hermetic build of an edited member (the build is the checkout), and patching member files (commit the patch in a fork).
+
+## Related
+
+- [Add an integration](./add-an-integration.md#surface-static-files-at-the-weave-root) — enabling `static-files` and listing files
+- [Static files integration reference](../reference/integrations/static-files.md) — entry forms, diagnostics, deactivation
+- [Create a feature workweave](./create-feature-workweave.md) — one build per workweave
+- [Bring workweave work home](./bring-workweave-work-home.md) — `rwv land --retire`
+- [Doctor findings](../reference/doctor-findings.md#unknown-segment-clone) — the finding the `.bazelrc` line avoids
