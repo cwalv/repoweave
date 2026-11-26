@@ -309,3 +309,43 @@ fn the_retired_doctor_tokens_are_not_findings_and_name_no_entry_there() {
     assert!(!repoweave::check::KindFilter::valid_kinds().contains(&"stale-lock".to_owned()));
     assert!(repoweave::check::KindFilter::valid_kinds().contains(&"pin".to_owned()));
 }
+
+/// The project repo as a repo of its own, its `main` recorded as declared,
+/// checked out on `branch`, recorded as a feature onto `main` unless it is
+/// `main`.
+fn project_on(w: &Weave, branch: &str) {
+    git_in(&w.project, &["init", "-q", "-b", "main"]);
+    git_in(&w.project, &["add", "-A"]);
+    git_in(&w.project, &["commit", "-qm", "project"]);
+    common::record_trunk(&w.project);
+    if branch != "main" {
+        git_in(&w.project, &["switch", "-q", "-c", branch]);
+        common::record_feature(&w.project, branch, "main");
+    }
+}
+
+#[test]
+fn in_a_feature_whose_landing_records_the_pin_unpinned_is_a_warning_naming_land() {
+    let (w, first) = weave();
+    pin_at(&w, &first);
+    project_on(&w, "feat");
+    commit(&w.repo, "second");
+    let pin = pin_finding_exiting(&w, 0);
+    assert_eq!(pin["sub_kind"], "unpinned");
+    let text = String::from_utf8_lossy(&doctor(&w, &[]).stdout).into_owned();
+    assert!(text.contains("[warning: pin/unpinned]"), "{text}");
+    assert!(text.contains("`rwv land` records them"), "{text}");
+}
+
+#[test]
+fn on_a_declared_branch_unpinned_stays_an_error() {
+    let (w, first) = weave();
+    pin_at(&w, &first);
+    project_on(&w, "main");
+    commit(&w.repo, "second");
+    let pin = pin_finding_exiting(&w, 1);
+    assert_eq!(pin["sub_kind"], "unpinned");
+    let text = String::from_utf8_lossy(&doctor(&w, &[]).stdout).into_owned();
+    assert!(text.contains("[error: pin/unpinned]"), "{text}");
+    assert!(!text.contains("`rwv land`"), "{text}");
+}

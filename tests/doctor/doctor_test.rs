@@ -1201,6 +1201,7 @@ mod doctor_json {
                     None,
                 )),
                 listed: Vec::new(),
+                landing_records: false,
             },
             CheckViolation::MissingLockMergeDriver {
                 project: ProjectName::new("p").unwrap(),

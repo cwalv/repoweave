@@ -98,6 +98,10 @@ pub enum CheckViolation {
         actual: Option<ResolvedRevisionId>,
         /// The commits only the checkout holds, for `unpinned`.
         listed: Vec<String>,
+        /// The checked-out branch is a feature whose landing records the
+        /// member's tip, the checkout on a branch, so `rwv land` pins what
+        /// it holds.
+        landing_records: bool,
     },
 
     /// A workweave without the worktree a member its `rwv.lock` pins needs —
@@ -907,6 +911,11 @@ impl CheckViolation {
 
             CheckViolation::UnparseableProject { sub_kind, .. } => sub_kind.severity(),
             CheckViolation::InterruptedCheckoutWrite { sub_kind, .. } => sub_kind.severity(),
+            CheckViolation::Pin {
+                sub_kind: PinKind::Unpinned,
+                landing_records: true,
+                ..
+            } => crate::integration::Severity::Warning,
             CheckViolation::Pin { sub_kind, .. } => sub_kind.severity(),
             CheckViolation::WorkweaveDrift { kind, .. } => match kind {
                 DriftKind::Extra => Warning,
@@ -1276,8 +1285,12 @@ impl PinKind {
             }
             Self::Unpinned => {
                 "The checkout holds commits beyond its pin that no remote-tracking branch \
-                 and no live lock reaches, listed: nothing but this checkout holds them. \
-                 **What to do:** `rwv lock --commit` records them."
+                 and no live lock reaches, listed: nothing but this checkout holds them. An \
+                 error, except for an `owned` or `fork` member on a branch in a feature \
+                 checked out, whose landing records the checkout's commit: there it is a \
+                 warning. \
+                 **What to do:** `rwv lock --commit` records them; in a feature, `rwv land` \
+                 records them as it lands."
             }
             Self::Diverged => {
                 "Neither the checkout nor its pin is an ancestor of the other. **What to \
@@ -2766,6 +2779,7 @@ impl ViolationOutput {
                 locked,
                 actual,
                 listed,
+                ..
             } => Self::Pin {
                 absolute_path: abs(workspace_dir, &repo),
                 path: repo.to_string(),
@@ -5841,7 +5855,17 @@ fn scan_pins(
             locked: None,
             actual: None,
             listed: Vec::new(),
+            landing_records: false,
         };
+        let feature = matches!(
+            crate::alignment::Aligner::open(
+                &world.workspace_dir,
+                &project.name,
+                crate::alignment::Accounting::default(),
+            )
+            .map(|aligner| aligner.mode),
+            Ok(crate::alignment::Mode::Feature { .. })
+        );
         for repo in project.manifest.iter_repo_paths() {
             if !raw.contains_repo(repo) {
                 found.push(pin(repo, PinKind::None));
@@ -5903,6 +5927,17 @@ fn scan_pins(
                         .collect(),
                 ),
             };
+            let landing_records = feature
+                && matches!(
+                    crate::vcs::head_attachment(vcs.as_ref(), &dir),
+                    Ok(crate::vcs::HeadAttachment::Attached(_))
+                )
+                && project.manifest.get_entry(repo).is_some_and(|e| {
+                    matches!(
+                        e.role,
+                        crate::manifest::Role::Owned | crate::manifest::Role::Fork
+                    )
+                });
             found.push(CheckViolation::Pin {
                 project: project.name.clone(),
                 repo: repo.clone(),
@@ -5910,6 +5945,7 @@ fn scan_pins(
                 locked: Some(entry.version.clone()),
                 actual: Some(head.clone()),
                 listed,
+                landing_records,
             });
         }
     }
@@ -7801,6 +7837,7 @@ impl CheckViolation {
                 locked,
                 actual,
                 listed,
+                landing_records,
             } => {
                 let current = actual
                     .as_ref()
@@ -7831,6 +7868,12 @@ impl CheckViolation {
                     PinKind::Ahead => format!(
                         "{project}: {repo} {compared}; the checkout is ahead of its pin: \
                          `rwv lock --commit` records its commit"
+                    ),
+                    PinKind::Unpinned if landing_records => format!(
+                        "{project}: {repo} {compared}; the checkout holds commits nothing \
+                         else holds beyond its pin ({}): `rwv land` records them as it lands, \
+                         or `rwv lock --commit` records them now",
+                        listed.join("; ")
                     ),
                     PinKind::Unpinned => format!(
                         "{project}: {repo} {compared}; the checkout holds commits nothing \

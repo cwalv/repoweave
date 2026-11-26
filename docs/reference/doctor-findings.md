@@ -410,7 +410,7 @@ A commit a lock pins is not there to be at: the lock has no entry for a member, 
 
 #### `unpinned`
 
-**Error. Report-only.** The checkout holds commits beyond its pin that no remote-tracking branch and no live lock reaches, listed: nothing but this checkout holds them. **What to do:** `rwv lock --commit` records them.
+**Error. Report-only.** The checkout holds commits beyond its pin that no remote-tracking branch and no live lock reaches, listed: nothing but this checkout holds them. An error, except for an `owned` or `fork` member on a branch in a feature checked out, whose landing records the checkout's commit: there it is a warning. **What to do:** `rwv lock --commit` records them; in a feature, `rwv land` records them as it lands.
 
 #### `diverged`
 
