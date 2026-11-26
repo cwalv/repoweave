@@ -123,8 +123,12 @@ A violation prints the shortest trace from an initial state, and for
   unfiled when an integration starts; an integration in a repo with no
   savepoint, or abort moving one back without it, is a wrong write), each
   repo's integrate under its bracket,
-  `resume` of a stop, `recover` of an interrupted call, the relock and the
-  release, and abort's lines (untouched, move back keeping the tip left,
+  `resume` of a stop, `recover` of an interrupted call, the relock (its
+  intent journaled, then core's write of `rwv.lock` in the project checkout,
+  then its commit under the operation's key, writing nothing where the
+  project's tip already holds that lock, so a continue after a kill commits
+  it once and abort puts back both an uncommitted write and the operation's
+  own commit), alignment and the release, and abort's lines (untouched, move back keeping the tip left,
   cancel keeping a whole-state backup first, foreign left). The VCS
   process is modelled step by step (apply, commit, the replay's `--exec`
   line moved to git's done list, its append), so a kill falls between or
@@ -269,7 +273,9 @@ verbs, or `rwv lock --commit`, leaving one of their own row;
 cut-short stop in the run that found it; abort moving back without keeping
 the tip left, cancelling without its whole-state backup, or moving a tip it
 did not write; a fold that reads a missing pick pair as dropped; a relock
-of a result the record does not account for).
+of a result the record does not account for; a relock that commits again
+where the tip already holds its lock; a relock written and committed before
+its intent is journaled).
 Each mutant must be caught; a mutant the set stops catching means the model
 stopped checking that property.
 

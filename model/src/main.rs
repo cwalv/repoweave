@@ -37,7 +37,8 @@ const USAGE: &str = "usage:
                   [--mut-continue-past-cut-short] [--mut-no-group-rule] [--mut-restore-drops-tip]
                   [--mut-cancel-unkept] [--mut-fold-missing-as-dropped] [--mut-relock-incomplete]
                   [--mut-abort-moves-foreign] [--mut-savepoint-unfiled]
-                  [--mut-align-after-drop] [COMMON]
+                  [--mut-align-after-drop] [--mut-relock-no-skip] [--mut-relock-write-first]
+                  [COMMON]
                   OPERATION: replay | merge | copy
   rwv-model seats [--ops N] [--no-compare] [--no-reread]
   rwv-model recovers [--calls N] [--mut-any-key] [--mut-op-finishes-keyless]
@@ -258,6 +259,8 @@ fn integrate_cfg(a: &Args) -> Result<integrate::Cfg, String> {
             abort_moves_foreign: a.has("--mut-abort-moves-foreign"),
             savepoint_unfiled: a.has("--mut-savepoint-unfiled"),
             align_after_drop: a.has("--mut-align-after-drop"),
+            relock_no_skip: a.has("--mut-relock-no-skip"),
+            relock_write_first: a.has("--mut-relock-write-first"),
         },
     })
 }
@@ -592,6 +595,8 @@ const RELEASE: &[&str] = &[
     "integrate replay --kills 1 --hand 0 --moves 1 --mut-abort-moves-foreign --expect WRONG-WRITE",
     "integrate replay --kills 0 --hand 0 --mut-savepoint-unfiled --expect WRONG-WRITE",
     "integrate replay --kills 1 --hand 0 --mut-align-after-drop --expect STALE-MARKER",
+    "integrate replay --kills 1 --hand 0 --mut-relock-no-skip --expect WRONG-WRITE",
+    "integrate replay --kills 1 --hand 0 --mut-relock-write-first --expect WRONG-WRITE",
     "seats --ops 4",
     "seats --ops 2 --no-compare --expect WRONG-WRITE",
 ];

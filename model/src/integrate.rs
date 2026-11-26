@@ -71,6 +71,11 @@ pub struct Mutants {
     pub savepoint_unfiled: bool,
     /// Alignment runs after the record is dropped, its brings unkeyed.
     pub align_after_drop: bool,
+    /// The relock writes and commits the lock though the project's tip
+    /// already holds it.
+    pub relock_no_skip: bool,
+    /// The relock writes and commits the lock before journaling its intent.
+    pub relock_write_first: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -252,6 +257,18 @@ pub enum Verb {
     Abort,
 }
 
+/// The project checkout's `rwv.lock`, as the relock leaves it.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+enum ProjLock {
+    /// As the savepoint holds it.
+    Clean,
+    /// Core's own write of the new lock, uncommitted.
+    Written,
+    /// Committed on the project's branch, under the operation's key where
+    /// the relock's intent was journaled first.
+    Committed { keyed: bool },
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
 enum CorePc {
     Start,
@@ -259,6 +276,10 @@ enum CorePc {
     Classify,
     Intent,
     Relock,
+    RelockJournal,
+    RelockWrite,
+    RelockCommit,
+    RelockDone,
     Align(u8, AlignPc),
     Release,
     Drop,
@@ -349,6 +370,9 @@ pub struct S {
     hand_left: u8,
     moves_left: u8,
     kills: u8,
+    proj: ProjLock,
+    relock_intent: bool,
+    relock_commits: u8,
     wrong: Option<&'static str>,
     untruthful: Option<&'static str>,
 }
@@ -1048,6 +1072,43 @@ fn core_step(cfg: &Cfg, s: &mut S) -> String {
         CorePc::Classify if s.core == Some(Phase::Aborting) => abort_classify(cfg, s),
         CorePc::Classify => classify(cfg, s),
         CorePc::Relock => {
+            proc(s).pc = if cfg.mutants.relock_write_first {
+                CorePc::RelockWrite
+            } else {
+                CorePc::RelockJournal
+            };
+            "every repo integrated: relock".into()
+        }
+        CorePc::RelockJournal => {
+            s.relock_intent = true;
+            proc(s).pc = if cfg.mutants.relock_write_first {
+                CorePc::RelockDone
+            } else {
+                CorePc::RelockWrite
+            };
+            "relock intent journaled".into()
+        }
+        CorePc::RelockWrite => {
+            if matches!(s.proj, ProjLock::Committed { .. }) && !cfg.mutants.relock_no_skip {
+                proc(s).pc = relock_after_commit(cfg);
+                return "the project's tip holds the lock already: nothing written".into();
+            }
+            s.proj = ProjLock::Written;
+            proc(s).pc = CorePc::RelockCommit;
+            "core writes rwv.lock in the project checkout".into()
+        }
+        CorePc::RelockCommit => {
+            s.proj = ProjLock::Committed {
+                keyed: s.relock_intent,
+            };
+            s.relock_commits += 1;
+            if s.relock_commits > 1 {
+                s.wrong = Some("the relock committed the lock a second time");
+            }
+            proc(s).pc = relock_after_commit(cfg);
+            "commit rwv.lock".into()
+        }
+        CorePc::RelockDone => {
             for (i, r) in s.repos.iter().enumerate() {
                 let (complete, _) = fold(cfg, r);
                 let ok = r.git.is_none()
@@ -1276,6 +1337,36 @@ fn classify(cfg: &Cfg, s: &mut S) -> String {
     format!("repo {ri}: the record cannot account for the branch: refused")
 }
 
+fn relock_after_commit(cfg: &Cfg) -> CorePc {
+    if cfg.mutants.relock_write_first {
+        CorePc::RelockJournal
+    } else {
+        CorePc::RelockDone
+    }
+}
+
+/// Abort's line for the project checkout before the relock is past: core's
+/// uncommitted write or the operation's own relock commit goes back to the
+/// savepoint, kept first.
+fn abort_project(s: &mut S) -> &'static str {
+    match s.proj {
+        ProjLock::Clean => "the project checkout holds no relock",
+        ProjLock::Written => {
+            s.proj = ProjLock::Clean;
+            "the project's uncommitted relock put back, kept first"
+        }
+        ProjLock::Committed { keyed: true } => {
+            s.proj = ProjLock::Clean;
+            s.relock_commits = 0;
+            "the operation's relock commit moved back, kept first"
+        }
+        ProjLock::Committed { keyed: false } => {
+            s.wrong = Some("abort cannot tell the relock's commit for the operation's own");
+            "a relock commit no record names: left"
+        }
+    }
+}
+
 fn abort_classify(cfg: &Cfg, s: &mut S) -> String {
     let p = s.proc.expect("a live verb");
     let ri = p.r as usize;
@@ -1303,8 +1394,10 @@ fn abort_classify(cfg: &Cfg, s: &mut S) -> String {
             end(s, Some(a));
             return "abort ends with targets left; the key kept".into();
         }
+        let line = abort_project(s);
+        s.relock_intent = false;
         proc(s).pc = CorePc::Release;
-        return "every target restored".into();
+        return format!("every target restored; {line}");
     }
     let r = &s.repos[ri];
     if r.child || r.lock || r.marker.is_some() {
@@ -1681,6 +1774,9 @@ impl IntegrateModel {
             hand_left: cfg.hand,
             moves_left: cfg.moves,
             kills: 0,
+            proj: ProjLock::Clean,
+            relock_intent: false,
+            relock_commits: 0,
             wrong: None,
             untruthful: None,
         };
@@ -1914,8 +2010,10 @@ impl Model for IntegrateModel {
             })
             .collect();
         format!(
-            "core {:?} repos {} kept {:?} obl {:?} advice {:?}",
+            "core {:?} proj {:?}{} repos {} kept {:?} obl {:?} advice {:?}",
             s.core,
+            s.proj,
+            if s.relock_intent { " relock-intent" } else { "" },
             repos.join(" "),
             s.kept,
             s.obl,
