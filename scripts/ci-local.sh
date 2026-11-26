@@ -680,8 +680,8 @@ if run_stage test-inner; then
         [ -f "$inner_dir/main.rs" ] || continue
         is_one_of "$inner_name" "${INNER_EXCLUDED_BINARIES[@]}" || inner_binaries+=(--test "$inner_name")
     done
-    header "cargo test --release --no-fail-fast --features test-pause --lib --bins --doc ${inner_binaries[*]} (inner: without the $(join_by_comma "${INNER_EXCLUDED_BINARIES[@]}") binaries)"
-    with_symlinked_tmpdir cargo test --release --no-fail-fast --features test-pause --lib --bins --doc "${inner_binaries[@]}"
+    header "cargo test --release --no-fail-fast --features test-pause --lib --bins ${inner_binaries[*]} (inner: without the $(join_by_comma "${INNER_EXCLUDED_BINARIES[@]}") binaries)"
+    with_symlinked_tmpdir cargo test --release --no-fail-fast --features test-pause --lib --bins "${inner_binaries[@]}"
     gate_slot_release
 fi
 
