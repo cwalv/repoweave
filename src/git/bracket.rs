@@ -286,6 +286,70 @@ pub(super) struct CheckoutHold {
     /// The filesystem keeps no advisory locks, so exclusion rests on the
     /// marker naming a live holder.
     by_body: bool,
+    _held: HeldHere,
+}
+
+/// The checkouts whose hold this process has, each with the marker its
+/// write last published there: a view this process reads of one never reads
+/// that hold as another's, and reads its own write's marker as neither busy
+/// nor interrupted.
+static HELD_HERE: std::sync::Mutex<Vec<(PathBuf, Option<(String, SystemTime)>)>> =
+    std::sync::Mutex::new(Vec::new());
+
+#[derive(Debug)]
+struct HeldHere(PathBuf);
+
+impl HeldHere {
+    fn new(private_dir: &Path) -> Self {
+        let key = held_key(private_dir);
+        HELD_HERE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push((key.clone(), None));
+        Self(key)
+    }
+}
+
+impl Drop for HeldHere {
+    fn drop(&mut self) {
+        let mut held = HELD_HERE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(i) = held.iter().position(|(d, _)| *d == self.0) {
+            held.swap_remove(i);
+        }
+    }
+}
+
+fn held_key(private_dir: &Path) -> PathBuf {
+    std::fs::canonicalize(private_dir).unwrap_or_else(|_| private_dir.to_path_buf())
+}
+
+/// Whether this process holds the checkout, and whether `marker` is the one
+/// its write there published.
+fn held_here(private_dir: &Path, marker: &Marker) -> (bool, bool) {
+    let key = held_key(private_dir);
+    let held = HELD_HERE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    match held.iter().find(|(d, _)| *d == key) {
+        None => (false, false),
+        Some((_, own)) => (
+            true,
+            own.as_ref()
+                .is_some_and(|(holder, since)| *holder == marker.holder && *since == marker.since),
+        ),
+    }
+}
+
+fn note_own(private_dir: &Path, marker: &Marker) {
+    let key = held_key(private_dir);
+    let mut held = HELD_HERE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((_, own)) = held.iter_mut().find(|(d, _)| *d == key) {
+        *own = Some((marker.holder.clone(), marker.since));
+    }
 }
 
 impl CheckoutHold {
@@ -304,6 +368,7 @@ impl CheckoutHold {
                     return Ok(Self {
                         _file: file,
                         by_body: false,
+                        _held: HeldHere::new(private_dir),
                     })
                 }
                 liveness::Hold::Busy => busy_by_holder(private_dir),
@@ -319,6 +384,7 @@ impl CheckoutHold {
                         return Ok(Self {
                             _file: file,
                             by_body: true,
+                            _held: HeldHere::new(private_dir),
                         })
                     }
                 },
@@ -384,9 +450,14 @@ pub(super) fn observe(private_dir: &Path) -> (Option<Interrupted>, Option<Busy>)
     let Ok(Some(marker)) = read_marker(private_dir) else {
         return (None, None);
     };
+    let (held, own) = held_here(private_dir, &marker);
+    if own {
+        return (None, None);
+    }
     let at = hold_at(private_dir);
     let mut by_body = false;
     let live = match at.open_existing() {
+        _ if held => false,
         Err(_) => false,
         Ok(file) => match try_hold_shared(&liveness::LockedFile::new(file), private_dir) {
             liveness::Hold::Busy => true,
@@ -479,12 +550,12 @@ impl Bracket {
             marker: None,
         };
         let now = read()?;
-        if read_marker(private_dir)?.is_some() {
-            return Err(bracket.refuse(Why::Interrupted, now));
-        }
         if let Some(busy) = &now.busy {
             let why = Why::Busy(busy.by.clone());
             return Err(bracket.refuse(why, now));
+        }
+        if read_marker(private_dir)?.is_some() {
+            return Err(bracket.refuse(Why::Interrupted, now));
         }
         if !same(seen, &now) {
             return Err(bracket.refuse(Why::Moved, now));
@@ -570,6 +641,7 @@ impl Bracket {
             let bytes = serde_json::to_vec(&marker).expect("a marker serializes");
             match marker_at(&self.private_dir).create(&bytes) {
                 Ok(()) => {
+                    note_own(&self.private_dir, &marker);
                     self.marker = Some(marker);
                     return Ok(());
                 }
@@ -581,6 +653,7 @@ impl Bracket {
 
     fn publish(&mut self, marker: Marker) -> Result<(), VcsError> {
         write_marker(&self.private_dir, &marker)?;
+        note_own(&self.private_dir, &marker);
         self.marker = Some(marker);
         Ok(())
     }

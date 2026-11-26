@@ -478,7 +478,7 @@ pub fn run_restore(
     let restored = match checkout.restore_backup(&seen, &backup, what) {
         Ok(restored) => restored,
         Err(VcsError::Refused { refusal, .. }) => {
-            return Err(restore_refused(operand, name, &refusal.why))
+            return Err(restore_refused(operand, checkout.dir(), name, &refusal.why))
         }
         Err(e) => return Err(e.into()),
     };
@@ -513,9 +513,17 @@ pub fn run_restore(
     Ok(())
 }
 
-fn restore_refused(operand: &RepoOperand, name: &str, why: &crate::vcs::Why) -> anyhow::Error {
+fn restore_refused(
+    operand: &RepoOperand,
+    dir: &std::path::Path,
+    name: &str,
+    why: &crate::vcs::Why,
+) -> anyhow::Error {
     use crate::vcs::Why;
     match why {
+        Why::Busy(by) => {
+            crate::untokened!(Owed, "{operand}: {}", crate::check::busy_by_text(dir, by))
+        }
         Why::EditsHeld(held) => {
             let paths: Vec<&str> = held.iter().map(|h| h.path.as_str()).collect();
             crate::untokened!(

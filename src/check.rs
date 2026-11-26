@@ -1714,6 +1714,40 @@ pub(crate) fn busy_text(
     }
 }
 
+/// What the checkout at `dir`, written by `by`, reads as, and what to do.
+pub(crate) fn busy_by_text(dir: &Path, by: &crate::vcs::BusyBy) -> String {
+    let (sub_kind, operation, process, host) = busy_parts(by);
+    busy_text(dir, sub_kind, operation, process, host.as_deref())
+}
+
+fn busy_parts(
+    by: &crate::vcs::BusyBy,
+) -> (
+    CheckoutBusyKind,
+    Option<crate::vcs::Operation>,
+    Option<u32>,
+    Option<String>,
+) {
+    match by {
+        crate::vcs::BusyBy::Rwv { operation, holder } => (
+            match holder.reachable {
+                true => CheckoutBusyKind::Rwv,
+                false => CheckoutBusyKind::OtherHost,
+            },
+            Some(*operation),
+            Some(holder.pid),
+            (!holder.reachable).then(|| holder.host.clone()),
+        ),
+        crate::vcs::BusyBy::LeftRunning { operation, process } => (
+            CheckoutBusyKind::LeftRunning,
+            Some(*operation),
+            Some(*process),
+            None,
+        ),
+        crate::vcs::BusyBy::VcsMark => (CheckoutBusyKind::VcsMark, None, None, None),
+    }
+}
+
 /// What a checkout an rwv write was cut short in reads as, and the verbs
 /// that end it.
 pub(crate) fn interrupted_text(
@@ -1779,24 +1813,7 @@ impl Hold {
 pub(crate) fn read_hold(vcs: &dyn crate::vcs::Vcs, primary: &Path, dir: &Path) -> Option<Hold> {
     let view = vcs.open(dir).ok()?.view().ok()?;
     if let Some(busy) = view.busy {
-        let (sub_kind, operation, process, host) = match busy.by {
-            crate::vcs::BusyBy::Rwv { operation, holder } => (
-                match holder.reachable {
-                    true => CheckoutBusyKind::Rwv,
-                    false => CheckoutBusyKind::OtherHost,
-                },
-                Some(operation),
-                Some(holder.pid),
-                (!holder.reachable).then_some(holder.host),
-            ),
-            crate::vcs::BusyBy::LeftRunning { operation, process } => (
-                CheckoutBusyKind::LeftRunning,
-                Some(operation),
-                Some(process),
-                None,
-            ),
-            crate::vcs::BusyBy::VcsMark => (CheckoutBusyKind::VcsMark, None, None, None),
-        };
+        let (sub_kind, operation, process, host) = busy_parts(&busy.by);
         return Some(Hold::Busy {
             sub_kind,
             operation,

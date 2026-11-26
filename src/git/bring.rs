@@ -2637,8 +2637,8 @@ mod tests {
     use super::super::bracket::{Bracket, Intent, Marker, Standpoint};
     use super::super::{git_command_in_test, GitVcs};
     use crate::vcs::{
-        BringTo, BusyBy, CheckoutView, CommitId, CommitWhat, EditsOutcome, EditsPolicy, HeldWhy,
-        On, Operation, RecoverHow, Recovered, Standing, Vcs, VcsError, Why,
+        BringTo, CheckoutView, CommitId, CommitWhat, EditsOutcome, EditsPolicy, HeldWhy, On,
+        Operation, RecoverHow, Recovered, Standing, Vcs, VcsError, Why,
     };
     use std::path::{Path, PathBuf};
 
@@ -3096,6 +3096,48 @@ mod tests {
     }
 
     #[test]
+    fn a_refusal_over_a_dead_writers_marker_reads_it_interrupted_not_held_by_the_refuser() {
+        let f = fixture();
+        let seen = view(&f.linked);
+        let at = super::At {
+            dir: &f.linked,
+            private_dir: &private(&f.linked),
+            common_dir: &f.home.join(".git"),
+        };
+        {
+            let (mut bracket, _) =
+                Bracket::open(&f.linked, at.private_dir, &seen, || at.view(), |_, _| true).unwrap();
+            bracket
+                .mark(Marker::new(
+                    Operation::Commit,
+                    None,
+                    Standpoint::of(&seen),
+                    Intent::Commit {
+                        parent: Some(f.first.clone()),
+                        tree: "0".repeat(40),
+                        message: "cut".to_owned(),
+                    },
+                ))
+                .unwrap();
+        }
+
+        let refused = Bracket::open(&f.linked, at.private_dir, &seen, || at.view(), |_, _| true)
+            .map(|_| ())
+            .unwrap_err();
+
+        let VcsError::Refused { refusal, .. } = refused else {
+            panic!("not a refusal");
+        };
+        assert_eq!(refusal.why, Why::Interrupted);
+        let Some(crate::vcs::Now::Checkout(now)) = refusal.now else {
+            panic!("no view");
+        };
+        assert_eq!(now.busy, None);
+        assert!(now.interrupted.is_some());
+        assert_eq!(view(&f.linked).busy, None);
+    }
+
+    #[test]
     fn a_commit_killed_after_git_committed_is_recognised_by_its_marker_and_finished() {
         let f = fixture();
         let seen = view(&f.linked);
@@ -3220,7 +3262,7 @@ mod tests {
     }
 
     #[test]
-    fn a_live_holder_reads_busy_naming_its_operation_never_interrupted() {
+    fn a_write_reads_its_own_hold_and_marker_as_neither_busy_nor_interrupted() {
         let f = fixture();
         let seen = view(&f.linked);
         let at = super::At {
@@ -3244,13 +3286,7 @@ mod tests {
             .unwrap();
         let during = view(&f.linked);
         assert!(during.interrupted.is_none());
-        match during.busy.map(|b| b.by) {
-            Some(BusyBy::Rwv { operation, holder }) => {
-                assert_eq!(operation, Operation::Advance);
-                assert_eq!(holder.pid, std::process::id());
-            }
-            other => panic!("{other:?}"),
-        }
+        assert!(during.busy.is_none(), "the write's own hold reads busy");
         bracket.unmark().unwrap();
         super::super::bracket::wait_released(&private(&f.linked));
         assert!(view(&f.linked).busy.is_none());

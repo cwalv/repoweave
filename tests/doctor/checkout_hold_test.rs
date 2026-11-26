@@ -216,14 +216,10 @@ fn an_unfinishable_keyless_commit_is_named_by_doctor_and_ended_by_abandon_interr
     assert_eq!(common::git_in(w.project(), &["status", "--porcelain"]), "");
 }
 
-/// The rwv a commit runs under killed while git runs, held in a hook: busy
-/// while git runs, naming that process, and interrupted, naming the verb
-/// that finishes it, once git has exited.
+/// `rwv lock --commit` killed while the git it leads runs a pre-commit hook
+/// that waits on the FIFO this returns; writing a line to it lets git end.
 #[cfg(unix)]
-#[test]
-fn a_commit_whose_rwv_was_killed_reads_busy_while_git_runs_and_interrupted_after() {
-    let w = weave();
-    w.member_moves();
+fn kill_while_git_runs(w: &Weave) -> PathBuf {
     let started = w.scratch.join("hook-started");
     let go = w.scratch.join("hook-go");
     let made = std::process::Command::new("mkfifo")
@@ -254,6 +250,18 @@ fn a_commit_whose_rwv_was_killed_reads_busy_while_git_runs_and_interrupted_after
     }
     lock.kill().unwrap();
     lock.wait().unwrap();
+    go
+}
+
+/// The rwv a commit runs under killed while git runs, held in a hook: busy
+/// while git runs, naming that process, and interrupted, naming the verb
+/// that finishes it, once git has exited.
+#[cfg(unix)]
+#[test]
+fn a_commit_whose_rwv_was_killed_reads_busy_while_git_runs_and_interrupted_after() {
+    let w = weave();
+    w.member_moves();
+    let go = kill_while_git_runs(&w);
 
     let doctor = said(&w.run(&["doctor"]));
     let status = said(&w.run(&["status"]));
@@ -478,4 +486,47 @@ fn a_job_a_hook_leaves_running_holds_nothing_once_git_exits() {
         first.elapsed() < Duration::from_secs(60),
         "a write waited on the hook's job"
     );
+}
+
+/// A backup restore over a checkout whose writer was killed while its git
+/// still runs refuses busy, naming that process, and writes nothing: it
+/// never reads the write as cut short and offers no walk-away.
+#[cfg(unix)]
+#[test]
+fn a_backup_restore_over_a_checkout_whose_git_still_runs_refuses_busy() {
+    let w = weave();
+    w.member_moves();
+    w.held_lock_commit().kill();
+    let abandoned = said(&w.run(&["doctor", "--fix", "--abandon-interrupted"]));
+    let backup = abandoned
+        .split("kept as backup ")
+        .nth(1)
+        .and_then(|rest| rest.split_whitespace().next())
+        .unwrap_or_else(|| panic!("no backup named: {abandoned}"))
+        .trim_end_matches(',')
+        .to_owned();
+    w.member_moves();
+    std::fs::remove_file(w.scratch.join("pause")).ok();
+    let go = kill_while_git_runs(&w);
+    let head = common::git_in(w.project(), &["rev-parse", "HEAD"]);
+    let standing = common::git_in(w.project(), &["status", "--porcelain"]);
+    let project = format!("projects/{PROJECT}");
+
+    for args in [
+        vec!["backup", "restore", &project, &backup, "--whole"],
+        vec!["backup", "restore", &project, &backup],
+    ] {
+        let out = w.run(&args);
+
+        let text = said(&out);
+        assert!(!out.status.success(), "{args:?}: {text}");
+        assert!(text.contains("still runs"), "{args:?}: {text}");
+        assert!(!text.contains("cut short there"), "{args:?}: {text}");
+        assert_eq!(common::git_in(w.project(), &["rev-parse", "HEAD"]), head);
+        assert_eq!(
+            common::git_in(w.project(), &["status", "--porcelain"]),
+            standing
+        );
+    }
+    std::fs::write(&go, "go\n").unwrap();
 }
