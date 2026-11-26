@@ -2078,6 +2078,7 @@ mod tests {
         };
         assert!(carry(&mut frame, &fx.c, fx.start()).is_err());
         assert_eq!(carry_backups(&fx).len(), 1);
+        std::thread::sleep(std::time::Duration::from_millis(1100));
 
         let mut again = TestFrame::default();
         assert!(matches!(
