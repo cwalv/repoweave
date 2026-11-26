@@ -202,9 +202,8 @@ fn update_refuses_when_attached_to_a_branch_the_manifest_does_not_declare() {
         .current_dir(&fx.workspace)
         .assert()
         .failure()
-        .stderr(predicate::str::contains("is on branch 'feature'"))
-        .stderr(predicate::str::contains("local counterpart ('main')"))
-        .stderr(predicate::str::contains("rwv update"))
+        .stderr(predicate::str::contains("alignment on branch (feature)"))
+        .stderr(predicate::str::contains("rwv update\n"))
         .stderr(predicate::str::contains("--detach-checkouts").not())
         .stderr(predicate::str::contains("is not a fast-forward").not());
 
