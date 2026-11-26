@@ -2091,17 +2091,25 @@ pub fn run() -> anyhow::Result<()> {
                     })?;
                 bind_project_scoped(ctx, binding)?
             };
-            crate::member_selection::require_selector_names_a_repo(
-                &ctx,
-                &selector.parse_filter()?,
-            )?;
+            let remote_selection = remote
+                .then(|| update_remote::Selection::parse(&selector.roles, &selector.repos))
+                .transpose()?;
+            let bare_filter;
+            let selecting = match &remote_selection {
+                Some(selection) => &selection.filter,
+                None => {
+                    bare_filter = selector.parse_filter()?;
+                    &bare_filter
+                }
+            };
+            crate::member_selection::require_selector_names_a_repo(&ctx, selecting)?;
             let jobs = crate::parallel::resolve_jobs(jobs);
             let output = OutputMode::from_flag(json);
             let opts = activate::ActivateOptions {
                 no_materialize,
                 ..Default::default()
             };
-            if remote {
+            if let Some(remote_selection) = &remote_selection {
                 refuse_symlinked_members_here(&ctx)?;
                 let commit = commit.then(|| lock::CommitMessage::from_flag(message));
                 update_remote::run_update_remote(
@@ -2109,7 +2117,7 @@ pub fn run() -> anyhow::Result<()> {
                     dirty,
                     commit,
                     output,
-                    &update_remote::Selection::parse(&selector.roles, &selector.repos)?,
+                    remote_selection,
                     jobs,
                     opts,
                     if do_continue {

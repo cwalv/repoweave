@@ -89,3 +89,23 @@ fn every_selector_verb_refuses_a_selector_naming_no_repo_and_acts_on_a_real_one(
         );
     }
 }
+
+/// `update --remote` reads `--repo <m>:<branch>` as a branch of member `<m>`,
+/// so the operand names `<m>`: catches a selector check that compares the
+/// whole operand with member paths and refuses a branch of a real member,
+/// and one that lets a branch of no member through.
+#[test]
+fn a_branch_operand_of_update_remote_names_its_member() {
+    let ws = common::build_workspace("alpha", &[(MEMBER, "owned")]);
+    let operand = format!("{MEMBER}:main");
+
+    let out = run(&["update", "--remote", "--repo", &operand], &ws.workspace);
+    let said = common::cli::describe(&out);
+    assert!(!said.contains("selector-matched-nothing"), "{said}");
+
+    let out = run(
+        &["update", "--remote", "--repo", "local/org/none:main"],
+        &ws.workspace,
+    );
+    refused(&out, RefusalKind::SelectorMatchedNothing);
+}
