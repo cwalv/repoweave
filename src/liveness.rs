@@ -57,9 +57,16 @@ impl LockedFile {
     }
 
     /// Wait for the lock, shared.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn shared(&self) {
         self.file().lock_shared().unwrap();
+    }
+
+    /// Wait for the lock, exclusive: past every copy of a description a test
+    /// helper's child forked outside the guard keeps until it executes.
+    #[cfg(all(test, unix))]
+    pub(crate) fn exclusive(&self) {
+        self.file().lock().unwrap();
     }
 }
 
@@ -483,6 +490,9 @@ mod tests {
         assert!(removed);
 
         let held = LockedFile::new(std::fs::OpenOptions::new().write(true).open(&path).unwrap());
+        #[cfg(unix)]
+        held.exclusive();
+        #[cfg(not(unix))]
         assert!(matches!(try_hold(&held, &path), Hold::Taken));
         let mut removed = false;
         with_abandoned(&path, || removed = true);
