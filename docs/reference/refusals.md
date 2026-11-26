@@ -1489,6 +1489,24 @@ that can clear it.
 the directory came from the workweave's name, another name chooses another
 directory too.
 
+### `unremovable-entries`
+
+**Condition.** A workweave being removed, by `rwv workweave delete` or by
+`rwv land --retire`, holds a directory another user owns that denies this one
+the read, write or search access emptying it needs: a cache a container
+wrote as root, say.
+
+**Why.** Removal is checked before anything is taken apart. A removal that
+stopped partway would leave a directory with its checkouts and marker gone and
+the rest still there, which no verb addresses. A read-only directory this user
+owns is not refused: rwv grants itself the access and removes it, since the
+tree is going anyway.
+
+**Exits.** Remove the named directories, or give them to this user, then run
+the command the refusal names: `rwv workweave delete <name>` again, or
+`rwv land --continue` to finish a landing's retire. Or `rwv abort` the
+landing, which keeps the workweave.
+
 ### `unaccepted-generated-content`
 
 **Condition.** Attested generated files hold content rwv never accepted, and no

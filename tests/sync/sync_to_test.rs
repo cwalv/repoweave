@@ -1413,6 +1413,38 @@ fn a_completed_retire_makes_its_completion_claim_once_after_the_last_phase() {
     );
 }
 
+/// A tool can leave directories it made read-only in a workweave (Go's module
+/// cache does so by design). They are this user's, so retiring removes them
+/// with the rest rather than stopping partway with the checkouts and marker
+/// gone and the remainder standing.
+#[cfg(unix)]
+#[test]
+fn a_retire_removes_read_only_directories_this_user_owns() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = common::tempdir().unwrap();
+    let (_primary, _weaveroot, _parent_ww, child_ww, _initial_sha) =
+        make_nested_workweaves(tmp.path());
+    child_work_ready_to_retire(&child_ww);
+
+    let cache = child_ww.join("scratch").join("gomod");
+    std::fs::create_dir_all(cache.join("golang.org")).unwrap();
+    std::fs::write(cache.join("golang.org").join("go.mod"), "module x\n").unwrap();
+    for dir in [cache.join("golang.org"), cache.clone()] {
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    }
+
+    let out = common::cli::run(&["land", "--retire"], &child_ww);
+    assert!(
+        out.status.success(),
+        "retire must remove a read-only tree its user owns; got stderr:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        !child_ww.exists(),
+        "the workweave must be gone, not left as a husk"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // A rebase-landing publishes a lock that pins what the target now holds
 // ---------------------------------------------------------------------------

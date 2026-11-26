@@ -107,8 +107,9 @@ ctrlc = { version = "3.5", features = ["termination"] }
 [target.'cfg(unix)'.dependencies]
 # rwv-each hands the terminal to a `-j 1` child's process group and takes it
 # back, as a job-control shell does, so interactive commands are not stopped
-# by SIGTTIN/SIGTTOU.
-nix = { version = "0.31", default-features = false, features = ["hostname", "process", "signal", "term"] }
+# by SIGTTIN/SIGTTOU. Removing a workweave asks which of its directories this
+# user owns or may write, before anything is removed.
+nix = { version = "0.31", default-features = false, features = ["fs", "hostname", "process", "signal", "term", "user"] }
 
 [target.'cfg(windows)'.dependencies]
 # rwv-each joins a kill-on-close job object so its children die with it if it

@@ -461,6 +461,66 @@ pub(crate) fn remove_tree_outlasting_child_handles(dir: &Path) -> std::io::Resul
     Err(last.expect("loop exits early unless a retryable error was seen"))
 }
 
+/// Make every directory under `dir` one this process can empty, and return
+/// the ones it cannot, outermost only.
+///
+/// An entry is removed through the directory holding it, so a directory
+/// without owner write stops a recursive removal partway: Go's module cache is
+/// read-only by design. Granting the owner bits on a directory this process
+/// owns outlives nothing, since the tree is about to go. A directory another
+/// user owns cannot be granted them (a container's root-owned cache, say), and
+/// is returned unentered when it denies this process read, write or search.
+#[cfg(unix)]
+fn grant_removal_under(dir: &Path) -> Vec<PathBuf> {
+    grant_removal_as(dir, nix::unistd::geteuid().as_raw())
+}
+
+#[cfg(not(unix))]
+fn grant_removal_under(_dir: &Path) -> Vec<PathBuf> {
+    Vec::new()
+}
+
+#[cfg(unix)]
+fn grant_removal_as(dir: &Path, euid: u32) -> Vec<PathBuf> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    const OWNER_RWX: u32 = 0o700;
+    let mut denied = Vec::new();
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(current) = pending.pop() {
+        let Ok(meta) = std::fs::symlink_metadata(&current) else {
+            continue;
+        };
+        let mode = meta.permissions().mode();
+        if meta.uid() == euid {
+            if mode & OWNER_RWX != OWNER_RWX {
+                let _ = std::fs::set_permissions(
+                    &current,
+                    std::fs::Permissions::from_mode(mode | OWNER_RWX),
+                );
+            }
+        } else if nix::unistd::access(
+            &current,
+            nix::unistd::AccessFlags::R_OK | nix::unistd::AccessFlags::W_OK | nix::unistd::AccessFlags::X_OK,
+        )
+        .is_err()
+        {
+            denied.push(current);
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&current) else {
+            continue;
+        };
+        pending.extend(
+            entries
+                .flatten()
+                .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+                .map(|entry| entry.path()),
+        );
+    }
+    denied.sort();
+    denied
+}
+
 pub fn prune_orphan_worktrees_for(vcs: &dyn Vcs, pairs: &[(PathBuf, PathBuf)]) {
     for (repo_abs, worktree_path) in pairs {
         if worktree_path.exists() {
@@ -4990,6 +5050,37 @@ fn delete_workweave_inner_at(
         None => None,
     };
 
+    if workweave_dir.exists() {
+        let denied = grant_removal_under(&workweave_dir);
+        if !denied.is_empty() {
+            const SHOWN: usize = 5;
+            let more = match denied.len().saturating_sub(SHOWN) {
+                0 => String::new(),
+                more => format!("\n  and {more} more"),
+            };
+            crate::refuse!(
+                RefusalKind::UnremovableEntries,
+                "cannot remove workweave `{}`: {} director(ies) in it belong to another \
+                 user and deny this one the write it needs to empty them:\n  {}{more}\n\
+                 Nothing was removed. Remove them, or give them to this user, then run \
+                 `{}`.",
+                name.as_str(),
+                denied.len(),
+                denied
+                    .iter()
+                    .take(SHOWN)
+                    .map(|dir| dir.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join("\n  "),
+                match &deleter {
+                    Deleter::Operator => format!("rwv workweave delete {}", name.as_str()),
+                    Deleter::RetiringOp { .. } =>
+                        crate::op_state::resume_command(crate::op_state::OpVerb::Land),
+                }
+            );
+        }
+    }
+
     // A discard flag consents to losing work, never to losing it with no
     // way back: what each consents to is kept as a backup before anything is
     // removed, and a backup that cannot be written stops the delete here.
@@ -5598,6 +5689,31 @@ pub fn handle_claude_hook() -> anyhow::Result<()> {
 mod tests {
     use super::*;
     use crate::git::git_vcs;
+
+    /// A directory another user owns that denies this one write is named,
+    /// and the walk does not enter it; one this user owns is granted the
+    /// access instead. Ownership is read against a stand-in uid, since a test
+    /// cannot make a directory another user owns.
+    #[cfg(unix)]
+    #[test]
+    fn removal_names_a_foreign_read_only_directory_and_grants_an_owned_one() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let locked = tmp.path().join("cache");
+        std::fs::create_dir_all(locked.join("inner")).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();
+
+        let me = nix::unistd::geteuid().as_raw();
+        assert_eq!(
+            grant_removal_as(tmp.path(), me.wrapping_add(1)),
+            vec![locked.clone()],
+            "a read-only directory owned by someone else must be named, alone"
+        );
+
+        assert!(grant_removal_as(tmp.path(), me).is_empty());
+        let mode = std::fs::metadata(&locked).unwrap().permissions().mode();
+        assert_eq!(mode & 0o700, 0o700, "an owned directory is granted owner access");
+    }
 
     // -----------------------------------------------------------------------
     // Create rollback

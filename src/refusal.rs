@@ -136,6 +136,9 @@ pub enum RefusalKind {
     RepoWithoutCommits,
     /// The directory slot is taken by a non-addressable occupant.
     TargetDirOccupied,
+    /// A directory inside a workspace being removed belongs to another user
+    /// and denies this one the access emptying it needs.
+    UnremovableEntries,
     /// Two paths both claim to be this workweave.
     RegistryPathDisagreement,
 
