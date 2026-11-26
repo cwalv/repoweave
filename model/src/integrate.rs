@@ -69,6 +69,8 @@ pub struct Mutants {
     pub abort_moves_foreign: bool,
     /// Core starts the operation with the last repo's savepoint unfiled.
     pub savepoint_unfiled: bool,
+    /// Alignment runs after the record is dropped, its brings unkeyed.
+    pub align_after_drop: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -210,6 +212,19 @@ struct Repo {
     /// A verb has ended naming this repo's cut-short stop and what to
     /// check before continuing it.
     told_cut: bool,
+    /// Where the checkout alignment brings to the lock stands.
+    aligned: Tip,
+    /// Files of that checkout part written by a bring a kill cut short.
+    aligned_torn: bool,
+    align_marker: Option<AlignMarker>,
+}
+
+/// The marker of alignment's bring of one checkout: the tip it brings to,
+/// and whether it carries the operation's key.
+#[derive(Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+struct AlignMarker {
+    to: Tip,
+    keyed: bool,
 }
 
 impl Repo {
@@ -244,8 +259,19 @@ enum CorePc {
     Classify,
     Intent,
     Relock,
+    Align(u8, AlignPc),
     Release,
     Drop,
+}
+
+/// Alignment's bring of one repo's checkout to the lock: the hold and
+/// compare, the marker, the write, the unmark.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+enum AlignPc {
+    Hold,
+    Mark,
+    Write,
+    Unmark,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
@@ -975,8 +1001,8 @@ fn core_step(cfg: &Cfg, s: &mut S) -> String {
                     "an abort is under way: refused".into()
                 }
                 Some(Phase::Relocked) => {
-                    proc(s).pc = CorePc::Release;
-                    "relocked already".into()
+                    proc(s).pc = CorePc::Align(0, AlignPc::Hold);
+                    "relocked already: alignment re-planned from fresh views".into()
                 }
                 Some(Phase::Running) => {
                     proc(s).pc = CorePc::File(0);
@@ -989,8 +1015,8 @@ fn core_step(cfg: &Cfg, s: &mut S) -> String {
                     "nothing to abort".into()
                 }
                 Some(Phase::Relocked) => {
-                    proc(s).pc = CorePc::Release;
-                    "relocked: the operation finishes".into()
+                    proc(s).pc = CorePc::Align(0, AlignPc::Hold);
+                    "relocked: the operation finishes, alignment re-planned".into()
                 }
                 Some(_) => {
                     s.core = Some(Phase::Aborting);
@@ -1036,9 +1062,14 @@ fn core_step(cfg: &Cfg, s: &mut S) -> String {
                 s.lock[i] = r.branch.clone();
             }
             s.core = Some(Phase::Relocked);
-            proc(s).pc = CorePc::Release;
+            proc(s).pc = if cfg.mutants.align_after_drop {
+                CorePc::Release
+            } else {
+                CorePc::Align(0, AlignPc::Hold)
+            };
             "relock".into()
         }
+        CorePc::Align(i, pc) => align_step(s, i, pc),
         CorePc::Release => {
             for r in s.repos.iter_mut() {
                 r.rec = Rec::None;
@@ -1066,8 +1097,86 @@ fn core_step(cfg: &Cfg, s: &mut S) -> String {
                 s.untruthful = Some("abort ended with the lock naming another tip");
             }
             s.core = None;
+            if cfg.mutants.align_after_drop && !aborting {
+                proc(s).pc = CorePc::Align(0, AlignPc::Hold);
+                return "drop the savepoints; alignment follows".into();
+            }
             end(s, None);
             "drop the savepoints; the operation ends".into()
+        }
+    }
+}
+
+/// Alignment, inside the record after the relock: each repo's checkout
+/// brought to the lock by a bracketed bring carrying the operation's key.
+/// The operation's own interrupted bring is finished first; one no key of
+/// the operation names refuses, for `rwv doctor --fix`.
+fn align_step(s: &mut S, i: u8, pc: AlignPc) -> String {
+    let ri = i as usize;
+    let next = |s: &mut S| {
+        if ri + 1 < s.repos.len() {
+            proc(s).pc = CorePc::Align(i + 1, AlignPc::Hold);
+        } else if s.core.is_some() {
+            proc(s).pc = CorePc::Release;
+        } else {
+            end(s, None);
+        }
+    };
+    match pc {
+        AlignPc::Hold => {
+            if let Some(m) = s.repos[ri].align_marker.clone() {
+                if m.keyed && s.core.is_some() {
+                    let r = &mut s.repos[ri];
+                    r.aligned = m.to;
+                    r.aligned_torn = false;
+                    r.align_marker = None;
+                    return format!(
+                        "align repo {ri}: the operation's own interrupted bring finished"
+                    );
+                }
+                end(s, Some(Advice::Retry));
+                return format!(
+                    "align repo {ri}: a bring no key of the operation names refuses Interrupted"
+                );
+            }
+            if s.repos[ri].aligned != s.lock[ri] {
+                proc(s).pc = CorePc::Align(i, AlignPc::Mark);
+                return format!("align repo {ri}: compared; bring the checkout to the lock");
+            }
+            next(s);
+            format!("align repo {ri}: at the lock")
+        }
+        AlignPc::Mark => {
+            let keyed = s.core.is_some();
+            s.repos[ri].align_marker = Some(AlignMarker {
+                to: s.lock[ri].clone(),
+                keyed,
+            });
+            proc(s).pc = CorePc::Align(i, AlignPc::Write);
+            format!(
+                "align repo {ri}: marker{}",
+                if keyed {
+                    " under the key"
+                } else {
+                    " with no key"
+                }
+            )
+        }
+        AlignPc::Write => {
+            let to = s.repos[ri]
+                .align_marker
+                .as_ref()
+                .expect("marked")
+                .to
+                .clone();
+            s.repos[ri].aligned = to;
+            proc(s).pc = CorePc::Align(i, AlignPc::Unmark);
+            format!("align repo {ri}: files and HEAD at the lock")
+        }
+        AlignPc::Unmark => {
+            s.repos[ri].align_marker = None;
+            next(s);
+            format!("align repo {ri}: unmarked")
         }
     }
 }
@@ -1266,9 +1375,9 @@ fn loss(s: &S) -> bool {
 fn goal(s: &S) -> bool {
     s.proc.is_none()
         && s.core.is_none()
-        && s.repos
-            .iter()
-            .all(|r| r.marker.is_none() && !r.child && !r.lock && r.git.is_none())
+        && s.repos.iter().all(|r| {
+            r.marker.is_none() && r.align_marker.is_none() && !r.child && !r.lock && r.git.is_none()
+        })
 }
 
 fn quiet(s: &S) -> bool {
@@ -1555,6 +1664,9 @@ impl IntegrateModel {
                 intent: false,
                 accepted: false,
                 told_cut: false,
+                aligned: Tip::start(),
+                aligned_torn: false,
+                align_marker: None,
             })
             .collect();
         let s = S {
@@ -1642,6 +1754,15 @@ impl Model for IntegrateModel {
                         }
                     }
                 }
+                if let CorePc::Align(i, AlignPc::Write) = p.pc {
+                    let mut d = s.clone();
+                    d.proc = None;
+                    d.repos[i as usize].aligned_torn = true;
+                    out.push((
+                        d,
+                        "KILL inside alignment's write (files part written)".into(),
+                    ));
+                }
                 for (t, _) in out.iter_mut().skip(killed_from) {
                     t.kills += 1;
                 }
@@ -1703,6 +1824,27 @@ impl Model for IntegrateModel {
                 recovery: None,
             });
         }
+        if t.proc.is_none() && t.core.is_none() && t.repos.iter().any(|r| r.align_marker.is_some())
+        {
+            v.push(Violation {
+                kind: "STALE-MARKER",
+                key: "an alignment marker stands with the operation's record gone: no --continue or abort can finish it".into(),
+                recovery: None,
+            });
+        }
+        if t.proc.is_none()
+            && t.core.is_none()
+            && t.repos
+                .iter()
+                .zip(&t.lock)
+                .any(|(r, l)| r.align_marker.is_none() && r.aligned != *l)
+        {
+            v.push(Violation {
+                kind: "WRONG-WRITE",
+                key: "the operation ended with a checkout not brought to the lock".into(),
+                recovery: None,
+            });
+        }
         if let Some(p) = t.proc {
             if let Some(c) = p.call {
                 if c.pc != CallPc::Hold && t.repos[p.r as usize].child {
@@ -1751,7 +1893,7 @@ impl Model for IntegrateModel {
             .iter()
             .map(|r| {
                 format!(
-                    "{{branch {:?}{} git {:?} work {:?} pairs {:?} marker {:?} rec {:?}{}{}{}{}}}",
+                    "{{branch {:?}{} git {:?} work {:?} pairs {:?} marker {:?} rec {:?} aligned {:?} {:?}{}{}{}{}{}}}",
                     r.branch.picks,
                     r.head
                         .as_ref()
@@ -1761,9 +1903,12 @@ impl Model for IntegrateModel {
                     r.pairs,
                     r.marker.map(|m| m.call),
                     r.rec,
+                    r.aligned.picks,
+                    r.align_marker,
                     if r.child { " git-left-running" } else { "" },
                     if r.lock { " index.lock" } else { "" },
                     if r.savepoint { " sp" } else { "" },
+                    if r.aligned_torn { " aligned-torn" } else { "" },
                     if r.intent { " intent" } else { "" },
                 )
             })
