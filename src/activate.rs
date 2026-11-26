@@ -1301,6 +1301,7 @@ fn permit_hooks(
         return Ok(None);
     }
     refuse_hooks_over_malformed_settings(integrations, manifest, ctx_base)?;
+    refuse_hooks_over_rivals(integrations, manifest)?;
     Ok(Some(HooksPermit(())))
 }
 
@@ -1390,6 +1391,23 @@ fn refuse_hooks_over_malformed_settings(
         "activate: the install hooks were not run",
         "a hook that reads its own has nothing to act on",
     )
+}
+
+/// Refuse the install hooks while `rwv.toml` enables two rival integrations:
+/// each hook would install the members with its own tool over the other's.
+fn refuse_hooks_over_rivals(
+    integrations: &[&dyn Integration],
+    manifest: &Manifest,
+) -> anyhow::Result<()> {
+    let rivals = crate::integration_runner::enabled_rival_issues(integrations, manifest);
+    let Some(first) = rivals.first() else {
+        return Ok(());
+    };
+    crate::refuse!(
+        RefusalKind::RivalIntegrationsEnabled,
+        "activate: the install hooks were not run. {}",
+        first.message
+    );
 }
 
 fn refuse_over_malformed_settings(

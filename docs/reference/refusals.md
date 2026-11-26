@@ -1372,6 +1372,23 @@ has to move: `rwv member pin <repo> <rev>` pins a reachable revision, and
 **Where this sits.** [Lock as derived](../explanation/joints/lock-as-derived.md)
 covers why the lock is recorded afresh rather than repaired.
 
+### `rival-integrations-enabled`
+
+**Condition.** `rwv integration set-enabled <name> true` named an integration
+while one of its rivals is enabled, or a verb that runs the install hooks found
+two rivals both enabled in `rwv.toml`. `npm-workspaces` and `pnpm-workspaces`
+are rivals: both drive the members that carry a `package.json`.
+
+**Why.** Rivals install the same members with different tools, each writing
+its own lock and its own `node_modules`. Run together, one tool's install
+fails on what the other wrote; `npm install`, for one, rejects the
+`workspace:*` dependencies pnpm reads.
+
+**Exits.** Turn the rival off first. The message names the command, for
+example `rwv integration set-enabled npm-workspaces false`. After a hand edit
+of `rwv.toml` that enabled both, `rwv doctor` names the pair as
+`config-rejected`, and turning either one off with the verb clears it.
+
 ### `savepoint-unfiled`
 
 **Condition.** An operation that moves repos (`rwv land`, `rwv sync`, `rwv pull`,

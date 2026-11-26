@@ -2081,7 +2081,7 @@ named — the files they pointed at are untouched either way.
 
 `rwv.toml` asks for something the workspace cannot satisfy — a name two
 sections claim, a declared file that is not there, a member topology the
-ecosystem tool rejects.
+ecosystem tool rejects, two rival integrations both enabled.
 
 The config parsed and rwv understood the request; what it names is not
 available. That is the boundary this kind draws: a value rwv could not read at
@@ -2090,7 +2090,8 @@ all never reached a predicate, so nothing was asked and nothing here applies.
 **What to do:** change the declaration so it asks for something that exists, with
 `rwv integration set <name> <key> <value>` for a setting in an integration's table
 or `rwv member set-branch`, `set-url` or `set-role` for a member entry — the
-message names which of the two sides to move. Never auto-fixed: rwv cannot
+message names which of the two sides to move. For two rival integrations, turn
+one off with `rwv integration set-enabled <name> false`; the message names both. Never auto-fixed: rwv cannot
 tell whether the declaration or the workspace is the part you meant.
 
 ### `malformed-settings`

@@ -204,7 +204,8 @@ pub fn run_activations(
     })
 }
 
-/// Run checks for each enabled integration, collecting issues.
+/// Run checks for each enabled integration, collecting issues, and name each
+/// pair of rivals `manifest` enables together.
 ///
 /// If an integration's `check()` returns an error, the error is captured
 /// as an `Issue` with `Severity::Error` and execution continues.
@@ -213,12 +214,72 @@ pub fn run_checks(
     manifest: &Manifest,
     ctx_base: &IntegrationContextBase,
 ) -> Vec<Issue> {
-    for_each_enabled(integrations, manifest, |integration, config| {
-        let ctx = ctx_base.build_context(config, manifest);
-        integration
-            .check(&ctx)
-            .map_err(|e| e.context("check failed"))
-    })
+    let mut issues = enabled_rival_issues(integrations, manifest);
+    issues.extend(for_each_enabled(
+        integrations,
+        manifest,
+        |integration, config| {
+            let ctx = ctx_base.build_context(config, manifest);
+            integration
+                .check(&ctx)
+                .map_err(|e| e.context("check failed"))
+        },
+    ));
+    issues
+}
+
+/// Whether `a` and `b` are rivals, as either one declares it.
+pub fn are_rivals(a: &dyn Integration, b: &dyn Integration) -> bool {
+    a.rivals().contains(&b.name()) || b.rivals().contains(&a.name())
+}
+
+/// The enabled integrations `integration` is a rival of under `manifest`.
+pub fn enabled_rivals_of(
+    integration: &dyn Integration,
+    integrations: &[&dyn Integration],
+    manifest: &Manifest,
+) -> Vec<String> {
+    let default_config = IntegrationConfig::default();
+    enabled_integrations(integrations, manifest, &default_config)
+        .filter(|(other, _)| other.name() != integration.name() && are_rivals(integration, *other))
+        .map(|(other, _)| other.name().to_owned())
+        .collect()
+}
+
+/// One error finding per pair of rival integrations `manifest` enables
+/// together, naming the two settings that end it.
+pub fn enabled_rival_issues(integrations: &[&dyn Integration], manifest: &Manifest) -> Vec<Issue> {
+    let default_config = IntegrationConfig::default();
+    let enabled: Vec<&dyn Integration> =
+        enabled_integrations(integrations, manifest, &default_config)
+            .map(|(integration, _)| integration)
+            .collect();
+    let mut issues = Vec::new();
+    for (i, a) in enabled.iter().enumerate() {
+        for b in &enabled[i + 1..] {
+            if !are_rivals(*a, *b) {
+                continue;
+            }
+            issues.push(Issue {
+                source: IssueSource::integration(a.name()),
+                severity: Severity::Error,
+                message: rival_message(a.name(), b.name()).into(),
+                kind: IssueKind::ConfigRejected,
+                safe_to_fix: false,
+            });
+        }
+    }
+    issues
+}
+
+/// Why `a` and `b` cannot both be enabled, and the two ways out.
+pub fn rival_message(a: &str, b: &str) -> String {
+    format!(
+        "{a} and {b} are both enabled, and they drive the same members with \
+         different tools, each with its own lock and install; their hooks are not run. \
+         Turn one off: `rwv integration set-enabled {b} false` or \
+         `rwv integration set-enabled {a} false`"
+    )
 }
 
 /// The `malformed-settings` findings `check()` raises for enabled integrations:

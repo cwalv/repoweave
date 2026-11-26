@@ -12,7 +12,7 @@ rwv materialize       # run install hooks
 
 ## Switch ecosystems (`npm` → `pnpm`)
 
-Disable `npm-workspaces` and enable `pnpm-workspaces`:
+Disable `npm-workspaces` and enable `pnpm-workspaces`. The two are rivals — both drive the members that carry a `package.json` — so the enable is refused (`rival-integrations-enabled`) while `npm-workspaces` is on, naming the command that turns it off:
 
 ```bash
 rwv integration set-enabled npm-workspaces false
@@ -26,7 +26,7 @@ rm -rf node_modules
 rwv materialize
 ```
 
-If `pnpm` is not on `PATH`, `rwv materialize` finishes with a `tool-missing` warning instead of running `pnpm install`; install `pnpm` and run `rwv materialize` again.
+If `pnpm` is not on `PATH`, `rwv materialize` finishes with a `tool-missing` warning instead of running `pnpm install`; install `pnpm` 10.6 or later and run `rwv materialize` again.
 
 ## Surface static files at the weave root
 

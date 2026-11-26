@@ -212,6 +212,30 @@ fn activate_with_tool_shim(
     exit_code: i32,
     produces: &[&str],
 ) -> (bool, String) {
+    let (ok, invoked, _) = activate_with_versioned_tool_shim(
+        integration,
+        member_manifest,
+        manifest_body,
+        tool,
+        "99.0.0",
+        exit_code,
+        produces,
+    );
+    (ok, invoked)
+}
+
+/// [`activate_with_tool_shim`] with the tool answering `--version` with
+/// `version`, also returning what the activation printed.
+#[cfg(unix)]
+fn activate_with_versioned_tool_shim(
+    integration: &str,
+    member_manifest: &str,
+    manifest_body: &str,
+    tool: &str,
+    version: &str,
+    exit_code: i32,
+    produces: &[&str],
+) -> (bool, String, String) {
     let tmp = common::tempdir().unwrap();
     let ws = tmp.path().join("ws");
     let bin = tmp.path().join("bin");
@@ -230,7 +254,10 @@ fn activate_with_tool_shim(
 
     let shim = |code: i32| {
         let path = bin.join(tool);
-        let mut script = format!("#!/bin/sh\necho \"$@\" >> {}\n", witness.display());
+        let mut script = format!(
+            "#!/bin/sh\n[ \"$1\" = --version ] && echo {version} && exit 0\necho \"$@\" >> {}\n",
+            witness.display()
+        );
         for artifact in produces {
             script.push_str(&format!("printf '' >> {}\n", ws.join(artifact).display()));
         }
@@ -253,7 +280,11 @@ fn activate_with_tool_shim(
     shim(exit_code);
     let out = run(&["activate", "app"]);
     let invoked = std::fs::read_to_string(&witness).unwrap_or_default();
-    (out.status.success(), invoked)
+    (
+        out.status.success(),
+        invoked,
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
 }
 
 /// Whether `doctor --json` raised `tool-missing` against `integration`.

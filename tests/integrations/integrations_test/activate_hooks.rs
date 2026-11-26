@@ -412,6 +412,44 @@ fn pnpm_workspaces_activate_hook_runs_pnpm_install() {
     );
 }
 
+/// A pnpm that ignores `lockfileDir:` would write the lockfile at the weave
+/// root, outside every project, so the hook refuses it before installing.
+#[cfg(unix)]
+#[test]
+fn pnpm_workspaces_activate_hook_refuses_a_pnpm_that_ignores_lockfile_dir() {
+    let member = "github/acme/server/package.json";
+    let body = "{\"name\": \"server\", \"version\": \"0.1.0\"}\n";
+
+    let (ok, ran, said) = activate_with_versioned_tool_shim(
+        "pnpm-workspaces",
+        member,
+        body,
+        "pnpm",
+        "10.5.9",
+        0,
+        &[],
+    );
+    assert!(!ok, "a pnpm below the floor fails the hook:\n{said}");
+    assert_eq!(ran.trim(), "", "nothing was installed: {ran:?}");
+    assert!(
+        said.contains("pnpm 10.5.9 does not read lockfileDir")
+            && said.contains("needs pnpm 10.6 or later"),
+        "{said}"
+    );
+
+    let (ok, ran, said) = activate_with_versioned_tool_shim(
+        "pnpm-workspaces",
+        member,
+        body,
+        "pnpm",
+        "10.6.0",
+        0,
+        &[],
+    );
+    assert!(ok, "the floor itself is accepted:\n{said}");
+    assert_eq!(ran.trim(), "install");
+}
+
 #[test]
 fn pnpm_workspaces_activate_hook_noop_when_no_repos_detected() {
     let tmp = common::tempdir().unwrap();

@@ -206,6 +206,9 @@ pub enum RefusalKind {
     /// An integration name, or a key of its table, that no built-in integration
     /// takes, or a value that is not TOML.
     UnknownIntegrationSetting,
+    /// Two integrations that drive the same members with different tools
+    /// would both be enabled.
+    RivalIntegrationsEnabled,
     /// The name would nest a project inside a project.
     NestedProjectName,
     /// A project directory holds the pre-TOML manifest and nothing rwv reads.

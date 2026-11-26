@@ -6,6 +6,7 @@ src/activate.rs	(untokened:internal-invariant)	-	1
 src/activate.rs	(untokened:tally)	-	4
 src/activate.rs	conflicting-root-write	tests/integrations/tool_written_lock_adoption_test.rs	1
 src/activate.rs	no-active-project	tests/weave/project_and_source_spelling_test.rs	1
+src/activate.rs	rival-integrations-enabled	tests/integrations/integration_verbs_test.rs	1
 src/activate.rs	shared-name-contested	tests/weave/refusal_repair_test.rs	1
 src/activate.rs	surfacing-path-occupied	tests/integrations/intent_verb_atomicity_test.rs	1
 src/activate.rs	unaccepted-generated-content	tests/integrations/derivation_inputs_moved_repair_test.rs	1
@@ -154,12 +155,13 @@ src/init.rs	project-dir-occupied	-	1
 src/init.rs	provider-cannot-mint-url	tests/docs/refusal_arrival_test.rs	1
 src/init.rs	unknown-registry	-	1
 src/integration_settings.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	1
+src/integration_settings.rs	rival-integrations-enabled	tests/integrations/integration_verbs_test.rs	1
 src/integration_settings.rs	unknown-integration-setting	tests/integrations/integration_verbs_test.rs	2
 src/integrations/cargo_workspace.rs	(untokened:integration-channel)	-	6
 src/integrations/go_work.rs	(untokened:integration-channel)	-	3
 src/integrations/merge.rs	(untokened:integration-channel)	-	2
 src/integrations/npm_workspaces.rs	(untokened:integration-channel)	-	1
-src/integrations/pnpm_workspaces.rs	(untokened:integration-channel)	-	1
+src/integrations/pnpm_workspaces.rs	(untokened:integration-channel)	-	3
 src/integrations/static_files.rs	(untokened:integration-channel)	-	1
 src/integrations/uv_workspace.rs	(untokened:integration-channel)	-	4
 src/land.rs	(untokened:internal-invariant)	-	1

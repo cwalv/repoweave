@@ -116,11 +116,14 @@ why a dangling link is created for a file that does not exist yet
 path is a correctness failure — a second copy of a tracked file that nothing
 reconciles.
 
-The link keeps that write for every tool measured: they write in place
-through it, or resolve it and rename over its target. Two cases still leave
-a real file at a lock file's path — a renaming writer (`pnpm`, npm's
-`write-file-atomic`) meeting a link that dangles, so on a first generation,
-and any writer meeting a link that is missing. That file is the tool's write,
+The link keeps that write for every tool that accepts one: they write in place
+through it, or resolve it and rename over its target. pnpm refuses to write
+its lock through a link at all, so it is told the project directory instead
+(`lockfileDir:` in `pnpm-workspace.yaml`), and its link follows the file as
+any committed file's does. Two cases still leave a real file at a lock file's
+path — a renaming writer (npm's `write-file-atomic`) meeting a link that
+dangles, so on a first generation, and any writer meeting a link that is
+missing. That file is the tool's write,
 not something to refuse, and rwv reconciles it: a verb that may write the
 project directory (`rwv member add`, `rwv member remove`, `rwv update --remote`,
 `rwv materialize`, `rwv doctor --fix`) takes it in and puts the link back, provided the project's own copy is

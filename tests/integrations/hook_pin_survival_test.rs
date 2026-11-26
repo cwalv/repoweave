@@ -831,9 +831,21 @@ fn write_shim(bin_dir: &Path, name: &str, log: &Path, body: &str) {
 /// Gated on the fixture, not the subject: which commands an activation may run
 /// is a portable contract, but the instrument that observes them is a shebang
 /// shim on `PATH`, which Windows will neither find nor spawn.
+///
+/// npm and pnpm drive the same members and cannot both be enabled, so each
+/// gets an activation of its own.
 #[cfg(unix)]
 #[test]
 fn a_hooked_activation_runs_only_materializing_commands() {
+    audit_hooked_activation("npm", "");
+    audit_hooked_activation(
+        "pnpm",
+        "\n[integrations.npm-workspaces]\nenabled = false\n\n[integrations.pnpm-workspaces]\nenabled = true\n",
+    );
+}
+
+#[cfg(unix)]
+fn audit_hooked_activation(node: &str, node_integrations: &str) {
     let tmp = common::tempdir().unwrap();
     let ws = tmp.path().join("ws");
     let bin = tmp.path().join("bin");
@@ -865,8 +877,10 @@ fn a_hooked_activation_runs_only_materializing_commands() {
 
     std::fs::write(
         ws.join("projects/app/rwv.toml"),
-        "[repositories.\"github/acme/everything\"]\ntype = \"git\"\nurl = \"https://github.com/acme/everything.git\"\nbranch = \"main\"\nrole = \"owned\"\n\n\
-         [integrations.pnpm-workspaces]\nenabled = true\n\n[integrations.gita]\nenabled = true\n",
+        format!(
+            "[repositories.\"github/acme/everything\"]\ntype = \"git\"\nurl = \"https://github.com/acme/everything.git\"\nbranch = \"main\"\nrole = \"owned\"\n\n\
+         [integrations.gita]\nenabled = true\n{node_integrations}"
+        ),
     )
     .unwrap();
     std::fs::write(ws.join(".rwv-active"), "app\n").unwrap();
@@ -881,7 +895,7 @@ fn a_hooked_activation_runs_only_materializing_commands() {
 
     write_shim(&bin, "cargo", &log, "");
     write_shim(&bin, "npm", &log, "");
-    write_shim(&bin, "pnpm", &log, "");
+    write_shim(&bin, "pnpm", &log, "[ \"$1\" = --version ] && echo 99.0.0");
     write_shim(&bin, "uv", &log, "");
     write_shim(&bin, "gita", &log, "");
     // `go work` authors the file the go integration owns, so its shim has to
@@ -936,7 +950,7 @@ fn a_hooked_activation_runs_only_materializing_commands() {
 
     // Non-vacuity: a log nobody wrote to would satisfy every prohibition below.
     assert!(
-        invocations.len() >= 4,
+        invocations.len() >= 3,
         "the audit read {} ecosystem invocations, which is too few to be \
          auditing anything:\n{invocations:#?}\n{report}",
         invocations.len()
@@ -946,6 +960,7 @@ fn a_hooked_activation_runs_only_materializing_commands() {
         call == "cargo fetch"
             || call == "npm install"
             || call == "pnpm install"
+            || call == "pnpm --version"
             || call == "uv sync"
             || call.starts_with("go work ")
             || call == "gita"
@@ -957,7 +972,7 @@ fn a_hooked_activation_runs_only_materializing_commands() {
          {unexpected:#?}\nall invocations:\n{invocations:#?}\n{report}"
     );
 
-    for tool in ["cargo", "npm", "uv"] {
+    for tool in ["cargo", node, "uv"] {
         assert!(
             invocations.iter().any(|c| c.starts_with(tool)),
             "{tool} should have been reached by this activation:\n{invocations:#?}\n{report}"

@@ -281,9 +281,10 @@ pub trait ManagedDoc: Sized {
 /// - If the file is missing, start from an empty document.
 /// - Parse; bail loudly if malformed (never silently zero a user file).
 /// - For each `(key, ownership, value)` in `owned`:
-///   - **`Ownership::Author`**: if the marker is **absent** and the key is
-///     **present** on disk, defer (user holds the pen; verify-and-warn);
-///     otherwise set the key (overwrite).
+///   - **`Ownership::Author`**: if the marker is **absent** and any `Author`
+///     key is **present** on disk, defer (the user holds the pen on the whole
+///     file, since one marker covers it; verify-and-warn); otherwise set the
+///     key (overwrite).
 ///   - **`Ownership::DefaultOnly`**: set the key only when it is **absent**
 ///     from the document. If the key is already present (regardless of the
 ///     marker), preserve the existing value — the user may have changed it
@@ -316,13 +317,14 @@ pub fn merge_activate<D: ManagedDoc>(
         .filter(|(_, o, _)| *o == Ownership::Author)
         .map(|(k, _, _)| k.clone())
         .collect();
-    let marker_present = doc.has_marker(&author_key_paths);
+    let user_holds_the_pen =
+        !doc.has_marker(&author_key_paths) && author_key_paths.iter().any(|k| doc.key_present(k));
 
     let mut result = MergeResult::default();
     for (key, ownership, value) in owned {
         match ownership {
             Ownership::Author => {
-                if !marker_present && doc.key_present(key) {
+                if user_holds_the_pen {
                     // User holds the pen — degrade to verify-and-warn.
                     result.deferred.push(key.clone());
                     continue;
@@ -677,7 +679,7 @@ impl<M: JsonMarker> ManagedDoc for JsonDoc<M> {
                     return Err(crate::untokened!(
                         IntegrationChannel,
                         "top-level JSON must be an object"
-                    ))
+                    ));
                 }
             }
         };
@@ -1133,20 +1135,54 @@ enum MarkerEdit {
 /// through a YAML parser and emitter — that drops all comments, which is
 /// fatal for pnpm's `catalog:` rationale notes / `overrides:` justifications.
 ///
-/// **Scope:** the only YAML hybrid integration is pnpm-workspaces, which
-/// owns a single key — `packages: [...]`. The YamlDoc encodes only that
-/// shape (a top-level key with an array-of-strings value, written in
-/// block-list form). Other owned keys are rejected at `set_owned` time
-/// (silently ignored — the caller's contract is documented).
+/// **Scope:** top-level keys whose value is an array of strings, written in
+/// block-list form, or a string scalar. Any other owned shape is ignored at
+/// `set_owned` time.
 ///
-/// **Marker:** the line `# managed by repoweave` immediately above the
-/// managed `packages:` block.
+/// **Marker:** the line `# managed by repoweave` immediately above the first
+/// owned key. Every owned key a pass sets is written as one block under it, in
+/// the order set, where the first of them stood.
 pub struct YamlDoc {
     text: String,
-    /// The owned key and its array value, set via `set_owned`. Only one
-    /// owned key is supported (pnpm's `packages`).
-    pending: Option<(String, Vec<String>)>,
+    /// The owned keys set via `set_owned`, in order.
+    pending: Vec<(String, YamlLeaf)>,
     marker: MarkerEdit,
+}
+
+/// The value of one owned top-level key.
+enum YamlLeaf {
+    List(Vec<String>),
+    Scalar(String),
+}
+
+impl YamlLeaf {
+    fn render(&self, key: &str, out: &mut String) {
+        match self {
+            YamlLeaf::List(items) => {
+                out.push_str(key);
+                out.push_str(":\n");
+                for item in items {
+                    out.push_str("  - ");
+                    out.push_str(item);
+                    out.push('\n');
+                }
+            }
+            YamlLeaf::Scalar(value) => {
+                out.push_str(key);
+                out.push_str(": ");
+                if value
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "._/-".contains(c))
+                    && !value.is_empty()
+                {
+                    out.push_str(value);
+                } else {
+                    out.push_str(&serde_json::Value::String(value.clone()).to_string());
+                }
+                out.push('\n');
+            }
+        }
+    }
 }
 
 const YAML_MARKER_LINE: &str = "# managed by repoweave";
@@ -1229,7 +1265,7 @@ impl ManagedDoc for YamlDoc {
         // when the consumer (pnpm) reads the file.
         Ok(YamlDoc {
             text: text.to_string(),
-            pending: None,
+            pending: Vec::new(),
             marker: MarkerEdit::Keep,
         })
     }
@@ -1237,7 +1273,7 @@ impl ManagedDoc for YamlDoc {
     fn empty() -> Self {
         YamlDoc {
             text: String::new(),
-            pending: None,
+            pending: Vec::new(),
             marker: MarkerEdit::Keep,
         }
     }
@@ -1273,13 +1309,16 @@ impl ManagedDoc for YamlDoc {
     }
 
     fn set_owned(&mut self, key: &KeyPath, value: &OwnedValue) {
-        // Only top-level array-of-strings keys are supported (pnpm `packages`).
-        if key.len() != 1 {
+        let [key] = key.as_slice() else {
             return;
-        }
-        if let OwnedValue::Array(items) = value {
-            self.pending = Some((key[0].clone(), items.clone()));
-        }
+        };
+        let leaf = match value {
+            OwnedValue::Array(items) => YamlLeaf::List(items.clone()),
+            OwnedValue::String(value) => YamlLeaf::Scalar(value.clone()),
+            _ => return,
+        };
+        self.pending.retain(|(k, _)| k != key);
+        self.pending.push((key.clone(), leaf));
     }
 
     fn remove_owned(&mut self, key: &KeyPath) {
@@ -1317,52 +1356,50 @@ impl ManagedDoc for YamlDoc {
     }
 
     fn serialize(&self) -> Result<String> {
-        // Bake any pending owned key into the text.
-        if let Some((key, items)) = &self.pending {
-            let mut new_text = self.text.clone();
-            // Build the replacement block.
+        if !self.pending.is_empty() {
             let mut block = String::new();
             if self.marker == MarkerEdit::Set {
                 block.push_str(YAML_MARKER_LINE);
                 block.push('\n');
             }
-            block.push_str(key);
-            block.push_str(":\n");
-            for item in items {
-                block.push_str("  - ");
-                block.push_str(item);
-                block.push('\n');
+            for (key, leaf) in &self.pending {
+                leaf.render(key, &mut block);
             }
-            if let Some((start, end, marker_idx)) = Self::locate_block(&new_text, key) {
-                // Replace existing block (with marker if present).
-                let lines: Vec<&str> = new_text.lines().collect();
-                let replace_from = marker_idx.unwrap_or(start);
-                let mut out = String::new();
-                for (i, line) in lines.iter().enumerate() {
-                    if i == replace_from {
-                        out.push_str(&block);
-                    }
-                    if i < replace_from || i >= end {
-                        out.push_str(line);
-                        out.push('\n');
-                    }
-                }
-                if replace_from >= lines.len() {
-                    out.push_str(&block);
-                }
-                new_text = out;
-            } else {
-                // Append the block at the end.
+            let replaced: Vec<(usize, usize)> = self
+                .pending
+                .iter()
+                .filter_map(|(key, _)| Self::locate_block(&self.text, key))
+                .map(|(start, end, marker_idx)| (marker_idx.unwrap_or(start), end))
+                .collect();
+            let lines: Vec<&str> = self.text.lines().collect();
+            let Some(at) = replaced.iter().map(|(from, _)| *from).min() else {
+                let mut new_text = self.text.clone();
                 if !new_text.is_empty() && !new_text.ends_with('\n') {
                     new_text.push('\n');
                 }
                 if !new_text.is_empty() {
-                    // Separate the new block from existing content with a blank line.
                     new_text.push('\n');
                 }
                 new_text.push_str(&block);
+                return Ok(new_text);
+            };
+            let mut out = String::new();
+            for (i, line) in lines.iter().enumerate() {
+                if i == at {
+                    out.push_str(&block);
+                }
+                if !replaced
+                    .iter()
+                    .any(|(from, end)| (*from..*end).contains(&i))
+                {
+                    out.push_str(line);
+                    out.push('\n');
+                }
             }
-            return Ok(new_text);
+            if at >= lines.len() {
+                out.push_str(&block);
+            }
+            return Ok(out);
         }
         // Strip path: optionally remove a stray marker line not adjacent to a
         // managed block (defensive — `remove_owned` already removes it when
@@ -2834,6 +2871,84 @@ overrides:
                 !text.contains(YAML_MARKER_LINE),
                 "marker must not appear: {text}"
             );
+        }
+
+        fn packages_and_lockfile_dir() -> Vec<(KeyPath, Ownership, OwnedValue)> {
+            vec![
+                (
+                    kp(&["packages"]),
+                    Ownership::Author,
+                    OwnedValue::sorted_array(["github/acme/server"]),
+                ),
+                (
+                    kp(&["lockfileDir"]),
+                    Ownership::Author,
+                    OwnedValue::String("projects/app".to_string()),
+                ),
+            ]
+        }
+
+        #[test]
+        fn every_owned_key_is_written_as_one_block_under_the_marker() {
+            let dir = crate::tempdir().unwrap();
+            let seed = format!(
+                "{PNPM_SEED}\n{YAML_MARKER_LINE}\npackages:\n  - github/acme/old\n\nhoistPattern:\n  - '*'\n"
+            );
+            let path = write_file(&dir, "pnpm-workspace.yaml", &seed);
+
+            merge_activate::<YamlDoc>(&path, &packages_and_lockfile_dir()).unwrap();
+            let text = std::fs::read_to_string(&path).unwrap();
+            assert!(
+                text.contains(&format!(
+                    "{YAML_MARKER_LINE}\npackages:\n  - github/acme/server\nlockfileDir: projects/app\n"
+                )),
+                "{text}"
+            );
+            assert!(!text.contains("github/acme/old"), "{text}");
+            assert!(
+                text.contains("catalog:") && text.contains("hoistPattern:"),
+                "{text}"
+            );
+
+            merge_activate::<YamlDoc>(&path, &packages_and_lockfile_dir()).unwrap();
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "idempotent");
+
+            strip_deactivate::<YamlDoc>(&path, &[kp(&["packages"]), kp(&["lockfileDir"])]).unwrap();
+            let stripped = std::fs::read_to_string(&path).unwrap();
+            assert!(
+                !stripped.contains("lockfileDir")
+                    && !stripped.contains("packages:")
+                    && !stripped.contains(YAML_MARKER_LINE),
+                "{stripped}"
+            );
+            assert!(stripped.contains("hoistPattern:"), "{stripped}");
+        }
+
+        #[test]
+        fn a_scalar_yaml_would_misread_is_quoted() {
+            let dir = crate::tempdir().unwrap();
+            let path = dir.path().join("pnpm-workspace.yaml");
+            let owned = vec![(
+                kp(&["lockfileDir"]),
+                Ownership::Author,
+                OwnedValue::String("projects/a: b".to_string()),
+            )];
+            merge_activate::<YamlDoc>(&path, &owned).unwrap();
+            let text = std::fs::read_to_string(&path).unwrap();
+            assert!(text.contains("lockfileDir: \"projects/a: b\"\n"), "{text}");
+        }
+
+        /// One marker covers the file, so an unmarked file holding any owned
+        /// key is the user's whole: rwv adds no other owned key beside it.
+        #[test]
+        fn a_user_held_key_holds_the_pen_on_every_owned_key() {
+            let seed = "packages:\n  - packages/*\n";
+            let dir = crate::tempdir().unwrap();
+            let path = write_file(&dir, "pnpm-workspace.yaml", seed);
+            let result = merge_activate::<YamlDoc>(&path, &packages_and_lockfile_dir()).unwrap();
+            assert_eq!(result.deferred.len(), 2, "{result:?}");
+            assert!(result.authored.is_empty());
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), seed);
         }
     }
 

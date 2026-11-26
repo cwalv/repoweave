@@ -63,11 +63,25 @@ fn weave(root: &Path, case: &Case) -> std::path::PathBuf {
     std::fs::write(member.join(case.member_file), case.member_text).unwrap();
     std::fs::write(member.join("src/lib.rs"), "").unwrap();
 
-    let enable = if case.enabled_by_default {
+    let mut enable = if case.enabled_by_default {
         String::new()
     } else {
         format!("\n[integrations.{}]\nenabled = true\n", case.integration)
     };
+    let builtin = repoweave::integrations::builtin_integrations();
+    let this = builtin
+        .iter()
+        .find(|i| i.name() == case.integration)
+        .expect("a case names a built-in integration");
+    for rival in builtin
+        .iter()
+        .filter(|other| repoweave::integration_runner::are_rivals(this.as_ref(), other.as_ref()))
+    {
+        enable.push_str(&format!(
+            "\n[integrations.{}]\nenabled = false\n",
+            rival.name()
+        ));
+    }
     std::fs::write(
         project_dir.join("rwv.toml"),
         format!(

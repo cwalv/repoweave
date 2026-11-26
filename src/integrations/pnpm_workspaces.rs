@@ -14,11 +14,46 @@ pub struct PnpmWorkspaces;
 
 /// Return the owned [`KeyPath`] for the `packages:` key.
 ///
-/// `packages:` is the only key rwv manages in pnpm-workspace.yaml.
-/// `catalog:`, `overrides:`, `peerDependencyRules:`, `hoistPattern:`,
-/// and any user comments are strictly user content and are never touched.
+/// `packages:` and `lockfileDir:` are the keys rwv manages in
+/// pnpm-workspace.yaml. `catalog:`, `overrides:`, `peerDependencyRules:`,
+/// `hoistPattern:`, and any user comments are strictly user content and are
+/// never touched.
 fn packages_key() -> KeyPath {
     vec!["packages".to_string()]
+}
+
+/// The owned `lockfileDir:` key: pnpm writes the lockfile, as a real file, in
+/// the directory it names relative to the workspace root. A pnpm below
+/// [`LOCKFILE_DIR_FLOOR`] ignores the key.
+fn lockfile_dir_key() -> KeyPath {
+    vec!["lockfileDir".to_string()]
+}
+
+/// Every key rwv owns in pnpm-workspace.yaml.
+fn owned_keys() -> Vec<KeyPath> {
+    vec![packages_key(), lockfile_dir_key()]
+}
+
+/// The project directory relative to the workspace root, spelled with `/`:
+/// the value of `lockfileDir:`.
+fn lockfile_dir(ctx: &IntegrationContext) -> String {
+    ctx.output_dir()
+        .strip_prefix(ctx.workspace_root())
+        .unwrap_or(ctx.output_dir())
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// The `lockfileDir:` scalar of a `pnpm-workspace.yaml`, if it holds one.
+fn read_pnpm_lockfile_dir(path: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let docs = YamlOwned::load_from_str(&text).ok()?;
+    docs.first()?
+        .as_mapping_get("lockfileDir")?
+        .as_str()
+        .map(String::from)
 }
 
 /// Expand detected repos into pnpm workspace entries.
@@ -69,6 +104,49 @@ fn read_pnpm_packages_globs(path: &Path) -> Option<Vec<String>> {
     )
 }
 
+/// The first pnpm release that reads `lockfileDir:` from pnpm-workspace.yaml.
+const LOCKFILE_DIR_FLOOR: (u64, u64) = (10, 6);
+
+/// The `major.minor` that `pnpm --version` printed.
+fn major_minor(version: &str) -> Option<(u64, u64)> {
+    let mut parts = version.trim().split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next()?.parse().ok()?;
+    Some((major, minor))
+}
+
+/// Refuse a pnpm that would ignore `lockfileDir:` and write the lockfile at
+/// the weave root, outside every project.
+fn require_lockfile_dir_support(program: &crate::tool_program::ToolProgram) -> anyhow::Result<()> {
+    let out = crate::fork_guard::spawn(
+        program
+            .command()
+            .arg("--version")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::inherit()),
+    )
+    .and_then(|child| child.wait_with_output())
+    .with_context(|| format!("failed to run {program} --version"))?;
+    let printed = String::from_utf8_lossy(&out.stdout);
+    let (floor_major, floor_minor) = LOCKFILE_DIR_FLOOR;
+    match major_minor(&printed) {
+        Some(found) if found >= LOCKFILE_DIR_FLOOR => Ok(()),
+        Some(_) => Err(crate::untokened!(
+            IntegrationChannel,
+            "pnpm {} does not read lockfileDir from pnpm-workspace.yaml, so it would write \
+             pnpm-lock.yaml at the weave root instead of the project directory; \
+             pnpm-workspaces needs pnpm {floor_major}.{floor_minor} or later",
+            printed.trim()
+        )),
+        None => Err(crate::untokened!(
+            IntegrationChannel,
+            "`{program} --version` printed {:?}, which is not a pnpm version",
+            printed.trim()
+        )),
+    }
+}
+
 impl DrivesTool for PnpmWorkspaces {
     const TOOL: Tool = Tool::new("pnpm");
 }
@@ -84,6 +162,10 @@ impl Integration for PnpmWorkspaces {
 
     fn default_enabled(&self) -> bool {
         false
+    }
+
+    fn rivals(&self) -> &'static [&'static str] {
+        &["npm-workspaces"]
     }
 
     fn detection_manifests(&self) -> &[&str] {
@@ -110,11 +192,18 @@ impl Integration for PnpmWorkspaces {
         let mut members: Vec<String> = paths.into_iter().map(|p| p.to_string()).collect();
         members.sort();
 
-        let owned = vec![(
-            packages_key(),
-            Ownership::Author,
-            OwnedValue::sorted_array(members),
-        )];
+        let owned = vec![
+            (
+                packages_key(),
+                Ownership::Author,
+                OwnedValue::sorted_array(members),
+            ),
+            (
+                lockfile_dir_key(),
+                Ownership::Author,
+                OwnedValue::String(lockfile_dir(ctx)),
+            ),
+        ];
 
         merge_activate::<YamlDoc>(&path, &owned)
             .with_context(|| format!("pnpm-workspaces: activate {}", path.display()))?;
@@ -135,7 +224,7 @@ impl Integration for PnpmWorkspaces {
         let mut issues = Vec::new();
         issues.extend(super::tool_missing_issue(
             self,
-            &super::unwritten_file("pnpm-lock.yaml"),
+            "; pnpm-lock.yaml, which it writes, does not exist until it runs",
         ));
         Ok(issues)
     }
@@ -156,7 +245,7 @@ impl Integration for PnpmWorkspaces {
             return Ok(orphaned_region_issues::<YamlDoc>(
                 self.name(),
                 &ctx.output_dir().join("pnpm-workspace.yaml"),
-                &[packages_key()],
+                &owned_keys(),
                 "rwv.toml declares no npm members, so packages: no longer \
                  belongs to rwv.",
             ));
@@ -182,16 +271,31 @@ impl Integration for PnpmWorkspaces {
         // comparing; preserve that by passing `Some` of the (possibly empty) vec.
         let on_disk = read_pnpm_packages_globs(&path).unwrap_or_default();
 
-        Ok(drift_issues(
+        let mut issues = drift_issues(
             self.name(),
             &path,
-            doc.pen(&[packages_key()], &packages_key(), Some(&on_disk)),
+            doc.pen(&owned_keys(), &packages_key(), Some(&on_disk)),
             &expected,
             Remedy {
                 user_held: "Cut over manually or add the '# managed by repoweave' marker",
                 drift: "on-disk packages: content differs from rwv.toml config.",
             },
-        ))
+        );
+        if issues.is_empty() {
+            let on_disk: Vec<String> = read_pnpm_lockfile_dir(&path).into_iter().collect();
+            issues = drift_issues(
+                self.name(),
+                &path,
+                doc.pen(&owned_keys(), &lockfile_dir_key(), Some(&on_disk)),
+                &[lockfile_dir(ctx)],
+                Remedy {
+                    user_held: "Cut over manually or add the '# managed by repoweave' marker",
+                    drift: "on-disk lockfileDir: differs from the project directory, \
+                            where pnpm must write the lockfile.",
+                },
+            );
+        }
+        Ok(issues)
     }
 
     fn install_outputs(&self) -> &'static [&'static str] {
@@ -207,11 +311,11 @@ impl Integration for PnpmWorkspaces {
             return Ok(HookOutcome::Done);
         }
 
-        // Full `pnpm install` (not `--lockfile-only`): activation is the
-        // moment to bring `node_modules` in sync; the hook fired from
-        // `rwv lock` previously and used `--lockfile-only` for that
-        // reason. Run from workspace_root for the same reason npm does —
-        // that's where the symlinks make member paths resolve correctly.
+        let Some(program) = crate::tool_program::ToolProgram::of(Self::TOOL) else {
+            return Ok(HookOutcome::ToolMissing(MissingTool::of::<Self>()));
+        };
+        require_lockfile_dir_support(&program)?;
+
         let Some(status) = super::run_install_tool(Self::TOOL, &["install"], ctx.workspace_root())?
         else {
             return Ok(HookOutcome::ToolMissing(MissingTool::of::<Self>()));
@@ -251,7 +355,16 @@ impl Integration for PnpmWorkspaces {
         if ctx.detect_repos_with_manifest("package.json").is_empty() {
             return vec![];
         }
-        vec![SurfacedFile::written_through_link("pnpm-lock.yaml")]
+        vec![SurfacedFile::written_at_source("pnpm-lock.yaml")]
+    }
+
+    /// The `node_modules` pnpm keeps beside the lockfile, under the project
+    /// directory `lockfileDir:` names.
+    fn per_weave_files(&self, ctx: &IntegrationContext) -> Vec<String> {
+        if ctx.detect_repos_with_manifest("package.json").is_empty() {
+            return Vec::new();
+        }
+        vec!["node_modules".to_owned()]
     }
 
     fn managed_files(&self, ctx: &IntegrationContext) -> Vec<SurfacedFile> {
@@ -276,7 +389,7 @@ impl PnpmWorkspaces {
     /// over an absent file and over one the user holds the pen on.
     fn strip_managed_region(root: &Path) -> anyhow::Result<()> {
         let path = root.join("pnpm-workspace.yaml");
-        strip_deactivate::<YamlDoc>(&path, &[packages_key()])
+        strip_deactivate::<YamlDoc>(&path, &owned_keys())
             .with_context(|| format!("pnpm-workspaces: strip {}", path.display()))?;
         Ok(())
     }
@@ -327,6 +440,57 @@ mod tests {
             "nothing user-authored remained, so the file goes: {}",
             std::fs::read_to_string(&path).unwrap_or_default()
         );
+    }
+
+    #[test]
+    fn the_lockfile_dir_is_authored_and_its_absence_is_drift() {
+        let tmp = crate::tempdir().unwrap();
+        let root = tmp.path();
+        let project_dir = root.join("projects/test-project");
+        std::fs::create_dir_all(&project_dir).unwrap();
+        std::fs::create_dir_all(root.join("github/test/pkg")).unwrap();
+        std::fs::write(root.join("github/test/pkg/package.json"), "{}").unwrap();
+        let path = project_dir.join("pnpm-workspace.yaml");
+        std::fs::write(
+            &path,
+            "# managed by repoweave\npackages:\n  - github/test/pkg\n",
+        )
+        .unwrap();
+
+        let project = ProjectName::new("test-project").unwrap();
+        let config = IntegrationConfig::default();
+        let cache = HashMap::new();
+        let manifest = Manifest::from_toml_str(
+            "[repositories.\"github/test/pkg\"]\ntype = \"git\"\n\
+             url = \"https://example.com/pkg.git\"\nbranch = \"main\"\nrole = \"owned\"\n",
+        )
+        .unwrap();
+        let session = WorkspaceSession::new(root);
+        let base = IntegrationContextBase::new(&session, &project, &cache, None);
+        let ctx = base.build_context(&config, &manifest);
+
+        let issues = PnpmWorkspaces.verify(&ctx).unwrap();
+        assert_eq!(issues.len(), 1, "{issues:?}");
+        assert_eq!(issues[0].kind, IssueKind::ManagedFileDrift);
+        assert!(issues[0].safe_to_fix);
+
+        PnpmWorkspaces.activate(&ctx).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            text.contains("\nlockfileDir: projects/test-project\n"),
+            "{text}"
+        );
+        assert!(PnpmWorkspaces.verify(&ctx).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_pnpm_version_reads_as_its_major_and_minor() {
+        assert_eq!(major_minor("12.23.0\n"), Some((12, 23)));
+        assert_eq!(major_minor("10.6.0"), Some((10, 6)));
+        assert_eq!(major_minor("11.0.0-rc.1"), Some((11, 0)));
+        assert_eq!(major_minor("not a version"), None);
+        assert!(major_minor("10.5.9").unwrap() < LOCKFILE_DIR_FLOOR);
+        assert!(major_minor("10.6.0").unwrap() >= LOCKFILE_DIR_FLOOR);
     }
 
     #[test]

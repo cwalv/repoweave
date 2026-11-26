@@ -821,6 +821,13 @@ pub trait Integration {
     /// Whether this integration runs without explicit opt-in.
     fn default_enabled(&self) -> bool;
 
+    /// The integrations that drive the same members with a different tool, so
+    /// that the two cannot both be enabled. Read in both directions: naming a
+    /// rival here makes each the other's.
+    fn rivals(&self) -> &'static [&'static str] {
+        &[]
+    }
+
     /// The manifest filenames this integration detects member repos by — the
     /// complete argument set it passes to
     /// [`IntegrationContext::detect_repos_with_manifest`].

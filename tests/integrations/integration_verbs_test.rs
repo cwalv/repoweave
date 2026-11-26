@@ -364,3 +364,148 @@ fn doctor_fix_leaves_a_regenerated_file_holding_operator_edits_uncommitted() {
     assert!(said.contains("left uncommitted"), "{said}");
     assert!(status(&w).contains(WORKSPACE_FILE), "{}", status(&w));
 }
+
+#[test]
+fn enabling_an_integration_beside_its_enabled_rival_refuses_naming_the_rival_to_turn_off() {
+    let w = weave();
+    let before = commits(&w);
+
+    let pnpm = run(
+        &w,
+        &["integration", "set-enabled", "pnpm-workspaces", "true"],
+    );
+    let said = common::cli::refused(
+        &pnpm,
+        repoweave::refusal::RefusalKind::RivalIntegrationsEnabled,
+    );
+    assert!(
+        said.contains("rwv integration set-enabled npm-workspaces false"),
+        "{said}"
+    );
+    assert_eq!(commits(&w), before, "nothing was committed");
+    assert_eq!(status(&w), "");
+
+    succeeded(&run(
+        &w,
+        &["integration", "set-enabled", "npm-workspaces", "false"],
+    ));
+    succeeded(&run(
+        &w,
+        &["integration", "set-enabled", "pnpm-workspaces", "true"],
+    ));
+    let before = commits(&w);
+
+    let npm = run(
+        &w,
+        &["integration", "set-enabled", "npm-workspaces", "true"],
+    );
+    let said = common::cli::refused(
+        &npm,
+        repoweave::refusal::RefusalKind::RivalIntegrationsEnabled,
+    );
+    assert!(
+        said.contains("rwv integration set-enabled pnpm-workspaces false"),
+        "the rivalry pnpm declares binds npm too: {said}"
+    );
+    assert_eq!(commits(&w), before, "nothing was committed");
+}
+
+#[test]
+fn rivals_enabled_by_hand_are_named_by_doctor_and_withhold_the_hooks() {
+    let w = weave();
+    let manifest = project(&w).join("rwv.toml");
+    let mut both = std::fs::read_to_string(&manifest).unwrap();
+    both.push_str("\n[integrations.pnpm-workspaces]\nenabled = true\n");
+    std::fs::write(&manifest, both).unwrap();
+
+    let doctor = run(&w, &["doctor", "--json"]);
+    let report: serde_json::Value =
+        serde_json::from_slice(&doctor.stdout).expect("doctor --json emits a JSON report");
+    let named = report["issues"]
+        .as_array()
+        .expect("a doctor report carries an issues array")
+        .iter()
+        .find(|issue| issue["kind"] == "config-rejected")
+        .unwrap_or_else(|| panic!("no config-rejected finding:\n{}", text(&doctor)));
+    let message = named["message"].as_str().unwrap();
+    assert!(
+        message.contains("rwv integration set-enabled pnpm-workspaces false")
+            && message.contains("rwv integration set-enabled npm-workspaces false"),
+        "{message}"
+    );
+
+    let materialize = run(&w, &["materialize"]);
+    common::cli::refused(
+        &materialize,
+        repoweave::refusal::RefusalKind::RivalIntegrationsEnabled,
+    );
+
+    succeeded(&run(
+        &w,
+        &["integration", "set-enabled", "npm-workspaces", "false"],
+    ));
+    succeeded(&run(&w, &["materialize"]));
+}
+
+/// pnpm keeps its install state beside the lockfile `lockfileDir:` puts in the
+/// project directory; that state is this weave's own, never the project's.
+#[cfg(unix)]
+#[test]
+fn pnpm_install_state_in_the_project_directory_stays_out_of_the_project_repo() {
+    let w = weave();
+    std::fs::write(
+        w.workspace.join(APP).join("package.json"),
+        "{\"name\": \"app\", \"version\": \"1.0.0\"}\n",
+    )
+    .unwrap();
+    let bin = w.workspace.parent().unwrap().join("pnpm-bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    common::write_executable(
+        &bin.join("pnpm"),
+        "#!/bin/sh\n[ \"$1\" = --version ] && echo 12.0.0 && exit 0\n\
+         dir=$(sed -n 's/^lockfileDir: //p' projects/proj/pnpm-workspace.yaml)\n\
+         mkdir -p \"$dir/node_modules\" && : > \"$dir/node_modules/.modules.yaml\" && : > \"$dir/pnpm-lock.yaml\"\n",
+    );
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let with_pnpm = |args: &[&str]| {
+        common::rwv()
+            .args(args)
+            .current_dir(&w.workspace)
+            .env("PATH", &path)
+            .output()
+            .expect("rwv runs")
+    };
+
+    succeeded(&with_pnpm(&[
+        "integration",
+        "set-enabled",
+        "npm-workspaces",
+        "false",
+    ]));
+    let said = succeeded(&with_pnpm(&[
+        "integration",
+        "set-enabled",
+        "pnpm-workspaces",
+        "true",
+    ]));
+
+    assert!(
+        project(&w).join("node_modules/.modules.yaml").is_file(),
+        "the shim stands in for pnpm's install:\n{said}"
+    );
+    let left = git_in(
+        project(&w),
+        &[
+            "status",
+            "--porcelain",
+            "--untracked-files=all",
+            "--",
+            "node_modules",
+        ],
+    );
+    assert_eq!(left, "", "{said}");
+}

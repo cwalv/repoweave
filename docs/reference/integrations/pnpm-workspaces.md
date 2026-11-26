@@ -7,26 +7,24 @@ Merges a managed `packages:` list into a project-level `pnpm-workspace.yaml` lis
 | Default enabled | no (opt-in) |
 | Auto-detects | member repos with `package.json` |
 | Manages | `pnpm-workspace.yaml` (hybrid merge) |
-| Generates | `pnpm-lock.yaml`, written by `pnpm install` ([commit policy](./index.md#committed-files-and-committability)) |
-| Install hook | `pnpm install` |
+| Generates | `pnpm-lock.yaml`, written by `pnpm install` in the project directory ([commit policy](./index.md#committed-files-and-committability)) |
+| Install hook | `pnpm install`, with pnpm 10.6 or later |
+| Rival | `npm-workspaces` |
 
 ## Configuration
 
-Disabled by default. Enable it in `rwv.toml` for projects using pnpm, and turn off `npm-workspaces`, which claims the same member repos:
+Disabled by default. Turn off `npm-workspaces`, which drives the same member repos, then turn this on:
 
-```toml
-[integrations.npm-workspaces]
-enabled = false
-
-[integrations.pnpm-workspaces]
-enabled = true
+```bash
+rwv integration set-enabled npm-workspaces false
+rwv integration set-enabled pnpm-workspaces true
 ```
 
-The table takes only `enabled`. Set it with `rwv integration set-enabled pnpm-workspaces true`, which authors `pnpm-workspace.yaml`; `rwv integration set-enabled npm-workspaces false` strips what `npm-workspaces` authored — see [add an integration](../../how-to/add-an-integration.md#switch-ecosystems-npm--pnpm).
+The table takes only `enabled`. The first command strips what `npm-workspaces` authored; the second authors `pnpm-workspace.yaml`, and is refused (`rival-integrations-enabled`) while `npm-workspaces` is still on — see [add an integration](../../how-to/add-an-integration.md#switch-ecosystems-npm--pnpm).
 
 ## Managed and generated files
 
-`rwv` owns only the `# managed by repoweave`-marked `packages:` block inside `projects/<project>/pnpm-workspace.yaml`. User-authored keys (`catalog:`, `catalogs:`, `overrides:`, `peerDependencyRules:`, `hoistPattern:`, `onlyBuiltDependencies:`, etc.) and comments outside the `packages:` block are preserved byte-for-byte across authoring and deactivation passes.
+`rwv` owns only the `# managed by repoweave`-marked block inside `projects/<project>/pnpm-workspace.yaml`: the `packages:` list and `lockfileDir:`, which names the project directory so that pnpm writes `pnpm-lock.yaml` there. User-authored keys (`catalog:`, `catalogs:`, `overrides:`, `peerDependencyRules:`, `hoistPattern:`, `onlyBuiltDependencies:`, etc.) and comments outside the `packages:` block are preserved byte-for-byte across authoring and deactivation passes.
 
 ```yaml
 # managed by repoweave
@@ -34,9 +32,12 @@ packages:
   - github/chatly/protocol
   - github/chatly/server
   - github/chatly/tools/packages/*
+lockfileDir: projects/chatly
 ```
 
-Written in `projects/<project>/pnpm-workspace.yaml` and surfaced at the weave root via symlink. Committable. The corresponding `pnpm-lock.yaml` and `node_modules/` are produced by `pnpm install` — `node_modules/` is gitignored tool state; `pnpm-lock.yaml` is fully rwv-owned, and its commit-vs-gitignore status is the operator's choice — see [Committed files and committability](./index.md#committed-files-and-committability).
+Written in `projects/<project>/pnpm-workspace.yaml` and surfaced at the weave root via symlink. Committable. A file whose `packages:` has no marker is the operator's whole: `rwv` adds neither key to it.
+
+`pnpm install`, whether the hook runs it or you do at the weave root, writes `pnpm-lock.yaml` as a real file in `projects/<project>/`. pnpm refuses to write a lock file through a symlink, so the lock is never written at the weave root; once it exists, `rwv` surfaces it there as a link. pnpm keeps its install state beside the lock, in `projects/<project>/node_modules/`, which `rwv` keeps out of the project repo as per-weave state. `pnpm-lock.yaml` is fully rwv-owned, and its commit-vs-gitignore status is the operator's choice — see [Committed files and committability](./index.md#committed-files-and-committability).
 
 ### Multi-package repos
 
@@ -65,11 +66,13 @@ Member repos without a `pnpm-workspace.yaml`, or whose `pnpm-workspace.yaml` has
 
 ## Install hook
 
-Runs `pnpm install` at the weave root to update `node_modules/` and `pnpm-lock.yaml` ([commit policy](./index.md#committed-files-and-committability)). Which verbs run it, and how `--no-materialize` skips it, is the same for every integration: see [Hook points](./index.md#hook-points). With `pnpm` absent from `PATH` the hook is skipped with a `tool-missing` warning and the verb continues; a `pnpm install` that runs and fails is an error.
+Runs `pnpm install` at the weave root to update `node_modules/` and `pnpm-lock.yaml` ([commit policy](./index.md#committed-files-and-committability)). Which verbs run it, and how `--no-materialize` skips it, is the same for every integration: see [Hook points](./index.md#hook-points). With `pnpm` absent from `PATH` the hook is skipped with a `tool-missing` warning and the verb continues; a `pnpm install` that runs and fails is an error. A pnpm below 10.6 does not read `lockfileDir:` from `pnpm-workspace.yaml` and would write the lock at the weave root, so the hook fails before installing, naming the version it found.
+
+While `npm-workspaces` is also enabled, the install hooks are not run and the verb is refused (`rival-integrations-enabled`); turn one of the two off.
 
 ## Deactivation
 
-Gated on the `# managed by repoweave` marker above `packages:`: strips the `packages:` block and the marker comment while preserving `catalog:`, `overrides:`, and all other user-authored keys and comments. Deletes `pnpm-workspace.yaml` only when nothing user-authored remains. Unmarked `pnpm-workspace.yaml` files are left untouched, and `node_modules/` is never removed.
+Gated on the `# managed by repoweave` marker above `packages:`: strips the `packages:` block, `lockfileDir:` and the marker comment while preserving `catalog:`, `overrides:`, and all other user-authored keys and comments. Deletes `pnpm-workspace.yaml` only when nothing user-authored remains. Unmarked `pnpm-workspace.yaml` files are left untouched, and `node_modules/` is never removed.
 
 - **Disabled** (`enabled = false`): `rwv integration set-enabled` strips, in the commit that sets the key (and `rwv materialize`, after a hand edit, strips and commits), the marked block, removes `pnpm-lock.yaml`, and removes both weave-root links.
 - **Last matching member removed**: the authoring verb strips the marked block on the same rule and leaves `pnpm-lock.yaml` in place. The weave-root links stay; `rwv doctor` reports them as `surfacing` warnings, and `rwv materialize --remove-undeclared-links` removes them.
@@ -82,7 +85,8 @@ Reported by `rwv doctor`. Verify rows also print as warnings on `rwv activate`, 
 |---|---|---|---|
 | [`tool-missing`](../doctor-findings.md#tool-missing) | warning | Member repos with `package.json` are present, but `pnpm` is not on `PATH`. | Install `pnpm`. |
 | [`managed-file-missing`](../doctor-findings.md#managed-file-missing) | warning | `pnpm-workspace.yaml` is absent while member repos with `package.json` are present. | `rwv doctor --fix` |
-| [`managed-file-drift`](../doctor-findings.md#managed-file-drift) | warning | `# managed by repoweave` is present, but `packages:` differs from what `rwv.toml` declares, or no matching member repos remain and the marked block is still there. | `rwv doctor --fix` |
+| [`managed-file-drift`](../doctor-findings.md#managed-file-drift) | warning | `# managed by repoweave` is present, but `packages:` differs from what `rwv.toml` declares, `lockfileDir:` does not name the project directory, or no matching member repos remain and the marked block is still there. | `rwv doctor --fix` |
+| [`config-rejected`](../doctor-findings.md#config-rejected) | error | `npm-workspaces` is enabled too. | `rwv integration set-enabled npm-workspaces false` |
 | [`managed-file-user-held`](../doctor-findings.md#managed-file-user-held) | warning | `pnpm-workspace.yaml` has a `packages:` key without the `# managed by repoweave` marker. `rwv` leaves the file untouched. | Add `# managed by repoweave` above `packages:`, or remove `packages:` to hand ownership to `rwv`. |
 | [`disabled-integration-artifact`](../doctor-findings.md#disabled-integration-artifact) | warning | The integration is disabled, and the marked `packages:` block or `pnpm-lock.yaml` is still on disk. | `rwv materialize` |
 

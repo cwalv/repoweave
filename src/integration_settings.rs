@@ -87,6 +87,9 @@ pub fn run_set_enabled(
     let manifest_path = project_dir.join(Manifest::FILE_NAME);
     let mut manifest = Manifest::from_path(&manifest_path)
         .with_context(|| format!("failed to load manifest at {}", manifest_path.display()))?;
+    if enabled {
+        refuse_beside_an_enabled_rival(name, &manifest)?;
+    }
     let was = manifest.integration_enablement(name);
     let before = manifest.clone();
     crate::manifest_commit::judge(&project_dir)?;
@@ -122,6 +125,27 @@ pub fn run_set_enabled(
         eprintln!("Set enabled = {enabled} for the integration {name}");
     }
     Ok(())
+}
+
+/// Refuse to enable `name` while `manifest` enables one of its rivals.
+fn refuse_beside_an_enabled_rival(name: &str, manifest: &Manifest) -> anyhow::Result<()> {
+    let builtin = crate::integrations::builtin_integrations();
+    let integrations: Vec<&dyn crate::integration::Integration> =
+        builtin.iter().map(|b| b.as_ref()).collect();
+    let Some(integration) = integrations.iter().find(|i| i.name() == name) else {
+        return Ok(());
+    };
+    let rivals =
+        crate::integration_runner::enabled_rivals_of(*integration, &integrations, manifest);
+    let Some(rival) = rivals.first() else {
+        return Ok(());
+    };
+    crate::refuse!(
+        RefusalKind::RivalIntegrationsEnabled,
+        "`{name}` cannot be enabled while `{rival}` is: they drive the same members \
+         with different tools, each with its own lock and install. Turn `{rival}` off \
+         first: `rwv integration set-enabled {rival} false`"
+    );
 }
 
 /// Execute `rwv integration set <name> <key> <value>`: `value` is a TOML value,
