@@ -3293,11 +3293,16 @@ pub fn end_state(sb: &Sandbox) -> String {
                 .map(|line| match line.split_once(' ') {
                     Some((name, rest))
                         if name.rsplit('/').next().is_some_and(|last| {
-                            last.len() == 12 && last.bytes().all(|b| b.is_ascii_hexdigit())
+                            let id = last.strip_prefix("set-aside-").unwrap_or(last);
+                            id.len() == 12 && id.bytes().all(|b| b.is_ascii_hexdigit())
                         }) =>
                     {
                         let cut = name.rfind('/').unwrap_or(0);
-                        format!("{}/<tip> {rest}\n", &name[..cut])
+                        let prefix = match name[cut..].contains("set-aside-") {
+                            true => "set-aside-",
+                            false => "",
+                        };
+                        format!("{}/{prefix}<tip> {rest}\n", &name[..cut])
                     }
                     _ => format!("{line}\n"),
                 })

@@ -568,6 +568,17 @@ once its record is gone (`aligning-source`) has neither: the cell checks that
 that `rwv doctor --all` names `rwv doctor --fix`, then compares the end state;
 a pull, which aligns its workspace as `rwv update` does, leaves that alignment
 to `rwv update`, which the cell runs before it compares.
+A shape's `interrupted_at` names a point its `start` is killed at before its
+`resume` recovers it; the points that recovery passes and an uninterrupted
+start does not get `Recovered` cells, which kill the recovery there and end in
+a continue or an abort, and the point list is found by tracing the recovery,
+as it is for every other phase. A shape of kind `Repair` is a verb that
+records no operation (`rwv doctor --fix --merge-edited-drift`): its `start` is
+also its `resume`, it has only a start phase, and its cell kills it at the
+point, runs it again, and holds the end state to an unkilled run's, with `rwv
+status` and `rwv doctor --all` reporting no operation in progress and no
+error. Adding a shape of either kind is a `Shape` literal and the cells it
+names in `POINTS` rows.
 Two ends are by decision, the single-repo parity of a kill in a verb's last
 instant: a landing with `--retire` killed at `ending` or `records-write` leaves
 savepoints that `rwv doctor` reports as `orphaned-savepoint` and `rwv doctor
