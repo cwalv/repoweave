@@ -1979,8 +1979,12 @@ impl RestorePoint {
             );
         }
 
-        let held = std::iter::once(Held::State(ledger_path(&dir)))
-            .chain(paths.into_iter().map(Held::File));
+        let held = [
+            Held::State(ledger_path(&dir)),
+            Held::State(crate::manifest::LockFile::path_in(&dir)),
+        ]
+        .into_iter()
+        .chain(paths.into_iter().map(Held::File));
         let mut files = Vec::new();
         for held in held {
             let before = match held.symlink_metadata() {

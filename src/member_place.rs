@@ -144,18 +144,23 @@ pub fn run_place(
     let mut manifest = loaded.manifest.clone();
     manifest.remove_repo(&from);
     manifest.insert_repo(to.clone(), entry.clone());
-    crate::add_remove::settle_manifest(ctx, &loaded.project, Some(&manifest), &[], opts)?;
-
     let pin = loaded
         .old
         .as_ref()
         .and_then(|lock| lock.get_entry(&from).cloned());
-    if let Some(mut lock) = loaded.old.clone() {
-        if let Some(held) = lock.repositories.remove(&from) {
-            lock.insert_entry(to.clone(), held);
-            crate::lock::write_lock_in(&lock, &loaded.project_dir)?;
-        }
-    }
+    let rekeyed = loaded.old.clone().and_then(|mut lock| {
+        let held = lock.repositories.remove(&from)?;
+        lock.insert_entry(to.clone(), held);
+        Some(lock)
+    });
+    crate::add_remove::settle_manifest_and_lock(
+        ctx,
+        &loaded.project,
+        Some(&manifest),
+        rekeyed.as_ref(),
+        &[],
+        opts,
+    )?;
 
     let authored = crate::manifest_commit::authored_across(
         ctx,
