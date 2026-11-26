@@ -31,10 +31,10 @@ const USAGE: &str = "usage:
                   [--mut-finish-overwrites] [--mut-no-group-rule] [--mut-recover-ignores-moved]
                   [--mut-no-keep-first] [COMMON]
                   OPERATION: create | remove
-  rwv-model hold [--readers N] [--writers N] [--kills N] [--hook-job] [--unavailable] [--other-host]
+  rwv-model hold [--readers N] [--writers N] [--kills N] [--forks N] [--hook-job] [--unavailable] [--other-host]
                   [--mut-no-group-rule] [--mut-exclusive-probe] [--mut-write-without-hold]
                   [--mut-git-before-handshake] [--mut-other-host-gone] [--mut-group-members-count]
-                  [--mut-own-read-lock-test]
+                  [--mut-own-read-lock-test] [--mut-no-fork-guard]
                   [COMMON]
   rwv-model restore WHAT [--resolve] [--concurrent] [--edits N] [--moves N] [--kills N]
                   [--init0 I] [--init1 I] [--mut-files-unchecked] [--mut-index-unchecked]
@@ -232,6 +232,7 @@ fn hold_cfg(a: &Args) -> Result<hold::Cfg, String> {
         readers: small("--readers", 2)?,
         writers: small("--writers", 2)?.min(2),
         kills: small("--kills", 1)?,
+        forks: small("--forks", 1)?,
         hook_job: a.has("--hook-job"),
         unavailable: a.has("--unavailable"),
         other_host: a.has("--other-host"),
@@ -243,6 +244,7 @@ fn hold_cfg(a: &Args) -> Result<hold::Cfg, String> {
             other_host_gone: a.has("--mut-other-host-gone"),
             group_members_count: a.has("--mut-group-members-count"),
             own_read_lock_test: a.has("--mut-own-read-lock-test"),
+            no_fork_guard: a.has("--mut-no-fork-guard"),
         },
     })
 }
@@ -596,6 +598,7 @@ const RELEASE: &[&str] = &[
     "hold --hook-job --mut-group-members-count --expect WRONG-READ",
     "hold --mut-own-read-lock-test --expect WRONG-READ",
     "hold --unavailable --mut-own-read-lock-test --expect WRONG-READ",
+    "hold --mut-no-fork-guard --expect WRONG-READ",
     "seats --ops 8 --max-states 30000000",
     "seats --ops 4 --check-reduction",
     "seats --ops 4 --no-compare --check-reduction",

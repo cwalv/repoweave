@@ -81,6 +81,12 @@ pub struct S {
     writers: [Wpc; 2],
     readers_left: u8,
     kills_left: u8,
+    /// A child another thread of A forked, holding a copy of every
+    /// descriptor A has, the hold's included, until it execs.
+    forked: bool,
+    /// A dropped its hold, but the forked child's copy keeps the lock.
+    lingering: bool,
+    forks_left: u8,
     last: Last,
 }
 
@@ -95,6 +101,8 @@ pub struct Mutants {
     /// A writer's read of its own checkout under its own hold takes the
     /// lock test, as a reader's does.
     pub own_read_lock_test: bool,
+    /// Releasing the hold does not wait out a fork that has not exec'd.
+    pub no_fork_guard: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -102,6 +110,8 @@ pub struct Cfg {
     pub readers: u8,
     pub writers: u8,
     pub kills: u8,
+    /// Forks another thread of A makes while A holds the checkout.
+    pub forks: u8,
     pub hook_job: bool,
     /// The filesystem has no advisory locks: the marker's holder body decides.
     pub unavailable: bool,
@@ -175,7 +185,7 @@ fn read(s: &S, cfg: &Cfg) -> Reading {
 fn misread(s: &S, cfg: &Cfg, r: Reading) -> Option<&'static str> {
     let writing = s.writers.iter().any(|w| *w != Wpc::Idle && *w != Wpc::Done);
     let may_still_write = a_holds(s) || s.child == Child::RunningGit || writing;
-    let any_process = may_still_write || s.child == Child::Blocked;
+    let any_process = may_still_write || s.child == Child::Blocked || (s.lingering && !s.a_alive);
     match r {
         Reading::Interrupted if may_still_write => {
             Some("interrupted while a process may still write there")
@@ -249,8 +259,14 @@ fn a_steps(s: &S, cfg: &Cfg) -> Vec<(S, String)> {
             t.a = Apc::Unmarked;
         }
         Apc::Unmarked => {
+            if s.forked && cfg.locks() && !cfg.mutants.no_fork_guard {
+                return out;
+            }
             if t.exclusive == 1 {
-                t.exclusive = 0;
+                match s.forked && cfg.locks() {
+                    true => t.lingering = true,
+                    false => t.exclusive = 0,
+                }
             }
             if t.body == 1 {
                 t.body = 0;
@@ -271,7 +287,10 @@ fn kill_a(s: &S) -> Vec<(S, String)> {
     t.a_alive = false;
     t.kills_left -= 1;
     if t.exclusive == 1 {
-        t.exclusive = 0;
+        match s.forked {
+            true => t.lingering = true,
+            false => t.exclusive = 0,
+        }
     }
     vec![(t, format!("kill rwv A at {:?}", s.a))]
 }
@@ -299,6 +318,29 @@ fn child_steps(s: &S) -> Vec<(S, String)> {
         t.hook_job = false;
         out.push((t, "the hook's job exits".into()));
     }
+    out
+}
+
+fn fork_steps(s: &S, cfg: &Cfg) -> Vec<(S, String)> {
+    let mut out = Vec::new();
+    if s.forked {
+        let mut t = s.clone();
+        t.forked = false;
+        if t.lingering {
+            t.lingering = false;
+            t.exclusive = 0;
+        }
+        out.push((
+            t,
+            "the forked child execs, closing its copy of the hold".into(),
+        ));
+    } else if s.forks_left > 0 && a_holds(s) && s.exclusive == 1 && !s.lingering {
+        let mut t = s.clone();
+        t.forked = true;
+        t.forks_left -= 1;
+        out.push((t, "another thread of A forks a child".into()));
+    }
+    let _ = cfg;
     out
 }
 
@@ -478,12 +520,13 @@ impl Model for HoldModel {
     type State = S;
 
     fn budget(&self, s: &S) -> Budget {
-        [s.readers_left, s.kills_left, 0, 0, 0, 0, 0, 0]
+        [s.readers_left, s.kills_left, s.forks_left, 0, 0, 0, 0, 0]
     }
 
     fn set_budget(&self, s: &mut S, b: Budget) {
         s.readers_left = b[0];
         s.kills_left = b[1];
+        s.forks_left = b[2];
     }
 
     fn initial(&self) -> Vec<(S, String)> {
@@ -501,6 +544,9 @@ impl Model for HoldModel {
                 writers: [Wpc::Idle, Wpc::Idle],
                 readers_left: self.cfg.readers,
                 kills_left: self.cfg.kills,
+                forked: false,
+                lingering: false,
+                forks_left: self.cfg.forks,
                 last: Last::Fine,
             },
             "A starts a bracketed write; readers and writers come and go".into(),
@@ -514,6 +560,7 @@ impl Model for HoldModel {
         out.extend(kill_a(&base));
         out.extend(child_steps(&base));
         out.extend(hook_spawn(&base, &self.cfg));
+        out.extend(fork_steps(&base, &self.cfg));
         out.extend(reader_steps(&base, &self.cfg));
         out.extend(writer_steps(&base, &self.cfg));
         out.extend(own_reads(&base, &self.cfg));
@@ -557,7 +604,7 @@ impl Model for HoldModel {
 
     fn show(&self, s: &S) -> String {
         format!(
-            "A {:?} alive {} child {:?} hook {} marker {} group {} excl {} probing {:?} writers {:?}",
+            "A {:?} alive {} child {:?} hook {} marker {} group {} excl {} forked {} lingering {} probing {:?} writers {:?}",
             s.a,
             s.a_alive,
             s.child,
@@ -565,6 +612,8 @@ impl Model for HoldModel {
             s.marker,
             s.group_named,
             s.exclusive,
+            s.forked,
+            s.lingering,
             s.probing,
             s.writers
         )

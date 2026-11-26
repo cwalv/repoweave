@@ -293,8 +293,11 @@ pub(super) struct CheckoutHold {
 /// write last published there: a view this process reads of one never reads
 /// that hold as another's, and reads its own write's marker as neither busy
 /// nor interrupted.
-static HELD_HERE: std::sync::Mutex<Vec<(PathBuf, Option<(String, SystemTime)>)>> =
+static HELD_HERE: std::sync::Mutex<Vec<(PathBuf, Option<OwnMarker>)>> =
     std::sync::Mutex::new(Vec::new());
+
+/// The holder and time of the marker a write published.
+type OwnMarker = (String, SystemTime);
 
 #[derive(Debug)]
 struct HeldHere(PathBuf);
@@ -322,7 +325,7 @@ impl Drop for HeldHere {
 }
 
 fn held_key(private_dir: &Path) -> PathBuf {
-    std::fs::canonicalize(private_dir).unwrap_or_else(|_| private_dir.to_path_buf())
+    crate::path_spelling::resolve(private_dir).unwrap_or_else(|_| private_dir.to_path_buf())
 }
 
 /// Whether this process holds the checkout, and whether `marker` is the one

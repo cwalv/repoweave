@@ -99,7 +99,10 @@ A violation prints the shortest trace from an initial state, and for
   maybe leaving a hook's job in its group. Readers (`rwv status`, `rwv
   doctor`) probe, and other writers (`recover`, `doctor --fix`, a landing)
   try to write, on a filesystem with locks or under the pid-and-host rule,
-  the holder on this host or another. A reading of `interrupted` while a
+  the holder on this host or another. The writer also reads its own
+  checkout under its own hold, and another of its threads forks a child that
+  keeps a copy of the hold until it execs, which a release waits out. A
+  reading of `interrupted` while a
   process may still write there, or of `busy` once none exists, is
   WRONG-READ; a write while another may still write is RACE.
 - `restore.rs`: `restore_backup` of a backup no carry names: a `Paths`
