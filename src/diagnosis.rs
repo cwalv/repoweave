@@ -3735,7 +3735,7 @@ impl Form {
             },
             Self::MergeBranchIn => &FormRow {
                 choice: C::MergeBranchIn,
-                steps: &[Rwv("rwv sync --from <other>")],
+                steps: &[Rwv("rwv sync --from <branch>")],
                 at: W::Here,
                 shipped: true,
             },

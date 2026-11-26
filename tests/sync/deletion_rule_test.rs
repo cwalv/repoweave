@@ -1605,12 +1605,15 @@ fn sync_on_a_declared_branch_offers_pull_and_from_and_each_runs() {
 
     let stderr = no_target(&run(&["sync"], ws));
     assert!(!stderr.contains("set-mode"), "{stderr}");
-    run_route(&choice_lines(&stderr, "take in theirs", &[]), ws);
+    run_route(
+        &choice_lines(&stderr, "take in the incoming commits", &[]),
+        ws,
+    );
     run_route(
         &choice_lines(
             &stderr,
             "merge another weave branch's history in",
-            &[("<other>", "stable")],
+            &[("<branch>", "stable")],
         ),
         ws,
     );

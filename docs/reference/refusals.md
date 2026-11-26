@@ -355,7 +355,7 @@ The others follow.
 | `no target`, for `rwv branch delete` | C12: say how this branch is used: feature work onto `<T>`, or declared | `rwv branch set-mode <W> feature --target <T>` | any workspace | records only |
 | `no target`, for `rwv land` | do the work in a feature onto this branch, which lands into it | `rwv workweave create <ww>` | here | creates only |
 | `no target`, for `rwv sync` | C1: take in the incoming commits | `rwv pull` | any workspace | fast-forward only |
-| `no target`, for `rwv sync` | merge another weave branch's history in | `rwv sync --from <other>` | here | rwv moves nothing until it ends |
+| `no target`, for `rwv sync` | merge another weave branch's history in | `rwv sync --from <branch>` | here | rwv moves nothing until it ends |
 | `no target`, for `rwv cherry-pick` | C37: port it in a feature onto this branch | `rwv branch create <W>` | here | creates only |
 | `no target`, for `rwv cherry-pick` | C37: port it in a feature onto this branch | `rwv workweave create <ww>` | here | creates only |
 | `unrecorded` | C33: look for what may be published but not yet fetched | `rwv fetch` | any workspace | downloads only |
