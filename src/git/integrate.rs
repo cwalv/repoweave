@@ -1435,6 +1435,46 @@ mod tests {
     }
 
     #[test]
+    fn an_incoming_first_merge_of_a_commit_the_branch_holds_is_still_a_merge_incoming_first() {
+        let (t, base) = fixture(false);
+        let d = t.path();
+        let c = open(d);
+        let k = key(4);
+        let start = id(d, "topic");
+        let done = c
+            .integrate(
+                &c.view().unwrap(),
+                merge(base.clone(), MergeOrder::IncomingFirst, Conclude::ByVcs, &k),
+            )
+            .unwrap();
+        assert!(matches!(done, Integrated::Done { .. }), "{done:?}");
+        assert_eq!(parents_of(d, &id(d, "topic")).unwrap(), vec![base, start]);
+    }
+
+    #[test]
+    fn a_copy_of_commits_the_branch_already_holds_is_done_with_nothing_copied() {
+        let (t, _) = fixture(false);
+        let d = t.path();
+        let t1 = id(d, "topic~1");
+        git(d, &["switch", "-q", "main"]);
+        commit_file(d, "t1", "topic\n", "t1 by hand");
+        let start = id(d, "main");
+        let c = open(d);
+        let k = key(6);
+        let how = Integration::Copy {
+            commits: vec![t1.clone()],
+            mainline: None,
+            conclude: Conclude::ByVcs,
+            key: k.clone(),
+        };
+        let done = c.integrate(&c.view().unwrap(), how).unwrap();
+        assert!(matches!(done, Integrated::Done { .. }), "{done:?}");
+        assert_eq!(id(d, "main"), start);
+        let (_, rewrites) = integrated(&c, &k);
+        assert_eq!(rewrites.map, vec![(t1, None)]);
+    }
+
+    #[test]
     fn a_merge_concluded_by_core_refuses_any_commit_but_its_own_conclusion() {
         let (t, _) = fixture(false);
         let d = t.path();
