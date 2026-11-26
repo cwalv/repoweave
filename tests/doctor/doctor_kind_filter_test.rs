@@ -527,7 +527,7 @@ fn fix_with_kind_repairs_only_the_named_kinds() {
     let ws = tmp.path().join("ws");
     std::fs::create_dir_all(ws.join("projects")).unwrap();
     common::rwv()
-        .args(["init", "demo"])
+        .args(["init", "demo", "--history", "linear"])
         .current_dir(&ws)
         .assert()
         .success();

@@ -232,8 +232,8 @@ fn a_second_project_leaves_the_first_ones_tracked_files_and_doctor_clean() {
         let out = common::rwv().args(args).current_dir(&ws).output().unwrap();
         succeeded(&out)
     };
-    rwv(&["init", "one"]);
-    rwv(&["init", "two"]);
+    rwv(&["init", "one", "--history", "linear"]);
+    rwv(&["init", "two", "--history", "linear"]);
     rwv(&["activate", "one"]);
 
     let doctor = rwv(&["doctor"]);
