@@ -599,7 +599,7 @@ fn a_git_whose_naming_fails_never_runs_git() {
     );
     git(&f.home, &["update-ref", "-d", "refs/heads/probe"]);
     std::fs::remove_file(at.private_dir.join("rwv-marker")).unwrap();
-    let blocked = std::fs::Permissions::from(std::os::unix::fs::PermissionsExt::from_mode(0o500));
+    let blocked = std::os::unix::fs::PermissionsExt::from_mode(0o500);
     std::fs::set_permissions(at.private_dir, blocked).unwrap();
     let run = bracket.git(["update-ref", "refs/heads/probe", f.first.as_str()]);
     std::fs::set_permissions(

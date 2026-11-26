@@ -1315,7 +1315,7 @@ impl Aligner {
             dirty = self.overwritten(m, plan, dirty)?;
         }
         if crate::vcs::mid_operation(m.vcs, m.dir).is_some()
-            || crate::vcs::carry_holds(&*m.vcs, m.dir)
+            || crate::vcs::carry_holds(m.vcs, m.dir)
         {
             return Ok(
                 crate::diagnosis::judge_edits(m.vcs, repo, m.dir, dirty, None)
@@ -1692,7 +1692,7 @@ impl Aligner {
         lock: Option<&LockFile>,
         repo: &dyn std::fmt::Display,
     ) -> anyhow::Result<Vec<Judged>> {
-        if crate::vcs::carry_holds(&*m.vcs, m.dir) {
+        if crate::vcs::carry_holds(m.vcs, m.dir) {
             return Ok(Vec::new());
         }
         let plan = self.plan(m, lock)?;
