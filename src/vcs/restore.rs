@@ -22,7 +22,7 @@ pub struct RestoreTarget {
     /// move back, at any other it is foreign.
     pub wrote: Vec<CommitId>,
     /// A stop standing here is the operation's own when its record key is
-    /// this one; only such a stop is cancelled.
+    /// this one; only such a stop is canceled.
     pub own_stop: Option<RecordKey>,
 }
 
@@ -133,7 +133,7 @@ pub enum RestoreLine {
 #[derive(Debug, Clone, Default)]
 pub struct RestoreConsent {
     /// Checkouts whose stop, not the operation's own, the operator gave up
-    /// by name: cancelled as an own stop is.
+    /// by name: canceled as an own stop is.
     pub cancel_stopped: Vec<PathBuf>,
 }
 

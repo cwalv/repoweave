@@ -1031,7 +1031,7 @@ fn state_from(marker: &Marker, key: &RecordKey) -> State {
 
 /// What `record(key)` reads for a stop whose checkout no longer stands in
 /// it: the operator finished it with the VCS directly, and the record
-/// folds what the VCS's own plan kept recording; or cancelled it, which
+/// folds what the VCS's own plan kept recording; or canceled it, which
 /// reads as no outcome.
 pub(super) fn finished_outside(dir: &Path) -> Result<Option<Outcome>, VcsError> {
     let private_dir = super::bring::private_dir_of(dir)?;

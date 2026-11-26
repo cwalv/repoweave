@@ -130,7 +130,7 @@ A violation prints the shortest trace from an initial state, and for
   it once and abort puts back both an uncommitted write and the operation's
   own commit), alignment and the release, and abort's lines (untouched, move back keeping the tip left,
   cancel keeping a whole-state backup first, foreign left). The VCS
-  process is modelled step by step (apply, commit, the replay's `--exec`
+  process is modeled step by step (apply, commit, the replay's `--exec`
   line moved to git's done list, its append), so a kill falls between or
   inside its steps: rwv and its group, rwv alone with git running on, inside
   a pick's write (a partial result), or while git holds `index.lock`. The
@@ -271,7 +271,7 @@ keyless write; a verb finishing a keyless write of another row; the moving
 verbs, or `rwv lock --commit`, leaving one of their own row;
 `recover` continuing a VCS operation cut short; a verb continuing a
 cut-short stop in the run that found it; abort moving back without keeping
-the tip left, cancelling without its whole-state backup, or moving a tip it
+the tip left, canceling without its whole-state backup, or moving a tip it
 did not write; a fold that reads a missing pick pair as dropped; a relock
 of a result the record does not account for; a relock that commits again
 where the tip already holds its lock; a relock written and committed before
@@ -329,7 +329,7 @@ cap: set-aside at edits 2, moves 1, kills 3 takes 27.9M states and 6.4 GB.
   two per repo, and a merge is one. A merge's or copy's empty pick, a
   rename, a VCS step that fails without a kill (a hook, a refused
   fast-forward), and an operator's own commit made during a stop are not
-  modelled.
+  modeled.
 - A kill of git's process group after git moved a replay's `--exec` line
   to its done list and before the line's append leaves that pick's pair
   unrecorded, since a continue does not run the line again: the record
@@ -347,7 +347,7 @@ cap: set-aside at edits 2, moves 1, kills 3 takes 27.9M states and 6.4 GB.
   reductions would bring it under the cap and are not built: the two
   repos are symmetric while neither has been journaled (sorting their
   states before fingerprinting merges each pair of mirror states), and a
-  replay's two picks differ only by their conflict bit, so canonicalising
+  replay's two picks differ only by their conflict bit, so canonicalizing
   the masks of picks not yet applied merges more. Operator retyping while rwv runs
   (`--concurrent`) is explored at one kill: on two repos it exhausts at
   31 million states and 2.5 GB in about 200 seconds, so the release set runs
