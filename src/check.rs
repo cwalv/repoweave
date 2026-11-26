@@ -12019,7 +12019,10 @@ fn apply_finding_repairs(
                 sub_kind: CheckoutInterruptedKind::Keyless,
                 ..
             } => match held.abandoning {
-                None => false,
+                None => vcs
+                    .open(dir)
+                    .and_then(|c| c.view())
+                    .is_ok_and(|now| now.interrupted.is_none() && now.busy.is_none()),
                 Some(consent) => match abandon_interrupted(vcs, dir, consent) {
                     Ok(Some(kept)) => {
                         outln!(

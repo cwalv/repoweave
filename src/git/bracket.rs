@@ -1084,7 +1084,7 @@ mod tests {
 
     #[test]
     fn a_child_whose_writer_ends_before_the_handshake_exits_without_running_git() {
-        let scratch = tempfile::tempdir().unwrap();
+        let scratch = crate::tempdir().unwrap();
         let made = scratch.path().join("made");
         let (read_end, write_end) = std::io::pipe().unwrap();
         let mut command = super::super::git_command();
