@@ -1349,8 +1349,11 @@ pub(super) fn commit(
         let said = vcs_said(&out);
         let tip = branch_tip(dir, seen.on.branch().expect("on a branch"))?;
         if tip.as_ref() == parent.as_ref() {
-            let now = at.view()?;
-            return Err(bracket.refuse(Why::HookRefused, now));
+            bracket.unmark()?;
+            return Err(VcsError::HookRejected {
+                repo: dir.to_path_buf(),
+                stderr: said,
+            });
         }
         return Err(bracket.failed(Vec::new(), said));
     }

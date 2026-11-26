@@ -1,5 +1,5 @@
-//! `land`'s ff-advance decline fallback must report git's own account of
-//! the refusal, not just rwv's context sentence wrapped around it.
+//! `land`'s ff-advance of a target an untracked file blocks must name what
+//! it blocks and leave the file as it was.
 //!
 //! Drives a real primary + workweave sharing one repo store via
 //! `git worktree add`, so a fast-forward attempted from `land` against the
@@ -107,23 +107,12 @@ fn make_shared(parent: &Path) -> (Workspace, Workspace) {
     )
 }
 
-/// `land`'s advance-target phase (`run_advance_target`, `ff_advance_repo`)
-/// is a ff-advance path with its own decline fallback: when
-/// `classify_untracked_collision` declines, `ff_advance_repo` wraps the raw
-/// `VcsError` with `.context("fast-forward advance failed in target")`, and
-/// the human-render reporting site prints the alternate `{:#}` form of that
-/// error so the whole chain reaches the operator, not just the context
-/// sentence around it.
-///
-/// The obstruction here is real but shaped so the classifier's own
-/// independent computation misses it: the incoming commit adds `foo/bar.txt`
-/// (a diff `--diff-filter=A` entry), but the untracked file already occupying
-/// that name in the target's working tree is `foo` itself — a different path
-/// string, so `ls-files --others -- foo/bar.txt` (the classifier's positive
-/// check) reports nothing even though `git merge --ff-only` refuses natively
-/// and names `foo` in its own stderr.
+/// The incoming commit adds `foo/bar.txt` and the target's working tree holds
+/// an untracked plain file named `foo`, where the directory goes. The move's
+/// plan finds it in the way before git runs: the landing refuses naming the
+/// path it blocks, and the file stands.
 #[test]
-fn sync_to_ff_advance_decline_path_carries_gits_stderr() {
+fn a_ff_advance_an_untracked_file_blocks_names_the_path_and_leaves_the_file() {
     let tmp = common::tempdir().unwrap();
     let (primary, ww) = make_shared(tmp.path());
 
@@ -160,23 +149,21 @@ fn sync_to_ff_advance_decline_path_carries_gits_stderr() {
 
     assert!(
         stderr.contains("ff-advance failed")
-            && stderr.contains("fast-forward advance failed in target"),
-        "expected rwv's own context sentence in stderr:\n{stderr}"
+            && stderr.contains("untracked file(s) that collide")
+            && stderr.contains("foo/bar.txt"),
+        "the obstruction must reach the operator, named by the path it blocks:\n{stderr}"
     );
-    assert!(
-        stderr.contains("would be overwritten by merge") && stderr.contains("foo"),
-        "git's own account of the refusal must reach the operator, not just rwv's \
-         context sentence around it:\n{stderr}"
+    assert_eq!(
+        std::fs::read_to_string(primary.server_dir.join("foo")).unwrap(),
+        "blocking\n",
+        "the untracked file is left as it was"
     );
 }
 
-/// The other reporting site: once every manifest repo lands, `run_advance_target`
-/// ff-advances the project repo itself through the same `ff_advance_repo` /
-/// decline-fallback shape. Same obstruction pattern, applied to the project
-/// repo instead of a manifest repo, so the `(project): ff-advance failed`
-/// site is driven independently of the manifest-repo site above.
+/// The same obstruction in the project repo, which the landing advances once
+/// every manifest repo has landed.
 #[test]
-fn sync_to_ff_advance_decline_path_carries_gits_stderr_for_the_project_repo() {
+fn a_project_ff_advance_an_untracked_file_blocks_names_the_path_and_leaves_the_file() {
     let tmp = common::tempdir().unwrap();
     let (primary, ww) = make_shared(tmp.path());
 
@@ -218,13 +205,12 @@ fn sync_to_ff_advance_decline_path_carries_gits_stderr_for_the_project_repo() {
     let stderr = String::from_utf8_lossy(&assert.stderr).into_owned();
 
     assert!(
-        stderr.contains("(project): ff-advance failed")
-            && stderr.contains("fast-forward advance failed in target"),
-        "expected rwv's own context sentence in stderr:\n{stderr}"
+        stderr.contains("(project): ff-advance failed") && stderr.contains("newdir"),
+        "the obstruction must reach the operator, named by the path it blocks:\n{stderr}"
     );
-    assert!(
-        stderr.contains("would be overwritten by merge") && stderr.contains("newdir"),
-        "git's own account of the refusal must reach the operator, not just rwv's \
-         context sentence around it:\n{stderr}"
+    assert_eq!(
+        std::fs::read_to_string(primary.project_dir.join("newdir")).unwrap(),
+        "blocking\n",
+        "the untracked file is left as it was"
     );
 }
