@@ -24,6 +24,7 @@ use operand::Operand;
 #[command(name = "rwv", bin_name = "rwv", version = crate::rwv_version_with_build(), about = "A cross-repo workspace manager")]
 pub struct Cli {
     /// Run as if rwv were started in <PATH>
+    #[allow(rustdoc::invalid_html_tags)]
     #[arg(
         short = 'C',
         long = "cwd",
@@ -34,6 +35,7 @@ pub struct Cli {
     pub cwd_override: Option<Operand>,
 
     /// Address a workweave by name (<project>--<name>)
+    #[allow(rustdoc::invalid_html_tags)]
     #[arg(
         short = 'w',
         long = "workweave",
