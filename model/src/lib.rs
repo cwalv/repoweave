@@ -8,6 +8,7 @@ pub mod carry;
 pub mod checkouts;
 pub mod content;
 pub mod explore;
+pub mod hold;
 pub mod integrate;
 pub mod linked;
 pub mod recovers;

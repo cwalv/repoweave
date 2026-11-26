@@ -8,7 +8,7 @@
 //! a usage error.
 
 use rwv_model::explore::{explore, Limits, Outcome};
-use rwv_model::{bracket, carry, checkouts, integrate, linked, restore, seats};
+use rwv_model::{bracket, carry, checkouts, hold, integrate, linked, restore, seats};
 
 const USAGE: &str = "usage:
   rwv-model carry [--concurrent] [--edits N] [--seat N] [--resets N] [--carries N]
@@ -31,6 +31,10 @@ const USAGE: &str = "usage:
                   [--mut-finish-overwrites] [--mut-no-group-rule] [--mut-recover-ignores-moved]
                   [--mut-no-keep-first] [COMMON]
                   OPERATION: create | remove
+  rwv-model hold [--readers N] [--writers N] [--kills N] [--hook-job] [--unavailable] [--other-host]
+                  [--mut-no-group-rule] [--mut-exclusive-probe] [--mut-write-without-hold]
+                  [--mut-git-before-handshake] [--mut-other-host-gone] [--mut-group-members-count]
+                  [COMMON]
   rwv-model restore WHAT [--resolve] [--concurrent] [--edits N] [--moves N] [--kills N]
                   [--init0 I] [--init1 I] [--mut-files-unchecked] [--mut-index-unchecked]
                   [--mut-no-keep-first] [--mut-conflicted-unrefused] [--mut-writes-not-compared]
@@ -85,8 +89,7 @@ fn expectation(kind: Option<&str>) -> Result<Option<&'static str>, String> {
         "DUPLICATE-BACKUP",
         "WRONG-WRITE",
         "MARKERS-UNSEEN",
-        "STALE-MARKER",
-        "DUPLICATE-BACKUP",
+        "WRONG-READ",
     ];
     match kind {
         None => Ok(None),
@@ -222,6 +225,26 @@ fn checkouts_cfg(a: &Args) -> Result<checkouts::Cfg, String> {
     })
 }
 
+fn hold_cfg(a: &Args) -> Result<hold::Cfg, String> {
+    let small = |f: &str, d: u64| a.num(f, d).map(|v| v.min(u8::MAX as u64) as u8);
+    Ok(hold::Cfg {
+        readers: small("--readers", 2)?,
+        writers: small("--writers", 2)?.min(2),
+        kills: small("--kills", 1)?,
+        hook_job: a.has("--hook-job"),
+        unavailable: a.has("--unavailable"),
+        other_host: a.has("--other-host"),
+        mutants: hold::Mutants {
+            no_group_rule: a.has("--mut-no-group-rule"),
+            exclusive_probe: a.has("--mut-exclusive-probe"),
+            write_without_hold: a.has("--mut-write-without-hold"),
+            git_before_handshake: a.has("--mut-git-before-handshake"),
+            other_host_gone: a.has("--mut-other-host-gone"),
+            group_members_count: a.has("--mut-group-members-count"),
+        },
+    })
+}
+
 fn restore_cfg(a: &Args) -> Result<restore::Cfg, String> {
     let what =
         a.0.get(1)
@@ -327,6 +350,11 @@ fn explore_one(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String
             let cfg = checkouts_cfg(a)?;
             println!("checkouts {cfg:?}");
             explore(&checkouts::CheckoutsModel::new(cfg), &limits)
+        }
+        Some("hold") => {
+            let cfg = hold_cfg(a)?;
+            println!("hold {cfg:?}");
+            explore(&hold::HoldModel { cfg }, &limits)
         }
         Some("restore") => {
             let cfg = restore_cfg(a)?;
@@ -555,6 +583,15 @@ const RELEASE: &[&str] = &[
     "linked prune --kills 1 --edits 0 --mut-doctor-finishes-keyed --expect WRONG-WRITE",
     "linked mixed --left unkeyed --edits 2 --kills 2 --concurrent --check-reduction",
     "linked retire --left other-op --edits 2 --kills 2 --concurrent --check-reduction",
+    "hold --readers 3 --writers 2 --kills 1 --hook-job",
+    "hold --readers 3 --writers 2 --kills 1 --unavailable",
+    "hold --readers 3 --writers 2 --kills 1 --unavailable --other-host",
+    "hold --mut-no-group-rule --expect WRONG-READ",
+    "hold --mut-exclusive-probe --expect WRONG-READ",
+    "hold --mut-write-without-hold --expect RACE",
+    "hold --mut-git-before-handshake --expect RACE",
+    "hold --unavailable --other-host --mut-other-host-gone --expect RACE",
+    "hold --hook-job --mut-group-members-count --expect WRONG-READ",
     "seats --ops 8 --max-states 30000000",
     "seats --ops 4 --check-reduction",
     "seats --ops 4 --no-compare --check-reduction",
@@ -655,6 +692,7 @@ const SMOKE: &[&str] = &[
     "restore whole --edits 1 --init0 30 --init1 51 --concurrent",
     "integrate replay --repos 2 --picks 1 --kills 1 --hand 1",
     "seats --ops 2",
+    "hold --hook-job",
 ];
 
 fn main() {

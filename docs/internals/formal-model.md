@@ -92,6 +92,16 @@ A violation prints the shortest trace from an initial state, and for
   keyless one only, and one an operation's key names is that operation's
   `--continue` or abort's to finish; a live git refuses `Busy`. A retire keeps the workweave when
   a removal fails. One file per checkout.
+- `hold.rs`: one checkout's hold and marker as other processes see them.
+  A writer runs a bracketed write whose VCS step is a child it leads (the
+  marker names the child's group before the handshake byte lets it run
+  git), and is killed at any step, its child left running, the child
+  maybe leaving a hook's job in its group. Readers (`rwv status`, `rwv
+  doctor`) probe, and other writers (`recover`, `doctor --fix`, a landing)
+  try to write, on a filesystem with locks or under the pid-and-host rule,
+  the holder on this host or another. A reading of `interrupted` while a
+  process may still write there, or of `busy` once none exists, is
+  WRONG-READ; a write while another may still write is RACE.
 - `restore.rs`: `restore_backup` of a backup no carry names: a `Paths`
   restore of the working or the next-commit versions, with and without
   `merge` and `resolve`, and `Whole` of a backup taken on a branch or
