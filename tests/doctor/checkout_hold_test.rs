@@ -226,10 +226,15 @@ fn a_commit_whose_rwv_was_killed_reads_busy_while_git_runs_and_interrupted_after
     w.member_moves();
     let started = w.scratch.join("hook-started");
     let go = w.scratch.join("hook-go");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&go)
+        .status()
+        .unwrap();
+    assert!(made.success(), "mkfifo {}", go.display());
     common::write_executable(
         &w.hooks.join("pre-commit"),
         format!(
-            "#!/bin/sh\ntouch '{}'\nwhile [ ! -e '{}' ]; do sleep 0.02; done\n",
+            "#!/bin/sh\ntouch '{}'\nread _ < '{}'\n",
             started.display(),
             go.display()
         ),
@@ -254,14 +259,29 @@ fn a_commit_whose_rwv_was_killed_reads_busy_while_git_runs_and_interrupted_after
     let status = said(&w.run(&["status"]));
     let fixed = said(&w.run(&["doctor", "--fix", "--abandon-interrupted"]));
 
+    let marker = std::fs::read_to_string(w.marker()).unwrap_or_default();
+    let ps = std::process::Command::new("ps")
+        .args(["-eo", "pid,pgid,stat,args"])
+        .output()
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .filter(|l| l.contains("git") || l.contains("pre-commit") || l.contains("sleep"))
+                .map(|l| format!("{l}\n"))
+                .collect::<String>()
+        })
+        .unwrap_or_default();
     for (verb, text) in [("doctor", &doctor), ("status", &status), ("fix", &fixed)] {
-        assert!(text.contains("still runs"), "{verb}: {text}");
+        assert!(
+            text.contains("still runs"),
+            "{verb}: {text}\nmarker: {marker}\nps:\n{ps}"
+        );
         assert!(!text.contains("interrupted write"), "{verb}: {text}");
     }
     assert!(doctor.contains("checkout-busy left-running"), "{doctor}");
     assert!(!fixed.contains("abandoned"), "{fixed}");
 
-    std::fs::write(&go, "").unwrap();
+    std::fs::write(&go, "go\n").unwrap();
     let deadline = Instant::now() + Duration::from_secs(60);
     let doctor = loop {
         let doctor = said(&w.run(&["doctor"]));
