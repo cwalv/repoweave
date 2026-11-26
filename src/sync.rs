@@ -208,13 +208,12 @@ fn workspace_name(ctx: &WorkspaceContext) -> anyhow::Result<String> {
 /// This is the ONE home of the literal: the landing's relock formats its
 /// commit message here, and the explain generator splices the
 /// same string into `rwv explain land` via a `{{MSG:auto_relock}}`
-/// placeholder so the docs cannot drift from the code. `<source>` is the
-/// display name of the workspace the sync pulled from. Text is unchanged from
-/// the pre-extraction literal.
-pub fn auto_relock_commit_message(verb: op_state::OpVerb, source: &str) -> String {
+/// placeholder so the docs cannot drift from the code. `named` is the feature
+/// branch a landing lands, or the workspace a sync took in from.
+pub fn auto_relock_commit_message(verb: op_state::OpVerb, named: &str) -> String {
     match verb {
-        op_state::OpVerb::Land => format!("lock: relock for the landing of {source}"),
-        _ => format!("lock: auto-relock after sync from {source}"),
+        op_state::OpVerb::Land => format!("lock: relock for the landing of {named}"),
+        _ => format!("lock: auto-relock after sync from {named}"),
     }
 }
 
@@ -7392,7 +7391,13 @@ fn relock_landing(ctx: &OpContext<'_>, manifest: &Manifest) -> anyhow::Result<()
     let committed = crate::lock::commit_lock_file_annotated(
         vcs,
         dir,
-        &auto_relock_commit_message(ctx.verb, &ctx.source_workspace_name),
+        &auto_relock_commit_message(
+            ctx.verb,
+            &match ctx.verb {
+                op_state::OpVerb::Land => landing_feature(ctx)?.to_string(),
+                _ => ctx.source_workspace_name.clone(),
+            },
+        ),
         &named,
         rebased,
     )?;

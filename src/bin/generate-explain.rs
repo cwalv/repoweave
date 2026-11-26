@@ -1011,7 +1011,7 @@ fn build_msg_registry() -> MsgRegistry {
     // place this string lives — both the runtime and the doc derive from it.
     m.insert(
         "auto_relock",
-        auto_relock_commit_message(repoweave::op_state::OpVerb::Land, "<source>"),
+        auto_relock_commit_message(repoweave::op_state::OpVerb::Land, "<feature>"),
     );
 
     // "doctor_kinds"/"doctor_subkind_variants": the `ViolationOutput` `kind`

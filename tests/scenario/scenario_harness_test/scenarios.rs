@@ -12461,8 +12461,9 @@ pub fn dc06_member_set_from_merge() -> Scenario {
                 .claim(Claim::OutputLacks(LIB))
                 .claim(Claim::OutputContains(DOCS))
                 .claim(Claim::OutputContains("local/remotes/app")),
-            Step::git(&a(), Repo::Proj, &["log", "-1", "--format=%s", "main"])
-                .claim(Claim::OutputContains("lock: relock for the landing of")),
+            Step::git(&a(), Repo::Proj, &["log", "-1", "--format=%s", "main"]).claim(
+                Claim::OutputContains("lock: relock for the landing of proj--w\n"),
+            ),
         ],
     )
 }
