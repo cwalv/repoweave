@@ -200,9 +200,10 @@ pub enum Operation {
 }
 
 impl Operation {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::BringUp,
         Self::Advance,
+        Self::Rewritten,
         Self::Switch,
         Self::Detach,
         Self::Carry,
@@ -363,4 +364,34 @@ pub fn mid_operation(vcs: &dyn Vcs, dir: &Path) -> Option<MidOperation> {
 /// [`mid_operation`] where it has a conflict-resume path.
 pub fn mid_op(vcs: &dyn Vcs, dir: &Path) -> Option<ConflictOp> {
     mid_operation(vcs, dir).and_then(MidOperation::conflict)
+}
+
+#[cfg(test)]
+mod operation_tests {
+    use super::Operation;
+
+    #[test]
+    fn every_operation_is_listed() {
+        for op in Operation::ALL {
+            let listed = match op {
+                Operation::BringUp
+                | Operation::Advance
+                | Operation::Rewritten
+                | Operation::Switch
+                | Operation::Detach
+                | Operation::Carry
+                | Operation::SetAside
+                | Operation::Commit
+                | Operation::Replay
+                | Operation::Merge
+                | Operation::Copy
+                | Operation::Resume
+                | Operation::Restore
+                | Operation::RestoreBackup
+                | Operation::CreateCheckout
+                | Operation::RemoveCheckout => 16,
+            };
+            assert_eq!(Operation::ALL.len(), listed);
+        }
+    }
 }
