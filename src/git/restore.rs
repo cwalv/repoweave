@@ -385,7 +385,7 @@ fn run_line(
                 .checkout_savepoint(dir, key)?
                 .and_then(|(on, _)| match on {
                     super::SavedCheckout::On(b) => Some(b),
-                    super::SavedCheckout::Detached | super::SavedCheckout::Unnamed => None,
+                    super::SavedCheckout::Detached => None,
                 }),
             to: to.clone(),
             cancel,
