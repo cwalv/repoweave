@@ -1,8 +1,6 @@
 //! E2E tests for `rwv workweave`.
 //!
-//! These tests exercise the CLI binary via `assert_cmd`. Tests that require
-//! the workweave command to be fully implemented are marked `#[ignore]` where
-//! appropriate.
+//! These tests exercise the CLI binary via `assert_cmd`.
 
 use assert_cmd::Command;
 use predicates::prelude::*;

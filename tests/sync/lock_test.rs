@@ -1,7 +1,6 @@
 //! E2E tests for `rwv lock` and `rwv lock-all` commands.
 //!
-//! These tests exercise the CLI binary via `assert_cmd`. Tests that depend on
-//! the lock implementation (phase 7b) are marked `#[ignore]`.
+//! These tests exercise the CLI binary via `assert_cmd`.
 
 use assert_cmd::Command;
 use predicates::prelude::*;
@@ -471,7 +470,7 @@ fn stale_lock_detected_after_new_commit() {
 }
 
 // ---------------------------------------------------------------------------
-// Smoke test: `rwv lock` CLI parses without error (no #[ignore])
+// Smoke test: `rwv lock` CLI parses without error
 // ---------------------------------------------------------------------------
 
 #[test]

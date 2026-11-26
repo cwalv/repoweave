@@ -128,7 +128,7 @@ fn explain_push_includes_purpose_and_schema() {
 }
 
 /// Checking out the locked SHA detaches HEAD, and push then refuses
-/// (`unpushable-repo-branch`; see `remedy_hints_test.rs`). The `pin unpinned`
+/// (see `remedy_hints_test.rs`). The `pin unpinned`
 /// remedy in `rwv explain push`'s Common errors must not offer it.
 /// Revert this line to watch it go red: push.md.tmpl once said "check out the
 /// locked SHA in each repo".

@@ -3,9 +3,8 @@
 //! Each waiver is named for the precondition it destroys, so the operator
 //! consents to a consequence rather than to a category. Every verb answers
 //! `--force` the way it answers a flag it lacks: rwv has no blanket force, and
-//! the message says so without naming a replacement. `push --force` is the
-//! deliberate exception — it is git's force-push, not a precondition waiver —
-//! and must keep parsing.
+//! the message says so without naming a replacement, `push --force` included:
+//! it is refused with the same generic message rather than parsed.
 
 use assert_cmd::Command;
 

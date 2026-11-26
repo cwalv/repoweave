@@ -246,7 +246,7 @@ fn clone_name_collision_names_the_in_place_update_and_an_empty_directory() {
 // ============================================================================
 
 #[test]
-fn remove_delete_does_not_check_other_projects() {
+fn remove_delete_refuses_a_shared_clone_unless_the_shared_clone_flag_names_it() {
     let tmp = common::tempdir().unwrap();
 
     // Create a bare repo that both projects will reference.
@@ -332,7 +332,7 @@ fn remove_delete_does_not_check_other_projects() {
 // ============================================================================
 
 #[test]
-fn add_from_local_path_infers_url() {
+fn member_add_adopt_infers_the_url_from_the_origin_remote() {
     let tmp = common::tempdir().unwrap();
 
     // Create a bare repo to act as the remote origin.

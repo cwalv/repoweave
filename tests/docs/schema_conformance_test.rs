@@ -1739,7 +1739,7 @@ fn members() -> Vec<MemberOutput> {
         MemberOutput::PruneRefused {
             path: REPO.to_owned(),
             absolute_path: wire(ABS),
-            refusal: Some("store-claims-unreadable".to_owned()),
+            refusal: Some("unreadable-op-record".to_owned()),
             refused: Vec::new(),
             message: "cannot enumerate the worktrees".to_owned(),
         },

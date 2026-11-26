@@ -1,7 +1,6 @@
 //! E2E tests for `rwv doctor` — convention enforcement.
 //!
-//! These tests exercise the CLI binary via `assert_cmd`. Tests that depend on
-//! the full check implementation (phase 8b) are marked `#[ignore]`.
+//! These tests exercise the CLI binary via `assert_cmd`.
 
 use assert_cmd::Command;
 use predicates::prelude::*;
