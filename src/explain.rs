@@ -37,6 +37,8 @@ const ACTIVATE_EXPLAIN: &str = include_str!("../docs/reference/explain/activate.
 const MATERIALIZE_EXPLAIN: &str = include_str!("../docs/reference/explain/materialize.md");
 const INIT_EXPLAIN: &str = include_str!("../docs/reference/explain/init.md");
 const EACH_EXPLAIN: &str = include_str!("../docs/reference/explain/each.md");
+const RESOLVE_EXPLAIN: &str = include_str!("../docs/reference/explain/resolve.md");
+const SETUP_EXPLAIN: &str = include_str!("../docs/reference/explain/setup.md");
 
 const EMBEDDED_SCHEMAS: &[(&str, &str)] = &[
     (
@@ -362,6 +364,8 @@ const VERB_BUNDLES: &[(&str, &str)] = &[
     ("prime", PRIME_EXPLAIN),
     ("explain", EXPLAIN_EXPLAIN),
     ("each", EACH_EXPLAIN),
+    ("resolve", RESOLVE_EXPLAIN),
+    ("setup", SETUP_EXPLAIN),
 ];
 
 /// The complete set of verbs recognized by `rwv explain`, in index order.

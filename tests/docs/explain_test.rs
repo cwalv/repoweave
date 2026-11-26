@@ -554,3 +554,49 @@ fn a_path_plugin_near_a_core_verb_gets_the_external_command_pointer() {
             );
     }
 }
+
+/// Every core verb `rwv --help` lists has an explain entry, but for `help`
+/// itself and `completions`, whose output is a shell script, not workspace
+/// behavior.
+#[test]
+fn every_core_verb_has_an_explain_entry() {
+    use clap::CommandFactory;
+    let known: Vec<&str> = known_verbs().collect();
+    let missing: Vec<String> = repoweave::cli::Cli::command()
+        .get_subcommands()
+        .map(|verb| verb.get_name().to_owned())
+        .filter(|verb| !["help", "completions"].contains(&verb.as_str()))
+        .filter(|verb| !known.contains(&verb.as_str()))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "core verbs with no explain entry: {missing:?}"
+    );
+    for verb in ["resolve", "setup"] {
+        rwv()
+            .args(["explain", verb])
+            .assert()
+            .success()
+            .stdout(predicate::str::contains(format!("# rwv {verb}")));
+    }
+}
+
+/// A guessed verb that names something another verb does is answered with
+/// that verb, as `project` is.
+#[test]
+fn guessed_publish_and_record_verbs_name_the_verbs_that_do_it() {
+    for (guess, named) in [
+        ("publish", vec!["`rwv push`"]),
+        (
+            "record",
+            vec!["`rwv lock --commit`", "`rwv branch set-mode`"],
+        ),
+    ] {
+        let out = rwv().arg(guess).output().unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{stderr}");
+        for name in named {
+            assert!(stderr.contains(name), "{guess}: {stderr}");
+        }
+    }
+}

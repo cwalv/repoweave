@@ -411,6 +411,7 @@ pub fn run_status(
     let mut records: Vec<crate::branch::BranchRecordStatus> = Vec::new();
     let mut aligned: Vec<AlignedStatus> = Vec::new();
     let mut operator_branches: Vec<OperatorBranch> = Vec::new();
+    let mut unsurfaced = false;
     let accounting = Accounting::scan(ctx.primary_path())?;
     let mut live_pins: Option<
         std::collections::BTreeMap<crate::manifest::RepoPath, Vec<crate::pins::LivePin>>,
@@ -432,6 +433,16 @@ pub fn run_status(
                 continue;
             }
         };
+        if ctx.active_project() == Some(&pname) {
+            unsurfaced |= crate::activate::verify_surfacing(
+                crate::vcs::project_vcs().as_ref(),
+                &workspace_dir,
+                &pname,
+                &project.manifest,
+            )
+            .iter()
+            .any(|issue| issue.safe_to_fix);
+        }
         match crate::branch::project_record(&pname, &project_dir) {
             Ok(record) => records.extend(record),
             Err(e) => {
@@ -875,6 +886,22 @@ pub fn run_status(
         if !entry_changes.is_empty() {
             outln!();
             outln!("{}", entry_changes.trim_end_matches('\n'));
+        }
+        let mut next: Vec<&str> = Vec::new();
+        if entries
+            .iter()
+            .any(|entry| entry.relation == LockRelation::Missing)
+        {
+            next.push("next: bring up the checkouts marked [missing]: rwv update");
+        }
+        if unsurfaced {
+            next.push("next: put back the weave-root links the project declares: rwv doctor --fix");
+        }
+        if !next.is_empty() {
+            outln!();
+            for line in next {
+                outln!("{line}");
+            }
         }
         if !judged.is_empty() {
             outln!();

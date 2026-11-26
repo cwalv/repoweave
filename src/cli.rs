@@ -82,10 +82,22 @@ pub fn noun_spellings_of(verb: &str) -> Vec<String> {
 /// has no project verb group, and the three places that create or configure
 /// a project are named instead.
 pub fn project_verb_pointer(name: &str) -> Option<&'static str> {
-    (name == "project").then_some(
-        "rwv has no `project` verb: `rwv init` creates a project, `rwv clone --init-manifest` \
-         starts one from a repo, and `rwv integration` sets its integrations",
-    )
+    match name {
+        "project" => Some(
+            "rwv has no `project` verb: `rwv init` creates a project, `rwv clone \
+             --init-manifest` starts one from a repo, and `rwv integration` sets its \
+             integrations",
+        ),
+        "publish" => Some(
+            "rwv has no `publish` verb: `rwv push` publishes the checked-out weave branch, \
+             its members' branches and its record",
+        ),
+        "record" => Some(
+            "rwv has no `record` verb: `rwv lock --commit` records the commits the members \
+             stand at, and `rwv branch set-mode` records how a branch is used",
+        ),
+        _ => None,
+    }
 }
 
 /// The verbs `rwv --help` lists, under the workflow step each serves, in the

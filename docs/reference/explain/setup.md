@@ -1,0 +1,24 @@
+# rwv setup
+
+## Purpose
+
+Register rwv with a coding agent for this user. `rwv setup claude` adds rwv's
+hooks to Claude Code's user settings, so every session starts with the
+workspace context `rwv prime` prints and `claude --worktree <name>` creates and
+removes a whole workweave.
+
+## Invocation
+
+```
+rwv setup claude
+rwv setup claude --uninstall
+```
+
+- `claude` registers `rwv prime` under `SessionStart` and `PreCompact`, and
+  `rwv workweave --claude-hook` under `WorktreeCreate` and `WorktreeRemove`,
+  in `~/.claude/settings.json`. It writes no hook scripts. Running it again
+  changes nothing.
+- The settings file must already exist, which it does once Claude Code has run;
+  without it the verb refuses (`claude-settings-missing`).
+- `--uninstall` removes rwv's hook entries and leaves every other setting as it
+  was.

@@ -587,6 +587,16 @@ fn verbs() -> Vec<Verb> {
             summary: "run one command in each repo of the checkout (bundled plugin)",
             schema: Some(schema_each),
         },
+        Verb {
+            name: "resolve",
+            summary: "print the root of the workspace this invocation resolves to",
+            schema: None,
+        },
+        Verb {
+            name: "setup",
+            summary: "register rwv's hooks with a coding agent for this user",
+            schema: None,
+        },
     ]
 }
 

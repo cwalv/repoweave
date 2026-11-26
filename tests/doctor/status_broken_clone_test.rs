@@ -665,3 +665,56 @@ fn unreachable_repair_drive_git_fetch_restores_ok() {
         "status must report [ok] after git-fetch repair; got:\n{stdout_after}"
     );
 }
+
+/// What `rwv status` reads at a missing checkout or a weave-root link the
+/// project declares and the root lacks names the verb that brings it back, and
+/// that verb, run as printed, leaves status with nothing more to say about it.
+#[test]
+fn status_names_the_verb_that_restores_a_missing_checkout_or_link_and_it_restores_it() {
+    let w = common::build_workspace("alpha", &[("local/org/a", "owned")]);
+    let ws = &w.workspace;
+    let status = || {
+        let out = rwv().args(["status"]).current_dir(ws).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let printed = |text: &str, needle: &str| -> Vec<String> {
+        let line = text
+            .lines()
+            .find(|l| l.starts_with("next: ") && l.contains(needle))
+            .unwrap_or_else(|| panic!("no `next:` line naming {needle}:\n{text}"));
+        let command = line.rsplit_once(": ").unwrap().1;
+        command
+            .split_whitespace()
+            .skip(1)
+            .map(str::to_owned)
+            .collect()
+    };
+    let run = |args: &[String]| {
+        let out = rwv().args(args).current_dir(ws).output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    run(&["integration", "set-enabled", "vscode-workspace", "true"].map(str::to_owned));
+    assert!(!status().contains("next: "), "{}", status());
+
+    std::fs::remove_dir_all(ws.join("local/org/a")).unwrap();
+    let text = status();
+    assert!(text.contains("[missing]"), "{text}");
+    run(&printed(&text, "[missing]"));
+    assert!(ws.join("local/org/a/.git").exists());
+    assert!(!status().contains("next: "), "{}", status());
+
+    let link = ws.join("alpha.code-workspace");
+    assert!(
+        link.symlink_metadata().is_ok(),
+        "fixture: the root surfaces the file"
+    );
+    std::fs::remove_file(&link).unwrap();
+    let text = status();
+    run(&printed(&text, "weave-root links"));
+    assert!(link.symlink_metadata().is_ok());
+    assert!(!status().contains("next: "), "{}", status());
+}
