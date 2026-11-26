@@ -135,8 +135,6 @@ fn make_shared(parent: &Path) -> (Workspace, Workspace, String) {
     )
 }
 
-const SCHEMA_FRAGMENT: &str = "docs/reference/schemas/land.json";
-
 // ===========================================================================
 // 2. $schema URL is land.json, not sync.json
 //

@@ -2,11 +2,10 @@
 //! byte-for-byte, once the runtime version banner the committed doc does not
 //! carry is accounted for.
 //!
-//! Belt-and-suspenders with `scripts/ci-local.sh` and the existing
-//! `explain_test.rs::generator_produces_no_drift_against_committed_artifacts`
-//! test. That test confirms the generator's *templates* match the
-//! committed Markdown; this one confirms the *runtime* `rwv explain`
-//! output matches the same Markdown — closing the loop where someone
+//! Belt-and-suspenders with the drift stage of `scripts/ci-local.sh`. That
+//! stage confirms the generator's *templates* match the committed Markdown;
+//! this one confirms the *runtime* `rwv explain` output matches the same
+//! Markdown — closing the loop where someone
 //! refactors the runtime dispatch path or adds whitespace/normalization
 //! between template and emit. Future refactors of the dispatch path
 //! cannot quietly diverge from the docs without this test failing.

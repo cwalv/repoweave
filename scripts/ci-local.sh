@@ -381,8 +381,8 @@ with_symlinked_tmpdir() {
 # RWV_GATE_SLOT_DIR (default /tmp/rwv-gate-slots-<uid>), held by a helper
 # process that exits when the gate does, however it dies, so no slot outlives
 # its holder. Waiters take a free slot in lane order, then arrival order:
-# landing (the no-argument gate, --tier=landing, which the pre-push hook and
-# the choreographer run), short (one suite stage), seat, sweep
+# landing (the no-argument gate, --tier=landing, which the pre-push hook and a
+# landing run), short (one suite stage), seat, sweep
 # (--tier=release or a named kill-matrix, git-floor or model-check);
 # RWV_GATE_LANE names one explicitly. Queued time is outside
 # RWV_GATE_TIMEOUT_SECS, and a waiter prints who holds the slots. A host
