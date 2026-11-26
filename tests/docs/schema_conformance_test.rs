@@ -412,6 +412,12 @@ fn backup_corpus() -> Vec<(&'static str, Value)> {
                                 Some(BackupMark::SetAside),
                                 false,
                             ),
+                            backup(
+                                "main/carry-444444444444",
+                                '4',
+                                Some(BackupMark::Carry),
+                                false,
+                            ),
                         ],
                     },
                     RepoBackupsOutput {
@@ -1276,6 +1282,10 @@ fn status_backups() -> Vec<repoweave::backup::RepoBackupsOutput> {
             backup(
                 "main/kept-before-restore-1",
                 Some(repoweave::vcs::BackupMark::KeptBeforeRestore),
+            ),
+            backup(
+                "main/carry-444444444444",
+                Some(repoweave::vcs::BackupMark::Carry),
             ),
         ],
     }]
