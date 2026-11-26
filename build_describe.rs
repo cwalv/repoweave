@@ -6,8 +6,7 @@ use std::process::Command;
 /// a source archive unpacked inside some other checkout would otherwise be
 /// described as that checkout.
 pub fn describe(package_dir: &Path) -> Option<String> {
-    let top = git(package_dir, &["rev-parse", "--show-toplevel"])?;
-    if std::fs::canonicalize(top).ok()? != std::fs::canonicalize(package_dir).ok()? {
+    if !git(package_dir, &["rev-parse", "--show-prefix"])?.is_empty() {
         return None;
     }
     git(package_dir, &["describe", "--tags", "--always", "--dirty"])
