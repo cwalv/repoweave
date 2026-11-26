@@ -9656,36 +9656,7 @@ fn abort_op(
             )?;
         }
     }
-    let mut checkouts: Vec<PathBuf> = cwd_project
-        .manifest
-        .iter_repo_paths()
-        .map(|repo| workspace_dir.join(repo.as_path()))
-        .chain(std::iter::once(cwd_project_dir.clone()))
-        .collect();
-    if let Some(other) = &other_workspace {
-        checkouts.extend(
-            cwd_project
-                .manifest
-                .iter_repo_paths()
-                .map(|repo| other.as_path().join(repo.as_path()))
-                .chain(std::iter::once(project_dir(
-                    other.as_path(),
-                    &op_project_name,
-                ))),
-        );
-    }
-    if let Some(take_in) = &record.take_in {
-        for (key, receiving) in &take_in.receiving {
-            if let (RepoKey::Member(repo), op_state::Moves::InPlace { workspace }) =
-                (key, &receiving.moves)
-            {
-                checkouts.push(workspace.join(repo.as_path()));
-            }
-        }
-    }
-    for dir in checkouts.iter().filter(|dir| dir.exists()) {
-        crate::vcs::finish_interrupted_of(dir, &op_id)?;
-    }
+    crate::op_own_writes::finish(record, owner_workspace.as_path())?;
     if record.phase == op_state::OpPhase::Relock && record.take_in.is_some() {
         let sides = std::iter::once(workspace).chain(other_workspace.as_ref());
         for side in sides {
@@ -13130,12 +13101,6 @@ fn ff_advance_repo(
     started_as: &[String],
 ) -> anyhow::Result<FfAdvance> {
     crate::test_pause::point("advance-target");
-    let target = vcs.open(target_repo)?;
-    crate::vcs::finish_interrupted(
-        &target,
-        target.view()?,
-        crate::vcs::op_key_for(cwd_repo).as_ref(),
-    )?;
     if let Some(off) = off_its_branch(vcs, target_repo, branch)? {
         return Err(target_moved_line_for(label, target_repo, off, started_as).refused());
     }

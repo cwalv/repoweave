@@ -1964,8 +1964,10 @@ pub fn run() -> anyhow::Result<()> {
             let project_override = project.map(crate::manifest::ProjectName::new).transpose()?;
             let ctx = resolve_project_scoped(origin_dir, project_override.clone(), binding)?;
             let request = if do_continue {
+                let op = crate::op_state::resume(ctx.active_path())?;
+                crate::op_own_writes::finish(&op.record, op.owner_workspace.as_path())?;
                 sync::SyncRequest::Continue {
-                    op: Box::new(crate::op_state::resume(ctx.active_path())?),
+                    op: Box::new(op),
                     project_override,
                     allow_member_change,
                     discard_unpublished: consent::DiscardUnpublishedConsent::from_flag(

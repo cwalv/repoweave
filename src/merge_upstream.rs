@@ -129,6 +129,7 @@ impl Op {
         verb: OpVerb,
     ) -> anyhow::Result<(Self, ProjectName, TakeInRecord)> {
         let resolved = op_state::resume(ctx.active_path())?;
+        crate::op_own_writes::finish(&resolved.record, resolved.owner_workspace.as_path())?;
         let record = resolved.record;
         if record.verb != verb {
             crate::refuse!(
