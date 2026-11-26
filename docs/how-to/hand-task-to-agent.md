@@ -16,7 +16,7 @@ rwv land --retire
 
 ## Discover the workspace (`rwv prime`)
 
-Run `rwv prime` from the weave or workweave root to emit structured workspace context (active project, member roles, repository paths, and lock status) for an LLM system prompt:
+Run `rwv prime` from the weave or workweave root to emit structured workspace context (active project, member roles, repository paths, and the key commands for where it runs) for an LLM system prompt:
 
 ```bash
 rwv prime

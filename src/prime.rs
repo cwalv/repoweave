@@ -107,21 +107,13 @@ pub fn render_context(ctx: &WorkspaceContext) -> String {
     out.push_str("\n## Key commands\n\n");
     out.push_str("| Command | Description |\n");
     out.push_str("|---------|-------------|\n");
-    out.push_str("| `rwv` | Show workspace context |\n");
-    out.push_str("| `rwv resolve` | Print effective root path |\n");
-    out.push_str(
-        "| `rwv activate PROJECT` | Set active project, surface symlinks, run install hooks |\n",
-    );
-    out.push_str("| `rwv materialize` | Settle drift, repair symlinks, run install hooks |\n");
-    out.push_str(
-        "| `rwv workweave create NAME` | Create a workweave (a workspace of linked checkouts) |\n",
-    );
-    out.push_str("| `rwv member add URL [--role ROLE]` | Add a repo to the active project |\n");
-    out.push_str("| `rwv member remove PATH` | Remove a repo from the active project |\n");
-    out.push_str("| `rwv lock` | Record where each repo is as rwv.lock's pins, moving a pin forward only |\n");
-    out.push_str("| `rwv member pin PATH REV` | Pin a repo at a commit you choose |\n");
-    out.push_str("| `rwv doctor` | Run convention enforcement |\n");
-    out.push_str("| `rwv clone SOURCE` | Clone a project and its repos |\n");
+    let rows = match &ctx.checkout {
+        Checkout::Primary { .. } => PRIMARY_COMMANDS,
+        Checkout::Workweave { .. } => WORKWEAVE_COMMANDS,
+    };
+    for (command, description) in COMMON_COMMANDS.iter().chain(rows) {
+        out.push_str(&format!("| `{command}` | {description} |\n"));
+    }
 
     // -- Directory layout -------------------------------------------------------
     render_directory_layout(&mut out, ctx, project);
@@ -134,6 +126,80 @@ pub fn render_context(ctx: &WorkspaceContext) -> String {
 
     out
 }
+
+/// The key commands that run in any weave or workweave.
+const COMMON_COMMANDS: &[(&str, &str)] = &[
+    (
+        "rwv status",
+        "Per-repo branch, working-tree and lock alignment",
+    ),
+    ("rwv sync", "Take the target's new work into this branch"),
+    (
+        "rwv lock --commit",
+        "Record each member's tip in rwv.lock and commit it",
+    ),
+    (
+        "rwv abort",
+        "Put back every repo an operation a conflict stopped had moved",
+    ),
+    (
+        "rwv doctor",
+        "Check workspace conventions (`--fix` repairs what it can)",
+    ),
+    (
+        "rwv explain TOKEN",
+        "What a verb, or a refusal's tokens, mean and how to clear them",
+    ),
+];
+
+/// The key commands of the primary weave.
+const PRIMARY_COMMANDS: &[(&str, &str)] = &[
+    (
+        "rwv pull",
+        "Fetch, fast-forward the project branch to its upstream, align the members",
+    ),
+    (
+        "rwv push",
+        "Publish the members' branches, then the project branch",
+    ),
+    (
+        "rwv switch BRANCH",
+        "Put the project repo on a weave branch and align the members",
+    ),
+    ("rwv workweave create NAME", "Create a workweave for a task"),
+    (
+        "rwv member add URL [--role ROLE]",
+        "Add a repo to the active project",
+    ),
+    (
+        "rwv activate PROJECT",
+        "Set the active project, surface symlinks, run install hooks",
+    ),
+];
+
+/// The key commands of a workweave.
+const WORKWEAVE_COMMANDS: &[(&str, &str)] = &[
+    (
+        "rwv land --retire",
+        "Land this workweave's work into its target, then remove it",
+    ),
+    (
+        "rwv branch rename NAME",
+        "Give the workweave's branch a name `rwv push` publishes",
+    ),
+    (
+        "rwv push",
+        "Publish this workweave's branch, for a review before landing",
+    ),
+    (
+        "rwv member add URL [--role ROLE]",
+        "Add a repo to this workweave's project",
+    ),
+    (
+        "rwv materialize",
+        "Settle drift, repair symlinks, run install hooks",
+    ),
+];
 
 fn render_unreadable_manifest(out: &mut String, error: &anyhow::Error) {
     out.push_str("\n## Repositories\n\n");
@@ -471,6 +537,67 @@ role = "owned"
         assert!(output.contains("**Workweave**"));
         assert!(output.contains("**Project**: `ws`"));
         assert!(output.contains("## Repositories"));
+        let commands = key_commands(&output);
+        for verb in [
+            "rwv status",
+            "rwv sync",
+            "rwv land",
+            "rwv abort",
+            "rwv push",
+        ] {
+            assert!(
+                commands.iter().any(|c| c.starts_with(verb)),
+                "{verb}: {commands:?}"
+            );
+        }
+        for verb in [
+            "rwv activate",
+            "rwv pull",
+            "rwv switch",
+            "rwv workweave create",
+        ] {
+            assert!(
+                !commands.iter().any(|c| c.starts_with(verb)),
+                "{verb}: {commands:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_primarys_key_commands_are_its_own() {
+        let tmp = crate::tempdir().unwrap();
+        let root = make_test_workspace(tmp.path(), "ws");
+        let ctx = WorkspaceContext::resolve_invocation(&root, None).unwrap();
+        let commands = key_commands(&render_context(&ctx));
+        for verb in [
+            "rwv status",
+            "rwv sync",
+            "rwv pull",
+            "rwv push",
+            "rwv switch",
+            "rwv abort",
+        ] {
+            assert!(
+                commands.iter().any(|c| c.starts_with(verb)),
+                "{verb}: {commands:?}"
+            );
+        }
+        assert!(
+            !commands.iter().any(|c| c.starts_with("rwv land")),
+            "{commands:?}"
+        );
+    }
+
+    /// The commands the rendered "Key commands" table lists, in order.
+    fn key_commands(output: &str) -> Vec<String> {
+        output
+            .lines()
+            .skip_while(|l| *l != "## Key commands")
+            .skip(1)
+            .take_while(|l| !l.starts_with("## "))
+            .filter_map(|l| l.strip_prefix("| `"))
+            .filter_map(|l| l.split_once('`').map(|(c, _)| c.to_owned()))
+            .collect()
     }
 
     // -- render_context with no project --------------------------------------

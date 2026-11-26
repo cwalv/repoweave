@@ -20,7 +20,7 @@ This lens describes the recommended workflow pattern; the parts that are tool be
 
 ### Discovery — `rwv prime`, `rwv setup`
 
-`rwv prime` emits a structured "this is a repoweave workspace and here is what you can do" advert: active project, project repos, roles, lock state. Agent harnesses pick this up at session start as a high-signal map of the workspace that fits in an LLM's context window.
+`rwv prime` emits a structured "this is a repoweave workspace and here is what you can do" advert: active project, project repos, roles, and the key commands for the weave or workweave it runs in. Agent harnesses pick this up at session start as a high-signal map of the workspace that fits in an LLM's context window.
 
 ```bash
 rwv prime                          # emit the advert
