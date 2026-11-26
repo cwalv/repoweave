@@ -105,7 +105,7 @@ impl Weave {
     }
 
     fn git(&self, args: &[&str]) -> String {
-        common::git_in(&self.alpha(), args)
+        common::git_in(self.alpha(), args)
     }
 
     fn read(&self, path: &str) -> String {
