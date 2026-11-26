@@ -211,7 +211,8 @@ primary.
 Default text output is one human-readable line per violation, grouped by
 severity. Each line opens `[<severity>: <token>] <source>:`, where `<token>`
 is the finding's `kind`, or `<kind>/<sub-kind>` for a finding with a
-sub-kind — the name `rwv explain <token>` serves the finding's entry under. Under `--json`, output is the envelope:
+sub-kind — the name `rwv explain <token>` serves the finding's entry under. A
+run with no finding to show says so on stderr: `doctor: no findings`. Under `--json`, output is the envelope:
 
 ```
 {

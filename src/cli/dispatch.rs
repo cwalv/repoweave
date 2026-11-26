@@ -1044,6 +1044,7 @@ pub fn run() -> anyhow::Result<()> {
             } else {
                 activate::activate_with_options(&project, &ctx, opts)?;
             }
+            eprintln!("rwv activate: {project} is the active project");
         }
         Some(Commands::Materialize {
             regenerate_drifted,
@@ -1490,12 +1491,10 @@ pub fn run() -> anyhow::Result<()> {
                                     ..Default::default()
                                 },
                             });
-                        let workweave_path = if hook_mode {
-                            crate::workweave::hand_over_seat(created)?
-                        } else {
-                            created?
-                        };
                         if hook_mode {
+                            let workweave_path = crate::workweave::hand_over_seat(
+                                created.map(|created| created.path),
+                            )?;
                             outln!("{}", workweave_path.display());
                         } else if json {
                             outln!(
@@ -1504,12 +1503,12 @@ pub fn run() -> anyhow::Result<()> {
                                     &crate::workweave::WorkweaveCreateJsonOutput::of(
                                         project,
                                         &created_name,
-                                        &workweave_path
+                                        created?
                                     )
                                 )?
                             );
                         } else {
-                            outln!("workweave {created_name}: {}", workweave_path.display());
+                            outln!("workweave {created_name}: {}", created?.path.display());
                         }
                     }
                     WorkweaveAction::SetDefaultCreateBasedir { path, project } => {
@@ -2380,11 +2379,13 @@ mod tests {
     fn the_text_of_the_verbs_a_lock_driver_setup_refuses_is_the_verbs_that_write_the_project() {
         let mut clap_leaves = Vec::new();
         leaves(&crate::cli::Cli::command(), &[], &mut clap_leaves);
-        let table: Vec<&str> = VERBS
+        let mut table: Vec<&str> = VERBS
             .iter()
             .map(|(name, _, _)| *name)
             .filter(|name| !name.contains("--"))
             .collect();
+        table.sort_unstable();
+        clap_leaves.sort_unstable();
         assert_eq!(clap_leaves, table, "every verb is decided here");
 
         let text = crate::diagnosis::State::MissingLockMergeDriverAttributeAbsent

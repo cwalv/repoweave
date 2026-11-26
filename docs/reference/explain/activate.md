@@ -147,6 +147,9 @@ Run `rwv activate --help` for the full clap surface.
 
 ## Output
 
+On success it ends with one line on stderr: `rwv activate: <project> is the
+active project`.
+
 Integration check findings and verification drift (if any) are reported as
 warnings on stderr, after the install hooks' output:
 

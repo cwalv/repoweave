@@ -1696,7 +1696,7 @@ impl WorkspaceContext {
     /// The line format is:
     ///
     /// ```text
-    /// target: workspace <primary-path> · project <name> (.rwv-active)
+    /// target: project <name> (.rwv-active)
     /// ```
     ///
     /// Silent for every other provenance — explicitly (`--project`) or
@@ -1719,11 +1719,7 @@ impl WorkspaceContext {
         // defensively so a future refactor that decouples the two cannot
         // panic here.
         if let Some(project) = self.active_project() {
-            eprintln!(
-                "target: workspace {} · project {} (.rwv-active)",
-                self.primary_root.as_path().display(),
-                project.as_str(),
-            );
+            eprintln!("target: project {} (.rwv-active)", project.as_str());
         }
     }
 

@@ -259,13 +259,18 @@ pub(crate) fn render(
         ));
         let declared_follows =
             !in_feature || matches!(change.now.role, Role::Dependency | Role::Reference);
-        if change.in_target && in_feature {
-            out.push_str("    already on the branch it lands into; not yet published\n");
+        let published = match verb {
+            "push" => "this push publishes it",
+            _ => "not yet published",
+        };
+        let standing = if change.in_target && in_feature {
+            "already on the branch it lands into"
         } else if declared_follows {
-            out.push_str("    follows the merged declared branches; not yet published\n");
+            "alignment follows the new entry"
         } else {
-            out.push_str("    a landing decides it; not yet published\n");
-        }
+            "a landing decides it"
+        };
+        out.push_str(&format!("    {standing}; {published}\n"));
         let unpushed = unpushed_on_old_branch(ctx, change);
         if !unpushed.is_empty() {
             out.push_str(&format!(

@@ -66,10 +66,11 @@ fn primary(parent: &Path) -> PathBuf {
     ws
 }
 
-/// Create seat `name` from the primary; returns its root and create's stderr.
+/// Create seat `name` from the primary; returns its root and create's
+/// `--json` envelope.
 fn seat(primary: &Path, name: &str) -> (PathBuf, String) {
     let output = common::rwv()
-        .args(["workweave", "create", "--project", PROJECT, name])
+        .args(["workweave", "create", "--project", PROJECT, name, "--json"])
         .current_dir(primary)
         .output()
         .unwrap();
@@ -80,7 +81,7 @@ fn seat(primary: &Path, name: &str) -> (PathBuf, String) {
         .unwrap()
         .join(".workweaves")
         .join(format!("{PROJECT}--{name}"));
-    (root, stderr)
+    (root, String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 fn run(args: &[&str], cwd: &Path) {
@@ -139,7 +140,7 @@ fn a_second_seat_shares_its_reference_files_with_the_first_and_never_its_owned_o
     let tmp = common::tempdir().unwrap();
     let primary = primary(tmp.path());
     let (one, _) = seat(&primary, "one");
-    let (two, stderr) = seat(&primary, "two");
+    let (two, envelope) = seat(&primary, "two");
     let links = links_expected(tmp.path());
 
     for file in FILES {
@@ -168,13 +169,10 @@ fn a_second_seat_shares_its_reference_files_with_the_first_and_never_its_owned_o
         );
     }
     if links {
-        let expected = format!(
-            "rwv workweave create: {REFERENCE}: 0 reflinked, {} hardlinked, 0 written",
-            FILES.len()
-        );
-        assert!(
-            stderr.lines().any(|l| l == expected),
-            "no `{expected}` in:\n{stderr}"
+        assert_eq!(
+            common::placement_counts(&envelope, REFERENCE),
+            (0, FILES.len(), 0),
+            "{envelope}"
         );
     }
 }

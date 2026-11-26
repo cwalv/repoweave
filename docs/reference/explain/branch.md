@@ -88,9 +88,9 @@ re-align to the new record as `rwv update` aligns them; another workspace on
   project's feature of that name uses for a member both list as `name`
   `feature`.
 - `declared` takes no `--target`.
-- Recording a feature prints where it lands (`target-recorded`): into `<T>`'s
-  member branches when `<T>` is a feature, else into each branch `<T>` declares,
-  listing the members whose entry in `<W>` differs from `<T>`'s.
+- Recording a feature prints where it lands (`target-recorded`), `<W> lands into <T>`,
+  and, where `<T>` is declared, the members whose entry in `<W>` differs from
+  `<T>`'s.
   When `<T>` is a feature recording no top-level `history`, a further line says so
   and names the root of its chain and what that records: a landing or sync that needs
   more than a fast-forward refuses until `--history <h>` is given for the run.

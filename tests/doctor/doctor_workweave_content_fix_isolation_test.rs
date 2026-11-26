@@ -333,7 +333,8 @@ fn doctor_fix_from_workweave_leaves_primary_project_dir_byte_identical() {
         placement: &repoweave::workweave::Placement::DefaultBasedir,
         activation: repoweave::activate::ActivateOptions::default(),
     })
-    .expect("create_workweave should succeed");
+    .expect("create_workweave should succeed")
+    .path;
 
     let ww_project_dir = ww_dir.join("projects/web-app");
     let ww_go_work = ww_project_dir.join("go.work");

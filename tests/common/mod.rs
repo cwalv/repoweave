@@ -1739,3 +1739,20 @@ pub fn journal_advanced(
         plan.journal(repoweave::op_state::Intent::AdvanceInTarget { repo, to });
     }
 }
+
+/// `(reflinked, hardlinked, written)` from the `placements` record for `path`
+/// in a `--json` envelope.
+pub fn placement_counts(envelope: &str, path: &str) -> (usize, usize, usize) {
+    let value: serde_json::Value = serde_json::from_str(envelope)
+        .unwrap_or_else(|e| panic!("not a JSON envelope ({e}):\n{envelope}"));
+    let record = value["placements"]
+        .as_array()
+        .and_then(|records| records.iter().find(|record| record["path"] == path))
+        .unwrap_or_else(|| panic!("no placement record for {path} in:\n{envelope}"));
+    let count = |how: &str| {
+        record["files"][how]
+            .as_u64()
+            .unwrap_or_else(|| panic!("no {how} count for {path} in:\n{envelope}")) as usize
+    };
+    (count("reflinked"), count("hardlinked"), count("written"))
+}

@@ -277,7 +277,7 @@ Write the record of `<W>`, the project repo's checked-out branch when none is na
 | `feature` | `--target <T>`, required: the branch the feature lands into, which must have a record that reads as one value. Its mode is stored as `as`. A `--target` whose chain of targets returns to `<W>`, `<W>` itself included, is refused (`target` `cycle`) |
 | `declared` | no `--target` |
 
-A `--target` with no record is refused as `target` `unrecorded`, naming `rwv branch set-mode <T>`. Recording a feature prints where it lands (`target-recorded`): into `<T>`'s member branches when `<T>` is a feature, else into each branch `<T>` declares, listing the members whose entry in `<W>` differs from `<T>`'s. Where `<T>` is a feature recording no top-level `history`, a further line says so and names the root of its chain and what that records: a landing or sync that needs more than a fast-forward refuses until `--history <h>` is given for the run. A change to `<W>`'s mode lists each feature that targets `<W>` and recorded its mode differently, which refuses to land until rebound. A branch whose entry two writers set differently (`target` `conflict`) or whose entry does not read (`target` `unreadable`) is settled by this verb, which writes the one value. The records branch's own name and every name below it is refused as `name` `reserved`. Recording a feature is refused where an `owned` or `fork` member's branch of its name is one a live weave branch declares (`name` `declared`) or one another project's feature of that name uses for a member both list (`name` `feature`).
+A `--target` with no record is refused as `target` `unrecorded`, naming `rwv branch set-mode <T>`. Recording a feature prints where it lands (`target-recorded`), `<W> lands into <T>`, and, where `<T>` is declared, the members whose entry in `<W>` differs from `<T>`'s. Where `<T>` is a feature recording no top-level `history`, a further line says so and names the root of its chain and what that records: a landing or sync that needs more than a fast-forward refuses until `--history <h>` is given for the run. A change to `<W>`'s mode lists each feature that targets `<W>` and recorded its mode differently, which refuses to land until rebound. A branch whose entry two writers set differently (`target` `conflict`) or whose entry does not read (`target` `unreadable`) is settled by this verb, which writes the one value. The records branch's own name and every name below it is refused as `name` `reserved`. Recording a feature is refused where an `owned` or `fork` member's branch of its name is one a live weave branch declares (`name` `declared`) or one another project's feature of that name uses for a member both list (`name` `feature`).
 
 Each workspace keeps the record it last saw for each branch. When the checked-out branch's record differs from it and this workspace did not write the change, because it arrived by fetch or another workspace of this clone wrote it, `status`, `update`, `pull`, `switch`, `push` and `land` report it as `target` `record changed`, with the old and the new value and where it came from, and `rwv sync` refuses on it before anything is fetched or moved. `rwv update` accepts the change, storing the new record; `rwv branch set-mode <W> feature --target <T>`, or `declared`, restores the old value. A record this workspace writes (`branch set-mode`, `branch create`, `branch rename`, `workweave create`) is stored as it is written and never reported to it, and a workspace that has stored no record for the branch stores the one it reads without a report.
 
@@ -948,7 +948,10 @@ A status of `3` is a finished run, not a failure: everything the verb could do w
 
 A verb that leaves out a side effect it would otherwise perform says so on
 stderr, in a line naming the verb that performs it. A run that skipped
-nothing prints none of these lines, and none of them changes the exit code.
+nothing prints none of these lines, and none of them changes the exit code. An
+install-hooks line prints only where an enabled integration's hook would have
+run its tool: a project with no member its integrations install for skips
+nothing.
 
 | When | Line |
 |---|---|
@@ -1058,7 +1061,7 @@ The pointer is total at primary by construction: every path that creates a proje
 When resolution falls through to step 3, the verb prints a target line to **stderr** before acting:
 
 ```
-target: workspace /home/cwa/weaveroot/foundations · project tmuxcc (.rwv-active)
+target: project tmuxcc (.rwv-active)
 ```
 
 Explicitly (`--project` or `-w`) or structurally (workweave marker) resolved invocations stay silent — the operator already named the target, or the workweave did.

@@ -904,6 +904,12 @@ pub trait Integration {
         Ok(HookOutcome::Done)
     }
 
+    /// Whether [`Integration::activate_hook`] would run its tool in this
+    /// project, rather than return having nothing to install.
+    fn hook_has_work(&self, _ctx: &IntegrationContext) -> anyhow::Result<bool> {
+        Ok(false)
+    }
+
     /// The entries [`Integration::activate_hook`]'s tool makes at the
     /// workspace root, which rwv therefore counts as its own there.
     fn install_outputs(&self) -> &'static [&'static str] {

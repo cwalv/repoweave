@@ -1127,9 +1127,8 @@ fn member_entries(
 }
 
 /// What recording `branch` as a feature onto `target` says about where it
-/// lands: into `target`'s member branches when `target` is a feature, else into
-/// each branch `target` declares, listing the members whose entry in `branch`
-/// differs from `target`'s.
+/// lands, listing, where `target` is declared, the members whose entry in
+/// `branch` differs from `target`'s.
 pub(crate) fn target_recorded_lines(
     vcs: &dyn Vcs,
     dir: &Path,
@@ -1137,11 +1136,7 @@ pub(crate) fn target_recorded_lines(
     target: &BranchName,
     as_mode: Mode,
 ) -> anyhow::Result<Vec<String>> {
-    let lands = match as_mode {
-        Mode::Feature => format!("into {target}'s member branches"),
-        Mode::Declared => format!("into each branch {target} declares"),
-    };
-    let mut lines = vec![format!("target-recorded: {branch} lands {lands}")];
+    let mut lines = vec![format!("target-recorded: {branch} lands into {target}")];
     if as_mode == Mode::Feature {
         lines.extend(crate::set_history::unset_history_advisory(vcs, dir, target));
         return Ok(lines);

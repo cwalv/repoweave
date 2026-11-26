@@ -565,7 +565,10 @@ fn update_members_for(
             .extend(crate::activate::activate_with_options(
                 project, invocation, activation,
             )?);
-    } else if checkout_changed && shared == SharedMembers::Refuse {
+    } else if checkout_changed
+        && shared == SharedMembers::Refuse
+        && crate::activate::hooks_have_work(ctx.active_path(), &name)
+    {
         let presented = observe_root(ctx.active_path())
             .as_ref()
             .and_then(RootObservation::presented_project)

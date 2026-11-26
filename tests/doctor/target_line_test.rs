@@ -47,14 +47,9 @@ fn set_active(ws: &Path, name: &str) {
 }
 
 /// The expected target line, matching the resolver's format:
-/// `target: workspace <path> · project <name> (.rwv-active)`.
-fn expected_target_line(ws: &Path, project: &str) -> String {
-    let canon = repoweave::path_spelling::resolve(ws).unwrap();
-    format!(
-        "target: workspace {} · project {} (.rwv-active)",
-        canon.display(),
-        project,
-    )
+/// `target: project <name> (.rwv-active)`.
+fn expected_target_line(project: &str) -> String {
+    format!("target: project {project} (.rwv-active)")
 }
 
 // ---------------------------------------------------------------------------
@@ -77,7 +72,7 @@ fn target_line_prints_when_pointer_decides_multi_project_workspace() {
         .get_output()
         .clone();
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-    let expected = expected_target_line(&ws, "beta");
+    let expected = expected_target_line("beta");
     assert!(
         stderr.contains(&expected),
         "expected target line on stderr: {expected}\ngot stderr: {stderr}"

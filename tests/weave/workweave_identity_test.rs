@@ -73,6 +73,7 @@ fn create(ws: &Path, project: &str, name: &str) -> PathBuf {
         activation: repoweave::activate::ActivateOptions::default(),
     })
     .expect("create should succeed")
+    .path
 }
 
 #[test]

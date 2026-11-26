@@ -205,7 +205,7 @@ fn rwv_lines(stderr: &str) -> Vec<&str> {
 
 #[test]
 fn rwv_lines_drops_cargo_lock_waits_and_keeps_rwv_output() {
-    let stderr = "target: workspace /w · project demo (.rwv-active)\n    \
+    let stderr = "target: project demo (.rwv-active)\n    \
                   Blocking waiting for file lock on package cache\n\
                   'a/b/c' is already owned; nothing to change\n    \
                   Blocking waiting for file lock on build directory\n";

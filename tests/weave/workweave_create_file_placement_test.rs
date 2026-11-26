@@ -73,31 +73,26 @@ fn declared_to_clone(dir: &Path) -> Option<bool> {
     }
 }
 
-/// `(reflinked, hardlinked, written)` from create's line for `repo`.
-fn counts_for(stderr: &str, repo: &str) -> (usize, usize, usize) {
-    let prefix = format!("rwv workweave create: {repo}: ");
-    let line = stderr
-        .lines()
-        .find_map(|l| l.strip_prefix(prefix.as_str()))
-        .unwrap_or_else(|| panic!("no file placement line for {repo} in:\n{stderr}"));
-    let numbers: Vec<usize> = line
-        .split(", ")
-        .map(|part| part.split(' ').next().unwrap().parse().unwrap())
-        .collect();
-    (numbers[0], numbers[1], numbers[2])
-}
-
 fn create_reports_how_each_members_files_were_placed(endings: LineEndings) {
     let tmp = common::tempdir().unwrap();
     let ws = weave(tmp.path(), endings);
 
     let output = common::rwv()
-        .args(["workweave", "create", "--project", "web-app", "agent-1"])
+        .args([
+            "workweave",
+            "create",
+            "--project",
+            "web-app",
+            "agent-1",
+            "--json",
+        ])
         .current_dir(&ws)
         .output()
         .unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     assert!(output.status.success(), "create failed:\n{stderr}");
+    let mut total = (0, 0, 0);
 
     let seat = tmp.path().join(".workweaves/web-app--agent-1");
     for (repo, _) in MEMBERS {
@@ -110,7 +105,8 @@ fn create_reports_how_each_members_files_were_placed(endings: LineEndings) {
             endings == LineEndings::Converted,
             "fixture check: {repo}'s README is not written as {endings:?} writes it"
         );
-        let (reflinked, hardlinked, written) = counts_for(&stderr, repo);
+        let (reflinked, hardlinked, written) = common::placement_counts(&stdout, repo);
+        total = (total.0 + reflinked, total.1 + hardlinked, total.2 + written);
         assert_eq!(hardlinked, 0);
         match (endings, declared_to_clone(tmp.path())) {
             (LineEndings::Converted, _) | (_, Some(false)) => {
@@ -125,6 +121,22 @@ fn create_reports_how_each_members_files_were_placed(endings: LineEndings) {
             (LineEndings::Verbatim, None) => assert_eq!(reflinked + written, tracked, "{repo}"),
         }
     }
+    let placed: Vec<&str> = stderr
+        .lines()
+        .filter(|line| line.contains(" reflinked, "))
+        .collect();
+    assert_eq!(
+        placed,
+        [format!(
+            "rwv workweave create: files of {} member(s): {} reflinked, {} hardlinked, {} written",
+            MEMBERS.len(),
+            total.0,
+            total.1,
+            total.2
+        )
+        .as_str()],
+        "one line totals the members' placements on stderr"
+    );
 }
 
 #[test]

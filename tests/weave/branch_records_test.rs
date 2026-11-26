@@ -630,7 +630,7 @@ fn recording_a_feature_reports_where_it_lands() {
         &weave.ws,
     );
     assert!(
-        out.contains("target-recorded: feat-x lands into each branch main declares"),
+        out.contains("target-recorded: feat-x lands into main"),
         "{out}"
     );
     let out = succeed(
@@ -640,7 +640,7 @@ fn recording_a_feature_reports_where_it_lands() {
         &weave.ws,
     );
     assert!(
-        out.contains("target-recorded: feat-y lands into feat-x's member branches"),
+        out.contains("target-recorded: feat-y lands into feat-x"),
         "{out}"
     );
 }

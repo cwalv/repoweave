@@ -315,6 +315,24 @@ pub fn run_activate_hooks(
     HookRun { issues, skipped }
 }
 
+/// Whether any enabled integration's install hook would run its tool. A hook
+/// that cannot say counts as one that would.
+pub fn any_hook_has_work(
+    integrations: &[&dyn Integration],
+    manifest: &Manifest,
+    ctx_base: &IntegrationContextBase,
+) -> bool {
+    let default_config = IntegrationConfig::default();
+    let has_work = enabled_integrations(integrations, manifest, &default_config).any(
+        |(integration, config)| {
+            integration
+                .hook_has_work(&ctx_base.build_context(config, manifest))
+                .unwrap_or(true)
+        },
+    );
+    has_work
+}
+
 /// What [`run_activate_hooks`] came back with.
 pub struct HookRun {
     /// What the hooks that ran reported, a failure among them as an error.

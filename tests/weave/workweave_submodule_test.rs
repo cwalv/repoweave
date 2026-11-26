@@ -140,15 +140,23 @@ impl Weave {
 
     /// Create seat `name`; returns its root and create's stderr.
     fn seat(&self, name: &str) -> (PathBuf, String) {
+        let (seat, stderr, _) = self.seat_reporting(name);
+        (seat, stderr)
+    }
+
+    /// Create seat `name`; returns its root, create's stderr, and its
+    /// `--json` envelope.
+    fn seat_reporting(&self, name: &str) -> (PathBuf, String, String) {
         let output = common::rwv()
             .envs(common::git_config_env(self.config))
-            .args(["workweave", "create", "--project", PROJECT, name])
+            .args(["workweave", "create", "--project", PROJECT, name, "--json"])
             .current_dir(&self.primary)
             .output()
             .unwrap();
         let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
         assert!(output.status.success(), "create {name} failed:\n{stderr}");
-        (self.seat_path(name), stderr)
+        let envelope = String::from_utf8_lossy(&output.stdout).into_owned();
+        (self.seat_path(name), stderr, envelope)
     }
 
     fn findings(&self) -> Vec<serde_json::Value> {
@@ -401,18 +409,10 @@ fn remove_member(weave: &Weave, seat: &Path) {
     );
 }
 
-/// `(reflinked, hardlinked, written)` from create's line for [`SUB`].
-fn sub_placement(stderr: &str) -> (usize, usize, usize) {
-    let line = stderr
-        .lines()
-        .find(|l| l.contains(&format!("{MEMBER}/{SUB}: submodule checked out")))
-        .unwrap_or_else(|| panic!("create should report the submodule:\n{stderr}"));
-    let count = |mode: &str| -> usize {
-        line.split(['(', ','])
-            .find_map(|part| part.trim().strip_suffix(mode)?.trim().parse().ok())
-            .unwrap_or_else(|| panic!("no {mode} count in: {line}"))
-    };
-    (count("reflinked"), count("hardlinked"), count("written)"))
+/// `(reflinked, hardlinked, written)` from create's placement record for
+/// [`SUB`].
+fn sub_placement(envelope: &str) -> (usize, usize, usize) {
+    common::placement_counts(envelope, &format!("{MEMBER}/{SUB}"))
 }
 
 /// Every path the submodule's index records, gitlinks included.
@@ -440,11 +440,11 @@ fn workweave_create_checks_out_submodules_from_local_data_in_each_role() {
             let weave = weave_checked_out(role, endings);
             let store_config = std::fs::read(weave.module_store().join("config")).unwrap();
 
-            let (seat, stderr) = weave.seat("one");
+            let (seat, _, envelope) = weave.seat_reporting("one");
 
             assert_checked_out(&weave, &seat.join(MEMBER), role);
             assert_written_as(&seat.join(MEMBER), endings);
-            let (reflinked, hardlinked, written) = sub_placement(&stderr);
+            let (reflinked, hardlinked, written) = sub_placement(&envelope);
             match endings {
                 LineEndings::Verbatim if reflinks(&seat) => assert_eq!(
                     reflinked,
@@ -671,11 +671,11 @@ fn a_second_seat_places_submodule_files_from_the_first() {
     for endings in [LineEndings::Verbatim, LineEndings::Converted] {
         let weave = weave_checked_out("reference", endings);
         let (one, _) = weave.seat("one");
-        let (two, stderr) = weave.seat("two");
+        let (two, _, envelope) = weave.seat_reporting("two");
 
         assert_checked_out(&weave, &two.join(MEMBER), "reference");
         assert_written_as(&two.join(MEMBER), endings);
-        let (reflinked, hardlinked, written) = sub_placement(&stderr);
+        let (reflinked, hardlinked, written) = sub_placement(&envelope);
         match endings {
             LineEndings::Verbatim if cfg!(target_os = "linux") => assert_eq!(
                 reflinked + hardlinked,

@@ -863,9 +863,13 @@ impl Integration for CargoWorkspace {
         Ok(issues)
     }
 
-    fn activate_hook(&self, ctx: &IntegrationContext) -> anyhow::Result<HookOutcome> {
+    fn hook_has_work(&self, ctx: &IntegrationContext) -> anyhow::Result<bool> {
         let cfg: CargoWorkspaceConfig = ctx.config().settings()?;
-        if !Self::has_active_cargo_work(ctx, &cfg) {
+        Ok(Self::has_active_cargo_work(ctx, &cfg))
+    }
+
+    fn activate_hook(&self, ctx: &IntegrationContext) -> anyhow::Result<HookOutcome> {
+        if !self.hook_has_work(ctx)? {
             return Ok(HookOutcome::Done);
         }
 

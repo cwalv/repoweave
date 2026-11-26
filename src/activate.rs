@@ -157,6 +157,26 @@ pub fn activate_intent(
     activate_intent_with_options(project, ctx, ActivateOptions::default())
 }
 
+/// Whether an install hook of `project`, its files read from `root`, would
+/// run its tool there.
+pub(crate) fn hooks_have_work(root: &Path, project: &ProjectName) -> bool {
+    let Ok(manifest) = Manifest::from_path(&project_dir(root, project).join(Manifest::FILE_NAME))
+    else {
+        return true;
+    };
+    let session = WorkspaceSession::new(root);
+    let builtin = builtin_integrations();
+    let integrations: Vec<&dyn Integration> = builtin.iter().map(|b| b.as_ref()).collect();
+    let detection_cache = build_detection_cache(&integrations, root, manifest.iter_entries());
+    let ctx_base = IntegrationContextBase::new(
+        &session,
+        project,
+        &detection_cache,
+        manifest.workweave.as_ref(),
+    );
+    crate::integration_runner::any_hook_has_work(&integrations, &manifest, &ctx_base)
+}
+
 /// Author `project`'s integration files into its own directory and stop: no
 /// surfacing, no install hooks, no selection.
 pub(crate) fn author_integration_files(root: &Path, project: &ProjectName) -> anyhow::Result<()> {
@@ -1212,7 +1232,9 @@ fn run_hooks(
             eprintln!("[warning] core: surfacing: {notice}");
         }
     }
-    if let Some(HookSkip::Reported(reason)) = skip {
+    let hooks_had_work =
+        || crate::integration_runner::any_hook_has_work(integrations, manifest, ctx_base);
+    if let Some(HookSkip::Reported(reason)) = skip.filter(|_| hooks_had_work()) {
         let hooks = SkippedEffect::install_hooks(reason);
         hooks.report();
         skipped.push(hooks);

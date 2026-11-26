@@ -39,6 +39,7 @@ use crate::manifest::{
     LockFile, Manifest, ProjectName, RepoPath, Role, SubmoduleRecursion, WorkweaveId, WorkweaveName,
 };
 use crate::path_spelling::{resolve, CanonicalPath};
+use crate::placement::PlacementOutput;
 use crate::refusal::RefusalKind;
 use crate::share::{FilePlacement, FilePrimitives, Filesystem};
 use crate::symlink::LinkTarget;
@@ -1027,13 +1028,13 @@ pub(crate) fn populate_member_submodules(
     role: Role,
     recurse_submodules: SubmoduleRecursion,
     prefix: &str,
-) -> usize {
+) -> crate::share::SubmodulePopulation {
     if recurse_submodules == SubmoduleRecursion::Skip {
-        return 0;
+        return crate::share::SubmodulePopulation::default();
     }
     let populated = crate::share::populate_submodules(vcs, member, role, &Filesystem);
     populated.report(prefix, repo_path);
-    populated.left.len()
+    populated
 }
 
 /// [`crate::share::fetch_submodules`] for the canonical clone of a member
@@ -2072,7 +2073,15 @@ fn judge_intent(
 /// are mutually exclusive.
 ///
 /// Returns the absolute path of the created workweave directory.
-pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<PathBuf> {
+/// A workweave `create_workweave` made, and how each checkout's files were
+/// placed in it.
+#[derive(Debug)]
+pub struct CreatedWorkweave {
+    pub path: PathBuf,
+    pub placements: Vec<PlacementOutput>,
+}
+
+pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedWorkweave> {
     let CreateWorkweave {
         primary_root,
         source_root,
@@ -2171,7 +2180,10 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<PathBuf>
                  record claims, and returned it as it is",
                 workweave_dir.display()
             );
-            return Ok(workweave_dir);
+            return Ok(CreatedWorkweave {
+                path: workweave_dir,
+                placements: Vec::new(),
+            });
         }
         refuse_symlinked_members(&workweave_dir, project)?;
         return reuse_existing_workweave(
@@ -2188,7 +2200,11 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<PathBuf>
                 way_out: Exit::from_directory(placement),
             },
             &workweave_dir,
-        );
+        )
+        .map(|path| CreatedWorkweave {
+            path,
+            placements: Vec::new(),
+        });
     }
 
     let mut report = crate::diagnosis::Report::default();
@@ -2266,6 +2282,8 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<PathBuf>
     let mut errors: Vec<String> = Vec::new();
     let mut error_kinds: Vec<Option<RefusalKind>> = Vec::new();
     let mut submodule_warnings: Vec<String> = Vec::new();
+    let mut placements: Vec<PlacementOutput> = Vec::new();
+    let mut member_files: Vec<FilePlacement> = Vec::new();
 
     // Materialize each repo in the manifest. Forks come from source_root so
     // peer workweaves rooted in another workweave's HEADs diverge cleanly from
@@ -2343,17 +2361,27 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<PathBuf>
         match result {
             Ok(()) => {
                 if let Some(placement) = placement {
-                    eprintln!("rwv workweave create: {repo_path}: {placement}");
+                    member_files.push(placement);
+                    placements.push(PlacementOutput::new(repo_path, &worktree_dest, placement));
                 }
-                if populate_member_submodules(
+                let submodules = populate_member_submodules(
                     vcs.as_ref(),
                     &worktree_dest,
                     repo_path,
                     entry.role,
                     entry.recurse_submodules,
                     "rwv workweave create: ",
-                ) > 0
-                {
+                );
+                for (sub, files) in submodules.populated {
+                    placements.push(PlacementOutput {
+                        path: format!("{repo_path}/{sub}"),
+                        absolute_path: crate::path_spelling::WirePath::of(
+                            &worktree_dest.join(&sub),
+                        ),
+                        files,
+                    });
+                }
+                if !submodules.left.is_empty() {
                     submodule_warnings.push(repo_path.as_str().to_string());
                 }
             }
@@ -2394,6 +2422,10 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<PathBuf>
             Some(kind) => crate::refusal::refusal(kind, tally),
             None => crate::untokened!(Tally, "{tally}"),
         });
+    }
+
+    if let Some(line) = placed_files_line(&member_files) {
+        eprintln!("rwv workweave create: {line}");
     }
 
     if !submodule_warnings.is_empty() {
@@ -2660,7 +2692,26 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<PathBuf>
         .into());
     }
 
-    Ok(workweave_dir)
+    Ok(CreatedWorkweave {
+        path: workweave_dir,
+        placements,
+    })
+}
+
+/// One line totaling how the members' files were placed, or none where no
+/// backend could say.
+fn placed_files_line(members: &[FilePlacement]) -> Option<String> {
+    if members.is_empty() {
+        return None;
+    }
+    let total = members
+        .iter()
+        .fold(FilePlacement::default(), |sum, files| FilePlacement {
+            reflinked: sum.reflinked + files.reflinked,
+            hardlinked: sum.hardlinked + files.hardlinked,
+            written: sum.written + files.written,
+        });
+    Some(format!("files of {} member(s): {total}", members.len()))
 }
 
 /// Put the members of a new workweave where `rwv update` would, and record
@@ -5338,10 +5389,14 @@ pub struct WorkweaveCreateJsonOutput {
     pub path: crate::path_spelling::WirePath,
     /// The branch its project repo is on; absent when detached.
     pub branch: Option<String>,
+    /// How each member's files, and each submodule's checked out with it,
+    /// were placed, where the backend could say.
+    pub placements: Vec<PlacementOutput>,
 }
 
 impl WorkweaveCreateJsonOutput {
-    pub fn of(project: &ProjectName, name: &WorkweaveName, path: &Path) -> Self {
+    pub fn of(project: &ProjectName, name: &WorkweaveName, created: CreatedWorkweave) -> Self {
+        let path = created.path.as_path();
         Self {
             schema_url: WORKWEAVE_CREATE_SCHEMA_URL.to_owned(),
             project: project.to_string(),
@@ -5352,6 +5407,7 @@ impl WorkweaveCreateJsonOutput {
             name: name.to_string(),
             path: crate::path_spelling::WirePath::of(path),
             branch: project_branch_of(path, project),
+            placements: created.placements,
         }
     }
 }
@@ -5610,18 +5666,21 @@ pub fn handle_claude_hook() -> anyhow::Result<()> {
             let name =
                 derive_workweave_name(input.branch_name.as_deref(), input.session_id.as_deref());
 
-            let path = hand_over_seat(create_workweave(CreateWorkweave {
-                primary_root,
-                source_root,
-                project: &project,
-                name: &WorkweaveName::new(&name)?,
-                branch: BranchChoice::Minted,
-                spelling: None,
-                at: None,
-                entries: Vec::new(),
-                placement: &Placement::DefaultBasedir,
-                activation: crate::activate::ActivateOptions::default(),
-            }))?;
+            let path = hand_over_seat(
+                create_workweave(CreateWorkweave {
+                    primary_root,
+                    source_root,
+                    project: &project,
+                    name: &WorkweaveName::new(&name)?,
+                    branch: BranchChoice::Minted,
+                    spelling: None,
+                    at: None,
+                    entries: Vec::new(),
+                    placement: &Placement::DefaultBasedir,
+                    activation: crate::activate::ActivateOptions::default(),
+                })
+                .map(|created| created.path),
+            )?;
             outln!("{}", path.display());
         }
         Some(HookEvent::WorktreeRemove) => {

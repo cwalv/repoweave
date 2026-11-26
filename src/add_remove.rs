@@ -507,6 +507,7 @@ pub fn run_add(
             &mut left,
         )?;
 
+        eprintln!("Added '{}' to manifest", repo_path.as_str());
         // Per-workspace state: the workweave's own copy when CWD is in one,
         // primary's otherwise.
         settle_and_commit(
@@ -528,8 +529,6 @@ pub fn run_add(
             &format!("rwv member add {url}"),
         )
     })?;
-
-    eprintln!("Added '{}' to manifest", repo_path.as_str());
     Ok(())
 }
 
@@ -679,15 +678,6 @@ fn commit_addition(
             lock.insert_entry(member.clone(), pinned.clone());
         }
     };
-    crate::manifest_commit::commit(&crate::manifest_commit::MemberCommit {
-        project,
-        project_dir,
-        edit_manifest: &edit_manifest,
-        edit_lock: Some(&edit_lock),
-        authored: &authored,
-        message: &message,
-        naming: crate::repin::Naming::Unnamed,
-    })?;
     match &pin {
         Some(pin) => eprintln!("Pinned '{repo_path}' at {}", pin.id().short()),
         None => {
@@ -703,6 +693,15 @@ fn commit_addition(
             eprint!("{}", report.render_completed("member add"));
         }
     }
+    crate::manifest_commit::commit(&crate::manifest_commit::MemberCommit {
+        project,
+        project_dir,
+        edit_manifest: &edit_manifest,
+        edit_lock: Some(&edit_lock),
+        authored: &authored,
+        message: &message,
+        naming: crate::repin::Naming::Unnamed,
+    })?;
     Ok(())
 }
 
@@ -843,6 +842,13 @@ pub fn run_add_adopt(
             recurse_submodules,
             &mut left,
         )?;
+        if let Some((_, origin_url)) = &registration {
+            eprintln!(
+                "Added '{}' to manifest (url: {})",
+                repo_path.as_str(),
+                origin_url
+            );
+        }
         match registration.as_ref().map(|(manifest, _)| manifest) {
             Some(manifest) => settle_and_commit(
                 ctx,
@@ -873,13 +879,6 @@ pub fn run_add_adopt(
             &format!("rwv member add --adopt {}", path.display()),
         )
     })?;
-    if let Some((_, origin_url)) = registration {
-        eprintln!(
-            "Added '{}' to manifest (url: {})",
-            repo_path.as_str(),
-            origin_url
-        );
-    }
     Ok(())
 }
 
@@ -1996,6 +1995,7 @@ pub fn run_add_new(
             &mut left,
         )?;
 
+        eprintln!("Added new repo '{}' to manifest", repo_path.as_str());
         settle_and_commit(
             ctx,
             &project,
@@ -2015,8 +2015,6 @@ pub fn run_add_new(
             &format!("rwv member add {address} --new"),
         )
     })?;
-
-    eprintln!("Added new repo '{}' to manifest", repo_path.as_str());
     Ok(())
 }
 

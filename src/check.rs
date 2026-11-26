@@ -12962,6 +12962,9 @@ pub fn run_check(
         };
         outln!("[{severity}: {token}] {}: {}", issue.source, issue.message);
     }
+    if lines.is_empty() {
+        eprintln!("doctor: no findings");
+    }
     let mut refused_on: Vec<String> = Vec::new();
     for kind in lines.iter().filter_map(|line| line.issue.message.refusal()) {
         let token = kind.token();

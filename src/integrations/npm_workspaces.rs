@@ -270,9 +270,12 @@ impl Integration for NpmWorkspaces {
         &["node_modules"]
     }
 
+    fn hook_has_work(&self, ctx: &IntegrationContext) -> anyhow::Result<bool> {
+        Ok(!ctx.detect_repos_with_manifest("package.json").is_empty())
+    }
+
     fn activate_hook(&self, ctx: &IntegrationContext) -> anyhow::Result<HookOutcome> {
-        let paths = ctx.detect_repos_with_manifest("package.json");
-        if paths.is_empty() {
+        if !self.hook_has_work(ctx)? {
             return Ok(HookOutcome::Done);
         }
 

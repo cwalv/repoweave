@@ -584,9 +584,12 @@ impl Integration for UvWorkspace {
         &[".venv"]
     }
 
+    fn hook_has_work(&self, ctx: &IntegrationContext) -> anyhow::Result<bool> {
+        Ok(!ctx.detect_repos_with_manifest("pyproject.toml").is_empty())
+    }
+
     fn activate_hook(&self, ctx: &IntegrationContext) -> anyhow::Result<HookOutcome> {
-        let paths = ctx.detect_repos_with_manifest("pyproject.toml");
-        if paths.is_empty() {
+        if !self.hook_has_work(ctx)? {
             return Ok(HookOutcome::Done);
         }
 

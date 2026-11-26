@@ -280,14 +280,20 @@ Run `rwv workweave --help` for the full clap surface.
 `create` — one line to stdout on success, `workweave <name>: <absolute path>`
 (only the path when `--hook-mode` is set). With `--json` it emits one envelope
 instead, `{ "$schema": ..., "project": ..., "workweave": "<project>--<name>",
-"name": ..., "path": ..., "branch": ... }`, where `path` is the directory to
-enter and `branch` is the branch its project repo is on (`null` when detached);
-`--json` with `--hook-mode` is refused (`inapplicable-flag`). The schema is
+"name": ..., "path": ..., "branch": ..., "placements": [...] }`, where `path` is
+the directory to enter, `branch` is the branch its project repo is on (`null`
+when detached), and `placements` holds one record per checkout whose files the
+create placed, each member's and each submodule's checked out with it: `path`,
+`absolute_path` (the checkout the files are in), and `files` (`reflinked`,
+`hardlinked`, `written`). `--json` with `--hook-mode` is refused
+(`inapplicable-flag`). The schema is
 `docs/reference/schemas/workweave-create.json`. Progress and warnings go to
 stderr, and so does the output of the install hooks' tools, so that line is
-the only thing on stdout. With `--no-materialize` it says so in one line: `[skipped]
-core: the install hooks did not run (--no-materialize); `rwv materialize` runs
-them`.
+the only thing on stdout. On stderr, one line totals how the members' files were
+placed: `files of <n> member(s): <n> reflinked, <n> hardlinked, <n> written`.
+With `--no-materialize`, where an install hook would have run, it says so in
+one line: `[skipped] core: the install hooks did not run (--no-materialize);
+`rwv materialize` runs them`.
 
 `delete` — what the rule did, one line each: `deleted <repo> <branch>
 (<site>): <because>` for a branch it deleted, `left: <repo> <branch>: <reason>`

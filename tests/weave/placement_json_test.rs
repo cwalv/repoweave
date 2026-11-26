@@ -484,7 +484,15 @@ fn file_counts_sit_only_in_placement_records_in_every_committed_schema() {
     }
     assert_eq!(
         holding,
-        ["clone", "land", "pull", "sync", "update", "update-remote"],
+        [
+            "clone",
+            "land",
+            "pull",
+            "sync",
+            "update",
+            "update-remote",
+            "workweave-create"
+        ],
         "every verb that places files reports placements"
     );
 }

@@ -217,6 +217,8 @@ Progress messages to stderr:
 - `Added '<repo-path>' to manifest` — repo was registered.
 - `Pinned '<repo-path>' at <commit>` — the commit that went into the lock as
   its first pin; without one, the `pin` `none` report in its place.
+- `Committed rwv.toml, rwv.lock` — the commit that records both, printed
+  last, after the two lines above.
 - `Repository already exists in manifest at '<repo-path>'; re-running its
   activation` — the manifest is left as it is, and activation runs again, so a
   weave an earlier run left short (a surfaced link gone missing, install hooks

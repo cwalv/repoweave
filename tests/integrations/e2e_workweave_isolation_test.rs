@@ -167,7 +167,8 @@ func Message() string {
         placement: &repoweave::workweave::Placement::DefaultBasedir,
         activation: repoweave::activate::ActivateOptions::default(),
     })
-    .expect("create_workweave should succeed");
+    .expect("create_workweave should succeed")
+    .path;
 
     // ------------------------------------------------------------------
     // 6. Verify workweave directory exists and repos are git worktrees

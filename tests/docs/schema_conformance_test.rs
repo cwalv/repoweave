@@ -119,9 +119,9 @@ use repoweave::vcs::BackupMark;
 use repoweave::vcs::{ConflictOp, MidOperation, VcsErrorOutput};
 use repoweave::workspace::{AdvisoryKindOutput, AdvisoryOutput, Resolution};
 use repoweave::workweave::{
-    DiscardedOutput, KeptWork, ListedWorkweave, UnlandedBranch, WorkweaveCreateJsonOutput,
-    WorkweaveDeleteJsonOutput, WorkweaveListJsonOutput, WORKWEAVE_CREATE_SCHEMA_URL,
-    WORKWEAVE_LIST_SCHEMA_URL, WORKWEAVE_SCHEMA_URL,
+    CreatedWorkweave, DiscardedOutput, KeptWork, ListedWorkweave, UnlandedBranch,
+    WorkweaveCreateJsonOutput, WorkweaveDeleteJsonOutput, WorkweaveListJsonOutput,
+    WORKWEAVE_CREATE_SCHEMA_URL, WORKWEAVE_LIST_SCHEMA_URL, WORKWEAVE_SCHEMA_URL,
 };
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap};
@@ -1934,7 +1934,18 @@ fn workweave_create_corpus() -> Vec<(&'static str, Value)> {
             value(WorkweaveCreateJsonOutput::of(
                 &ProjectName::new("proj").unwrap(),
                 &WorkweaveName::new("feat-a").unwrap(),
-                Path::new("/ws/.workweaves/proj--feat-a"),
+                CreatedWorkweave {
+                    path: Path::new("/ws/.workweaves/proj--feat-a").to_path_buf(),
+                    placements: vec![PlacementOutput {
+                        path: "github/o/lib".to_owned(),
+                        absolute_path: wire("/ws/.workweaves/proj--feat-a/github/o/lib"),
+                        files: FilePlacement {
+                            reflinked: 4,
+                            hardlinked: 0,
+                            written: 0,
+                        },
+                    }],
+                },
             )),
         ),
         (
@@ -1949,6 +1960,7 @@ fn workweave_create_corpus() -> Vec<(&'static str, Value)> {
                 name: "look".to_owned(),
                 path: wire("/ws/.workweaves/proj--look"),
                 branch: None,
+                placements: Vec::new(),
             }),
         ),
     ]

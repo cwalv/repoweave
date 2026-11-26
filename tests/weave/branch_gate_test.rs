@@ -420,7 +420,7 @@ fn a_bare_workweave_create_records_a_feature_onto_the_parents_branch_and_says_wh
         "mode = \"feature\"\ntarget = \"main\"\nas = \"declared\""
     );
     assert!(
-        text(&out).contains("target-recorded: demo--ww lands into each branch main declares"),
+        text(&out).contains("target-recorded: demo--ww lands into main"),
         "{}",
         describe(&out)
     );
@@ -436,8 +436,7 @@ fn a_bare_workweave_create_records_a_feature_onto_the_parents_branch_and_says_wh
         "a workweave made from a workweave targets its branch, as the feature it is"
     );
     assert!(
-        text(&nested)
-            .contains("target-recorded: demo--inner lands into demo--ww's member branches"),
+        text(&nested).contains("target-recorded: demo--inner lands into demo--ww"),
         "{}",
         describe(&nested)
     );

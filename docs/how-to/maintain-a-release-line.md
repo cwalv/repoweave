@@ -31,7 +31,7 @@ rwv workweave create hotfix --new-branch hotfix1 --target stable
 cd ../.workweaves/web-app--hotfix
 ```
 
-The workweave starts at `stable`'s tip and pins, and `rwv workweave create` reports where it lands: `hotfix1 lands into each branch stable declares`, so `v1` for `server`. Fix, commit, and land:
+The workweave starts at `stable`'s tip and pins, and `rwv workweave create` reports where it lands, `hotfix1 lands into stable`: each member onto the branch `stable` declares for it, so `v1` for `server`. Fix, commit, and land:
 
 ```bash
 cd github/chatly/server
