@@ -80,14 +80,14 @@ When anything did not succeed, a summary on stderr lists every such repo, sorted
 One envelope once every repo is done, outcomes sorted by repo path, whatever `-j` is:
 
 ```json
-{ "$schema": "https://raw.githubusercontent.com/cwalv/repoweave/main/docs/reference/schemas/each.json",
+{ "$schema": "https://raw.githubusercontent.com/cwalv/repoweave/vX.Y.Z/docs/reference/schemas/each.json",
   "outcomes": [ { "path": "github/org/app", "role": "owned", "status": "ok", "exit_code": 0,
                   "signal": null, "duration_ms": 1234, "stdout": "…", "stderr": "" } ] }
 ```
 
 The envelope prints even when repos fail. For a record of each repo as it finishes, use `--joblog` and `--results`.
 
-`status` is one of `ok`, `failed` (non-zero exit, killed by a signal, or could not be started), `timed-out`, `not-run`, `not-present`. `exit_code` and `signal` are `null` when they do not apply; `signal` is never set on Windows. The schema is committed at `docs/reference/schemas/each.json`.
+`status` is one of `ok`, `failed` (non-zero exit, killed by a signal, or could not be started), `timed-out`, `not-run`, `not-present`. `exit_code` and `signal` are `null` when they do not apply; `signal` is never set on Windows. The schema is committed at `docs/reference/schemas/each.json`, and `$schema` names that file at the release's own tag, `vX.Y.Z` being the version `rwv each -V` prints.
 
 ### `--joblog FILE`
 

@@ -129,7 +129,7 @@ The `$schema` URL points to the committed schema artifact.
 
 Schema:
 
-https://raw.githubusercontent.com/cwalv/repoweave/main/docs/reference/schemas/clone.json (`rwv explain clone --schema` prints it in full)
+https://raw.githubusercontent.com/cwalv/repoweave/v0.26.1/docs/reference/schemas/clone.json (`rwv explain clone --schema` prints it in full)
 
 ## Exit codes
 

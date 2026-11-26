@@ -12,8 +12,11 @@ use crate::common;
 
 const APP: &str = "github/org/app";
 const LIB: &str = "github/org/lib";
-const EACH_SCHEMA_URL: &str =
-    "https://raw.githubusercontent.com/cwalv/repoweave/main/docs/reference/schemas/each.json";
+const EACH_SCHEMA_URL: &str = concat!(
+    "https://raw.githubusercontent.com/cwalv/repoweave/v",
+    env!("CARGO_PKG_VERSION"),
+    "/docs/reference/schemas/each.json"
+);
 const DOCS: &str = "github/ref/docs";
 
 struct Weave {

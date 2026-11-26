@@ -2836,3 +2836,40 @@ fn a_negative_commit_count_is_reported() {
         );
     }
 }
+
+/// A `--json` document names its schema at the tag of the release that
+/// printed it, so a released binary's `$schema` never moves when later
+/// releases change the file, and the file it names is the committed one.
+#[test]
+fn a_json_document_names_its_schema_at_its_own_release() {
+    let tmp = common::tempdir().unwrap();
+    let ws = tmp.path().join("ws");
+    std::fs::create_dir_all(ws.join("projects")).unwrap();
+    common::rwv()
+        .args(["init", "--history", "linear", "demo"])
+        .current_dir(&ws)
+        .assert()
+        .success();
+    let out = common::rwv()
+        .args(["status", "--json"])
+        .current_dir(&ws)
+        .output()
+        .unwrap();
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let schema = doc["$schema"]
+        .as_str()
+        .expect("the document names its schema");
+    let release_base = format!(
+        "https://raw.githubusercontent.com/cwalv/repoweave/v{}/",
+        env!("CARGO_PKG_VERSION")
+    );
+    let committed = schema
+        .strip_prefix(&release_base)
+        .unwrap_or_else(|| panic!("{schema} is not under {release_base}"));
+    assert!(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(committed)
+            .is_file(),
+        "{schema} names no committed file"
+    );
+}
