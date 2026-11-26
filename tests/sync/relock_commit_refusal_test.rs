@@ -211,6 +211,7 @@ fn an_edit_to_an_uncommitted_relock_is_kept_in_the_backup_abort_names() {
         .expect("the landing reaches its relock commit")
         .kill();
     let edited = format!("{}\n", committed.trim_end()).replace('{', "{ ");
+    // raw lock bytes: a hand edit made after the kill, not a lock the builder composes
     std::fs::write(project.join("rwv.lock"), &edited).unwrap();
 
     let said = succeed(&s1, &["abort"]);

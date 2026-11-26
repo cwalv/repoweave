@@ -646,7 +646,9 @@ mod led {
             let _ = child.wait();
             return Err(Failed::Vcs(e));
         }
-        write_end.write_all(b"\n")?;
+        // A child already gone (killed, or its shell unable to start) closed
+        // the pipe; its exit status, read below, is the account.
+        let _ = write_end.write_all(b"\n");
         drop(write_end);
         if let Some(bytes) = input {
             let mut stdin = child.stdin.take().expect("stdin is piped");
@@ -853,5 +855,30 @@ mod tests {
             .unwrap_or_else(|_| panic!("the led git did not run"));
         assert!(out.status.success(), "{out:?}");
         assert!(String::from_utf8_lossy(&out.stdout).starts_with("git version"));
+    }
+
+    #[test]
+    fn a_led_child_gone_before_the_handshake_is_reported_by_its_exit_not_a_broken_pipe() {
+        let (read_end, write_end) = std::io::pipe().unwrap();
+        let mut command = super::super::git_command();
+        command.args(["--version"]);
+        let out = led::run_through(
+            command,
+            None,
+            |pid| {
+                let pid = nix::unistd::Pid::from_raw(pid as i32);
+                nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGKILL).unwrap();
+                while std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                    .is_ok_and(|stat| !stat.contains(") Z "))
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                Ok(())
+            },
+            read_end.into(),
+            write_end,
+        )
+        .unwrap_or_else(|_| panic!("the run reports the child, not the pipe"));
+        assert!(!out.status.success(), "{out:?}");
     }
 }
