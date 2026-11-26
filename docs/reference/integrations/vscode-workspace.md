@@ -73,7 +73,7 @@ Strips `rwv`'s managed entries from each `.code-workspace` file in `projects/<pr
 
 The file is deleted only when nothing user-authored remains after stripping: no extra folder entries, no user `files.exclude` keys, no other top-level blocks, and `settings` holding at most the unmodified `git.*` defaults `rwv` seeded.
 
-- **Disabled** (`enabled = false`): `rwv materialize` strips the project's file on this rule and removes the weave-root link.
+- **Disabled** (`enabled = false`): `rwv integration set-enabled` strips, in the commit that sets the key (and `rwv materialize`, after a hand edit, strips and commits), the project's file on this rule and removes the weave-root link.
 
 ## Diagnostics
 

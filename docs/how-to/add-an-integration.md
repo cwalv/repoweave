@@ -5,7 +5,7 @@ Enable, configure, or disable an ecosystem integration with `rwv integration`, w
 ```bash
 rwv integration set-enabled pnpm-workspaces true
 rwv integration set-enabled npm-workspaces false
-rwv materialize       # strip disabled-integration artifacts and run install hooks
+rwv materialize       # run install hooks
 ```
 
 `cargo-workspace`, `npm-workspaces`, `go-work`, and `uv-workspace` are enabled by default and act only when a member repo carries their manifest; `vscode-workspace` is enabled by default and authors its file for every project. `pnpm-workspaces`, `gita`, and `static-files` are opt-in. A misspelled integration name or key is refused by the verb (`unknown-integration-setting`), which lists the accepted names or keys. Another key of an integration's table is set with `rwv integration set <name> <key> <value>`, the value a TOML value: `rwv integration set cargo-workspace rustc-wrapper '"sccache"'`. See [Integrations reference](../reference/integrations/index.md) for the full list and per-integration settings. A hand edit of `rwv.toml` is recoverable: `rwv doctor --fix` authors the files of an integration whose `enabled` was edited by hand, and the verbs above converge whatever a hand edit left.
@@ -19,7 +19,7 @@ rwv integration set-enabled npm-workspaces false
 rwv integration set-enabled pnpm-workspaces true
 ```
 
-Enabling authors `pnpm-workspace.yaml`. Then strip the `rwv`-managed `workspaces` block from `package.json` (removing `package-lock.json`), and run `pnpm install`:
+Disabling strips the `rwv`-managed `workspaces` block from `package.json` and removes `package-lock.json`, committing the strip; enabling authors `pnpm-workspace.yaml`. Then run `pnpm install`:
 
 ```bash
 rm -rf node_modules
@@ -41,15 +41,15 @@ Each listed file must exist in `projects/<project>/`; `rwv doctor` names any tha
 
 ## Disable a default-enabled integration
 
-Turn it off, then run `rwv materialize` to strip any managed regions or generated files that `rwv` previously authored for that integration:
+Turn it off. The setter strips the managed regions and generated files `rwv` authored for that integration, and commits the strip with the `rwv.toml` change:
 
 ```bash
 rwv integration set-enabled npm-workspaces false
-rwv doctor            # disabled-integration-artifact lists what materialize will remove
-rwv materialize
 ```
 
-`rwv materialize` prints one `[stripped] <integration>: disabled, removed <files>` line per integration. It strips `rwv`'s marked region out of each hybrid file and keeps your content, removes any lock file the integration generated, and removes the weave-root links; tool state such as `node_modules/` stays. `rwv doctor --fix` never does this, and neither does the setter.
+It prints one `[stripped] <integration>: disabled, removed <files>` line per integration. It strips `rwv`'s marked region out of each hybrid file and keeps your content, removes any lock file the integration generated, and removes the weave-root links; tool state such as `node_modules/` stays. A file that held your own uncommitted edits besides `rwv`'s region keeps them, and the strip of that file is left for your commit.
+
+After a hand edit of `enabled` in `rwv.toml`, `rwv doctor` reports what is left as `disabled-integration-artifact`, and `rwv materialize` strips it and commits the strip. `rwv doctor --fix` does not strip.
 
 Explicit disabling is only needed for `vscode-workspace` or for an integration whose ecosystem files are present: the other default-enabled integrations do nothing for a project with no matching member (for example, `npm-workspaces` is a no-op when no member has a `package.json`).
 

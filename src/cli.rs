@@ -932,7 +932,7 @@ pub enum BranchAction {
 
 #[derive(Subcommand)]
 pub enum IntegrationAction {
-    /// Turn an integration on or off. Turning it on authors the managed files it declares; turning it off deletes nothing, and `rwv materialize` strips what it authored before
+    /// Turn an integration on or off. Turning it on authors the managed files it declares; turning it off strips what it authored. The commit carries those files with the setting
     SetEnabled {
         /// The integration, as `[integrations.<name>]` names it
         name: String,

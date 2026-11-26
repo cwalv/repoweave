@@ -25,13 +25,13 @@ rwv integration set-enabled static-files true
 rwv integration set static-files files '["justfile"]'
 ```
 
-Each `rwv integration` setter commits its own change to `rwv.toml`, and turning an integration on authors the managed files it declares in the same commit. Turning one off deletes nothing; remove what the disabled integrations left behind, surface the weave-root symlinks, and run the install hooks with:
+Each `rwv integration` setter commits its own change to `rwv.toml`, and turning an integration on authors the managed files it declares in the same commit. Turning one off strips what it authored, in the same commit. Surface the weave-root symlinks and run the install hooks with:
 
 ```bash
 rwv materialize
 ```
 
-`rwv doctor --fix` also authors files for an integration whose `enabled` was edited by hand; it does not remove a disabled integration's files, and says so. `rwv materialize` strips them, repairs the weave-root symlinks, and runs install hooks for the active project. An install hook whose tool is missing (`pnpm` here) prints a warning naming the tool and does not fail the command. `rwv member add`, `rwv member remove`, `rwv update --remote`, and `rwv member set-role` regenerate integration files as they change membership, and in the primary weave they also run install hooks.
+`rwv doctor --fix` also authors files for an integration whose `enabled` was edited by hand; it does not remove a disabled integration's files, and says so. `rwv materialize` strips them and commits the strip, repairs the weave-root symlinks, and runs install hooks for the active project. An install hook whose tool is missing (`pnpm` here) prints a warning naming the tool and does not fail the command. `rwv member add`, `rwv member remove`, `rwv update --remote`, and `rwv member set-role` regenerate integration files as they change membership, and in the primary weave they also run install hooks.
 
 ## Commit and publish the project repository
 

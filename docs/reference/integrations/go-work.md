@@ -56,7 +56,7 @@ None. `go.work.sum` appears when Go tooling runs against `go.work`.
 
 Gated on the `// managed by repoweave` marker: strips the `use (...)` block and the marker comment while preserving `go`, `toolchain`, `replace`, `godebug`, and user comments. Deletes `go.work` only when no `use` entries and no `replace`, `godebug`, or user comments beyond `go` and `toolchain` remain. Unmarked `go.work` files and `go.work.sum` ([commit policy](./index.md#committed-files-and-committability)) are left untouched.
 
-- **Disabled** (`enabled = false`): `rwv materialize` strips the marked block (deleting a `go.work` that held nothing else of yours) and removes the weave-root `go.work` and `go.work.sum` links.
+- **Disabled** (`enabled = false`): `rwv integration set-enabled` strips, in the commit that sets the key (and `rwv materialize`, after a hand edit, strips and commits), the marked block (deleting a `go.work` that held nothing else of yours) and removes the weave-root `go.work` and `go.work.sum` links.
 - **Last Go member removed**: the authoring verb strips the marked block on the same rule. The weave-root links stay; `rwv doctor` reports them as `surfacing` warnings, and `rwv materialize --remove-undeclared-links` removes them.
 
 ## Diagnostics

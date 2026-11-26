@@ -1,7 +1,8 @@
 //! `rwv integration set-enabled` and `rwv integration set`: each changes one key
 //! of an `[integrations.<name>]` table, commits that change and what its
 //! regeneration wrote, and nothing else the project repo holds uncommitted.
-//! Enabling authors the managed files; disabling deletes nothing.
+//! Enabling authors the managed files; disabling strips what the integration
+//! authored, and the commit carries the strip.
 
 use std::path::PathBuf;
 
@@ -72,21 +73,59 @@ fn set_enabled_authors_the_managed_files_and_commits_them_with_the_key() {
     assert_eq!(status(&w), "");
 }
 
+const WORKSPACE_FILE: &str = "proj.code-workspace";
+
+fn tracked(w: &PushWorkspace) -> String {
+    git_in(project(w), &["ls-tree", "-r", "--name-only", "HEAD"])
+}
+
 #[test]
-fn set_enabled_false_deletes_nothing_and_names_materialize() {
+fn set_enabled_false_strips_what_it_authored_and_commits_the_strip_with_the_key() {
     let w = weave();
-    succeeded(&run(&w, &["integration", "set-enabled", "gita", "true"]));
+    succeeded(&run(
+        &w,
+        &["integration", "set-enabled", "vscode-workspace", "true"],
+    ));
+    assert!(tracked(&w).contains(WORKSPACE_FILE), "{}", tracked(&w));
+    let before = commits(&w);
 
-    let said = succeeded(&run(&w, &["integration", "set-enabled", "gita", "false"]));
+    let said = succeeded(&run(
+        &w,
+        &["integration", "set-enabled", "vscode-workspace", "false"],
+    ));
 
-    assert!(committed_manifest(&w).contains("[integrations.gita]\nenabled = false"));
-    assert!(
-        project(&w).join("gita/repos.csv").is_file(),
-        "nothing was deleted"
+    assert_eq!(commits(&w), before + 1, "{said}");
+    assert!(committed_manifest(&w).contains("[integrations.vscode-workspace]\nenabled = false"));
+    assert!(!project(&w).join(WORKSPACE_FILE).exists(), "{said}");
+    assert!(!tracked(&w).contains(WORKSPACE_FILE), "{}", tracked(&w));
+    assert_eq!(status(&w), "", "{said}");
+}
+
+#[test]
+fn materialize_commits_the_strip_of_an_integration_disabled_by_hand() {
+    let w = weave();
+    succeeded(&run(
+        &w,
+        &["integration", "set-enabled", "vscode-workspace", "true"],
+    ));
+    let manifest = project(&w).join("rwv.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    let disabled = text.replace(
+        "[integrations.vscode-workspace]\nenabled = true",
+        "[integrations.vscode-workspace]\nenabled = false",
     );
-    assert!(said.contains("rwv materialize"), "{said}");
-    let materialized = succeeded(&run(&w, &["materialize"]));
-    assert!(materialized.contains("gita"), "{materialized}");
+    assert_ne!(text, disabled, "{text}");
+    std::fs::write(&manifest, disabled).unwrap();
+
+    let said = succeeded(&run(&w, &["materialize"]));
+
+    assert!(said.contains("[stripped] vscode-workspace"), "{said}");
+    assert!(
+        !tracked(&w).contains(WORKSPACE_FILE),
+        "{said}\n{}",
+        tracked(&w)
+    );
+    assert_eq!(status(&w), "M rwv.toml", "{said}");
 }
 
 #[test]

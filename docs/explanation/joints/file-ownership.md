@@ -2,8 +2,9 @@
 
 Every file rwv manages is governed by two independent axes: **surfacing** (how the file reaches
 the weave root) and **content ownership** (who authors the bytes). Together they say
-what rwv writes into a file and what it strips back out: `rwv materialize` strips an integration
-disabled in `rwv.toml`, and `rwv workweave delete` strips a checkout's regions before taking it
+what rwv writes into a file and what it strips back out: `rwv integration set-enabled <name> false`
+strips what the integration authored and commits the strip (`rwv materialize` does the same after a
+hand edit of `rwv.toml`), and `rwv workweave delete` strips a checkout's regions before taking it
 apart.
 
 ## Axis 1 — Surfacing (universal)

@@ -67,8 +67,8 @@ fn judge_setting(name: &str, key: &str, value: &toml::Value) -> anyhow::Result<(
 /// Execute `rwv integration set-enabled <name> <true|false>`.
 ///
 /// Enabling authors the managed files the integration declares; disabling
-/// deletes nothing, and names `rwv materialize` as the step that strips what
-/// the integration authored before. A value `rwv.toml` already holds is not
+/// strips what it authored. Either way the commit carries the files with the
+/// setting. A value `rwv.toml` already holds is not
 /// rewritten, but the generated files are regenerated, so a hand edit of the
 /// key is finished by re-running this.
 pub fn run_set_enabled(
@@ -105,7 +105,12 @@ pub fn run_set_enabled(
         eprintln!("[integrations.{name}] already has enabled = {enabled}; nothing to change");
     } else {
         manifest.set_integration_enabled(name, enabled);
-        let landed = settle_manifest(ctx, &project, Some(&manifest), &[], opts);
+        let landed = settle_manifest(ctx, &project, Some(&manifest), &[], opts).and_then(|()| {
+            match enabled {
+                true => Ok(()),
+                false => crate::activate::strip_disabled(ctx.active_path(), &project).map(drop),
+            }
+        });
         let committed = if landed.is_ok() {
             commit_change(ctx, &project, &project_dir, &before, apply, message)
         } else {
@@ -114,12 +119,6 @@ pub fn run_set_enabled(
         landed?;
         committed?;
         eprintln!("Set enabled = {enabled} for the integration {name}");
-    }
-    if !enabled {
-        eprintln!(
-            "{name} is disabled and nothing was deleted; `rwv materialize` strips what it \
-             authored before"
-        );
     }
     Ok(())
 }

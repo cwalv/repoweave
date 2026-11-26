@@ -300,6 +300,23 @@ fn malformed_settings_at(
     malformed_settings(&integrations, manifest, &ctx_base)
 }
 
+/// Strip what the integrations `project`'s manifest disables authored under
+/// `root`, returning the project files it changed for the caller's commit.
+pub(crate) fn strip_disabled(root: &Path, project: &ProjectName) -> anyhow::Result<Vec<String>> {
+    let manifest = Manifest::from_path(&project_dir(root, project).join(Manifest::FILE_NAME))?;
+    let session = WorkspaceSession::new(root);
+    let builtin = builtin_integrations();
+    let integrations: Vec<&dyn Integration> = builtin.iter().map(|b| b.as_ref()).collect();
+    let detection_cache = build_detection_cache(&integrations, root, manifest.iter_entries());
+    let ctx_base = IntegrationContextBase::new(
+        &session,
+        project,
+        &detection_cache,
+        manifest.workweave.as_ref(),
+    );
+    strip_disabled_integrations(root, &integrations, &manifest, &ctx_base)
+}
+
 /// Remove the weave-root links at names `project` no longer declares, naming
 /// each as it goes.
 ///
@@ -356,10 +373,11 @@ fn strip_disabled_integrations(
     integrations: &[&dyn Integration],
     manifest: &Manifest,
     ctx_base: &IntegrationContextBase,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Vec<String>> {
     let found = disabled_integration_artifacts(integrations, manifest, ctx_base);
     let output_dir = ctx_base.output_dir();
     let default_config = IntegrationConfig::default();
+    let mut stripped = Vec::new();
 
     for artifacts in &found {
         let Some(integration) = integrations
@@ -407,6 +425,7 @@ fn strip_disabled_integrations(
             .map(|p| p.name().to_string())
             .collect();
         unsurface_names(root, &names)?;
+        stripped.extend(names.iter().cloned());
         let config = manifest
             .integrations
             .get(artifacts.integration.as_str())
@@ -432,7 +451,68 @@ fn strip_disabled_integrations(
             ));
         }
     }
-    strip_disabled_links(root, manifest, ctx_base)
+    strip_disabled_links(root, manifest, ctx_base)?;
+    Ok(stripped)
+}
+
+/// Commit the strip of `stripped`, the project files a disabled integration
+/// authored: each one that held no uncommitted change of its own before the
+/// strip, so the commit carries the strip and nothing the operator wrote.
+fn commit_strip(
+    project_vcs: &dyn Vcs,
+    project_dir: &Path,
+    stripped: &[String],
+    dirty_before: &BTreeSet<String>,
+) -> anyhow::Result<()> {
+    if stripped.is_empty() || project_vcs.open(project_dir).is_err() {
+        return Ok(());
+    }
+    let changed: BTreeSet<String> = crate::vcs::read_view(project_vcs, project_dir)
+        .map(|view| view.tracked_paths())
+        .context("failed to read project repo status")?
+        .into_iter()
+        .collect();
+    let carried: Vec<&str> = stripped
+        .iter()
+        .filter(|path| changed.contains(*path) && !dirty_before.contains(*path))
+        .map(String::as_str)
+        .collect();
+    if carried.is_empty() {
+        return Ok(());
+    }
+    project_vcs
+        .stage_paths(project_dir, &carried)
+        .context("failed to record the strip for its commit")?;
+    let message = format!(
+        "materialize: strip what disabled integrations authored\n\n{}",
+        carried
+            .iter()
+            .map(|path| format!("  - {path}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+    let committed = crate::repin::commit(
+        project_vcs,
+        project_dir,
+        &carried,
+        &message,
+        None,
+        &crate::repin::Naming::Unnamed,
+    );
+    match committed {
+        Ok(true) => {
+            eprintln!("Committed {}", carried.join(", "));
+            Ok(())
+        }
+        Ok(false) => Ok(()),
+        Err(refused) => Err(match project_vcs.unstage_paths(project_dir, &carried) {
+            Ok(()) => refused.context("failed to commit the strip"),
+            Err(e) => refused.context(format!(
+                "failed to commit the strip, and taking {} back out failed ({e:#})",
+                carried.join(", ")
+            )),
+        }),
+    }
 }
 
 /// Unsurface every weave-root link a disabled integration declares, whether
@@ -882,7 +962,12 @@ fn author_and_surface(
             }
         }
         ActivationMode::Materialize(consent) => {
-            strip_disabled_integrations(root, integrations, manifest, ctx_base)?;
+            let dirty_before: BTreeSet<String> =
+                crate::vcs::read_view(project_vcs, ctx_base.output_dir())
+                    .map(|view| view.reported_paths().into_iter().collect())
+                    .unwrap_or_default();
+            let stripped = strip_disabled_integrations(root, integrations, manifest, ctx_base)?;
+            commit_strip(project_vcs, ctx_base.output_dir(), &stripped, &dirty_before)?;
             forget_unproduced_attestations(integrations, manifest, ctx_base)?;
             // Before the drift check, so a tool's write that missed its link is
             // judged in the project copy the check reads, as one that went

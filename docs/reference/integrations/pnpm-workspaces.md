@@ -22,7 +22,7 @@ enabled = false
 enabled = true
 ```
 
-The table takes only `enabled`. Then run `rwv doctor --fix` to author `pnpm-workspace.yaml` and `rwv materialize` to strip what `npm-workspaces` left — see [add an integration](../../how-to/add-an-integration.md#switch-ecosystems-npm--pnpm).
+The table takes only `enabled`. Set it with `rwv integration set-enabled pnpm-workspaces true`, which authors `pnpm-workspace.yaml`; `rwv integration set-enabled npm-workspaces false` strips what `npm-workspaces` authored — see [add an integration](../../how-to/add-an-integration.md#switch-ecosystems-npm--pnpm).
 
 ## Managed and generated files
 
@@ -71,7 +71,7 @@ Runs `pnpm install` at the weave root to update `node_modules/` and `pnpm-lock.y
 
 Gated on the `# managed by repoweave` marker above `packages:`: strips the `packages:` block and the marker comment while preserving `catalog:`, `overrides:`, and all other user-authored keys and comments. Deletes `pnpm-workspace.yaml` only when nothing user-authored remains. Unmarked `pnpm-workspace.yaml` files are left untouched, and `node_modules/` is never removed.
 
-- **Disabled** (`enabled = false`): `rwv materialize` strips the marked block, removes `pnpm-lock.yaml`, and removes both weave-root links.
+- **Disabled** (`enabled = false`): `rwv integration set-enabled` strips, in the commit that sets the key (and `rwv materialize`, after a hand edit, strips and commits), the marked block, removes `pnpm-lock.yaml`, and removes both weave-root links.
 - **Last matching member removed**: the authoring verb strips the marked block on the same rule and leaves `pnpm-lock.yaml` in place. The weave-root links stay; `rwv doctor` reports them as `surfacing` warnings, and `rwv materialize --remove-undeclared-links` removes them.
 
 ## Diagnostics
