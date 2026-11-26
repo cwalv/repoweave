@@ -479,7 +479,7 @@ const RELEASE: &[&str] = &[
     "carry --each-init --edits 0 --resets 1 --kills 2 --max-states 8000000 --jobs 8",
     "carry --each-init --edits 1 --seat 1 --resets 1 --kills 1 --max-states 8000000 --jobs 8",
     "carry --each-init --edits 1 --concurrent --kills 1 --max-states 8000000 --jobs 4",
-    "carry --each-init --init0 0 --edits 1 --seat 1 --concurrent --kills 1 --max-states 16000000 --jobs 4",
+    "carry --each-init --init0 0 --edits 1 --seat 1 --concurrent --kills 1 --max-states 16000000 --jobs 2",
     "carry --edits 2 --concurrent --kills 1 --init0 0 --init1 0 --max-states 8000000",
     "carry --edits 2 --concurrent --init0 0 --init1 0 --mut-k2-before-c6 --expect LOSS",
     "carry --edits 1 --concurrent --mut-no-group-rule --expect RACE",
