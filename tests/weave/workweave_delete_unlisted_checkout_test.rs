@@ -547,6 +547,19 @@ fn delete_of_a_root_holding_only_what_rwv_made_names_nothing() {
 /// holds the links rwv surfaces for the cargo workspace beside the
 /// `node_modules` npm's install hook leaves there.
 fn cargo_seat(weave: &Weave) -> PathBuf {
+    cargo_seat_with(weave, "")
+}
+
+/// [`cargo_seat`], the project's cargo-workspace integration set by
+/// `integration`, the lines of its `[integrations.cargo-workspace]` table,
+/// the seat made with no install hooks run where it is set.
+fn cargo_seat_with(weave: &Weave, integration: &str) -> PathBuf {
+    if !integration.is_empty() {
+        let manifest = project_dir(&weave.root).join("rwv.toml");
+        let mut text = std::fs::read_to_string(&manifest).unwrap();
+        text.push_str(&format!("\n[integrations.cargo-workspace]\n{integration}"));
+        std::fs::write(&manifest, text).unwrap();
+    }
     let lib = common::under(&weave.root, LIB);
     std::fs::write(
         lib.join("Cargo.toml"),
@@ -562,7 +575,28 @@ fn cargo_seat(weave: &Weave) -> PathBuf {
     let project = project_dir(&weave.root);
     common::git_in(&project, &["add", "-A"]);
     common::commit_staged(&project, "cargo");
-    let s1 = weave.seat("s1");
+    let s1 = match integration {
+        "" => weave.seat("s1"),
+        _ => {
+            succeed(
+                &weave.root,
+                &[
+                    "workweave",
+                    "create",
+                    "--project",
+                    PROJECT,
+                    "s1",
+                    "--no-materialize",
+                ],
+            );
+            weave
+                .root
+                .parent()
+                .unwrap()
+                .join(".workweaves")
+                .join(format!("{PROJECT}--s1"))
+        }
+    };
     for link in ["Cargo.toml", "Cargo.lock"] {
         assert!(
             std::fs::read_link(s1.join(link)).is_ok(),
@@ -598,6 +632,49 @@ fn retire_beside_rwvs_surfaced_links_names_only_what_the_operator_left() {
     assert!(out.status.success(), "{stderr}");
     assert!(
         stderr.contains("with 1 entries rwv did not create: NOTE-AT-ROOT.md\n"),
+        "{stderr}"
+    );
+}
+
+/// The cargo-config surface, written for a compiler wrapper on `PATH`: rwv
+/// makes the seat's `.cargo` directory to hold the link it surfaces there.
+fn cargo_config_seat(weave: &Weave) -> PathBuf {
+    let s1 = cargo_seat_with(
+        weave,
+        "patch-surface = \"cargo-config\"\nrustc-wrapper = \"true\"\n",
+    );
+    assert!(
+        std::fs::read_link(s1.join(".cargo").join("config.toml")).is_ok(),
+        "rwv surfaces .cargo/config.toml at the seat's root"
+    );
+    s1
+}
+
+#[test]
+fn retire_names_no_directory_rwv_made_only_to_hold_links_it_surfaced() {
+    let weave = weave();
+    let s1 = cargo_config_seat(&weave);
+
+    let out = run(&s1, &["land", "--retire"]);
+
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    assert!(!stderr.contains("rwv did not create"), "{stderr}");
+    assert!(!s1.exists());
+}
+
+#[test]
+fn retire_names_a_directory_of_surfaced_links_holding_an_operator_file() {
+    let weave = weave();
+    let s1 = cargo_config_seat(&weave);
+    std::fs::write(s1.join(".cargo").join("notes.txt"), "mine\n").unwrap();
+
+    let out = run(&s1, &["land", "--retire"]);
+
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("with 1 entries rwv did not create: .cargo\n"),
         "{stderr}"
     );
 }

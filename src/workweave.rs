@@ -4814,6 +4814,13 @@ fn name_foreign_root_entries(workweave_dir: &Path, project: &ProjectName, primar
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
         .collect();
     made.extend(crate::activate::surfaced_names(workweave_dir, &names));
+    made.extend(
+        names
+            .iter()
+            .filter(|name| !made.contains(*name) && holds_only_surfaced(workweave_dir, name))
+            .cloned()
+            .collect::<Vec<_>>(),
+    );
     let mut foreign: Vec<String> = names
         .into_iter()
         .filter(|name| !made.contains(name) && !name.starts_with(".rwv"))
@@ -4838,6 +4845,31 @@ fn name_foreign_root_entries(workweave_dir: &Path, project: &ProjectName, primar
             .collect::<Vec<_>>()
             .join(", ")
     );
+}
+
+/// Whether `name` at `root` is a directory holding files, every one of them,
+/// at any depth, a link rwv surfaced: a directory rwv made only to hold them.
+fn holds_only_surfaced(root: &Path, name: &str) -> bool {
+    let top = root.join(name);
+    if !std::fs::symlink_metadata(&top).is_ok_and(|m| m.is_dir()) {
+        return false;
+    }
+    let mut files = Vec::new();
+    let mut pending = vec![name.to_owned()];
+    while let Some(rel) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(root.join(&rel)) else {
+            return false;
+        };
+        for entry in entries.flatten() {
+            let child = format!("{rel}/{}", entry.file_name().to_string_lossy());
+            match entry.file_type() {
+                Ok(kind) if kind.is_dir() => pending.push(child),
+                Ok(_) => files.push(child),
+                Err(_) => return false,
+            }
+        }
+    }
+    !files.is_empty() && crate::activate::surfaced_names(root, &files).len() == files.len()
 }
 
 /// Delete a workweave whose on-disk path is already known.
