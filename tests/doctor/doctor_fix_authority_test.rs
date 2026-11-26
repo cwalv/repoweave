@@ -422,7 +422,7 @@ fn the_page_check_reports_a_mark_that_drifted_from_the_code() {
 //
 // Two more hand-kept copies on the same page, read by nothing until now: the
 // `## Summary index` table's Severity and `--fix` columns for violations, its
-// kind column for issues, and the "Twelve kinds carry a `sub_kind`" sentence
+// kind column for issues, and the "These kinds carry a `sub_kind`" sentence
 // just above both.
 //
 // Each table is checked for value agreement against its register: the
@@ -859,9 +859,9 @@ fn kinds_carrying_sub_kind() -> BTreeSet<String> {
     out
 }
 
-/// The kinds the page's "Twelve kinds carry a `sub_kind`" sentence lists.
+/// The kinds the page's "These kinds carry a `sub_kind`" sentence lists.
 fn page_sub_kind_list(page: &str) -> Vec<String> {
-    const MARKER: &str = "kinds carry a `sub_kind` — ";
+    const MARKER: &str = "kinds carry a `sub_kind`: ";
     let start = page
         .find(MARKER)
         .unwrap_or_else(|| panic!("{PAGE_PATH}: the sub_kind sentence is missing"))
@@ -890,7 +890,7 @@ fn the_sub_kind_list_agrees_with_the_schema() {
     assert_eq!(
         page_set,
         schema_set,
-        "{PAGE_PATH}'s \"Twelve kinds carry a `sub_kind`\" sentence disagrees with \
+        "{PAGE_PATH}'s \"These kinds carry a `sub_kind`\" sentence disagrees with \
          docs/reference/schemas/doctor.json:\n  page only: {:?}\n  schema only: {:?}",
         page_set.difference(&schema_set).collect::<Vec<_>>(),
         schema_set.difference(&page_set).collect::<Vec<_>>()

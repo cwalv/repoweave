@@ -37,7 +37,7 @@ rwv doctor --json | jq -r '.issues[] |
     (if (.kind | type) == "string" then .kind else (.kind | keys[0]) end)'
 ```
 
-Nineteen kinds carry a `sub_kind` — `alignment`, `checkout-busy`,
+These kinds carry a `sub_kind`: `alignment`, `checkout-busy`,
 `checkout-interrupted`, `clone-topology`,
 `dead-op-lease`, `interrupted-checkout-write`, `record-drift`, `member-permissions`,
 `missing-lock-merge-driver`, `orphaned-savepoint`, `pin`, `provenance`,
@@ -2124,7 +2124,7 @@ the block was unreadable will appear.
 ### `member-incompatibility`
 
 The one kind that carries fields rather than only
-a tag, because the five facts its predicate established are what the remedy
+a tag, because the facts its predicate established are what the remedy
 turns on: `path` (the managed file holding the value), `key`, `on_disk`,
 `required`, and `required_by` (the member file carrying the requirement).
 Doctor is the standing observation arm for it, and `rwv update --remote` reports
