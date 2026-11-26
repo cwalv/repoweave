@@ -2664,7 +2664,7 @@ fn a_gate_a_gate_starts_does_not_queue_for_a_slot_its_ancestor_holds() {
     let script = ci_local_sh();
     common::write_executable(
         &stub.path().join("cargo"),
-        &format!(
+        format!(
             "#!/bin/sh\n\
 if [ -n \"$INNER\" ]; then exit 0; fi\n\
 : > \"$GATE_HOLD_DIR/$GATE_NAME\"\n\
@@ -2767,4 +2767,49 @@ fn a_queued_gate_ends_when_its_watcher_is_killed() {
             .unwrap()
             .success()
     });
+}
+
+/// Where `ps -o ppid=` does not work, as in Git Bash, the ancestry walk ends
+/// and the gate carries on as an unrelated gate would: it queues behind a held
+/// slot, it does not fail.
+#[test]
+fn a_ps_that_cannot_print_a_parent_does_not_fail_a_gate() {
+    let fixture = fixture_repo();
+    let stub = stub_bin_dir();
+    common::write_executable(&stub.path().join("cargo"), HOLDING_CARGO);
+    common::write_executable(&stub.path().join("ps"), "#!/bin/sh\nexit 1\n");
+    let work = common::tempdir().unwrap();
+    let hold = work.path().join("hold");
+    std::fs::create_dir(&hold).unwrap();
+    let order = work.path().join("order");
+    let slots = work.path().join("slots");
+    let real_path = std::env::var("PATH").unwrap_or_default();
+    let start = |name: &str| {
+        std::fs::write(hold.join(name), "").unwrap();
+        let mut cmd = Command::new(ci_local_sh());
+        cmd.args(["--stages=test"])
+            .current_dir(fixture.path())
+            .env("PATH", format!("{}:{real_path}", stub.path().display()))
+            .env("RWV_GATE_SLOTS", "1")
+            .env("RWV_GATE_SLOT_DIR", &slots)
+            .env("RWV_GATE_LANE", "seat")
+            .env("GATE_NAME", name)
+            .env("GATE_ORDER_FILE", &order)
+            .env("GATE_HOLD_DIR", &hold)
+            .env_remove("RWV_GATE_SLOT_HELD")
+            .env_remove("RUST_TEST_THREADS")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        Gate(cmd.spawn().unwrap())
+    };
+    let mut holder = start("holder");
+    wait_for("the holder to run", || started_gates(&order) == ["holder"]);
+    let mut waiter = start("waiter");
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    assert_eq!(waiter.try_wait().unwrap().map(|s| s.code()), None);
+    std::fs::remove_file(hold.join("holder")).unwrap();
+    wait_for("the waiter to run", || started_gates(&order).len() == 2);
+    std::fs::remove_file(hold.join("waiter")).unwrap();
+    assert!(holder.wait().unwrap().success());
+    assert!(waiter.wait().unwrap().success());
 }

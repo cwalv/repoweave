@@ -513,19 +513,21 @@ slot_holders() {
 # Whether a process this one descends from is a gate holding a slot: a gate a
 # gate starts runs under its holder's slot however its environment was
 # scrubbed on the way, since queueing behind the slot its own ancestor holds
-# is a wait that cannot end.
+# is a wait that cannot end. Where `ps -o` is not the one that prints a parent
+# pid (Git Bash's), the walk ends at once and only the environment says a gate
+# is nested; it never fails the gate.
 ancestor_holds_slot() {
     local dir="$1" pid="$$" held f
     held=" "
     for f in "$dir"/slots/*; do
         [ -e "$f" ] || continue
         flock -n "$f" true 2>/dev/null && continue
-        held="$held$(sed -n 's/^pid \([0-9][0-9]*\),.*/\1/p' "$f" 2>/dev/null) "
+        held="$held$(sed -n 's/^pid \([0-9][0-9]*\),.*/\1/p' "$f" 2>/dev/null || true) "
     done
     [ "$held" != " " ] || return 1
     while [ -n "$pid" ] && [ "$pid" -gt 1 ] 2>/dev/null; do
         case "$held" in *" $pid "*) return 0 ;; esac
-        pid="$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')"
+        pid="$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ' || true)"
     done
     return 1
 }
