@@ -414,7 +414,6 @@ impl crate::vcs::StoreOps for FakeStore {
 
     fn plan_restore(
         &self,
-        _key: &SavepointKey,
         _targets: Vec<crate::vcs::RestoreTarget>,
     ) -> Result<crate::vcs::RestorePlan, VcsError> {
         unsupported("plan_restore")

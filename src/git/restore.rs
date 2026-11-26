@@ -93,21 +93,16 @@ fn own_stop(
             .is_some_and(|k| target.own_stop.as_ref() == Some(k))
 }
 
-pub(super) fn plan(
-    run_in: &Path,
-    key: &SavepointKey,
-    targets: Vec<RestoreTarget>,
-) -> Result<RestorePlan, VcsError> {
+pub(super) fn plan(run_in: &Path, targets: Vec<RestoreTarget>) -> Result<RestorePlan, VcsError> {
     let mut lines = Vec::new();
     let mut steps = Vec::new();
     let mut freed: Vec<std::path::PathBuf> = Vec::new();
-    let ref_savepoints = super::handle::open_store(run_in)?
-        .view()?
-        .ref_savepoints(key);
+    let view = super::handle::open_store(run_in)?.view()?;
     let (checkouts, branches): (Vec<_>, Vec<_>) = targets
         .into_iter()
         .partition(|t| matches!(t.what, RestoreWhat::Checkout { .. }));
     for target in checkouts.into_iter().chain(branches) {
+        let key = &target.key;
         let (line, step) = match &target.what {
             RestoreWhat::Checkout { checkout, seen } => {
                 let dir = checkout.dir();
@@ -155,6 +150,7 @@ pub(super) fn plan(
                             freed.push(dir.to_path_buf());
                         }
                         RestoreStep::Checkout {
+                            key: key.clone(),
                             plan: p,
                             wrote: target.wrote.clone(),
                         }
@@ -163,7 +159,11 @@ pub(super) fn plan(
                 }
             }
             RestoreWhat::Branch(branch) => {
-                match ref_savepoints.iter().find(|s| &s.branch == branch) {
+                match view
+                    .ref_savepoints(key)
+                    .iter()
+                    .find(|s| &s.branch == branch)
+                {
                     None => (RestoreLine::NoSavepoint, RestoreStep::Nothing),
                     Some(saved) => {
                         let p = GitVcs.plan_ref_restore(run_in, saved, &freed)?;
@@ -193,7 +193,7 @@ pub(super) fn plan(
                         let step = if leaves(&line) {
                             RestoreStep::Nothing
                         } else {
-                            RestoreStep::Branch(saved.clone(), p)
+                            RestoreStep::Branch(key.clone(), saved.clone(), p)
                         };
                         (line, step)
                     }
@@ -203,11 +203,7 @@ pub(super) fn plan(
         lines.push((target.what, line));
         steps.push(step);
     }
-    Ok(RestorePlan {
-        key: key.clone(),
-        lines,
-        steps,
-    })
+    Ok(RestorePlan { lines, steps })
 }
 
 /// Whether the plan leaves the branch the checkout is on.
@@ -258,7 +254,11 @@ pub(super) fn restore(
             (_, RestoreStep::Nothing) => LineOutcome::Done(line.clone()),
             (
                 RestoreWhat::Checkout { checkout, seen },
-                RestoreStep::Checkout { plan: p, wrote },
+                RestoreStep::Checkout {
+                    key,
+                    plan: p,
+                    wrote,
+                },
             ) => {
                 let dir = checkout.dir();
                 let private_dir = checkout.private_dir()?;
@@ -278,16 +278,16 @@ pub(super) fn restore(
                     Err(e) => return Err(e),
                     Ok((mut bracket, now)) => {
                         let done =
-                            run_line(dir, &mut bracket, &now, &plan.key, (&p, &wrote), &mut kept)?;
-                        handle_restored(dir, &plan.key)?;
+                            run_line(dir, &mut bracket, &now, &key, (&p, &wrote), &mut kept)?;
+                        handle_restored(dir, &key)?;
                         bracket.unmark()?;
                         views.push((dir.to_path_buf(), checkout.view()?));
                         outcome_of(&line, done, &mut kept)
                     }
                 }
             }
-            (RestoreWhat::Branch(_), RestoreStep::Branch(saved, p)) => {
-                match GitVcs.execute_ref_restore(run_in, &plan.key, &saved, &p)? {
+            (RestoreWhat::Branch(_), RestoreStep::Branch(key, saved, p)) => {
+                match GitVcs.execute_ref_restore(run_in, &key, &saved, &p)? {
                     RefRestoreOutcome::Foreign { observed, .. } => {
                         LineOutcome::Changed { now: observed }
                     }

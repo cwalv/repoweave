@@ -1689,17 +1689,15 @@ mod tests {
         assert!(seen.edits.is_empty(), "{:?}", seen.edits);
         let plan = c
             .store()
-            .plan_restore(
-                &sp,
-                vec![crate::vcs::RestoreTarget {
-                    what: crate::vcs::RestoreWhat::Checkout {
-                        checkout: c.clone(),
-                        seen: Box::new(seen),
-                    },
-                    wrote: Vec::new(),
-                    own_stop: Some(k.clone()),
-                }],
-            )
+            .plan_restore(vec![crate::vcs::RestoreTarget {
+                key: sp.clone(),
+                what: crate::vcs::RestoreWhat::Checkout {
+                    checkout: c.clone(),
+                    seen: Box::new(seen),
+                },
+                wrote: Vec::new(),
+                own_stop: Some(k.clone()),
+            }])
             .unwrap();
         assert!(
             matches!(plan.lines[0].1, crate::vcs::RestoreLine::Cancel { .. }),
@@ -1755,17 +1753,15 @@ mod tests {
         let seen = c.view().unwrap();
         let plan = c
             .store()
-            .plan_restore(
-                &sp,
-                vec![crate::vcs::RestoreTarget {
-                    what: crate::vcs::RestoreWhat::Checkout {
-                        checkout: c.clone(),
-                        seen: Box::new(seen),
-                    },
-                    wrote: Vec::new(),
-                    own_stop: Some(k),
-                }],
-            )
+            .plan_restore(vec![crate::vcs::RestoreTarget {
+                key: sp.clone(),
+                what: crate::vcs::RestoreWhat::Checkout {
+                    checkout: c.clone(),
+                    seen: Box::new(seen),
+                },
+                wrote: Vec::new(),
+                own_stop: Some(k),
+            }])
             .unwrap();
         let line = plan.lines[0].1.clone();
         c.store()
@@ -1912,17 +1908,15 @@ mod tests {
             .collect();
         let plan = c
             .store()
-            .plan_restore(
-                &sp,
-                vec![crate::vcs::RestoreTarget {
-                    what: crate::vcs::RestoreWhat::Checkout {
-                        checkout: c.clone(),
-                        seen: Box::new(c.view().unwrap()),
-                    },
-                    wrote: vec![wrote],
-                    own_stop: None,
-                }],
-            )
+            .plan_restore(vec![crate::vcs::RestoreTarget {
+                key: sp.clone(),
+                what: crate::vcs::RestoreWhat::Checkout {
+                    checkout: c.clone(),
+                    seen: Box::new(c.view().unwrap()),
+                },
+                wrote: vec![wrote],
+                own_stop: None,
+            }])
             .unwrap();
         let line = plan.lines[0].1.clone();
         c.store()
@@ -2008,17 +2002,15 @@ mod tests {
         );
         let plan_for = |wrote: Vec<CommitId>| {
             c.store()
-                .plan_restore(
-                    &sp,
-                    vec![crate::vcs::RestoreTarget {
-                        what: crate::vcs::RestoreWhat::Checkout {
-                            checkout: c.clone(),
-                            seen: Box::new(c.view().unwrap()),
-                        },
-                        wrote,
-                        own_stop: None,
-                    }],
-                )
+                .plan_restore(vec![crate::vcs::RestoreTarget {
+                    key: sp.clone(),
+                    what: crate::vcs::RestoreWhat::Checkout {
+                        checkout: c.clone(),
+                        seen: Box::new(c.view().unwrap()),
+                    },
+                    wrote,
+                    own_stop: None,
+                }])
                 .unwrap()
                 .lines
                 .remove(0)
@@ -2054,17 +2046,15 @@ mod tests {
         git(d, &["switch", "-q", "topic"]);
         let plan = c
             .store()
-            .plan_restore(
-                &sp,
-                vec![crate::vcs::RestoreTarget {
-                    what: crate::vcs::RestoreWhat::Checkout {
-                        checkout: c.clone(),
-                        seen: Box::new(c.view().unwrap()),
-                    },
-                    wrote: Vec::new(),
-                    own_stop: None,
-                }],
-            )
+            .plan_restore(vec![crate::vcs::RestoreTarget {
+                key: sp.clone(),
+                what: crate::vcs::RestoreWhat::Checkout {
+                    checkout: c.clone(),
+                    seen: Box::new(c.view().unwrap()),
+                },
+                wrote: Vec::new(),
+                own_stop: None,
+            }])
             .unwrap();
         assert!(
             matches!(plan.lines[0].1, crate::vcs::RestoreLine::SwitchBack { .. }),
@@ -2121,17 +2111,15 @@ mod tests {
         .unwrap();
         let plan = c
             .store()
-            .plan_restore(
-                &sp,
-                vec![crate::vcs::RestoreTarget {
-                    what: crate::vcs::RestoreWhat::Checkout {
-                        checkout: c.clone(),
-                        seen: Box::new(c.view().unwrap()),
-                    },
-                    wrote: vec![wrote.clone()],
-                    own_stop: None,
-                }],
-            )
+            .plan_restore(vec![crate::vcs::RestoreTarget {
+                key: sp.clone(),
+                what: crate::vcs::RestoreWhat::Checkout {
+                    checkout: c.clone(),
+                    seen: Box::new(c.view().unwrap()),
+                },
+                wrote: vec![wrote.clone()],
+                own_stop: None,
+            }])
             .unwrap();
         c.store()
             .restore(plan, &crate::vcs::RestoreConsent::default())
@@ -2332,25 +2320,30 @@ mod tests {
     }
 
     #[test]
-    fn a_branch_held_only_by_a_checkout_the_same_plan_switches_off_moves_back() {
+    fn a_branch_held_only_by_a_checkout_the_same_plan_switches_off_moves_back_under_another_key() {
         let (t, _) = fixture(false);
         let d = t.path();
         git(d, &["switch", "-q", "main"]);
         let topic = id(d, "topic");
         let c = open(d);
-        let sp = crate::op_state::SavepointKey::Op(crate::op_state::OpId::new_now());
+        let op = crate::op_state::OpId::new_now();
+        let sp = crate::op_state::SavepointKey::Op(op.clone());
+        let target = crate::op_state::SavepointKey::LandTarget(op);
         c.store()
             .file_savepoints(
                 &sp,
-                &[
-                    crate::vcs::SavepointFiling::Checkout {
-                        dir: d.to_path_buf(),
-                    },
-                    crate::vcs::SavepointFiling::Branch {
-                        name: RawRefName::new("topic"),
-                        tip: topic.clone(),
-                    },
-                ],
+                &[crate::vcs::SavepointFiling::Checkout {
+                    dir: d.to_path_buf(),
+                }],
+            )
+            .unwrap();
+        c.store()
+            .file_savepoints(
+                &target,
+                &[crate::vcs::SavepointFiling::Branch {
+                    name: RawRefName::new("topic"),
+                    tip: topic.clone(),
+                }],
             )
             .unwrap();
         git(d, &["switch", "-q", "topic"]);
@@ -2358,24 +2351,23 @@ mod tests {
         let moved = id(d, "topic");
         let plan = c
             .store()
-            .plan_restore(
-                &sp,
-                vec![
-                    crate::vcs::RestoreTarget {
-                        what: crate::vcs::RestoreWhat::Branch(RawRefName::new("topic")),
-                        wrote: vec![moved.clone()],
-                        own_stop: None,
+            .plan_restore(vec![
+                crate::vcs::RestoreTarget {
+                    key: target.clone(),
+                    what: crate::vcs::RestoreWhat::Branch(RawRefName::new("topic")),
+                    wrote: vec![moved.clone()],
+                    own_stop: None,
+                },
+                crate::vcs::RestoreTarget {
+                    key: sp.clone(),
+                    what: crate::vcs::RestoreWhat::Checkout {
+                        checkout: c.clone(),
+                        seen: Box::new(c.view().unwrap()),
                     },
-                    crate::vcs::RestoreTarget {
-                        what: crate::vcs::RestoreWhat::Checkout {
-                            checkout: c.clone(),
-                            seen: Box::new(c.view().unwrap()),
-                        },
-                        wrote: Vec::new(),
-                        own_stop: None,
-                    },
-                ],
-            )
+                    wrote: Vec::new(),
+                    own_stop: None,
+                },
+            ])
             .unwrap();
         assert!(
             matches!(plan.lines[0], (crate::vcs::RestoreWhat::Checkout { .. }, _)),
@@ -2421,14 +2413,12 @@ mod tests {
         let elsewhere = t.path().join("elsewhere");
         after(d, &elsewhere);
         c.store()
-            .plan_restore(
-                &sp,
-                vec![crate::vcs::RestoreTarget {
-                    what: crate::vcs::RestoreWhat::Branch(RawRefName::new("topic")),
-                    wrote: vec![wrote],
-                    own_stop: None,
-                }],
-            )
+            .plan_restore(vec![crate::vcs::RestoreTarget {
+                key: sp.clone(),
+                what: crate::vcs::RestoreWhat::Branch(RawRefName::new("topic")),
+                wrote: vec![wrote],
+                own_stop: None,
+            }])
             .unwrap()
             .lines
             .remove(0)
@@ -2525,17 +2515,15 @@ mod tests {
         let seen = c.view().unwrap();
         let plan = c
             .store()
-            .plan_restore(
-                &sp,
-                vec![crate::vcs::RestoreTarget {
-                    what: crate::vcs::RestoreWhat::Checkout {
-                        checkout: c.clone(),
-                        seen: Box::new(seen),
-                    },
-                    wrote: Vec::new(),
-                    own_stop: Some(k.clone()),
-                }],
-            )
+            .plan_restore(vec![crate::vcs::RestoreTarget {
+                key: sp.clone(),
+                what: crate::vcs::RestoreWhat::Checkout {
+                    checkout: c.clone(),
+                    seen: Box::new(seen),
+                },
+                wrote: Vec::new(),
+                own_stop: Some(k.clone()),
+            }])
             .unwrap();
         assert!(
             matches!(&plan.lines[0].1, crate::vcs::RestoreLine::Cancel { .. }),

@@ -177,10 +177,9 @@ impl StoreOps for GitStore {
 
     fn plan_restore(
         &self,
-        key: &SavepointKey,
         targets: Vec<crate::vcs::RestoreTarget>,
     ) -> Result<crate::vcs::RestorePlan, VcsError> {
-        super::restore::plan(&self.run_in(), key, targets)
+        super::restore::plan(&self.run_in(), targets)
     }
 
     fn restore(

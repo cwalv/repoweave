@@ -173,11 +173,11 @@ pub trait StoreOps: Send + Sync + std::fmt::Debug {
     /// Remove what stands under `key`.
     fn release(&self, key: &RecordKey) -> Result<Effect, VcsError>;
 
-    /// What restoring each target to its savepoint under `key` would do,
-    /// read without writing.
+    /// What restoring each target to its savepoint under its key would do,
+    /// read without writing: every checkout planned before any branch, so a
+    /// branch held only by a checkout the plan switches off reads as free.
     fn plan_restore(
         &self,
-        key: &SavepointKey,
         targets: Vec<crate::vcs::RestoreTarget>,
     ) -> Result<crate::vcs::RestorePlan, VcsError>;
 

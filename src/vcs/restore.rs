@@ -13,6 +13,10 @@ use std::path::PathBuf;
 #[derive(Debug, Clone)]
 pub struct RestoreTarget {
     pub what: RestoreWhat,
+    /// The key its savepoint is filed under. One plan may hold targets of
+    /// several keys, so a checkout switched off a branch under one frees
+    /// that branch for a move filed under another.
+    pub key: SavepointKey,
     /// Every tip the journal's intents and the records name as this
     /// operation's: a target standing at one of them is the operation's to
     /// move back, at any other it is foreign.
@@ -35,7 +39,6 @@ pub enum RestoreWhat {
 /// [`StoreOps::plan_restore`](super::StoreOps::plan_restore) makes one.
 #[derive(Debug, Clone)]
 pub struct RestorePlan {
-    pub(crate) key: SavepointKey,
     pub lines: Vec<(RestoreWhat, RestoreLine)>,
     pub(crate) steps: Vec<RestoreStep>,
 }
@@ -44,10 +47,11 @@ pub struct RestorePlan {
 #[derive(Debug, Clone)]
 pub(crate) enum RestoreStep {
     Checkout {
+        key: SavepointKey,
         plan: super::CheckoutRestorePlan,
         wrote: Vec<CommitId>,
     },
-    Branch(super::RefSavepoint, super::RefRestorePlan),
+    Branch(SavepointKey, super::RefSavepoint, super::RefRestorePlan),
     Nothing,
 }
 
