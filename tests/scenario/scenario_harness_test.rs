@@ -2350,6 +2350,16 @@ every_scenario!(
     merge_conflict_aborts,
     resolve_app_conflict_and_continue,
     merge_upstream_as_refs,
+    update_remote_as_refs_leaves_pin_checkout_and_branch_agreeing(
+        scenarios::LibCheckout::DetachedMerged
+    ),
+    update_remote_as_refs_leaves_pin_checkout_and_branch_agreeing(
+        scenarios::LibCheckout::DetachedReset
+    ),
+    update_remote_as_refs_leaves_pin_checkout_and_branch_agreeing(
+        scenarios::LibCheckout::DetachedBehind
+    ),
+    update_remote_as_refs_leaves_pin_checkout_and_branch_agreeing(scenarios::LibCheckout::OnSide),
     reset_acts_only_on_the_named_repo,
     history_set_unset,
     history_disagreement,
@@ -2702,6 +2712,21 @@ fn a_member_merge_that_conflicts_leaves_no_project_commit_until_it_continues() {
             .exists(),
         "the dropped member's checkout is pruned once every member has merged"
     );
+}
+
+#[test]
+fn update_remote_with_a_branch_checked_out_nowhere_leaves_pin_checkout_and_branch_agreeing() {
+    for checkout in [
+        scenarios::LibCheckout::DetachedMerged,
+        scenarios::LibCheckout::DetachedReset,
+        scenarios::LibCheckout::DetachedBehind,
+        scenarios::LibCheckout::OnSide,
+    ] {
+        runner::run(
+            scenarios::update_remote_as_refs_leaves_pin_checkout_and_branch_agreeing(checkout),
+        )
+        .assert_fully_decided_green();
+    }
 }
 
 #[test]

@@ -28,7 +28,7 @@ use crate::workspace::{
 use anyhow::Context;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -476,10 +476,23 @@ fn update_for_project(
         workweave_dir.is_some(),
     )?;
     let settled = settle_diverged(ctx, project_name, &work_items, &fetched, selection, state)?;
+    let mut moved_as_refs = BTreeMap::new();
+    for (&idx, before) in &settled.as_refs {
+        let item = &work_items[idx];
+        let tip = item
+            .vcs
+            .store_view(item.checkout.path())
+            .ok()
+            .and_then(|view| view.resolved_tip(&RawRefName::new(item.expected.as_str())))
+            .with_context(|| format!("{}: '{}' is gone", item.repo_path, item.expected))?;
+        moved_as_refs.insert(item.repo_path.clone(), (before.clone(), tip));
+    }
 
     let outcomes: Vec<RepoOutcome> = run_in_parallel(&work_items, jobs, |idx, item| {
-        if settled.as_refs.contains(&idx) || selection.branch_only(&item.repo_path, item.entry.role)
-        {
+        if let Some((before, tip)) = moved_as_refs.get(&item.repo_path) {
+            return follow_detached(item, before.as_ref(), tip);
+        }
+        if selection.branch_only(&item.repo_path, item.entry.role) {
             let head = crate::vcs::named_head(&*item.vcs, item.checkout.path())
                 .map(|head| head.display_str().to_owned())
                 .map_err(|e| format!("{}: {e:#}", item.repo_path))?;
@@ -626,6 +639,12 @@ fn update_for_project(
             unaligned: lock::Unaligned::Placed,
             whole: lock::WholeFile::default(),
             by_name: Some(&settled.named),
+            moved_as_refs: Some(
+                &moved_as_refs
+                    .iter()
+                    .map(|(path, (_, tip))| (path.clone(), tip.clone()))
+                    .collect(),
+            ),
         },
         commit,
     )
@@ -957,6 +976,38 @@ fn refuse_backwards(
     report.into_result()
 }
 
+/// A member whose branch, checked out nowhere, is at `tip`, moved there as a
+/// ref from `before` where this run moved it: a checkout detached at `before`
+/// or at a commit `tip` holds follows it, detached; any other stays where it
+/// is.
+fn follow_detached(
+    item: &WorkItem,
+    before: Option<&ResolvedRevisionId>,
+    tip: &ResolvedRevisionId,
+) -> RepoOutcome {
+    let vcs = item.vcs.as_ref();
+    let dir = item.checkout.path();
+    let describe = |e: VcsError| format!("{}: {e:#}", item.repo_path);
+    let follows = |at: &ResolvedRevisionId| -> Result<bool, VcsError> {
+        Ok(at != tip
+            && (Some(at) == before
+                || vcs
+                    .open_store(dir)?
+                    .history()
+                    .is_ancestor(at.id(), tip.id())?))
+    };
+    let files = match crate::vcs::head_attachment(vcs, dir).map_err(describe)? {
+        HeadAttachment::Detached(was) if follows(was.at()).map_err(describe)? => {
+            vcs.advance_detached_head(&was, tip).map_err(describe)?;
+            crate::settle::settle_moved(vcs, dir, item.entry.role, item.old.as_ref())
+                .map_err(|e| format!("{}: {e:#}", item.repo_path))?
+                .files
+        }
+        _ => None,
+    };
+    Ok((tip.display_str().to_owned(), files))
+}
+
 /// Advance the checkout onto `resolved`, the tip fetched for it
 /// ([`advance_checkout`]), and return the commit it is then at.
 fn advance_one(item: &WorkItem, resolved: &ResolvedRevisionId) -> Result<String, String> {
@@ -1083,8 +1134,9 @@ fn advance_checkout(item: &WorkItem, target: &ResolvedRevisionId) -> Result<(), 
 struct Settled {
     op: Option<Op>,
     repos: Vec<(PathBuf, Box<dyn Vcs>)>,
-    /// Members whose branch moved as a ref: their checkouts stay where they are.
-    as_refs: BTreeSet<usize>,
+    /// Members whose branch is checked out nowhere and holds its upstream,
+    /// with the tip a move as a ref took it from in this run.
+    as_refs: BTreeMap<usize, Option<ResolvedRevisionId>>,
     /// Members `--reset-to-upstream` names.
     named: BTreeSet<RepoPath>,
 }
@@ -1461,7 +1513,7 @@ fn settle_diverged(
     let mut settled = Settled {
         op: None,
         repos: Vec::new(),
-        as_refs: BTreeSet::new(),
+        as_refs: BTreeMap::new(),
         named: items
             .iter()
             .map(|item| &item.repo_path)
@@ -1528,6 +1580,9 @@ fn settle_diverged(
         let operand = crate::manifest::RepoOperand::Member(item.repo_path.clone());
         let reset = state.flags.resets(&operand);
         let merging = state.flags.merge_upstream && d.relation.is_diverged();
+        if !reset && matches!((&d.site, &d.relation), (Site::Refs(_), Relation::Ahead(_))) {
+            settled.as_refs.insert(d.idx, None);
+        }
         if !reset && !merging {
             if d.relation.is_diverged() {
                 let (ahead, behind) = vcs.open_store(dir).map_or((0, 0), |store| {
@@ -1784,7 +1839,7 @@ fn settle_diverged(
             d.local.id().short()
         );
         if on.is_none() {
-            settled.as_refs.insert(d.idx);
+            settled.as_refs.insert(d.idx, Some(d.local.clone()));
         }
     }
     for (d, reset) in &acting {
@@ -1818,7 +1873,7 @@ fn settle_diverged(
                     );
                 }
                 if matches!(d.site, Site::Refs(_)) {
-                    settled.as_refs.insert(d.idx);
+                    settled.as_refs.insert(d.idx, Some(d.local.clone()));
                 }
             }
             Err(MemberStop::Conflict(conflicted)) => {

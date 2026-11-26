@@ -94,6 +94,7 @@ fn relocking_for<'a>(relocking: &Relocking<'a>, whole: WholeFile<'a>) -> Relocki
         unaligned: relocking.unaligned,
         whole,
         by_name: relocking.by_name,
+        moved_as_refs: relocking.moved_as_refs,
     }
 }
 

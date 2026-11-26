@@ -202,10 +202,14 @@ A branch that holds its upstream's tip already, or is ahead of it, has nothing t
 take in. One that has diverged refuses as `push-branch` `diverged`, with nothing
 changed, naming the two ways through: `--merge-upstream` merges it with its
 upstream (first parent the upstream; a branch no checkout has attached merges as
-refs and touches no working tree, and a conflict there is refused), and
+refs, and a conflict there is refused), and
 `--reset-to-upstream <repo>` moves it to its upstream after keeping the tip it
 leaves in a backup, refusing where the upstream is gone, a record lands into the
-branch, or the checkout has edits. For a feature's `owned` or `fork` member,
+branch, or the checkout has edits. Where that branch is checked out nowhere and
+holds its upstream's tip, by the merge, the reset or already, the lock records
+the branch's tip, and a checkout detached at a commit that tip holds, or at the
+tip the reset left, moves to it, still detached; any other checkout stays where
+it is. For a feature's `owned` or `fork` member,
 `--merge-upstream` first applies the lineage rule: an upstream that lacks the
 base the member's work is built on refuses as `pin` `off lineage` before
 anything moves. Both run under an operation record: a conflict

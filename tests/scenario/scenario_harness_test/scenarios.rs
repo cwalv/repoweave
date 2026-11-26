@@ -5418,6 +5418,113 @@ pub fn merge_upstream_as_refs() -> Scenario {
     )
 }
 
+/// Where `lib`'s checkout is when `update --remote` takes in an upstream
+/// with `main` checked out nowhere.
+#[derive(Debug, Clone, Copy)]
+pub enum LibCheckout {
+    /// Detached at `main`'s tip; `--merge-upstream` merges `main` as refs.
+    DetachedMerged,
+    /// Detached at `main`'s tip; `--reset-to-upstream` resets `main` as a ref.
+    DetachedReset,
+    /// Detached behind `main`, which already holds its upstream.
+    DetachedBehind,
+    /// On a branch of its own; `--merge-upstream` merges `main` as refs.
+    OnSide,
+}
+
+/// `update --remote` with `lib`'s `main` checked out nowhere records `main`'s
+/// tip as `lib`'s pin, and a detached checkout that loses nothing by it
+/// follows `main`, so pin, checkout and branch agree; `rwv update` then
+/// returns the checkout to `main` and the weave is doctor-clean.
+pub fn update_remote_as_refs_leaves_pin_checkout_and_branch_agreeing(
+    checkout: LibCheckout,
+) -> Scenario {
+    let mut steps = Vec::new();
+    if !matches!(checkout, LibCheckout::DetachedBehind) {
+        steps.extend([
+            Step::new_machine(Machine::B),
+            Step::commit(&b(), Repo::Lib, "beta-lib"),
+            Step::git(&b(), Repo::Lib, &["push", "origin", "main"])
+                .pushes(Remote::origin(Repo::Lib), "main"),
+        ]);
+    }
+    steps.extend([
+        Step::commit(&a(), Repo::Lib, "alpha-lib"),
+        Step::rwv(&a(), &["lock", "--commit"]).expect(Exit::Succeeds),
+    ]);
+    let verb: &'static [&'static str] = match checkout {
+        LibCheckout::DetachedReset => &[
+            "update",
+            "--remote",
+            "--reset-to-upstream",
+            "local/remotes/lib",
+        ],
+        LibCheckout::DetachedBehind => &["update", "--remote"],
+        LibCheckout::DetachedMerged | LibCheckout::OnSide => {
+            &["update", "--remote", "--merge-upstream"]
+        }
+    };
+    steps.push(match checkout {
+        LibCheckout::DetachedMerged | LibCheckout::DetachedReset => {
+            Step::git(&a(), Repo::Lib, &["switch", "-q", "--detach"])
+        }
+        LibCheckout::DetachedBehind => {
+            Step::git(&a(), Repo::Lib, &["switch", "-q", "--detach", "HEAD~1"])
+        }
+        LibCheckout::OnSide => Step::git(&a(), Repo::Lib, &["switch", "-q", "-c", "side"]),
+    });
+    steps.push(
+        Step::rwv(&a(), verb)
+            .expect(Exit::Succeeds)
+            .may_rewrite(&[Repo::Lib])
+            .may_rewind(&[Repo::Lib]),
+    );
+    match checkout {
+        LibCheckout::OnSide => steps.extend([
+            Step::git(&a(), Repo::Lib, &["rev-parse", "--verify", "-q", "main^2"])
+                .expect(Exit::Succeeds),
+            Step::rwv(&a(), &["doctor", "--all"])
+                .expect(Exit::Findings)
+                .claim(Claim::OutputContains("[error: pin/behind]")),
+        ]),
+        _ => steps.extend([
+            Step::git(&a(), Repo::Lib, &["symbolic-ref", "-q", "HEAD"]).expect(Exit::Code(1)),
+            Step::git(
+                &a(),
+                Repo::Lib,
+                &["merge-base", "--is-ancestor", "main", "HEAD"],
+            )
+            .expect(Exit::Succeeds),
+            Step::git(
+                &a(),
+                Repo::Lib,
+                &["merge-base", "--is-ancestor", "HEAD", "main"],
+            )
+            .expect(Exit::Succeeds),
+            Step::rwv(&a(), &["doctor", "--all"])
+                .expect(Exit::Succeeds)
+                .claim(Claim::OutputLacks("[error")),
+        ]),
+    }
+    steps.extend([
+        Step::rwv(&a(), &["update"])
+            .expect(Exit::Succeeds)
+            .claim(Claim::OnBranch {
+                at: a(),
+                repo: Repo::Lib,
+                branch: "main",
+            }),
+        Step::rwv(&a(), &["doctor", "--all"])
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputLacks("[error"))
+            .claim(Claim::OutputLacks("[warning")),
+    ]);
+    scenario(
+        "update --remote with a branch checked out nowhere: pin, checkout and branch agree",
+        steps,
+    )
+}
+
 pub fn reset_acts_only_on_the_named_repo() -> Scenario {
     let mut steps = Vec::new();
     for (repo, local, remote) in [

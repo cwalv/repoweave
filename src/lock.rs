@@ -477,6 +477,7 @@ pub fn lock(
         unaligned: Unaligned::Refused,
         whole: WholeFile::default(),
         by_name: None,
+        moved_as_refs: None,
     };
     if commit.is_some() {
         if let Some(whole) = crate::lock_commit::plan(ctx, &relocking)? {
@@ -520,6 +521,10 @@ pub(crate) struct Relocking<'a> {
     pub(crate) whole: WholeFile<'a>,
     /// Members the verb names to re-pin, backward included.
     pub(crate) by_name: Option<&'a BTreeSet<RepoPath>>,
+    /// Members whose branch, checked out nowhere, the verb moved or found
+    /// holding its upstream: each pins that branch's tip, wherever its
+    /// checkout is.
+    pub(crate) moved_as_refs: Option<&'a BTreeMap<RepoPath, ResolvedRevisionId>>,
 }
 
 /// What a relock that commits the whole of `rwv.toml` adds to the plain one.
@@ -653,7 +658,9 @@ fn judge_member(
         }
     }
 
+    let branch_tip = relocking.moved_as_refs.and_then(|moved| moved.get(path));
     let placed = match (relocking.unaligned, crate::vcs::head_commit(&*vcs, dir)) {
+        _ if branch_tip.is_some() => None,
         (Unaligned::Placed, Ok(head)) => Some(
             aligner
                 .plan(&member, Some(&with_pins(manifest, old, [(path, &head)])))
@@ -661,7 +668,12 @@ fn judge_member(
         ),
         _ => None,
     };
-    if let Some(off) = aligner.refusal(&member, placed.as_ref().unwrap_or(&plan), path)? {
+    if let Some(off) = branch_tip
+        .is_none()
+        .then(|| aligner.refusal(&member, placed.as_ref().unwrap_or(&plan), path))
+        .transpose()?
+        .flatten()
+    {
         match relocking.unaligned {
             Unaligned::Refused => refusals.add(off),
             Unaligned::Placed => {
@@ -678,8 +690,11 @@ fn judge_member(
         lines.extend(Aligner::pin_note(&member, &plan, path));
         return Ok(Judgment::kept(lines));
     }
-    let head = crate::vcs::named_head(&*vcs, dir)
-        .map_err(|e| crate::untokened!(EnvironmentPassthrough, "{path}: {e:#}"))?;
+    let head = match branch_tip {
+        Some(tip) => tip.clone(),
+        None => crate::vcs::named_head(&*vcs, dir)
+            .map_err(|e| crate::untokened!(EnvironmentPassthrough, "{path}: {e:#}"))?,
+    };
 
     let how = match &plan.pin {
         Pin::None
