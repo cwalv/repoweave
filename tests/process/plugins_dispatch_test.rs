@@ -1110,3 +1110,18 @@ fn make_minimal_workspace(tmp: &Path, project: &str) -> std::path::PathBuf {
     std::fs::write(ws.join(".rwv-active"), format!("{project}\n")).unwrap();
     ws
 }
+
+/// A plugin bundled with rwv is a verb every release installs, so shell
+/// completion offers it beside the core verbs.
+#[test]
+fn completions_offer_the_bundled_plugins() {
+    let out = rwv().args(["completions", "fish"]).output().unwrap();
+    assert!(out.status.success());
+    let script = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        script
+            .lines()
+            .any(|line| line.contains("__fish_rwv_needs_command") && line.contains("-a \"each\"")),
+        "{script}"
+    );
+}

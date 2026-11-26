@@ -539,9 +539,12 @@ fn the_install_script_installs_its_own_release_when_no_version_is_set() {
         version: None,
         archived: shipped(),
     };
-    let Some((out, dest)) =
-        run_install_script(tmp.path(), &tmp.path().join("stub"), "/usr/bin:/bin", &release)
-    else {
+    let Some((out, dest)) = run_install_script(
+        tmp.path(),
+        &tmp.path().join("stub"),
+        "/usr/bin:/bin",
+        &release,
+    ) else {
         return;
     };
     assert_installed_every_shipped_binary(&out, &dest);

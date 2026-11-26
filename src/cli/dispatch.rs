@@ -2162,6 +2162,23 @@ pub fn run() -> anyhow::Result<()> {
         }
         Some(Commands::Completions { shell }) => {
             let mut cmd = Cli::command();
+            let bundled: Vec<&str> = crate::explain::known_verbs()
+                .filter(|verb| cmd.find_subcommand(verb).is_none())
+                .collect();
+            for verb in bundled {
+                cmd = cmd.subcommand(
+                    clap::Command::new(verb)
+                        .about(format!(
+                            "A plugin bundled with rwv; `rwv {verb} --help` lists its options"
+                        ))
+                        .arg(
+                            clap::Arg::new("args")
+                                .num_args(0..)
+                                .trailing_var_arg(true)
+                                .allow_hyphen_values(true),
+                        ),
+                );
+            }
             let mut script = Vec::new();
             clap_complete::generate(shell, &mut cmd, "rwv", &mut script);
             crate::stdout::write_bytes(&script)
