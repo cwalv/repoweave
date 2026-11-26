@@ -9471,6 +9471,15 @@ fn abort_op(
                 ))),
         );
     }
+    if let Some(take_in) = &record.take_in {
+        for (key, receiving) in &take_in.receiving {
+            if let (RepoKey::Member(repo), op_state::Moves::InPlace { workspace }) =
+                (key, &receiving.moves)
+            {
+                checkouts.push(workspace.join(repo.as_path()));
+            }
+        }
+    }
     for dir in checkouts.iter().filter(|dir| dir.exists()) {
         crate::vcs::finish_interrupted_of(dir, &op_id)?;
     }

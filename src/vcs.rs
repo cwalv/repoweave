@@ -62,7 +62,20 @@ pub fn bring_now(
             op_key_for(dir)
         }
     };
-    let seen = finish_interrupted(&checkout, checkout.view()?, key.as_ref())?;
+    let mut seen = finish_interrupted(&checkout, checkout.view()?, key.as_ref())?;
+    let own_kind = match &to {
+        BringTo::Advance { .. } if key.is_none() => Some(Operation::Advance),
+        BringTo::Switch { .. } if key.is_none() => Some(Operation::Switch),
+        BringTo::Detach { .. } if key.is_none() => Some(Operation::Detach),
+        _ => None,
+    };
+    let keyless = seen.interrupted.as_ref().is_some_and(|i| {
+        i.key.is_none() && (i.operation == Operation::BringUp || Some(i.operation) == own_kind)
+    });
+    if keyless {
+        checkout.recover(&seen, RecoverHow::Resolve)?;
+        seen = checkout.view()?;
+    }
     if let Some(operation) = seen.stopped.as_ref().and_then(|s| s.kind.mid_operation()) {
         return Err(VcsError::MidOperation {
             repo: dir.to_path_buf(),
@@ -137,22 +150,6 @@ pub fn finish_interrupted(
     }
     checkout.recover(&seen, RecoverHow::Resolve)?;
     checkout.view()
-}
-
-/// Finish a keyless `operation` of rwv's own that a kill cut short in the
-/// checkout at `dir`, as a verb that makes that write outside any operation
-/// does before its own.
-pub fn finish_keyless(vcs: &dyn Vcs, dir: &Path, operation: Operation) -> Result<(), VcsError> {
-    let checkout = vcs.open(dir)?;
-    let seen = checkout.view()?;
-    if seen
-        .interrupted
-        .as_ref()
-        .is_some_and(|i| i.key.is_none() && i.operation == operation)
-    {
-        checkout.recover(&seen, RecoverHow::Resolve)?;
-    }
-    Ok(())
 }
 
 /// [`finish_interrupted`] in the checkout at `dir` for the operation `op`,

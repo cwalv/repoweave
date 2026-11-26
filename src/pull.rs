@@ -460,7 +460,6 @@ fn take_in_project_branch(
     report.into_result()?;
 
     let before = Recorded::read(&dir)?;
-    crate::vcs::finish_keyless(vcs.as_ref(), &dir, crate::vcs::Operation::Advance)?;
     crate::vcs::bring_now(
         vcs.as_ref(),
         &dir,

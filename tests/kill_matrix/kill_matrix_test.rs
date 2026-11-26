@@ -951,7 +951,7 @@ fn until_stopped(shape: &Shape, phase: Phase, point: &'static str) -> Vec<Step> 
         Phase::Start => {
             let held = settled(shape, Step::rwv_paused(&at, shape.start, point, "held"));
             steps.push(
-                match AFTER_THE_RECORD.contains(&point) && aligns_by_update(shape) {
+                match after_the_record(shape, point) && aligns_by_update(shape) {
                     true => held.may_leave_unresolved(&[Repo::Docs]),
                     false => held,
                 },
@@ -994,20 +994,22 @@ const BEFORE_THE_RECORD: &[&str] = &[
     "fetch-under-claim",
 ];
 
-/// Shapes whose verb passes these points before it has written its record:
-/// `rwv pull` takes its upstream into the project repo first, as a move
-/// outside any operation, which the verb run again finishes.
-const BEFORE_THE_RECORD_IN: &[(&str, &str)] = &[
+fn recorded(shape: &Shape, point: &str) -> bool {
+    !BEFORE_THE_RECORD.contains(&point) && !after_the_record(shape, point)
+}
+
+/// Shapes whose verb passes these points once its record is gone: `rwv
+/// pull` aligns the members after it ends, as `rwv update` does, a move
+/// outside any operation that the verb run again finishes.
+const AFTER_THE_RECORD_IN: &[(&str, &str)] = &[
     ("pull_merge_upstream", "advance-marked"),
     ("pull_merge_upstream", "advance-moved"),
     ("pull_reset_to_upstream", "advance-marked"),
     ("pull_reset_to_upstream", "advance-moved"),
 ];
 
-fn recorded(shape: &Shape, point: &str) -> bool {
-    !BEFORE_THE_RECORD.contains(&point)
-        && !AFTER_THE_RECORD.contains(&point)
-        && !BEFORE_THE_RECORD_IN.contains(&(shape.id, point))
+fn after_the_record(shape: &Shape, point: &str) -> bool {
+    AFTER_THE_RECORD.contains(&point) || AFTER_THE_RECORD_IN.contains(&(shape.id, point))
 }
 
 /// Points a verb passes once its operation record is gone: a kill there
@@ -1097,7 +1099,7 @@ fn rerun(shape: &Shape) -> Vec<Step> {
 }
 
 fn continued(shape: &Shape, phase: Phase, point: &str) -> Vec<Step> {
-    if AFTER_THE_RECORD.contains(&point) {
+    if after_the_record(shape, point) {
         return converged(shape);
     }
     let mut steps = Vec::new();
@@ -2107,7 +2109,7 @@ const ALIGNED_AFTER_THE_RELOCK: &[(&str, &str)] = &[("cherry_pick", "detach-move
 
 fn endings(shape: &Shape, phase: Phase, point: &str) -> Vec<Ending> {
     if already_ended(shape, point)
-        || AFTER_THE_RECORD.contains(&point)
+        || after_the_record(shape, point)
         || ALIGNED_AFTER_THE_RELOCK.contains(&(shape.id, point))
     {
         return vec![Ending::Continue];
