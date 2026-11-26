@@ -112,6 +112,7 @@ src/deletion.rs	name no-such-branch	-	1
 src/deletion.rs	protected declared	tests/sync/protection_test.rs	1
 src/deletion.rs	protected declared mode	tests/sync/deletion_rule_test.rs	1
 src/deletion.rs	target dependents	-	1
+src/diagnosis.rs	edits carry interrupted	tests/sync/land_drift_test.rs	1
 src/diagnosis.rs	edits dirty	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/diagnosis.rs	edits drift left in place	tests/sync/land_drift_test.rs	4
 src/diagnosis.rs	edits mid-operation	tests/sync/land_drift_test.rs	3

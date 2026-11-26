@@ -58,7 +58,8 @@ fn samples() -> BTreeMap<&'static str, &'static str> {
         ("<ignored>", "build.log"),
         ("<assumed>", "local.cfg"),
         ("<skipped>", "skip.cfg"),
-        ("<set-aside>", "0123456789abcdef0123456789abcdef01234567"),
+        ("<set-aside>", "main/set-aside-0123456789ab"),
+        ("<backup>", "main/carry-0123456789ab"),
     ])
 }
 

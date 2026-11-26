@@ -10110,7 +10110,7 @@ pub fn dc11_drift_before_dirt() -> Scenario {
             Step::rwv_printed(&ww("w"), "rwv doctor --fix --merge-edited-drift")
                 .expect(Exit::Succeeds)
                 .claim(Claim::OutputContains("kept as backup"))
-                .claim(Claim::OutputContains("left conflicted")),
+                .claim(Claim::OutputContains("did not merge")),
             Step::rwv(&ww("w"), &["land"])
                 .expect(Exit::refuses(Repo::Lib, State::EditsUnresolved))
                 .claim(Claim::OutputContains("add -- moved-again.txt")),
@@ -10260,7 +10260,7 @@ pub fn moved_and_edited(end: MovedAndEditedEnd) -> Scenario {
                 ],
             )
             .claim(Claim::OutputContains("set-aside-")),
-            Step::rwv_printed_holding(&at, "git -C", "stash apply").expect(Exit::Succeeds),
+            Step::rwv_printed_holding(&at, "rwv backup restore", "--merge").expect(Exit::Succeeds),
             Step::git(&at, Repo::Lib, &["grep", "-q", "ONE", "--", "edited.txt"]),
             Step::git(&at, Repo::Lib, &["grep", "-q", "THREE", "--", "edited.txt"]),
             Step::git(&at, Repo::Lib, &["commit", "-q", "-a", "-m", "ONE"]),
@@ -10275,7 +10275,7 @@ pub fn moved_and_edited(end: MovedAndEditedEnd) -> Scenario {
             merge()
                 .expect(Exit::Succeeds)
                 .claim(Claim::OutputContains("kept as backup"))
-                .claim(Claim::OutputContains("were merged onto")),
+                .claim(Claim::OutputContains("the edits were carried onto")),
             refreshed(),
             Step::git(&at, Repo::Lib, &["grep", "-q", "ONE", "--", "edited.txt"]),
             Step::git(&at, Repo::Lib, &["grep", "-q", "THREE", "--", "edited.txt"]),
@@ -10299,7 +10299,7 @@ pub fn moved_and_edited(end: MovedAndEditedEnd) -> Scenario {
             merge()
                 .expect(Exit::Succeeds)
                 .claim(Claim::OutputContains("kept as backup"))
-                .claim(Claim::OutputContains("left conflicted"))
+                .claim(Claim::OutputContains("did not merge"))
                 .claim(Claim::OutputLacks("commit them if they are yours")),
             refreshed(),
             Step::git(
@@ -10378,7 +10378,7 @@ pub fn moved_and_edited(end: MovedAndEditedEnd) -> Scenario {
             Step::rwv_printed_holding(&at, "git -C", "restore --staged").expect(Exit::Succeeds),
             Step::rwv(&at, &["doctor", "--fix", "--merge-edited-drift"])
                 .expect(Exit::Succeeds)
-                .claim(Claim::OutputContains("left conflicted")),
+                .claim(Claim::OutputContains("did not merge")),
             Step::git(&at, Repo::Lib, &["grep", "-q", "TWO", "--", "edited.txt"]),
             Step::git(&at, Repo::Lib, &["grep", "-q", "THREE", "--", "edited.txt"]),
             Step::git(
@@ -10525,7 +10525,7 @@ pub fn moved_and_edited_judged_by(verb: HeldVerb) -> Scenario {
             _ => Step::rwv_printed(&at, "rwv doctor --fix --merge-edited-drift"),
         }
         .expect(Exit::Succeeds)
-        .claim(Claim::OutputContains("were merged onto")),
+        .claim(Claim::OutputContains("the edits were carried onto")),
         Step::git(
             &me,
             Repo::Lib,
@@ -10697,7 +10697,7 @@ pub fn moved_and_edited_in_the_target() -> Scenario {
                 .claim(Claim::OutputLacks("commit your edits")),
             Step::rwv_printed_holding(&me, "rwv -C ", "doctor --fix --merge-edited-drift")
                 .expect(Exit::Succeeds)
-                .claim(Claim::OutputContains("were merged onto")),
+                .claim(Claim::OutputContains("the edits were carried onto")),
             Step::git(&a(), Repo::Lib, &["grep", "-q", "ONE", "--", "edited.txt"]),
             Step::git(
                 &a(),
@@ -10743,7 +10743,7 @@ pub fn moved_and_edited_unresolved_then_moved_again() -> Scenario {
             Step::hand_edit(&me, Repo::Lib, "edited.txt", "three", "mine"),
             Step::rwv(&me, &["doctor", "--fix", "--merge-edited-drift"])
                 .expect(Exit::Succeeds)
-                .claim(Claim::OutputContains("left conflicted")),
+                .claim(Claim::OutputContains("did not merge")),
             Step::hand_commit(
                 &a(),
                 Repo::Lib,
@@ -10780,7 +10780,7 @@ pub fn moved_and_edited_unresolved_then_moved_again() -> Scenario {
                 .expect(Exit::Succeeds),
             Step::rwv(&me, &["doctor", "--fix", "--merge-edited-drift"])
                 .expect(Exit::Succeeds)
-                .claim(Claim::OutputContains("were merged onto")),
+                .claim(Claim::OutputContains("the edits were carried onto")),
             Step::git(&me, Repo::Lib, &["grep", "-q", "zero", "--", "edited.txt"]),
             Step::git(&me, Repo::Lib, &["grep", "-q", "mine", "--", "edited.txt"]),
             Step::git(
@@ -11140,7 +11140,7 @@ pub fn moved_and_edited_flag_in_another_workspace() -> Scenario {
     steps.push(
         Step::rwv_printed_holding(&a(), "rwv -C ", "doctor --fix --merge-edited-drift")
             .expect(Exit::Succeeds)
-            .claim(Claim::OutputContains("were merged onto")),
+            .claim(Claim::OutputContains("the edits were carried onto")),
     );
     steps.push(Step::git(
         &me,

@@ -1187,7 +1187,9 @@ pub(crate) fn test_pause_filter(counter: &Path) -> std::io::Result<()> {
         + 1;
     std::fs::write(counter, k.to_string())?;
     crate::test_pause::point(&format!("carry-file-{k}"));
-    std::io::copy(&mut std::io::stdin().lock(), &mut std::io::stdout().lock())?;
+    let mut content = Vec::new();
+    std::io::Read::read_to_end(&mut std::io::stdin().lock(), &mut content)?;
+    crate::stdout::write_bytes(&content)?;
     Ok(())
 }
 

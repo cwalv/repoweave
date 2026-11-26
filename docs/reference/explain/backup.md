@@ -165,6 +165,13 @@ Schema:
           "enum": [
             "set-aside"
           ]
+        },
+        {
+          "description": "The whole state before a carry, naming its plan; or what a carry's finish replaced.",
+          "type": "string",
+          "enum": [
+            "carry"
+          ]
         }
       ]
     },
