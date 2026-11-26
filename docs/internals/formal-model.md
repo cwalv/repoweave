@@ -40,6 +40,7 @@ how many reached states violate:
 | `PLANNED-UNTRUTHFUL` | a carry's marker says `Planned` (nothing written) while a write the carry or its walk-away made still stands, so a recover would treat rwv's writes as the operator's edits |
 | `RACE` | a call writes a checkout while the git process a killed rwv started there still runs |
 | `WRONG-WRITE` | a recover moved a branch or HEAD it did not move; or (two seats) a seat wrote on a state it had seen change |
+| `STALE-MARKER` | an operation's own marker stands once its record is gone, so neither its `--continue` nor its abort can finish it, only `rwv doctor --fix` |
 | `RECOVERY-FAILS` | from a state no rwv call holds, following the advice (finish, walk away, abandon after `Moved`, remove the VCS's own mark, recreate or free the branch, resolve conflicts) does not reach a checkout with no marker, record or mark: it loses a version, cycles, or finds no advised step |
 
 `PARITY-GUARD-WINDOW` is counted and does not fail a run: a seat's VCS write
@@ -74,14 +75,17 @@ A violation prints the shortest trace from an initial state, and for
 - `linked.rs`: creates and removes of linked checkouts made as steps of
   an operation (alignment's creates inside the record, a prune's removals,
   a retire's removals before it deletes the workweave), each journaled
-  before it runs with a marker carrying the operation's key: `--continue`
-  finishing its own interrupted writes, `rwv abort` leaving its own
-  interrupted removal as it stood and making the checkout again, a write
-  another call left (another operation's key, or none) refusing
-  `Interrupted` until `rwv doctor --fix` finishes it, and a retire keeping
-  the workweave when a removal fails. `STALE-MARKER` is the operation's own
-  marker standing once its record is gone, which only `rwv doctor --fix`
-  can finish.
+  before it runs with a marker carrying the operation's key, killed between
+  its steps, inside its file write (a create's files part written, a
+  removal's part deleted), or as rwv alone with its git running on.
+  `--continue` finishes the operation's own interrupted writes; `rwv abort`
+  leaves its own interrupted removal as it stood, then puts back every
+  checkout it wrote: one it made is removed, one it removed (in full or
+  part) is made again. Abort undoes only where the operation marked a
+  write, not every write it journaled. A write another call left (another
+  operation's key, or none) refuses `Interrupted` until `rwv doctor --fix`
+  finishes it; a live git refuses `Busy`. A retire keeps the workweave when
+  a removal fails. One file per checkout.
 - `seats.rs`: two seats landing into one checkout beside the operator's own
   git commands, each under the checkout's hold with a re-read and compare
   before the VCS write.

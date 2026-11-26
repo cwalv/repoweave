@@ -75,6 +75,14 @@ pub struct Mutants {
     pub abort_skips_own: bool,
     /// Alignment's creates run after the record is dropped, unkeyed.
     pub create_after_drop: bool,
+    /// Abort leaves gone a checkout the operation removed in full.
+    pub abort_leaves_removed: bool,
+    /// A call writes, and a recover finishes, beside the git a killed rwv
+    /// left running.
+    pub no_group_rule: bool,
+    /// Abort undoes each write the operation journaled, whether or not it
+    /// wrote there.
+    pub undo_by_journal: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -88,6 +96,13 @@ pub struct Cfg {
 }
 
 const SLOTS: usize = 2;
+
+impl Cfg {
+    /// Whether the slot holds a checkout before the operation.
+    fn existed(&self, i: usize) -> bool {
+        self.plan.act(i) == Act::Remove || i == SLOTS - 1 && self.left != Left::Nothing
+    }
+}
 
 /// A checkout's file: what rwv writes there, a write a kill cut short, or
 /// a version the operator typed.
@@ -120,6 +135,16 @@ struct Slot {
     file: Option<F>,
     marker: Option<Marker>,
     journaled: bool,
+    /// The operation has marked a write here.
+    touched: bool,
+    /// The git a kill of rwv alone left running there, and its next step.
+    child: Option<(Act, CallPc)>,
+}
+
+impl Slot {
+    fn whole(&self) -> bool {
+        self.reg && matches!(self.file, Some(F::Tgt | F::T(_)))
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
@@ -159,7 +184,8 @@ struct Proc {
     verb: Verb,
     pc: Pc,
     failed: bool,
-    /// What the live call's keep-first backup read of the file it removes.
+    /// The file as the live call's compare (and a removal's keep-first
+    /// backup) read it.
     seen: Option<F>,
 }
 
@@ -185,6 +211,7 @@ pub struct S {
     /// after its keep-first read: `git worktree remove --force` racing an
     /// editor does the same.
     window: bool,
+    race: bool,
 }
 
 /// The table step each call's program counter runs for each write.
@@ -255,6 +282,9 @@ fn keep(kept: &mut BTreeSet<u8>, f: Option<F>) {
 /// left and kept; a removal keeps what the file holds, then takes the file
 /// and the registration.
 fn resolve(s: &mut S, i: usize) {
+    if s.slots[i].child.is_some() {
+        s.race = true;
+    }
     let m = s.slots[i].marker.expect("a marker to finish");
     let slot = &mut s.slots[i];
     match m.act {
@@ -291,8 +321,39 @@ fn late(cfg: &Cfg, act: Act) -> bool {
     cfg.mutants.create_after_drop && act == Act::Create
 }
 
+/// A live write over the slot's file: an edit made there after the
+/// compare is the guard window's, as with any git write racing an editor.
+fn overwrite(s: &mut S, ri: usize) {
+    let start = s.slots[ri].marker.and_then(|m| m.start);
+    if let Some(F::T(x)) = s.slots[ri].file {
+        if !s.kept.contains(&x) && s.slots[ri].file != start {
+            s.obl.remove(&x);
+            s.window = true;
+        }
+    }
+}
+
+/// A create's write of the files by the per-path rule: a file the compare
+/// saw holding an edit is left, and kept; an edit made after the compare is
+/// the guard window's.
+fn write_files(s: &mut S, ri: usize) {
+    let start = s.slots[ri].marker.and_then(|m| m.start);
+    match s.slots[ri].file {
+        Some(F::T(x)) if s.slots[ri].file == start => {
+            s.kept.insert(x);
+        }
+        _ => {
+            overwrite(s, ri);
+            s.slots[ri].file = Some(F::Tgt);
+        }
+    }
+}
+
 fn call_step(cfg: &Cfg, s: &mut S, i: u8, act: Act, pc: CallPc) -> String {
     let ri = i as usize;
+    if pc != CallPc::Hold && s.slots[ri].child.is_some() {
+        s.race = true;
+    }
     let key = if s.record.is_some() {
         Key::Own
     } else {
@@ -301,15 +362,28 @@ fn call_step(cfg: &Cfg, s: &mut S, i: u8, act: Act, pc: CallPc) -> String {
     let next = |s: &mut S, pc: CallPc| proc(s).pc = Pc::Call(i, act, pc);
     match pc {
         CallPc::Hold => {
+            if s.slots[ri].child.is_some() && !cfg.mutants.no_group_rule {
+                proc(s).failed = true;
+                if cfg.plan == Plan::Retire && s.record == Some(Record::Running) {
+                    after_slot(cfg, s, i);
+                    return format!(
+                        "slot {ri}: a live git holds it: Busy; the delete goes on to the next"
+                    );
+                }
+                s.proc = None;
+                return format!("slot {ri}: a live git holds it: refused Busy");
+            }
             if s.slots[ri].marker.is_some() {
                 proc(s).failed = true;
-                if cfg.plan == Plan::Retire {
+                if cfg.plan == Plan::Retire && s.record == Some(Record::Running) {
                     after_slot(cfg, s, i);
                     return format!("slot {ri}: another call's write refuses Interrupted; the delete goes on to the next");
                 }
                 s.proc = None;
                 return format!("slot {ri}: another call's write refuses Interrupted; the verb ends naming doctor --fix");
             }
+            let seen = s.slots[ri].file;
+            proc(s).seen = seen;
             next(
                 s,
                 match act {
@@ -327,14 +401,12 @@ fn call_step(cfg: &Cfg, s: &mut S, i: u8, act: Act, pc: CallPc) -> String {
             format!("slot {ri}: what the checkout holds kept first")
         }
         CallPc::Mark => {
+            s.slots[ri].touched = true;
             s.slots[ri].marker = Some(Marker {
                 act,
                 key,
                 ours: true,
-                start: match act {
-                    Act::Create => s.slots[ri].file,
-                    Act::Remove => s.proc.and_then(|p| p.seen),
-                },
+                start: s.proc.and_then(|p| p.seen),
             });
             next(
                 s,
@@ -352,20 +424,12 @@ fn call_step(cfg: &Cfg, s: &mut S, i: u8, act: Act, pc: CallPc) -> String {
         }
         CallPc::Files => match act {
             Act::Create => {
-                s.slots[ri].file = Some(F::Tgt);
+                write_files(s, ri);
                 next(s, CallPc::Result);
                 format!("slot {ri}: files written")
             }
             Act::Remove => {
-                let start = s.slots[ri].marker.and_then(|m| m.start);
-                if s.slots[ri].file != start {
-                    s.window = true;
-                    if let Some(F::T(x)) = s.slots[ri].file {
-                        if !s.kept.contains(&x) {
-                            s.obl.remove(&x);
-                        }
-                    }
-                }
+                overwrite(s, ri);
                 s.slots[ri].file = None;
                 next(s, CallPc::Deregister);
                 format!("slot {ri}: files removed")
@@ -416,6 +480,10 @@ fn finish_own(cfg: &Cfg, s: &mut S, i: u8) -> String {
     if !own || aborting && cfg.mutants.abort_skips_own {
         advance(s);
         return format!("slot {ri}: a write no key of the operation names: left");
+    }
+    if s.slots[ri].child.is_some() && !cfg.mutants.no_group_rule {
+        s.proc = None;
+        return format!("slot {ri}: recover refuses Busy while the git a kill left runs");
     }
     if !m.ours {
         s.wrong = Some("the operation finished a write another call began");
@@ -470,7 +538,8 @@ fn step(cfg: &Cfg, s: &mut S) -> String {
             }
             Verb::DoctorFix => {
                 for ri in 0..SLOTS {
-                    if s.slots[ri].marker.is_some() {
+                    let busy = s.slots[ri].child.is_some() && !cfg.mutants.no_group_rule;
+                    if s.slots[ri].marker.is_some() && !busy {
                         resolve(s, ri);
                     }
                 }
@@ -498,12 +567,20 @@ fn step(cfg: &Cfg, s: &mut S) -> String {
                 proc(s).pc = Pc::Drop;
                 "every made checkout taken out".into()
             } else if cfg.plan.act(ri) == Act::Create
-                && s.slots[ri].journaled
+                && (s.slots[ri].touched || cfg.mutants.undo_by_journal && s.slots[ri].journaled)
                 && s.slots[ri].reg
                 && s.slots[ri].marker.is_none()
             {
                 proc(s).pc = Pc::Call(i, Act::Remove, CallPc::Hold);
                 format!("slot {ri}: the checkout the operation made is removed")
+            } else if cfg.plan.act(ri) == Act::Remove
+                && (s.slots[ri].touched || cfg.mutants.undo_by_journal && s.slots[ri].journaled)
+                && !s.slots[ri].whole()
+                && s.slots[ri].marker.is_none()
+                && !cfg.mutants.abort_leaves_removed
+            {
+                proc(s).pc = Pc::Call(i, Act::Create, CallPc::Hold);
+                format!("slot {ri}: the checkout the operation removed is made again")
             } else {
                 proc(s).pc = Pc::Undo(i + 1);
                 format!("slot {ri}: nothing to undo")
@@ -523,8 +600,15 @@ fn step(cfg: &Cfg, s: &mut S) -> String {
             }
         }
         Pc::Drop => {
+            if s.record == Some(Record::Aborting)
+                && (0..SLOTS).any(|i| s.slots[i].touched && s.slots[i].whole() != cfg.existed(i))
+            {
+                s.wrong =
+                    Some("abort ended with a checkout the operation touched off its pre-op state");
+            }
             for slot in s.slots.iter_mut() {
                 slot.journaled = false;
+                slot.touched = false;
             }
             s.record = None;
             if cfg.mutants.create_after_drop && p.verb != Verb::Abort {
@@ -552,6 +636,33 @@ fn step(cfg: &Cfg, s: &mut S) -> String {
     format!("{label}: {what}")
 }
 
+/// One step of the git a kill of rwv alone left running.
+fn child_step(s: &mut S, ri: usize) -> String {
+    let (act, pc) = s.slots[ri].child.expect("a live git");
+    let slot = &mut s.slots[ri];
+    let (next, l) = match (act, pc) {
+        (Act::Create, CallPc::Register) => {
+            slot.reg = true;
+            (Some(CallPc::Files), "registers")
+        }
+        (Act::Create, _) => {
+            write_files(s, ri);
+            (None, "writes the files and exits")
+        }
+        (Act::Remove, CallPc::Files) => {
+            overwrite(s, ri);
+            s.slots[ri].file = None;
+            (Some(CallPc::Deregister), "removes the files")
+        }
+        (Act::Remove, _) => {
+            slot.reg = false;
+            (None, "drops the registration and exits")
+        }
+    };
+    s.slots[ri].child = next.map(|n| (act, n));
+    format!("git a killed rwv left in slot {ri}: {l}")
+}
+
 fn present(s: &S) -> BTreeSet<u8> {
     let mut out = s.kept.clone();
     for slot in &s.slots {
@@ -572,7 +683,11 @@ fn stale(s: &S) -> bool {
 }
 
 fn goal(s: &S) -> bool {
-    s.proc.is_none() && s.record.is_none() && s.slots.iter().all(|x| x.marker.is_none())
+    s.proc.is_none()
+        && s.record.is_none()
+        && s.slots
+            .iter()
+            .all(|x| x.marker.is_none() && x.child.is_none())
 }
 
 fn start(s: &S, verb: Verb) -> S {
@@ -640,6 +755,10 @@ impl LinkedModel {
                 let mut t = s.clone();
                 let l = step(&self.cfg, &mut t);
                 (t, l)
+            } else if let Some(ri) = s.slots.iter().position(|x| x.child.is_some()) {
+                let mut t = s.clone();
+                let l = child_step(&mut t, ri);
+                (t, l)
             } else {
                 let foreign = s
                     .slots
@@ -684,6 +803,8 @@ impl Model for LinkedModel {
             file: None,
             marker: None,
             journaled: false,
+            touched: false,
+            child: None,
         }; SLOTS];
         for (i, slot) in slots.iter_mut().enumerate() {
             if cfg.plan.act(i) == Act::Remove {
@@ -719,6 +840,7 @@ impl Model for LinkedModel {
             kills: 0,
             wrong: None,
             window: false,
+            race: false,
         };
         vec![(
             start(&s, Verb::Run),
@@ -730,6 +852,7 @@ impl Model for LinkedModel {
         let cfg = &self.cfg;
         let mut from = s.clone();
         from.window = false;
+        from.race = false;
         let s = &from;
         let mut out = Vec::new();
         match s.proc {
@@ -741,15 +864,45 @@ impl Model for LinkedModel {
                 k.proc = None;
                 k.kills += 1;
                 out.push((k, "KILL rwv".into()));
-                if let Pc::Call(i, Act::Create, CallPc::Files) = p.pc {
-                    let mut d = s.clone();
-                    d.proc = None;
-                    d.kills += 1;
-                    d.slots[i as usize].file = Some(F::Torn);
-                    out.push((d, "KILL inside the files' write".into()));
+                if let Pc::Call(
+                    i,
+                    act,
+                    pc @ (CallPc::Register | CallPc::Files | CallPc::Deregister),
+                ) = p.pc
+                {
+                    let ri = i as usize;
+                    let start = s.slots[ri].marker.and_then(|m| m.start);
+                    let left = act == Act::Create
+                        && matches!(s.slots[ri].file, Some(F::T(_)))
+                        && s.slots[ri].file == start;
+                    if pc == CallPc::Files && !left {
+                        let mut d = s.clone();
+                        d.proc = None;
+                        d.kills += 1;
+                        overwrite(&mut d, ri);
+                        d.slots[ri].file = Some(F::Torn);
+                        out.push((
+                            d,
+                            format!("KILL inside the {act:?}'s file write (part written)"),
+                        ));
+                    }
+                    if s.slots[ri].child.is_none() {
+                        let mut a = s.clone();
+                        a.proc = None;
+                        a.kills += 1;
+                        a.slots[ri].child = Some((act, pc));
+                        out.push((a, "KILL rwv alone; its git runs on".into()));
+                    }
                 }
             }
             None => {
+                for ri in 0..SLOTS {
+                    if s.slots[ri].child.is_some() {
+                        let mut t = s.clone();
+                        let l = child_step(&mut t, ri);
+                        out.push((t, l));
+                    }
+                }
                 if s.record.is_some() {
                     out.push((start(s, Verb::Continue), "operator runs --continue".into()));
                     out.push((start(s, Verb::Abort), "operator runs rwv abort".into()));
@@ -794,6 +947,13 @@ impl Model for LinkedModel {
             v.push(Violation {
                 kind: "WRONG-WRITE",
                 key: w.into(),
+                recovery: None,
+            });
+        }
+        if t.race {
+            v.push(Violation {
+                kind: "RACE",
+                key: "a write beside the git a killed rwv left running".into(),
                 recovery: None,
             });
         }
@@ -852,11 +1012,13 @@ impl Model for LinkedModel {
             .iter()
             .map(|x| {
                 format!(
-                    "{{{}{:?} marker {:?}{}}}",
+                    "{{{}{:?} marker {:?}{}{}}}",
                     if x.reg { "reg " } else { "" },
                     x.file,
                     x.marker.map(|m| (m.act, m.key)),
-                    if x.journaled { " journaled" } else { "" }
+                    if x.journaled { " journaled" } else { "" },
+                    x.child
+                        .map_or(String::new(), |c| format!(" git-left-running {c:?}"))
                 )
             })
             .collect();

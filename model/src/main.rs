@@ -21,7 +21,8 @@ const USAGE: &str = "usage:
                   OPERATION: bring-up | advance | switch | set-aside | commit
   rwv-model linked PLAN [--left nothing|other-op|unkeyed] [--concurrent] [--edits N] [--kills N]
                   [--mut-unkeyed-recovered] [--mut-abort-resolves] [--mut-delete-despite-failure]
-                  [--mut-abort-skips-own] [--mut-create-after-drop] [COMMON]
+                  [--mut-abort-skips-own] [--mut-create-after-drop] [--mut-abort-leaves-removed]
+                  [--mut-no-group-rule] [--mut-undo-by-journal] [COMMON]
                   PLAN: align | prune | mixed | retire
   rwv-model seats [--ops N] [--no-compare] [--no-reread]
   rwv-model release | smoke
@@ -151,6 +152,9 @@ fn linked_cfg(a: &Args) -> Result<linked::Cfg, String> {
             delete_despite_failure: a.has("--mut-delete-despite-failure"),
             abort_skips_own: a.has("--mut-abort-skips-own"),
             create_after_drop: a.has("--mut-create-after-drop"),
+            abort_leaves_removed: a.has("--mut-abort-leaves-removed"),
+            no_group_rule: a.has("--mut-no-group-rule"),
+            undo_by_journal: a.has("--mut-undo-by-journal"),
         },
     })
 }
@@ -325,6 +329,7 @@ const RELEASE: &[&str] = &[
     "linked prune --left other-op --edits 15 --kills 15 --concurrent",
     "linked prune --left unkeyed --edits 15 --kills 15 --concurrent",
     "linked mixed --left nothing --edits 15 --kills 15 --concurrent",
+    "linked mixed --left other-op --edits 15 --kills 15 --concurrent",
     "linked mixed --left unkeyed --edits 15 --kills 15 --concurrent",
     "linked retire --left nothing --edits 15 --kills 15 --concurrent",
     "linked retire --left other-op --edits 15 --kills 15 --concurrent",
@@ -333,6 +338,9 @@ const RELEASE: &[&str] = &[
     "linked retire --left other-op --kills 0 --edits 1 --concurrent --mut-delete-despite-failure --expect LOSS",
     "linked prune --kills 1 --edits 0 --mut-abort-skips-own --expect STALE-MARKER",
     "linked align --kills 1 --edits 0 --mut-create-after-drop --expect STALE-MARKER",
+    "linked prune --left other-op --kills 0 --edits 0 --mut-abort-leaves-removed --expect WRONG-WRITE",
+    "linked prune --kills 1 --edits 0 --mut-no-group-rule --expect RACE",
+    "linked align --left other-op --kills 0 --edits 0 --mut-undo-by-journal --expect WRONG-WRITE",
     "linked mixed --left unkeyed --edits 2 --kills 2 --concurrent --check-reduction",
     "linked retire --left other-op --edits 2 --kills 2 --concurrent --check-reduction",
     "seats --ops 8 --max-states 30000000",
