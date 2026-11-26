@@ -772,6 +772,12 @@ fn a_store_removal_refuses_edits_set_aside_and_never_offers_to_set_them_aside() 
 }
 
 #[test]
+fn the_printed_commit_line_clears_an_unstaged_edit_and_the_verb_runs() {
+    runner::run(scenarios::the_printed_commit_clears_an_unstaged_edit())
+        .assert_fully_decided_green();
+}
+
+#[test]
 fn a_landing_prune_refuses_a_store_holding_edits_set_aside() {
     runner::run(scenarios::landing_prune_refuses_a_store_holding(
         scenarios::StoreHolds::SetAsideEdits,
@@ -2135,6 +2141,7 @@ every_scenario!(
     workweave_without_b_given_up_before_publishing,
     dc10_store_destroy,
     store_removal_refuses_edits_set_aside,
+    the_printed_commit_clears_an_unstaged_edit,
     a_sync_prune_leaves_no_savepoint_in_the_store,
     landing_prune_refuses_a_store_holding(scenarios::StoreHolds::SetAsideEdits),
     landing_prune_refuses_a_store_holding(scenarios::StoreHolds::TaggedCommit),

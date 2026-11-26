@@ -301,7 +301,10 @@ fn assert_push_refuses_uncommitted(ws: &common::PushWorkspace, files: &str, dry_
     } else {
         (
             "dirty",
-            format!("    git -C {} commit\n", project_dir.display()),
+            format!(
+                "    git -C {} commit --all -m <message>\n",
+                project_dir.display()
+            ),
         )
     };
     for needle in [

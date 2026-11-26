@@ -98,11 +98,11 @@ The others follow.
 
 | State | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|---|
-| `dirty` | C13: commit your edits, or set them aside | VCS action (git: `git -C <checkout> commit`, `git -C <checkout> stash push`) | the checkout | both keep edits |
+| `dirty` | C13: commit your edits, or set them aside | VCS action (git: `git -C <checkout> commit --all -m <message>`, `git -C <checkout> stash push`) | the checkout | both keep edits |
 | `dirty`, for `rwv workweave delete` | C13: commit your edits, or set them aside | `rwv workweave delete <ww> --discard-uncommitted` | the primary | both keep edits |
 | `dirty`, for `rwv lock` | record the checkout's commit, leaving these uncommitted edits out of the lock | `rwv lock --dirty` | here | the edits stay in the checkout, uncommitted |
 | `dirty`, for `rwv update --remote` | record the checkout's commit, leaving these uncommitted edits out of the lock | `rwv update --remote --dirty` | here | the edits stay in the checkout, uncommitted |
-| `dirty`, for a removal of a clone that is the repo's only store | commit your edits: removing the clone removes anything set aside in it | VCS action (git: `git -C <checkout> commit`) | the checkout | the commit keeps them; the removal refuses a commit no remote has |
+| `dirty`, for a removal of a clone that is the repo's only store | commit your edits: removing the clone removes anything set aside in it | VCS action (git: `git -C <checkout> commit --all -m <message>`) | the checkout | the commit keeps them; the removal refuses a commit no remote has |
 | `drift left in place` | land again once nothing else is changing the checkout: the landing reads it afresh and refreshes what still holds the old tip | `rwv land` | here | a refresh writes only paths that still hold the old tip's content |
 | `drift left in place` | land again once nothing else is changing the checkout: the landing reads it afresh and refreshes what still holds the old tip | VCS action (git: `git -C <checkout> status`); `rwv land` | here | a refresh writes only paths that still hold the old tip's content |
 | `drift left in place` | refresh again once nothing else is changing the checkout: doctor reads it afresh and refreshes what still holds the old tip | `rwv doctor --fix` | the checkout's workspace | a refresh writes only paths that still hold the old tip's content |

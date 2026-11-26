@@ -2905,10 +2905,11 @@ impl Vcs for GitVcs {
             Action::SwitchTo(branch) => format!("switch {}", words(&[branch])),
             Action::Detach { at: None } => "switch --detach".to_owned(),
             Action::Detach { at: Some(at) } => format!("switch --detach {}", words(&[at])),
-            Action::CommitEdits { untracked: false } => "commit".to_owned(),
+            Action::CommitEdits { untracked: false } => "commit --all -m <message>".to_owned(),
             Action::CommitEdits { untracked: true } => {
                 return Some(Spelling(
-                    "git -C <checkout> add --all && git -C <checkout> commit".to_owned(),
+                    "git -C <checkout> add --all && git -C <checkout> commit -m <message>"
+                        .to_owned(),
                 ))
             }
             Action::ShowEdits => "status".to_owned(),

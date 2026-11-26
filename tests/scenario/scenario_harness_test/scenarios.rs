@@ -511,6 +511,22 @@ pub fn dc10_store_destroy() -> Scenario {
     )
 }
 
+/// An edit to a tracked file, not marked for the next commit, refuses `rwv
+/// lock` as dirty; the printed commit line, run as printed with its message
+/// filled, commits it, and the lock then runs.
+pub fn the_printed_commit_clears_an_unstaged_edit() -> Scenario {
+    scenario(
+        "the printed commit clears an unstaged edit",
+        vec![
+            Step::hand_edit(&a(), Repo::App, "README", "app", "hours of work"),
+            Step::rwv(&a(), &["lock"]).expect(Exit::refuses(Repo::App, State::EditsDirty)),
+            Step::rwv_printed_filling(&a(), "git -C", " commit", &[("<message>", "work")])
+                .expect(Exit::Succeeds),
+            Step::rwv(&a(), &["lock"]).expect(Exit::Succeeds),
+        ],
+    )
+}
+
 /// A member's clone in the primary is its repo's only store: removing it
 /// removes edits the VCS set aside there. The dirty refusal of `member remove
 /// --delete` does not offer to set the edits aside, and once they are set

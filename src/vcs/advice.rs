@@ -33,8 +33,8 @@ pub enum Action {
     Detach {
         at: Option<Arg>,
     },
-    /// Record the checkout's edits as a commit; untracked files too where
-    /// `untracked`.
+    /// Record every edit to a tracked file as a commit, untracked files too
+    /// where `untracked`, with the message at `<message>`.
     CommitEdits {
         untracked: bool,
     },
