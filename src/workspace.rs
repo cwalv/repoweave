@@ -759,35 +759,31 @@ fn active_project_path(root: &Path) -> StatePath {
     StateFile::ActiveProject.in_dir(root)
 }
 
-/// The first path segments a member checkout can occupy under `root`: every
-/// registry a project manifest names, plus the built-ins.
-///
-/// Derived rather than listed because `rwv member add` mints the segment from the
-/// source URL — `local` for `file://`, the URL's own host otherwise — so a
-/// manifest can name a segment no list anticipates. A member sitting in a
-/// segment left out of this set is indistinguishable on disk from one that
-/// was never cloned, and every scan keyed on the walk goes quiet for it:
-/// the manifest entry reads as a dangling reference, and its lock, its
-/// HEAD and its branch state are never compared against anything.
-///
-/// The built-ins stay in so a weave whose manifests name no `github/` member
-/// still reports a stray clone sitting there as orphaned.
-pub(crate) fn scannable_registry_segments(root: &Path) -> std::collections::BTreeSet<String> {
-    manifest_placements(root).segments
-}
-
 /// What the project manifests under a root say about where members sit.
-struct ManifestPlacements {
-    /// [`scannable_registry_segments`].
-    segments: std::collections::BTreeSet<String>,
+pub(crate) struct ManifestPlacements {
+    /// The first path segments a member checkout can occupy: every registry
+    /// a project manifest names, plus the built-ins.
+    ///
+    /// Derived rather than listed because `rwv member add` mints the segment
+    /// from the source URL — `local` for `file://`, the URL's own host
+    /// otherwise — so a manifest can name a segment no list anticipates. A
+    /// member sitting in a segment left out of this set is indistinguishable
+    /// on disk from one that was never cloned, and every scan keyed on the
+    /// walk goes quiet for it: the manifest entry reads as a dangling
+    /// reference, and its lock, its HEAD and its branch state are never
+    /// compared against anything.
+    ///
+    /// The built-ins stay in so a weave whose manifests name no `github/`
+    /// member still reports a stray clone sitting there as orphaned.
+    pub(crate) segments: std::collections::BTreeSet<String>,
     /// Every member path a parseable manifest names, at whatever depth.
-    members: std::collections::BTreeSet<RepoPath>,
+    pub(crate) members: std::collections::BTreeSet<RepoPath>,
     /// An unparseable manifest contributes nothing, so both sets are then a
     /// lower bound, not the full answer.
     any_unparseable: bool,
 }
 
-fn manifest_placements(root: &Path) -> ManifestPlacements {
+pub(crate) fn manifest_placements(root: &Path) -> ManifestPlacements {
     let mut placements = ManifestPlacements {
         segments: builtin_registry_names()
             .iter()
@@ -816,11 +812,25 @@ fn manifest_placements(root: &Path) -> ManifestPlacements {
     placements
 }
 
+impl ManifestPlacements {
+    /// Whether `repo` sits inside a named member's checkout, which makes it
+    /// that member's content rather than a clone of its own.
+    fn inside_a_member(&self, repo: &RepoPath) -> bool {
+        let repo = repo.as_path();
+        self.members.iter().any(|member| {
+            let member = member.as_path();
+            repo != member && repo.starts_with(&member)
+        })
+    }
+}
+
 /// VCS repos directly under `root/{segment}/{owner}/{repo}`, filtered by
 /// `vcs.open().is_ok()` and returned as paths relative to `root`.
 ///
 /// A repo whose path no [`RepoPath`] can hold — a name that is not Unicode,
-/// or a `\` inside a Unix name — is left out: no manifest can list it.
+/// or a `\` inside a Unix name — is left out: no manifest can list it. A
+/// symlink is not descended through at any level: a clone reached only
+/// through a link sits at no path of its own under `root`.
 fn repos_under_segment(root: &Path, segment: &str) -> Vec<RepoPath> {
     let mut repos = Vec::new();
 
@@ -830,19 +840,19 @@ fn repos_under_segment(root: &Path, segment: &str) -> Vec<RepoPath> {
         Err(_) => return repos,
     };
     for owner_entry in owners.flatten() {
-        let owner_path = owner_entry.path();
-        if !owner_path.is_dir() {
+        if !is_real_dir(&owner_entry) {
             continue;
         }
+        let owner_path = owner_entry.path();
         let repo_entries = match std::fs::read_dir(&owner_path) {
             Ok(entries) => entries,
             Err(_) => continue,
         };
         for repo_entry in repo_entries.flatten() {
-            let repo_path = repo_entry.path();
-            if !repo_path.is_dir() {
+            if !is_real_dir(&repo_entry) {
                 continue;
             }
+            let repo_path = repo_entry.path();
             if !is_checkout(&repo_path) {
                 continue;
             }
@@ -853,6 +863,11 @@ fn repos_under_segment(root: &Path, segment: &str) -> Vec<RepoPath> {
     repos
 }
 
+/// Whether `entry` is a directory in its own right, not a link to one.
+fn is_real_dir(entry: &std::fs::DirEntry) -> bool {
+    entry.file_type().is_ok_and(|kind| kind.is_dir())
+}
+
 /// Whether some backend opens `dir`: a directory several open is a checkout
 /// all the same, whichever it is.
 fn is_checkout(dir: &Path) -> bool {
@@ -861,8 +876,9 @@ fn is_checkout(dir: &Path) -> bool {
 
 /// VCS repos on disk under `root`, as paths relative to `root`: every repo
 /// at `{registry}/{owner}/{repo}` depth under a registry segment a project
-/// manifest names or a built-in, plus every member path a manifest names,
-/// at whatever depth it sits. Sorted, each repo once.
+/// manifest names or a built-in that is not inside a named member's checkout,
+/// plus every member path a manifest names, at whatever depth it sits.
+/// Sorted, each repo once.
 ///
 /// The walk set is derived from `root` rather than passed in: a caller
 /// holding a narrower set than the manifests name is the shape that hides
@@ -872,7 +888,8 @@ pub fn scan_repos_on_disk(root: &Path) -> Vec<RepoPath> {
     let walked = placements
         .segments
         .iter()
-        .flat_map(|segment| repos_under_segment(root, segment));
+        .flat_map(|segment| repos_under_segment(root, segment))
+        .filter(|repo| !placements.inside_a_member(repo));
     let named = placements
         .members
         .iter()
@@ -886,7 +903,7 @@ pub fn scan_repos_on_disk(root: &Path) -> Vec<RepoPath> {
 }
 
 /// VCS repos at member depth under a top-level directory of `root` that
-/// `scannable_registry_segments` does not cover — the segment-shaped but
+/// no project manifest names as a registry segment — the segment-shaped but
 /// unscanned directories [`scan_repos_on_disk`] walks past entirely, so a
 /// clone sitting there is dangling-reference-silent: not orphan-reported,
 /// its lock and HEAD never compared against anything.
@@ -902,7 +919,10 @@ pub fn scan_repos_on_disk(root: &Path) -> Vec<RepoPath> {
 /// submodule), and those belong to the project, not to this scan. A
 /// dot-prefixed name is excluded the same way — every registry segment this
 /// tree mints is a bare host or `local`, never dot-prefixed, so a dot-dir is
-/// never a candidate worth descending into.
+/// never a candidate worth descending into. A top-level symlink is not a
+/// directory of the weave's own (a build tool's convenience link into its
+/// output tree, say), and a repo inside a named member's checkout belongs to
+/// that member.
 ///
 /// Empty while any project manifest fails to parse: that manifest may name
 /// the segment, so no directory can be called unnamed.
@@ -915,6 +935,7 @@ pub fn scan_unknown_segment_repos(root: &Path) -> Vec<RepoPath> {
         .into_iter()
         .filter(|name| !placements.segments.contains(name))
         .flat_map(|segment| repos_under_segment(root, &segment))
+        .filter(|repo| !placements.inside_a_member(repo))
         .collect()
 }
 
@@ -939,7 +960,7 @@ fn candidate_segments(root: &Path) -> Vec<String> {
     };
     entries
         .flatten()
-        .filter(|entry| entry.path().is_dir())
+        .filter(is_real_dir)
         .filter_map(|entry| entry.file_name().into_string().ok())
         .filter(|name| {
             !name.starts_with('.')

@@ -57,7 +57,7 @@ use crate::state_file::StatePath;
 use crate::symlink::LinkTarget;
 use crate::vcs::Vcs;
 use crate::workspace::{
-    observe_root, project_dir, project_rel_dir, scannable_registry_segments, strip_projects_prefix,
+    manifest_placements, observe_root, project_dir, project_rel_dir, strip_projects_prefix,
     Checkout, RootObservation, WorkspaceContext, WorkspaceSession, PROJECTS_DIR,
 };
 
@@ -1425,7 +1425,8 @@ struct RemovedLink {
 
 /// The weave-root directories a symlink sweep must not descend into: every
 /// registry segment a project manifest under `root` names, plus the built-ins,
-/// plus `projects/` itself. Computed once at each sweep's entry point —
+/// every member checkout a manifest names wherever it sits, and `projects/`
+/// itself. Computed once at each sweep's entry point —
 /// recursing into a candidate skip name would re-read every project manifest
 /// per directory entry.
 ///
@@ -1433,9 +1434,17 @@ struct RemovedLink {
 /// or the project tree only at the top level, and a directory deeper down that
 /// shares the name is ordinary content.
 fn sweep_descent_skip(root: &Path) -> BTreeSet<std::path::PathBuf> {
-    let mut skip: BTreeSet<std::path::PathBuf> = scannable_registry_segments(root)
-        .into_iter()
+    let placements = manifest_placements(root);
+    let mut skip: BTreeSet<std::path::PathBuf> = placements
+        .segments
+        .iter()
         .map(|segment| root.join(segment))
+        .chain(
+            placements
+                .members
+                .iter()
+                .map(|member| root.join(member.as_path())),
+        )
         .collect();
     skip.insert(root.join(PROJECTS_DIR));
     skip

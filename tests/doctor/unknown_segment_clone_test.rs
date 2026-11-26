@@ -344,6 +344,116 @@ fn an_unknown_segment_clone_is_reported_from_inside_a_workweave() {
     );
 }
 
+/// A build tool can leave a top-level link at the weave root into a tree
+/// that reaches repos: Bazel's `bazel-<workspace>` points at its execroot,
+/// which links `projects/` back. A clone reached only through such a link sits
+/// at no path under the weave, so neither it nor the project it loops back to
+/// is an unknown-segment clone.
+#[test]
+fn a_top_level_symlink_into_a_tree_of_repos_is_not_scanned() {
+    let tmp = common::tempdir().unwrap();
+    let ws = bare_weave(&tmp);
+
+    let execroot = tmp.path().join("output_base").join("execroot").join("ws");
+    std::fs::create_dir_all(&execroot).unwrap();
+    repoweave::symlink::create(
+        &ws.join("projects"),
+        &execroot.join("projects"),
+        repoweave::symlink::LinkTarget::Directory,
+    )
+    .unwrap();
+    plant_clone(&tmp, &execroot.join("acme").join("stray"), "linked-stray.git");
+    repoweave::symlink::create(
+        &execroot,
+        &ws.join("bazel-ws"),
+        repoweave::symlink::LinkTarget::Directory,
+    )
+    .unwrap();
+
+    for args in [&[][..], &["--all"][..]] {
+        let findings = doctor_findings(&ws, args);
+        assert!(
+            !findings.iter().any(|(_, p)| p.starts_with("bazel-ws")),
+            "nothing reached through a top-level link is a clone of the weave's \
+             (args={args:?}): {findings:?}"
+        );
+    }
+}
+
+/// A repo nested in a member's checkout — a submodule, say — belongs to that
+/// member, whether the member sits under a segment no registry names or under
+/// a registry segment at a depth the registry walk also reaches.
+#[test]
+fn a_repo_nested_in_a_named_member_is_never_reported_as_a_clone() {
+    let tmp = common::tempdir().unwrap();
+    let ws = bare_weave(&tmp);
+
+    for (member, origin) in [("vendor/other", "other.git"), ("local/acme", "acme.git")] {
+        let dest = common::under(&ws, member);
+        plant_clone(&tmp, &dest, origin);
+        common::git_in(&dest, &["remote", "set-head", "origin", "--auto"]);
+        plant_clone(&tmp, &dest.join("sub"), &format!("sub-{origin}"));
+        common::rwv()
+            .args(["member", "add", "--adopt", member])
+            .current_dir(&ws)
+            .assert()
+            .success();
+    }
+
+    let findings = doctor_findings(&ws, &["--all"]);
+    for nested in ["vendor/other/sub", "local/acme/sub"] {
+        assert!(
+            !findings.iter().any(|(_, p)| p == nested),
+            "{nested} is its member's content, not a clone of its own: {findings:?}"
+        );
+    }
+}
+
+/// A link inside a member's checkout is the member's content even when it has
+/// the shape rwv surfaces with, so the sweep that removes links at names a
+/// project no longer declares does not descend into the checkout.
+#[test]
+fn the_undeclared_link_sweep_leaves_a_link_inside_a_named_member() {
+    let tmp = common::tempdir().unwrap();
+    let ws = bare_weave(&tmp);
+
+    let member = common::under(&ws, "vendor/other");
+    plant_clone(&tmp, &member, "other.git");
+    common::rwv()
+        .args(["member", "add", "--adopt", "vendor/other"])
+        .current_dir(&ws)
+        .assert()
+        .success();
+    common::rwv()
+        .args(["activate", "demo"])
+        .current_dir(&ws)
+        .assert()
+        .success();
+    let link = member.join("notes.md");
+    repoweave::symlink::create(
+        &common::under(Path::new(".."), "../projects/demo/vendor/other/notes.md"),
+        &link,
+        repoweave::symlink::LinkTarget::File,
+    )
+    .unwrap();
+
+    let out = common::rwv()
+        .args(["materialize", "--remove-undeclared-links"])
+        .current_dir(&ws)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && !stdout.contains("notes.md"),
+        "the sweep must not reach into vendor/other: {stdout}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        link.symlink_metadata().is_ok(),
+        "a link in a member's checkout is the member's content, and must survive the sweep"
+    );
+}
+
 /// Plants a clone under `codeberg.org/acme/lib`, declares it in `project`'s
 /// manifest, then replaces that manifest with text that does not parse. The
 /// segment is now named only by a manifest nothing can read.

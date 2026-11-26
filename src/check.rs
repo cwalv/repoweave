@@ -7831,7 +7831,7 @@ pub struct CheckInput {
     /// missing-canonical-clone report them, not dangling-reference.
     pub dangling_links: BTreeSet<RepoPath>,
     /// Git repos found on disk under a top-level directory
-    /// `scannable_registry_segments` does not cover — see
+    /// no manifest's registry segments cover — see
     /// [`crate::workspace::scan_unknown_segment_repos`]. Always
     /// evaluated, unlike `repos_on_disk`'s orphan comparison: which segments
     /// are unknown is already a fact about every project's manifest under

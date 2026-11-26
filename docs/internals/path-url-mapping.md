@@ -97,9 +97,12 @@ walk's shape:
   reported.
 - A top-level directory whose name is not valid UTF-8 is dropped from the
   candidate set without a finding.
-- Directory tests follow symlinks, so a symlink to a directory counts as a
-  top-level directory (and as an owner or repo directory below it); the
-  clone it leads to is reported at the symlink's path.
+- A symlink is not descended through at any level, so a clone reached only
+  through a link (a build tool's `bazel-<workspace>` link into its output
+  tree, say) is not reported; it sits at no path of its own under the weave.
+- A repo inside a checkout a manifest names is that member's content, not a
+  clone of its own, and is not reported. `scan_repos_on_disk` drops it from
+  its registry walk the same way.
 
 **`run_add_new` is not on this list.** Before the creation surface below
 existed, it took the operator's typed path as a *layout assertion* — the one

@@ -239,7 +239,9 @@ built-in registry (`github/`, `gitlab/`, `bitbucket/`, `local/`) nor named by
 any project's `rwv.toml` — so unlike `orphaned-clone`, nothing ever walked
 that directory to find it. Always checked, with or without `--all`: which
 top-level directories count as registry segments is already a fact about
-every project's manifest, not about which ones this invocation loaded.
+every project's manifest, not about which ones this invocation loaded. A
+repo inside a member's checkout belongs to that member and is not reported,
+and neither is anything reached only through a symlink at the weave root.
 
 **What to do:** to register it, move it to the path its origin URL places it
 at under the primary weave root (the canonical path
