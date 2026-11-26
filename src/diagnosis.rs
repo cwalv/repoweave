@@ -1446,9 +1446,11 @@ impl State {
                              create` with no spelling, for the branch it starts at, and `--target`, \
                              for a target that has no record; `rwv switch` and `rwv workweave \
                              create --branch`, for a branch with no record; `rwv branch \
-                             set-mode`, for a `--target` that has no record",
+                             set-mode`, for a `--target` that has no record; `rwv branch \
+                             delete` with no `--target`, for a branch with no record, naming \
+                             the repos that hold it",
                 offers: &[Form::C33, Form::C12Feature, Form::C12Declared],
-                verb_offers: &[],
+                verb_offers: &[("branch delete", Form::NameLandedOn)],
             },
             Self::TargetConflict => &StateRow {
                 axis: Axis::Target,

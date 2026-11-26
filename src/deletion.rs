@@ -353,6 +353,55 @@ fn branch_tip(
     })
 }
 
+/// Whether the repo at `dir` has a branch `name`: local, or a copy on a remote.
+fn holds(vcs: &dyn Vcs, dir: &Path, name: &RawRefName) -> anyhow::Result<bool> {
+    let view = vcs.store_view(dir)?;
+    Ok(view.resolved_tip(name).is_some() || !view.copies_of(name).is_empty())
+}
+
+/// The members a branch the project repo does not have could be held in:
+/// those of `target`'s tip, else those of the project checkout's `rwv.toml`.
+fn weave_manifest(
+    vcs: &dyn Vcs,
+    project_path: &Path,
+    target: &RawRefName,
+    home: Option<&RemoteHandle>,
+) -> anyhow::Result<Option<Manifest>> {
+    if let Some(tip) = branch_tip(vcs, project_path, target, home)? {
+        if let Some(manifest) = manifest_at(vcs, project_path, &tip) {
+            return Ok(Some(manifest));
+        }
+    }
+    Ok(Manifest::from_path(&project_path.join(Manifest::FILE_NAME)).ok())
+}
+
+/// The repos of `project` that hold `branch`, as operands name them: the
+/// project repo where it has the branch, then each member of the project
+/// checkout's `rwv.toml` that has it, local or on a remote.
+pub(crate) fn holders(
+    primary: &Path,
+    project: &crate::manifest::ProjectName,
+    branch: &BranchName,
+) -> anyhow::Result<Vec<RepoOperand>> {
+    let project_vcs = project_vcs();
+    let project_path = project_dir(primary, project);
+    let name = RawRefName::new(branch.as_str());
+    let mut held = Vec::new();
+    if holds(project_vcs.as_ref(), &project_path, &name)? {
+        held.push(RepoOperand::Project(project.clone()));
+    }
+    if let Ok(manifest) = Manifest::from_path(&project_path.join(Manifest::FILE_NAME)) {
+        for (path, entry) in manifest.iter_entries() {
+            let dir = primary.join(path.as_path());
+            let vcs = vcs_for(entry.vcs_type);
+            if vcs.open(&dir).is_ok() && holds(vcs.as_ref(), &dir, &name)? {
+                held.push(RepoOperand::Member(path.clone()));
+            }
+        }
+    }
+    Ok(held)
+}
+
 impl<'a> Rule<'a> {
     /// Judge every refusal: the branch exists, its target has a record that
     /// reads, nothing lands into it, no workspace holds it checked out, the
@@ -428,15 +477,7 @@ impl<'a> Rule<'a> {
         let known = project_vcs
             .store_view(&project_path)
             .map(|view| view.named_branches())?;
-        if !known.iter().any(|b| b.name == request.branch.as_str()) {
-            return Err(State::NameNoSuchBranch
-                .of(&project_label)
-                .project_repo()
-                .subject(&request.branch)
-                .without(&[crate::diagnosis::ChoiceId::C33])
-                .judge(project_vcs.as_ref())
-                .refused());
-        }
+        let project_holds = known.iter().any(|b| b.name == request.branch.as_str());
 
         let mut repos = vec![Repo {
             operand: RepoOperand::Project(request.project.clone()),
@@ -454,26 +495,38 @@ impl<'a> Rule<'a> {
         repos[0].url_remote = url_remote;
 
         let home = repos[0].url_remote.clone();
-        let w_tip = branch_tip(
-            repos[0].vcs.as_ref(),
-            &project_path,
-            &branch_name,
-            home.as_ref(),
-        )?
-        .expect("the branch was listed");
-        let manifest = crate::cherry_pick::branch_tip_manifest(
-            repos[0].vcs.as_ref(),
-            project_rel_path(request.project),
-            &project_path,
-            &w_tip,
-            &request.branch,
-            request.verb,
-        )?;
+        let manifest = match project_holds {
+            true => {
+                let w_tip = branch_tip(
+                    repos[0].vcs.as_ref(),
+                    &project_path,
+                    &branch_name,
+                    home.as_ref(),
+                )?
+                .expect("the branch was listed");
+                crate::cherry_pick::branch_tip_manifest(
+                    repos[0].vcs.as_ref(),
+                    project_rel_path(request.project),
+                    &project_path,
+                    &w_tip,
+                    &request.branch,
+                    request.verb,
+                )?
+            }
+            false => weave_manifest(
+                repos[0].vcs.as_ref(),
+                &project_path,
+                &RawRefName::new(request.target.as_str()),
+                home.as_ref(),
+            )?,
+        };
         if let Some(manifest) = manifest {
             for (path, entry) in manifest.iter_entries() {
                 let dir = request.primary.join(path.as_path());
                 let vcs = vcs_for(entry.vcs_type);
-                if !vcs.open(&dir).is_ok() {
+                if !vcs.open(&dir).is_ok()
+                    || (!project_holds && !holds(vcs.as_ref(), &dir, &branch_name)?)
+                {
                     continue;
                 }
                 let url_remote = crate::url_remote::present(vcs.as_ref(), &dir, &entry.url)?;
@@ -488,6 +541,15 @@ impl<'a> Rule<'a> {
             }
         }
 
+        if !project_holds && repos.len() == 1 {
+            return Err(State::NameNoSuchBranch
+                .of(&project_label)
+                .project_repo()
+                .subject(&request.branch)
+                .without(&[crate::diagnosis::ChoiceId::C33])
+                .judge(repos[0].vcs.as_ref())
+                .refused());
+        }
         let rule = Self {
             request,
             branch_name,

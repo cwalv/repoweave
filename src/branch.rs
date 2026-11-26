@@ -1264,6 +1264,16 @@ pub fn run_delete(
                 .judge(vcs.as_ref())
                 .refused())
         }
+        (None, Lookup::Unrecorded) => {
+            return Err(unrecorded_for_delete(
+                ctx,
+                vcs.as_ref(),
+                &store,
+                &project,
+                &dir,
+                &branch,
+            )?)
+        }
         (None, lookup) => {
             return Err(
                 judge_lookup(vcs.as_ref(), &store, &project, &dir, &branch, lookup)?.refused(),
@@ -1299,6 +1309,52 @@ pub fn run_delete(
         return Err(crate::exit_status::CompletedWithRemainder.into());
     }
     Ok(())
+}
+
+/// `rwv branch delete` of `branch`, which has no record: refused once,
+/// naming the repos that hold it, with `--target` for this run offered
+/// beside writing a record where the project repo holds it.
+fn unrecorded_for_delete(
+    ctx: &WorkspaceContext,
+    vcs: &dyn Vcs,
+    store: &Store<'_>,
+    project: &ProjectName,
+    dir: &Path,
+    branch: &BranchName,
+) -> anyhow::Result<anyhow::Error> {
+    let holders = crate::deletion::holders(ctx.primary_path(), project, branch)?;
+    if holders.is_empty() {
+        return Ok(State::NameNoSuchBranch
+            .of(label(project))
+            .project_repo()
+            .subject(branch)
+            .without(&[crate::diagnosis::ChoiceId::C33])
+            .judge(vcs)
+            .refused());
+    }
+    let in_project = holders
+        .iter()
+        .any(|holder| matches!(holder, crate::manifest::RepoOperand::Project(_)));
+    let named: Vec<String> = holders.iter().map(ToString::to_string).collect();
+    let view = store.view()?;
+    let candidates = target_candidates(vcs, dir, &view, branch)?;
+    let mut judging = State::TargetUnrecorded
+        .of(named.join(", "))
+        .subject(branch)
+        .bind("<W>", branch)
+        .by_verb("branch delete")
+        .listing([format!("held by: {}", named.join(", "))]);
+    judging = match in_project {
+        true => judging.project_repo().checkout(dir),
+        false => judging.only(&[crate::diagnosis::ChoiceId::NameLandedOn]),
+    };
+    if !candidates.is_empty() {
+        judging = judging.listing([format!(
+            "--target candidates, nearest first: {}",
+            candidates.join(", ")
+        )]);
+    }
+    Ok(judging.judge(vcs).refused())
 }
 
 /// The weave branches of a project that exist somewhere: a local or

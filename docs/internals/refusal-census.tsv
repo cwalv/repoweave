@@ -51,7 +51,7 @@ src/branch.rs	(untokened:internal-invariant)	-	1
 src/branch.rs	head-not-on-branch	-	2
 src/branch.rs	invalid-ref-name	-	1
 src/branch.rs	name exists	tests/weave/refusal_repair_test.rs	3
-src/branch.rs	name no-such-branch	-	2
+src/branch.rs	name no-such-branch	-	3
 src/branch.rs	name reserved	-	1
 src/branch.rs	push-branch diverged	tests/sync/push_test.rs	1
 src/branch.rs	target conflict	tests/weave/branch_gate_test.rs	1
@@ -60,7 +60,7 @@ src/branch.rs	target differs	tests/weave/branch_rename_test.rs	1
 src/branch.rs	target gone	-	1
 src/branch.rs	target no target	tests/sync/deletion_rule_test.rs	1
 src/branch.rs	target unreadable	tests/weave/branch_gate_test.rs	1
-src/branch.rs	target unrecorded	tests/weave/branch_gate_test.rs	1
+src/branch.rs	target unrecorded	tests/weave/branch_gate_test.rs	2
 src/check.rs	(untokened:owed)	-	1
 src/check.rs	alignment detached	tests/doctor/benign_staleness_test.rs	2
 src/check.rs	alignment detached with unpushed commits	tests/doctor/benign_staleness_test.rs	2

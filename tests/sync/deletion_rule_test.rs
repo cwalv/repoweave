@@ -584,6 +584,103 @@ fn branch_delete_of_a_declared_branch_needs_the_branch_its_commits_landed_on() {
     );
 }
 
+/// A branch with no record that only a member holds: refused once, naming
+/// that member and no repo where the branch is absent, with `--target` for
+/// this run offered; the run with `--target` judges only that member and
+/// deletes the branch there, after a backup where it had not landed.
+#[test]
+fn a_branch_only_a_member_holds_is_refused_naming_that_member_then_deleted_with_target() {
+    let w = weave(&[LIB, APP]);
+    let lib = w.workspace.join(LIB);
+    common::git_in(&lib, &["branch", "stray", "main"]);
+    let wt = w._tmp.path().join("scratch");
+    common::git_in(
+        &lib,
+        &["worktree", "add", "-q", wt.to_str().unwrap(), "stray"],
+    );
+    let work = commit_in(&wt, "stray.txt");
+    common::git_in(
+        &lib,
+        &["worktree", "remove", "--force", wt.to_str().unwrap()],
+    );
+
+    let out = run(&["branch", "delete", "stray"], &w.workspace);
+
+    ends_in_route(&out, "target");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains(&format!("{LIB}: target unrecorded (stray)")),
+        "{}",
+        describe(&out)
+    );
+    assert!(
+        stderr.contains(&format!("held by: {LIB}")),
+        "{}",
+        describe(&out)
+    );
+    assert!(
+        !stderr.contains(&format!("projects/{PROJECT}:")),
+        "{}",
+        describe(&out)
+    );
+    assert!(!stderr.contains(APP), "{}", describe(&out));
+    assert!(
+        stderr.contains("rwv branch delete stray --target <T>"),
+        "{}",
+        describe(&out)
+    );
+    assert!(!stderr.contains("set-mode"), "{}", describe(&out));
+    assert!(has_branch(&lib, "stray"));
+
+    let out = run(
+        &["branch", "delete", "stray", "--target", "main", "--json"],
+        &w.workspace,
+    );
+    assert_eq!(out.status.code(), Some(3), "{}", describe(&out));
+    let doc = json(&out);
+    assert_eq!(survivor(&doc, LIB)["reason"], "unlanded");
+    assert!(has_branch(&lib, "stray"));
+
+    let out = run(
+        &[
+            "branch",
+            "delete",
+            "stray",
+            "--target",
+            "main",
+            "--discard-unlanded",
+        ],
+        &w.workspace,
+    );
+    assert!(out.status.success(), "{}", describe(&out));
+    assert!(!has_branch(&lib, "stray"));
+    assert_eq!(backups_of(&w.workspace, LIB), vec![work]);
+    assert!(!recorded(&w.workspace, "stray"));
+}
+
+/// A branch no repo holds is refused as absent from the project repo,
+/// with or without `--target`.
+#[test]
+fn a_branch_no_repo_holds_is_refused_as_absent() {
+    let w = weave(&[LIB]);
+
+    for args in [
+        vec!["branch", "delete", "nowhere"],
+        vec!["branch", "delete", "nowhere", "--target", "main"],
+    ] {
+        let out = run(&args, &w.workspace);
+
+        ends_in_route(&out, "name");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(&format!(
+                "projects/{PROJECT}: name no-such-branch (nowhere)"
+            )),
+            "{}",
+            describe(&out)
+        );
+    }
+}
+
 #[test]
 fn branch_delete_refuses_a_branch_checked_out_in_a_workweave() {
     let w = weave(&[LIB]);
