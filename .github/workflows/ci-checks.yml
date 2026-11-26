@@ -94,6 +94,22 @@ jobs:
           TEST_SHARD: ${{ matrix.test-shard }}
         run: ./scripts/ci-local.sh ${TEST_SHARD:+--test-shard="$TEST_SHARD"}
 
+  book:
+    # The book pages.yml publishes, built at every commit with the same
+    # pinned tools, so a tag cannot reach a release whose book does not build
+    # or builds with warnings.
+    name: Book
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install the pinned book tools
+        run: scripts/build-book.sh --install
+      - name: Build the book, failing on any warning
+        run: scripts/build-book.sh
+
   git-floor:
     # The suite against the oldest git rwv runs on (MINIMUM_RELEASE in
     # src/git.rs), built from its release tarball by scripts/git-floor.sh. The
