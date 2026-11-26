@@ -3627,6 +3627,22 @@ fn a_refresh_killed_between_its_writes_then_a_second_move_offers_no_commit() {
     let second = f.move_with("ww/project", |elsewhere| {
         std::fs::write(elsewhere.join("u.txt"), "a2\nm\nm\nm\nb2\n").unwrap();
     });
+    std::fs::write(f.ww_lib.join("new.txt"), "fresh\n").unwrap();
+    common::git_in(&f.ww_lib, &["add", "-N", "new.txt"]);
+    let left = |repo: &Path| {
+        format!(
+            "{}\n{}\nu.txt: {:?}\nnotes.txt: {:?}\nnew.txt: {:?}",
+            common::git_in(
+                repo,
+                &["ls-files", "-s", "--", "u.txt", "notes.txt", "new.txt"]
+            ),
+            common::git_in(repo, &["diff", "--name-only", "--diff-filter=A"]),
+            read(&repo.join("u.txt")),
+            read(&repo.join("notes.txt")),
+            read(&repo.join("new.txt")),
+        )
+    };
+    let interrupted = left(&f.ww_lib);
 
     let out = common::cli::run(&["doctor", "--fix"], &f.ww);
 
@@ -3639,15 +3655,37 @@ fn a_refresh_killed_between_its_writes_then_a_second_move_offers_no_commit() {
     assert!(!common::cli::prose(&stderr).contains("commit"), "{stderr}");
     let out = run_printed(&stderr, "merge-edited-drift", &f.ww);
     let said = common::cli::describe(&out);
+    let abandoned = said
+        .lines()
+        .find(|l| l.contains("can no longer finish"))
+        .unwrap_or_else(|| panic!("the abandonment is not printed:\n{said}"));
+    assert!(
+        abandoned.contains("github/acme/lib") && abandoned.contains("so it is abandoned"),
+        "{abandoned}"
+    );
+    let backup = abandoned
+        .split("kept as backup ")
+        .nth(1)
+        .unwrap_or_else(|| panic!("no backup named: {abandoned}"))
+        .trim()
+        .to_owned();
     assert_eq!(common::git_in(&f.ww_lib, &["rev-parse", "HEAD"]), second);
     assert_eq!(
         common::git_in(&f.ww_lib, &["status", "--porcelain"]),
-        "",
+        "A new.txt",
         "{said}"
     );
+    common::git_in(&f.ww_lib, &["add", "-A"]);
+    common::git_in(&f.ww_lib, &["commit", "-q", "-m", "fresh"]);
     without_the_killed_landing(&f);
     let out = common::cli::run(&["lock"], &f.ww);
     assert!(out.status.success(), "{}", common::cli::describe(&out));
+    let out = common::cli::run(
+        &["backup", "restore", "github/acme/lib", &backup, "--whole"],
+        &f.ww,
+    );
+    assert!(out.status.success(), "{}", common::cli::describe(&out));
+    assert_eq!(left(&f.ww_lib), interrupted);
 }
 
 /// A refresh killed once its files are written, then a second move that

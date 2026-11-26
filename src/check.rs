@@ -9378,6 +9378,7 @@ impl EditedDriftMerge {
 /// The edits standing over a moved branch, carried onto its tip under
 /// `--merge-edited-drift`.
 fn carry_drift(vcs: &dyn crate::vcs::Vcs, repo: &Path) -> Result<EditedDriftMerge, VcsError> {
+    abandon_an_unfinishable_refresh(vcs, repo)?;
     let brought = crate::vcs::bring_now(
         vcs,
         repo,
@@ -9387,6 +9388,57 @@ fn carry_drift(vcs: &dyn crate::vcs::Vcs, repo: &Path) -> Result<EditedDriftMerg
         None,
     )?;
     Ok(carry_outcome(brought.edits, &brought.effect))
+}
+
+/// A keyless refresh cut short in `repo` whose branch has since moved
+/// again can no longer finish; a carry or set-aside, which takes the whole
+/// state along, abandons it first, printing the backup that keeps what it
+/// left. One that can still finish is finished.
+fn abandon_an_unfinishable_refresh(vcs: &dyn crate::vcs::Vcs, repo: &Path) -> Result<(), VcsError> {
+    let checkout = vcs.open(repo)?;
+    let now = checkout.view()?;
+    let refresh = now
+        .interrupted
+        .as_ref()
+        .is_some_and(|i| i.key.is_none() && i.operation == crate::vcs::Operation::BringUp);
+    if !refresh {
+        return Ok(());
+    }
+    let kept = match checkout.recover(&now, crate::vcs::RecoverHow::Resolve) {
+        Ok(crate::vcs::Recovered::Finished { kept, .. }) => {
+            for backup in &kept {
+                eprintln!(
+                    "rwv: {}: a refresh cut short there is finished; what it found changed is \
+                     kept as backup {} (`rwv backup list`)",
+                    repo.display(),
+                    backup.backup().name
+                );
+            }
+            return Ok(());
+        }
+        Ok(_) => return Ok(()),
+        Err(VcsError::Refused { refusal, .. }) if refusal.why == crate::vcs::Why::Moved => {
+            match checkout.recover(&checkout.view()?, crate::vcs::RecoverHow::Abandon)? {
+                crate::vcs::Recovered::Abandoned { kept, .. } => kept,
+                _ => Vec::new(),
+            }
+        }
+        Err(e) => return Err(e),
+    };
+    eprintln!(
+        "rwv: {}: a refresh cut short there can no longer finish, its branch having moved \
+         again, so it is abandoned; the whole state it left is kept as {}",
+        repo.display(),
+        match kept.is_empty() {
+            true => "it stands".to_owned(),
+            false => kept
+                .iter()
+                .map(|w| format!("backup {}", w.backup().name))
+                .collect::<Vec<_>>()
+                .join(", "),
+        }
+    );
+    Ok(())
 }
 
 fn carry_outcome(edits: crate::vcs::EditsOutcome, effect: &crate::vcs::Effect) -> EditedDriftMerge {
@@ -9439,6 +9491,7 @@ fn set_aside_drift(
     moved_from: &CommitId,
     held: &[String],
 ) -> Result<EditedDriftMerge, VcsError> {
+    abandon_an_unfinishable_refresh(vcs, repo)?;
     let brought = crate::vcs::bring_now(
         vcs,
         repo,
