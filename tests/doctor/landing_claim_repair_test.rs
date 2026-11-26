@@ -139,6 +139,7 @@ fn the_advised_doctor_fix_releases_a_claim_whose_owner_is_not_a_workspace() {
     );
 }
 
+#[cfg(unix)]
 fn the_claim_file(primary: &Path) -> PathBuf {
     claim_files(primary)
         .pop()
