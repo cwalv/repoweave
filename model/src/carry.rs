@@ -18,7 +18,7 @@ use std::collections::BTreeSet;
 use crate::content::{
     content, ids, ids_idx, ids_of, initial_edits, merge, unmerged, Commit, Idx, C, P,
 };
-use crate::explore::{Model, Violation};
+use crate::explore::{Model, Renaming, Violation};
 use crate::tables::{self, Operation};
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -276,9 +276,9 @@ pub struct S {
     edits_left: u8,
     seat_left: u8,
     resets_left: u8,
-    /// Each K the store holds, by a fingerprint of what it keeps: its
+    /// Each K the store holds, by what it keeps: its
     /// commits are dated by the tip, so the same state makes the same K.
-    k_written: BTreeSet<u64>,
+    k_written: BTreeSet<Backup>,
     /// C1 wrote a K the store already held.
     k_twice: bool,
 }
@@ -433,6 +433,23 @@ fn keep_snapshot(s: &mut S) {
     let mut o = BTreeSet::new();
     ids_of(&s.f, &s.ix, &mut o);
     s.kept.extend(o);
+}
+
+/// The versions a K holds. One holding a version nothing else holds, not
+/// even an obligation, can never match a later C1's K, whose versions all
+/// stand somewhere.
+fn backup_ids(b: &Backup) -> BTreeSet<u8> {
+    let mut out = BTreeSet::new();
+    ids_of(&b.f, &b.ix, &mut out);
+    if let Some(pl) = &b.plan {
+        for p in 0..P {
+            ids(&pl.tw[p], &mut out);
+            ids(&pl.ti[p], &mut out);
+            ids(&pl.ft[p], &mut out);
+            ids_idx(&pl.it[p], &mut out);
+        }
+    }
+    out
 }
 
 fn present(s: &S) -> BTreeSet<u8> {
@@ -852,7 +869,7 @@ fn step(s: &mut S, cfg: &Cfg) -> String {
                 ix: s.ix.clone(),
                 plan: pr.plan.clone(),
             };
-            let held = !s.k_written.insert(crate::explore::fingerprint(&b));
+            let held = !s.k_written.insert(b.clone());
             let reused = held && !cfg.mutants.k_always_new;
             s.k_twice |= held && !reused;
             s.backups.push(b);
@@ -1667,6 +1684,87 @@ impl CarryModel {
 
 impl Model for CarryModel {
     type State = S;
+
+    fn budget(&self, s: &S) -> crate::explore::Budget {
+        let c = &self.cfg;
+        [
+            c.carries.saturating_sub(s.carries),
+            c.walkaways.saturating_sub(s.walkaways),
+            c.kills.saturating_sub(s.kills),
+            s.edits_left,
+            s.seat_left,
+            s.resets_left,
+            0,
+            0,
+        ]
+    }
+
+    fn set_budget(&self, s: &mut S, b: crate::explore::Budget) {
+        let c = &self.cfg;
+        s.carries = c.carries - b[0];
+        s.walkaways = c.walkaways - b[1];
+        s.kills = c.kills - b[2];
+        s.edits_left = b[3];
+        s.seat_left = b[4];
+        s.resets_left = b[5];
+    }
+
+    fn canonical(&self, s: &mut S) {
+        use crate::content::{rename, rename_idx};
+        fn plan(pl: &mut Plan, r: &mut Renaming) {
+            for p in 0..P {
+                rename(&mut pl.tw[p], r);
+                rename(&mut pl.ti[p], r);
+                rename(&mut pl.ft[p], r);
+                rename_idx(&mut pl.it[p], r);
+            }
+        }
+        fn backup(b: &mut Backup, r: &mut Renaming) {
+            for p in 0..P {
+                rename(&mut b.f[p], r);
+                rename_idx(&mut b.ix[p], r);
+            }
+            if let Some(pl) = b.plan.as_mut() {
+                plan(pl, r);
+            }
+        }
+        let obl = s.obl.clone();
+        s.kept.retain(|t| obl.contains(t));
+        let mut r = Renaming::default();
+        for p in 0..P {
+            rename(&mut s.f[p], &mut r);
+            rename_idx(&mut s.ix[p], &mut r);
+        }
+        for b in s.backups.iter_mut() {
+            backup(b, &mut r);
+        }
+        if let Some(pl) = s.proc.as_mut().and_then(|p| p.plan.as_mut()) {
+            plan(pl, &mut r);
+        }
+        if let Some(c) = s.child.as_mut() {
+            plan(&mut c.plan, &mut r);
+        }
+        let named: BTreeSet<u8> = s.obl.union(&s.kept).copied().collect();
+        let mut written: Vec<(Backup, Backup)> = std::mem::take(&mut s.k_written)
+            .into_iter()
+            .filter(|b| backup_ids(b).iter().all(|i| r.met(*i) || named.contains(i)))
+            .map(|b| {
+                let mut shape = b.clone();
+                backup(&mut shape, &mut Renaming::default());
+                (shape, b)
+            })
+            .collect();
+        written.sort();
+        for (_, mut b) in written {
+            backup(&mut b, &mut r);
+            s.k_written.insert(b);
+        }
+        let mut both: BTreeSet<u8> = s.obl.intersection(&s.kept).copied().collect();
+        r.set(&mut both);
+        r.set(&mut s.obl);
+        r.set(&mut s.kept);
+        s.next_id = r.next();
+    }
 
     fn initial(&self) -> Vec<(S, String)> {
         let cfgs = initial_edits();

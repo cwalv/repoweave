@@ -206,6 +206,11 @@ impl Renaming {
             .collect();
     }
 
+    /// Whether `id` was met.
+    pub fn met(&self, id: u8) -> bool {
+        self.0.contains_key(&id)
+    }
+
     /// The first name no token met has.
     pub fn next(&self) -> u8 {
         self.0.len() as u8
