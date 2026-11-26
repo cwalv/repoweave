@@ -330,6 +330,9 @@ The bounds each explorer reaches there:
 | `carry` | each starting pair; edits 1 and kills 2; or seat 1, resets 1 and kills 1; or edits 1, concurrent and kills 1; created and deleted paths at kills 1 to 2 | 141M states over 49 pairs, 5.7 GB at `--jobs 4` |
 | `bracket` | bring-up, advance, switch, detach, commit: 15 edits, 15 moves, 15 kills, concurrent; set-aside: edits 1, moves 1, kills 3, a rerun, concurrent | set-aside 15.7M states, 3.9 GB |
 | `restore` | each target at edits 1, moves 1, kills 1; working, next-commit, merge and whole at edits 2, moves 1, kills 2, concurrent | |
+| `integrate` | replay over 2 repos at kills 2, hand 1, moves 1; copy and merge over 2 repos at kills 3, hand 2, moves 1; replay over 1 repo at kills 4, hand 3, moves 2; replay and copy concurrent at kills 2, hand 2, moves 1 | copy 12.0M states, 673 MB |
+| `checkouts` | create and remove at edits 3, commits 2, kills 4, concurrent | |
+| `recovers` | 4 calls | |
 | `linked` | every plan and leftover marker at 15 edits, 15 kills, concurrent | 293K states, 46 MB |
 | `seats` | 8 operator moves | 16.3M states, 1.0 GB |
 
@@ -337,6 +340,10 @@ Fifteen is the most a budget count holds; where an explorer reaches it,
 its reduced space has stopped growing with the budget, so the bound covers
 any number of those actions. The next step past each other bound leaves the
 cap: set-aside at edits 2, moves 1, kills 3 takes 27.9M states and 6.4 GB.
+Replay over 2 repos exhausts at kills 3, hand 2, moves 1 inside the cap
+(122.8M states, 5.4 GB, 17 minutes) and at kills 2, hand 2, moves 1 (28.7M
+states, 1.4 GB); both are left out of the release set for the stage's time
+budget and run on their own.
 
 ## What it does not model
 
@@ -353,8 +360,8 @@ cap: set-aside at edits 2, moves 1, kills 3 takes 27.9M states and 6.4 GB.
 - An integration's contents are one conflicting path; picks are at most
   two per repo, and a merge is one. A merge's or copy's empty pick, a
   rename, a VCS step that fails without a kill (a hook, a refused
-  fast-forward), and an operator's own commit made during a stop are not
-  modeled.
+  fast-forward), and an operator's commit on a member's branch during a
+  stop are not modeled; one on the project's branch is.
 - A kill of git's process group after git moved a replay's `--exec` line
   to its done list and before the line's append leaves that pick's pair
   unrecorded, since a continue does not run the line again: the record
@@ -362,24 +369,11 @@ cap: set-aside at edits 2, moves 1, kills 3 takes 27.9M states and 6.4 GB.
   refuses, naming `--take-as-finished` and `rwv abort`. It is explored and
   safe (nothing is lost or misrecorded); it costs only the operator's
   choice.
-- The integrate explorer's release bounds and what raising them costs:
-  two repos at two kills is about 13 million states for a replay with
-  one hand command and one move; each further kill multiplies
-  the space by roughly ten, which passes the 8 GB cap, so three kills are
-  explored on one repo only. Two repos at two kills with two hand
-  commands hit the 60-million-state bound at 6.9 GB in 410 seconds, with
-  no violation among the states it reached; it is not exhausted. Two
-  reductions would bring it under the cap and are not built: the two
-  repos are symmetric while neither has been journaled (sorting their
-  states before fingerprinting merges each pair of mirror states), and a
-  replay's two picks differ only by their conflict bit, so canonicalizing
-  the masks of picks not yet applied merges more. Operator retyping while rwv runs
-  (`--concurrent`) is explored at one kill: on two repos it exhausts at
-  31 million states and 2.5 GB in about 200 seconds, so the release set runs
-  it on one repo.
 - For `CreateCheckout`: the registration and the directory are written in
   one step, so a kill between git's own registration write and its `mkdir`
   is not reached; a branch the new checkout is born on, and another
   checkout taking it, are not modeled. For `RemoveCheckout`: the index
   (an edit is a file), and a checkout on a branch, whose commits the branch
   keeps reachable, so only a detached HEAD's commits are at stake.
+- `checkouts` and `recovers` declare no reductions: `checkouts` keeps typed
+  versions and commits in one set, so renaming one would rename the other.

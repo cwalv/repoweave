@@ -14,9 +14,9 @@
 //! folds those pairs into a rewrite map, `complete` only where every commit
 //! of the result is accounted for.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
-use crate::explore::{fingerprint, Model, Violation};
+use crate::explore::{fingerprint, Budget, Model, RecoveryCache, Renaming, Violation};
 use crate::tables::{self, Operation};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -1536,7 +1536,7 @@ fn operator(cfg: &Cfg, s: &S) -> Vec<(S, String)> {
             ));
         }
         if running {
-            if cfg.concurrent && matches!(r.work, Work::Resolved(_)) && s.next_id < 12 {
+            if cfg.concurrent && matches!(r.work, Work::Resolved(_)) {
                 let mut t = s.clone();
                 t.repos[ri].work = Work::Resolved(t.next_id);
                 t.obl.insert(t.next_id);
@@ -1658,14 +1658,14 @@ enum Policy {
 
 pub struct IntegrateModel {
     cfg: Cfg,
-    recovers: std::cell::RefCell<HashMap<(u64, bool), usize>>,
+    recovers: RecoveryCache,
 }
 
 impl IntegrateModel {
     pub fn new(cfg: Cfg) -> Self {
         Self {
             cfg,
-            recovers: Default::default(),
+            recovers: RecoveryCache::default(),
         }
     }
 
@@ -1683,7 +1683,7 @@ impl IntegrateModel {
                 return Ok(self.remember(&path, aborting, n));
             }
             let key = fingerprint(&s);
-            let known = self.recovers.borrow().get(&(key, aborting)).copied();
+            let known = self.recovers.get(key ^ u64::from(aborting));
             if let Some(rest) = known {
                 return Ok(self.remember(&path, aborting, n + rest));
             }
@@ -1772,9 +1772,8 @@ impl IntegrateModel {
     }
 
     fn remember(&self, path: &[u64], aborting: bool, total: usize) -> usize {
-        let mut known = self.recovers.borrow_mut();
         for (i, key) in path.iter().enumerate() {
-            known.insert((*key, aborting), total - i);
+            self.recovers.put(*key ^ u64::from(aborting), total - i);
         }
         total
     }
@@ -1831,6 +1830,65 @@ impl IntegrateModel {
 
 impl Model for IntegrateModel {
     type State = S;
+
+    fn budget(&self, s: &S) -> Budget {
+        [
+            self.cfg.kills.saturating_sub(s.kills),
+            s.hand_left,
+            s.moves_left,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ]
+    }
+
+    fn set_budget(&self, s: &mut S, b: Budget) {
+        s.kills = self.cfg.kills - b[0];
+        s.hand_left = b[1];
+        s.moves_left = b[2];
+    }
+
+    fn canonical(&self, s: &mut S) {
+        fn tip(t: &mut Tip, r: &mut Renaming) {
+            for p in t.picks.iter_mut() {
+                if let Pick::Img(_, Res::Typed(x)) = p {
+                    r.name(x);
+                }
+            }
+        }
+        let obl = s.obl.clone();
+        s.kept.retain(|t| obl.contains(t));
+        let mut r = Renaming::default();
+        for repo in s.repos.iter_mut() {
+            tip(&mut repo.branch, &mut r);
+            if let Some(h) = repo.head.as_mut() {
+                tip(h, &mut r);
+            }
+            if let Work::Resolved(x) = &mut repo.work {
+                r.name(x);
+            }
+            if let Rec::Done { tip: t, .. } = &mut repo.rec {
+                tip(t, &mut r);
+            }
+            tip(&mut repo.aligned, &mut r);
+            if let Some(m) = repo.align_marker.as_mut() {
+                tip(&mut m.to, &mut r);
+            }
+        }
+        for l in s.lock.iter_mut() {
+            tip(l, &mut r);
+        }
+        for x in s.proj_typed.iter_mut() {
+            r.name(x);
+        }
+        let mut both: BTreeSet<u8> = s.obl.intersection(&s.kept).copied().collect();
+        r.set(&mut both);
+        r.set(&mut s.obl);
+        r.set(&mut s.kept);
+        s.next_id = r.next();
+    }
 
     fn initial(&self) -> Vec<(S, String)> {
         let cfg = &self.cfg;
