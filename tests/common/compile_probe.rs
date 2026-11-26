@@ -101,9 +101,17 @@ impl std::fmt::Display for CrateIdentity {
 pub(crate) fn extract_crate_identity(
     bytes: &[u8],
 ) -> Result<CrateIdentity, Option<Vec<CrateIdentity>>> {
-    // Prefix `Cs`, then 1..=11 base62 chars, then `_9repoweave`.
+    extract_identity_of("repoweave", bytes)
+}
+
+/// [`extract_crate_identity`] for the crate called `name`.
+pub(crate) fn extract_identity_of(
+    name: &str,
+    bytes: &[u8],
+) -> Result<CrateIdentity, Option<Vec<CrateIdentity>>> {
     const PREFIX: &[u8] = b"Cs";
-    const SUFFIX: &[u8] = b"_9repoweave";
+    let suffix = format!("_{}{name}", name.len());
+    let suffix = suffix.as_bytes();
     const MIN_ID: usize = 1;
     const MAX_ID: usize = 11;
 
@@ -113,7 +121,7 @@ pub(crate) fn extract_crate_identity(
 
     let mut found: std::collections::BTreeSet<Vec<u8>> = std::collections::BTreeSet::new();
     let mut i = 0;
-    while i + PREFIX.len() + MIN_ID + SUFFIX.len() <= bytes.len() {
+    while i + PREFIX.len() + MIN_ID + suffix.len() <= bytes.len() {
         if &bytes[i..i + PREFIX.len()] != PREFIX {
             i += 1;
             continue;
@@ -127,10 +135,10 @@ pub(crate) fn extract_crate_identity(
         }
         let id_len = id_end - id_start;
         if id_len >= MIN_ID
-            && id_end + SUFFIX.len() <= bytes.len()
-            && &bytes[id_end..id_end + SUFFIX.len()] == SUFFIX
+            && id_end + suffix.len() <= bytes.len()
+            && &bytes[id_end..id_end + suffix.len()] == suffix
         {
-            let end = id_end + SUFFIX.len();
+            let end = id_end + suffix.len();
             found.insert(bytes[i..end].to_vec());
             i = end;
         } else {
@@ -413,8 +421,9 @@ pub fn compile(snippet: &str) -> (bool, String) {
 /// depends on — also in scope, for a probe whose subject is a trait one of
 /// them defines.
 ///
-/// A dependency is the one `lib<name>-*.rlib` in the deps directory; more
-/// than one is refused rather than guessed between, since a probe compiled
+/// A dependency is the `lib<name>-*.rlib` in the deps directory the library
+/// was built against; a stale one beside it is ignored, and two that both
+/// load are refused rather than guessed between, since a probe compiled
 /// against a different build of the crate than the library's sees a
 /// different trait.
 pub fn compile_with(snippet: &str, dependencies: &[&str]) -> (bool, String) {
@@ -450,10 +459,10 @@ pub fn compile_with(snippet: &str, dependencies: &[&str]) -> (bool, String) {
     )
 }
 
-fn dependency_rlib(name: &str) -> PathBuf {
+pub(crate) fn dependency_candidates(name: &str) -> Vec<PathBuf> {
     let deps = deps_dir();
     let prefix = format!("lib{name}-");
-    let found: Vec<PathBuf> = std::fs::read_dir(&deps)
+    std::fs::read_dir(&deps)
         .expect("read the deps directory")
         .flatten()
         .map(|entry| entry.path())
@@ -462,14 +471,35 @@ fn dependency_rlib(name: &str) -> PathBuf {
                 .and_then(|n| n.to_str())
                 .is_some_and(|n| n.starts_with(&prefix) && n.ends_with(".rlib"))
         })
-        .collect();
-    match found.as_slice() {
-        [one] => one.clone(),
-        _ => panic!(
-            "expected exactly one {prefix}*.rlib in {}, found {found:?}",
-            deps.display()
-        ),
+        .collect()
+}
+
+/// The candidate carrying the crate identity the library was built against:
+/// a dependency left stale by a version change sits beside the current one in
+/// a long-lived target directory, and the library's own rlib holds the
+/// identity of the one it linked.
+pub(crate) fn dependency_rlib_among(name: &str, candidates: Vec<PathBuf>) -> PathBuf {
+    let library = repoweave_rlib();
+    let bytes =
+        std::fs::read(&library).unwrap_or_else(|e| panic!("read {}: {e}", library.display()));
+    let wanted = extract_identity_of(name, &bytes).unwrap_or_else(|found| {
+        panic!(
+            "{} holds no single `Cs...{name}` identity to key the dependency on: {found:?}",
+            library.display()
+        )
+    });
+    match select_rlib(candidates, &wanted, |path| {
+        std::fs::read(path)
+            .ok()
+            .and_then(|bytes| extract_identity_of(name, &bytes).ok())
+    }) {
+        Ok(selection) => selection.path,
+        Err(why) => panic!("no lib{name}-*.rlib is the one the library was built against: {why:?}"),
     }
+}
+
+fn dependency_rlib(name: &str) -> PathBuf {
+    dependency_rlib_among(name, dependency_candidates(name))
 }
 
 /// Assert `snippet` fails to compile with exactly `code`, and say what it

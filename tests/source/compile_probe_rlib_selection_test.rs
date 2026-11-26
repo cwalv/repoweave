@@ -272,3 +272,35 @@ fn extract_rejects_a_truncated_marker_with_no_suffix() {
         other => panic!("expected Err(None) — no repoweave marker, got {other:?}"),
     }
 }
+
+#[test]
+fn a_stale_dependency_rlib_beside_the_current_one_is_not_chosen() {
+    let current = common::compile_probe::dependency_candidates("schemars");
+    assert_eq!(current.len(), 1, "{current:?}");
+    let tmp = common::tempdir().unwrap();
+    let src = tmp.path().join("stale.rs");
+    std::fs::write(&src, "pub fn stale() {}\n").unwrap();
+    let built = std::process::Command::new("rustc")
+        .args([
+            "--edition=2021",
+            "--crate-type=lib",
+            "--crate-name=schemars",
+        ])
+        .args(["-C", "metadata=stale", "-C", "extra-filename=-stale"])
+        .arg("--out-dir")
+        .arg(tmp.path())
+        .arg(&src)
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{built:?}");
+    let stale = tmp.path().join("libschemars-stale.rlib");
+    let mut candidates = vec![current[0].clone(), stale.clone()];
+    for order in 0..2 {
+        assert_eq!(
+            common::compile_probe::dependency_rlib_among("schemars", candidates.clone()),
+            current[0],
+            "candidate order {order}"
+        );
+        candidates.reverse();
+    }
+}
