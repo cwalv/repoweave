@@ -1755,8 +1755,8 @@ fn members() -> Vec<MemberOutput> {
 
 fn cherry_pick_corpus() -> Vec<(&'static str, Value)> {
     use repoweave::cherry_pick::{
-        CarriedOutput, CherryPickJsonOutput, CopiedOutput, ExceptedOutput, MemberPickOutput,
-        NotPortedOutput, CHERRY_PICK_JSON_SCHEMA_URL,
+        BaseNotHeldOutput, CarriedOutput, CherryPickJsonOutput, CopiedOutput, ExceptedOutput,
+        MemberPickOutput, NotPortedOutput, CHERRY_PICK_JSON_SCHEMA_URL,
     };
     let id = |fill: char| fill.to_string().repeat(40);
     vec![
@@ -1789,6 +1789,11 @@ fn cherry_pick_corpus() -> Vec<(&'static str, Value)> {
                     parent: Some("main".to_owned()),
                     rev: Some("next".to_owned()),
                     here: Some("stable".to_owned()),
+                }],
+                base_not_held: vec![BaseNotHeldOutput {
+                    path: REPO.to_owned(),
+                    pin: id('4'),
+                    commits: vec![id('5')],
                 }],
                 commit: Some(id('3')),
                 complete: true,

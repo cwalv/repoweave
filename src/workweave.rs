@@ -5698,7 +5698,7 @@ mod tests {
     #[test]
     fn removal_names_a_foreign_read_only_directory_and_grants_an_owned_one() {
         use std::os::unix::fs::PermissionsExt;
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = crate::tempdir().unwrap();
         let locked = tmp.path().join("cache");
         std::fs::create_dir_all(locked.join("inner")).unwrap();
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();

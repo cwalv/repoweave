@@ -1767,11 +1767,11 @@ fn the_repair_walk_reports_a_dead_arm_and_a_report_only_binding() {
     // A repair arm added in the pre-collection pass with no binding: the
     // shape this instrument exists for. Seeded by injecting an announcement
     // into `apply_workspace_repairs`' source text.
-    let anchor = "    for project in &world.input.projects {\n        let project_repo = project_dir(&world.workspace_dir, &project.name);";
+    let anchor = "    for project in driver_projects {\n        let project_repo = project_dir(&world.workspace_dir, &project.name);";
     let seeded = CHECK_RS.replacen(
         anchor,
         "    println!(\"[fixed] core: refreshed the stale lock\");\n\
-         \x20   for project in &world.input.projects {\n        let project_repo = project_dir(&world.workspace_dir, &project.name);",
+         \x20   for project in driver_projects {\n        let project_repo = project_dir(&world.workspace_dir, &project.name);",
         1,
     );
     assert_ne!(seeded, CHECK_RS, "the seeded edit matched nothing");

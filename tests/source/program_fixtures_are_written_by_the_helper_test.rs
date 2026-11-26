@@ -59,6 +59,11 @@ const NOT_A_PROGRAM: &[(&str, &str, &str)] = &[
         "makes a directory unwritable",
     ),
     (
+        "tests/sync/sync_to_test.rs",
+        "set_permissions(&dir, std::fs::Permissions::from_mode(0o555))",
+        "makes a directory read-only, as Go's module cache is",
+    ),
+    (
         "tests/sync/land_drift_test.rs",
         "set_permissions(&sub, std::fs::Permissions::from_mode(0o755))",
         "restores a directory's mode so the temp directory can be removed",

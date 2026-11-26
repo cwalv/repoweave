@@ -816,10 +816,10 @@ impl ManifestPlacements {
     /// Whether `repo` sits inside a named member's checkout, which makes it
     /// that member's content rather than a clone of its own.
     fn inside_a_member(&self, repo: &RepoPath) -> bool {
-        let repo = repo.as_path();
+        let repo: Vec<&str> = repo.as_str().split('/').collect();
         self.members.iter().any(|member| {
-            let member = member.as_path();
-            repo != member && repo.starts_with(&member)
+            let member: Vec<&str> = member.as_str().split('/').collect();
+            member.len() < repo.len() && repo[..member.len()] == member[..]
         })
     }
 }
