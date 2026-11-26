@@ -9218,13 +9218,77 @@ impl AbortTally {
 /// invoked in. A tip the op did not write that holds commits its savepoint
 /// does not reach is kept as a backup first, and named. `leave_target` ends
 /// a landing whose target moved since by restoring its source alone.
-pub fn run_abort(ctx: &WorkspaceContext, leave_target: bool) -> anyhow::Result<()> {
+pub fn run_abort(
+    ctx: &WorkspaceContext,
+    leave_target: bool,
+    output: crate::parallel::OutputMode,
+) -> anyhow::Result<()> {
     let mut retaken = None;
-    let aborted = abort_op(ctx, leave_target, &mut retaken);
+    let aborted = {
+        let _prose = output.is_json().then(crate::stdout::Diverted::begin);
+        abort_op(ctx, leave_target, &mut retaken)
+    };
     if let (Err(_), Some(retaken)) = (&aborted, retaken) {
         retaken.put_back();
     }
-    aborted
+    emit_abort_envelope(output, aborted?)
+}
+
+/// How an abort ended the operation.
+#[derive(Debug, Clone, Copy, Serialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum AbortHow {
+    /// Every repo put back at its savepoint.
+    Restored,
+    /// A landing's source restored, its target left as it stands.
+    LeftTarget,
+    /// The unreadable record removed, nothing moved back.
+    DiscardedUnreadableRecord,
+}
+
+/// The operation an abort ended.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct AbortedOperation {
+    pub id: String,
+    pub verb: OpVerb,
+    pub project: String,
+    /// The workspace that holds the operation's record.
+    pub workspace: crate::path_spelling::WirePath,
+}
+
+/// The envelope `rwv abort --json` prints.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct AbortJsonOutput {
+    #[serde(rename = "$schema")]
+    pub schema_url: String,
+    pub how: AbortHow,
+    /// Absent where the operation's record could not be read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub operation: Option<AbortedOperation>,
+}
+
+pub const ABORT_SCHEMA_URL: &str = crate::schema_url::schema_url!("abort");
+
+struct Aborted {
+    how: AbortHow,
+    operation: Option<AbortedOperation>,
+}
+
+fn emit_abort_envelope(
+    output: crate::parallel::OutputMode,
+    aborted: Aborted,
+) -> anyhow::Result<()> {
+    if output.is_json() {
+        outln!(
+            "{}",
+            serde_json::to_string_pretty(&AbortJsonOutput {
+                schema_url: ABORT_SCHEMA_URL.to_owned(),
+                how: aborted.how,
+                operation: aborted.operation,
+            })?
+        );
+    }
+    Ok(())
 }
 
 /// Execute `rwv abort --discard-unreadable-record`: end the operation whose
@@ -9232,7 +9296,18 @@ pub fn run_abort(ctx: &WorkspaceContext, leave_target: bool) -> anyhow::Result<(
 /// rwv cannot read. Nothing it moved is put back, since only the record says
 /// which tips are its own. The record goes last, so a run stopped part way
 /// is run again.
-pub fn run_discard_unreadable_record(ctx: &WorkspaceContext) -> anyhow::Result<()> {
+pub fn run_discard_unreadable_record(
+    ctx: &WorkspaceContext,
+    output: crate::parallel::OutputMode,
+) -> anyhow::Result<()> {
+    let discarded = {
+        let _prose = output.is_json().then(crate::stdout::Diverted::begin);
+        discard_unreadable_record(ctx)
+    };
+    emit_abort_envelope(output, discarded?)
+}
+
+fn discard_unreadable_record(ctx: &WorkspaceContext) -> anyhow::Result<Aborted> {
     let here = ctx.active_root();
     let owner = if OwnerRecord::path_in(here.as_path()).exists() {
         here.clone()
@@ -9247,7 +9322,10 @@ pub fn run_discard_unreadable_record(ctx: &WorkspaceContext) -> anyhow::Result<(
                     "removed the unreadable lease at {}",
                     op_state::LeaseRecord::path_in(here.as_path())
                 );
-                return Ok(());
+                return Ok(Aborted {
+                    how: AbortHow::DiscardedUnreadableRecord,
+                    operation: None,
+                });
             }
             Err(e) => return Err(e),
         }
@@ -9386,7 +9464,15 @@ pub fn run_discard_unreadable_record(ctx: &WorkspaceContext) -> anyhow::Result<(
             left.join("\n")
         );
     }
-    Ok(())
+    Ok(Aborted {
+        how: AbortHow::DiscardedUnreadableRecord,
+        operation: header.map(|header| AbortedOperation {
+            id: header.id.to_string(),
+            verb: header.verb,
+            project: header.project.to_string(),
+            workspace: crate::path_spelling::WirePath::of(owner.as_path()),
+        }),
+    })
 }
 
 /// The project an abort enumerates. Where the working `rwv.toml` does not
@@ -9493,7 +9579,7 @@ fn abort_op(
     ctx: &WorkspaceContext,
     leave_target: bool,
     retaken: &mut Option<Retaken>,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Aborted> {
     let found = match op_state::resolve_to_owner(ctx.active_root().as_path())? {
         Some(resolved) => Some((resolved.record, resolved.owner_workspace)),
         None => released_landing_to_abort(ctx)?,
@@ -9520,6 +9606,15 @@ fn abort_op(
         .flatten()
         .filter(|other| other != workspace);
     let op_id = header.id.clone();
+    let aborted = |how| Aborted {
+        how,
+        operation: Some(AbortedOperation {
+            id: op_id.to_string(),
+            verb: header.verb,
+            project: header.project.to_string(),
+            workspace: crate::path_spelling::WirePath::of(owner_workspace.as_path()),
+        }),
+    };
     let moved_in_target: Vec<RepoKey> = record
         .take_in
         .as_ref()
@@ -9749,6 +9844,7 @@ fn abort_op(
                     );
                 }
                 abort_leaving_target(record, &owner_workspace, standing, &stores, plan)
+                    .map(|()| aborted(AbortHow::LeftTarget))
             }
             Some(_) => crate::refuse!(
                 RefusalKind::InapplicableFlag,
@@ -9861,7 +9957,7 @@ fn abort_op(
         return Err(crate::untokened!(Tally, "abort completed with failures"));
     }
     outln!("rwv abort: done: everything the operation moved is back as it was");
-    Ok(())
+    Ok(aborted(AbortHow::Restored))
 }
 
 /// Drop, in each repo of the op's project in `workspace`, every `rebased`
@@ -11562,7 +11658,7 @@ fn refuse_abort(
     plan: AbortPlan,
     project: &ProjectName,
     target_label: &str,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Aborted> {
     let backends = record
         .map(|record| record.backends.clone())
         .unwrap_or_default();

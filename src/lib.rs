@@ -170,6 +170,7 @@ pub mod manifest_commit;
 pub mod manifest_conflict;
 pub mod member_branch;
 pub mod member_pin;
+pub mod member_place;
 pub mod member_selection;
 pub mod member_settings;
 pub mod member_url;

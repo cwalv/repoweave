@@ -3201,6 +3201,7 @@ const SWEPT: &[(&str, &[&[&str]])] = &[
         &[&["member", "set-branch", LIB, "main"]],
     ),
     ("member set-url", &[&["member", "set-url", LIB, "<other>"]]),
+    ("member place", &[&["member", "place", LIB]]),
     (
         "member set-recurse-submodules",
         &[&["member", "set-recurse-submodules", LIB, "true"]],
@@ -3339,6 +3340,21 @@ fn reverse_taken(checkout: &Path, moved: &str, witness: &str) -> Option<String> 
 /// branch, or commits, settles the drift first or refuses with nothing
 /// changed. The population is the command tree itself, so a new verb fails
 /// here until it is given its runs above.
+/// Where `rwv member place` put a checkout it moved off `checkout`, read from
+/// the line it prints; `None` where the checkout still stands.
+fn placed_at(weave: &Path, checkout: &Path, out: &std::process::Output) -> Option<PathBuf> {
+    if checkout.exists() {
+        return None;
+    }
+    let said = String::from_utf8_lossy(&out.stderr);
+    let to = said
+        .lines()
+        .find_map(|line| line.strip_prefix("rwv member place: "))?
+        .split_once(" -> ")?
+        .1;
+    Some(weave.join(to))
+}
+
 fn sweep(swept: Swept) {
     let leaves = leaf_verbs();
     assert!(leaves.contains(&"branch rename".to_owned()), "{leaves:?}");
@@ -3386,6 +3402,7 @@ fn sweep(swept: Swept) {
                 .output()
                 .unwrap();
 
+            let checkout = placed_at(&f.ww, &checkout, &out).unwrap_or(checkout);
             if let Some(why) = reverse_taken(&checkout, &moved, witness) {
                 taken.push(format!("{args:?}: {why}\n{}", common::cli::describe(&out)));
             }

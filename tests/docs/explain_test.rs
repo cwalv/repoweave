@@ -73,42 +73,58 @@ fn a_reader_that_closes_stdout_after_one_line_ends_explain_quietly() {
 
 #[test]
 fn explain_status_includes_purpose_and_schema() {
-    rwv().args(["explain", "status"]).assert().success().stdout(
-        predicate::str::contains("# rwv status")
-            .and(predicate::str::contains("## Purpose"))
-            .and(predicate::str::contains("RepoStatus"))
-            .and(predicate::str::contains("```json")),
-    );
+    rwv()
+        .args(["explain", "--schema", "status"])
+        .assert()
+        .success()
+        .stdout(
+            predicate::str::contains("# rwv status")
+                .and(predicate::str::contains("## Purpose"))
+                .and(predicate::str::contains("RepoStatus"))
+                .and(predicate::str::contains("```json")),
+        );
 }
 
 #[test]
 fn explain_doctor_includes_purpose_and_schema() {
-    rwv().args(["explain", "doctor"]).assert().success().stdout(
-        predicate::str::contains("# rwv doctor")
-            .and(predicate::str::contains("## Purpose"))
-            .and(predicate::str::contains("ViolationOutput"))
-            .and(predicate::str::contains("```json")),
-    );
+    rwv()
+        .args(["explain", "--schema", "doctor"])
+        .assert()
+        .success()
+        .stdout(
+            predicate::str::contains("# rwv doctor")
+                .and(predicate::str::contains("## Purpose"))
+                .and(predicate::str::contains("ViolationOutput"))
+                .and(predicate::str::contains("```json")),
+        );
 }
 
 #[test]
 fn explain_sync_includes_purpose_and_schema() {
-    rwv().args(["explain", "sync"]).assert().success().stdout(
-        predicate::str::contains("# rwv sync")
-            .and(predicate::str::contains("## Purpose"))
-            .and(predicate::str::contains("SyncJsonOutput"))
-            .and(predicate::str::contains("```json")),
-    );
+    rwv()
+        .args(["explain", "--schema", "sync"])
+        .assert()
+        .success()
+        .stdout(
+            predicate::str::contains("# rwv sync")
+                .and(predicate::str::contains("## Purpose"))
+                .and(predicate::str::contains("SyncJsonOutput"))
+                .and(predicate::str::contains("```json")),
+        );
 }
 
 #[test]
 fn explain_push_includes_purpose_and_schema() {
-    rwv().args(["explain", "push"]).assert().success().stdout(
-        predicate::str::contains("# rwv push")
-            .and(predicate::str::contains("## Purpose"))
-            .and(predicate::str::contains("PushJsonOutput"))
-            .and(predicate::str::contains("```json")),
-    );
+    rwv()
+        .args(["explain", "--schema", "push"])
+        .assert()
+        .success()
+        .stdout(
+            predicate::str::contains("# rwv push")
+                .and(predicate::str::contains("## Purpose"))
+                .and(predicate::str::contains("PushJsonOutput"))
+                .and(predicate::str::contains("```json")),
+        );
 }
 
 /// Checking out the locked SHA detaches HEAD, and push then refuses
@@ -118,11 +134,15 @@ fn explain_push_includes_purpose_and_schema() {
 /// locked SHA in each repo".
 #[test]
 fn explain_push_pin_remedy_has_no_dead_checkout_advice() {
-    rwv().args(["explain", "push"]).assert().success().stdout(
-        predicate::str::contains("check out the locked SHA")
-            .not()
-            .and(predicate::str::contains("git reset --keep <lock commit>")),
-    );
+    rwv()
+        .args(["explain", "--schema", "push"])
+        .assert()
+        .success()
+        .stdout(
+            predicate::str::contains("check out the locked SHA")
+                .not()
+                .and(predicate::str::contains("git reset --keep <lock commit>")),
+        );
 }
 
 /// A `--new` member's worktree, skipped in a workweave because the canonical
@@ -166,36 +186,48 @@ fn explain_markdown_only_verbs_have_no_schema_block() {
 #[test]
 fn explain_fetch_includes_purpose_and_schema() {
     // fetch is --json-capable; its bundle now embeds a schema block.
-    rwv().args(["explain", "fetch"]).assert().success().stdout(
-        predicate::str::contains("# rwv fetch")
-            .and(predicate::str::contains("## Purpose"))
-            .and(predicate::str::contains("FetchJsonOutput"))
-            .and(predicate::str::contains("```json")),
-    );
+    rwv()
+        .args(["explain", "--schema", "fetch"])
+        .assert()
+        .success()
+        .stdout(
+            predicate::str::contains("# rwv fetch")
+                .and(predicate::str::contains("## Purpose"))
+                .and(predicate::str::contains("FetchJsonOutput"))
+                .and(predicate::str::contains("```json")),
+        );
 }
 
 #[test]
 fn explain_clone_and_pull_include_purpose_and_schema() {
     for (verb, wire_type) in [("clone", "CloneJsonOutput"), ("pull", "PullJsonOutput")] {
-        rwv().args(["explain", verb]).assert().success().stdout(
-            predicate::str::contains(format!("# rwv {verb}"))
-                .and(predicate::str::contains("## Purpose"))
-                .and(predicate::str::contains(wire_type))
-                .and(predicate::str::contains("```json")),
-        );
+        rwv()
+            .args(["explain", "--schema", verb])
+            .assert()
+            .success()
+            .stdout(
+                predicate::str::contains(format!("# rwv {verb}"))
+                    .and(predicate::str::contains("## Purpose"))
+                    .and(predicate::str::contains(wire_type))
+                    .and(predicate::str::contains("```json")),
+            );
     }
 }
 
 #[test]
 fn explain_update_includes_schema_block() {
     // update is --json-capable; its bundle now embeds a JSON Schema block.
-    rwv().args(["explain", "update"]).assert().success().stdout(
-        predicate::str::contains("# rwv update")
-            .and(predicate::str::contains("## Output"))
-            .and(predicate::str::contains("UpdateJsonOutput"))
-            .and(predicate::str::contains("UpdateRemoteJsonOutput"))
-            .and(predicate::str::contains("```json")),
-    );
+    rwv()
+        .args(["explain", "--schema", "update"])
+        .assert()
+        .success()
+        .stdout(
+            predicate::str::contains("# rwv update")
+                .and(predicate::str::contains("## Output"))
+                .and(predicate::str::contains("UpdateJsonOutput"))
+                .and(predicate::str::contains("UpdateRemoteJsonOutput"))
+                .and(predicate::str::contains("```json")),
+        );
 }
 
 #[test]

@@ -37,9 +37,10 @@ Agent harnesses should *not* scrape `rwv --help`. The reflection endpoint is `rw
 ```bash
 rwv explain                        # list every explainable verb
 rwv explain <verb>                 # markdown bundle for that verb
+rwv explain --schema <verb>        # the same bundle with its JSON Schema printed in full
 ```
 
-The bundle has a fixed shape: *Purpose*, *Invocation* (flags, types, defaults), *Output* (a prose description plus, for `--json`-capable verbs, the JSON Schema as a fenced code block), *Exit codes*, *Examples*, *Common errors*. An agent that wants to know "does `rwv push` support `--overwrite`?" parses the *Invocation* section of `rwv explain push`, not its training data.
+The bundle has a fixed shape: *Purpose*, *Invocation* (flags, types, defaults), *Output* (a prose description plus, for `--json`-capable verbs, the URL of the JSON Schema; `rwv explain --schema <verb>` prints the schema as a fenced code block in its place), *Exit codes*, *Examples*, *Common errors*. An agent that wants to know "does `rwv push` support `--overwrite`?" parses the *Invocation* section of `rwv explain push`, not its training data.
 
 The rendered bundles are committed at `docs/reference/explain/` for offline browsing — those files are build artifacts of `cargo run --example generate-explain`, not hand-authored. CI fails if they diverge from the templates.
 
@@ -51,7 +52,7 @@ Every JSON-capable verb emits a self-describing envelope:
 { "$schema": "<url>", "<key>": [...] }
 ```
 
-The key is verb-specific (`repos` for status, `violations` for doctor, `outcomes` for sync). Schemas live at `docs/reference/schemas/<verb>.json` and are also embedded inside the corresponding `rwv explain <verb>` bundle. Agents resolve `$schema` once and cache the schema; they don't assume any shape.
+The key is verb-specific (`repos` for status, `violations` for doctor, `outcomes` for sync). Schemas live at `docs/reference/schemas/<verb>.json` and are named by URL in the corresponding `rwv explain <verb>` bundle. Agents resolve `$schema` once and cache the schema; they don't assume any shape.
 
 `-j` never changes the shape: under `rwv sync -j N` the envelope is the same as under `-j 1`, its records sorted by repo path, so one parser serves every worker count.
 

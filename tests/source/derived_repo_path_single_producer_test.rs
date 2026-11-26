@@ -112,6 +112,13 @@ const ALLOWLIST: &[Allowed] = &[
              against the manifest and refused when it lists no such member.",
     },
     Allowed {
+        file: "member_place.rs",
+        count: 1,
+        justification: "The placing verb's lookup key: the operator's typed path is matched \
+             against the manifest and refused when it lists no such member; the destination \
+             is the url's own placement.",
+    },
+    Allowed {
         file: "repin.rs",
         count: 1,
         justification: "A lookup key read back from a commit's re-pin record, which \

@@ -237,11 +237,14 @@ fn sync_to_json_schema_url_differs_from_sync_schema_url() {
 /// mapping is the defect here — and containment on `"land"` is blind to
 /// it: the sync bundle names `rwv land` in its own prose eight times, and
 /// describes steps of its own. Two things are the land bundle's alone: the
-/// heading it opens with, and the title of the schema block, which the
-/// generator writes from the Rust type backing `land --json`.
+/// heading it opens with, and the title of the schema block `--schema`
+/// inlines, which the generator writes from the Rust type backing `land --json`.
 #[test]
 fn explain_sync_to_returns_the_sync_to_bundle() {
-    let assert = rwv().args(["explain", "land"]).assert().success();
+    let assert = rwv()
+        .args(["explain", "land", "--schema"])
+        .assert()
+        .success();
     let stdout = String::from_utf8_lossy(&assert.get_output().stdout).into_owned();
 
     let mut lines = stdout.lines();

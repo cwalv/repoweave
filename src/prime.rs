@@ -121,7 +121,7 @@ pub fn render_context(ctx: &WorkspaceContext) -> String {
     // -- Agent integration surfaces ---------------------------------------------
     out.push_str("\n## Agent integration surfaces\n\n");
     out.push_str("- **Structured output:** `rwv status --json`, `rwv doctor --json`, `rwv sync --json`. Array-of-records with `path` + `absolute_path` identifiers; per-record `kind` for failure discrimination.\n");
-    out.push_str("- **Per-verb reflection:** `rwv explain <verb>` returns a markdown bundle (purpose, invocation, output description with JSON Schema). Use when scripting against an unfamiliar verb.\n");
+    out.push_str("- **Per-verb reflection:** `rwv explain <verb>` returns a markdown bundle (purpose, invocation, output description with the URL of its JSON Schema; add `--schema` to print the schema in full). Use when scripting against an unfamiliar verb.\n");
     out.push_str("- **Schemas:** committed at `docs/reference/schemas/<verb>.json`. Each `--json` output embeds a `$schema` URL pointing here.\n");
 
     out

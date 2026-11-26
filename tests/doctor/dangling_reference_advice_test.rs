@@ -1,9 +1,9 @@
 //! `dangling-reference` names the repair its state needs: `rwv update` when
 //! nothing stands where the entry's URL places it, and a re-key when a clone
 //! of that URL stands there — the checkout, moved to its placement ahead of
-//! the re-key `placement-disagreement` asks for. Each is followed to a report
-//! with nothing on it, beside the `rwv update` the second state steers away
-//! from.
+//! move `placement-disagreement` asks for, which `rwv member place` finishes.
+//! Each is followed to a report with nothing on it, beside the `rwv update`
+//! the second state steers away from.
 
 use std::path::{Path, PathBuf};
 
@@ -87,6 +87,14 @@ fn dangling_advice(ws: &Path, path: &str) -> String {
         .to_owned()
 }
 
+fn pin_of(ws: &Path, repo: &str) -> Option<String> {
+    let text = std::fs::read_to_string(ws.join("projects/demo/rwv.lock")).unwrap();
+    let lock: serde_json::Value = serde_json::from_str(&text).unwrap();
+    lock["repositories"][repo]["version"]
+        .as_str()
+        .map(str::to_owned)
+}
+
 fn rekey(ws: &Path, from: &str, to: &str) {
     let manifest = ws.join("projects").join("demo").join("rwv.toml");
     let text = std::fs::read_to_string(&manifest).unwrap();
@@ -148,11 +156,13 @@ fn a_checkout_gone_from_disk_is_restored_by_update() {
 
 /// The checkout moved to where its URL places it, and the entry not yet
 /// re-keyed: the clone there is the entry's, not an orphan, and the repair is
-/// the re-key.
+/// the `rwv member place` the finding prints, which keeps the pin and leaves
+/// the clone where it stands.
 #[test]
-fn a_checkout_moved_to_its_placement_is_re_keyed_and_locked() {
+fn a_checkout_moved_to_its_placement_is_re_keyed_by_the_advised_place() {
     let tmp = common::tempdir().unwrap();
     let (ws, _url) = weave_with_misplaced_member(&tmp);
+    let pinned = pin_of(&ws, "local/acme/old");
     std::fs::rename(
         common::under(&ws, "local/acme/old"),
         common::under(&ws, "local/acme/new"),
@@ -169,29 +179,22 @@ fn a_checkout_moved_to_its_placement_is_re_keyed_and_locked() {
         "local/acme/new"
     );
     let advice = dangling_advice(&ws, "local/acme/old");
-    assert!(
-        advice.contains(
-            "re-key the entry in rwv.toml from `local/acme/old` to `local/acme/new`, run \
-             `rwv lock`, and pin it with `rwv member pin local/acme/new <rev> --commit`"
-        ),
-        "{advice}"
-    );
     assert!(!advice.contains("run `rwv update`"), "{advice}");
+    let command = common::advised_command(&advice, "rwv member place");
+    assert_eq!(command, "rwv member place local/acme/old");
 
-    rekey(&ws, "local/acme/old", "local/acme/new");
-    common::rwv()
-        .arg("lock")
-        .current_dir(&ws)
-        .assert()
-        .success();
-    common::rwv()
-        .args(["member", "pin", "local/acme/new", "HEAD"])
-        .current_dir(&ws)
-        .assert()
-        .success();
+    let out = common::run_advised(&command, &ws);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 
     assert_eq!(kinds(&ws), Vec::new());
     assert!(!common::under(&ws, "local/acme/old").exists());
+    assert!(common::under(&ws, "local/acme/new").join(".git").exists());
+    assert_eq!(pin_of(&ws, "local/acme/new"), pinned);
+    assert_eq!(pin_of(&ws, "local/acme/old"), None);
 }
 
 /// What the advice steers away from: `rwv update` clones the URL a second time

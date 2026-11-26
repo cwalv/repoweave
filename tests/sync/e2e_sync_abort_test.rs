@@ -730,11 +730,10 @@ fn abort_fails_gracefully_when_no_op_in_progress() {
         );
 }
 
-/// After a conflicted rebase, abort restores every repo to its pre-sync state.
-#[test]
-fn abort_restores_repos_to_pre_op_state() {
-    let tmp = common::tempdir().unwrap();
-    let (primary, ww, _c1) = make_shared_workspaces(tmp.path());
+/// A landing stopped on a conflict in the workweave: the primary and the
+/// workweave, and the workweave's project tip before the landing.
+fn land_stopped_on_a_conflict(parent: &Path) -> (Workspace, Workspace, String) {
+    let (primary, ww, _c1) = make_shared_workspaces(parent);
 
     // Both sides make conflicting changes to the same file.
     let c_primary = make_commit(
@@ -764,14 +763,20 @@ fn abort_restores_repos_to_pre_op_state() {
     let pre_op_sha = common::git_in(&primary.server_dir, &["rev-parse", "ww/project"]);
     assert_eq!(pre_op_sha, c_ww);
 
-    // Attempt rebase sync — should hit a conflict and leave repos mid-op.
-    // Project repos diverged from independent lock commits.
-    // is required to reach Phase 2 where the rebase conflict is the focus
-    // (adapted from --force).
+    // Project repos diverged from independent lock commits; a linear landing
+    // reaches the rebase conflict and leaves repos mid-op.
     let _ = rwv()
         .args(["land", "--history", "linear"])
         .current_dir(&ww.root)
         .assert();
+    (primary, ww, pre_op_sha)
+}
+
+/// After a conflicted rebase, abort restores every repo to its pre-sync state.
+#[test]
+fn abort_restores_repos_to_pre_op_state() {
+    let tmp = common::tempdir().unwrap();
+    let (primary, ww, pre_op_sha) = land_stopped_on_a_conflict(tmp.path());
 
     // Abort should restore ww/main back to pre-op state.
     rwv().arg("abort").current_dir(&ww.root).assert().success();
@@ -780,6 +785,81 @@ fn abort_restores_repos_to_pre_op_state() {
     assert_eq!(
         post_abort_sha, pre_op_sha,
         "abort should restore ww/main to pre-op SHA {pre_op_sha}; got {post_abort_sha}"
+    );
+}
+
+/// `rwv abort --json` prints one envelope on stdout, valid against its
+/// published schema and naming the operation it ended, while the prose that
+/// reports each restored repo goes to stderr: an agent had no way to read
+/// that an abort took, or which operation it ended, short of parsing prose.
+#[test]
+fn abort_json_names_the_operation_it_ended_and_keeps_prose_off_stdout() {
+    let tmp = common::tempdir().unwrap();
+    let (primary, ww, pre_op_sha) = land_stopped_on_a_conflict(tmp.path());
+
+    let out = rwv()
+        .args(["abort", "--json"])
+        .current_dir(&ww.root)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", common::cli::describe(&out));
+
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
+        panic!(
+            "stdout is one JSON document: {e}\n{}",
+            common::cli::describe(&out)
+        )
+    });
+    let schema = common::json_schema::committed_schema("abort");
+    let (errors, _) = common::json_schema::conform(&doc, &schema);
+    assert!(errors.is_empty(), "{errors:?}\n{doc}");
+    assert_eq!(doc["$schema"], repoweave::sync::ABORT_SCHEMA_URL);
+    assert_eq!(doc["how"], "restored");
+    assert_eq!(doc["operation"]["verb"], "land");
+    assert!(
+        doc["operation"]["id"]
+            .as_str()
+            .is_some_and(|id| !id.is_empty()),
+        "{doc}"
+    );
+    assert_eq!(
+        doc["operation"]["workspace"].as_str().map(|w| w.to_owned()),
+        Some(
+            repoweave::path_spelling::WirePath::of(
+                &repoweave::path_spelling::resolve(&ww.root).unwrap()
+            )
+            .as_str()
+            .to_owned()
+        ),
+        "{doc}"
+    );
+    assert!(
+        !String::from_utf8_lossy(&out.stderr).is_empty(),
+        "the per-repo prose goes to stderr under --json"
+    );
+    assert_eq!(
+        common::git_in(&primary.server_dir, &["rev-parse", "ww/project"]),
+        pre_op_sha,
+        "the json abort restores as the text one does"
+    );
+}
+
+/// With nothing to abort, `--json` is refused as without it: exit 1 and the
+/// refusal on stderr, with nothing on stdout for a parser to choke on.
+#[test]
+fn abort_json_with_no_operation_recorded_is_refused_with_an_empty_stdout() {
+    let tmp = common::tempdir().unwrap();
+    let (ws, _) = make_locked_workspace(tmp.path(), "primary");
+    let out = rwv()
+        .args(["abort", "--json"])
+        .current_dir(&ws.root)
+        .output()
+        .unwrap();
+    common::cli::refused(&out, repoweave::refusal::RefusalKind::NoOpRecorded);
+    assert!(
+        out.stdout.is_empty(),
+        "a refusal with no repo judged prints no envelope: {}",
+        common::cli::describe(&out)
     );
 }
 

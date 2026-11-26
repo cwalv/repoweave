@@ -3657,3 +3657,81 @@ fn create_names_hook_config_when_git_hook_rejects_worktree() {
          got:\n{combined}"
     );
 }
+
+/// `rwv workweave create --json` prints one envelope carrying the created
+/// workweave's identity and path, valid against its published schema; the
+/// path it names is a workspace an agent can enter: it had only the prose
+/// line, or `--hook-mode`, to learn where the workweave went.
+#[test]
+fn workweave_create_json_names_the_workweave_and_its_path() {
+    let tmp = common::tempdir().unwrap();
+    let ws = make_workspace(tmp.path(), "web-app");
+
+    let out = rwv()
+        .args([
+            "workweave",
+            "create",
+            "--json",
+            "--project",
+            "web-app",
+            "jsoned",
+        ])
+        .current_dir(&ws)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", common::cli::describe(&out));
+
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
+        panic!(
+            "stdout is one JSON document: {e}\n{}",
+            common::cli::describe(&out)
+        )
+    });
+    let schema = common::json_schema::committed_schema("workweave-create");
+    let (errors, _) = common::json_schema::conform(&doc, &schema);
+    assert!(errors.is_empty(), "{errors:?}\n{doc}");
+    assert_eq!(
+        doc["$schema"],
+        repoweave::workweave::WORKWEAVE_CREATE_SCHEMA_URL
+    );
+    assert_eq!(doc["project"], "web-app");
+    assert_eq!(doc["workweave"], "web-app--jsoned");
+    assert_eq!(doc["name"], "jsoned");
+    assert_eq!(doc["branch"], "web-app--jsoned");
+
+    let path = doc["path"].as_str().expect("path is a string");
+    let status = rwv()
+        .args(["-C", path, "status"])
+        .current_dir(tmp.path())
+        .output()
+        .unwrap();
+    assert!(
+        status.status.success(),
+        "the printed path is a workspace: {}",
+        common::cli::describe(&status)
+    );
+    assert!(std::path::Path::new(path).join(".rwv-workweave").exists());
+}
+
+/// `--json` and `--hook-mode` each own what `create` prints, so passing both
+/// is refused rather than one of them winning silently.
+#[test]
+fn workweave_create_json_with_hook_mode_is_refused() {
+    let tmp = common::tempdir().unwrap();
+    let ws = make_workspace(tmp.path(), "web-app");
+    let out = rwv()
+        .args([
+            "workweave",
+            "--hook-mode",
+            "create",
+            "--json",
+            "--project",
+            "web-app",
+            "both",
+        ])
+        .current_dir(&ws)
+        .output()
+        .unwrap();
+    common::cli::refused(&out, repoweave::refusal::RefusalKind::InapplicableFlag);
+    assert!(!tmp.path().join(".workweaves/web-app--both").exists());
+}

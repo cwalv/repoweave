@@ -87,6 +87,7 @@ use repoweave::integration::{MemberIncompatibility, MissingTool, Observed};
 use repoweave::integrations::GoWork;
 use repoweave::integrations::NpmWorkspaces;
 use repoweave::log::{LogCommit, LogEndpoint, LogJsonOutput, LogRepo, LOG_SCHEMA_URL};
+use repoweave::manifest::{ProjectName, WorkweaveId, WorkweaveName};
 use repoweave::op_state::{OpPhase, OpVerb};
 use repoweave::path_spelling::WirePath;
 use repoweave::placement::PlacementOutput;
@@ -101,6 +102,7 @@ use repoweave::skipped::{SkipReason, SkippedEffect};
 use repoweave::status::{
     LockRelation, OpStatus, ParentInfo, RepoStatus, StatusJsonOutput, STATUS_SCHEMA_URL,
 };
+use repoweave::sync::{AbortHow, AbortJsonOutput, AbortedOperation, ABORT_SCHEMA_URL};
 use repoweave::sync::{
     ContainmentOutput, ContainmentVerdictOutput, LandJsonOutput, LandingReportOutput,
     LeftBehindOutput, LeftCommitOutput, MemberOutput, PinTakenInOutput, ReplayBaseline,
@@ -117,8 +119,9 @@ use repoweave::vcs::BackupMark;
 use repoweave::vcs::{ConflictOp, MidOperation, VcsErrorOutput};
 use repoweave::workspace::{AdvisoryKindOutput, AdvisoryOutput, Resolution};
 use repoweave::workweave::{
-    DiscardedOutput, KeptWork, ListedWorkweave, UnlandedBranch, WorkweaveDeleteJsonOutput,
-    WorkweaveListJsonOutput, WORKWEAVE_LIST_SCHEMA_URL, WORKWEAVE_SCHEMA_URL,
+    DiscardedOutput, KeptWork, ListedWorkweave, UnlandedBranch, WorkweaveCreateJsonOutput,
+    WorkweaveDeleteJsonOutput, WorkweaveListJsonOutput, WORKWEAVE_CREATE_SCHEMA_URL,
+    WORKWEAVE_LIST_SCHEMA_URL, WORKWEAVE_SCHEMA_URL,
 };
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap};
@@ -236,6 +239,16 @@ fn cases() -> Vec<VerbCase> {
             verb: "workweave",
             schema_url: WORKWEAVE_SCHEMA_URL,
             corpus: workweave_corpus,
+        },
+        VerbCase {
+            verb: "workweave-create",
+            schema_url: WORKWEAVE_CREATE_SCHEMA_URL,
+            corpus: workweave_create_corpus,
+        },
+        VerbCase {
+            verb: "abort",
+            schema_url: ABORT_SCHEMA_URL,
+            corpus: abort_corpus,
         },
         VerbCase {
             verb: "workweave-list",
@@ -1886,6 +1899,100 @@ fn branch_delete_corpus() -> Vec<(&'static str, Value)> {
     ]
 }
 
+fn workweave_create_corpus() -> Vec<(&'static str, Value)> {
+    vec![
+        (
+            "attached",
+            value(WorkweaveCreateJsonOutput::of(
+                &ProjectName::new("proj").unwrap(),
+                &WorkweaveName::new("feat-a").unwrap(),
+                Path::new("/ws/.workweaves/proj--feat-a"),
+            )),
+        ),
+        (
+            "detached",
+            value(WorkweaveCreateJsonOutput {
+                schema_url: WORKWEAVE_CREATE_SCHEMA_URL.to_owned(),
+                project: "proj".to_owned(),
+                workweave: WorkweaveId {
+                    project: ProjectName::new("proj").unwrap(),
+                    name: WorkweaveName::new("look").unwrap(),
+                },
+                name: "look".to_owned(),
+                path: wire("/ws/.workweaves/proj--look"),
+                branch: None,
+            }),
+        ),
+    ]
+}
+
+fn abort_corpus() -> Vec<(&'static str, Value)> {
+    let operation = |verb| AbortedOperation {
+        id: "20260101T000000-ab12".to_owned(),
+        verb,
+        project: "proj".to_owned(),
+        workspace: wire("/ws/.workweaves/proj--feat-a"),
+    };
+    vec![
+        (
+            "restored",
+            value(AbortJsonOutput {
+                schema_url: ABORT_SCHEMA_URL.to_owned(),
+                how: AbortHow::Restored,
+                operation: Some(operation(OpVerb::Land)),
+            }),
+        ),
+        (
+            "left-target",
+            value(AbortJsonOutput {
+                schema_url: ABORT_SCHEMA_URL.to_owned(),
+                how: AbortHow::LeftTarget,
+                operation: Some(operation(OpVerb::Land)),
+            }),
+        ),
+        (
+            "sync",
+            value(AbortJsonOutput {
+                schema_url: ABORT_SCHEMA_URL.to_owned(),
+                how: AbortHow::Restored,
+                operation: Some(operation(OpVerb::Sync)),
+            }),
+        ),
+        (
+            "pull",
+            value(AbortJsonOutput {
+                schema_url: ABORT_SCHEMA_URL.to_owned(),
+                how: AbortHow::Restored,
+                operation: Some(operation(OpVerb::Pull)),
+            }),
+        ),
+        (
+            "update-remote",
+            value(AbortJsonOutput {
+                schema_url: ABORT_SCHEMA_URL.to_owned(),
+                how: AbortHow::Restored,
+                operation: Some(operation(OpVerb::UpdateRemote)),
+            }),
+        ),
+        (
+            "cherry-pick",
+            value(AbortJsonOutput {
+                schema_url: ABORT_SCHEMA_URL.to_owned(),
+                how: AbortHow::Restored,
+                operation: Some(operation(OpVerb::CherryPick)),
+            }),
+        ),
+        (
+            "record-unreadable",
+            value(AbortJsonOutput {
+                schema_url: ABORT_SCHEMA_URL.to_owned(),
+                how: AbortHow::DiscardedUnreadableRecord,
+                operation: None,
+            }),
+        ),
+    ]
+}
+
 fn workweave_list_corpus() -> Vec<(&'static str, Value)> {
     vec![
         (
@@ -2488,7 +2595,7 @@ fn every_committed_schema_stays_inside_the_validator_subset() {
     for verb in json_schema::committed_verbs() {
         let census = json_schema::census(&json_schema::committed_schema(&verb));
         assert!(
-            census.seen > 20,
+            census.seen > 15,
             "{}: the keyword walk read almost nothing: {census:?}",
             json_schema::schema_path(&verb)
         );
@@ -2543,8 +2650,10 @@ fn first_doc(case: &VerbCase) -> Value {
 }
 
 /// The array key each envelope carries its per-repo records under.
-fn records_key(verb: &str) -> &'static str {
-    match verb {
+///
+/// `None` for an envelope that is one record rather than a list of them.
+fn records_key(verb: &str) -> Option<&'static str> {
+    Some(match verb {
         "doctor" => "violations",
         "status" | "update-remote" | "fetch" | "log" => "repos",
         "refusal" => "refused",
@@ -2553,15 +2662,18 @@ fn records_key(verb: &str) -> &'static str {
         "branch-delete" | "workweave" => "deleted",
         "workweave-list" => "workweaves",
         "cherry-pick" => "members",
+        "abort" | "workweave-create" => return None,
         _ => "outcomes",
-    }
+    })
 }
 
 #[test]
 fn a_renamed_envelope_key_is_reported_for_every_verb() {
     for case in cases() {
         let schema = json_schema::committed_schema(case.verb);
-        let key = records_key(case.verb);
+        let Some(key) = records_key(case.verb) else {
+            continue;
+        };
         let mut doc = first_doc(&case);
         let records = doc[key].take();
         let object = doc.as_object_mut().expect("the envelope is an object");
@@ -2605,7 +2717,9 @@ fn an_added_envelope_key_is_reported_for_every_verb() {
 fn a_retyped_envelope_array_is_reported_for_every_verb() {
     for case in cases() {
         let schema = json_schema::committed_schema(case.verb);
-        let key = records_key(case.verb);
+        let Some(key) = records_key(case.verb) else {
+            continue;
+        };
         let mut doc = first_doc(&case);
         doc[key] = json!({ "count": 1 });
         let (errors, _) = json_schema::conform(&doc, &schema);
@@ -2621,7 +2735,9 @@ fn a_retyped_envelope_array_is_reported_for_every_verb() {
 fn a_dropped_field_inside_a_record_is_reported_for_every_verb() {
     for case in cases() {
         let schema = json_schema::committed_schema(case.verb);
-        let key = records_key(case.verb);
+        let Some(key) = records_key(case.verb) else {
+            continue;
+        };
         let mut doc = first_doc(&case);
         let record = doc[key][0]
             .as_object_mut()

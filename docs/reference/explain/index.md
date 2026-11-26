@@ -1,11 +1,12 @@
 # rwv explain — index
 
-Per-verb agent-oriented reflection. Each entry below has a markdown bundle describing the verb's purpose, invocation, output shape, exit codes, and examples. JSON-capable verbs additionally embed the JSON Schema for their `--json` output.
+Per-verb agent-oriented reflection. Each entry below has a markdown bundle describing the verb's purpose, invocation, output shape, exit codes, and examples. JSON-capable verbs name the JSON Schema of their `--json` output by its URL; `rwv explain <verb> --schema` prints the bundle with each schema in full.
 
 Usage:
 
 ```
 rwv explain <verb>
+rwv explain <verb> --schema
 ```
 
 ## Verbs
@@ -13,7 +14,7 @@ rwv explain <verb>
 - **status** — per-repo workspace state (branch, tip, lock, relation) (`--json` available)
 - **log** — the VCS's log per repo, or the commits beyond a weave branch's pins (`--json` available)
 - **doctor** — convention-violation checks (orphans, drift, stale locks) (`--json` available)
-- **sync** — bring another workspace's committed state into this one (`--json` available)
+- **sync** — take the target's new work into this feature, or merge another weave branch in (`--json` available)
 - **land** — land this feature into its record's target: compose here, then fast-forward the target (`--json` available)
 - **cherry-pick** — port one project commit onto this feature: copy member ranges, carry dependency pins, commit the relock (`--json` available)
 - **push** — publish member repos then the project repo to shared remotes (`--json` available)
@@ -24,16 +25,18 @@ rwv explain <verb>
 - **prime** — agent-oriented orientation context for the workspace
 - **explain** — per-verb JIT reflection (this verb)
 - **workweave** — create, delete, or list workweaves for a project (`--json` available)
-- **abort** — roll the operation in progress (sync, land, pull, update --remote, cherry-pick) back to its savepoints, from any workspace it touched
+- **abort** — roll the operation in progress (sync, land, pull, update --remote, cherry-pick) back to its savepoints, from any workspace it touched (`--json` available)
 - **backup** — list, drop or prune the backups kept before a step that would leave a commit or an edit unpreserved (`--json` available)
 - **branch** — create a weave branch, record how a weave branch is used, list the weave branches with their records, rename one, or delete one (`--json` available)
 - **switch** — put the project repo on a weave branch and align the members to it, or detach the workspace at a revision
-- **member** — add a repo to the active project manifest, remove one, or change a member's role or submodule setting
+- **member** — add a repo to the active project, remove one, pin one at a commit, or change a member's role or submodule setting
 - **integration** — turn an integration on or off, or set one key of its table in the project's rwv.toml
-- **lock** — snapshot current repo HEADs into rwv.lock (pure local; no network)
+- **lock** — record where each member's checkout is as its pin, moving a pin forward only (pure local; no network)
 - **activate** — set the active project, create symlinks, run integration install hooks
 - **materialize** — settle drift, clean up disabled integrations, repair weave-root symlinks, and run integration install hooks for the presented project, without selecting anything
-- **init** — create a new project (or adopt an existing repo) and auto-activate it
+- **init** — create a new project and activate it
 - **each** — run one command in each repo of the checkout (bundled plugin) (`--json` available)
+
+`resolve`, `completions` and `setup` have no bundle; `rwv <verb> --help` describes them.
 
 `rwv explain <token>` serves the entry for a refusal token, a `rwv doctor` finding kind, or a VCS error kind. `rwv explain <kind>/<sub-kind>` serves the entry for a finding's sub-kind.

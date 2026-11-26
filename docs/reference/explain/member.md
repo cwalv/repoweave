@@ -6,8 +6,9 @@ Change which repos the active project's `rwv.toml` lists, or how it lists
 one: `member add` clones a repo and registers it, `member remove` takes it out,
 `member set-role` changes its `role`, `member set-recurse-submodules`
 changes whether new checkouts of it populate its submodules, `member set-branch`
-declares the branch it follows, `member set-url` changes its url, and `member pin`
-pins it at a commit you choose.
+declares the branch it follows, `member set-url` changes its url, `member place`
+re-keys it to the path its url places it at and moves its clone, and `member pin` pins it at a
+commit you choose.
 
 Each but `member pin` is an **authoring verb**: it mutates the manifest and
 regenerates integration-managed content (Cargo workspace, npm workspace, etc.)
@@ -26,6 +27,7 @@ rwv member set-recurse-submodules <repo> <true|false> [--project <name>] [--no-m
 rwv member pin <repo> <rev> [--commit] [--project <name>]
 rwv member set-branch <repo> <branch> [--new] [--at <rev>] [--url <url>] [--project <name>] [--no-materialize]
 rwv member set-url <repo> <url> [--project <name>] [--no-materialize]
+rwv member place <repo> [--project <name>] [--no-materialize]
 ```
 
 Every member verb commits its own change and nothing else: another uncommitted
@@ -36,6 +38,12 @@ nowhere (else `name` `exists`) and is created at the pin or at `--at`. Entry
 changes are reported as `member-changed` until the push branch carries them.
 `member set-url projects/<name> <url>` records the remote at the url as the
 project repo's url remote, adding the remote when the repo has none for it.
+`member place <repo>` moves the clone to the path the entry's url places it at
+and re-keys the entry, carrying its pin; where a clone of the entry's remote
+already stands there it re-keys alone, and where the key is already the
+placement it changes nothing. It runs in the primary weave and refuses a path
+another entry or clone holds, a url that places nowhere, and a clone workweaves
+hold worktrees of.
 `member add` of a registered member refuses a `--role` or
 `--no-recurse-submodules` that disagrees with the entry, naming the setter.
 
@@ -429,6 +437,9 @@ Progress messages to stderr:
   manifest; regenerated without it` for an entry removed by hand.
 - Integration activation output (symlinks created/removed).
 - `Deleted '<checkout>'` when `--delete` removed one.
+- Without `--delete`, a line saying the clone stays on disk, where `rwv doctor
+  --all` reports it as `orphaned-clone`, and naming `rwv member remove <path>
+  --delete`, which removes it.
 
 A side effect the verb skipped is said on stderr in one line naming the
 command that performs it; nothing is said when it skipped none:

@@ -107,7 +107,7 @@ A clone that left any member exits with status `3` ([Exit status](#exit-status))
 |---|---|
 | `--init-manifest` | The repository holds no `rwv.toml` (an empty one included): write the skeleton `rwv.toml` and the lock merge driver's attribute line (`rwv.lock merge=rwv-lock`), commit those and nothing else as one commit (the first, for an empty repository), then clone as usual. A repository that already has an `rwv.toml` refuses (`inapplicable-flag`). Without the flag, a repository that has none refuses (`not-a-project`), leaving nothing on disk, and prints this exact line |
 | `--allow-non-empty-dir` | Clone into a non-empty directory that is not a workspace |
-| `--no-reference` | Skip cloning repositories with `role = "reference"`; they are not listed |
+| `--no-reference` | Skip cloning repositories with `role = "reference"`; they are not listed. The choice is this run's alone: nothing records it, so the next `rwv update` clones them |
 | `-j N` | Parallel per-repo workers (default: `min(nproc, 8)`; `-j 1` for serial execution) |
 | `--json` | Structured output: one JSON envelope, whatever `-j` is |
 | `--no-materialize` | Skip the install hooks of the activation a clone performs; `.rwv-active` and the weave-root links are still written. With a project already active, a clone activates nothing and the flag has no effect |
@@ -126,7 +126,6 @@ A member with a remote also reports each commit that some project's live lock pi
 
 | Flag | Effect |
 |---|---|
-| `--no-reference` | Skip repositories with `role = "reference"` |
 | `--role` / `--repo` | Selector filters (see [Selector grammar](#selector-grammar)). A selector narrows the fetch to the members it names and leaves the project repo out |
 | `-j N` | Parallel per-repo workers (default: `min(nproc, 8)`; `-j 1` for serial execution) |
 | `--json` | Structured output: one JSON envelope, whatever `-j` is |
@@ -203,7 +202,7 @@ The lock records the members the run advanced and no others, every other pin as 
 | `--merge-upstream` | Merge each acted-on member branch that has diverged from its upstream, and each branch a commit of the unpushed range declares, as refs. A path the member declares derived (`<path> merge=rwv-ours`) that both sides changed takes the upstream's version, as a rebase onto the upstream would. Needs `--remote` |
 | `--reset-to-upstream <repo>` | Move this member's branch to its upstream, keeping the tip it leaves in a backup; repeat per repo. Refused where the upstream is gone, a record lands into the branch, or the checkout has edits. Needs `--remote` |
 | `--continue` | Resume the update a conflict stopped. Needs `--remote`. `--merge-upstream` and `--reset-to-upstream` are refused beside it (`inapplicable-flag`), naming `rwv update --remote --continue` |
-| `--dirty` | Record each member's committed HEAD although it has uncommitted changes to tracked files, leaving those edits out of the lock. Needs `--remote` |
+| `--dirty` | Record each member's committed HEAD although it has uncommitted changes to tracked files, leaving those edits out of the lock; the lock then pins a commit that does not hold them, so a clone from it reproduces the members without them. Needs `--remote` |
 | `--commit` | Commit `rwv.lock` together with the integration files regenerated against the new tips, and with `rwv.toml` when it has uncommitted changes. Other uncommitted changes in the project repo stay out of the commit and as they are, named in one line. Needs `--remote` |
 | `-m` / `--message <msg>` | The commit message for `--commit`, in place of the generated summary. Without `--commit` it is a usage error (exit 2) |
 | `--no-materialize` | Skip the install hooks of the regeneration `update --remote` runs at primary; `rwv materialize` runs them later. Inside a workweave `update --remote` runs no hooks either way |
@@ -232,7 +231,7 @@ A forward move over commits no remote-tracking branch reaches reports them when 
 
 | Flag | Effect |
 |---|---|
-| `--dirty` | Record each member's committed HEAD although it has uncommitted changes to tracked files, leaving those edits out of the lock |
+| `--dirty` | Record each member's committed HEAD although it has uncommitted changes to tracked files, leaving those edits out of the lock; the lock then pins a commit that does not hold them, so a clone from it reproduces the members without them |
 | `--repo <selector>` | Record only the members matching the selector (exact path, `glob:<pat>` or `re:<pat>`; repeat for union); it only narrows, and moves no pin backward. A selector matching no member refuses (`repo-not-in-manifest`) |
 | `--commit` | Commit `rwv.lock` after writing it, together with `rwv.toml` when it is modified or has never been committed. Other uncommitted changes in the project repo stay out of the commit and as they are |
 | `-m` / `--message <msg>` | The commit message for `--commit`, in place of the generated summary. Without `--commit` it is a usage error (exit 2) |
@@ -305,7 +304,9 @@ Passing both `--regenerate-drifted` and `--adopt-drifted` is refused. The bare r
 
 Create a new project repo at `projects/<name>/` with an empty `rwv.toml`, set up the lock merge driver — `rwv.lock merge=rwv-lock` in `.gitattributes` and `merge.rwv-lock.driver` naming `rwv lock --merge-driver %O %A %B` in the project repo's config (checked by `rwv doctor` as `missing-lock-merge-driver`) — author the integration files an empty manifest implies (`<name>.code-workspace` with the default integrations), commit exactly those files (`rwv.toml`, `.gitattributes` and the integration files) as the project repo's first commit, and activate the project. A new project starts with nothing for `rwv doctor` to report and nothing to commit by hand; `init` pushes nothing. It refuses before writing anything when no commit author is configured, and a commit a hook refuses after the files are written is reported with the files left uncommitted. Re-running `init` for an existing project refuses (`project-dir-occupied`) and commits nothing. With `--provider`, adds a remote with the project repo's URL and records it as the project repo's url remote.
 
-When invoked in an **empty directory**, `init` bootstraps that directory as a weave root (no pre-existing `rwv.toml` required) and creates the project inside it. Running in a non-empty directory without an existing workspace refuses.
+`init` acts on the directory it runs in. In an **empty directory** outside any weave it bootstraps that directory as a weave root and creates the project inside it; in a non-empty directory outside any weave it refuses (`occupied-bootstrap-dir`). At the root of an existing weave (or with `-C <root>`) it adds the project to that weave. Anywhere else inside a weave, including a subdirectory of one and any directory of a workweave, it refuses (`init-inside-weave`) before writing anything and prints both spellings: `rwv init <name>` from an empty directory outside any weave, and `rwv -C <weave-root> init <name>` to add the project to the existing weave. A workweave holds one project, so a new project always goes to the primary weave. It never walks up to create the project in an enclosing weave.
+
+When it finishes, `init` prints the next steps for the new project: `rwv member add <url>`, `rwv branch set-history <linear|merge|ff-only>` and `rwv workweave create <name>`.
 
 A project that already exists on a remote comes from [`rwv clone <source>`](#rwv-clone-source-), the one verb that takes a project from a remote; `init` takes no `--adopt` and no `--no-materialize`.
 
@@ -343,9 +344,9 @@ The positional argument has one spelling per meaning:
 
 **Shared-clone warning.** If the target clone directory is already registered by another project in the same weave, `rwv member add` proceeds (the manifest entry is added to the active project as usual) and emits a warning to stderr naming the other project(s). Sharing a clone across projects is legal — the same repo can be a `dependency` in one project and `owned` in another — but is worth flagging so accidental double-registration is visible.
 
-### `rwv member remove <path> [...]`
+### `rwv member remove <repo> [...]`
 
-Remove the repository from `rwv.toml`, regenerate integration-managed workspace files, re-run integration install hooks, and commit the removal with the member's pin dropped from `rwv.lock` and the files it regenerated, leaving every other uncommitted edit where it is. Uncommitted changes to other tracked files of the project repo, marked to commit or not, stay out of the commit and as they are, named in one line. If the entry was already removed from `rwv.toml` by hand, `rwv member remove` converges the integration files and optional checkout deletion (`--delete`) to match.
+Remove the repository from `rwv.toml`, regenerate integration-managed workspace files, re-run integration install hooks, and commit the removal with the member's pin dropped from `rwv.lock` and the files it regenerated, leaving every other uncommitted edit where it is. Uncommitted changes to other tracked files of the project repo, marked to commit or not, stay out of the commit and as they are, named in one line. If the entry was already removed from `rwv.toml` by hand, `rwv member remove` converges the integration files and optional checkout deletion (`--delete`) to match. Without `--delete` the clone stays on disk, and the verb says so and names the command that removes it.
 
 | Flag | Effect |
 |---|---|
@@ -391,6 +392,15 @@ For an `owned` or `fork` member of a feature only the entry changes: `--at` is r
 Set the member's url. The branch the member sits on in this workspace, when its upstream is on the old url's remote and it has no push remote of its own, takes the new url's remote's branch of the same name as its upstream; a branch that has diverged from it refuses (`push-branch` `diverged`) before anything changes. A new url whose remote name another url holds refuses (`name` `taken`). The verb adds no remote and fetches nothing: where no remote of the clone has the new url, or that remote holds no copy of the branch as last fetched, it reports that the branch relinks to the new url once a fetch finds it there, naming `rwv fetch` (which adds the url's remote first), and the aligning verbs report the same until one relinks it. A url change that arrives by a merge relinks the same way at the next aligning verb, reported with the entry changes. The entry and the lock's url are committed alone.
 
 For the project repo, `<path>` is `projects/<name>`: the verb records the remote that has `<url>` as the project repo's url remote, which `rwv push` publishes the project repo to, adding the remote first when the repo has none for the url (a name another url holds refuses, `name` `taken`). It changes nothing in `rwv.toml` and commits nothing. With several remotes and none recorded, a branch with no push remote of its own has no push target; this records one.
+
+| Flag | Effect |
+|---|---|
+| `--no-materialize` | Skip integration install hooks; `rwv materialize` runs them later |
+| `--project <name>` | Operate on this project instead of the active project (does not change `.rwv-active`) |
+
+### `rwv member place <path>`
+
+Key the member's entry at the path its url places it at, and move its clone there. The destination is derived from the entry's url, never typed, so the verb cannot create a `placement-disagreement`; it repairs one. The entry keeps its url, role, branch and settings, and the lock's pin moves to the new key unchanged. The entry, the pin and the files the regeneration rewrites are committed together. A key that is already the placement changes nothing. It runs in the primary weave, since a workweave's checkout of the member is a worktree of the canonical clone, and refuses elsewhere (`wrong-checkout-kind`). Where a clone of the entry's remote already stands at the placement and nothing stands at `<path>`, the clone stays and only the entry moves: that is the state `rwv doctor` reports as `dangling-reference` with a `clone_at_placement`. The verb refuses, before anything changes, a `<path>` the manifest does not list (`repo-not-in-manifest`); a url that places the member nowhere (`unresolvable-repo-source`), the repair being `rwv member set-url`; a placement another entry holds, or both paths holding something (`occupied-placement`); a placement holding a directory or file that is not a clone (`non-clone-at-placement`) or a clone of another remote (`foreign-clone-at-placement`); a `<path>` another project lists (`shared-clone-referenced`); neither path holding a clone (`missing-canonical-clone`); and a clone that workweaves hold worktrees of, naming each (`clone-topology`), which are to be landed and retired first.
 
 | Flag | Effect |
 |---|---|
@@ -491,7 +501,7 @@ A merge or rebase of the project repo that merges `rwv.toml` as text without a c
 | `--keep <yours\|incoming\|text-merge\|working>` | With `--continue`, where the VCS left regions of `rwv.toml` in conflict: `yours` or `incoming` takes that side's value for every entry in them both sides changed differently, and writes the merge of both sides, marked resolved, what the VCS merged outside the regions standing as it merged it; refused where `rwv.toml` was edited since the stop. Where the check stopped a text merge of `rwv.toml` that differs from the merge of the values, `text-merge` marks that text merge resolved as the VCS made it and writes nothing, `working` marks `rwv.toml` as it stands in the working copy resolved, and `yours` or `incoming` refuses; the check's stop stands until one of these two settles it. Typed at any other stop, `text-merge` and `working` refuse. See [Recover from a sync conflict](../how-to/recover-from-sync-conflict.md) |
 | `--continue` | Resume a sync a conflict stopped, after resolving it; every parameter comes from the op record. `--from`, `--target`, `--reset-to-target`, `--history`, `-j` and `--json` are refused beside it (`inapplicable-flag`), naming `rwv sync --continue` |
 | `--json` | Structured output: one JSON envelope |
-| `-j N` | Parallel per-repo fetches (default: 1) |
+| `-j N` | Parallel per-repo steps (default: 1, unlike the other per-repo verbs' `min(nproc, 8)`: a sync rewrites each repo's branch and runs one repo at a time unless asked) |
 | `--project <name>` | Operate on this project instead of the active project (does not change `.rwv-active`) |
 
 `--json` prints `{"$schema": "...", "outcomes": [], "placements": [...], "members": [...], "complete": ..., "refused": [...], "advisories": [...]}`: `placements` says how the files of each checkout the sync moved were placed, `members` lists the checkouts a dropped entry pruned or failed to prune, `refused` carries each judged line with its choices, and `advisories` carries `derived-state-stale` when the take-in changed a materialized input. See `rwv explain sync`.
@@ -535,7 +545,7 @@ Land the checked-out feature into the branch its record lands into (its target),
 | `--continue` | Resume after resolving a conflict. Every parameter is read from the op record; `--allow-member-change` adds to its names, and `--target`, `--history`, `--retire` and `-j` are refused (`inapplicable-flag`), naming `rwv land --continue` |
 | `--discard-unpublished` | Only with `--continue` at a retire stopped over what its stores hold, which that stop lists; anywhere else it is refused (`inapplicable-flag`). Retire the workweave even where a submodule store one of its checkouts keeps holds what no remote is confirmed to have, as `rwv workweave delete --discard-unpublished` does |
 | `--json` | Structured output: one JSON envelope, whatever `-j` is |
-| `-j N` | Parallel per-repo steps (default: 1) |
+| `-j N` | Parallel per-repo steps (default: 1, unlike the other per-repo verbs' `min(nproc, 8)`: a landing rewrites each repo's branch and runs one repo at a time unless asked) |
 | `--project <name>` | Operate on this project instead of the active project (does not change `.rwv-active`) |
 
 **A target that moved.** A target or receiving branch another verb moved after the landing read it, or a checkout there switched to another branch, stops the landing as `target` `moved mid-operation`, with its op record kept; `rwv abort` restores every ref the landing moved and leaves the others where they stand, then `rwv land` judges the new tips. `--continue` refuses it.
@@ -578,7 +588,7 @@ Publish a weave branch from any workspace: its members' branches, then its recor
 - **Remotes confirmed** — `push` fetches every remote of the project repo and each member first, pruning. A remote that fetch could not complete, when it is a push target or the url remote a pin is judged by, refuses the push (`push-branch` `unconfirmed`, the cause listed).
 - **Pins** — each member the push acts on must be on the branch the checked-out branch's record expects (`alignment`), and is judged against the committed `rwv.lock` entry. A member with no pin (`pin` `none`), a pin no ref reaches (`unreachable`), a HEAD behind the pin (`behind`) or diverged from it (`diverged`), or commits beyond the pin that no remote-tracking branch and no live lock reaches (`unpinned`, listing them) refuses, with the choice that clears it. Commits beyond the pin that are pushed or pinned by another project's live lock (`ahead`, the fact `pinned-by` naming the lock) are reported and the push goes on.
 - **Merges** — for each merge in the range the project branch publishes, a member whose pins both parents changed to different commits under one declared branch must be pinned at the pushed tip at a commit containing both (`pin` `unmerged`, naming the merge), unless the tip declares the member elsewhere or a commit in the range at or after the merge, the merge's own included, records re-pinning it backward by name to a commit that does not reach the pin the merge left behind (`pin` `waived`, listing the merge, the re-pin and the verb that made it). The record is the `Rwv-Repin` trailer rwv's by-name verbs write on their lock commits ([formats](./formats.md#re-pins-by-name-in-lock-commits)): a commit made with git, a raw merge whose lock conflict was settled by hand included, carries none and waives nothing, and a trailer whose pins disagree with what its commit's lock changed waives nothing and is listed. The refusal offers the merge for that member and `rwv member pin <m> <rev> --commit`, the by-name re-pin that waives it. A member the parents declare differently is listed, not refused.
-- **Where each branch publishes** — every branch goes to its push target, found in git's order: the branch's `pushRemote`, `remote.pushDefault`, the remote the branch takes in from, and last the repo's url remote (a member's, the remote that has its `url`; the project repo's, the one it was created with, else its only remote). A branch with none has no push target, and one that takes in from a branch of another name has a foreign upstream; either refuses as `push-branch` (`no push target`, `foreign upstream`) with the choice to configure where it pushes, and so does a branch that has diverged from its push branch while holding commits of its own (`push-branch` `diverged`, the commits listed), unless `--overwrite` names its repo.
+- **Where each branch publishes** — every branch goes to its push target, found in git's order: the branch's `pushRemote`, `remote.pushDefault`, the remote the branch takes in from, and last the repo's url remote (a member's, the remote that has its `url`; the project repo's, the one it was created with, else its only remote). A branch with none has no push target, and one that takes in from a branch of another name has a foreign upstream; either refuses as `push-branch` (`no push target`, `foreign upstream`) with the choice to record the url it pushes to (`rwv member set-url`, which takes `projects/<name>` for the project repo), and so does a branch that has diverged from its push branch while holding commits of its own (`push-branch` `diverged`, the commits listed), unless `--overwrite` names its repo.
 
 Two states complete instead of refusing, and `push` prints each under its repo and leaves the repo unpushed. A branch behind its push branch is `push-branch` `behind`, with the choice to take it in (`rwv update --remote --repo <m>`). A branch whose upstream the remote deleted is `push-branch` `gone`, listing the commits only it holds, and is pushed only when `--repo` names the repo. A branch pushed with no upstream takes in from its push branch afterwards. A feature's member branch is pushed when it holds commits the target's pin for the member lacks (the pin in the target's lock at its tip, the newer of the target and its own upstream; a target diverged from its upstream refuses as `push-branch` `diverged`); otherwise the push publishes the branches the tip declares and every branch a commit in the pushed range declares. Such a branch diverged from its push branch while holding unpushed commits refuses as `push-branch` `diverged`, naming the branch.
 
@@ -600,7 +610,7 @@ The record is published as one commit on the push target's records branch as las
 
 See [push a cross-repo feature](../how-to/push-cross-repo-feature.md).
 
-### `rwv abort [--leave-target] [--discard-unreadable-record]`
+### `rwv abort [--leave-target] [--discard-unreadable-record] [--json]`
 
 Roll the operation in progress back to its savepoints in every workspace the op touched (`sync`, `land`, `pull` and `update --remote` with `--merge-upstream` or `--reset-to-upstream`, and `cherry-pick`, each of which leaves an operation record when it stops): one per ref the op may move, a landing's target's filed apart from its source's, since the checkouts of one repo in both workspaces share its refs. A checkout's savepoint names the branch it was on, so a checkout the op switched is switched back before anything is reset, and no other branch is reset; a branch a landing moved without a checkout is put back afterwards, by compare-and-swap against the tip it holds. Run it from either workspace of the op: the verdict for each repo is the same, and op-state is cleared in both. Lines for the workspace abort runs in carry no prefix; lines for the op's other workspace are labeled with its side, `[target] <repo>` or `[source] <repo>`. A repo is named by its workspace-relative path, or `projects/<name>` for the project repo.
 
@@ -613,6 +623,7 @@ Abort plans every write it would make, on both sides, before it makes any. Where
 | Flag | Effect |
 |---|---|
 | `--leave-target` | End a landing whose target something else moved since (another landing built on it, a commit on its project branch or on a member branch the landing moved, a deletion, a checkout abort may not move): the source is restored and the whole target left as it stands, each tip the landing wrote there first kept as a backup where no branch reaches it, the target's savepoints dropped. Refused, before anything moves, where abort can restore the target, for an operation that is not a landing, and where the source's own restore is blocked (the refusal names it). The target is given up (its savepoints dropped, the landing's lease and claim released) only after every step on the source side ran as planned; where one did not, nothing of the target is given up and the printed `rwv abort --leave-target` still ends the landing. |
+| `--json` | One JSON envelope on stdout, `{ "$schema": "...", "how": "restored" \| "left-target" \| "discarded-unreadable-record", "operation": { "id", "verb", "project", "workspace" } }`, with `operation` absent where the record could not be read; the per-repo lines go to stderr. A refusal prints no envelope. See `rwv explain abort` |
 | `--discard-unreadable-record` | End the operation whose record this rwv cannot read ([`unreadable-op-record`](./doctor-findings.md#unreadable-op-record)), run in the workspace holding the record or in one the operation leases: remove the record, the leases it holds on other workspaces and its landing claims. Nothing is moved back and no ref is reset, since only the record says which tips are the operation's. It lists each repo left stopped in a VCS operation and each savepoint and backup the repos hold. Refused where the record reads (`inapplicable-flag`), and with `--leave-target`. |
 
 A dependent's branch the op carried along and moved is put back like any other branch the op moved, its tip kept first in its slot where nothing else reaches it; one gone or checked out outside the op's workspaces refuses the whole abort before anything is put back (`foreign-tip`), naming what to do first.
@@ -828,8 +839,8 @@ A repo whose alignment or pin `rwv doctor` cannot read is an error of the run: i
 
 | Flag | Effect |
 |---|---|
-| `--locked` | Zero exit iff every repo tip matches its lock entry |
-| `--fix` | Repair every finding marked **Auto-fixable** in [Doctor findings](./doctor-findings.md), which carries that mark on each finding it documents. Never touches live changes marked for commit or live edits. Idempotent. |
+| `--locked` | Zero exit iff every repo tip matches its lock entry; for scripts and CI |
+| `--fix` | Repair every finding whose `rwv explain <kind>` page, and entry in [Doctor findings](./doctor-findings.md), marks it **Auto-fixable**. Never touches live changes marked for commit or live edits. Idempotent. |
 | `--json` | Emits envelope `{"$schema": "...", "violations": [...], "issues": [...], "advisories": [...], "plugins": [...]}`: rwv's own findings on `violations`, integration findings on `issues` |
 | `--all` | Scan all projects and run weave-wide checks (orphan detection, cross-project pins, etc.). By default only the active project is checked |
 | `--abandon-lost-pins` | Refused without `--fix`. With it, relink a workweave checkout whose link dangles and whose pinned revision and branch are in no clone onto the workweave's branch created at the canonical clone's HEAD, keeping every file: the pinned commits are given up, and their changes stand as edits. Without this flag, `--fix` reports the checkout |
@@ -847,7 +858,7 @@ Without `--kind`, the exit code is non-zero when any finding is an error, and a 
 
 See [Doctor findings](./doctor-findings.md) for the complete catalog of wire `--kind` / `sub_kind` tokens, their severities (`error` vs `warning`), and their `--fix` dispositions.
 
-### `rwv workweave create <name> [--new-branch <W> | --branch <W> | --detach <rev>] [--target <T> | --declared] [--set-branch <m>=<b>]... [--set-new-branch <m>=<b>]... [--pin <m>=<rev>]... [--at <rev>] [--dir <path> | --basedir <path>]`
+### `rwv workweave create <name> [--new-branch <W> | --branch <W> | --detach <rev>] [--target <T> | --declared] [--set-branch <m>=<b>]... [--set-new-branch <m>=<b>]... [--pin <m>=<rev>]... [--at <rev>] [--dir <path> | --basedir <path>] [--json]`
 
 `<name>` is spelled bare, or as the `-w` address `<project>--<name>` of the project the verb resolves to; both name the same workweave. Create an isolated workweave for the project the invocation resolves to (see [Project resolution](#project-resolution)); `--project <name>` names another. The workspace the verb runs in is the new workweave's parent and provenance only: it does not switch, and what it holds uncommitted, `rwv.toml` and `rwv.lock` included, stays there as it is, reported. The workweave starts from commits: the parent's checked-out commit, or `--at`, or the tip of the `--target` branch, with each member at the pin of that commit's `rwv.lock`. To fork a workweave from the one you are in, run `rwv workweave create <name>` inside it.
 
@@ -875,6 +886,7 @@ On success `create` ends with `workweave <name>: <absolute path>` on stdout (und
 | `--basedir <path>` | The directory to place the workweave under for this invocation, in place of the recorded default: the workweave lands at `<path>/<project>--<name>`. Relative paths resolve against the invocation directory. Refused together with `--dir` |
 | `--project <name>` | Create the workweave for this project instead of the active project (does not change `.rwv-active`) |
 | `--no-materialize` | Skip the install hooks in the new workweave; `rwv materialize` inside it runs them later |
+| `--json` | In place of the `workweave <name>: <path>` line, one envelope `{ "$schema": "...", "project": ..., "workweave": "<project>--<name>", "name": ..., "path": ..., "branch": ... }`: `path` is the directory to enter, and `branch` the branch its project repo is on (`null` when detached). Refused with `--hook-mode` (`inapplicable-flag`). See `rwv explain workweave` |
 
 Workweaves live at `<basedir>/<project>--<name>/` where `<basedir>` is recorded per-project in the workweave index the project clone keeps (machine-local JSON, in the directory the clone's worktrees share — never in the project's working tree). The default basedir is `<parent-of-primary>/.workweaves`. Set it explicitly with `rwv workweave set-default-create-basedir <path>`; `create` records new entries into the index; every `find`-direction verb (list, delete, sync targets by bare name) resolves via the recorded `name → path` entries with `.rwv-workweave` marker round-trip validation. Each entry also keeps the workspace the workweave was forked from, so a lost or edited marker is restored from the index. Doctor reconciles the index against on-disk state — stale entries are pruned or their marker restored, orphan workweaves are adopted. An index at `projects/<project>/.rwv-workweave-index`, where earlier releases kept it, refuses these verbs as `unreadable-workweave-index` until `rwv doctor --fix` rebuilds it.
 
@@ -985,14 +997,15 @@ cd $(rwv resolve)
 
 Use case: one-shot path resolution from anywhere inside a workspace.
 
-### `rwv explain [<verb> [<sub-verb>]]`
+### `rwv explain [--schema] [<verb> [<sub-verb>]]`
 
 Per-verb reflection — *replaces hand-maintained `--help` scraping* in agent harnesses.
 
 | Invocation | Returns |
 |---|---|
 | `rwv explain` | List of explainable verbs |
-| `rwv explain <verb>` | Markdown bundle: purpose, invocation, output description, JSON Schema (for `--json`-capable verbs), exit codes, examples, common errors |
+| `rwv explain <verb>` | Markdown bundle: purpose, invocation, output description, the URL of the JSON Schema (for `--json`-capable verbs), exit codes, examples, common errors |
+| `rwv explain --schema <verb>` | The same bundle with each JSON Schema it names printed in full, as the published schema file has it. A page that names no schema refuses (`no-explain-entry`) |
 | `rwv explain <verb> <sub-verb>` | The sub-verb's section of the verb's bundle (`rwv explain member add`), or the whole bundle where the page has no section of that name; a second word that is not a sub-verb of the verb refuses (`no-explain-entry`), naming the sub-verbs |
 | `rwv explain <token>` | The entry for a refusal token, a `rwv doctor` finding kind or sub-kind, or a VCS error kind, as [Refusals](./refusals.md), [Doctor findings](./doctor-findings.md) and [VCS errors](./vcs-errors.md) print it. An unknown name refuses (`no-explain-entry`), suggesting a near match and listing the verbs. A sub-kind that more than one finding kind carries refuses (`ambiguous-explain-token`), naming the `<kind>/<sub-kind>` spelling for each |
 | `rwv explain <kind>/<sub-kind>` | The entry for that kind's sub-kind, or the kind's entry where one entry covers all its sub-kinds |
@@ -1160,7 +1173,7 @@ A refusal that judged repo states carries them as records, one per repo and axis
 - `rwv push --json` and `rwv sync`'s and `rwv land`'s envelopes carry them in `refused`, empty when nothing was refused on a repo's state; a `prune-refused` member record carries the checkout's in its own `refused`.
 - A verb that refused on repo states before printing anything prints the refusal envelope instead, `{ "$schema": "<url>", "refused": [...] }`, schema at `docs/reference/schemas/refusal.json`.
 
-Schemas live at `docs/reference/schemas/<verb>.json` and are also embedded as fenced code blocks inside the corresponding `rwv explain <verb>` bundle.
+Schemas live at `docs/reference/schemas/<verb>.json` and are named by URL in the corresponding `rwv explain <verb>` bundle, and printed in full by `rwv explain --schema <verb>`.
 
 ### The envelope and `-j`
 

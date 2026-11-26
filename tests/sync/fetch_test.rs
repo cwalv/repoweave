@@ -202,6 +202,34 @@ fn moves_of<'a>(doc: &'a Value, path: &str) -> &'a Vec<Value> {
         .unwrap()
 }
 
+/// `fetch` has no `--no-reference`: `--role` is the one spelling that
+/// narrows by role, so the second spelling is a usage error (exit 2) and
+/// fetches nothing.
+#[test]
+fn fetch_refuses_no_reference_as_an_unknown_argument() {
+    let weave = weave();
+    let tip = weave.forge_commit("main", "advance.txt");
+
+    let out = weave.rwv(&["fetch", "--no-reference"]);
+
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "{}",
+        common::cli::describe(&out)
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("unexpected argument '--no-reference'"),
+        "{}",
+        common::cli::describe(&out)
+    );
+    assert_ne!(
+        weave.git_member(&["rev-parse", "refs/remotes/origin/main"]),
+        tip,
+        "a refused invocation fetches nothing"
+    );
+}
+
 #[test]
 fn fetch_reports_what_the_remote_advanced_and_moves_no_local_state() {
     let weave = weave();

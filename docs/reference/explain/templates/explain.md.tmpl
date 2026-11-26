@@ -4,7 +4,7 @@
 
 Per-verb JIT reflection. `rwv explain <verb>` prints a markdown bundle
 describing the verb's purpose, invocation surface, output shape, exit
-codes, examples, and (for `--json`-capable verbs) the embedded JSON Schema.
+codes, examples, and (for `--json`-capable verbs) the URL of the JSON Schema.
 With no argument, prints an index of explainable verbs.
 
 `explain` exists because agent context budget is the scarce resource for
@@ -23,14 +23,20 @@ match. CI fails on drift between Rust types and committed artifacts.
 ## Invocation
 
 ```
-rwv explain [<verb>]
+rwv explain [<verb>] [--schema]
 rwv explain <verb> <sub-verb>
 rwv explain <token>
 rwv explain <kind>/<sub-kind>
 ```
 
 - With no argument, prints the index of explainable verbs.
-- With a verb, prints that verb's markdown bundle.
+- With a verb, prints that verb's markdown bundle. A `--json`-capable verb's
+  bundle names its JSON Schema by URL; that URL is the `$schema` its `--json`
+  output carries.
+- With `--schema`, prints the bundle with each schema it names in full, as the
+  published schema file has it, in place of the URL. A page that names no
+  schema (the index, a token's entry, a markdown-only verb) refuses with
+  `no-explain-entry`.
 - With a verb and one of its sub-verbs (`rwv explain member add`), prints the
   sub-verb's section of the verb's bundle, or the whole bundle when the verb's
   page has no section of that name. A second word that is not a sub-verb of
@@ -52,8 +58,10 @@ Run `rwv explain --help` for the full clap surface.
 Every invocation (index or bundle) opens with a `rwv <version>` line — the
 same string `rwv --version` prints — then a blank line, then markdown to
 stdout. For JSON-capable verbs (`status`, `doctor`, `sync`, `fetch`,
-`update`), the bundle includes a fenced ```json block with the JSON Schema.
-For markdown-only verbs (`prime`, `explain`), no schema block is included.
+`update`), the bundle carries a line with the JSON Schema's URL and the
+spelling that prints it in full (`--schema`), which replaces that line with a
+fenced ```json block. For markdown-only verbs (`prime`, `explain`), the bundle
+names no schema.
 
 ## Exit codes
 

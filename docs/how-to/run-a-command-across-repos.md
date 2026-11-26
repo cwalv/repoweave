@@ -42,7 +42,8 @@ rwv each --repo 're:^github/(chatly|acme)/' -- git fetch --all
 
 Repeated flags, and `--role` with `--repo`, combine as a union. A selector
 replaces the default scope, so `--role reference` includes reference repos. A
-selection that matches nothing is an error, not a silent no-op.
+selection that matches nothing is an error, not a silent no-op, in `rwv each`
+and in every other verb that takes `--role` or `--repo`.
 
 ## Work in a workweave
 

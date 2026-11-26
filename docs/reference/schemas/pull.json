@@ -656,7 +656,7 @@
       }
     },
     "MemberOutcomeStatus": {
-      "description": "Status discriminant for [`MemberOutcomeOutput`].",
+      "description": "Status discriminant for `MemberOutcomeOutput`.",
       "type": "string",
       "enum": [
         "ok",

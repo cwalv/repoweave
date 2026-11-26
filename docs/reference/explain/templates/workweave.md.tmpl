@@ -52,7 +52,7 @@ names, from the workspace the verb runs in. To fork a workweave from the one
 you are in, run `create` inside it.
 
 ```
-rwv workweave create <name> [--new-branch <W> | --branch <W> | --detach <rev>] [--target <T> | --declared] [--set-branch <m>=<b>]... [--set-new-branch <m>=<b>]... [--pin <m>=<rev>]... [--at <rev>] [--dir <path> | --basedir <path>] [--project <name>] [--no-materialize]
+rwv workweave create <name> [--new-branch <W> | --branch <W> | --detach <rev>] [--target <T> | --declared] [--set-branch <m>=<b>]... [--set-new-branch <m>=<b>]... [--pin <m>=<rev>]... [--at <rev>] [--dir <path> | --basedir <path>] [--project <name>] [--no-materialize] [--json]
 ```
 
 - `--new-branch <W>` — create `W` for the workweave as `rwv branch create`
@@ -278,7 +278,12 @@ Run `rwv workweave --help` for the full clap surface.
 ## Output
 
 `create` — one line to stdout on success, `workweave <name>: <absolute path>`
-(only the path when `--hook-mode` is set). Progress and warnings go to
+(only the path when `--hook-mode` is set). With `--json` it emits one envelope
+instead, `{ "$schema": ..., "project": ..., "workweave": "<project>--<name>",
+"name": ..., "path": ..., "branch": ... }`, where `path` is the directory to
+enter and `branch` is the branch its project repo is on (`null` when detached);
+`--json` with `--hook-mode` is refused (`inapplicable-flag`). The schema is
+`docs/reference/schemas/workweave-create.json`. Progress and warnings go to
 stderr, and so does the output of the install hooks' tools, so that line is
 the only thing on stdout. With `--no-materialize` it says so in one line: `[skipped]
 core: the install hooks did not run (--no-materialize); `rwv materialize` runs

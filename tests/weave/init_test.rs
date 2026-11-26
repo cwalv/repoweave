@@ -555,29 +555,6 @@ fn init_last_project_wins_activation() {
 }
 
 // ============================================================================
-// Init from subdirectory -- should still find workspace root
-// ============================================================================
-
-#[test]
-fn init_works_from_workspace_subdirectory() {
-    let tmp = common::tempdir().unwrap();
-    let ws = make_empty_workspace(tmp.path());
-
-    // Run init from within the github/ subdirectory.
-    rwv()
-        .args(["init", "from-subdir"])
-        .current_dir(ws.join("github"))
-        .assert()
-        .success();
-
-    let project_dir = ws.join("projects/from-subdir");
-    assert!(
-        project_dir.exists(),
-        "init from a subdirectory should still create the project under projects/"
-    );
-}
-
-// ============================================================================
 // cloning a project
 // ============================================================================
 
@@ -1185,4 +1162,194 @@ fn init_manifest_on_a_repo_that_has_a_manifest_is_inapplicable_and_leaves_nothin
         "{stderr}"
     );
     assert!(!ws.join("projects/proper").exists());
+}
+
+// ============================================================================
+// Where init acts
+// ============================================================================
+
+fn stderr_of(out: &process::Output) -> String {
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+/// `rwv init` from an empty directory under an ancestor that holds `projects/`
+/// refuses, writes nothing in the ancestor or the directory, and each spelling
+/// the refusal prints does what it says: `rwv init` from an empty directory
+/// outside any weave starts a weave there, `rwv -C <ancestor> init` adds the
+/// project to the ancestor. Catches init walking up to create in the ancestor,
+/// and advice that refuses again.
+#[test]
+fn init_below_an_ancestor_weave_refuses_and_both_printed_spellings_work() {
+    let tmp = common::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    std::fs::create_dir_all(home.join("projects")).unwrap();
+    let cwd = home.join("my-workspace");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let before = tree(&home);
+
+    let out = common::cli::run(&["init", "tooling"], &cwd);
+    let stderr = common::cli::refused(&out, repoweave::refusal::RefusalKind::InitInsideWeave);
+    assert_eq!(tree(&home), before, "the ancestor gained something");
+    assert!(!home.join(".rwv-active").exists());
+
+    let fresh = tmp.path().join("fresh");
+    std::fs::create_dir_all(&fresh).unwrap();
+    let new_weave = common::advised_command(&stderr, "rwv init tooling");
+    let out = common::run_advised(&new_weave, &fresh);
+    assert!(out.status.success(), "{}", common::cli::describe(&out));
+    assert!(fresh.join("projects/tooling/rwv.toml").is_file());
+    assert_eq!(tree(&home), before);
+
+    let existing = common::advised_command(&stderr, "rwv -C");
+    assert!(existing.contains(&home.display().to_string()), "{existing}");
+    let out = common::run_advised(&existing, &cwd);
+    assert!(out.status.success(), "{}", common::cli::describe(&out));
+    assert!(home.join("projects/tooling/rwv.toml").is_file());
+    assert!(std::fs::read_dir(&cwd).unwrap().next().is_none());
+}
+
+/// `rwv init` from a subdirectory of a weave refuses rather than acting on the
+/// enclosing root. Catches the walk-up that placed the project in the root.
+#[test]
+fn init_from_a_subdirectory_of_a_weave_refuses_and_writes_nothing() {
+    let tmp = common::tempdir().unwrap();
+    let ws = make_empty_workspace(tmp.path());
+    let before = tree(&ws);
+
+    let out = common::cli::run(&["init", "from-subdir"], &ws.join("github"));
+    common::cli::refused(&out, repoweave::refusal::RefusalKind::InitInsideWeave);
+    assert_eq!(tree(&ws), before);
+}
+
+/// `rwv init` from an empty directory inside a workweave refuses before
+/// writing, names the primary, and the line it prints for the primary adds the
+/// project there. Catches a project written into the primary without a refusal.
+#[test]
+fn init_inside_a_workweave_refuses_and_the_primary_spelling_adds_the_project() {
+    let tmp = common::tempdir().unwrap();
+    let ws = tmp.path().join("ws");
+    std::fs::create_dir_all(ws.join("projects")).unwrap();
+    common::cli::succeed(&["init", "demo"], &ws);
+    std::fs::create_dir_all(tmp.path().join(".workweaves")).unwrap();
+    common::cli::succeed(&["workweave", "create", "--project", "demo", "w"], &ws);
+    let ww = tmp.path().join(".workweaves/demo--w");
+    let scratch = ww.join("scratch");
+    std::fs::create_dir_all(&scratch).unwrap();
+    let primary_before = tree(&ws);
+    let workweave_before = tree(&ww);
+
+    for dir in [&scratch, &ww] {
+        let out = common::cli::run(&["init", "kitproj"], dir);
+        let stderr = common::cli::refused(&out, repoweave::refusal::RefusalKind::InitInsideWeave);
+        assert_eq!(tree(&ws), primary_before, "the primary gained something");
+        assert_eq!(
+            tree(&ww),
+            workweave_before,
+            "the workweave gained something"
+        );
+        assert!(stderr.contains("workweave"), "{stderr}");
+        let advised = common::advised_command(&stderr, "rwv -C");
+        assert!(advised.contains(&ws.display().to_string()), "{advised}");
+    }
+
+    let out = common::cli::run(&["init", "kitproj"], &scratch);
+    let stderr = stderr_of(&out);
+    let advised = common::advised_command(&stderr, "rwv -C");
+    let out = common::run_advised(&advised, &scratch);
+    assert!(out.status.success(), "{}", common::cli::describe(&out));
+    assert!(ws.join("projects/kitproj/rwv.toml").is_file());
+}
+
+/// `rwv init` and `rwv clone` run in the same kind of empty directory put the
+/// project at `projects/<name>` under that directory. Catches the two
+/// bootstrap verbs disagreeing about where the weave is.
+#[test]
+fn init_and_clone_agree_on_the_layout_in_an_empty_directory() {
+    let tmp = common::tempdir().unwrap();
+    let bare = make_repo_with_commit(tmp.path(), "cloned-proj");
+    let a = tmp.path().join("a");
+    let b = tmp.path().join("b");
+    std::fs::create_dir_all(&a).unwrap();
+    std::fs::create_dir_all(&b).unwrap();
+
+    common::cli::succeed(&["init", "cloned-proj"], &a);
+    common::cli::succeed(&["clone", &common::file_url(&bare)], &b);
+
+    for root in [&a, &b] {
+        assert!(root.join("projects/cloned-proj/rwv.toml").is_file());
+        assert!(root.join("projects").is_dir());
+    }
+}
+
+/// `rwv -C <root> init` at a weave root adds a project, from any cwd. Catches
+/// the refusal firing at the root itself.
+#[test]
+fn init_with_dash_c_at_a_weave_root_adds_a_project() {
+    let tmp = common::tempdir().unwrap();
+    let ws = make_empty_workspace(tmp.path());
+    let elsewhere = tmp.path().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+
+    common::cli::succeed(&["-C", ws.to_str().unwrap(), "init", "added"], &elsewhere);
+    assert!(ws.join("projects/added/rwv.toml").is_file());
+    assert!(std::fs::read_dir(&elsewhere).unwrap().next().is_none());
+}
+
+/// Each next step `rwv init` prints runs in the new weave as printed, with its
+/// placeholders filled, and has its effect. Catches a step that names a verb or
+/// argument shape the project refuses.
+#[test]
+fn every_next_step_init_prints_runs_and_has_its_effect() {
+    let tmp = common::tempdir().unwrap();
+    let ws = tmp.path().join("ws");
+    std::fs::create_dir_all(&ws).unwrap();
+    let bare = make_repo_with_commit(tmp.path(), "lib");
+    std::fs::create_dir_all(tmp.path().join(".workweaves")).unwrap();
+
+    let out = common::cli::run(&["init", "app"], &ws);
+    assert!(out.status.success(), "{}", common::cli::describe(&out));
+    let stderr = stderr_of(&out);
+    let steps: Vec<String> = stderr
+        .lines()
+        .skip_while(|l| !l.starts_with("Next steps"))
+        .skip(1)
+        .map(|l| l.trim().to_owned())
+        .collect();
+    let verbs: Vec<&str> = steps
+        .iter()
+        .map(|s| s.split_whitespace().take(3).collect::<Vec<_>>().join(" "))
+        .map(|s| Box::leak(s.into_boxed_str()) as &str)
+        .collect();
+    assert_eq!(
+        verbs,
+        [
+            "rwv member add",
+            "rwv branch set-history",
+            "rwv workweave create"
+        ],
+        "{stderr}"
+    );
+
+    let manifest_path = ws.join("projects/app/rwv.toml");
+    for step in &steps {
+        let filled = step
+            .replace("<url>", &common::file_url(&bare))
+            .replace("<linear|merge|ff-only>", "linear")
+            .replace("<name>", "wk");
+        let out = common::run_advised(&filled, &ws);
+        assert!(
+            out.status.success(),
+            "{filled}\n{}",
+            common::cli::describe(&out)
+        );
+    }
+    let manifest = Manifest::from_path(&manifest_path).unwrap();
+    assert!(!manifest.is_empty(), "member add registered nothing");
+    assert!(
+        std::fs::read_to_string(&manifest_path)
+            .unwrap()
+            .contains("linear"),
+        "set-history wrote nothing"
+    );
+    assert!(tmp.path().join(".workweaves/app--wk").is_dir());
 }

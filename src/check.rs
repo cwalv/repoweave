@@ -46,7 +46,7 @@ pub enum CheckViolation {
         repo: RepoPath,
         /// The path the entry's URL places it at, when a clone of that remote
         /// stands there and no entry of the project names the path: the
-        /// entry's checkout, moved to its placement ahead of the re-key.
+        /// entry's checkout, moved to its placement ahead of `rwv member place`.
         clone_at_placement: Option<RepoPath>,
     },
 
@@ -2099,7 +2099,7 @@ pub enum ProvenanceKind {
         /// The path `placement(entry.url)` derives — where the manifest key
         /// would need to be for the two to agree.
         expected_path: String,
-        /// Where the move, re-key and `rwv lock` run, and what goes first.
+        /// Where `rwv member place` runs, and what goes first.
         converge: PlacementConvergence,
     },
 }
@@ -2260,8 +2260,7 @@ pub enum ViolationOutput {
         project: ProjectName,
         /// The path the entry's URL places it at, when a clone of the same
         /// remote stands there and no entry of the project names it; `null`
-        /// otherwise. Present, the repair is to re-key the entry to it, run
-        /// `rwv lock` and pin it with `rwv member pin`; absent, it is `rwv update`.
+        /// otherwise. Present, the repair is `rwv member place` of the entry; absent, it is `rwv update`.
         clone_at_placement: Option<String>,
     },
     MemberPermissions {
@@ -4871,6 +4870,28 @@ pub fn scan_cargo_ecosystem(
     Ok(violations)
 }
 
+/// The workweaves holding a linked checkout of the clone at `clone`.
+pub(crate) fn workweaves_holding(
+    ctx: &crate::workspace::WorkspaceContext,
+    clone: &Path,
+    vcs_type: crate::manifest::VcsType,
+) -> Vec<WorkweaveId> {
+    let worktrees = crate::vcs::vcs_for(vcs_type)
+        .store_view(clone)
+        .map(|view| view.checkout_dirs())
+        .unwrap_or_default();
+    crate::workweave::list_workweave_dirs(ctx.primary_path())
+        .into_iter()
+        .filter(|(_, dir)| {
+            let dir = CanonicalPath::of(dir);
+            worktrees
+                .iter()
+                .any(|worktree| dir.contains(&CanonicalPath::of(worktree)))
+        })
+        .map(|(workweave, _)| workweave)
+        .collect()
+}
+
 /// Where the clone at `clone` converges a placement disagreement: from the
 /// primary weave when doctor runs in a workweave, and otherwise here, after
 /// every workweave holding a worktree of it.
@@ -4882,21 +4903,9 @@ fn placement_convergence(
     if !matches!(ctx.checkout, crate::workspace::Checkout::Primary { .. }) {
         return PlacementConvergence::FromPrimary;
     }
-    let worktrees = crate::vcs::vcs_for(vcs_type)
-        .store_view(clone)
-        .map(|view| view.checkout_dirs())
-        .unwrap_or_default();
-    let retire_first = crate::workweave::list_workweave_dirs(ctx.primary_path())
-        .into_iter()
-        .filter(|(_, dir)| {
-            let dir = CanonicalPath::of(dir);
-            worktrees
-                .iter()
-                .any(|worktree| dir.contains(&CanonicalPath::of(worktree)))
-        })
-        .map(|(workweave, _)| workweave)
-        .collect();
-    PlacementConvergence::Here { retire_first }
+    PlacementConvergence::Here {
+        retire_first: workweaves_holding(ctx, clone, vcs_type),
+    }
 }
 
 /// The url the member's entry has on `D`, the branch a fresh clone of the
@@ -7775,9 +7784,9 @@ impl CheckViolation {
             } => format!(
                 "dangling reference in {project}: {repo} — listed in rwv.toml but not \
                      cloned on disk, while a clone of its URL stands at `{placed}`, where \
-                     that URL places it; re-key the entry in rwv.toml from `{repo}` to \
-                     `{placed}`, run `rwv lock`, and pin it with `rwv member pin {placed} \
-                     <rev> --commit` (`rwv update` would clone it a second time at `{repo}`)"
+                     that URL places it; from the primary weave, run `rwv member place \
+                     {repo}`, which re-keys the entry and carries its pin \
+                     (`rwv update` would clone it a second time at `{repo}`)"
             ),
             CheckViolation::MemberPermissions {
                 workweave,
@@ -8368,9 +8377,10 @@ impl CheckViolation {
                 } => format!(
                     "{project}: {repo}: recorded at `{repo}`, but its URL places at \
                          `{expected_path}` under the canonical layout (report-only; converge \
-                         it in the primary weave, where `rwv doctor` names the steps — moving \
-                         the checkout here breaks it, since it is a linked checkout of the canonical \
-                         clone; a `reference` or `fork` role exempts this comparison)",
+                         it in the primary weave with `rwv member place {repo}` \
+                         — moving the checkout here breaks it, since it is a linked checkout of \
+                         the canonical clone; a `reference` or `fork` role exempts this \
+                         comparison)",
                 ),
                 ProvenanceKind::PlacementDisagreement {
                     expected_path,
@@ -8378,11 +8388,10 @@ impl CheckViolation {
                 } => format!(
                     "{project}: {repo}: recorded at `{repo}`, but its URL places at \
                          `{expected_path}` under the canonical layout (report-only; to \
-                         converge, {retire}move the checkout to `{expected_path}` unless it is \
-                         already there, re-key the entry in rwv.toml from `{repo}` to \
-                         `{expected_path}`, run `rwv lock`, and pin it with `rwv member pin \
-                         {expected_path} <rev> --commit` — a `reference` or `fork` role \
-                         exempts this comparison)",
+                         converge, {retire}run `rwv member place {repo}`, which \
+                         moves the checkout unless it is already there, re-keys the entry and \
+                         carries its pin — a `reference` or `fork` role exempts this \
+                         comparison)",
                     retire = if retire_first.is_empty() {
                         String::new()
                     } else {

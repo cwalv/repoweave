@@ -73,6 +73,7 @@ const REFUSED: &[&str] = &[
     "lock",
     "materialize",
     "member add",
+    "member place",
     "member pin",
     "member remove",
     "member set-branch",

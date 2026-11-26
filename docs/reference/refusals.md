@@ -107,6 +107,8 @@ The others follow.
 | `dirty`, for `rwv lock` | record the checkout's commit, leaving these uncommitted edits out of the lock | `rwv lock --dirty` | here | the edits stay in the checkout, uncommitted |
 | `dirty`, for `rwv update --remote` | record the checkout's commit, leaving these uncommitted edits out of the lock | `rwv update --remote --dirty` | here | the edits stay in the checkout, uncommitted |
 | `dirty`, for a removal of a clone that is the repo's only store | commit your edits: removing the clone removes anything set aside in it | VCS action (git: `git -C <checkout> commit --all -m <message>`) | the checkout | the commit keeps them; the removal refuses a commit no remote has |
+| `dirty`, for a member whose role is `reference` | set your edits aside: a `reference` member holds no local changes | VCS action (git: `git -C <checkout> stash push`) | the checkout | the VCS keeps them, set aside |
+| `dirty`, for a member whose role is `reference` | keep your edits: make the member `owned`, which holds local changes | `rwv member set-role <m> owned` | any workspace | keeps the edits; changes the member's role |
 | `drift left in place` | land again once nothing else is changing the checkout: the landing reads it afresh and refreshes what still holds the old tip | `rwv land` | here | a refresh writes only paths that still hold the old tip's content |
 | `drift left in place` | land again once nothing else is changing the checkout: the landing reads it afresh and refreshes what still holds the old tip | VCS action (git: `git -C <checkout> status`); `rwv land` | here | a refresh writes only paths that still hold the old tip's content |
 | `drift left in place` | refresh again once nothing else is changing the checkout: doctor reads it afresh and refreshes what still holds the old tip | `rwv doctor --fix` | the checkout's workspace | a refresh writes only paths that still hold the old tip's content |
@@ -224,8 +226,7 @@ The others follow.
 | `gone` | C9: delete what is landed | `rwv branch delete <W> --discard-unlanded` | a workspace where `<W>` is not checked out | deletes only what is landed elsewhere; local only |
 | `gone` | C7: publish it | `rwv push --repo <m>` | here | adds only |
 | `foreign upstream` | stop `<b>` taking in from the branch of another name | VCS action (git: `git -C <checkout> branch --unset-upstream <b>`) | any workspace | config only |
-| `no push target` | set the remote this repo publishes to | VCS action (git: `git -C <checkout> config remote.pushDefault <r>`) | any workspace | config only |
-| `no push target` | add a remote for `<url>`, under a name no remote has | VCS action (git: `git -C <checkout> remote add <r> <url>`) | any workspace | config only |
+| `no push target` | record the url this repo publishes to, adding its remote | `rwv member set-url <repo> <url>` | any workspace | config only |
 | `unconfirmed` | C33: look for what may be published but not yet fetched | `rwv fetch` | any workspace | downloads only |
 
 **Where this sits.** [Sync semantics](../explanation/joints/sync-semantics.md).
@@ -848,6 +849,23 @@ names which. For example, `--force` on a verb that does not declare it refuses:
 rwv has no blanket force, and each refusal names the flag that consents to the
 one loss it would cause.
 
+### `init-inside-weave`
+
+**Condition.** `rwv init <name>` ran in a directory that is inside a weave but is
+not that weave's root, or inside a workweave.
+
+**Why.** `rwv init` acts on the directory it runs in. A directory inside a weave
+could mean "add a project to that weave" or "start a new weave here", and a
+guess between them writes into the wrong tree. A workweave holds one project, so
+a project is never added there.
+
+**Exits.** To start a new weave, run `rwv init <name>` from an empty directory
+that is not inside a weave. To add the project to the existing weave, run
+`rwv -C <weave-root> init <name>`; the message prints both lines for the weave
+it found. Nothing was written.
+
+**Where this sits.** [Weave root](../explanation/joints/weave-root.md).
+
 ### `invalid-ref-name`
 
 **Condition.** A name is not usable as a ref-name component.
@@ -1208,7 +1226,8 @@ the project's workweave index in.
 satisfy an address, because a typo would then produce an empty project rather
 than an error.
 
-**Exits.** Check the spelling against `rwv status`, or `rwv clone` the project
+**Exits.** `rwv activate` lists the projects that exist, each as the command that
+activates it. Check the spelling against `rwv status`, or `rwv clone` the project
 into this workspace if it belongs here. Where the directory is there and is not
 a repository, make it one with its files committed, as the refusal prints, and
 re-run.
@@ -1366,6 +1385,19 @@ until every savepoint is written.
 a ref named like the savepoint namespace, a full disk, a store that cannot be
 written), then rerun the verb. The savepoints already written were dropped and
 nothing moved.
+
+### `selector-matched-nothing`
+
+**Condition.** `--role` or `--repo` was well-formed but names no repo of the
+project. `--repo projects/<name>` names the project repo.
+
+**Why.** A selector that matches nothing is a misspelling or a pattern that can
+never match, such as a regex anchored at `^` against a path that does not begin
+with it. A verb that reported success for it would publish, fetch or update
+nothing and say it was done.
+
+**Exits.** Correct the selector against the paths `rwv status` lists, or drop
+`--role` and `--repo` to act on every repo.
 
 ### `shared-clone-referenced`
 

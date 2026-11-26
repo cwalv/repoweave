@@ -35,18 +35,13 @@ use std::path::{Path, PathBuf};
 
 /// Bootstrap a workspace skeleton in `cwd` if it is an empty directory.
 ///
-/// Reuses [`require_workspace_or_empty`] as the gate:
-///
-/// - Already a workspace → no-op; the caller's subsequent [`WorkspaceContext::resolve_invocation`]
-///   will succeed as before.
-/// - Empty directory → creates `projects/` so that [`WorkspaceContext::resolve_invocation`]
-///   can find a workspace marker and proceed.
-/// - Non-empty, non-workspace directory → returns a clear refusal error naming
-///   the state, what `init` would do, and the next step.
-fn bootstrap_workspace_if_empty(cwd: &Path) -> anyhow::Result<()> {
-    // Reuse the shared gate — don't duplicate emptiness / workspace logic.
-    // Map the error to an init-specific message (the generic message mentions
-    // --allow-non-empty-dir, which `init` does not expose).
+/// - `cwd` is a primary weave root → no-op; the project is added there.
+/// - `cwd` is below a weave root, or is a workweave root → refused before
+///   anything is written, naming both ways to proceed.
+/// - Empty directory outside any weave → creates `projects/`.
+/// - Non-empty directory outside any weave → refused.
+fn bootstrap_workspace_if_empty(cwd: &Path, name: &str) -> anyhow::Result<()> {
+    refuse_inside_a_weave(cwd, name)?;
     require_workspace_or_empty(cwd, false).map_err(|_| {
         crate::refusal::refusal(
             crate::refusal::RefusalKind::OccupiedBootstrapDir,
@@ -61,11 +56,7 @@ fn bootstrap_workspace_if_empty(cwd: &Path) -> anyhow::Result<()> {
         )
     })?;
 
-    // Gate passed. If we are NOT already a workspace (resolve would fail), we
-    // are in an empty dir — create the minimal `projects/` marker so that the
-    // subsequent `WorkspaceContext::resolve_invocation` call in `init` finds
-    // a workspace root.
-    if WorkspaceContext::resolve_invocation(cwd, None).is_err() {
+    if WorkspaceContext::resolve_unbound(cwd).is_err() {
         let projects_dir = projects_dir(cwd);
         std::fs::create_dir_all(&projects_dir)
             .with_context(|| format!("failed to create {}", projects_dir.display()))?;
@@ -76,6 +67,37 @@ fn bootstrap_workspace_if_empty(cwd: &Path) -> anyhow::Result<()> {
     }
 
     Ok(())
+}
+
+fn refuse_inside_a_weave(cwd: &Path, name: &str) -> anyhow::Result<()> {
+    let Ok(ctx) = WorkspaceContext::resolve_unbound(cwd) else {
+        return Ok(());
+    };
+    let here = crate::path_spelling::CanonicalPath::existing(cwd)
+        .with_context(|| format!("failed to canonicalize {}", cwd.display()))?;
+    let at_primary_root = ctx.primary_identity().is_some() && &here == ctx.active_root();
+    if at_primary_root {
+        return Ok(());
+    }
+    let primary = ctx.primary_path().display();
+    if ctx.primary_identity().is_none() {
+        crate::refuse!(
+            RefusalKind::InitInsideWeave,
+            "{} is inside a workweave, which holds one project, so `rwv init` has nowhere \
+             to put '{name}' here. To add the project to the primary weave, run \
+             `rwv -C {primary} init {name}`. To start a separate weave, run `rwv init {name}` \
+             from an empty directory that is not inside a weave.",
+            cwd.display()
+        )
+    }
+    crate::refuse!(
+        RefusalKind::InitInsideWeave,
+        "{} is inside the weave at {primary} but is not its root, and `rwv init` acts on \
+         the directory it runs in. To start a new weave, run `rwv init {name}` from an empty \
+         directory that is not inside a weave. To add the project to the existing weave, run \
+         `rwv -C {primary} init {name}`.",
+        cwd.display()
+    )
 }
 
 /// Initialize a new project in the workspace.
@@ -106,7 +128,7 @@ pub fn init(
     // resolve is a first-resolution of the freshly-bootstrapped workspace,
     // not a re-resolution of the invocation context (which dispatch could
     // not compute pre-bootstrap).
-    bootstrap_workspace_if_empty(origin_dir)?;
+    bootstrap_workspace_if_empty(origin_dir, name.as_str())?;
     let ctx = WorkspaceContext::resolve_invocation(origin_dir, None)?;
     let project_dir = project_dir(ctx.primary_path(), name);
 
@@ -192,6 +214,13 @@ pub fn init(
         &format!("init {name}"),
     )?;
     crate::activate::activate(name, &ctx)?;
+
+    eprintln!(
+        "Next steps:\n  \
+         rwv member add <url>\n  \
+         rwv branch set-history <linear|merge|ff-only>\n  \
+         rwv workweave create <name>"
+    );
 
     Ok(())
 }

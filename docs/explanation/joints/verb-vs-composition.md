@@ -88,7 +88,7 @@ Pruning fetch of every remote of the project repo and of each member on
 disk. It moves no local branch, checkout or lock.
 
 - *Per-repo policy from role?* The manifest decides which repos are
-  fetched, and `--no-reference`, `--role` and `--repo` narrow them.
+  fetched, and `--role` and `--repo` narrow them.
 - *Cross-repo dependency ordering?* No — each repo's fetch is independent;
   fetches into one object store run one at a time.
 - *rwv-owned state?* A remote-tracking branch the remote rewrote keeps its

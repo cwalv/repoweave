@@ -69,7 +69,8 @@
 //!
 //! 1. **Rustdoc-link flattening**: schemars pulls `///` doc-comments verbatim
 //!    into JSON Schema `description` fields. Any rustdoc intra-doc link syntax
-//!    is rewritten to plain backtick-quoted identifiers before embedding. The
+//!    is rewritten to plain backtick-quoted identifiers before the schema is
+//!    written, so the published file `rwv explain --schema` prints is clean. The
 //!    Rust source doc-comments are NOT touched — they remain valid rustdoc.
 //!
 //! 2. **Relative-link check**: after all assembled `.md` files are written,
@@ -449,6 +450,16 @@ fn schema_workweave_list() -> String {
     serde_json::to_string_pretty(&schema).expect("workweave list schema serializes")
 }
 
+fn schema_workweave_create() -> String {
+    let schema = schema_for!(repoweave::workweave::WorkweaveCreateJsonOutput);
+    serde_json::to_string_pretty(&schema).expect("workweave create schema serializes")
+}
+
+fn schema_abort() -> String {
+    let schema = schema_for!(repoweave::sync::AbortJsonOutput);
+    serde_json::to_string_pretty(&schema).expect("abort schema serializes")
+}
+
 fn verbs() -> Vec<Verb> {
     vec![
         Verb {
@@ -468,7 +479,7 @@ fn verbs() -> Vec<Verb> {
         },
         Verb {
             name: "sync",
-            summary: "bring another workspace's committed state into this one",
+            summary: "take the target's new work into this feature, or merge another weave branch in",
             schema: Some(schema_sync),
         },
         Verb {
@@ -524,7 +535,7 @@ fn verbs() -> Vec<Verb> {
         Verb {
             name: "abort",
             summary: "roll the operation in progress (sync, land, pull, update --remote, cherry-pick) back to its savepoints, from any workspace it touched",
-            schema: None,
+            schema: Some(schema_abort),
         },
         Verb {
             name: "backup",
@@ -543,7 +554,7 @@ fn verbs() -> Vec<Verb> {
         },
         Verb {
             name: "member",
-            summary: "add a repo to the active project manifest, remove one, or change a member's role or submodule setting",
+            summary: "add a repo to the active project, remove one, pin one at a commit, or change a member's role or submodule setting",
             schema: None,
         },
         Verb {
@@ -553,7 +564,7 @@ fn verbs() -> Vec<Verb> {
         },
         Verb {
             name: "lock",
-            summary: "snapshot current repo HEADs into rwv.lock (pure local; no network)",
+            summary: "record where each member's checkout is as its pin, moving a pin forward only (pure local; no network)",
             schema: None,
         },
         Verb {
@@ -568,7 +579,7 @@ fn verbs() -> Vec<Verb> {
         },
         Verb {
             name: "init",
-            summary: "create a new project (or adopt an existing repo) and auto-activate it",
+            summary: "create a new project and activate it",
             schema: None,
         },
         Verb {
@@ -595,8 +606,8 @@ fn verbs() -> Vec<Verb> {
 /// - Example repo URLs (`https://github.com/`…)
 /// - Anchors (#…)
 ///
-/// Applied to the raw JSON string *before* embedding it in the assembled
-/// markdown. The Rust source doc-comments are never modified.
+/// Applied to the raw JSON string *before* it is written as a published
+/// schema file. The Rust source doc-comments are never modified.
 fn flatten_rustdoc_links(json: &str) -> String {
     // Pattern: [`display`](Self::target) or [`display`](crate::target)
     // The backtick-quoted display text may contain `::` separators.
@@ -959,16 +970,22 @@ fn check_help_flag_ordering(docs_dir: &Path) -> Vec<String> {
     findings
 }
 
-/// Splice `schema_json` (raw JSON) into `template` by replacing the
-/// `{{SCHEMA}}` placeholder with a fenced ```json block.
-fn render_template(template: &str, schema_json: Option<&str>) -> String {
+/// The line a bundle carries in place of a schema: its published URL and the
+/// spelling that prints it in full. `rwv explain --schema` reads this line.
+fn schema_reference_line(schema_stem: &str, verb: &str) -> String {
+    let base = repoweave::fetch::FETCH_SCHEMA_URL
+        .strip_suffix("fetch.json")
+        .expect("FETCH_SCHEMA_URL ends with fetch.json");
+    format!("{base}{schema_stem}.json (`rwv explain {verb} --schema` prints it in full)")
+}
+
+/// Splice the reference to `verb`'s schema into `template` by replacing the
+/// `{{SCHEMA}}` placeholder.
+fn render_template(template: &str, verb: &str, has_schema: bool) -> String {
     let placeholder = "{{SCHEMA}}";
-    match schema_json {
-        Some(schema) => {
-            let block = format!("```json\n{schema}\n```");
-            template.replace(placeholder, &block)
-        }
-        None => {
+    match has_schema {
+        true => template.replace(placeholder, &schema_reference_line(verb, verb)),
+        false => {
             // Markdown-only verbs shouldn't contain the placeholder, but if
             // they do, drop it.
             template.replace(placeholder, "")
@@ -1039,26 +1056,17 @@ fn build_msg_registry() -> MsgRegistry {
     // `--remote`, which that page's `{{SCHEMA}}` carries.
     m.insert(
         "update_remote_schema",
-        format!(
-            "```json\n{}\n```",
-            flatten_rustdoc_links(&schema_update_remote())
-        ),
+        schema_reference_line("update-remote", "update"),
     );
 
     m.insert(
         "workweave_list_schema",
-        format!(
-            "```json\n{}\n```",
-            flatten_rustdoc_links(&schema_workweave_list())
-        ),
+        schema_reference_line("workweave-list", "workweave"),
     );
 
     m.insert(
         "branch_delete_schema",
-        format!(
-            "```json\n{}\n```",
-            flatten_rustdoc_links(&schema_branch_delete())
-        ),
+        schema_reference_line("branch-delete", "branch"),
     );
 
     m
@@ -1101,14 +1109,16 @@ fn render_index(verbs: &[Verb]) -> String {
     out.push_str(
         "Per-verb agent-oriented reflection. Each entry below has a markdown bundle \
          describing the verb's purpose, invocation, output shape, exit codes, and \
-         examples. JSON-capable verbs additionally embed the JSON Schema for their \
-         `--json` output.\n",
+         examples. JSON-capable verbs name the JSON Schema of their `--json` output by \
+         its URL; `rwv explain <verb> --schema` prints the bundle with each schema in \
+         full.\n",
     );
     out.push('\n');
     out.push_str("Usage:\n");
     out.push('\n');
     out.push_str("```\n");
     out.push_str("rwv explain <verb>\n");
+    out.push_str("rwv explain <verb> --schema\n");
     out.push_str("```\n");
     out.push('\n');
     out.push_str("## Verbs\n");
@@ -1125,6 +1135,10 @@ fn render_index(verbs: &[Verb]) -> String {
         ));
     }
     out.push('\n');
+    out.push_str(
+        "`resolve`, `completions` and `setup` have no bundle; `rwv <verb> --help` describes \
+         them.\n\n",
+    );
     out.push_str(
         "`rwv explain <token>` serves the entry for a refusal token, a `rwv doctor` \
          finding kind, or a VCS error kind. `rwv explain <kind>/<sub-kind>` serves \
@@ -5080,24 +5094,10 @@ fn main() -> anyhow::Result<()> {
             )
         })?;
 
-        let (schema_json_for_template, schema_artifact) = match verb.schema {
-            Some(gen) => {
-                let json = gen();
-                // Flatten rustdoc intra-doc links that schemars pulls verbatim
-                // from /// doc-comments into schema descriptions. The raw
-                // artifact (written to docs/reference/schemas/) is left as-is
-                // so tooling that consumes the JSON Schema directly gets the
-                // unmodified output; only the human/agent-facing embedded copy
-                // is cleaned.
-                let clean = flatten_rustdoc_links(&json);
-                (Some(clean), Some(json))
-            }
-            None => (None, None),
-        };
+        let schema_artifact = verb.schema.map(|gen| flatten_rustdoc_links(&gen()));
 
-        // Phase 1: splice {{SCHEMA}} with the schemars-derived JSON Schema block.
-        let after_schema = render_template(&template, schema_json_for_template.as_deref());
-        // Phase 2: splice {{MSG:<key>}} placeholders from the named-string registry.
+        let after_schema = render_template(&template, verb.name, schema_artifact.is_some());
+        // Splice {{MSG:<key>}} placeholders from the named-string registry.
         let rendered = resolve_msg_placeholders(&after_schema, &msg_registry)
             .map_err(|e| anyhow::anyhow!("verb '{}': {e:#}", verb.name))?;
 
@@ -5122,7 +5122,7 @@ fn main() -> anyhow::Result<()> {
     // `rwv update --remote` shares the `update` page; its schema is a file of
     // its own, written the way the refusal envelope's is.
     {
-        let mut schema = schema_update_remote();
+        let mut schema = flatten_rustdoc_links(&schema_update_remote());
         schema.push('\n');
         write_if_changed(&schemas_dir.join("update-remote.json"), &schema)?;
     }
@@ -5130,7 +5130,7 @@ fn main() -> anyhow::Result<()> {
     // `rwv branch delete` shares the `branch` page, as `update --remote` shares
     // `update`'s.
     {
-        let mut schema = schema_branch_delete();
+        let mut schema = flatten_rustdoc_links(&schema_branch_delete());
         schema.push('\n');
         write_if_changed(&schemas_dir.join("branch-delete.json"), &schema)?;
     }
@@ -5138,9 +5138,15 @@ fn main() -> anyhow::Result<()> {
     // `rwv workweave list` shares the `workweave` page, as `branch delete`
     // shares the `branch` page.
     {
-        let mut schema = schema_workweave_list();
+        let mut schema = flatten_rustdoc_links(&schema_workweave_list());
         schema.push('\n');
         write_if_changed(&schemas_dir.join("workweave-list.json"), &schema)?;
+    }
+
+    {
+        let mut schema = schema_workweave_create();
+        schema.push('\n');
+        write_if_changed(&schemas_dir.join("workweave-create.json"), &schema)?;
     }
 
     // Sanity-check schema URLs the binary embeds match the artifact paths we
@@ -5207,6 +5213,15 @@ fn main() -> anyhow::Result<()> {
         repoweave::workweave::WORKWEAVE_LIST_SCHEMA_URL
             .ends_with("/docs/reference/schemas/workweave-list.json"),
         "WORKWEAVE_LIST_SCHEMA_URL no longer points at the committed artifact"
+    );
+    assert!(
+        repoweave::workweave::WORKWEAVE_CREATE_SCHEMA_URL
+            .ends_with("/docs/reference/schemas/workweave-create.json"),
+        "WORKWEAVE_CREATE_SCHEMA_URL no longer points at the committed artifact"
+    );
+    assert!(
+        repoweave::sync::ABORT_SCHEMA_URL.ends_with("/docs/reference/schemas/abort.json"),
+        "ABORT_SCHEMA_URL no longer points at the committed artifact"
     );
     assert!(
         repoweave::workweave::WORKWEAVE_SCHEMA_URL

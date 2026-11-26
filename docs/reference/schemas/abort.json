@@ -1,0 +1,130 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "AbortJsonOutput",
+  "description": "The envelope `rwv abort --json` prints.",
+  "type": "object",
+  "required": [
+    "$schema",
+    "how"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "how": {
+      "$ref": "#/definitions/AbortHow"
+    },
+    "operation": {
+      "description": "Absent where the operation's record could not be read.",
+      "anyOf": [
+        {
+          "$ref": "#/definitions/AbortedOperation"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "definitions": {
+    "AbortHow": {
+      "description": "How an abort ended the operation.",
+      "oneOf": [
+        {
+          "description": "Every repo put back at its savepoint.",
+          "type": "string",
+          "enum": [
+            "restored"
+          ]
+        },
+        {
+          "description": "A landing's source restored, its target left as it stands.",
+          "type": "string",
+          "enum": [
+            "left-target"
+          ]
+        },
+        {
+          "description": "The unreadable record removed, nothing moved back.",
+          "type": "string",
+          "enum": [
+            "discarded-unreadable-record"
+          ]
+        }
+      ]
+    },
+    "AbortedOperation": {
+      "description": "The operation an abort ended.",
+      "type": "object",
+      "required": [
+        "id",
+        "project",
+        "verb",
+        "workspace"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "verb": {
+          "$ref": "#/definitions/OpVerb"
+        },
+        "workspace": {
+          "description": "The workspace that holds the operation's record.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/WirePath"
+            }
+          ]
+        }
+      }
+    },
+    "OpVerb": {
+      "description": "Which top-level verb started this op.",
+      "oneOf": [
+        {
+          "description": "`rwv sync`: a feature takes in its target, or a branch merges `--from`.",
+          "type": "string",
+          "enum": [
+            "sync"
+          ]
+        },
+        {
+          "description": "`rwv land`: compose in the source, then fast-forward the target.",
+          "type": "string",
+          "enum": [
+            "land"
+          ]
+        },
+        {
+          "description": "`rwv pull` with `--merge-upstream` or `--reset-to-upstream`.",
+          "type": "string",
+          "enum": [
+            "pull"
+          ]
+        },
+        {
+          "description": "`rwv update --remote` with `--merge-upstream` or `--reset-to-upstream`.",
+          "type": "string",
+          "enum": [
+            "update-remote"
+          ]
+        },
+        {
+          "description": "`rwv cherry-pick`: copy each member's range of a project commit, then the project commit with the relock.",
+          "type": "string",
+          "enum": [
+            "cherry-pick"
+          ]
+        }
+      ]
+    },
+    "WirePath": {
+      "description": "Absolute path, `/`-separated on every platform.",
+      "type": "string"
+    }
+  }
+}

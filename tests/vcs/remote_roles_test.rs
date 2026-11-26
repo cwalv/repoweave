@@ -364,7 +364,7 @@ fn a_project_branch_with_no_upstream_and_several_remotes_none_recorded_has_no_pu
         "{stderr}"
     );
     assert!(
-        stderr.contains("set the remote this repo publishes to"),
+        stderr.contains("record the url this repo publishes to, adding its remote"),
         "{stderr}"
     );
     assert!(stderr.contains("remote origin has "), "{stderr}");
@@ -794,22 +794,18 @@ fn the_choice_a_foreign_upstream_of_the_project_repo_names_the_branch_it_stops()
 }
 
 #[test]
-fn the_choices_no_push_target_prints_each_give_the_branch_a_push_target() {
-    let build = || {
-        let weave = Weave::new();
-        let other = weave.scratch("other.git");
-        init_bare(&other);
-        common::git_in(
-            weave.project(),
-            &["remote", "add", "other", &common::file_url(&other)],
-        );
-        common::git_in(weave.project(), &["branch", "--unset-upstream"]);
-        commit(&weave.member(), "work");
-        assert!(weave.rwv(&["lock", "--commit"]).status.success());
-        (weave, other)
-    };
+fn the_choice_no_push_target_prints_is_the_verb_and_it_gives_the_branch_a_push_target() {
+    let weave = Weave::new();
+    let other = weave.scratch("other.git");
+    init_bare(&other);
+    common::git_in(
+        weave.project(),
+        &["remote", "add", "other", &common::file_url(&other)],
+    );
+    common::git_in(weave.project(), &["branch", "--unset-upstream"]);
+    commit(&weave.member(), "work");
+    assert!(weave.rwv(&["lock", "--commit"]).status.success());
 
-    let (weave, other) = build();
     let refused = text(&weave.rwv(&["push"]).stderr);
     assert!(
         refused.contains("push-branch no push target (main)"),
@@ -817,24 +813,20 @@ fn the_choices_no_push_target_prints_each_give_the_branch_a_push_target() {
     );
     assert!(!refused.contains("unset-upstream"), "{refused}");
     assert!(!refused.contains("checkout.defaultRemote"), "{refused}");
-    let set = printed_git_line(&refused, "set the remote this repo publishes to", "other");
-    assert_eq!(set.len(), 1, "{refused}");
-    run_git_line(&set[0]);
+    assert!(!refused.contains("remote add"), "{refused}");
+    assert!(!refused.contains("pushDefault"), "{refused}");
+    let printed = printed_git_line(&refused, "record the url this repo publishes to", "");
+    assert_eq!(printed.len(), 1, "{refused}");
+    let command = printed[0].replace("<url>", &common::file_url(&other));
+    assert!(
+        command.starts_with("rwv member set-url projects/alpha "),
+        "{command}"
+    );
+    let set = common::run_advised(&command, weave.root());
+    assert!(set.status.success(), "{}", text(&set.stderr));
     let pushed = weave.rwv(&["push"]);
     assert!(pushed.status.success(), "{}", text(&pushed.stderr));
     assert!(ref_of(&other, "refs/heads/main").is_some());
-
-    let (weave, _) = build();
-    let refused = text(&weave.rwv(&["push"]).stderr);
-    let url = common::file_url(weave.scratch("third.git"));
-    init_bare(&weave.scratch("third.git"));
-    let add =
-        printed_git_line(&refused, "add a remote for `<url>`", "third")[0].replace("<url>", &url);
-    run_git_line(&add);
-    let set = printed_git_line(&refused, "set the remote this repo publishes to", "third");
-    run_git_line(&set[0]);
-    let pushed = weave.rwv(&["push"]);
-    assert!(pushed.status.success(), "{}", text(&pushed.stderr));
 }
 
 #[test]

@@ -5178,25 +5178,60 @@ pub fn list_workweaves(
     ws_root: &Path,
     project: &ProjectName,
 ) -> anyhow::Result<Vec<ListedWorkweave>> {
-    let vcs = project_vcs();
     Ok(list_workweave_dirs_for_project(ws_root, project)?
         .into_iter()
-        .map(|(name, path)| {
-            let branch = match crate::vcs::head_attachment(&*vcs, &project_dir(&path, project)) {
-                Ok(crate::vcs::HeadAttachment::Attached(attached)) => Some(attached.to_string()),
-                Ok(crate::vcs::HeadAttachment::Unborn(unborn)) => {
-                    Some(unborn.name().as_str().to_owned())
-                }
-                Ok(crate::vcs::HeadAttachment::Detached(_)) | Err(_) => None,
-            };
-            ListedWorkweave {
-                name: name.to_string(),
-                path: crate::path_spelling::WirePath::of(&path),
-                branch,
-            }
+        .map(|(name, path)| ListedWorkweave {
+            name: name.to_string(),
+            branch: project_branch_of(&path, project),
+            path: crate::path_spelling::WirePath::of(&path),
         })
         .collect())
 }
+
+/// The branch the project repo of the workspace at `workspace` is on, absent
+/// when it is detached or cannot be read.
+fn project_branch_of(workspace: &Path, project: &ProjectName) -> Option<String> {
+    let vcs = project_vcs();
+    match crate::vcs::head_attachment(&*vcs, &project_dir(workspace, project)) {
+        Ok(crate::vcs::HeadAttachment::Attached(attached)) => Some(attached.to_string()),
+        Ok(crate::vcs::HeadAttachment::Unborn(unborn)) => Some(unborn.name().as_str().to_owned()),
+        Ok(crate::vcs::HeadAttachment::Detached(_)) | Err(_) => None,
+    }
+}
+
+/// The envelope `rwv workweave create --json` prints: the workweave created,
+/// or the one an identical spelling returned, by identity and where it is.
+#[derive(Debug, serde::Serialize, schemars::JsonSchema)]
+pub struct WorkweaveCreateJsonOutput {
+    #[serde(rename = "$schema")]
+    pub schema_url: String,
+    pub project: String,
+    /// The workweave's identity, `<project>--<name>`: the `-w` address.
+    pub workweave: WorkweaveId,
+    pub name: String,
+    /// The directory the workweave is in.
+    pub path: crate::path_spelling::WirePath,
+    /// The branch its project repo is on; absent when detached.
+    pub branch: Option<String>,
+}
+
+impl WorkweaveCreateJsonOutput {
+    pub fn of(project: &ProjectName, name: &WorkweaveName, path: &Path) -> Self {
+        Self {
+            schema_url: WORKWEAVE_CREATE_SCHEMA_URL.to_owned(),
+            project: project.to_string(),
+            workweave: WorkweaveId {
+                project: project.clone(),
+                name: name.clone(),
+            },
+            name: name.to_string(),
+            path: crate::path_spelling::WirePath::of(path),
+            branch: project_branch_of(path, project),
+        }
+    }
+}
+
+pub const WORKWEAVE_CREATE_SCHEMA_URL: &str = crate::schema_url::schema_url!("workweave-create");
 
 /// One workweave `rwv workweave list` names: where it is, and the branch its
 /// project repo is on, absent when that repo is detached or cannot be read.

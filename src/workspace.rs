@@ -1549,6 +1549,33 @@ impl WorkspaceContext {
         site.by_identity(observation.require_exclusive()?, ProjectBinding::Unbound)
     }
 
+    /// The project `rwv activate` is asked to select must exist under the
+    /// primary; the refusal lists the projects that do, each as the command
+    /// that activates it.
+    pub fn require_project_to_activate(&self, project: &ProjectName) -> anyhow::Result<()> {
+        if project_dir(self.primary_path(), project).is_dir() {
+            return Ok(());
+        }
+        let existing = spelled_project_names(self.primary_path());
+        let hint = if existing.is_empty() {
+            " No project exists yet; `rwv init <name>` creates one.".to_owned()
+        } else {
+            let commands: Vec<String> = existing
+                .iter()
+                .map(|name| format!("`rwv activate {name}`"))
+                .collect();
+            format!(" Existing projects: {}.", commands.join(", "))
+        };
+        crate::refuse!(
+            RefusalKind::ProjectDirMissing,
+            "workspace {} does not hold project `{}`: `projects/{}/` does not exist there.{}",
+            self.primary_path().display(),
+            project.as_str(),
+            project.as_str(),
+            hint,
+        )
+    }
+
     /// The bound project's directory must exist under the primary this
     /// workspace belongs to. Separate from
     /// [`Self::require_active_project_on_disk`] because that one's message
@@ -1789,7 +1816,12 @@ impl WorkspaceContext {
             return Ok(name);
         }
 
-        // Dangling pointer: named but missing. Build the actionable error.
+        if matches!(
+            self.project_provenance,
+            Some(ProjectProvenance::Flag | ProjectProvenance::WorkweaveFlag)
+        ) {
+            self.require_bound_project_on_disk(name)?;
+        }
         let existing = spelled_project_names(self.primary_path());
         let hint = if existing.is_empty() {
             String::new()

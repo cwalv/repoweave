@@ -54,7 +54,7 @@ Commands:
   update       Clone the members missing on disk and align the rest to rwv.lock, without writing it. With --remote, advance each repo to its branch HEAD on the remote and record the advanced tips in the lock (network bump; analogous to `cargo update` / `npm update`)
   push         Publish a weave branch: its members' branches, then its record and the drops made here, then the project branch. Runs from any workspace on a recorded, named branch; never writes the lock. Pushes `owned` and `fork` members by default and a `dependency` or `reference` member only when named
   completions  Generate shell completions
-  explain      Agent-oriented reflection: per-verb markdown bundle (purpose, invocation, output, JSON Schema)
+  explain      Agent-oriented reflection: per-verb markdown bundle (purpose, invocation, output, the URL of its JSON Schema)
   setup        Register Claude Code integration (hooks and settings) for this user
   help         Print this message or the help of the given subcommand(s)
 
@@ -120,5 +120,102 @@ fn rwv_help_no_external_commands_section_with_empty_path() {
     assert!(
         !text.contains("External commands"),
         "unexpected 'External commands' section with empty PATH: {text}"
+    );
+}
+
+fn help_of(verb_path: &[String]) -> String {
+    let empty_dir = common::tempdir().expect("tempdir");
+    let out = common::rwv()
+        .args(verb_path)
+        .arg("--help")
+        .env("PATH", empty_dir.path())
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    String::from_utf8(out).expect("help is UTF-8")
+}
+
+fn subcommands_of(help: &str) -> Vec<String> {
+    help.lines()
+        .skip_while(|line| *line != "Commands:")
+        .skip(1)
+        .take_while(|line| !line.is_empty())
+        .filter_map(|line| line.split_whitespace().next())
+        .filter(|name| *name != "help")
+        .map(str::to_owned)
+        .collect()
+}
+
+fn every_verb_path() -> Vec<Vec<String>> {
+    let mut found = Vec::new();
+    let mut pending = vec![Vec::<String>::new()];
+    while let Some(path) = pending.pop() {
+        for name in subcommands_of(&help_of(&path)) {
+            let mut child = path.clone();
+            child.push(name);
+            pending.push(child.clone());
+            found.push(child);
+        }
+    }
+    found.sort();
+    found
+}
+
+/// A placeholder in a verb's help names what the operator types, in a word:
+/// `<W>`, `<T>`, `<H>` and `<M=B>` made the reader open the source to learn
+/// what to type. The population is every verb `rwv help` lists, down to
+/// the subcommands of the subcommands, so a new verb is covered unasked.
+#[test]
+fn no_verb_help_names_a_placeholder_with_a_single_letter() {
+    let verbs = every_verb_path();
+    assert!(
+        verbs.len() > 40,
+        "the walk reached {} verbs; the help listing changed shape",
+        verbs.len()
+    );
+    let placeholder = regex::Regex::new(r"<([^<>\s]*)>").expect("pattern");
+    let mut offenders = Vec::new();
+    for verb in &verbs {
+        let help = help_of(verb);
+        for found in placeholder.captures_iter(&help) {
+            let spelled = &found[1];
+            if spelled
+                .split(|c: char| !c.is_alphanumeric())
+                .any(|part| part.chars().count() == 1)
+            {
+                offenders.push(format!("rwv {}: <{spelled}>", verb.join(" ")));
+            }
+        }
+    }
+    offenders.sort();
+    offenders.dedup();
+    assert!(
+        offenders.is_empty(),
+        "single-letter placeholders in help:\n{}",
+        offenders.join("\n")
+    );
+}
+
+/// `branch set-mode` spells its positionals one way: its Arguments block
+/// read `<W> <MODE>...` beside a Usage of `[W] <feature|declared>`, so the
+/// block is not printed and the description says what each word is.
+#[test]
+fn branch_set_mode_spells_its_positionals_one_way() {
+    let help = help_of(&["branch".to_owned(), "set-mode".to_owned()]);
+    let usage = help
+        .lines()
+        .find(|line| line.starts_with("Usage:"))
+        .expect("usage line");
+    assert!(usage.contains("[BRANCH] <feature|declared>"), "{usage}");
+    assert!(
+        !help.lines().any(|line| line == "Arguments:"),
+        "an Arguments block would spell the pair a second way:\n{help}"
+    );
+    assert!(
+        help.contains("`[BRANCH]` is the branch to record")
+            && help.contains("`<feature|declared>` is its mode"),
+        "{help}"
     );
 }

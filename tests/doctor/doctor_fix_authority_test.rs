@@ -1295,7 +1295,7 @@ fn the_fix_flag_help_points_at_the_page_and_names_no_arms() {
     .expect("help output is UTF-8");
 
     assert!(
-        help.contains("doctor-findings.md"),
+        help.contains("rwv explain <kind>"),
         "`--fix` help must send the operator to the one enumeration; got:\n{help}"
     );
     for (token, disposition) in register() {

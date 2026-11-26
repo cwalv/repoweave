@@ -159,7 +159,7 @@
       }
     },
     "CargoSkewOccurrenceOutput": {
-      "description": "Wire representation of [`crate::integrations::cargo_workspace::CargoSkewOccurrence`].\n\nKept separate so the internal type stays free of serde/schemars deps and the wire shape is a single-source-of-truth definition here.",
+      "description": "Wire representation of `crate::integrations::cargo_workspace::CargoSkewOccurrence`.\n\nKept separate so the internal type stays free of serde/schemars deps and the wire shape is a single-source-of-truth definition here.",
       "type": "object",
       "required": [
         "member",
@@ -177,7 +177,7 @@
       }
     },
     "CloneTopologyKind": {
-      "description": "Discriminator for [`CheckViolation::CloneTopology`] findings.\n\nThe four sub-kinds enumerate the ways the bottom tier of the stability stack ([clone-topology.md](../../docs/explanation/joints/clone-topology.md)) can break: a member repo's slot at `<weave>/<repo_path>` must be a \"canonical store\" (a full clone), and every workweave checkout `<workweave>/<repo_path>` must be a linked workspace whose VCS common store resolves to that canonical store. Each variant names a distinct way the on-disk shape diverges from that spec.",
+      "description": "Discriminator for `CheckViolation::CloneTopology` findings.\n\nThe four sub-kinds enumerate the ways the bottom tier of the stability stack (clone-topology.md) can break: a member repo's slot at `<weave>/<repo_path>` must be a \"canonical store\" (a full clone), and every workweave checkout `<workweave>/<repo_path>` must be a linked workspace whose VCS common store resolves to that canonical store. Each variant names a distinct way the on-disk shape diverges from that spec.",
       "oneOf": [
         {
           "description": "A full clone (its own canonical store) is hosted under `.workweaves/` instead of at the manifest's canonical slot. The inverted-primary case: the canonical store has migrated into one workweave and other workweaves' checkouts link into *it*, not into `<weave>/<repo_path>`.\n\nA member slot holding a symlink is not scanned: read through the link it is the canonical store itself. It is reported as `workweave-drift`.\n\n`--fix` replaces the clone with a worktree of the canonical clone on the workweave's ephemeral branch, at the commit the clone has checked out, unless the clone holds something the canonical clone would not give back: commits no canonical ref reaches, uncommitted, untracked or ignored files, or worktrees of its own.",
@@ -304,7 +304,7 @@
       ]
     },
     "DeadOpLeaseKind": {
-      "description": "Discriminator for [`CheckViolation::DeadOpLease`] findings. Both shapes share the same `--fix` disposition (safe to remove the lease file) but name distinct root causes so the human-facing message can be specific.",
+      "description": "Discriminator for `CheckViolation::DeadOpLease` findings. Both shapes share the same `--fix` disposition (safe to remove the lease file) but name distinct root causes so the human-facing message can be specific.",
       "oneOf": [
         {
           "description": "The recorded owner workspace has no `.rwv-op` file at all — either the owner workspace was deleted, or the owner record was hand-removed while the lease survived. The classical crash-between-acquire-and-mark shape.",
@@ -450,7 +450,7 @@
       ]
     },
     "IssueKindOutput": {
-      "description": "[`IssueKind`] on the wire.\n\nExternally tagged, which is the shape the findings page already documents for `sub_kind`: a kind with no fields of its own is a plain string, and one that carries fields is a single-key object whose key is the tag.",
+      "description": "`IssueKind` on the wire.\n\nExternally tagged, which is the shape the findings page already documents for `sub_kind`: a kind with no fields of its own is a plain string, and one that carries fields is a single-key object whose key is the tag.",
       "oneOf": [
         {
           "type": "string",
@@ -514,7 +514,7 @@
       }
     },
     "MarkerDefect": {
-      "description": "Why a `.rwv-workweave` file cannot witness the identity it claims.\n\n`Legacy` covers every YAML marker the marker migration can repair: `primary:` and a valid `project:` both present, with or without the `parent:` field that became required before the format changed (it backfills from `primary`). A YAML marker missing either — no `primary:` to backfill from, or no `project:` the migration can construct a [`crate::manifest::ProjectName`] from — is `Unreadable` instead: a defect naming a repair nothing performs is worse than one that names none.\n\n`Serialize`/`JsonSchema` so `check::WeaveRootIdentityConflictKind` can carry a defect into a doctor finding's wire shape — the same value the exclusivity check refuses on, its path respelled for the wire, not a re-description of it.",
+      "description": "Why a `.rwv-workweave` file cannot witness the identity it claims.\n\n`Legacy` covers every YAML marker the marker migration can repair: `primary:` and a valid `project:` both present, with or without the `parent:` field that became required before the format changed (it backfills from `primary`). A YAML marker missing either — no `primary:` to backfill from, or no `project:` the migration can construct a `crate::manifest::ProjectName` from — is `Unreadable` instead: a defect naming a repair nothing performs is worse than one that names none.\n\n`Serialize`/`JsonSchema` so `check::WeaveRootIdentityConflictKind` can carry a defect into a doctor finding's wire shape — the same value the exclusivity check refuses on, its path respelled for the wire, not a re-description of it.",
       "oneOf": [
         {
           "type": "object",
@@ -801,7 +801,7 @@
       ]
     },
     "PlacementConvergence": {
-      "description": "Where a [`ProvenanceKind::PlacementDisagreement`] is converged. Moving a canonical clone strands every workweave worktree of it, so the move runs in the primary weave, after each such workweave is landed and retired.",
+      "description": "Where a `ProvenanceKind::PlacementDisagreement` is converged. Moving a canonical clone strands every workweave worktree of it, so the move runs in the primary weave, after each such workweave is landed and retired.",
       "oneOf": [
         {
           "description": "In this primary weave, once each workweave listed is retired.",
@@ -892,7 +892,7 @@
       }
     },
     "ProvenanceKind": {
-      "description": "Discriminator for [`CheckViolation::Provenance`] findings.",
+      "description": "Discriminator for `CheckViolation::Provenance` findings.",
       "oneOf": [
         {
           "description": "The clone's `origin` remote URL differs from the URL recorded in the manifest. Until reconciled, pushes may publish to the wrong remote. Warning severity; report-only.\n\nNote: reference-role repos may intentionally point at a different remote (e.g. a local mirror). `is_reference_role` is `true` when the manifest records `role: reference` so the human-facing message can call out this nuance.",
@@ -997,7 +997,7 @@
               ],
               "properties": {
                 "converge": {
-                  "description": "Where the move, re-key and `rwv lock` run, and what goes first.",
+                  "description": "Where `rwv member place` runs, and what goes first.",
                   "allOf": [
                     {
                       "$ref": "#/definitions/PlacementConvergence"
@@ -1143,7 +1143,7 @@
       ]
     },
     "SeverityOutput": {
-      "description": "[`crate::integration::Severity`] on the wire.",
+      "description": "`crate::integration::Severity` on the wire.",
       "type": "string",
       "enum": [
         "warning",
@@ -1267,7 +1267,7 @@
               "$ref": "#/definitions/WirePath"
             },
             "clone_at_placement": {
-              "description": "The path the entry's URL places it at, when a clone of the same remote stands there and no entry of the project names it; `null` otherwise. Present, the repair is to re-key the entry to it, run `rwv lock` and pin it with `rwv member pin`; absent, it is `rwv update`.",
+              "description": "The path the entry's URL places it at, when a clone of the same remote stands there and no entry of the project names it; `null` otherwise. Present, the repair is `rwv member place` of the entry; absent, it is `rwv update`.",
               "type": [
                 "string",
                 "null"
@@ -2582,7 +2582,7 @@
           }
         },
         {
-          "description": "See [`CheckViolation::ConfusableSiblings`].",
+          "description": "See `CheckViolation::ConfusableSiblings`.",
           "type": "object",
           "required": [
             "first",
@@ -2611,7 +2611,7 @@
           }
         },
         {
-          "description": "See [`CheckViolation::CargoVersionSkew`].",
+          "description": "See `CheckViolation::CargoVersionSkew`.",
           "type": "object",
           "required": [
             "crate_name",
@@ -2639,7 +2639,7 @@
           }
         },
         {
-          "description": "See [`CheckViolation::CargoPatchShadowing`].",
+          "description": "See `CheckViolation::CargoPatchShadowing`.",
           "type": "object",
           "required": [
             "crate_name",
@@ -2682,7 +2682,7 @@
           }
         },
         {
-          "description": "See [`CheckViolation::MissingCanonicalClone`].",
+          "description": "See `CheckViolation::MissingCanonicalClone`.",
           "type": "object",
           "required": [
             "absolute_path",
@@ -2725,7 +2725,7 @@
           }
         },
         {
-          "description": "See [`CheckViolation::UninitializedSubmodule`].",
+          "description": "See `CheckViolation::UninitializedSubmodule`.",
           "type": "object",
           "required": [
             "absolute_path",
@@ -2771,7 +2771,7 @@
           }
         },
         {
-          "description": "See [`CheckViolation::PhantomMergeDriver`].",
+          "description": "See `CheckViolation::PhantomMergeDriver`.",
           "type": "object",
           "required": [
             "absolute_path",
@@ -2812,7 +2812,7 @@
       ]
     },
     "WeaveRootIdentityConflictKind": {
-      "description": "Discriminator for [`CheckViolation::WeaveRootIdentityConflict`] findings: whether anything outside the tree settles which of its two identity files is the true one.\n\nThe split is not symmetric, and deliberately so. The naive reading — \"a workweave's stray pointer is safe to delete, a primary's stray marker is not\" — cannot be implemented, because it presumes we already know which kind of root this is, and the marker's presence is the only witness of that. Primary-ness has no independent signature: a primary root and a workweave root both hold `projects/` and registry directories. So the question \"which file is the stray?\" is exactly the question the conflict makes unanswerable from the tree alone, and the discriminator has to come from somewhere else.\n\nThe registry is that somewhere else. It lives in the primary's project clone, is written only by `rwv workweave create`, and records the absolute path of every workweave it made. A tree the registry names is a workweave on the authority of a file the tree does not contain and could not have forged by being copied.\n\nNote what is deliberately NOT used as the discriminator: whether the tree itself holds a workweave index. A workweave's project checkout shares its clone's index with the primary, so holding one says nothing about identity. Keying on it would classify real workweaves as unwitnessed and leave their stray pointers unfixable.",
+      "description": "Discriminator for `CheckViolation::WeaveRootIdentityConflict` findings: whether anything outside the tree settles which of its two identity files is the true one.\n\nThe split is not symmetric, and deliberately so. The naive reading — \"a workweave's stray pointer is safe to delete, a primary's stray marker is not\" — cannot be implemented, because it presumes we already know which kind of root this is, and the marker's presence is the only witness of that. Primary-ness has no independent signature: a primary root and a workweave root both hold `projects/` and registry directories. So the question \"which file is the stray?\" is exactly the question the conflict makes unanswerable from the tree alone, and the discriminator has to come from somewhere else.\n\nThe registry is that somewhere else. It lives in the primary's project clone, is written only by `rwv workweave create`, and records the absolute path of every workweave it made. A tree the registry names is a workweave on the authority of a file the tree does not contain and could not have forged by being copied.\n\nNote what is deliberately NOT used as the discriminator: whether the tree itself holds a workweave index. A workweave's project checkout shares its clone's index with the primary, so holding one says nothing about identity. Keying on it would classify real workweaves as unwitnessed and leave their stray pointers unfixable.",
       "oneOf": [
         {
           "description": "The marker names THIS workspace's primary, and that primary's registry for the marker's project records THIS exact directory. External evidence settles it: the tree is a workweave, so `.rwv-active` is the redundant copy and deleting it destroys nothing the marker and the registry do not already say. Auto-fixable — `--fix` deletes the pointer and leaves the marker.",
@@ -2924,7 +2924,7 @@
       ]
     },
     "WorkweaveTreeIntegrityKind": {
-      "description": "Discriminator for [`CheckViolation::WorkweaveTreeIntegrity`] findings.",
+      "description": "Discriminator for `CheckViolation::WorkweaveTreeIntegrity` findings.",
       "oneOf": [
         {
           "description": "The marker's `parent:` path no longer exists on disk. The workweave's parent was retired or deleted out-of-band (a crash mid-adopt, or a hand-deletion) while this child remained. The parent is provenance only. Auto-fixable: `rwv doctor --fix` re-points `parent` to primary (which always exists). Normal retire/delete adopts children before the parent is destroyed, so this only arises off the happy path.",

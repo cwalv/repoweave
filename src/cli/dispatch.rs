@@ -1044,6 +1044,7 @@ pub fn run() -> anyhow::Result<()> {
             // it is also the repair for one that does not hold a project name.
             let ctx = WorkspaceContext::resolve_unbound(origin_dir)?;
             let project = ProjectName::new(project)?;
+            ctx.require_project_to_activate(&project)?;
             let opts = activate::ActivateOptions {
                 no_materialize,
                 ..Default::default()
@@ -1290,6 +1291,24 @@ pub fn run() -> anyhow::Result<()> {
                     },
                 )?;
             }
+            MemberAction::Place {
+                repo,
+                project,
+                no_materialize,
+            } => {
+                let project_override =
+                    project.map(crate::manifest::ProjectName::new).transpose()?;
+                let ctx = resolve_project_scoped(origin_dir, project_override, binding)?;
+                refuse_symlinked_members_here(&ctx)?;
+                crate::member_place::run_place(
+                    &repo,
+                    &ctx,
+                    activate::ActivateOptions {
+                        no_materialize,
+                        ..Default::default()
+                    },
+                )?;
+            }
             MemberAction::SetRecurseSubmodules {
                 repo,
                 recurse,
@@ -1424,7 +1443,15 @@ pub fn run() -> anyhow::Result<()> {
                         basedir,
                         project,
                         no_materialize,
+                        json,
                     } => {
+                        if json && hook_mode {
+                            crate::refuse!(
+                                RefusalKind::InapplicableFlag,
+                                "`--hook-mode` prints only the path and `--json` prints the \
+                                 envelope; pass one"
+                            );
+                        }
                         let ctx = workweave_context(origin_dir, project, binding)?;
                         let primary_root = ctx.primary_path();
                         let project = ctx.require_active_project_on_disk()?;
@@ -1468,6 +1495,17 @@ pub fn run() -> anyhow::Result<()> {
                         };
                         if hook_mode {
                             outln!("{}", workweave_path.display());
+                        } else if json {
+                            outln!(
+                                "{}",
+                                serde_json::to_string_pretty(
+                                    &crate::workweave::WorkweaveCreateJsonOutput::of(
+                                        project,
+                                        &created_name,
+                                        &workweave_path
+                                    )
+                                )?
+                            );
                         } else {
                             outln!("workweave {created_name}: {}", workweave_path.display());
                         }
@@ -1576,6 +1614,7 @@ pub fn run() -> anyhow::Result<()> {
             refuse_symlinked_members_here(&ctx)?;
             let commit = commit.then(|| lock::CommitMessage::from_flag(message));
             let acting = crate::selector::RepoFilter::parse(&[], &repos)?;
+            crate::member_selection::require_selector_names_a_repo(&ctx, &acting)?;
             lock::lock(&ctx, &acting, dirty, commit)?;
         }
         Some(Commands::Status {
@@ -1602,6 +1641,7 @@ pub fn run() -> anyhow::Result<()> {
                 refuse_symlinked_members_here(&ctx)?;
             }
             let filter = selector.parse_filter()?;
+            crate::member_selection::require_selector_names_a_repo(&ctx, &filter)?;
             status::run_status(&ctx, OutputMode::from_flag(json), &filter)?;
         }
         Some(Commands::Log {
@@ -1626,17 +1666,19 @@ pub fn run() -> anyhow::Result<()> {
         Some(Commands::Abort {
             leave_target,
             discard_unreadable_record,
+            json,
         }) => {
             let ctx = WorkspaceContext::resolve_unbound(origin_dir)?;
+            let output = OutputMode::from_flag(json);
             if discard_unreadable_record {
-                sync::run_discard_unreadable_record(&ctx)?;
+                sync::run_discard_unreadable_record(&ctx, output)?;
             } else {
                 let removed = crate::workweave::finish_own_linked_writes(
                     &ctx,
                     "abort",
                     crate::workweave::OpEnding::Abort,
                 )?;
-                sync::run_abort(&ctx, leave_target)?;
+                sync::run_abort(&ctx, leave_target, output)?;
                 crate::workweave::remake_removed(&ctx, &removed)?;
             }
         }
@@ -1947,6 +1989,7 @@ pub fn run() -> anyhow::Result<()> {
             let project_override = project.map(crate::manifest::ProjectName::new).transpose()?;
             let ctx = resolve_project_scoped(origin_dir, project_override, binding)?;
             let filter = crate::selector::RepoFilter::parse(&roles, &repos)?;
+            crate::member_selection::require_selector_names_a_repo(&ctx, &filter)?;
             let jobs = match jobs {
                 Some(n) => crate::parallel::resolve_jobs(Some(n)),
                 None => 1,
@@ -1969,7 +2012,6 @@ pub fn run() -> anyhow::Result<()> {
             )?;
         }
         Some(Commands::Fetch {
-            no_reference,
             selector,
             jobs,
             json,
@@ -1977,7 +2019,8 @@ pub fn run() -> anyhow::Result<()> {
         }) => {
             let project_override = project.map(crate::manifest::ProjectName::new).transpose()?;
             let ctx = resolve_project_scoped(origin_dir, project_override, binding)?;
-            let selection = MemberSelection::new(selector.parse_filter()?, no_reference);
+            let selection = MemberSelection::new(selector.parse_filter()?, false);
+            crate::member_selection::require_selector_names_a_repo(&ctx, selection.filter())?;
             fetch::run_fetch(
                 &ctx,
                 &selection,
@@ -1999,6 +2042,7 @@ pub fn run() -> anyhow::Result<()> {
             let project_override = project.map(crate::manifest::ProjectName::new).transpose()?;
             let ctx = resolve_project_scoped(origin_dir, project_override, binding)?;
             let selection = MemberSelection::new(selector.parse_filter()?, false);
+            crate::member_selection::require_selector_names_a_repo(&ctx, selection.filter())?;
             pull::run_pull(
                 &ctx,
                 &selection,
@@ -2047,6 +2091,10 @@ pub fn run() -> anyhow::Result<()> {
                     })?;
                 bind_project_scoped(ctx, binding)?
             };
+            crate::member_selection::require_selector_names_a_repo(
+                &ctx,
+                &selector.parse_filter()?,
+            )?;
             let jobs = crate::parallel::resolve_jobs(jobs);
             let output = OutputMode::from_flag(json);
             let opts = activate::ActivateOptions {
@@ -2097,8 +2145,8 @@ pub fn run() -> anyhow::Result<()> {
             crate::stdout::write_bytes(&script)
                 .context("failed to write the completions to stdout")?;
         }
-        Some(Commands::Explain { words }) => {
-            explain::explain(&words)?;
+        Some(Commands::Explain { words, schema }) => {
+            explain::explain(&words, schema)?;
         }
         Some(Commands::Setup { action }) => match action {
             SetupAction::Claude { uninstall } => {
@@ -2224,6 +2272,7 @@ mod tests {
             true,
         ),
         ("member set-url", &["member", "set-url", "p", "u"], true),
+        ("member place", &["member", "place", "p"], true),
         (
             "member set-recurse-submodules",
             &["member", "set-recurse-submodules", "p", "true"],

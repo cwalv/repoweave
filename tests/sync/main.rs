@@ -49,6 +49,7 @@ mod sync_to_envelope_derivation_test;
 mod sync_to_ff_advance_decline_chain_test;
 mod sync_to_json_test;
 mod sync_to_test;
+mod unmatched_selector_test;
 mod unreadable_status_repair_test;
 mod update_remote_branch_model_test;
 mod update_remote_commit_order_test;

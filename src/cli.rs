@@ -148,7 +148,7 @@ pub enum Commands {
         /// Clone into a non-empty directory that is not a workspace
         #[arg(long)]
         allow_non_empty_dir: bool,
-        /// Skip cloning repositories with role: reference
+        /// Skip cloning repositories with role: reference, for this run only: a reference member left out is not recorded anywhere, so the next `rwv update` clones it
         #[arg(long)]
         no_reference: bool,
         /// Number of parallel per-repo workers. Default: min(nproc, 8). `-j 1` is explicit serial.
@@ -203,7 +203,7 @@ pub enum Commands {
     #[command(arg_required_else_help = true)]
     Switch {
         /// The branch to switch to, local or on a remote as last fetched
-        #[arg(value_name = "W", conflicts_with = "detach")]
+        #[arg(value_name = "BRANCH", conflicts_with = "detach")]
         branch: Option<String>,
         /// Detach the workspace at this revision instead: every repo sits at the pins of its lock, and no record is written
         #[arg(long, value_name = "REV", conflicts_with = "branch")]
@@ -230,10 +230,10 @@ pub enum Commands {
     // ── Locking & verification ────────────────────────────────────────────────
     /// Convention enforcement and lock-freshness checking
     Doctor {
-        /// Zero exit iff every repo's tip matches its rwv.lock entry (scriptable precondition for rwv sync)
+        /// Zero exit iff every repo's tip matches its rwv.lock entry (for scripts and CI)
         #[arg(long)]
         locked: bool,
-        /// Repair every finding marked Auto-fixable in docs/reference/doctor-findings.md, which carries that mark on each finding it documents. Never touches live changes marked for commit or live edits. Idempotent. Active-project scoped; use --all to widen.
+        /// Repair every finding whose `rwv explain <kind>` page marks it Auto-fixable. Never touches live changes marked for commit or live edits. Idempotent. Active-project scoped; use --all to widen.
         #[arg(long, conflicts_with = "locked")]
         fix: bool,
         /// Emit the findings as one JSON envelope whose records carry a stable per-variant `kind`. See `rwv explain doctor`.
@@ -317,7 +317,7 @@ pub enum Commands {
     },
     /// Record where each member's checkout is as its pin, moving a pin forward only: a member with no pin keeps none, and one behind or diverged from its pin is refused, `--repo` included; `rwv member pin` moves a pin backward by name. No integration hooks fire; run `rwv materialize` after lock changes the workspace membership to refresh node_modules / .venv / etc.
     Lock {
-        /// Record each member's committed HEAD although it has uncommitted changes to tracked files, leaving those edits out of the lock
+        /// Record each member's committed HEAD although it has uncommitted changes to tracked files. The lock then pins a commit that does not hold those edits, so a clone from it reproduces the members without them
         #[arg(long)]
         dirty: bool,
         /// Record only the repos matching this selector; it narrows only, and moves no pin backward. Bare strings match exactly; `re:<pat>` matches as regex; `glob:<pat>` matches as glob. Repeat for union.
@@ -374,7 +374,7 @@ pub enum Commands {
         /// List the commits HEAD reaches that this weave branch's pins do not, per member, and in the project repo those the branch lacks
         #[arg(
             long,
-            value_name = "W",
+            value_name = "BRANCH",
             value_parser = clap::builder::NonEmptyStringValueParser::new()
         )]
         against: Option<String>,
@@ -404,6 +404,9 @@ pub enum Commands {
         /// End the operation whose record this rwv cannot read: remove the record, the leases it holds on other workspaces and its landing claims, and move nothing back. Lists the repos it leaves stopped in a VCS operation and the savepoints it leaves for `rwv doctor` to keep or drop. Refused where the record reads, which plain `rwv abort` restores from.
         #[arg(long = "discard-unreadable-record", conflicts_with = "leave_target")]
         discard_unreadable_record: bool,
+        /// Emit one JSON envelope naming how the operation ended and which operation it was; the prose goes to standard error. See `rwv explain abort`.
+        #[arg(long)]
+        json: bool,
     },
     /// List, show, restore, drop or prune the backups rwv keeps before any step that would leave a commit or an edit unpreserved
     #[command(arg_required_else_help = true)]
@@ -433,18 +436,18 @@ pub enum Commands {
         #[arg(long, value_name = "BRANCH", conflicts_with = "target")]
         from: Option<String>,
         /// Take in this branch instead of the record's target, for one run
-        #[arg(long, value_name = "T")]
+        #[arg(long, value_name = "TARGET")]
         target: Option<String>,
-        /// Move this repo's branch to the branch it lands on, keeping a backup and listing the new work it drops; repeat per repo (`projects/<p>` for the project branch, to the target's tip with its lock)
+        /// Move this repo's branch to the branch it lands on, keeping a backup and listing the new work it drops; repeat per repo (`projects/<project>` for the project branch, to the target's tip with its lock)
         #[arg(long = "reset-to-target", value_name = "REPO")]
         reset_to_target: Vec<crate::manifest::RepoOperand>,
         /// How a repo holding new work takes in, for this run, where the target records no `history` for it: linear, merge or ff-only. A value differing from a recorded one is refused
-        #[arg(long, value_name = "H", value_enum)]
+        #[arg(long, value_name = "HISTORY", value_enum)]
         history: Option<crate::manifest::History>,
         /// Emit the result as one JSON envelope: outcomes, placements, members, reports, advisories, refusals, and whether the sync completed. See `rwv explain sync`.
         #[arg(long)]
         json: bool,
-        /// Run up to N per-repo fetches in parallel. Default: 1 (serial).
+        /// Run up to N per-repo fetches in parallel. Default: 1 (serial), unlike the other per-repo verbs' min(nproc, 8), because a sync rewrites each repo's branch and runs one repo at a time unless asked.
         #[arg(short = 'j', long = "jobs")]
         jobs: Option<usize>,
         /// Operate on this project instead of the active project (does not change `.rwv-active`)
@@ -479,15 +482,15 @@ pub enum Commands {
     ///   rwv land --allow-member-change github/o/lib
     Land {
         /// Land into this branch instead of the record's target, for one run
-        #[arg(long, value_name = "T")]
+        #[arg(long, value_name = "TARGET")]
         target: Option<String>,
-        /// Let the landing change the target's entry for this member: any field, its removal, or a backward pin; `projects/<p>` names the target's top-level `history`. Repeat per repo. A name the landing changes nothing for is refused. With `--continue`, adds to the names the landing started with
+        /// Let the landing change the target's entry for this member: any field, its removal, or a backward pin; `projects/<project>` names the target's top-level `history`. Repeat per repo. A name the landing changes nothing for is refused. With `--continue`, adds to the names the landing started with
         #[arg(long = "allow-member-change", value_name = "REPO")]
         allow_member_change: Vec<crate::manifest::RepoOperand>,
         /// How a repo holding work the branch it lands on lacks lands, for this run, where the
         /// target records no `history` for it: linear, merge or ff-only. A value differing
         /// from a recorded one is refused
-        #[arg(long, value_name = "H", value_enum)]
+        #[arg(long, value_name = "HISTORY", value_enum)]
         history: Option<crate::manifest::History>,
         /// Once the landing is done, remove the workweave and the feature's branches by
         /// the deletion rule: a branch holding anything not landed is kept and listed
@@ -498,7 +501,7 @@ pub enum Commands {
         /// explain land`.
         #[arg(long)]
         json: bool,
-        /// Run up to N per-repo steps in parallel. Default: 1 (serial).
+        /// Run up to N per-repo steps in parallel. Default: 1 (serial), unlike the other per-repo verbs' min(nproc, 8), because a landing rewrites each repo's branch and runs one repo at a time unless asked.
         #[arg(short = 'j', long = "jobs")]
         jobs: Option<usize>,
         /// Operate on this project instead of the active project (does not change `.rwv-active`)
@@ -541,8 +544,8 @@ pub enum Commands {
         /// The project commit to port, as the project repo resolves it
         #[arg(value_name = "PROJECT-REV", required_unless_present = "do_continue")]
         rev: Option<String>,
-        /// Pick a merge commit against its parent number N (from 1), as the VCS's cherry-pick does
-        #[arg(short = 'm', long = "mainline", value_name = "N")]
+        /// Pick a merge commit against its parent `<PARENT>` (numbered from 1), as the VCS's cherry-pick does
+        #[arg(short = 'm', long = "mainline", value_name = "PARENT")]
         mainline: Option<usize>,
         /// Leave this member out of the port, recording its checked-out tip as `rwv lock` would, forward only; for a member ported by hand. Repeat per member
         #[arg(long = "except", value_name = "REPO")]
@@ -564,9 +567,6 @@ pub enum Commands {
     // ── Network & publishing ──────────────────────────────────────────────────
     /// Bring every remote's branches and tags into each repo's object store, dropping remote branches that are gone. Moves no branch, checkout or lock, and reports what moved.
     Fetch {
-        /// Skip repositories with role: reference
-        #[arg(long)]
-        no_reference: bool,
         #[command(flatten)]
         selector: RepoSelectorArgs,
         /// Number of parallel per-repo workers. Default: min(nproc, 8). `-j 1` is explicit serial.
@@ -584,7 +584,7 @@ pub enum Commands {
         /// Merge a diverged project branch with its upstream, first parent the upstream, merging each member whose pin both sides changed first, and recording the merged pins in the commit. Runs under an operation record: a conflict stops it, `--continue` resumes it, and `rwv abort` puts everything back
         #[arg(long)]
         merge_upstream: bool,
-        /// Move the project branch to its upstream, keeping the tip it leaves in a backup. Refused where the upstream is gone, a record lands into the branch, or the checkout has edits. A member's branch moves with `rwv update --remote --reset-to-upstream <m>`
+        /// Move the project branch to its upstream, keeping the tip it leaves in a backup. Refused where the upstream is gone, a record lands into the branch, or the checkout has edits. A member's branch moves with `rwv update --remote --reset-to-upstream <repo>`
         #[arg(long)]
         reset_to_upstream: bool,
         /// With `--continue`, where the VCS left regions of `rwv.toml` in conflict: take this side's value for every entry in them both sides changed differently, `yours` (the branch checked out, or the branch a carry replays) or `incoming` (the side it takes in), and write the merge of both sides, marked resolved, what the VCS merged outside them standing, refused where `rwv.toml` was edited since the stop; or, where the check stopped a text merge of `rwv.toml` that differs from the merge of the values, `text-merge` marks that text merge resolved as the VCS made it, writing nothing, and `working` marks `rwv.toml` as it stands in the working copy resolved. The check's stop stands until one of these two settles it
@@ -613,16 +613,16 @@ pub enum Commands {
         /// Advance each repo to its branch HEAD on the remote and record the advanced tips in the lock
         #[arg(long)]
         remote: bool,
-        /// With --remote, merge each acted-on member branch that has diverged from its upstream, first parent the upstream. A branch no checkout has attached merges as refs, and the lock records the merge, which a checkout detached at a commit the merge holds follows, while a checkout on another branch refuses, naming `rwv update`; a member branch a commit of the project branch's unpushed range declares, which `push` publishes, named `--repo <m>:<branch>`, merges as refs too, touching no working tree. Runs under an operation record: a conflict stops it, `--continue` resumes it, and `rwv abort` puts everything back
+        /// With --remote, merge each acted-on member branch that has diverged from its upstream, first parent the upstream. A branch no checkout has attached merges as refs, and the lock records the merge, which a checkout detached at a commit the merge holds follows, while a checkout on another branch refuses, naming `rwv update`; a member branch a commit of the project branch's unpushed range declares, which `push` publishes, named `--repo <repo>:<branch>`, merges as refs too, touching no working tree. Runs under an operation record: a conflict stops it, `--continue` resumes it, and `rwv abort` puts everything back
         #[arg(long, requires = "remote")]
         merge_upstream: bool,
-        /// With --remote, move this member's branch to its upstream, keeping the tip it leaves in a backup. `<m>` is the branch this workspace expects for the member; `<m>:<branch>` is that one other branch, which a commit of the project branch's unpushed range declares and no checkout holds, moved as refs. Repeat the flag per repo; refused where the upstream is gone, a record lands into the branch, or the checkout has edits
+        /// With --remote, move this member's branch to its upstream, keeping the tip it leaves in a backup. `<repo>` moves the branch this workspace expects for that member; `<repo>:<branch>` moves that one other branch, which a commit of the project branch's unpushed range declares and no checkout holds, moved as refs. Repeat the flag per repo; refused where the upstream is gone, a record lands into the branch, or the checkout has edits
         #[arg(long, value_name = "REPO", requires = "remote")]
         reset_to_upstream: Vec<crate::manifest::ResetOperand>,
         /// With --remote, resume the update a conflict stopped, from the workspace it runs in
         #[arg(long = "continue", requires = "remote")]
         do_continue: bool,
-        /// Record each member's committed HEAD although it has uncommitted changes to tracked files, leaving those edits out of the lock
+        /// Record each member's committed HEAD although it has uncommitted changes to tracked files. The lock then pins a commit that does not hold those edits, so a clone from it reproduces the members without them
         #[arg(long, requires = "remote")]
         dirty: bool,
         /// Commit rwv.lock together with the integration files regenerated against the new tips, and with rwv.toml when it has uncommitted changes
@@ -656,7 +656,7 @@ pub enum Commands {
         #[arg(long)]
         dry_run: bool,
         /// Push this weave branch instead of the checked-out one, judging each member by the branch's record and lock as the refs hold them
-        #[arg(long, value_name = "W")]
+        #[arg(long, value_name = "BRANCH")]
         branch: Option<String>,
         /// Replace this repo's diverged push branch, keeping the remote tip as a backup and leasing the replacement to it. The repo is its workspace-relative path, or `projects/<name>` for the project repo; repeat the flag per repo. Never rewrites a branch some weave branch declares
         #[arg(long, value_name = "REPO")]
@@ -680,10 +680,13 @@ pub enum Commands {
         /// Shell to generate completions for
         shell: Shell,
     },
-    /// Agent-oriented reflection: per-verb markdown bundle (purpose, invocation, output, JSON Schema)
+    /// Agent-oriented reflection: per-verb markdown bundle (purpose, invocation, output, the URL of its JSON Schema)
     Explain {
         /// A verb, a verb and its sub-verb, or a refusal or finding token. Omit to list explainable verbs.
         words: Vec<String>,
+        /// Print each JSON Schema the verb's bundle names in full, in place of its URL
+        #[arg(long)]
+        schema: bool,
     },
     /// Register Claude Code integration (hooks and settings) for this user
     Setup {
@@ -808,13 +811,15 @@ pub enum BranchAction {
     /// `feature` takes `--target`, the branch the feature lands into, which
     /// must have a record of its own: the target's mode is stored with the
     /// feature's record. `declared` takes no `--target`.
-    #[command(override_usage = "rwv branch set-mode [OPTIONS] [W] <feature|declared>")]
+    ///
+    /// `[BRANCH]` is the branch to record, the checked-out one when omitted;
+    /// `<feature|declared>` is its mode.
+    #[command(override_usage = "rwv branch set-mode [OPTIONS] [BRANCH] <feature|declared>")]
     SetMode {
-        /// `[W] <feature|declared>`: the branch to record (the checked-out one when omitted), then its mode
-        #[arg(num_args = 1..=2, value_names = ["W", "MODE"], required = true)]
+        #[arg(num_args = 1..=2, value_names = ["BRANCH", "MODE"], required = true, hide = true)]
         words: Vec<String>,
         /// With `feature`: the branch the feature lands into
-        #[arg(long, value_name = "T")]
+        #[arg(long, value_name = "TARGET")]
         target: Option<String>,
         /// Operate on this project instead of the active project (does not change `.rwv-active`)
         #[arg(long)]
@@ -862,7 +867,7 @@ pub enum BranchAction {
         #[arg(long)]
         project: Option<String>,
     },
-    /// Create a weave branch, record it, and switch the workspace to it: bare, a feature onto the checked-out branch; `--target <T>`, a feature onto `<T>`; `--declared`, a branch whose members follow its own entries. The branch starts at `--at`, else at the checked-out commit (a bare create or `--target`: at the tip of the branch it lands into)
+    /// Create a weave branch, record it, and switch the workspace to it: bare, a feature onto the checked-out branch; `--target <TARGET>`, a feature onto `<TARGET>`; `--declared`, a branch whose members follow its own entries. The branch starts at `--at`, else at the checked-out commit (a bare create or `--target`: at the tip of the branch it lands into)
     ///
     /// The workspace switches as the VCS's own branch creation does, carrying
     /// uncommitted edits, an uncommitted `rwv.toml` included, and an
@@ -874,20 +879,20 @@ pub enum BranchAction {
     Create {
         /// The new branch
         branch: String,
-        /// Record it as a feature that lands into `<T>`, which must itself have a record
-        #[arg(long, value_name = "T", conflicts_with = "declared")]
+        /// Record it as a feature that lands into `<TARGET>`, which must itself have a record
+        #[arg(long, value_name = "TARGET", conflicts_with = "declared")]
         target: Option<String>,
         /// Record it as `declared`: its members follow the branches its own `rwv.toml` entries declare
         #[arg(long)]
         declared: bool,
         /// Declare an existing branch for a member, in the branch's first commit: `<member>=<branch>`, the whole remainder being the branch name; repeat per member
-        #[arg(long, value_name = "M=B")]
+        #[arg(long, value_name = "MEMBER=BRANCH")]
         set_branch: Vec<String>,
         /// Create a branch and declare it for a member, in the branch's first commit: `<member>=<branch>`, the whole remainder being the branch name; repeat per member
-        #[arg(long, value_name = "M=B")]
+        #[arg(long, value_name = "MEMBER=BRANCH")]
         set_new_branch: Vec<String>,
         /// Start the branch a `--set-branch` or `--set-new-branch` names for the same member at this revision: `<member>=<rev>`; repeat per member
-        #[arg(long, value_name = "M=REV")]
+        #[arg(long, value_name = "MEMBER=REV")]
         pin: Vec<String>,
         /// Start the branch at this revision
         #[arg(long, value_name = "REV")]
@@ -905,7 +910,7 @@ pub enum BranchAction {
         /// The branch to delete; it may exist only on a remote, as last fetched
         branch: String,
         /// The branch whose commits count as having landed; the record's target when omitted
-        #[arg(long, value_name = "T")]
+        #[arg(long, value_name = "TARGET")]
         target: Option<String>,
         /// Also delete a branch that has not landed, after keeping its tip as a backup. Confirms the work merged elsewhere or abandoned; lifts only that clause of the rule
         #[arg(long)]
@@ -1002,7 +1007,8 @@ pub enum MemberAction {
     },
     /// Remove a repo from the active project
     Remove {
-        /// Path of the repo to remove, as `rwv.toml` lists it
+        /// The repo to remove, by the path `rwv.toml` lists it at
+        #[arg(value_name = "REPO")]
         path: String,
         /// Delete the clone directory
         #[arg(long)]
@@ -1088,6 +1094,17 @@ pub enum MemberAction {
         #[arg(long)]
         no_materialize: bool,
     },
+    /// Re-key a member's entry to the path its url places it at and move its clone there, carrying the pin; where the clone already stands there, only the entry moves
+    Place {
+        /// Path of the repo, as `rwv.toml` lists it
+        repo: String,
+        /// Operate on this project instead of the active project (does not change `.rwv-active`)
+        #[arg(long)]
+        project: Option<String>,
+        /// Skip integration install hooks (e.g., `npm install`, `uv sync`); `rwv materialize` runs them later
+        #[arg(long)]
+        no_materialize: bool,
+    },
     /// Say whether new checkouts of a repo populate its submodules
     SetRecurseSubmodules {
         /// Path of the repo, as `rwv.toml` lists it
@@ -1112,8 +1129,8 @@ pub enum WorkweaveAction {
     ///
     /// With no branch flag the workweave holds a feature under the minted
     /// name `<project>--<ww>`, onto the branch the workspace has checked out,
-    /// never published. `--new-branch <W>` creates `W` as `branch create`
-    /// does; `--branch <W>` opens `W` by its record, a branch another
+    /// never published. `--new-branch <BRANCH>` creates `<BRANCH>` as `branch create`
+    /// does; `--branch <BRANCH>` opens `<BRANCH>` by its record, a branch another
     /// workspace has checked out refused; `--detach <rev>` makes a detached
     /// workspace at any revision and writes no record. Re-running an
     /// identical spelling on a clean workweave returns it, reported; any
@@ -1124,12 +1141,12 @@ pub enum WorkweaveAction {
         /// Create this weave branch for the workweave, as `branch create` creates one
         #[arg(
             long,
-            value_name = "W",
+            value_name = "BRANCH",
             conflicts_with_all = ["branch", "detach"]
         )]
         new_branch: Option<String>,
         /// Open this weave branch by its record. A branch with no record is refused until `rwv branch set-mode` records it; a branch checked out in another workspace is refused
-        #[arg(long, value_name = "W", conflicts_with = "detach")]
+        #[arg(long, value_name = "BRANCH", conflicts_with = "detach")]
         branch: Option<String>,
         /// Make a detached workspace at this revision: every repo sits at the pins of its lock, a branch another workspace has checked out included, and no record is written
         #[arg(
@@ -1138,10 +1155,10 @@ pub enum WorkweaveAction {
             conflicts_with_all = ["target", "declared", "at", "set_branch", "set_new_branch", "pin"]
         )]
         detach: Option<String>,
-        /// Record the created branch as a feature that lands into `<T>`, which must itself have a record
+        /// Record the created branch as a feature that lands into `<TARGET>`, which must itself have a record
         #[arg(
             long,
-            value_name = "T",
+            value_name = "TARGET",
             conflicts_with_all = ["declared", "branch"]
         )]
         target: Option<String>,
@@ -1151,21 +1168,21 @@ pub enum WorkweaveAction {
         /// Declare an existing branch for a member, in the branch's first commit: `<member>=<branch>`, the whole remainder being the branch name; repeat per member
         #[arg(
             long,
-            value_name = "M=B",
+            value_name = "MEMBER=BRANCH",
             conflicts_with_all = ["branch", "detach"]
         )]
         set_branch: Vec<String>,
         /// Create a branch and declare it for a member, in the branch's first commit: `<member>=<branch>`, the whole remainder being the branch name; repeat per member
         #[arg(
             long,
-            value_name = "M=B",
+            value_name = "MEMBER=BRANCH",
             conflicts_with_all = ["branch", "detach"]
         )]
         set_new_branch: Vec<String>,
         /// Start the branch a `--set-branch` or `--set-new-branch` names for the same member at this revision: `<member>=<rev>`; repeat per member
         #[arg(
             long,
-            value_name = "M=REV",
+            value_name = "MEMBER=REV",
             conflicts_with_all = ["branch", "detach"]
         )]
         pin: Vec<String>,
@@ -1193,6 +1210,9 @@ pub enum WorkweaveAction {
         /// Skip integration install hooks (e.g., `npm install`, `uv sync`) in the new workweave; `rwv materialize` inside it runs them later
         #[arg(long)]
         no_materialize: bool,
+        /// Emit one JSON envelope naming the workweave's identity, path and branch, in place of the `workweave <name>: <path>` line. Refused with `--hook-mode`. See `rwv explain workweave`.
+        #[arg(long)]
+        json: bool,
     },
     /// Delete a workweave, and the branches that belong to it by the deletion rule. A branch that has not landed survives, listed with why, and the exit status is 3
     Delete {

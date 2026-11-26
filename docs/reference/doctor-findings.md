@@ -257,9 +257,11 @@ from the manifest if the repo is genuinely gone.
 
 When a clone of the entry's URL stands at the path that URL places it at, and
 no entry of the project names that path, the checkout was moved there ahead of
-the re-key [`placement-disagreement`](#placement-disagreement) asks for. The
+the move [`placement-disagreement`](#placement-disagreement) asks for. The
 record's `clone_at_placement` names that path, and the message names the
-repair: re-key the entry in `rwv.toml` to it, run `rwv lock`, and pin it with `rwv member pin <path> <rev> --commit`. That clone is
+repair, run from the primary weave: `rwv member place <path>`,
+which re-keys the entry and carries its pin and settings, leaving the clone
+where it stands. That clone is
 not reported as an [`orphaned-clone`](#orphaned-clone). `rwv update` there would
 clone the URL a second time at the recorded path.
 
@@ -1419,9 +1421,9 @@ is on disk; when none is, this is the only finding for the entry, with no
 **Warning. Report-only.** The manifest key disagrees with `placement(url)` —
 the path the entry's own URL derives to under the canonical
 `{registry}/{owner}/{repo}` layout. `--fix` has no arm here for the same
-reason `origin-url-mismatch` has none: converging rewrites a key in the
-hand-authored `rwv.toml` and may move a checkout, and whether the recorded
-path is the wrong side is the operator's call. This is a different comparison
+reason `origin-url-mismatch` has none: converging re-keys an entry and may
+move a checkout, and whether the recorded path is the wrong side is the
+operator's call. This is a different comparison
 from `origin-url-mismatch` — that one compares the manifest URL against the
 clone's `origin` URL; this one compares the manifest *path* against
 `placement` of the manifest URL — so an entry can trip either, both, or
@@ -1437,14 +1439,16 @@ under the path of the upstream it mirrors, or a `fork` keyed on either its
 fork coordinates or its upstream coordinates (per [Roles](./roles.md) §`fork`),
 is an expected layout and raises no finding.
 
-**What to do:** the message names both paths. Move the checkout to the
-derived path unless it is already there, re-key the entry in `rwv.toml` from
-the recorded path to the derived one, run `rwv lock`, which drops the old
-key's entry from `rwv.lock`, and give the new key its pin with `rwv member pin
-<path> <rev> --commit`. Moving the checkout alone leaves this finding and adds a
-[`dangling-reference`](#dangling-reference) at the recorded path; re-keying
-alone, with the checkout elsewhere, leaves a `dangling-reference` at the
-derived path.
+**What to do:** the message names both paths and the command:
+`rwv member place <recorded-path>`, run in the primary weave. It
+moves the checkout to the derived path unless a clone of the entry's remote
+already stands there, re-keys the entry with its role and settings, carries the
+pin in `rwv.lock`, and commits the entry and the pin together. It refuses where
+the derived path is another entry's or holds another clone, and while a
+workweave holds a worktree of the clone. Moving the checkout by hand alone
+leaves this finding and adds a [`dangling-reference`](#dangling-reference) at
+the recorded path; `rwv member place` run after it re-keys the entry to where the
+clone stands.
 
 A workweave's checkout of the member is a worktree of the canonical clone, so
 moving the canonical clone strands it. In the primary weave, when workweaves

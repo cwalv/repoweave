@@ -15,6 +15,24 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 static READER_GONE: AtomicBool = AtomicBool::new(false);
 static WRITTEN: AtomicBool = AtomicBool::new(false);
+static DIVERTED: AtomicBool = AtomicBool::new(false);
+
+/// While alive, what `out!` and `outln!` print goes to standard error, so a
+/// `--json` run's standard output holds its envelope and nothing else.
+pub(crate) struct Diverted;
+
+impl Diverted {
+    pub(crate) fn begin() -> Self {
+        DIVERTED.store(true, Ordering::Relaxed);
+        Diverted
+    }
+}
+
+impl Drop for Diverted {
+    fn drop(&mut self) {
+        DIVERTED.store(false, Ordering::Relaxed);
+    }
+}
 
 /// Whether this process has written anything to its standard output.
 pub(crate) fn written() -> bool {
@@ -32,6 +50,15 @@ fn settle(result: io::Result<()>) -> io::Result<()> {
 }
 
 pub(crate) fn write(args: fmt::Arguments<'_>, newline: bool) -> io::Result<()> {
+    if DIVERTED.load(Ordering::Relaxed) {
+        let mut err = io::stderr().lock();
+        err.write_fmt(args)?;
+        return if newline {
+            err.write_all(b"\n")
+        } else {
+            Ok(())
+        };
+    }
     WRITTEN.store(true, Ordering::Relaxed);
     if READER_GONE.load(Ordering::Relaxed) {
         return Ok(());

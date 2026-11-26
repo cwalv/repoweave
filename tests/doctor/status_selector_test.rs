@@ -73,7 +73,11 @@ fn bare_repo_selector_matches_one_manifest_path_exactly() {
     let tmp = common::tempdir().unwrap();
     let ws = make_workspace(tmp.path());
     assert_eq!(status_json_paths(&ws, &["--repo", LIB]), [LIB]);
-    assert!(status_json_paths(&ws, &["--repo", "github/org"]).is_empty());
+    let out = common::cli::run(&["status", "--repo", "github/org"], &ws);
+    common::cli::refused(
+        &out,
+        repoweave::refusal::RefusalKind::SelectorMatchedNothing,
+    );
 }
 
 #[test]
@@ -137,29 +141,23 @@ fn text_table_lists_only_matching_repos() {
     assert!(rows[0].starts_with(TOOL), "got:\n{stdout}");
 }
 
+/// Catches `rwv status` exiting 0 with an empty report for a selector that
+/// names no repo of the project.
 #[test]
-fn a_filter_matching_nothing_reports_nothing_and_succeeds() {
+fn a_filter_matching_nothing_is_refused() {
     let tmp = common::tempdir().unwrap();
     let ws = make_workspace(tmp.path());
 
-    assert!(status_json_paths(&ws, &["--repo", "glob:nowhere/*"]).is_empty());
-
-    let output = common::rwv()
-        .args(["status", "--role", "fork"])
-        .current_dir(&ws)
-        .output()
-        .expect("rwv status");
-    assert_eq!(
-        output.status.code(),
-        Some(0),
-        "stderr: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(
-        output.stdout.is_empty(),
-        "no rows expected, got:\n{}",
-        String::from_utf8_lossy(&output.stdout)
-    );
+    for args in [
+        ["status", "--repo", "glob:nowhere/*"],
+        ["status", "--role", "fork"],
+    ] {
+        let out = common::cli::run(&args, &ws);
+        common::cli::refused(
+            &out,
+            repoweave::refusal::RefusalKind::SelectorMatchedNothing,
+        );
+    }
 }
 
 #[test]

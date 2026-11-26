@@ -10,6 +10,8 @@ rwv member add https://github.com/chatly/client.git
 rwv member add https://github.com/chatly/shared-types.git --role dependency
 ```
 
+Run `rwv init` from an empty directory that is not inside another weave: it acts on the directory it runs in, and refuses inside a weave rather than writing into it.
+
 `rwv init web-app` creates `projects/web-app/` as a git repository containing `rwv.toml`, `.gitattributes` (with `rwv.lock merge=rwv-lock`) and `web-app.code-workspace`, commits exactly those three files as its first commit, configures the lock merge driver in the repo's git config, and activates `web-app` by writing `.rwv-active`. Each `rwv member add` clones the repo, records it in `rwv.toml`, regenerates the integration files, and commits them together with `rwv.lock`, which pins the commit it cloned.
 
 ## Enable ecosystem integrations
@@ -60,6 +62,8 @@ It exits non-zero while any enabled integration's tool is not on `PATH`, and 0 o
 ## Create a second project in the same weave
 
 A single weave can host multiple projects under `projects/` that share canonical member clones under `github/` (`gitlab/`, `local/`):
+
+From the weave root (or with `rwv -C <weave-root>` from anywhere else), run:
 
 ```bash
 rwv init billing-service

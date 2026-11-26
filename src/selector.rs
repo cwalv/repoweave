@@ -58,6 +58,7 @@ use std::str::FromStr;
 pub struct RepoFilter {
     roles: Vec<Role>,
     selectors: Vec<RepoSelector>,
+    spelled: Vec<String>,
 }
 
 /// One parsed `--repo` argument. Constructed via [`RepoFilter::parse`].
@@ -104,6 +105,9 @@ pub enum FilterError {
         pattern: String,
         source: globset::Error,
     },
+    /// Well-formed `--role` / `--repo` values that name no repo of the
+    /// project, spelled as given.
+    NamesNothing { spelled: String },
 }
 
 impl fmt::Display for FilterError {
@@ -122,6 +126,7 @@ impl fmt::Display for FilterError {
             Self::InvalidGlob { pattern, source } => {
                 write!(f, "--repo glob:{pattern}: invalid glob: {source}")
             }
+            Self::NamesNothing { spelled } => write!(f, "no repo matched {spelled}"),
         }
     }
 }
@@ -156,9 +161,15 @@ impl RepoFilter {
             parsed_selectors.push(parse_selector(raw)?);
         }
 
+        let spelled = roles
+            .iter()
+            .map(|r| format!("--role {r}"))
+            .chain(selectors.iter().map(|s| format!("--repo {s}")))
+            .collect();
         Ok(Self {
             roles: parsed_roles,
             selectors: parsed_selectors,
+            spelled,
         })
     }
 
@@ -168,10 +179,32 @@ impl RepoFilter {
     /// roles as strings so they can be re-parsed puts a panic path in the
     /// caller and a second copy of the vocabulary in a verb.
     pub fn from_roles(roles: Vec<Role>) -> Self {
+        let spelled = roles.iter().map(|r| format!("--role {r}")).collect();
         Self {
             roles,
             selectors: Vec::new(),
+            spelled,
         }
+    }
+
+    /// Refuse a filter that names nothing among `members` (path and role) or
+    /// the project repo's `project_label`. An empty filter names every repo.
+    pub fn require_naming<'a>(
+        &self,
+        members: impl IntoIterator<Item = (&'a RepoPath, Role)>,
+        project_label: &str,
+    ) -> Result<(), FilterError> {
+        if self.is_empty()
+            || self.names_text(project_label)
+            || members
+                .into_iter()
+                .any(|(path, role)| self.matches(path, role))
+        {
+            return Ok(());
+        }
+        Err(FilterError::NamesNothing {
+            spelled: self.spelled.join(" "),
+        })
     }
 
     /// True iff both `--role` and `--repo` lists are empty — callers should

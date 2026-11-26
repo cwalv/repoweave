@@ -161,6 +161,7 @@ drops; nothing reads a tombstone as a backup before then.
 rwv abort
 rwv abort --leave-target
 rwv abort --discard-unreadable-record
+rwv abort --json
 ```
 
 `abort` reads everything else it needs from `.rwv-op`. `--leave-target` ends a landing whose
@@ -220,6 +221,19 @@ operation for each way it can end (rerun `rwv abort` once the fixes are made;
 - a plan that could not be read (a broken manifest, a branch savepoint): make it
   readable and rerun; for a landing, `rwv abort --leave-target` ends it without
   reading the target.
+
+With `--json` standard output holds one envelope and the lines above go to
+standard error. The envelope's `how` is `restored`, `left-target` (for
+`--leave-target`) or `discarded-unreadable-record`, and its `operation` names
+the operation ended by `id`, `verb`, `project` and the `workspace` holding its
+record (absent where the record could not be read):
+
+Schema:
+
+https://raw.githubusercontent.com/cwalv/repoweave/main/docs/reference/schemas/abort.json (`rwv explain abort --schema` prints it in full)
+
+A refused abort under `--json` prints no envelope: the refusal is on standard
+error and the exit status is 1.
 
 A refused abort writes nothing. An abort that began and found a write no longer
 doing what the plan named stops at that write and exits non-zero.

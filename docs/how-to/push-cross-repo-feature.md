@@ -26,13 +26,13 @@ rwv push --dry-run
 
 ## Selector filters and parallel push
 
-Override the default `[owned, fork]` scope with `--role` or `--repo` selectors (repeated flags combine as a union; regexes match against the full `github/org/repo` manifest path). A selector narrows the push to the repos it names: the project branch and its record are pushed only when `--repo projects/<project>` names the project repo.
+Override the default `[owned, fork]` scope with `--role` or `--repo` selectors (repeated flags combine as a union; regexes match against the full `github/org/repo` manifest path). A selector narrows the push to the repos it names: the project branch and its record are pushed only when `--repo projects/<project>` names the project repo. A selector that names no repo of the project is refused, in `rwv push` as in every verb that takes `--repo` or `--role`.
 
 ```bash
 rwv push --role owned                       # only owned repos
 rwv push --repo glob:'github/chatly/*'      # path glob
 rwv push --repo re:'proto'                  # regex matched against full manifest path
-rwv push --repo github/chatly/dep --repo projects/chatly   # a dependency and the project branch
+rwv push --repo github/chatly/dep --repo projects/web-app   # a dependency and the project branch
 rwv push -j 4                               # fetch and push up to 4 member repos in parallel
 ```
 

@@ -1392,6 +1392,18 @@ pub fn run_remove(
         );
     }
 
+    if plan.is_none() {
+        let checkout = ctx.active_path().join(repo_path.as_path());
+        if checkout.exists() {
+            eprintln!(
+                "The clone at '{}' stays on disk, where `rwv doctor --all` reports it as \
+                 orphaned-clone; `rwv member remove {} --delete` removes it",
+                checkout.display(),
+                repo_path.as_str()
+            );
+        }
+    }
+
     if let Some(plan) = plan {
         let checkout = ctx.active_path().join(repo_path.as_path());
         let deleted = plan.removes_anything();
@@ -2007,7 +2019,7 @@ pub fn run_add_new(
 
 /// Scan `projects/*/rwv.toml` (excluding `active_project_dir`) and return the
 /// names of any projects that reference `repo_path`.
-fn find_other_projects_referencing(
+pub(crate) fn find_other_projects_referencing(
     workspace_root: &Path,
     active_project: &ProjectName,
     repo_path: &RepoPath,

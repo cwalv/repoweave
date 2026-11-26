@@ -159,16 +159,16 @@ fn a_project_the_marker_does_not_name_is_repaired_by_running_against_a_workspace
     assert!(tmp.path().join(".workweaves/a--y").is_dir());
 }
 
-/// `rwv activate --update <typo>` names no project directory. The refusal
-/// sends the operator to the spelling `rwv status` shows, and activating that
-/// spelling succeeds. Catches a refusal that fires for a project the
-/// workspace holds, or one whose advised spelling is not accepted.
+/// `--project <typo>` names no project directory. The refusal is
+/// `project-dir-missing` listing the projects there, not a complaint about
+/// `.rwv-active`, which the flag did not read; the spelling `rwv status`
+/// shows is accepted. Catches a flag typo blamed on the pointer file.
 #[test]
 fn a_mistyped_project_is_repaired_by_the_spelling_status_lists() {
     let tmp = common::tempdir().unwrap();
     let ws = init_weave(tmp.path(), &["web"]);
 
-    let out = cli::run(&["activate", "--update", "wbe"], &ws);
+    let out = cli::run(&["status", "--project", "wbe"], &ws);
     let stderr = cli::refused(&out, RefusalKind::ProjectDirMissing);
     assert!(
         stderr.contains("`projects/wbe/` does not exist"),
@@ -184,7 +184,30 @@ fn a_mistyped_project_is_repaired_by_the_spelling_status_lists() {
         .to_owned();
     assert_eq!(listed, "web");
 
-    cli::succeed(&["activate", "--update", &listed], &ws);
+    cli::succeed(&["status", "--project", &listed], &ws);
+}
+
+/// `rwv activate` of a project the weave does not hold lists each project it
+/// does as the command that activates it; the printed command, run, selects
+/// it. Catches an activate that fails on the missing manifest with no route,
+/// or lists names that are not commands.
+#[test]
+fn an_unknown_project_to_activate_is_repaired_by_the_activate_it_prints() {
+    let tmp = common::tempdir().unwrap();
+    let ws = init_weave(tmp.path(), &["web"]);
+
+    let out = cli::run(&["activate", "wbe"], &ws);
+    let stderr = cli::refused(&out, RefusalKind::ProjectDirMissing);
+    let advised = common::advised_command(&stderr, "rwv activate");
+    assert_eq!(advised, "rwv activate web");
+    let ran = common::run_advised(&advised, &ws);
+    assert!(ran.status.success(), "{}", cli::describe(&ran));
+    assert_eq!(
+        std::fs::read_to_string(ws.join(".rwv-active"))
+            .unwrap()
+            .trim(),
+        "web"
+    );
 }
 
 /// A project directory that is not a repository cannot keep the workweave

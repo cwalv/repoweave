@@ -1,0 +1,49 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "WorkweaveCreateJsonOutput",
+  "description": "The envelope `rwv workweave create --json` prints: the workweave created, or the one an identical spelling returned, by identity and where it is.",
+  "type": "object",
+  "required": [
+    "$schema",
+    "name",
+    "path",
+    "project",
+    "workweave"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "branch": {
+      "description": "The branch its project repo is on; absent when detached.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "name": {
+      "type": "string"
+    },
+    "path": {
+      "description": "The directory the workweave is in.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/WirePath"
+        }
+      ]
+    },
+    "project": {
+      "type": "string"
+    },
+    "workweave": {
+      "description": "The workweave's identity, `<project>--<name>`: the `-w` address.",
+      "type": "string"
+    }
+  },
+  "definitions": {
+    "WirePath": {
+      "description": "Absolute path, `/`-separated on every platform.",
+      "type": "string"
+    }
+  }
+}

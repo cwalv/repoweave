@@ -1029,7 +1029,7 @@ impl State {
                 means: "no remote is configured for the branch to push to, and the repo has no \
                         url remote to fall back on",
                 refused_by: "`rwv push`; `rwv status` reports it",
-                offers: &[Form::SetPublishRemote, Form::AddRemote],
+                offers: &[Form::SetUrl],
                 verb_offers: &[],
             },
             Self::PushBranchUnconfirmed => &StateRow {
@@ -2018,6 +2018,7 @@ impl State {
             late: Vec::new(),
             chain_lines: Vec::new(),
             untracked: false,
+            reference: false,
             removes_store: false,
             without_at: Vec::new(),
             verb: None,
@@ -2060,6 +2061,9 @@ pub enum ChoiceId {
     StopTakingIn,
     SetPublishRemote,
     AddRemote,
+    SetUrl,
+    SetReferenceEditsAside,
+    KeepEditsAsOwned,
     C18,
     C19,
     C22,
@@ -2235,6 +2239,21 @@ impl ChoiceId {
                 id: None,
                 phrase: "set the remote this repo publishes to",
                 keeps_work: "config only",
+            },
+            Self::SetUrl => &ChoiceRow {
+                id: None,
+                phrase: "record the url this repo publishes to, adding its remote",
+                keeps_work: "config only",
+            },
+            Self::SetReferenceEditsAside => &ChoiceRow {
+                id: None,
+                phrase: "set your edits aside: a `reference` member holds no local changes",
+                keeps_work: "the VCS keeps them, set aside",
+            },
+            Self::KeepEditsAsOwned => &ChoiceRow {
+                id: None,
+                phrase: "keep your edits: make the member `owned`, which holds local changes",
+                keeps_work: "keeps the edits; changes the member's role",
             },
             Self::AddRemote => &ChoiceRow {
                 id: None,
@@ -2763,6 +2782,9 @@ pub enum Form {
     StopTakingIn,
     SetPublishRemote,
     AddRemote,
+    SetUrl,
+    SetReferenceEditsAside,
+    KeepEditsAsOwned,
     C18,
     C19,
     C22,
@@ -2875,7 +2897,7 @@ impl FormRow {
 }
 
 impl Form {
-    pub const ALL: [Form; 139] = [
+    pub const ALL: [Form; 142] = [
         Self::C1Pull,
         Self::C1UpdateRemote,
         Self::C1UpdateRemoteCommit,
@@ -2931,6 +2953,9 @@ impl Form {
         Self::StopTakingIn,
         Self::SetPublishRemote,
         Self::AddRemote,
+        Self::SetUrl,
+        Self::SetReferenceEditsAside,
+        Self::KeepEditsAsOwned,
         Self::C18,
         Self::C19,
         Self::C22,
@@ -3373,6 +3398,24 @@ impl Form {
             Self::SetPublishRemote => &FormRow {
                 choice: C::SetPublishRemote,
                 steps: &[Do(Action::PublishTo("<r>"))],
+                at: W::Any,
+                shipped: true,
+            },
+            Self::SetUrl => &FormRow {
+                choice: C::SetUrl,
+                steps: &[Rwv("rwv member set-url <repo> <url>")],
+                at: W::Any,
+                shipped: true,
+            },
+            Self::SetReferenceEditsAside => &FormRow {
+                choice: C::SetReferenceEditsAside,
+                steps: &[Vcs(A::Stash)],
+                at: W::Checkout,
+                shipped: true,
+            },
+            Self::KeepEditsAsOwned => &FormRow {
+                choice: C::KeepEditsAsOwned,
+                steps: &[Rwv("rwv member set-role <m> owned")],
                 at: W::Any,
                 shipped: true,
             },
@@ -3996,6 +4039,18 @@ impl Form {
         }
     }
 
+    /// The forms a refusal of a `reference` member's edits prints where the
+    /// table lists this one: its role holds no local changes, so the edits are
+    /// set aside or the member stops being `reference`.
+    fn for_reference(self) -> Option<[Self; 2]> {
+        match self {
+            Self::C13 | Self::C13Untracked => {
+                Some([Self::SetReferenceEditsAside, Self::KeepEditsAsOwned])
+            }
+            _ => None,
+        }
+    }
+
     /// What the route this form spells keeps, where its choice's phrase
     /// alone does not say; written to follow the phrase.
     fn because(self) -> Option<&'static str> {
@@ -4098,6 +4153,7 @@ pub struct Judging {
     late: Vec<Form>,
     chain_lines: Vec<String>,
     untracked: bool,
+    reference: bool,
     removes_store: bool,
     without_at: Vec<Where>,
     verb: Option<&'static str>,
@@ -4388,6 +4444,14 @@ impl Judging {
                 (true, Form::C13) => Form::C13Untracked,
                 _ => form,
             };
+            if self.reference && form.for_reference().is_some() {
+                for held in form.for_reference().into_iter().flatten() {
+                    if !forms.contains(&held) {
+                        forms.push(held);
+                    }
+                }
+                continue;
+            }
             let form = match self.removes_store {
                 true => form.for_store_removal(),
                 false => form,
@@ -5106,7 +5170,12 @@ pub fn dirty(vcs: &dyn Vcs, repo: impl fmt::Display, dir: &Path, files: Vec<Stri
     let tracked = crate::vcs::read_view(vcs, dir)
         .map(|view| view.tracked_paths())
         .unwrap_or_default();
-    let mut judging = State::EditsDirty.of(repo);
+    let reference = crate::settle::Listing::of(dir).is_reference();
+    let mut judging = State::EditsDirty.of(&repo);
+    if reference {
+        judging = judging.bind("<m>", &repo);
+    }
+    judging.reference = reference;
     judging.untracked = files.iter().any(|file| !tracked.contains(file));
     judging.listing(files)
 }
@@ -5900,10 +5969,17 @@ fn kind_sections(axis: Axis, vcs: &dyn Vcs, vcs_name: &str) -> String {
             .iter()
             .filter(|form| form.for_store_removal() != **form)
             .map(|form| (Some(STORE_REMOVAL), form.for_store_removal()));
+        let by_reference = state_row
+            .offers
+            .iter()
+            .filter_map(|form| form.for_reference())
+            .flatten()
+            .map(|form| (Some(REFERENCE_MEMBER), form));
         for (verb, form) in every
             .map(|(verb, form)| (verb, *form))
             .chain(by_verb)
             .chain(by_store_removal)
+            .chain(by_reference)
             .filter(|(_, f)| f.printable())
         {
             let row = form.row();
@@ -5918,6 +5994,9 @@ fn kind_sections(axis: Axis, vcs: &dyn Vcs, vcs_name: &str) -> String {
                     "`{}`, for a removal of a clone that is the repo's only store",
                     state.name()
                 ),
+                Some(REFERENCE_MEMBER) => {
+                    format!("`{}`, for a member whose role is `reference`", state.name())
+                }
                 Some(verb) => format!("`{}`, for `rwv {verb}`", state.name()),
             };
             out.push_str(&format!(
@@ -5937,6 +6016,7 @@ fn kind_sections(axis: Axis, vcs: &dyn Vcs, vcs_name: &str) -> String {
 }
 
 const STORE_REMOVAL: &str = "";
+const REFERENCE_MEMBER: &str = "reference member";
 
 fn spelled(form: Form, vcs: &dyn Vcs, vcs_name: &str) -> String {
     let mut parts: Vec<String> = Vec::new();

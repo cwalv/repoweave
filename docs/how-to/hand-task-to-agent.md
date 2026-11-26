@@ -30,10 +30,10 @@ Instead of scraping `rwv --help`, agents can query the built-in reflection surfa
 
 ```bash
 rwv explain              # list all explainable verbs and topics
-rwv explain <verb>       # markdown bundle: purpose, flags, exit codes, and JSON Schema
+rwv explain <verb>       # markdown bundle: purpose, flags, exit codes, JSON Schema URL (--schema prints it in full)
 ```
 
-Every `rwv explain <verb>` bundle is compiled into the binary from `docs/reference/explain/` and embeds the exact JSON Schema for `--json`-capable verbs.
+Every `rwv explain <verb>` bundle is compiled into the binary from `docs/reference/explain/` and names the exact JSON Schema of `--json`-capable verbs by URL; `rwv explain --schema <verb>` prints it in full.
 
 ## Consume `--json` output
 

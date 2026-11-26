@@ -23,7 +23,10 @@
 
 use std::path::{Path, PathBuf};
 
+use repoweave::refusal::RefusalKind;
+
 use crate::common;
+use crate::common::cli::refused;
 
 // ---------------------------------------------------------------------------
 // Workspace / fixture construction helpers
@@ -785,59 +788,62 @@ fn move_checkout(ws: &Path) {
     std::fs::rename(common::under(ws, MISPLACED), to).unwrap();
 }
 
-fn re_key(ws: &Path) {
-    let manifest = ws.join("projects").join("demo").join("rwv.toml");
-    let text = std::fs::read_to_string(&manifest).unwrap();
-    let from = format!("[repositories.\"{MISPLACED}\"]");
-    assert!(
-        text.contains(&from),
-        "fixture: keyed at {MISPLACED}:\n{text}"
-    );
-    std::fs::write(
-        &manifest,
-        text.replace(&from, &format!("[repositories.\"{PLACED}\"]")),
-    )
-    .unwrap();
+fn pin_of(ws: &Path, repo: &str) -> Option<String> {
+    let text = std::fs::read_to_string(ws.join("projects/demo/rwv.lock")).unwrap();
+    let lock: serde_json::Value = serde_json::from_str(&text).unwrap();
+    lock["repositories"][repo]["version"]
+        .as_str()
+        .map(str::to_owned)
 }
 
+/// Lock the weave so the entry has a pin to carry.
+fn lock(ws: &Path) -> String {
+    rwv().arg("lock").current_dir(ws).assert().success();
+    pin_of(ws, MISPLACED).expect("the misplaced member is pinned")
+}
+
+/// Run the move `placement-disagreement` advises, as printed.
+fn run_advised_move(ws: &Path) {
+    let command = common::advised_command(&placement_advice(ws), "rwv member place");
+    assert_eq!(command, format!("rwv member place {MISPLACED}"));
+    let out = common::run_advised(&command, ws);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// The advised `rwv member place` is the whole repair: the clone is where the
+/// key says, the pin follows the key to the same commit, and doctor is clean.
+/// A finding that taught a hand edit of `rwv.toml` instead leaves no verb for
+/// the state.
 #[test]
-fn moving_the_checkout_and_re_keying_the_entry_clears_placement_disagreement() {
+fn the_advised_place_clears_placement_disagreement_and_keeps_the_pin() {
     let tmp = common::tempdir().unwrap();
     let ws = weave_with_misplaced_member(tmp.path());
+    let pinned = lock(&ws);
     assert_eq!(
         all_violations(&ws),
         vec![format!("provenance placement-disagreement {MISPLACED}")]
     );
-    let advice = placement_advice(&ws);
-    for step in [
-        format!("move the checkout to `{PLACED}`"),
-        format!("re-key the entry in rwv.toml from `{MISPLACED}` to `{PLACED}`"),
-        "run `rwv lock`".to_owned(),
-        format!("pin it with `rwv member pin {PLACED} <rev> --commit`"),
-    ] {
-        assert!(advice.contains(&step), "must advise `{step}`: {advice}");
-    }
 
-    move_checkout(&ws);
-    re_key(&ws);
-    rwv().arg("lock").current_dir(&ws).assert().success();
-    rwv()
-        .args(["member", "pin", PLACED, "HEAD"])
-        .current_dir(&ws)
-        .assert()
-        .success();
+    run_advised_move(&ws);
 
-    assert_eq!(
-        all_violations(&ws),
-        Vec::<String>::new(),
-        "the advised steps must leave nothing to report"
-    );
+    assert_eq!(all_violations(&ws), Vec::<String>::new());
+    assert!(!common::under(&ws, MISPLACED).exists());
+    assert!(common::under(&ws, PLACED).join(".git").exists());
+    assert_eq!(pin_of(&ws, PLACED), Some(pinned));
+    assert_eq!(pin_of(&ws, MISPLACED), None);
 }
 
+/// The checkout already at the derived path: the advised move re-keys alone and
+/// leaves the clone where it stands, with the pin.
 #[test]
-fn re_keying_alone_clears_placement_disagreement_once_the_checkout_is_already_there() {
+fn the_advised_place_re_keys_alone_once_the_checkout_is_already_there() {
     let tmp = common::tempdir().unwrap();
     let ws = weave_with_misplaced_member(tmp.path());
+    let pinned = lock(&ws);
     move_checkout(&ws);
     let moved = all_violations(&ws);
     for expected in [
@@ -849,24 +855,11 @@ fn re_keying_alone_clears_placement_disagreement_once_the_checkout_is_already_th
             "moving the checkout alone leaves `{expected}`: {moved:?}"
         );
     }
-    assert!(
-        placement_advice(&ws).contains("unless it is already there"),
-        "the advice must say the move is skipped for a checkout already moved"
-    );
 
-    re_key(&ws);
-    rwv().arg("lock").current_dir(&ws).assert().success();
-    rwv()
-        .args(["member", "pin", PLACED, "HEAD"])
-        .current_dir(&ws)
-        .assert()
-        .success();
+    run_advised_move(&ws);
 
-    assert_eq!(
-        all_violations(&ws),
-        Vec::<String>::new(),
-        "re-keying and relocking must leave nothing to report"
-    );
+    assert_eq!(all_violations(&ws), Vec::<String>::new());
+    assert_eq!(pin_of(&ws, PLACED), Some(pinned));
 }
 
 fn commit_project(ws: &Path, message: &str) {
@@ -907,22 +900,36 @@ fn a_workweave_holding_the_clone_is_landed_and_retired_before_the_move() {
 
     let in_workweave = placement_advice(&ww);
     assert!(
-        in_workweave.contains("converge it in the primary weave")
-            && !in_workweave.contains("move the checkout to"),
-        "a workweave must point at the primary, not advise a move: {in_workweave}"
+        in_workweave.contains("converge it in the primary weave with `rwv member place"),
+        "a workweave must point at the primary: {in_workweave}"
     );
+    let attempt = rwv()
+        .args(["member", "place", MISPLACED])
+        .current_dir(&ww)
+        .output()
+        .unwrap();
+    refused(&attempt, RefusalKind::WrongCheckoutKind);
     let in_primary = placement_advice(&ws);
     for step in [
         "land and retire each workweave holding a linked checkout of it",
         "`demo--feat`",
         "commit or set aside its edits and run `rwv land --retire` from it",
-        "then move the checkout to",
+        &format!("run `rwv member place {MISPLACED}`"),
     ] {
         assert!(
             in_primary.contains(step),
             "must advise `{step}`: {in_primary}"
         );
     }
+
+    let held = rwv()
+        .args(["member", "place", MISPLACED])
+        .current_dir(&ws)
+        .output()
+        .unwrap();
+    let message = refused(&held, RefusalKind::CloneTopology);
+    assert!(message.contains("demo--feat"), "{message}");
+    assert!(common::under(&ws, MISPLACED).join(".git").exists());
 
     rwv()
         .args(["land", "--retire"])
@@ -934,15 +941,7 @@ fn a_workweave_holding_the_clone_is_landed_and_retired_before_the_move() {
         !placement_advice(&ws).contains("retire"),
         "with no workweave left holding it, the move comes first"
     );
-    move_checkout(&ws);
-    re_key(&ws);
-    rwv().arg("lock").current_dir(&ws).assert().success();
-    rwv()
-        .args(["member", "pin", PLACED, "HEAD"])
-        .current_dir(&ws)
-        .assert()
-        .success();
-    commit_project(&ws, "re-key");
+    run_advised_move(&ws);
 
     let placed = common::under(&ws, PLACED);
     common::git_in(&placed, &["merge-base", "--is-ancestor", &unlanded, "HEAD"]);

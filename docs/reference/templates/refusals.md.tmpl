@@ -421,6 +421,23 @@ names which. For example, `--force` on a verb that does not declare it refuses:
 rwv has no blanket force, and each refusal names the flag that consents to the
 one loss it would cause.
 
+### `init-inside-weave`
+
+**Condition.** `rwv init <name>` ran in a directory that is inside a weave but is
+not that weave's root, or inside a workweave.
+
+**Why.** `rwv init` acts on the directory it runs in. A directory inside a weave
+could mean "add a project to that weave" or "start a new weave here", and a
+guess between them writes into the wrong tree. A workweave holds one project, so
+a project is never added there.
+
+**Exits.** To start a new weave, run `rwv init <name>` from an empty directory
+that is not inside a weave. To add the project to the existing weave, run
+`rwv -C <weave-root> init <name>`; the message prints both lines for the weave
+it found. Nothing was written.
+
+**Where this sits.** [Weave root](../explanation/joints/weave-root.md).
+
 ### `invalid-ref-name`
 
 **Condition.** A name is not usable as a ref-name component.
@@ -781,7 +798,8 @@ the project's workweave index in.
 satisfy an address, because a typo would then produce an empty project rather
 than an error.
 
-**Exits.** Check the spelling against `rwv status`, or `rwv clone` the project
+**Exits.** `rwv activate` lists the projects that exist, each as the command that
+activates it. Check the spelling against `rwv status`, or `rwv clone` the project
 into this workspace if it belongs here. Where the directory is there and is not
 a repository, make it one with its files committed, as the refusal prints, and
 re-run.
@@ -939,6 +957,19 @@ until every savepoint is written.
 a ref named like the savepoint namespace, a full disk, a store that cannot be
 written), then rerun the verb. The savepoints already written were dropped and
 nothing moved.
+
+### `selector-matched-nothing`
+
+**Condition.** `--role` or `--repo` was well-formed but names no repo of the
+project. `--repo projects/<name>` names the project repo.
+
+**Why.** A selector that matches nothing is a misspelling or a pattern that can
+never match, such as a regex anchored at `^` against a path that does not begin
+with it. A verb that reported success for it would publish, fetch or update
+nothing and say it was done.
+
+**Exits.** Correct the selector against the paths `rwv status` lists, or drop
+`--role` and `--repo` to act on every repo.
 
 ### `shared-clone-referenced`
 

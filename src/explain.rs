@@ -38,6 +38,115 @@ const MATERIALIZE_EXPLAIN: &str = include_str!("../docs/reference/explain/materi
 const INIT_EXPLAIN: &str = include_str!("../docs/reference/explain/init.md");
 const EACH_EXPLAIN: &str = include_str!("../docs/reference/explain/each.md");
 
+const EMBEDDED_SCHEMAS: &[(&str, &str)] = &[
+    (
+        "abort",
+        include_str!("../docs/reference/schemas/abort.json"),
+    ),
+    (
+        "backup",
+        include_str!("../docs/reference/schemas/backup.json"),
+    ),
+    (
+        "branch",
+        include_str!("../docs/reference/schemas/branch.json"),
+    ),
+    (
+        "branch-delete",
+        include_str!("../docs/reference/schemas/branch-delete.json"),
+    ),
+    (
+        "cherry-pick",
+        include_str!("../docs/reference/schemas/cherry-pick.json"),
+    ),
+    (
+        "clone",
+        include_str!("../docs/reference/schemas/clone.json"),
+    ),
+    (
+        "doctor",
+        include_str!("../docs/reference/schemas/doctor.json"),
+    ),
+    ("each", include_str!("../docs/reference/schemas/each.json")),
+    (
+        "fetch",
+        include_str!("../docs/reference/schemas/fetch.json"),
+    ),
+    ("land", include_str!("../docs/reference/schemas/land.json")),
+    ("log", include_str!("../docs/reference/schemas/log.json")),
+    ("pull", include_str!("../docs/reference/schemas/pull.json")),
+    ("push", include_str!("../docs/reference/schemas/push.json")),
+    (
+        "refusal",
+        include_str!("../docs/reference/schemas/refusal.json"),
+    ),
+    (
+        "status",
+        include_str!("../docs/reference/schemas/status.json"),
+    ),
+    ("sync", include_str!("../docs/reference/schemas/sync.json")),
+    (
+        "update",
+        include_str!("../docs/reference/schemas/update.json"),
+    ),
+    (
+        "update-remote",
+        include_str!("../docs/reference/schemas/update-remote.json"),
+    ),
+    (
+        "workweave",
+        include_str!("../docs/reference/schemas/workweave.json"),
+    ),
+    (
+        "workweave-create",
+        include_str!("../docs/reference/schemas/workweave-create.json"),
+    ),
+    (
+        "workweave-list",
+        include_str!("../docs/reference/schemas/workweave-list.json"),
+    ),
+];
+
+/// The schema file `name` (a stem under `docs/reference/schemas/`), as published.
+pub fn embedded_schema(name: &str) -> Option<&'static str> {
+    EMBEDDED_SCHEMAS
+        .iter()
+        .find(|&&(known, _)| known == name)
+        .map(|&(_, text)| text)
+}
+
+/// Every schema stem `rwv explain --schema` can print.
+pub fn embedded_schema_names() -> impl Iterator<Item = &'static str> {
+    EMBEDDED_SCHEMAS.iter().map(|&(name, _)| name)
+}
+
+/// The stem of the schema a bundle line names: a line opening with the URL of
+/// a published schema file is the bundle's reference to that schema.
+fn schema_line_stem(line: &str) -> Option<&str> {
+    let base = crate::log::LOG_SCHEMA_URL.strip_suffix("log.json")?;
+    let url = line.split_whitespace().next()?;
+    url.strip_prefix(base)?.strip_suffix(".json")
+}
+
+/// `page` with each line naming a schema replaced by the schema's text in a
+/// fenced block; `None` when the page names none.
+fn inline_schemas(page: &str) -> Option<String> {
+    let mut found = false;
+    let mut out = String::with_capacity(page.len());
+    for line in page.split_inclusive('\n') {
+        match schema_line_stem(line).and_then(embedded_schema) {
+            Some(schema) => {
+                found = true;
+                out.push_str("```json\n");
+                out.push_str(schema.trim_end());
+                out.push_str("\n```\n");
+            }
+            None => out.push_str(line),
+        }
+    }
+    found.then_some(out)
+}
+
 // Hand-written entry pages. Unlike the bundles above these are not generated:
 // an entry says why a rule exists and which exit applies when, which is not
 // derivable from the code it describes.
@@ -349,25 +458,47 @@ fn emit(page: &str) -> anyhow::Result<()> {
 ///
 /// Returns an error only when the words reach no page, or reach more than one
 /// entry.
-pub fn explain(words: &[String]) -> anyhow::Result<()> {
+pub fn explain(words: &[String], schema: bool) -> anyhow::Result<()> {
     match words {
-        [] => emit(&format!("{}{INDEX_EXPLAIN}", version_banner())),
-        [name] => explain_name(name),
+        [] => serve(INDEX_EXPLAIN.to_owned(), schema, "the index"),
+        [name] => explain_name(name, schema),
         [verb, sub_verb] if VERB_BUNDLES.iter().any(|&(known, _)| known == verb) => {
-            explain_sub_verb(verb, sub_verb)
+            explain_sub_verb(verb, sub_verb, schema)
         }
         _ => no_entry(&words.join(" ")),
     }
 }
 
-fn explain_name(name: &str) -> anyhow::Result<()> {
+/// Print `page` under the version banner; with `schema`, each schema its text
+/// names is printed in full, and a page naming none refuses.
+fn serve(page: String, schema: bool, what: &str) -> anyhow::Result<()> {
+    let page = if schema {
+        match inline_schemas(&page) {
+            Some(inlined) => inlined,
+            None => crate::refuse!(
+                crate::refusal::RefusalKind::NoExplainEntry,
+                "{what} names no JSON Schema, so `--schema` has nothing to print; the verbs whose \
+                 output has one say so in their bundle"
+            ),
+        }
+    } else {
+        page
+    };
+    emit(&format!("{}{page}", version_banner()))
+}
+
+fn explain_name(name: &str, schema: bool) -> anyhow::Result<()> {
     // A verb first, then a token. Verbs win a collision because that is
     // the name the reader typed a command with a moment ago.
     if let Some(&(_, bundle)) = VERB_BUNDLES.iter().find(|&&(verb, _)| verb == name) {
-        return emit(&format!("{}{bundle}", version_banner()));
+        return serve(bundle.to_owned(), schema, &format!("`rwv explain {name}`"));
     }
     match lookup(name) {
-        Lookup::Entry(entry) => emit(&format!("{}{entry}\n", version_banner())),
+        Lookup::Entry(entry) => serve(
+            format!("{entry}\n"),
+            schema,
+            &format!("`rwv explain {name}`"),
+        ),
         Lookup::Ambiguous(spellings) => crate::refuse!(
             crate::refusal::RefusalKind::AmbiguousExplainToken,
             "`{name}` is a sub-kind of more than one finding kind, each with its own \
@@ -394,7 +525,7 @@ fn explain_name(name: &str) -> anyhow::Result<()> {
 
 /// A verb's section for one of its sub-verbs, or the verb's whole bundle for
 /// a sub-verb whose bundle has no section of its own.
-fn explain_sub_verb(verb: &str, sub_verb: &str) -> anyhow::Result<()> {
+fn explain_sub_verb(verb: &str, sub_verb: &str, schema: bool) -> anyhow::Result<()> {
     let sub_verbs = sub_verbs_of(verb);
     if !sub_verbs.iter().any(|known| known == sub_verb) {
         let listed = if sub_verbs.is_empty() {
@@ -413,7 +544,11 @@ fn explain_sub_verb(verb: &str, sub_verb: &str) -> anyhow::Result<()> {
         .find(|&&(known, _)| known == verb)
         .map_or("", |&(_, bundle)| bundle);
     let page = sub_verb_section(bundle, verb, sub_verb).unwrap_or(bundle);
-    emit(&format!("{}{page}\n", version_banner()))
+    serve(
+        format!("{page}\n"),
+        schema,
+        &format!("`rwv explain {verb} {sub_verb}`"),
+    )
 }
 
 fn sub_verbs_of(verb: &str) -> Vec<String> {

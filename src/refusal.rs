@@ -102,6 +102,9 @@ pub enum RefusalKind {
     NoWeaveRoot,
     /// The bootstrap target is neither a workspace nor empty, without consent.
     OccupiedBootstrapDir,
+    /// `rwv init` was run inside a weave, or a workweave, at a directory that
+    /// is not the primary weave's root.
+    InitInsideWeave,
     /// The named project has no `projects/<name>/` here.
     ProjectDirMissing,
     /// The operation's bound project and the marker's disagree.
@@ -222,6 +225,8 @@ pub enum RefusalKind {
     EmptySelectorPattern,
     /// A `--repo` pattern does not compile.
     UncompilableSelector,
+    /// A well-formed `--role` / `--repo` names no repo of the project.
+    SelectorMatchedNothing,
     /// The object `--fix` re-observed before acting is gone or moved.
     RepairTargetChanged,
     /// A branch carries the shape an earlier release minted for a workweave's
@@ -448,6 +453,7 @@ fn filter_kind(e: &crate::selector::FilterError) -> RefusalKind {
         E::UnknownRole(_) => RefusalKind::UnknownRole,
         E::EmptyPattern { .. } => RefusalKind::EmptySelectorPattern,
         E::InvalidRegex { .. } | E::InvalidGlob { .. } => RefusalKind::UncompilableSelector,
+        E::NamesNothing { .. } => RefusalKind::SelectorMatchedNothing,
     }
 }
 

@@ -741,15 +741,18 @@ fn a_first_project_publishes_to_its_only_remote_and_a_second_remote_needs_a_push
     succeed(&["branch", "create", "feat-y"], &ws);
     let refused = refuse(&["push"], &ws);
     assert!(refused.contains("push-branch no push target"), "{refused}");
-    assert!(
-        refused.contains("set the remote this repo publishes to"),
-        "{refused}"
-    );
     assert!(!remote_has(&first, "feat-y") && !remote_has(&second, "feat-y"));
 
-    git_ok(&project, &["config", "branch.feat-y.pushRemote", "origin"]);
+    let advised = refused
+        .lines()
+        .map(str::trim)
+        .find(|line| line.starts_with("rwv member set-url projects/web "))
+        .unwrap_or_else(|| panic!("no set-url choice printed:\n{refused}"))
+        .replace("<url>", &common::file_url(&first));
+    let ran = common::run_advised(&advised, &ws);
+    assert!(ran.status.success(), "{}", common::cli::describe(&ran));
     succeed(&["push"], &ws);
-    assert!(remote_has(&first, "feat-y"));
+    assert!(remote_has(&first, "feat-y") && !remote_has(&second, "feat-y"));
 }
 
 #[test]
