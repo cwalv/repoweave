@@ -89,7 +89,7 @@ pub(crate) fn beside_a_child_between_fork_and_exec<T: Send + 'static>(
 /// answers false; the copy's own call answers true. A pin of what happens
 /// beside a child between its fork and its exec runs alone, where no other
 /// test forks a child of its own past the guard.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn alone(name: &str) -> bool {
     const ALONE: &str = "RWV_TEST_ALONE";
     if std::env::var_os(ALONE).is_some() {
