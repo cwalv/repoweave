@@ -71,6 +71,17 @@ A violation prints the shortest trace from an initial state, and for
   and keep it in the finish's backup), the compare-and-swap of what the
   operation moves, the git process that outlives a kill of rwv, `Moved` and
   `Abandon`.
+- `linked.rs`: creates and removes of linked checkouts made as steps of
+  an operation (alignment's creates inside the record, a prune's removals,
+  a retire's removals before it deletes the workweave), each journaled
+  before it runs with a marker carrying the operation's key: `--continue`
+  finishing its own interrupted writes, `rwv abort` leaving its own
+  interrupted removal as it stood and making the checkout again, a write
+  another call left (another operation's key, or none) refusing
+  `Interrupted` until `rwv doctor --fix` finishes it, and a retire keeping
+  the workweave when a removal fails. `STALE-MARKER` is the operation's own
+  marker standing once its record is gone, which only `rwv doctor --fix`
+  can finish.
 - `seats.rs`: two seats landing into one checkout beside the operator's own
   git commands, each under the checkout's hold with a re-read and compare
   before the VCS write.
