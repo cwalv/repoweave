@@ -500,7 +500,9 @@ fn grant_removal_as(dir: &Path, euid: u32) -> Vec<PathBuf> {
             }
         } else if nix::unistd::access(
             &current,
-            nix::unistd::AccessFlags::R_OK | nix::unistd::AccessFlags::W_OK | nix::unistd::AccessFlags::X_OK,
+            nix::unistd::AccessFlags::R_OK
+                | nix::unistd::AccessFlags::W_OK
+                | nix::unistd::AccessFlags::X_OK,
         )
         .is_err()
         {
@@ -5712,7 +5714,11 @@ mod tests {
 
         assert!(grant_removal_as(tmp.path(), me).is_empty());
         let mode = std::fs::metadata(&locked).unwrap().permissions().mode();
-        assert_eq!(mode & 0o700, 0o700, "an owned directory is granted owner access");
+        assert_eq!(
+            mode & 0o700,
+            0o700,
+            "an owned directory is granted owner access"
+        );
     }
 
     // -----------------------------------------------------------------------

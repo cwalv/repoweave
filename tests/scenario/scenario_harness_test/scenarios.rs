@@ -14702,7 +14702,9 @@ pub fn cherry_pick_names_what_its_range_starts_past() -> Scenario {
             .claim(Claim::OutputLacks("not ported:")),
         Step::rwv(&ww("s"), &["cherry-pick", "proj--f"])
             .expect(Exit::Succeeds)
-            .claim(Claim::OutputContains("local/remotes/lib: not ported: 1 commit(s)"))
+            .claim(Claim::OutputContains(
+                "local/remotes/lib: not ported: 1 commit(s)",
+            ))
             .claim(Claim::OutputContains("f-two"))
             .claim(Claim::OutputLacks("f-one")),
         Step::commit(&a(), Repo::Lib, "main-lib"),

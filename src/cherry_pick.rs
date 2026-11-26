@@ -1103,12 +1103,11 @@ fn plan_copies(
         .cloned()
         .partition(|one| !unreached.contains(&one.id) || held_as_copies.contains(&one.id));
     let left_out: Vec<CommitId> = left_out.into_iter().map(|one| one.id).collect();
-    let lacking: Vec<CommitId> = crate::push::oldest_first(
-        history.commits(&Range::beyond(p0, head.id()))?,
-    )
-    .into_iter()
-    .map(|one| one.id)
-    .collect();
+    let lacking: Vec<CommitId> =
+        crate::push::oldest_first(history.commits(&Range::beyond(p0, head.id()))?)
+            .into_iter()
+            .map(|one| one.id)
+            .collect();
     let held = changes_held(history, &lacking, head.id(), p0)?;
     let base_not_held: Vec<CommitId> = lacking
         .into_iter()

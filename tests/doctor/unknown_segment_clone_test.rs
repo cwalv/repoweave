@@ -362,7 +362,11 @@ fn a_top_level_symlink_into_a_tree_of_repos_is_not_scanned() {
         repoweave::symlink::LinkTarget::Directory,
     )
     .unwrap();
-    plant_clone(&tmp, &execroot.join("acme").join("stray"), "linked-stray.git");
+    plant_clone(
+        &tmp,
+        &execroot.join("acme").join("stray"),
+        "linked-stray.git",
+    );
     repoweave::symlink::create(
         &execroot,
         &ws.join("bazel-ws"),
