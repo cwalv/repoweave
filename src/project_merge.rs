@@ -2,7 +2,7 @@
 //! merges and the relock it needs.
 //!
 //! The merge is computed as a tree first where the backend can
-//! ([`crate::vcs::Vcs::tree_merges`]), and in the checkout, stopped before its
+//! ([`crate::vcs::History::merge`]), and in the checkout, stopped before its
 //! commit, where it cannot. Either way the merged `rwv.toml` is read before
 //! anything moves, the member set is taken from it, the members merge, the
 //! checkouts the result drops are pruned once every member has merged, and the
