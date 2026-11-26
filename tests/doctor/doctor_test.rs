@@ -205,7 +205,7 @@ fn check_dangling_reference_reported() {
 
 #[test]
 
-fn check_stale_lock_reported() {
+fn a_lock_pinning_an_unknown_revision_is_an_unreachable_pin() {
     let tmp = common::tempdir().unwrap();
     let root = make_workspace(tmp.path(), "ws");
 
@@ -233,7 +233,7 @@ fn check_stale_lock_reported() {
         .current_dir(&root)
         .assert()
         .failure()
-        .stdout(predicate::str::contains("stale").or(predicate::str::contains("lock")));
+        .stdout(predicate::str::contains("[error: pin/unreachable] core: my-app: lock references unknown revision for github/acme/server"));
 }
 
 // ===========================================================================
@@ -242,7 +242,7 @@ fn check_stale_lock_reported() {
 
 #[test]
 
-fn check_incomplete_lock_reported() {
+fn a_manifest_entry_with_no_lock_entry_is_a_pin_of_none() {
     let tmp = common::tempdir().unwrap();
     let root = make_workspace(tmp.path(), "ws");
 
@@ -264,7 +264,9 @@ fn check_incomplete_lock_reported() {
         .current_dir(&root)
         .assert()
         .failure()
-        .stdout(predicate::str::contains("incomplete").or(predicate::str::contains("lock")));
+        .stdout(predicate::str::contains(
+            "[error: pin/none] core: my-app: github/acme/server has no rwv.lock entry",
+        ));
 }
 
 // ===========================================================================
@@ -2749,7 +2751,7 @@ fn a_claim_that_cannot_be_read_is_reported_and_never_released() {
 /// Dead-op-lease doctor report names the repair verb AND shows age when
 /// the lease file carries a `created_at` field.
 #[test]
-fn dead_op_lease_names_fix_verb_and_age() {
+fn dead_op_lease_names_fix_verb_and_carries_the_lease_age_in_json() {
     use std::path::PathBuf;
 
     let tmp = common::tempdir().unwrap();
@@ -2793,10 +2795,18 @@ fn dead_op_lease_names_fix_verb_and_age() {
         combined.contains("rwv doctor --fix"),
         "dead-op-lease message must name `rwv doctor --fix`; got:\n{combined}"
     );
-    assert!(
-        combined.contains("created_at") || combined.contains("age"),
-        "dead-op-lease message must surface lease age when created_at is present; \
-         got:\n{combined}"
-    );
+    let json = rwv_cmd()
+        .args(["doctor", "--json"])
+        .current_dir(&root)
+        .output()
+        .expect("failed to spawn rwv doctor --json");
+    let doc: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    let lease = doc["violations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["kind"] == "dead-op-lease")
+        .unwrap_or_else(|| panic!("no dead-op-lease in {doc:#}"));
+    assert_eq!(lease["created_at"], "2026-01-01T00:00:00Z", "{lease:#}");
     let _ = PathBuf::from(&root); // suppress unused-import lint
 }
