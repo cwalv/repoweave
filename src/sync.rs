@@ -9414,9 +9414,10 @@ fn put_back_uncommitted_relock(
         .unwrap_or_default();
     let mut kept = None;
     if file != staged || LockFile::from_json_str(&file).is_err() {
-        kept = vcs
-            .backup_edits(project_dir)?
-            .map(|witness| witness.backup().name.to_string());
+        let checkout = vcs.open(project_dir)?;
+        kept = checkout
+            .keep_edits(&checkout.view()?)?
+            .map(|(witness, _)| witness.backup().name.to_string());
     }
     vcs.stage_content(
         project_dir,

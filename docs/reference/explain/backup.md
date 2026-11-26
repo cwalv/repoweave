@@ -153,6 +153,13 @@ Schema:
           ]
         },
         {
+          "description": "What stood in a checkout before `rwv backup restore` wrote over it.",
+          "type": "string",
+          "enum": [
+            "kept-before-restore"
+          ]
+        },
+        {
           "description": "Edits a bring set aside, until taken back.",
           "type": "string",
           "enum": [
