@@ -2202,6 +2202,13 @@
                 "type": "string"
               }
             },
+            "next": {
+              "description": "What the state's first choice runs, as the text report prints it after the finding: its phrase, then each command in backticks.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "project": {
               "type": "string"
             },
