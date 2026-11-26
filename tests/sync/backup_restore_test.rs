@@ -109,7 +109,9 @@ impl Weave {
     }
 
     fn read(&self, path: &str) -> String {
-        std::fs::read_to_string(self.alpha().join(path)).unwrap_or_default()
+        std::fs::read_to_string(self.alpha().join(path))
+            .unwrap_or_default()
+            .replace("\r\n", "\n")
     }
 
     fn write(&self, path: &str, text: &str) {
@@ -194,6 +196,32 @@ fn show_lists_what_differs_and_prints_each_version() {
         &weave.ws,
     );
     assert_eq!(next, "staged\n");
+}
+
+/// A printed version is the stored one, as `git show <rev>:<path>` prints
+/// it: a checkout that writes text CRLF does not change what `show` prints.
+#[test]
+fn show_prints_the_stored_version_whatever_the_checkout_writes() {
+    let weave = Weave::new();
+    weave.git(&["config", "core.autocrlf", "true"]);
+    let kept = weave.backup_of_edits();
+    let working = succeed(&["backup", "show", ALPHA, &kept, "--", "a.txt"], &weave.ws);
+    assert_eq!(working, "working\n");
+    assert_eq!(
+        succeed(
+            &[
+                "backup",
+                "show",
+                ALPHA,
+                &kept,
+                "--next-commit",
+                "--",
+                "a.txt"
+            ],
+            &weave.ws
+        ),
+        "staged\n"
+    );
 }
 
 /// A restore of the files puts the working versions back and leaves the

@@ -1637,7 +1637,9 @@ mod tests {
         }
 
         fn read(&self, path: &str) -> String {
-            std::fs::read_to_string(self.c.join(path)).unwrap()
+            std::fs::read_to_string(self.c.join(path))
+                .unwrap()
+                .replace("\r\n", "\n")
         }
 
         fn write(&self, path: &str, text: &str) {

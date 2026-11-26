@@ -226,7 +226,11 @@ fn an_edit_to_an_uncommitted_relock_is_kept_in_the_backup_abort_names() {
         &project,
         &["show", &format!("refs/rwv/backup/{backup}:rwv.lock")],
     );
-    assert_eq!(kept, edited.trim_end(), "the hand edit is in the backup");
+    assert_eq!(
+        kept,
+        edited.replace("\r\n", "\n").trim_end(),
+        "the hand edit is in the backup, as git stores it"
+    );
     assert_eq!(
         common::git_in(&project, &["diff", "--cached", "--name-only"]),
         "",

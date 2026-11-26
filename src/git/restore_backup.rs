@@ -341,9 +341,7 @@ pub(super) fn read_backup(
             let Some((_, oid)) = blob else {
                 return Ok(BackupReading::Bytes(None));
             };
-            let as_path = format!("--path={path}");
-            let bytes =
-                GitVcs::run_bytes_in(&["cat-file", "--filters", &as_path, &oid], dir, &[], &[])?;
+            let bytes = GitVcs::run_bytes_in(&["cat-file", "blob", &oid], dir, &[], &[])?;
             Ok(BackupReading::Bytes(Some(bytes)))
         }
     }
