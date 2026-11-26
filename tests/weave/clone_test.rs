@@ -973,7 +973,8 @@ fn clone_over_an_unreadable_pointer_with_no_project_names_only_the_repair_that_e
     rwv()
         .args(["doctor", "--fix"])
         .current_dir(&workspace)
-        .assert();
+        .assert()
+        .success();
     rwv()
         .args(["clone", &source.url])
         .current_dir(&workspace)
