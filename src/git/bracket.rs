@@ -820,30 +820,33 @@ mod tests {
     #[test]
     fn a_handshake_pipe_already_on_the_handshake_descriptor_still_reaches_git() {
         use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-        // SAFETY: F_GETFD reads a descriptor's flags and changes nothing.
-        if unsafe { nix::libc::fcntl(led::HANDSHAKE_FD, nix::libc::F_GETFD) } >= 0 {
-            eprintln!("descriptor {} is in use in this process", led::HANDSHAKE_FD);
-            return;
-        }
         let (read_end, write_end) = std::io::pipe().unwrap();
         let read_end = OwnedFd::from(read_end);
-        // SAFETY: the target descriptor was free just above, and the new
-        // descriptor is owned by the value made from it.
-        let moved = unsafe {
-            nix::libc::fcntl(
-                read_end.as_raw_fd(),
-                nix::libc::F_DUPFD_CLOEXEC,
-                led::HANDSHAKE_FD,
-            )
-        };
-        assert_eq!(
-            moved,
-            led::HANDSHAKE_FD,
-            "the pipe moved onto the handshake descriptor"
-        );
+        // Other test threads open and close descriptors meanwhile, so the
+        // lowest free one at or above the handshake's is taken until it is
+        // the handshake's own.
+        let on_nine = (0..200)
+            .find_map(|_| {
+                // SAFETY: F_DUPFD_CLOEXEC makes a new descriptor and takes
+                // none; the value made from it owns it.
+                let moved = unsafe {
+                    nix::libc::fcntl(
+                        read_end.as_raw_fd(),
+                        nix::libc::F_DUPFD_CLOEXEC,
+                        led::HANDSHAKE_FD,
+                    )
+                };
+                assert!(moved >= 0, "{}", std::io::Error::last_os_error());
+                // SAFETY: `moved` is an open descriptor no other value owns.
+                let owned = unsafe { OwnedFd::from_raw_fd(moved) };
+                if moved == led::HANDSHAKE_FD {
+                    return Some(owned);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                None
+            })
+            .expect("the handshake descriptor came free within a second");
         drop(read_end);
-        // SAFETY: `moved` is an open descriptor no other value owns.
-        let on_nine = unsafe { OwnedFd::from_raw_fd(moved) };
         let mut command = super::super::git_command();
         command.args(["--version"]);
         let out = led::run_through(command, None, |_| Ok(()), on_nine, write_end)

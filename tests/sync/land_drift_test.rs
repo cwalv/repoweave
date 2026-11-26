@@ -4761,3 +4761,67 @@ fn a_word_naming_a_place_is_not_text_an_absence_is_asserted_of() {
         "move out, then stays"
     );
 }
+
+/// A set-aside killed at `point`, then run again: every version stands, the
+/// moved file holds the moved tip's content, the edit is in the set-aside
+/// backup the run names, and the checkout is clean and on its branch.
+fn a_set_aside_killed_at(point: &str) {
+    let f = fixture();
+    f.move_from_elsewhere("ww/project", "notes.txt", "three\n");
+    std::fs::write(f.ww_lib.join("notes.txt"), "mine\n").unwrap();
+    let mut set_aside = common::rwv_std();
+    set_aside.args(SET_ASIDE).current_dir(&f.ww);
+    common::pause::Paused::spawn(set_aside, point, &f.scratch.join(format!("pause-{point}")))
+        .unwrap_or_else(|e| panic!("the set-aside reaches {point}: {e}"))
+        .kill();
+
+    let out = common::cli::run(&SET_ASIDE, &f.ww);
+
+    let said = common::cli::describe(&out);
+    assert!(said.contains("set aside as"), "{said}");
+    assert_eq!(
+        read(&f.ww_lib.join("notes.txt")).as_deref(),
+        Some("three\n"),
+        "{said}"
+    );
+    let backup = set_aside_backup(&f.ww_lib);
+    assert_eq!(
+        common::git_in(&f.ww_lib, &["show", &format!("{backup}:notes.txt")]),
+        "mine",
+        "{said}"
+    );
+    assert_eq!(
+        common::git_in(&f.ww_lib, &["status", "--porcelain"]),
+        "",
+        "{said}"
+    );
+    assert_eq!(
+        common::git_in(&f.ww_lib, &["symbolic-ref", "--short", "HEAD"]),
+        "ww/project"
+    );
+}
+
+#[test]
+fn a_set_aside_killed_once_its_backup_is_kept_is_set_aside_again_with_nothing_lost() {
+    a_set_aside_killed_at("setaside-backup");
+}
+
+#[test]
+fn a_set_aside_killed_once_marked_is_finished_by_its_flag_with_nothing_lost() {
+    a_set_aside_killed_at("setaside-marked");
+}
+
+#[test]
+fn a_set_aside_killed_once_its_edits_are_taken_out_is_finished_by_its_flag() {
+    a_set_aside_killed_at("setaside-taken-out");
+}
+
+#[test]
+fn a_set_aside_killed_once_moved_is_finished_by_its_flag() {
+    a_set_aside_killed_at("setaside-moved");
+}
+
+#[test]
+fn a_set_aside_killed_once_recorded_is_finished_by_its_flag() {
+    a_set_aside_killed_at("setaside-recorded");
+}

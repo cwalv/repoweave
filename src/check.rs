@@ -8831,6 +8831,8 @@ pub enum LeftWhy {
     /// A refresh a kill cut short there can no longer be finished: the
     /// checkout or its branch moved since.
     Unfinishable,
+    /// A set-aside a kill cut short stands there.
+    SetAsideInterrupted,
 }
 
 impl LeftWhy {
@@ -8841,6 +8843,10 @@ impl LeftWhy {
                 .to_owned(),
             Self::MovedAgain => "the branch moved again after the checkout was read".to_owned(),
             Self::Unresolved => "the checkout holds unresolved conflicts".to_owned(),
+            Self::SetAsideInterrupted => "a set-aside a kill cut short stands there; \
+                                          `rwv doctor --fix --set-aside-edited-drift` \
+                                          finishes it, keeping the edits in its backup"
+                .to_owned(),
             Self::Unfinishable => "a refresh a kill cut short there can no longer be finished, \
                                    since the checkout or its branch moved after it; \
                                    `rwv doctor --fix --abandon-interrupted` ends it, keeping \
@@ -9015,13 +9021,19 @@ pub fn refresh_drift(
                 ..DriftRefresh::default()
             },
             crate::vcs::Why::Interrupted => {
-                let said = crate::vcs::read_view(vcs, repo)
+                let interrupted = crate::vcs::read_view(vcs, repo)
                     .ok()
-                    .and_then(|v| v.interrupted)
-                    .and_then(|i| i.failed)
-                    .map(|f| f.vcs_said)
-                    .unwrap_or_default();
-                left_in_place(LeftWhy::Failed(said))
+                    .and_then(|v| v.interrupted);
+                match interrupted {
+                    Some(i) if i.operation == crate::vcs::Operation::SetAside => {
+                        left_in_place(LeftWhy::SetAsideInterrupted)
+                    }
+                    i => left_in_place(LeftWhy::Failed(
+                        i.and_then(|i| i.failed)
+                            .map(|f| f.vcs_said)
+                            .unwrap_or_default(),
+                    )),
+                }
             }
             _ => match crate::vcs::head_commit(vcs, repo)?.id() == moved_to {
                 true => left_in_place(LeftWhy::Changed),
@@ -9390,6 +9402,63 @@ fn set_aside_drift(
         kept_by_vcs: None,
         held: held.to_vec(),
     })
+}
+
+/// A keyless set-aside a kill cut short in `repo`, finished by the flag that
+/// starts one: `None` where none stands there.
+fn finish_an_interrupted_set_aside(
+    vcs: &dyn crate::vcs::Vcs,
+    repo: &Path,
+) -> Option<Result<EditedDriftMerge, VcsError>> {
+    let checkout = vcs.open(repo).ok()?;
+    let now = checkout.view().ok()?;
+    let interrupted = now.interrupted.as_ref()?;
+    if interrupted.key.is_some() || interrupted.operation != crate::vcs::Operation::SetAside {
+        return None;
+    }
+    let from = match &now.standing {
+        crate::vcs::Standing::Behind { files_at } => files_at.clone(),
+        _ => now.on.commit().cloned()?,
+    };
+    Some(
+        checkout
+            .recover(&now, crate::vcs::RecoverHow::Resolve)
+            .and_then(|recovered| {
+                let crate::vcs::Recovered::Finished { view, outcome, .. } = recovered else {
+                    return Err(VcsError::Refused {
+                        repo: repo.to_path_buf(),
+                        refusal: Box::new(crate::vcs::Refusal {
+                            why: crate::vcs::Why::Moved,
+                            now: None,
+                            effect: None,
+                        }),
+                    });
+                };
+                let set_aside = match outcome {
+                    Some(crate::vcs::EditsOutcome::SetAside { backup }) => vcs
+                        .store_view(repo)?
+                        .kept
+                        .backups
+                        .iter()
+                        .find(|b| b.name == backup)
+                        .map(|b| b.tip.id().clone()),
+                    _ => None,
+                };
+                Ok(EditedDriftMerge::Carried {
+                    backup: None,
+                    backup_tip: None,
+                    moved_from: from.clone(),
+                    moved_to: view.on.commit().cloned().unwrap_or(from),
+                    clean: Vec::new(),
+                    took_incoming: Vec::new(),
+                    conflicted: Vec::new(),
+                    set_aside,
+                    earlier: Vec::new(),
+                    kept_by_vcs: None,
+                    held: Vec::new(),
+                })
+            }),
+    )
 }
 
 /// [`merge_edited_drift`] resumed in a checkout it left set back: every
@@ -10109,6 +10178,16 @@ fn settle_held_drift(
         let outcome = carry_set_back(vcs, repo_abs, &back, resolution);
         if carried(location, repo_abs, outcome, &mut held.refused, fix_errors) {
             held_checkouts.remove(repo_abs);
+        }
+    }
+    if held.resolving == Some(crate::vcs::EditResolution::SetAside) {
+        for (location, _, repo_abs) in &locations {
+            if let Some(outcome) = finish_an_interrupted_set_aside(vcs, repo_abs) {
+                merged_any = true;
+                if !carried(location, repo_abs, outcome, &mut held.refused, fix_errors) {
+                    held_checkouts.insert(repo_abs.clone());
+                }
+            }
         }
     }
     for (location, workweave, repo_abs) in &drifted {

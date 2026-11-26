@@ -1487,6 +1487,10 @@ fn repair_bindings() -> Vec<(&'static str, Binding)> {
             Findings(&["record-drift/safe-to-fix", "working-tree-drift/safe-to-fix"]),
         ),
         (
+            "interrupted write in",
+            Findings(&["record-drift/safe-to-fix", "working-tree-drift/safe-to-fix"]),
+        ),
+        (
             "stale-worktree-registration for",
             Findings(&["stale-worktree-registration/directory-gone"]),
         ),

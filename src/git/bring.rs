@@ -772,9 +772,6 @@ fn bring_up_steps(
                     .filter(|p| standings.iter().any(|x| &x.path == *p && x.file == holds))
                     .collect()
             };
-            if !holding(Holds::Head).is_empty() {
-                return Err(bracket_failed(bracket, files, vcs_said));
-            }
             bracket.withdraw()?;
             if why == Why::Moved && holding(Holds::LeftTip).len() == files.len() {
                 return Err(VcsError::CommandFailed {
