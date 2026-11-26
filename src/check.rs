@@ -1667,6 +1667,7 @@ pub(crate) fn finishing_verbs(operation: crate::vcs::Operation, op: Option<&OpOf
         O::Commit => "`rwv lock --commit` finishes it",
         O::Carry => "`rwv doctor --fix --merge-edited-drift` finishes it",
         O::SetAside => "`rwv doctor --fix --set-aside-edited-drift` finishes it",
+        O::RestoreBackup => "the same `rwv backup restore`, run again, finishes it",
         _ => "the verb that began it, run again, finishes it",
     };
     format!(
@@ -13856,5 +13857,32 @@ mod misnamed_dir_text_tests {
             text.contains("remove the directory, which deletes every checkout in it"),
             "{text}"
         );
+    }
+}
+
+#[cfg(test)]
+mod finishing_verb_tests {
+    use super::finishing_verbs;
+    use crate::vcs::Operation as O;
+
+    #[test]
+    fn each_keyless_write_names_the_verb_that_makes_writes_of_its_kind() {
+        for (operation, verb) in [
+            (O::BringUp, "`rwv doctor --fix`"),
+            (O::Advance, "`rwv switch`"),
+            (O::Switch, "`rwv switch`"),
+            (O::Detach, "`rwv switch`"),
+            (O::Commit, "`rwv lock --commit`"),
+            (O::Carry, "`rwv doctor --fix --merge-edited-drift`"),
+            (O::SetAside, "`rwv doctor --fix --set-aside-edited-drift`"),
+            (O::RestoreBackup, "`rwv backup restore`, run again"),
+        ] {
+            let said = finishing_verbs(operation, None);
+            assert!(said.contains(verb), "{operation:?}: {said}");
+            assert!(
+                said.contains("`rwv doctor --fix --abandon-interrupted`"),
+                "{operation:?}: {said}"
+            );
+        }
     }
 }

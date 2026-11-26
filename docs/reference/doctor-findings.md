@@ -1874,6 +1874,7 @@ owns. The verb that makes writes of its kind finishes it:
 | a commit | `rwv lock --commit` |
 | carrying edits over a move | `rwv doctor --fix --merge-edited-drift` |
 | setting edits aside | `rwv doctor --fix --set-aside-edited-drift` |
+| restoring a backup | the same `rwv backup restore`, run again |
 
 **What to do:** run the verb the finding names. Where it cannot finish the
 write, because the checkout has moved on since, `rwv doctor --fix
