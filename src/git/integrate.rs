@@ -526,7 +526,12 @@ fn finished_outcome(dir: &Path, state: &State, tip: &CommitId) -> Result<Outcome
                     complete: false,
                 },
             };
-            let derived = GitVcs::dropped_derived(dir, &from, &state.start, tip)?;
+            let forked_at =
+                GitVcs::run_trimmed(["merge-base", from.as_str(), state.start.as_str()], dir)
+                    .ok()
+                    .and_then(|id| CommitId::parse(&id).ok())
+                    .unwrap_or_else(|| from.clone());
+            let derived = GitVcs::dropped_derived(dir, &forked_at, &state.start, tip)?;
             (rewrites, derived)
         }
         Operation::Merge => {
