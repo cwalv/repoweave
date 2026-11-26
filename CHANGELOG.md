@@ -238,9 +238,9 @@ the file by value; a file edited since the stop is never written over.
 A refusal that judged repo states is printed, and carried under `--json`, as one
 record per repo and axis (`edits`, `checkout`, `push-branch`, `name`, `publish`,
 `target`, `history`, `protected`, `port`), with the facts and the choices that
-clear it. A printed choice runs as written once you fill the `<...>` placeholders
-it leaves, which name values only you can choose: a branch or workweave name, a
-target, a history, a revision. `rwv explain <token>` serves
+clear it. A printed `rwv` choice leaves unfilled only a `<...>` placeholder for a
+value only you can choose: a branch or workweave name, a target, a history, a
+revision. `rwv explain <token>` serves
 each token. Refusals removed with the removal of what they judged include
 `dirty-checkout`, `unmerged-commits`, `uncommitted-work`, the `mid-operation`
 refusal (the VCS-error kind of that name, which `rwv explain mid-operation`

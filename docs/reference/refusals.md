@@ -13,9 +13,9 @@ A refusal that judged repos prints one line for each repo and the axis it was
 judged on, `rwv <verb>: <repo>: <kind> <state>`, with what the state lists
 beneath it: files, paths, what a remote answered. Then `choices:` lists what
 each state can run, the commands spelled out, and names the directory to run a
-choice in where that is not the one the verb ran in. A choice runs as printed;
-where it leaves a `<...>` placeholder, the value is one only you can choose, such
-as a branch or workweave name, a target, a history or a revision, and rwv never
+choice in where that is not the one the verb ran in. A printed `rwv` choice
+leaves unfilled only a `<...>` placeholder for a value only you can choose, such
+as a branch or workweave name, a target, a history or a revision; rwv never
 guesses it. Then
 one route line per distinct kind. The kinds are the first entries below; each lists its states and
 every choice a state prints. Under `--json`, the verb's envelope carries the
