@@ -221,7 +221,7 @@ pub(super) fn keep_edits(
         }
     };
     let now = whole_state::snapshot(dir, &[])?;
-    let kept = whole_state::commit(dir, files_at.as_ref(), &now, None)?;
+    let kept = whole_state::commit(dir, files_at.as_ref(), &now, whole_state::Beside::Nothing)?;
     if kept.clean {
         return Ok(None);
     }
@@ -443,9 +443,7 @@ fn merged(dir: &Path, base: &CommitId, standing: &str, backup: &str) -> Result<M
     Ok((files, stages))
 }
 
-/// The paths a carry's plan (a third parent whose subject names it so; a
-/// restore's keep-first backup has its target there instead) wrote that the
-/// backup does not hold, by exact
+/// The paths a carry's plan wrote that the backup does not hold, by exact
 /// name; never one whose name folds, where the checkout folds case, to a path
 /// the backup holds, so a case-only rename does not lose the restored file.
 fn created_by_plan(
@@ -456,10 +454,6 @@ fn created_by_plan(
     let Some(plan) = &held.plan else {
         return Ok(BTreeSet::new());
     };
-    let subject = GitVcs::run_trimmed(["log", "-1", "--format=%s", plan.as_str()], dir)?;
-    if subject != super::carry_plan::PLAN_SUBJECT {
-        return Ok(BTreeSet::new());
-    }
     let written = tree_entries(dir, &format!("{}^{{tree}}:work", plan.as_str()))?;
     let folds = GitVcs::run_trimmed(["config", "--bool", "core.ignorecase"], dir)
         .is_ok_and(|v| v == "true");
@@ -1060,7 +1054,13 @@ pub(super) fn restore_backup(
         let scratch = Scratch::take(dir)?;
         snapshot_of(dir, &scratch, &t)?
     };
-    let t_commit = whole_state::commit(dir, files_at.as_ref(), &t_trees, None)?.commit;
+    let t_commit = whole_state::commit(
+        dir,
+        files_at.as_ref(),
+        &t_trees,
+        whole_state::Beside::Nothing,
+    )?
+    .commit;
     let source = match now_view.on.branch() {
         Some(b) => BackupSource::Branch(b.clone()),
         None => BackupSource::DetachedHead,
@@ -1071,7 +1071,7 @@ pub(super) fn restore_backup(
         Some(BackupMark::KeptBeforeRestore),
         files_at.as_ref(),
         &snap,
-        Some(&t_commit),
+        whole_state::Beside::RestoreTarget(&t_commit),
     )?;
     crate::test_pause::point("restorebackup-kept");
     let kept = BackupWitness::written(StoreId::of(at.common_dir)?, kf.clone());
@@ -1417,23 +1417,14 @@ mod tests {
                 .unwrap();
             String::from_utf8_lossy(&out.stdout).trim().to_owned()
         };
-        let plan = CommitId::parse(&git(
-            p,
-            &[
-                "commit-tree",
-                &plan_tree,
-                "-m",
-                super::super::carry_plan::PLAN_SUBJECT,
-            ],
-        ))
-        .unwrap();
+        let plan = CommitId::parse(&git(p, &["commit-tree", &plan_tree, "-m", "plan"])).unwrap();
         let (k, _) = whole_state::keep_whole_state(
             p,
             &BackupSource::Branch(RawRefName::new("main")),
             None,
             Some(&base),
             &before,
-            Some(&plan),
+            whole_state::Beside::Plan(&plan),
         )
         .unwrap();
         let checkout = GitVcs.open(p).unwrap();

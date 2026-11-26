@@ -5,7 +5,8 @@
 //! assume-unchanged or skip-worktree entry as indexed, since git reads its
 //! file as unchanged). Its parents, by position: the commit the files
 //! stand on (absent before the first commit, which the message says), the next-commit record, and a carry's
-//! plan where one is given. The next-commit record's tree is the index's
+//! plan or a restore's target where one is given (the target named in the
+//! message). The next-commit record's tree is the index's
 //! stage-0 entries; each of its parents is named by its message: one per
 //! conflict stage present, and one whose tree holds the intent-to-add
 //! entries, which a tree written from the index omits.
@@ -26,6 +27,7 @@ use std::path::Path;
 
 const WHOLE_STATE: &str = "rwv backup of the working copy";
 const UNBORN: &str = "unborn";
+const RESTORE_TARGET: &str = "restore target ";
 const NEXT_COMMIT: &str = "rwv next-commit record";
 const STAGE: [&str; 3] = ["rwv stage 1", "rwv stage 2", "rwv stage 3"];
 const INTENT_TO_ADD: &str = "rwv intent-to-add";
@@ -49,6 +51,7 @@ pub(super) struct Held {
     pub(super) stages: [Option<String>; 3],
     pub(super) intent_to_add: Option<String>,
     pub(super) plan: Option<CommitId>,
+    pub(super) restore_target: Option<CommitId>,
 }
 
 struct Entry {
@@ -238,13 +241,23 @@ pub(super) fn snapshot(checkout: &Path, forced: &[String]) -> Result<Snapshot, V
     })
 }
 
+/// What a whole state keeps beside the checkout's own state, as its third
+/// parent: a carry's plan, or what a restore writes (named in the message,
+/// so the one parent never means two things).
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Beside<'a> {
+    Nothing,
+    Plan(&'a CommitId),
+    RestoreTarget(&'a CommitId),
+}
+
 /// `snapshot` as a commit no ref names: `files_at` is the commit the files
-/// stand on (`None` before the first commit), `extra_parent` a carry's plan.
+/// stand on (`None` before the first commit).
 pub(super) fn commit(
     checkout: &Path,
     files_at: Option<&CommitId>,
     snapshot: &Snapshot,
-    extra_parent: Option<&CommitId>,
+    beside: Beside<'_>,
 ) -> Result<Kept, VcsError> {
     let mut record_parents = Vec::new();
     for (tree, label) in snapshot.stages.iter().zip(STAGE) {
@@ -263,10 +276,22 @@ pub(super) fn commit(
     )?;
     let mut parents: Vec<String> = files_at.iter().map(|c| c.as_str().to_owned()).collect();
     parents.push(record);
-    parents.extend(extra_parent.map(|p| p.as_str().to_owned()));
-    let message = match files_at {
-        Some(_) => WHOLE_STATE.to_owned(),
-        None => format!("{WHOLE_STATE}\n\n{UNBORN}"),
+    let mut trailers = Vec::new();
+    if files_at.is_none() {
+        trailers.push(UNBORN.to_owned());
+    }
+    match beside {
+        Beside::Nothing => {}
+        Beside::Plan(plan) => parents.push(plan.as_str().to_owned()),
+        Beside::RestoreTarget(target) => {
+            parents.push(target.as_str().to_owned());
+            trailers.push(format!("{RESTORE_TARGET}{}", target.as_str()));
+        }
+    }
+    let message = if trailers.is_empty() {
+        WHOLE_STATE.to_owned()
+    } else {
+        format!("{WHOLE_STATE}\n\n{}", trailers.join("\n"))
     };
     let commit = commit_tree(checkout, &snapshot.working, &parents, &message)?;
     let base_tree = match files_at {
@@ -285,16 +310,16 @@ pub(super) fn commit(
 }
 
 /// Keep `snapshot` as a backup of `source` marked `mark`, its files standing
-/// on `files_at`, `extra_parent` a carry's plan.
+/// on `files_at`, `beside` what it keeps beside them.
 pub(super) fn keep_whole_state(
     checkout: &Path,
     source: &BackupSource,
     mark: Option<BackupMark>,
     files_at: Option<&CommitId>,
     snapshot: &Snapshot,
-    extra_parent: Option<&CommitId>,
+    beside: Beside<'_>,
 ) -> Result<(Backup, Kept), VcsError> {
-    let kept = commit(checkout, files_at, snapshot, extra_parent)?;
+    let kept = commit(checkout, files_at, snapshot, beside)?;
     let tip = ResolvedRevisionId::from(kept.commit.clone());
     let backup = GitVcs::write_backup_ref(checkout, source, &tip, mark)?;
     Ok((backup, kept))
@@ -309,7 +334,7 @@ pub(super) fn keep_whole_state_now(
     forced: &[String],
 ) -> Result<(Backup, Kept), VcsError> {
     let now = snapshot(checkout, forced)?;
-    keep_whole_state(checkout, source, mark, files_at, &now, None)
+    keep_whole_state(checkout, source, mark, files_at, &now, Beside::Nothing)
 }
 
 struct RawCommit {
@@ -349,6 +374,7 @@ pub(super) fn read(store: &Path, commit: &CommitId) -> Result<Held, VcsError> {
             stages: [None, None, None],
             intent_to_add: None,
             plan: None,
+            restore_target: None,
         });
     }
     let unborn = k.message.lines().any(|l| l == UNBORN);
@@ -363,7 +389,27 @@ pub(super) fn read(store: &Path, commit: &CommitId) -> Result<Held, VcsError> {
         repo: store.to_path_buf(),
         stderr: "a whole-state backup names no next-commit record".into(),
     })?;
-    let plan = parents.next().map(|p| commit_id(store, &p)).transpose()?;
+    let third = parents.next().map(|p| commit_id(store, &p)).transpose()?;
+    let named_target = k
+        .message
+        .lines()
+        .find_map(|l| l.strip_prefix(RESTORE_TARGET))
+        .map(str::to_owned);
+    let (plan, restore_target) = match named_target {
+        Some(named) if third.as_ref().is_some_and(|t| t.as_str() == named) => (None, third),
+        Some(_) => {
+            return Err(VcsError::CommandFailed {
+                args: vec![
+                    "cat-file".into(),
+                    "commit".into(),
+                    commit.as_str().to_owned(),
+                ],
+                repo: store.to_path_buf(),
+                stderr: "a whole-state backup names a restore target it does not hold".into(),
+            })
+        }
+        None => (third, None),
+    };
     let record = raw(store, &record_id)?;
     let mut stages = [None, None, None];
     let mut intent_to_add = None;
@@ -382,6 +428,7 @@ pub(super) fn read(store: &Path, commit: &CommitId) -> Result<Held, VcsError> {
         stages,
         intent_to_add,
         plan,
+        restore_target,
     })
 }
 
@@ -411,7 +458,8 @@ mod tests {
 
     fn keep(p: &Path, plan: Option<&CommitId>) -> Kept {
         let head = GitVcs::ref_tip(p, "HEAD").unwrap().map(|h| h.id().clone());
-        commit(p, head.as_ref(), &snapshot(p, &[]).unwrap(), plan).unwrap()
+        let beside = plan.map_or(Beside::Nothing, Beside::Plan);
+        commit(p, head.as_ref(), &snapshot(p, &[]).unwrap(), beside).unwrap()
     }
 
     fn blob(dir: &Path, tree: &str, path: &str) -> String {
@@ -548,5 +596,28 @@ mod tests {
         let plan = CommitId::parse(&git(p, &["commit-tree", "HEAD^{tree}", "-m", "plan"])).unwrap();
         let held = read(p, &keep(p, Some(&plan)).commit).unwrap();
         assert_eq!(held.plan, Some(plan));
+        assert_eq!(held.restore_target, None);
+    }
+
+    /// Writing a restore's target as a plain third parent, unnamed in the
+    /// message, reddens the first assertion.
+    #[test]
+    fn a_restore_target_is_named_and_never_reads_as_a_plan() {
+        let d = repo();
+        let p = d.path();
+        std::fs::write(p.join("a"), "edit\n").unwrap();
+        let target = CommitId::parse(&git(p, &["commit-tree", "HEAD^{tree}", "-m", "t"])).unwrap();
+        let head = GitVcs::ref_tip(p, "HEAD").unwrap().map(|h| h.id().clone());
+        let kept = commit(
+            p,
+            head.as_ref(),
+            &snapshot(p, &[]).unwrap(),
+            Beside::RestoreTarget(&target),
+        )
+        .unwrap();
+        let held = read(p, &kept.commit).unwrap();
+        assert_eq!(held.plan, None);
+        assert_eq!(held.restore_target, Some(target));
+        assert_eq!(blob(p, &held.working, "a"), "edit");
     }
 }

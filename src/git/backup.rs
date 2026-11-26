@@ -348,7 +348,12 @@ impl GitVcs {
     ) -> Result<Option<ResolvedRevisionId>, VcsError> {
         let head = Self::ref_tip(repo, "HEAD")?.map(|h| h.id().clone());
         let now = super::whole_state::snapshot(repo, forced)?;
-        let kept = super::whole_state::commit(repo, head.as_ref(), &now, None)?;
+        let kept = super::whole_state::commit(
+            repo,
+            head.as_ref(),
+            &now,
+            super::whole_state::Beside::Nothing,
+        )?;
         Ok((!kept.clean).then(|| ResolvedRevisionId::from(kept.commit)))
     }
 }
