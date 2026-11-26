@@ -9529,18 +9529,16 @@ fn abort_op(
     for dir in checkouts.iter().filter(|dir| dir.exists()) {
         crate::vcs::finish_interrupted_of(dir, &op_id)?;
     }
-    if record.phase == op_state::OpPhase::Relock {
-        if record.take_in.is_some() {
-            let sides = std::iter::once(workspace).chain(other_workspace.as_ref());
-            for side in sides {
-                let key = AbortSide::of(side, &header).savepoint_key(&op_id);
-                let dir = project_dir(side.as_path(), &op_project_name);
-                if let Some(kept) = put_back_uncommitted_relock(&dir, &key)? {
-                    outln!(
-                        "  (project): the relock it had written and not committed is put \
-                         back; what rwv.lock held besides is kept as backup {kept}"
-                    );
-                }
+    if record.phase == op_state::OpPhase::Relock && record.take_in.is_some() {
+        let sides = std::iter::once(workspace).chain(other_workspace.as_ref());
+        for side in sides {
+            let key = AbortSide::of(side, &header).savepoint_key(&op_id);
+            let dir = project_dir(side.as_path(), &op_project_name);
+            if let Some(kept) = put_back_uncommitted_relock(&dir, &key)? {
+                outln!(
+                    "  (project): the relock it had written and not committed is put back; \
+                     what rwv.lock held besides is kept as backup {kept}"
+                );
             }
         }
     }
