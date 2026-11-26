@@ -1097,7 +1097,10 @@ impl<'a> Rule<'a> {
             if path == LockFile::FILE_NAME {
                 continue;
             }
-            match (history.file(copy.into(), path), history.file(onto.into(), path)) {
+            match (
+                history.file(copy.into(), path),
+                history.file(onto.into(), path),
+            ) {
                 (Ok(ours), Ok(theirs)) if ours == theirs => {}
                 _ => return false,
             }
