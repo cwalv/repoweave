@@ -84,11 +84,7 @@ pub(super) fn backup_ref(name: &BackupName) -> String {
 }
 
 fn failed(args: &[&str], repo: &Path, stderr: String) -> VcsError {
-    VcsError::command_failed(
-        args.iter().map(|a| (*a).to_owned()).collect(),
-        repo.to_path_buf(),
-        stderr,
-    )
+    VcsError::command_failed(args.iter().map(|a| (*a).to_owned()).collect(), repo, stderr)
 }
 
 impl GitVcs {

@@ -218,7 +218,7 @@ impl CheckoutView {
         match &self.on {
             On::Branch { name, tip: None } => Err(VcsError::command_failed(
                 Vec::new(),
-                dir.to_path_buf(),
+                dir,
                 format!(
                     "unborn HEAD (no commits yet, on branch '{name}'): \
                      make an initial commit, then pin it with `rwv member pin`"

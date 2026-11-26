@@ -64,7 +64,7 @@ fn is_ancestor(dir: &Path, a: &CommitId, b: &CommitId) -> Result<bool, VcsError>
         Some(1) => Ok(false),
         _ => Err(VcsError::command_failed(
             vec!["merge-base".into(), "--is-ancestor".into()],
-            dir.to_path_buf(),
+            dir,
             String::from_utf8_lossy(&out.stderr).into_owned(),
         )),
     }

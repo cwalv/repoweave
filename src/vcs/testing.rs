@@ -298,7 +298,7 @@ impl crate::vcs::StoreOps for FakeStore {
                     format!("refs/heads/{}", subject.branch),
                     expected.to_string(),
                 ],
-                proof.store().to_path_buf(),
+                proof.store(),
                 format!(
                     "cannot lock ref 'refs/heads/{}': is at {} but expected {expected}",
                     subject.branch,

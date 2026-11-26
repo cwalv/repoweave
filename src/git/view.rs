@@ -25,7 +25,7 @@ pub(super) fn read(at: &Layout) -> Result<CheckoutView, VcsError> {
             at: status.head.clone().ok_or_else(|| {
                 VcsError::command_failed(
                     vec!["status".to_owned(), "--porcelain=v2".to_owned()],
-                    at.dir.to_path_buf(),
+                    at.dir,
                     "HEAD names no branch and no commit".to_owned(),
                 )
             })?,
@@ -106,7 +106,7 @@ fn lossy(dir: &Path, args: &[&str]) -> Result<String, VcsError> {
     if !out.status.success() {
         return Err(VcsError::command_failed(
             args.iter().map(|arg| (*arg).to_owned()).collect(),
-            dir.to_path_buf(),
+            dir,
             String::from_utf8_lossy(&out.stderr).trim().to_owned(),
         ));
     }

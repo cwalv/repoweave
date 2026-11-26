@@ -392,7 +392,7 @@ impl GitVcs {
         let refused = |stderr: String| {
             VcsError::command_failed(
                 vec!["update-ref".to_owned(), refname.clone()],
-                run_in.to_path_buf(),
+                run_in,
                 stderr,
             )
         };
@@ -449,7 +449,7 @@ impl GitVcs {
         if now.as_ref() != expect {
             return Err(VcsError::command_failed(
                 vec!["config".to_owned(), format!("branch.{branch}.merge")],
-                run_in.to_path_buf(),
+                run_in,
                 format!(
                     "'{branch}' takes in from {} now, not {}",
                     spelled(now.as_ref()),
@@ -490,7 +490,7 @@ impl GitVcs {
         let refused = |stderr: String| {
             VcsError::command_failed(
                 vec!["branch".to_owned(), "--move".to_owned(), from.to_string()],
-                run_in.to_path_buf(),
+                run_in,
                 stderr,
             )
         };
@@ -531,7 +531,7 @@ impl GitVcs {
         let refused = |stderr: String| {
             VcsError::command_failed(
                 vec!["update-ref".to_owned(), "--stdin".to_owned()],
-                run_in.to_path_buf(),
+                run_in,
                 stderr,
             )
         };
@@ -675,7 +675,7 @@ impl GitVcs {
                     "-d".to_owned(),
                     unclaimed.spelled.clone(),
                 ],
-                run_in.to_path_buf(),
+                run_in,
                 stderr,
             )
         };
@@ -722,7 +722,7 @@ impl GitVcs {
         let Some(subject) = proof.branch_subject() else {
             return Err(VcsError::command_failed(
                 vec!["delete_local".to_owned()],
-                run_in.to_path_buf(),
+                run_in,
                 format!("the proof is about {}, not a branch", proof.describe()),
             ));
         };
@@ -732,7 +732,7 @@ impl GitVcs {
         let refused = |stderr: String| {
             VcsError::command_failed(
                 vec!["update-ref".to_owned(), "-d".to_owned(), refname.clone()],
-                run_in.to_path_buf(),
+                run_in,
                 stderr,
             )
         };
@@ -780,21 +780,21 @@ impl GitVcs {
                 let Some(subject) = proof.branch_subject() else {
                     return Err(VcsError::command_failed(
                         vec!["push".to_owned()],
-                        run_in.to_path_buf(),
+                        run_in,
                         format!("the proof is about {}, not a branch", proof.describe()),
                     ));
                 };
                 let Site::Remote(remote) = subject.site else {
                     return Err(VcsError::command_failed(
                         vec!["push".to_owned()],
-                        run_in.to_path_buf(),
+                        run_in,
                         format!("the proof is about {}, not a remote's", proof.describe()),
                     ));
                 };
                 if handle::open_store(proof.store())?.id() != store {
                     return Err(VcsError::command_failed(
                         vec!["push".to_owned()],
-                        run_in.to_path_buf(),
+                        run_in,
                         format!("the proof is about {}, in another store", proof.describe()),
                     ));
                 }
@@ -892,7 +892,7 @@ fn rebasing_in(private_dir: &Path) -> Option<RawRefName> {
 fn unreadable(repo: &Path, line: &str) -> VcsError {
     VcsError::command_failed(
         vec!["for-each-ref".into()],
-        repo.to_path_buf(),
+        repo,
         format!("unreadable: {line}"),
     )
 }

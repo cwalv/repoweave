@@ -1279,7 +1279,7 @@ pub(super) fn drop_backup(
     if !same || w.store() != id {
         return Err(VcsError::command_failed(
             vec!["drop_backup".to_owned()],
-            store.to_path_buf(),
+            store,
             format!(
                 "the proof is about {}, not backup {} of this store",
                 proof.describe(),

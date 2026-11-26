@@ -92,7 +92,7 @@ fn commit_id(store: &Path, s: &str) -> Result<CommitId, VcsError> {
     CommitId::parse(s).map_err(|_| {
         VcsError::command_failed(
             vec!["cat-file".into()],
-            store.to_path_buf(),
+            store,
             format!("{s} is not a commit id"),
         )
     })
@@ -437,7 +437,7 @@ pub(super) fn read(store: &Path, commit: &CommitId) -> Result<Held, VcsError> {
                 "commit".into(),
                 commit.as_str().to_owned(),
             ],
-            store.to_path_buf(),
+            store,
             "a whole-state backup names no next-commit record",
         )
     })?;
@@ -456,7 +456,7 @@ pub(super) fn read(store: &Path, commit: &CommitId) -> Result<Held, VcsError> {
                     "commit".into(),
                     commit.as_str().to_owned(),
                 ],
-                store.to_path_buf(),
+                store,
                 "a whole-state backup names a restore target it does not hold",
             ))
         }

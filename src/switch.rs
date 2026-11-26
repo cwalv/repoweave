@@ -1102,7 +1102,7 @@ fn switch_detached(
         .map(drop),
         HeadAttachment::Unborn(_) => Err(VcsError::command_failed(
             vec!["switch".to_owned(), "--detach".to_owned()],
-            dir.to_path_buf(),
+            dir,
             "the project repo has no commit to leave".to_owned(),
         )),
     }

@@ -550,11 +550,7 @@ fn run(
 }
 
 fn failed(args: &[&str], dir: &Path, stderr: String) -> VcsError {
-    VcsError::command_failed(
-        args.iter().map(|a| (*a).to_owned()).collect(),
-        dir.to_path_buf(),
-        stderr,
-    )
+    VcsError::command_failed(args.iter().map(|a| (*a).to_owned()).collect(), dir, stderr)
 }
 
 fn unreadable(id: &CommitId, what: &str) -> VcsError {

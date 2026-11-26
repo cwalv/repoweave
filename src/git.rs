@@ -296,7 +296,7 @@ fn commit_id_printed(out: &str, args: &[&str], repo: &Path) -> Result<CommitId, 
     CommitId::parse(out.trim()).map_err(|e| {
         VcsError::command_failed(
             args.iter().map(|a| (*a).to_owned()).collect(),
-            repo.to_path_buf(),
+            repo,
             format!("{e:#}"),
         )
     })
@@ -799,7 +799,7 @@ fn index_has_entries(repo: &Path) -> Result<bool, VcsError> {
     if read == 0 && !status.success() {
         return Err(VcsError::command_failed(
             args.iter().map(|a| (*a).to_owned()).collect(),
-            repo.to_path_buf(),
+            repo,
             String::new(),
         ));
     }
@@ -828,7 +828,7 @@ fn listed_fields(args: &[&str], repo: &Path) -> Result<Vec<Vec<u8>>, VcsError> {
     if !output.status.success() {
         return Err(VcsError::command_failed(
             args.iter().map(|a| (*a).to_owned()).collect(),
-            repo.to_path_buf(),
+            repo,
             String::from_utf8_lossy(&output.stderr).into_owned(),
         ));
     }
@@ -1550,17 +1550,13 @@ impl GitVcs {
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-            return Err(VcsError::command_failed(
-                args.into_words(),
-                dir.to_path_buf(),
-                stderr,
-            ));
+            return Err(VcsError::command_failed(args.into_words(), dir, stderr));
         }
 
         String::from_utf8(output.stdout).map_err(|_| {
             VcsError::command_failed(
                 args.into_words(),
-                dir.to_path_buf(),
+                dir,
                 "git output not valid UTF-8".to_string(),
             )
         })
@@ -1665,14 +1661,14 @@ impl GitVcs {
         if !output.status.success() {
             return Err(VcsError::command_failed(
                 args.into_words(),
-                dir.to_path_buf(),
+                dir,
                 String::from_utf8_lossy(&output.stderr).into_owned(),
             ));
         }
         String::from_utf8(output.stdout).map(Some).map_err(|_| {
             VcsError::command_failed(
                 args.into_words(),
-                dir.to_path_buf(),
+                dir,
                 "git output not valid UTF-8".to_string(),
             )
         })
@@ -1699,11 +1695,7 @@ impl GitVcs {
         if output.status.success() {
             return Ok(stderr);
         }
-        Err(VcsError::command_failed(
-            args.into_words(),
-            dir.to_path_buf(),
-            stderr,
-        ))
+        Err(VcsError::command_failed(args.into_words(), dir, stderr))
     }
 
     /// Whether `repo`'s config holds any `branch.<branch>.*` key.
@@ -1747,7 +1739,7 @@ impl GitVcs {
             [only] => Ok(RemoteHandle::new(only.clone())),
             names => Err(VcsError::command_failed(
                 vec!["remote".into()],
-                repo.to_path_buf(),
+                repo,
                 format!(
                     "expected the one remote a clone makes, found {}",
                     names.len()
@@ -1807,7 +1799,7 @@ impl GitVcs {
                     from.to_owned(),
                     to.to_owned(),
                 ],
-                repo.to_path_buf(),
+                repo,
                 format!("git merge-base exited {status}"),
             )),
         }
@@ -1942,7 +1934,7 @@ impl GitVcs {
         let tip = ResolvedRevisionId::from_rev_parse_output(tip).ok_or_else(|| {
             VcsError::command_failed(
                 vec!["rev-parse".to_owned()],
-                repo.to_path_buf(),
+                repo,
                 format!("not a commit id: {tip}"),
             )
         })?;
@@ -2342,7 +2334,7 @@ impl GitVcs {
             Some(name) if !name.is_empty() => Ok(RawRefName::new(name)),
             _ => Err(VcsError::command_failed(
                 vec!["symbolic-ref".to_owned(), "HEAD".to_owned()],
-                repo.to_path_buf(),
+                repo,
                 format!("HEAD is symbolic but names no local branch: {full:?}"),
             )),
         }
@@ -3031,7 +3023,7 @@ impl Vcs for GitVcs {
         let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
         Err(VcsError::command_failed(
             rebase_args.iter().map(|a| (*a).to_owned()).collect(),
-            repo.to_path_buf(),
+            repo,
             stderr,
         ))
     }
@@ -3090,7 +3082,7 @@ impl Vcs for GitVcs {
         if Self::mid_op_state(repo) != Some(MidOperation::Conflict(ConflictOp::Rebase)) {
             return Err(VcsError::command_failed(
                 vec!["rebase".to_owned(), "--continue".to_owned()],
-                repo.to_path_buf(),
+                repo,
                 format!(
                     "rebase_continue called on {} which is not {}",
                     repo.display(),
@@ -3144,7 +3136,7 @@ impl Vcs for GitVcs {
         let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
         Err(VcsError::command_failed(
             vec!["rebase".to_owned(), "--continue".to_owned()],
-            repo.to_path_buf(),
+            repo,
             stderr,
         ))
     }
@@ -3289,7 +3281,7 @@ impl Vcs for GitVcs {
         let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
         let err = VcsError::command_failed(
             merge_args.iter().map(|a| (*a).to_owned()).collect(),
-            repo.to_path_buf(),
+            repo,
             stderr,
         );
         Err(self.classify_untracked_collision(err, repo, to))
@@ -3914,7 +3906,7 @@ impl Vcs for GitVcs {
         if self.local_branch_tip(repo, name)?.is_some() {
             return Err(VcsError::command_failed(
                 local_branch_tip_args(name.as_str()),
-                repo.to_path_buf(),
+                repo,
                 format!("a local branch named '{name}' already exists"),
             ));
         }
@@ -4431,7 +4423,7 @@ impl GitVcs {
         if self.mid_op(repo).is_some() {
             return Err(VcsError::command_failed(
                 vec![verb.to_owned(), "--abort".to_owned()],
-                repo.to_path_buf(),
+                repo,
                 format!("the {stopped} in progress is still in progress"),
             ));
         }
@@ -5255,7 +5247,7 @@ impl GitVcs {
         if !out.status.success() {
             return Err(VcsError::command_failed(
                 args.iter().map(|s| (*s).to_owned()).collect(),
-                repo.to_path_buf(),
+                repo,
                 String::from_utf8_lossy(&out.stderr).trim().to_owned(),
             ));
         }
@@ -5682,7 +5674,7 @@ impl GitVcs {
         if !output.status.success() {
             return Err(VcsError::command_failed(
                 args.into_words(),
-                dir.to_path_buf(),
+                dir,
                 String::from_utf8_lossy(&output.stderr).into_owned(),
             ));
         }
@@ -5690,7 +5682,7 @@ impl GitVcs {
         String::from_utf8(output.stdout).map_err(|_| {
             VcsError::command_failed(
                 args.into_words(),
-                dir.to_path_buf(),
+                dir,
                 "git output not valid UTF-8".to_string(),
             )
         })
@@ -5701,7 +5693,7 @@ impl GitVcs {
         let malformed = |record: &str| {
             VcsError::command_failed(
                 vec!["ls-files".to_owned(), "--stage".to_owned(), "-z".to_owned()],
-                workspace.to_path_buf(),
+                workspace,
                 format!("unrecognized index entry {record:?}"),
             )
         };
@@ -5717,7 +5709,7 @@ impl GitVcs {
                 let mode = FileMode::parse(mode).ok_or_else(|| {
                     VcsError::command_failed(
                         vec!["ls-files".to_owned(), "--stage".to_owned(), "-z".to_owned()],
-                        workspace.to_path_buf(),
+                        workspace,
                         format!("unrecognized mode {mode} for {path}"),
                     )
                 })?;
@@ -5745,7 +5737,7 @@ impl GitVcs {
             let [path, attr, value] = triple else {
                 return Err(VcsError::command_failed(
                     args.iter().map(|s| (*s).to_owned()).collect(),
-                    workspace.to_path_buf(),
+                    workspace,
                     format!("unrecognized check-attr record {triple:?}"),
                 ));
             };
@@ -5770,7 +5762,7 @@ impl GitVcs {
             _ => {
                 return Err(VcsError::command_failed(
                     args.iter().map(|s| (*s).to_owned()).collect(),
-                    workspace.to_path_buf(),
+                    workspace,
                     String::from_utf8_lossy(&out.stderr).into_owned(),
                 ))
             }
@@ -5843,7 +5835,7 @@ impl GitVcs {
         if hashes.len() != paths.len() {
             return Err(VcsError::command_failed(
                 args.iter().map(|s| (*s).to_owned()).collect(),
-                workspace.to_path_buf(),
+                workspace,
                 format!("{} hashes for {} paths", hashes.len(), paths.len()),
             ));
         }

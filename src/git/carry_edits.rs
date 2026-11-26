@@ -26,7 +26,7 @@ fn succeeded(args: impl Into<Argv>, repo: &Path) -> Result<Vec<u8>, VcsError> {
     if !output.status.success() {
         return Err(VcsError::command_failed(
             args.into_words(),
-            repo.to_path_buf(),
+            repo,
             String::from_utf8_lossy(&output.stderr).into_owned(),
         ));
     }
