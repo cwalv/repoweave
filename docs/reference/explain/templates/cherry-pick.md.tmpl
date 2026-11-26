@@ -16,8 +16,12 @@ moves, and all of them are reported together. Then, under an op record:
 1. **Members.** Each `owned` or `fork` member whose pin the commit moves
    forward gains, on its branch here, copies of the commits the new pin
    reaches and the old one does not, less those this branch already holds,
-   oldest first; each copy records the commit it copies. A copy that comes
-   out empty is dropped and reported. Where the new pin is a merge whose
+   itself or as a copy whose change is the same (one made before the commit
+   was rebased), oldest first; each copy records the commit it copies. A copy
+   that comes out empty is dropped and reported. Where the old pin reaches
+   commits this branch holds neither itself nor as such a copy, the port does
+   not bring them: they are reported `not ported` with the old pin, to port
+   first by the project commits that pinned them. Where the new pin is a merge whose
    parent `-m` names is the old pin, that merge is copied against the same
    parent instead, so a landing made by merge ports whole. Each `dependency`
    or `reference` member is never copied: its new pin is carried by name,

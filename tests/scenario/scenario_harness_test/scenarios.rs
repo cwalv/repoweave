@@ -14678,6 +14678,45 @@ pub fn cherry_pick_port_landing_merge() -> Scenario {
     scenario("cherry-pick port of a landing merge", steps)
 }
 
+/// A seat porting a feature's lock commits one at a time: a commit whose
+/// parent's pin reaches a commit the seat skipped is ported, and the skipped
+/// commit is named as not ported rather than left silently behind. Once the
+/// feature is rebased, porting the rebased copy of a commit the seat already
+/// ported copies nothing.
+pub fn cherry_pick_names_what_its_range_starts_past() -> Scenario {
+    let mut steps = vec![
+        Step::rwv(&a(), &["branch", "set-history", "linear"]).expect(Exit::Succeeds),
+        create("f"),
+        create("s"),
+    ];
+    for mark in ["f-one", "f-two", "f-three"] {
+        steps.extend([
+            Step::commit(&ww("f"), Repo::Lib, mark),
+            Step::rwv(&ww("f"), &["lock", "--commit"]).expect(Exit::Succeeds),
+        ]);
+    }
+    steps.extend([
+        Step::rwv(&ww("s"), &["cherry-pick", "proj--f~2"])
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputContains("local/remotes/lib: copied"))
+            .claim(Claim::OutputLacks("not ported:")),
+        Step::rwv(&ww("s"), &["cherry-pick", "proj--f"])
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputContains("local/remotes/lib: not ported: 1 commit(s)"))
+            .claim(Claim::OutputContains("f-two"))
+            .claim(Claim::OutputLacks("f-one")),
+        Step::commit(&a(), Repo::Lib, "main-lib"),
+        Step::rwv(&a(), &["lock", "--commit"]).expect(Exit::Succeeds),
+        Step::rwv(&ww("f"), &["sync"]).expect(Exit::Succeeds),
+        Step::rwv(&ww("s"), &["cherry-pick", "proj--f~2"])
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputLacks("local/remotes/lib: copied"))
+            .claim(Claim::OutputLacks("local/remotes/lib: dropped"))
+            .claim(Claim::LocalStateUnchanged(ww("s"))),
+    ]);
+    scenario("cherry-pick names what its range starts past", steps)
+}
+
 /// A feature off `stable` holding its own edit of `lib`'s README, and a
 /// commit on `main` moving `app` cleanly and `lib` by a conflicting edit of
 /// the same line.

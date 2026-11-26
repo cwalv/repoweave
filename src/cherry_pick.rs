@@ -68,6 +68,9 @@ pub struct CherryPickJsonOutput {
     /// Each change to a member entry or the top-level `history` the commit
     /// made that the port leaves to its setter.
     pub not_ported: Vec<NotPortedOutput>,
+    /// Each `owned` or `fork` member whose range starts past commits this
+    /// branch holds no copy of, which the port does not bring.
+    pub base_not_held: Vec<BaseNotHeldOutput>,
     /// The project commit the port made; absent where it made none.
     pub commit: Option<String>,
     /// True iff the port ran to its end and cleared its op-state.
@@ -85,6 +88,16 @@ pub struct MemberPickOutput {
     pub dropped: Vec<String>,
     /// The commits of the range this branch already holds, not copied.
     pub left_out: Vec<String>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct BaseNotHeldOutput {
+    pub path: String,
+    /// The parent's pin, which the port's range starts from.
+    pub pin: String,
+    /// Each commit the pin reaches that this branch holds no copy of, oldest
+    /// first.
+    pub commits: Vec<String>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -478,8 +491,18 @@ struct Plan {
     record: PickRecord,
     not_ported: Vec<NotPorted>,
     notes: Vec<String>,
+    base_not_held: Vec<BaseNotHeld>,
     carried_from: BTreeMap<RepoKey, Option<CommitId>>,
     project_moves: bool,
+}
+
+/// A member whose range starts past commits this branch does not hold.
+struct BaseNotHeld {
+    path: RepoPath,
+    pin: CommitId,
+    commits: Vec<CommitId>,
+    /// The oldest of `commits`, as `<short id> <subject>`.
+    shown: Vec<String>,
 }
 
 fn fresh(
@@ -521,6 +544,30 @@ fn fresh(
     reported.rev = Some(plan.record.rev.to_string());
     for line in &plan.notes {
         say(output, line);
+    }
+    for gap in &plan.base_not_held {
+        say(
+            output,
+            &format!(
+                "{}: not ported: {} commit(s) the parent's pin {} reaches, which this branch \
+                 holds no copy of; {} ports only what it moves past them. Port the project \
+                 commits that pinned them first, or copy them by hand:\n  {}{}",
+                gap.path,
+                gap.commits.len(),
+                gap.pin.short(),
+                plan.record.rev.short(),
+                gap.shown.join("\n  "),
+                match gap.commits.len() - gap.shown.len() {
+                    0 => String::new(),
+                    more => format!("\n  and {more} more"),
+                }
+            ),
+        );
+        reported.base_not_held.push(BaseNotHeldOutput {
+            path: gap.path.to_string(),
+            pin: gap.pin.to_string(),
+            commits: gap.commits.iter().map(ToString::to_string).collect(),
+        });
     }
     let report_not_ported = |reported: &mut CherryPickJsonOutput| {
         for change in &plan.not_ported {
@@ -752,6 +799,7 @@ fn plan(here: &Here<'_>, args: &Args) -> anyhow::Result<Plan> {
         project_started: false,
     };
     let mut notes = Vec::new();
+    let mut base_not_held = Vec::new();
     let mut carried_from = BTreeMap::new();
 
     for path in &moved {
@@ -892,6 +940,16 @@ fn plan(here: &Here<'_>, args: &Args) -> anyhow::Result<Plan> {
                     &live,
                     &mut report,
                 )? {
+                    if !pick.base_not_held.is_empty() {
+                        const SHOWN: usize = 10;
+                        let shown = &pick.base_not_held[..pick.base_not_held.len().min(SHOWN)];
+                        base_not_held.push(BaseNotHeld {
+                            path: path.clone(),
+                            pin: p0.clone(),
+                            shown: listed(mvcs, &mdir, shown),
+                            commits: pick.base_not_held.clone(),
+                        });
+                    }
                     if !pick.commits.is_empty() || !pick.left_out_is_empty() {
                         record.members.push(pick.into_record());
                     }
@@ -977,6 +1035,7 @@ fn plan(here: &Here<'_>, args: &Args) -> anyhow::Result<Plan> {
         record,
         not_ported,
         notes,
+        base_not_held,
         carried_from,
         project_moves,
     })
@@ -988,6 +1047,9 @@ struct PlannedCopies {
     commits: Vec<CommitId>,
     mainline: Option<usize>,
     left_out: Vec<CommitId>,
+    /// The commits the parent's pin reaches that this branch holds neither
+    /// nor a copy of: the port moves past them without bringing them.
+    base_not_held: Vec<CommitId>,
     branch: String,
     start: CommitId,
 }
@@ -1026,30 +1088,39 @@ fn plan_copies(
 ) -> anyhow::Result<Option<PlannedCopies>> {
     let (path, mdir, mvcs) = (member.path, member.dir, member.vcs);
     let head = crate::vcs::head_commit(mvcs, mdir)?;
-    let range = crate::push::oldest_first(
-        mvcs.open_store(mdir)?
-            .history()
-            .commits(&crate::vcs::Range::beyond(p1, p0))?,
-    );
-    let mut copy = Vec::new();
-    let mut left_out = Vec::new();
+    let store = mvcs.open_store(mdir)?;
+    let history = store.history();
+    let range = crate::push::oldest_first(history.commits(&Range::beyond(p1, p0))?);
+    let mut unreached = Vec::new();
     for one in &range {
-        if mvcs
-            .open_store(mdir)?
-            .history()
-            .is_ancestor(&one.id, head.id())?
-        {
-            left_out.push(one.id.clone());
-        } else {
-            copy.push(one.clone());
+        if !history.is_ancestor(&one.id, head.id())? {
+            unreached.push(one.id.clone());
         }
     }
+    let held_as_copies = changes_held(history, &unreached, head.id(), p1)?;
+    let (left_out, copy): (Vec<CommitInfo>, Vec<CommitInfo>) = range
+        .iter()
+        .cloned()
+        .partition(|one| !unreached.contains(&one.id) || held_as_copies.contains(&one.id));
+    let left_out: Vec<CommitId> = left_out.into_iter().map(|one| one.id).collect();
+    let lacking: Vec<CommitId> = crate::push::oldest_first(
+        history.commits(&Range::beyond(p0, head.id()))?,
+    )
+    .into_iter()
+    .map(|one| one.id)
+    .collect();
+    let held = changes_held(history, &lacking, head.id(), p0)?;
+    let base_not_held: Vec<CommitId> = lacking
+        .into_iter()
+        .filter(|one| !held.contains(one))
+        .collect();
     if copy.is_empty() {
         return Ok(Some(PlannedCopies {
             repo: RepoKey::Member(path.clone()),
             commits: Vec::new(),
             mainline: None,
             left_out,
+            base_not_held,
             branch: crate::branch::checked_out(mvcs, mdir)?.unwrap_or_default(),
             start: head.id().clone(),
         }));
@@ -1153,9 +1224,31 @@ fn plan_copies(
         commits,
         mainline: member_mainline,
         left_out,
+        base_not_held,
         branch,
         start: head.id().clone(),
     }))
+}
+
+/// Which of `commits`, oldest first, the branch at `head` holds the change
+/// of under another id, among the commits it reaches that `from` does not: a
+/// copy made before the commit was rebased.
+fn changes_held(
+    history: &dyn crate::vcs::History,
+    commits: &[CommitId],
+    head: &CommitId,
+    from: &CommitId,
+) -> anyhow::Result<BTreeSet<CommitId>> {
+    if commits.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let newest_first: Vec<CommitId> = commits.iter().rev().cloned().collect();
+    Ok(history
+        .patch_equivalents(&newest_first, &Range::beyond(head, from))?
+        .matched
+        .into_iter()
+        .map(|(commit, _)| commit)
+        .collect())
 }
 
 /// A member `--except` names: its checked-out tip, to record as `lock`

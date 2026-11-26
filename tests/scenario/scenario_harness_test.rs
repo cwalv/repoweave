@@ -2270,6 +2270,7 @@ every_scenario!(
     cherry_pick_text_merge_matching_the_values_passes(false),
     cherry_pick_text_merge_matching_the_values_passes(true),
     cherry_pick_port_landing_merge,
+    cherry_pick_names_what_its_range_starts_past,
     cherry_pick_conflict,
     cherry_pick_conflict_aborts,
     cherry_pick_refusals,
@@ -8491,6 +8492,12 @@ fn cherry_pick_runs_the_printed_relock_of_an_unpinned_member_scenario() {
 #[test]
 fn cherry_pick_refuses_a_pin_this_clone_lacks_scenario() {
     runner::run(scenarios::cherry_pick_refuses_a_pin_this_clone_lacks())
+        .assert_fully_decided_green();
+}
+
+#[test]
+fn cherry_pick_names_what_its_range_starts_past_scenario() {
+    runner::run(scenarios::cherry_pick_names_what_its_range_starts_past())
         .assert_fully_decided_green();
 }
 
