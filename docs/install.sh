@@ -8,7 +8,9 @@
 # Installs to ~/.local/bin by default. Set INSTALL_DIR to override:
 #   curl -fsSL https://cwalv.github.io/repoweave/install.sh | INSTALL_DIR=/usr/local/bin sh
 #
-# Set VERSION to pin a specific release (default: latest):
+# Each release publishes this script beside its documentation, and it installs
+# that release: /vX.Y.Z/install.sh installs X.Y.Z, and /install.sh is the
+# latest release's. Set VERSION to install another release:
 #   curl -fsSL https://cwalv.github.io/repoweave/install.sh | VERSION=0.25.0 sh
 # A release before 0.25.0 ships no rwv-each; install one of those with the
 # installer published beside its own documentation:
@@ -21,6 +23,7 @@
 set -eu
 
 REPO="cwalv/repoweave"
+RELEASE="0.26.1"
 BINARIES="rwv rwv-each"
 FIRST_VERSION_WITH_EVERY_BINARY="0.25.0"
 REPOWEAVE_MARKER="cwalv/repoweave"
@@ -70,13 +73,7 @@ target_triple() {
 # --- resolve version --------------------------------------------------------
 
 resolve_version() {
-    if [ -n "${VERSION:-}" ]; then
-        echo "$VERSION"
-        return
-    fi
-    # Follow the "latest" redirect and extract the tag from the final URL.
-    _url=$(fetch_redirect "${BASE_URL}/latest")
-    echo "$_url" | sed 's|.*/v\{0,1\}||'
+    echo "${VERSION:-$RELEASE}"
 }
 
 # Succeeds when MAJOR.MINOR.PATCH version $1 is at least $2. A pre-release or
@@ -111,7 +108,10 @@ is_repoweave_binary() {
 refuse_foreign_files() {
     for _bin in $BINARIES; do
         _dest="${INSTALL_DIR}/${_bin}"
-        if [ -e "$_dest" ] || [ -L "$_dest" ]; then
+        if [ -L "$_dest" ]; then
+            err "${_dest} is a symbolic link, which the install would replace with a file; nothing was installed. Remove the link, or set INSTALL_DIR to another directory, then re-run."
+        fi
+        if [ -e "$_dest" ]; then
             if ! is_repoweave_binary "$_dest"; then
                 case "$_bin" in
                     rwv-*) _fix="If it is your own \`rwv ${_bin#rwv-}\` plugin, rename it to another verb (for example ${INSTALL_DIR}/rwv-my${_bin#rwv-}, run as \`rwv my${_bin#rwv-}\`) or move it out of ${INSTALL_DIR}, then re-run." ;;
@@ -127,17 +127,6 @@ refuse_foreign_files() {
 
 has_curl() { command -v curl > /dev/null 2>&1; }
 has_wget() { command -v wget > /dev/null 2>&1; }
-
-fetch_redirect() {
-    if has_curl; then
-        curl -fsSL -o /dev/null -w '%{url_effective}' "$1"
-    elif has_wget; then
-        wget -q --max-redirect=5 --spider --server-response "$1" 2>&1 \
-            | grep -i 'Location:' | tail -1 | awk '{print $2}' | tr -d '\r'
-    else
-        err "need curl or wget"
-    fi
-}
 
 download() {
     _url="$1"

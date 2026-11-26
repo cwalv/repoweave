@@ -410,7 +410,8 @@ fn host_tar_lacks_its_xz() -> bool {
 /// archive holds.
 #[cfg(unix)]
 struct Release {
-    version: &'static str,
+    /// The `VERSION` the run pins; `None` leaves the script's own release.
+    version: Option<&'static str>,
     archived: Vec<String>,
 }
 
@@ -421,7 +422,7 @@ impl Release {
         let mut archived = shipped();
         archived.push("generate-explain".into());
         Release {
-            version: "9.9.9",
+            version: Some("9.9.9"),
             archived,
         }
     }
@@ -475,14 +476,17 @@ fn run_install_script(
     let dest = install_dir(tmp);
     let home = tmp.join("home");
     std::fs::create_dir_all(&home).unwrap();
-    let out = Command::new("/bin/sh")
+    let mut command = Command::new("/bin/sh");
+    command
         .arg(root().join("docs/install.sh"))
         .env("PATH", format!("{}:{path}", stubs.display()))
         .env("HOME", &home)
-        .env("VERSION", release.version)
-        .env("INSTALL_DIR", &dest)
-        .output()
-        .unwrap();
+        .env_remove("VERSION")
+        .env("INSTALL_DIR", &dest);
+    if let Some(version) = release.version {
+        command.env("VERSION", version);
+    }
+    let out = command.output().unwrap();
     Some((out, dest))
 }
 
@@ -518,6 +522,35 @@ fn the_install_script_installs_every_shipped_binary_from_the_archive() {
         return;
     };
     assert_installed_every_shipped_binary(&out, &dest);
+}
+
+/// The script installs the release it is published with when no `VERSION`
+/// is set: `/vX.Y.Z/install.sh` installs X.Y.Z, never whatever release is
+/// latest. The script's release is this crate's version, so a release bump
+/// that leaves it behind fails here.
+#[test]
+#[cfg(unix)]
+fn the_install_script_installs_its_own_release_when_no_version_is_set() {
+    if !wheel_builder_available() || host_tar_lacks_its_xz() {
+        return;
+    }
+    let tmp = common::tempdir().unwrap();
+    let release = Release {
+        version: None,
+        archived: shipped(),
+    };
+    let Some((out, dest)) =
+        run_install_script(tmp.path(), &tmp.path().join("stub"), "/usr/bin:/bin", &release)
+    else {
+        return;
+    };
+    assert_installed_every_shipped_binary(&out, &dest);
+    let requests = std::fs::read_to_string(tmp.path().join("curl.log")).unwrap();
+    assert!(
+        requests.contains(&format!("/download/v{}/", env!("CARGO_PKG_VERSION"))),
+        "{requests}"
+    );
+    assert!(!requests.contains("latest"), "{requests}");
 }
 
 /// macOS ships a tar that unpacks `.tar.xz` itself and no `xz`.
@@ -666,8 +699,9 @@ fn a_user_rwv_each_script_stops_the_install_and_survives_byte_for_byte() {
     );
 }
 
-/// A file named `rwv` that is not repoweave's, a symlink included, is left
-/// alone too.
+/// A file named `rwv` that is not repoweave's is left alone too, and so is a
+/// symlink, named as one: it may lead to a repoweave binary, and the install
+/// would replace the link with a file.
 #[test]
 #[cfg(unix)]
 fn a_foreign_rwv_stops_the_install() {
@@ -698,13 +732,11 @@ fn a_foreign_rwv_stops_the_install() {
         };
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(!out.status.success(), "{foreign}: {stderr}");
-        assert!(
-            stderr.contains(&format!(
-                "{} exists and is not a repoweave binary",
-                rwv.display()
-            )),
-            "{foreign}: {stderr}"
-        );
+        let said = match foreign {
+            "binary" => format!("{} exists and is not a repoweave binary", rwv.display()),
+            _ => format!("{} is a symbolic link", rwv.display()),
+        };
+        assert!(stderr.contains(&said), "{foreign}: {stderr}");
         assert_eq!(std::fs::read(&rwv).unwrap(), before, "{foreign}");
         assert_eq!(
             std::fs::symlink_metadata(&rwv)
@@ -808,7 +840,7 @@ fn a_pin_of_a_release_without_rwv_each_installs_nothing() {
     }
     let tmp = common::tempdir().unwrap();
     let release = Release {
-        version: "0.24.0",
+        version: Some("0.24.0"),
         archived: vec!["rwv".into(), "generate-explain".into()],
     };
     let Some((out, dest)) = run_install_script(
@@ -841,7 +873,7 @@ fn an_archive_missing_rwv_each_installs_nothing() {
     }
     let tmp = common::tempdir().unwrap();
     let release = Release {
-        version: "9.9.9",
+        version: Some("9.9.9"),
         archived: vec!["rwv".into()],
     };
     let Some((out, dest)) = run_install_script(
