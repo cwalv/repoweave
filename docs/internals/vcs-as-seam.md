@@ -1,16 +1,24 @@
 # VCS as seam
 
+> **Implementation, not interface.** Nothing in this document is a stable
+> surface: the structures described here may change without notice, and
+> operating on them directly — with shell tools, file edits, or git commands
+> against rwv-managed state — is not supported. Operations on or between
+> workweaves go through rwv verbs. If you need an operation no verb provides,
+> that is a UX gap: file it rather than working around it at the file level.
+
+
 repoweave operates on repositories through a seam: a single layer where
 VCS-specific knowledge lives, with git as its first implementation rather
 than its definition. Everywhere else, rwv core uses the abstraction. This
-joint states the principle and walks through four worked examples, each a
+page states the principle and walks through four worked examples, each a
 refactor that pulled VCS-specific behavior across the seam, behind the Vcs
 trait. The first carries a second lesson, about a parameter no backend
 reads.
 
-This joint is the inner-boundary counterpart to
-[verb-vs-composition](./verb-vs-composition.md), which is the
-outer-boundary principle. The two joints together form a symmetric
+This page is the inner-boundary counterpart to
+[verb-vs-composition](../explanation/joints/verb-vs-composition.md), which is the
+outer-boundary principle. The two together form a symmetric
 design contract: what belongs in rwv core (outer), what belongs in the
 Vcs impl (inner).
 
@@ -225,11 +233,11 @@ each commit as a three-way merge, so the hold matters to a `linear` `rwv
 sync` as much as to a merge.
 
 **Used by** the replays of `rwv sync` and `rwv land`
-([history and lineage](./history-and-lineage.md#rebasing-and-what-it-keeps)) to keep
+([history and lineage](../explanation/joints/history-and-lineage.md#rebasing-and-what-it-keeps)) to keep
 `rwv.lock` out of the merge inputs. The relock records the lock after the
 member rebases, so carrying user lock-edits through a rebase would only
 produce noise. See
-[lock-as-derived](./lock-as-derived.md) for why this is structurally
+[lock-as-derived](../explanation/joints/lock-as-derived.md) for why this is structurally
 right.
 
 **Why this is the seam shape.** The declaration, its definition and the
@@ -439,16 +447,16 @@ records the choice made rather than leaving it implicit.
 
 ## Related joints
 
-- [verb-vs-composition](./verb-vs-composition.md) — outer-boundary
+- [verb-vs-composition](../explanation/joints/verb-vs-composition.md) — outer-boundary
   counterpart. The two joints together delimit rwv core.
-- [verb-vs-vocabulary](./verb-vs-vocabulary.md) — naming half of the
+- [verb-vs-vocabulary](../explanation/joints/verb-vs-vocabulary.md) — naming half of the
   outer boundary; depends on this joint for the implementation-side
   half.
-- [sync-semantics](./sync-semantics.md) — phase model that depends on
+- [sync-semantics](../explanation/joints/sync-semantics.md) — phase model that depends on
   examples (b) and (c).
-- [lock-as-derived](./lock-as-derived.md) — the property that
+- [lock-as-derived](../explanation/joints/lock-as-derived.md) — the property that
   motivates the lock merge driver (example (c)) in the first place.
-- [clone-topology](./clone-topology.md) — the tier-0 spec is
+- [clone-topology](../explanation/joints/clone-topology.md) — the tier-0 spec is
   VCS-neutral by design (canonical store, linked workspace, branch
   ownership); the git mapping there is the worked example, in the same
   shape as the examples in this joint.

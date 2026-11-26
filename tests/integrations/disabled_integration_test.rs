@@ -167,7 +167,7 @@ fn disabling_an_integration_reports_both_artifact_classes() {
 /// The ratified prohibition, as a test.
 ///
 /// Doctor reports this class and never acts on it, and there is no `--fix` arm
-/// to reach. Disabling an integration is one character in `rwv.toml`, so a
+/// to reach. Turning an integration off is a small edit, so a
 /// `--fix` that deleted what it authored would put a typo one keystroke from
 /// data loss. To make this fail, give the finding a repair arm in
 /// `collect_doctor_issues` — nothing else in the tree can.

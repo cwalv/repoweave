@@ -30,7 +30,7 @@ rwv doctor --fix
 
 Three settings are not compared by `rwv doctor`, so `rwv doctor --fix` alone does not pick up a change to them: `cargo-workspace`'s `patch` mode with the default `patch-surface = "manifest"`, `workspace-package`, and a `patch-surface` switch back to `manifest`. Any authoring verb (`rwv member add`, `rwv member remove`, `rwv update --remote`, `rwv member set-role`) always re-applies them, because it re-authors unconditionally; otherwise the change lands only at the next `rwv doctor --fix` that regenerates for another reason.
 
-After an integration is disabled (`rwv integration set-enabled <name> false`, or `enabled = false` by hand), run `rwv materialize` to strip the disabled integration's managed blocks or files and run install hooks:
+After an integration is disabled (`rwv integration set-enabled <name> false`), run `rwv materialize` to strip the disabled integration's managed blocks or files and run install hooks:
 
 ```bash
 rwv materialize

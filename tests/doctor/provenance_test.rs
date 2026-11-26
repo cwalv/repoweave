@@ -430,7 +430,7 @@ fn json_output_includes_provenance_kind() {
 /// keyed in the reference page, and a `--json` consumer matching it stops
 /// matching *silently* when it moves, because a selector against a renamed key
 /// yields nothing rather than erroring. The reasoning, and what it was weighed
-/// against, is in `docs/explanation/joints/vcs-as-seam.md`.
+/// against, is in `docs/internals/vcs-as-seam.md`.
 ///
 /// This is the pin that makes the decision a decision rather than an
 /// accident. Regenerating the committed schema after a rename produces a diff

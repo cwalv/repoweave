@@ -1,4 +1,4 @@
-# The agent lens
+# Parallel agent orchestration
 
 > Project-first, session-last.
 
@@ -40,9 +40,9 @@ rwv explain <verb>                 # markdown bundle for that verb
 rwv explain --schema <verb>        # the same bundle with its JSON Schema printed in full
 ```
 
-The bundle has a fixed shape: *Purpose*, *Invocation* (flags, types, defaults), *Output* (a prose description plus, for `--json`-capable verbs, the URL of the JSON Schema; `rwv explain --schema <verb>` prints the schema as a fenced code block in its place), *Exit codes*, *Examples*, *Common errors*. An agent that wants to know "does `rwv push` support `--overwrite`?" parses the *Invocation* section of `rwv explain push`, not its training data.
+A bundle opens with *Purpose* and *Invocation* (flags, types, defaults) and carries, as the verb has them, *Output* (a prose description plus, for `--json`-capable verbs, the URL of the JSON Schema; `rwv explain --schema <verb>` prints the schema as a fenced code block in its place), *Exit codes*, *Examples* and *Common errors* or *Refusals*; the `member` and `integration` bundles are shorter and organized by sub-verb. An agent that wants to know "does `rwv push` support `--overwrite`?" parses the *Invocation* section of `rwv explain push`, not its training data.
 
-The rendered bundles are committed at `docs/reference/explain/` for offline browsing — those files are build artifacts of `cargo run --example generate-explain`, not hand-authored. CI fails if they diverge from the templates.
+The rendered bundles are published under [reference/explain](../../reference/explain/index.md) for offline browsing.
 
 ### Structured output — the `--json` envelope
 
@@ -62,7 +62,7 @@ For an agent, the role on each repo is the difference between a successful refac
 
 - `owned` — the work surface; agent may edit.
 - `fork` — agent may edit, but knows changes ideally flow upstream.
-- `dependency` — agent should read but not edit (excluded from `rwv push` by default).
+- `dependency` — writable, but excluded from `rwv push` by default; an agent treats it as read-only.
 - `reference` — physically read-only on disk (tracked files have write bits removed) and excluded from ecosystem build files.
 
 The role is machine-readable in `rwv.toml` and surfaces in `rwv status --json` so the harness can use it directly as an allow-list. See [workspace lens — Roles](./workspace.md#roles-change-resistance-made-explicit) and [reference/roles](../../reference/roles.md).
@@ -110,17 +110,11 @@ This recommended pattern composes from existing primitives — there is no speci
 
 ## What this lens is *not* about
 
-This lens is the *operator's* view of agent delegation. It does not propose:
-
-- A "rwv agent" subcommand or runtime. Agents drive the existing verbs via `rwv explain` reflection and `--json` consumption.
-- A new "agent" role separate from `owned`/`fork`/`dependency`/`reference`. The existing role taxonomy is the safety boundary.
-- A managed agent harness. Existing harnesses (Claude Code, Cursor, Copilot, AGENTS.md-aware tools) drive `rwv` directly.
-
-Where the tool already has agent-shaped surface (`rwv prime`, `rwv explain`, the `--json` envelope), it's described as current behavior. Where the recommended workflow goes beyond the tool (dedicated agent workweave, gravity-well pattern), it's marked as a recommended pattern composed from existing primitives.
+This lens is the *operator's* view of agent delegation. rwv has no agent subcommand, runtime or role: agents drive the existing verbs through `rwv explain` reflection and `--json` consumption, the `owned`/`fork`/`dependency`/`reference` roles are the safety boundary, and existing harnesses (Claude Code, Cursor, Copilot, AGENTS.md-aware tools) drive `rwv` directly. The dedicated agent workweave and the gravity-well pattern are recommended patterns composed from existing primitives.
 
 ## The shape, in one paragraph
 
-Agents take a path, not a session. The landed tool surface — `rwv prime` for discovery, `rwv explain` for JIT reflection, `rwv setup claude` for context and worktree-lifecycle hooks, the `--json` envelope for structured output, and roles as a machine-readable safety boundary — gives a harness everything it needs to drive a multi-repo workspace without scraping help text. The recommended workflow pattern is to give the agent its own workweave: isolation from human state, full project context preserved, verification then landing via `rwv land --retire`.
+Agents take a path, not a session. The tool surface — `rwv prime` for discovery, `rwv explain` for JIT reflection, `rwv setup claude` for context and worktree-lifecycle hooks, the `--json` envelope for structured output, and roles as a machine-readable safety boundary — gives a harness everything it needs to drive a multi-repo workspace without scraping help text. The recommended workflow pattern is to give the agent its own workweave: isolation from human state, full project context preserved, verification then landing via `rwv land --retire`.
 
 ## Related
 
@@ -128,5 +122,5 @@ Agents take a path, not a session. The landed tool surface — `rwv prime` for d
 - [Monorepo lens](./monorepo.md) — workweaves as parallel-work primitive
 - [Hand task to agent](../../how-to/hand-task-to-agent.md) — the operational recipe
 - [Workweave hierarchy](../joints/workweave-hierarchy.md) — the record that says where a branch lands, and the workweave a branch was created from as provenance
-- [Sync semantics](../joints/sync-semantics.md) — phase model, `--retire`, parallel sync
+- [Sync semantics](../joints/sync-semantics.md) — phase model and parallel sync
 - [reference/cli — Scripting helpers](../../reference/cli.md#scripting-helpers) — `prime`, `resolve`, `explain` side by side

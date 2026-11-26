@@ -1,7 +1,7 @@
 # The plugin boundary
 
 A plugin is an external `rwv-<verb>` executable on `$PATH` that `rwv` discovers
-and dispatches when a verb is not built into `rwv` itself. This joint is the
+and dispatches when a verb is not built into `rwv` itself. This page is the
 rationale: why the boundary sits where it does, and why `rwv` doesn't sandbox
 plugins. For the wire contract a plugin author codes against — discovery,
 the environment envelope, addressing, exit codes, the write prohibition, the
@@ -9,7 +9,7 @@ compatibility guarantee — see the
 [plugin-protocol](../../reference/plugin-protocol.md) reference.
 
 The sibling joint [verb-vs-composition](./verb-vs-composition.md) covers whether a
-proposed operation earns a core verb at all. This joint covers what happens once
+proposed operation earns a core verb at all. This page covers what happens once
 the answer is "it belongs outside core."
 
 ## The in-scope test for core
@@ -72,7 +72,7 @@ hook into doctor's verdict would let arbitrary `$PATH` content shape `rwv`'s own
 health report. Doctor's only plugin surface is the inventory described above:
 `rwv` observing `$PATH`, not plugins extending `rwv`.
 
-## Related joints
+## Related concepts
 
 - [plugin-protocol](../../reference/plugin-protocol.md) — the wire contract: discovery,
   the environment envelope, addressing, exit codes, the write prohibition, the

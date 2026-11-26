@@ -645,9 +645,9 @@ takes only a `GitArg`, which `GitArg::from_path` alone makes. What is not
 mechanized is a path turned into a `&str` by hand and given to a text slot, and
 git vocabulary in *operator text*: one message site in core still writes
 `origin` as a literal, the doctor's rendering of the `origin-url-mismatch`
-finding, whose wire `kind` carries the word too. The published contract for
+finding, whose wire `kind` carries the word too. The contract for
 this seam, and that residue in full, is
-[`docs/explanation/joints/vcs-as-seam.md`](docs/explanation/joints/vcs-as-seam.md).
+[`docs/internals/vcs-as-seam.md`](docs/internals/vcs-as-seam.md).
 
 ### 6.2 `Integration`
 
@@ -892,7 +892,7 @@ surface:
   [`docs/internals/sync-phase-machine.md`](docs/internals/sync-phase-machine.md)
   and the record schema in
   [`docs/internals/op-state.md`](docs/internals/op-state.md);
-  `vcs-as-seam.md` owns the VCS boundary (§6.1); `file-ownership.md` owns the
+  `docs/internals/vcs-as-seam.md` owns the VCS boundary (§6.1); `file-ownership.md` owns the
   two ownership axes, the hybrid-merge contract, and the regeneration trigger
   model (§6.2);
   `plugin-boundary.md` owns the plugin contract (§6.4); `clone-topology.md`,

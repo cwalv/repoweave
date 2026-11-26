@@ -37,7 +37,7 @@ rwv doctor --json | jq -r '.issues[] |
     (if (.kind | type) == "string" then .kind else (.kind | keys[0]) end)'
 ```
 
-Twenty kinds carry a `sub_kind` — `alignment`, `checkout-busy`,
+Nineteen kinds carry a `sub_kind` — `alignment`, `checkout-busy`,
 `checkout-interrupted`, `clone-topology`,
 `dead-op-lease`, `interrupted-checkout-write`, `record-drift`, `member-permissions`,
 `missing-lock-merge-driver`, `orphaned-savepoint`, `pin`, `provenance`,
@@ -257,8 +257,8 @@ entry whose `url` names no remote is reported as
 [`unresolvable-url`](#unresolvable-url) instead, because `rwv update` cannot
 clone it until the `url` is rewritten.
 
-**What to do:** `rwv update` re-materializes it in place, or drop the entry
-from the manifest if the repo is genuinely gone.
+**What to do:** `rwv update` re-materializes it in place, or `rwv member remove <path>` drops
+the entry if the repo is genuinely gone.
 
 When a clone of the entry's URL stands at the path that URL places it at, and
 no entry of the project names that path, the checkout was moved there ahead of
@@ -1417,14 +1417,14 @@ another machine, and `rwv sync` into a weave without it. Doctor reports it wheth
 is on disk; when none is, this is the only finding for the entry, with no
 `dangling-reference` beside it.
 
-**What to do:** write the `url` in `rwv.toml` as a URL. The message names the
+**What to do:** `rwv member set-url <path> <url>` records the entry's `url` as a URL. The message names the
 `file://` spelling of an absolute path, which is how a local remote is written.
-`--fix` has no arm here because `rwv.toml` is yours to edit.
+`--fix` has no arm here because rwv cannot tell which remote you meant.
 
 #### `placement-disagreement`
 
-**Warning. Report-only.** The manifest key disagrees with `placement(url)` —
-the path the entry's own URL derives to under the canonical
+**Warning. Report-only.** The manifest key disagrees with the path the
+entry's own URL derives to under the canonical
 `{registry}/{owner}/{repo}` layout. `--fix` has no arm here for the same
 reason `origin-url-mismatch` has none: converging re-keys an entry and may
 move a checkout, and whether the recorded path is the wrong side is the
@@ -1997,8 +1997,8 @@ names which tool in its message, and reports nothing further about the files
 that tool owns, because it has nothing to ask.
 
 **What to do:** install the named tool, or turn the integration off for this
-project — `enabled = false` under its `[integrations.<name>]` block in
-`rwv.toml` — if this weave does not use that ecosystem. Turning one off leaves
+project with `rwv integration set-enabled <name> false` if this weave does not use
+that ecosystem. Turning one off leaves
 whatever it already authored on disk; see `disabled-integration-artifact`.
 
 ### `managed-file-missing`
@@ -2082,7 +2082,9 @@ The config parsed and rwv understood the request; what it names is not
 available. That is the boundary this kind draws: a value rwv could not read at
 all never reached a predicate, so nothing was asked and nothing here applies.
 
-**What to do:** edit `rwv.toml` so it asks for something that exists — the
+**What to do:** change the declaration so it asks for something that exists, with
+`rwv integration set <name> <key> <value>` for a setting in an integration's table
+or `rwv member set-branch`, `set-url` or `set-role` for a member entry — the
 message names which of the two sides to move. Never auto-fixed: rwv cannot
 tell whether the declaration or the workspace is the part you meant.
 
@@ -2120,7 +2122,7 @@ the block was unreadable will appear.
 ### `member-incompatibility`
 
 The one kind that carries fields rather than only
-a tag, because the four facts its predicate established are what the remedy
+a tag, because the five facts its predicate established are what the remedy
 turns on: `path` (the managed file holding the value), `key`, `on_disk`,
 `required`, and `required_by` (the member file carrying the requirement).
 Doctor is the standing observation arm for it, and `rwv update --remote` reports
@@ -2172,8 +2174,7 @@ is their absence, and reaching it means deleting — so the finding names
 `rwv materialize`, which removes each artifact by its own cleanup shape (a
 marked region is stripped out of the file and your content stays; a file rwv
 wrote whole is removed; the surfacing symlinks go with them). `--fix` stays out
-because disabling an integration is a one-character edit to `rwv.toml`, and a
-typo must not put deletion one flag away.
+because turning an integration off must not put deletion one flag away.
 
 Nothing you authored is ever named here. An artifact is attributed to an
 integration by rwv's own ownership evidence on disk — the `managed by rwv`
@@ -2191,10 +2192,10 @@ the finding is a warning and does not change doctor's exit status.
 An integration's hook returned an error; the runner captured it so the
 remaining integrations could still run.
 
-The kind of last resort. A hook that returns `Err` carries no kind of its own,
+The kind of last resort. A hook that fails with an error carries no kind of its own,
 so this is the only tag the runner can put on what it caught, and the message
 is the whole of what the operator gets. A condition that has a remedy worth
-naming is reported by *returning* it as a finding under its own kind instead —
+naming is reported as a finding under its own kind instead —
 so seeing this one means either an environment failure rwv has nothing to say
 about, or a condition that has not been given its kind yet.
 

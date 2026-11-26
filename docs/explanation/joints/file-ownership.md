@@ -1,9 +1,8 @@
 # File ownership
 
 Every file rwv manages is governed by two independent axes: **surfacing** (how the file reaches
-the weave root) and **content ownership** (who authors the bytes). Understanding both is a
-prerequisite for writing a new integration, reading an existing one, or reasoning about what
-rwv writes into a file and what it strips back out: `rwv materialize` strips an integration
+the weave root) and **content ownership** (who authors the bytes). Together they say
+what rwv writes into a file and what it strips back out: `rwv materialize` strips an integration
 disabled in `rwv.toml`, and `rwv workweave delete` strips a checkout's regions before taking it
 apart.
 
@@ -57,7 +56,12 @@ Consequences:
   presented project cannot reclaim a name nothing it declares can reach.
 
 See [sync-semantics](./sync-semantics.md) for how the project-repo commit structure interacts with workweave syncing.
-See [vcs-as-seam](./vcs-as-seam.md) for the VCS-layer abstraction that makes symlink mechanics portable.
+
+**Nothing is authored in a member checkout.** rwv writes no managed file, region, link or exclude
+entry in a member's working tree. An integration's ownership lives in the project directory and its
+surfacing at the weave or workweave root. A tool an install hook runs (`npm install`, `uv sync`,
+`cargo fetch`) writes where that tool writes, which can be inside a member, such as an unhoisted
+`node_modules`; that is the ecosystem tool's behavior, not rwv authoring.
 
 ## Axis 2 — Content ownership
 
@@ -78,7 +82,7 @@ loss.
 ## The hybrid-merge contract
 
 For any integration in the hybrid position, the following invariants hold. They are extracted
-from the npm and vscode precedents and applied uniformly across all six hybrid integrations.
+from the npm and vscode integrations and apply uniformly across all six hybrid integrations.
 
 ### 1. Ownership is proven by an explicit marker
 
@@ -95,7 +99,7 @@ separate.
 
 ### 2. Managed keys only
 
-Only the declared `managed_keys` set is written or stripped. A managed key may name a sub-path —
+Only the declared managed keys are written or stripped. A managed key may name a sub-path —
 a sub-array inside a map, a sub-table — not only a top-level key. rwv owns keys *within* a
 managed map, never the whole map (unless the map itself is a managed key).
 
@@ -107,27 +111,26 @@ specific keys within `settings.files.exclude`; uv owns `[tool.uv.workspace]` ins
 
 Foreign content — `[profile.*]`, `catalog:`, `overrides:`, `replace (…)`, `[tool.ruff.*]`,
 user-added `files.exclude` keys, `extensions`/`launch`/`tasks` blocks — is never touched.
-Format-preserving parsers (`toml_edit` for TOML, `preserve_order` for JSON, line-region editors
-for YAML/go.work) keep comments and key ordering where the format allows; serde round-trips
+Format-preserving editors keep comments and key ordering where the format allows; serde round-trips
 normalize whitespace but preserve keys and order.
 
-### 4. `activate()` is read-or-empty → merge → write
+### 4. Activation reads (or starts empty), merges, writes
 
 - File absent: start from an empty document.
 - File present and well-formed: parse, merge managed keys and marker, write.
 - File present and **malformed**: bail loudly, naming the file. Do not silently overwrite
   or zero a file rwv does not fully own.
 
-This makes `activate()` idempotent: re-activating over an already-activated file produces the
+This makes activation idempotent: re-activating over an already-activated file produces the
 same result as the first activation.
 
 A member set that has emptied — the integration detects no relevant repo, so it has no managed
-keys to write — is the degenerate case of the same rule, not an exemption from it. `activate()`
+keys to write — is the degenerate case of the same rule, not an exemption from it. activation
 strips its region there, by the invariant #5 states. Skipping the file instead would make the
 region a function of the membership *history*: a project that never had a Rust member and one
 that lost its last are the same manifest, and must reach the same file.
 
-### 5. `deactivate()` is strip-not-delete
+### 5. Deactivation strips, it does not delete
 
 Gate on the marker. Strip exactly the managed keys. Prune now-empty parent tables. **Delete the
 file only when nothing user-authored remains.** Otherwise rewrite the stripped document without
@@ -164,12 +167,12 @@ is *when* it authors them. In brief:
 
 | Verbs | Action on managed region |
 |---|---|
-| `rwv member add`, `rwv member remove`, `rwv update --remote`, `rwv member set-role` (the authoring verbs) | Regenerate, for the operator to commit alongside the `rwv.toml`/`rwv.lock` change |
+| `rwv member add`, `rwv member remove`, `rwv update --remote`, `rwv member set-role` (the authoring verbs) | Regenerate and commit the regenerated files in the same commit as the `rwv.toml`/`rwv.lock` change (`rwv update --remote` commits them with the lock under `--commit`) |
 | `init <name>` | Author the files the new project's empty manifest implies, before activating it |
 | `activate`, `materialize`, `clone`, `update`, workweave-create, `lock` | Surface (symlink, always) + verify-and-warn; never rewrite integration workspace files to pick up `rwv.toml` changes (`materialize` also runs install hooks, cleans up disabled-integration artifacts, and settles drifted attested generated files via `--regenerate-drifted` / `--adopt-drifted`) |
 | `rwv doctor` / `rwv doctor --fix` | Report Axis-2 content drift **and** Axis-1 surfacing gaps; `--fix` regenerates content and re-surfaces symlinks |
 
-rwv writes the regenerated files into the project directory; it never commits them. An authoring verb
+rwv writes the regenerated files into the project directory, and an authoring verb commits them with the manifest change it made, leaving every other uncommitted edit where it is; `rwv integration set` and `set-enabled` and the member setters (`set-role`, `set-recurse-submodules`) do the same. `rwv doctor --fix` and `rwv materialize` regenerate without committing. An authoring verb
 also **withholds** regeneration when a repo the manifest declares active has no directory on disk —
 authoring from a partial member set would drop the absent repos from every managed file. The
 manifest change still lands; `rwv update` then `rwv doctor --fix` regenerates once the member set is
@@ -215,31 +218,29 @@ is lost by deferring, because membership change is the lockfile-refresh trigger 
 The deferral is scoped to inputs that are **absent**: a member that is on disk but whose manifest
 is broken is a genuine hook failure and still bails.
 
-## Per-key ownership modes: `Author` vs. `DefaultOnly` vs. `UserHeld`
+## Per-key ownership modes
 
 Within a hybrid document, each managed key path (addressed as a sequence of path segments so
 keys containing literal dots, like VS Code's `["settings", "files.exclude"]`, remain unambiguous)
-operates in one of three states:
+is in one of three modes:
 
-- **`Author`:** `rwv` writes the key on every authoring verb and strips it on deactivation.
-- **`DefaultOnly`:** `rwv` seeds the key only when it is absent (for example, Cargo's
+- **Authored:** `rwv` writes the key on every authoring verb and strips it on deactivation.
+- **Seeded:** `rwv` seeds the key only when it is absent (for example, Cargo's
   `workspace.resolver = "2"`) and never overwrites or strips it afterwards. Once seeded, the value
-  is the operator's to adjust; a modified `DefaultOnly` value is clean, not drift.
-- **`UserHeld` (deferred):** When an `Author` key already exists on disk without `rwv`'s ownership
+  is the operator's to adjust; a modified seeded value is clean, not drift.
+- **User-held (deferred):** When an authored key already exists on disk without `rwv`'s ownership
   marker, `rwv` defers rather than overwriting it and emits a `USER-HELD` warning so the operator
   knows `rwv` is verifying rather than authoring that key.
 
-On deactivation, stripping returns whether the file was `Absent`, `UserHeld`, or `Stripped`,
-allowing the integration to gate cleanup of co-requisite generated artifacts (such as ecosystem
-lockfiles) on whether `rwv` actually owned the workspace config. Attesting a fully-owned generated
+On deactivation, co-requisite generated artifacts (such as ecosystem lockfiles) are removed only
+when `rwv` actually owned the workspace config. Attesting a fully-owned generated
 file (rule 6, tracked in `.rwv-owned-digests`) is a separate mechanism; see
 [lock-as-derived](./lock-as-derived.md).
 
-## Related joints
+## Related concepts
 
 - [weave-root](./weave-root.md) — why the root the symlinks land in is not a repo, and why
   jurisdiction over root links is rwv's while authorship stays with the files.
 - [sync-semantics](./sync-semantics.md) — how project-repo commits and workweave syncing interact with the files
   hybrid integrations write.
 - [lock-as-derived](./lock-as-derived.md) — why lockfiles are fully owned, not hybrid.
-- [vcs-as-seam](./vcs-as-seam.md) — the VCS-layer abstraction that owns symlink mechanics and the lock merge driver.

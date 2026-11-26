@@ -60,7 +60,6 @@
 
 - [Verb vs composition](./explanation/joints/verb-vs-composition.md)
 - [Verb vs vocabulary](./explanation/joints/verb-vs-vocabulary.md)
-- [VCS as seam](./explanation/joints/vcs-as-seam.md)
 - [Plugin boundary](./explanation/joints/plugin-boundary.md)
 
 # Reference

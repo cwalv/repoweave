@@ -537,7 +537,7 @@ The published docs layer **persuasive entry and perspective pages** onto
   `docs/explanation/destructive-operations.md`)** — separated in navigation
   between **core user concepts**, grouped as layout & files, workweaves &
   branches, and lock & sync, and **design notes** (`verb-vs-composition`,
-  `verb-vs-vocabulary`, `vcs-as-seam`, `plugin-boundary`). Engaging because the trade-offs are sharp and candid, not
+  `verb-vs-vocabulary`, `plugin-boundary`). Engaging because the trade-offs are sharp and candid, not
   because they pitch the tool. Do not dump exhaustive CLI flag tables or JSON
   schemas that belong in `docs/reference/cli.md` or `docs/reference/formats.md`.
 - **Task recipes (`docs/how-to/*.md`)** — brisk, task-shaped guides for a reader

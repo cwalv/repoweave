@@ -308,7 +308,7 @@ Create a new project repo at `projects/<name>/` with an empty `rwv.toml`, set up
 
 When it finishes, `init` prints the next steps for the new project: `rwv member add <url>`, `rwv branch set-history <linear|merge|ff-only>` and `rwv workweave create <name>`.
 
-A project that already exists on a remote comes from [`rwv clone <source>`](#rwv-clone-source-), the one verb that takes a project from a remote; `init` takes no `--adopt` and no `--no-materialize`.
+A project that already exists on a remote comes from [`rwv clone <source>`](#rwv-clone-source-), the one verb that takes a project from a remote.
 
 ### `rwv member`
 
@@ -316,7 +316,7 @@ Add a repo to the active project, remove one, or change how the manifest lists o
 
 ### `rwv member add <url> [...]`
 
-Clone a repo (if not present), register it in the target project's `rwv.toml`, settle write permissions for the role, regenerate integration-managed workspace files, and run integration install hooks. It then commits the entry, the regenerated files and `rwv.lock` in one commit, with the member's **first pin** in the lock: the commit it cloned. With `--adopt`, the pin is the clone's HEAD where HEAD sits on the declared branch or that branch's upstream reaches it; a clone holding commits only it has, and a repo `--new` made with no commits, have none, reported as `pin` `none` with the verbs that give one. If the repo entry was already added to `rwv.toml` by hand, `rwv member add` converges the on-disk clone, permissions, and integration files to match, and gives the member the pin it lacks in a commit that carries the entry. The add refuses before it changes anything when the project directory is not a repository. Uncommitted changes to other tracked files of the project repo, marked to commit or not, stay out of the commit and as they are, named in one line.
+Clone a repo (if not present), register it in the target project's `rwv.toml`, settle write permissions for the role, regenerate integration-managed workspace files, and run integration install hooks. It then commits the entry, the regenerated files and `rwv.lock` in one commit, with the member's **first pin** in the lock: the commit it cloned. With `--adopt`, the pin is the clone's HEAD where HEAD sits on the declared branch (a commit only the clone has included) or that branch's upstream reaches it; a clone on a detached `HEAD` that no branch reaches, and a repo `--new` made with no commits, have none, reported as `pin` `none` with the verbs that give one. If the repo entry was already added to `rwv.toml` by hand, `rwv member add` converges the on-disk clone, permissions, and integration files to match, and gives the member the pin it lacks in a commit that carries the entry. The add refuses before it changes anything when the project directory is not a repository. Uncommitted changes to other tracked files of the project repo, marked to commit or not, stay out of the commit and as they are, named in one line.
 
 The positional argument has one spelling per meaning:
 
@@ -962,7 +962,7 @@ nothing prints none of these lines, and none of them changes the exit code.
 | `update`, its project already active, when it cloned a missing member or realigned one to its pin | ``[skipped] core: the install hooks did not run (project `<project>` is the one presented here, and aligning its members runs none); `rwv materialize` runs them`` (with `--project` naming a project the root does not present, the `rwv activate <project>` form above) |
 | An install hook whose tool is not on `PATH`, on every verb that runs hooks | ``[warning] <integration>: <tool> is not on PATH, so this integration's install hook did not run; install <tool>, then run `rwv materialize` `` |
 
-Under `--json` in serial mode (`-j 1`), the `rwv clone`, `rwv update` and
+Under `--json`, at every `-j`, the `rwv clone`, `rwv update` and
 `rwv update --remote` envelopes, and `rwv pull`'s, carry a `skipped` array, present and empty when nothing was
 skipped. Each record has `effect` (`install-hooks`, `integration-files`,
 `weave-root-links` or `activation`), `reason` (`no-materialize`,

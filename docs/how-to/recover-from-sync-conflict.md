@@ -105,4 +105,3 @@ For inspecting the in-flight op record, handling `foreign-tip` refusals during `
 - [Resume or abort a mid-op sync](./resume-or-abort-mid-op-sync.md) — inspecting mid-op state, `--continue` rules, and `rwv abort` recovery
 - [Bring workweave work home](./bring-workweave-work-home.md) — landing workweave changes with `rwv land`
 - [Sync semantics](../explanation/joints/sync-semantics.md) — phase ordering, lock exclusion, and savepoint protocol
-- [VCS as seam](../explanation/joints/vcs-as-seam.md) — how VCS conflict state is surfaced

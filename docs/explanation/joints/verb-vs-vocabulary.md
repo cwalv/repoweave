@@ -171,14 +171,7 @@ within rwv — VCS verbs (`clone`, `fetch`, `pull`, `push`) next to
 package-manager verbs (`update`, `lock`) is the *correct* shape, because the
 two groups do different kinds of work.
 
-The internal counterpart to this principle —
-[vcs-as-seam](./vcs-as-seam.md) — applies to *implementation*: anywhere
-the verb's code is about to use a VCS-specific name or mechanism, the
-abstraction lives in the Vcs trait.
-
-## Related joints
+## Related concepts
 
 - [verb-vs-composition](./verb-vs-composition.md) — whether a verb
   earns its keep at all.
-- [vcs-as-seam](./vcs-as-seam.md) — the inner-boundary counterpart;
-  what belongs in the Vcs trait vs. in rwv core.

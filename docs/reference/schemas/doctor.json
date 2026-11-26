@@ -176,6 +176,58 @@
         }
       }
     },
+    "CheckoutBusyKind": {
+      "description": "What holds a checkout another process is writing.",
+      "oneOf": [
+        {
+          "description": "A live rwv call on this host.",
+          "type": "string",
+          "enum": [
+            "rwv"
+          ]
+        },
+        {
+          "description": "An rwv call on a host this one cannot check.",
+          "type": "string",
+          "enum": [
+            "other-host"
+          ]
+        },
+        {
+          "description": "The VCS process a killed rwv call started, still running.",
+          "type": "string",
+          "enum": [
+            "left-running"
+          ]
+        },
+        {
+          "description": "The VCS's own in-use mark.",
+          "type": "string",
+          "enum": [
+            "vcs-mark"
+          ]
+        }
+      ]
+    },
+    "CheckoutInterruptedKind": {
+      "description": "Whose write a kill or a failed step cut short in a checkout.",
+      "oneOf": [
+        {
+          "description": "No operation's: the verb that makes writes of its kind there finishes it, and `--fix --abandon-interrupted` ends it.",
+          "type": "string",
+          "enum": [
+            "keyless"
+          ]
+        },
+        {
+          "description": "A step of an operation: only that operation's `--continue` or `rwv abort` finishes it.",
+          "type": "string",
+          "enum": [
+            "in-an-operation"
+          ]
+        }
+      ]
+    },
     "CloneTopologyKind": {
       "description": "Discriminator for `CheckViolation::CloneTopology` findings.\n\nThe four sub-kinds enumerate the ways the bottom tier of the stability stack (clone-topology.md) can break: a member repo's slot at `<weave>/<repo_path>` must be a \"canonical store\" (a full clone), and every workweave checkout `<workweave>/<repo_path>` must be a linked workspace whose VCS common store resolves to that canonical store. Each variant names a distinct way the on-disk shape diverges from that spec.",
       "oneOf": [
@@ -713,6 +765,27 @@
             "cherry-pick"
           ]
         }
+      ]
+    },
+    "Operation": {
+      "type": "string",
+      "enum": [
+        "bring-up",
+        "advance",
+        "rewritten",
+        "switch",
+        "detach",
+        "carry",
+        "set-aside",
+        "commit",
+        "replay",
+        "merge",
+        "copy",
+        "resume",
+        "restore",
+        "restore-backup",
+        "create-checkout",
+        "remove-checkout"
       ]
     },
     "OrphanedSavepointKind": {
@@ -2500,6 +2573,121 @@
             },
             "sub_kind": {
               "$ref": "#/definitions/InterruptedCheckoutWriteKind"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "absolute_path",
+            "kind",
+            "path",
+            "sub_kind"
+          ],
+          "properties": {
+            "absolute_path": {
+              "$ref": "#/definitions/WirePath"
+            },
+            "host": {
+              "description": "The holder's host, where this one cannot check it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "checkout-busy"
+              ]
+            },
+            "operation": {
+              "description": "What the holder runs, where rwv's marker names it.",
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/Operation"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "path": {
+              "type": "string"
+            },
+            "process": {
+              "description": "The process that holds it or still runs there.",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0.0
+            },
+            "sub_kind": {
+              "$ref": "#/definitions/CheckoutBusyKind"
+            },
+            "workweave": {
+              "description": "A workweave's identity: its project and its name there, as `<project>--<name>`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "absolute_path",
+            "kind",
+            "operation",
+            "path",
+            "sub_kind"
+          ],
+          "properties": {
+            "absolute_path": {
+              "$ref": "#/definitions/WirePath"
+            },
+            "failed": {
+              "description": "The VCS's own account of the step that failed, where one failed without a kill.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "checkout-interrupted"
+              ]
+            },
+            "op": {
+              "description": "The operation the write is a step of.",
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/OpOfWrite"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "operation": {
+              "$ref": "#/definitions/Operation"
+            },
+            "path": {
+              "type": "string"
+            },
+            "sub_kind": {
+              "$ref": "#/definitions/CheckoutInterruptedKind"
+            },
+            "workweave": {
+              "description": "A workweave's identity: its project and its name there, as `<project>--<name>`.",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           }
         },

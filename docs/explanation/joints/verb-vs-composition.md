@@ -8,7 +8,7 @@ rwv's design pressure pushes verbs in two directions at once: more
 verbs make common workflows shorter, but they also turn rwv into a
 least-common-denominator wrapper around git, where every cross-repo
 gesture is encoded twice (once in rwv and once in the shell people
-already know). This joint states the principle the team uses to decide,
+already know). This page states the principle that decides,
 and walks it through every verb that exists and a few candidate verbs
 that don't.
 
@@ -211,7 +211,7 @@ projects.
 
 Pass.
 
-## Walking candidate verbs
+## Candidate verbs
 
 ### `rwv publish`
 
@@ -297,9 +297,9 @@ not as a runner. `rwv each`, the plugin that answers "run this command across
 repos", is documented in
 [run a command across repos](../../how-to/run-a-command-across-repos.md).
 
-## Reference for proposers
+## The test
 
-When a new verb is proposed, this is the test:
+A verb earns its place by passing the gate:
 
 1. Does it encode **per-repo policy from role**?
 2. Does it encode **cross-repo dependency ordering**?
@@ -312,16 +312,10 @@ artifact is a how-to with a composition recipe.
 
 If the verb passes the gate, see
 [verb-vs-vocabulary](./verb-vs-vocabulary.md) for the naming half.
-The implementation side has its own discipline: see
-[vcs-as-seam](./vcs-as-seam.md) — anywhere the new verb's code is
-about to use a VCS-specific command, name, or file convention, the
-abstraction belongs in the Vcs trait.
 
-## Related joints
+## Related concepts
 
 - [verb-vs-vocabulary](./verb-vs-vocabulary.md) — naming side of the
   same gate.
-- [vcs-as-seam](./vcs-as-seam.md) — the inner-boundary counterpart;
-  this joint is the outer boundary.
 - [sync-semantics](./sync-semantics.md) — worked example of all three
   gate criteria firing simultaneously.

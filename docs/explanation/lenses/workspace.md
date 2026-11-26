@@ -1,4 +1,4 @@
-# The workspace lens
+# Multi-repo workspaces
 
 > A project is the machine-readable answer to "what do I need to work on X?"
 
@@ -47,7 +47,7 @@ The role is doing three jobs at once:
 
 1. **Cognitive load**, for humans. A `reference` repo means "I don't need to understand how to build or test this; I just need to read it." `owned` means "this is my work surface." You can stop wondering whether the third-party library next to your work is something you're expected to be familiar with.
 
-2. **Blast radius**, for agents. An LLM driving `rwv` sees the role and knows what it's *allowed* to mutate. A `reference` repo is read-only as far as the agent is concerned. A `dependency` is "can read, can't modify." `owned` is "go ahead." The role is a machine-readable safety boundary.
+2. **Blast radius**, for agents. An LLM driving `rwv` sees the role and knows what it's *allowed* to mutate. A `reference` repo is read-only as far as the agent is concerned. A `dependency` is writable but never pushed by default, so an agent treats it as read-only. `owned` is "go ahead." The role is a machine-readable safety boundary.
 
 3. **Build-graph membership.** `reference` repos are excluded from generated ecosystem workspace files (`go.work`, `package.json` workspaces, Cargo workspace members). They're visible to humans browsing the tree, but invisible to build tools — so a study copy of someone else's code doesn't accidentally become a build dependency.
 

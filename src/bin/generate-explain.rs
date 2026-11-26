@@ -554,7 +554,7 @@ fn verbs() -> Vec<Verb> {
         },
         Verb {
             name: "member",
-            summary: "add a repo to the active project, remove one, pin one at a commit, or change a member's role or submodule setting",
+            summary: "add a repo to the active project, remove one, pin one at a commit, or change a member's branch, url, role or submodule setting",
             schema: None,
         },
         Verb {

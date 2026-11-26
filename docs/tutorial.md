@@ -18,9 +18,10 @@ mkdir $SANDBOX/seed && cd $SANDBOX/seed && rwv init web-app
 rwv member set-url projects/web-app https://github.com/chatly/web-app.git
 for repo in protocol server web; do rwv member add https://github.com/chatly/$repo.git; done
 rwv push && cd $SANDBOX
+teammate() { (cd $SANDBOX/seed && git -C github/chatly/web commit -q --allow-empty -m "teammate: $1" && rwv lock --commit && rwv push); }
 ```
 
-The commands below run unchanged against it. The repositories hold no build files, so skip the build command in step 3.
+The commands below run unchanged against it. The repositories hold no build files, so skip the build command in step 3. Run `teammate one` before step 2 and `teammate two` before step 4: each stands in for the teammate's published change, so that `rwv pull` and `rwv sync` have something to take in.
 
 </details>
 
@@ -44,6 +45,7 @@ rwv clone github/chatly/web-app
 │   ├── rwv.toml                      # which repos, with what roles
 │   ├── rwv.lock                      # the commit pinned for each
 │   └── web-app.code-workspace        # the editor workspace, regenerated from rwv.toml
+├── web-app.code-workspace            # link to the project's editor workspace
 └── .rwv-active                       # "web-app"
 ```
 
@@ -166,6 +168,8 @@ A pin is where the lock says a member belongs; it is not a checkout. A member co
 | `rwv member pin <repo> <rev>` | Pin one member at a commit you choose, forward or backward |
 
 `rwv doctor` checks the weave for drift: orphaned or dangling files, a checkout that disagrees with its pin, a missing ecosystem tool, an operation left half-done. `rwv doctor --fix` repairs what a verb can repair, and every finding names its kind in [Doctor findings](./reference/doctor-findings.md).
+
+Run it from the weave root. Inside a workweave whose commits are not yet in a lock it reports them as `pin` `unpinned`, which `rwv land` settles.
 
 ```bash
 rwv doctor

@@ -172,10 +172,10 @@ Write a fresh file, then pin each member at the commit its checkout is at. A loc
 
 ```bash
 rwv lock
-rwv member pin <repo> HEAD    # once per member
+rwv member pin <repo> HEAD    # once per member; add --commit to the last one
 ```
 
-`rwv doctor` (or `rwv status`) will now report the workspace clean.
+`rwv member pin --commit` commits the rewritten `rwv.lock`; without it the file stays uncommitted, which `rwv push` and the next landing refuse. `rwv doctor` (or `rwv status`) then reports the workspace clean.
 
 ## Step 5 — a leftover `go.sum` link on a Go weave
 

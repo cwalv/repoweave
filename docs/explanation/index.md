@@ -12,10 +12,10 @@
 
 ### Layout & files
 
-- [Clone topology](./joints/clone-topology.md) — Tier-0 invariants: one canonical store per member repo, linked worktrees, and disjoint branches
+- [Clone topology](./joints/clone-topology.md) — the invariants beneath every other check: one canonical store per member repo, linked worktrees, and disjoint branches
 - [Weave root as presentation](./joints/weave-root.md) — why the weave root is a derived view of the active project rather than a git repository
 - [Symlinks as structure](./joints/symlinks-as-structure.md) — how weave-root symlinks surface ecosystem workspace files and shared directories
-- [File ownership](./joints/file-ownership.md) — Axis-1 (surfaced symlink) vs. Axis-2 (owned or hybrid content) and per-key ownership modes
+- [File ownership](./joints/file-ownership.md) — surfacing (how a file reaches the weave root) vs. content ownership (who authors the bytes) and per-key ownership modes
 - [Destructive operations](./destructive-operations.md) — why every state-discarding path requires a narrow, single-check override flag
 
 ### Workweaves & branches
@@ -39,5 +39,4 @@
 
 - [Verb vs composition](./joints/verb-vs-composition.md) — why `rwv` provides workspace verbs and leaves per-repo git porcelain to `git` and `gita`
 - [Verb vs vocabulary](./joints/verb-vs-vocabulary.md) — why each verb takes its name from git's vocabulary (`clone`, `fetch`, `pull`, `push`) or a package manager's (`update`, `lock`), chosen by what the verb does
-- [VCS as seam](./joints/vcs-as-seam.md) — the internal `Vcs` trait boundary that isolates git command mechanics from workspace logic
 - [Plugin boundary](./joints/plugin-boundary.md) — when a feature belongs in `rwv` core vs. an external `rwv-<name>` plugin executable

@@ -44,7 +44,7 @@ For the normative ownership contract (Axis 1 surfacing, Axis 2 content ownership
 
 ## Committed files and committability
 
-Ecosystem files live in the project directory (symlinked to the weave or workweave root). Committability depends on content ownership:
+Ecosystem files live in the project directory (symlinked to the weave or workweave root); no integration authors anything in a member checkout. Committability depends on content ownership:
 
 - **Fully rwv-owned** files (gita CSVs, ecosystem lockfiles) are rewritten in full: the gita
   CSVs by each authoring pass, the lockfiles by the ecosystem tool an install hook runs. They are

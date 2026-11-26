@@ -12279,8 +12279,8 @@ fn disabled_integration_issues(
                     "{} is disabled for project `{project}`, so nothing here is its \
                      to keep, but content it authored is still on disk: {described}{also}. \
                      Run `rwv materialize` to remove it. `rwv doctor --fix` will not — \
-                     removal is not a repair, and disabling an integration is one \
-                     character in rwv.toml",
+                     removal is not a repair, and a deletion must be asked for by \
+                     name",
                     found.integration
                 )
                 .into(),

@@ -12,8 +12,8 @@ of branches, remotes, ancestry and commits and computes every fact itself; a
 backend supplies the operations below and owns every spelling. `GitVcs`
 (`src/git.rs`, `src/git/`) is the one implementor. This page states what a
 second one must provide, so the trait's shape is a requirement and not an
-accident of git. The operator-facing contract is
-[`../explanation/joints/vcs-as-seam.md`](../explanation/joints/vcs-as-seam.md);
+accident of git. The principle and its worked examples are in
+[`./vcs-as-seam.md`](./vcs-as-seam.md);
 [`git-floor.md`](./git-floor.md) says which git release the git backend runs on.
 
 ## What core never does
@@ -86,4 +86,4 @@ One message site in core still writes `origin` as a literal (the doctor's
 `origin-url-mismatch` rendering, whose wire kind carries the word too), and a
 path turned into a `&str` by hand and given to a text slot is a review catch,
 not a compile error. The residue is stated in
-[`../explanation/joints/vcs-as-seam.md`](../explanation/joints/vcs-as-seam.md).
+[`./vcs-as-seam.md`](./vcs-as-seam.md).

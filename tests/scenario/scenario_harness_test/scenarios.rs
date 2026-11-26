@@ -13287,7 +13287,7 @@ pub fn land_reports_what_it_pins_beyond_the_target() -> Scenario {
             Step::rwv(&ww("w"), &["land", "--history", "linear", "--retire"])
                 .expect(Exit::Succeeds)
                 .claim(Claim::OutputContains(
-                    "local/remotes/lib: the branch it lands on holds 1 commit(s) beyond 'main''s \
+                    "local/remotes/lib: the branch it lands on holds 1 commit(s) beyond main's \
                      pin",
                 ))
                 .claim(Claim::OutputContains("forge-lib"))
@@ -13623,7 +13623,7 @@ pub fn landing_names_every_field() -> Scenario {
             .claim(Claim::OutputContains("history: unset → merge"))
             .claim(Claim::OutputContains("url: "))
             .claim(Claim::OutputContains("recurse-submodules: true → false"))
-            .claim(Claim::OutputContains("'main''s top-level history"))
+            .claim(Claim::OutputContains("main's top-level history"))
             .claim(Claim::LocalStateUnchanged(a())),
         Step::rwv(
             &ww("w"),

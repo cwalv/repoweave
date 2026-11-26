@@ -828,7 +828,7 @@ unborn branch, make an initial commit first.
 `<project>--<name>/<segment>`, which an earlier release minted.
 
 **Why.** The VCS cannot hold both a branch and branches below its name, and
-this release no longer migrates the old shape.
+this release does not read the old shape.
 
 **Exits.** Step through the bridge version the message names: install it, run
 `rwv doctor --fix --all` until `rwv doctor --all` reports clean, then upgrade
@@ -929,7 +929,7 @@ disagreement rather than resolving it.
 **Condition.** An `rwv member add --new` creation address's registry declares a
 required parameter the supplied map has no entry for.
 
-**Why.** `plan_creation` cannot mint a URL or an upstream from an incomplete
+**Why.** rwv cannot mint a URL or an upstream from an incomplete
 parameter set, and guessing a value would place or create something the
 operator did not ask for.
 

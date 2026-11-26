@@ -346,7 +346,7 @@ practice; that is the trigger, not a specific verb.
 
 ## Related
 
-- [`docs/explanation/joints/vcs-as-seam.md`](../explanation/joints/vcs-as-seam.md)
+- [`docs/internals/vcs-as-seam.md`](./vcs-as-seam.md)
   — the `Vcs` trait's own boundary (rwv core vs. backend-specific mechanism).
   The registry/placement split above is an adjacent boundary, not the same
   one: registry owns identity, placement, and the creation parameter

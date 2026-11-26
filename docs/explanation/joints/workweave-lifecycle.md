@@ -1,7 +1,7 @@
 # Workweave lifecycle
 
 A workweave has four stages: creation, working state, landing, and
-deletion. The daily bring-work-home flow touches all four. This joint
+deletion. The daily bring-work-home flow touches all four. This page
 covers what each stage means, what the tool enforces, and what the
 operator must ensure.
 
@@ -279,7 +279,7 @@ The tool enforces every transition that involves rwv-owned state or
 commit reachability. The working state in the middle is plain git — the
 workweave is a git worktree, and commits are ordinary git commits.
 
-## Related joints
+## Related concepts
 
 - [workweave-hierarchy](./workweave-hierarchy.md) — the tree model, parent
   tracking, one-hop semantics, and ephemeral branch naming.

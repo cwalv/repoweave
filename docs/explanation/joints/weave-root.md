@@ -3,7 +3,7 @@
 The weave root is the one directory rwv arranges that is not a repository and
 belongs to no repository. Everything in it is a member repo's checkout, a
 symlink into the presented project's repo, a file rwv derives from committed
-intent, or rwv's own pointer state. This joint states why that is a design
+intent, or rwv's own pointer state. This page states why that is a design
 commitment rather than an accident — why the root is not a repo, and why files
 reach it through links instead of living there — and the jurisdiction rule
 that both answers imply. Two questions, one rule.
@@ -169,9 +169,9 @@ Three consequences:
   exactly what protects it, because every guarantee rwv makes at the root is
   keyed to declared names.
 
-## Related joints
+## Related concepts
 
-- [file-ownership](./file-ownership.md) — the two axes this joint's rule
+- [file-ownership](./file-ownership.md) — the two axes this page's rule
   presumes: surfacing as the delivery layer, content ownership behind it.
 - [symlinks-as-structure](./symlinks-as-structure.md) — why the link itself
   is the structural fact, and why copies, hardlinks, and warn-and-continue

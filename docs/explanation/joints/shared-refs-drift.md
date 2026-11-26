@@ -5,7 +5,7 @@ worktree`). Worktrees sharing a single repo's object store and branch refs
 is what makes them cheap: no re-clone, no re-fetch, branch creation is just
 a ref write. It also means a branch ref checked out in one workspace can be
 moved from outside it, leaving that workspace's record of what it holds
-(for git, its index) and its working tree describing the old commit. This joint defines the two flavors of that drift, the
+(for git, its index) and its working tree describing the old commit. This page defines the two flavors of that drift, the
 safe-to-fix classification rwv applies to them, and the invariant that
 makes refreshing it safe.
 
@@ -30,7 +30,7 @@ checked out. Plumbing does not refuse — `git update-ref` moves it — and
 neither does a branch two worktrees share after a forced attach
 (`git worktree add -f`, `git checkout --ignore-other-worktrees`), where a
 commit in one moves the ref under the other. rwv takes none of these paths.
-What else produces this drift has not been traced, so this joint names no
+What else produces this drift has not been traced, so this page names no
 cause; it defines what rwv detects and repairs, whatever moved the ref.
 
 Picture a workspace whose checked-out branch `main` is moved underneath
@@ -467,14 +467,14 @@ commit is intact, and only a workspace's record of what it holds and its files l
   cannot prevent external VCS commands from moving a branch ref checked
   out in a workspace (for git, plumbing such as `git update-ref`).
 - rwv does not rewrite the VCS's worktree model. When a ref moves underneath
-  a checkout, this joint governs how `rwv` classifies and remediates the
+  a checkout, this page governs how `rwv` classifies and remediates the
   resulting drift.
 - rwv does not silently discard live content. Ever. Live work
   classifies as live; the operator decides.
 - rwv does not decide a path both the move and an edit changed. It is
   left as it stands, with the edits.
 
-## Related joints
+## Related concepts
 
 - [sync-semantics](./sync-semantics.md) and [landing](./landing.md) — both
   read drift in the checkouts they move with the same classifier as

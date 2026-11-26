@@ -11,7 +11,7 @@ member repo on disk is the *right physical artifact* — one canonical
 store per repo, with every workweave checkout linked into it. If that
 assumption fails, the higher tiers are operating on incoherent input.
 
-This joint defines that bottom tier — the **clone topology** — and
+This page defines that bottom tier — the **clone topology** — and
 states the invariants that make the rest of the stack sound. It is the
 normative spec the `rwv doctor` topology checks enforce.
 
@@ -23,7 +23,7 @@ Three tiers, bottom-up:
 |---|---|---|
 | **2 — Revisions** | Each member repo on disk is at the SHA recorded in `rwv.lock`. | [lock-as-derived](./lock-as-derived.md) |
 | **1 — Refs** | No silent drift between a workspace's checked-out branch and its index and working tree. | [shared-refs-drift](./shared-refs-drift.md) |
-| **0 — Artifacts** | Every member repo is one canonical store with worktree-linked checkouts. | this joint |
+| **0 — Artifacts** | Every member repo is one canonical store with worktree-linked checkouts. | this page |
 
 Tier 2 cannot be true unless tier 0 is true: "the SHA in `rwv.lock`" is
 only meaningful as a name for an object in *the* object DAG of that repo.
@@ -36,7 +36,7 @@ object store, so the answer depends on *which* object store the comparison
 runs against.
 
 The higher-tier checks operate in the revision/content layer, so none of
-them can notice when the underlying artifact is wrong. This joint defines
+them can notice when the underlying artifact is wrong. This page defines
 what "right" means, and that is the spec `rwv doctor`'s topology check
 enforces.
 
@@ -53,7 +53,7 @@ Each member repo named in any project's `rwv.toml` has exactly one
 the repo. Nothing under `<parent>/.workweaves/` is a standalone clone of
 any member repo.
 
-`repo_path` here is a given, not a choice this joint makes. `rwv member add <url>`
+`repo_path` here is a given, not a choice this page makes. `rwv member add <url>`
 derives it from the clone source's identity — the registry set on
 [formats](../../reference/formats.md) maps a URL's host, or a matched
 registry's own name, to the first path segment — and records it as the
@@ -120,9 +120,9 @@ Every check above tier 0 depends on these three invariants:
 
 - **Merged-check soundness (delete / retire).** `rwv land --retire`
   refuses to delete a workweave whose unique commits aren't reachable
-  from the parent — an `is_ancestor` query against the parent's tip.
+  from the parent — an ancestry query against the parent's tip.
   The query is sound only when both refs live in the same object DAG.
-  Without I1+I2, `is_ancestor` can return `false` for two refs that
+  Without I1+I2, the query can return `false` for two refs that
   *would* be ancestor-related if their objects were in the same DAG —
   the answer reflects the topology, not the history. A merged-check
   green-lights deletion of work the operator wanted; a red flag refuses
@@ -148,29 +148,10 @@ The pattern in all three is the same: every higher-tier check is sound
 member repo turn every higher-tier check into a coin toss whose outcome
 depends on which DAG the check happened to consult.
 
-## Case study: a canonical store held inside a workweave
-
-A real workspace exposed exactly this failure mode. A repo's canonical store
-lived inside a workweave; the slot at `<weave>/<repo_path>` held a
-disconnected clone — same URL, separate object DAG; and 20+ worktrees
-across the weave tree had been linked into the workweave-held store.
-`rwv doctor` reported clean, because every check it had operated above
-tier 0. The merged-check vouched for retirements that crossed DAGs; the
-sync convergence path silently transferred objects on every push,
-masking divergence; drift classification ran against whichever store
-the verb reached first.
-
-The corruption was invisible *and* progressive: each subsequent verb
-deepened the inconsistency, because no check had a vocabulary for
-"the artifact is wrong." This joint provides that vocabulary, and the
-topology check in `rwv doctor` enforces the invariants above directly —
-its violation kinds key off the three I1–I3 categories.
-
 ## Git mapping
 
 Each invariant maps to a specific git mechanism. The mapping is git's
-worked example of the general spec; future Vcs impls
-([vcs-as-seam](./vcs-as-seam.md)) will provide their own mappings.
+worked example of the general spec; another VCS provides its own mapping.
 
 | Spec | Git mechanism |
 |---|---|
@@ -187,7 +168,7 @@ directory:
   `<weave>/<repo_path>/.git` — the *same* path as the canonical store's.
   Both workspaces share one object DAG.
 - **Disconnected clone (violation of I1).** `git-common-dir` resolves to
-  some other path — typically `<parent>/.workweaves/<workweave>/<repo_path>/.git`.
+  some other path — typically `<parent-of-primary>/.workweaves/<project>--<workweave>/<repo_path>/.git`.
   The workspace at `<weave>/<repo_path>` and the canonical store referenced
   by the workweave point at different directories. Two object DAGs exist.
 
@@ -228,10 +209,9 @@ The invariants are about clone topology, not about repo-internal state:
 
 The topology check that enforces I1–I3 is wired into
 `rwv doctor`; see the doctor reference for the violation `kind` and the
-`--fix` semantics (where remediation is possible). The case study
-above is the regression scenario the check is gated on.
+`--fix` semantics (where remediation is possible).
 
-## Related joints
+## Related concepts
 
 - [lock-as-derived](./lock-as-derived.md) — the revisions tier; a SHA the
   lock pins names one commit only while the tier-0 invariants hold.
@@ -241,6 +221,3 @@ above is the regression scenario the check is gated on.
   depends on a single object DAG to be sound.
 - [sync-semantics](./sync-semantics.md) — push/replay primitives that
   assume one DAG per repo.
-- [vcs-as-seam](./vcs-as-seam.md) — the spec here is VCS-neutral; the
-  git mapping above is one impl. New Vcs impls own their own
-  canonical-store / linked-workspace / branch-ownership mappings.

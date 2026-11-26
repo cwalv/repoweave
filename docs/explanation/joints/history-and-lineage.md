@@ -168,7 +168,7 @@ pins print `pin` `unmerged`; the two sides declaring the member differently keep
 pin of the side whose declared branch the merge keeps, listing the commits the other
 side's pin added that the kept branch lacks. The lock merge driver applies the same
 rule in merges rwv does not make, reading both sides' `rwv.toml` at the commits
-being merged; [vcs-as-seam](./vcs-as-seam.md) covers the mechanism.
+being merged.
 
 ## Related
 

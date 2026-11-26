@@ -5,7 +5,7 @@ on disk: by `rwv lock`, which records where each checkout is, and by the
 verbs that name a commit, `rwv member add` for the commit it cloned,
 `rwv member pin` for the commit you choose and `rwv update --remote` for
 the upstream tip. That single property has outsized consequences for the
-rest of the design, and this joint pulls them together.
+rest of the design, and this page pulls them together.
 
 ## What "derived" means here
 
@@ -82,8 +82,7 @@ before it, reported `re-pinned`. [Sync semantics](./sync-semantics.md) and [land
 A merge rwv does not make — a `git merge` or `git pull` run by hand — merges
 the lock through the lock merge driver, which `rwv init` and `rwv clone` set
 up: pins merge three-way, and a merge whose pins it cannot settle is left
-conflicted with both locks marked, so no side is taken silently. The VCS
-layer owns the mechanism; [vcs-as-seam](./vcs-as-seam.md) documents it.
+conflicted with both locks marked, so no side is taken silently.
 
 ## Implications for everyday workflow
 
@@ -121,7 +120,7 @@ A hand edit does not compound: the next `rwv lock` reads it as the
 previous pin and moves it forward to where the checkout is, or refuses to
 move it backward.
 
-## Related joints
+## Related concepts
 
 - [sync-semantics](./sync-semantics.md) — the phase model that depends
   on "lock is never a merge input."

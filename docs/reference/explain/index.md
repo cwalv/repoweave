@@ -29,7 +29,7 @@ rwv explain <verb> --schema
 - **backup** — list, drop or prune the backups kept before a step that would leave a commit or an edit unpreserved (`--json` available)
 - **branch** — create a weave branch, record how a weave branch is used, list the weave branches with their records, rename one, or delete one (`--json` available)
 - **switch** — put the project repo on a weave branch and align the members to it, or detach the workspace at a revision
-- **member** — add a repo to the active project, remove one, pin one at a commit, or change a member's role or submodule setting
+- **member** — add a repo to the active project, remove one, pin one at a commit, or change a member's branch, url, role or submodule setting
 - **integration** — turn an integration on or off, or set one key of its table in the project's rwv.toml
 - **lock** — record where each member's checkout is as its pin, moving a pin forward only (pure local; no network)
 - **activate** — set the active project, create symlinks, run integration install hooks

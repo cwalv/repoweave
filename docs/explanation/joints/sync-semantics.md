@@ -88,7 +88,7 @@ reports a `prune-refused` member record, and exits 1. The envelope's
 `complete` field is true when the op ran its last phase and cleared its
 op record, false when a phase parked it.
 
-## Related joints
+## Related concepts
 
 - [landing](./landing.md): the other direction, into the target.
 - [history and lineage](./history-and-lineage.md): the history setting and the lineage rule.
@@ -97,4 +97,3 @@ op record, false when a phase parked it.
 - [workweave-hierarchy](./workweave-hierarchy.md): the tree of workweaves.
 - [workweave-lifecycle](./workweave-lifecycle.md): create, work, land, delete.
 - [shared-refs-drift](./shared-refs-drift.md): drift in checkouts a sync or landing moves.
-- [vcs-as-seam](./vcs-as-seam.md): the lock merge driver, conflict hint text and the conflict-bail surface are `Vcs`-trait responsibilities.

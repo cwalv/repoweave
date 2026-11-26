@@ -294,7 +294,7 @@ pub fn resolve_resumed(
                     .of(&label)
                     .project_repo()
                     .subject(format!(
-                        "'{target}' was {} when '{feature}''s record was written; it is {} now",
+                        "'{target}' was {} when {feature}'s record was written; it is {} now",
                         recorded_as.token(),
                         now.token()
                     ))
@@ -604,11 +604,11 @@ fn judge_unrelated_target(
         .join(", ");
     let why = if published.is_empty() {
         format!(
-            "'{feature}''s record was published on {remotes}, where '{target}' is not published"
+            "{feature}'s record was published on {remotes}, where '{target}' is not published"
         )
     } else {
         format!(
-            "'{feature}''s record was published on {remotes}; the local '{target}' neither takes in \
+            "{feature}'s record was published on {remotes}; the local '{target}' neither takes in \
              from there nor publishes there, so it is another branch of that name"
         )
     };
@@ -1383,7 +1383,7 @@ fn inapplicable(named: &[RepoOperand], changes: &[Changed], target: &str) -> Opt
         crate::refusal::refusal(
             RefusalKind::InapplicableFlag,
             format!(
-                "`--allow-member-change {}` names no change this landing makes to '{target}''s \
+                "`--allow-member-change {}` names no change this landing makes to {target}'s \
                  entries",
                 unmatched.join("`, `--allow-member-change ")
             ),
@@ -1654,8 +1654,8 @@ fn judge_change(
     vcs: &dyn Vcs,
 ) -> Judged {
     let (repo, subject) = match &change.repo {
-        RepoOperand::Project(_) => (label.to_owned(), format!("'{target}''s top-level history")),
-        RepoOperand::Member(path) => (path.to_string(), format!("'{target}''s entry")),
+        RepoOperand::Project(_) => (label.to_owned(), format!("{target}'s top-level history")),
+        RepoOperand::Member(path) => (path.to_string(), format!("{target}'s entry")),
     };
     let mut lines = change.lines();
     let judging = State::TargetMemberChanges
@@ -2522,7 +2522,7 @@ fn judge_receiving_checkout(
                 .member()
                 .checkout(&there)
                 .subject(format!(
-                    "not on '{receiving}', which this lands into, in '{}''s workspace",
+                    "not on '{receiving}', which this lands into, in {}'s workspace",
                     landing.target
                 ))
                 .elsewhere(target_workspace)

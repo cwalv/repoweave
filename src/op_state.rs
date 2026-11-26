@@ -1846,8 +1846,8 @@ fn refuse_other_schema(path: &StatePath, json: &str) -> anyhow::Result<()> {
     Err(unreadable_record(
         path,
         &format!(
-            "{writer} wrote it, in {schema}, and this release reads schema {OP_RECORD_SCHEMA} \
-             alone, so neither `--continue` nor `rwv abort` acts on it. The rwv that wrote it \
+            "{writer} wrote it, in {schema}, and this release cannot read that, \
+             so neither `--continue` nor `rwv abort` acts on it. The rwv that wrote it \
              resumes or aborts it"
         ),
     ))

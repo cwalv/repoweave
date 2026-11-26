@@ -70,7 +70,7 @@ without one refuses and names the same verb.
 Disabling an integration withdraws the justification for its content, not the
 content. `rwv doctor` reports every artifact still on disk under
 `disabled-integration-artifact`, names this verb, and has no `--fix` arm for it
-— a one-character edit to `rwv.toml` must not put deletion one flag away. This
+— turning an integration off must not put deletion one flag away. This
 verb is that deletion, said in as many words:
 
 - a **marked region** in a file you co-own is stripped out; everything else in

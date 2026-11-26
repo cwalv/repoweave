@@ -1084,7 +1084,7 @@ fn emit_landing_report(handler: &dyn OutputHandler, report: &op_state::LandingRe
                     let (was, now) = (shown(&pin.was), shown(&pin.now));
                     if pin.backward {
                         outln!(
-                            "  {}: re-pinned {was} -> {now} (backward, taken in from '{branch}''s \
+                            "  {}: re-pinned {was} -> {now} (backward, taken in from {branch}'s \
                              upstream)",
                             pin.repo
                         );
@@ -1099,7 +1099,7 @@ fn emit_landing_report(handler: &dyn OutputHandler, report: &op_state::LandingRe
                         crate::pull::EntryChange::Changed => entry.fields.join(", "),
                     };
                     outln!(
-                        "  member-changed {}: {what} (taken in from '{branch}''s upstream)",
+                        "  member-changed {}: {what} (taken in from {branch}'s upstream)",
                         entry.repo
                     );
                 }
@@ -1141,7 +1141,7 @@ fn emit_landing_report(handler: &dyn OutputHandler, report: &op_state::LandingRe
                 commits,
             } => {
                 eprintln!(
-                    "rwv land: {repo}: the branch it lands on holds {} commit(s) beyond '{target}''s \
+                    "rwv land: {repo}: the branch it lands on holds {} commit(s) beyond {target}'s \
                      pin, which the landing pins into '{target}': {}",
                     commits.len(),
                     commits
@@ -5471,7 +5471,7 @@ fn rejudge_entries(
             crate::refuse!(
                 RefusalKind::InapplicableFlag,
                 "`--allow-member-change {named}` names no change this landing makes to \
-                 '{target}''s entries: {why}"
+                 {target}'s entries: {why}"
             );
         }
         return Ok(());

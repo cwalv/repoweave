@@ -38,9 +38,8 @@ branch on the remote, and listed:
   longer has.
 
 `clone` writes no lock entry for either. `rwv explain pin` serves the page for
-the state, with the choices to settle it. This is the check a CI job runs
-where it once passed `--frozen`: a clone that exits `0` placed every member at
-its pin.
+the state, with the choices to settle it. A CI job checks a reproduction by the exit status: a clone that exits `0`
+placed every member at its pin.
 
 ## Invocation
 

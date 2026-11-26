@@ -63,7 +63,7 @@ const ALLOWLIST: &[Allowed] = &[Allowed {
          echoes the kind, so respelling it alone would leave the finding \
          reading as a different thing from the kind it reports under. The \
          decision and what it was weighed against are in \
-         docs/explanation/joints/vcs-as-seam.md.",
+         docs/internals/vcs-as-seam.md.",
 }];
 
 /// Whether `text` writes the remote's name as a standalone word.

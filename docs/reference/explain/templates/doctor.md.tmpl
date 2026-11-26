@@ -17,7 +17,9 @@ follow-up actions.
 ```
 rwv doctor [--all] [--locked] [--json] [--fix] [--abandon-lost-pins]
            [--merge-edited-drift | --set-aside-edited-drift]
-           [--abandon-interrupted] [--kind <kind>]...
+           [--abandon-interrupted] [--release-unreadable-claims]
+           [--release-unreadable-claims-on <target>] [--release-unreachable-claims]
+           [--forget-gone-workspace <dir>] [--kind <kind>]...
 ```
 
 - `--all` runs checks across every project under `projects/` and enables
@@ -54,6 +56,13 @@ rwv doctor [--all] [--locked] [--json] [--fix] [--abandon-lost-pins]
 - `--abandon-lost-pins` (refused without `--fix`) widens `--fix` by exactly one arm: a workweave
   checkout whose pinned revision is in no clone is relinked onto the canonical
   clone's HEAD, and the pin is given up. Named for what it destroys.
+- `--release-unreadable-claims`, `--release-unreadable-claims-on <TARGET>`,
+  `--release-unreachable-claims` and `--forget-gone-workspace <dir>` (each
+  refused without `--fix`) release a claim or hold that `--fix` otherwise only
+  reports: a landing claim or takeover guard whose record this release cannot
+  read, a claim whose holder is on a host this one cannot reach, and what a
+  workspace gone for good still holds. Each names what the claim's holder
+  loses if it still runs; the finding that needs one prints the flag.
 - `--abandon-interrupted` (refused without `--fix`) ends each write of rwv's
   own that a kill or a failed step cut short in a checkout of this workspace
   and that can no longer be finished, because the checkout or its branch

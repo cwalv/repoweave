@@ -189,6 +189,8 @@ fixture reaches one the way a verb does.
 | `all_project_paths()` | All project paths. Computed once, shared across integrations |
 | `workweave()` | The project's `[workweave]` config, if any. Present so an integration can detect a name claimed by two sections at once |
 
+An integration authors nothing in a member checkout: no managed file, region, link or exclude entry, whatever the ecosystem would find idiomatic. Everything it owns lives under `output_dir()` and is surfaced at the weave or workweave root. A tool its install hook runs may write inside a member; that is the tool's behavior, and the hook does not author it.
+
 ## Helper methods
 
 - **`ctx.active_repos()`** — filters out `reference` repos, which are read-only

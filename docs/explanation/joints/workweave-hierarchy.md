@@ -7,7 +7,7 @@ Workweaves are how repoweave gives operators (and agents) parallel,
 isolated cross-repo work without disturbing the primary weave.
 
 Workweaves are not flat. A workweave can be created from inside another
-workweave; the result is a tree. This joint explains the tree model, how
+workweave; the result is a tree. This page explains the tree model, how
 flow direction works, and what the tool tracks versus what the operator
 must.
 
@@ -224,7 +224,7 @@ into, and the create refuses. Re-running `rwv workweave create` on a workweave
 that exists records its branch when a half-finished create left it without
 one.
 
-## Related joints
+## Related concepts
 
 - [workweave-lifecycle](./workweave-lifecycle.md) — what happens at each
   stage of a workweave's existence: creation flags, working state, the

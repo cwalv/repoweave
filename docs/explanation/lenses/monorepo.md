@@ -1,4 +1,4 @@
-# The monorepo lens
+# Monorepo speed without migration
 
 > Monorepo ergonomics, polyrepo sovereignty.
 

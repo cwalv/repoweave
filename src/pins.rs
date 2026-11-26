@@ -256,7 +256,7 @@ pub(crate) fn judge_unpinned_branch(
         .bind("<ww>", target.replace('/', "-"))
         .subject(format!(
             "'{branch}', checked out nowhere and moved by this landing, is at {}, {} beyond \
-             '{target}''s pin {}",
+             {target}'s pin {}",
             tip.id().short(),
             commits_text(beyond.count),
             pin.id().short()

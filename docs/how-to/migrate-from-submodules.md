@@ -50,7 +50,7 @@ rwv member add https://github.com/vendor/codec.git --role dependency
 
 If the old superproject itself also contains application code (not just submodule gitlinks), add the superproject repository as an `owned` member too, then remove its submodule gitlinks in Step 6.
 
-### 4. Enable ecosystem integrations and pin `rwv.lock`
+### 4. Enable ecosystem integrations
 
 If the old superproject held a top-level `Cargo.toml`, `package.json`, `pnpm-workspace.yaml`, `go.work`, or `pyproject.toml`, enable the corresponding integration in `projects/web-app/rwv.toml`, generate the workspace files, and commit them:
 
@@ -60,7 +60,7 @@ rwv materialize
 rwv lock --commit
 ```
 
-`rwv integration set-enabled` commits the key together with the workspace files it authors, and `rwv lock --commit` commits `rwv.lock`.
+`rwv integration set-enabled` commits the key together with the workspace files it authors, and each `rwv member add` of step 3 committed the member's pin, so `rwv lock --commit` prints `Lock unchanged, nothing to commit.` here and does work only after a member has moved.
 
 To start from the exact commits the superproject's gitlinks pinned rather than from branch tips, pin each member at its gitlink commit: `rwv member pin github/chatly/server <gitlink-sha> --commit`. The commit must be one the member's declared branch or its upstream reaches, or the verb refuses (`pin` `not on declared branch`). Your checkout stays on its branch at the tip, and a teammate's `rwv clone` puts the member at the pin. While the branch tip is past the pin, `rwv status` reports the member as `pin` `ahead`; when ready, `rwv lock --commit` records the tip.
 

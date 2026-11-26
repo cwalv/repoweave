@@ -230,7 +230,7 @@ pub enum RefusalKind {
     /// The object `--fix` re-observed before acting is gone or moved.
     RepairTargetChanged,
     /// A branch carries the shape an earlier release minted for a workweave's
-    /// branches, which this release no longer migrates.
+    /// branches, which this release does not read.
     PreFlatBranchShape,
     /// The installed VCS tool is older than its backend's minimum release, or
     /// names no release.

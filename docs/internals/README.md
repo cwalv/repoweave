@@ -84,6 +84,9 @@ backstop unnecessary.
 - [store-removal](./store-removal.md) — the judgment in front of every removal
   of a checkout that removes an object store: fetch first, refuse what no remote
   has, `--discard-unpublished`.
+- [destructive-operations](./destructive-operations.md) — how the destructive-call audit enforces the policy, and the checklist for adding a call site.
+- [vcs-as-seam](./vcs-as-seam.md) — the principle that VCS-specific knowledge lives behind the `Vcs` trait, with four worked
+  examples and the residue the gates do not catch.
 - [vcs-backend-contract](./vcs-backend-contract.md) — what the `Vcs` seam
   requires of a backend, by capability, and what core never does.
 - [casefold-filesystem](./casefold-filesystem.md) — building a loopback ext4

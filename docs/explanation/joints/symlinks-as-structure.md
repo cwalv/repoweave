@@ -6,7 +6,7 @@ space-saving convenience. In each, the link *is* the fact some other part of
 rwv later reads off the disk, and a link that failed to appear is not a
 degraded workspace — it is a workspace that lies about what it contains.
 
-That is the seam this joint describes: the on-disk shape carries meaning, so
+That is the seam this page describes: the on-disk shape carries meaning, so
 what may be written at those paths is not a free implementation choice. It
 constrains every platform rwv runs on, and it is the reason the Windows
 question has one answer rather than a menu.
@@ -84,29 +84,23 @@ Windows gets full symlink parity: `rwv` creates real symbolic links there, with
 no fallback mechanism of any kind. One mechanism, one set of semantics, one
 behavior to test.
 
-The cost is a precondition. `CreateSymbolicLinkW` succeeds for a process
-holding `SeCreateSymbolicLink` (an elevated process, in practice), or on a
+The cost is a precondition. Creating a symbolic link succeeds for a process
+holding the symbolic-link privilege (an elevated process, in practice), or on a
 machine with **Developer Mode** enabled. Developer Mode is not a privilege rwv
 can request or scope to itself: it is a machine-wide policy an administrator
 sets once. So the precondition is stated to the operator when it is not met,
 and it is stated as the two things a person can actually do — enable Developer
 Mode, or run elevated.
 
-Nothing Windows-specific is needed on the happy path. Rust's
-`std::os::windows::fs::symlink_file` and `symlink_dir` both add
-`SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE` to the flags they pass, which is
-the opt-in that makes Developer Mode apply, and they retry without it on the
-older Windows versions that reject the flag.
-
 ### The kind decision
 
-This is the part a Unix reader cannot see. `std::os::unix::fs::symlink` takes a
-target and a link path and nothing else. Windows has two calls, and a link
-created with the wrong one is broken: a `symlink_file` link whose target is a
+This is the part a Unix reader cannot see. A Unix symlink takes a target and a
+link path and nothing else. Windows has a file link and a directory link, and a
+link created with the wrong kind is broken: a file link whose target is a
 directory does not resolve as a directory.
 
 So **every place rwv creates a symlink is a place where a directory-vs-file
-decision is being made**, whether or not the code that makes it is visible. The
+decision is being made**, whether or not the decision is visible. The
 rule: every site classifies the source path on disk. A directory yields a
 directory link, and anything else — including a path that does not exist yet —
 yields a file link.
@@ -121,39 +115,7 @@ the rule genuinely cannot cover is a target that changes kind after the link
 was made; that is a broken link on Windows and a working one on Unix, and no
 creation-time rule reaches it.
 
-The decision is made in platform-independent code and handed to the platform
-call, rather than inside the `#[cfg(windows)]` arm. On Unix the kind is carried
-and discarded — which is the point, because it makes the decision visible to
-every reader and reachable by a test on the platform CI actually runs.
-
-## Recorded, not built: how this would degrade
-
-If a Windows operator ever appears who cannot enable Developer Mode and will
-not run elevated, the shape of the answer is already known, and it is written
-down here so that work starts from this analysis rather than from scratch. It
-is **not implemented**, and nothing in the tree is arranged in anticipation of
-it.
-
-- **Directory links become junctions.** A junction is a reparse point, and its
-  tag `IO_REPARSE_TAG_MOUNT_POINT` carries the name-surrogate bit that Rust's
-  `FileType::is_symlink` tests. So a junction reports as a symlink through
-  `Path::is_symlink`, and every check that reads a link off the disk sees one
-  with no change. Junctions need no privilege and no Developer Mode. They are
-  absolute-only and local-volume-only.
-- **File links become attested copies.** A copy that is registered in the
-  owned-file digest ledger is not the structurally-invisible copy this joint
-  closes: drift between the copy and its source becomes a `doctor` staleness
-  finding, and `rwv materialize` re-derives it. The write-through direction is
-  still lost, which is a real behavior change and would have to be stated to
-  the operator, not papered over.
-
-The revisit trigger is structural, not a date: **a real Windows adopter for
-whom the precondition cannot be met.** Windows CI does not trigger it — GitHub's
-Windows runner images enable Developer Mode at image build time and run the job
-as an administrator with UAC disabled, so both sufficient conditions hold there
-and the full-parity path is what CI exercises.
-
-## Related joints
+## Related concepts
 
 - [weave-root](./weave-root.md) — why the weave root is a presentation view rather than a repository.
 - [file-ownership](./file-ownership.md) — Axis 1 (surfacing) and Axis 2 (content ownership) behind surfaced links.
