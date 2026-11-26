@@ -11,8 +11,10 @@
 
 use std::collections::BTreeSet;
 
-use crate::content::{content, ids_idx, ids_of, initial_edits, merge, Commit, Idx, C, P};
-use crate::explore::{Model, Violation};
+use crate::content::{
+    content, ids_idx, ids_of, initial_edits, merge, rename, rename_idx, Commit, Idx, C, P,
+};
+use crate::explore::{Budget, Model, Renaming, Violation};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Version {
@@ -663,6 +665,53 @@ impl RestoreModel {
 
 impl Model for RestoreModel {
     type State = S;
+
+    fn budget(&self, s: &S) -> Budget {
+        [
+            self.cfg.kills.saturating_sub(s.kills),
+            s.edits_left,
+            s.moves_left,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ]
+    }
+
+    fn set_budget(&self, s: &mut S, b: Budget) {
+        s.kills = self.cfg.kills - b[0];
+        s.edits_left = b[1];
+        s.moves_left = b[2];
+    }
+
+    fn canonical(&self, s: &mut S) {
+        fn snap(x: &mut Snap, r: &mut Renaming) {
+            for p in 0..P {
+                rename(&mut x.0[p], r);
+                rename_idx(&mut x.1[p], r);
+            }
+        }
+        let obl = s.obl.clone();
+        s.kept.retain(|t| obl.contains(t));
+        let mut r = Renaming::default();
+        for p in 0..P {
+            rename(&mut s.f[p], &mut r);
+            rename_idx(&mut s.ix[p], &mut r);
+        }
+        snap(&mut s.backup, &mut r);
+        if let Some(m) = s.marker.as_mut() {
+            snap(&mut m.keep_first, &mut r);
+        }
+        if let Some(kf) = s.proc.as_mut().and_then(|p| p.keep_first.as_mut()) {
+            snap(kf, &mut r);
+        }
+        let mut both: BTreeSet<u8> = s.obl.intersection(&s.kept).copied().collect();
+        r.set(&mut both);
+        r.set(&mut s.obl);
+        r.set(&mut s.kept);
+        s.next_id = r.next();
+    }
 
     fn initial(&self) -> Vec<(S, String)> {
         let starts: [Vec<PathStart>; P] = std::array::from_fn(path_starts);
