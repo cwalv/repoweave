@@ -130,12 +130,17 @@ pub fn run_clone(
         .take_while(|dir| *dir != workspace_root && !dir.exists())
         .map(Path::to_path_buf)
         .collect();
+    std::fs::create_dir_all(&projects_dir).context("failed to create projects/ directory")?;
     if let Some(crate::workspace::RootObservation::Primary { pointer, .. }) =
         crate::workspace::observe_root(workspace_root)
     {
-        pointer.selection()?;
+        if let Err(refused) = pointer.selection() {
+            for dir in &made {
+                let _ = std::fs::remove_dir(dir);
+            }
+            return Err(refused);
+        }
     }
-    std::fs::create_dir_all(&projects_dir).context("failed to create projects/ directory")?;
     let project_dir = crate::workspace::project_dir(workspace_root, &name);
     if project_dir.exists() {
         crate::refuse!(

@@ -490,7 +490,12 @@ fn clone_names_what_its_activation_skipped_in_text_and_json() {
     );
 
     let occupied = fresh("occupied");
-    std::fs::create_dir_all(occupied.join("projects")).unwrap();
+    std::fs::create_dir_all(occupied.join("projects").join("elsewhere")).unwrap();
+    std::fs::write(
+        occupied.join("projects").join("elsewhere").join("rwv.toml"),
+        "[repositories]\n",
+    )
+    .unwrap();
     std::fs::write(occupied.join(".rwv-active"), "elsewhere\n").unwrap();
     let run = weave.ok_in(
         &occupied,

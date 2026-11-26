@@ -469,12 +469,13 @@ fn clone_refuses_over_a_pointer_that_holds_no_project_name() {
         let stderr = stderr_of(&out);
         assert!(!out.status.success(), "{content:?}: {stderr}");
         assert!(
-            stderr.contains("unreadable-active-project") && stderr.contains("rwv activate"),
+            stderr.contains("unreadable-active-project") && stderr.contains("rwv doctor --fix"),
             "{content:?}: {stderr}"
         );
         assert!(
-            !workspace.join("projects").join("project").exists(),
-            "{content:?}: the refusal comes before the project is cloned"
+            !workspace.join("projects").exists(),
+            "{content:?}: the refusal comes before the project is cloned, and leaves no \
+             projects/ behind"
         );
         assert_eq!(
             std::fs::read_to_string(workspace.join(".rwv-active")).unwrap(),
@@ -488,6 +489,9 @@ fn clone_refuses_over_a_pointer_that_holds_no_project_name() {
 fn clone_skips_auto_activate_over_a_valid_active_pointer() {
     let tmp = common::tempdir().unwrap();
     let (workspace, source) = setup_bootstrap_source(tmp.path());
+    let other = workspace.join("projects").join("other-project");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(other.join("rwv.toml"), "[repositories]\n").unwrap();
     std::fs::write(workspace.join(".rwv-active"), "other-project\n").unwrap();
 
     rwv()

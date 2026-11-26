@@ -3137,11 +3137,14 @@ mod tests {
         let msg = format!("{err:#}");
         for needle in [
             root.join(".rwv-active").display().to_string(),
-            "rwv activate <project>".to_owned(),
             "rwv doctor --fix".to_owned(),
         ] {
             assert!(msg.contains(&needle), "missing `{needle}`: {msg}");
         }
+        assert!(
+            !msg.contains("rwv activate"),
+            "with no project to select, activate is no repair: {msg}"
+        );
     }
 
     // ========================================================================

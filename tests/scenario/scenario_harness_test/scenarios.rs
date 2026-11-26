@@ -32659,9 +32659,10 @@ pub fn abort_over_a_half_made_member_checkout() -> Scenario {
             .claim(Claim::OutputContains("proj--w1/local/remotes/docs")),
         Step::git(&ww("w1"), Repo::Docs, &["status"]).expect(Exit::Code(128)),
         Step::rwv(&a(), &["doctor", "--all"])
-            .expect(Exit::Findings)
+            .expect(Exit::Succeeds)
             .claim(Claim::OutputLacks("interrupted-checkout-write"))
-            .claim(Claim::OutputLacks("op-stopped")),
+            .claim(Claim::OutputLacks("op-stopped"))
+            .claim(Claim::OutputLacks("orphaned-clone")),
     ];
     scenario("abort over a half-made member checkout", steps)
 }
