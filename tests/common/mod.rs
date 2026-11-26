@@ -108,7 +108,7 @@ fn assert_listed_once(name: &TestName) {
     checked.lock().unwrap().insert(name.as_str().to_string());
 }
 
-/// Write `contents` to `path` as a program a test will run, mode 0o755.
+/// Write `contents` to `path` as a program a test will run, mode 0o555.
 ///
 /// Exec fails with ETXTBSY while any process holds the file open for
 /// writing, and a write handle this process held is inherited by every child
@@ -117,8 +117,12 @@ fn assert_listed_once(name: &TestName) {
 /// rename into place does not help: the inherited handle is to the file, not
 /// to its name. The file is written by a child process instead, which this
 /// process waits on, so no write handle to it ever exists in this process.
+///
+/// The program is left with no write bit, so a later `fs::write` over it
+/// fails at once with a permission error instead of racing. Rewriting it is
+/// another call here, which restores the bit in the child first.
 pub fn write_executable(path: &std::path::Path, contents: impl AsRef<[u8]>) {
-    write_program(path, contents.as_ref(), 0o755);
+    write_program(path, contents.as_ref(), 0o555);
 }
 
 /// [`write_executable`] with an explicit mode, for a fixture whose subject
@@ -128,7 +132,11 @@ pub fn write_program(path: &std::path::Path, contents: &[u8], mode: u32) {
     {
         use std::io::Write;
         let mut writer = Command::new("sh")
-            .args(["-c", "cat > \"$1\" && chmod \"$2\" \"$1\"", "sh"])
+            .args([
+                "-c",
+                "{ [ ! -e \"$1\" ] || chmod u+w \"$1\"; } && cat > \"$1\" && chmod \"$2\" \"$1\"",
+                "sh",
+            ])
             .arg(path)
             .arg(format!("{mode:o}"))
             .stdin(std::process::Stdio::piped())
@@ -163,7 +171,11 @@ pub fn copy_executable(from: &std::path::Path, to: &std::path::Path) {
     #[cfg(unix)]
     {
         let status = Command::new("sh")
-            .args(["-c", "cp -- \"$1\" \"$2\" && chmod 755 \"$2\"", "sh"])
+            .args([
+                "-c",
+                "{ [ ! -e \"$2\" ] || chmod u+w \"$2\"; } && cp -- \"$1\" \"$2\" && chmod 555 \"$2\"",
+                "sh",
+            ])
             .arg(from)
             .arg(to)
             .status()

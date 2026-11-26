@@ -30,7 +30,7 @@ use std::path::{Path, PathBuf};
 const NOT_A_PROGRAM: &[(&str, &str, &str)] = &[
     (
         "tests/common/mod.rs",
-        "cp -- \\\"$1\\\" \\\"$2\\\" && chmod 755",
+        "&& chmod 555 \\\"$2\\\"",
         "the helper itself: the copy and its mode are made by a child process",
     ),
     (
@@ -251,4 +251,36 @@ fn no_test_writes_a_program_with_fs_write_and_a_mode_change() {
         "each exemption names exactly one site:\n{}",
         stale.join("\n")
     );
+}
+
+/// The scan cannot see a program rewritten with no mode change, so the
+/// helper closes that route: what it writes has no write bit, and an
+/// `fs::write` over it fails at once rather than racing a fork for an
+/// ETXTBSY. Rewriting it through the helper works. Root writes past the
+/// mode, so there the property does not hold and the test says so.
+#[cfg(unix)]
+#[test]
+fn a_program_the_helper_wrote_refuses_a_direct_rewrite_and_takes_one_through_the_helper() {
+    let euid = std::process::Command::new("id")
+        .arg("-u")
+        .output()
+        .expect("id runs");
+    if String::from_utf8_lossy(&euid.stdout).trim() == "0" {
+        crate::common::report_skip("running as root, which writes past a file's mode");
+        return;
+    }
+    let dir = crate::common::tempdir().expect("tempdir");
+    let stub = dir.path().join("cargo");
+    crate::common::write_executable(&stub, "#!/bin/sh\nexit 3\n");
+
+    let direct = std::fs::write(&stub, "#!/bin/sh\nexit 0\n");
+    assert_eq!(
+        direct.map_err(|e| e.kind()),
+        Err(std::io::ErrorKind::PermissionDenied),
+        "a direct write over a helper-made program must fail"
+    );
+
+    crate::common::write_executable(&stub, "#!/bin/sh\nexit 4\n");
+    let ran = std::process::Command::new(&stub).status().expect("runs");
+    assert_eq!(ran.code(), Some(4), "the helper's rewrite is what runs");
 }
