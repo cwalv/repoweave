@@ -576,6 +576,7 @@ fn step_4_rwv_lock_alone_pins_nothing_and_member_pin_restores_it() {
     };
     assert_eq!(pinned(&weave.project()), 1, "the fixture starts pinned");
 
+    // raw lock bytes: a lock in a format the builder no longer writes.
     std::fs::write(&lock, "repos:\n  local/owner/lib: deadbeef\n").unwrap();
     common::git_in(
         weave.project(),

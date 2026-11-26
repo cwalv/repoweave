@@ -6057,6 +6057,7 @@ mod tests {
             .bind("<ww>", "seat")
             .bind_place("<primary>", Path::new("/my weave"))
             .by_verb("workweave create")
+            .without(&[ChoiceId::AnotherDir])
             .judge(vcs.as_ref());
         let out = judged.output();
         assert_eq!(out.axis, Axis::Name);
