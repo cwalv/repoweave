@@ -451,42 +451,141 @@ fn continue_with_history_flag_is_rejected() {
     );
     std::fs::write(ww.root.join(".rwv-op"), &op_state_json).unwrap();
 
-    // Passing --history alongside --continue must be rejected.
-    let assertion = rwv()
+    let out = rwv()
         .args(["sync", "--history", "linear", "--continue"])
         .current_dir(&ww.root)
-        .assert()
-        .failure();
-    let stderr = String::from_utf8_lossy(&assertion.get_output().stderr).to_string();
+        .output()
+        .unwrap();
+    let stderr = common::cli::refused(&out, repoweave::refusal::RefusalKind::InapplicableFlag);
 
-    // Clap's conflicts_with wording names both the flag and --continue.
     assert!(
-        stderr.contains("cannot be used with '--continue'"),
-        "expected clap exclusivity error naming --continue as the conflict; got: {stderr}"
+        stderr.contains("--history cannot be passed again. Run `rwv sync --continue`."),
+        "{stderr}"
     );
 }
 
-/// Plain `sync`'s `--json` still conflicts with `--continue`. The land
-/// side relaxed this (its envelope reports the machine's own coordinates and
-/// a `resumed` disclosure); the sync envelope carries no such disclosure, so
-/// its conflict stands until it grows one. This pin is what a relaxer must
+/// Plain `sync`'s `--json` is refused beside `--continue`. The land side
+/// takes it (its envelope reports the machine's own coordinates and a
+/// `resumed` disclosure); the sync envelope carries no such disclosure, so
+/// it stays refused until it grows one. This pin is what a relaxer must
 /// consciously remove.
 #[test]
 fn sync_continue_with_json_flag_is_rejected() {
     let tmp = common::tempdir().unwrap();
     let (_primary, ww, _c1) = make_shared_workspaces(tmp.path());
 
-    let assertion = rwv()
+    let out = rwv()
         .args(["sync", "--json", "--continue"])
         .current_dir(&ww.root)
-        .assert()
-        .failure();
-    let stderr = String::from_utf8_lossy(&assertion.get_output().stderr).to_string();
+        .output()
+        .unwrap();
+    let stderr = common::cli::refused(&out, repoweave::refusal::RefusalKind::InapplicableFlag);
 
     assert!(
-        stderr.contains("cannot be used with '--continue'"),
-        "expected clap exclusivity error for sync --json + --continue; got: {stderr}"
+        stderr.contains("a resumed sync reports in text. Run `rwv sync --continue`."),
+        "{stderr}"
     );
+}
+
+/// Every resumable verb answers a parameter of a fresh run beside
+/// `--continue` alike: refused as `inapplicable-flag`, exit 1, naming the
+/// flag and the resume, before anything is read.
+#[test]
+fn every_resumable_verb_refuses_a_fresh_runs_flag_beside_continue_alike() {
+    let tmp = common::tempdir().unwrap();
+    let (_primary, ww, _c1) = make_shared_workspaces(tmp.path());
+    let cases: &[(&[&str], &str, &str)] = &[
+        (
+            &["sync", "--continue", "--from", "x"],
+            "--from",
+            "rwv sync --continue",
+        ),
+        (
+            &["sync", "--continue", "--target", "x"],
+            "--target",
+            "rwv sync --continue",
+        ),
+        (
+            &[
+                "sync",
+                "--continue",
+                "--reset-to-target",
+                "projects/web-app",
+            ],
+            "--reset-to-target",
+            "rwv sync --continue",
+        ),
+        (
+            &["sync", "--continue", "-j", "2"],
+            "-j",
+            "rwv sync --continue",
+        ),
+        (
+            &["land", "--continue", "--target", "x"],
+            "--target",
+            "rwv land --continue",
+        ),
+        (
+            &["land", "--continue", "-j", "2"],
+            "-j",
+            "rwv land --continue",
+        ),
+        (
+            &["cherry-pick", "--continue", "abc"],
+            "<PROJECT-REV>",
+            "rwv cherry-pick --continue",
+        ),
+        (
+            &["cherry-pick", "--continue", "-m", "1"],
+            "-m",
+            "rwv cherry-pick --continue",
+        ),
+        (
+            &[
+                "cherry-pick",
+                "--continue",
+                "--except",
+                "github/chatly/server",
+            ],
+            "--except",
+            "rwv cherry-pick --continue",
+        ),
+        (
+            &["pull", "--continue", "--merge-upstream"],
+            "--merge-upstream",
+            "rwv pull --continue",
+        ),
+        (
+            &["pull", "--continue", "--reset-to-upstream"],
+            "--reset-to-upstream",
+            "rwv pull --continue",
+        ),
+        (
+            &["update", "--remote", "--continue", "--merge-upstream"],
+            "--merge-upstream",
+            "rwv update --remote --continue",
+        ),
+        (
+            &[
+                "update",
+                "--remote",
+                "--continue",
+                "--reset-to-upstream",
+                "github/chatly/server",
+            ],
+            "--reset-to-upstream",
+            "rwv update --remote --continue",
+        ),
+    ];
+    for (args, flag, resume) in cases {
+        let out = rwv().args(*args).current_dir(&ww.root).output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        let stderr = common::cli::refused(&out, repoweave::refusal::RefusalKind::InapplicableFlag);
+        assert!(
+            stderr.contains(&format!("{flag} cannot be passed again. Run `{resume}`.")),
+            "{args:?}: {stderr}"
+        );
+    }
 }
 
 #[test]

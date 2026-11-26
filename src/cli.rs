@@ -430,26 +430,22 @@ pub enum Commands {
     ///   rwv sync --reset-to-target github/o/app
     Sync {
         /// Merge this weave branch's history in for one run, as a merge commit, whatever the setting
-        #[arg(long, value_name = "BRANCH", conflicts_with_all = ["do_continue", "target"])]
+        #[arg(long, value_name = "BRANCH", conflicts_with = "target")]
         from: Option<String>,
         /// Take in this branch instead of the record's target, for one run
-        #[arg(long, value_name = "T", conflicts_with = "do_continue")]
+        #[arg(long, value_name = "T")]
         target: Option<String>,
         /// Move this repo's branch to the branch it lands on, keeping a backup and listing the new work it drops; repeat per repo (`projects/<p>` for the project branch, to the target's tip with its lock)
-        #[arg(
-            long = "reset-to-target",
-            value_name = "REPO",
-            conflicts_with = "do_continue"
-        )]
+        #[arg(long = "reset-to-target", value_name = "REPO")]
         reset_to_target: Vec<crate::manifest::RepoOperand>,
         /// How a repo holding new work takes in, for this run, where the target records no `history` for it: linear, merge or ff-only. A value differing from a recorded one is refused
-        #[arg(long, value_name = "H", value_enum, conflicts_with = "do_continue")]
+        #[arg(long, value_name = "H", value_enum)]
         history: Option<crate::manifest::History>,
         /// Emit the result as one JSON envelope: outcomes, placements, members, reports, advisories, refusals, and whether the sync completed. See `rwv explain sync`.
-        #[arg(long, conflicts_with = "do_continue")]
+        #[arg(long)]
         json: bool,
         /// Run up to N per-repo fetches in parallel. Default: 1 (serial).
-        #[arg(short = 'j', long = "jobs", conflicts_with = "do_continue")]
+        #[arg(short = 'j', long = "jobs")]
         jobs: Option<usize>,
         /// Operate on this project instead of the active project (does not change `.rwv-active`)
         #[arg(long)]
@@ -543,22 +539,13 @@ pub enum Commands {
     #[command(name = "cherry-pick")]
     CherryPick {
         /// The project commit to port, as the project repo resolves it
-        #[arg(
-            value_name = "PROJECT-REV",
-            required_unless_present = "do_continue",
-            conflicts_with = "do_continue"
-        )]
+        #[arg(value_name = "PROJECT-REV", required_unless_present = "do_continue")]
         rev: Option<String>,
         /// Pick a merge commit against its parent number N (from 1), as the VCS's cherry-pick does
-        #[arg(
-            short = 'm',
-            long = "mainline",
-            value_name = "N",
-            conflicts_with = "do_continue"
-        )]
+        #[arg(short = 'm', long = "mainline", value_name = "N")]
         mainline: Option<usize>,
         /// Leave this member out of the port, recording its checked-out tip as `rwv lock` would, forward only; for a member ported by hand. Repeat per member
-        #[arg(long = "except", value_name = "REPO", conflicts_with = "do_continue")]
+        #[arg(long = "except", value_name = "REPO")]
         except: Vec<crate::manifest::RepoOperand>,
         /// Emit what the port copied, carried and left as JSON. See `rwv explain cherry-pick`.
         #[arg(long)]
@@ -595,10 +582,10 @@ pub enum Commands {
     /// Fetch, fast-forward the project branch to its upstream, then update the members to the lock it holds. A diverged branch is refused unless `--merge-upstream` merges it or `--reset-to-upstream` moves it to its upstream.
     Pull {
         /// Merge a diverged project branch with its upstream, first parent the upstream, merging each member whose pin both sides changed first, and recording the merged pins in the commit. Runs under an operation record: a conflict stops it, `--continue` resumes it, and `rwv abort` puts everything back
-        #[arg(long, conflicts_with = "do_continue")]
+        #[arg(long)]
         merge_upstream: bool,
         /// Move the project branch to its upstream, keeping the tip it leaves in a backup. Refused where the upstream is gone, a record lands into the branch, or the checkout has edits. A member's branch moves with `rwv update --remote --reset-to-upstream <m>`
-        #[arg(long, conflicts_with = "do_continue")]
+        #[arg(long)]
         reset_to_upstream: bool,
         /// With `--continue`, where the VCS left regions of `rwv.toml` in conflict: take this side's value for every entry in them both sides changed differently, `yours` (the branch checked out, or the branch a carry replays) or `incoming` (the side it takes in), and write the merge of both sides, marked resolved, what the VCS merged outside them standing, refused where `rwv.toml` was edited since the stop; or, where the check stopped a text merge of `rwv.toml` that differs from the merge of the values, `text-merge` marks that text merge resolved as the VCS made it, writing nothing, and `working` marks `rwv.toml` as it stands in the working copy resolved. The check's stop stands until one of these two settles it
         #[arg(long, value_name = "SIDE", value_enum, requires = "do_continue")]
@@ -627,15 +614,10 @@ pub enum Commands {
         #[arg(long)]
         remote: bool,
         /// With --remote, merge each acted-on member branch that has diverged from its upstream, first parent the upstream. A branch no checkout has attached merges as refs, and the lock records the merge, which a checkout detached at a commit the merge holds follows, while a checkout on another branch refuses, naming `rwv update`; a member branch a commit of the project branch's unpushed range declares, which `push` publishes, named `--repo <m>:<branch>`, merges as refs too, touching no working tree. Runs under an operation record: a conflict stops it, `--continue` resumes it, and `rwv abort` puts everything back
-        #[arg(long, requires = "remote", conflicts_with = "do_continue")]
+        #[arg(long, requires = "remote")]
         merge_upstream: bool,
         /// With --remote, move this member's branch to its upstream, keeping the tip it leaves in a backup. `<m>` is the branch this workspace expects for the member; `<m>:<branch>` is that one other branch, which a commit of the project branch's unpushed range declares and no checkout holds, moved as refs. Repeat the flag per repo; refused where the upstream is gone, a record lands into the branch, or the checkout has edits
-        #[arg(
-            long,
-            value_name = "REPO",
-            requires = "remote",
-            conflicts_with = "do_continue"
-        )]
+        #[arg(long, value_name = "REPO", requires = "remote")]
         reset_to_upstream: Vec<crate::manifest::ResetOperand>,
         /// With --remote, resume the update a conflict stopped, from the workspace it runs in
         #[arg(long = "continue", requires = "remote")]

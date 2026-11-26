@@ -466,38 +466,114 @@ fn gone_workweave_deleted(command: Option<&Commands>, root: &Path) -> Option<Pat
         })
 }
 
-/// `rwv land --continue` resumes the landing as its op record has it, so a
-/// parameter of a fresh landing passed with it is refused.
-fn refuse_flags_on_land_continue(command: Option<&Commands>) -> anyhow::Result<()> {
-    let Some(Commands::Land {
-        target,
-        history,
-        retire,
-        jobs,
-        do_continue: true,
-        ..
-    }) = command
-    else {
-        return Ok(());
+/// `--continue` resumes an operation as its op record has it, so a parameter
+/// of a fresh run passed with it is refused, naming each and the resume.
+fn refuse_flags_on_continue(command: Option<&Commands>) -> anyhow::Result<()> {
+    use crate::op_state::OpVerb;
+    let (verb, what, given): (OpVerb, &str, Vec<(bool, &str)>) = match command {
+        Some(Commands::Sync {
+            from,
+            target,
+            reset_to_target,
+            history,
+            json,
+            jobs,
+            do_continue: true,
+            ..
+        }) => {
+            if *json {
+                crate::refuse!(
+                    RefusalKind::InapplicableFlag,
+                    "`--json` applies only to a sync that starts: a resumed sync reports in \
+                     text. Run `{}`.",
+                    crate::op_state::resume_command(OpVerb::Sync)
+                );
+            }
+            (
+                OpVerb::Sync,
+                "sync",
+                vec![
+                    (from.is_some(), "--from"),
+                    (target.is_some(), "--target"),
+                    (!reset_to_target.is_empty(), "--reset-to-target"),
+                    (history.is_some(), "--history"),
+                    (jobs.is_some(), "-j"),
+                ],
+            )
+        }
+        Some(Commands::Land {
+            target,
+            history,
+            retire,
+            jobs,
+            do_continue: true,
+            ..
+        }) => (
+            OpVerb::Land,
+            "landing",
+            vec![
+                (target.is_some(), "--target"),
+                (history.is_some(), "--history"),
+                (*retire, "--retire"),
+                (jobs.is_some(), "-j"),
+            ],
+        ),
+        Some(Commands::CherryPick {
+            rev,
+            mainline,
+            except,
+            do_continue: true,
+            ..
+        }) => (
+            OpVerb::CherryPick,
+            "port",
+            vec![
+                (rev.is_some(), "<PROJECT-REV>"),
+                (mainline.is_some(), "-m"),
+                (!except.is_empty(), "--except"),
+            ],
+        ),
+        Some(Commands::Pull {
+            merge_upstream,
+            reset_to_upstream,
+            do_continue: true,
+            ..
+        }) => (
+            OpVerb::Pull,
+            "pull",
+            vec![
+                (*merge_upstream, "--merge-upstream"),
+                (*reset_to_upstream, "--reset-to-upstream"),
+            ],
+        ),
+        Some(Commands::Update {
+            merge_upstream,
+            reset_to_upstream,
+            do_continue: true,
+            ..
+        }) => (
+            OpVerb::UpdateRemote,
+            "update",
+            vec![
+                (*merge_upstream, "--merge-upstream"),
+                (!reset_to_upstream.is_empty(), "--reset-to-upstream"),
+            ],
+        ),
+        _ => return Ok(()),
     };
-    let given: Vec<&str> = [
-        (target.is_some(), "--target"),
-        (history.is_some(), "--history"),
-        (*retire, "--retire"),
-        (jobs.is_some(), "-j"),
-    ]
-    .into_iter()
-    .filter_map(|(passed, name)| passed.then_some(name))
-    .collect();
+    let given: Vec<&str> = given
+        .into_iter()
+        .filter_map(|(passed, name)| passed.then_some(name))
+        .collect();
     if given.is_empty() {
         return Ok(());
     }
     crate::refuse!(
         RefusalKind::InapplicableFlag,
-        "`--continue` resumes the landing as it started, with every parameter from its op \
+        "`--continue` resumes the {what} as it started, with every parameter from its op \
          record, so {} cannot be passed again. Run `{}`.",
         given.join(", "),
-        crate::op_state::resume_command(crate::op_state::OpVerb::Land)
+        crate::op_state::resume_command(verb)
     );
 }
 
@@ -939,7 +1015,7 @@ pub fn run() -> anyhow::Result<()> {
     // Step 3: the root's marker against the index and the worktree relation,
     // before the verb resolves the root it runs in. A verb that destroys the
     // workweave refuses on a disagreement; every other verb repairs it.
-    refuse_flags_on_land_continue(cli.command.as_ref())?;
+    refuse_flags_on_continue(cli.command.as_ref())?;
     crate::workspace::reconcile_invocation(origin_dir, |root| {
         reconcile_policy(cli.command.as_ref(), root)
     })?;
