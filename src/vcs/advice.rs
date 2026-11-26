@@ -20,9 +20,12 @@ pub enum Action {
     CancelStopped(StoppedKind),
     ClearBusyMark,
     TurnOnRecording,
-    /// Compare the files again that the VCS was told to treat as unchanged,
-    /// or as outside the checkout.
-    CompareAgain(Args),
+    /// Compare the files again that the VCS was told to treat as the mark
+    /// says.
+    CompareAgain {
+        paths: Args,
+        mark: Unseen,
+    },
     PruneRegistrations,
     CreateBranch {
         name: Arg,
@@ -33,11 +36,12 @@ pub enum Action {
     Detach {
         at: Option<Arg>,
     },
-    /// Record every edit to a tracked file as a commit, untracked files too
-    /// where `untracked`, with the message at `<message>`.
-    CommitEdits {
-        untracked: bool,
-    },
+    /// Mark every untracked file for the next commit, so a commit of the
+    /// edits takes it.
+    TrackUntracked,
+    /// Record every edit to a tracked file as a commit, with the message at
+    /// `<message>`.
+    CommitEdits,
     /// List what the checkout holds that its commit does not.
     ShowEdits,
     /// Remove the linked checkout at the path.
@@ -70,6 +74,15 @@ pub enum Action {
     PointDefaultBranch(Arg),
 }
 
+/// Why the VCS does not compare a tracked file with its working version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Unseen {
+    /// Told to treat it as unchanged.
+    AssumedUnchanged,
+    /// Told to treat it as outside the checkout.
+    OutsideCheckout,
+}
+
 /// How a backend spells an [`Action`]: one line the operator runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Spelling(pub String);
@@ -90,12 +103,13 @@ impl Action {
             Action::CancelStopped(_) => "cancel the stopped operation",
             Action::ClearBusyMark => "clear the VCS's in-use mark",
             Action::TurnOnRecording => "turn on the checkout's record of its moves",
-            Action::CompareAgain(_) => "have the VCS compare the paths again",
+            Action::CompareAgain { .. } => "have the VCS compare the paths again",
             Action::PruneRegistrations => "prune the records of checkouts that are gone",
             Action::CreateBranch { .. } => "create the branch at the commit",
             Action::SwitchTo(_) => "switch to the branch",
             Action::Detach { .. } => "stand on no branch",
-            Action::CommitEdits { .. } => "commit the edits",
+            Action::TrackUntracked => "mark the untracked files for the next commit",
+            Action::CommitEdits => "commit the edits",
             Action::ShowEdits => "list the checkout's edits",
             Action::RemoveCheckout(_) => "remove the linked checkout",
             Action::PushAs { .. } => "publish the commit to the remote as the branch",

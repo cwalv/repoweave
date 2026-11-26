@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::vcs::{Action, Vcs, VcsAction};
+use crate::vcs::{Action, Unseen, Vcs, VcsAction};
 
 /// The verb whose refusals name `rwv activate <project> --update` where other
 /// refusals name `rwv update`: a line judged for it is one that switching to
@@ -3168,14 +3168,15 @@ impl Form {
             },
             Self::C13 => &FormRow {
                 choice: C::C13,
-                steps: &[Do(Action::CommitEdits { untracked: false }), Vcs(A::Stash)],
+                steps: &[Do(Action::CommitEdits), Vcs(A::Stash)],
                 at: W::Checkout,
                 shipped: true,
             },
             Self::C13Untracked => &FormRow {
                 choice: C::C13,
                 steps: &[
-                    Do(Action::CommitEdits { untracked: true }),
+                    Do(Action::TrackUntracked),
+                    Do(Action::CommitEdits),
                     Vcs(A::StashUntracked),
                 ],
                 at: W::Checkout,
@@ -3183,13 +3184,13 @@ impl Form {
             },
             Self::C13Commit => &FormRow {
                 choice: C::CommitEdits,
-                steps: &[Do(Action::CommitEdits { untracked: false })],
+                steps: &[Do(Action::CommitEdits)],
                 at: W::Checkout,
                 shipped: true,
             },
             Self::C13CommitUntracked => &FormRow {
                 choice: C::CommitEdits,
-                steps: &[Do(Action::CommitEdits { untracked: true })],
+                steps: &[Do(Action::TrackUntracked), Do(Action::CommitEdits)],
                 at: W::Checkout,
                 shipped: true,
             },
@@ -3573,13 +3574,19 @@ impl Form {
             },
             Self::CompareMarked => &FormRow {
                 choice: C::CompareMarked,
-                steps: &[Do(Action::CompareAgain(&["<assumed>"]))],
+                steps: &[Do(Action::CompareAgain {
+                    paths: &["<assumed>"],
+                    mark: Unseen::AssumedUnchanged,
+                })],
                 at: W::Checkout,
                 shipped: true,
             },
             Self::CompareSkipped => &FormRow {
                 choice: C::CompareSkipped,
-                steps: &[Do(Action::CompareAgain(&["<skipped>"]))],
+                steps: &[Do(Action::CompareAgain {
+                    paths: &["<skipped>"],
+                    mark: Unseen::OutsideCheckout,
+                })],
                 at: W::Checkout,
                 shipped: true,
             },

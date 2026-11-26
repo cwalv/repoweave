@@ -2515,6 +2515,29 @@ fn edits_dirty_for_an_untracked_file_prints_choices_that_clear_it() {
     assert!(common::git_in(dir, &["status", "--porcelain"])
         .trim()
         .is_empty());
+
+    common::git_in(dir, &["stash", "pop"]);
+    for printed in ["add --all", "commit --all -m <message>"] {
+        let line = lines
+            .iter()
+            .find(|line| line.ends_with(printed))
+            .unwrap_or_else(|| panic!("`{printed}` is printed: {lines:?}"))
+            .replace("<message>", "mine");
+        let words: Vec<&str> = line.split_whitespace().skip(1).collect();
+        let out = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(&words[2..])
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{line}: {out:?}");
+    }
+    assert!(
+        common::git_in(dir, &["status", "--porcelain"])
+            .trim()
+            .is_empty(),
+        "the printed commit lines, run as printed, commit the untracked file"
+    );
 }
 
 /// A failed VCS command is reported as the command line an operator could

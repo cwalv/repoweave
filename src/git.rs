@@ -2894,10 +2894,14 @@ impl Vcs for GitVcs {
                 op => format!("{op} --abort"),
             },
             Action::TurnOnRecording => "config core.logAllRefUpdates true".to_owned(),
-            Action::CompareAgain(paths) => format!(
-                "update-index --no-assume-unchanged --no-skip-worktree -- {}",
-                words(paths)
-            ),
+            Action::CompareAgain {
+                paths,
+                mark: crate::vcs::Unseen::AssumedUnchanged,
+            } => format!("update-index --no-assume-unchanged -- {}", words(paths)),
+            Action::CompareAgain {
+                paths,
+                mark: crate::vcs::Unseen::OutsideCheckout,
+            } => format!("update-index --no-skip-worktree -- {}", words(paths)),
             Action::PruneRegistrations => "worktree prune".to_owned(),
             Action::CreateBranch { name, at } => {
                 format!("branch {} {}", words(&[name]), words(&[at]))
@@ -2905,13 +2909,8 @@ impl Vcs for GitVcs {
             Action::SwitchTo(branch) => format!("switch {}", words(&[branch])),
             Action::Detach { at: None } => "switch --detach".to_owned(),
             Action::Detach { at: Some(at) } => format!("switch --detach {}", words(&[at])),
-            Action::CommitEdits { untracked: false } => "commit --all -m <message>".to_owned(),
-            Action::CommitEdits { untracked: true } => {
-                return Some(Spelling(
-                    "git -C <checkout> add --all && git -C <checkout> commit -m <message>"
-                        .to_owned(),
-                ))
-            }
+            Action::TrackUntracked => "add --all".to_owned(),
+            Action::CommitEdits => "commit --all -m <message>".to_owned(),
             Action::ShowEdits => "status".to_owned(),
             Action::RemoveCheckout(dir) => format!("worktree remove {}", words(&[dir])),
             Action::PushAs { remote, at, branch } => {

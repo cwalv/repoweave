@@ -26,7 +26,7 @@ mod store_view;
 pub(crate) mod testing;
 mod view;
 
-pub use advice::{spelled, Action, Arg, Args, Spelling};
+pub use advice::{spelled, Action, Arg, Args, Spelling, Unseen};
 pub use backup_read::{
     BackupGuard, BackupHeld, BackupPath, BackupRead, BackupReading, BackupRestore, BackupVersion,
     Differs, HeldState, LeftWhy, RestoredBackup,
