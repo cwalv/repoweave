@@ -10324,9 +10324,13 @@ pub fn moved_and_edited(end: MovedAndEditedEnd) -> Scenario {
             merge()
                 .expect(Exit::Succeeds)
                 .claim(Claim::OutputContains("kept as backup"))
-                .claim(Claim::OutputContains("a declared derived file's"))
-                .claim(Claim::OutputContains("(`rwv backup list`): DERIVED")),
-            Step::rwv_printed_holding(&at, "git -C", ":DERIVED")
+                .claim(Claim::OutputContains(
+                    "the branch regenerating this derived file",
+                ))
+                .claim(Claim::OutputContains(
+                    "the working version of DERIVED is kept only",
+                )),
+            Step::rwv_printed_holding(&at, "rwv backup show", "-- DERIVED")
                 .expect(Exit::Succeeds)
                 .claim(Claim::OutputContains("mine-derived")),
             refreshed(),
@@ -10346,46 +10350,17 @@ pub fn moved_and_edited(end: MovedAndEditedEnd) -> Scenario {
         ]),
         MovedAndEditedEnd::TwoEdits => steps.extend([
             merge()
-                .expect(Exit::refuses(Repo::Lib, State::EditsSetBack))
-                .claim(Claim::OutputContains(
-                    "cannot continue with staged changes in the following files: edited.txt",
-                ))
+                .expect(Exit::Succeeds)
                 .claim(Claim::OutputContains("kept as backup"))
-                .claim(Claim::OutputContains("restore --staged -- edited.txt"))
-                .claim(Claim::OutputLacks("commit")),
-            Step::git(&at, Repo::Lib, &["grep", "-q", "TWO", "--", "edited.txt"]),
-            Step::git(&at, Repo::Lib, &["show", ":edited.txt"])
-                .claim(Claim::OutputContains("ONE\ntwo\nthree"))
-                .claim(Claim::OutputLacks("TWO")),
-            Step::git(&at, Repo::Lib, &["status", "--porcelain"])
-                .claim(Claim::OutputContains("MM edited.txt"))
-                .claim(Claim::OutputLacks("stale.txt")),
-            merge()
-                .expect(Exit::refuses(Repo::Lib, State::EditsSetBack))
+                .claim(Claim::OutputContains("the edits were carried onto"))
                 .claim(Claim::OutputContains(
-                    "each recorded version is kept in backup",
-                )),
-            Step::rwv_printed_holding(&at, "git -C", "^2:edited.txt")
-                .expect(Exit::Succeeds)
-                .claim(Claim::OutputContains("ONE\ntwo\nthree"))
-                .claim(Claim::OutputLacks("TWO")),
-            Step::rwv(&at, &["land"])
-                .expect(Exit::refuses(Repo::Lib, State::EditsSetBack))
-                .claim(Claim::OutputContains("restore --staged -- edited.txt"))
-                .claim(Claim::OutputContains(
-                    "rwv doctor --fix --merge-edited-drift",
-                )),
-            Step::rwv_printed_holding(&at, "git -C", "restore --staged").expect(Exit::Succeeds),
-            Step::rwv(&at, &["doctor", "--fix", "--merge-edited-drift"])
-                .expect(Exit::Succeeds)
-                .claim(Claim::OutputContains("did not merge")),
+                    "the next-commit version of edited.txt is kept only in backup",
+                ))
+                .claim(Claim::OutputLacks("commit them if they are yours")),
             Step::git(&at, Repo::Lib, &["grep", "-q", "TWO", "--", "edited.txt"]),
             Step::git(&at, Repo::Lib, &["grep", "-q", "THREE", "--", "edited.txt"]),
-            Step::git(
-                &at,
-                Repo::Lib,
-                &["checkout", "--theirs", "--", "edited.txt"],
-            ),
+            Step::git(&at, Repo::Lib, &["show", ":2:edited.txt"])
+                .claim(Claim::OutputContains("THREE")),
             Step::git(&at, Repo::Lib, &["add", "edited.txt"]),
             Step::git(&at, Repo::Lib, &["commit", "-q", "-a", "-m", "TWO"]),
             Step::rwv(&at, &["land"]).expect(Exit::Succeeds),
@@ -10717,9 +10692,8 @@ pub fn moved_and_edited_in_the_target() -> Scenario {
 /// A merge leaves `edited.txt` conflicted, and the branch moves again,
 /// changing it: every verb judges the conflict first, `unresolved`, the flag
 /// included, and the printed mark-resolved choice runs; the resolved file is
-/// then both moved and edited again, its resolution staged, so git refuses
-/// the printed merge over the staged change; the printed unstage, then the
-/// merge, take it onto the newest tip.
+/// then both moved and edited again, its resolution staged, and the printed
+/// merge carries it, staged, onto the newest tip.
 pub fn moved_and_edited_unresolved_then_moved_again() -> Scenario {
     let me = ww("me");
     scenario(
@@ -10772,13 +10746,6 @@ pub fn moved_and_edited_unresolved_then_moved_again() -> Scenario {
                 .expect(Exit::refuses(Repo::Lib, State::EditsMovedAndEdited))
                 .claim(Claim::OutputContains("    edited.txt")),
             Step::rwv_printed(&me, "rwv doctor --fix --merge-edited-drift")
-                .expect(Exit::refuses(Repo::Lib, State::EditsSetBack))
-                .claim(Claim::OutputContains(
-                    "cannot continue with staged changes in the following files: edited.txt",
-                )),
-            Step::rwv_printed_holding(&me, "git -C", "restore --staged -- edited.txt")
-                .expect(Exit::Succeeds),
-            Step::rwv(&me, &["doctor", "--fix", "--merge-edited-drift"])
                 .expect(Exit::Succeeds)
                 .claim(Claim::OutputContains("the edits were carried onto")),
             Step::git(&me, Repo::Lib, &["grep", "-q", "zero", "--", "edited.txt"]),

@@ -9325,20 +9325,20 @@ impl EditedDriftMerge {
                 };
                 let p = &kept.path;
                 let conflicted = carry.conflicts.iter().any(|c| &c.path == p);
-                let restore = format!("rwv backup restore {repo} {k} --merge{flag} -- {p}");
                 said.push(format!(
-                    "the {version} version of {p} is kept only in backup {k}: see it with \
-                     `rwv backup show {repo} {k}{flag} -- {p}`; {}{}",
-                    match conflicted {
-                        true => format!("once resolved, `{restore}` brings it back"),
-                        false => format!("`{restore}` brings it back"),
-                    },
+                    "the {version} version of {p} is kept only in backup {k}{}; it is shown \
+                     by:\n    rwv backup show {repo} {k}{flag} -- {p}\nand brought back onto \
+                     what stands{} by:\n    rwv backup restore {repo} {k} --merge{flag} -- {p}",
                     match kept.derived {
                         true =>
-                            "; the branch regenerates this derived file, and restoring \
-                                 brings back the edited version as an edit",
+                            ", the branch regenerating this derived file; restoring brings \
+                                 back the edited version as an edit",
                         false => "",
-                    }
+                    },
+                    match conflicted {
+                        true => ", once resolved,",
+                        false => "",
+                    },
                 ));
             }
         }
