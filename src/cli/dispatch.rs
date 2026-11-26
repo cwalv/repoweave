@@ -860,19 +860,9 @@ fn rejects_force(err: &clap::Error) -> bool {
 /// Parse `argv` and run the requested verb. The whole of `rwv`'s behavior
 /// hangs off this call; `main.rs` does nothing but forward to it.
 pub fn run() -> anyhow::Result<()> {
-    // Build the clap command and dynamically append an "External commands"
-    // section when `rwv-*` executables are found on PATH. The section lists
-    // names only (no descriptions) and appears after clap's core usage
-    // summary, keeping the core surface unmodified. An empty PATH scan
-    // produces no section at all. `None::<&OsStr>` passes through to the
-    // process's inherited PATH — the `which` crate owns the OS lookup.
-    let cmd = {
-        let base = Cli::command();
-        match plugins::external_commands_help_section(None::<&std::ffi::OsStr>) {
-            Some(section) => base.after_help(section),
-            None => base,
-        }
-    };
+    let cmd = super::command(plugins::external_commands_help_section(
+        None::<&std::ffi::OsStr>,
+    ));
 
     // Suppress the "For more information, try '--help'" footer on clap errors
     // when `--help`/`-h` is already present in the invocation: re-advising the

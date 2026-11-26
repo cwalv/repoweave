@@ -6,7 +6,7 @@ For the design rationale — what earns a place in core versus a plugin, and why
 
 ## Discovery and naming
 
-- Name your executable `rwv-<verb>`; anything after the `rwv-` prefix is a valid verb. One word is conventional; hyphens are allowed for a multi-word verb (`rwv-check-deps`).
+- Name your executable `rwv-<verb>`; the verb after the `rwv-` prefix starts with a letter. A file whose name continues with anything else (`rwv-0.25.0`, a versioned build kept beside the current one) is not a plugin: it is neither listed nor run. One word is conventional; hyphens are allowed for a multi-word verb (`rwv-check-deps`).
 - **The verb is the name you type.** `rwv` finds plugins the way the platform's own command lookup finds programs, and lists each one under the name that reaches it.
   - **Unix:** the file must carry the executable bit, and the whole name after `rwv-` is the verb. Nothing is stripped: an executable `rwv-lint.py` is the verb `lint.py`, run as `rwv lint.py`. Name the file `rwv-lint` to get `rwv lint`.
   - **Windows:** a file is executable when its extension is listed in `PATHEXT` (by default `.COM;.EXE;.BAT;.CMD;…`), and the verb drops that extension, in any letter case: `rwv-lint.exe`, `rwv-lint.CMD` and `rwv-lint.bat` are each the verb `lint`. Ship anything a Windows command prompt would run — a compiled `.exe`, or a `.cmd` shim around an interpreter. A `rwv-*` file whose extension is not in `PATHEXT` (`rwv-lint.py`, `rwv-notes.txt`) is not a plugin and is not listed.
@@ -15,7 +15,7 @@ For the design rationale — what earns a place in core versus a plugin, and why
 - `rwv --help` lists discovered plugin names under an "External commands" section — winners only; shadowed copies are omitted there and surface only in the doctor inventory.
 - `rwv explain` only reflects over `rwv`'s own CI-checked surfaces, never over `$PATH` content. A bundled plugin is one of those surfaces: `rwv explain each` serves the page for [`rwv each`](./rwv-each.md). On the name of any other plugin found on `$PATH` (a name that is no plugin is refused as having no entry), `rwv explain <name>` refuses (`no-explain-entry`) with ``external command; try `rwv <name> --help` ``, even when the name is a typo's distance from something `rwv explain` does serve.
 - **Two failure modes, no others.** Everything that can go wrong on the `rwv` side of dispatch collapses to exactly one of:
-  - `unknown verb` — no core verb and no `rwv-<verb>` anywhere on `$PATH`.
+  - `unknown verb` — no core verb and no plugin `rwv-<verb>` anywhere on `$PATH`, or a verb that does not start with a letter.
   - `exec failure` — a `rwv-<verb>` binary was found but could not be spawned (permissions, `ENOEXEC`, …); the OS error is included.
 - **Soft fallthrough.** With no addressing flags, if the `cwd` walk finds no workspace, the plugin is still exec'd — some plugins legitimately run outside any workspace (`--help`, generators, setup commands). An addressing flag that fails to resolve explicitly (`-C <bad-path>` or `-w <bad-name>`) errors before any spawn is attempted: a plugin cannot salvage a target that doesn't exist.
 

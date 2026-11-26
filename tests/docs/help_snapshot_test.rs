@@ -1,9 +1,10 @@
 //! Snapshot test for `rwv --help` output.
 //!
 //! Pins the exact stdout from `rwv --help` so that accidental reordering,
-//! addition, or removal of subcommands is caught by CI.  The expected string
-//! was captured from the compiled binary after the Commands enum was
-//! flattened (declaration-order grouping, no labeled sections).
+//! addition, or removal of subcommands is caught by CI, and pins the shape
+//! that keeps it scannable: every verb under one workflow group, a one-line
+//! summary each, and the same order on the `rwv explain` index and in
+//! `docs/reference/cli.md`.
 //!
 //! The "External commands" section appears in `--help` only when `rwv-*`
 //! executables are found on PATH. This test pins the PATH to an empty
@@ -28,43 +29,58 @@ A cross-repo workspace manager
 
 Usage: rwv [OPTIONS] [COMMAND]
 
-Commands:
-  activate     Activate a project (switch `.rwv-active`, surface weave-root symlinks, then run integration install hooks like `npm install` / `uv sync` / `cargo fetch`). Moves no checkout: a member the project shares with the active project that holds edits or is not aligned for it refuses the activation; `--update` aligns first
-  materialize  Settle drift, clean up disabled integrations, repair missing weave-root symlinks, and run integration install hooks for the project this checkout already presents, without selecting anything. Hooks materialize; they never move a pin
-  prime        Print structured workspace context for agent system prompts
-  resolve      Print weave root path
-  clone        Clone a project and each of its members at the commit `rwv.lock` pins. A member the lock does not pin, or pins at a commit no ref reaches, is cloned at its declared branch's tip and listed; the exit status is then 3
-  init         Initialize a new project
-  member       Add a repo to the active project, remove one, pin one at a commit, or change a member's role or submodule setting
-  integration  Turn an integration on or off, or set one key of its table in the project's `rwv.toml`
-  branch       Create a weave branch, record how one is used, list the weave branches with their records, rename one, or delete one
-  switch       Put the project repo on a weave branch and align the members to it, or detach the workspace at a revision. A recorded branch reopens bare; an unrecorded one is refused until `rwv branch set-mode` records it; one checked out in another workspace is refused. Aligning for the checked-out branch is `rwv update`
+Join a project:
+  clone        Clone a project and each member at the commit `rwv.lock` pins
+  init         Create a new project
+
+Work:
   workweave    Create, delete, or list workweaves
-  doctor       Convention enforcement and lock-freshness checking
-  lock         Record where each member's checkout is as its pin, moving a pin forward only: a member with no pin keeps none, and one behind or diverged from its pin is refused, `--repo` included; `rwv member pin` moves a pin backward by name. No integration hooks fire; run `rwv materialize` after lock changes the workspace membership to refresh node_modules / .venv / etc
-  status       Show per-repo state of the CWD workspace
-  log          Show the VCS's log in every repo of the workspace, or with `--against` the commits beyond what a weave branch pins
-  abort        Roll the operation in progress (a sync, landing, pull or update --remote that merges or resets, or cherry-pick) back to its savepoints in every workspace it touched, run from any of them
-  backup       List, show, restore, drop or prune the backups rwv keeps before any step that would leave a commit or an edit unpreserved
-  sync         Take the target's new work into this feature, or merge another weave branch in
+  status       Show each repo's state in this workspace
+  log          Show each repo's log, or what a weave branch's pins lack
+  branch       Create, record, list, rename or delete weave branches
+  switch       Put the workspace on a weave branch, or detach it at a revision
+
+Take in newer work:
+  pull         Fetch, fast-forward the project branch, and update the members
+  sync         Take the target's new work into this feature
+  fetch        Fetch every remote's branches and tags into each repo
+  update       Clone missing members and align every repo to `rwv.lock`
+  cherry-pick  Port one project commit onto this feature
+
+Land:
   land         Land this feature into the branch its record lands into
-  cherry-pick  Port one project commit onto this feature: copy each member's change, carry each dependency's pin, and commit the project change with the relock
-  fetch        Bring every remote's branches and tags into each repo's object store, dropping remote branches that are gone. Moves no branch, checkout or lock, and reports what moved
-  pull         Fetch, fast-forward the project branch to its upstream, then update the members to the lock it holds. A diverged branch is refused unless `--merge-upstream` merges it or `--reset-to-upstream` moves it to its upstream
-  update       Clone the members missing on disk and align the rest to rwv.lock, without writing it. With --remote, advance each repo to its branch HEAD on the remote and record the advanced tips in the lock (network bump; analogous to `cargo update` / `npm update`)
-  push         Publish a weave branch: its members' branches, then its record and the drops made here, then the project branch. Runs from any workspace on a recorded, named branch; never writes the lock. Pushes `owned` and `fork` members by default and a `dependency` or `reference` member only when named
+  lock         Record each member's checkout as its pin, moving pins forward only
+
+Publish:
+  push         Publish a weave branch: its members, its record, then the project branch
+
+When an operation stops:
+  abort        Roll the operation in progress back in every workspace it touched
+  backup       List, show, restore, drop or prune backups
+
+Check the weave:
+  doctor       Check the workspace for drift and convention violations
+
+Configure a project:
+  member       Add, remove, pin or configure a member repo
+  integration  Turn an integration on or off, or set one of its keys
+  activate     Make a project the active one and run its install hooks
+  materialize  Settle drift and run install hooks for the presented project
+
+Agents and scripting:
+  prime        Print workspace context for an agent's system prompt
+  explain      Print the reference page for a verb, refusal or finding
+  resolve      Print the weave root path
   completions  Generate shell completions
-  explain      Agent-oriented reflection: per-verb markdown bundle (purpose, invocation, output, the URL of its JSON Schema)
-  setup        Register Claude Code integration (hooks and settings) for this user
-  help         Print this message or the help of the given subcommand(s)
+  setup        Register Claude Code hooks and settings for this user
 
 Options:
-  -h, --help     Print help
-  -V, --version  Print version
+  -C, --cwd <PATH>                 Run as if rwv were started in <PATH>
+  -w, --workweave <PROJECT--NAME>  Address a workweave by name (<project>--<name>)
+  -h, --help                       Print help
+  -V, --version                    Print version
 
-Global options:
-  -C, --cwd <PATH>                 Resolve workspace as if invoked from <path>. Any path inside a checkout works; the normal containment walk (marker, root, $HOME ceiling) runs from there. Relative path arguments elsewhere on the command line resolve against this directory. Repeating this flag is an error. If you meant to address a workweave by name, use -w/--workweave instead
-  -w, --workweave <PROJECT--NAME>  Address a workweave by identity (<project>--<name>). The workspace is found via -C or process cwd; the workweave is then selected from the registry for the named project. Container-location-independent: the name survives placement changes that would break a path-based address. Use -C <path> when outside the ecosystem entirely; compose with -w to select a specific workweave within the located workspace. Repeating this flag is an error. If you meant to address by path, use -C instead
+Run `rwv <verb> --help` for a verb's options, or `rwv explain <verb>` for its reference page.
 ";
 
     // Pin PATH to an empty directory so no `rwv-*` plugins are discovered
@@ -137,7 +153,10 @@ fn help_of(verb_path: &[String]) -> String {
     String::from_utf8(out).expect("help is UTF-8")
 }
 
-fn subcommands_of(help: &str) -> Vec<String> {
+fn subcommands_of(verb_path: &[String], help: &str) -> Vec<String> {
+    if verb_path.is_empty() {
+        return grouped_verbs().into_iter().map(str::to_owned).collect();
+    }
     help.lines()
         .skip_while(|line| *line != "Commands:")
         .skip(1)
@@ -152,7 +171,7 @@ fn every_verb_path() -> Vec<Vec<String>> {
     let mut found = Vec::new();
     let mut pending = vec![Vec::<String>::new()];
     while let Some(path) = pending.pop() {
-        for name in subcommands_of(&help_of(&path)) {
+        for name in subcommands_of(&path, &help_of(&path)) {
             let mut child = path.clone();
             child.push(name);
             pending.push(child.clone());
@@ -218,4 +237,152 @@ fn branch_set_mode_spells_its_positionals_one_way() {
             && help.contains("`<feature|declared>` is its mode"),
         "{help}"
     );
+}
+
+/// A file named `rwv-<version>` beside the current binary is no plugin: the
+/// help lists only verbs that start with a letter, and typing the name refuses
+/// as an unknown verb instead of running the old build.
+#[test]
+fn rwv_help_omits_a_versioned_build_and_dispatch_refuses_it() {
+    let plugin_dir = common::tempdir().expect("tempdir");
+    common::write_plugin(
+        plugin_dir.path(),
+        "rwv-0.25.0-1504",
+        "echo ran\n",
+        "echo ran\n",
+    );
+    common::write_plugin(plugin_dir.path(), "rwv-myplugin", "echo hi\n", "echo hi\n");
+
+    let out = common::rwv()
+        .arg("--help")
+        .env("PATH", plugin_dir.path())
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let text = String::from_utf8_lossy(&out);
+    assert!(
+        text.lines().any(|l| l.trim() == "myplugin"),
+        "the letter-initial plugin is listed: {text}"
+    );
+    assert!(
+        !text.contains("0.25.0-1504"),
+        "a versioned build is not listed as a plugin: {text}"
+    );
+
+    let out = common::rwv()
+        .arg("0.25.0-1504")
+        .env("PATH", plugin_dir.path())
+        .assert()
+        .failure()
+        .get_output()
+        .clone();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !stdout.contains("ran"),
+        "the versioned build must not run: {stdout}"
+    );
+    assert!(
+        stderr.contains("unknown verb `0.25.0-1504`") && stderr.contains("starts with a letter"),
+        "refusal names the rule: {stderr}"
+    );
+}
+
+fn grouped_verbs() -> Vec<&'static str> {
+    repoweave::cli::VERB_GROUPS
+        .iter()
+        .flat_map(|(_, verbs)| verbs.iter().copied())
+        .collect()
+}
+
+/// Every verb clap knows is listed under exactly one group, so a verb added
+/// to the enum cannot go missing from `rwv --help`.
+#[test]
+fn every_verb_is_in_exactly_one_help_group() {
+    use clap::CommandFactory;
+    let mut grouped = grouped_verbs();
+    let count = grouped.len();
+    grouped.sort_unstable();
+    grouped.dedup();
+    assert_eq!(grouped.len(), count, "a verb is listed in two groups");
+    let mut known: Vec<String> = repoweave::cli::Cli::command()
+        .get_subcommands()
+        .map(|sc| sc.get_name().to_owned())
+        .collect();
+    known.sort_unstable();
+    assert_eq!(grouped, known);
+}
+
+/// Each summary `rwv --help` prints is one short sentence; the rest of a
+/// verb's description belongs to `rwv <verb> --help`.
+#[test]
+fn every_help_summary_is_one_short_line() {
+    use clap::CommandFactory;
+    let cli = repoweave::cli::Cli::command();
+    for verb in grouped_verbs() {
+        let about = cli
+            .find_subcommand(verb)
+            .and_then(clap::Command::get_about)
+            .map(ToString::to_string)
+            .unwrap_or_default();
+        assert!(
+            !about.is_empty() && about.len() <= 72 && !about.contains(". "),
+            "`{verb}` summary is not one short sentence ({} chars): {about}",
+            about.len()
+        );
+    }
+}
+
+/// The `rwv explain` index serves its verbs in the help's group order, its
+/// bundled plugins after them.
+#[test]
+fn explain_index_follows_the_help_order() {
+    let grouped = grouped_verbs();
+    let explained: Vec<&str> = repoweave::explain::known_verbs().collect();
+    let core: Vec<&str> = explained
+        .iter()
+        .copied()
+        .take_while(|verb| grouped.contains(verb))
+        .collect();
+    let in_order: Vec<&str> = grouped
+        .iter()
+        .copied()
+        .filter(|verb| explained.contains(verb))
+        .collect();
+    assert_eq!(core, in_order, "explain's core verbs follow the help order");
+    assert!(
+        explained[core.len()..]
+            .iter()
+            .all(|verb| !grouped.contains(verb)),
+        "only bundled plugins follow the core verbs: {explained:?}"
+    );
+}
+
+/// `docs/reference/cli.md` documents the verbs in the help's group order.
+#[test]
+fn cli_reference_follows_the_help_order() {
+    let text = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/reference/cli.md"),
+    )
+    .expect("read cli.md");
+    let mut documented: Vec<&str> = Vec::new();
+    let mut fenced = false;
+    for line in text.lines() {
+        if line.starts_with("```") {
+            fenced = !fenced;
+        }
+        let Some(rest) = (!fenced).then(|| line.strip_prefix("### `rwv ")).flatten() else {
+            continue;
+        };
+        let verb = rest
+            .split(|c: char| !(c.is_ascii_lowercase() || c == '-'))
+            .next()
+            .unwrap_or_default();
+        if documented.last() != Some(&verb) {
+            documented.push(verb);
+        }
+    }
+    assert_eq!(documented, grouped_verbs());
 }

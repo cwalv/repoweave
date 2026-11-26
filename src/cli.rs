@@ -23,13 +23,7 @@ use operand::Operand;
 #[derive(Parser)]
 #[command(name = "rwv", bin_name = "rwv", version = crate::rwv_version_with_build(), about = "A cross-repo workspace manager")]
 pub struct Cli {
-    /// Resolve workspace as if invoked from <path>. Any path inside a
-    /// checkout works; the normal containment walk (marker, root, $HOME
-    /// ceiling) runs from there. Relative path arguments elsewhere on the
-    /// command line resolve against this directory. Repeating this flag is
-    /// an error. If you meant to address a workweave by name, use
-    /// -w/--workweave instead.
-    #[allow(rustdoc::invalid_html_tags)]
+    /// Run as if rwv were started in <PATH>
     #[arg(
         short = 'C',
         long = "cwd",
@@ -39,14 +33,7 @@ pub struct Cli {
     )]
     pub cwd_override: Option<Operand>,
 
-    /// Address a workweave by identity (<project>--<name>). The workspace is
-    /// found via -C or process cwd; the workweave is then selected from the
-    /// registry for the named project. Container-location-independent: the name
-    /// survives placement changes that would break a path-based address. Use
-    /// -C <path> when outside the ecosystem entirely; compose with -w to select
-    /// a specific workweave within the located workspace. Repeating this flag
-    /// is an error. If you meant to address by path, use -C instead.
-    #[allow(rustdoc::invalid_html_tags)]
+    /// Address a workweave by name (<project>--<name>)
     #[arg(
         short = 'w',
         long = "workweave",
@@ -99,46 +86,72 @@ pub fn project_verb_pointer(name: &str) -> Option<&'static str> {
     )
 }
 
-// Commands are listed in declaration order; that order is the grouping — no
-// labeled help sections. (clap 4 `next_help_heading` applies to args/options,
-// not to flattened Subcommand variants, so heading strings would be dead config.)
+/// The verbs `rwv --help` lists, under the workflow step each serves, in the
+/// order the introduction walks them. The `rwv explain` index and
+/// `docs/reference/cli.md` list the verbs in this order too.
+pub const VERB_GROUPS: &[(&str, &[&str])] = &[
+    ("Join a project", &["clone", "init"]),
+    ("Work", &["workweave", "status", "log", "branch", "switch"]),
+    (
+        "Take in newer work",
+        &["pull", "sync", "fetch", "update", "cherry-pick"],
+    ),
+    ("Land", &["land", "lock"]),
+    ("Publish", &["push"]),
+    ("When an operation stops", &["abort", "backup"]),
+    ("Check the weave", &["doctor"]),
+    (
+        "Configure a project",
+        &["member", "integration", "activate", "materialize"],
+    ),
+    (
+        "Agents and scripting",
+        &["prime", "explain", "resolve", "completions", "setup"],
+    ),
+];
+
+/// The `rwv` command as the binary runs it: the verbs listed under
+/// [`VERB_GROUPS`], and `external` (the plugins found on `PATH`) after them.
+pub fn command(external: Option<String>) -> clap::Command {
+    use clap::CommandFactory;
+    let base = Cli::command();
+    let header = base.get_styles().get_header();
+    let literal = base.get_styles().get_literal();
+    let width = VERB_GROUPS
+        .iter()
+        .flat_map(|(_, verbs)| verbs.iter())
+        .map(|verb| verb.len())
+        .max()
+        .unwrap_or(0);
+    let mut groups = String::new();
+    for (heading, verbs) in VERB_GROUPS {
+        groups.push_str(&format!("{header}{heading}:{header:#}\n"));
+        for verb in *verbs {
+            let about = base
+                .find_subcommand(verb)
+                .and_then(clap::Command::get_about)
+                .map(ToString::to_string)
+                .unwrap_or_default();
+            groups.push_str(&format!("  {literal}{verb:<width$}{literal:#}  {about}\n"));
+        }
+        groups.push('\n');
+    }
+    let template = format!(
+        "{{about-with-newline}}\n{{usage-heading}} {{usage}}\n\n{groups}{header}Options:{header:#}\n{{options}}\n\nRun `rwv <verb> --help` for a verb's options, or `rwv explain <verb>` for its reference page.{{after-help}}"
+    );
+    let cmd = base.help_template(template);
+    match external {
+        Some(section) => cmd.after_help(section),
+        None => cmd,
+    }
+}
+
 #[derive(Subcommand)]
 pub enum Commands {
-    // ── Workspace context ─────────────────────────────────────────────────────
-    /// Activate a project (switch `.rwv-active`, surface weave-root symlinks, then run integration install hooks like `npm install` / `uv sync` / `cargo fetch`). Moves no checkout: a member the project shares with the active project that holds edits or is not aligned for it refuses the activation; `--update` aligns first
-    Activate {
-        /// Project name
-        project: String,
-        /// Align the project's members as `rwv update` does before activating, instead of refusing over a shared member that is not aligned for it. A shared member holding edits still refuses
-        #[arg(long)]
-        update: bool,
-        /// Skip integration install hooks (e.g., `npm install`, `uv sync`) for fast context-switch; `rwv materialize` runs them later
-        #[arg(long)]
-        no_materialize: bool,
-    },
-    /// Settle drift, clean up disabled integrations, repair missing weave-root symlinks, and run integration install hooks for the project this checkout already presents, without selecting anything. Hooks materialize; they never move a pin
-    Materialize {
-        /// Consent to discarding the current content of drifted rwv-attested generated files and regenerating them from the current inputs
-        #[arg(long, conflicts_with = "adopt_drifted")]
-        regenerate_drifted: bool,
-        /// Consent to recording drifted rwv-attested generated files' current content as the accepted generation
-        #[arg(long)]
-        adopt_drifted: bool,
-        /// Consent to unlinking weave-root symlinks at names the active project no longer declares (the files they point at are untouched)
-        #[arg(long)]
-        remove_undeclared_links: bool,
-    },
-    /// Print structured workspace context for agent system prompts
-    Prime {
-        /// Always emit output, even when CWD is not inside a weave or workweave
-        #[arg(long)]
-        no_suppress: bool,
-    },
-    /// Print weave root path
-    Resolve,
-
-    // ── Setup & lifecycle ─────────────────────────────────────────────────────
-    /// Clone a project and each of its members at the commit `rwv.lock` pins. A member the lock does not pin, or pins at a commit no ref reaches, is cloned at its declared branch's tip and listed; the exit status is then 3.
+    /// Clone a project and each member at the commit `rwv.lock` pins
+    ///
+    /// A member the lock does not pin, or pins at a commit no ref reaches, is cloned at its
+    /// declared branch's tip and listed; the exit status is then 3.
     Clone {
         /// Project to clone: a URL (`file://` for a local remote) or `<registry>/<owner>/<repo>` shorthand
         source: String,
@@ -170,7 +183,8 @@ pub enum Commands {
         #[arg(long)]
         no_materialize: bool,
     },
-    /// Initialize a new project
+
+    /// Create a new project
     Init {
         /// Project name
         project: String,
@@ -184,27 +198,85 @@ pub enum Commands {
         #[arg(long)]
         no_activate: bool,
     },
-    /// Add a repo to the active project, remove one, pin one at a commit, or change a member's role or submodule setting
-    Member {
-        #[command(subcommand)]
-        action: MemberAction,
-    },
 
-    /// Turn an integration on or off, or set one key of its table in the project's `rwv.toml`
+    /// Create, delete, or list workweaves
     #[command(arg_required_else_help = true)]
-    Integration {
+    Workweave {
+        /// Hook mode: print only the workweave path to stdout (for Claude Code WorktreeCreate hook). An install hook that fails in the created workweave is a warning here, not a failure
+        #[arg(long)]
+        hook_mode: bool,
+        /// Claude Code hook mode: read JSON from stdin, handle create/remove automatically. An install hook that fails in a created workweave is a warning, not a failure
+        #[arg(long, conflicts_with = "hook_mode")]
+        claude_hook: bool,
         #[command(subcommand)]
-        action: IntegrationAction,
+        action: Option<WorkweaveAction>,
     },
 
-    /// Create a weave branch, record how one is used, list the weave branches with their records, rename one, or delete one
+    /// Show each repo's state in this workspace
+    Status {
+        /// Output as JSON
+        #[arg(long)]
+        json: bool,
+        /// Operate on this project instead of the active project (does not change `.rwv-active`)
+        #[arg(long)]
+        project: Option<String>,
+        #[command(flatten)]
+        selector: RepoSelectorArgs,
+    },
+
+    /// Show each repo's log, or what a weave branch's pins lack
+    ///
+    /// A bare `rwv log` is the VCS's log of HEAD in each repo. A RANGE is read
+    /// in the VCS's own syntax in every repo, each endpoint resolving there as
+    /// the VCS would resolve it: a repo where an endpoint names nothing prints
+    /// `name no-such-branch` in its section, the others are still listed, and
+    /// the exit is non-zero.
+    ///
+    /// `--against W` reads a weave branch's pins instead: per member, the
+    /// commits HEAD reaches that W's pin for it does not, and in the project
+    /// repo those W lacks. Run it from a feature to list what it has not
+    /// landed, or address the workweave with `-w`.
+    Log {
+        /// A range in the VCS's own syntax (`feat-x..`, `main..feat-x`, `v1.2...`); with none, HEAD
+        #[arg(
+            value_parser = clap::builder::NonEmptyStringValueParser::new(),
+            conflicts_with = "against"
+        )]
+        range: Option<String>,
+        /// List the commits HEAD reaches that this weave branch's pins do not, per member, and in the project repo those the branch lacks
+        #[arg(
+            long,
+            value_name = "BRANCH",
+            value_parser = clap::builder::NonEmptyStringValueParser::new()
+        )]
+        against: Option<String>,
+        /// Show each repo's diff from the common ancestor of its pin and HEAD instead of the commit listing, so a pin that moved on after HEAD forked is not shown as reversals
+        #[arg(long, requires = "against")]
+        diff: bool,
+        /// Emit one `{ "$schema": ..., "repos": [...] }` JSON envelope. See `rwv explain log`.
+        #[arg(long)]
+        json: bool,
+        /// Operate on this project instead of the active project (does not change `.rwv-active`)
+        #[arg(long)]
+        project: Option<String>,
+    },
+
+    /// Create, record, list, rename or delete weave branches
+    ///
+    /// Create a weave branch, record how one is used, list the weave branches with their
+    /// records, rename one, or delete one.
     #[command(arg_required_else_help = true)]
     Branch {
         #[command(subcommand)]
         action: BranchAction,
     },
 
-    /// Put the project repo on a weave branch and align the members to it, or detach the workspace at a revision. A recorded branch reopens bare; an unrecorded one is refused until `rwv branch set-mode` records it; one checked out in another workspace is refused. Aligning for the checked-out branch is `rwv update`
+    /// Put the workspace on a weave branch, or detach it at a revision
+    ///
+    /// The project repo moves onto the branch and the members align to it. A recorded branch
+    /// reopens bare; an unrecorded one is refused until `rwv branch set-mode` records it; one
+    /// checked out in another workspace is refused. Aligning for the checked-out branch is `rwv
+    /// update`.
     ///
     /// The project repo moves as the VCS moves it, carrying edits that the move
     /// does not overwrite, and every member it would move is judged first:
@@ -228,22 +300,355 @@ pub enum Commands {
         project: Option<String>,
     },
 
-    // ── Workweaves ────────────────────────────────────────────────────────────
-    /// Create, delete, or list workweaves
-    #[command(arg_required_else_help = true)]
-    Workweave {
-        /// Hook mode: print only the workweave path to stdout (for Claude Code WorktreeCreate hook). An install hook that fails in the created workweave is a warning here, not a failure
+    /// Fetch, fast-forward the project branch, and update the members
+    ///
+    /// The project branch fast-forwards to its upstream and the members update to the lock it
+    /// holds. A diverged branch is refused unless `--merge-upstream` merges it or `--reset-to-
+    /// upstream` moves it to its upstream.
+    Pull {
+        /// Merge a diverged project branch with its upstream, first parent the upstream, merging each member whose pin both sides changed first, and recording the merged pins in the commit. Runs under an operation record: a conflict stops it, `--continue` resumes it, and `rwv abort` puts everything back
         #[arg(long)]
-        hook_mode: bool,
-        /// Claude Code hook mode: read JSON from stdin, handle create/remove automatically. An install hook that fails in a created workweave is a warning, not a failure
-        #[arg(long, conflicts_with = "hook_mode")]
-        claude_hook: bool,
-        #[command(subcommand)]
-        action: Option<WorkweaveAction>,
+        merge_upstream: bool,
+        /// Move the project branch to its upstream, keeping the tip it leaves in a backup. Refused where the upstream is gone, a record lands into the branch, or the checkout has edits. A member's branch moves with `rwv update --remote --reset-to-upstream <repo>`
+        #[arg(long)]
+        reset_to_upstream: bool,
+        /// With `--continue`, how to settle the `rwv.toml` the stop left, marking it resolved; refused where it was edited since
+        #[arg(long, value_name = "SIDE", value_enum, requires = "do_continue")]
+        keep: Option<crate::manifest_conflict::Side>,
+        /// Resume the pull a conflict stopped, from the workspace it runs in
+        #[arg(long = "continue")]
+        do_continue: bool,
+        /// Operate on this project instead of the active project (does not change `.rwv-active`)
+        #[arg(long)]
+        project: Option<String>,
+        #[command(flatten)]
+        selector: RepoSelectorArgs,
+        /// Number of parallel per-repo workers. Default: min(nproc, 8). `-j 1` is explicit serial.
+        #[arg(short = 'j', long = "jobs")]
+        jobs: Option<usize>,
+        /// Emit one JSON envelope once every step is done, whatever `-j` is. See `rwv explain pull`.
+        #[arg(long)]
+        json: bool,
+        /// Skip the integration install hooks (e.g., `npm install`, `uv sync`) of the activation an update performs when it selects the weave's only project; `rwv materialize` runs them later
+        #[arg(long)]
+        no_materialize: bool,
     },
 
-    // ── Locking & verification ────────────────────────────────────────────────
-    /// Convention enforcement and lock-freshness checking
+    /// Take the target's new work into this feature
+    ///
+    /// In a feature, each member takes in the branch it lands on, then the project branch
+    /// takes in the target's tip, with the relock. A member with no new work follows forward;
+    /// one holding new work is rebased or merged as the target's `history` setting says;
+    /// work built on another lineage is refused before anything moves. `--from <branch>`
+    /// merges that branch's history instead, in any weave branch.
+    ///
+    /// Examples:
+    ///
+    ///   rwv sync
+    ///
+    ///   rwv sync --history merge
+    ///
+    ///   rwv sync --from stable
+    ///
+    ///   rwv sync --reset-to-target github/o/app
+    Sync {
+        /// Merge this weave branch's history in for one run, as a merge commit, whatever the setting
+        #[arg(long, value_name = "BRANCH", conflicts_with = "target")]
+        from: Option<String>,
+        /// Take in this branch instead of the record's target, for one run
+        #[arg(long, value_name = "TARGET")]
+        target: Option<String>,
+        /// Move this repo's branch to the branch it lands on, keeping a backup and listing the new work it drops; repeat per repo (`projects/<project>` for the project branch, to the target's tip with its lock)
+        #[arg(long = "reset-to-target", value_name = "REPO")]
+        reset_to_target: Vec<crate::manifest::RepoOperand>,
+        /// How a repo holding new work takes in, for this run, where the target records no `history` for it: linear, merge or ff-only. A value differing from a recorded one is refused
+        #[arg(long, value_name = "HISTORY", value_enum)]
+        history: Option<crate::manifest::History>,
+        /// Emit the result as one JSON envelope: outcomes, placements, members, reports, advisories, refusals, and whether the sync completed. See `rwv explain sync`.
+        #[arg(long)]
+        json: bool,
+        /// Run up to N per-repo fetches in parallel. Default: 1 (serial), unlike the other per-repo verbs' min(nproc, 8), because a sync rewrites each repo's branch and runs one repo at a time unless asked.
+        #[arg(short = 'j', long = "jobs")]
+        jobs: Option<usize>,
+        /// Operate on this project instead of the active project (does not change `.rwv-active`)
+        #[arg(long)]
+        project: Option<String>,
+        /// With `--continue`, how to settle the `rwv.toml` the stop left, marking it resolved; refused where it was edited since
+        #[arg(long, value_name = "SIDE", value_enum, requires = "do_continue")]
+        keep: Option<crate::manifest_conflict::Side>,
+        /// Resume a sync a conflict stopped, after resolving it; every parameter comes from the op record
+        #[arg(long = "continue")]
+        do_continue: bool,
+    },
+
+    /// Fetch every remote's branches and tags into each repo
+    ///
+    /// Remote branches that are gone are dropped. Moves no branch, checkout or lock, and
+    /// reports what moved.
+    Fetch {
+        #[command(flatten)]
+        selector: RepoSelectorArgs,
+        /// Number of parallel per-repo workers. Default: min(nproc, 8). `-j 1` is explicit serial.
+        #[arg(short = 'j', long = "jobs")]
+        jobs: Option<usize>,
+        /// Emit per-repo results as one JSON envelope once every repo is done, whatever `-j` is. See `rwv explain fetch`.
+        #[arg(long)]
+        json: bool,
+        /// Operate on this project instead of the active project (does not change `.rwv-active`)
+        #[arg(long)]
+        project: Option<String>,
+    },
+
+    /// Clone missing members and align every repo to `rwv.lock`
+    ///
+    /// Writes no lock. With --remote, advance each repo to its branch HEAD on the remote and
+    /// record the advanced tips in the lock (network bump; analogous to `cargo update` / `npm
+    /// update`).
+    Update {
+        /// Advance each repo to its branch HEAD on the remote and record the advanced tips in the lock
+        #[arg(long)]
+        remote: bool,
+        /// With --remote, merge each acted-on member branch that has diverged from its upstream, first parent the upstream. A branch no checkout has attached merges as refs, and the lock records the merge, which a checkout detached at a commit the merge holds follows, while a checkout on another branch refuses, naming `rwv update`; a member branch a commit of the project branch's unpushed range declares, which `push` publishes, named `--repo <repo>:<branch>`, merges as refs too, touching no working tree. Runs under an operation record: a conflict stops it, `--continue` resumes it, and `rwv abort` puts everything back
+        #[arg(long, requires = "remote")]
+        merge_upstream: bool,
+        /// With --remote, move this member's branch to its upstream, keeping the tip it leaves in a backup. `<repo>` moves the branch this workspace expects for that member; `<repo>:<branch>` moves that one other branch, which a commit of the project branch's unpushed range declares and no checkout holds, moved as refs. Repeat the flag per repo; refused where the upstream is gone, a record lands into the branch, or the checkout has edits
+        #[arg(long, value_name = "REPO", requires = "remote")]
+        reset_to_upstream: Vec<crate::manifest::ResetOperand>,
+        /// With --remote, resume the update a conflict stopped, from the workspace it runs in
+        #[arg(long = "continue", requires = "remote")]
+        do_continue: bool,
+        /// Record each member's committed HEAD although it has uncommitted changes to tracked files. The lock then pins a commit that does not hold those edits, so a clone from it reproduces the members without them
+        #[arg(long, requires = "remote")]
+        dirty: bool,
+        /// Commit rwv.lock together with the integration files regenerated against the new tips, and with rwv.toml when it has uncommitted changes
+        #[arg(long, requires = "remote")]
+        commit: bool,
+        /// Commit message for `--commit`, in place of the generated summary of which repos changed
+        #[arg(short = 'm', long = "message", value_name = "MSG", requires = "commit")]
+        message: Option<String>,
+        /// Operate on this project instead of the active project (does not change `.rwv-active`)
+        #[arg(long)]
+        project: Option<String>,
+        #[command(flatten)]
+        selector: RepoSelectorArgs,
+        /// Number of parallel per-repo workers. Default: min(nproc, 8). `-j 1` is explicit serial.
+        #[arg(short = 'j', long = "jobs")]
+        jobs: Option<usize>,
+        /// Emit per-repo outcomes as one JSON envelope once every repo is done, whatever `-j` is. See `rwv explain update`.
+        #[arg(long)]
+        json: bool,
+        /// Skip integration install hooks (e.g., `npm install`, `uv sync`); `rwv materialize` runs them later
+        #[arg(long)]
+        no_materialize: bool,
+    },
+
+    /// Port one project commit onto this feature
+    ///
+    /// Each member's change is copied, each dependency's pin carried, and the project change
+    /// committed with the relock.
+    ///
+    /// The commit's lock is read against its parent's (`-m`'s parent for a merge). Each
+    /// `owned` or `fork` member whose pin it moves gains copies of the commits of that
+    /// range its branch lacks, oldest first, each recording the commit it copies; each
+    /// `dependency` or `reference` member's new pin is carried by name. Then one project
+    /// commit applies the commit's other project files and records the relock and the
+    /// commit it mirrors. Changes the commit made to member entries or the top-level
+    /// `history` are never ported: each is reported `not-ported` with its setter. Every
+    /// refusal is reported before anything moves; a conflict stops the port until
+    /// `--continue`, and `rwv abort` puts every repo back.
+    ///
+    /// Examples:
+    ///
+    ///   rwv cherry-pick 4f2a9c1
+    ///
+    ///   rwv cherry-pick 4f2a9c1 -m 1
+    ///
+    ///   rwv cherry-pick 4f2a9c1 --except github/o/lib
+    #[command(name = "cherry-pick")]
+    CherryPick {
+        /// The project commit to port, as the project repo resolves it
+        #[arg(value_name = "PROJECT-REV", required_unless_present = "do_continue")]
+        rev: Option<String>,
+        /// Pick a merge commit against its parent `<PARENT>` (numbered from 1), as the VCS's cherry-pick does
+        #[arg(short = 'm', long = "mainline", value_name = "PARENT")]
+        mainline: Option<usize>,
+        /// Leave this member out of the port, recording its checked-out tip as `rwv lock` would, forward only; for a member ported by hand. Repeat per member
+        #[arg(long = "except", value_name = "REPO")]
+        except: Vec<crate::manifest::RepoOperand>,
+        /// Emit what the port copied, carried and left as JSON. See `rwv explain cherry-pick`.
+        #[arg(long)]
+        json: bool,
+        /// Operate on this project instead of the active project (does not change `.rwv-active`)
+        #[arg(long)]
+        project: Option<String>,
+        /// With `--continue`, how to settle the `rwv.toml` the check stopped
+        #[arg(long, value_name = "SIDE", value_enum, requires = "do_continue")]
+        keep: Option<crate::manifest_conflict::CheckedSide>,
+        /// Resume a port a conflict stopped, after resolving it; every parameter comes from the op record
+        #[arg(long = "continue")]
+        do_continue: bool,
+    },
+
+    /// Land this feature into the branch its record lands into
+    ///
+    /// The work is composed in this workspace first: each member that holds work the
+    /// branch it lands on lacks is integrated with that branch's tip as the target's
+    /// `history` setting says (rebased under `linear`, merged under `merge`, refused under
+    /// `ff-only`), the project branch with the target's tip likewise, then the lock records
+    /// the result. Then each receiving branch and
+    /// the target fast-forward where the target is checked out, that workspace aligns, and
+    /// this workspace's members follow the target's new pins. Every refusal is reported
+    /// before anything moves.
+    ///
+    /// Examples:
+    ///
+    ///   rwv land
+    ///
+    ///   rwv land --retire
+    ///
+    ///   rwv land --target stable
+    ///
+    ///   rwv land --allow-member-change github/o/lib
+    Land {
+        /// Land into this branch instead of the record's target, for one run
+        #[arg(long, value_name = "TARGET")]
+        target: Option<String>,
+        /// Let the landing change the target's entry for this member: any field, its removal, or a backward pin; `projects/<project>` names the target's top-level `history`. Repeat per repo. A name the landing changes nothing for is refused. With `--continue`, adds to the names the landing started with
+        #[arg(long = "allow-member-change", value_name = "REPO")]
+        allow_member_change: Vec<crate::manifest::RepoOperand>,
+        /// How a repo holding work the branch it lands on lacks lands, for this run, where the
+        /// target records no `history` for it: linear, merge or ff-only. A value differing
+        /// from a recorded one is refused
+        #[arg(long, value_name = "HISTORY", value_enum)]
+        history: Option<crate::manifest::History>,
+        /// Once the landing is done, remove the workweave and the feature's branches by
+        /// the deletion rule: a branch holding anything not landed is kept and listed
+        #[arg(long)]
+        retire: bool,
+        /// Emit per-repo outcomes as JSON. With `--continue`, the envelope carries a
+        /// `resumed` field naming the phase the stopped landing had reached. See `rwv
+        /// explain land`.
+        #[arg(long)]
+        json: bool,
+        /// Run up to N per-repo steps in parallel. Default: 1 (serial), unlike the other per-repo verbs' min(nproc, 8), because a landing rewrites each repo's branch and runs one repo at a time unless asked.
+        #[arg(short = 'j', long = "jobs")]
+        jobs: Option<usize>,
+        /// Operate on this project instead of the active project (does not change `.rwv-active`)
+        #[arg(long)]
+        project: Option<String>,
+        /// With `--continue`, how to settle the `rwv.toml` the stop left, marking it resolved; refused where it was edited since
+        #[arg(long, value_name = "SIDE", value_enum, requires = "do_continue")]
+        keep: Option<crate::manifest_conflict::Side>,
+        /// With `--continue`, retire the workweave even if a store nested in one of its
+        /// checkouts holds what no remote is confirmed to have, as `rwv workweave delete
+        /// --discard-unpublished` does
+        #[arg(long)]
+        discard_unpublished: bool,
+        /// Resume a landing a conflict stopped, after resolving it; every parameter comes
+        /// from the op record. `--project` asserts the recorded project and refuses another
+        #[arg(long = "continue")]
+        do_continue: bool,
+    },
+
+    /// Record each member's checkout as its pin, moving pins forward only
+    ///
+    /// A member with no pin keeps none, and one behind or diverged from its pin is refused,
+    /// `--repo` included; `rwv member pin` moves a pin backward by name. No integration hooks
+    /// fire; run `rwv materialize` after lock changes the workspace membership to refresh
+    /// node_modules / .venv / etc.
+    Lock {
+        /// Record each member's committed HEAD although it has uncommitted changes to tracked files. The lock then pins a commit that does not hold those edits, so a clone from it reproduces the members without them
+        #[arg(long)]
+        dirty: bool,
+        /// Record only the repos matching this selector; it narrows only, and moves no pin backward. Bare strings match exactly; `re:<pat>` matches as regex; `glob:<pat>` matches as glob. Repeat for union.
+        #[arg(long = "repo", value_name = "REPO")]
+        repos: Vec<String>,
+        /// Commit rwv.lock after writing it, together with rwv.toml when it has uncommitted changes
+        #[arg(long)]
+        commit: bool,
+        /// Commit message for `--commit`, in place of the generated summary of which repos changed
+        #[arg(short = 'm', long = "message", value_name = "MSG", requires = "commit")]
+        message: Option<String>,
+        /// Operate on this project instead of the active project (does not change `.rwv-active`)
+        #[arg(long)]
+        project: Option<String>,
+        /// Plumbing: merge three rwv.lock files as the lock merge driver. This is the command `merge.rwv-lock.driver` names, which git runs from the project repo with the base, ours and theirs files it wrote: pins merge three-way, the result is written over OURS and the exit is 0; a merge it cannot settle writes both locks between conflict markers over OURS and exits 1, leaving rwv.lock conflicted
+        #[arg(
+            long = "merge-driver",
+            num_args = 3,
+            value_names = ["BASE", "OURS", "THEIRS"],
+            conflicts_with_all = ["dirty", "repos", "commit", "message", "project"]
+        )]
+        merge_driver: Option<Vec<std::path::PathBuf>>,
+    },
+
+    /// Publish a weave branch: its members, its record, then the project branch
+    ///
+    /// Runs from any workspace on a recorded, named branch; never writes the lock. Pushes
+    /// `owned` and `fork` members by default and a `dependency` or `reference` member only when
+    /// named.
+    Push {
+        /// Operate on this project instead of the active project (does not change `.rwv-active`)
+        #[arg(long)]
+        project: Option<String>,
+        /// Print the push plan without executing
+        #[arg(long)]
+        dry_run: bool,
+        /// Push this weave branch instead of the checked-out one, judging each member by the branch's record and lock as the refs hold them
+        #[arg(long, value_name = "BRANCH")]
+        branch: Option<String>,
+        /// Replace this repo's diverged push branch, keeping the remote tip as a backup and leasing the replacement to it. The repo is its workspace-relative path, or `projects/<name>` for the project repo; repeat the flag per repo. Never rewrites a branch some weave branch declares
+        #[arg(long, value_name = "REPO")]
+        overwrite: Vec<crate::manifest::RepoOperand>,
+        /// Limit the push to repos with this role. Repeat to union multiple roles. Combined as a union with --repo. Naming a `dependency` or `reference` role pushes those members. With a selector the project branch and its record are pushed only when `projects/<name>` is named by --repo.
+        #[arg(long = "role")]
+        roles: Vec<String>,
+        /// Limit the push to repos matching this selector. Bare strings match exactly; `re:<pat>` matches as regex; `glob:<pat>` matches as glob. Repeat for union. Combined as a union with --role. `projects/<name>` names the project repo.
+        #[arg(long = "repo")]
+        repos: Vec<String>,
+        /// Number of parallel per-repo workers for the fetches and member pushes. Default: 1 (serial): every push authenticates and runs the repo's pre-push hook, so concurrent pushes would share one terminal's credential prompts and run those hooks side by side, and the default push set is already narrowed to writable roles. Project-repo push always runs serially as the last step.
+        #[arg(short = 'j', long = "jobs")]
+        jobs: Option<usize>,
+        /// Emit the outcomes as one JSON envelope whose records carry a stable per-variant `kind`. See `rwv explain push`.
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Roll the operation in progress back in every workspace it touched
+    ///
+    /// A sync, landing, pull or update --remote that merges or resets, or a cherry-pick, rolls
+    /// back to its savepoints; run it from any workspace the operation touched.
+    ///
+    /// The tip of each branch it resets, where nothing else reaches it, and
+    /// the working copy of each checkout it cancels or discards edits in, are
+    /// kept first, whoever made them, in one slot per branch and per checkout
+    /// that the next abort overwrites, named with the command that shows them;
+    /// what a slot held before stays in the VCS's history of the slot.
+    Abort {
+        /// End a landing whose target something else has moved since (another landing built on it, a commit, a branch deleted or checked out): its source is restored and its whole target left as it stands, each tip the landing wrote there first kept as a backup where no branch reaches it, its savepoints dropped. Refused where abort can restore the target.
+        #[arg(long = "leave-target")]
+        leave_target: bool,
+        /// End the operation whose record this rwv cannot read: remove the record, the leases it holds on other workspaces and its landing claims, and move nothing back. Lists the repos it leaves stopped in a VCS operation and the savepoints it leaves for `rwv doctor` to keep or drop. Refused where the record reads, which plain `rwv abort` restores from.
+        #[arg(long = "discard-unreadable-record", conflicts_with = "leave_target")]
+        discard_unreadable_record: bool,
+        /// Emit one JSON envelope naming how the operation ended and which operation it was; the prose goes to standard error. See `rwv explain abort`.
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// List, show, restore, drop or prune backups
+    ///
+    /// rwv keeps a backup before any step that would leave a commit or an edit unpreserved.
+    #[command(arg_required_else_help = true)]
+    Backup {
+        #[command(subcommand)]
+        action: BackupAction,
+    },
+
+    /// Check the workspace for drift and convention violations
+    ///
+    /// Reports a checkout that disagrees with its pin, a missing ecosystem tool, a leftover
+    /// operation or a stale generated file; `--fix` repairs what a verb can.
     Doctor {
         /// Zero exit iff every repo's tip matches its rwv.lock entry (for scripts and CI)
         #[arg(long)]
@@ -330,372 +735,70 @@ pub enum Commands {
         #[arg(long)]
         project: Option<String>,
     },
-    /// Record where each member's checkout is as its pin, moving a pin forward only: a member with no pin keeps none, and one behind or diverged from its pin is refused, `--repo` included; `rwv member pin` moves a pin backward by name. No integration hooks fire; run `rwv materialize` after lock changes the workspace membership to refresh node_modules / .venv / etc.
-    Lock {
-        /// Record each member's committed HEAD although it has uncommitted changes to tracked files. The lock then pins a commit that does not hold those edits, so a clone from it reproduces the members without them
-        #[arg(long)]
-        dirty: bool,
-        /// Record only the repos matching this selector; it narrows only, and moves no pin backward. Bare strings match exactly; `re:<pat>` matches as regex; `glob:<pat>` matches as glob. Repeat for union.
-        #[arg(long = "repo", value_name = "REPO")]
-        repos: Vec<String>,
-        /// Commit rwv.lock after writing it, together with rwv.toml when it has uncommitted changes
-        #[arg(long)]
-        commit: bool,
-        /// Commit message for `--commit`, in place of the generated summary of which repos changed
-        #[arg(short = 'm', long = "message", value_name = "MSG", requires = "commit")]
-        message: Option<String>,
-        /// Operate on this project instead of the active project (does not change `.rwv-active`)
-        #[arg(long)]
-        project: Option<String>,
-        /// Plumbing: merge three rwv.lock files as the lock merge driver. This is the command `merge.rwv-lock.driver` names, which git runs from the project repo with the base, ours and theirs files it wrote: pins merge three-way, the result is written over OURS and the exit is 0; a merge it cannot settle writes both locks between conflict markers over OURS and exits 1, leaving rwv.lock conflicted
-        #[arg(
-            long = "merge-driver",
-            num_args = 3,
-            value_names = ["BASE", "OURS", "THEIRS"],
-            conflicts_with_all = ["dirty", "repos", "commit", "message", "project"]
-        )]
-        merge_driver: Option<Vec<std::path::PathBuf>>,
-    },
-    /// Show per-repo state of the CWD workspace
-    Status {
-        /// Output as JSON
-        #[arg(long)]
-        json: bool,
-        /// Operate on this project instead of the active project (does not change `.rwv-active`)
-        #[arg(long)]
-        project: Option<String>,
-        #[command(flatten)]
-        selector: RepoSelectorArgs,
-    },
-    /// Show the VCS's log in every repo of the workspace, or with `--against` the commits beyond what a weave branch pins
-    ///
-    /// A bare `rwv log` is the VCS's log of HEAD in each repo. A RANGE is read
-    /// in the VCS's own syntax in every repo, each endpoint resolving there as
-    /// the VCS would resolve it: a repo where an endpoint names nothing prints
-    /// `name no-such-branch` in its section, the others are still listed, and
-    /// the exit is non-zero.
-    ///
-    /// `--against W` reads a weave branch's pins instead: per member, the
-    /// commits HEAD reaches that W's pin for it does not, and in the project
-    /// repo those W lacks. Run it from a feature to list what it has not
-    /// landed, or address the workweave with `-w`.
-    Log {
-        /// A range in the VCS's own syntax (`feat-x..`, `main..feat-x`, `v1.2...`); with none, HEAD
-        #[arg(
-            value_parser = clap::builder::NonEmptyStringValueParser::new(),
-            conflicts_with = "against"
-        )]
-        range: Option<String>,
-        /// List the commits HEAD reaches that this weave branch's pins do not, per member, and in the project repo those the branch lacks
-        #[arg(
-            long,
-            value_name = "BRANCH",
-            value_parser = clap::builder::NonEmptyStringValueParser::new()
-        )]
-        against: Option<String>,
-        /// Show each repo's diff from the common ancestor of its pin and HEAD instead of the commit listing, so a pin that moved on after HEAD forked is not shown as reversals
-        #[arg(long, requires = "against")]
-        diff: bool,
-        /// Emit one `{ "$schema": ..., "repos": [...] }` JSON envelope. See `rwv explain log`.
-        #[arg(long)]
-        json: bool,
-        /// Operate on this project instead of the active project (does not change `.rwv-active`)
-        #[arg(long)]
-        project: Option<String>,
-    },
 
-    // ── Multi-workspace ops ───────────────────────────────────────────────────
-    /// Roll the operation in progress (a sync, landing, pull or update --remote that merges or resets, or cherry-pick) back to its savepoints in every workspace it touched, run from any of them
+    /// Add, remove, pin or configure a member repo
     ///
-    /// The tip of each branch it resets, where nothing else reaches it, and
-    /// the working copy of each checkout it cancels or discards edits in, are
-    /// kept first, whoever made them, in one slot per branch and per checkout
-    /// that the next abort overwrites, named with the command that shows them;
-    /// what a slot held before stays in the VCS's history of the slot.
-    Abort {
-        /// End a landing whose target something else has moved since (another landing built on it, a commit, a branch deleted or checked out): its source is restored and its whole target left as it stands, each tip the landing wrote there first kept as a backup where no branch reaches it, its savepoints dropped. Refused where abort can restore the target.
-        #[arg(long = "leave-target")]
-        leave_target: bool,
-        /// End the operation whose record this rwv cannot read: remove the record, the leases it holds on other workspaces and its landing claims, and move nothing back. Lists the repos it leaves stopped in a VCS operation and the savepoints it leaves for `rwv doctor` to keep or drop. Refused where the record reads, which plain `rwv abort` restores from.
-        #[arg(long = "discard-unreadable-record", conflicts_with = "leave_target")]
-        discard_unreadable_record: bool,
-        /// Emit one JSON envelope naming how the operation ended and which operation it was; the prose goes to standard error. See `rwv explain abort`.
-        #[arg(long)]
-        json: bool,
-    },
-    /// List, show, restore, drop or prune the backups rwv keeps before any step that would leave a commit or an edit unpreserved
-    #[command(arg_required_else_help = true)]
-    Backup {
+    /// Add a repo to the active project, remove one, pin one at a commit, or change a member's
+    /// role or submodule setting.
+    Member {
         #[command(subcommand)]
-        action: BackupAction,
-    },
-    /// Take the target's new work into this feature, or merge another weave branch in
-    ///
-    /// In a feature, each member takes in the branch it lands on, then the project branch
-    /// takes in the target's tip, with the relock. A member with no new work follows forward;
-    /// one holding new work is rebased or merged as the target's `history` setting says;
-    /// work built on another lineage is refused before anything moves. `--from <branch>`
-    /// merges that branch's history instead, in any weave branch.
-    ///
-    /// Examples:
-    ///
-    ///   rwv sync
-    ///
-    ///   rwv sync --history merge
-    ///
-    ///   rwv sync --from stable
-    ///
-    ///   rwv sync --reset-to-target github/o/app
-    Sync {
-        /// Merge this weave branch's history in for one run, as a merge commit, whatever the setting
-        #[arg(long, value_name = "BRANCH", conflicts_with = "target")]
-        from: Option<String>,
-        /// Take in this branch instead of the record's target, for one run
-        #[arg(long, value_name = "TARGET")]
-        target: Option<String>,
-        /// Move this repo's branch to the branch it lands on, keeping a backup and listing the new work it drops; repeat per repo (`projects/<project>` for the project branch, to the target's tip with its lock)
-        #[arg(long = "reset-to-target", value_name = "REPO")]
-        reset_to_target: Vec<crate::manifest::RepoOperand>,
-        /// How a repo holding new work takes in, for this run, where the target records no `history` for it: linear, merge or ff-only. A value differing from a recorded one is refused
-        #[arg(long, value_name = "HISTORY", value_enum)]
-        history: Option<crate::manifest::History>,
-        /// Emit the result as one JSON envelope: outcomes, placements, members, reports, advisories, refusals, and whether the sync completed. See `rwv explain sync`.
-        #[arg(long)]
-        json: bool,
-        /// Run up to N per-repo fetches in parallel. Default: 1 (serial), unlike the other per-repo verbs' min(nproc, 8), because a sync rewrites each repo's branch and runs one repo at a time unless asked.
-        #[arg(short = 'j', long = "jobs")]
-        jobs: Option<usize>,
-        /// Operate on this project instead of the active project (does not change `.rwv-active`)
-        #[arg(long)]
-        project: Option<String>,
-        /// With `--continue`, how to settle the `rwv.toml` the stop left, marking it resolved; refused where it was edited since
-        #[arg(long, value_name = "SIDE", value_enum, requires = "do_continue")]
-        keep: Option<crate::manifest_conflict::Side>,
-        /// Resume a sync a conflict stopped, after resolving it; every parameter comes from the op record
-        #[arg(long = "continue")]
-        do_continue: bool,
-    },
-    /// Land this feature into the branch its record lands into
-    ///
-    /// The work is composed in this workspace first: each member that holds work the
-    /// branch it lands on lacks is integrated with that branch's tip as the target's
-    /// `history` setting says (rebased under `linear`, merged under `merge`, refused under
-    /// `ff-only`), the project branch with the target's tip likewise, then the lock records
-    /// the result. Then each receiving branch and
-    /// the target fast-forward where the target is checked out, that workspace aligns, and
-    /// this workspace's members follow the target's new pins. Every refusal is reported
-    /// before anything moves.
-    ///
-    /// Examples:
-    ///
-    ///   rwv land
-    ///
-    ///   rwv land --retire
-    ///
-    ///   rwv land --target stable
-    ///
-    ///   rwv land --allow-member-change github/o/lib
-    Land {
-        /// Land into this branch instead of the record's target, for one run
-        #[arg(long, value_name = "TARGET")]
-        target: Option<String>,
-        /// Let the landing change the target's entry for this member: any field, its removal, or a backward pin; `projects/<project>` names the target's top-level `history`. Repeat per repo. A name the landing changes nothing for is refused. With `--continue`, adds to the names the landing started with
-        #[arg(long = "allow-member-change", value_name = "REPO")]
-        allow_member_change: Vec<crate::manifest::RepoOperand>,
-        /// How a repo holding work the branch it lands on lacks lands, for this run, where the
-        /// target records no `history` for it: linear, merge or ff-only. A value differing
-        /// from a recorded one is refused
-        #[arg(long, value_name = "HISTORY", value_enum)]
-        history: Option<crate::manifest::History>,
-        /// Once the landing is done, remove the workweave and the feature's branches by
-        /// the deletion rule: a branch holding anything not landed is kept and listed
-        #[arg(long)]
-        retire: bool,
-        /// Emit per-repo outcomes as JSON. With `--continue`, the envelope carries a
-        /// `resumed` field naming the phase the stopped landing had reached. See `rwv
-        /// explain land`.
-        #[arg(long)]
-        json: bool,
-        /// Run up to N per-repo steps in parallel. Default: 1 (serial), unlike the other per-repo verbs' min(nproc, 8), because a landing rewrites each repo's branch and runs one repo at a time unless asked.
-        #[arg(short = 'j', long = "jobs")]
-        jobs: Option<usize>,
-        /// Operate on this project instead of the active project (does not change `.rwv-active`)
-        #[arg(long)]
-        project: Option<String>,
-        /// With `--continue`, how to settle the `rwv.toml` the stop left, marking it resolved; refused where it was edited since
-        #[arg(long, value_name = "SIDE", value_enum, requires = "do_continue")]
-        keep: Option<crate::manifest_conflict::Side>,
-        /// With `--continue`, retire the workweave even if a store nested in one of its
-        /// checkouts holds what no remote is confirmed to have, as `rwv workweave delete
-        /// --discard-unpublished` does
-        #[arg(long)]
-        discard_unpublished: bool,
-        /// Resume a landing a conflict stopped, after resolving it; every parameter comes
-        /// from the op record. `--project` asserts the recorded project and refuses another
-        #[arg(long = "continue")]
-        do_continue: bool,
-    },
-    /// Port one project commit onto this feature: copy each member's change, carry each dependency's pin, and commit the project change with the relock
-    ///
-    /// The commit's lock is read against its parent's (`-m`'s parent for a merge). Each
-    /// `owned` or `fork` member whose pin it moves gains copies of the commits of that
-    /// range its branch lacks, oldest first, each recording the commit it copies; each
-    /// `dependency` or `reference` member's new pin is carried by name. Then one project
-    /// commit applies the commit's other project files and records the relock and the
-    /// commit it mirrors. Changes the commit made to member entries or the top-level
-    /// `history` are never ported: each is reported `not-ported` with its setter. Every
-    /// refusal is reported before anything moves; a conflict stops the port until
-    /// `--continue`, and `rwv abort` puts every repo back.
-    ///
-    /// Examples:
-    ///
-    ///   rwv cherry-pick 4f2a9c1
-    ///
-    ///   rwv cherry-pick 4f2a9c1 -m 1
-    ///
-    ///   rwv cherry-pick 4f2a9c1 --except github/o/lib
-    #[command(name = "cherry-pick")]
-    CherryPick {
-        /// The project commit to port, as the project repo resolves it
-        #[arg(value_name = "PROJECT-REV", required_unless_present = "do_continue")]
-        rev: Option<String>,
-        /// Pick a merge commit against its parent `<PARENT>` (numbered from 1), as the VCS's cherry-pick does
-        #[arg(short = 'm', long = "mainline", value_name = "PARENT")]
-        mainline: Option<usize>,
-        /// Leave this member out of the port, recording its checked-out tip as `rwv lock` would, forward only; for a member ported by hand. Repeat per member
-        #[arg(long = "except", value_name = "REPO")]
-        except: Vec<crate::manifest::RepoOperand>,
-        /// Emit what the port copied, carried and left as JSON. See `rwv explain cherry-pick`.
-        #[arg(long)]
-        json: bool,
-        /// Operate on this project instead of the active project (does not change `.rwv-active`)
-        #[arg(long)]
-        project: Option<String>,
-        /// With `--continue`, how to settle the `rwv.toml` the check stopped
-        #[arg(long, value_name = "SIDE", value_enum, requires = "do_continue")]
-        keep: Option<crate::manifest_conflict::CheckedSide>,
-        /// Resume a port a conflict stopped, after resolving it; every parameter comes from the op record
-        #[arg(long = "continue")]
-        do_continue: bool,
+        action: MemberAction,
     },
 
-    // ── Network & publishing ──────────────────────────────────────────────────
-    /// Bring every remote's branches and tags into each repo's object store, dropping remote branches that are gone. Moves no branch, checkout or lock, and reports what moved.
-    Fetch {
-        #[command(flatten)]
-        selector: RepoSelectorArgs,
-        /// Number of parallel per-repo workers. Default: min(nproc, 8). `-j 1` is explicit serial.
-        #[arg(short = 'j', long = "jobs")]
-        jobs: Option<usize>,
-        /// Emit per-repo results as one JSON envelope once every repo is done, whatever `-j` is. See `rwv explain fetch`.
-        #[arg(long)]
-        json: bool,
-        /// Operate on this project instead of the active project (does not change `.rwv-active`)
-        #[arg(long)]
-        project: Option<String>,
+    /// Turn an integration on or off, or set one of its keys
+    ///
+    /// A key is set in the integration's table in the project's `rwv.toml`.
+    #[command(arg_required_else_help = true)]
+    Integration {
+        #[command(subcommand)]
+        action: IntegrationAction,
     },
-    /// Fetch, fast-forward the project branch to its upstream, then update the members to the lock it holds. A diverged branch is refused unless `--merge-upstream` merges it or `--reset-to-upstream` moves it to its upstream.
-    Pull {
-        /// Merge a diverged project branch with its upstream, first parent the upstream, merging each member whose pin both sides changed first, and recording the merged pins in the commit. Runs under an operation record: a conflict stops it, `--continue` resumes it, and `rwv abort` puts everything back
+
+    /// Make a project the active one and run its install hooks
+    ///
+    /// Switches `.rwv-active`, surfaces weave-root symlinks, then runs integration install
+    /// hooks like `npm install` / `uv sync` / `cargo fetch`. Moves no checkout: a member the
+    /// project shares with the active project that holds edits or is not aligned for it refuses
+    /// the activation; `--update` aligns first.
+    Activate {
+        /// Project name
+        project: String,
+        /// Align the project's members as `rwv update` does before activating, instead of refusing over a shared member that is not aligned for it. A shared member holding edits still refuses
         #[arg(long)]
-        merge_upstream: bool,
-        /// Move the project branch to its upstream, keeping the tip it leaves in a backup. Refused where the upstream is gone, a record lands into the branch, or the checkout has edits. A member's branch moves with `rwv update --remote --reset-to-upstream <repo>`
-        #[arg(long)]
-        reset_to_upstream: bool,
-        /// With `--continue`, how to settle the `rwv.toml` the stop left, marking it resolved; refused where it was edited since
-        #[arg(long, value_name = "SIDE", value_enum, requires = "do_continue")]
-        keep: Option<crate::manifest_conflict::Side>,
-        /// Resume the pull a conflict stopped, from the workspace it runs in
-        #[arg(long = "continue")]
-        do_continue: bool,
-        /// Operate on this project instead of the active project (does not change `.rwv-active`)
-        #[arg(long)]
-        project: Option<String>,
-        #[command(flatten)]
-        selector: RepoSelectorArgs,
-        /// Number of parallel per-repo workers. Default: min(nproc, 8). `-j 1` is explicit serial.
-        #[arg(short = 'j', long = "jobs")]
-        jobs: Option<usize>,
-        /// Emit one JSON envelope once every step is done, whatever `-j` is. See `rwv explain pull`.
-        #[arg(long)]
-        json: bool,
-        /// Skip the integration install hooks (e.g., `npm install`, `uv sync`) of the activation an update performs when it selects the weave's only project; `rwv materialize` runs them later
-        #[arg(long)]
-        no_materialize: bool,
-    },
-    /// Clone the members missing on disk and align the rest to rwv.lock, without writing it. With --remote, advance each repo to its branch HEAD on the remote and record the advanced tips in the lock (network bump; analogous to `cargo update` / `npm update`).
-    Update {
-        /// Advance each repo to its branch HEAD on the remote and record the advanced tips in the lock
-        #[arg(long)]
-        remote: bool,
-        /// With --remote, merge each acted-on member branch that has diverged from its upstream, first parent the upstream. A branch no checkout has attached merges as refs, and the lock records the merge, which a checkout detached at a commit the merge holds follows, while a checkout on another branch refuses, naming `rwv update`; a member branch a commit of the project branch's unpushed range declares, which `push` publishes, named `--repo <repo>:<branch>`, merges as refs too, touching no working tree. Runs under an operation record: a conflict stops it, `--continue` resumes it, and `rwv abort` puts everything back
-        #[arg(long, requires = "remote")]
-        merge_upstream: bool,
-        /// With --remote, move this member's branch to its upstream, keeping the tip it leaves in a backup. `<repo>` moves the branch this workspace expects for that member; `<repo>:<branch>` moves that one other branch, which a commit of the project branch's unpushed range declares and no checkout holds, moved as refs. Repeat the flag per repo; refused where the upstream is gone, a record lands into the branch, or the checkout has edits
-        #[arg(long, value_name = "REPO", requires = "remote")]
-        reset_to_upstream: Vec<crate::manifest::ResetOperand>,
-        /// With --remote, resume the update a conflict stopped, from the workspace it runs in
-        #[arg(long = "continue", requires = "remote")]
-        do_continue: bool,
-        /// Record each member's committed HEAD although it has uncommitted changes to tracked files. The lock then pins a commit that does not hold those edits, so a clone from it reproduces the members without them
-        #[arg(long, requires = "remote")]
-        dirty: bool,
-        /// Commit rwv.lock together with the integration files regenerated against the new tips, and with rwv.toml when it has uncommitted changes
-        #[arg(long, requires = "remote")]
-        commit: bool,
-        /// Commit message for `--commit`, in place of the generated summary of which repos changed
-        #[arg(short = 'm', long = "message", value_name = "MSG", requires = "commit")]
-        message: Option<String>,
-        /// Operate on this project instead of the active project (does not change `.rwv-active`)
-        #[arg(long)]
-        project: Option<String>,
-        #[command(flatten)]
-        selector: RepoSelectorArgs,
-        /// Number of parallel per-repo workers. Default: min(nproc, 8). `-j 1` is explicit serial.
-        #[arg(short = 'j', long = "jobs")]
-        jobs: Option<usize>,
-        /// Emit per-repo outcomes as one JSON envelope once every repo is done, whatever `-j` is. See `rwv explain update`.
-        #[arg(long)]
-        json: bool,
-        /// Skip integration install hooks (e.g., `npm install`, `uv sync`); `rwv materialize` runs them later
+        update: bool,
+        /// Skip integration install hooks (e.g., `npm install`, `uv sync`) for fast context-switch; `rwv materialize` runs them later
         #[arg(long)]
         no_materialize: bool,
     },
 
-    /// Publish a weave branch: its members' branches, then its record and the drops made here, then the project branch. Runs from any workspace on a recorded, named branch; never writes the lock. Pushes `owned` and `fork` members by default and a `dependency` or `reference` member only when named.
-    Push {
-        /// Operate on this project instead of the active project (does not change `.rwv-active`)
+    /// Settle drift and run install hooks for the presented project
+    ///
+    /// Cleans up disabled integrations, repairs missing weave-root symlinks, and runs
+    /// integration install hooks for the project this checkout already presents, without
+    /// selecting anything. Hooks materialize; they never move a pin.
+    Materialize {
+        /// Consent to discarding the current content of drifted rwv-attested generated files and regenerating them from the current inputs
+        #[arg(long, conflicts_with = "adopt_drifted")]
+        regenerate_drifted: bool,
+        /// Consent to recording drifted rwv-attested generated files' current content as the accepted generation
         #[arg(long)]
-        project: Option<String>,
-        /// Print the push plan without executing
+        adopt_drifted: bool,
+        /// Consent to unlinking weave-root symlinks at names the active project no longer declares (the files they point at are untouched)
         #[arg(long)]
-        dry_run: bool,
-        /// Push this weave branch instead of the checked-out one, judging each member by the branch's record and lock as the refs hold them
-        #[arg(long, value_name = "BRANCH")]
-        branch: Option<String>,
-        /// Replace this repo's diverged push branch, keeping the remote tip as a backup and leasing the replacement to it. The repo is its workspace-relative path, or `projects/<name>` for the project repo; repeat the flag per repo. Never rewrites a branch some weave branch declares
-        #[arg(long, value_name = "REPO")]
-        overwrite: Vec<crate::manifest::RepoOperand>,
-        /// Limit the push to repos with this role. Repeat to union multiple roles. Combined as a union with --repo. Naming a `dependency` or `reference` role pushes those members. With a selector the project branch and its record are pushed only when `projects/<name>` is named by --repo.
-        #[arg(long = "role")]
-        roles: Vec<String>,
-        /// Limit the push to repos matching this selector. Bare strings match exactly; `re:<pat>` matches as regex; `glob:<pat>` matches as glob. Repeat for union. Combined as a union with --role. `projects/<name>` names the project repo.
-        #[arg(long = "repo")]
-        repos: Vec<String>,
-        /// Number of parallel per-repo workers for the fetches and member pushes. Default: 1 (serial): every push authenticates and runs the repo's pre-push hook, so concurrent pushes would share one terminal's credential prompts and run those hooks side by side, and the default push set is already narrowed to writable roles. Project-repo push always runs serially as the last step.
-        #[arg(short = 'j', long = "jobs")]
-        jobs: Option<usize>,
-        /// Emit the outcomes as one JSON envelope whose records carry a stable per-variant `kind`. See `rwv explain push`.
-        #[arg(long)]
-        json: bool,
+        remove_undeclared_links: bool,
     },
-    // ── Tooling ───────────────────────────────────────────────────────────────
-    /// Generate shell completions
-    Completions {
-        /// Shell to generate completions for
-        shell: Shell,
+
+    /// Print workspace context for an agent's system prompt
+    Prime {
+        /// Always emit output, even when CWD is not inside a weave or workweave
+        #[arg(long)]
+        no_suppress: bool,
     },
-    /// Agent-oriented reflection: per-verb markdown bundle (purpose, invocation, output, the URL of its JSON Schema)
+
+    /// Print the reference page for a verb, refusal or finding
+    ///
+    /// With no argument, lists every verb it serves. A verb's page gives its purpose,
+    /// invocation, output and the URL of its JSON Schema.
     Explain {
         /// A verb, a verb and its sub-verb, or a refusal or finding token. Omit to list explainable verbs.
         words: Vec<String>,
@@ -703,7 +806,17 @@ pub enum Commands {
         #[arg(long)]
         schema: bool,
     },
-    /// Register Claude Code integration (hooks and settings) for this user
+
+    /// Print the weave root path
+    Resolve,
+
+    /// Generate shell completions
+    Completions {
+        /// Shell to generate completions for
+        shell: Shell,
+    },
+
+    /// Register Claude Code hooks and settings for this user
     Setup {
         #[command(subcommand)]
         action: SetupAction,

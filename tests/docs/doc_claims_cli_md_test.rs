@@ -107,9 +107,13 @@ fn extract_cli_md_flags_for_section(cli_md: &str, section_header: &str) -> Vec<S
         ),
     };
 
-    // Collect lines until the next `### ` heading (or end of file).
+    // Collect lines until the next `## ` or `### ` heading (or end of file).
     let section_text = &cli_md[start..];
-    let end = section_text.find("\n### ").unwrap_or(section_text.len());
+    let end = ["\n## ", "\n### "]
+        .iter()
+        .filter_map(|heading| section_text.find(heading))
+        .min()
+        .unwrap_or(section_text.len());
     let section = &section_text[..end];
 
     let mut flags = Vec::new();

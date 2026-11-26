@@ -196,8 +196,14 @@ impl LookupNaming {
                 }
             },
         };
-        (!verb.is_empty()).then_some((verb, rank))
+        is_plugin_verb(verb).then_some((verb, rank))
     }
+}
+
+/// A plugin's verb starts with a letter, so a versioned build kept beside the
+/// current one (`rwv-0.25.0`) is no plugin.
+fn is_plugin_verb(verb: &str) -> bool {
+    verb.starts_with(|c: char| c.is_ascii_alphabetic())
 }
 
 /// Discover every `rwv-*` executable on the given path string (the same
@@ -384,6 +390,15 @@ pub(crate) fn build_command(
 /// checked, point at `rwv --help`. Agents parse the shape; humans read the
 /// prose. A verb that is a subcommand of a core noun names that spelling.
 fn unknown_verb_error(verb: &str) -> anyhow::Error {
+    if !is_plugin_verb(verb) {
+        return crate::refusal::refusal(
+            crate::refusal::RefusalKind::UnknownVerb,
+            format!(
+                "unknown verb `{verb}`: no core verb, and a plugin's verb starts with a letter, \
+                 so no `rwv-{verb}` is run. Try `rwv --help` for the list of core verbs."
+            ),
+        );
+    }
     let spellings = crate::cli::noun_spellings_of(verb);
     let did_you_mean = if let Some(pointer) = crate::cli::project_verb_pointer(verb) {
         format!(" {pointer}.")
@@ -421,6 +436,9 @@ fn exec_failure_error(verb: &str, plugin: &ToolProgram, err: std::io::Error) -> 
 /// user-visible outcome (from the operator's perspective the binary is
 /// not reachable).
 fn find_plugin(verb: &str) -> Option<ToolProgram> {
+    if !is_plugin_verb(verb) {
+        return None;
+    }
     ToolProgram::find(&format!("rwv-{verb}"))
 }
 

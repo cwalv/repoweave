@@ -1122,17 +1122,40 @@ fn render_index(verbs: &[Verb]) -> String {
     out.push_str("```\n");
     out.push('\n');
     out.push_str("## Verbs\n");
-    out.push('\n');
-    for verb in verbs {
+    let line = |verb: &Verb| {
         let json_marker = if verb.schema.is_some() {
             " (`--json` available)"
         } else {
             ""
         };
-        out.push_str(&format!(
-            "- **{}** — {}{}\n",
-            verb.name, verb.summary, json_marker
-        ));
+        format!("- **{}** — {}{}\n", verb.name, verb.summary, json_marker)
+    };
+    for (heading, names) in repoweave::cli::VERB_GROUPS {
+        let listed: Vec<&Verb> = names
+            .iter()
+            .filter_map(|name| verbs.iter().find(|verb| verb.name == *name))
+            .collect();
+        if listed.is_empty() {
+            continue;
+        }
+        out.push_str(&format!("\n### {heading}\n\n"));
+        for verb in listed {
+            out.push_str(&line(verb));
+        }
+    }
+    let bundled: Vec<&Verb> = verbs
+        .iter()
+        .filter(|verb| {
+            !repoweave::cli::VERB_GROUPS
+                .iter()
+                .any(|(_, names)| names.contains(&verb.name))
+        })
+        .collect();
+    if !bundled.is_empty() {
+        out.push_str("\n### Bundled plugins\n\n");
+        for verb in bundled {
+            out.push_str(&line(verb));
+        }
     }
     out.push('\n');
     out.push_str(
