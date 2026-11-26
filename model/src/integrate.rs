@@ -76,6 +76,9 @@ pub struct Mutants {
     pub relock_no_skip: bool,
     /// The relock writes and commits the lock before journaling its intent.
     pub relock_write_first: bool,
+    /// The continue's re-map moves the project branch back to the replay's
+    /// recorded tip whenever its head is not a commit the replay wrote.
+    pub remap_unless_written: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -280,6 +283,7 @@ enum CorePc {
     RelockWrite,
     RelockCommit,
     RelockDone,
+    Remap,
     Align(u8, AlignPc),
     Release,
     Drop,
@@ -371,6 +375,9 @@ pub struct S {
     moves_left: u8,
     kills: u8,
     proj: ProjLock,
+    /// Commits the operator made on the project's branch, on top of what
+    /// the operation wrote there, each holding a typed version.
+    proj_typed: Vec<u8>,
     relock_intent: bool,
     relock_commits: u8,
     wrong: Option<&'static str>,
@@ -1025,8 +1032,9 @@ fn core_step(cfg: &Cfg, s: &mut S) -> String {
                     "an abort is under way: refused".into()
                 }
                 Some(Phase::Relocked) => {
-                    proc(s).pc = CorePc::Align(0, AlignPc::Hold);
-                    "relocked already: alignment re-planned from fresh views".into()
+                    proc(s).pc = CorePc::Remap;
+                    "relocked already: the project's branch re-mapped, then alignment re-planned"
+                        .into()
                 }
                 Some(Phase::Running) => {
                     proc(s).pc = CorePc::File(0);
@@ -1129,6 +1137,20 @@ fn core_step(cfg: &Cfg, s: &mut S) -> String {
                 CorePc::Align(0, AlignPc::Hold)
             };
             "relock".into()
+        }
+        CorePc::Remap => {
+            proc(s).pc = CorePc::Align(0, AlignPc::Hold);
+            let on_written = s.proj_typed.is_empty();
+            if !on_written && cfg.mutants.remap_unless_written {
+                s.proj = ProjLock::Clean;
+                s.proj_typed.clear();
+                return "re-map: the branch's head is not a commit the replay wrote: back to the recorded tip".into();
+            }
+            if on_written {
+                "re-map: the branch at what the operation wrote".into()
+            } else {
+                "re-map: the branch was built on the recorded tip: nothing moves".into()
+            }
         }
         CorePc::Align(i, pc) => align_step(s, i, pc),
         CorePc::Release => {
@@ -1438,6 +1460,7 @@ fn child_step(cfg: &Cfg, s: &mut S, ri: usize) -> String {
 
 fn present(s: &S) -> BTreeSet<u8> {
     let mut out = s.kept.clone();
+    out.extend(s.proj_typed.iter().copied());
     for r in &s.repos {
         r.branch.ids(&mut out);
         if let Some(h) = &r.head {
@@ -1481,6 +1504,24 @@ fn quiet(s: &S) -> bool {
 fn operator(cfg: &Cfg, s: &S) -> Vec<(S, String)> {
     let mut out = Vec::new();
     let running = s.proc.is_some();
+    if !running
+        && s.hand_left > 0
+        && s.core.is_some()
+        && matches!(s.proj, ProjLock::Committed { .. })
+    {
+        let mut t = s.clone();
+        t.hand_left -= 1;
+        t.proj_typed.push(t.next_id);
+        t.obl.insert(t.next_id);
+        t.next_id += 1;
+        out.push((
+            t,
+            format!(
+                "operator commits T{} on the project's branch at the stop",
+                s.next_id
+            ),
+        ));
+    }
     for ri in 0..s.repos.len() {
         let r = &s.repos[ri];
         let mid_vcs = r.child || running && s.proc.is_some_and(|p| p.r as usize == ri);
@@ -1775,6 +1816,7 @@ impl IntegrateModel {
             moves_left: cfg.moves,
             kills: 0,
             proj: ProjLock::Clean,
+            proj_typed: Vec::new(),
             relock_intent: false,
             relock_commits: 0,
             wrong: None,
@@ -2013,7 +2055,11 @@ impl Model for IntegrateModel {
             "core {:?} proj {:?}{} repos {} kept {:?} obl {:?} advice {:?}",
             s.core,
             s.proj,
-            if s.relock_intent { " relock-intent" } else { "" },
+            if s.relock_intent {
+                " relock-intent"
+            } else {
+                ""
+            },
             repos.join(" "),
             s.kept,
             s.obl,
