@@ -1821,7 +1821,9 @@ pub(crate) fn read_hold(vcs: &dyn crate::vcs::Vcs, primary: &Path, dir: &Path) -
             host,
         });
     }
-    let interrupted = view.interrupted?;
+    let interrupted = view
+        .interrupted
+        .filter(|i| InterruptedCheckoutWriteKind::of(i.operation, false).is_none())?;
     let op = match &interrupted.key {
         Some(crate::vcs::RecordKey::Op { op, .. }) => Some(op_of_write(primary, op.clone())),
         _ => None,
@@ -11293,9 +11295,7 @@ fn interrupted_checkout_writes(
                 )?,
                 failed: stopped.failed.map(|failed| failed.vcs_said),
                 op: match stopped.key {
-                    Some(crate::vcs::RecordKey::Op { op, .. }) => {
-                        Some(op_of_write(primary, op.clone()))
-                    }
+                    Some(crate::vcs::RecordKey::Op { op, .. }) => Some(op_of_write(primary, op)),
                     _ => None,
                 },
             })

@@ -1857,7 +1857,9 @@ same command.
 ### `checkout-interrupted`
 
 **Error.** A write rwv began in a checkout was cut short, by a kill or by a
-step the VCS refused, and no process is left to finish it. The finding names
+step the VCS refused, and no process is left to finish it. A create or a
+remove of a linked checkout cut short is reported as
+[`interrupted-checkout-write`](#interrupted-checkout-write) instead. The finding names
 the checkout, the kind of write, the VCS's own words where a step failed, and
 the verb that finishes it. While it stands, a verb that would write the
 checkout and does not finish such writes refuses naming that verb.
