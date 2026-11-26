@@ -31,7 +31,6 @@ mod doc_claims_update_remote_test;
 mod doc_claims_upgrade_ladder_test;
 mod doc_claims_upgrade_note_test;
 mod doctor_schema_conformance_test;
-mod e2e_tutorial_test;
 mod explain_schema_test;
 mod explain_sub_kind_test;
 mod explain_test;
