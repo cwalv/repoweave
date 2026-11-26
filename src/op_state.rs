@@ -4101,7 +4101,7 @@ mod tests {
         assert_eq!(
             err,
             format!(
-                "land in progress (started {elapsed} ago, mid `replay`) at {dir}.\n\
+                "land in progress (taking in the work, started {elapsed} ago) at {dir}.\n\
                  Rerun with `rwv land --continue` after resolving; or {ABORT_ROLLS_BACK}.",
                 elapsed = elapsed_since(&record.started_at),
                 dir = dir.display(),
@@ -4144,7 +4144,7 @@ mod tests {
         assert_eq!(
             err,
             format!(
-                "land in progress (started {elapsed} ago, mid `replay`); this \
+                "land in progress (taking in the work, started {elapsed} ago); this \
                  workspace ({dir}) is leased to it. Owner workspace: {owner}.\n\
                  Rerun with `rwv land --continue` after resolving; or {ABORT_ROLLS_BACK}.",
                 elapsed = elapsed_since(&record.started_at),
