@@ -82,6 +82,16 @@ rwv explain pin
 
 A member the lock has no pin for refuses as `pin` `none`, naming `rwv member pin <member> <rev> --commit`; `rwv lock` gives it none, since it records a pin forward only.
 
+## After the feature lands
+
+A published feature stays on the remote after `rwv land --retire`: the retire names each
+published copy in a `published:` line, with the lines that delete it, and `rwv branch
+delete <W>` names them again later. Once the target is published and fetched, a copy the
+target reaches is deleted by `rwv branch delete <W> --target <T> --delete-remote`, and a copy a
+linear landing replayed, which the target carries as other commits, by the
+`--discard-unlanded --delete-remote-unlanded` line it prints, which keeps it as a backup.
+`rwv push` then publishes the dropped record.
+
 ## Related
 
 - [CLI reference — `rwv push`](../reference/cli.md#rwv-push-) — flags and the `--json` envelope

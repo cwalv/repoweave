@@ -67,6 +67,28 @@ A declared line that is being given up unlanded is first recorded as a feature
 the flags above apply to. The survivor a plain delete leaves (`open-head`) and the
 `protected` `declared mode` refusal print both steps.
 
+## Published copies the rule leaves
+
+A push branch the flags do not reach stays on its remote, and every deleting verb,
+`rwv land --retire` included, names it in a `published:` line with the lines that
+delete it. Publishing and unpublishing are outward steps, so no verb deletes a published
+copy unless named. Each copy is read against the branch `W` lands into, on that remote
+as last fetched:
+
+| Standing | Meaning | What deletes it |
+|---|---|---|
+| has landed | the branch it lands into reaches it | `rwv branch delete <W> --target <T> --delete-remote`, then `rwv push`, which publishes the dropped record |
+| holds only changes `<T>` already carries | it has not landed, but `<T>` carries every change it holds as other commits, as a replay or a squash leaves it | `--discard-unlanded --delete-remote-unlanded <repo>`, which keeps it as a backup first, then `rwv push` |
+| holds commits `<T>` does not reach | it holds a change `<T>` does not carry; publishing `<T>` and fetching may show it landed since | the same, as giving it up |
+
+Carrying every change is the fact `patch-equivalent` read the other way round: evidence
+for the confirmation, never a proof that it landed. A member's copy carries every change
+when `<T>` holds commits carrying the same changes, each or squashed. The project's copy
+is read through what its `rwv.lock` pins, since a landing writes that file afresh: each
+member pin the copy moved since it parted from `<T>` must be carried on `<T>`'s pin for
+that member, and every other path the copy changed must hold the same content on `<T>`. A
+path `<T>` has changed since reads as not carried.
+
 ## A workweave's removal
 
 `rwv workweave delete` refuses, before changing anything, a checkout with uncommitted

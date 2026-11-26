@@ -531,6 +531,7 @@ The delete's carries `branch`, `landed_on`, `deleted` (`path`, `branch`, `site`,
     "branch",
     "deleted",
     "landed_on",
+    "published",
     "records_dropped",
     "survivors"
   ],
@@ -550,6 +551,13 @@ The delete's carries `branch`, `landed_on`, `deleted` (`path`, `branch`, `site`,
     "landed_on": {
       "description": "The branch the deleted branches were judged landed against.",
       "type": "string"
+    },
+    "published": {
+      "description": "Push branches left on their remotes, for the operator to delete.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Published"
+      }
     },
     "records_dropped": {
       "description": "Branches whose records the drop rule removed.",
@@ -636,6 +644,61 @@ The delete's carries `branch`, `landed_on`, `deleted` (`path`, `branch`, `site`,
           "type": "string"
         }
       }
+    },
+    "Published": {
+      "description": "A push branch of what belongs that the rule left on its remote.",
+      "type": "object",
+      "required": [
+        "branch",
+        "lands_into",
+        "path",
+        "remote",
+        "standing"
+      ],
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "lands_into": {
+          "description": "The branch it lands into.",
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "remote": {
+          "type": "string"
+        },
+        "standing": {
+          "$ref": "#/definitions/PublishedStanding"
+        }
+      }
+    },
+    "PublishedStanding": {
+      "description": "How a published copy the rule left stands to the branch it lands into, on its remote as last fetched.",
+      "oneOf": [
+        {
+          "description": "That branch reaches it: `--delete-remote` deletes it.",
+          "type": "string",
+          "enum": [
+            "landed"
+          ]
+        },
+        {
+          "description": "That branch carries every change it holds, as other commits: deleting it takes `--discard-unlanded`, which keeps it as a backup.",
+          "type": "string",
+          "enum": [
+            "equivalent"
+          ]
+        },
+        {
+          "description": "It holds a change that branch does not carry.",
+          "type": "string",
+          "enum": [
+            "unlanded"
+          ]
+        }
+      ]
     },
     "Reason": {
       "description": "Why a branch that belongs survived the rule.",

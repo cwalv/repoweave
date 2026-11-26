@@ -1272,3 +1272,249 @@ fn doctor_fix_elsewhere_leaves_a_removal_another_operation_began() {
         "{fixed}"
     );
 }
+
+/// The name a workweave's feature is published under.
+const TOPIC: &str = "topic";
+
+/// The command lines printed under the choice whose phrase starts with
+/// `phrase`, after a `published:` line.
+fn published_route(stderr: &str, phrase: &str) -> Vec<String> {
+    let mut lines = stderr
+        .lines()
+        .skip_while(|l| !l.starts_with("published: "))
+        .skip_while(|l| !l.starts_with(&format!("  {phrase}")));
+    lines
+        .next()
+        .unwrap_or_else(|| panic!("no choice `{phrase}` under a published copy:\n{stderr}"));
+    lines
+        .take_while(|l| l.starts_with("    "))
+        .map(|l| l.trim().to_owned())
+        .collect()
+}
+
+fn run_route(route: &[String], dir: &Path) {
+    assert!(!route.is_empty());
+    for line in route {
+        let out = run_line(line, dir);
+        assert!(out.status.success(), "{line}: {}", describe(&out));
+    }
+}
+
+fn published_lines(stderr: &str) -> Vec<&str> {
+    stderr
+        .lines()
+        .filter(|l| l.starts_with("published: "))
+        .collect()
+}
+
+/// A workweave's feature, its `lib` commit locked and published with
+/// `rwv push`, then landed with `--retire` into `main` under `history`,
+/// after `main` took a commit of its own in `lib` when `diverged`. What the
+/// retire printed.
+fn a_published_feature_retired(w: &common::PushWorkspace, history: &str, diverged: bool) -> String {
+    a_published_feature_editing_retired(w, history, diverged, false)
+}
+
+/// [`a_published_feature_retired`], the feature also committing
+/// `notes.txt` in the project repo when `edits_project`.
+fn a_published_feature_editing_retired(
+    w: &common::PushWorkspace,
+    history: &str,
+    diverged: bool,
+    edits_project: bool,
+) -> String {
+    let ws = &w.workspace;
+    succeed(&["branch", "set-history", history], ws);
+    let ww = create_workweave(ws, "feat");
+    succeed(&["branch", "rename", TOPIC], &ww);
+    commit_in(&ww.join(LIB), "feature.txt");
+    if edits_project {
+        commit_in(&ww.join("projects").join(PROJECT), "notes.txt");
+    }
+    succeed(&["lock", "--commit"], &ww);
+    succeed(&["push"], &ww);
+    let branch = TOPIC.to_owned();
+    assert!(bare_has(bare_of(w, LIB), &branch));
+    assert!(bare_has(&w.project_bare, &branch));
+    if diverged {
+        commit_in(&ws.join(LIB), "main.txt");
+        succeed(&["lock", "--commit"], ws);
+        succeed(&["push"], ws);
+    }
+    let out = run(&["land", "--retire"], &ww);
+    assert!(
+        out.status.success() || out.status.code() == Some(3),
+        "{}",
+        describe(&out)
+    );
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+/// The landed copy's route ends it: no published line is left, the remote
+/// holds neither branch, and the published record is gone.
+fn the_printed_route_clears_it(w: &common::PushWorkspace, said: &str, phrase: &str) {
+    let ws = &w.workspace;
+    let branch = TOPIC.to_owned();
+    run_route(&published_route(said, phrase), ws);
+    assert!(!bare_has(bare_of(w, LIB), &branch), "{said}");
+    assert!(!bare_has(&w.project_bare, &branch), "{said}");
+    let published_record = common::git()
+        .args([
+            "cat-file",
+            "-e",
+            &format!("rwv-records:{}", common::records::path(&branch)),
+        ])
+        .current_dir(&w.project_bare)
+        .output()
+        .unwrap();
+    assert!(!published_record.status.success(), "{said}");
+    let again = run(&["branch", "delete", &branch], ws);
+    let again_said = describe(&again);
+    assert!(published_lines(&again_said).is_empty(), "{again_said}");
+}
+
+/// A published feature a fast-forward landed: the retire names each
+/// published copy and the publish of `main` that proves it landed; after
+/// those lines, `rwv branch delete` names it landed and its printed route
+/// clears it.
+#[test]
+fn a_published_feature_fast_forwarded_is_reported_and_its_printed_route_clears_it() {
+    let w = weave(&[LIB]);
+    let branch = TOPIC.to_owned();
+    let said = a_published_feature_retired(&w, "linear", false);
+    for repo in [LIB, "projects/p"] {
+        assert!(
+            said.contains(&format!(
+                "published: {repo}: origin's copy of {branch} holds commits main does not reach, \
+                 as last fetched"
+            )),
+            "{said}"
+        );
+    }
+    run_route(&published_route(&said, "publish main"), &w.workspace);
+
+    let out = succeed(&["branch", "delete", &branch], &w.workspace);
+    let said = describe(&out);
+    assert!(
+        said.contains(&format!(
+            "published: {LIB}: origin's copy of {branch} has landed on main"
+        )),
+        "{said}"
+    );
+    the_printed_route_clears_it(&w, &said, "delete what landed");
+}
+
+/// A published feature a linear landing replayed onto a `main` that moved:
+/// its published copy holds the commits before the replay, which `main`
+/// carries as other commits. It is named for that, never as unlanded work
+/// to give up, and its printed route clears it.
+#[test]
+fn a_published_feature_a_linear_landing_replayed_is_named_carried_and_its_route_clears_it() {
+    let w = weave(&[LIB]);
+    let branch = TOPIC.to_owned();
+    let said = a_published_feature_retired(&w, "linear", true);
+    run_route(&published_route(&said, "publish main"), &w.workspace);
+
+    let out = run(&["branch", "delete", &branch], &w.workspace);
+    let said = describe(&out);
+    for repo in [LIB, "projects/p"] {
+        assert!(
+            said.contains(&format!(
+                "published: {repo}: origin's copy of {branch} holds only changes main already \
+                 carries"
+            )),
+            "{said}"
+        );
+    }
+    assert!(!said.contains("give it up"), "{said}");
+    let plain = run(
+        &["branch", "delete", &branch, "--delete-remote"],
+        &w.workspace,
+    );
+    assert!(
+        bare_has(bare_of(&w, LIB), &branch) && bare_has(&w.project_bare, &branch),
+        "carrying every change proves nothing landed: --delete-remote alone leaves it; {}",
+        describe(&plain)
+    );
+    let plain_said = describe(&plain);
+    assert!(
+        plain_said.contains(&format!(
+            "published: {LIB}: origin's copy of {branch} holds only changes main already carries"
+        )),
+        "{plain_said}"
+    );
+    the_printed_route_clears_it(&w, &said, "delete it, keeping it as a backup");
+}
+
+/// A project file the feature edits, replayed onto a `main` that moved: the
+/// project's copy is carried while `main` holds that file as the copy has
+/// it, and unlanded once `main` changes it again.
+#[test]
+fn a_published_project_copy_is_carried_while_main_holds_the_files_it_changed() {
+    let w = weave(&[LIB]);
+    let ws = &w.workspace;
+    let branch = TOPIC.to_owned();
+    let said = a_published_feature_editing_retired(&w, "linear", true, true);
+    run_route(&published_route(&said, "publish main"), ws);
+    let carried = format!(
+        "published: projects/p: origin's copy of {branch} holds only changes main already carries"
+    );
+    let out = run(&["branch", "delete", &branch], ws);
+    let said = describe(&out);
+    assert!(said.contains(&carried), "{said}");
+
+    std::fs::write(project_dir(ws).join("notes.txt"), "changed on main\n").unwrap();
+    common::git_in(project_dir(ws), &["commit", "-qam", "notes on main"]);
+    succeed(&["push", "--branch", "main"], ws);
+    succeed(&["fetch"], ws);
+
+    let out = run(&["branch", "delete", &branch], ws);
+    let said = describe(&out);
+    assert!(!said.contains(&carried), "{said}");
+    assert!(
+        said.contains(&format!(
+            "published: projects/p: origin's copy of {branch} holds commits main does not reach, \
+             as last fetched"
+        )),
+        "{said}"
+    );
+}
+
+/// A published copy holding a commit `main` carries in no form, and the
+/// project's copy pinning it, stay named unlanded once `main` is published.
+#[test]
+fn a_published_copy_with_a_commit_main_lacks_stays_unlanded() {
+    let w = weave(&[LIB]);
+    let ws = &w.workspace;
+    let branch = TOPIC.to_owned();
+    succeed(&["branch", "set-history", "linear"], ws);
+    let ww = create_workweave(ws, "feat");
+    succeed(&["branch", "rename", TOPIC], &ww);
+    let lib = ww.join(LIB);
+    commit_in(&lib, "feature.txt");
+    succeed(&["lock", "--commit"], &ww);
+    succeed(&["push"], &ww);
+    commit_in(&lib, "extra.txt");
+    succeed(&["lock", "--commit"], &ww);
+    succeed(&["push"], &ww);
+    let project = ww.join("projects").join(PROJECT);
+    common::git_in(&lib, &["reset", "-q", "--hard", "HEAD~1"]);
+    common::git_in(&project, &["reset", "-q", "--hard", "HEAD~1"]);
+    let landed = run(&["land", "--retire"], &ww);
+    assert_eq!(landed.status.code(), Some(3), "{}", describe(&landed));
+    let said = String::from_utf8_lossy(&landed.stderr).into_owned();
+    run_route(&published_route(&said, "publish main"), ws);
+
+    let out = run(&["branch", "delete", &branch], ws);
+    let said = describe(&out);
+    for repo in [LIB, "projects/p"] {
+        assert!(
+            said.contains(&format!(
+                "published: {repo}: origin's copy of {branch} holds commits main does not reach, \
+                 as last fetched"
+            )),
+            "{said}"
+        );
+    }
+    assert!(bare_has(bare_of(&w, LIB), &branch), "{said}");
+}

@@ -74,7 +74,7 @@ use repoweave::branch::{
 };
 use repoweave::check::{CheckViolation, PlacementConvergence, ProvenanceKind, DOCTOR_SCHEMA_URL};
 use repoweave::clone::{CloneJsonOutput, CLONE_SCHEMA_URL};
-use repoweave::deletion::{Deleted, Outcome, Reason, Survivor};
+use repoweave::deletion::{Deleted, Outcome, Published, PublishedStanding, Reason, Survivor};
 use repoweave::diagnosis::{
     Axis, ChoiceOutput, FactKind, FactOutput, JudgedOutput, RefusalJsonOutput, REFUSAL_SCHEMA_URL,
 };
@@ -1841,6 +1841,23 @@ fn deleted_by_every_ground() -> Vec<Deleted> {
     ]
 }
 
+fn published_of_every_standing() -> Vec<Published> {
+    [
+        PublishedStanding::Landed,
+        PublishedStanding::Equivalent,
+        PublishedStanding::Unlanded,
+    ]
+    .into_iter()
+    .map(|standing| Published {
+        path: REPO.to_owned(),
+        branch: "feat-a".to_owned(),
+        remote: "origin".to_owned(),
+        lands_into: "main".to_owned(),
+        standing,
+    })
+    .collect()
+}
+
 fn branch_delete_corpus() -> Vec<(&'static str, Value)> {
     vec![
         (
@@ -1852,6 +1869,7 @@ fn branch_delete_corpus() -> Vec<(&'static str, Value)> {
                 outcome: Outcome {
                     deleted: deleted_by_every_ground(),
                     survivors: survivors_of_every_reason(),
+                    published: published_of_every_standing(),
                     records_dropped: vec!["proj--feat-a".to_owned()],
                 },
             }),
@@ -1925,6 +1943,7 @@ fn workweave_corpus() -> Vec<(&'static str, Value)> {
                 outcome: Outcome {
                     deleted: deleted_by_every_ground(),
                     survivors: survivors_of_every_reason(),
+                    published: published_of_every_standing(),
                     records_dropped: vec!["proj--feat-a".to_owned()],
                 },
             }),

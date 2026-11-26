@@ -1291,17 +1291,6 @@ pub fn run_delete(
     } else {
         if outcome.deleted.is_empty() && outcome.survivors.is_empty() {
             outln!("nothing of {branch} to delete");
-            for copy in vcs
-                .store_view(&dir)
-                .map(|view| view.copies_of(&crate::vcs::RawRefName::new(branch.as_str())))?
-            {
-                outln!(
-                    "{} still has {branch}, which has not landed on {target}'s remote copy as \
-                     last fetched: publish {target} with `rwv push --branch {target}`, run \
-                     `rwv fetch`, then run this again",
-                    copy.remote
-                );
-            }
         }
         outcome.print();
     }

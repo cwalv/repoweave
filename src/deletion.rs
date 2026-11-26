@@ -19,10 +19,12 @@ use serde::Serialize;
 use crate::branch_ref::BranchRef;
 use crate::cli::consent::DiscardUnlandedConsent;
 use crate::diagnosis::{Report, State};
+use crate::manifest::LockFile;
 use crate::manifest::{Manifest, ProjectName, RepoOperand, RepoPath};
 use crate::pins::{stranded_by, LivePin, RefChange};
 use crate::push_branch::{newer_of_branch_and_upstream, upstream_copy, NewerOfBranchAndUpstream};
 use crate::records::{BranchName, Lookup, Mode, Store};
+use crate::vcs::CommitId;
 use crate::vcs::{
     project_vcs, vcs_for, DestroyProof, Range, RawRefName, RemoteHandle, RemoteTip,
     ResolvedRevisionId, Site, Vcs, VcsError,
@@ -86,11 +88,38 @@ pub struct Survivor {
     pub choices: Vec<crate::diagnosis::ChoiceOutput>,
 }
 
+/// A push branch of what belongs that the rule left on its remote.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct Published {
+    pub path: String,
+    pub branch: String,
+    pub remote: String,
+    /// The branch it lands into.
+    pub lands_into: String,
+    pub standing: PublishedStanding,
+}
+
+/// How a published copy the rule left stands to the branch it lands into,
+/// on its remote as last fetched.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum PublishedStanding {
+    /// That branch reaches it: `--delete-remote` deletes it.
+    Landed,
+    /// That branch carries every change it holds, as other commits: deleting
+    /// it takes `--discard-unlanded`, which keeps it as a backup.
+    Equivalent,
+    /// It holds a change that branch does not carry.
+    Unlanded,
+}
+
 /// What the rule did.
 #[derive(Debug, Clone, Default, Serialize, JsonSchema)]
 pub struct Outcome {
     pub deleted: Vec<Deleted>,
     pub survivors: Vec<Survivor>,
+    /// Push branches left on their remotes, for the operator to delete.
+    pub published: Vec<Published>,
     /// Branches whose records the drop rule removed.
     pub records_dropped: Vec<String>,
 }
@@ -116,6 +145,72 @@ impl Outcome {
                 first
             })
             .collect()
+    }
+
+    fn print_published(&self) {
+        for standing in [
+            PublishedStanding::Landed,
+            PublishedStanding::Equivalent,
+            PublishedStanding::Unlanded,
+        ] {
+            let group: Vec<&Published> = self
+                .published
+                .iter()
+                .filter(|p| p.standing == standing)
+                .collect();
+            let Some(first) = group.first() else {
+                continue;
+            };
+            let (branch, target) = (&first.branch, &first.lands_into);
+            for p in &group {
+                let copy = format!("{}: {}'s copy of {}", p.path, p.remote, p.branch);
+                match standing {
+                    PublishedStanding::Landed => {
+                        eprintln!("published: {copy} has landed on {target}")
+                    }
+                    PublishedStanding::Equivalent => {
+                        eprintln!("published: {copy} holds only changes {target} already carries")
+                    }
+                    PublishedStanding::Unlanded => eprintln!(
+                        "published: {copy} holds commits {target} does not reach, as last fetched"
+                    ),
+                }
+            }
+            let discard = format!(
+                "rwv branch delete {branch} --target {target} --discard-unlanded{}",
+                group
+                    .iter()
+                    .map(|p| format!(" --delete-remote-unlanded {}", p.path))
+                    .collect::<String>()
+            );
+            eprintln!("choices:");
+            match standing {
+                PublishedStanding::Landed => {
+                    eprintln!(
+                        "  delete what landed on the remote, then publish the dropped records"
+                    );
+                    eprintln!("    rwv branch delete {branch} --target {target} --delete-remote");
+                    eprintln!("    rwv push");
+                }
+                PublishedStanding::Equivalent => {
+                    eprintln!(
+                        "  delete it, keeping it as a backup, then publish the dropped records"
+                    );
+                    eprintln!("    {discard}");
+                    eprintln!("    rwv push");
+                }
+                PublishedStanding::Unlanded => {
+                    eprintln!(
+                        "  publish {target} and read the remote again, if it has landed since"
+                    );
+                    eprintln!("    rwv push --branch {target}");
+                    eprintln!("    rwv fetch");
+                    eprintln!("  or give it up, keeping it as a backup");
+                    eprintln!("    {discard}");
+                    eprintln!("    rwv push");
+                }
+            }
+        }
     }
 
     pub fn print(&self) {
@@ -156,6 +251,7 @@ impl Outcome {
                 }
             }
         }
+        self.print_published();
         for name in &self.records_dropped {
             outln!("dropped the record of {name}");
         }
@@ -896,9 +992,6 @@ impl<'a> Rule<'a> {
     ) -> anyhow::Result<bool> {
         let flags = self.request.remote_deletes;
         let named = flags.unlanded.contains(&repo.operand);
-        if !flags.landed && !named {
-            return Ok(false);
-        }
         let Some(pushed) = self.push_branch_of(repo)? else {
             return Ok(false);
         };
@@ -911,7 +1004,23 @@ impl<'a> Rule<'a> {
             &self.branch_name,
             &onto,
         )?;
-        if landed.is_none() && !(named && self.request.discard_unlanded.is_some()) {
+        let reached = (flags.landed && landed.is_some())
+            || (named && self.request.discard_unlanded.is_some());
+        if !reached {
+            let standing = match landed {
+                Some(_) => PublishedStanding::Landed,
+                None if self.carries_every_change(repo, &pushed, &onto) => {
+                    PublishedStanding::Equivalent
+                }
+                None => PublishedStanding::Unlanded,
+            };
+            outcome.published.push(Published {
+                path: repo.label(),
+                branch: self.branch_name.to_string(),
+                remote: pushed.remote.to_string(),
+                lands_into: self.request.target.to_string(),
+                standing,
+            });
             return Ok(false);
         }
         if let Some(member) = &repo.member {
@@ -947,6 +1056,73 @@ impl<'a> Rule<'a> {
             (None, None) => return Ok(false),
         };
         Ok(!self.destroy(repo, proof, site, outcome)?)
+    }
+
+    /// Whether a branch of `onto` carries every change the published copy
+    /// holds beyond it. A member's copy is carried commit by commit or as
+    /// one squashed change. The project's copy is judged by what its
+    /// `rwv.lock` pins, which a landing derives afresh: each pin it moves
+    /// from where it parted is carried on that branch's pin for the member,
+    /// and each other path it changed holds its content there.
+    fn carries_every_change(&self, repo: &Repo, pushed: &RemoteTip, onto: &[NamedTip]) -> bool {
+        onto.iter().any(|(_, tip)| match repo.member {
+            Some(_) => carried(repo.vcs.as_ref(), &repo.dir, pushed.tip.id(), tip.id()),
+            None => self.project_copy_carried(repo, pushed.tip.id(), tip.id()),
+        })
+    }
+
+    fn project_copy_carried(&self, repo: &Repo, copy: &CommitId, onto: &CommitId) -> bool {
+        let Ok(store) = repo.vcs.open_store(&repo.dir) else {
+            return false;
+        };
+        let history = store.history();
+        let Some(base) = history
+            .merge_bases(copy, onto)
+            .ok()
+            .and_then(|bases| bases.into_iter().next())
+        else {
+            return false;
+        };
+        let Ok(changed) = history.changed_paths(&base, copy) else {
+            return false;
+        };
+        let lock_at = |at: &CommitId| {
+            history
+                .text(at, LockFile::FILE_NAME)
+                .ok()
+                .flatten()
+                .and_then(|text| LockFile::from_json_str(&text).ok())
+        };
+        for path in &changed {
+            if path == LockFile::FILE_NAME {
+                continue;
+            }
+            match (history.file(copy.into(), path), history.file(onto.into(), path)) {
+                (Ok(ours), Ok(theirs)) if ours == theirs => {}
+                _ => return false,
+            }
+        }
+        if !changed.iter().any(|path| path == LockFile::FILE_NAME) {
+            return true;
+        }
+        let was = crate::repin::pins_of(lock_at(&base).as_ref());
+        let now = crate::repin::pins_of(lock_at(onto).as_ref());
+        crate::repin::pins_of(lock_at(copy).as_ref())
+            .into_iter()
+            .filter(|(member, pin)| was.get(member) != Some(pin))
+            .all(|(member, pin)| {
+                let Some(theirs) = now.get(&member) else {
+                    return false;
+                };
+                let Some(held) = self
+                    .repos
+                    .iter()
+                    .find(|r| r.member.as_ref() == Some(&member))
+                else {
+                    return false;
+                };
+                carried(held.vcs.as_ref(), &held.dir, &pin, theirs)
+            })
     }
 
     /// A lock of `W` itself whose branch this run deletes: the project branch
@@ -1078,6 +1254,20 @@ impl<'a> Rule<'a> {
                 .collect(),
         )
     }
+}
+
+/// Whether `onto` carries every change `of` holds beyond it: it reaches
+/// `of`, or holds commits carrying the same changes, each or squashed.
+fn carried(vcs: &dyn Vcs, dir: &Path, of: &CommitId, onto: &CommitId) -> bool {
+    let reaches = vcs
+        .open_store(dir)
+        .ok()
+        .and_then(|store| store.history().is_ancestor(of, onto).ok())
+        .unwrap_or(false);
+    reaches
+        || crate::feature_sync::patch_equivalents(vcs, dir, of, onto).is_some_and(|found| {
+            (found.unmatched.is_empty() && !found.matched.is_empty()) || found.combined.is_some()
+        })
 }
 
 fn manifest_at(vcs: &dyn Vcs, dir: &Path, tip: &ResolvedRevisionId) -> Option<Manifest> {

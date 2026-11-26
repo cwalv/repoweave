@@ -658,7 +658,9 @@ fn the_publish_and_delete_a_rename_prints_run_in_order_and_the_early_delete_says
         &w.workspace,
     ));
     assert!(
-        early.contains(&format!("origin still has {old}")),
+        early.contains(&format!(
+            "published: projects/p: origin's copy of {old} holds commits renamed does not reach"
+        )),
         "{early}"
     );
     assert!(early.contains("rwv push --branch renamed"), "{early}");
