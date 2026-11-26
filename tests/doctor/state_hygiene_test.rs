@@ -938,7 +938,7 @@ fn a_record_of_another_schema_keeps_its_savepoints_under_fix() {
 
 /// A parked `land`: its owner record, and the savepoints it filed per repo
 /// on both sides (`<op-id>`, and `<op-id>-target` for the target's).
-fn parked_sync_to(root: &Path) -> (PathBuf, String, String) {
+fn parked_land(root: &Path) -> (PathBuf, String, String) {
     let repo_rel = "github/acme/server";
     let repo_abs = root.join(repo_rel);
     let head_sha = init_git_repo(&repo_abs);
@@ -957,10 +957,10 @@ fn parked_sync_to(root: &Path) -> (PathBuf, String, String) {
 
 /// The op in flight owns both of its savepoints, so neither is an orphan.
 #[test]
-fn a_parked_sync_to_does_not_have_its_target_side_savepoint_reported_orphaned() {
+fn a_parked_land_does_not_have_its_target_side_savepoint_reported_orphaned() {
     let tmp = common::tempdir().unwrap();
     let root = make_workspace(tmp.path(), "ws");
-    parked_sync_to(&root);
+    parked_land(&root);
 
     let out = rwv_cmd().arg("doctor").current_dir(&root).output().unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
@@ -973,10 +973,10 @@ fn a_parked_sync_to_does_not_have_its_target_side_savepoint_reported_orphaned() 
 /// `--fix` must not drop the target side's savepoint: it is the only way
 /// `rwv abort` can put the target back.
 #[test]
-fn doctor_fix_keeps_the_target_side_savepoint_of_a_parked_sync_to() {
+fn doctor_fix_keeps_the_target_side_savepoint_of_a_parked_land() {
     let tmp = common::tempdir().unwrap();
     let root = make_workspace(tmp.path(), "ws");
-    let (repo_abs, op_id, target_side) = parked_sync_to(&root);
+    let (repo_abs, op_id, target_side) = parked_land(&root);
 
     rwv_cmd()
         .args(["doctor", "--fix"])

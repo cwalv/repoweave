@@ -454,7 +454,7 @@ fn sync_ff_preserves_lock_only_commits() {
 /// clean), the rebase would proceed, and the operator would meet a raw git
 /// merge conflict instead of an actionable refusal.
 #[test]
-fn sync_to_rebase_with_clean_cwd_but_corrupt_source_names_the_source_directory() {
+fn land_rebase_with_clean_cwd_but_corrupt_source_names_the_source_directory() {
     let tmp = common::tempdir().unwrap();
     let weaveroot = tmp.path().join(".workweaves");
     std::fs::create_dir_all(&weaveroot).unwrap();
@@ -653,7 +653,7 @@ fn assert_mid_rebase(dir: &Path, expected: bool, msg: &str) {
 /// If any of the three fails, the operator is worse off than before —
 /// `--continue` promised to be end-to-end and delivered only step 1.
 #[test]
-fn sync_to_continue_completes_mid_rebase_with_lock_only_pick_via_inline_flags() {
+fn land_continue_completes_mid_rebase_with_lock_only_pick_via_inline_flags() {
     let tmp = common::tempdir().unwrap();
     let weaveroot = tmp.path().join(".workweaves");
     std::fs::create_dir_all(&weaveroot).unwrap();
@@ -740,7 +740,7 @@ fn sync_to_continue_completes_mid_rebase_with_lock_only_pick_via_inline_flags() 
 /// (bare `git rebase --continue` would then error, `rwv abort` would be the
 /// only recovery).
 #[test]
-fn sync_to_continue_with_unstaged_resolution_bails_and_second_continue_succeeds() {
+fn land_continue_with_unstaged_resolution_bails_and_second_continue_succeeds() {
     let tmp = common::tempdir().unwrap();
     let weaveroot = tmp.path().join(".workweaves");
     std::fs::create_dir_all(&weaveroot).unwrap();

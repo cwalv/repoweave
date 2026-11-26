@@ -208,7 +208,7 @@ fn assert_no_outcome_carries_files(records: &[Value], context: &str) {
 }
 
 #[test]
-fn sync_to_places_both_workspaces_each_under_its_own_path() {
+fn land_places_both_workspaces_each_under_its_own_path() {
     let weave = weave();
     let seat = weave.seat("feat");
     commit(&weave.member(), &["T1", "T2", "T3"], "target");
@@ -240,7 +240,7 @@ fn sync_to_places_both_workspaces_each_under_its_own_path() {
 }
 
 #[test]
-fn sync_to_places_the_end_of_op_reshare_under_two_workers() {
+fn land_places_the_end_of_op_reshare_under_two_workers() {
     let weave = weave();
     let seat = weave.seat("feat");
     commit(&weave.member(), &["N1", "N2"], "primary");
@@ -301,7 +301,7 @@ fn seat_lacking_a_member_as(weave: &Weave, name: &str, role: &str) -> PathBuf {
 }
 
 #[test]
-fn sync_to_places_a_member_it_creates_in_the_target_under_either_worker_count() {
+fn land_places_a_member_it_creates_in_the_target_under_either_worker_count() {
     for jobs in ["1", "2"] {
         let weave = weave();
         let target = weave.seat("target");

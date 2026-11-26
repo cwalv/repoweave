@@ -630,7 +630,7 @@ fn a_dirty_repo_at_lock_time_routes_to_its_token() {
 /// different producer from the lock preflight above and the same token: this
 /// one assembles its body from two conditions and picks the kind itself.
 #[test]
-fn a_dirty_workweave_at_sync_to_time_routes_to_its_token() {
+fn a_dirty_workweave_at_land_time_routes_to_its_token() {
     let tmp = common::tempdir().unwrap();
     let (_primary, workweave) = primary_and_workweave(tmp.path());
 

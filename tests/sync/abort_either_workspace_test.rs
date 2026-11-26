@@ -167,7 +167,7 @@ fn pre_op(parked: &Parked) -> PreOp {
     }
 }
 
-fn run_sync_to_into_park(parked: &Parked) {
+fn run_land_into_park(parked: &Parked) {
     let out = common::rwv()
         .args(["land", "--history", "linear"])
         .current_dir(&parked.seat.root)
@@ -204,7 +204,7 @@ fn assert_restored(parked: &Parked, pre: &PreOp, out: &Output) {
 fn abort_restores_both_workspaces(from: Invoked) {
     let parked = park(false);
     let pre = pre_op(&parked);
-    run_sync_to_into_park(&parked);
+    run_land_into_park(&parked);
     assert_ne!(
         head(&parked.seat.project),
         pre.seat_project,
@@ -263,7 +263,7 @@ fn abort_from_the_workweave_restores_both_workspaces() {
 fn target_at_the_seats_journaled_tip_is_left(from: Invoked) {
     let parked = park(true);
     let pre = pre_op(&parked);
-    run_sync_to_into_park(&parked);
+    run_land_into_park(&parked);
     let journaled = head(&parked.seat.project);
     assert_ne!(journaled, pre.seat_project);
     assert_ne!(journaled, pre.primary_project);
@@ -326,7 +326,7 @@ fn shown_backups(out: &Output) -> String {
 fn a_commit_made_at_the_stop_is_kept_as_a_backup(from: Invoked) {
     let parked = park(false);
     let pre = pre_op(&parked);
-    run_sync_to_into_park(&parked);
+    run_land_into_park(&parked);
     commit_file(
         &parked.seat.project,
         "hand.txt",
@@ -366,7 +366,7 @@ fn from_the_target_a_commit_made_at_the_stop_is_kept_as_a_backup() {
 fn a_staged_resolution_is_kept_as_a_backup(from: Invoked) {
     let parked = park(false);
     let pre = pre_op(&parked);
-    run_sync_to_into_park(&parked);
+    run_land_into_park(&parked);
     std::fs::write(parked.seat.lib.join("c.txt"), "RESOLVED\n").unwrap();
     common::git_in(&parked.seat.lib, &["add", "c.txt"]);
 
@@ -401,7 +401,7 @@ fn from_the_target_a_staged_resolution_is_kept_as_a_backup() {
 fn an_uncommitted_edit_is_kept_as_a_backup(from: Invoked) {
     let parked = park(false);
     let pre = pre_op(&parked);
-    run_sync_to_into_park(&parked);
+    run_land_into_park(&parked);
     std::fs::write(
         parked.seat.project.join(".gitignore"),
         "EDITED at the stop\n",

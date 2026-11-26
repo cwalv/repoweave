@@ -436,7 +436,7 @@ fn sync_moves_a_read_only_reference_member_and_settles_what_it_wrote() {
 }
 
 #[test]
-fn sync_to_leaves_the_reference_members_read_only() {
+fn land_leaves_the_reference_members_read_only() {
     let tmp = common::tempdir().unwrap();
     let weave = make_weave(tmp.path());
     let seat = weave.create("seat");

@@ -1155,7 +1155,7 @@ fn log_against_diff_json_includes_project_repo() {
 /// a resolver that fell back to primary would pass the primary-forked
 /// equivalent of this test while landing the work in the wrong place here.
 #[test]
-fn bare_sync_to_follows_recorded_stacked_parent() {
+fn bare_land_follows_recorded_stacked_parent() {
     let tmp = common::tempdir().unwrap();
     let main = make_main_workspace(tmp.path());
 

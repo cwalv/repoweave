@@ -277,7 +277,7 @@ fn cli_md_sync_flags_exist_in_help() {
 // ===========================================================================
 
 #[test]
-fn cli_md_sync_to_flags_exist_in_help() {
+fn cli_md_land_flags_exist_in_help() {
     let cli_md = read_cli_md();
     let cli_flags = extract_cli_md_flags_for_section(&cli_md, "### `rwv land");
     let help = help_flags(&["land"]);

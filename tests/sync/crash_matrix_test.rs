@@ -91,7 +91,7 @@
 //! ## What we did NOT change
 //!
 //! - Existing tests (`phase_reentry_test`, `abort_hardening_test`,
-//!   `e2e_quiescent_sync_to_abort_test`) cover anecdotal slices of this matrix. We do
+//!   `e2e_quiescent_land_abort_test`) cover anecdotal slices of this matrix. We do
 //!   not replace them — they are the per-spec acceptance tests. This file
 //!   is the matrix sweep that makes the shrunk state space provable.
 //! - The destructive-ops tripwire (`destructive_ops_audit_test.rs`) tracks
@@ -136,7 +136,7 @@ fn git_path_exists(repo: &Path, name: &str) -> bool {
 }
 
 // ---------------------------------------------------------------------------
-// Workspace setup — mirrors phase_reentry_test / e2e_quiescent_sync_to_abort_test style
+// Workspace setup — mirrors phase_reentry_test / e2e_quiescent_land_abort_test style
 // ---------------------------------------------------------------------------
 
 struct Workspace {
@@ -377,7 +377,7 @@ fn advance_one(repo: &Path, filename: &str, content: &str, msg: &str) -> String 
 /// pin update so the project tip differs).
 ///
 /// Returns: (primary, ww, ww_server_tip, ww_project_tip).
-fn make_ww_ahead_sync_to(parent: &Path) -> (Workspace, Workspace, String, String) {
+fn make_ww_ahead_land(parent: &Path) -> (Workspace, Workspace, String, String) {
     let (primary, ww, _initial) = make_shared_workspaces(parent);
 
     // Advance ww's server.
@@ -448,8 +448,8 @@ fn run_abort_ok(cwd: &Path, cell_name: &str) {
 /// with primary — no divergence is introduced ahead of the planted cell),
 /// the markers must be cleared and ww's server/project repos and lock must
 /// sit at the real tips passed in, the same end-state-equality standard
-/// `assert_sync_to_continued_clean` holds land to.
-fn assert_quiescent_sync_to_continued_clean(
+/// `assert_land_continued_clean` holds land to.
+fn assert_quiescent_land_continued_clean(
     ww: &Workspace,
     expected_server_tip: &str,
     expected_project_tip: &str,
@@ -489,7 +489,7 @@ fn assert_quiescent_sync_to_continued_clean(
 
 /// After a successful `land --continue` from a ww-ahead-of-primary fixture,
 /// primary must have ff'd to ww's server tip and the markers are cleared.
-fn assert_sync_to_continued_clean(
+fn assert_land_continued_clean(
     primary: &Workspace,
     ww: &Workspace,
     expected_server_tip: &str,
@@ -512,7 +512,7 @@ fn assert_sync_to_continued_clean(
 
 /// Abort must restore the owner workspace to pre-op tips (recorded as
 /// savepoints) and clear all markers.
-fn assert_sync_to_aborted_clean(
+fn assert_land_aborted_clean(
     primary: &Workspace,
     ww: &Workspace,
     ww_server_pre: &str,
@@ -539,7 +539,7 @@ fn assert_sync_to_aborted_clean(
     );
 }
 
-fn assert_quiescent_sync_to_aborted_clean(ww: &Workspace, ww_server_pre: &str, cell_name: &str) {
+fn assert_quiescent_land_aborted_clean(ww: &Workspace, ww_server_pre: &str, cell_name: &str) {
     assert!(
         !ww.root.join(".rwv-op").exists(),
         "[cell {cell_name}] owner record must be cleared by abort"
@@ -564,7 +564,7 @@ fn assert_quiescent_sync_to_aborted_clean(ww: &Workspace, ww_server_pre: &str, c
 /// the moment immediately after `guard_and_mark` returned. `--continue`
 /// re-enters replay (per-repo no-op since repos at savepoint tips).
 #[test]
-fn cell_e_replay_quiescent_sync_to_continue_drives_to_clean_end_state() {
+fn cell_e_replay_quiescent_land_continue_drives_to_clean_end_state() {
     let tmp = common::tempdir().unwrap();
     let (primary, ww, _sha) = make_shared_workspaces(tmp.path());
 
@@ -588,7 +588,7 @@ fn cell_e_replay_quiescent_sync_to_continue_drives_to_clean_end_state() {
     let project_tip = common::git_in(&ww.project_dir, &["rev-parse", "HEAD"]);
 
     run_continue(Verb::Land, &ww.root, "E(replay)/land-quiescent/owner");
-    assert_quiescent_sync_to_continued_clean(
+    assert_quiescent_land_continued_clean(
         &ww,
         &server_tip,
         &project_tip,
@@ -597,7 +597,7 @@ fn cell_e_replay_quiescent_sync_to_continue_drives_to_clean_end_state() {
 }
 
 #[test]
-fn cell_e_replay_quiescent_sync_to_abort_restores_to_pre_op() {
+fn cell_e_replay_quiescent_land_abort_restores_to_pre_op() {
     let tmp = common::tempdir().unwrap();
     let (primary, ww, sha) = make_shared_workspaces(tmp.path());
 
@@ -617,7 +617,7 @@ fn cell_e_replay_quiescent_sync_to_abort_restores_to_pre_op() {
     plant_savepoint(&ww.server_dir, op_id);
 
     run_abort_ok(&ww.root, "E(replay)/land-quiescent/owner/abort");
-    assert_quiescent_sync_to_aborted_clean(&ww, &sha, "E(replay)/land-quiescent/owner/abort");
+    assert_quiescent_land_aborted_clean(&ww, &sha, "E(replay)/land-quiescent/owner/abort");
 }
 
 // --- M(replay), quiescent land ---------------------------------------------------
@@ -630,7 +630,7 @@ fn cell_e_replay_quiescent_sync_to_abort_restores_to_pre_op() {
 /// (no override planted) — a rebase-strategy replay with already-
 /// converged tips is what we want to verify.
 #[test]
-fn cell_m_replay_quiescent_sync_to_abort_cancels_mid_rebase_and_restores() {
+fn cell_m_replay_quiescent_land_abort_cancels_mid_rebase_and_restores() {
     let tmp = common::tempdir().unwrap();
     let (primary, ww, _) = make_shared_workspaces(tmp.path());
 
@@ -709,7 +709,7 @@ fn cell_m_replay_quiescent_sync_to_abort_cancels_mid_rebase_and_restores() {
 /// keep both cells (the proof is structural: the record-state difference
 /// must not produce an end-state difference).
 #[test]
-fn cell_j_replay_quiescent_sync_to_continue_drives_to_clean_end_state() {
+fn cell_j_replay_quiescent_land_continue_drives_to_clean_end_state() {
     let tmp = common::tempdir().unwrap();
     let (primary, ww, _sha) = make_shared_workspaces(tmp.path());
 
@@ -733,7 +733,7 @@ fn cell_j_replay_quiescent_sync_to_continue_drives_to_clean_end_state() {
     let project_tip = common::git_in(&ww.project_dir, &["rev-parse", "HEAD"]);
 
     run_continue(Verb::Land, &ww.root, "J(replay)/land-quiescent/owner");
-    assert_quiescent_sync_to_continued_clean(
+    assert_quiescent_land_continued_clean(
         &ww,
         &server_tip,
         &project_tip,
@@ -746,7 +746,7 @@ fn cell_j_replay_quiescent_sync_to_continue_drives_to_clean_end_state() {
 /// Cell `E(relock) / sync / owner-side`: record=relock, no relock work done.
 /// `--continue` regenerates the lock (no-op if current) and finishes.
 #[test]
-fn cell_e_relock_quiescent_sync_to_continue_drives_to_clean_end_state() {
+fn cell_e_relock_quiescent_land_continue_drives_to_clean_end_state() {
     let tmp = common::tempdir().unwrap();
     let (primary, ww, _sha) = make_shared_workspaces(tmp.path());
 
@@ -770,7 +770,7 @@ fn cell_e_relock_quiescent_sync_to_continue_drives_to_clean_end_state() {
     let project_tip = common::git_in(&ww.project_dir, &["rev-parse", "HEAD"]);
 
     run_continue(Verb::Land, &ww.root, "E(relock)/land-quiescent/owner");
-    assert_quiescent_sync_to_continued_clean(
+    assert_quiescent_land_continued_clean(
         &ww,
         &server_tip,
         &project_tip,
@@ -792,7 +792,7 @@ fn cell_e_relock_quiescent_sync_to_continue_drives_to_clean_end_state() {
 /// converged_tips. That tip is **foreign** under the design § 5 rule:
 /// abort refuses for that repo. We assert exactly that.
 #[test]
-fn cell_m_relock_quiescent_sync_to_continue_drives_to_clean_end_state() {
+fn cell_m_relock_quiescent_land_continue_drives_to_clean_end_state() {
     let tmp = common::tempdir().unwrap();
     let (primary, ww, _sha) = make_shared_workspaces(tmp.path());
 
@@ -816,7 +816,7 @@ fn cell_m_relock_quiescent_sync_to_continue_drives_to_clean_end_state() {
     let project_tip = common::git_in(&ww.project_dir, &["rev-parse", "HEAD"]);
 
     run_continue(Verb::Land, &ww.root, "M(relock)/land-quiescent/owner");
-    assert_quiescent_sync_to_continued_clean(
+    assert_quiescent_land_continued_clean(
         &ww,
         &server_tip,
         &project_tip,
@@ -830,7 +830,7 @@ fn cell_m_relock_quiescent_sync_to_continue_drives_to_clean_end_state() {
 /// converged_tips populated. `--continue` re-runs relock (no-op), terminates
 /// the quiescent land.
 #[test]
-fn cell_j_relock_quiescent_sync_to_continue_drives_to_clean_end_state() {
+fn cell_j_relock_quiescent_land_continue_drives_to_clean_end_state() {
     let tmp = common::tempdir().unwrap();
     let (primary, ww, _sha) = make_shared_workspaces(tmp.path());
 
@@ -858,7 +858,7 @@ fn cell_j_relock_quiescent_sync_to_continue_drives_to_clean_end_state() {
     plant_target_side(&primary, &ww, op_id);
 
     run_continue(Verb::Land, &ww.root, "J(relock)/land-quiescent/owner");
-    assert_quiescent_sync_to_continued_clean(
+    assert_quiescent_land_continued_clean(
         &ww,
         &server_tip,
         &project_tip,
@@ -876,9 +876,9 @@ fn cell_j_relock_quiescent_sync_to_continue_drives_to_clean_end_state() {
 /// Cell `E(replay) / land / owner-side`: ww ahead, record=replay, no work
 /// done. `--continue` runs the full machine.
 #[test]
-fn cell_e_replay_sync_to_owner_continue() {
+fn cell_e_replay_land_owner_continue() {
     let tmp = common::tempdir().unwrap();
-    let (primary, ww, ww_server_tip, _ww_project_tip) = make_ww_ahead_sync_to(tmp.path());
+    let (primary, ww, ww_server_tip, _ww_project_tip) = make_ww_ahead_land(tmp.path());
 
     let op_id = "crash-matrix-e-replay-syncto-owner";
     plant_owner_record(
@@ -900,7 +900,7 @@ fn cell_e_replay_sync_to_owner_continue() {
     plant_savepoint(&primary.server_dir, &target_id);
 
     run_continue(Verb::Land, &ww.root, "E(replay)/land/owner");
-    assert_sync_to_continued_clean(&primary, &ww, &ww_server_tip, "E(replay)/land/owner");
+    assert_land_continued_clean(&primary, &ww, &ww_server_tip, "E(replay)/land/owner");
 }
 
 // --- E(replay), land, lease-side -----------------------------------------
@@ -910,9 +910,9 @@ fn cell_e_replay_sync_to_owner_continue() {
 /// workspace (primary). End state must be identical — `load_continuing_context`
 /// re-roots the engine at the owner (the invocation-side rule).
 #[test]
-fn cell_e_replay_sync_to_lease_continue() {
+fn cell_e_replay_land_lease_continue() {
     let tmp = common::tempdir().unwrap();
-    let (primary, ww, ww_server_tip, _ww_project_tip) = make_ww_ahead_sync_to(tmp.path());
+    let (primary, ww, ww_server_tip, _ww_project_tip) = make_ww_ahead_land(tmp.path());
 
     let op_id = "crash-matrix-e-replay-syncto-lease";
     plant_owner_record(
@@ -935,15 +935,15 @@ fn cell_e_replay_sync_to_lease_continue() {
 
     // Invoke FROM THE LEASE.
     run_continue(Verb::Land, &primary.root, "E(replay)/land/lease");
-    assert_sync_to_continued_clean(&primary, &ww, &ww_server_tip, "E(replay)/land/lease");
+    assert_land_continued_clean(&primary, &ww, &ww_server_tip, "E(replay)/land/lease");
 }
 
 // --- E(replay), land, abort owner-side -----------------------------------
 
 #[test]
-fn cell_e_replay_sync_to_owner_abort() {
+fn cell_e_replay_land_owner_abort() {
     let tmp = common::tempdir().unwrap();
-    let (primary, ww, _ww_server_tip, _ww_project_tip) = make_ww_ahead_sync_to(tmp.path());
+    let (primary, ww, _ww_server_tip, _ww_project_tip) = make_ww_ahead_land(tmp.path());
 
     let ww_server_pre = common::git_in(&ww.server_dir, &["rev-parse", "HEAD"]);
     let primary_server_pre = common::git_in(&primary.server_dir, &["rev-parse", "HEAD"]);
@@ -968,7 +968,7 @@ fn cell_e_replay_sync_to_owner_abort() {
     plant_savepoint(&primary.server_dir, &target_id);
 
     run_abort_ok(&ww.root, "E(replay)/land/owner/abort");
-    assert_sync_to_aborted_clean(
+    assert_land_aborted_clean(
         &primary,
         &ww,
         &ww_server_pre,
@@ -980,9 +980,9 @@ fn cell_e_replay_sync_to_owner_abort() {
 // --- E(replay), land, abort lease-side -----------------------------------
 
 #[test]
-fn cell_e_replay_sync_to_lease_abort() {
+fn cell_e_replay_land_lease_abort() {
     let tmp = common::tempdir().unwrap();
-    let (primary, ww, _ww_server_tip, _ww_project_tip) = make_ww_ahead_sync_to(tmp.path());
+    let (primary, ww, _ww_server_tip, _ww_project_tip) = make_ww_ahead_land(tmp.path());
 
     let ww_server_pre = common::git_in(&ww.server_dir, &["rev-parse", "HEAD"]);
     let primary_server_pre = common::git_in(&primary.server_dir, &["rev-parse", "HEAD"]);
@@ -1008,7 +1008,7 @@ fn cell_e_replay_sync_to_lease_abort() {
 
     // Invoke abort FROM THE LEASE.
     run_abort_ok(&primary.root, "E(replay)/land/lease/abort");
-    assert_sync_to_aborted_clean(
+    assert_land_aborted_clean(
         &primary,
         &ww,
         &ww_server_pre,
@@ -1023,17 +1023,17 @@ fn cell_e_replay_sync_to_lease_abort() {
 /// resolves canonically. Abort's workspace-identity comparisons must be
 /// canonical — textual comparison restores the lease-side repos under the
 /// wrong savepoint namespace and refuses with a spurious foreign-tip
-/// violation. Same cell as `cell_e_replay_sync_to_lease_abort`, with every
+/// violation. Same cell as `cell_e_replay_land_lease_abort`, with every
 /// recorded path routed through a symlink.
 #[test]
-fn cell_e_replay_sync_to_lease_abort_with_symlinked_record_paths() {
+fn cell_e_replay_land_lease_abort_with_symlinked_record_paths() {
     let tmp = common::tempdir().unwrap();
     let real = tmp.path().join("real");
     std::fs::create_dir_all(&real).unwrap();
     let link = tmp.path().join("link");
     repoweave::symlink::create(&real, &link, repoweave::symlink::LinkTarget::Directory).unwrap();
 
-    let (primary, ww, _ww_server_tip, _ww_project_tip) = make_ww_ahead_sync_to(&real);
+    let (primary, ww, _ww_server_tip, _ww_project_tip) = make_ww_ahead_land(&real);
     let ww_alias = link.join("ww");
     let primary_alias = link.join("primary");
 
@@ -1061,7 +1061,7 @@ fn cell_e_replay_sync_to_lease_abort_with_symlinked_record_paths() {
 
     // Invoke abort FROM THE LEASE via its canonical path.
     run_abort_ok(&primary.root, "E(replay)/land/lease/abort/symlink");
-    assert_sync_to_aborted_clean(
+    assert_land_aborted_clean(
         &primary,
         &ww,
         &ww_server_pre,
@@ -1082,9 +1082,9 @@ fn cell_e_replay_sync_to_lease_abort_with_symlinked_record_paths() {
 /// check makes Phase 2 a no-op. Phase 1' rebases ww/project onto itself
 /// (trivial no-op). End state: primary ff'd to ww's tips.
 #[test]
-fn cell_m_replay_sync_to_owner_continue() {
+fn cell_m_replay_land_owner_continue() {
     let tmp = common::tempdir().unwrap();
-    let (primary, ww, ww_server_tip, _ww_project_tip) = make_ww_ahead_sync_to(tmp.path());
+    let (primary, ww, ww_server_tip, _ww_project_tip) = make_ww_ahead_land(tmp.path());
 
     let op_id = "crash-matrix-m-replay-syncto-owner";
     plant_owner_record(
@@ -1106,16 +1106,16 @@ fn cell_m_replay_sync_to_owner_continue() {
     plant_savepoint(&primary.server_dir, &target_id);
 
     run_continue(Verb::Land, &ww.root, "M(replay)/land/owner");
-    assert_sync_to_continued_clean(&primary, &ww, &ww_server_tip, "M(replay)/land/owner");
+    assert_land_continued_clean(&primary, &ww, &ww_server_tip, "M(replay)/land/owner");
 }
 
 // --- J(replay) / E(relock), land (owner) — same end state, different
 // record values. We test E(relock) to exercise the record-says-relock path. --
 
 #[test]
-fn cell_e_relock_sync_to_owner_continue() {
+fn cell_e_relock_land_owner_continue() {
     let tmp = common::tempdir().unwrap();
-    let (primary, ww, ww_server_tip, _ww_project_tip) = make_ww_ahead_sync_to(tmp.path());
+    let (primary, ww, ww_server_tip, _ww_project_tip) = make_ww_ahead_land(tmp.path());
 
     let op_id = "crash-matrix-e-relock-syncto-owner";
     plant_owner_record(
@@ -1137,15 +1137,15 @@ fn cell_e_relock_sync_to_owner_continue() {
     plant_savepoint(&primary.server_dir, &target_id);
 
     run_continue(Verb::Land, &ww.root, "E(relock)/land/owner");
-    assert_sync_to_continued_clean(&primary, &ww, &ww_server_tip, "E(relock)/land/owner");
+    assert_land_continued_clean(&primary, &ww, &ww_server_tip, "E(relock)/land/owner");
 }
 
 // --- M(relock), land (owner): lock committed, tips not yet recorded ------
 
 #[test]
-fn cell_m_relock_sync_to_owner_continue() {
+fn cell_m_relock_land_owner_continue() {
     let tmp = common::tempdir().unwrap();
-    let (primary, ww, ww_server_tip, _ww_project_tip) = make_ww_ahead_sync_to(tmp.path());
+    let (primary, ww, ww_server_tip, _ww_project_tip) = make_ww_ahead_land(tmp.path());
 
     let op_id = "crash-matrix-m-relock-syncto-owner";
     plant_owner_record(
@@ -1168,15 +1168,15 @@ fn cell_m_relock_sync_to_owner_continue() {
     plant_savepoint(&primary.server_dir, &target_id);
 
     run_continue(Verb::Land, &ww.root, "M(relock)/land/owner");
-    assert_sync_to_continued_clean(&primary, &ww, &ww_server_tip, "M(relock)/land/owner");
+    assert_land_continued_clean(&primary, &ww, &ww_server_tip, "M(relock)/land/owner");
 }
 
 // --- J(relock) ≡ E(advance-target), land: converged_tips populated -------
 
 #[test]
-fn cell_j_relock_sync_to_owner_continue() {
+fn cell_j_relock_land_owner_continue() {
     let tmp = common::tempdir().unwrap();
-    let (primary, ww, ww_server_tip, ww_project_tip) = make_ww_ahead_sync_to(tmp.path());
+    let (primary, ww, ww_server_tip, ww_project_tip) = make_ww_ahead_land(tmp.path());
 
     let op_id = "crash-matrix-j-relock-syncto-owner";
     plant_owner_record(
@@ -1202,7 +1202,7 @@ fn cell_j_relock_sync_to_owner_continue() {
     plant_savepoint(&primary.server_dir, &target_id);
 
     run_continue(Verb::Land, &ww.root, "J(relock)/land/owner");
-    assert_sync_to_continued_clean(&primary, &ww, &ww_server_tip, "J(relock)/land/owner");
+    assert_land_continued_clean(&primary, &ww, &ww_server_tip, "J(relock)/land/owner");
 }
 
 // --- E(advance-target), land, owner-side ---------------------------------
@@ -1213,9 +1213,9 @@ fn cell_j_relock_sync_to_owner_continue() {
 /// both cells because the record-value difference is what `drive()`'s
 /// crash semantics actually distinguish.
 #[test]
-fn cell_e_advance_target_sync_to_owner_continue() {
+fn cell_e_advance_target_land_owner_continue() {
     let tmp = common::tempdir().unwrap();
-    let (primary, ww, ww_server_tip, ww_project_tip) = make_ww_ahead_sync_to(tmp.path());
+    let (primary, ww, ww_server_tip, ww_project_tip) = make_ww_ahead_land(tmp.path());
 
     let op_id = "crash-matrix-e-advance-syncto-owner";
     plant_owner_record(
@@ -1241,7 +1241,7 @@ fn cell_e_advance_target_sync_to_owner_continue() {
     plant_savepoint(&primary.server_dir, &target_id);
 
     run_continue(Verb::Land, &ww.root, "E(advance-target)/land/owner");
-    assert_sync_to_continued_clean(
+    assert_land_continued_clean(
         &primary,
         &ww,
         &ww_server_tip,
@@ -1252,9 +1252,9 @@ fn cell_e_advance_target_sync_to_owner_continue() {
 // --- E(advance-target), land, lease-side ---------------------------------
 
 #[test]
-fn cell_e_advance_target_sync_to_lease_continue() {
+fn cell_e_advance_target_land_lease_continue() {
     let tmp = common::tempdir().unwrap();
-    let (primary, ww, ww_server_tip, ww_project_tip) = make_ww_ahead_sync_to(tmp.path());
+    let (primary, ww, ww_server_tip, ww_project_tip) = make_ww_ahead_land(tmp.path());
 
     let op_id = "crash-matrix-e-advance-syncto-lease";
     plant_owner_record(
@@ -1280,7 +1280,7 @@ fn cell_e_advance_target_sync_to_lease_continue() {
     plant_savepoint(&primary.server_dir, &target_id);
 
     run_continue(Verb::Land, &primary.root, "E(advance-target)/land/lease");
-    assert_sync_to_continued_clean(
+    assert_land_continued_clean(
         &primary,
         &ww,
         &ww_server_tip,
@@ -1295,9 +1295,9 @@ fn cell_e_advance_target_sync_to_lease_continue() {
 /// project target repo has not. On `--continue`, ff is a no-op on the
 /// already-advanced server (head == target) and advances the project.
 #[test]
-fn cell_m_advance_target_sync_to_owner_continue() {
+fn cell_m_advance_target_land_owner_continue() {
     let tmp = common::tempdir().unwrap();
-    let (primary, ww, ww_server_tip, ww_project_tip) = make_ww_ahead_sync_to(tmp.path());
+    let (primary, ww, ww_server_tip, ww_project_tip) = make_ww_ahead_land(tmp.path());
 
     // Manually ff primary's server (modeling partial advance-target).
     common::git_in(
@@ -1347,7 +1347,7 @@ fn cell_m_advance_target_sync_to_owner_continue() {
     plant_savepoint_at(&primary.server_dir, &target_id, &pre_advance_primary_server);
 
     run_continue(Verb::Land, &ww.root, "M(advance-target)/land/owner");
-    assert_sync_to_continued_clean(
+    assert_land_continued_clean(
         &primary,
         &ww,
         &ww_server_tip,
@@ -1362,9 +1362,9 @@ fn cell_m_advance_target_sync_to_owner_continue() {
 /// On `--continue` advance-target runs again — every ff is a no-op — and
 /// machine terminates.
 #[test]
-fn cell_j_advance_target_sync_to_owner_continue() {
+fn cell_j_advance_target_land_owner_continue() {
     let tmp = common::tempdir().unwrap();
-    let (primary, ww, ww_server_tip, ww_project_tip) = make_ww_ahead_sync_to(tmp.path());
+    let (primary, ww, ww_server_tip, ww_project_tip) = make_ww_ahead_land(tmp.path());
 
     // Pre-advance primary's server AND project to ww's tips (modeling
     // advance-target complete but set_phase not yet committed).
@@ -1414,7 +1414,7 @@ fn cell_j_advance_target_sync_to_owner_continue() {
     );
 
     run_continue(Verb::Land, &ww.root, "J(advance-target)/land/owner");
-    assert_sync_to_continued_clean(
+    assert_land_continued_clean(
         &primary,
         &ww,
         &ww_server_tip,
@@ -1429,9 +1429,9 @@ fn cell_j_advance_target_sync_to_owner_continue() {
 /// `RestoredFromConverged`. The not-yet-advanced target project is at the
 /// savepoint → classified as `Untouched`. Both reset back to pre-op.
 #[test]
-fn cell_m_advance_target_sync_to_owner_abort() {
+fn cell_m_advance_target_land_owner_abort() {
     let tmp = common::tempdir().unwrap();
-    let (primary, ww, ww_server_tip, ww_project_tip) = make_ww_ahead_sync_to(tmp.path());
+    let (primary, ww, ww_server_tip, ww_project_tip) = make_ww_ahead_land(tmp.path());
 
     let ww_server_pre = common::git_in(&ww.server_dir, &["rev-parse", "HEAD"]);
     let primary_server_pre = common::git_in(&primary.server_dir, &["rev-parse", "HEAD"]);
@@ -1474,7 +1474,7 @@ fn cell_m_advance_target_sync_to_owner_abort() {
     plant_savepoint_at(&primary.server_dir, &target_id, &primary_server_pre);
 
     run_abort_ok(&ww.root, "M(advance-target)/land/owner/abort");
-    assert_sync_to_aborted_clean(
+    assert_land_aborted_clean(
         &primary,
         &ww,
         &ww_server_pre,
@@ -1491,9 +1491,9 @@ fn cell_m_advance_target_sync_to_owner_abort() {
 // --- Abort: lease-side, M(advance-target) -----------------------------------
 
 #[test]
-fn cell_m_advance_target_sync_to_lease_abort() {
+fn cell_m_advance_target_land_lease_abort() {
     let tmp = common::tempdir().unwrap();
-    let (primary, ww, ww_server_tip, ww_project_tip) = make_ww_ahead_sync_to(tmp.path());
+    let (primary, ww, ww_server_tip, ww_project_tip) = make_ww_ahead_land(tmp.path());
 
     let ww_server_pre = common::git_in(&ww.server_dir, &["rev-parse", "HEAD"]);
     let primary_server_pre = common::git_in(&primary.server_dir, &["rev-parse", "HEAD"]);
@@ -1535,7 +1535,7 @@ fn cell_m_advance_target_sync_to_lease_abort() {
 
     // Invoke abort FROM THE LEASE.
     run_abort_ok(&primary.root, "M(advance-target)/land/lease/abort");
-    assert_sync_to_aborted_clean(
+    assert_land_aborted_clean(
         &primary,
         &ww,
         &ww_server_pre,
@@ -1552,9 +1552,9 @@ fn cell_m_advance_target_sync_to_lease_abort() {
 /// after our crash"). Abort keeps that tip as a backup, puts the target's
 /// server back at its savepoint, and ends the op.
 #[test]
-fn cell_j_advance_target_sync_to_foreign_tip_is_kept_and_restored() {
+fn cell_j_advance_target_land_foreign_tip_is_kept_and_restored() {
     let tmp = common::tempdir().unwrap();
-    let (primary, ww, ww_server_tip, ww_project_tip) = make_ww_ahead_sync_to(tmp.path());
+    let (primary, ww, ww_server_tip, ww_project_tip) = make_ww_ahead_land(tmp.path());
 
     let primary_server_pre = common::git_in(&primary.server_dir, &["rev-parse", "HEAD"]);
 
@@ -1695,7 +1695,7 @@ fn make_retire_fixture(parent: &Path) -> RetireFixture {
 /// must succeed when the workweave's manifest repos match the target's
 /// (the reconciled / happy path).
 #[test]
-fn cell_e_retire_sync_to_owner_continue_when_reconciled() {
+fn cell_e_retire_land_owner_continue_when_reconciled() {
     let tmp = common::tempdir().unwrap();
     let RetireFixture { primary, ww } = make_retire_fixture(tmp.path());
 
@@ -1751,7 +1751,7 @@ fn cell_e_retire_sync_to_owner_continue_when_reconciled() {
 /// FAILS before the fix (refs survive the deleted-path drop), PASSES after
 /// (cleanup drops through `primary_path()`, which survives the workweave).
 #[test]
-fn cell_retire_sync_to_drops_savepoints_in_surviving_clone() {
+fn cell_retire_land_drops_savepoints_in_surviving_clone() {
     let tmp = common::tempdir().unwrap();
     let RetireFixture { primary, ww } = make_retire_fixture(tmp.path());
 
@@ -1825,7 +1825,7 @@ fn cell_retire_sync_to_drops_savepoints_in_surviving_clone() {
 /// from the lease workspace. The recorded decision is that this MUST be
 /// observationally identical.
 #[test]
-fn cell_e_retire_sync_to_lease_continue_when_reconciled() {
+fn cell_e_retire_land_lease_continue_when_reconciled() {
     let tmp = common::tempdir().unwrap();
     let RetireFixture { primary, ww } = make_retire_fixture(tmp.path());
 
@@ -1869,7 +1869,7 @@ fn cell_e_retire_sync_to_lease_continue_when_reconciled() {
 /// `--continue` completes the delete; `abort` restores the workweave (no-op
 /// because still present) and target.
 #[test]
-fn cell_j_retire_sync_to_owner_abort_restores_target() {
+fn cell_j_retire_land_owner_abort_restores_target() {
     let tmp = common::tempdir().unwrap();
     let RetireFixture { primary, ww } = make_retire_fixture(tmp.path());
 
@@ -2369,7 +2369,7 @@ fn cell_replay_mid_fanout_server_advanced_abort_restores_it() {
 #[test]
 fn cell_replay_project_at_its_rebased_tip_is_kept() {
     let tmp = common::tempdir().unwrap();
-    let (primary, ww, _ww_server_tip, _ww_project_tip) = make_ww_ahead_sync_to(tmp.path());
+    let (primary, ww, _ww_server_tip, _ww_project_tip) = make_ww_ahead_land(tmp.path());
 
     let ww_project_pre = common::git_in(&ww.project_dir, &["rev-parse", "HEAD"]);
 
@@ -2431,7 +2431,7 @@ fn cell_replay_project_at_its_rebased_tip_is_kept() {
 #[test]
 fn cell_after_relock_project_at_t2_abort_restores() {
     let tmp = common::tempdir().unwrap();
-    let (primary, ww, _ww_server_tip, _ww_project_tip) = make_ww_ahead_sync_to(tmp.path());
+    let (primary, ww, _ww_server_tip, _ww_project_tip) = make_ww_ahead_land(tmp.path());
 
     let ww_server_pre = common::git_in(&ww.server_dir, &["rev-parse", "HEAD"]);
     let ww_project_pre = common::git_in(&ww.project_dir, &["rev-parse", "HEAD"]);

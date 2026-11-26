@@ -314,7 +314,7 @@ fn sync_brings_a_reference_advance_into_a_workweave() {
 }
 
 #[test]
-fn sync_to_lands_an_owned_commit_past_a_detached_reference_member() {
+fn land_lands_an_owned_commit_past_a_detached_reference_member() {
     let tmp = common::tempdir().unwrap();
     let primary = make_primary(tmp.path());
     let before = fingerprint(&primary.ref_canonical);
@@ -342,7 +342,7 @@ fn sync_to_lands_an_owned_commit_past_a_detached_reference_member() {
 }
 
 #[test]
-fn sync_to_refuses_a_detached_reference_member_that_holds_commits_of_its_own() {
+fn land_refuses_a_detached_reference_member_that_holds_commits_of_its_own() {
     let tmp = common::tempdir().unwrap();
     let primary = make_primary(tmp.path());
     let ww = create_workweave(&primary, "feat");
@@ -376,7 +376,7 @@ fn sync_to_refuses_a_detached_reference_member_that_holds_commits_of_its_own() {
 }
 
 #[test]
-fn sync_to_retire_with_a_reference_member_retires_the_workweave() {
+fn land_retire_with_a_reference_member_retires_the_workweave() {
     let tmp = common::tempdir().unwrap();
     let primary = make_primary(tmp.path());
     let before = fingerprint(&primary.ref_canonical);

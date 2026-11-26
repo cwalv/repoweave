@@ -136,7 +136,7 @@ fn make_shared_workspaces(parent: &Path) -> (Workspace, Workspace) {
 /// fast-forwarded the target's `server` to `landed_server` and its project
 /// repo to `landed_project`: both journaled as fast-forwarded, both tips its
 /// converged tips.
-fn plant_sync_to_owner_record(
+fn plant_land_owner_record(
     owner: &Path,
     target: &Path,
     op_id: &str,
@@ -229,7 +229,7 @@ fn backup_of(repo: &Path, branch: &str, tip: &str) -> Option<String> {
 /// restore that lands on the other side's savepoint fails the assertion
 /// rather than passing by coincidence of shared history.
 /// Returns (ww server savepoint, primary server savepoint).
-fn plant_crashed_sync_to(primary: &Workspace, ww: &Workspace, op_id: &str) -> (String, String) {
+fn plant_crashed_land(primary: &Workspace, ww: &Workspace, op_id: &str) -> (String, String) {
     make_commit(&ww.server_dir, "owner-base.txt", "owner\n", "base: owner");
     make_commit(
         &primary.server_dir,
@@ -245,7 +245,7 @@ fn plant_crashed_sync_to(primary: &Workspace, ww: &Workspace, op_id: &str) -> (S
     plant_savepoint(&primary.project_dir, &tid);
     let landed_server = make_commit(&primary.server_dir, "landed.txt", "landed\n", "landed");
     let landed_project = make_commit(&primary.project_dir, "landed.txt", "landed\n", "landed");
-    plant_sync_to_owner_record(
+    plant_land_owner_record(
         &ww.root,
         &primary.root,
         op_id,
@@ -278,7 +278,7 @@ fn a_target_moved_since_refuses_the_abort_and_leave_target_restores_the_owner_si
     let (primary, ww) = make_shared_workspaces(tmp.path());
     let op_id = "land-abandon-both";
 
-    let (ww_server_sp, _primary_server_sp) = plant_crashed_sync_to(&primary, &ww, op_id);
+    let (ww_server_sp, _primary_server_sp) = plant_crashed_land(&primary, &ww, op_id);
     let src_foreign = make_commit(&ww.server_dir, "src.txt", "src\n", "foreign: on owner");
     let tgt_foreign = make_commit(
         &primary.server_dir,

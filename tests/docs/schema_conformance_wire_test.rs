@@ -385,7 +385,7 @@ fn push_json_wire_output_conforms() {
 }
 
 #[test]
-fn sync_to_json_wire_output_conforms() {
+fn land_json_wire_output_conforms() {
     let weave = weave();
     let ww = workweave(&weave);
 
@@ -690,7 +690,7 @@ fn push_json_wire_output_conforms_under_two_workers() {
 /// fast-forward, the target's tip before and CWD's after: a member's as its
 /// outcome's `step3_advance`, the project repo's as `project_repo_advance`.
 #[test]
-fn sync_to_json_wire_output_conforms_under_two_workers_with_both_advances() {
+fn land_json_wire_output_conforms_under_two_workers_with_both_advances() {
     let weave = weave();
     let ww = workweave(&weave);
     let target_member_before = common::git_in(weave.member(), &["rev-parse", "HEAD"]);

@@ -174,7 +174,7 @@ fn sync_fails_on_dangling_active() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn sync_to_fails_on_dangling_active() {
+fn land_fails_on_dangling_active() {
     let tmp = common::tempdir().unwrap();
     let ws = make_workspace(tmp.path());
     // Create a sibling workweave so land has a valid source to parse

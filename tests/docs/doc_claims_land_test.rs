@@ -2,8 +2,6 @@
 //!
 //! Doc claims pinned here:
 //!
-//!   - `rwv land --json` (serial, `-j 1` or no `-j`) emits the envelope
-//!     `{"$schema": "<url>", "outcomes": [<SyncOutcomeOutput>, ...]}`.
 //!   - The `$schema` URL points at `docs/reference/schemas/land.json`, and
 //!     is not `rwv sync`'s.
 //!   - `rwv explain land` prints land's own bundle.
@@ -24,7 +22,7 @@
 //! `project_repo_advance`, and a per-outcome `step3_advance` — so a test
 //! written from "the shapes are identical" would be pinning something untrue.
 //!
-//! This test mirrors `tests/docs/doc_claims_sync_test.rs` for the land verb.
+//! The serial envelope is pinned in `tests/docs/doc_claims_land_envelope_test.rs`.
 
 use assert_cmd::Command;
 use serde_json::Value;
@@ -140,52 +138,6 @@ fn make_shared(parent: &Path) -> (Workspace, Workspace, String) {
 const SCHEMA_FRAGMENT: &str = "docs/reference/schemas/land.json";
 
 // ===========================================================================
-// 1. Envelope shape under serial mode
-//
-// Doc claim: `rwv land --json` (no `-j` or `-j 1`) emits an object with
-// `$schema` + `outcomes` (an array). The $schema URL points at land.json.
-// ===========================================================================
-
-#[test]
-fn sync_to_json_serial_emits_envelope_with_schema_and_outcomes() {
-    let tmp = common::tempdir().unwrap();
-    let (_primary, ww, _initial_sha) = make_shared(tmp.path());
-
-    // Workweave advances so land has actual work to do.
-    let c2 = make_commit(&ww.server_dir, "ww.txt", "workweave\n", "ww: advance");
-    common::fixture_lock(&ww.project_dir, &[(SERVER_PATH, SERVER_URL, &c2)]);
-    common::git_in(&ww.project_dir, &["add", "rwv.lock"]);
-    common::git_in(&ww.project_dir, &["commit", "-m", "lock: ww advance"]);
-
-    let assert = rwv()
-        .args(["land", "--history=ff-only", "--json"])
-        .current_dir(&ww.root)
-        .assert()
-        .success();
-    let stdout = String::from_utf8_lossy(&assert.get_output().stdout).into_owned();
-
-    // Whole stdout parses as one JSON document — the envelope.
-    let parsed: Value = serde_json::from_str(&stdout)
-        .unwrap_or_else(|e| panic!("envelope must parse as one JSON doc ({e}):\n{stdout}"));
-    let obj = parsed.as_object().expect("envelope is an object");
-
-    // `$schema` URL points at the land schema artifact (not sync.json).
-    let schema = obj["$schema"]
-        .as_str()
-        .expect("envelope must carry `$schema` string");
-    assert!(
-        schema.contains(SCHEMA_FRAGMENT),
-        "$schema must point at {SCHEMA_FRAGMENT}; got: {schema}"
-    );
-
-    // `outcomes` is present (may be empty for ff-clean with no manifest repos to sync).
-    assert!(
-        obj.contains_key("outcomes"),
-        "envelope must carry `outcomes` key; got:\n{stdout}"
-    );
-}
-
-// ===========================================================================
 // 2. $schema URL is land.json, not sync.json
 //
 // Doc claim: land's JSON output embeds a distinct $schema URL that points
@@ -193,7 +145,7 @@ fn sync_to_json_serial_emits_envelope_with_schema_and_outcomes() {
 // ===========================================================================
 
 #[test]
-fn sync_to_json_schema_url_differs_from_sync_schema_url() {
+fn land_json_schema_url_differs_from_sync_schema_url() {
     let tmp = common::tempdir().unwrap();
     let (_primary, ww, _initial_sha) = make_shared(tmp.path());
 
@@ -240,7 +192,7 @@ fn sync_to_json_schema_url_differs_from_sync_schema_url() {
 /// heading it opens with, and the title of the schema block `--schema`
 /// inlines, which the generator writes from the Rust type backing `land --json`.
 #[test]
-fn explain_sync_to_returns_the_sync_to_bundle() {
+fn explain_land_returns_the_land_bundle() {
     let assert = rwv()
         .args(["explain", "land", "--schema"])
         .assert()
@@ -298,7 +250,7 @@ fn savepoint_count(repo: &Path) -> usize {
 /// A target-side untracked file that the incoming fast-forward never writes
 /// is not dirt: land must succeed and the file must survive untouched.
 #[test]
-fn sync_to_target_non_colliding_untracked_file_syncs_clean() {
+fn land_target_non_colliding_untracked_file_syncs_clean() {
     let tmp = common::tempdir().unwrap();
     let (primary, ww, _initial_sha) = make_shared(tmp.path());
 
@@ -335,7 +287,7 @@ fn sync_to_target_non_colliding_untracked_file_syncs_clean() {
 /// leaves op-state and savepoints intact so `rwv land --continue`
 /// completes once the file is moved or removed.
 #[test]
-fn sync_to_target_colliding_untracked_file_parks_recoverably_then_continues() {
+fn land_target_colliding_untracked_file_parks_recoverably_then_continues() {
     let tmp = common::tempdir().unwrap();
     let (primary, ww, _initial_sha) = make_shared(tmp.path());
 
@@ -459,7 +411,7 @@ fn sync_to_target_colliding_untracked_file_parks_recoverably_then_continues() {
 /// refs it minted for the target's repos. The worktree pairs share one refdb
 /// per repo, so each count below covers both sides of that repo at once.
 #[test]
-fn sync_to_success_drops_every_pre_op_ref_on_both_sides() {
+fn land_success_drops_every_pre_op_ref_on_both_sides() {
     let tmp = common::tempdir().unwrap();
     let (primary, ww, _initial_sha) = make_shared(tmp.path());
 
@@ -495,7 +447,7 @@ fn sync_to_success_drops_every_pre_op_ref_on_both_sides() {
 /// project's repos, and since dropping a savepoint swallows misses, every
 /// successful land then leaks one `-target` ref per touched repo.
 #[test]
-fn sync_to_success_drops_target_refs_when_target_active_project_differs() {
+fn land_success_drops_target_refs_when_target_active_project_differs() {
     let tmp = common::tempdir().unwrap();
     let (primary, ww, _initial_sha) = make_shared(tmp.path());
 

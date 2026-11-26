@@ -125,7 +125,7 @@ fn rwv_lock_commit(workspace_root: &Path) {
 /// `rwv status` (text + `--json`) discloses an op parked by a real
 /// interrupted land, and stays silent for a workspace that never ran one.
 #[test]
-fn status_discloses_a_parked_op_from_a_real_interrupted_sync_to() {
+fn status_discloses_a_parked_op_from_a_real_interrupted_land() {
     let tmp = common::tempdir().unwrap();
     let weaveroot = tmp.path().join(".workweaves");
     std::fs::create_dir_all(&weaveroot).unwrap();

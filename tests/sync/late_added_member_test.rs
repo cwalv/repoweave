@@ -359,7 +359,7 @@ fn a_reference_member_arriving_by_sync_is_a_worktree_on_its_declared_branch() {
 }
 
 #[test]
-fn a_sync_to_does_not_park_on_a_member_its_target_lacks() {
+fn a_land_does_not_park_on_a_member_its_target_lacks() {
     let tmp = common::tempdir().unwrap();
     let weave = make_weave(tmp.path());
     let parent = weave.create("parent", None);
@@ -411,7 +411,7 @@ fn a_sync_to_does_not_park_on_a_member_its_target_lacks() {
 }
 
 #[test]
-fn a_sync_to_retire_lands_into_a_target_that_lacked_a_member() {
+fn a_land_retire_lands_into_a_target_that_lacked_a_member() {
     let tmp = common::tempdir().unwrap();
     let weave = make_weave(tmp.path());
     let parent = weave.create("parent", None);

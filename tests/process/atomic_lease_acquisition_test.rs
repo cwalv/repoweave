@@ -183,7 +183,7 @@ fn make_shared_workspaces(parent: &Path) -> (Workspace, Workspace, String) {
 // `durable_file::tests::concurrent_create_new_has_exactly_one_winner`.
 
 #[test]
-fn sync_to_against_in_flight_op_refuses_and_leaves_the_holder_intact() {
+fn land_against_in_flight_op_refuses_and_leaves_the_holder_intact() {
     let tmp = common::tempdir().unwrap();
     let (primary, ww, _c1) = make_shared_workspaces(tmp.path());
 

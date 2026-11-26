@@ -142,7 +142,7 @@ const SCHEMA_FRAGMENT: &str = "docs/reference/schemas/land.json";
 // ===========================================================================
 
 #[test]
-fn sync_to_json_serial_emits_envelope_with_schema_and_outcomes() {
+fn land_json_serial_emits_envelope_with_schema_and_outcomes() {
     let tmp = common::tempdir().unwrap();
     let (_primary, ww, _initial_sha) = make_shared(tmp.path());
 
@@ -203,7 +203,7 @@ fn sync_to_json_serial_emits_envelope_with_schema_and_outcomes() {
 // ===========================================================================
 
 #[test]
-fn sync_to_json_parallel_emits_the_envelope() {
+fn land_json_parallel_emits_the_envelope() {
     // Two repos, so the parallel pool runs more than one worker. Reuse the
     // sync_json_test.rs multi-repo fixture shape but inline-trimmed for
     // the four claims we need to anchor.
@@ -347,7 +347,7 @@ fn sync_to_json_parallel_emits_the_envelope() {
 /// serde round-trip in `sync_json_test.rs`, which is why this test asserts a
 /// value rather than a character class.
 #[test]
-fn sync_to_json_failed_outcome_has_stable_kebab_kind() {
+fn land_json_failed_outcome_has_stable_kebab_kind() {
     let tmp = common::tempdir().unwrap();
     let (primary, ww, _initial_sha) = make_shared(tmp.path());
 

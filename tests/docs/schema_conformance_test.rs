@@ -208,7 +208,7 @@ fn cases() -> Vec<VerbCase> {
         VerbCase {
             verb: "land",
             schema_url: LAND_JSON_SCHEMA_URL,
-            corpus: sync_to_corpus,
+            corpus: land_corpus,
         },
         VerbCase {
             verb: "cherry-pick",
@@ -2244,7 +2244,7 @@ fn landing_reports() -> Vec<LandingReportOutput> {
     ]
 }
 
-fn sync_to_corpus() -> Vec<(&'static str, Value)> {
+fn land_corpus() -> Vec<(&'static str, Value)> {
     vec![
         (
             "from-a-workweave-advancing-the-project-repo",

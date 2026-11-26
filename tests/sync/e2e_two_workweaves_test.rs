@@ -611,7 +611,7 @@ fn sync_takes_the_targets_tip_into_the_workweave() {
 /// parent from `.rwv-workweave` and lands work upward. This is the new
 /// "bare" behavior — upward landing without requiring an explicit target.
 #[test]
-fn bare_sync_to_follows_recorded_parent_to_primary() {
+fn bare_land_follows_recorded_parent_to_primary() {
     let tmp = common::tempdir().unwrap();
     let weaveroot = tmp.path().join(".workweaves");
     std::fs::create_dir_all(&weaveroot).unwrap();
@@ -647,7 +647,7 @@ fn bare_sync_to_follows_recorded_parent_to_primary() {
 /// Bare `rwv land` from the primary weave (not inside a workweave)
 /// must error with a clear message — there is no recorded parent to target.
 #[test]
-fn bare_sync_to_from_primary_errors_with_no_parent_message() {
+fn bare_land_from_primary_errors_with_no_parent_message() {
     let tmp = common::tempdir().unwrap();
 
     let main = make_main_workspace(tmp.path());
@@ -694,7 +694,7 @@ fn bare_sync_on_a_declared_branch_refuses_for_want_of_a_target() {
 /// Happy path: `rwv land --retire` from a workweave whose project repo is
 /// already at parent's tip (no divergent commits) lands work upward and deletes.
 #[test]
-fn sync_to_retire_clean_path_deletes_workweave() {
+fn land_retire_clean_path_deletes_workweave() {
     let tmp = common::tempdir().unwrap();
     let weaveroot = tmp.path().join(".workweaves");
     std::fs::create_dir_all(&weaveroot).unwrap();
@@ -748,7 +748,7 @@ fn sync_to_retire_clean_path_deletes_workweave() {
 /// stale lock" state out of existence for the dirty-tree class; the refusal
 /// names every dirty repo so the operator can commit or stash and re-run.
 #[test]
-fn sync_to_retire_with_dirty_worktree_refuses_to_delete() {
+fn land_retire_with_dirty_worktree_refuses_to_delete() {
     let tmp = common::tempdir().unwrap();
     let weaveroot = tmp.path().join(".workweaves");
     std::fs::create_dir_all(&weaveroot).unwrap();

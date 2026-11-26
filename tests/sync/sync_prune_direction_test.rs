@@ -600,7 +600,7 @@ fn assert_completed_with_the_checkout_left(out: &Output, verb: &str, s1: &Path) 
 }
 
 #[test]
-fn a_refused_prune_fails_sync_to_once_it_completes() {
+fn a_refused_prune_fails_land_once_it_completes() {
     let weave = weave();
     let s1 = seat_with_an_unprunable_drop(&weave);
 
@@ -710,7 +710,7 @@ fn a_resume_past_replay_still_fails_on_the_checkout_replay_left() {
 /// A resumed `land` that re-entered past replay has no outcomes to report,
 /// and still prints its envelope once complete.
 #[test]
-fn json_a_complete_sync_to_resumed_past_replay_prints_its_envelope() {
+fn json_a_complete_land_resumed_past_replay_prints_its_envelope() {
     let weave = weave();
     let (s1, hook, parked) = park_in_relock_after_a_refused_prune(
         &weave,
@@ -829,7 +829,7 @@ fn json_records_a_refused_prune_with_its_judged_state() {
 }
 
 #[test]
-fn json_a_sync_to_whose_prune_was_refused_is_complete_and_exits_1() {
+fn json_a_land_whose_prune_was_refused_is_complete_and_exits_1() {
     let weave = weave();
     let s1 = seat_with_an_unprunable_drop(&weave);
 

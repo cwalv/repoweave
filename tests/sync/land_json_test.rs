@@ -183,7 +183,7 @@ fn make_workweave_ahead_fixture(
 // ===========================================================================
 
 #[test]
-fn sync_to_retire_json_round_trip() {
+fn land_retire_json_round_trip() {
     let tmp = common::tempdir().unwrap();
     let workweave_name = "sample-weave";
     let (primary, ww, primary_server, _ww_server, _primary_project, _ww_project, advance_sha) =
@@ -301,7 +301,7 @@ fn sync_to_retire_json_round_trip() {
 // ===========================================================================
 
 #[test]
-fn sync_to_json_retired_false_without_retire_flag() {
+fn land_json_retired_false_without_retire_flag() {
     let tmp = common::tempdir().unwrap();
     let (_primary, ww, _primary_server, _ww_server, _primary_project, _ww_project, _advance_sha) =
         make_workweave_ahead_fixture(tmp.path(), "test-ww");
@@ -340,7 +340,7 @@ fn sync_to_json_retired_false_without_retire_flag() {
 /// consumer reads then has to match what is on disk: `retired: false`, and a
 /// workweave still standing.
 #[test]
-fn sync_to_json_retired_false_when_the_retire_check_refuses() {
+fn land_json_retired_false_when_the_retire_check_refuses() {
     let tmp = common::tempdir().unwrap();
     let (_primary, ww, primary_server, ww_server, _primary_project, _ww_project, advance_sha) =
         make_workweave_ahead_fixture(tmp.path(), "refused-ww");
@@ -379,7 +379,7 @@ fn sync_to_json_retired_false_when_the_retire_check_refuses() {
 // ===========================================================================
 
 #[test]
-fn sync_to_json_step3_advance_absent_for_noop_repos() {
+fn land_json_step3_advance_absent_for_noop_repos() {
     // Invoke land when source and target are already in sync.
     // step3_advance should be absent (no-op advance).
     let tmp = common::tempdir().unwrap();
@@ -486,7 +486,7 @@ fn sync_to_json_step3_advance_absent_for_noop_repos() {
 ///   - emit the normal no-workspace anyhow error on stderr,
 ///   - produce NO panic / backtrace output anywhere.
 #[test]
-fn sync_to_json_outside_workspace_no_panic() {
+fn land_json_outside_workspace_no_panic() {
     // A plain temp dir is not inside any repoweave workspace.
     let tmp = common::tempdir().unwrap();
 
@@ -527,7 +527,7 @@ const RESUMED_OP_ID: &str = "envelope-identity-resume";
 
 /// Plant the owner record a `land` leaves behind when it dies after relock:
 /// owned by `workspace`, landing into `target`, retiring nothing.
-fn write_sync_to_owner_record_at_advance_target(workspace: &Path, target: &Path) {
+fn write_land_owner_record_at_advance_target(workspace: &Path, target: &Path) {
     let body = format!(
         "{{\"id\": \"{RESUMED_OP_ID}\", \"verb\": \"land\", \"history\": null, \"project\": \"web-app\", \
          \"source\": \"{src}\", \"target\": \"{tgt}\", \"retire\": false, \
@@ -556,11 +556,11 @@ fn create_savepoint(repo: &Path) {
 
 /// A `land` op owned by the workweave and stranded at advance-target, with
 /// the lease on the target. Returns `(primary, workweave)`.
-fn stranded_sync_to_op(parent: &Path, workweave_name: &str) -> (PathBuf, PathBuf) {
+fn stranded_land_op(parent: &Path, workweave_name: &str) -> (PathBuf, PathBuf) {
     let (primary, ww, _primary_server, ww_server, _primary_project, ww_project, _advance_sha) =
         make_workweave_ahead_fixture(parent, workweave_name);
 
-    write_sync_to_owner_record_at_advance_target(&ww, &primary);
+    write_land_owner_record_at_advance_target(&ww, &primary);
     write_lease(&primary, &ww);
     create_savepoint(&ww_project);
     create_savepoint(&ww_server);
@@ -597,7 +597,7 @@ fn completed_envelope(run: repoweave::sync::LandJsonRun) -> repoweave::sync::Lan
 fn resumed_land_json_run_reports_the_op_not_the_invocation() {
     let tmp = common::tempdir().unwrap();
     let workweave_name = "sample-weave";
-    let (primary, _ww) = stranded_sync_to_op(tmp.path(), workweave_name);
+    let (primary, _ww) = stranded_land_op(tmp.path(), workweave_name);
 
     // From the target, which holds the lease and not the op: this checkout is
     // the primary weave and owns nothing, and the request names no target.
@@ -641,7 +641,7 @@ fn resumed_land_json_run_reports_the_op_not_the_invocation() {
 #[test]
 fn resumed_land_json_run_reports_the_retire_that_did_not_run() {
     let tmp = common::tempdir().unwrap();
-    let (primary, ww) = stranded_sync_to_op(tmp.path(), "sample-weave");
+    let (primary, ww) = stranded_land_op(tmp.path(), "sample-weave");
 
     // From the owner workweave, so a `retired` derived from the invocation has
     // everything it wants: a workweave to name and a run that succeeds. The op
@@ -685,7 +685,7 @@ fn resumed_land_json_run_reports_the_retire_that_did_not_run() {
 /// names, and the `resumed` disclosure is pinned: the op stranded during
 /// replay, so `resumed` is `"replay"` and `outcomes` carries every repo.
 #[test]
-fn sync_to_continue_json_emits_conforming_envelope_after_conflict() {
+fn land_continue_json_emits_conforming_envelope_after_conflict() {
     let tmp = common::tempdir().unwrap();
     let workweave_name = "sample-weave";
     let (primary, ww, primary_server, ww_server, primary_project, ww_project, _advance_sha) =

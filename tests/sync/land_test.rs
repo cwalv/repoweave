@@ -158,7 +158,7 @@ fn make_shared_workspaces(parent: &Path) -> (Workspace, Workspace, String) {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn sync_to_ff_clean_advances_target() {
+fn land_ff_clean_advances_target() {
     let tmp = common::tempdir().unwrap();
     let (primary, ww, initial_sha) = make_shared_workspaces(tmp.path());
 
@@ -291,7 +291,7 @@ fn the_release_a_refused_landing_prints_frees_its_target_alone_and_the_landing_r
 // ---------------------------------------------------------------------------
 
 #[test]
-fn sync_to_rebase_cwd_commits_land_on_top_of_target() {
+fn land_rebase_cwd_commits_land_on_top_of_target() {
     let tmp = common::tempdir().unwrap();
     let (primary, ww, initial_sha) = make_shared_workspaces(tmp.path());
 
@@ -379,7 +379,7 @@ fn sync_to_rebase_cwd_commits_land_on_top_of_target() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn sync_to_conflict_leaves_op_state_in_both_workspaces() {
+fn land_conflict_leaves_op_state_in_both_workspaces() {
     let tmp = common::tempdir().unwrap();
     let (primary, ww, _initial_sha) = make_shared_workspaces(tmp.path());
 
@@ -546,7 +546,7 @@ fn a_landing_replays_a_lock_commit_pinning_the_rebased_member() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn sync_to_clears_op_state_on_success() {
+fn land_clears_op_state_on_success() {
     let tmp = common::tempdir().unwrap();
     let (primary, ww, _initial_sha) = make_shared_workspaces(tmp.path());
 
@@ -581,7 +581,7 @@ fn sync_to_clears_op_state_on_success() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn sync_to_continue_from_step3_ff() {
+fn land_continue_from_step3_ff() {
     let tmp = common::tempdir().unwrap();
     let (primary, ww, _initial_sha) = make_shared_workspaces(tmp.path());
 
@@ -673,7 +673,7 @@ fn a_seat_behind_its_target_lands_nothing_and_reads_no_setting() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn sync_to_refuses_when_target_has_uncommitted_changes() {
+fn land_refuses_when_target_has_uncommitted_changes() {
     let tmp = common::tempdir().unwrap();
     let (primary, ww, _initial_sha) = make_shared_workspaces(tmp.path());
 
@@ -771,7 +771,7 @@ fn sync_to_refuses_when_target_has_uncommitted_changes() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn sync_to_advances_the_target_branch_not_just_head() {
+fn land_advances_the_target_branch_not_just_head() {
     let tmp = common::tempdir().unwrap();
     let (primary, ww, _initial_sha) = make_shared_workspaces(tmp.path());
 
@@ -833,7 +833,7 @@ fn sync_to_advances_the_target_branch_not_just_head() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn sync_to_refuses_when_target_member_repo_is_detached() {
+fn land_refuses_when_target_member_repo_is_detached() {
     let tmp = common::tempdir().unwrap();
     let (primary, ww, initial_sha) = make_shared_workspaces(tmp.path());
 
@@ -1039,7 +1039,7 @@ fn make_marker_ww(parent: &Path) -> (Workspace, PathBuf, PathBuf, PathBuf, Strin
 }
 
 #[test]
-fn sync_to_succeeds_when_primary_rwv_active_differs_from_workweave_project() {
+fn land_succeeds_when_primary_rwv_active_differs_from_workweave_project() {
     let tmp = common::tempdir().unwrap();
     let (primary, ww_root, ww_project, ww_server, _initial_sha) = make_marker_ww(tmp.path());
 
@@ -1224,7 +1224,7 @@ fn make_nested_workweaves(parent_tmp: &Path) -> (Workspace, PathBuf, PathBuf, Pa
 }
 
 #[test]
-fn nested_workweave_naked_sync_to_retire_lands_in_parent() {
+fn nested_workweave_naked_land_retire_lands_in_parent() {
     let tmp = common::tempdir().unwrap();
     let (primary, _weaveroot, parent_ww, child_ww, initial_sha) =
         make_nested_workweaves(tmp.path());

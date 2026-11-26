@@ -520,9 +520,9 @@ fn generator_produces_no_drift_against_committed_artifacts() {
 #[test]
 fn msg_auto_relock_splice_resolves_and_matches_code() {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let sync_to_md = manifest_dir.join("docs/reference/explain/land.md");
+    let land_md = manifest_dir.join("docs/reference/explain/land.md");
 
-    let content = std::fs::read_to_string(&sync_to_md).expect(
+    let content = std::fs::read_to_string(&land_md).expect(
         "docs/reference/explain/land.md must exist (run cargo run --example generate-explain)",
     );
 

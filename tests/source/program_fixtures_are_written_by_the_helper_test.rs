@@ -59,7 +59,7 @@ const NOT_A_PROGRAM: &[(&str, &str, &str)] = &[
         "makes a directory unwritable",
     ),
     (
-        "tests/sync/sync_to_test.rs",
+        "tests/sync/land_test.rs",
         "set_permissions(&dir, std::fs::Permissions::from_mode(0o555))",
         "makes a directory read-only, as Go's module cache is",
     ),

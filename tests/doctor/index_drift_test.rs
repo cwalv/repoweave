@@ -484,7 +484,7 @@ fn doctor_fix_refuses_non_reachable_index_tree() {
 /// HEAD. `rwv land` into it must NOT falsely report "lock is stale".
 /// This is the regression guard for the tag-drift companion fix.
 #[test]
-fn sync_to_precondition_accepts_tag_form_lock_entry() {
+fn land_precondition_accepts_tag_form_lock_entry() {
     let tmp = common::tempdir().unwrap();
 
     // Source workspace: server at tag v1.0.0, lock records the tag name.

@@ -166,7 +166,7 @@ fn savepoint_refs(repo: &Path) -> Vec<String> {
 // ===========================================================================
 
 #[test]
-fn relation_ok_sync_to_succeeds() {
+fn relation_ok_land_succeeds() {
     let f = fixture();
     // ww makes a project-only (non-lock) commit so land has something to land
     // while the manifest repo stays at the ok lock relation.
@@ -269,7 +269,7 @@ fn relation_ahead_land_records_the_tips_without_a_relock_commit_of_its_own() {
 /// 3, failed the fast-forward there, and left the target's project repo already
 /// advanced onto a lock behind its own manifest tip.
 #[test]
-fn relation_ahead_sync_to_target_refuses_at_op_start_leaving_both_untouched() {
+fn relation_ahead_land_target_refuses_at_op_start_leaving_both_untouched() {
     let f = fixture();
 
     // The TARGET (main) advances its manifest repo TWICE without relocking.
@@ -332,7 +332,7 @@ fn relation_ahead_sync_to_target_refuses_at_op_start_leaving_both_untouched() {
 /// changes nothing — the classification reads the target workspace either way —
 /// and the remedy still converges and delivers.
 #[test]
-fn relation_ahead_sync_to_workweave_target_refuses_then_remedy_delivers() {
+fn relation_ahead_land_workweave_target_refuses_then_remedy_delivers() {
     let f = fixture();
     let weaveroot = f.main.root.parent().unwrap().join(".workweaves");
     rwv()
@@ -393,7 +393,7 @@ fn relation_ahead_sync_to_workweave_target_refuses_then_remedy_delivers() {
 /// project tip both reach CWD's, and the target's lock pins the manifest tip it
 /// just landed rather than the revision it was stuck on.
 #[test]
-fn relation_ahead_sync_to_target_named_remedy_converges_and_delivers() {
+fn relation_ahead_land_target_named_remedy_converges_and_delivers() {
     let f = fixture();
 
     let target_docs = commit_file(&f.main.manifest_repo, "d1.txt", "d1\n", "main: docs 1");
@@ -497,7 +497,7 @@ fn sync_with_lock_behind_head_proceeds_and_keeps_member_work() {
 /// reset/`update`-without-FF case; its relock would move the pin backward, so
 /// it refuses, naming the relation.
 #[test]
-fn relation_behind_sync_to_refuses_and_names_relation() {
+fn relation_behind_land_refuses_and_names_relation() {
     let f = fixture();
     // Advance ww's manifest repo to C2 and relock (lock now pins C2), then reset
     // the manifest worktree back to C1. lock=C2, HEAD=C1 → Behind.
@@ -531,7 +531,7 @@ fn relation_behind_sync_to_refuses_and_names_relation() {
 /// land: CWD's lock and HEAD have diverged past a shared base (out-of-band
 /// rewrite). Its relock would move the pin backward, so it refuses.
 #[test]
-fn relation_diverged_sync_to_refuses_and_hints_lock_commit() {
+fn relation_diverged_land_refuses_and_hints_lock_commit() {
     let f = fixture();
     // Build divergence: lock pins a commit on one branch; HEAD is a DIFFERENT
     // commit on a sibling branch (neither an ancestor of the other).
@@ -609,7 +609,7 @@ fn unresolvable_target_lock_refuses_naming_unknown_revision() {
 /// land: a CWD project that carries NO committed lock at all classifies as
 /// `no-lock` and refuses (define behavior explicitly — not a silent proceed).
 #[test]
-fn no_lock_sync_to_refuses() {
+fn no_lock_land_refuses() {
     let f = fixture();
     // Remove the committed rwv.lock from ww's project repo entirely.
     common::git_in(&f.ww.project_dir, &["rm", "rwv.lock"]);

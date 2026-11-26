@@ -364,7 +364,7 @@ fn status_json_flag_produces_machine_readable_output() {
 
 /// Tutorial scenario: workweave finishes work → `rwv lock` → `rwv land` from the workweave.
 #[test]
-fn sync_to_ff_primary_advances_to_workweave_lock() {
+fn land_ff_primary_advances_to_workweave_lock() {
     let tmp = common::tempdir().unwrap();
     let (primary, ww, _c1) = make_shared_workspaces(tmp.path());
 
@@ -396,7 +396,7 @@ fn sync_to_ff_primary_advances_to_workweave_lock() {
 
 /// Tutorial scenario: primary has advanced → the workweave's `rwv land primary` catches up.
 #[test]
-fn sync_to_ff_is_symmetric_workweave_catches_up_to_primary() {
+fn land_ff_is_symmetric_workweave_catches_up_to_primary() {
     let tmp = common::tempdir().unwrap();
     let (primary, ww, _c1) = make_shared_workspaces(tmp.path());
 
@@ -478,7 +478,7 @@ fn ff_only_lands_nothing_when_target_project_repo_is_ahead_of_cwd() {
 /// Under `--history ff-only`, land refuses when CWD's project tip and the
 /// target's have diverged (neither is an ancestor of the other).
 #[test]
-fn sync_to_ff_refuses_when_target_project_repo_has_diverged_from_cwd() {
+fn land_ff_refuses_when_target_project_repo_has_diverged_from_cwd() {
     let tmp = common::tempdir().unwrap();
     let (primary, ww, c1) = make_shared_workspaces(tmp.path());
 
@@ -505,7 +505,7 @@ fn sync_to_ff_refuses_when_target_project_repo_has_diverged_from_cwd() {
 
 /// Forward sync (target project tip a strict ancestor of CWD's): allowed.
 #[test]
-fn sync_to_ff_allows_when_target_project_repo_is_strict_ancestor_of_cwd() {
+fn land_ff_allows_when_target_project_repo_is_strict_ancestor_of_cwd() {
     let tmp = common::tempdir().unwrap();
     let (primary, ww, c1) = make_shared_workspaces(tmp.path());
 
@@ -532,7 +532,7 @@ fn sync_to_ff_allows_when_target_project_repo_is_strict_ancestor_of_cwd() {
 
 /// Equal tips: both project repos at the same SHA — no-op, allowed.
 #[test]
-fn sync_to_ff_allows_when_target_project_repo_equals_cwd() {
+fn land_ff_allows_when_target_project_repo_equals_cwd() {
     let tmp = common::tempdir().unwrap();
     let (primary, ww, _c1) = make_shared_workspaces(tmp.path());
 
@@ -578,7 +578,7 @@ fn ff_only_refusal_names_taking_the_target_in_first() {
 /// What ff refuses lands cleanly under `--history linear`: CWD replays onto
 /// the target's tip and the target then fast-forwards to the converged tip.
 #[test]
-fn sync_to_rebase_lands_lock_only_divergence() {
+fn land_rebase_lands_lock_only_divergence() {
     let tmp = common::tempdir().unwrap();
     let (primary, ww, c1) = make_shared_workspaces(tmp.path());
 
@@ -606,7 +606,7 @@ fn sync_to_rebase_lands_lock_only_divergence() {
 /// The refusal's recovery works: replaying onto the target first (rebase)
 /// unblocks the ff landing that was refused.
 #[test]
-fn sync_to_rebase_first_unblocks_a_refused_ff() {
+fn land_rebase_first_unblocks_a_refused_ff() {
     let tmp = common::tempdir().unwrap();
     let (primary, ww, c1) = make_shared_workspaces(tmp.path());
 
@@ -645,7 +645,7 @@ fn sync_to_rebase_first_unblocks_a_refused_ff() {
 
 /// When CWD has local commits on top of an older base, --history linear replays them.
 #[test]
-fn sync_to_rebase_replays_local_commits_on_source_tip() {
+fn land_rebase_replays_local_commits_on_source_tip() {
     let tmp = common::tempdir().unwrap();
     let (primary, ww, _c1) = make_shared_workspaces(tmp.path());
 
@@ -1018,7 +1018,7 @@ fn git_tag(repo: &Path, tag: &str) {
 /// sync proceeds when the source lock is pinned by a tag that resolves to the source HEAD.
 /// Regression test: before the fix, this spuriously produced "source lock is stale".
 #[test]
-fn sync_to_proceeds_when_source_lock_tag_matches_head() {
+fn land_proceeds_when_source_lock_tag_matches_head() {
     let tmp = common::tempdir().unwrap();
     let (primary, ww, _c1) = make_shared_workspaces(tmp.path());
 
@@ -1041,7 +1041,7 @@ fn sync_to_proceeds_when_source_lock_tag_matches_head() {
 /// sync proceeds when the source lock is pinned by a SHA that equals the source HEAD.
 /// Regression guard: SHA-form should always have worked; this ensures it still does.
 #[test]
-fn sync_to_proceeds_when_source_lock_sha_matches_head() {
+fn land_proceeds_when_source_lock_sha_matches_head() {
     let tmp = common::tempdir().unwrap();
     let (_primary, ww, c1) = make_shared_workspaces(tmp.path());
 
@@ -1061,7 +1061,7 @@ fn sync_to_proceeds_when_source_lock_sha_matches_head() {
 
 /// sync A→B then B→A should be a no-op on B (project repo must not grow unbounded).
 #[test]
-fn sync_to_roundtrip_converges_without_project_repo_growth() {
+fn land_roundtrip_converges_without_project_repo_growth() {
     let tmp = common::tempdir().unwrap();
     let (primary, ww, _c1) = make_shared_workspaces(tmp.path());
 
@@ -1230,7 +1230,7 @@ fn lock_in_marker_workweave_does_not_mutate_primary_lock_file() {
 /// own committed lock — not primary's — to determine staleness from the
 /// operator's perspective.
 #[test]
-fn sync_to_in_marker_workweave_uses_workweave_own_lock_for_cwd_freshness() {
+fn land_in_marker_workweave_uses_workweave_own_lock_for_cwd_freshness() {
     let tmp = common::tempdir().unwrap();
     let ws = make_marker_workweave(tmp.path(), "feat");
 
@@ -1271,7 +1271,7 @@ fn sync_to_in_marker_workweave_uses_workweave_own_lock_for_cwd_freshness() {
 /// as source must read the workweave's lock for `source` freshness — not
 /// primary's lock interpreted as the source's.
 #[test]
-fn sync_to_from_primary_with_marker_workweave_source_uses_source_own_lock() {
+fn land_from_primary_with_marker_workweave_source_uses_source_own_lock() {
     let tmp = common::tempdir().unwrap();
     let ws = make_marker_workweave(tmp.path(), "feat");
 
@@ -1307,7 +1307,7 @@ fn sync_to_from_primary_with_marker_workweave_source_uses_source_own_lock() {
 /// must refuse with a stale-lock error naming the destination workspace —
 /// not silently pass by reading primary's lock.
 #[test]
-fn sync_to_in_marker_workweave_refuses_when_workweave_own_lock_is_stale() {
+fn land_in_marker_workweave_refuses_when_workweave_own_lock_is_stale() {
     let tmp = common::tempdir().unwrap();
     let ws = make_marker_workweave(tmp.path(), "feat");
 
@@ -1348,7 +1348,7 @@ fn sync_to_in_marker_workweave_refuses_when_workweave_own_lock_is_stale() {
 /// Repro from SME triage: after `rwv land`, the per-repo line said "ok" even
 /// though HEAD didn't move to the lock SHA, leaving `rwv status` showing [ahead].
 #[test]
-fn sync_to_reports_already_ahead_when_cwd_is_past_lock_target() {
+fn land_reports_already_ahead_when_cwd_is_past_lock_target() {
     let tmp = common::tempdir().unwrap();
     let (primary, ww, _c1) = make_shared_workspaces(tmp.path());
 
@@ -1726,7 +1726,7 @@ fn assert_routes_to(stderr: &str, token: &str) {
 ///     (`rwv abort`), and routes to the kind
 ///   - stderr does NOT contain "warning:" (old warn-and-proceed fingerprint)
 #[test]
-fn sync_to_bails_hard_when_post_phase1_manifest_reload_fails() {
+fn land_bails_hard_when_post_phase1_manifest_reload_fails() {
     let out = sync_with_a_manifest_corrupted_after_phase_1(&[]);
     let stderr = String::from_utf8_lossy(&out.stderr);
 

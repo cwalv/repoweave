@@ -589,7 +589,7 @@ fn every_resumable_verb_refuses_a_fresh_runs_flag_beside_continue_alike() {
 }
 
 #[test]
-fn sync_to_continue_with_retire_flag_is_rejected() {
+fn land_continue_with_retire_flag_is_rejected() {
     let tmp = common::tempdir().unwrap();
     let (_primary, ww, _c1) = make_shared_workspaces(tmp.path());
 
@@ -649,7 +649,7 @@ fn continue_with_no_op_in_progress_errors_clearly() {
 }
 
 #[test]
-fn sync_to_continue_with_no_op_in_progress_errors_clearly() {
+fn land_continue_with_no_op_in_progress_errors_clearly() {
     let tmp = common::tempdir().unwrap();
     let (_primary, ww, _c1) = make_shared_workspaces(tmp.path());
 
@@ -858,7 +858,7 @@ fn mid_op_plain_lock_refuses_with_in_flight_message() {
 /// `rwv land` (the retire entry point) refuses while an op involves the
 /// workspace — the op guard reports the in-flight op, covering the retire verb.
 #[test]
-fn mid_op_sync_to_refuses_with_in_flight_message() {
+fn mid_op_land_refuses_with_in_flight_message() {
     let tmp = common::tempdir().unwrap();
     let (primary, ww, _c1) = make_shared_workspaces(tmp.path());
     plant_owner_record(&ww.root, "land", "replay", &ww.root, &primary.root);
@@ -1024,7 +1024,7 @@ fn sync_continue_flag_is_recognized() {
 /// filesystem state, so the file has to be caught while a real op sits
 /// stalled on a genuine conflict, not while one is merely running.
 #[test]
-fn op_state_file_written_during_sync_to_and_removed_on_success() {
+fn op_state_file_written_during_land_and_removed_on_success() {
     let tmp = common::tempdir().unwrap();
     let (primary, ww, _c1) = make_shared_workspaces(tmp.path());
 

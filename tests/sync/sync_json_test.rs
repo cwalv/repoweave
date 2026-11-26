@@ -788,7 +788,7 @@ fn sync_from_primary(primary: &Workspace, ww: &Workspace, jobs: &str) -> Vec<u8>
 }
 
 #[test]
-fn sync_to_json_is_one_envelope_whatever_the_worker_count() {
+fn land_json_is_one_envelope_whatever_the_worker_count() {
     let tmp = common::tempdir().unwrap();
     let shape_under = |jobs: &str| {
         let (primary, ww, _shas) = make_multi_repo_workspaces(&tmp.path().join(jobs));

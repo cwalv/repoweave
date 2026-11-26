@@ -235,7 +235,7 @@ fn relock_reentry_on_current_lock_is_a_noop_success() {
 // tip via a write directly to the owner record's converged_tips map.
 // ---------------------------------------------------------------------------
 
-fn write_sync_to_owner_record_at_advance_target(workspace: &Path, target: &Path) {
+fn write_land_owner_record_at_advance_target(workspace: &Path, target: &Path) {
     let body = format!(
         "{{\"id\": \"reentry-test-advance\", \"verb\": \"land\", \"history\": null, \"project\": \"web-app\", \
          \"source\": \"{src}\", \"target\": \"{tgt}\", \"retire\": false, \
@@ -265,7 +265,7 @@ fn advance_target_reentry_on_equal_tips_is_a_noop_success() {
     // primary and ww share tips. Write a land owner record at advance-target
     // with ww as CWD and primary as target. Lease on the target side.
     let op_id = "reentry-test-advance";
-    write_sync_to_owner_record_at_advance_target(&ww.root, &primary.root);
+    write_land_owner_record_at_advance_target(&ww.root, &primary.root);
     write_lease(&primary.root, &ww.root);
     create_savepoint(&ww.project_dir, op_id);
     create_savepoint(&ww.server_dir, op_id);
@@ -320,7 +320,7 @@ fn advance_target_reentry_refuses_to_land_on_a_detached_target() {
     let ww_server_tip = common::git_in(&ww.server_dir, &["rev-parse", "HEAD"]);
 
     let op_id = "reentry-test-advance";
-    write_sync_to_owner_record_at_advance_target(&ww.root, &primary.root);
+    write_land_owner_record_at_advance_target(&ww.root, &primary.root);
     write_lease(&primary.root, &ww.root);
     create_savepoint(&ww.project_dir, op_id);
     create_savepoint(&ww.server_dir, op_id);
@@ -375,7 +375,7 @@ fn advance_target_reentry_refuses_to_land_on_a_detached_target() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn continue_refuses_a_sync_invocation_against_a_sync_to_op() {
+fn continue_refuses_a_sync_invocation_against_a_land_op() {
     let tmp = common::tempdir().unwrap();
     let (primary, ww, _sha) = make_shared_workspaces(tmp.path());
 
@@ -395,7 +395,7 @@ fn continue_refuses_a_sync_invocation_against_a_sync_to_op() {
     }
 
     let op_id = "reentry-test-advance";
-    write_sync_to_owner_record_at_advance_target(&ww.root, &primary.root);
+    write_land_owner_record_at_advance_target(&ww.root, &primary.root);
     write_lease(&primary.root, &ww.root);
     create_savepoint(&ww.project_dir, op_id);
     create_savepoint(&ww.server_dir, op_id);
@@ -449,7 +449,7 @@ fn continue_refuses_a_sync_invocation_against_a_sync_to_op() {
 // state.
 // ---------------------------------------------------------------------------
 
-fn write_sync_to_owner_record_at_phase(
+fn write_land_owner_record_at_phase(
     owner: &Path,
     source: &Path,
     target: &Path,
@@ -477,7 +477,7 @@ fn write_lease_with_id(workspace: &Path, owner: &Path, id: &str) {
 }
 
 #[test]
-fn sync_to_continue_from_lease_workspace_drives_owner_to_clean_state() {
+fn land_continue_from_lease_workspace_drives_owner_to_clean_state() {
     let tmp = common::tempdir().unwrap();
     let (primary, ww, _initial_sha) = make_shared_workspaces(tmp.path());
 
@@ -547,7 +547,7 @@ fn sync_to_continue_from_lease_workspace_drives_owner_to_clean_state() {
     // thin lease at primary (the land target). Phase=replay so the
     // full machine runs: replay → relock → advance-target → cleanup.
     let op_id = "lease-continue-test";
-    write_sync_to_owner_record_at_phase(&ww.root, &ww.root, &primary.root, "replay", op_id);
+    write_land_owner_record_at_phase(&ww.root, &ww.root, &primary.root, "replay", op_id);
     write_lease_with_id(&primary.root, &ww.root, op_id);
 
     create_savepoint(&ww.project_dir, op_id);
@@ -702,7 +702,7 @@ fn make_retire_workspaces(parent: &Path) -> (Workspace, Workspace, String) {
 /// `converged_tips` mirrors what relock records on a real op: a phase=retire
 /// record has always been through relock, so abort's HEAD-verified restore
 /// classifies post-advance-target tips via these entries.
-fn write_sync_to_retire_record(
+fn write_land_retire_record(
     owner: &Path,
     source: &Path,
     target: &Path,
@@ -743,7 +743,7 @@ fn retire_refusal_leaves_phase_retire_and_no_target_lease() {
 
     let op_id = "retire-refusal";
 
-    write_sync_to_retire_record(&ww.root, &ww.root, &primary.root, op_id, &[]);
+    write_land_retire_record(&ww.root, &ww.root, &primary.root, op_id, &[]);
     write_lease_with_id(&primary.root, &ww.root, op_id);
 
     let target_op_id = format!("{op_id}-target");
@@ -806,7 +806,7 @@ fn retire_continue_completes_after_the_operator_cleans_up() {
 
     let op_id = "retire-continue-cleaned";
 
-    write_sync_to_retire_record(&ww.root, &ww.root, &primary.root, op_id, &[]);
+    write_land_retire_record(&ww.root, &ww.root, &primary.root, op_id, &[]);
     write_lease_with_id(&primary.root, &ww.root, op_id);
 
     // CWD-side savepoints use op_id; target-side savepoints use "<op_id>-target"
@@ -867,7 +867,7 @@ fn retire_refuses_when_workweave_has_uncommitted_changes_after_convergence() {
 
     let op_id = "retire-dirty-check";
 
-    write_sync_to_retire_record(&ww.root, &ww.root, &primary.root, op_id, &[]);
+    write_land_retire_record(&ww.root, &ww.root, &primary.root, op_id, &[]);
     write_lease_with_id(&primary.root, &ww.root, op_id);
 
     let target_op_id = format!("{op_id}-target");
@@ -981,7 +981,7 @@ fn retire_abort_restores_source_and_target() {
     // phase=retire record has been through relock, which recorded the
     // converged tips — abort's HEAD-verified restore needs
     // them to classify the post-advance-target tips as attributable.
-    write_sync_to_retire_record(
+    write_land_retire_record(
         &ww.root,
         &ww.root,
         &primary.root,
@@ -1066,12 +1066,7 @@ fn re_entering_each_phase_independently_completes_to_a_clean_state() {
 // present either way.
 // ---------------------------------------------------------------------------
 
-fn write_sync_to_record_with_history(
-    owner: &Path,
-    target: &Path,
-    history: &str,
-    id: &str,
-) -> String {
+fn write_land_record_with_history(owner: &Path, target: &Path, history: &str, id: &str) -> String {
     let body = format!(
         "{{\"id\": \"{id}\", \"verb\": \"land\", \"history\": {history}, \"project\": \"web-app\", \
          \"source\": \"{src}\", \"target\": \"{tgt}\", \"retire\": false, \
@@ -1097,7 +1092,7 @@ fn resume_stranded_advance_target(tmp: &Path, history: &str, id: &str) -> (Strin
     common::git_in(&ww.server_dir, &["commit", "-m", "ww: post-strand fix"]);
     let ww_server_tip = common::git_in(&ww.server_dir, &["rev-parse", "HEAD"]);
 
-    let op_id = write_sync_to_record_with_history(&ww.root, &primary.root, history, id);
+    let op_id = write_land_record_with_history(&ww.root, &primary.root, history, id);
     write_lease_with_id(&primary.root, &ww.root, &op_id);
     create_savepoint(&ww.project_dir, &op_id);
     create_savepoint(&ww.server_dir, &op_id);
