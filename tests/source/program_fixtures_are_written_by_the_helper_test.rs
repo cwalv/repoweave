@@ -7,32 +7,98 @@
 //! process and run at once is refused at random under a parallel runner; the
 //! helper writes it through a child process instead.
 //!
-//! The scan reads `tests/` for a `from_mode` literal with an execute bit. It
-//! holds nothing about a program written some other way (a `File::create`
-//! with a builder mode), and a mode computed rather than written as a literal
-//! is not seen.
+//! The scan reads every `.rs` file under `tests/`, line by line, skipping
+//! lines that are comments. A site is a line that gives a file a mode which
+//! may carry an execute bit:
+//!
+//! - `from_mode(` or `.set_mode(` whose argument on that line is anything but
+//!   one octal literal with no execute bit: a literal with one, or a mode
+//!   computed from other values, which the scan cannot read;
+//! - `chmod` in a string a test spawns, given `+x` or an octal mode with an
+//!   execute bit.
+//!
+//! Each exemption names one site by file and text, with why it is not a
+//! program this process writes and runs. It does not see a program written
+//! with no mode change at all, such as `fs::write` over a file the helper
+//! already made executable, nor a mode set through an API other than these.
 
 use std::path::{Path, PathBuf};
 
-/// Files whose execute-bit literals are not a program this process runs, and
-/// why.
-const NOT_A_PROGRAM: &[(&str, &str)] = &[
+/// Sites that give a file an execute bit or a computed mode and are not a
+/// program this process writes and then runs, and why. Each names one line
+/// by its file and a piece of its text.
+const NOT_A_PROGRAM: &[(&str, &str, &str)] = &[
+    (
+        "tests/common/mod.rs",
+        "cp -- \\\"$1\\\" \\\"$2\\\" && chmod 755",
+        "the helper itself: the copy and its mode are made by a child process",
+    ),
     (
         "tests/process/plugins_dispatch_test.rs",
+        "set_permissions(&broken, fs::Permissions::from_mode(0o755))",
         "a directory named like a plugin, so the spawn fails",
     ),
     (
         "tests/sync/land_drift_test.rs",
-        "sets the mode of tracked data files to test what the VCS reads of it",
+        "perms.set_mode(perms.mode() | 0o111)",
+        "sets the mode of a tracked data file to test what the VCS reads of it",
+    ),
+    (
+        "tests/sync/land_drift_test.rs",
+        "perms.set_mode(mode);",
+        "sets the mode of a tracked data file to test what the VCS reads of it",
+    ),
+    (
+        "tests/sync/land_drift_test.rs",
+        "set_permissions(&path, std::fs::Permissions::from_mode(0o755))",
+        "sets the mode of tracked data files the checkout does not read an execute bit of",
+    ),
+    (
+        "tests/sync/land_drift_test.rs",
+        "set_permissions(&sub, std::fs::Permissions::from_mode(0o555))",
+        "makes a directory unwritable",
+    ),
+    (
+        "tests/sync/land_drift_test.rs",
+        "set_permissions(&sub, std::fs::Permissions::from_mode(0o755))",
+        "restores a directory's mode so the temp directory can be removed",
+    ),
+    (
+        "tests/sync/land_drift_test.rs",
+        "set_permissions(dir, std::fs::Permissions::from_mode(mode))",
+        "makes a directory writable or not",
     ),
     (
         "tests/weave/workweave_test.rs",
+        "chmod 500",
+        "a hook git runs makes a directory unwritable",
+    ),
+    (
+        "tests/weave/workweave_test.rs",
+        "set_permissions(&refs_heads, std::fs::Permissions::from_mode(0o755))",
         "restores a directory's mode so the temp directory can be removed",
     ),
     (
         "tests/integrations/read_only_reference_test.rs",
+        "set_permissions(&file, std::fs::Permissions::from_mode(0o755))",
         "the mode a seed repository records for its script; the repository's \
          own checkout is what runs, not this process's write",
+    ),
+    (
+        "tests/integrations/read_only_reference_test.rs",
+        "from_mode(mode & !0o222)",
+        "clears write bits on tracked files, keeping whatever else they had",
+    ),
+    (
+        "tests/vcs/shared_file_conformance_test.rs",
+        "permissions.set_mode(if writable {",
+        "adds or clears write bits, keeping whatever else the file had",
+    ),
+    (
+        "tests/scenario/scenario_harness_test/scenarios.rs",
+        "chmod +x \\\"$d/pre-rebase\\\"",
+        "the shell git runs for the alias writes the hook and its mode; this \
+         process never holds it open",
     ),
 ];
 
@@ -47,32 +113,90 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// The lines of `text` that write a `from_mode` literal with an execute bit.
-fn executable_mode_lines(text: &str) -> Vec<usize> {
+fn has_execute_bit(octal: &str) -> bool {
+    octal
+        .chars()
+        .filter_map(|c| c.to_digit(8))
+        .any(|digit| digit & 1 == 1)
+}
+
+/// What follows `call` on `line` up to its closing parenthesis, or to the end
+/// of the line where the argument continues below.
+fn argument_after<'a>(line: &'a str, call: &str) -> Option<&'a str> {
+    let rest = &line[line.find(call)? + call.len()..];
+    let mut depth = 0usize;
+    for (at, c) in rest.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' if depth == 0 => return Some(&rest[..at]),
+            ')' => depth -= 1,
+            _ => {}
+        }
+    }
+    Some(rest)
+}
+
+fn mode_may_execute(argument: &str) -> bool {
+    let argument = argument.trim();
+    match argument.strip_prefix("0o") {
+        Some(digits) if !digits.is_empty() && digits.chars().all(|c| c.is_digit(8)) => {
+            has_execute_bit(digits)
+        }
+        _ => true,
+    }
+}
+
+fn chmod_may_execute(line: &str) -> bool {
+    line.match_indices("chmod ").any(|(at, _)| {
+        let operand = line[at + "chmod ".len()..]
+            .split_whitespace()
+            .next()
+            .unwrap_or("");
+        let operand = operand.trim_matches(|c| c == '"' || c == '\\');
+        operand.ends_with("+x")
+            || (!operand.is_empty()
+                && operand.chars().all(|c| c.is_digit(8))
+                && has_execute_bit(operand))
+    })
+}
+
+/// The lines of `text`, numbered from one, that give a file a mode which may
+/// carry an execute bit.
+fn executable_mode_lines(text: &str) -> Vec<(usize, &str)> {
     text.lines()
         .enumerate()
+        .filter(|(_, line)| !line.trim_start().starts_with("//"))
         .filter(|(_, line)| {
-            let Some(at) = line.find("from_mode(0o") else {
-                return false;
-            };
-            let digits: String = line[at + "from_mode(0o".len()..]
-                .chars()
-                .take_while(char::is_ascii_digit)
-                .collect();
-            digits
-                .chars()
-                .filter_map(|c| c.to_digit(8))
-                .any(|d| d & 1 == 1)
+            ["from_mode(", ".set_mode("]
+                .iter()
+                .any(|call| argument_after(line, call).is_some_and(mode_may_execute))
+                || chmod_may_execute(line)
         })
-        .map(|(n, _)| n + 1)
+        .map(|(n, line)| (n + 1, line))
         .collect()
 }
 
 #[test]
-fn the_scan_reads_an_execute_bit_literal_and_spares_the_rest() {
-    let text =
-        "a(from_mode(0o755));\nb(from_mode(0o644));\nc(from_mode(0o000));\nd(from_mode(0o700));";
-    assert_eq!(executable_mode_lines(text), vec![1, 4]);
+fn the_scan_reads_execute_bits_and_computed_modes_and_spares_the_rest() {
+    let text = "\
+a(from_mode(0o755));
+b(from_mode(0o644));
+c(from_mode(0o000));
+d(from_mode(0o700));
+e(from_mode(mode));
+perms.set_mode(perms.mode() | 0o111);
+perms.set_mode(0o600);
+set_mode(a(), \"y\", \"main\"),
+\"chmod +x \\\"$d/hook\\\"\"
+\"chmod 500 dir\"
+\"chmod 644 file\"
+// chmod +x in a comment
+update-index --chmod=+x run.sh";
+    let flagged: Vec<usize> = executable_mode_lines(text)
+        .into_iter()
+        .map(|(n, _)| n)
+        .collect();
+    assert_eq!(flagged, vec![1, 4, 5, 6, 9, 10]);
 }
 
 #[test]
@@ -81,42 +205,50 @@ fn no_test_writes_a_program_with_fs_write_and_a_mode_change() {
     let mut files = Vec::new();
     rust_files(&root.join("tests"), &mut files);
     files.sort();
-    assert!(!files.is_empty(), "the scan read no test file");
+    assert!(
+        files
+            .iter()
+            .any(|f| f.ends_with("tests/sync/land_drift_test.rs")),
+        "the scan did not reach a file it must read"
+    );
 
     let mut found = Vec::new();
-    let mut seen_allowed = Vec::new();
+    let mut matched = vec![0usize; NOT_A_PROGRAM.len()];
     for file in &files {
         let rel = file
             .strip_prefix(&root)
             .expect("under the crate")
             .to_string_lossy()
             .replace('\\', "/");
-        if rel == "tests/common/mod.rs"
-            || rel.ends_with("program_fixtures_are_written_by_the_helper_test.rs")
-        {
+        if rel.ends_with("program_fixtures_are_written_by_the_helper_test.rs") {
             continue;
         }
         let text = std::fs::read_to_string(file).expect("read test source");
-        let lines = executable_mode_lines(&text);
-        if lines.is_empty() {
-            continue;
+        for (n, line) in executable_mode_lines(&text) {
+            let exempt = NOT_A_PROGRAM
+                .iter()
+                .position(|(path, site, _)| *path == rel && line.contains(site));
+            match exempt {
+                Some(entry) => matched[entry] += 1,
+                None => found.push(format!("{rel}:{n}: {}", line.trim())),
+            }
         }
-        if NOT_A_PROGRAM.iter().any(|(allowed, _)| *allowed == rel) {
-            seen_allowed.push(rel);
-            continue;
-        }
-        found.extend(lines.into_iter().map(|n| format!("{rel}:{n}")));
     }
     assert!(
         found.is_empty(),
-        "write a fixture program with `common::write_executable`; these set an execute \
-         bit after `fs::write`:\n{}",
+        "write a fixture program with `common::write_executable`; these give a file \
+         an execute bit, or a mode the scan cannot read, outside it:\n{}",
         found.join("\n")
     );
-    for (allowed, _) in NOT_A_PROGRAM {
-        assert!(
-            seen_allowed.iter().any(|seen| seen == allowed),
-            "{allowed} no longer sets an execute bit; drop its entry"
-        );
-    }
+    let stale: Vec<String> = NOT_A_PROGRAM
+        .iter()
+        .zip(&matched)
+        .filter(|(_, count)| **count != 1)
+        .map(|((path, site, _), count)| format!("{path}: `{site}` matched {count} sites"))
+        .collect();
+    assert!(
+        stale.is_empty(),
+        "each exemption names exactly one site:\n{}",
+        stale.join("\n")
+    );
 }
