@@ -317,7 +317,7 @@ fn malformed_settings_at_in(
     let integrations: Vec<&dyn Integration> = builtin.iter().map(|b| b.as_ref()).collect();
     let detection_cache = build_detection_cache(&integrations, root, manifest.iter_entries());
     let ctx_base = IntegrationContextBase::new(
-        &session,
+        session,
         project,
         &detection_cache,
         manifest.workweave.as_ref(),
@@ -1865,7 +1865,7 @@ fn compute_owned_set_in(
     let integrations: Vec<&dyn Integration> = builtin.iter().map(|b| b.as_ref()).collect();
     let detection_cache = build_detection_cache(&integrations, root, manifest.iter_entries());
     let ctx_base = IntegrationContextBase::new(
-        &session,
+        session,
         project,
         &detection_cache,
         manifest.workweave.as_ref(),
@@ -2868,7 +2868,7 @@ fn disabled_integration_declarations_in(
     let integrations: Vec<&dyn Integration> = builtin.iter().map(|b| b.as_ref()).collect();
     let detection_cache = build_detection_cache(&integrations, root, manifest.iter_entries());
     let ctx_base = IntegrationContextBase::new(
-        &session,
+        session,
         project,
         &detection_cache,
         manifest.workweave.as_ref(),
