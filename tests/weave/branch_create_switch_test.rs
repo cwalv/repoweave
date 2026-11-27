@@ -1185,3 +1185,37 @@ fn a_switch_killed_after_it_took_a_generated_file_out_of_its_way_leaves_a_state_
     assert_eq!(head_branch(&project).as_deref(), Some("env-x"));
     assert_eq!(common::git_in(&project, &["status", "--porcelain"]), "");
 }
+
+#[test]
+fn a_detached_switch_authors_a_generated_file_its_commit_lacks_and_takes_one_it_tracks_out_of_its_way(
+) {
+    let ws = weave(&[LIB]);
+    let root = ws.workspace.clone();
+    let project = project_dir(&root);
+    succeed(&["doctor", "--fix"], &root);
+    let generated = project.join(format!("{PROJECT}.code-workspace"));
+    let main = tip(&project, "main");
+    succeed(&["branch", "create", "env-x", "--declared"], &root);
+    git_ok(
+        &project,
+        &["add", "-f", &format!("{PROJECT}.code-workspace")],
+    );
+    git_ok(
+        &project,
+        &["commit", "-qm", "the generated file, committed here"],
+    );
+    let env = tip(&project, "env-x");
+
+    succeed(&["switch", "--detach", &main], &root);
+    assert!(
+        generated.exists(),
+        "the detached switch leaves the generated file missing"
+    );
+    let status = succeed(&["status"], &root);
+    assert!(!status.contains("doctor --fix"), "{status}");
+
+    succeed(&["switch", "--detach", &env], &root);
+    assert_eq!(tip(&project, "HEAD"), env);
+    assert!(generated.exists());
+    assert_eq!(common::git_in(&project, &["status", "--porcelain"]), "");
+}
