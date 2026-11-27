@@ -4152,16 +4152,6 @@ fn spell_choices_for_target(dest: Option<&Path>, primary: &Path, project: &Proje
     }
 }
 
-/// Run every precondition that gates the op AFTER the atomic acquire, every
-/// judged refusal collected into one report so the operator sees them
-/// together.
-///
-/// Nothing here writes until every precondition is judged: each checkout's
-/// shared-ref drift is classified into `drifted`, then refreshed as
-/// [`settle_drift`] says once the outcome is known, what it replaced going
-/// into `refreshed`, so on refusal every checkout whose edits are not refused
-/// looks exactly as it did before acquisition.
-#[allow(clippy::too_many_arguments)]
 /// Refuse where another process is writing a checkout of the workspace at
 /// `workspace`: what that checkout holds is the write's half-done state, not
 /// edits to judge or a tip to land on.
@@ -4197,6 +4187,16 @@ fn refuse_busy_checkouts(
     Ok(())
 }
 
+/// Run every precondition that gates the op AFTER the atomic acquire, every
+/// judged refusal collected into one report so the operator sees them
+/// together.
+///
+/// Nothing here writes until every precondition is judged: each checkout's
+/// shared-ref drift is classified into `drifted`, then refreshed as
+/// [`settle_drift`] says once the outcome is known, what it replaced going
+/// into `refreshed`, so on refusal every checkout whose edits are not refused
+/// looks exactly as it did before acquisition.
+#[allow(clippy::too_many_arguments)]
 fn run_preconditions_after_acquire(
     views: &crate::views::Views,
     drifted: &mut Vec<DriftedCheckout>,
