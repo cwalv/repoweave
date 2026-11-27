@@ -178,7 +178,7 @@ fn a_file_url_under_the_old_root_is_carried_and_one_outside_it_is_named() {
     std::fs::rename(&primary, &moved).unwrap();
 
     let fixed = must(&moved, &["doctor", "--fix"]);
-    let new_url = common::file_url(&moved.join("remotes/lib.git"));
+    let new_url = common::file_url(moved.join("remotes/lib.git"));
     assert!(
         fixed.contains(&format!("from {old_url} to {new_url}")),
         "{fixed}"
@@ -186,12 +186,12 @@ fn a_file_url_under_the_old_root_is_carried_and_one_outside_it_is_named() {
     assert!(
         fixed.contains(&format!(
             "projects/app of project `app` from {old_records} to {}",
-            common::file_url(&moved.join("remotes/app.git"))
+            common::file_url(moved.join("remotes/app.git"))
         )),
         "the records remote is carried: {fixed}"
     );
     let remotes = common::git_in(moved.join("projects/app"), &["remote", "-v"]);
-    let now_records = common::file_url(&moved.join("remotes/app.git"));
+    let now_records = common::file_url(moved.join("remotes/app.git"));
     assert!(remotes.contains(now_records.as_str()), "{remotes}");
     assert!(!remotes.contains(old_records.as_str()), "{remotes}");
     let manifest = std::fs::read_to_string(moved.join("projects/app/rwv.toml")).unwrap();
