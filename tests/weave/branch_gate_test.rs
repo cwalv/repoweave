@@ -379,6 +379,48 @@ fn clone_reads_the_remotes_records_first_and_records_only_what_they_lack() {
     );
 }
 
+/// `rwv clone` defines the lock merge driver in the project repo it makes. A
+/// driver's definition lives in a clone's own config, which no fetch carries, so
+/// a plain `git clone` of the same origin holds none: the clone's definition is
+/// rwv's, not the origin's or git's.
+#[test]
+fn clone_defines_the_lock_merge_driver_a_plain_git_clone_lacks() {
+    let weave = Weave::new();
+    let key = repoweave::git::RWV_MERGE_DRIVER_CONFIG_KEY;
+
+    let plain = weave.tmp.path().join("plain");
+    common::git_in(
+        weave.tmp.path(),
+        &[
+            "clone",
+            "-q",
+            &common::file_url(&weave.project()),
+            &plain.to_string_lossy(),
+        ],
+    );
+    let held = |repo: &std::path::Path| {
+        common::git()
+            .args(["-C"])
+            .arg(repo)
+            .args(["config", "--get", key])
+            .output()
+            .unwrap()
+    };
+    assert!(
+        !held(&plain).status.success(),
+        "a plain git clone holds the driver definition"
+    );
+
+    let elsewhere = weave.tmp.path().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    succeed(&["clone", &common::file_url(weave.origin())], &elsewhere);
+    let defined = held(&elsewhere.join("projects/origin"));
+    assert!(
+        defined.status.success() && !defined.stdout.is_empty(),
+        "rwv clone left the project repo without the lock merge driver"
+    );
+}
+
 #[test]
 fn clone_writes_the_trunk_on_top_of_records_that_lack_it() {
     let weave = Weave::new();
