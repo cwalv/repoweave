@@ -210,7 +210,7 @@ fn nothing_moved(w: &Weave) {
     assert!(!manifest(&w.ws, "tools").contains(&w.member));
     assert!(!w.ws.join(".rwv-op").exists());
     assert_eq!(
-        common::git_in(&project_dir(&w.ws, "app"), &["status", "--porcelain"]),
+        common::git_in(project_dir(&w.ws, "app"), &["status", "--porcelain"]),
         ""
     );
 }

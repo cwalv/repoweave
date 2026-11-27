@@ -44,18 +44,18 @@ struct Sides {
 }
 
 impl Sides {
-    fn from_dir(&self) -> PathBuf {
+    fn source_dir(&self) -> PathBuf {
         project_dir(self.ctx_from.active_path(), &self.from)
     }
 
-    fn to_dir(&self) -> PathBuf {
+    fn destination_dir(&self) -> PathBuf {
         project_dir(self.ctx_to.active_path(), &self.to)
     }
 
     fn savepoint_repos(&self) -> Vec<(PathBuf, Box<dyn Vcs>)> {
         vec![
-            (self.from_dir(), project_vcs()),
-            (self.to_dir(), project_vcs()),
+            (self.source_dir(), project_vcs()),
+            (self.destination_dir(), project_vcs()),
         ]
     }
 }
@@ -85,7 +85,7 @@ fn fresh(
     let (from, from_dir) = find_project(ctx)?;
     let to = ProjectName::new(args.to)?;
     let sides = sides(ctx, from.clone(), to.clone())?;
-    let to_dir = sides.to_dir();
+    let to_dir = sides.destination_dir();
     crate::diagnosis::settle_project_drift(views, &from, &from_dir)?;
     crate::diagnosis::settle_project_drift(views, &to, &to_dir)?;
 
@@ -164,7 +164,7 @@ fn carry_out(
         no_materialize,
         ..Default::default()
     };
-    let from_dir = sides.from_dir();
+    let from_dir = sides.source_dir();
     let source = committed(views, &from_dir)?;
     let source_lock = crate::lock::read_old_lock(&LockFile::path_in(&from_dir), "member move");
     let carried: Vec<(RepoPath, Option<RepoEntry>)> = repos
@@ -253,7 +253,7 @@ fn enter_destination(
     opts: ActivateOptions,
     repos: &[RepoPath],
 ) -> anyhow::Result<()> {
-    let to_dir = sides.to_dir();
+    let to_dir = sides.destination_dir();
     let mut manifest = Manifest::from_path(&to_dir.join(Manifest::FILE_NAME))?;
     let before = manifest.clone();
     let held = committed(views, &to_dir)?;
@@ -350,7 +350,7 @@ fn leave_source(
     repos: &[RepoPath],
     opts: ActivateOptions,
 ) -> anyhow::Result<()> {
-    let from_dir = sides.from_dir();
+    let from_dir = sides.source_dir();
     let mut manifest = Manifest::from_path(&from_dir.join(Manifest::FILE_NAME))?;
     let before = manifest.clone();
     let held = committed(views, &from_dir)?;
