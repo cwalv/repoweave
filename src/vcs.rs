@@ -2043,6 +2043,17 @@ pub enum PinOutcome {
     Unreachable,
 }
 
+/// Where a commit whose author is asked about is made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommitIn<'a> {
+    /// In the repository at this path, whose own settings count.
+    Repo(&'a Path),
+    /// In a repository not made yet, which has no settings of its own: the
+    /// user's and the system's answer, never those of a repository that
+    /// happens to enclose the place it will go.
+    NewRepo,
+}
+
 /// What a new clone's checkout stands on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CloneCheckout {
@@ -3282,11 +3293,10 @@ pub trait Vcs: Send + Sync {
     /// holds another url is [`UrlRemote::NameTaken`].
     fn url_remote(&self, repo: &Path, url: &CloneUrl) -> Result<UrlRemote, VcsError>;
 
-    /// Whether a commit made in `dir` has an author to record. `dir` need not
-    /// be a repository; outside one the user-level setting answers.
+    /// Whether a commit made `at` has an author to record.
     ///
-    /// For git: `git var GIT_COMMITTER_IDENT` succeeds.
-    fn has_commit_identity(&self, dir: &Path) -> Result<bool, VcsError>;
+    /// For git: `git var GIT_COMMITTER_IDENT` succeeds there.
+    fn has_commit_identity(&self, at: CommitIn<'_>) -> Result<bool, VcsError>;
 
     /// The line an operator runs in `<checkout>` for `action`; `None` where
     /// the VCS has no command for it.

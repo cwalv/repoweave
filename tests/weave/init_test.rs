@@ -1280,6 +1280,57 @@ fn clone_of_an_empty_repo_refuses_and_its_printed_line_makes_the_first_commit() 
     );
 }
 
+/// A weave whose root sits inside a repository whose own config alone names
+/// an author: that repository is not where the new one's commit is made.
+fn weave_inside_a_repo_with_its_own_author(tmp: &Path) -> std::path::PathBuf {
+    let outer = tmp.join("outer");
+    std::fs::create_dir_all(&outer).unwrap();
+    common::git_in(&outer, &["init", "-q", "-b", "main"]);
+    common::git_in(&outer, &["config", "user.name", "Enclosing Author"]);
+    common::git_in(&outer, &["config", "user.email", "enclosing@example.com"]);
+    make_empty_workspace(&outer)
+}
+
+/// `rwv clone --init-manifest` judges the author as the new clone will
+/// resolve it, and refuses before cloning where only an enclosing
+/// repository's own config names one.
+#[test]
+fn init_manifest_refuses_before_cloning_when_only_an_enclosing_repo_names_an_author() {
+    let tmp = common::tempdir().unwrap();
+    let ws = weave_inside_a_repo_with_its_own_author(tmp.path());
+    let bare = plain_repo(tmp.path(), "plain");
+    let source = common::file_url(&bare);
+
+    let out = init_with_no_ambient_identity(
+        &ws,
+        &tmp.path().join("home"),
+        &["clone", &source, "--init-manifest", "--history", "linear"],
+    );
+
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("no author is configured"), "{stderr}");
+    assert!(!ws.join("projects/plain").exists());
+}
+
+/// `rwv init` makes a new repository, so the same holds for it.
+#[test]
+fn init_refuses_before_writing_when_only_an_enclosing_repo_names_an_author() {
+    let tmp = common::tempdir().unwrap();
+    let ws = weave_inside_a_repo_with_its_own_author(tmp.path());
+
+    let out = init_with_no_ambient_identity(
+        &ws,
+        &tmp.path().join("home"),
+        &["init", "fresh", "--history", "linear"],
+    );
+
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("no author is configured"), "{stderr}");
+    assert!(!ws.join("projects/fresh").exists());
+}
+
 #[test]
 fn init_manifest_on_a_repo_that_has_a_manifest_is_inapplicable_and_leaves_nothing() {
     let tmp = common::tempdir().unwrap();

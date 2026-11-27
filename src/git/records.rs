@@ -306,4 +306,29 @@ impl GitVcs {
             .map_err(|e| VcsError::io("failed to spawn git var".to_owned(), e))?;
         Ok(output.status.success())
     }
+
+    /// [`Self::has_identity`] where no repository is found: git asked from an
+    /// empty directory of its own, told not to look above it.
+    pub(super) fn has_identity_outside_any_repo() -> Result<bool, VcsError> {
+        let nowhere = std::env::temp_dir().join(format!(
+            "rwv-identity-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.as_nanos())
+        ));
+        std::fs::create_dir(&nowhere)
+            .map_err(|e| VcsError::io(format!("failed to create {}", nowhere.display()), e))?;
+        let ceiling = super::argv::GitArg::from_path(&nowhere, "temporary directory");
+        let output = ceiling.map_err(VcsError::from).and_then(|ceiling| {
+            git_command()
+                .args(["var", "GIT_COMMITTER_IDENT"])
+                .current_dir(&nowhere)
+                .env("GIT_CEILING_DIRECTORIES", ceiling.as_str())
+                .output()
+                .map_err(|e| VcsError::io("failed to spawn git var".to_owned(), e))
+        });
+        let _ = std::fs::remove_dir(&nowhere);
+        Ok(output?.status.success())
+    }
 }

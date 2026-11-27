@@ -637,7 +637,7 @@ impl Vcs for FakeVcs {
         unsupported("clone_repo")
     }
 
-    fn has_commit_identity(&self, _dir: &Path) -> Result<bool, VcsError> {
+    fn has_commit_identity(&self, _at: crate::vcs::CommitIn<'_>) -> Result<bool, VcsError> {
         unsupported("has_commit_identity")
     }
 

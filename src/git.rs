@@ -2615,8 +2615,11 @@ impl Vcs for GitVcs {
         })
     }
 
-    fn has_commit_identity(&self, dir: &Path) -> Result<bool, VcsError> {
-        Self::has_identity(dir)
+    fn has_commit_identity(&self, at: crate::vcs::CommitIn<'_>) -> Result<bool, VcsError> {
+        match at {
+            crate::vcs::CommitIn::Repo(dir) => Self::has_identity(dir),
+            crate::vcs::CommitIn::NewRepo => Self::has_identity_outside_any_repo(),
+        }
     }
 
     fn advice(&self, action: &Action) -> Option<Spelling> {

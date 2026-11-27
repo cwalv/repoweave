@@ -127,7 +127,7 @@ pub fn init(
     let vcs = project_vcs();
     let views = &crate::views::Views::new();
     if !adopt_project_repo {
-        judge_commit_identity(vcs.as_ref(), origin_dir)?;
+        judge_commit_identity(vcs.as_ref(), crate::vcs::CommitIn::NewRepo)?;
     }
 
     // Bootstrap here rather than at dispatch — the origin dir may be empty
@@ -297,7 +297,7 @@ fn adopt(
             project_dir.display()
         );
     }
-    judge_commit_identity(vcs, project_dir)?;
+    judge_commit_identity(vcs, crate::vcs::CommitIn::Repo(project_dir))?;
     make_repo_a_project(
         vcs,
         views,
@@ -334,11 +334,14 @@ fn write_skeleton(project_dir: &Path, history: crate::manifest::History) -> anyh
         .with_context(|| format!("failed to write {}", Manifest::FILE_NAME))
 }
 
-/// Refuse before anything is written when a commit made from `dir` would have
+/// Refuse before anything is written when a commit made `at` would have
 /// no author to record.
-pub(crate) fn judge_commit_identity(vcs: &dyn crate::vcs::Vcs, dir: &Path) -> anyhow::Result<()> {
+pub(crate) fn judge_commit_identity(
+    vcs: &dyn crate::vcs::Vcs,
+    at: crate::vcs::CommitIn<'_>,
+) -> anyhow::Result<()> {
     if vcs
-        .has_commit_identity(dir)
+        .has_commit_identity(at)
         .context("failed to read the commit identity")?
     {
         return Ok(());

@@ -188,7 +188,7 @@ pub fn run_clone(
         );
     }
     if init_manifest.is_some() {
-        crate::init::judge_commit_identity(project_vcs.as_ref(), workspace_root)?;
+        crate::init::judge_commit_identity(project_vcs.as_ref(), crate::vcs::CommitIn::NewRepo)?;
     }
     if output.is_json() {
         eprintln!("rwv clone: cloning project '{name}'");
