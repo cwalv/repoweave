@@ -82,7 +82,7 @@ use std::str::FromStr;
 pub type Backends = BTreeMap<RepoKey, crate::manifest::VcsType>;
 
 /// The schema every record this release writes carries.
-pub(crate) const OP_RECORD_SCHEMA: u32 = 10;
+pub(crate) const OP_RECORD_SCHEMA: u32 = 9;
 
 /// Name of the owner op-state file at the initiating workspace.
 pub(crate) const OP_STATE_FILE: &str = ".rwv-op";
@@ -3764,7 +3764,7 @@ mod tests {
         let (source, target) = (place("src"), place("tgt"));
         let record = format!(
             r#"{{
-  "schema": 10,
+  "schema": 9,
   "release": "{release}",
   "id": "1779769917405921588",
   "verb": "land",
@@ -3955,7 +3955,7 @@ mod tests {
   "target": "/cwd/ws",
   "retire": false,
   "phase": "replay",
-  "backends": {"(project)": "git"}, "started_at": "2026-06-01T00:00:00Z", "schema": 10, "release": "0.0.0", "take_in": null
+  "backends": {"(project)": "git"}, "started_at": "2026-06-01T00:00:00Z", "schema": 9, "release": "0.0.0", "take_in": null
 }
 "#;
         std::fs::write(dir.join(OP_STATE_FILE), json).unwrap();
@@ -3983,7 +3983,7 @@ mod tests {
   "target": "/cwd/ws",
   "retire": false,
   "phase": "replay",
-  "backends": {"(project)": "git"}, "started_at": "2026-06-01T00:00:00Z", "schema": 10, "release": "0.0.0", "take_in": null
+  "backends": {"(project)": "git"}, "started_at": "2026-06-01T00:00:00Z", "schema": 9, "release": "0.0.0", "take_in": null
 }
 "#;
         std::fs::write(dir.join(OP_STATE_FILE), json).unwrap();
@@ -4005,7 +4005,7 @@ mod tests {
   "target": "/cwd/ws",
   "retire": false,
   "phase": "replay",
-  "backends": {{"(project)": "git"}}, "started_at": "2026-06-01T00:00:00Z", "schema": 10, "release": "0.0.0", "take_in": null
+  "backends": {{"(project)": "git"}}, "started_at": "2026-06-01T00:00:00Z", "schema": 9, "release": "0.0.0", "take_in": null
 }}
 "#
         )
