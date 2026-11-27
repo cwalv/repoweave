@@ -700,3 +700,137 @@ fn refuses_while_the_clone_has_no_commit_checked_out() {
         refs_before
     );
 }
+
+/// The refusal for `reason`, the resolution it names carried out by `resolve`,
+/// then the `rwv doctor --fix` the refusal ends on, run as printed.
+fn resolved_by(weave: &Weave, reason: &str, resolve: impl FnOnce(&Weave)) {
+    let (code, refused) = doctor_fix(weave);
+    assert_eq!(code, Some(1), "{refused}");
+    assert!(refused.contains(reason), "must say `{reason}`:\n{refused}");
+    let advised = common::advised_command(&refused, "rwv doctor --fix");
+    assert_eq!(standalone_findings(&weave.seat), 1, "still reported");
+
+    resolve(weave);
+    let ran = common::run_advised(&advised, &weave.seat);
+
+    assert!(
+        ran.status.success(),
+        "`{advised}`:\n{}",
+        common::cli::describe(&ran)
+    );
+    assert!(weave.clone.join(".git").is_file(), "now a linked worktree");
+    assert_eq!(standalone_findings(&weave.seat), 0);
+}
+
+#[test]
+fn an_untracked_file_is_repaired_once_the_listed_file_is_deleted() {
+    let tmp = common::tempdir().unwrap();
+    let weave = weave_with_standalone_member(tmp.path());
+    std::fs::write(weave.clone.join("notes.txt"), "scratch\n").unwrap();
+
+    resolved_by(&weave, "it holds uncommitted or untracked files", |w| {
+        std::fs::remove_file(w.clone.join("notes.txt")).unwrap()
+    });
+}
+
+#[test]
+fn commits_the_canonical_clone_lacks_are_repaired_once_landed_there() {
+    let tmp = common::tempdir().unwrap();
+    let weave = weave_with_standalone_member(tmp.path());
+    std::fs::write(weave.clone.join("README.md"), "only here\n").unwrap();
+    common::git_in(&weave.clone, &["commit", "--quiet", "-am", "unique"]);
+
+    resolved_by(&weave, "hold commits no ref of the canonical clone", |w| {
+        common::git_in(
+            &w.canonical,
+            &["fetch", "--quiet", w.clone.to_str().unwrap(), "main:landed"],
+        );
+    });
+}
+
+#[test]
+fn a_linked_checkout_into_the_clone_is_repaired_once_removed() {
+    let tmp = common::tempdir().unwrap();
+    let weave = weave_with_standalone_member(tmp.path());
+    let dependent = tmp.path().join("dependent");
+    common::git_in(
+        &weave.clone,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "-b",
+            "other",
+            dependent.to_str().unwrap(),
+        ],
+    );
+
+    resolved_by(&weave, "other checkouts link into its store", |w| {
+        common::git_in(
+            &w.clone,
+            &["worktree", "remove", dependent.to_str().unwrap()],
+        );
+    });
+}
+
+#[test]
+fn a_leftover_aside_directory_is_repaired_once_removed() {
+    let tmp = common::tempdir().unwrap();
+    let weave = weave_with_standalone_member(tmp.path());
+    std::fs::create_dir_all(aside(&weave)).unwrap();
+
+    resolved_by(&weave, "already exists", |w| {
+        std::fs::remove_dir_all(aside(w)).unwrap();
+    });
+}
+
+#[test]
+fn a_missing_canonical_clone_is_repaired_by_the_update_the_refusal_names_then_the_fix() {
+    let tmp = common::tempdir().unwrap();
+    let weave = weave_with_standalone_member(tmp.path());
+    let mirror = tmp.path().join("mirror.git");
+    common::git_in(
+        tmp.path(),
+        &[
+            "clone",
+            "--quiet",
+            "--bare",
+            weave.canonical.to_str().unwrap(),
+            mirror.to_str().unwrap(),
+        ],
+    );
+    std::fs::remove_dir_all(&weave.canonical).unwrap();
+    let remote_moved_to_the_mirror = [
+        ("GIT_CONFIG_COUNT".to_owned(), "1".to_owned()),
+        (
+            "GIT_CONFIG_KEY_0".to_owned(),
+            format!("url.{}.insteadOf", common::file_url(&mirror)),
+        ),
+        (
+            "GIT_CONFIG_VALUE_0".to_owned(),
+            common::file_url(&weave.canonical),
+        ),
+    ];
+
+    resolved_by(&weave, "there is no canonical clone at", |w| {
+        let (_, refused) = doctor_fix(w);
+        let update = common::advised_command(&refused, "rwv update --project");
+        let ran = common::run_advised_with_env(&update, &w.primary, &remote_moved_to_the_mirror);
+        assert!(
+            ran.status.success(),
+            "`{update}`:\n{}",
+            common::cli::describe(&ran)
+        );
+    });
+}
+
+#[test]
+fn a_clone_on_no_commit_is_repaired_once_it_is_switched_to_a_branch() {
+    let tmp = common::tempdir().unwrap();
+    let weave = weave_with_standalone_member(tmp.path());
+    common::git_in(&weave.clone, &["symbolic-ref", "HEAD", "refs/heads/unborn"]);
+
+    resolved_by(&weave, "its checkout stands on no commit", |w| {
+        common::git_in(&w.clone, &["switch", "--quiet", "main"]);
+    });
+}

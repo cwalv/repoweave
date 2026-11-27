@@ -844,3 +844,33 @@ fn the_advised_set_role_clears_the_disagreement_and_settles_the_clone_read_only(
     assert_read_only(&weave.reference, "after the advised set-role");
     assert_eq!(role_findings(&weave.primary, &["--all"]), vec![]);
 }
+
+#[test]
+fn a_settle_that_failed_is_retried_by_the_doctor_fix_the_verb_names() {
+    let tmp = common::tempdir().unwrap();
+    let weave = make_weave(tmp.path());
+    make_read_only(&weave.reference);
+    let shared = weave.reference.join("REF");
+    std::fs::hard_link(&shared, weave.reference.join("REF.second-name")).unwrap();
+    std::fs::set_permissions(&weave.reference, std::fs::Permissions::from_mode(0o555)).unwrap();
+
+    let out = run(&["member", "set-role", REF_PATH, "owned"], &weave.primary);
+    let report = describe(&out);
+    std::fs::set_permissions(&weave.reference, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(!out.status.success(), "{report}");
+    assert!(
+        report.contains("could not be settled for it; `rwv doctor --fix` retries"),
+        "{report}"
+    );
+
+    let advised = common::assert_advised_repair_clears(
+        &weave.primary,
+        "member-permissions",
+        "rwv doctor --fix",
+        &[],
+        &weave.primary,
+    );
+
+    assert_eq!(advised, "rwv doctor --fix");
+    assert_writable(&weave.reference, "after the advised doctor --fix");
+}

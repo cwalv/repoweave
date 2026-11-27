@@ -486,3 +486,26 @@ fn init_takes_no_materialize_flag() {
         "and must create nothing"
     );
 }
+
+#[test]
+fn the_materialize_a_failed_create_hook_names_finishes_the_seat_once_the_cause_is_fixed() {
+    let weave = Weave::new();
+    weave.npm(1);
+    let (ok, _, stderr) = weave.run_in(
+        &weave.ws,
+        &["workweave", "create", "--project", "app", "seat"],
+    );
+    assert!(!ok, "{stderr}");
+    let advised = common::advised_command(&stderr, "rwv materialize");
+    let seat = weave.tmp.path().join(".workweaves/app--seat");
+    weave.npm(0);
+    let _ = weave.npm_runs();
+
+    let (ok, stdout, stderr) = weave.run_in(&seat, &advised.split(' ').collect::<Vec<_>>()[1..]);
+
+    assert!(ok, "`{advised}`:\n{stdout}\n{stderr}");
+    assert!(
+        !weave.npm_runs().is_empty(),
+        "the install hook runs in the finished seat"
+    );
+}

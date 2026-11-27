@@ -703,9 +703,15 @@ fn a_url_add_refused_over_a_malformed_setting_names_the_fix_before_the_remove() 
         "the order the advice names is the one that works; {}",
         describe(&early)
     );
-    std::fs::write(manifest(&weave.ws), pristine).unwrap();
-    succeed(&["member", "remove", &beta, "--delete"], &weave.ws);
-    assert!(!clone.exists(), "{stderr}");
+    let advised = common::advised_command(&stderr, "rwv integration set")
+        .replace("<name>", "go-work")
+        .replace("<key>", "go-version")
+        .replace("<value>", "\"1.22\"");
+    let set = common::run_advised(&advised, &weave.ws);
+    assert!(set.status.success(), "`{advised}`: {}", describe(&set));
+    let again = run(&["member", "add", &beta_url], &weave.ws);
+    assert!(again.status.success(), "{}", describe(&again));
+    assert!(clone.join(".git").is_dir(), "{stderr}");
 }
 
 #[test]
@@ -1048,4 +1054,28 @@ fn a_url_add_refused_before_its_hooks_converges_on_a_rerun_reusing_its_checkouts
         .symlink_metadata()
         .unwrap()
         .is_symlink());
+}
+
+#[test]
+fn a_materialize_refused_over_a_malformed_setting_is_repaired_by_the_integration_set_it_names() {
+    let weave = Weave::new();
+    let pristine = std::fs::read_to_string(manifest(&weave.ws)).unwrap();
+    std::fs::write(
+        manifest(&weave.ws),
+        format!("{pristine}\n[integrations.go-work]\ngo-version = 1.22\n"),
+    )
+    .unwrap();
+
+    let refused = run(&["materialize"], &weave.ws);
+    let stderr = stderr_of(&refused);
+    assert!(!refused.status.success(), "{}", describe(&refused));
+    let advised = common::advised_command(&stderr, "rwv integration set")
+        .replace("<name>", "go-work")
+        .replace("<key>", "go-version")
+        .replace("<value>", "\"1.22\"");
+    let set = common::run_advised(&advised, &weave.ws);
+    assert!(set.status.success(), "`{advised}`: {}", describe(&set));
+
+    let again = run(&["materialize"], &weave.ws);
+    assert!(again.status.success(), "{}", describe(&again));
 }

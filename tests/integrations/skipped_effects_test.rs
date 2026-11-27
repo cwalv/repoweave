@@ -733,3 +733,70 @@ fn the_doctor_fix_a_narrowed_update_names_regenerates_the_integration_files() {
         &["provenance placement-disagreement github/acme/web".to_owned()],
     );
 }
+
+#[test]
+fn the_activate_a_not_presented_skip_names_runs_the_hooks_and_refreshes_the_links() {
+    let weave = Weave::new();
+    let other = weave.ws.join("projects/other");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(
+        other.join("rwv.toml"),
+        manifest(&[("github/acme/web", &weave.member_url)]),
+    )
+    .unwrap();
+    git_init_with_commit(&other);
+    common::set_up_lock_driver_committed(&other);
+    common::record_trunk(&other);
+    let skipped = weave.ok_in(
+        &weave.ws,
+        &[
+            "member",
+            "set-role",
+            "github/acme/web",
+            "owned",
+            "--project",
+            "other",
+        ],
+    );
+
+    let run = weave.follow(&weave.ws, &skipped.stderr, "rwv activate other");
+
+    assert!(weave.npm_ran(), "{}", run.report());
+    assert_says_nothing_skipped(&run);
+    let after = weave.ok_in(
+        &weave.ws,
+        &[
+            "member",
+            "set-role",
+            "github/acme/web",
+            "owned",
+            "--project",
+            "other",
+        ],
+    );
+    assert_says_nothing_skipped(&after);
+}
+
+#[test]
+fn a_fetch_that_skips_a_member_not_on_disk_is_followed_by_the_update_it_names() {
+    let weave = Weave::new();
+    std::fs::remove_dir_all(weave.ws.join("github/acme/web")).unwrap();
+
+    let skipped = weave.ok_in(&weave.ws, &["fetch"]);
+    assert!(
+        skipped
+            .report()
+            .contains("`rwv update` clones the members that are missing"),
+        "{}",
+        skipped.report()
+    );
+    weave.follow(&weave.ws, &skipped.report(), "rwv update");
+
+    assert!(weave.ws.join("github/acme/web/.git").exists());
+    let fetched = weave.ok_in(&weave.ws, &["fetch"]);
+    assert!(
+        !fetched.report().contains("not on disk"),
+        "{}",
+        fetched.report()
+    );
+}

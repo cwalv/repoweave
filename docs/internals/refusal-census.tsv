@@ -386,7 +386,7 @@ src/workweave.rs	alignment detached with unpushed commits	tests/doctor/benign_st
 src/workweave.rs	edits drift left in place	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/workweave.rs	edits moved and edited	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/workweave.rs	edits set back	tests/sync/land_drift_test.rs	1
-src/workweave.rs	missing-canonical-clone	tests/weave/member_place_test.rs	1
+src/workweave.rs	missing-canonical-clone	tests/weave/member_place_test.rs	2
 src/workweave.rs	name exists	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/workweave.rs	name taken	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/workweave.rs	no-active-project	tests/weave/project_and_source_spelling_test.rs	1

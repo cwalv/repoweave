@@ -1053,3 +1053,102 @@ fn a_sync_keeps_a_dropped_checkout_whose_submodule_store_holds_what_no_remote_ha
     succeed(&s1, &args);
     assert!(!common::under(&s1, EXTRA).exists());
 }
+
+#[test]
+fn a_refused_prune_names_the_remove_that_takes_the_checkout_once_what_refused_it_is_gone() {
+    let weave = weave();
+    let s1 = seat_with_an_unprunable_drop(&weave);
+
+    let out = run(&s1, &["land"]);
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    let advised = common::advised_command(&stderr, "rwv member remove");
+    std::fs::remove_file(common::under(&s1, EXTRA).join("scratch.txt")).unwrap();
+    let ran = common::run_advised(&advised, &s1);
+
+    assert!(
+        ran.status.success(),
+        "`{advised}`: {}",
+        common::cli::describe(&ran)
+    );
+    assert!(!common::under(&s1, EXTRA).exists());
+}
+
+#[test]
+fn a_remove_delete_refused_for_unpublished_work_is_done_by_the_discard_it_names() {
+    let weave = weave();
+    add_and_commit(&weave.root, &weave.extra_url, "owned");
+    commit_note(&common::under(&weave.root, EXTRA), "never published\n");
+
+    let refused = run(&weave.root, &["member", "remove", EXTRA, "--delete"]);
+    let stderr = String::from_utf8_lossy(&refused.stderr).into_owned();
+    assert!(!refused.status.success(), "{stderr}");
+    assert!(common::under(&weave.root, EXTRA).exists());
+    let advised = stderr
+        .split('`')
+        .find(|span| {
+            span.starts_with("rwv member remove") && span.ends_with("--discard-unpublished")
+        })
+        .unwrap_or_else(|| panic!("the refusal names the discard: {stderr}"))
+        .to_owned();
+    let ran = common::run_advised(&advised, &weave.root);
+
+    assert!(
+        ran.status.success(),
+        "`{advised}`: {}",
+        common::cli::describe(&ran)
+    );
+    assert!(!common::under(&weave.root, EXTRA).exists());
+}
+
+#[test]
+fn a_remove_delete_refused_for_a_raw_linked_checkout_is_done_after_the_removal_it_names() {
+    let weave = weave();
+    add_and_commit(&weave.root, &weave.extra_url, "owned");
+    let raw = weave.root.parent().unwrap().join("extra-raw");
+    common::git_in(
+        &common::under(&weave.root, EXTRA),
+        &["worktree", "add", "-q", "--detach", &raw.to_string_lossy()],
+    );
+
+    let refused = run(&weave.root, &["member", "remove", EXTRA, "--delete"]);
+    let stderr = String::from_utf8_lossy(&refused.stderr).into_owned();
+    assert!(!refused.status.success(), "{stderr}");
+    assert!(common::under(&weave.root, EXTRA).exists(), "{stderr}");
+    let advised = stderr
+        .lines()
+        .find_map(|line| line.strip_prefix("    git -C "))
+        .map(|rest| format!("git -C {rest}"))
+        .unwrap_or_else(|| panic!("the refusal prints the removal as a choice: {stderr}"));
+    let removed = common::run_advised(&advised, &weave.root);
+    assert!(
+        removed.status.success(),
+        "`{advised}`: {}",
+        common::cli::describe(&removed)
+    );
+    assert!(!raw.exists());
+
+    succeed(&weave.root, &["member", "remove", EXTRA, "--delete"]);
+    assert!(!common::under(&weave.root, EXTRA).exists());
+}
+
+#[test]
+fn a_create_refused_for_a_missing_canonical_clone_goes_through_after_the_update_it_names() {
+    let weave = weave();
+    std::fs::remove_dir_all(common::under(&weave.root, LIB)).unwrap();
+    let create = ["workweave", "create", "--project", PROJECT, "seat"];
+
+    let refused = run(&weave.root, &create);
+    let stderr = String::from_utf8_lossy(&refused.stderr).into_owned();
+    assert!(!refused.status.success(), "{stderr}");
+    let advised = common::advised_command(&stderr, "rwv update --project");
+    let updated = common::run_advised(&advised, &weave.root);
+    assert!(
+        updated.status.success(),
+        "`{advised}`: {}",
+        common::cli::describe(&updated)
+    );
+
+    succeed(&weave.root, &create);
+    assert!(common::under(&weave.root, LIB).join(".git").is_dir());
+}

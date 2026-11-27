@@ -1074,6 +1074,36 @@ pub fn preflight_check_heads(
     )
 }
 
+/// Refuse a create whose source workspace lacks the checkout of a member it
+/// would fork, before any disk is touched.
+fn preflight_check_sources(
+    source_root: &Path,
+    project: &ProjectName,
+    manifest: &Manifest,
+) -> anyhow::Result<()> {
+    let absent: Vec<String> = manifest
+        .repositories
+        .keys()
+        .filter(|repo_path| {
+            source_root
+                .join(repo_path.as_path())
+                .symlink_metadata()
+                .is_err()
+        })
+        .map(|repo_path| repo_path.as_str().to_owned())
+        .collect();
+    if absent.is_empty() {
+        return Ok(());
+    }
+    crate::refuse!(
+        RefusalKind::MissingCanonicalClone,
+        "rwv workweave create: no checkout in {} to fork the workweave from for: {}; run \
+         `rwv update --project {project}` there first to materialize them",
+        source_root.display(),
+        absent.join(", ")
+    )
+}
+
 /// [`crate::share::populate_submodules`] for a member whose manifest entry
 /// asks for `recurse-submodules`, reporting each under `prefix`; the count left
 /// uninitialized.
@@ -2350,6 +2380,7 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
     // the user gets a raw "fatal: ambiguous argument 'HEAD'" from git, which
     // names no path and suggests no fix. We run this BEFORE any disk mutation
     // so a missing-HEAD failure leaves no partial workweave directory behind.
+    preflight_check_sources(source_root, project, &manifest)?;
     preflight_check_heads(project_vcs.as_ref(), views, source_root, project, &manifest)?;
 
     // Clear any orphaned `.git/worktrees/<name>` registrations left over from

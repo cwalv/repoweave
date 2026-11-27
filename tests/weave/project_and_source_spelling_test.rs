@@ -595,4 +595,67 @@ fn re_add_of_a_listed_member_refuses_a_non_clone_at_its_placement() {
     assert!(stderr.contains("local/remotes/lib"), "{stderr}");
     assert_eq!(project_files(&ws), before);
     assert!(placed.join("notes.txt").is_file());
+
+    let retry = common::advised_command(&stderr, "rwv member add");
+    std::fs::rename(&placed, placed.with_extension("aside")).unwrap();
+    let findings_before = common::doctor_findings(&ws);
+    let followed = common::run_advised(&retry, &ws);
+    assert!(
+        followed.status.success(),
+        "`{retry}` after moving the directory aside:\n{}",
+        String::from_utf8_lossy(&followed.stderr)
+    );
+    assert!(placed.join(".git").exists(), "the retry cloned into place");
+    common::assert_no_new_findings(&ws, &findings_before);
+}
+
+#[test]
+fn a_verb_refused_from_another_projects_directory_runs_with_the_project_flag_the_refusal_names() {
+    let tmp = common::tempdir().unwrap();
+    let ws = two_project_weave(tmp.path());
+    let mobile = ws.join("projects/mobile");
+
+    let stderr = refusal_stderr(&["lock"], &mobile);
+    assert!(stderr.contains("`--project mobile`"), "{stderr}");
+    let flag = common::advised_command(&stderr, "--project mobile");
+    let mut args = vec!["lock"];
+    args.extend(flag.split(' '));
+    let followed = common::rwv()
+        .args(&args)
+        .current_dir(&mobile)
+        .output()
+        .unwrap();
+
+    assert!(
+        followed.status.success(),
+        "rwv {args:?}:\n{}",
+        String::from_utf8_lossy(&followed.stderr)
+    );
+}
+
+#[test]
+fn a_verb_refused_from_another_projects_directory_runs_after_the_activate_the_refusal_names() {
+    let tmp = common::tempdir().unwrap();
+    let ws = two_project_weave(tmp.path());
+    let mobile = ws.join("projects/mobile");
+
+    let stderr = refusal_stderr(&["lock"], &mobile);
+    let advised = common::advised_command(&stderr, "rwv activate");
+    let activated = common::run_advised(&advised, &mobile);
+    assert!(
+        activated.status.success(),
+        "`{advised}`:\n{}",
+        String::from_utf8_lossy(&activated.stderr)
+    );
+
+    let followed = common::rwv()
+        .arg("lock")
+        .current_dir(&mobile)
+        .output()
+        .unwrap();
+    assert!(
+        followed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&followed.stderr)
+    );
 }
