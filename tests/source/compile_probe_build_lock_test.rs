@@ -1,0 +1,118 @@
+//! A compile probe reads the rlibs a test binary was linked against from the
+//! shared target directory, and another cargo may build into that directory
+//! while the suite runs. The probe holds cargo's own build-directory lock
+//! from choosing what it reads to rustc's last read, so such a build waits
+//! for it rather than replacing a file between the two.
+
+use crate::common;
+
+use common::compile_probe::{build_dir_lock, compile_with_writer, repoweave_rlib};
+use std::io::{BufRead, BufReader};
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+
+const LEGAL: &str = r#"
+    pub fn legal() -> String {
+        repoweave::rwv_version_with_build().to_owned()
+    }
+"#;
+
+/// A build of the library caught between taking the lock and writing its
+/// rlib: the one the probe chose is gone until the build is dropped.
+struct Rebuilding {
+    _lock: std::fs::File,
+    rlib: PathBuf,
+    aside: PathBuf,
+}
+
+impl Rebuilding {
+    /// `None` where the lock is held elsewhere, as cargo finds it held.
+    fn start() -> Option<Self> {
+        let lock = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(build_dir_lock())
+            .expect("open the build-directory lock");
+        if lock.try_lock().is_err() {
+            return None;
+        }
+        let rlib = repoweave_rlib();
+        let aside = rlib.with_extension("rlib.rebuilding");
+        std::fs::rename(&rlib, &aside).expect("take the rlib away");
+        Some(Self {
+            _lock: lock,
+            rlib,
+            aside,
+        })
+    }
+}
+
+impl Drop for Rebuilding {
+    fn drop(&mut self) {
+        std::fs::rename(&self.aside, &self.rlib).expect("put the rlib back");
+    }
+}
+
+#[test]
+fn a_build_into_the_target_directory_waits_for_a_probe_reading_it() {
+    let mut started = false;
+    let (compiled, stderr) = compile_with_writer(LEGAL, || {
+        let rebuilding = Rebuilding::start();
+        started = rebuilding.is_some();
+        rebuilding
+    });
+    assert!(
+        compiled && !started,
+        "a build took the build directory while the probe was reading it \
+         ({started}), and the probe compiled: {compiled}\n{stderr}"
+    );
+}
+
+/// The lock the probe holds is the one cargo waits on: a cargo build started
+/// while it is held says it is blocked on the build directory, and is stopped
+/// there, before it writes anything.
+#[test]
+fn cargo_waits_on_the_lock_a_probe_holds() {
+    let profile_dir = build_dir_lock()
+        .parent()
+        .expect("the lock lives in target/<profile>")
+        .to_path_buf();
+    let profile = match profile_dir.file_name().and_then(|n| n.to_str()) {
+        Some("debug") => "dev".to_owned(),
+        Some(other) => other.to_owned(),
+        None => panic!("no profile directory in {}", profile_dir.display()),
+    };
+    let held = common::compile_probe::hold_build_dir();
+    let mut cargo = Command::new("cargo")
+        .args(["build", "--offline", "--lib", "--profile", &profile])
+        .arg("--manifest-path")
+        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"))
+        .env(
+            "CARGO_TARGET_DIR",
+            profile_dir.parent().expect("target/<profile> has a parent"),
+        )
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("start cargo");
+    let mut said = Vec::new();
+    let mut blocked = false;
+    for line in BufReader::new(cargo.stderr.take().expect("piped stderr")).lines() {
+        let line = line.expect("read cargo's stderr");
+        if line.contains("Blocking waiting for file lock on build directory") {
+            blocked = true;
+            break;
+        }
+        said.push(line);
+    }
+    cargo.kill().expect("stop cargo");
+    cargo.wait().expect("reap cargo");
+    drop(held);
+    assert!(
+        blocked,
+        "cargo did not wait on {}:\n{}",
+        build_dir_lock().display(),
+        said.join("\n")
+    );
+}

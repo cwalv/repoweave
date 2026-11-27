@@ -15,6 +15,7 @@ mod clone_url_compile_fail_test;
 mod commit_id_short_width_test;
 mod commit_msg_hook_test;
 mod common_helper_census_test;
+mod compile_probe_build_lock_test;
 mod compile_probe_rlib_selection_test;
 mod conflict_op_label_single_mint_test;
 mod consent_minted_from_argv_test;

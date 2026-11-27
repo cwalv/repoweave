@@ -23,6 +23,35 @@ fn deps_dir() -> PathBuf {
         .join("deps")
 }
 
+/// cargo's lock on the build directory: a cargo build holds it exclusive
+/// while it writes the deps directory, and `cargo test` holds no lock while
+/// its tests run, so a build another cargo runs into the same target
+/// directory can replace what a probe chose before rustc reads it.
+pub(crate) fn build_dir_lock() -> PathBuf {
+    deps_dir()
+        .parent()
+        .expect("the deps directory lives under target/<profile>")
+        .join(".cargo-build-lock")
+}
+
+/// The build directory held shared, as every probe holds it from choosing
+/// what it reads to rustc's last read.
+pub(crate) struct BuildDirHold(std::fs::File);
+
+pub(crate) fn hold_build_dir() -> BuildDirHold {
+    let path = build_dir_lock();
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&path)
+        .unwrap_or_else(|e| panic!("open {}: {e}", path.display()));
+    file.lock_shared()
+        .unwrap_or_else(|e| panic!("lock {}: {e}", path.display()));
+    BuildDirHold(file)
+}
+
 /// Why [`select_rlib`] could not settle on a path.
 #[derive(Debug)]
 pub(crate) enum RlibSelectionError {
@@ -308,7 +337,7 @@ fn read_rlib_identity(path: &Path) -> Option<CrateIdentity> {
 /// The `librepoweave-*.rlib` in the deps directory that carries the same
 /// crate identity as the running test binary — i.e. the exact artifact
 /// rustc chose at link time.
-fn repoweave_rlib() -> PathBuf {
+pub(crate) fn repoweave_rlib() -> PathBuf {
     let deps = deps_dir();
     let matched: Vec<PathBuf> = std::fs::read_dir(&deps)
         .unwrap_or_else(|e| panic!("read {}: {e}", deps.display()))
@@ -427,6 +456,21 @@ pub fn compile(snippet: &str) -> (bool, String) {
 /// against a different build of the crate than the library's sees a
 /// different trait.
 pub fn compile_with(snippet: &str, dependencies: &[&str]) -> (bool, String) {
+    compile_given(snippet, dependencies, || ())
+}
+
+/// As [`compile`], running `writer` once the probe has chosen what it reads
+/// and keeping what `writer` returns until rustc has read it.
+pub(crate) fn compile_with_writer<T>(snippet: &str, writer: impl FnOnce() -> T) -> (bool, String) {
+    compile_given(snippet, &[], writer)
+}
+
+fn compile_given<T>(
+    snippet: &str,
+    dependencies: &[&str],
+    writer: impl FnOnce() -> T,
+) -> (bool, String) {
+    let _held = hold_build_dir();
     let tmp = crate::common::tempdir().expect("tempdir");
     let src = tmp.path().join("probe.rs");
     std::fs::write(&src, snippet).expect("write probe");
@@ -446,12 +490,14 @@ pub fn compile_with(snippet: &str, dependencies: &[&str]) -> (bool, String) {
             dependency_rlib(dependency).display()
         ));
     }
+    let written = writer();
     let out = rustc
         .arg("-L")
         .arg(format!("dependency={}", deps_dir().display()))
         .arg(&src)
         .output()
         .expect("run rustc");
+    drop(written);
 
     (
         out.status.success(),

@@ -275,6 +275,7 @@ fn extract_rejects_a_truncated_marker_with_no_suffix() {
 
 #[test]
 fn a_stale_dependency_rlib_beside_the_current_one_is_not_chosen() {
+    let _held = common::compile_probe::hold_build_dir();
     let present = common::compile_probe::dependency_candidates("schemars");
     let current = common::compile_probe::dependency_rlib_among("schemars", present.clone());
     let tmp = common::tempdir().unwrap();
