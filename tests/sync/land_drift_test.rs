@@ -2877,6 +2877,49 @@ fn a_carry_held_off_a_file_another_process_locks_finishes_once_it_is_let_go() {
     );
 }
 
+/// A carry whose move adds a path longer than Windows' `MAX_PATH`, in a
+/// checkout with `core.longpaths` off, names the path and stops; run again
+/// with `core.longpaths` on, it finishes. Git refuses the path itself, so the
+/// row holds under Wine too, whose own calls take any length.
+#[cfg(windows)]
+#[test]
+fn a_carry_held_off_a_path_too_long_finishes_once_core_longpaths_is_set() {
+    let f = fixture();
+    let deep: Vec<String> = (0..4).map(|n| format!("{n}{}", "d".repeat(59))).collect();
+    let long = format!("{}/long.txt", deep.join("/"));
+    edited_against_a_move(&f);
+    common::git_in(&f.primary_lib, &["config", "core.longpaths", "true"]);
+    f.move_with("ww/project", |elsewhere| {
+        let file = elsewhere.join(&long);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "far down\n").unwrap();
+    });
+    common::git_in(&f.ww_lib, &["config", "core.longpaths", "false"]);
+    assert!(
+        f.ww_lib.join(&long).to_str().unwrap().len() > 260,
+        "fixture check: the path is past MAX_PATH"
+    );
+
+    let out = common::cli::run(&MERGE, &f.ww);
+
+    let said = common::cli::describe(&out);
+    assert!(!out.status.success(), "{said}");
+    assert!(said.contains(&deep[3]), "{said}");
+    common::git_in(&f.ww_lib, &["config", "core.longpaths", "true"]);
+    let out = common::cli::run(&MERGE, &f.ww);
+    let said = common::cli::describe(&out);
+    assert_eq!(
+        read(&f.ww_lib.join(&long)).as_deref(),
+        Some("far down\n"),
+        "{said}"
+    );
+    let notes = read(&f.ww_lib.join("notes.txt")).unwrap();
+    assert!(
+        notes.contains("mine") && notes.contains("three"),
+        "{notes}\n{said}"
+    );
+}
+
 /// A carry into a sparse checkout: the edit inside the sparse set is carried
 /// onto the moved tip, the path outside it takes the move's version in its
 /// record with no file written and its skip-worktree flag kept, and a path
