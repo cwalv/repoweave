@@ -525,22 +525,6 @@ pub struct RangeCommit {
     pub parents: Vec<CommitId>,
 }
 
-/// The result of [`Vcs::diff_beyond`] — the unified diff of what a checkout's
-/// HEAD adds to a base revision, anchored at their common ancestor.
-///
-/// `base` is the common-ancestor revision the diff is anchored at, returned so
-/// callers can display it; it is `None` when no anchor could be computed.
-/// `text` is the unified-diff body. Anchoring at the common ancestor — not the
-/// base revision directly — is what keeps a base that has moved on since HEAD
-/// forked from showing phantom reversals of work HEAD never had.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DiffBeyond {
-    /// The common-ancestor revision the diff is anchored at, if computable.
-    pub base: Option<CommitId>,
-    /// The unified-diff text of what HEAD adds beyond `base`.
-    pub text: String,
-}
-
 /// What setting aside the uncommitted state a restore would discard must
 /// take with it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3317,20 +3301,6 @@ pub trait Vcs: Send + Sync {
     /// without the VCS. `None` for a checkout recorded where it stands, and
     /// for anything that is no linked checkout.
     fn checkout_recorded_elsewhere(&self, checkout: &Path) -> Option<PathBuf>;
-
-    /// Produce the unified diff of what `repo`'s HEAD adds beyond `base`,
-    /// anchored at the COMMON ANCESTOR of HEAD and `base`.
-    ///
-    /// Anchoring at the common ancestor — not `base` directly — is what keeps
-    /// a `base` that moved on after HEAD forked from producing phantom
-    /// reversals: work `base` gained after the fork is not part of HEAD's
-    /// history, so it must not appear (as a deletion) in the diff. The
-    /// returned [`DiffBeyond::base`] carries the anchor revision so callers
-    /// can display it.
-    ///
-    /// For git: anchors at `git merge-base <base> HEAD` and diffs
-    /// `<anchor>..HEAD`.
-    fn diff_beyond(&self, repo: &Path, base: &ResolvedRevisionId) -> Result<DiffBeyond, VcsError>;
 
     // =======================================================================
     // The branch model

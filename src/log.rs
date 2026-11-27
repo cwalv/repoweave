@@ -383,10 +383,10 @@ fn read_repo(
             };
             section.repo.pin = Some(base.id().clone());
             if diff {
-                match vcs.diff_beyond(repo, &base) {
-                    Ok(beyond) => {
-                        section.repo.diff_base = beyond.base;
-                        section.repo.diff = Some(beyond.text);
+                match diff_beyond(vcs, views, repo, &base, head.id()) {
+                    Ok((anchor, text)) => {
+                        section.repo.diff_base = Some(anchor);
+                        section.repo.diff = Some(text);
                     }
                     Err(e) => section.repo.note = Some(format!("diff failed: {e:#}")),
                 }
@@ -408,6 +408,28 @@ fn read_repo(
         }
     }
     section
+}
+
+/// What `head` adds beyond `base`, shown from a common ancestor of the two,
+/// which is returned with it: work `base` gained after `head` forked is not
+/// part of `head`'s history, and a diff from `base` itself would show it
+/// undone.
+fn diff_beyond(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    repo: &Path,
+    base: &ResolvedRevisionId,
+    head: &CommitId,
+) -> anyhow::Result<(CommitId, String)> {
+    let store = views.store_handle(vcs, repo)?;
+    let history = store.history();
+    let anchor = history
+        .merge_bases(base.id(), head)?
+        .into_iter()
+        .next()
+        .with_context(|| format!("{base} and the checkout's commit share no history"))?;
+    let text = history.diff(&anchor, head)?;
+    Ok((anchor, text))
 }
 
 /// The commits of `range` in `repo`, newest first, and the commit each of
@@ -583,6 +605,27 @@ mod tests {
         git(p, &["switch", "feat"]);
         let feat_tip = commit(p, "feat-work");
         (tmp, base, main_tip, feat_tip)
+    }
+
+    #[test]
+    fn diff_beyond_starts_at_the_merge_base_not_at_the_base() {
+        let (tmp, base, main_tip, feat_tip) = diverged();
+
+        let (anchor, text) = diff_beyond(
+            &*crate::git::git_vcs(),
+            &crate::views::Views::new(),
+            tmp.path(),
+            &ResolvedRevisionId::from(main_tip),
+            &feat_tip,
+        )
+        .unwrap();
+
+        assert_eq!(anchor, base);
+        assert!(text.contains("feat-work"), "{text}");
+        assert!(
+            !text.contains("main-work"),
+            "work the base gained after the fork is not a reversal:\n{text}"
+        );
     }
 
     fn subjects(commits: &[LogCommit]) -> Vec<&str> {

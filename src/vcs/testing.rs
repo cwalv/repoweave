@@ -562,6 +562,10 @@ impl crate::vcs::History for FakeHistory {
         unsupported("changed_paths")
     }
 
+    fn diff(&self, _from: &CommitId, _to: &CommitId) -> Result<String, VcsError> {
+        unsupported("diff")
+    }
+
     fn merge(
         &self,
         _ours: &CommitId,
@@ -671,14 +675,6 @@ impl Vcs for FakeVcs {
 
     fn checkout_recorded_elsewhere(&self, _checkout: &Path) -> Option<PathBuf> {
         unsupported("checkout_recorded_elsewhere")
-    }
-
-    fn diff_beyond(
-        &self,
-        _repo: &Path,
-        _base: &ResolvedRevisionId,
-    ) -> Result<DiffBeyond, VcsError> {
-        unsupported("diff_beyond")
     }
 
     fn clone_attached_at(

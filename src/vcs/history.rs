@@ -31,6 +31,12 @@ pub trait History: Send + Sync {
     /// back between them is absent.
     fn changed_paths(&self, from: &CommitId, to: &CommitId) -> Result<Vec<String>, VcsError>;
 
+    /// The change from `from`'s tree to `to`'s as the VCS shows it to an
+    /// operator, as text: a comparison of two trees, as `changed_paths` is.
+    ///
+    /// For git: `git diff <from> <to>`, with the operator's own diff settings.
+    fn diff(&self, from: &CommitId, to: &CommitId) -> Result<String, VcsError>;
+
     /// The merge of `theirs` into `ours`, read from their objects alone:
     /// the merged tree, written as an object and into no checkout, and the
     /// paths that conflict. A path `ours` declares derived resolves as

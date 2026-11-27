@@ -66,10 +66,6 @@ const SEAM: &[Trait] = &[
                 Pending("a read of the VCS's configuration outside the views"),
             ),
             (
-                "diff_beyond",
-                Pending("a diff for the operator, until history answers it"),
-            ),
-            (
                 "clone_attached_at",
                 Pending("a clone and a move in one, until it is a clone then a bring"),
             ),
@@ -198,6 +194,10 @@ const SEAM: &[Trait] = &[
             ("file", Designed),
             ("files", Designed),
             ("changed_paths", Designed),
+            (
+                "diff",
+                Extra("the change between two commits' trees as text the operator reads"),
+            ),
             ("merge", Designed),
             ("patch_equivalents", Designed),
         ],

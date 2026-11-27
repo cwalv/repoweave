@@ -598,6 +598,15 @@ impl History for GitHistory {
         )
     }
 
+    fn diff(&self, from: &CommitId, to: &CommitId) -> Result<String, VcsError> {
+        let out = self.run(
+            &["diff", from.as_str(), to.as_str(), "--"],
+            &[from, to],
+            &[],
+        )?;
+        Ok(String::from_utf8_lossy(&out).trim_end().to_owned())
+    }
+
     fn patch_equivalents(
         &self,
         of: &[CommitId],

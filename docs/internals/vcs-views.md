@@ -147,7 +147,9 @@ stands.
 `relation`, `merge_bases`, `commits` of a `Range`, `file`, `files`,
 `changed_paths` and `patch_equivalents`. Every argument is an id, and an id names
 its content in any store, so an answer is a fact about ids, true wherever it was
-read.
+read. `diff` is the one answer shaped by more than the ids: the change between two
+trees as the VCS shows it to the operator, under the operator's own diff
+settings, so it is printed and never judged, and never memoized.
 
 - The backend memoizes answers for the life of the `Store` and batches within a
   call. No VCS child outlives the call that started it: a reader held open per

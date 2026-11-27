@@ -5,13 +5,13 @@ use crate::path_spelling::{printed_path, CanonicalPath};
 use crate::registry::{CloneUrl, RecordedRemote};
 use crate::vcs::{
     AbsentRemote, Action, Annotation, Arg, BackupMark, BackupSource, BackupWitness, CommitId,
-    ConflictOp, ContentIdentity, DerivedContentPolicy, DerivedContentResolution, DiffBeyond,
-    DiscardOutcome, Holds, InTheWay, LocalRefName, LockDriverPart, MemberBirth, MidOperation, On,
-    PathStanding, PinOutcome, PruningFetch, RawRefName, RawRevisionId, RecordedSubmodule,
-    RefOrigin, RefRestoreOutcome, RefSavepoint, RefreshScope, RefreshWrite, RemoteDefaultBranch,
-    RemoteHandle, RemoteNameTaken, RemoteRef, ResolvedRevisionId, Spelling, StoppedKind,
-    SubmoduleBirth, SubmoduleCheckout, SubmoduleFollow, ToolReadiness, TrackedFile,
-    TrackedFileKind, UnconfirmedRemote, UrlRemote, Vcs, VcsError, VerifiedRestoreOutcome,
+    ConflictOp, ContentIdentity, DerivedContentPolicy, DerivedContentResolution, DiscardOutcome,
+    Holds, InTheWay, LocalRefName, LockDriverPart, MemberBirth, MidOperation, On, PathStanding,
+    PinOutcome, PruningFetch, RawRefName, RawRevisionId, RecordedSubmodule, RefOrigin,
+    RefRestoreOutcome, RefSavepoint, RefreshScope, RefreshWrite, RemoteDefaultBranch, RemoteHandle,
+    RemoteNameTaken, RemoteRef, ResolvedRevisionId, Spelling, StoppedKind, SubmoduleBirth,
+    SubmoduleCheckout, SubmoduleFollow, ToolReadiness, TrackedFile, TrackedFileKind,
+    UnconfirmedRemote, UrlRemote, Vcs, VcsError, VerifiedRestoreOutcome,
 };
 use crate::vcs::{Attribution, CheckoutRestorePlan, Integrates, OwnStep, RefRestorePlan};
 use crate::vcs::{Checkout, Identity, Registration, Store};
@@ -2325,25 +2325,6 @@ impl GitVcs {
         }
     }
 
-    /// Resolve `rev` to the commit id it names in `repo`, through
-    /// `git rev-parse --verify <rev>^{commit}`.
-    fn rev_parse(repo: &Path, rev: &str) -> Result<CommitId, VcsError> {
-        let deref = format!("{rev}^{{commit}}");
-        let args = ["rev-parse", "--verify", &deref];
-        commit_id_printed(&Self::run_trimmed(args, repo)?, &args, repo)
-    }
-
-    /// Compute the merge-base (common ancestor) of `a` and `b` in `repo`.
-    ///
-    /// Private helper for [`Vcs::diff_beyond`], which anchors the diff range
-    /// at `git merge-base <base> HEAD` rather than the base directly —
-    /// diffing against a base that moved on after HEAD forked from it shows
-    /// phantom reversals of the work the base gained in the meantime.
-    fn merge_base(repo: &Path, a: &CommitId, b: &CommitId) -> Result<CommitId, VcsError> {
-        let args = ["merge-base", a.as_str(), b.as_str()];
-        commit_id_printed(&Self::run_trimmed(args, repo)?, &args, repo)
-    }
-
     /// The commit the ref `name` points at in `repo`, peeled to a commit.
     fn named_commit(repo: &Path, spelled: &str) -> Result<CommitId, VcsError> {
         let deref = format!("{spelled}^{{commit}}");
@@ -2357,17 +2338,6 @@ impl GitVcs {
             )),
         }
     }
-
-    /// Produce the unified diff of `from..to` in `repo`.
-    ///
-    /// Private helper for [`Vcs::diff_beyond`], which passes `from` = `git
-    /// merge-base <base> HEAD` and `to` = HEAD so the output is what HEAD adds
-    /// with no phantom reversals.
-    fn diff_range(repo: &Path, from: &CommitId, to: &CommitId) -> Result<String, VcsError> {
-        let range = format!("{from}..{to}");
-        Self::run_trimmed(["diff", &range], repo)
-    }
-
     /// The directory to run ref-level git commands in for a canonical
     /// store path.
     ///
@@ -2777,16 +2747,6 @@ impl Vcs for GitVcs {
             .parent()?
             .to_path_buf();
         (!same_location(&recorded, checkout)).then_some(recorded)
-    }
-
-    fn diff_beyond(&self, repo: &Path, base: &ResolvedRevisionId) -> Result<DiffBeyond, VcsError> {
-        let tip = Self::rev_parse(repo, "HEAD")?;
-        let anchor = Self::merge_base(repo, base.id(), &tip)?;
-        let text = Self::diff_range(repo, &anchor, &tip)?;
-        Ok(DiffBeyond {
-            base: Some(anchor),
-            text,
-        })
     }
 
     // =======================================================================
@@ -7677,64 +7637,6 @@ mod peer_registration_tests {
         a_failure_that_is_not_an_unwritten_registration_is_not_waited_on,
         creating_a_worktree_on_an_existing_branch_still_adopts_it_after_waiting,
     );
-}
-
-#[cfg(test)]
-mod diff_tests {
-    use super::*;
-
-    fn git(dir: &Path, args: &[&str]) -> String {
-        let out = git_command_in_test()
-            .args(args)
-            .current_dir(dir)
-            .output()
-            .expect("run git");
-        assert!(
-            out.status.success(),
-            "git {args:?} failed: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        String::from_utf8(out.stdout).unwrap().trim().to_owned()
-    }
-
-    fn commit(repo: &Path, name: &str) -> CommitId {
-        std::fs::write(repo.join(name), name).unwrap();
-        git(repo, &["add", "."]);
-        git(repo, &["commit", "-m", name]);
-        GitVcs.head_revision(repo).unwrap().id().clone()
-    }
-
-    /// `main` at `base`, then `feat` one commit past it and `main` one commit
-    /// past it, with HEAD on `feat`.
-    fn diverged() -> (tempfile::TempDir, CommitId, CommitId, CommitId) {
-        let tmp = crate::tempdir().unwrap();
-        let p = tmp.path();
-        git(p, &["init", "-b", "main"]);
-        git(p, &["config", "user.email", "t@t"]);
-        git(p, &["config", "user.name", "T"]);
-        let base = commit(p, "base");
-        git(p, &["branch", "feat"]);
-        let main_tip = commit(p, "main-work");
-        git(p, &["switch", "feat"]);
-        let feat_tip = commit(p, "feat-work");
-        (tmp, base, main_tip, feat_tip)
-    }
-
-    #[test]
-    fn diff_beyond_starts_at_the_merge_base_not_at_the_base() {
-        let (tmp, base, main_tip, _feat_tip) = diverged();
-        let main = ResolvedRevisionId::from(main_tip);
-
-        let beyond = GitVcs.diff_beyond(tmp.path(), &main).unwrap();
-
-        assert_eq!(beyond.base, Some(base));
-        assert!(beyond.text.contains("feat-work"), "{}", beyond.text);
-        assert!(
-            !beyond.text.contains("main-work"),
-            "work the base gained after the fork is not a reversal:\n{}",
-            beyond.text
-        );
-    }
 }
 
 #[cfg(test)]
