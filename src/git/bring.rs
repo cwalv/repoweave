@@ -1036,11 +1036,7 @@ fn undo_or_fail(bracket: &mut Bracket, said: String) -> Result<(), VcsError> {
     let head = GitVcs::run_trimmed(["rev-parse", "--verify", "-q", "HEAD"], &dir)
         .ok()
         .and_then(|h| CommitId::parse(&h).ok());
-    super::refresh_stat_data(&dir);
-    let unchanged = head == marker.start.tip
-        && super::text_fields(&["diff-index", "-z", "--name-only", "HEAD"], &dir)
-            .is_ok_and(|changed| changed.is_empty() || index_lock_free(&dir));
-    if unchanged && !index_lock_held(&dir) {
+    if head == marker.start.tip && !index_lock_held(&dir) {
         bracket.withdraw()?;
         return Err(refused(&dir, Why::Moved, None));
     }
@@ -1049,10 +1045,6 @@ fn undo_or_fail(bracket: &mut Bracket, said: String) -> Result<(), VcsError> {
 
 fn index_lock_held(dir: &Path) -> bool {
     super::carry_edits::index_lock(dir).is_ok_and(|l| l.is_some())
-}
-
-fn index_lock_free(dir: &Path) -> bool {
-    !index_lock_held(dir)
 }
 
 fn switch_step(bracket: &mut Bracket, to: &BringTo) -> Result<(), VcsError> {
@@ -2969,6 +2961,66 @@ mod tests {
         let brought = c.bring(plan, None).unwrap();
         assert_eq!(brought.view.on.commit(), Some(&f.second));
         assert_eq!(brought.view.standing, Standing::Current { recorded: true });
+    }
+
+    /// A step git refuses: with the index lock free afterwards and the
+    /// branch where it was, nothing was written and the marker is withdrawn
+    /// as a move; with the lock held when git returns, a write may be cut
+    /// short in it, so the step stands interrupted, its marker kept.
+    #[test]
+    fn a_refused_advance_is_a_move_unless_the_index_lock_is_held_when_git_returns() {
+        for lock_taken in [false, true] {
+            let f = fixture();
+            let c = open(&f.linked);
+            let plan = c
+                .plan_bring(
+                    &view(&f.linked),
+                    BringTo::Advance {
+                        to: f.second.clone(),
+                        warrant: crate::vcs::MoveWarrant::FastForward,
+                    },
+                )
+                .unwrap();
+            let lock = f
+                .linked
+                .join(git(&f.linked, &["rev-parse", "--git-path", "index.lock"]));
+            let hooks = f
+                .linked
+                .join(git(&f.linked, &["rev-parse", "--git-path", "hooks"]));
+            std::fs::create_dir_all(&hooks).unwrap();
+            let hook = hooks.join("reference-transaction");
+            let take = match lock_taken {
+                true => format!("touch '{}'\n", lock.display()),
+                false => String::new(),
+            };
+            std::fs::write(
+                &hook,
+                format!("#!/bin/sh\n[ \"$1\" = prepared ] || exit 0\n{take}exit 1\n"),
+            )
+            .unwrap();
+            #[cfg(unix)]
+            std::fs::set_permissions(
+                &hook,
+                <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o755),
+            )
+            .unwrap();
+
+            let refused = why(c.bring(plan, None).unwrap_err());
+
+            std::fs::remove_file(&hook).unwrap();
+            let _ = std::fs::remove_file(&lock);
+            let after = view(&f.linked);
+            match lock_taken {
+                false => {
+                    assert_eq!(refused, Why::Moved);
+                    assert!(after.interrupted.is_none(), "{after:?}");
+                }
+                true => {
+                    assert_eq!(refused, Why::Interrupted);
+                    assert!(after.interrupted.is_some(), "{after:?}");
+                }
+            }
+        }
     }
 
     #[test]
