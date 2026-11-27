@@ -14,7 +14,10 @@ backend supplies the operations below and owns every spelling. `GitVcs`
 second one must provide, so the trait's shape is a requirement and not an
 accident of git. The principle and its worked examples are in
 [`./vcs-as-seam.md`](./vcs-as-seam.md);
-[`vcs-checkout-writes.md`](./vcs-checkout-writes.md) holds the rules a bracketed write keeps, and
+[`vcs-views.md`](./vcs-views.md), [`vcs-store-writes.md`](./vcs-store-writes.md),
+[`vcs-checkout-operations.md`](./vcs-checkout-operations.md) and [`vcs-carry.md`](./vcs-carry.md) hold the
+rules each group of operations keeps, [`vcs-checkout-writes.md`](./vcs-checkout-writes.md) the rules a
+bracketed write keeps, and
 [`git-floor.md`](./git-floor.md) says which git release the git backend runs on.
 
 ## What core never does
