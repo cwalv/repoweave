@@ -243,6 +243,8 @@ pub enum Effect {
         reg: Registered,
         present: bool,
     },
+    /// Every checkout the store records.
+    Checkouts(Vec<Registered>),
     /// `None`: the key's savepoints were dropped.
     Savepoints {
         key: SavepointKey,
@@ -381,6 +383,7 @@ impl StoreView {
                 }
             }
             Effect::Record { .. } => {}
+            Effect::Checkouts(checkouts) => self.checkouts = checkouts.clone(),
             Effect::Registration { reg, present } => {
                 self.checkouts.retain(|r| r.dir != reg.dir);
                 if *present {

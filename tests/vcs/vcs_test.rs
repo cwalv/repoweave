@@ -1268,7 +1268,10 @@ fn discard_captured_change_discards_a_change_the_working_file_is_all_of() {
     common::git_in(staged.path(), &["add", "README.md"]);
     for repo in [&unstaged, &staged] {
         assert_eq!(
-            vcs.discard_captured_change(repo.path(), Path::new("README.md"), b"edited")
+            vcs.open(repo.path())
+                .unwrap()
+                .discard_captured(&[(Path::new("README.md"), &b"edited"[..])])
+                .map(|(outcomes, _)| outcomes[0])
                 .unwrap(),
             DiscardOutcome::Discarded
         );
@@ -1286,7 +1289,10 @@ fn discard_captured_change_discards_a_change_the_working_file_is_all_of() {
     common::git_in(added.path(), &["add", "new.lock"]);
     for repo in [&untracked, &added] {
         assert_eq!(
-            vcs.discard_captured_change(repo.path(), Path::new("new.lock"), b"fresh")
+            vcs.open(repo.path())
+                .unwrap()
+                .discard_captured(&[(Path::new("new.lock"), &b"fresh"[..])])
+                .map(|(outcomes, _)| outcomes[0])
                 .unwrap(),
             DiscardOutcome::Discarded
         );
@@ -1304,7 +1310,10 @@ fn discard_captured_change_never_discards_what_was_not_captured() {
     let moved_on = init_repo();
     fs::write(moved_on.path().join("README.md"), "edited again").unwrap();
     assert_eq!(
-        vcs.discard_captured_change(moved_on.path(), Path::new("README.md"), b"edited")
+        vcs.open(moved_on.path())
+            .unwrap()
+            .discard_captured(&[(Path::new("README.md"), &b"edited"[..])])
+            .map(|(outcomes, _)| outcomes[0])
             .unwrap(),
         DiscardOutcome::ChangedSinceCapture
     );
@@ -1318,7 +1327,10 @@ fn discard_captured_change_never_discards_what_was_not_captured() {
     common::git_in(staged_apart.path(), &["add", "README.md"]);
     fs::write(staged_apart.path().join("README.md"), "edited").unwrap();
     assert_eq!(
-        vcs.discard_captured_change(staged_apart.path(), Path::new("README.md"), b"edited")
+        vcs.open(staged_apart.path())
+            .unwrap()
+            .discard_captured(&[(Path::new("README.md"), &b"edited"[..])])
+            .map(|(outcomes, _)| outcomes[0])
             .unwrap(),
         DiscardOutcome::HoldsUncapturedChange
     );
@@ -1362,7 +1374,7 @@ fn registers(store: &Path, worktree: &Path) -> bool {
 }
 
 fn drop_gone(store: &Path, checkout: &Path) -> RegistrationPrune {
-    let repaired = git_vcs()
+    let (repaired, _) = git_vcs()
         .linked_in(store, |linked| {
             linked.repair_registrations(repoweave::vcs::RegistrationRepair::DropGone { checkout })
         })
@@ -1455,7 +1467,10 @@ fn seed_unrelated_work(p: &Path) {
 
 fn commit_ours(p: &Path) -> bool {
     let vcs = git_vcs();
-    vcs.stage_paths(p, &["ours.txt"]).unwrap();
+    vcs.open(p)
+        .unwrap()
+        .stage(repoweave::vcs::Staging::Add(&["ours.txt"]))
+        .unwrap();
     vcs.commit_only(p, &["ours.txt"], "ours", &[]).unwrap()
 }
 

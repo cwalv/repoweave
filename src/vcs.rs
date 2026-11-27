@@ -4296,25 +4296,6 @@ pub trait Vcs: Send + Sync {
         Ok(Some(kept))
     }
 
-    /// Keep what a detached HEAD holds as a backup when no branch reaches it;
-    /// `None` when HEAD is attached or a branch holds its commits.
-    fn backup_unpreserved_head(&self, repo: &Path) -> Result<Option<BackupWitness>, VcsError> {
-        let On::Detached { at } = self.open(repo)?.view()?.on else {
-            return Ok(None);
-        };
-        let at = ResolvedRevisionId::from(at);
-        let store = self.open_store(repo)?;
-        if reached_by_no_branch(&store, &store.view()?, at.id(), RemoteTracking::Counted)?
-            .is_empty()
-        {
-            return Ok(None);
-        }
-        let (kept, _) = self
-            .open_store(repo)?
-            .keep(&BackupSource::DetachedHead, at.id(), None)?;
-        Ok(Some(kept))
-    }
-
     /// What a backup of `repo`'s HEAD is a backup of.
     fn head_backup_source(&self, repo: &Path) -> Result<BackupSource, VcsError> {
         Ok(match self.open(repo)?.view()?.on {

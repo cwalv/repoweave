@@ -326,7 +326,7 @@ impl GitVcs {
             .collect())
     }
 
-    fn registered(run_in: &Path) -> Result<Vec<Registered>, VcsError> {
+    pub(super) fn registered(run_in: &Path) -> Result<Vec<Registered>, VcsError> {
         let listing =
             Self::run_trimmed_awaiting_peers(["worktree", "list", "--porcelain"], run_in)?;
         let mut checkouts = Vec::new();

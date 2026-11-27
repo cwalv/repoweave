@@ -479,7 +479,7 @@ impl crate::vcs::LinkedCheckouts for FakeStore {
     fn repair_registrations(
         &self,
         _repair: crate::vcs::RegistrationRepair<'_>,
-    ) -> Result<crate::vcs::Repaired, VcsError> {
+    ) -> Result<(crate::vcs::Repaired, Effect), VcsError> {
         unsupported("repair_registrations")
     }
 
@@ -487,7 +487,7 @@ impl crate::vcs::LinkedCheckouts for FakeStore {
         &self,
         _dir: &Path,
         _how: crate::vcs::RecoverHow,
-    ) -> Result<crate::vcs::LinkedRecovered, VcsError> {
+    ) -> Result<(crate::vcs::LinkedRecovered, Effect), VcsError> {
         unsupported("recover")
     }
 }

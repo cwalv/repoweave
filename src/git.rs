@@ -6000,7 +6000,7 @@ mod branch_model_tests {
         assert!(dest.join("f").exists());
 
         std::fs::remove_file(store.path().join(".git/hooks/post-checkout")).unwrap();
-        let recovered = (&GitVcs as &dyn Vcs)
+        let (recovered, _) = (&GitVcs as &dyn Vcs)
             .linked_in(store.path(), |linked| {
                 linked.recover(&dest, crate::vcs::RecoverHow::Resolve)
             })

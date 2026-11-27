@@ -7389,16 +7389,21 @@ pub fn forget_gone_workspace(
             if !CanonicalPath::of(gone).contains(&CanonicalPath::of(&checkout)) {
                 continue;
             }
-            let pruned = vcs.linked_in(store, |linked| {
-                linked.repair_registrations(crate::vcs::RegistrationRepair::ReleaseHold {
+            views.repair_registrations(
+                &*vcs,
+                store,
+                crate::vcs::RegistrationRepair::ReleaseHold {
                     checkout: &checkout,
-                })?;
-                linked.repair_registrations(crate::vcs::RegistrationRepair::DropGone {
+                },
+            )?;
+            let pruned = views.repair_registrations(
+                &*vcs,
+                store,
+                crate::vcs::RegistrationRepair::DropGone {
                     checkout: &checkout,
-                })
-            });
-            views.moved_unseen(store);
-            if pruned? == crate::vcs::Repaired::Done {
+                },
+            )?;
+            if pruned == crate::vcs::Repaired::Done {
                 released += 1;
                 outln!(
                     "[fixed] core: forgot the checkout {} that {} registered",
@@ -7838,14 +7843,17 @@ pub fn fix_state_hygiene(
             sub_kind: RegistrationDirectoryKind::DirectoryMoved,
             ..
         } => {
-            vcs.linked_in(repo_abs, |linked| {
-                linked.repair_registrations(crate::vcs::RegistrationRepair::RecordMoved {
-                    checkout: stands_at,
-                })
-            })
-            .with_context(|| format!("could not record {} where it stands", stands_at.display()))?;
-            views.moved_unseen(repo_abs);
-            views.moved_unseen(stands_at);
+            views
+                .repair_registrations(
+                    vcs,
+                    repo_abs,
+                    crate::vcs::RegistrationRepair::RecordMoved {
+                        checkout: stands_at,
+                    },
+                )
+                .with_context(|| {
+                    format!("could not record {} where it stands", stands_at.display())
+                })?;
             Ok(true)
         }
         CheckViolation::StaleCheckoutRegistration {
@@ -7853,19 +7861,20 @@ pub fn fix_state_hygiene(
             sub_kind: RegistrationDirectoryKind::DirectoryGone,
             ..
         } => {
-            let outcome = vcs
-                .linked_in(repo_abs, |linked| {
-                    linked.repair_registrations(crate::vcs::RegistrationRepair::DropGone {
+            let outcome = views
+                .repair_registrations(
+                    vcs,
+                    repo_abs,
+                    crate::vcs::RegistrationRepair::DropGone {
                         checkout: worktree_path,
-                    })
-                })
+                    },
+                )
                 .with_context(|| {
                     format!(
                         "pruning the records of gone checkouts failed in {}",
                         repo_abs.display()
                     )
                 })?;
-            views.moved_unseen(repo_abs);
             Ok(outcome == crate::vcs::Repaired::Done)
         }
         CheckViolation::OrphanedSavepoint { key, .. } => {
@@ -11666,12 +11675,7 @@ fn finish_checkout_write(
     fix_errors: &mut FixErrors,
 ) -> bool {
     let token = crate::wire_token::wire_token(&sub_kind);
-    let recovered = vcs.linked_in(store, |linked| {
-        linked.recover(checkout, crate::vcs::RecoverHow::Resolve)
-    });
-    views.moved_unseen(store);
-    views.moved_unseen(checkout);
-    match recovered {
+    match views.recover_linked(vcs, store, checkout, crate::vcs::RecoverHow::Resolve) {
         Ok(crate::vcs::LinkedRecovered::Finished { kept }) => {
             outln!(
                 "[fixed] core: interrupted-checkout-write {token} at {}: finished it",

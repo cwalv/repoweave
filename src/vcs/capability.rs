@@ -236,13 +236,18 @@ pub trait LinkedCheckouts: Send + Sync {
         key: Option<&super::RecordKey>,
     ) -> Result<Removed, VcsError>;
 
-    /// Change the store's record of one checkout. Reopen the handle of the
-    /// checkout named after any repair but [`RegistrationRepair::DropGone`].
-    fn repair_registrations(&self, repair: RegistrationRepair<'_>) -> Result<Repaired, VcsError>;
+    /// Change the store's record of one checkout, with the store's
+    /// checkouts after. Reopen the handle of the checkout named after any
+    /// repair but [`RegistrationRepair::DropGone`].
+    fn repair_registrations(
+        &self,
+        repair: RegistrationRepair<'_>,
+    ) -> Result<(Repaired, Effect), VcsError>;
 
     /// Finish or abandon the create or remove of the checkout at `dir` that
     /// a kill interrupted. Refuses `Moved` where the checkout's HEAD left
     /// where the call read it, `Busy` while the VCS process the call started
-    /// still runs.
-    fn recover(&self, dir: &Path, how: RecoverHow) -> Result<LinkedRecovered, VcsError>;
+    /// still runs. The effect holds the store's checkouts after, and the
+    /// backup a finish kept.
+    fn recover(&self, dir: &Path, how: RecoverHow) -> Result<(LinkedRecovered, Effect), VcsError>;
 }

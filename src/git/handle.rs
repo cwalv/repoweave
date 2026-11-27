@@ -267,16 +267,32 @@ impl crate::vcs::LinkedCheckouts for GitStore {
     fn repair_registrations(
         &self,
         repair: crate::vcs::RegistrationRepair<'_>,
-    ) -> Result<crate::vcs::Repaired, VcsError> {
-        super::linked::repair(&self.run_in(), repair)
+    ) -> Result<(crate::vcs::Repaired, Effect), VcsError> {
+        let repaired = super::linked::repair(&self.run_in(), repair)?;
+        Ok((repaired, self.checkouts_now()?))
     }
 
     fn recover(
         &self,
         dir: &Path,
         how: crate::vcs::RecoverHow,
-    ) -> Result<crate::vcs::LinkedRecovered, VcsError> {
-        super::linked::recover(&self.run_in(), &self.common_dir, dir, how)
+    ) -> Result<(crate::vcs::LinkedRecovered, Effect), VcsError> {
+        let recovered = super::linked::recover(&self.run_in(), &self.common_dir, dir, how)?;
+        let mut effects = vec![self.checkouts_now()?];
+        if let crate::vcs::LinkedRecovered::Finished { kept: Some(entry) } = &recovered {
+            effects.push(Effect::Backup {
+                entry: entry.clone(),
+                kept: true,
+            });
+        }
+        Ok((recovered, Effect::Many(effects)))
+    }
+}
+
+impl GitStore {
+    /// The store's checkouts as it records them now.
+    fn checkouts_now(&self) -> Result<Effect, VcsError> {
+        Ok(Effect::Checkouts(GitVcs::registered(&self.run_in())?))
     }
 }
 

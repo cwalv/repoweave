@@ -1313,12 +1313,11 @@ pub(crate) fn materialize_member(
     );
     let in_place = is_dangling_link(&dest);
     if in_place {
-        let reattached = vcs.linked_in(&canonical, |linked| {
-            linked
-                .repair_registrations(crate::vcs::RegistrationRepair::Reattach { checkout: &dest })
-        });
-        views.moved_unseen(&canonical);
-        views.moved_unseen(&dest);
+        let reattached = views.repair_registrations(
+            vcs,
+            &canonical,
+            crate::vcs::RegistrationRepair::Reattach { checkout: &dest },
+        );
         if reattached.with_context(|| format!("cannot relink {repo_path}"))?
             == crate::vcs::Repaired::Done
         {
@@ -1456,16 +1455,15 @@ fn attach_in_place(
         Relink::Attached => None,
         Relink::Created | Relink::Repaired => Some(at),
     };
-    let registered = vcs.linked_in(canonical, |linked| {
-        linked.repair_registrations(crate::vcs::RegistrationRepair::RegisterInPlace {
+    views.repair_registrations(
+        vcs,
+        canonical,
+        crate::vcs::RegistrationRepair::RegisterInPlace {
             checkout: dest,
             branch: &raw,
             create_at,
-        })
-    });
-    views.moved_unseen(canonical);
-    views.moved_unseen(dest);
-    registered?;
+        },
+    )?;
     Ok(())
 }
 
@@ -4200,7 +4198,18 @@ pub(crate) fn remove_linked(
                     }),
                 });
             }
-            linked.recover(path, crate::vcs::RecoverHow::Resolve)?;
+            let (_, recovered) = linked.recover(path, crate::vcs::RecoverHow::Resolve)?;
+            let Some((checkout, seen)) = seen else {
+                return Ok(crate::vcs::Removed {
+                    kept: None,
+                    effect: recovered,
+                });
+            };
+            let removed = linked.remove_checkout(checkout, &seen, key)?;
+            return Ok(crate::vcs::Removed {
+                kept: removed.kept,
+                effect: crate::vcs::Effect::Many(vec![recovered, removed.effect]),
+            });
         }
         let Some((checkout, seen)) = seen else {
             return Ok(crate::vcs::Removed {
@@ -4210,7 +4219,7 @@ pub(crate) fn remove_linked(
         };
         linked.remove_checkout(checkout, &seen, key)
     });
-    views.moved_unseen(path);
+    views.removed_checkout(path);
     match removed {
         Ok(removed) => {
             views.applied(vcs, store, &removed.effect)?;
@@ -4291,18 +4300,20 @@ pub(crate) fn finish_own_linked_writes(
             if !same_op(stopped.key.as_ref(), Some(&own)) {
                 continue;
             }
-            let finished = vcs.linked_in(&store, |linked| {
-                linked.recover(&write.dir, crate::vcs::RecoverHow::Resolve)
-            });
-            views.moved_unseen(&store);
-            views.moved_unseen(&write.dir);
-            let finished = finished.with_context(|| {
-                format!(
-                    "the interrupted write of the checkout {} this operation began cannot \
-                         be finished; `rwv doctor` reports it",
-                    write.dir.display()
+            let finished = views
+                .recover_linked(
+                    vcs.as_ref(),
+                    &store,
+                    &write.dir,
+                    crate::vcs::RecoverHow::Resolve,
                 )
-            })?;
+                .with_context(|| {
+                    format!(
+                        "the interrupted write of the checkout {} this operation began cannot \
+                         be finished; `rwv doctor` reports it",
+                        write.dir.display()
+                    )
+                })?;
             if let crate::vcs::LinkedRecovered::Finished { kept } = &finished {
                 eprintln!(
                     "rwv {verb}: finished the interrupted write of the checkout {} this \
@@ -4519,12 +4530,7 @@ fn remove_interrupted_under(
     let dir = CanonicalPath::of(dir);
     for write in views.store(vcs, store)?.linked_writes.clone() {
         if write.interrupted.is_some() && dir.contains(&CanonicalPath::of(&write.dir)) {
-            let recovered = vcs.linked_in(store, |linked| {
-                linked.recover(&write.dir, crate::vcs::RecoverHow::Resolve)
-            });
-            views.moved_unseen(store);
-            views.moved_unseen(&write.dir);
-            recovered?;
+            views.recover_linked(vcs, store, &write.dir, crate::vcs::RecoverHow::Resolve)?;
             remove_linked(vcs, views, store, &write.dir, None)?;
         }
     }
@@ -4538,11 +4544,11 @@ fn drop_gone(
     store: &Path,
     checkout: &Path,
 ) -> Result<crate::vcs::Repaired, VcsError> {
-    let dropped = vcs.linked_in(store, |linked| {
-        linked.repair_registrations(crate::vcs::RegistrationRepair::DropGone { checkout })
-    });
-    views.moved_unseen(store);
-    dropped
+    views.repair_registrations(
+        vcs,
+        store,
+        crate::vcs::RegistrationRepair::DropGone { checkout },
+    )
 }
 
 /// Drop each of `repo`'s registrations of a worktree at or inside `dir`

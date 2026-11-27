@@ -297,6 +297,67 @@ impl Views {
         Ok(out)
     }
 
+    /// Repair the record of one checkout in the store `store` belongs to,
+    /// taking the store's checkouts after; a checkout the repair relinked is
+    /// opened again when next asked.
+    pub fn repair_registrations(
+        &self,
+        vcs: &dyn Vcs,
+        store: &Path,
+        repair: crate::vcs::RegistrationRepair<'_>,
+    ) -> Result<crate::vcs::Repaired, VcsError> {
+        let (repaired, effect) =
+            match vcs.linked_in(store, |linked| linked.repair_registrations(repair)) {
+                Ok(done) => done,
+                Err(e) => {
+                    self.moved_unseen(store);
+                    return Err(e);
+                }
+            };
+        self.applied(vcs, store, &effect)?;
+        if let crate::vcs::RegistrationRepair::Reattach { checkout }
+        | crate::vcs::RegistrationRepair::RegisterInPlace { checkout, .. }
+        | crate::vcs::RegistrationRepair::RecordMoved { checkout } = repair
+        {
+            self.forget_checkout(checkout);
+        }
+        Ok(repaired)
+    }
+
+    /// Finish the create or remove of the checkout at `dir` a kill
+    /// interrupted, taking the store's checkouts after; what is held of the
+    /// checkout itself is read again when next asked.
+    pub fn recover_linked(
+        &self,
+        vcs: &dyn Vcs,
+        store: &Path,
+        dir: &Path,
+        how: crate::vcs::RecoverHow,
+    ) -> Result<crate::vcs::LinkedRecovered, VcsError> {
+        let recovered = vcs.linked_in(store, |linked| linked.recover(dir, how));
+        self.forget_checkout(dir);
+        let (recovered, effect) = match recovered {
+            Ok(done) => done,
+            Err(e) => {
+                self.moved_unseen(store);
+                return Err(e);
+            }
+        };
+        self.applied(vcs, store, &effect)?;
+        Ok(recovered)
+    }
+
+    /// The checkout at `dir` was removed: nothing stands there to hold.
+    pub fn removed_checkout(&self, dir: &Path) {
+        self.forget_checkout(dir);
+    }
+
+    /// The checkout at `dir` was made or removed by a write that hands back
+    /// no view of it.
+    fn forget_checkout(&self, dir: &Path) {
+        self.lock().checkouts.remove(&CanonicalPath::of(dir));
+    }
+
     /// [`crate::vcs::CheckoutOps::discard_captured`] in the checkout at `dir`,
     /// taking the view it reads after.
     pub fn discard_captured(

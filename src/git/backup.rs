@@ -558,18 +558,24 @@ mod tests {
     fn a_detached_head_is_backed_up_under_head_when_no_branch_reaches_it() {
         let p = repo();
         assert!(
-            GitVcs.backup_unpreserved_head(p.path()).unwrap().is_none(),
+            crate::views::Views::new()
+                .keep_unpreserved_head(&GitVcs, p.path())
+                .unwrap()
+                .is_none(),
             "attached"
         );
         git(p.path(), &["checkout", "--detach"]);
         assert!(
-            GitVcs.backup_unpreserved_head(p.path()).unwrap().is_none(),
+            crate::views::Views::new()
+                .keep_unpreserved_head(&GitVcs, p.path())
+                .unwrap()
+                .is_none(),
             "main reaches it"
         );
         let work = commit(p.path(), "work");
 
-        let kept = GitVcs
-            .backup_unpreserved_head(p.path())
+        let kept = crate::views::Views::new()
+            .keep_unpreserved_head(&GitVcs, p.path())
             .unwrap()
             .expect("detached with commits no branch reaches");
 
