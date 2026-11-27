@@ -95,6 +95,12 @@ impl Views {
         *self.op.lock().unwrap_or_else(|e| e.into_inner()) = Some(op);
     }
 
+    /// The operation's record is gone: what these views write from here on
+    /// is no step of it.
+    pub fn leave_operation(&self) {
+        *self.op.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
     /// The key the running operation writes the checkout at `dir` under;
     /// `None` outside any operation, whatever records stand nearby.
     pub fn step_key(&self, dir: &Path) -> Option<RecordKey> {

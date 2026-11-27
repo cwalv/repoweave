@@ -9395,6 +9395,7 @@ fn cleanup(ctx: &OpContext<'_>) -> anyhow::Result<()> {
     )
     .leasing(ctx.take_in.in_place_workspaces())
     .clear();
+    views.leave_operation();
     Ok(())
 }
 
@@ -10582,6 +10583,7 @@ fn abort_op(
         };
         name_unreached_rebased_backups(views, record, owner_workspace.as_path(), side);
         op_state::clear_owner_of(owner_workspace.as_path(), &op_id);
+        views.leave_operation();
     } else if tally.any_foreign || tally.interrupted {
         eprintln!(
             "\nabort could not restore at least one repo; op-state retained at {} so \
@@ -14585,6 +14587,12 @@ mod tests {
                 .unwrap()
                 .is_some(),
             "the operation's own advance wrote under no key of its own"
+        );
+        inside.leave_operation();
+        assert_eq!(
+            inside.step_key(&repo),
+            None,
+            "views whose operation ended still key their writes to it"
         );
     }
 

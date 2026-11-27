@@ -209,6 +209,7 @@ impl Op {
             });
         }
         op_state::clear_all_at(&self.workspace);
+        views.leave_operation();
     }
 
     pub(crate) fn record_upstream(&self, key: RepoKey, tip: &CommitId) -> anyhow::Result<()> {
