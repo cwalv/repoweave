@@ -231,6 +231,31 @@ fn a_discarded_workweave_branch_is_kept_as_a_backup_that_list_shows_and_drop_dro
     assert_eq!(refs_under(&weave.alpha(), "refs/rwv/backup/"), vec![]);
 }
 
+/// `backup show` names the commits a backup holds that no branch reaches,
+/// by summary, and a version is read from one backup only.
+#[test]
+fn show_names_the_commits_only_the_backup_holds_and_reads_a_version_from_one() {
+    let weave = Weave::new();
+    let (_, commit) = weave.workweave_with_a_commit("anon");
+    weave.give_up("anon");
+    let kept = weave.backups_of(ALPHA);
+    let name = kept[0].0.as_str();
+
+    let shown =
+        String::from_utf8_lossy(&succeed(&["backup", "show", ALPHA, name], &weave.ws).stdout)
+            .into_owned();
+    assert!(
+        shown.contains("commits it holds that no branch reaches:") && shown.contains(&commit[..12]),
+        "{shown}"
+    );
+
+    let stderr = refused(
+        &["backup", "show", ALPHA, name, name, "--", "README.md"],
+        &weave.ws,
+    );
+    assert_routes_to(&stderr, "inapplicable-flag");
+}
+
 /// `--discard-uncommitted` keeps the edits in the backup the checkout's
 /// removal keeps first: a tracked change and an untracked file, but not an
 /// ignored one.

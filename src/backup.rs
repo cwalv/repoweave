@@ -440,11 +440,39 @@ fn checkout_here(
 pub fn run_show(
     ctx: &WorkspaceContext,
     operand: &RepoOperand,
+    names: &[String],
+    version: Option<(String, crate::vcs::BackupVersion)>,
+) -> anyhow::Result<()> {
+    if let ([_, _, ..], Some((path, _))) = (names, &version) {
+        crate::refuse!(
+            crate::refusal::RefusalKind::InapplicableFlag,
+            "rwv backup show: a version of {path} is read from one backup, and {} are named; \
+             name one",
+            names.len()
+        );
+    }
+    let views = crate::views::Views::new();
+    for (at, name) in names.iter().enumerate() {
+        if names.len() > 1 {
+            if at > 0 {
+                outln!();
+            }
+            outln!("backup {name}:");
+        }
+        show_one(&views, ctx, operand, name, version.clone())?;
+    }
+    Ok(())
+}
+
+fn show_one(
+    views: &crate::views::Views,
+    ctx: &WorkspaceContext,
+    operand: &RepoOperand,
     name: &str,
     version: Option<(String, crate::vcs::BackupVersion)>,
 ) -> anyhow::Result<()> {
     use crate::vcs::{BackupRead, BackupReading, Differs};
-    let (checkout, seen) = checkout_here(&crate::views::Views::new(), ctx, operand)?;
+    let (checkout, seen) = checkout_here(views, ctx, operand)?;
     let backup = crate::vcs::BackupName::new(name);
     let read = match &version {
         None => BackupRead::List,
@@ -468,6 +496,24 @@ pub fn run_show(
                 };
                 let carried = if p.planned_by_carry { " (carried)" } else { "" };
                 outln!("{}  {how}{carried}", p.path);
+            }
+            let (project, _) = find_project(ctx)?;
+            let repo = repo_named(views, ctx, &project, operand)?;
+            let held = views
+                .listed_backups(
+                    repo.vcs.as_ref(),
+                    checkout.dir(),
+                    crate::vcs::RemoteTracking::Counted,
+                )?
+                .into_iter()
+                .find(|listed| listed.backup.name == backup)
+                .map(|listed| listed.held)
+                .unwrap_or_default();
+            if !held.is_empty() {
+                outln!("commits it holds that no branch reaches:");
+                for commit in held {
+                    outln!("  {} {}", commit.id.short(), commit.subject);
+                }
             }
         }
         BackupReading::Bytes(Some(bytes)) => crate::stdout::write_bytes(&bytes)?,

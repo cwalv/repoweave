@@ -5196,7 +5196,7 @@ pub fn pull_abort_over_a_cancel_the_vcs_refuses() -> Scenario {
                 .claim(Claim::OutputContains(
                     "local/remotes/app: what abort discarded is kept as backup",
                 )),
-            kept_backup_shown(&b(), "remotes/app log ", "edited mid-merge"),
+            kept_backup_shown(&b(), "remotes/app ", "a-clean.txt"),
             Step::git(
                 &b(),
                 Repo::App,
@@ -15464,7 +15464,7 @@ fn abort_refused_whole(step: Step, landing: bool, unchanged: &[Place]) -> Step {
 /// The show line the last rwv step printed for a backup it kept, the one
 /// holding `holding`, run as printed: what it shows holds `shows`.
 fn kept_backup_shown(at: &Place, holding: &'static str, shows: &'static str) -> Step {
-    Step::rwv_printed_within(at, "git -C ", holding)
+    Step::rwv_printed_within(at, "rwv -C ", holding)
         .expect(Exit::Succeeds)
         .claim(Claim::OutputContains(shows))
 }
@@ -15499,7 +15499,7 @@ fn abort_keeps_the_operators_merge_and_commit(
             .claim(Claim::OutputContains(
                 "what abort discarded is kept as backup",
             )),
-        Step::rwv_printed_within(at, "git -C ", named)
+        Step::rwv_printed_within(at, "rwv -C ", named)
             .expect(Exit::Succeeds)
             .claim(Claim::OutputContains("own-x")),
         Step::git(at, repo, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).expect(Exit::Code(1)),
@@ -15522,7 +15522,7 @@ pub fn pull_abort_cancels_a_merge_the_operator_began_at_the_savepoint() -> Scena
             .claim(Claim::OutputContains(
                 "local/remotes/app: what abort discarded is kept as backup",
             )),
-        kept_backup_shown(&b(), "remotes/app log ", "own-side.txt"),
+        kept_backup_shown(&b(), "remotes/app ", "own-side.txt"),
         Step::git(
             &b(),
             Repo::App,
@@ -15558,7 +15558,7 @@ pub fn abort_cancels_an_interactive_rebase_the_operator_began() -> Scenario {
             .claim(Claim::OutputContains(
                 "local/remotes/app: what abort discarded is kept as backup",
             )),
-        kept_backup_shown(&ww("w"), "remotes/app log ", "inside-edit"),
+        kept_backup_shown(&ww("w"), "remotes/app ", "inside-edit"),
     ]);
     scenario(
         "abort cancels an interactive rebase the operator began",
@@ -15577,7 +15577,7 @@ pub fn pull_abort_keeps_a_merge_begun_on_the_operators_commit() -> Scenario {
     steps.extend(abort_keeps_the_operators_merge_and_commit(
         &b(),
         Repo::App,
-        "remotes/app log ",
+        "remotes/app ",
         &[],
     ));
     scenario(
@@ -15904,7 +15904,7 @@ pub fn abort_keeps_edits_made_in_the_target_after_the_stop(
             } else {
                 "[target] local/remotes/app: what abort discarded is kept as backup"
             })),
-        kept_backup_shown(&at, "remotes/app log ", "edited in the target"),
+        kept_backup_shown(&at, "remotes/app ", "README  the file differs"),
     ]);
     steps.push(
         Step::git(&a(), Repo::App, &["log", "-1", "--format=%s"])
@@ -15953,7 +15953,7 @@ pub fn abort_keeps_an_untracked_file_in_the_way_in_the_target() -> Scenario {
             .claim(Claim::OutputContains(
                 "[target] local/remotes/app: what abort discarded is kept as backup",
             )),
-        kept_backup_shown(&ww("w"), "remotes/app log ", "untracked in the target"),
+        kept_backup_shown(&ww("w"), "remotes/app ", "README"),
         Step::git(&a(), Repo::App, &["log", "-1", "--format=%s"])
             .claim(Claim::OutputLacks("w drops README")),
         Step::rwv(&ww("w"), &["land", "--retire"])
@@ -16647,7 +16647,7 @@ pub fn abort_from_the_source_keeps_colliding_edits(stop: LandedStop) -> Scenario
                 repo: Repo::Lib,
                 branch: "main",
             }),
-        kept_backup_shown(&ww("w"), "remotes/lib log ", "edited in the target"),
+        kept_backup_shown(&ww("w"), "remotes/lib ", "w-lib.txt"),
         Step::rwv(
             &ww("w"),
             &[
@@ -16684,7 +16684,7 @@ pub fn abort_in_the_target_keeps_colliding_edits(stop: LandedStop) -> Scenario {
                 repo: Repo::Lib,
                 branch: "main",
             }),
-        kept_backup_shown(&a(), "remotes/lib log ", "edited in the target"),
+        kept_backup_shown(&a(), "remotes/lib ", "w-lib.txt"),
     ]);
     scenario("abort in the target keeps colliding edits", steps)
 }
@@ -17225,7 +17225,7 @@ pub fn abort_past_a_target_whose_rwv_toml_does_not_parse(from: AbortFrom) -> Sce
         restores(Step::rwv(&at, &["abort"])).claim(Claim::OutputContains(
             "projects/proj: what abort discarded is kept as backup",
         )),
-        kept_backup_shown(&at, "projects/proj log ", "[[["),
+        kept_backup_shown(&at, "projects/proj ", "rwv.toml"),
     ];
     let mut steps = vec![
         create("w1"),
@@ -21165,7 +21165,7 @@ pub fn abort_keeps_the_project_tip_a_stopped_landing_rebased() -> Scenario {
             .claim(Claim::OutputContains(
                 "local/remotes/app: what abort discarded is kept as backup",
             )),
-        kept_backup_shown(&ww("w"), "projects/proj log ", "w-proj"),
+        kept_backup_shown(&ww("w"), "projects/proj ", "w-proj"),
         Step::git(&ww("w"), Repo::Proj, &["log", "-4", "--format=%s"])
             .claim(Claim::OutputLine("w-proj"))
             .claim(Claim::OutputLacks("main-proj")),
@@ -21436,7 +21436,7 @@ pub fn abort_of_a_landing_over_a_cancel_the_vcs_refuses() -> Scenario {
                 "local/remotes/app: what abort discarded is kept as backup",
             ))
             .claim(Claim::LocalStateUnchanged(a())),
-        kept_backup_shown(&ww("w"), "remotes/app log ", "edited mid-merge"),
+        kept_backup_shown(&ww("w"), "remotes/app ", "main-clean.txt"),
         Step::git(
             &ww("w"),
             Repo::App,
@@ -24814,11 +24814,11 @@ pub fn a_commit_typed_at_a_land_stop_is_not_the_operations_own(
                 )),
             kept_backup_shown(
                 &ww("w"),
-                "projects/proj log ",
+                "projects/proj ",
                 if history == "merge" {
-                    "+alpha"
+                    "shared.txt"
                 } else {
-                    "+beta"
+                    "w-proj"
                 },
             ),
         ]);
@@ -24843,7 +24843,7 @@ pub fn a_commit_typed_at_a_land_stop_is_not_the_operations_own(
         abort.claim(Claim::OutputContains(
             "projects/proj: what abort discarded is kept as backup",
         )),
-        kept_backup_shown(&ww("w"), "projects/proj log ", "operator-own"),
+        kept_backup_shown(&ww("w"), "projects/proj ", "operator-own"),
     ]);
     scenario(
         "a commit typed at a land stop is not the operation's own",
@@ -24902,14 +24902,14 @@ pub fn a_commit_at_a_stop_the_continue_runs_past_is_kept_by_abort(
             abort
                 .claim(Claim::OutputContains("local/remotes/lib: "))
                 .claim(Claim::OutputContains("kept as backup")),
-            kept_backup_shown(&at, "remotes/lib log ", "hand-fix"),
+            kept_backup_shown(&at, "remotes/lib ", "hand-fix"),
         ]);
     } else {
         steps.push(left_where_it_stands(abort, "local/remotes/lib: left at "));
     }
     if verb == "sync" && history == "linear" {
         steps.push(
-            Step::rwv_printed_within(&at, "git -C ", "/rebased-")
+            Step::rwv_printed_within(&at, "rwv -C ", "/rebased-")
                 .expect(Exit::Succeeds)
                 .claim(Claim::OutputContains("hand-fix")),
         );
@@ -24917,11 +24917,11 @@ pub fn a_commit_at_a_stop_the_continue_runs_past_is_kept_by_abort(
     if verb == "sync" {
         steps.push(kept_backup_shown(
             &at,
-            "remotes/app log ",
+            "remotes/app ",
             if history == "merge" {
-                "+alpha"
+                "README"
             } else {
-                "+beta"
+                "w-app"
             },
         ));
     }
@@ -24998,7 +24998,7 @@ pub fn a_second_abort_leaves_the_first_ones_keep_in_each_slots_history(
         Step::git(&at, Repo::Lib, &["log", "-2", "--format=%s"])
             .claim(Claim::OutputLine("second-hand"))
             .claim(Claim::OutputLine("first-hand")),
-        Step::rwv_printed_within(&at, "git -C ", "remotes/app log ")
+        Step::rwv_printed_within(&at, "rwv -C ", "remotes/app ")
             .expect(Exit::Succeeds)
             .claim(Claim::OutputLacks("resolved-by-hand"))
             .claim(Claim::OutputLacks("main-app")),
@@ -25070,8 +25070,8 @@ pub fn a_commit_after_a_landing_converged_is_kept_by_abort(
             .claim(Claim::OutputContains(
                 "projects/proj: what abort discarded is kept as backup",
             )),
-        kept_backup_shown(&at, "remotes/lib log ", "hand-lib"),
-        kept_backup_shown(&at, "projects/proj log ", "hand-proj"),
+        kept_backup_shown(&at, "remotes/lib ", "hand-lib"),
+        kept_backup_shown(&at, "projects/proj ", "hand-proj"),
         Step::git(&at, Repo::Lib, &["log", "--format=%s", "-1"]).claim(Claim::OutputLine("w-lib")),
     ]);
     scenario("a commit after a landing converged is kept by abort", steps)
@@ -25092,7 +25092,7 @@ pub fn vcs_continue_mid_rebase_then_an_own_commit() -> Scenario {
             .claim(Claim::OutputContains(
                 "local/remotes/app: what abort discarded is kept as backup",
             )),
-        kept_backup_shown(&ww("w"), "remotes/app log ", "operator-own"),
+        kept_backup_shown(&ww("w"), "remotes/app ", "operator-own"),
         Step::git(
             &ww("w"),
             conflicted,
@@ -27721,7 +27721,7 @@ pub fn abort_over_a_carry_left_by_a_quit() -> Scenario {
             .claim(Claim::OutputContains(
                 "local/remotes/app: what abort discarded is kept as backup",
             )),
-        kept_backup_shown(&ww("w1"), "remotes/app log ", "README"),
+        kept_backup_shown(&ww("w1"), "remotes/app ", "README"),
         Step::git(&ww("w1"), Repo::App, &["log", "--format=%s", "-1", "w2"])
             .expect(Exit::Succeeds)
             .claim(Claim::OutputLine("w2-app")),
@@ -27929,7 +27929,7 @@ pub fn a_carry_left_by_a_quit_is_unrecorded() -> Scenario {
             .claim(Claim::OutputContains(
                 "local/remotes/app: what abort discarded is kept as backup",
             )),
-        kept_backup_shown(&ww("w1"), "remotes/app log ", "README"),
+        kept_backup_shown(&ww("w1"), "remotes/app ", "README"),
         Step::git(&ww("w1"), Repo::App, &["log", "--format=%s", "-1", "w2"])
             .expect(Exit::Succeeds)
             .claim(Claim::OutputLine("w2-app")),
@@ -30290,13 +30290,11 @@ pub fn a_carried_fix_killed_part_way(
                 &[Repo::Lib],
             ));
             match point {
-                "remap-recorded" => steps.push(kept_backup_shown(
-                    &ww("w"),
-                    "projects/proj log ",
-                    "rwv.toml",
-                )),
+                "remap-recorded" => {
+                    steps.push(kept_backup_shown(&ww("w"), "projects/proj ", "rwv.toml"))
+                }
                 "remap-moved" => {
-                    steps.push(kept_backup_shown(&ww("w"), "projects/proj log ", "+w-proj"))
+                    steps.push(kept_backup_shown(&ww("w"), "projects/proj ", "w-proj"))
                 }
                 _ => {}
             }

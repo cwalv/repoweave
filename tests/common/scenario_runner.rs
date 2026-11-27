@@ -1329,9 +1329,10 @@ struct Run<'a> {
     last_code: Option<i32>,
     last_rwv_output: String,
     last_rwv_raw: String,
-    /// Whether the step just performed ran a printed VCS action, which
-    /// leaves the rwv output it was printed in to be read again.
-    ran_printed_vcs_action: bool,
+    /// Whether the step just performed ran a printed VCS action or a printed
+    /// `rwv backup show`, which leaves the rwv output it was printed in to be
+    /// read again.
+    kept_the_printed_lines: bool,
     marks: BTreeMap<&'static str, String>,
     held: BTreeMap<&'static str, Paused>,
     offline: BTreeMap<Remote, Unreachable<'a>>,
@@ -1377,7 +1378,7 @@ fn run_steps(sandbox: &Sandbox, name: &'static str, steps: impl Iterator<Item = 
         last_code: None,
         last_rwv_output: String::new(),
         last_rwv_raw: String::new(),
-        ran_printed_vcs_action: false,
+        kept_the_printed_lines: false,
         marks: BTreeMap::new(),
         held: BTreeMap::new(),
         offline: BTreeMap::new(),
@@ -1401,10 +1402,10 @@ fn run_steps(sandbox: &Sandbox, name: &'static str, steps: impl Iterator<Item = 
             })
             .collect();
         run.last_code = None;
-        run.ran_printed_vcs_action = false;
+        run.kept_the_printed_lines = false;
         let (succeeded, printed) = run.perform(&step.action);
         let output = sandbox.unrooted(&printed);
-        if step.action.runs_rwv() && !run.ran_printed_vcs_action {
+        if step.action.runs_rwv() && !run.kept_the_printed_lines {
             run.last_rwv_output = output.clone();
             run.last_rwv_raw = printed.clone();
         }
@@ -1745,10 +1746,14 @@ impl Run<'_> {
                 let args: Vec<&str> = words.collect();
                 let out = match program {
                     Some("git") => {
-                        self.ran_printed_vcs_action = true;
+                        self.kept_the_printed_lines = true;
                         sb.git(&sb.place_root(at), &args)
                     }
-                    _ => sb.rwv(&sb.place_root(at), &args),
+                    _ => {
+                        self.kept_the_printed_lines =
+                            args.windows(2).any(|pair| pair == ["backup", "show"]);
+                        sb.rwv(&sb.place_root(at), &args)
+                    }
                 };
                 self.last_code = out.status.code();
                 (
@@ -1780,7 +1785,7 @@ impl Run<'_> {
                     let args: Vec<&str> = words.collect();
                     let out = match program {
                         Some("git") => {
-                            self.ran_printed_vcs_action = true;
+                            self.kept_the_printed_lines = true;
                             sb.git(&sb.place_root(at), &args)
                         }
                         _ => sb.rwv(&sb.place_root(at), &args),

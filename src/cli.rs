@@ -926,15 +926,16 @@ pub enum BackupAction {
         #[arg(long)]
         project: Option<String>,
     },
-    /// Show the paths a backup holds, each with how it differs from what stands in this workspace's checkout, or with a path one version of it as the checkout would write it
+    /// Show the paths a backup holds, each with how it differs from what stands in this workspace's checkout, and the commits it holds that no branch reaches; or, with a path, one version of it as the checkout would write it
     #[command(
-        override_usage = "rwv backup show <REPO> <NAME>\n       rwv backup show <REPO> <NAME> [--next-commit | --carried] -- <PATH>"
+        override_usage = "rwv backup show <REPO> <NAME>...\n       rwv backup show <REPO> <NAME> [--next-commit | --carried] -- <PATH>"
     )]
     Show {
         /// The repo: its workspace-relative path, or `projects/<name>` for the project repo
         repo: crate::manifest::RepoOperand,
-        /// The backup, as `rwv backup list` names it
-        name: String,
+        /// The backup, as `rwv backup list` names it; several are shown one after another
+        #[arg(required = true, num_args = 1..)]
+        names: Vec<String>,
         /// Print the version the backup recorded for the next commit, not the file
         #[arg(long, conflicts_with = "carried", requires = "path")]
         next_commit: bool,

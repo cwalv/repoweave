@@ -305,20 +305,6 @@ impl GitVcs {
         Ok(!Self::run_trimmed(&args[..], repo)?.is_empty())
     }
 
-    pub(super) fn show_kept_command(
-        checkout: &Path,
-        base: &CommitId,
-        kept: &[&BackupName],
-    ) -> String {
-        let refs: Vec<String> = kept.iter().map(|name| backup_ref(name)).collect();
-        format!(
-            "git -C {} log -p --diff-merges=first-parent {} --not {} --branches --remotes",
-            checkout.display(),
-            refs.join(" "),
-            base.as_str()
-        )
-    }
-
     pub(super) fn drop_backup_ref(repo: &Path, backup: &Backup) -> Result<(), VcsError> {
         let repo = Self::work_dir_for_store(repo);
         Self::run(

@@ -2019,7 +2019,7 @@ pub fn run() -> anyhow::Result<()> {
             }
             BackupAction::Show {
                 repo,
-                name,
+                names,
                 next_commit,
                 carried,
                 path,
@@ -2035,7 +2035,7 @@ pub fn run() -> anyhow::Result<()> {
                 } else {
                     crate::vcs::BackupVersion::Working
                 };
-                crate::backup::run_show(&ctx, &repo, &name, path.map(|p| (p, version)))?;
+                crate::backup::run_show(&ctx, &repo, &names, path.map(|p| (p, version)))?;
             }
             BackupAction::Restore {
                 repo,
