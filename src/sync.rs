@@ -7051,8 +7051,9 @@ fn landing_remapped(
 /// Refuse to compose `repo` where something other than this operation moved
 /// its checkout while the operation stood: the checkout no longer on the
 /// branch the operation found it on, or, where the operation replayed that
-/// branch and the replay no longer stands stopped, at a tip without what it
-/// replayed onto. Composing there would land that in place of the branch.
+/// branch and the replay no longer stands stopped, at a tip that neither is
+/// where the replay began nor holds what it replayed onto. Composing there
+/// would land that in place of the branch.
 fn checkout_moved_only_by_this_operation(
     ctx: &OpContext<'_>,
     vcs: &dyn Vcs,
@@ -7077,7 +7078,8 @@ fn checkout_moved_only_by_this_operation(
     let on = views.on(vcs, dir)?.attached().map(|on| on.to_string());
     let holds_onto = match replay {
         Some(replay) => {
-            head.id() == &replay.onto
+            head.id() == &replay.from
+                || head.id() == &replay.onto
                 || views
                     .store_handle(vcs, dir)?
                     .history()
