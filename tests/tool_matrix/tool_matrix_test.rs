@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::common;
-use crate::common::surfacing_invariants::{self as invariants, Baseline, Class, Strictness};
+use crate::common::surfacing_invariants::{self, Baseline, Class, Strictness};
 
 const STAGE: &str = "scripts/ci-local.sh --stages=tool-matrix";
 const PROJECT: &str = "demo";
@@ -477,7 +477,7 @@ fn allowed_findings(row: &Row, strictness: Strictness) -> &'static [&'static str
 }
 
 fn repair_advised(host: &Host, root: &Path, allowed: &[&str]) {
-    let findings: Vec<String> = invariants::doctor_findings(root)
+    let findings: Vec<String> = surfacing_invariants::doctor_findings(root)
         .expect("doctor output")
         .into_iter()
         .filter(|f| !allowed.iter().any(|a| f.contains(a)))
@@ -514,7 +514,7 @@ fn run_row(row: Row) {
         }
     };
     let baseline = Baseline::capture(&root, PROJECT);
-    invariants::check(&root, PROJECT, &baseline, Strictness::Lenient, &[])
+    surfacing_invariants::check(&root, PROJECT, &baseline, Strictness::Lenient, &[])
         .assert_clean(&format!("{}: after building the weave", row.name));
 
     apply_prep(&row, &root);
@@ -541,7 +541,7 @@ fn run_row(row: Row) {
     );
     announce(&row, &root, &baseline);
 
-    let lenient = invariants::check(
+    let lenient = surfacing_invariants::check(
         &root,
         PROJECT,
         &baseline,
@@ -570,7 +570,7 @@ fn run_row(row: Row) {
 
     let strict_allowed = allowed_findings(&row, Strictness::Strict);
     repair_advised(&host, &root, strict_allowed);
-    invariants::check(
+    surfacing_invariants::check(
         &root,
         PROJECT,
         &baseline,
