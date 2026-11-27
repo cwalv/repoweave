@@ -119,7 +119,7 @@
 # the outer net.
 #
 # Gates on one host are not queued: every gate runs at once, and which one the
-# host favours is its niceness. RWV_GATE_NICE=<n> runs the whole run, every
+# host favors is its niceness. RWV_GATE_NICE=<n> runs the whole run, every
 # stage and every process a stage starts, at niceness n, the value itself and
 # not an increment, so a gate started from an already niced shell lands at n
 # too. Unset, the run keeps the niceness it was started with. A value below the
@@ -164,7 +164,7 @@ done
 
 for retired in RWV_GATE_SLOTS RWV_GATE_LANE RWV_GATE_SLOT_DIR; do
     if [ -n "${!retired+set}" ]; then
-        printf '%s is set, but gates are not queued: every gate runs at once and the host favours the less nice. Unset %s, and give a gate that should yield RWV_GATE_NICE=<n> (0 to 19).\n' "$retired" "$retired" >&2
+        printf '%s is set, but gates are not queued: every gate runs at once and the host favors the less nice. Unset %s, and give a gate that should yield RWV_GATE_NICE=<n> (0 to 19).\n' "$retired" "$retired" >&2
         exit 1
     fi
 done
