@@ -647,7 +647,8 @@ fn move_whole(from: &Path, to: &Path, root: &Path, copied: fn()) -> anyhow::Resu
             if !same_tree(from, to)? {
                 crate::refuse!(
                     RefusalKind::AdoptPoolOccupied,
-                    "rwv {VERB}: both {} and {} stand and differ; move one aside, then run `{}`",
+                    "rwv {VERB}: both {} and {} stand and differ; keep what you need of the one in \
+                     the other and move that one aside, then run `{}` or `rwv abort` again",
                     from.display(),
                     to.display(),
                     crate::op_state::resume_command(OpVerb::Adopt)

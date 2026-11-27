@@ -23,6 +23,7 @@ const DOCS: &str = "local/owner/docs";
 fn sample(spelling: &str) -> Option<Vec<&'static str>> {
     Some(match spelling {
         "activate" => vec!["activate", PROJECT],
+        "adopt" => vec!["adopt", "/nowhere/projects/web"],
         "backup drop" => vec!["backup", "drop", LIB, "--all"],
         "backup restore" => vec!["backup", "restore", LIB, "main/none"],
         "backup prune" => vec!["backup", "prune"],

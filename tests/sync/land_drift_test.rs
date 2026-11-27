@@ -3542,6 +3542,7 @@ const SWEPT: &[(&str, &[&[&str]])] = &[
     ("sync", &[&["sync"]]),
     ("land", &[&["land"]]),
     ("cherry-pick", &[&["cherry-pick", "HEAD"]]),
+    ("adopt", &[&["adopt", "/nowhere/projects/web"]]),
     ("fetch", &[&["fetch"]]),
     ("pull", &[&["pull"]]),
     (

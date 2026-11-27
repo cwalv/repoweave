@@ -20,12 +20,15 @@ use crate::common;
 // Boundary 1: exclusion is sync's tool, not a verb-surface mutex
 // ---------------------------------------------------------------------------
 
-/// The one module allowed to acquire the op lease, and the one call site
-/// outside it.
+/// The sites outside `op_state.rs` that acquire the op lease: the take-in
+/// operations' one acquisition, `pull`'s and `update --remote`'s, and
+/// `adopt`'s, an operation that moves stores between two weaves and stops
+/// and resumes as the others do.
 ///
 /// `op_state.rs` is the lease's own implementation, so its internal uses are
 /// not the question; the question is which VERBS take it.
-const LEASE_ACQUIRING_SITES: [(&str, usize); 2] = [("merge_upstream.rs", 1), ("sync.rs", 1)];
+const LEASE_ACQUIRING_SITES: [(&str, usize); 3] =
+    [("adopt.rs", 1), ("merge_upstream.rs", 1), ("sync.rs", 1)];
 
 fn src_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("src")
