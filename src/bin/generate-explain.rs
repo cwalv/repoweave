@@ -9324,9 +9324,9 @@ mod tests {
             "# intro\n\nOtherwise the premise of the exercise: organism, synthesis,\n\
              analyses, mechanism, criticism, emphasis, parenthesis, cancellation,\n\
              an hour-long detour, totally equally. The workweave directory is\n\
-             removed. A nested workspace root, a virtual workspace root, a Cargo\n\
-             workspace root and `multiple workspace roots found in the same\n\
-             workspace` are each tool's own. A `git-repo` manifest repository is\n\
+             removed. A nested workspace root, a virtual workspace root and\n\
+             `multiple workspace roots found in the same workspace` are each\n\
+             tool's own. A `git-repo` manifest repository is\n\
              not ours either.\n",
         );
         write_at(

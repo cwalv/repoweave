@@ -1345,6 +1345,37 @@ fn land_in_marker_workweave_refuses_when_workweave_own_lock_is_stale() {
         .stderr(predicate::str::contains("pin backwards"));
 }
 
+/// A landing with nothing to land into still owes what the source owes on its
+/// own: `rwv land` on a declared branch is refused for having no target, and
+/// the refusal lists where each checkout stands to the source's lock. A lock
+/// ahead of its checkout is among them, so the refusal names it beside the
+/// missing target rather than hiding it behind that one.
+#[test]
+fn a_landing_with_no_target_still_judges_the_sources_own_lock() {
+    let tmp = common::tempdir().unwrap();
+    let (ws, c1) = make_locked_workspace(tmp.path(), "primary");
+
+    make_commit(
+        &ws.server_dir,
+        "ahead.txt",
+        "ahead\n",
+        "server: past the lock",
+    );
+    rwv()
+        .args(["lock", "--commit", "--project", "web-app"])
+        .current_dir(&ws.root)
+        .assert()
+        .success();
+    common::git_in(&ws.server_dir, &["reset", "--hard", &c1]);
+
+    rwv()
+        .args(["land"])
+        .current_dir(&ws.root)
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("target").and(predicate::str::contains("pin backwards")));
+}
+
 // ---------------------------------------------------------------------------
 // RepoSyncOutcome — per-repo status reporting
 // ---------------------------------------------------------------------------
