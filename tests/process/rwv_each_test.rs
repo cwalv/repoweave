@@ -1159,11 +1159,14 @@ impl Weave {
     }
 }
 
+/// The tree never ends by itself, so the run lasts the whole timeout; the
+/// timeout is wide enough that a starved host has started every grandchild
+/// before it fires, which is what the test is about.
 #[test]
 fn a_timeout_kills_the_whole_tree_grandchildren_included() {
     let w = Weave::standard();
     let out = w
-        .each_tree(&["--json", "-j", "2", "--timeout", "2"])
+        .each_tree(&["--json", "-j", "2", "--timeout", "15"])
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));

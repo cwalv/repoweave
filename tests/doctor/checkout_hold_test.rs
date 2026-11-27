@@ -489,27 +489,33 @@ fn a_job_a_hook_leaves_running_holds_nothing_once_git_exits() {
     common::write_executable(
         &w.hooks.join("post-commit"),
         format!(
-            "#!/bin/sh\n(touch '{}'; sleep 120) >/dev/null 2>&1 &\n",
-            job_ran.display()
+            "#!/bin/sh\n[ -e '{ran}' ] && exit 0\n(sleep 120) >/dev/null 2>&1 </dev/null &\necho $! > '{ran}'\n",
+            ran = job_ran.display()
         ),
     );
     common::git_in(w.project(), &["config", "gc.auto", "1"]);
     common::git_in(w.project(), &["config", "gc.autoDetach", "true"]);
 
-    let first = Instant::now();
     let out = w.run(&["lock", "--commit"]);
 
     assert!(out.status.success(), "{}", said(&out));
-    assert!(job_ran.exists(), "the hook's job never started");
+    let job: u32 = std::fs::read_to_string(&job_ran)
+        .expect("the hook's job started")
+        .trim()
+        .parse()
+        .expect("the hook recorded its job's pid");
     let doctor = said(&w.run(&["doctor"]));
     assert!(!doctor.contains("checkout-"), "{doctor}");
     w.member_moves();
     let out = w.run(&["lock", "--commit"]);
     assert!(out.status.success(), "{}", said(&out));
     assert!(
-        first.elapsed() < Duration::from_secs(60),
-        "a write waited on the hook's job"
+        common::job::alive(job),
+        "a write waited for the hook's job to end"
     );
+    let _ = std::process::Command::new("kill")
+        .arg(job.to_string())
+        .status();
 }
 
 /// A backup restore over a checkout whose writer was killed while its git
