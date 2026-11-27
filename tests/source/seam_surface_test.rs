@@ -129,6 +129,10 @@ const SEAM: &[Trait] = &[
             ("fetch", Designed),
             ("push", Designed),
             ("add_remote", Designed),
+            (
+                "repoint_remote",
+                Extra("a remote pointed at the url its repository moved to, as a moved weave needs"),
+            ),
             ("drop_unclaimed", Designed),
             ("linked", Designed),
             (
