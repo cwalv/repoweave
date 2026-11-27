@@ -3,9 +3,8 @@
 //!
 //! Fork 2's ruling kept the three-segment path as a creation shorthand read
 //! through the existing `--new` flag rather than growing a value of its own.
-//! 26 `["member", "add", "<path>", "--new"]` invocations and one
-//! `["member", "add", "--new", "<path>"]` in `tests/docs/refusal_arrival_test.rs`
-//! only both parse because
+//! Invocations that put `--new` after the path and one that puts it before it
+//! (`tests/docs/refusal_arrival_test.rs`) only both parse because
 //! `--new` takes no value — a future refactor reaching for `Option<String>`
 //! or a value-taking `--new` would leave a green build and a wall of red
 //! tests with no single place explaining why. This pins the two structural

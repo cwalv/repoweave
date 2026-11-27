@@ -49,6 +49,12 @@ fn weave_with_a_local_member() -> (tempfile::TempDir, PathBuf) {
 /// The gap: an empty, git-untracked directory inside the member checkout
 /// survives `rwv activate`.
 ///
+/// Two guards now hold it: the sweep skips registry segments, and the prune
+/// removes only directories the sweep itself emptied. Either alone keeps this
+/// test green; the sibling doctor test is the reachability control, and each
+/// guard has its own unit pin in `src/activate.rs`. The test reddens when both
+/// are gone, and when an empty member directory is deleted.
+///
 /// The sweep runs on every activation (`remove_activation_symlinks` is step 2
 /// of `run_activations`, unconditionally), so a single `activate` after the
 /// scratch directory exists is enough to expose the pre-fix behavior.

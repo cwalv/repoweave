@@ -1,6 +1,12 @@
 //! After a verb moves a member, the files the move rewrote are cloned again
 //! from a workspace that already holds them, and the verb says how each was
 //! placed.
+//!
+//! Scope: the expected placement is read from what the filesystem accepts
+//! (`common::verbatim_placement`), so the re-share runs end to end only where
+//! a reflink or hardlink is possible and writes elsewhere. The fixtures leave
+//! the primary writable, so a hardlink re-share is pinned here only through
+//! those counts and by the engine-level tests with fake primitives.
 
 use std::path::{Path, PathBuf};
 
