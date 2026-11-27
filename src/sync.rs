@@ -4854,6 +4854,7 @@ fn guard_and_mark<'a>(
     }
     crate::test_pause::point("leased-in-place");
     let read_after_the_leases = crate::views::Views::new();
+    read_after_the_leases.enter_operation(op_id.clone());
     let views = &read_after_the_leases;
 
     // Savepoints on both sides: the source's repos replay, the target's
@@ -5146,6 +5147,7 @@ fn load_continuing_context<'a>(
         owner_workspace,
     } = op;
     let op_id = record.id.clone();
+    views.enter_operation(op_id.clone());
     let started_as = landing_as_started(views, owner_workspace.as_path(), &record);
 
     if record.verb != op_state::OpVerb::Land {
@@ -5281,6 +5283,7 @@ fn load_continuing_context<'a>(
     // A refusal from here on puts back a claim this `--continue` took: a
     // landing that had released its target and cannot go on leaves it free.
     let read_after_the_leases = crate::views::Views::new();
+    read_after_the_leases.enter_operation(op_id.clone());
     let views = &read_after_the_leases;
     let under_claim = (|| -> anyhow::Result<(op_state::TakeInRecord, _)> {
         let mut take_in = take_in;
@@ -10258,6 +10261,7 @@ fn abort_op(
         crate::refuse!(RefusalKind::NoOpRecorded, "no operation in progress")
     };
     let record = &record;
+    views.enter_operation(record.id.clone());
     let header = record.header();
     let workspace = if header.target.as_ref() == Some(ctx.active_root()) {
         ctx.active_root()
@@ -11388,8 +11392,11 @@ fn op_wrote(
     let Some(take_in) = &record.take_in else {
         return wrote;
     };
-    if let Some(crate::vcs::Outcome::Brought { stands_on, .. }) = crate::vcs::op_key_for(dir)
-        .and_then(|key| views.record(vcs, dir, &key).ok().flatten())
+    let key = crate::vcs::op_step_key(&record.id, dir);
+    if let Some(crate::vcs::Outcome::Brought { stands_on, .. }) = views
+        .record(vcs, dir, &key)
+        .ok()
+        .flatten()
         .and_then(|r| r.done)
     {
         wrote.push(stands_on);
@@ -14264,7 +14271,7 @@ fn ff_advance_repo(
             to: cwd_tip.id().clone(),
             warrant: crate::vcs::MoveWarrant::FastForward,
         },
-        crate::vcs::op_key_for(cwd_repo).as_ref(),
+        views.step_key(cwd_repo).as_ref(),
     );
     crate::test_pause::point("target-fast-forwarded");
     if let Err(VcsError::Refused { .. }) = &advanced {
@@ -14522,6 +14529,63 @@ mod tests {
         git(dir, &["add", "."]);
         git(dir, &["commit", "-m", name]);
         crate::views::Views::new().head(&*git_vcs(), dir).unwrap()
+    }
+
+    #[test]
+    fn a_verb_outside_any_operation_does_not_take_the_key_of_a_record_standing_beside_it() {
+        let tmp = crate::tempdir().unwrap();
+        let workspace = tmp.path().join("w");
+        std::fs::create_dir_all(crate::workspace::projects_dir(&workspace)).unwrap();
+        let standing = OpId::new_now();
+        let record = OwnerRecord::new_sync(
+            &standing,
+            None,
+            ProjectName::new("p").unwrap(),
+            &workspace,
+            &workspace,
+        );
+        op_state::write_owner(&workspace, &record).unwrap();
+        let repo = workspace.join("github").join("app");
+        init_repo(&repo);
+        let base = crate::views::Views::new().head(&*git_vcs(), &repo).unwrap();
+        let ahead = commit(&repo, "two");
+        git(&repo, &["reset", "--hard", base.id().as_str()]);
+        let key = crate::vcs::op_step_key(&standing, &repo);
+        let advance = |views: &crate::views::Views| {
+            views
+                .bring_to(
+                    &*git_vcs(),
+                    &repo,
+                    crate::vcs::BringTo::Advance {
+                        to: ahead.id().clone(),
+                    },
+                    None,
+                )
+                .unwrap();
+        };
+
+        let outside = crate::views::Views::new();
+        assert_eq!(outside.step_key(&repo), None);
+        advance(&outside);
+        assert!(
+            crate::views::Views::new()
+                .record(&*git_vcs(), &repo, &key)
+                .unwrap()
+                .is_none(),
+            "a keyless advance wrote under the standing operation's key"
+        );
+
+        git(&repo, &["reset", "--hard", base.id().as_str()]);
+        let inside = crate::views::Views::new();
+        inside.enter_operation(standing.clone());
+        advance(&inside);
+        assert!(
+            crate::views::Views::new()
+                .record(&*git_vcs(), &repo, &key)
+                .unwrap()
+                .is_some(),
+            "the operation's own advance wrote under no key of its own"
+        );
     }
 
     // -----------------------------------------------------------------------

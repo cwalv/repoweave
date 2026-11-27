@@ -92,6 +92,7 @@ impl Op {
         let touched = TouchedWorkspaces::of(verb, workspace, Some(workspace));
         let held: AcquiredOp = op_state::acquire_op(&touched, &record)?;
         views.waited();
+        views.enter_operation(id.clone());
         let key = SavepointKey::Op(id.clone());
         for (filed, (dir, vcs)) in repos.iter().enumerate() {
             let filing = [crate::vcs::SavepointFiling::checkout(
@@ -127,6 +128,7 @@ impl Op {
         verb: OpVerb,
     ) -> anyhow::Result<(Self, ProjectName, TakeInRecord)> {
         let resolved = op_state::resume(ctx.active_path())?;
+        views.enter_operation(resolved.record.id.clone());
         let record = resolved.record;
         if record.verb != verb {
             crate::refuse!(

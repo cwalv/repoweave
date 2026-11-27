@@ -192,7 +192,7 @@ fn commit_unguarded(
         None => Vec::new(),
     };
     recorded.extend(annotations);
-    let key = crate::vcs::op_key_for(dir);
+    let key = views.step_key(dir);
     views.finish_interrupted(vcs, dir, key.as_ref())?;
     let staged = vcs.staged_paths(dir)?;
     let changed = paths.iter().any(|p| staged.iter().any(|s| s == p));

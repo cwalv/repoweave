@@ -24,6 +24,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 #[derive(Default)]
 pub struct Views {
     held: Mutex<Held>,
+    /// The operation these views run a step of, once it has begun or been
+    /// taken up again; a verb outside any operation has none.
+    op: Mutex<Option<crate::op_state::OpId>>,
 }
 
 #[derive(Default)]
@@ -84,6 +87,22 @@ impl Views {
             })
             .collect();
         !opened.is_empty()
+    }
+
+    /// From here on the views run steps of the operation `op`, whose writes
+    /// carry its key.
+    pub fn enter_operation(&self, op: crate::op_state::OpId) {
+        *self.op.lock().unwrap_or_else(|e| e.into_inner()) = Some(op);
+    }
+
+    /// The key the running operation writes the checkout at `dir` under;
+    /// `None` outside any operation, whatever records stand nearby.
+    pub fn step_key(&self, dir: &Path) -> Option<RecordKey> {
+        self.op
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map(|op| crate::vcs::op_step_key(op, dir))
     }
 
     /// The checkout at `dir`, opened the first time it is asked for.
@@ -686,7 +705,7 @@ impl Views {
             (_, Some(key)) => Some(key.clone()),
             (BringTo::BranchTip { .. } | BringTo::TakeFilesAsEdits, None) => None,
             (BringTo::Advance { .. } | BringTo::Switch { .. } | BringTo::Detach { .. }, None) => {
-                crate::vcs::op_key_for(dir)
+                self.step_key(dir)
             }
             (BringTo::Rewritten { key, .. }, None) => Some(key.clone()),
         };
@@ -801,7 +820,7 @@ impl Views {
         dir: &Path,
         writing: Operation,
     ) -> Result<Arc<CheckoutView>, VcsError> {
-        match crate::vcs::op_key_for(dir) {
+        match self.step_key(dir) {
             Some(key) => self.finish_interrupted(vcs, dir, Some(&key)),
             None => self.finish_keyless(vcs, dir, writing),
         }

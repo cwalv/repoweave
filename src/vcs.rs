@@ -69,31 +69,20 @@ pub use view::{
     NotCompared, On, Operation, Progress, Standing, StepFailed, Stopped, StoppedKind, Unknown,
 };
 
-/// The key of the operation in flight in the workspace holding the checkout
-/// at `dir`, for the writes that operation makes there: `None` outside an
-/// operation. One key per checkout and operation.
-pub fn op_key_for(dir: &Path) -> Option<RecordKey> {
-    let mut at = dir;
-    loop {
-        if crate::state_file::StateFile::OpRecord.in_dir(at).exists() {
-            let header = crate::op_state::read_owner_header(at).ok().flatten()?;
-            let spelled = crate::path_spelling::CanonicalPath::of(dir);
-            let n = spelled
-                .as_path()
-                .as_os_str()
-                .as_encoded_bytes()
-                .iter()
-                .copied()
-                .fold(0x811c_9dc5u32, |h, b| {
-                    (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
-                });
-            return Some(RecordKey::Op { op: header.id, n });
-        }
-        if crate::workspace::projects_dir(at).is_dir() {
-            return None;
-        }
-        at = at.parent()?;
-    }
+/// The key the operation `op` writes the checkout at `dir` under: one key
+/// per checkout and operation.
+pub fn op_step_key(op: &crate::op_state::OpId, dir: &Path) -> RecordKey {
+    let spelled = crate::path_spelling::CanonicalPath::of(dir);
+    let n = spelled
+        .as_path()
+        .as_os_str()
+        .as_encoded_bytes()
+        .iter()
+        .copied()
+        .fold(0x811c_9dc5u32, |h, b| {
+            (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
+        });
+    RecordKey::Op { op: op.clone(), n }
 }
 
 /// Whether a verb about to make a `writing` write outside any operation

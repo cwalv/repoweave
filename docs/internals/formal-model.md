@@ -142,7 +142,11 @@ A violation prints the shortest trace from an initial state, and for
   checkout can hold, met by every caller (an operation's step, its abort,
   the `--continue` of another verb than the one whose record stands, a verb
   outside any operation), with operations' records discarded and the
-  write's checkout moved by the operator between calls. A write whose
+  write's checkout moved by the operator between calls. A verb outside
+  any operation also writes while another operation's record stands in its
+  workspace; its write is keyless, since an operation's key travels only
+  with that operation's own views (`Views::enter_operation`), and keying it
+  to the standing record is the `--mut-adopts-standing-key` mutant. A write whose
   checkout moved refuses `Moved` to its own operation, which ends it by
   abort's interrupted line or `--continue --abandon-interrupted`, keeping
   first. No call finishes a write of another operation
