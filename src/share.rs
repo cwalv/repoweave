@@ -157,7 +157,15 @@ pub(crate) fn create_detached_populated(
     let create = |files| -> Result<(), VcsError> {
         let born = vcs.linked_in(store, |linked| {
             linked.create_checkout(dest, Birth::Detached(at), files, key)
-        })?;
+        });
+        let born = match born {
+            Ok(born) => born,
+            Err(e) => {
+                views.moved_unseen(store);
+                views.moved_unseen(dest);
+                return Err(e);
+            }
+        };
         views.applied(vcs, store, &born.effect)
     };
     let Some(population) = vcs.population() else {

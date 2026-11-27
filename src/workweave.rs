@@ -791,7 +791,14 @@ impl<'v> CreateRollbackGuard<'v> {
         // (b) Prune: removing the workweave dir makes `.git/worktrees/<name>` admin
         //     entries prunable (they point to the now-gone directory).
         if self.workweave_dir.exists() {
-            if let Err(e) = std::fs::remove_dir_all(&self.workweave_dir) {
+            let removed = std::fs::remove_dir_all(&self.workweave_dir);
+            for (repo_abs, _) in &self.registered_worktrees {
+                self.views.moved_unseen(repo_abs);
+            }
+            for repo_abs in &self.prune_on_rollback {
+                self.views.moved_unseen(repo_abs);
+            }
+            if let Err(e) = removed {
                 eprintln!(
                     "rwv workweave rollback: warning: could not remove partial workweave dir {}: {e:#}",
                     self.workweave_dir.display()
@@ -947,7 +954,14 @@ impl Drop for CreateRollbackGuard<'_> {
         //    disconnects the worktree so the delete can proceed.
         //    Must also happen BEFORE prune: removal makes stale entries prunable.
         if self.workweave_dir.exists() {
-            if let Err(e) = std::fs::remove_dir_all(&self.workweave_dir) {
+            let removed = std::fs::remove_dir_all(&self.workweave_dir);
+            for (repo_abs, _) in &self.registered_worktrees {
+                self.views.moved_unseen(repo_abs);
+            }
+            for repo_abs in &self.prune_on_rollback {
+                self.views.moved_unseen(repo_abs);
+            }
+            if let Err(e) = removed {
                 eprintln!(
                     "rwv workweave rollback: warning: could not remove partial workweave dir {}: {e:#}",
                     self.workweave_dir.display()

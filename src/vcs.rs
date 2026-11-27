@@ -3558,7 +3558,15 @@ pub fn create_on(
 ) -> Result<RefOrigin, VcsError> {
     let born = vcs.linked_in(found.store(), |linked| {
         linked.create_checkout(dest, Birth::OnBranch(found), files, key)
-    })?;
+    });
+    let born = match born {
+        Ok(born) => born,
+        Err(e) => {
+            views.moved_unseen(found.store());
+            views.moved_unseen(dest);
+            return Err(e);
+        }
+    };
     views.applied(vcs, found.store(), &born.effect)?;
     Ok(born
         .ref_origin
