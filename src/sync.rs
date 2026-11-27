@@ -7771,7 +7771,7 @@ fn relock_landing(ctx: &OpContext<'_>, manifest: &Manifest) -> anyhow::Result<()
         .collect();
     let named = crate::repin::Naming::by_name("land", named_members);
     if let Some(key) = merge_step {
-        crate::lock::write_lock_in(&lock, dir)?;
+        crate::lock::write_lock_in(views, &lock, dir)?;
         views.stage(vcs, dir, crate::vcs::Staging::Add(&[LockFile::FILE_NAME]))?;
         crate::take_in::conclude(
             vcs,

@@ -724,7 +724,7 @@ impl ProjectMerge<'_> {
             None,
             resolved.iter().map(|(path, pin)| (path, pin)),
         );
-        crate::lock::write_lock_in(&lock, &dir)?;
+        crate::lock::write_lock_in(views, &lock, &dir)?;
         views.stage(vcs, &dir, crate::vcs::Staging::Add(&[LockFile::FILE_NAME]))?;
 
         self.settle(vcs, views, &dir, &manifest)?;

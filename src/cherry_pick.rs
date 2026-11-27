@@ -2176,7 +2176,7 @@ fn commit_project(
         }
     }
     let lock = crate::lock::with_pins(ours, held_lock.as_ref(), pins.iter().map(|(p, c)| (p, c)));
-    crate::lock::write_lock_in(&lock, dir)?;
+    crate::lock::write_lock_in(views, &lock, dir)?;
     let settled_files: Vec<&str> = if conflicted.iter().any(|p| p == Manifest::FILE_NAME) {
         vec![LockFile::FILE_NAME]
     } else {

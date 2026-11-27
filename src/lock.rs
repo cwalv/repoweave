@@ -216,11 +216,22 @@ pub(crate) fn render<L: serde::Serialize>(lock: &L) -> anyhow::Result<String> {
     Ok(json)
 }
 
-pub fn write_lock_in<L: serde::Serialize>(lock: &L, project_dir: &Path) -> anyhow::Result<()> {
+/// Write `lock` as `project_dir`'s `rwv.lock`, to be committed with other
+/// files or left for the operator, and tell `views` the checkout's files
+/// changed. A lock committed alone goes through
+/// [`crate::views::Views::write_in_checkout`] instead.
+pub fn write_lock_in<L: serde::Serialize>(
+    views: &crate::views::Views,
+    lock: &L,
+    project_dir: &Path,
+) -> anyhow::Result<()> {
     let json = render(lock)?;
     let path = LockFile::path_in(project_dir);
-    path.publish(json.as_bytes())
-        .with_context(|| format!("failed to write {path}"))
+    let written = path
+        .publish(json.as_bytes())
+        .with_context(|| format!("failed to write {path}"));
+    views.wrote_files(project_dir);
+    written
 }
 
 /// Write `lock` as the project checkout's `rwv.lock` and commit it alone with
@@ -962,7 +973,7 @@ pub(crate) fn relock(
     if held.as_deref() == Some(render(&new)?.as_str()) {
         eprintln!("{lock_path} is unchanged");
     } else {
-        write_lock_in(&new, &project_dir)?;
+        write_lock_in(views, &new, &project_dir)?;
         eprintln!("Wrote {lock_path}");
     }
     report_recorded(views, relocking, ctx, &project_name, &recorded);
@@ -1183,4 +1194,46 @@ pub(crate) fn commit_project_lock(
     authored: &BTreeSet<String>,
 ) -> anyhow::Result<()> {
     commit_lock_file(project_vcs().as_ref(), views, pending, authored)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A lock written outside a commit is one the views read again: a view
+    /// held from before the write would show the checkout without it.
+    #[test]
+    fn a_lock_written_for_a_later_commit_is_in_the_next_view() {
+        let tmp = crate::tempdir().unwrap();
+        let dir = tmp.path();
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .current_dir(dir)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+        git(&["init", "-q", "--initial-branch=main"]);
+        std::fs::write(dir.join(LockFile::FILE_NAME), "{}\n").unwrap();
+        git(&["add", "-A"]);
+        git(&["commit", "-q", "-m", "a"]);
+        let vcs = project_vcs();
+        let views = crate::views::Views::new();
+        assert!(views.checkout(vcs.as_ref(), dir).unwrap().edits.is_empty());
+
+        let lock: LockFile = serde_json::from_str("{\"repositories\": {}}").unwrap();
+        write_lock_in(&views, &lock, dir).unwrap();
+
+        let edits = views.checkout(vcs.as_ref(), dir).unwrap().edits.clone();
+        assert!(
+            edits.iter().any(|e| e.path == LockFile::FILE_NAME),
+            "{edits:?}"
+        );
+    }
 }

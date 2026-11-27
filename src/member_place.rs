@@ -160,7 +160,7 @@ pub fn run_place(
         ctx,
         &loaded.project,
         Some(&manifest),
-        rekeyed.as_ref(),
+        rekeyed.as_ref().map(|lock| (views, lock)),
         &[],
         opts,
     )?;

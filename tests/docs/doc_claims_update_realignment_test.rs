@@ -171,7 +171,8 @@ impl Fixture {
         }
         let raw = format!("{{\"repositories\": {{{}}}}}", parts.join(","));
         let lock = repoweave::manifest::LockFile::from_json_str(&raw).unwrap();
-        repoweave::lock::write_lock_in(&lock, &self.project_dir).unwrap();
+        repoweave::lock::write_lock_in(&repoweave::views::Views::new(), &lock, &self.project_dir)
+            .unwrap();
     }
 
     /// Materialize a manifest repo and leave it ON `main` at the second

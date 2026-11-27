@@ -857,7 +857,7 @@ pub(crate) fn apply_entries(
         ctx,
         &loaded.project,
         Some(&manifest),
-        touches_lock.then_some(&lock),
+        touches_lock.then_some((views, &lock)),
         &[],
         opts,
     )?;
@@ -1146,7 +1146,7 @@ pub(crate) fn set_branch_as(
         ctx,
         &loaded.project,
         Some(&manifest),
-        writes_lock.then_some(&new_lock),
+        writes_lock.then_some((views, &new_lock)),
         &[],
         opts,
     )?;

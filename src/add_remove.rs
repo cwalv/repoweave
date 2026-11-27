@@ -194,7 +194,7 @@ pub(crate) fn settle_manifest_and_lock(
     ctx: &WorkspaceContext,
     project: &ProjectName,
     edited: Option<&Manifest>,
-    lock: Option<&LockFile>,
+    lock: Option<(&crate::views::Views, &LockFile)>,
     departing: &[RepoPath],
     opts: ActivateOptions,
 ) -> anyhow::Result<()> {
@@ -207,8 +207,8 @@ pub(crate) fn settle_manifest_and_lock(
     if let Some(edited) = edited {
         Manifest::edit_file(&manifest_path, |m| *m = edited.clone())?;
     }
-    if let Some(lock) = lock {
-        crate::lock::write_lock_in(lock, &project_dir(root, project))?;
+    if let Some((views, lock)) = lock {
+        crate::lock::write_lock_in(views, lock, &project_dir(root, project))?;
     }
 
     let missing = missing_active_members(root, manifest.iter_entries());
@@ -718,7 +718,14 @@ fn settle_and_commit(
     opts: ActivateOptions,
 ) -> anyhow::Result<()> {
     let (_, lock) = pinned_lock(project_dir, manifest, repo_path, canonical, vcs, views)?;
-    let settled = settle_manifest_and_lock(ctx, project, Some(manifest), Some(&lock), &[], opts);
+    let settled = settle_manifest_and_lock(
+        ctx,
+        project,
+        Some(manifest),
+        Some((views, &lock)),
+        &[],
+        opts,
+    );
     let on_disk = Manifest::from_path(&project_dir.join(Manifest::FILE_NAME));
     let Some(on_disk) = on_disk.ok().filter(|m| m.contains_repo(repo_path)) else {
         return settled;
@@ -757,7 +764,7 @@ fn settle_registered(
         return settle_manifest(ctx, project, None, &[], opts);
     }
     let (_, lock) = pinned_lock(project_dir, &manifest, repo_path, canonical, vcs, views)?;
-    let settled = settle_manifest_and_lock(ctx, project, None, Some(&lock), &[], opts);
+    let settled = settle_manifest_and_lock(ctx, project, None, Some((views, &lock)), &[], opts);
     let committed = commit_addition(
         ctx,
         project,
@@ -804,7 +811,7 @@ fn commit_addition(
         .get_entry(repo_path)
         .expect("the manifest names the member just added");
     let (pin, new) = pinned_lock(project_dir, manifest, repo_path, canonical, vcs, views)?;
-    crate::lock::write_lock_in(&new, project_dir)?;
+    crate::lock::write_lock_in(views, &new, project_dir)?;
     let message = match &pin {
         Some(pin) => format!(
             "member add {repo_path}\n\n  - {repo_path}: {}",
@@ -1561,7 +1568,7 @@ pub fn run_remove(
         ctx,
         &project,
         removed.is_some().then_some(&manifest),
-        unpinned.as_ref(),
+        unpinned.as_ref().map(|lock| (views, lock)),
         departing,
         opts,
     );
@@ -1620,7 +1627,7 @@ fn commit_removal(
     let lock_path = LockFile::path_in(project_dir);
     if let Some(mut lock) = crate::lock::read_old_lock(&lock_path, "member remove") {
         if lock.repositories.remove(repo_path).is_some() {
-            crate::lock::write_lock_in(&lock, project_dir)?;
+            crate::lock::write_lock_in(views, &lock, project_dir)?;
         }
     }
     let member = repo_path.clone();

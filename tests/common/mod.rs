@@ -955,7 +955,8 @@ pub fn fixture_lock(project_dir: &std::path::Path, repos: &[(&str, &str, &str)])
     let raw = format!("{{\"repositories\": {{{}}}}}", entries.join(","));
     let lock = repoweave::manifest::LockFile::from_json_str(&raw)
         .expect("a fixture lock must parse before it is written");
-    repoweave::lock::write_lock_in(&lock, project_dir).expect("a fixture lock must be writable");
+    repoweave::lock::write_lock_in(&repoweave::views::Views::new(), &lock, project_dir)
+        .expect("a fixture lock must be writable");
 }
 
 /// [`fixture_lock`] pinning each `(repo_path, url)` at the tip of its remote's

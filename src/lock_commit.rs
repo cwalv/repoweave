@@ -278,7 +278,7 @@ pub(crate) fn run(
             .apply(vcs.as_ref(), views, &located.dir, &mut scratch, &mut lock)?;
     }
     if !moving.is_empty() || !changes.added.is_empty() {
-        crate::lock::write_lock_in(&lock, &loaded.project_dir)?;
+        crate::lock::write_lock_in(views, &lock, &loaded.project_dir)?;
     }
     for entry in &moving {
         let located = loaded.checkout(ctx, &entry.member);

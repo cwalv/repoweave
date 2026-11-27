@@ -368,7 +368,7 @@ impl SetUrl {
             ctx,
             &loaded.project,
             Some(&manifest),
-            relocked.as_ref(),
+            relocked.as_ref().map(|lock| (views, lock)),
             &[],
             opts,
         )?;
