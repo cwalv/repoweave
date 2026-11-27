@@ -50,6 +50,17 @@ pub struct Cli {
 }
 
 #[derive(Args)]
+pub struct ContinueConsent {
+    /// With `--continue`, accept the conflict-marker lines a file marked resolved holds in this path of a repo, as a file that holds such lines on purpose does; repeat per path. Without it, a file marked resolved that still holds a marker refuses the resume
+    #[arg(
+        long = "allow-conflict-markers",
+        value_name = "PATH",
+        requires = "do_continue"
+    )]
+    pub allow_conflict_markers: Vec<String>,
+}
+
+#[derive(Args)]
 pub struct RepoSelectorArgs {
     /// Select the repos with this role. Repeat to union multiple roles. Combined as a union with --repo.
     #[arg(long = "role")]
@@ -334,6 +345,8 @@ pub enum Commands {
         /// Resume the pull a conflict stopped, from the workspace it runs in
         #[arg(long = "continue")]
         do_continue: bool,
+        #[command(flatten)]
+        consent: ContinueConsent,
         /// Operate on this project instead of the active project (does not change `.rwv-active`)
         #[arg(long)]
         project: Option<String>,
@@ -395,6 +408,8 @@ pub enum Commands {
         /// Resume a sync a conflict stopped, after resolving it; every parameter comes from the op record
         #[arg(long = "continue")]
         do_continue: bool,
+        #[command(flatten)]
+        consent: ContinueConsent,
     },
 
     /// Fetch every remote's branches and tags into each repo
@@ -433,6 +448,8 @@ pub enum Commands {
         /// With --remote, resume the update a conflict stopped, from the workspace it runs in
         #[arg(long = "continue", requires = "remote")]
         do_continue: bool,
+        #[command(flatten)]
+        consent: ContinueConsent,
         /// Record each member's committed HEAD although it has uncommitted changes to tracked files. The lock then pins a commit that does not hold those edits, so a clone from it reproduces the members without them
         #[arg(long, requires = "remote")]
         dirty: bool,
@@ -503,6 +520,8 @@ pub enum Commands {
         /// Resume a port a conflict stopped, after resolving it; every parameter comes from the op record
         #[arg(long = "continue")]
         do_continue: bool,
+        #[command(flatten)]
+        consent: ContinueConsent,
     },
 
     /// Land this feature into the branch its record lands into
@@ -564,6 +583,8 @@ pub enum Commands {
         /// from the op record. `--project` asserts the recorded project and refuses another
         #[arg(long = "continue")]
         do_continue: bool,
+        #[command(flatten)]
+        consent: ContinueConsent,
     },
 
     /// Record each member's checkout as its pin, moving pins forward only

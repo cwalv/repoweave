@@ -205,6 +205,7 @@ pub mod share;
 pub(crate) mod shared_members;
 pub mod skipped;
 pub(crate) mod stack;
+pub(crate) mod staged_markers;
 pub mod state_file;
 pub mod status;
 pub mod switch;

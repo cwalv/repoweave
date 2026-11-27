@@ -39,6 +39,8 @@ pub enum RefusalKind {
     OpInProgress,
     /// A phase stopped and op-state is held there, awaiting resume or abort.
     OpParked,
+    /// `--continue` met a staged file that still holds conflict-marker lines.
+    ConflictMarkersLeft,
     /// An operation record this rwv cannot read: not even the op it names
     /// parses, or another release's schema wrote it.
     UnreadableOpRecord,

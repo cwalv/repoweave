@@ -63,6 +63,9 @@ pub struct Edit {
     pub next_commit: bool,
     /// The file differs from the version recorded for the next commit.
     pub file: bool,
+    /// The lines of the version recorded for the next commit that are
+    /// conflict markers. Read only while an operation is stopped.
+    pub marker_lines: Vec<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

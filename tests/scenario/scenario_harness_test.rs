@@ -1854,6 +1854,15 @@ every_scenario!(
     a_stop_marked_resolved_continues(scenarios::StoppedOnApp::Pull),
     a_stop_marked_resolved_continues(scenarios::StoppedOnApp::CherryPick),
     a_stop_marked_resolved_continues(scenarios::StoppedOnApp::UpdateRemote),
+    a_continue_refuses_staged_conflict_markers(scenarios::StoppedOnApp::SyncLinear, false),
+    a_continue_refuses_staged_conflict_markers(scenarios::StoppedOnApp::SyncMerge, false),
+    a_continue_refuses_staged_conflict_markers(scenarios::StoppedOnApp::LandLinear, false),
+    a_continue_refuses_staged_conflict_markers(scenarios::StoppedOnApp::LandMerge, false),
+    a_continue_refuses_staged_conflict_markers(scenarios::StoppedOnApp::Pull, false),
+    a_continue_refuses_staged_conflict_markers(scenarios::StoppedOnApp::CherryPick, false),
+    a_continue_refuses_staged_conflict_markers(scenarios::StoppedOnApp::UpdateRemote, false),
+    a_continue_refuses_staged_conflict_markers(scenarios::StoppedOnApp::Pull, true),
+    a_continue_refuses_staged_conflict_markers(scenarios::StoppedOnApp::LandLinear, true),
     continue_after_another_seat_moves(scenarios::StoppedMoved::PullMember),
     continue_after_another_seat_moves(scenarios::StoppedMoved::CherryPickProject),
     continue_after_another_seat_moves(scenarios::StoppedMoved::CherryPickMember),
@@ -4836,6 +4845,87 @@ fn update_remote_continue_refuses_a_member_moved_mid_merge() {
 /// then its `--continue`; done as printed, that continue finishes.
 fn a_stop_marked_resolved_continues(which: scenarios::StoppedOnApp) {
     runner::run(scenarios::a_stop_marked_resolved_continues(which)).assert_fully_decided_green();
+}
+
+#[test]
+fn a_linear_sync_continue_refuses_staged_conflict_markers() {
+    runner::run(scenarios::a_continue_refuses_staged_conflict_markers(
+        scenarios::StoppedOnApp::SyncLinear,
+        false,
+    ))
+    .assert_fully_decided_green();
+}
+
+#[test]
+fn a_merge_sync_continue_refuses_staged_conflict_markers() {
+    runner::run(scenarios::a_continue_refuses_staged_conflict_markers(
+        scenarios::StoppedOnApp::SyncMerge,
+        false,
+    ))
+    .assert_fully_decided_green();
+}
+
+#[test]
+fn a_linear_landing_continue_refuses_staged_conflict_markers() {
+    runner::run(scenarios::a_continue_refuses_staged_conflict_markers(
+        scenarios::StoppedOnApp::LandLinear,
+        false,
+    ))
+    .assert_fully_decided_green();
+}
+
+#[test]
+fn a_merge_landing_continue_refuses_staged_conflict_markers() {
+    runner::run(scenarios::a_continue_refuses_staged_conflict_markers(
+        scenarios::StoppedOnApp::LandMerge,
+        false,
+    ))
+    .assert_fully_decided_green();
+}
+
+#[test]
+fn a_pull_continue_refuses_staged_conflict_markers() {
+    runner::run(scenarios::a_continue_refuses_staged_conflict_markers(
+        scenarios::StoppedOnApp::Pull,
+        false,
+    ))
+    .assert_fully_decided_green();
+}
+
+#[test]
+fn a_cherry_pick_continue_refuses_staged_conflict_markers() {
+    runner::run(scenarios::a_continue_refuses_staged_conflict_markers(
+        scenarios::StoppedOnApp::CherryPick,
+        false,
+    ))
+    .assert_fully_decided_green();
+}
+
+#[test]
+fn an_update_remote_continue_refuses_staged_conflict_markers() {
+    runner::run(scenarios::a_continue_refuses_staged_conflict_markers(
+        scenarios::StoppedOnApp::UpdateRemote,
+        false,
+    ))
+    .assert_fully_decided_green();
+}
+
+#[test]
+fn a_pull_continue_finishes_over_a_path_named_as_holding_markers() {
+    runner::run(scenarios::a_continue_refuses_staged_conflict_markers(
+        scenarios::StoppedOnApp::Pull,
+        true,
+    ))
+    .assert_fully_decided_green();
+}
+
+#[test]
+fn a_landing_continue_finishes_over_a_path_named_as_holding_markers() {
+    runner::run(scenarios::a_continue_refuses_staged_conflict_markers(
+        scenarios::StoppedOnApp::LandLinear,
+        true,
+    ))
+    .assert_fully_decided_green();
 }
 
 #[test]

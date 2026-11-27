@@ -309,6 +309,7 @@ src/stack.rs	target dependent lacks the tip	tests/scenario/scenario_harness_test
 src/stack.rs	target dependent moved mid-operation	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/stack.rs	target dependent on another machine	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/stack.rs	untracked-collision	tests/scenario/scenario_harness_test/scenarios.rs	1
+src/staged_markers.rs	conflict-markers-left	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/status.rs	alignment project moved	-	1
 src/status.rs	alignment project unaligned	-	1
 src/status.rs	pin none	tests/doctor/benign_staleness_test.rs	1

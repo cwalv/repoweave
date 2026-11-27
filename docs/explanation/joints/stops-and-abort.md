@@ -41,7 +41,7 @@ the operation left it.
 
 | Stop | What stopped it | Exits |
 |---|---|---|
-| conflict | a merge, rebase or copy in one checkout conflicted; the stop names the checkout | resolve it, mark it resolved, `--continue`; or `rwv abort` |
+| conflict | a merge, rebase or copy in one checkout conflicted; the stop names the checkout | resolve it, mark it resolved, `--continue`; or `rwv abort`. A staged file still holding conflict markers refuses the `--continue` (`conflict-markers-left`) |
 | `rwv.toml` conflict | the project repo's `rwv.toml` is unmerged; each entry in conflict is listed with both values | `--continue --keep yours` or `--keep incoming`, which takes that side for every entry in conflict; or edit `rwv.toml` into what you mean, mark it resolved, then `--continue`; or `rwv abort` |
 | check stop | the VCS merged `rwv.toml` as text without a conflict, and the result differs from the merge of both sides' values (under `linear`, `edits` `replay differs`), or does not parse (`unparseable-project` `mid-operation`) | at the merge check, `--continue --keep text-merge` marks the VCS's text merge resolved as it stands and `--continue --keep working` the working copy's `rwv.toml`, and nothing marked resolved settles it; at the replayed tip, `--keep text-merge`, or mark an `rwv.toml` that parses resolved, then `--continue`; or `rwv abort` |
 | lost race | a landing's target or receiving branch moved since the landing read it (`target` `moved mid-operation`) | `rwv abort` only; `--continue` refuses it |

@@ -51,7 +51,7 @@ If you'd rather roll everything back: `rwv abort`.
 rwv explain op-parked
 ```
 
-`--continue` reads all original parameters — the branch taken in or the target, `--history`, `--reset-to-target`, `--retire`, and any consent flags — from the saved op record. Do not pass the original flags again alongside `--continue`: every resumable verb (`rwv sync`, `rwv land`, `rwv pull`, `rwv update --remote`, `rwv cherry-pick`) refuses a flag of a fresh run there as `inapplicable-flag` (exit 1), naming the flag and its own `--continue`. What `--continue` does take is `--keep` (below), `--project`, which must name the project the op started for, and on `rwv land` `--json`, `--allow-member-change` (adding to the names the landing started with) and `--discard-unpublished`.
+`--continue` reads all original parameters — the branch taken in or the target, `--history`, `--reset-to-target`, `--retire`, and any consent flags — from the saved op record. Do not pass the original flags again alongside `--continue`: every resumable verb (`rwv sync`, `rwv land`, `rwv pull`, `rwv update --remote`, `rwv cherry-pick`) refuses a flag of a fresh run there as `inapplicable-flag` (exit 1), naming the flag and its own `--continue`. What `--continue` does take is `--keep` (below), `--allow-conflict-markers <path>` (below), `--project`, which must name the project the op started for, and on `rwv land` `--json`, `--allow-member-change` (adding to the names the landing started with) and `--discard-unpublished`.
 
 If you step through a multi-commit rebase manually (for git, `git rebase --continue`), the lock merge driver merges `rwv.lock` in each remaining pick; a pick whose pins it cannot settle stops with `rwv.lock` conflicted, which you resolve to either side, since `rwv` relocks afterwards. Once the manual rebase finishes, run `rwv sync --continue` (or `rwv land --continue`) so `rwv` regenerates `rwv.lock` and clears the op record.
 
@@ -99,6 +99,10 @@ If you step through a multi-commit rebase manually (for git, `git rebase --conti
 - **`rwv land --retire` conflict:** When `--retire` hits a conflict, the workweave is preserved so you can resolve it. After marking your fixes resolved, run bare `rwv land --continue` — `--retire` is remembered in the op record and runs automatically once the sync finishes.
 
 For inspecting the in-flight op record, handling `foreign-tip` refusals during `rwv abort`, or finding the commits `rwv abort` kept as a backup (`rwv backup list`), see [Resume or abort a mid-op sync](./resume-or-abort-mid-op-sync.md).
+
+## Markers left in a staged file
+
+`--continue` refuses while a staged file in a repo the operation stopped in still holds conflict-marker lines, and names each repo, path and line (`conflict-markers-left`). Marking a file resolved does not look at what it holds, so a resolution that kept the markers would be committed and, in a landing, carried into the target. Remove the marker lines, stage the file again and run `--continue`. A file that holds such lines on purpose is named with `--allow-conflict-markers <path>`, relative to its repo and repeated per path, which accepts those lines for that run.
 
 ## Related
 

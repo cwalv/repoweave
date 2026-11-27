@@ -44,7 +44,15 @@ pub(super) fn read(at: &Layout) -> Result<CheckoutView, VcsError> {
                 kind: EditKind::NotCompared,
                 next_commit: false,
                 file: false,
+                marker_lines: Vec::new(),
             });
+        }
+    }
+    if stopped.is_some() {
+        for (path, line) in GitVcs::staged_marker_lines(at.dir)? {
+            if let Some(edit) = edits.iter_mut().find(|edit| edit.path == path) {
+                edit.marker_lines.push(line);
+            }
         }
     }
     let standing = standing(at, reftable, &on, &stopped, &edits)?;
@@ -184,6 +192,7 @@ impl Status {
                     kind: changed(*xy),
                     next_commit: xy[0] != b'.',
                     file: xy[1] != b'.',
+                    marker_lines: Vec::new(),
                 }),
                 Record::Moved { xy, path, from } => {
                     edits.push(Edit {
@@ -191,6 +200,7 @@ impl Status {
                         kind: EditKind::Added,
                         next_commit: xy[0] != b'.',
                         file: xy[1] != b'.',
+                        marker_lines: Vec::new(),
                     });
                     if xy.contains(&b'R') {
                         edits.push(Edit {
@@ -198,6 +208,7 @@ impl Status {
                             kind: EditKind::Removed,
                             next_commit: xy[0] == b'R',
                             file: xy[1] == b'R',
+                            marker_lines: Vec::new(),
                         });
                     }
                 }
@@ -206,12 +217,14 @@ impl Status {
                     kind: EditKind::Unresolved(conflict(*xy, *nested, replaying)),
                     next_commit: true,
                     file: true,
+                    marker_lines: Vec::new(),
                 }),
                 Record::Untracked(path) => edits.push(Edit {
                     path: path.clone(),
                     kind: EditKind::Untracked,
                     next_commit: false,
                     file: true,
+                    marker_lines: Vec::new(),
                 }),
             }
         }

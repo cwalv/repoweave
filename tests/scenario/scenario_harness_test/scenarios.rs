@@ -23335,13 +23335,7 @@ pub fn check_a_replayed_tip(verb: TipVerb, settle: TipSettle) -> Scenario {
                     .expect(Exit::refuses_kind(RefusalKind::OpParked))
                     .may_rewind(&[Repo::App])
                     .claim(Claim::OutputContains("hit a conflict")),
-                Step::hand_edit(
-                    &ww("w"),
-                    Repo::App,
-                    "README",
-                    "app on main\n",
-                    "resolved by hand\n",
-                ),
+                Step::git(&ww("w"), Repo::App, &["checkout", "--theirs", "README"]),
                 Step::git(&ww("w"), Repo::App, &["add", "README"]).expect(Exit::Succeeds),
                 Step::rwv(&ww("w"), resume)
                     .expect(Exit::Succeeds)
@@ -26881,63 +26875,77 @@ pub enum StoppedOnApp {
     UpdateRemote,
 }
 
+/// The steps that stop `which` on a conflict in `app`, where to resume it,
+/// the resume it prints, and the side that resolves the file.
+fn stopped_on_app(
+    which: StoppedOnApp,
+) -> (
+    Vec<Step>,
+    Place,
+    &'static [&'static str],
+    &'static str,
+    &'static str,
+) {
+    use StoppedOnApp as S;
+    match which {
+        S::SyncLinear | S::SyncMerge => {
+            let mut stopped = sync_stopped_on_app_resolved(match which {
+                S::SyncLinear => "linear",
+                _ => "merge",
+            });
+            stopped.truncate(stopped.len() - 2);
+            (
+                stopped,
+                ww("w"),
+                &["sync", "--continue"],
+                "rwv sync --continue",
+                "--ours",
+            )
+        }
+        S::LandLinear => (
+            land_linear_stopped_on_app(),
+            ww("w"),
+            &["land", "--continue"],
+            "rwv land --continue",
+            "--ours",
+        ),
+        S::LandMerge => (
+            landing_merge_stopped(),
+            ww("w"),
+            &["land", "--continue"],
+            "rwv land --continue",
+            "--ours",
+        ),
+        S::Pull => (
+            both_sides_move_app_conflictingly(),
+            b(),
+            &["pull", "--continue"],
+            "then run `rwv pull --continue`",
+            "--ours",
+        ),
+        S::CherryPick => (
+            app_conflicting_port(),
+            ww("p"),
+            &["cherry-pick", "--continue"],
+            "rwv cherry-pick --continue",
+            "--theirs",
+        ),
+        S::UpdateRemote => (
+            update_remote_stopped_on_a_conflict(),
+            a(),
+            &["update", "--remote", "--continue"],
+            "then run `rwv update --remote --continue`",
+            "--ours",
+        ),
+    }
+}
+
 /// An operation stopped on a conflict in `app`, whose stop prints marking
 /// the file resolved and then its `--continue`. Done as printed, the
 /// continue finishes the operation and leaves nothing to abort.
 pub fn a_stop_marked_resolved_continues(which: StoppedOnApp) -> Scenario {
     use StoppedOnApp as S;
-    let (mut steps, at, resume, printed, side): (Vec<Step>, Place, &[&str], &'static str, &str) =
-        match which {
-            S::SyncLinear | S::SyncMerge => {
-                let mut stopped = sync_stopped_on_app_resolved(match which {
-                    S::SyncLinear => "linear",
-                    _ => "merge",
-                });
-                stopped.truncate(stopped.len() - 2);
-                (
-                    stopped,
-                    ww("w"),
-                    &["sync", "--continue"],
-                    "rwv sync --continue",
-                    "--ours",
-                )
-            }
-            S::LandLinear => (
-                land_linear_stopped_on_app(),
-                ww("w"),
-                &["land", "--continue"],
-                "rwv land --continue",
-                "--ours",
-            ),
-            S::LandMerge => (
-                landing_merge_stopped(),
-                ww("w"),
-                &["land", "--continue"],
-                "rwv land --continue",
-                "--ours",
-            ),
-            S::Pull => (
-                both_sides_move_app_conflictingly(),
-                b(),
-                &["pull", "--continue"],
-                "then run `rwv pull --continue`",
-                "--ours",
-            ),
-            S::CherryPick => (
-                app_conflicting_port(),
-                ww("p"),
-                &["cherry-pick", "--continue"],
-                "rwv cherry-pick --continue",
-                "--theirs",
-            ),
-            S::UpdateRemote => (
-                update_remote_stopped_on_a_conflict(),
-                a(),
-                &["update", "--remote", "--continue"],
-                "then run `rwv update --remote --continue`",
-                "--ours",
-            ),
-        };
+    let (mut steps, at, resume, printed, side) = stopped_on_app(which);
     let stop = steps
         .iter()
         .rposition(|step| {
@@ -26973,6 +26981,70 @@ pub fn a_stop_marked_resolved_continues(which: StoppedOnApp) -> Scenario {
             S::Pull => "a pull stop marked resolved continues",
             S::CherryPick => "a cherry-pick stop marked resolved continues",
             S::UpdateRemote => "an update --remote stop marked resolved continues",
+        },
+        steps,
+    )
+}
+
+/// `README`, staged while it still holds the stop's conflict markers, refuses
+/// the continue of every verb that stops, naming the file and the line; the
+/// file resolved and staged again, the same continue finishes. With
+/// `consent`, the continue names the path as holding such lines on purpose
+/// and finishes over them.
+pub fn a_continue_refuses_staged_conflict_markers(which: StoppedOnApp, consent: bool) -> Scenario {
+    let (mut steps, at, resume, _, side) = stopped_on_app(which);
+    let marked: Vec<&str> = resume.to_vec();
+    steps.push(Step::git(&at, Repo::App, &["add", "README"]));
+    if consent {
+        let mut allowed = marked.clone();
+        allowed.extend(["--allow-conflict-markers", "README"]);
+        steps.push(
+            Step::rwv(&at, &allowed)
+                .expect(Exit::Succeeds)
+                .may_strand(&[Repo::App, Repo::Lib, Repo::Proj])
+                .may_rewind(&[Repo::App]),
+        );
+    } else {
+        steps.extend([
+            Step::rwv(&at, resume)
+                .expect(Exit::refuses_kind(RefusalKind::ConflictMarkersLeft))
+                .claim(Claim::OutputContains("README:"))
+                .claim(Claim::OutputContains("--allow-conflict-markers")),
+            Step::git(&at, Repo::App, &["checkout", "--merge", "README"]),
+            Step::git(&at, Repo::App, &["checkout", side, "README"]),
+            Step::git(&at, Repo::App, &["add", "README"]),
+            Step::rwv(&at, resume)
+                .expect(Exit::Succeeds)
+                .may_strand(&[Repo::App, Repo::Lib, Repo::Proj])
+                .may_rewind(&[Repo::App]),
+        ]);
+    }
+    steps.push(Step::rwv(&at, &["abort"]).expect(Exit::refuses_kind(RefusalKind::NoOpRecorded)));
+    scenario(
+        match (which, consent) {
+            (StoppedOnApp::SyncLinear, false) => {
+                "a linear sync continue refuses staged conflict markers"
+            }
+            (StoppedOnApp::SyncMerge, false) => {
+                "a merge sync continue refuses staged conflict markers"
+            }
+            (StoppedOnApp::LandLinear, false) => {
+                "a linear landing continue refuses staged conflict markers"
+            }
+            (StoppedOnApp::LandMerge, false) => {
+                "a merge landing continue refuses staged conflict markers"
+            }
+            (StoppedOnApp::Pull, false) => "a pull continue refuses staged conflict markers",
+            (StoppedOnApp::CherryPick, false) => {
+                "a cherry-pick continue refuses staged conflict markers"
+            }
+            (StoppedOnApp::UpdateRemote, false) => {
+                "an update --remote continue refuses staged conflict markers"
+            }
+            (StoppedOnApp::Pull, true) => {
+                "a pull continue finishes over a path named as holding markers"
+            }
+            _ => "a continue finishes over a path named as holding markers",
         },
         steps,
     )

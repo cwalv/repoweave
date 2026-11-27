@@ -569,6 +569,26 @@ own.
 **Exits.** Run the tool once so it writes its own settings file, then re-run
 `rwv setup claude`.
 
+### `conflict-markers-left`
+
+**Condition.** `--continue` of a `sync`, `land`, `pull`, `update --remote` or
+`cherry-pick` found, in a repo the operation stopped in, a file marked resolved with
+conflict-marker lines among the lines it adds. The message names each repo,
+path and line.
+
+**Why.** Marking a file resolved does not read what it holds. A resolution marked
+resolved with its markers still in it would be committed into the branch, and a
+landing carries it into the target for every workspace to take in. The check
+reads what is recorded for the file, so the working file may differ from it.
+
+**Exits.** Remove the marker lines, mark the file resolved again and run the verb's
+`--continue`. Where a file holds such lines on purpose, name it to the same
+`--continue` with `--allow-conflict-markers <path>`, relative to its repo,
+repeated per path; that accepts the lines in that path for this run and no
+other. `rwv abort` puts every repo back.
+
+**Where this sits.** [Stops and abort](../explanation/joints/stops-and-abort.md).
+
 ### `conflicting-root-write`
 
 **Condition.** `rwv activate` was asked to switch the weave root to another

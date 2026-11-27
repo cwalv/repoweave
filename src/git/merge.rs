@@ -106,6 +106,32 @@ impl GitVcs {
         Self::run(["show", &format!(":0:{path}")], checkout).map(Some)
     }
 
+    /// The conflict-marker lines the index adds to HEAD, as `diff --check`'s
+    /// own detection reports them: the path and the line.
+    pub(super) fn staged_marker_lines(checkout: &Path) -> Result<Vec<(String, u32)>, VcsError> {
+        let args = ["diff", "--cached", "--check"];
+        let output = git_command()
+            .args(args)
+            .current_dir(checkout)
+            .output()
+            .map_err(|e| VcsError::io(format!("failed to spawn git {args:?}"), e))?;
+        if !output.status.success() && output.status.code() != Some(2) {
+            return Err(failed(
+                &args,
+                checkout,
+                String::from_utf8_lossy(&output.stderr).into_owned(),
+            ));
+        }
+        let text = String::from_utf8_lossy(&output.stdout);
+        Ok(text
+            .lines()
+            .filter_map(|line| {
+                let located = line.strip_suffix(": leftover conflict marker")?;
+                let (path, number) = located.rsplit_once(':')?;
+                Some((path.to_owned(), number.parse().ok()?))
+            })
+            .collect())
+    }
     pub(super) fn update_branch_ref(
         repo: &Path,
         branch: &RawRefName,

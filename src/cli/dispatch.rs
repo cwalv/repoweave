@@ -577,6 +577,40 @@ fn refuse_flags_on_continue(command: Option<&Commands>) -> anyhow::Result<()> {
     );
 }
 
+fn continued_with_consent(
+    command: Option<&Commands>,
+) -> Option<(crate::op_state::OpVerb, &[String])> {
+    use crate::op_state::OpVerb;
+    match command? {
+        Commands::Sync {
+            do_continue: true,
+            consent,
+            ..
+        } => Some((OpVerb::Sync, &consent.allow_conflict_markers)),
+        Commands::Land {
+            do_continue: true,
+            consent,
+            ..
+        } => Some((OpVerb::Land, &consent.allow_conflict_markers)),
+        Commands::Pull {
+            do_continue: true,
+            consent,
+            ..
+        } => Some((OpVerb::Pull, &consent.allow_conflict_markers)),
+        Commands::CherryPick {
+            do_continue: true,
+            consent,
+            ..
+        } => Some((OpVerb::CherryPick, &consent.allow_conflict_markers)),
+        Commands::Update {
+            do_continue: true,
+            consent,
+            ..
+        } => Some((OpVerb::UpdateRemote, &consent.allow_conflict_markers)),
+        _ => None,
+    }
+}
+
 fn continues(
     command: Option<&Commands>,
 ) -> Option<(
@@ -1029,6 +1063,11 @@ pub fn run() -> anyhow::Result<()> {
             crate::workweave::OpEnding::Continue,
         )?;
         crate::manifest_conflict::continue_at_stop(&ctx, typed, keep)?;
+    }
+
+    if let Some((verb, allowed)) = continued_with_consent(cli.command.as_ref()) {
+        let ctx = WorkspaceContext::resolve_invocation(origin_dir, None)?;
+        crate::staged_markers::refuse_staged_markers(&ctx, verb, allowed)?;
     }
 
     match cli.command {
@@ -1930,6 +1969,7 @@ pub fn run() -> anyhow::Result<()> {
             jobs,
             project,
             do_continue,
+            consent: _,
         }) => {
             let project_override = project.map(crate::manifest::ProjectName::new).transpose()?;
             let ctx = resolve_project_scoped(origin_dir, project_override, binding)?;
@@ -1954,6 +1994,7 @@ pub fn run() -> anyhow::Result<()> {
             project,
             keep: _,
             do_continue,
+            consent: _,
         }) => {
             let project_override = project.map(crate::manifest::ProjectName::new).transpose()?;
             let ctx = resolve_project_scoped(origin_dir, project_override, binding)?;
@@ -1978,6 +2019,7 @@ pub fn run() -> anyhow::Result<()> {
             project,
             discard_unpublished,
             do_continue,
+            consent: _,
         }) => {
             if discard_unpublished && !do_continue {
                 crate::refuse!(
@@ -2081,6 +2123,7 @@ pub fn run() -> anyhow::Result<()> {
             jobs,
             json,
             no_materialize,
+            consent: _,
         }) => {
             let project_override = project.map(crate::manifest::ProjectName::new).transpose()?;
             let ctx = resolve_project_scoped(origin_dir, project_override, binding)?;
@@ -2118,6 +2161,7 @@ pub fn run() -> anyhow::Result<()> {
             jobs,
             json,
             no_materialize,
+            consent: _,
         }) => {
             let project_override = project.map(crate::manifest::ProjectName::new).transpose()?;
             let ctx = if remote {
