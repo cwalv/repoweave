@@ -393,7 +393,8 @@ fn a_clone_that_cannot_be_renamed_across_is_copied_and_verified() {
 
 /// The incoming clone this weave's clone stands in for goes when the
 /// adoption ends, so one a workweave's checkout links to is refused: the
-/// checkout would be left linking nowhere.
+/// checkout would be left linking nowhere. The route it prints, landing and
+/// retiring the workweave, lets the adoption run.
 #[test]
 fn a_pool_member_a_workweave_links_to_is_refused() {
     let tmp = common::tempdir().unwrap();
@@ -407,6 +408,18 @@ fn a_pool_member_a_workweave_links_to_is_refused() {
 
     let out = adopt(&dest, &[&source.join("projects/tools")]);
     let stderr = refused(&out, RefusalKind::CloneTopology);
-    assert!(stderr.contains("tools--seat"), "{stderr}");
     assert!(source.join(LIB).exists());
+    let route = stderr
+        .lines()
+        .map(str::trim)
+        .find(|line| line.starts_with("rwv -C ") && line.ends_with(" land --retire"))
+        .unwrap_or_else(|| panic!("no land --retire route:\n{stderr}"));
+    let seat = route["rwv -C ".len()..route.len() - " land --retire".len()].trim_matches('\'');
+    assert!(seat.ends_with("tools--seat"), "{route}");
+    rwv_ok(Path::new(seat), &["land", "--retire"]);
+
+    let out = adopt(&dest, &[&source.join("projects/tools")]);
+    assert!(out.status.success(), "{}", common::cli::describe(&out));
+    assert!(!source.join(LIB).exists());
+    rwv_ok(&dest, &["status", "--project", "tools"]);
 }

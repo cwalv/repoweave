@@ -271,26 +271,40 @@ fn judge(dest: &Path, args: &[PathBuf]) -> anyhow::Result<AdoptPlan> {
             let pin = lock.as_ref().and_then(|l| l.get_entry(path));
             let incoming = source.join(path.as_path());
             let vcs = crate::vcs::vcs_for(entry.vcs_type);
-            let linked: Vec<String> = if incoming.exists() {
+            let seats: BTreeSet<PathBuf> = if incoming.exists() {
                 crate::views::Views::new()
                     .store(vcs.as_ref(), &incoming)?
                     .checkouts
                     .iter()
                     .filter(|c| !c.home && !c.gone)
-                    .map(|c| format!("`{}`", c.dir.display()))
+                    .map(|c| {
+                        c.dir
+                            .ancestors()
+                            .find(|dir| WorkweaveMarker::path_in(dir).exists())
+                            .unwrap_or(&c.dir)
+                            .to_path_buf()
+                    })
                     .collect()
             } else {
-                Vec::new()
+                BTreeSet::new()
             };
-            if !linked.is_empty() {
+            if !seats.is_empty() {
                 crate::refuse!(
                     RefusalKind::CloneTopology,
                     "rwv {VERB}: this weave's clone at {} is the one {project} will use for \
-                     {path}, and the incoming clone at {} would go with the linked checkouts of \
-                     {}; land and retire each (`rwv land --retire` from it), then adopt again",
+                     {path}, and the incoming clone at {} goes when the adoption ends, which \
+                     would leave the checkouts these workweaves hold of it linking nowhere. Land \
+                     and retire each, then adopt again:\n{}",
                     at.display(),
                     incoming.display(),
-                    linked.join(", ")
+                    seats
+                        .iter()
+                        .map(|seat| format!(
+                            "  rwv -C {} land --retire",
+                            crate::workspace::quoted(seat)
+                        ))
+                        .collect::<Vec<_>>()
+                        .join("\n")
                 );
             }
             if let Some(lacking) = pool_lacks(vcs.as_ref(), &at, &incoming, pin)? {
