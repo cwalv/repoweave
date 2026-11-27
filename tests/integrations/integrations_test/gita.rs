@@ -31,17 +31,19 @@ fn auto_detects_all_repos() {
     assert!(repos_csv.contains("web"));
 }
 
+/// Rows are ordered by repo name, not by path: `github/a/zeta` sorts before
+/// `github/z/alpha` by path and after it by name. The fixture the format test
+/// compares against is already in both orders, so only this one tells them
+/// apart.
 #[test]
-fn generates_repos_csv_with_correct_format() {
+fn repos_csv_rows_are_ordered_by_name_not_by_path() {
     let tmp = common::tempdir().unwrap();
     let root = tmp.path();
     let project_dir = root.join("projects/test-project");
     project_on_disk(root, "test-project");
-
     let manifest = make_manifest(vec![
-        ("github/chatly/server", Role::Owned),
-        ("github/chatly/web", Role::Owned),
-        ("github/chatly/protocol", Role::Fork),
+        ("github/a/zeta", Role::Owned),
+        ("github/z/alpha", Role::Owned),
     ]);
     let project = ProjectName::new("test-project").unwrap();
     let config = IntegrationConfig::default();
@@ -50,25 +52,14 @@ fn generates_repos_csv_with_correct_format() {
     let base = IntegrationContextBase::new(&session, &project, &cache, None);
     let ctx = base.build_context(&config, &manifest);
 
-    let integration = Gita;
-    integration.activate(&ctx).unwrap();
+    Gita.activate(&ctx).unwrap();
 
     let repos_csv = std::fs::read_to_string(project_dir.join("gita/repos.csv")).unwrap();
-    let lines: Vec<&str> = repos_csv.lines().collect();
-    assert_eq!(
-        lines.len(),
-        3,
-        "one row per repo and no header:\n{repos_csv}"
-    );
-
-    // Should be sorted by name (basename)
-    assert!(lines[0].ends_with(",protocol,,"));
-    assert!(lines[1].ends_with(",server,,"));
-    assert!(lines[2].ends_with(",web,,"));
-
-    // Paths should be absolute
-    let abs_prefix = root.to_string_lossy();
-    assert!(lines[0].starts_with(&*abs_prefix));
+    let names: Vec<&str> = repos_csv
+        .lines()
+        .map(|line| line.split(',').nth(1).unwrap())
+        .collect();
+    assert_eq!(names, ["alpha", "zeta"], "{repos_csv}");
 }
 
 #[test]
