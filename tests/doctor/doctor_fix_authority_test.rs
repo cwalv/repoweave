@@ -1459,7 +1459,7 @@ fn repair_bindings() -> Vec<(&'static str, Binding)> {
         ),
         // --- apply_finding_repairs -------------------------------------
         (
-            "rewrote the member-entry keys in rwv.toml",
+            "rewrote what an earlier release wrote in rwv.toml",
             Findings(&["unparseable-project/pre-schema"]),
         ),
         (

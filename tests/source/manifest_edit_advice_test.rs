@@ -5,8 +5,7 @@
 //! continued lines, for the shapes such advice takes: an imperative edit of the
 //! file, a respelling, a change made by hand, or a key set, added or removed in
 //! or from it. A site may keep one only where no verb is the change: resolving
-//! the text a stopped merge left, which is the conflict's own resolution, and
-//! the refusal of a table older than the releases rwv migrates from. A verb
+//! the text a stopped merge left, which is the conflict's own resolution. A verb
 //! read as a noun ("the set derived from") is not advice. Each
 //! allowed site is named with that reason, and an allowance nothing matches
 //! any more fails, so the list shrinks with the tree.
@@ -42,11 +41,6 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "diagnosis.rs",
         "edit rwv.toml until it parses, then mark",
         "resolving the text a stopped merge left; abort is the other choice",
-    ),
-    (
-        "manifest.rs",
-        "delete the `[lock]` table from rwv.toml",
-        "a table retired before the oldest release rwv migrates from",
     ),
 ];
 

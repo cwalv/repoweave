@@ -51,7 +51,7 @@ A YAML manifest at `projects/<name>/rwv.yaml` is not read. A project directory h
 
 There is no `--fix` arm. The manifest is yours — the comments and the key order in it are things you wrote, and neither has a mechanical translation between the two formats. A conversion that guessed at them would hand back a file you would have to audit line by line anyway.
 
-`rwv.toml` accepts only the top-level key `history` and three top-level tables: `repositories`, `integrations`, and `workweave` (unknown top-level keys are rejected). Project identity comes from the `projects/<name>/` directory path rather than a `[project]` table, and the legacy `[lock]` table is retired because `rwv.lock` always records 40-character commit SHAs.
+`rwv.toml` accepts only the top-level key `history` and three top-level tables: `repositories`, `integrations`, and `workweave` (unknown top-level keys are rejected). Project identity comes from the `projects/<name>/` directory path rather than a `[project]` table, and the legacy `[lock]` table is retired because `rwv.lock` always records 40-character commit SHAs: a file holding one does not load, and `rwv doctor --fix` removes the table, committing only that.
 
 ### `repositories` entries
 

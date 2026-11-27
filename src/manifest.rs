@@ -919,6 +919,17 @@ impl std::error::Error for PreSchemaManifest {
     }
 }
 
+/// The top-level table an earlier release read, which `rwv doctor --fix`
+/// removes: `rwv.lock` records commit ids, so it configures nothing.
+const RETIRED_LOCK_TABLE: &str = "lock";
+
+/// Whether `content` holds the retired `[lock]` table.
+pub fn holds_retired_lock_table(content: &str) -> bool {
+    content
+        .parse::<toml::Table>()
+        .is_ok_and(|document| document.contains_key(RETIRED_LOCK_TABLE))
+}
+
 /// The member entries of `content` that name a key an earlier release wrote,
 /// in member order; empty when `content` is not TOML at all.
 pub fn pre_schema_keys(content: &str) -> Vec<PreSchemaKey> {
@@ -981,13 +992,13 @@ pub fn rewrite_pre_schema_keys(content: &str) -> Result<Option<String>, PreSchem
     let mut document: DocumentMut = content
         .parse()
         .map_err(|e: toml_edit::TomlError| PreSchemaRewriteError::NotToml(format!("{e:#}")))?;
+    let mut rewrote = document.remove(RETIRED_LOCK_TABLE).is_some();
     let Some(members) = document
         .get_mut("repositories")
         .and_then(Item::as_table_like_mut)
     else {
-        return Ok(None);
+        return Ok(rewrote.then(|| document.to_string()));
     };
-    let mut rewrote = false;
     for (member, entry) in members.iter_mut() {
         let Some(entry) = entry.as_table_like_mut() else {
             continue;
@@ -1598,7 +1609,7 @@ fn retired_manifest_key_hint(unknown: &str) -> Option<&'static str> {
     match unknown {
         "lock" => Some(
             "the `[lock]` table was retired: rwv.lock always records commit ids, so there is \
-             nothing left to configure; delete the `[lock]` table from rwv.toml",
+             nothing left to configure; `rwv doctor --fix` removes it, committing only that",
         ),
         _ => None,
     }
@@ -3283,7 +3294,7 @@ role = "primary"
             let msg = format!("{err:#}");
             assert!(
                 msg.contains("`[lock]` table was retired")
-                    && msg.contains("delete the `[lock]` table from rwv.toml"),
+                    && msg.contains("`rwv doctor --fix` removes it"),
                 "refusal should say the table was retired and to delete it, got: {msg}"
             );
         }

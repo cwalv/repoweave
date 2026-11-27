@@ -32,16 +32,12 @@ teach the hand edit as the workflow.
 | any other integration key | `rwv integration set`, `--unset` to remove it |
 | `[workweave]` `link` and `copy` | `rwv workweave set-link`, `rwv workweave set-copy` |
 | a hand edit of any of these, committed | `rwv lock --commit` |
-| member-entry keys an earlier release wrote | `rwv doctor --fix` |
+| member-entry keys an earlier release wrote, and the retired `[lock]` table | `rwv doctor --fix` |
 
 ## Where advice may still name an edit
 
 `tests/source/manifest_edit_advice_test.rs` fails on advice that sends the
-operator to edit `rwv.toml`, and names each place that may. There are two kinds:
-
-- Resolving the text a stopped merge left in `rwv.toml`. That edit is the
-  conflict's resolution, not a change a verb could make for the operator, and
-  `--keep` is the verb where the choice is between the two sides' values.
-- The `[lock]` table and the YAML manifest, both written by releases older than
-  the oldest one rwv migrates from. A file in either shape does not load, and
-  the refusal names the edit.
+operator to edit `rwv.toml`, and names each place that may: resolving the text a
+stopped merge left in `rwv.toml`. That edit is the conflict's resolution, not a
+change a verb could make for the operator, and `--keep` is the verb where the
+choice is between the two sides' values.

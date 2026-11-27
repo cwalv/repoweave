@@ -234,7 +234,9 @@ fn doctor_fix_commits_only_the_rewrite_and_leaves_the_other_edits_in_place() {
     rwv(&weave)
         .args(["doctor", "--fix"])
         .assert()
-        .stdout(predicates::str::contains("rewrote the member-entry keys"));
+        .stdout(predicates::str::contains(
+            "rewrote what an earlier release wrote",
+        ));
 
     assert_eq!(
         commits(&weave),
@@ -463,9 +465,9 @@ fn a_landing_into_a_target_whose_tip_names_the_old_keys_refuses_naming_doctor_fi
 
     let mut doctor = common::rwv();
     doctor.current_dir(&ww.root).args(["doctor", "--fix"]);
-    doctor
-        .assert()
-        .stdout(predicates::str::contains("rewrote the member-entry keys"));
+    doctor.assert().stdout(predicates::str::contains(
+        "rewrote what an earlier release wrote",
+    ));
     assert!(
         Manifest::from_path(&ww.project.join("rwv.toml")).is_ok(),
         "the workweave was repaired"
@@ -550,7 +552,7 @@ fn one_doctor_fix_migrates_the_keys_and_the_lock_merge_driver_together() {
     let out = rwv(&weave).args(["doctor", "--fix"]).output().unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
-        stdout.contains("rewrote the member-entry keys")
+        stdout.contains("rewrote what an earlier release wrote")
             && stdout.contains("lock merge driver's attribute line"),
         "{}",
         common::cli::describe(&out)
@@ -561,4 +563,31 @@ fn one_doctor_fix_migrates_the_keys_and_the_lock_merge_driver_together() {
         "{}",
         common::cli::describe(&again)
     );
+}
+
+/// A `[lock]` table an earlier release read is refused naming `rwv doctor
+/// --fix`, and that repair removes it, committing only that, so the manifest
+/// loads.
+#[test]
+fn a_retired_lock_table_is_removed_by_the_repair_its_refusal_names() {
+    let tmp = common::tempdir().unwrap();
+    let with_lock = format!("{NEW_MANIFEST}\n[lock]\nforgo-tag-names = true\n");
+    let weave = weave_committing(tmp.path(), &with_lock);
+    let before = commits(&weave);
+
+    let out = rwv(&weave).args(["lock"]).output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{stderr}");
+    assert!(stderr.contains("`rwv doctor --fix` removes it"), "{stderr}");
+
+    rwv(&weave)
+        .args(["doctor", "--fix"])
+        .assert()
+        .stdout(predicates::str::contains(
+            "rewrote what an earlier release wrote",
+        ));
+    assert_eq!(commits(&weave), before + 1);
+    let committed = project_git(&weave, &["show", "HEAD:rwv.toml"]);
+    assert!(!committed.contains("[lock]"), "{committed}");
+    Manifest::from_path(&weave.project.join("rwv.toml")).expect("the repaired file loads");
 }

@@ -4064,7 +4064,7 @@ pub(crate) fn fix_pre_schema_manifest(
             })?;
         vcs.commit(
             project_dir,
-            "chore: rename rwv.toml member keys to branch and recurse-submodules (rwv doctor --fix)",
+            "chore: rewrite what an earlier release wrote in rwv.toml (rwv doctor --fix)",
         )
         .with_context(|| format!("failed to commit in {}", project_dir.display()))?;
     }
@@ -10800,7 +10800,9 @@ fn repair_pre_schema_manifests(
         let Ok(text) = std::fs::read_to_string(&manifest_path) else {
             continue;
         };
-        if crate::manifest::pre_schema_keys(&text).is_empty() {
+        if crate::manifest::pre_schema_keys(&text).is_empty()
+            && !crate::manifest::holds_retired_lock_table(&text)
+        {
             continue;
         }
         if let Ok(PreSchemaFix::Rewritten { committed }) =
@@ -10817,7 +10819,7 @@ fn announce_pre_schema_rewrite(project: &ProjectName, committed: bool) {
     } else {
         "; its commit holds none, so there is nothing to commit"
     };
-    outln!("[fixed] core: {project}: rewrote the member-entry keys in rwv.toml{note}");
+    outln!("[fixed] core: {project}: rewrote what an earlier release wrote in rwv.toml{note}");
 }
 
 /// `--fix` arms that repair the workspace rather than a collected finding.
