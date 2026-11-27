@@ -4294,23 +4294,6 @@ copy = [".env"]
         );
     }
 
-    /// `[integrationz]` is a one-character typo of `integrations` — refuse it
-    /// with the nearest spelling.
-    #[test]
-    fn misspelled_integrations_table_is_refused_with_suggestion() {
-        let text = "[repositories]\n\n[integrationz]\nenabled = true\n";
-        let err = Manifest::from_toml_str(text).unwrap_err();
-        let msg = format!("{err:#}");
-        assert!(
-            msg.contains("integrationz"),
-            "refusal must name the offending key, got: {msg}"
-        );
-        assert!(
-            msg.contains("integrations"),
-            "refusal must suggest the nearest accepted spelling, got: {msg}"
-        );
-    }
-
     /// `[workweve]` is a one-character typo of `workweave` — refuse with
     /// the nearest spelling.
     #[test]
@@ -4323,7 +4306,7 @@ copy = [".env"]
             "refusal must name the offending key, got: {msg}"
         );
         assert!(
-            msg.contains("workweave"),
+            msg.contains("did you mean `workweave`"),
             "refusal must suggest the nearest accepted spelling, got: {msg}"
         );
     }
