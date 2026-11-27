@@ -164,6 +164,29 @@ command = ["sh", "scripts/install.sh"]
 
 A name is lowercase letters and digits in words joined by `-`, starting with a letter. `rwv entry-point set <name> -- <command>...` writes an entry and `rwv entry-point remove <name>` removes it, each committing `rwv.toml`.
 
+### `retired` block
+
+Written by [`rwv retire`](./cli.md), never by hand: present once the project
+has been reduced to a pointer, beside an empty `[repositories]` table and
+every integration off. Every verb that acts on the project refuses while it
+stands (`project-retired`).
+
+```toml
+[retired]
+members = ["github/acme/lib"]
+
+[[retired.to]]
+project = "successor"
+
+[[retired.to]]
+url = "https://example.com/acme/next"
+```
+
+| Field | Description |
+|---|---|
+| `to` | Each successor, spelled `project = "<name>"` for a project of this weave or `url = "<url>"` for a location elsewhere. Empty where the retire named none. |
+| `members` | The members the project had, whose clones the retire removes; a retire run again removes what is left of them. |
+
 ## `rwv.lock` — pinned revisions
 
 Written by `rwv lock`, `rwv member add`, `rwv member pin` and `rwv update --remote`. Same repository table as `rwv.toml` but JSON, with `type`, `url` and a `version` that holds each repo's commit id — never a tag or branch name, even when a tag points at HEAD. A name can be moved or deleted after the lock is written; a commit id cannot.

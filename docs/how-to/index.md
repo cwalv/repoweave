@@ -8,6 +8,7 @@ Task-shaped recipes. Each page leads with the command; the conceptual model is i
 - [Switch projects](./switch-projects.md) — `rwv activate` and when to use a workweave instead
 - [Bootstrap a machine around a project](./bootstrap-a-machine.md) — `rwv clone <url> <dir>`, and a project's entry points with `rwv run`
 - [Move a weave](./move-a-weave.md) — `mv` the weave, then `rwv doctor --fix`
+- [Retire a project](./retire-a-project.md) — `rwv retire` reduces a project to a pointer naming where its work went
 - [Add a repo](./add-a-repo.md) — URL clones, brownfield adoption, `--new`, and `rwv member remove`
 - [Migrate from submodules](./migrate-from-submodules.md) — replacing `.gitmodules` or `git-repo` `default.xml` with a repoweave project
 - [Run a command across repos](./run-a-command-across-repos.md) — `rwv each`, in parallel, by role or path

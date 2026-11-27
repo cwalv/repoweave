@@ -1568,6 +1568,40 @@ that can clear it.
 the directory came from the workweave's name, another name chooses another
 directory too.
 
+### `project-retired`
+
+**Condition.** A verb names a project `rwv retire` reduced to a pointer.
+
+**Why.** A retired project carries no members and presents nothing; its
+work continues at the successors its `[retired]` table names.
+
+**Exits.** Work in a successor the refusal names. To bring the project back,
+revert its `retire <project>` commit in `projects/<project>/`.
+
+### `project-has-workweaves`
+
+**Condition.** `rwv retire` names a project with a workweave still recorded.
+
+**Why.** A retired project has no workweaves: work standing in one would be
+left with no project to land into.
+
+**Exits.** Land each workweave, or delete it with the `rwv workweave delete`
+the refusal prints, then run the retire again.
+
+### `ignored-files-held`
+
+**Condition.** `rwv retire` finds files the VCS ignores in the project
+directory, where its history does not carry them, or in a member clone it
+would remove.
+
+**Why.** A tracker's local database or a build's output is in no history
+and on no remote: in the project directory it would outlive the project
+unrecorded, and in a clone it would go with the clone.
+
+**Exits.** Export what you keep into the history, or move it, then run the
+retire again; or pass `--keep-ignored` to leave the project's on disk, or
+`--discard-ignored` to remove a clone's with it.
+
 ### `unremovable-entries`
 
 **Condition.** A workweave being removed, by `rwv workweave delete` or by

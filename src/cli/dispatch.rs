@@ -940,6 +940,7 @@ fn drives_repositories(command: Option<&Commands>) -> bool {
             | Commands::Resolve
             | Commands::Clone { .. }
             | Commands::Init { .. }
+            | Commands::Retire { .. }
             | Commands::Member { .. }
             | Commands::Integration { .. }
             | Commands::Branch { .. }
@@ -1239,6 +1240,36 @@ pub fn run() -> anyhow::Result<()> {
                 activate::ActivateOptions {
                     no_materialize,
                     ..Default::default()
+                },
+            )?;
+        }
+        Some(Commands::Retire {
+            project,
+            to_project,
+            to_url,
+            no_successor,
+            keep_ignored,
+            discard_ignored,
+            discard_unpublished,
+        }) => {
+            let named = !to_project.is_empty() || !to_url.is_empty();
+            let successors = (named || no_successor).then(|| {
+                to_project
+                    .into_iter()
+                    .map(crate::manifest::Successor::Project)
+                    .chain(to_url.into_iter().map(crate::manifest::Successor::Url))
+                    .collect()
+            });
+            crate::retire::run_retire(
+                origin_dir,
+                crate::retire::Retirement {
+                    project: ProjectName::new(project)?,
+                    successors,
+                    keep_ignored,
+                    discard_ignored,
+                    discard_unpublished: consent::DiscardUnpublishedConsent::from_flag(
+                        discard_unpublished,
+                    ),
                 },
             )?;
         }

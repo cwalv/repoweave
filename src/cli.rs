@@ -226,6 +226,34 @@ pub enum Commands {
         no_materialize: bool,
     },
 
+    /// Reduce a project to a pointer: one commit of its repo turns `rwv.toml` into a `[retired]` table and `README.md` into a note naming where the work went, every integration off, then each member clone no other project names is removed. Refused while a workweave of it stands, while it or a clone holds edits, files its VCS ignores, or commits no remote has. Run again, it finishes a retire a kill cut short
+    Retire {
+        /// The project to retire
+        project: String,
+        /// A project in this weave its work continues in (repeatable)
+        #[arg(
+            long = "to-project",
+            value_name = "NAME",
+            conflicts_with = "no_successor"
+        )]
+        to_project: Vec<String>,
+        /// A location elsewhere its work continues at (repeatable); `file://` for a local one
+        #[arg(long = "to-url", value_name = "URL", conflicts_with = "no_successor")]
+        to_url: Vec<String>,
+        /// The work continues nowhere
+        #[arg(long)]
+        no_successor: bool,
+        /// Retire although the project directory holds files its VCS ignores, leaving them on disk outside any history
+        #[arg(long)]
+        keep_ignored: bool,
+        /// Remove member clones with the files their VCS ignores
+        #[arg(long)]
+        discard_ignored: bool,
+        /// Remove member clones with what no remote is confirmed to hold; each such thing is listed before the clone goes
+        #[arg(long)]
+        discard_unpublished: bool,
+    },
+
     /// Create a new project
     Init {
         /// Project name

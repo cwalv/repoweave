@@ -616,6 +616,11 @@ fn verbs() -> Vec<Verb> {
             schema: None,
         },
         Verb {
+            name: "retire",
+            summary: "reduce a project to a pointer naming where its work went",
+            schema: None,
+        },
+        Verb {
             name: "each",
             summary: "run one command in each repo of the checkout (bundled plugin)",
             schema: Some(schema_each),

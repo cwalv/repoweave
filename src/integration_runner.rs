@@ -611,6 +611,7 @@ mod tests {
             integrations: integration_configs,
             workweave: None,
             run: BTreeMap::new(),
+            retired: None,
         }
     }
 

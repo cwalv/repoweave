@@ -2932,6 +2932,13 @@ pub(super) const POINTS: &[Row] = &[
         elsewhere: "only a landing run with --retire retires its workweave.",
     },
     Row {
+        point: "retire-committed",
+        cells: &[],
+        same_as: &[],
+        timing_dependent: false,
+        elsewhere: "reached only by `rwv retire`, which records no operation: running it again finishes it. tests/weave/retire_test.rs kills it there and runs it again.",
+    },
+    Row {
         point: "retiring",
         cells: &[("land_linear_retiring", Start)],
         same_as: &[],

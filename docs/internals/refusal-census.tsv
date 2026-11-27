@@ -304,6 +304,12 @@ src/refusal.rs	unrenderable-name	tests/docs/refusal_arrival_test.rs	2
 src/registry.rs	unresolvable-repo-source	tests/docs/doc_claims_clone_test.rs	1
 src/remap.rs	(untokened:environment-passthrough)	-	1
 src/remap.rs	replay-unrecorded	tests/scenario/scenario_harness_test/scenarios.rs	1
+src/retire.rs	ignored-files-held	-	2
+src/retire.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	4
+src/retire.rs	project-dir-missing	tests/weave/refusal_repair_test.rs	2
+src/retire.rs	project-has-workweaves	-	1
+src/retire.rs	project-retired	-	1
+src/retire.rs	wrong-checkout-kind	tests/doctor/provenance_test.rs	1
 src/set_history.rs	(untokened:owed)	-	1
 src/set_history.rs	history contradicted	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/set_history.rs	history unset	tests/scenario/scenario_harness_test/scenarios.rs	1

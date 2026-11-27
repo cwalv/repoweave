@@ -197,6 +197,7 @@ pub mod refusal;
 pub mod registry;
 pub(crate) mod remap;
 pub mod repin;
+pub mod retire;
 pub mod root_write;
 mod schema_url;
 pub mod selector;
