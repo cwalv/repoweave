@@ -158,6 +158,10 @@ fn git_ok(dir: &Path, args: &[&str]) {
 
 /// The land parked on a conflict in the member: `(primary, ww, ww's tip)`.
 fn parked(tmp: &Path) -> (Workspace, Workspace, String) {
+    parked_with(tmp, "linear")
+}
+
+fn parked_with(tmp: &Path, history: &str) -> (Workspace, Workspace, String) {
     let (primary, ww, _c1) = make_shared_workspaces(tmp);
     let c2 = make_commit(&primary.server_dir, "shared.txt", "primary\n", "primary");
     common::fixture_lock(&primary.project_dir, &[(SERVER_PATH, SERVER_URL, &c2)]);
@@ -168,7 +172,7 @@ fn parked(tmp: &Path) -> (Workspace, Workspace, String) {
     common::git_in(&ww.project_dir, &["add", "rwv.lock"]);
     common::git_in(&ww.project_dir, &["commit", "-m", "lock: ww"]);
     rwv()
-        .args(["land", "--history", "linear"])
+        .args(["land", "--history", history])
         .current_dir(&ww.root)
         .assert()
         .failure();
@@ -241,4 +245,76 @@ fn a_continue_after_another_tool_moved_the_checkout_refuses() {
 
     assert_refused_naming_the_move(&ww, &primary, &before);
     assert_eq!(common::git_in(&ww.server_dir, &["rev-parse", "HEAD"]), c_ww);
+}
+
+/// A merge stopped the same way: another tool drops it, detaches and commits.
+#[test]
+fn a_continue_after_another_tool_dropped_the_merge_and_committed_detached_refuses() {
+    let tmp = common::tempdir().unwrap();
+    let (primary, ww, c_ww) = parked_with(tmp.path(), "merge");
+    let before = common::git_in(&primary.server_dir, &["rev-parse", "main"]);
+    git_ok(&ww.server_dir, &["merge", "--abort"]);
+    git_ok(&ww.server_dir, &["checkout", "-q", "--detach"]);
+    std::fs::write(ww.server_dir.join("shared.txt"), "resolved\n").unwrap();
+    git_ok(
+        &ww.server_dir,
+        &["commit", "-qam", "resolved by another tool"],
+    );
+
+    assert_refused_naming_the_move(&ww, &primary, &before);
+    assert_eq!(common::git_in(&ww.server_dir, &["rev-parse", "HEAD"]), c_ww);
+}
+
+/// No replay starts from a detached checkout: land and sync refuse a member
+/// that is not on its branch before anything is replayed, so every replay a
+/// continue meets was journaled with the branch it moves.
+#[test]
+fn no_replay_starts_from_a_detached_member() {
+    for verb in [
+        &["land", "--history", "linear"][..],
+        &["sync", "--history", "linear"],
+    ] {
+        let tmp = common::tempdir().unwrap();
+        let (primary, ww, _c1) = make_shared_workspaces(tmp.path());
+        let c2 = make_commit(&primary.server_dir, "shared.txt", "primary\n", "primary");
+        common::fixture_lock(&primary.project_dir, &[(SERVER_PATH, SERVER_URL, &c2)]);
+        common::git_in(&primary.project_dir, &["add", "rwv.lock"]);
+        common::git_in(&primary.project_dir, &["commit", "-m", "lock: C2"]);
+        let c_ww = make_commit(&ww.server_dir, "other.txt", "ww\n", "ww");
+        common::fixture_lock(&ww.project_dir, &[(SERVER_PATH, SERVER_URL, &c_ww)]);
+        common::git_in(&ww.project_dir, &["add", "rwv.lock"]);
+        common::git_in(&ww.project_dir, &["commit", "-m", "lock: ww"]);
+        git_ok(&ww.server_dir, &["checkout", "-q", "--detach"]);
+        let bare = tmp.path().join("server.git");
+        common::git_in(
+            tmp.path(),
+            &[
+                "clone",
+                "-q",
+                "--bare",
+                &primary.server_dir.to_string_lossy(),
+                &bare.to_string_lossy(),
+            ],
+        );
+        common::git_in(
+            &primary.server_dir,
+            &[
+                "config",
+                &format!("url.{}.insteadOf", common::file_url(&bare)),
+                SERVER_URL,
+            ],
+        );
+
+        let out = rwv().args(verb).current_dir(&ww.root).output().unwrap();
+
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(!out.status.success(), "{verb:?}: {said}");
+        assert!(said.contains("alignment detached"), "{verb:?}: {said}");
+        assert!(!ww.root.join(".rwv-op").exists(), "{verb:?}: {said}");
+        assert_eq!(
+            common::git_in(&ww.server_dir, &["rev-parse", "HEAD"]),
+            c_ww,
+            "{verb:?}: nothing replayed"
+        );
+    }
 }

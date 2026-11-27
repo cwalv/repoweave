@@ -343,7 +343,7 @@ src/sync.rs	pin unmerged	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/sync.rs	pin unreachable	tests/doctor/benign_staleness_test.rs	3
 src/sync.rs	push-branch ahead	-	1
 src/sync.rs	remotes-unconfirmed	tests/scenario/scenario_harness_test/scenarios.rs	1
-src/sync.rs	resume-contradicts-record	tests/scenario/scenario_harness_test/scenarios.rs	4
+src/sync.rs	resume-contradicts-record	tests/scenario/scenario_harness_test/scenarios.rs	5
 src/sync.rs	savepoint-unfiled	tests/sync/sync_prune_direction_test.rs	1
 src/sync.rs	target moved mid-operation	tests/scenario/scenario_harness_test/scenarios.rs	2
 src/sync.rs	unreadable-op-lease	tests/scenario/scenario_harness_test/scenarios.rs	1
