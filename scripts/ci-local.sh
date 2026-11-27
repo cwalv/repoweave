@@ -136,7 +136,9 @@
 # is the kernel's (flock(1), or perl's flock where flock(1) is missing), held
 # by the watcher and the run it starts alike, so it goes once both have exited,
 # with no file to clean up. A daemon a stage starts, the compiler cache server
-# and wineserver, and the watcher's sleeps do not inherit it.
+# and wineserver, and the watcher's sleeps do not inherit it. It is descriptor
+# 200, clear of the low descriptors rwv and git hand their own children, which
+# every test the run starts inherits.
 #
 # Exits non-zero on the first failure. The windows and apple stages are the
 # exceptions: ci-checks.yml's windows-check job and its macOS run already own
@@ -227,11 +229,11 @@ if [ "${RWV_GATE_WATCHED:-}" != "$PPID" ]; then
     fi
     mkdir -p "$target_dir"
     run_lock="$target_dir/.rwv-gate-run"
-    exec 9>>"$run_lock"
+    exec 200>>"$run_lock"
     if command -v flock >/dev/null 2>&1; then
-        lock_held() { flock -n 9; }
+        lock_held() { flock -n 200; }
     elif command -v perl >/dev/null 2>&1; then
-        lock_held() { perl -MFcntl=:flock -e 'open(my $fd, ">&=", 9) or exit 2; flock($fd, LOCK_EX | LOCK_NB) or exit 1'; }
+        lock_held() { perl -MFcntl=:flock -e 'open(my $fd, ">&=", 200) or exit 2; flock($fd, LOCK_EX | LOCK_NB) or exit 1'; }
     else
         printf 'scripts/ci-local.sh: neither flock nor perl is on PATH, and one is needed to hold %s for the run\n' "$target_dir" >&2
         exit 1
@@ -262,7 +264,7 @@ if [ "${RWV_GATE_WATCHED:-}" != "$PPID" ]; then
         kill -TERM -- "-$gate_child" 2>/dev/null || true
         local waited=0
         while kill -0 -- "-$gate_child" 2>/dev/null && [ "$waited" -lt "$GATE_TERM_GRACE_SECS" ]; do
-            sleep 1 9>&-
+            sleep 1 200>&-
             waited=$((waited + 1))
         done
         kill -KILL -- "-$gate_child" 2>/dev/null || true
@@ -284,7 +286,7 @@ if [ "${RWV_GATE_WATCHED:-}" != "$PPID" ]; then
             rm -f "$stage_file"
             exit "$GATE_TIMEOUT_EXIT"
         fi
-        sleep 0.1 9>&-
+        sleep 0.1 200>&-
     done
     gate_status=0
     wait "$gate_child" || gate_status=$?
@@ -472,9 +474,9 @@ cross_check() {
 # otherwise.
 write_cache_wrapper() {
     cat >"$1" <<'WRAPPER'
-#!/bin/sh
+#!/usr/bin/env bash
 (
-    exec 9>&-
+    exec 200>&-
     cd / || exit 0
     export TMPDIR="$RWV_CACHE_TMPDIR" SCCACHE_IDLE_TIMEOUT=14400
     if command -v setsid >/dev/null 2>&1; then
@@ -651,7 +653,7 @@ fi
 
 if run_stage windows-wine; then
     header "test suite under Wine as x86_64-pc-windows-gnu binaries"
-    "$(dirname "$0")/windows-wine.sh" 9>&-
+    "$(dirname "$0")/windows-wine.sh" 200>&-
 fi
 
 if run_stage git-floor; then
