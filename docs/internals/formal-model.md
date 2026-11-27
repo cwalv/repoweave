@@ -377,9 +377,9 @@ Fifteen is the most a budget count holds; where an explorer reaches it,
 its reduced space has stopped growing with the budget, so the bound covers
 any number of those actions. The next step past each other bound leaves the
 cap: set-aside at edits 2, moves 1, kills 3 takes 27.9M states and 6.4 GB.
-Replay over 2 repos runs in the release set at kills 3, hand 2, moves 1
-(122.8M states, 5.4 GB, 17 minutes) and at kills 2, hand 2, moves 1 (28.7M
-states, 1.4 GB).
+Replay over 2 repos runs in the release set at kills 3, hand 1, moves 1
+(42.0M states, 2.2 GB) and at kills 2, hand 2, moves 1 (33.9M states, 1.4
+GB); at kills 3, hand 2, moves 1 it passes the 8 GB cap.
 
 ## What it does not model
 

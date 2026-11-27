@@ -710,7 +710,7 @@ const RELEASE: &[&str] = &[
     "bracket advance --edits 2 --moves 1 --kills 2 --concurrent --check-reduction",
     "integrate replay --repos 2 --kills 2 --hand 1 --moves 1 --max-states 30000000",
     "integrate replay --repos 2 --kills 2 --hand 2 --moves 1 --max-states 60000000",
-    "integrate replay --repos 2 --kills 3 --hand 2 --moves 1 --max-states 200000000",
+    "integrate replay --repos 2 --kills 3 --hand 1 --moves 1 --max-states 100000000",
     "integrate copy --repos 2 --kills 3 --hand 2 --moves 1 --max-states 30000000",
     "integrate merge --repos 2 --kills 3 --hand 2 --moves 1 --max-states 30000000",
     "integrate replay --kills 4 --hand 3 --moves 2 --max-states 30000000",
