@@ -396,7 +396,8 @@ fn a_birth_takes_the_branch_found_not_a_name() {
         use repoweave::vcs::{create_on, CheckoutFiles, RawRefName, Vcs};
         use std::path::Path;
         pub fn birth(vcs: &dyn Vcs, name: &RawRefName, dest: &Path) {
-            let _ = create_on(vcs, name, dest, CheckoutFiles::Written, None);
+            let views = repoweave::views::Views::new();
+            let _ = create_on(vcs, &views, name, dest, CheckoutFiles::Written, None);
         }
         "#,
     );

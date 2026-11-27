@@ -419,8 +419,14 @@ func Message() string {
     let manifest = repoweave::manifest::Manifest::from_path(&project_dir.join("rwv.toml"))
         .expect("failed to parse rwv.toml");
 
-    let lock = repoweave::lock::generate_lock(&manifest, root, None, true)
-        .expect("generate_lock should succeed");
+    let lock = repoweave::lock::generate_lock(
+        &repoweave::views::Views::new(),
+        &manifest,
+        root,
+        None,
+        true,
+    )
+    .expect("generate_lock should succeed");
 
     let protocol_entry = lock
         .get_entry(

@@ -6,7 +6,6 @@ use crate::op_state;
 use crate::parallel::OutputMode;
 use crate::path_spelling::WirePath;
 use crate::selector::RepoFilter;
-use crate::vcs::ReadStore;
 use crate::vcs::{vcs_for, CommitId, MidOperation, ResolvedRevisionId, Vcs};
 use crate::workspace::{project_dir, Checkout, Resolution, WorkspaceContext};
 use anyhow::Context;
@@ -266,8 +265,8 @@ pub struct EditCounts {
 }
 
 impl EditCounts {
-    fn of(vcs: &dyn Vcs, repo_abs: &Path) -> Self {
-        let Ok(view) = crate::vcs::read_view(vcs, repo_abs) else {
+    fn of(vcs: &dyn Vcs, views: &crate::views::Views, repo_abs: &Path) -> Self {
+        let Ok(view) = views.checkout(vcs, repo_abs) else {
             return Self::default();
         };
         let mut counts = Self::default();
@@ -313,6 +312,7 @@ impl EditCounts {
 /// this exact vocabulary rather than inventing a parallel enum.
 pub(crate) fn compute_relation(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     repo_abs: &Path,
     tip: &Option<ResolvedRevisionId>,
     lock_sha: &Option<ResolvedRevisionId>,
@@ -327,8 +327,8 @@ pub(crate) fn compute_relation(
         return LockRelation::Ok;
     }
 
-    let relation = vcs
-        .open_store(repo_abs)
+    let relation = views
+        .store_handle(vcs, repo_abs)
         .and_then(|store| store.history().relation(tip.id(), lock.id()));
     match relation {
         Ok(crate::vcs::Relation::Same | crate::vcs::Relation::Ahead(_)) => LockRelation::Ahead,
@@ -339,7 +339,7 @@ pub(crate) fn compute_relation(
 
 /// The name of the ref `repo_abs`'s checkout is on, for the `branch` column.
 ///
-/// Status asks [`crate::vcs::head_attachment`] only what a checkout is on: it never
+/// Status asks [`crate::views::Views::attachment`] only what a checkout is on: it never
 /// writes a ref, so it wants no witness.
 ///
 /// What each arm means:
@@ -355,9 +355,9 @@ pub(crate) fn compute_relation(
 ///   signal (`Missing` / `Unreachable`) that tells an operator which repair
 ///   verb to reach for. Distinguishing the two in the *output* would be a
 ///   schema change.
-fn checkout_branch(vcs: &dyn Vcs, repo_abs: &Path) -> Option<String> {
+fn checkout_branch(vcs: &dyn Vcs, views: &crate::views::Views, repo_abs: &Path) -> Option<String> {
     use crate::vcs::HeadAttachment;
-    match crate::vcs::head_attachment(vcs, repo_abs) {
+    match views.attachment(vcs, repo_abs) {
         Ok(HeadAttachment::Attached(a)) => Some(a.to_string()),
         Ok(HeadAttachment::Unborn(u)) => Some(u.name().as_str().to_owned()),
         Ok(HeadAttachment::Detached(_)) | Err(_) => None,
@@ -383,6 +383,7 @@ pub fn run_status(
     output: OutputMode,
     filter: &RepoFilter,
 ) -> anyhow::Result<()> {
+    let views = &crate::views::Views::new();
     // When a specific project is named (via .rwv-active or --project), verify
     // it exists on disk before proceeding. When no project is active, the
     // no-active-project path in project_names_for_ctx falls back to listing
@@ -412,7 +413,7 @@ pub fn run_status(
     let mut aligned: Vec<AlignedStatus> = Vec::new();
     let mut operator_branches: Vec<OperatorBranch> = Vec::new();
     let mut unsurfaced = false;
-    let accounting = Accounting::scan(ctx.primary_path())?;
+    let accounting = Accounting::scan(views, ctx.primary_path())?;
     let mut live_pins: Option<
         std::collections::BTreeMap<crate::manifest::RepoPath, Vec<crate::pins::LivePin>>,
     > = None;
@@ -443,13 +444,13 @@ pub fn run_status(
             .iter()
             .any(|issue| issue.safe_to_fix);
         }
-        match crate::branch::project_record(&pname, &project_dir) {
+        match crate::branch::project_record(views, &pname, &project_dir) {
             Ok(record) => records.extend(record),
             Err(e) => {
                 eprintln!("rwv status: could not read the branch records of project {pname}: {e:#}")
             }
         }
-        let aligner = match Aligner::open(&workspace_dir, &pname, accounting.clone()) {
+        let aligner = match Aligner::open(views, &workspace_dir, &pname, accounting.clone()) {
             Ok(aligner) => Some(aligner),
             Err(e) => {
                 eprintln!("rwv status: could not read the alignment of project {pname}: {e:#}");
@@ -461,18 +462,19 @@ pub fn run_status(
             if !output.is_json() {
                 let standing = crate::entry_report::standing(
                     crate::vcs::project_vcs().as_ref(),
+                    views,
                     &project_dir,
                     aligner,
                     &project.manifest,
                 );
                 entry_changes.push_str(&crate::entry_report::render(
-                    "status", ctx, aligner, &standing, true,
+                    views, "status", ctx, aligner, &standing, true,
                 ));
             }
-            if let Some(line) = project_line(&pname, &project_dir, aligner) {
+            if let Some(line) = project_line(views, &pname, &project_dir, aligner) {
                 judged.add(line);
             }
-            match aligner.record_change_line("status") {
+            match aligner.record_change_line(views, "status") {
                 Ok(line) => judged.extend(line),
                 Err(e) => eprintln!(
                     "rwv status: could not compare the branch record of project {pname}: {e:#}"
@@ -492,7 +494,7 @@ pub fn run_status(
         let (lock, lock_resolve_failures) = match project.lock {
             Some(raw) => {
                 let raw_clone = raw.clone();
-                let (resolved, failures) = raw.resolve_versions(&workspace_dir);
+                let (resolved, failures) = raw.resolve_versions(views, &workspace_dir);
                 (Some((raw_clone, resolved)), failures)
             }
             None => (None, Vec::new()),
@@ -544,11 +546,11 @@ pub fn run_status(
                 let raw_lock_sha = raw_lock_entry.map(|e| e.version.as_str().to_owned());
                 let lock_pinned_by_name = raw_lock_entry.is_some_and(|e| !e.version.is_commit_id());
 
-                let branch = checkout_branch(vcs.as_ref(), &repo_abs);
+                let branch = checkout_branch(vcs.as_ref(), views, &repo_abs);
 
-                let tip = crate::vcs::named_head(&*vcs, &repo_abs).ok();
+                let tip = views.named_head(&*vcs, &repo_abs).ok();
 
-                let mid_op = crate::vcs::mid_operation(&*vcs, &repo_abs);
+                let mid_op = views.mid_operation(&*vcs, &repo_abs);
 
                 judged.add(
                     crate::diagnosis::State::PinUnreachable
@@ -566,7 +568,8 @@ pub fn run_status(
 
                 let parent = recorded_parent.as_ref().map(|parent_path| {
                     let parent_repo_abs = parent_path.join(repo_path.as_path());
-                    let parent_tip = crate::vcs::named_head(&*vcs, &parent_repo_abs)
+                    let parent_tip = views
+                        .named_head(&*vcs, &parent_repo_abs)
                         .ok()
                         .map(|r| r.id().clone());
                     ParentInfo {
@@ -583,7 +586,7 @@ pub fn run_status(
                     lock_pinned_by_name,
                     relation: LockRelation::Unreachable,
                     mid_op,
-                    edits: EditCounts::of(vcs.as_ref(), &repo_abs),
+                    edits: EditCounts::of(vcs.as_ref(), views, &repo_abs),
                     role: entry.role,
                     url: entry.url.to_string(),
                     project: pname.clone(),
@@ -593,15 +596,15 @@ pub fn run_status(
                 continue;
             }
 
-            if let Some(line) = judge_push_branch(vcs.as_ref(), repo_path, &repo_abs, entry)
+            if let Some(line) = judge_push_branch(vcs.as_ref(), views, repo_path, &repo_abs, entry)
                 .filter(|line| line.state() != crate::diagnosis::State::PushBranchAhead)
             {
                 judged.add(line);
             }
-            let set_back = crate::vcs::carry_holds(&*vcs, &repo_abs);
-            let mid_operation = crate::vcs::mid_operation(&*vcs, &repo_abs).is_some();
+            let set_back = crate::vcs::carry_holds(&*vcs, views, &repo_abs);
+            let mid_operation = views.mid_operation(&*vcs, &repo_abs).is_some();
             let held = (!mid_operation && !set_back)
-                .then(|| crate::diagnosis::drift_held(vcs.as_ref(), repo_path, &repo_abs))
+                .then(|| crate::diagnosis::drift_held(vcs.as_ref(), views, repo_path, &repo_abs))
                 .flatten();
             let drift_holds = held.is_some();
             if let Some(held) = held {
@@ -609,6 +612,7 @@ pub fn run_status(
             } else if mid_operation {
                 judged.extend(crate::diagnosis::judge_edits(
                     vcs.as_ref(),
+                    views,
                     repo_path,
                     &repo_abs,
                     Vec::new(),
@@ -617,6 +621,7 @@ pub fn run_status(
             } else if set_back {
                 if let Some(line) = crate::diagnosis::judge_edits(
                     vcs.as_ref(),
+                    views,
                     repo_path,
                     &repo_abs,
                     Vec::new(),
@@ -631,28 +636,28 @@ pub fn run_status(
                     dir: &repo_abs,
                     vcs: vcs.as_ref(),
                 };
-                match aligner.status_lines(&member, aligned_lock.as_ref(), repo_path) {
+                match aligner.status_lines(views, &member, aligned_lock.as_ref(), repo_path) {
                     Ok(lines) => lines.into_iter().for_each(|line| judged.add(line)),
                     Err(e) => {
                         eprintln!("rwv status: {repo_path}: could not judge its alignment: {e:#}")
                     }
                 }
             }
-            match operator_branches_of(vcs.as_ref(), repo_path, &repo_abs, &accounting) {
+            match operator_branches_of(vcs.as_ref(), views, repo_path, &repo_abs, &accounting) {
                 Ok(found) => operator_branches.extend(found),
                 Err(e) => eprintln!("rwv status: {repo_path}: could not list its branches: {e:#}"),
             }
 
-            let branch = checkout_branch(vcs.as_ref(), &repo_abs);
+            let branch = checkout_branch(vcs.as_ref(), views, &repo_abs);
 
-            let tip = crate::vcs::named_head(&*vcs, &repo_abs).ok();
+            let tip = views.named_head(&*vcs, &repo_abs).ok();
 
             let lock_sha = lock
                 .as_ref()
                 .and_then(|(_, resolved)| resolved.get_entry(repo_path))
                 .map(|e| e.version.clone());
 
-            let relation = compute_relation(vcs.as_ref(), &repo_abs, &tip, &lock_sha);
+            let relation = compute_relation(vcs.as_ref(), views, &repo_abs, &tip, &lock_sha);
             if let Some(head) = tip
                 .as_ref()
                 .filter(|_| !set_back && !mid_operation && !drift_holds)
@@ -668,10 +673,11 @@ pub fn run_status(
                     ),
                     Some(pin) => {
                         let live = live_pins.get_or_insert_with(|| {
-                            crate::pins::live_pins(ctx.primary_path()).unwrap_or_default()
+                            crate::pins::live_pins(views, ctx.primary_path()).unwrap_or_default()
                         });
                         let held = live.get(repo_path).map(Vec::as_slice).unwrap_or_default();
-                        match crate::pins::standing(vcs.as_ref(), &repo_abs, head, pin, held) {
+                        match crate::pins::standing(vcs.as_ref(), views, &repo_abs, head, pin, held)
+                        {
                             Ok(standing) => {
                                 let feature_checked_out = records.iter().any(|record| {
                                     record.project == pname
@@ -692,13 +698,16 @@ pub fn run_status(
                                 }
                                 let reset = matches!(standing, crate::pins::Standing::Diverged)
                                     .then(|| {
-                                        crate::feature_sync::reset_offer(ctx, &pname, repo_path)
+                                        crate::feature_sync::reset_offer(
+                                            views, ctx, &pname, repo_path,
+                                        )
                                     })
                                     .flatten();
                                 crate::pins::judge(
                                     repo_path,
                                     &repo_abs,
                                     vcs.as_ref(),
+                                    views,
                                     &standing,
                                     (head, pin),
                                     reset.as_ref(),
@@ -716,14 +725,15 @@ pub fn run_status(
                 judged.extend(judging);
             }
 
-            let mid_op = crate::vcs::mid_operation(&*vcs, &repo_abs);
+            let mid_op = views.mid_operation(&*vcs, &repo_abs);
 
             // Per-repo parent tip: resolve THIS repo's HEAD in the parent's
             // checkout of the same repo path. Read from the recorded parent
             // path, not a reconstructed branch name.
             let parent = recorded_parent.as_ref().map(|parent_path| {
                 let parent_repo_abs = parent_path.join(repo_path.as_path());
-                let parent_tip = crate::vcs::named_head(&*vcs, &parent_repo_abs)
+                let parent_tip = views
+                    .named_head(&*vcs, &parent_repo_abs)
                     .ok()
                     .map(|r| r.id().clone());
                 ParentInfo {
@@ -743,7 +753,7 @@ pub fn run_status(
                     .is_some_and(|e| !e.version.is_commit_id()),
                 relation,
                 mid_op,
-                edits: EditCounts::of(vcs.as_ref(), &repo_abs),
+                edits: EditCounts::of(vcs.as_ref(), views, &repo_abs),
                 role: entry.role,
                 url: entry.url.to_string(),
                 project: pname.clone(),
@@ -764,6 +774,7 @@ pub fn run_status(
     }
     for line in crate::check::interrupted_checkout_judgings(
         crate::vcs::project_vcs().as_ref(),
+        views,
         ctx.primary_path(),
         &stores,
     ) {
@@ -784,6 +795,7 @@ pub fn run_status(
         .filter_map(|dir| {
             let hold = crate::check::read_hold(
                 crate::vcs::project_vcs().as_ref(),
+                views,
                 ctx.primary_path(),
                 dir,
             )?;
@@ -824,7 +836,7 @@ pub fn run_status(
     }
     let backups = match ctx.active_project() {
         Some(active) if !unreadable_projects.iter().any(|u| &u.project == active) => {
-            crate::backup::held_by_project(ctx)?
+            crate::backup::held_by_project(views, ctx)?
         }
         _ => Vec::new(),
     };
@@ -959,6 +971,7 @@ fn aligned_status(project: &ProjectName, aligner: &Aligner) -> AlignedStatus {
 /// The line for the project repo against the branch its workspace last
 /// aligned for.
 fn project_line(
+    views: &crate::views::Views,
     project: &ProjectName,
     project_dir: &Path,
     aligner: &Aligner,
@@ -973,13 +986,14 @@ fn project_line(
         ProjectStanding::Unaligned => {
             State::AlignmentProjectUnaligned.of(crate::workspace::project_rel_path(project))
         }
-        ProjectStanding::Detached => aligner.project_detached().ok()?,
+        ProjectStanding::Detached => aligner.project_detached(views).ok()?,
     };
     let aligned = aligner.state_aligned_text();
     let judging = judging.project_repo().checkout(project_dir);
     let aligned_branch_is_there = aligner.standing != ProjectStanding::Detached
         || matches!(
-            vcs.store_view(project_dir)
+            views
+                .store(&*vcs, project_dir)
                 .map(|view| view.resolved_tip(&crate::vcs::RawRefName::new(&aligned))),
             Ok(Some(_))
         );
@@ -997,36 +1011,37 @@ fn project_line(
 /// accounts for.
 fn operator_branches_of(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     repo_path: &crate::manifest::RepoPath,
     repo_abs: &Path,
     accounting: &Accounting,
 ) -> anyhow::Result<Vec<OperatorBranch>> {
     let mut found = Vec::new();
-    for name in vcs
-        .store_view(repo_abs)
+    for name in views
+        .store(vcs, repo_abs)
         .map(|view| view.branches.keys().cloned().collect::<Vec<_>>())?
     {
         let text = name.as_str();
         if accounting.is_recorded(text) || accounting.declares(repo_path, text) {
             continue;
         }
-        if !vcs
-            .store_view(repo_abs)
+        if !views
+            .store(vcs, repo_abs)
             .map(|view| view.holders(&name))?
             .is_empty()
         {
             continue;
         }
-        let unpushed = crate::vcs::unpushed_on(&vcs.open_store(repo_abs)?, &name)?;
+        let unpushed = views.unpushed_on(vcs, repo_abs, &name)?;
         if unpushed.is_empty() {
             continue;
         }
-        let gone_upstream = match vcs
-            .store_view(repo_abs)
+        let gone_upstream = match views
+            .store(vcs, repo_abs)
             .map(|view| view.takes_in_from(&name).cloned())?
         {
-            Some(upstream) => !vcs
-                .store_view(repo_abs)
+            Some(upstream) => !views
+                .store(vcs, repo_abs)
                 .map(|view| view.copies_of(&upstream.branch))?
                 .iter()
                 .any(|copy| copy.remote == upstream.remote),
@@ -1047,18 +1062,21 @@ fn operator_branches_of(
 /// when that is worth a line: judged read-only, on refs as last fetched.
 fn judge_push_branch(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     repo_path: &crate::manifest::RepoPath,
     repo_abs: &Path,
     entry: &crate::manifest::RepoEntry,
 ) -> Option<crate::diagnosis::Judged> {
     use crate::vcs::HeadAttachment;
-    let Ok(HeadAttachment::Attached(attached)) = crate::vcs::head_attachment(vcs, repo_abs) else {
+    let Ok(HeadAttachment::Attached(attached)) = views.attachment(vcs, repo_abs) else {
         return None;
     };
     let url_remote = crate::url_remote::present(vcs, repo_abs, &entry.url).ok()?;
-    let (standing, _) = crate::push_branch::standing(vcs, &attached, url_remote.as_ref()).ok()?;
+    let (standing, _) =
+        crate::push_branch::standing(vcs, views, &attached, url_remote.as_ref()).ok()?;
     crate::push_branch::judge(
         vcs,
+        views,
         &crate::push_branch::Subject {
             repo: repo_path,
             checkout: repo_abs,

@@ -2,7 +2,7 @@
 
 use super::{
     AttachedRef, CommitId, ConflictOp, DetachedHead, HeadAttachment, MidOperation, RawRefName,
-    RecordKey, ResolvedRevisionId, UnbornRef, Vcs, VcsError,
+    RecordKey, ResolvedRevisionId, UnbornRef, VcsError,
 };
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -298,7 +298,7 @@ impl CheckoutView {
     /// The witness of what the checkout at `dir` stands on. Built only from a
     /// view this module's readers took, so a witness stays the proof of an
     /// observation.
-    pub(super) fn attachment(&self, dir: &Path) -> HeadAttachment {
+    pub(crate) fn attachment(&self, dir: &Path) -> HeadAttachment {
         let repo = dir.to_path_buf();
         match &self.on {
             On::Branch { name, tip: Some(_) } => HeadAttachment::Attached(AttachedRef {
@@ -330,44 +330,6 @@ impl StoppedKind {
             StoppedKind::Carry | StoppedKind::Other => return None,
         })
     }
-}
-
-/// A fresh view of the checkout at `dir`: opened and read now.
-pub fn read_view(vcs: &dyn Vcs, dir: &Path) -> Result<CheckoutView, VcsError> {
-    vcs.open(dir)?.view()
-}
-
-/// The commit the checkout at `dir` stands on, read now.
-pub fn head_commit(vcs: &dyn Vcs, dir: &Path) -> Result<ResolvedRevisionId, VcsError> {
-    read_view(vcs, dir)?.head(dir)
-}
-
-/// [`head_commit`], carrying the name display text shows for it where its
-/// store has one. For printing only: a name can move, the id cannot.
-pub fn named_head(vcs: &dyn Vcs, dir: &Path) -> Result<ResolvedRevisionId, VcsError> {
-    let checkout = vcs.open(dir)?;
-    let head = checkout.view()?.head(dir)?;
-    let name = checkout
-        .store()
-        .display_names(std::slice::from_ref(head.id()))?
-        .remove(head.id());
-    Ok(ResolvedRevisionId::from_canonical(head.id().clone(), name))
-}
-
-/// What the checkout at `dir` stands on, read now, as a witness.
-pub fn head_attachment(vcs: &dyn Vcs, dir: &Path) -> Result<HeadAttachment, VcsError> {
-    Ok(read_view(vcs, dir)?.attachment(dir))
-}
-
-/// The operation the checkout at `dir` is stopped in, read now; `None` too
-/// where no checkout reads there.
-pub fn mid_operation(vcs: &dyn Vcs, dir: &Path) -> Option<MidOperation> {
-    read_view(vcs, dir).ok()?.stopped?.kind.mid_operation()
-}
-
-/// [`mid_operation`] where it has a conflict-resume path.
-pub fn mid_op(vcs: &dyn Vcs, dir: &Path) -> Option<ConflictOp> {
-    mid_operation(vcs, dir).and_then(MidOperation::conflict)
 }
 
 #[cfg(test)]

@@ -8,7 +8,6 @@ use crate::op_state::{Carrying, Keyed, OpVerb, Rebasing, RefMove};
 use crate::records::BranchName;
 use crate::refusal::RefusalKind;
 use crate::take_in::Composed;
-use crate::vcs::ReadStore;
 use crate::vcs::{
     vcs_for, BackupMark, BackupSource, CommitId, ConflictOp, DerivedContentPolicy, LocalRefName,
     RawRefName, ResolvedRevisionId, Vcs, VcsError,
@@ -122,6 +121,7 @@ pub(crate) struct Stack {
 /// and moved it to is read at the tip it was carried from, so a rerun judges
 /// the stack as the carry first did.
 pub(crate) fn walk(
+    views: &crate::views::Views,
     repos: &Repos<'_>,
     w: &BranchName,
     moved: &[(RepoKey, CommitId)],
@@ -135,7 +135,12 @@ pub(crate) fn walk(
                 .iter()
                 .filter(|c| &c.carrying.repo == repo && c.carrying.branch == dependent.as_str())
             {
-                if &c.tip == now || vcs.open_store(&dir)?.history().is_ancestor(&c.tip, now)? {
+                if &c.tip == now
+                    || views
+                        .store_handle(vcs.as_ref(), &dir)?
+                        .history()
+                        .is_ancestor(&c.tip, now)?
+                {
                     return Ok(c.carrying.from.clone());
                 }
             }
@@ -147,7 +152,7 @@ pub(crate) fn walk(
     }
     let project_dir = repos.dir(&RepoKey::Project);
     let project_vcs = repos.vcs(&RepoKey::Project)?;
-    let view = crate::records::Store::open(project_vcs.as_ref(), &project_dir)?.view()?;
+    let view = crate::records::Store::open(project_vcs.as_ref(), views, &project_dir)?.view()?;
     let mut seen: BTreeSet<String> = BTreeSet::from([w.as_str().to_owned()]);
     let mut queue: VecDeque<(BranchName, Vec<(RepoKey, CommitId)>)> =
         VecDeque::from([(w.clone(), moved.to_vec())]);
@@ -157,15 +162,15 @@ pub(crate) fn walk(
                 continue;
             }
             let name = RawRefName::new(dependent.as_str());
-            let held = project_vcs
-                .store_view(&project_dir)
+            let held = views
+                .store(project_vcs.as_ref(), &project_dir)
                 .map(|view| view.resolved_tip(&name))?;
             if held.is_none() {
-                let copies = project_vcs
-                    .store_view(&project_dir)
+                let copies = views
+                    .store(project_vcs.as_ref(), &project_dir)
                     .map(|view| view.copies_of(&name))?;
-                let parents = project_vcs
-                    .store_view(&project_dir)
+                let parents = views
+                    .store(project_vcs.as_ref(), &project_dir)
                     .map(|view| view.copies_of(&RawRefName::new(parent.as_str())))?;
                 let shared: Vec<String> = copies
                     .iter()
@@ -175,7 +180,7 @@ pub(crate) fn walk(
                 if shared.is_empty() {
                     continue;
                 }
-                if holds_remote_copies(repos, &parent, &parent_moved, &name, &shared)? {
+                if holds_remote_copies(views, repos, &parent, &parent_moved, &name, &shared)? {
                     stack.landed.push(Landed {
                         dependent,
                         parent: parent.clone(),
@@ -196,12 +201,23 @@ pub(crate) fn walk(
             for (repo, old) in &parent_moved {
                 let dir = repos.dir(repo);
                 let vcs = repos.vcs(repo)?;
-                let Some(now) = vcs.store_view(&dir).map(|view| view.resolved_tip(&name))? else {
+                let Some(now) = views
+                    .store(vcs.as_ref(), &dir)
+                    .map(|view| view.resolved_tip(&name))?
+                else {
                     continue;
                 };
                 let tip = before_carry(repo, &dependent, now.id())?;
-                checked_out.extend(vcs.store_view(&dir).map(|view| view.holders(&name))?);
-                if !vcs.open_store(&dir)?.history().is_ancestor(old, &tip)? {
+                checked_out.extend(
+                    views
+                        .store(vcs.as_ref(), &dir)
+                        .map(|view| view.holders(&name))?,
+                );
+                if !views
+                    .store_handle(vcs.as_ref(), &dir)?
+                    .history()
+                    .is_ancestor(old, &tip)?
+                {
                     lacking.push(repos.label(repo));
                 }
                 tips.push((repo.clone(), tip));
@@ -210,8 +226,8 @@ pub(crate) fn walk(
             if !tips.is_empty() && !project_moved {
                 if let Some(tip) = held.as_ref() {
                     checked_out.extend(
-                        project_vcs
-                            .store_view(&project_dir)
+                        views
+                            .store(project_vcs.as_ref(), &project_dir)
                             .map(|view| view.holders(&name))?,
                     );
                     tips.push((
@@ -250,6 +266,7 @@ pub(crate) fn walk(
 /// Whether `parent`'s tips before the rewrite hold every copy of `dependent`
 /// on `remotes`, in each repo `parent_moved` names and in the project repo.
 fn holds_remote_copies(
+    views: &crate::views::Views,
     repos: &Repos<'_>,
     parent: &BranchName,
     parent_moved: &[(RepoKey, CommitId)],
@@ -260,8 +277,8 @@ fn holds_remote_copies(
     if !tips.iter().any(|(repo, _)| repo == &RepoKey::Project) {
         let dir = repos.dir(&RepoKey::Project);
         let vcs = repos.vcs(&RepoKey::Project)?;
-        match vcs
-            .store_view(&dir)
+        match views
+            .store(vcs.as_ref(), &dir)
             .map(|view| view.resolved_tip(&RawRefName::new(parent.as_str())))?
         {
             Some(tip) => tips.push((RepoKey::Project, tip.id().clone())),
@@ -271,10 +288,13 @@ fn holds_remote_copies(
     for (repo, old) in &tips {
         let dir = repos.dir(repo);
         let vcs = repos.vcs(repo)?;
-        for copy in vcs.store_view(&dir).map(|view| view.copies_of(dependent))? {
+        for copy in views
+            .store(vcs.as_ref(), &dir)
+            .map(|view| view.copies_of(dependent))?
+        {
             if remotes.iter().any(|r| r == copy.remote.name())
-                && !vcs
-                    .open_store(&dir)?
+                && !views
+                    .store_handle(vcs.as_ref(), &dir)?
                     .history()
                     .is_ancestor(copy.tip.id(), old)?
             {
@@ -317,6 +337,7 @@ fn workweave_of(checkout: &Path, project: &ProjectName) -> Option<String> {
 /// only the abort that puts the operation back; the abort is offered only
 /// where an operation stands.
 pub(crate) fn judge(
+    views: &crate::views::Views,
     stack: &Stack,
     repos: &Repos<'_>,
     t: &str,
@@ -379,12 +400,13 @@ pub(crate) fn judge(
         };
         report.add(judging.judge(vcs.as_ref()));
     }
-    judge_protection(stack, repos, t, verb, report)
+    judge_protection(views, stack, repos, t, verb, report)
 }
 
 /// One `declared` protection state per member branch a carry would rewrite
 /// that a live weave branch declares.
 fn judge_protection(
+    views: &crate::views::Views,
     stack: &Stack,
     repos: &Repos<'_>,
     t: &str,
@@ -404,7 +426,7 @@ fn judge_protection(
     if members.is_empty() {
         return Ok(());
     }
-    let accounting = crate::alignment::Accounting::scan(repos.primary)?;
+    let accounting = crate::alignment::Accounting::scan(views, repos.primary)?;
     for (path, dependent) in members {
         let declarers = accounting.declarers(path, dependent.as_str());
         if declarers.is_empty() {
@@ -430,15 +452,20 @@ fn judge_protection(
 /// Refuse where a carry would write over something a checkout holds that no
 /// commit records: a path a carried dependent's tip adds, or a directory
 /// above one, standing untracked, ignored or not, where HEAD tracks nothing.
-fn refuse_in_the_way(stack: &Stack, repos: &Repos<'_>, verb: OpVerb) -> anyhow::Result<()> {
+fn refuse_in_the_way(
+    views: &crate::views::Views,
+    stack: &Stack,
+    repos: &Repos<'_>,
+    verb: OpVerb,
+) -> anyhow::Result<()> {
     let mut in_the_way = Vec::new();
     for carry in &stack.carried {
         for (repo, tip) in &carry.tips {
             let dir = repos.dir(repo);
             let vcs = repos.vcs(repo)?;
-            let head = crate::vcs::head_commit(&*vcs, &dir)?;
-            for changed in vcs
-                .open_store(&dir)?
+            let head = views.head(vcs.as_ref(), &dir)?;
+            for changed in views
+                .store_handle(vcs.as_ref(), &dir)?
                 .history()
                 .changed_paths(head.id(), tip)?
             {
@@ -535,12 +562,13 @@ pub(crate) struct Carrier<'a> {
 /// however many merge bases they have; none where the two share no history.
 fn replay_base(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     tip: &CommitId,
     from: &CommitId,
 ) -> anyhow::Result<Option<CommitId>> {
-    Ok((!vcs
-        .open_store(dir)?
+    Ok((!views
+        .store_handle(vcs, dir)?
         .history()
         .merge_bases(tip, from)?
         .is_empty())
@@ -561,11 +589,18 @@ fn take_in(workspace: &Path) -> anyhow::Result<crate::op_state::TakeInRecord> {
 }
 
 impl Carrier<'_> {
-    fn stopped(&self, repo: &RepoKey, dependent: &str, dir: &Path, vcs: &dyn Vcs) -> anyhow::Error {
+    fn stopped(
+        &self,
+        repo: &RepoKey,
+        dependent: &str,
+        dir: &Path,
+        vcs: &dyn Vcs,
+        views: &crate::views::Views,
+    ) -> anyhow::Error {
         let resume = crate::op_state::resume_command(self.verb);
         let entries: String = match repo {
             RepoKey::Project => {
-                crate::manifest_conflict::enter_stop(vcs, dir, self.workspace, &resume)
+                crate::manifest_conflict::enter_stop(vcs, views, dir, self.workspace, &resume)
                     .into_iter()
                     .map(|line| format!("{line}\n"))
                     .collect()
@@ -586,7 +621,8 @@ impl Carrier<'_> {
                 crate::manifest_conflict::resolution_hint(
                     vcs,
                     ConflictOp::Rebase,
-                    &crate::vcs::read_view(vcs, dir)
+                    &views
+                        .checkout(vcs, dir)
                         .map(|view| view.unresolved_paths())
                         .unwrap_or_default(),
                     &[entries.clone()]
@@ -626,7 +662,7 @@ impl Carrier<'_> {
     /// back on `w`'s branch. A checkout is replayed in by one carry at a
     /// time, the last of its repo journaled. Run before anything reads the
     /// checkouts.
-    pub(crate) fn finish_stopped(&self) -> anyhow::Result<()> {
+    pub(crate) fn finish_stopped(&self, views: &crate::views::Views) -> anyhow::Result<()> {
         let Some(owner) = crate::op_state::read_owner(self.workspace)? else {
             return Ok(());
         };
@@ -649,35 +685,41 @@ impl Carrier<'_> {
             };
             let dir = self.repos.dir(repo);
             let vcs = self.repos.vcs(repo)?;
-            if crate::take_in::stopped_under(&crate::vcs::read_view(&*vcs, &dir)?, key) {
-                self.replay(carrying, key.clone())?;
+            if crate::take_in::stopped_under(&*views.checkout(vcs.as_ref(), &dir)?, key) {
+                self.replay(views, carrying, key.clone())?;
             }
             if matches!(
-                crate::vcs::head_attachment(&*vcs, &dir)?,
+                views.attachment(vcs.as_ref(), &dir)?,
                 crate::vcs::HeadAttachment::Attached(_)
             ) {
                 continue;
             }
-            let head = crate::vcs::head_commit(&*vcs, &dir)?.id().clone();
-            if vcs
-                .open_store(&dir)?
+            let head = views.head(vcs.as_ref(), &dir)?.id().clone();
+            if views
+                .store_handle(vcs.as_ref(), &dir)?
                 .history()
                 .is_ancestor(&carrying.onto, &head)?
             {
-                self.composed(carrying, key, head, &owner.keyed_rebases())?;
+                self.composed(views, carrying, key, head, &owner.keyed_rebases())?;
             }
-            self.back_on(carrying)?;
+            self.back_on(views, carrying)?;
         }
         Ok(())
     }
 
     /// Replay `carrying`'s commits in its checkout, detached at their tip, as
     /// the step keyed `step`, or drive on the replay that step stopped.
-    fn replay(&self, carrying: &Carrying, step: crate::vcs::RecordKey) -> anyhow::Result<()> {
+    fn replay(
+        &self,
+        views: &crate::views::Views,
+        carrying: &Carrying,
+        step: crate::vcs::RecordKey,
+    ) -> anyhow::Result<()> {
         let dir = self.repos.dir(&carrying.repo);
         let vcs = self.repos.vcs(&carrying.repo)?;
         let taken = crate::take_in::integrate(
             vcs.as_ref(),
+            views,
             &dir,
             crate::vcs::Integration::Replay {
                 onto: carrying.onto.clone(),
@@ -690,22 +732,23 @@ impl Carrier<'_> {
         match taken {
             crate::take_in::Taken::Done(_) | crate::take_in::Taken::Composed(_) => Ok(()),
             crate::take_in::Taken::Stopped(_) => {
-                Err(self.stopped(&carrying.repo, &carrying.branch, &dir, vcs.as_ref()))
+                Err(self.stopped(&carrying.repo, &carrying.branch, &dir, vcs.as_ref(), views))
             }
         }
     }
 
-    fn back_on(&self, carrying: &Carrying) -> anyhow::Result<()> {
+    fn back_on(&self, views: &crate::views::Views, carrying: &Carrying) -> anyhow::Result<()> {
         let dir = self.repos.dir(&carrying.repo);
         let vcs = self.repos.vcs(&carrying.repo)?;
         let branch = carrying.checkout_on.clone();
-        if let crate::vcs::HeadAttachment::Attached(on) = crate::vcs::head_attachment(&*vcs, &dir)?
-        {
+        if let crate::vcs::HeadAttachment::Attached(on) = views.attachment(vcs.as_ref(), &dir)? {
             if on.to_string() == branch {
                 return Ok(());
             }
         }
-        vcs.attach_head_to(&dir, &LocalRefName::of_branch(&RawRefName::new(branch)))?;
+        let attached = vcs.attach_head_to(&dir, &LocalRefName::of_branch(&RawRefName::new(branch)));
+        views.moved_unseen(&dir);
+        attached?;
         Ok(())
     }
 
@@ -714,6 +757,7 @@ impl Carrier<'_> {
     /// carries made, its record composed with the re-map.
     fn composed(
         &self,
+        views: &crate::views::Views,
         carrying: &Carrying,
         key: &crate::vcs::RecordKey,
         head: CommitId,
@@ -721,14 +765,17 @@ impl Carrier<'_> {
     ) -> anyhow::Result<CommitId> {
         let dir = self.repos.dir(&carrying.repo);
         let vcs = self.repos.vcs(&carrying.repo)?;
-        if let Some(done) = crate::take_in::integrated(vcs.as_ref(), &dir, key)?
+        if let Some(done) = crate::take_in::integrated(vcs.as_ref(), views, &dir, key)?
             .filter(|done| done.tip != head && !done.rewrites.written.contains(&head))
         {
-            vcs.set_detached_head(&dir, &rev(&done.tip))?;
+            let detached = vcs.set_detached_head(&dir, &rev(&done.tip));
+            views.moved_unseen(&dir);
+            detached?;
             return Ok(done.tip);
         }
         let replayed = crate::remap::recorded(
             vcs.as_ref(),
+            views,
             &dir,
             &self.repos.label(&carrying.repo),
             key,
@@ -743,33 +790,39 @@ impl Carrier<'_> {
         }
         let remap = crate::remap::remap_project(
             vcs.as_ref(),
+            views,
             &dir,
             &replayed,
             &carrying.onto,
-            &self.member_replays(rebases)?,
+            &self.member_replays(views, rebases)?,
             None,
         )?;
         let Some((rewritten, became)) = remap.rewritten else {
             crate::test_pause::point("carry-journaled");
             return Ok(head);
         };
-        vcs.open_store(&dir)?
-            .compose_rewrites(key, &became, &rewritten)?;
+        views.store_write(vcs.as_ref(), &dir, |store, _| {
+            Ok(((), store.compose_rewrites(key, &became, &rewritten)?))
+        })?;
         crate::test_pause::point("carry-recorded");
-        vcs.set_detached_head(&dir, &rev(&rewritten))?;
+        let detached = vcs.set_detached_head(&dir, &rev(&rewritten));
+        views.moved_unseen(&dir);
+        detached?;
         crate::test_pause::point("carry-journaled");
         Ok(rewritten)
     }
 
     fn member_replays(
         &self,
+        views: &crate::views::Views,
         rebases: &[Keyed<Rebasing>],
     ) -> anyhow::Result<BTreeMap<crate::manifest::RepoPath, Vec<crate::remap::MemberReplay>>> {
         let carries = match crate::op_state::read_owner(self.workspace)? {
-            Some(owner) => crate::take_in::composed_carries(&owner, self.repos.root),
+            Some(owner) => crate::take_in::composed_carries(views, &owner, self.repos.root),
             None => Vec::new(),
         };
         crate::remap::member_replays(
+            views,
             self.repos.root,
             self.repos.manifest,
             rebases,
@@ -780,13 +833,18 @@ impl Carrier<'_> {
 
     /// The pins the project carry `composed` re-mapped, read back from its
     /// record; none for a member's carry.
-    fn remapped(&self, composed: &Composed) -> anyhow::Result<Vec<crate::remap::Remapped>> {
+    fn remapped(
+        &self,
+        views: &crate::views::Views,
+        composed: &Composed,
+    ) -> anyhow::Result<Vec<crate::remap::Remapped>> {
         if composed.carrying.repo != RepoKey::Project {
             return Ok(Vec::new());
         }
         let dir = self.repos.dir(&RepoKey::Project);
         let vcs = self.repos.vcs(&RepoKey::Project)?;
-        let Some(done) = crate::take_in::integrated(vcs.as_ref(), &dir, &composed.record)? else {
+        let Some(done) = crate::take_in::integrated(vcs.as_ref(), views, &dir, &composed.record)?
+        else {
             return Ok(Vec::new());
         };
         let rebases = crate::op_state::read_owner(self.workspace)?
@@ -794,15 +852,16 @@ impl Carrier<'_> {
             .unwrap_or_default();
         Ok(crate::remap::remapped(
             vcs.as_ref(),
+            views,
             &dir,
             &done.rewrites.map,
-            &self.member_replays(&rebases)?,
+            &self.member_replays(views, &rebases)?,
         ))
     }
 
-    fn composed_carries(&self) -> anyhow::Result<Vec<Composed>> {
+    fn composed_carries(&self, views: &crate::views::Views) -> anyhow::Result<Vec<Composed>> {
         Ok(match crate::op_state::read_owner(self.workspace)? {
-            Some(owner) => crate::take_in::composed_carries(&owner, self.repos.root),
+            Some(owner) => crate::take_in::composed_carries(views, &owner, self.repos.root),
             None => Vec::new(),
         })
     }
@@ -812,7 +871,11 @@ impl Carrier<'_> {
     /// project carry, composed over the member tips it pinned, one to compose
     /// again, unless that carry already moved its branch: its record is
     /// released.
-    fn journal(&self, carrying: Carrying) -> anyhow::Result<crate::vcs::RecordKey> {
+    fn journal(
+        &self,
+        views: &crate::views::Views,
+        carrying: Carrying,
+    ) -> anyhow::Result<crate::vcs::RecordKey> {
         let Some(owner) = crate::op_state::read_owner(self.workspace)? else {
             return crate::op_state::journal_carrying(self.workspace, carrying);
         };
@@ -830,7 +893,7 @@ impl Carrier<'_> {
             .collect();
         if carrying.repo != RepoKey::Project {
             releasing.extend(
-                crate::take_in::composed_carries(&owner, self.repos.root)
+                crate::take_in::composed_carries(views, &owner, self.repos.root)
                     .into_iter()
                     .filter(|c| {
                         c.carrying.repo == RepoKey::Project
@@ -847,7 +910,7 @@ impl Carrier<'_> {
         }
         for (repo, key) in releasing {
             let dir = self.repos.dir(&repo);
-            self.repos.vcs(&repo)?.open_store(&dir)?.release(&key)?;
+            views.release(self.repos.vcs(&repo)?.as_ref(), &dir, &key)?;
         }
         crate::op_state::journal_carrying(self.workspace, carrying)
     }
@@ -859,8 +922,8 @@ impl Carrier<'_> {
     /// before any of their branches moves. A dependent this op already moved
     /// stays where it moved it. The claims are held until the op ends or is
     /// aborted.
-    pub(crate) fn carry(&self) -> anyhow::Result<Carries> {
-        self.finish_stopped()?;
+    pub(crate) fn carry(&self, views: &crate::views::Views) -> anyhow::Result<Carries> {
+        self.finish_stopped(views)?;
         let record = take_in(self.workspace)?;
         let rebases = crate::op_state::read_owner(self.workspace)?
             .map(|owner| owner.keyed_rebases())
@@ -870,8 +933,8 @@ impl Carrier<'_> {
         for rebase in record.rebases() {
             let dir = self.repos.dir(&rebase.repo);
             let vcs = self.repos.vcs(&rebase.repo)?;
-            let Some(now) = vcs
-                .store_view(&dir)
+            let Some(now) = views
+                .store(vcs.as_ref(), &dir)
                 .map(|view| view.resolved_tip(&RawRefName::new(rebase.branch.clone())))?
             else {
                 continue;
@@ -882,7 +945,13 @@ impl Carrier<'_> {
                 (rebase.from.clone(), now.id().clone()),
             );
         }
-        let stack = walk(&self.repos, self.w, &moved, &self.composed_carries()?)?;
+        let stack = walk(
+            views,
+            &self.repos,
+            self.w,
+            &moved,
+            &self.composed_carries(views)?,
+        )?;
         let mut report = Report::default();
         let verb = match self.verb {
             OpVerb::Land => "land",
@@ -893,6 +962,7 @@ impl Carrier<'_> {
             .map(|carrying| carrying.branch.as_str())
             .collect();
         judge(
+            views,
             &stack,
             &self.repos,
             self.t,
@@ -901,12 +971,13 @@ impl Carrier<'_> {
             &mut report,
         )?;
         report.into_result()?;
-        refuse_in_the_way(&stack, &self.repos, self.verb)?;
+        refuse_in_the_way(views, &stack, &self.repos, self.verb)?;
         let project_dir = self.repos.dir(&RepoKey::Project);
         let project_vcs = self.repos.vcs(&RepoKey::Project)?;
         for carry in &stack.carried {
             crate::landing_claim::LandingClaim::take(
                 project_vcs.as_ref(),
+                views,
                 &project_dir,
                 self.repos.project,
                 carry.dependent.as_str(),
@@ -914,13 +985,14 @@ impl Carrier<'_> {
                 self.workspace,
             )?;
         }
+        views.waited();
         let mut held = Vec::new();
         for carry in &stack.carried {
             let mut tips = carry.tips.clone();
             tips.sort_by_key(|(repo, _)| *repo == RepoKey::Project);
             let mut differs = None;
             for (repo, from) in &tips {
-                let composed = self.composed_carries()?;
+                let composed = self.composed_carries(views)?;
                 let moved = composed.iter().find_map(|c| {
                     (&c.carrying.repo == repo
                         && c.carrying.branch == carry.dependent.as_str()
@@ -943,7 +1015,7 @@ impl Carrier<'_> {
                         let (old, _) = &new_tips[&(carry.parent.as_str().to_owned(), repo.clone())];
                         (old.clone(), new)
                     })
-                    .or(self.in_place(repo, &carry.parent, from)?)
+                    .or(self.in_place(views, repo, &carry.parent, from)?)
                 else {
                     continue;
                 };
@@ -969,21 +1041,24 @@ impl Carrier<'_> {
                         let crate::vcs::RecordKey::Op { n, .. } = &sibling.record else {
                             unreachable!("a carry's step is keyed by its op")
                         };
-                        self.journal(Carrying {
-                            branch: carry.dependent.as_str().to_owned(),
-                            reuses: Some(*n),
-                            ..sibling.carrying.clone()
-                        })?;
+                        self.journal(
+                            views,
+                            Carrying {
+                                branch: carry.dependent.as_str().to_owned(),
+                                reuses: Some(*n),
+                                ..sibling.carrying.clone()
+                            },
+                        )?;
                         sibling.tip.clone()
                     }
                     _ => {
-                        let tip = self.compose(repo, carry, from, &base, &onto, &rebases)?;
+                        let tip = self.compose(views, repo, carry, from, &base, &onto, &rebases)?;
                         crate::test_pause::point("carry-composed");
                         tip
                     }
                 };
                 if *repo == RepoKey::Project {
-                    differs = self.replayed_tip_differs((&base, from, &onto), &tip)?;
+                    differs = self.replayed_tip_differs(views, (&base, from, &onto), &tip)?;
                 }
                 new_tips.insert(
                     (carry.dependent.as_str().to_owned(), repo.clone()),
@@ -991,12 +1066,12 @@ impl Carrier<'_> {
                 );
             }
             if let Some(entry) = differs {
-                held.push(self.hold(carry, &entry)?);
+                held.push(self.hold(views, carry, &entry)?);
                 new_tips.retain(|(dependent, _), _| dependent != carry.dependent.as_str());
             }
         }
         Ok(Carries {
-            carried: self.move_carried(verb, &stack.carried)?,
+            carried: self.move_carried(views, verb, &stack.carried)?,
             landed: stack.landed,
             held,
         })
@@ -1007,20 +1082,21 @@ impl Carrier<'_> {
     /// merge of the values; `None` where it does not.
     fn replayed_tip_differs(
         &self,
+        views: &crate::views::Views,
         (base, from, onto): (&CommitId, &CommitId, &CommitId),
         tip: &CommitId,
     ) -> anyhow::Result<Option<String>> {
         let dir = self.repos.dir(&RepoKey::Project);
         let vcs = self.repos.vcs(&RepoKey::Project)?;
         let sides = if base == onto {
-            match crate::manifest_conflict::sides_to_check(vcs.as_ref(), &dir, from, onto)? {
+            match crate::manifest_conflict::sides_to_check(vcs.as_ref(), views, &dir, from, onto)? {
                 Some(sides) => sides,
                 None => return Ok(None),
             }
         } else {
-            crate::manifest_conflict::sides_at(vcs.as_ref(), &dir, Some(base), from, onto)
+            crate::manifest_conflict::sides_at(vcs.as_ref(), views, &dir, Some(base), from, onto)
         };
-        let Ok(Some(text)) = vcs.open_store(&dir).and_then(|store| {
+        let Ok(Some(text)) = views.store_handle(vcs.as_ref(), &dir).and_then(|store| {
             store
                 .history()
                 .text(tip, crate::manifest::Manifest::FILE_NAME)
@@ -1033,24 +1109,33 @@ impl Carrier<'_> {
 
     /// Leave `carry`'s dependent where it is: none of its branches moves.
     /// The line says why and how to carry it by hand.
-    fn hold(&self, carry: &Carry, entry: &str) -> anyhow::Result<String> {
+    fn hold(
+        &self,
+        views: &crate::views::Views,
+        carry: &Carry,
+        entry: &str,
+    ) -> anyhow::Result<String> {
         for held in self
-            .composed_carries()?
+            .composed_carries(views)?
             .into_iter()
             .filter(|c| c.carrying.branch == carry.dependent.as_str())
         {
             if held.carrying.reuses.is_some() {
-                self.journal(Carrying {
-                    reuses: None,
-                    ..held.carrying
-                })?;
+                self.journal(
+                    views,
+                    Carrying {
+                        reuses: None,
+                        ..held.carrying
+                    },
+                )?;
                 continue;
             }
             let dir = self.repos.dir(&held.carrying.repo);
-            self.repos
-                .vcs(&held.carrying.repo)?
-                .open_store(&dir)?
-                .release(&held.step)?;
+            views.release(
+                self.repos.vcs(&held.carrying.repo)?.as_ref(),
+                &dir,
+                &held.step,
+            )?;
         }
         let dependent = carry.dependent.as_str();
         let name = dependent
@@ -1073,6 +1158,7 @@ impl Carrier<'_> {
     /// members' rewrites made.
     fn in_place(
         &self,
+        views: &crate::views::Views,
         repo: &RepoKey,
         parent: &BranchName,
         from: &CommitId,
@@ -1082,17 +1168,20 @@ impl Carrier<'_> {
         }
         let dir = self.repos.dir(repo);
         let vcs = self.repos.vcs(repo)?;
-        let Some(tip) = vcs
-            .store_view(&dir)
+        let Some(tip) = views
+            .store(vcs.as_ref(), &dir)
             .map(|view| view.resolved_tip(&RawRefName::new(parent.as_str())))?
         else {
             return Ok(None);
         };
-        Ok(replay_base(vcs.as_ref(), &dir, tip.id(), from)?.map(|base| (base, tip.id().clone())))
+        Ok(replay_base(vcs.as_ref(), views, &dir, tip.id(), from)?
+            .map(|base| (base, tip.id().clone())))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn compose(
         &self,
+        views: &crate::views::Views,
         repo: &RepoKey,
         carry: &Carry,
         from: &CommitId,
@@ -1102,8 +1191,7 @@ impl Carrier<'_> {
     ) -> anyhow::Result<CommitId> {
         let dir = self.repos.dir(repo);
         let vcs = self.repos.vcs(repo)?;
-        let crate::vcs::HeadAttachment::Attached(on) = crate::vcs::head_attachment(&*vcs, &dir)?
-        else {
+        let crate::vcs::HeadAttachment::Attached(on) = views.attachment(vcs.as_ref(), &dir)? else {
             return Err(crate::untokened!(
                 EnvironmentPassthrough,
                 "{}: is on no branch, so no dependent is carried in it",
@@ -1119,23 +1207,25 @@ impl Carrier<'_> {
             onto: onto.clone(),
             reuses: None,
         };
-        let step = self.journal(carrying.clone())?;
+        let step = self.journal(views, carrying.clone())?;
         crate::op_state::journal_attach(self.workspace, &dir, None)?;
         vcs.set_detached_head(&dir, &rev(from))?;
-        if let Err(e) = self.replay(&carrying, step.clone()) {
-            if crate::vcs::read_view(&*vcs, &dir)?.stopped.is_none() {
-                self.back_on(&carrying)?;
+        views.moved_unseen(&dir);
+        if let Err(e) = self.replay(views, &carrying, step.clone()) {
+            if views.checkout(vcs.as_ref(), &dir)?.stopped.is_none() {
+                self.back_on(views, &carrying)?;
             }
             return Err(e);
         }
-        let head = crate::vcs::head_commit(&*vcs, &dir)?.id().clone();
-        let tip = self.composed(&carrying, &step, head, rebases)?;
-        self.back_on(&carrying)?;
+        let head = views.head(vcs.as_ref(), &dir)?.id().clone();
+        let tip = self.composed(views, &carrying, &step, head, rebases)?;
+        self.back_on(views, &carrying)?;
         Ok(tip)
     }
 
     fn moved_before(
         &self,
+        views: &crate::views::Views,
         record: &crate::op_state::TakeInRecord,
         composed: &Composed,
     ) -> anyhow::Result<Option<Carried>> {
@@ -1150,7 +1240,7 @@ impl Carrier<'_> {
             return Ok(None);
         };
         let kept = format!("{}/rebased-{}", carrying.branch, carrying.from.short());
-        let Some(journaled) = crate::backup::made_by(&owner, self.repos.root)
+        let Some(journaled) = crate::backup::made_by(views, &owner, self.repos.root)
             .into_iter()
             .find(|b| b.repo == carrying.repo && b.name.starts_with(&kept))
         else {
@@ -1164,33 +1254,36 @@ impl Carrier<'_> {
             now: composed.tip.clone(),
             backup: journaled.name.clone(),
             outlives_op: journaled.outlives_op,
-            remapped: self.remapped(composed)?,
+            remapped: self.remapped(views, composed)?,
         }))
     }
 
     /// Each dependent's branch this op's carries already moved and that
     /// stands where they moved it or was built on since, as reported.
-    pub(crate) fn already_carried(&self) -> anyhow::Result<Vec<Carried>> {
+    pub(crate) fn already_carried(
+        &self,
+        views: &crate::views::Views,
+    ) -> anyhow::Result<Vec<Carried>> {
         let record = take_in(self.workspace)?;
         let mut carried = Vec::new();
-        for composed in self.composed_carries()? {
+        for composed in self.composed_carries(views)? {
             let dir = self.repos.dir(&composed.carrying.repo);
             let vcs = self.repos.vcs(&composed.carrying.repo)?;
             let branch = RawRefName::new(composed.carrying.branch.clone());
-            let Some(now) = vcs
-                .store_view(&dir)
+            let Some(now) = views
+                .store(vcs.as_ref(), &dir)
                 .map(|view| view.resolved_tip(&branch))?
                 .map(|n| n.id().clone())
             else {
                 continue;
             };
             if now == composed.tip
-                || vcs
-                    .open_store(&dir)?
+                || views
+                    .store_handle(vcs.as_ref(), &dir)?
                     .history()
                     .is_ancestor(&composed.tip, &now)?
             {
-                carried.extend(self.moved_before(&record, &composed)?);
+                carried.extend(self.moved_before(views, &record, &composed)?);
             }
         }
         Ok(carried)
@@ -1200,31 +1293,43 @@ impl Carrier<'_> {
     /// backup kept and the move journaled first; one already there, or built
     /// on since, is left. Where any other moved since the carry read it,
     /// nothing moves.
-    fn move_carried(&self, verb: &'static str, carries: &[Carry]) -> anyhow::Result<Vec<Carried>> {
+    fn move_carried(
+        &self,
+        views: &crate::views::Views,
+        verb: &'static str,
+        carries: &[Carry],
+    ) -> anyhow::Result<Vec<Carried>> {
         crate::test_pause::point("carry-move");
+        views.waited();
         let record = take_in(self.workspace)?;
         let mut moving = Vec::new();
         let mut carried = Vec::new();
         let mut raced = Vec::new();
         let mut opened = Stack::default();
-        let composed = self.composed_carries()?;
+        let composed = self.composed_carries(views)?;
         for c in &composed {
             let (carrying, to) = (&c.carrying, &c.tip);
             let dir = self.repos.dir(&carrying.repo);
             let vcs = self.repos.vcs(&carrying.repo)?;
             let branch = RawRefName::new(carrying.branch.clone());
-            let now = vcs
-                .store_view(&dir)
+            let now = views
+                .store(vcs.as_ref(), &dir)
                 .map(|view| view.resolved_tip(&branch))?
                 .map(|n| n.id().clone());
             match &now {
                 Some(now)
-                    if now == to || vcs.open_store(&dir)?.history().is_ancestor(to, now)? =>
+                    if now == to
+                        || views
+                            .store_handle(vcs.as_ref(), &dir)?
+                            .history()
+                            .is_ancestor(to, now)? =>
                 {
-                    carried.extend(self.moved_before(&record, c)?);
+                    carried.extend(self.moved_before(views, &record, c)?);
                 }
                 Some(now) if now == &carrying.from => {
-                    let checkouts = vcs.store_view(&dir).map(|view| view.holders(&branch))?;
+                    let checkouts = views
+                        .store(vcs.as_ref(), &dir)
+                        .map(|view| view.holders(&branch))?;
                     let carry = carries
                         .iter()
                         .find(|c| c.dependent.as_str() == carrying.branch);
@@ -1263,6 +1368,7 @@ impl Carrier<'_> {
             let claimed: Vec<&str> = record.carries().map(|c| c.branch.as_str()).collect();
             let mut report = Report::default();
             judge(
+                views,
                 &opened,
                 &self.repos,
                 self.t,
@@ -1290,18 +1396,15 @@ impl Carrier<'_> {
             let dir = self.repos.dir(&carrying.repo);
             let vcs = self.repos.vcs(&carrying.repo)?;
             let branch = RawRefName::new(carrying.branch.clone());
-            let kept = vcs
-                .open_store(&dir)
-                .and_then(|store| {
-                    store.keep(
-                        &BackupSource::Branch(branch.clone()),
-                        rev(&carrying.from).id(),
-                        Some(BackupMark::Rebased),
-                    )
-                })
-                .map(|(kept, _)| kept)?;
+            let kept = views.store_write(vcs.as_ref(), &dir, |store, _| {
+                store.keep(
+                    &BackupSource::Branch(branch.clone()),
+                    rev(&carrying.from).id(),
+                    Some(BackupMark::Rebased),
+                )
+            })?;
             let backup = kept.backup().name.as_str().to_owned();
-            let store = vcs.open_store(&dir)?;
+            let store = views.store_handle(vcs.as_ref(), &dir)?;
             let history = store.history();
             let dropped_a_commit = history
                 .commits(&crate::vcs::Range::beyond(to, &carrying.onto))?
@@ -1310,10 +1413,12 @@ impl Carrier<'_> {
                     .commits(&crate::vcs::Range::beyond(&carrying.from, &carrying.base))?
                     .len();
             let outlives_op =
-                dropped_a_commit || crate::backup::published(vcs.as_ref(), &dir, &branch);
-            crate::op_state::move_ref(
+                dropped_a_commit || crate::backup::published(vcs.as_ref(), views, &dir, &branch);
+            let moved_ref = crate::op_state::move_ref(
                 self.workspace,
-                &vcs.open_store(&dir)?,
+                vcs.as_ref(),
+                views,
+                &dir,
                 RefMove {
                     repo: carrying.repo.clone(),
                     branch: carrying.branch.clone(),
@@ -1321,7 +1426,9 @@ impl Carrier<'_> {
                 },
                 &carrying.from,
                 crate::vcs::MoveWarrant::Kept(kept),
-            )?;
+            );
+            views.moved_unseen(&dir);
+            moved_ref?;
             carried.push(Carried {
                 repo: carrying.repo.clone(),
                 label: self.repos.label(&carrying.repo),
@@ -1330,7 +1437,7 @@ impl Carrier<'_> {
                 now: to.clone(),
                 backup,
                 outlives_op,
-                remapped: self.remapped(c)?,
+                remapped: self.remapped(views, c)?,
             });
         }
         crate::test_pause::point("carry-moved");
@@ -1388,11 +1495,20 @@ mod tests {
         history(dir.path());
         let (tip, from) = (id(dir.path(), "left"), id(dir.path(), "crossed"));
         let vcs = crate::vcs::project_vcs();
-        let store = vcs.open_store(dir.path()).unwrap();
+        let store = crate::views::Views::new()
+            .store_handle(vcs.as_ref(), dir.path())
+            .unwrap();
         assert_eq!(store.history().merge_bases(&tip, &from).unwrap().len(), 2);
 
         assert_eq!(
-            replay_base(vcs.as_ref(), dir.path(), &tip, &from).unwrap(),
+            replay_base(
+                vcs.as_ref(),
+                &crate::views::Views::new(),
+                dir.path(),
+                &tip,
+                &from
+            )
+            .unwrap(),
             Some(tip)
         );
     }
@@ -1411,6 +1527,7 @@ mod tests {
         assert_eq!(
             replay_base(
                 vcs.as_ref(),
+                &crate::views::Views::new(),
                 dir.path(),
                 &id(dir.path(), "left"),
                 &id(dir.path(), "alone")

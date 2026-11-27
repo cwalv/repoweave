@@ -201,24 +201,26 @@ pub fn summaries(commits: Vec<CommitInfo>) -> Vec<CommitSummary> {
         .collect()
 }
 
-/// [`StoreView::stray`], read from `store` as it stands.
+/// [`StoreView::stray`] of `view`, its commits read from `store`.
 pub fn stray_commits(
     store: &Store,
+    view: &StoreView,
     tip: &CommitId,
     leaving: Option<&RawRefName>,
     onto: Option<&CommitId>,
 ) -> Result<Vec<CommitSummary>, VcsError> {
-    let range = store.view()?.stray(tip, leaving, onto);
+    let range = view.stray(tip, leaving, onto);
     Ok(summaries(store.history().commits(&range)?))
 }
 
-/// [`StoreView::reached_by_no_branch`], read from `store` as it stands.
+/// [`StoreView::reached_by_no_branch`] of `view`, its commits read from `store`.
 pub fn reached_by_no_branch(
     store: &Store,
+    view: &StoreView,
     tip: &CommitId,
     remote_tracking: RemoteTracking,
 ) -> Result<Vec<CommitSummary>, VcsError> {
-    let range = store.view()?.reached_by_no_branch(tip, remote_tracking);
+    let range = view.reached_by_no_branch(tip, remote_tracking);
     Ok(summaries(store.history().commits(&range)?))
 }
 
@@ -237,8 +239,11 @@ pub fn reached_by_remote(
 
 /// The commits of `branch` no remote's copy of a branch and no superseded
 /// tip reaches, newest first; none where `branch` does not exist.
-pub fn unpushed_on(store: &Store, branch: &RawRefName) -> Result<Vec<CommitSummary>, VcsError> {
-    let view = store.view()?;
+pub fn unpushed_on(
+    store: &Store,
+    view: &StoreView,
+    branch: &RawRefName,
+) -> Result<Vec<CommitSummary>, VcsError> {
     let Some(tip) = view.tip(branch) else {
         return Ok(Vec::new());
     };
@@ -250,8 +255,7 @@ pub fn unpushed_on(store: &Store, branch: &RawRefName) -> Result<Vec<CommitSumma
 /// and each checkout on no branch. A ref naming an object that is no commit
 /// counts whatever the remotes hold. Empty when every commit the store holds
 /// is on a remote.
-pub fn held_by_no_remote(store: &Store) -> Result<Vec<HeldAlone>, VcsError> {
-    let view = store.view()?;
+pub fn held_by_no_remote(store: &Store, view: &StoreView) -> Result<Vec<HeldAlone>, VcsError> {
     let fetched = view.remotes.iter().filter(|r| !r.urls.is_empty());
     let counted: Vec<CommitId> = fetched
         .clone()
@@ -323,9 +327,13 @@ fn unreached(
 /// no ref of `other` reaches: history `other` lacks outright, or holds only
 /// where nothing names it. Empty when `other` reaches all of `store`'s named
 /// history. Sorted as shown.
-pub fn refs_unreachable_from(store: &Store, other: &Store) -> Result<Vec<HeldAlone>, VcsError> {
-    let mine = store.view()?.every_ref();
-    let theirs = other.view()?.every_ref();
+pub fn refs_unreachable_from(
+    view: &StoreView,
+    other: &Store,
+    other_view: &StoreView,
+) -> Result<Vec<HeldAlone>, VcsError> {
+    let mine = view.every_ref();
+    let theirs = other_view.every_ref();
     let their_objects: HashSet<&String> = theirs
         .iter()
         .filter_map(|(_, named)| match named {
@@ -501,11 +509,13 @@ mod tests {
         let tmp = crate::tempdir().unwrap();
         let dir = clone(tmp.path());
         let store = store(&dir);
-        assert!(held_by_no_remote(&store).unwrap().is_empty());
+        assert!(held_by_no_remote(&store, &store.view().unwrap())
+            .unwrap()
+            .is_empty());
 
         git(&dir, &["switch", "-q", "--detach"]);
         let alone = commit(&dir, "alone");
-        let held = held_by_no_remote(&store).unwrap();
+        let held = held_by_no_remote(&store, &store.view().unwrap()).unwrap();
         assert_eq!(
             held,
             [HeldAlone {
@@ -520,7 +530,7 @@ mod tests {
 
         git(&dir, &["branch", "kept"]);
         assert_eq!(
-            held_by_no_remote(&store).unwrap(),
+            held_by_no_remote(&store, &store.view().unwrap()).unwrap(),
             [HeldAlone {
                 kind: HeldKind::Branch,
                 name: "kept".to_owned(),
@@ -534,19 +544,27 @@ mod tests {
         let tmp = crate::tempdir().unwrap();
         let dir = clone(tmp.path());
         let origin = tmp.path().join("origin");
-        assert!(refs_unreachable_from(&store(&dir), &store(&origin))
-            .unwrap()
-            .iter()
-            .all(|held| held.kind == HeldKind::RemoteCopy));
+        assert!(refs_unreachable_from(
+            &store(&dir).view().unwrap(),
+            &store(&origin),
+            &store(&origin).view().unwrap(),
+        )
+        .unwrap()
+        .iter()
+        .all(|held| held.kind == HeldKind::RemoteCopy));
 
         git(&dir, &["switch", "-q", "-c", "own"]);
         commit(&dir, "own");
         git(&dir, &["tag", "v1"]);
-        let named: Vec<String> = refs_unreachable_from(&store(&dir), &store(&origin))
-            .unwrap()
-            .iter()
-            .map(ToString::to_string)
-            .collect();
+        let named: Vec<String> = refs_unreachable_from(
+            &store(&dir).view().unwrap(),
+            &store(&origin),
+            &store(&origin).view().unwrap(),
+        )
+        .unwrap()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
         assert_eq!(named, ["branch own", "tag v1"]);
     }
 }

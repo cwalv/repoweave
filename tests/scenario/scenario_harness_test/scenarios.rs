@@ -12354,13 +12354,47 @@ pub fn abort_at_retire_leases_the_in_place_workspace_again() -> Scenario {
 }
 
 /// `shared-checkout-detached` held just before it moves `docs` in place in
-/// the primary, where an edit then appears: the landing refuses it there and
-/// takes back its journal entry for the move it did not make. The operator
-/// there commits the edit, and `rwv abort` restores the rest, leaving the
-/// primary's `docs` and that commit as they stand.
+/// the primary, where an edit then appears on a path the move does not
+/// write: the move is no concern of the edit's, as `git merge --ff-only`
+/// would have it, so the landing lands and the edit stands as an edit.
+pub fn an_edit_the_in_place_move_does_not_write_is_left_standing() -> Scenario {
+    let mut steps = stable_holding_docs_detached();
+    steps.extend([
+        Step::rwv_paused(
+            &ww("hotfix"),
+            &["land", "--history", "linear"],
+            "advance-target",
+            "landing",
+        ),
+        Step::hand_edit(&a(), Repo::Docs, "README", "docs", "edited in the primary"),
+        Step::release("landing").expect(Exit::Succeeds),
+        Step::git(&a(), Repo::Docs, &["log", "--format=%s", "main"])
+            .claim(Claim::OutputContains("hotfix-docs")),
+        Step::git(&a(), Repo::Docs, &["diff", "--", "README"])
+            .claim(Claim::OutputContains("edited in the primary")),
+    ]);
+    scenario(
+        "an edit the in-place move does not write is left standing",
+        steps,
+    )
+}
+
+/// `shared-checkout-detached`, the hotfix also changing `docs`' README, held
+/// just before it moves `docs` in place in the primary, where an edit of
+/// README then appears: the move refuses it, the landing names the edit from
+/// what the move read, and takes back its journal entry for the move it did
+/// not make. The operator there commits the edit, and `rwv abort` restores
+/// the rest, leaving the primary's `docs` and that commit as they stand.
 pub fn abort_after_a_landing_stopped_at_its_in_place_move() -> Scenario {
     let mut steps = stable_holding_docs_detached();
     steps.extend([
+        Step::commit_file(
+            &ww("hotfix"),
+            Repo::Docs,
+            "hotfix-readme",
+            "README",
+            "docs from the hotfix\n",
+        ),
         Step::rwv_paused(
             &ww("hotfix"),
             &["land", "--history", "linear"],

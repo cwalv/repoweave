@@ -6,7 +6,6 @@
 //! that no remote-tracking branch reaches and no live lock reaches is
 //! unpinned: nothing but this checkout holds it.
 
-use crate::vcs::ReadStore;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -37,21 +36,24 @@ pub(crate) struct LivePin {
 /// the `rwv.lock` at the tip of each local and remote-tracking branch of each
 /// project's repo. A branch with no lock is no weave branch and pins nothing,
 /// and a lock that does not parse pins nothing.
-pub(crate) fn live_pins(primary: &Path) -> anyhow::Result<BTreeMap<RepoPath, Vec<LivePin>>> {
+pub(crate) fn live_pins(
+    views: &crate::views::Views,
+    primary: &Path,
+) -> anyhow::Result<BTreeMap<RepoPath, Vec<LivePin>>> {
     let mut pins: BTreeMap<RepoPath, Vec<LivePin>> = BTreeMap::new();
     let vcs = project_vcs();
     for project in discover_projects(primary) {
         let dir = project_dir(primary, &project);
-        if !vcs.open(&dir).is_ok() {
+        if !views.handle(&*vcs, &dir).is_ok() {
             continue;
         }
-        let tips = vcs
-            .store_view(&dir)
+        let tips = views
+            .store(&*vcs, &dir)
             .map(|view| view.branch_tips())
             .with_context(|| format!("projects/{project}: could not list its branches"))?;
         for branch in tips {
-            let read = vcs
-                .open_store(&dir)
+            let read = views
+                .store_handle(&*vcs, &dir)
                 .and_then(|store| store.history().text(branch.tip.id(), LockFile::FILE_NAME));
             let text = match read {
                 Ok(Some(text)) => text,
@@ -106,8 +108,15 @@ pub(crate) enum Standing {
     Unpinned(Beyond),
 }
 
-fn reached_by(vcs: &dyn Vcs, dir: &Path, commit: &CommitId, pin: &CommitId) -> bool {
-    vcs.open_store(dir)
+fn reached_by(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+    commit: &CommitId,
+    pin: &CommitId,
+) -> bool {
+    views
+        .store_handle(vcs, dir)
         .and_then(|store| store.history().is_ancestor(commit, pin))
         .unwrap_or(false)
 }
@@ -115,14 +124,15 @@ fn reached_by(vcs: &dyn Vcs, dir: &Path, commit: &CommitId, pin: &CommitId) -> b
 /// Where `head` stands to `pin`, `live` being the live pins of this member.
 pub(crate) fn standing(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     head: &ResolvedRevisionId,
     pin: &ResolvedRevisionId,
     live: &[LivePin],
 ) -> anyhow::Result<Standing> {
     Ok(
-        match vcs
-            .open_store(dir)?
+        match views
+            .store_handle(vcs, dir)?
             .history()
             .relation(head.id(), pin.id())?
         {
@@ -131,8 +141,8 @@ pub(crate) fn standing(
             Relation::Diverged { .. } | Relation::Unrelated => Standing::Diverged,
             Relation::Ahead(count) => {
                 let count = count as usize;
-                let store = vcs.open_store(dir)?;
-                let range = store.view()?.unpushed_beyond(head.id(), pin.id());
+                let store = views.store_handle(vcs, dir)?;
+                let range = views.store(vcs, dir)?.unpushed_beyond(head.id(), pin.id());
                 let unpushed = crate::vcs::summaries(store.history().commits(&range)?);
                 let any_unpushed = !unpushed.is_empty();
                 let mut unpinned = Vec::new();
@@ -140,7 +150,7 @@ pub(crate) fn standing(
                 for commit in unpushed {
                     let holding: Vec<&LivePin> = live
                         .iter()
-                        .filter(|p| reached_by(vcs, dir, &commit.id, &p.commit))
+                        .filter(|p| reached_by(vcs, views, dir, &commit.id, &p.commit))
                         .collect();
                     if holding.is_empty() {
                         unpinned.push(commit);
@@ -189,10 +199,12 @@ fn listing(commits: &[CommitSummary]) -> Vec<String> {
 
 /// The tip of the branch the checkout is on at the remote it publishes to, as
 /// last fetched.
-fn push_branch_tip(vcs: &dyn Vcs, dir: &Path) -> Option<ResolvedRevisionId> {
-    let crate::vcs::HeadAttachment::Attached(attached) =
-        crate::vcs::head_attachment(vcs, dir).ok()?
-    else {
+fn push_branch_tip(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+) -> Option<ResolvedRevisionId> {
+    let crate::vcs::HeadAttachment::Attached(attached) = views.attachment(vcs, dir).ok()? else {
         return None;
     };
     let target = vcs.push_target(&attached, None).ok()??;
@@ -205,25 +217,28 @@ pub(crate) fn judge(
     repo: &RepoPath,
     dir: &Path,
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     standing: &Standing,
     (head, pin): (&ResolvedRevisionId, &ResolvedRevisionId),
     reset: Option<&crate::feature_sync::ResetOffer>,
 ) -> Option<Judged> {
-    judging(repo, dir, vcs, standing, head, pin, reset).map(|judging| judging.judge(vcs))
+    judging(repo, dir, vcs, views, standing, head, pin, reset).map(|judging| judging.judge(vcs))
 }
 
 /// [`judge`] for a checkout of the workspace at `workspace`, which a landing
 /// judges from its source: its choices run there.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn judge_elsewhere(
     repo: &RepoPath,
     dir: &Path,
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     standing: &Standing,
     head: &ResolvedRevisionId,
     pin: &ResolvedRevisionId,
     workspace: &Path,
 ) -> Option<Judged> {
-    judging(repo, dir, vcs, standing, head, pin, None).map(|judging| {
+    judging(repo, dir, vcs, views, standing, head, pin, None).map(|judging| {
         judging
             .elsewhere(workspace)
             .only_forms(&[Form::C5Lock])
@@ -267,10 +282,12 @@ pub(crate) fn judge_unpinned_branch(
         .judge(vcs)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn judging(
     repo: &RepoPath,
     dir: &Path,
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     standing: &Standing,
     head: &ResolvedRevisionId,
     pin: &ResolvedRevisionId,
@@ -284,7 +301,7 @@ fn judging(
             .bind("<m>", repo.as_str())
             .bind("<repo>", repo.as_str())
     };
-    let push_branch = push_branch_tip(vcs, dir);
+    let push_branch = push_branch_tip(vcs, views, dir);
     let heads = format!(
         "the checkout's commit {} and the pin {}",
         head.id().short(),
@@ -317,12 +334,12 @@ fn judging(
             if push_branch.is_some() {
                 only.push(ChoiceId::C3);
             }
-            if let Some(reset) = reset.filter(|r| r.landed(vcs, dir, pin.id())) {
+            if let Some(reset) = reset.filter(|r| r.landed(vcs, views, dir, pin.id())) {
                 judging = judging.fact(Fact {
                     kind: FactKind::PinLanded,
                     about: Some(reset.landing_branch.clone()),
                 });
-                if let Some(fact) = reset.patch_fact(vcs, dir, head.id()) {
+                if let Some(fact) = reset.patch_fact(vcs, views, dir, head.id()) {
                     judging = judging.fact(fact);
                 }
                 if reset.runs {
@@ -385,11 +402,12 @@ pub(crate) enum Holding {
 /// `commit`, as last fetched.
 fn reached_by_any_remote(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     commit: &ResolvedRevisionId,
 ) -> anyhow::Result<bool> {
-    let store = vcs.open_store(dir)?;
-    let view = store.view()?;
+    let store = views.store_handle(vcs, dir)?;
+    let view = views.store(vcs, dir)?;
     for recorded in view.recorded_urls() {
         if crate::vcs::reached_by_remote(&store, &view, commit.id(), &recorded.remote)? {
             return Ok(true);
@@ -403,14 +421,15 @@ fn reached_by_any_remote(
 /// says how the checked-out branch's lock holds a pin, given its commit.
 pub(crate) fn off_remote(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     repo: &RepoPath,
     live: &[LivePin],
     holding: impl Fn(&CommitId) -> Holding,
     reset: impl Fn() -> Option<crate::feature_sync::ResetOffer>,
 ) -> anyhow::Result<Vec<Judged>> {
-    if vcs
-        .store_view(dir)
+    if views
+        .store(vcs, dir)
         .map(|view| view.recorded_urls())?
         .is_empty()
     {
@@ -422,15 +441,15 @@ pub(crate) fn off_remote(
     }
     let mut lines = Vec::new();
     for (commit, holders) in by_commit {
-        let Some(resolved) = vcs
-            .open(dir)
+        let Some(resolved) = views
+            .handle(vcs, dir)
             .and_then(|checkout| checkout.resolve_spelled(&Spelled::in_lock(commit.as_str())))
             .ok()
             .flatten()
         else {
             continue;
         };
-        if reached_by_any_remote(vcs, dir, &resolved)? {
+        if reached_by_any_remote(vcs, views, dir, &resolved)? {
             continue;
         }
         let mut judging = State::PinOffRemote
@@ -443,7 +462,7 @@ pub(crate) fn off_remote(
         let only: &[ChoiceId] = match holding(commit) {
             Holding::Feature => {
                 let squashed = reset().and_then(|r| {
-                    let fact = r.patch_fact(vcs, dir, commit)?;
+                    let fact = r.patch_fact(vcs, views, dir, commit)?;
                     Some((r, fact))
                 });
                 match squashed {
@@ -459,10 +478,12 @@ pub(crate) fn off_remote(
                 }
             }
             Holding::Declared => {
-                let reached_by_head = crate::vcs::head_commit(vcs, dir)
+                let reached_by_head = views
+                    .head(vcs, dir)
                     .ok()
                     .and_then(|head| {
-                        vcs.open_store(dir)
+                        views
+                            .store_handle(vcs, dir)
                             .and_then(|store| store.history().is_ancestor(resolved.id(), head.id()))
                             .ok()
                     })
@@ -515,31 +536,33 @@ impl Stranded {
 /// only by locks `exempt` names do not count.
 pub(crate) fn stranded_by(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     live: &[LivePin],
     change: &RefChange<'_>,
     exempt: impl Fn(&LivePin) -> bool,
 ) -> anyhow::Result<Vec<Stranded>> {
-    stranded_by_all(vcs, dir, live, std::slice::from_ref(change), exempt)
+    stranded_by_all(vcs, views, dir, live, std::slice::from_ref(change), exempt)
 }
 
 /// [`stranded_by`] for `changes` made together to the clone at `dir`.
 pub(crate) fn stranded_by_all(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     live: &[LivePin],
     changes: &[RefChange<'_>],
     exempt: impl Fn(&LivePin) -> bool,
 ) -> anyhow::Result<Vec<Stranded>> {
-    let mut remaining: Vec<(bool, ResolvedRevisionId)> = vcs
-        .store_view(dir)
+    let mut remaining: Vec<(bool, ResolvedRevisionId)> = views
+        .store(vcs, dir)
         .map(|view| view.branch_tips())?
         .into_iter()
         .filter(|tip| !changes.iter().any(|change| &tip.branch == change.branch))
         .map(|tip| (tip.branch.is_remote(), tip.tip))
         .collect();
-    let mut backups: Vec<ResolvedRevisionId> = vcs
-        .listed_backups(dir, crate::vcs::RemoteTracking::Counted)?
+    let mut backups: Vec<ResolvedRevisionId> = views
+        .listed_backups(vcs, dir, crate::vcs::RemoteTracking::Counted)?
         .into_iter()
         .map(|listed| listed.backup.tip)
         .collect();
@@ -557,7 +580,7 @@ pub(crate) fn stranded_by_all(
         backups,
         remote_change: changes.iter().any(|change| change.branch.is_remote()),
     };
-    stranded(vcs, dir, live, &was, &left, exempt)
+    stranded(vcs, views, dir, live, &was, &left, exempt)
 }
 
 /// The pin rule for dropping the backups `dropping` from the clone at `dir`:
@@ -565,18 +588,19 @@ pub(crate) fn stranded_by_all(
 /// or other backup does.
 pub(crate) fn stranded_by_dropping(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     live: &[LivePin],
     dropping: &[&crate::vcs::Backup],
 ) -> anyhow::Result<Vec<Stranded>> {
-    let refs: Vec<(bool, ResolvedRevisionId)> = vcs
-        .store_view(dir)
+    let refs: Vec<(bool, ResolvedRevisionId)> = views
+        .store(vcs, dir)
         .map(|view| view.branch_tips())?
         .into_iter()
         .map(|tip| (tip.branch.is_remote(), tip.tip))
         .collect();
-    let backups: Vec<ResolvedRevisionId> = vcs
-        .listed_backups(dir, crate::vcs::RemoteTracking::Counted)?
+    let backups: Vec<ResolvedRevisionId> = views
+        .listed_backups(vcs, dir, crate::vcs::RemoteTracking::Counted)?
         .into_iter()
         .filter(|listed| !dropping.iter().any(|d| d.name == listed.backup.name))
         .map(|listed| listed.backup.tip)
@@ -587,7 +611,7 @@ pub(crate) fn stranded_by_dropping(
         backups,
         remote_change: false,
     };
-    stranded(vcs, dir, live, &was, &left, |_| false)
+    stranded(vcs, views, dir, live, &was, &left, |_| false)
 }
 
 /// What still reaches commits once a change is made.
@@ -601,6 +625,7 @@ struct Left {
 
 fn stranded(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     live: &[LivePin],
     was: &[ResolvedRevisionId],
@@ -613,9 +638,9 @@ fn stranded(
     }
     let mut stranded = Vec::new();
     for (commit, holders) in by_commit {
-        let store = vcs.open_store(dir)?;
-        let Some(pinned) = vcs
-            .open(dir)?
+        let store = views.store_handle(vcs, dir)?;
+        let Some(pinned) = views
+            .handle(vcs, dir)?
             .resolve_spelled(&Spelled::in_lock(commit.as_str()))?
         else {
             continue;

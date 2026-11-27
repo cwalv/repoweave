@@ -6,7 +6,6 @@
 
 use crate::alignment::{Aligner, Mode};
 use crate::manifest::{Manifest, RepoEntry, RepoPath, Role};
-use crate::vcs::ReadStore;
 use crate::vcs::{HeadAttachment, RawRefName, Vcs};
 use crate::workspace::WorkspaceContext;
 use std::collections::BTreeMap;
@@ -101,19 +100,22 @@ pub(crate) fn entries_of(manifest: &Manifest) -> BTreeMap<String, RepoEntry> {
 }
 
 /// The entries the project branch's push branch carries, as last fetched.
-fn published(vcs: &dyn Vcs, project_dir: &Path) -> Option<BTreeMap<String, RepoEntry>> {
-    let HeadAttachment::Attached(attached) = crate::vcs::head_attachment(vcs, project_dir).ok()?
-    else {
+fn published(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    project_dir: &Path,
+) -> Option<BTreeMap<String, RepoEntry>> {
+    let HeadAttachment::Attached(attached) = views.attachment(vcs, project_dir).ok()? else {
         return None;
     };
-    let url_remote = vcs
-        .store_view(project_dir)
+    let url_remote = views
+        .store(vcs, project_dir)
         .map(|view| view.project_url_remote())
         .ok()?;
     let target = vcs.push_target(&attached, url_remote.as_ref()).ok()??;
     let tip = vcs.push_branch(&attached, &target).ok()??;
-    let text = vcs
-        .open_store(project_dir)
+    let text = views
+        .store_handle(vcs, project_dir)
         .ok()?
         .history()
         .text(tip.id(), Manifest::FILE_NAME)
@@ -126,18 +128,19 @@ fn published(vcs: &dyn Vcs, project_dir: &Path) -> Option<BTreeMap<String, RepoE
 /// The entries the branch the checked-out feature lands into carries.
 fn target_entries(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     project_dir: &Path,
     aligner: &Aligner,
 ) -> Option<BTreeMap<String, RepoEntry>> {
     let (_, crate::records::Record::Feature { target, .. }) = aligner.record.as_ref()? else {
         return None;
     };
-    let tip = vcs
-        .store_view(project_dir)
+    let tip = views
+        .store(vcs, project_dir)
         .map(|view| view.resolved_tip(&RawRefName::new(target.as_str())))
         .ok()??;
-    let text = vcs
-        .open_store(project_dir)
+    let text = views
+        .store_handle(vcs, project_dir)
         .ok()?
         .history()
         .text(tip.id(), Manifest::FILE_NAME)
@@ -151,12 +154,13 @@ fn target_entries(
 /// carries, or, for a branch with none, from what the workspace stored.
 pub(crate) fn standing(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     project_dir: &Path,
     aligner: &Aligner,
     current: &Manifest,
 ) -> Standing {
     let now = entries_of(current);
-    let baseline = published(vcs, project_dir).or_else(|| {
+    let baseline = published(vcs, views, project_dir).or_else(|| {
         aligner
             .checked_out()
             .and_then(|branch| aligner.state.stored.get(branch))
@@ -169,7 +173,7 @@ pub(crate) fn standing(
         },
         Some(baseline) => {
             let mut changes = between(&baseline, &now);
-            if let Some(target) = target_entries(vcs, project_dir, aligner) {
+            if let Some(target) = target_entries(vcs, views, project_dir, aligner) {
                 for change in &mut changes {
                     change.in_target = target
                         .get(change.path.as_str())
@@ -197,6 +201,7 @@ fn member_dir(ctx: &WorkspaceContext, path: &RepoPath) -> std::path::PathBuf {
 /// The commits unpushed on the branch a declared-branch change leaves, less
 /// those whose change the new branch already carries.
 fn unpushed_on_old_branch(
+    views: &crate::views::Views,
     ctx: &WorkspaceContext,
     change: &MemberChange,
 ) -> Vec<crate::vcs::CommitSummary> {
@@ -206,17 +211,16 @@ fn unpushed_on_old_branch(
     let vcs = crate::vcs::vcs_for(change.was.vcs_type);
     let dir = member_dir(ctx, &change.path);
     let old = RawRefName::new(change.was.branch.local_counterpart().as_str());
-    let unpushed = vcs
-        .open_store(&dir)
-        .and_then(|store| crate::vcs::unpushed_on(&store, &old))
-        .unwrap_or_default();
+    let unpushed = views.unpushed_on(&*vcs, &dir, &old).unwrap_or_default();
     let new = RawRefName::new(change.now.branch.local_counterpart().as_str());
     let tips = (
-        vcs.store_view(&dir)
+        views
+            .store(&*vcs, &dir)
             .map(|view| view.resolved_tip(&old))
             .ok()
             .flatten(),
-        vcs.store_view(&dir)
+        views
+            .store(&*vcs, &dir)
             .map(|view| view.resolved_tip(&new))
             .ok()
             .flatten(),
@@ -224,9 +228,13 @@ fn unpushed_on_old_branch(
     let (Some(old_tip), Some(new_tip)) = tips else {
         return unpushed;
     };
-    let Some(found) =
-        crate::feature_sync::patch_equivalents(vcs.as_ref(), &dir, old_tip.id(), new_tip.id())
-    else {
+    let Some(found) = crate::feature_sync::patch_equivalents(
+        vcs.as_ref(),
+        views,
+        &dir,
+        old_tip.id(),
+        new_tip.id(),
+    ) else {
         return unpushed;
     };
     unpushed
@@ -237,6 +245,7 @@ fn unpushed_on_old_branch(
 
 /// The report of `standing`, one block per changed member, for `verb`.
 pub(crate) fn render(
+    views: &crate::views::Views,
     verb: &str,
     ctx: &WorkspaceContext,
     aligner: &Aligner,
@@ -271,7 +280,7 @@ pub(crate) fn render(
             "a landing decides it"
         };
         out.push_str(&format!("    {standing}; {published}\n"));
-        let unpushed = unpushed_on_old_branch(ctx, change);
+        let unpushed = unpushed_on_old_branch(views, ctx, change);
         if !unpushed.is_empty() {
             out.push_str(&format!(
                 "    unpushed on {}:\n",
@@ -354,6 +363,7 @@ pub(crate) fn render(
 /// relink the branch each url change leaves on the old remote. Returns the
 /// standing, which says whether the workspace's stored entries may follow.
 pub(crate) fn report(
+    views: &crate::views::Views,
     verb: &'static str,
     ctx: &WorkspaceContext,
     aligner: &Aligner,
@@ -362,15 +372,20 @@ pub(crate) fn report(
     relinking: bool,
 ) -> Standing {
     let vcs = crate::vcs::project_vcs();
-    let standing = standing(vcs.as_ref(), project_dir, aligner, manifest);
-    eprint!("{}", render(verb, ctx, aligner, &standing, false));
+    let standing = standing(vcs.as_ref(), views, project_dir, aligner, manifest);
+    eprint!("{}", render(views, verb, ctx, aligner, &standing, false));
     if relinking {
-        relink(verb, ctx, &standing);
+        relink(views, verb, ctx, &standing);
     }
     standing
 }
 
-fn relink(verb: &'static str, ctx: &WorkspaceContext, standing: &Standing) {
+fn relink(
+    views: &crate::views::Views,
+    verb: &'static str,
+    ctx: &WorkspaceContext,
+    standing: &Standing,
+) {
     for change in standing.changes.iter().filter(|c| c.changed("url")) {
         let vcs = crate::vcs::vcs_for(change.now.vcs_type);
         let dir = member_dir(ctx, &change.path);
@@ -380,6 +395,7 @@ fn relink(verb: &'static str, ctx: &WorkspaceContext, standing: &Standing) {
         let mut refusals = crate::diagnosis::Report::default();
         let relink = crate::member_url::judge_relink(
             vcs.as_ref(),
+            views,
             &change.path,
             &dir,
             &change.was.url,
@@ -392,7 +408,7 @@ fn relink(verb: &'static str, ctx: &WorkspaceContext, standing: &Standing) {
             continue;
         }
         if let Ok(relink) = relink {
-            if relink.apply(vcs.as_ref(), &dir).is_ok() {
+            if relink.apply(vcs.as_ref(), views, &dir).is_ok() {
                 if let Some(lines) = relink.describe(vcs.as_ref(), &change.path) {
                     eprintln!("rwv {verb}: {lines}");
                 }

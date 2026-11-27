@@ -3,9 +3,9 @@
 
 use super::Store;
 use super::{
-    Backup, BackupName, BackupWitness, BranchTip, CommitId, DestroyProof, ListedBackup,
-    NamedBranch, PublishRef, RawRefName, RecordedUrl, RefSavepoint, RemoteHandle, RemoteTip,
-    RemoteTracking, Replace, ResolvedRevisionId, SavepointListing, Site, Upstream, Vcs, VcsError,
+    Backup, BackupName, BackupWitness, BranchTip, CommitId, DestroyProof, NamedBranch, PublishRef,
+    RawRefName, RecordedUrl, RefSavepoint, RemoteHandle, RemoteTip, Replace, ResolvedRevisionId,
+    SavepointListing, Site, Upstream, Vcs, VcsError,
 };
 use crate::branch_ref::BranchRef;
 use crate::op_state::SavepointKey;
@@ -150,8 +150,13 @@ pub enum SavepointEntry {
 /// What a savepoint files under its key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SavepointFiling {
-    /// The checkout at `dir`, where it stands.
-    Checkout { dir: PathBuf },
+    /// The checkout at `dir`, only while it stands `on` and `standing` as the
+    /// caller read them.
+    Checkout {
+        dir: PathBuf,
+        on: super::On,
+        standing: super::Standing,
+    },
     /// `name`, only while its tip is `tip`.
     Branch { name: RawRefName, tip: CommitId },
 }
@@ -260,46 +265,14 @@ impl Effect {
     pub fn none() -> Self {
         Self::Many(Vec::new())
     }
-}
 
-/// How core reads a store until views are threaded through a verb: afresh,
-/// at each question.
-pub trait ReadStore {
-    fn store_view(&self, repo: &Path) -> Result<StoreView, VcsError>;
-
-    /// Every backup `repo` holds, with the commits each keeps that no branch
-    /// reaches.
-    fn listed_backups(
-        &self,
-        repo: &Path,
-        remote_tracking: RemoteTracking,
-    ) -> Result<Vec<ListedBackup>, VcsError>;
-}
-
-impl<V: Vcs + ?Sized> ReadStore for V {
-    fn store_view(&self, repo: &Path) -> Result<StoreView, VcsError> {
-        self.open_store(repo)?.view()
-    }
-
-    fn listed_backups(
-        &self,
-        repo: &Path,
-        remote_tracking: RemoteTracking,
-    ) -> Result<Vec<ListedBackup>, VcsError> {
-        let store = self.open_store(repo)?;
-        let view = store.view()?;
-        view.kept
-            .backups
-            .iter()
-            .map(|backup| {
-                let range = view.reached_by_no_branch(backup.tip.id(), remote_tracking);
-                let held = super::summaries(store.history().commits(&range)?);
-                Ok(ListedBackup {
-                    backup: backup.clone(),
-                    held,
-                })
-            })
-            .collect()
+    /// The record this effect kept, where it kept one.
+    pub fn record_kept(&self) -> Option<&super::RecordKey> {
+        match self {
+            Self::Record { key, kept: true } => Some(key),
+            Self::Many(effects) => effects.iter().find_map(Self::record_kept),
+            _ => None,
+        }
     }
 }
 
@@ -337,15 +310,15 @@ pub fn create_branch(
     })
 }
 
-/// Record that `branch` takes in from `to`, from whatever it takes in from as
-/// the store reads now.
-pub fn retake_in_from(
-    store: &Store,
-    branch: &RawRefName,
-    to: &Upstream,
-) -> Result<Effect, VcsError> {
-    let now = store.view()?.takes_in_from(branch).cloned();
-    store.set_takes_in_from(branch, now.as_ref(), Some(to))
+impl SavepointFiling {
+    /// The checkout at `dir` where `seen` reads it.
+    pub fn checkout(dir: &std::path::Path, seen: &super::CheckoutView) -> Self {
+        Self::Checkout {
+            dir: dir.to_path_buf(),
+            on: seen.on.clone(),
+            standing: seen.standing.clone(),
+        }
+    }
 }
 
 impl StoreView {

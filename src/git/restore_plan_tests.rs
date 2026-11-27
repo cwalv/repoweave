@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::op_state::SavepointKey;
-use crate::vcs::{Attribution, ReadStore, RemoteTracking, Vcs, VerifiedRestoreOutcome};
+use crate::vcs::{Attribution, RemoteTracking, Vcs, VerifiedRestoreOutcome};
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = git_command()
@@ -158,8 +158,8 @@ fn a_second_restore_overwrites_the_branch_slot() {
     GitVcs::file_checkout_savepoint(p.path(), &key()).unwrap();
     let second = commit(p.path(), "second");
     planned_then_run(p.path(), &Attribution::default(), "Restored");
-    let listed = GitVcs
-        .listed_backups(p.path(), RemoteTracking::Counted)
+    let listed = crate::views::Views::new()
+        .listed_backups(&GitVcs, p.path(), RemoteTracking::Counted)
         .unwrap();
     let slots: Vec<_> = listed
         .iter()
@@ -219,8 +219,8 @@ fn a_merge_the_op_never_started_on_a_tip_it_never_wrote_is_canceled_and_its_tip_
     let outcome = planned_then_run(p.path(), &Attribution::default(), "Canceled(Restored)");
     assert_eq!(GitVcs.mid_op(p.path()), None);
     assert_eq!(&head(p.path()), saved.id());
-    let kept = GitVcs
-        .listed_backups(p.path(), RemoteTracking::Counted)
+    let kept = crate::views::Views::new()
+        .listed_backups(&GitVcs, p.path(), RemoteTracking::Counted)
         .unwrap();
     assert!(kept.iter().any(|b| b.backup.tip.id() == &at), "{outcome:?}");
 }
@@ -645,8 +645,8 @@ fn a_ref_restore_keeps_a_tip_nothing_else_reaches_in_the_branchs_slot() {
     };
     assert_eq!(*tip, wrote);
     assert_eq!(backup.backup().name.as_str(), "topic/aborted");
-    let listed = GitVcs
-        .listed_backups(p.path(), crate::vcs::RemoteTracking::Ignored)
+    let listed = crate::views::Views::new()
+        .listed_backups(&GitVcs, p.path(), crate::vcs::RemoteTracking::Ignored)
         .unwrap();
     let slot = listed
         .iter()
@@ -669,8 +669,8 @@ fn a_ref_restore_keeps_nothing_of_a_tip_another_branch_reaches() {
 
     assert_eq!(outcome, crate::vcs::RefRestoreOutcome::Restored);
     assert_eq!(git(p.path(), &["rev-parse", "topic"]), saved.at.as_str());
-    assert!(GitVcs
-        .listed_backups(p.path(), crate::vcs::RemoteTracking::Ignored)
+    assert!(crate::views::Views::new()
+        .listed_backups(&GitVcs, p.path(), crate::vcs::RemoteTracking::Ignored)
         .unwrap()
         .is_empty());
 }

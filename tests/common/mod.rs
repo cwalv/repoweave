@@ -816,8 +816,13 @@ pub fn record_trunk(project_dir: &std::path::Path) {
         .unwrap_or("project");
     let project = repoweave::manifest::ProjectName::new(name)
         .expect("a fixture project directory names a project");
-    repoweave::branch::record_trunk(repoweave::git::git_vcs().as_ref(), &project, project_dir)
-        .unwrap_or_else(|e| panic!("cannot record {}: {e:#}", project_dir.display()));
+    repoweave::branch::record_trunk(
+        repoweave::git::git_vcs().as_ref(),
+        &repoweave::views::Views::new(),
+        &project,
+        project_dir,
+    )
+    .unwrap_or_else(|e| panic!("cannot record {}: {e:#}", project_dir.display()));
 }
 
 /// Make `project_dir` the repository a weave's project always is, holding what
@@ -848,8 +853,14 @@ pub fn record_feature(project_dir: &std::path::Path, branch: &str, target: &str)
     let vcs = repoweave::git::git_vcs();
     let target = repoweave::records::BranchName::parse(vcs.as_ref(), target)
         .unwrap_or_else(|e| panic!("{target:?} is no weave branch name: {e:?}"));
-    repoweave::branch::record_workweave(project_dir, &project, &target, branch)
-        .unwrap_or_else(|e| panic!("cannot record {branch}: {e:#}"));
+    repoweave::branch::record_workweave(
+        &repoweave::views::Views::new(),
+        project_dir,
+        &project,
+        &target,
+        branch,
+    )
+    .unwrap_or_else(|e| panic!("cannot record {branch}: {e:#}"));
 }
 
 /// An `update` hook on the bare repo `bare` that refuses a push of `refname`
@@ -1292,7 +1303,7 @@ pub fn assert_log_ordering(repo: &std::path::Path, commit_messages: &[&str]) {
 /// would conflate a fixture bug with a real detached HEAD.
 pub fn checkout_ref(repo: &std::path::Path) -> Option<String> {
     use repoweave::vcs::HeadAttachment;
-    match repoweave::vcs::head_attachment(&*repoweave::git::git_vcs(), repo) {
+    match repoweave::views::Views::new().attachment(&*repoweave::git::git_vcs(), repo) {
         Ok(HeadAttachment::Attached(a)) => Some(a.to_string()),
         Ok(HeadAttachment::Unborn(u)) => Some(u.name().as_str().to_owned()),
         Ok(HeadAttachment::Detached(_)) => None,

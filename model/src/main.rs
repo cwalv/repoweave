@@ -8,7 +8,7 @@
 //! a usage error.
 
 use rwv_model::explore::{explore, Limits, Outcome};
-use rwv_model::{bracket, carry, checkouts, hold, integrate, linked, restore, seats};
+use rwv_model::{bracket, carry, checkouts, hold, integrate, linked, restore, seats, threaded};
 
 const USAGE: &str = "usage:
   rwv-model carry [--concurrent] [--edits N] [--seat N] [--resets N] [--carries N]
@@ -54,6 +54,7 @@ const USAGE: &str = "usage:
   rwv-model recovers [--calls N] [--mut-any-key] [--mut-op-finishes-keyless]
                   [--mut-keyless-move-refused] [--mut-keyless-commit-refused]
                   [--mut-keyless-any-row] [COMMON]
+  rwv-model threaded [--ops N] [--no-compare] [--no-apply] [--no-reread]
   rwv-model release | smoke
 COMMON: [--max-states N] [--traces N] [--expect KIND] [--sample N] [--each-init] [--jobs N] [--unreduced] [--contracts]
         [--check-reduction]";
@@ -83,6 +84,8 @@ fn expectation(kind: Option<&str>) -> Result<Option<&'static str>, String> {
         "LOSS",
         "DUPLICATE-K",
         "RECORD-UNTRUTHFUL",
+        "SPURIOUS-REFUSAL",
+        "VIEW-DRIFT",
         "PLANNED-UNTRUTHFUL",
         "RECOVERY-FAILS",
         "RACE",
@@ -393,6 +396,16 @@ fn explore_one(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String
             println!("seats {cfg:?}");
             explore(&seats::SeatsModel { cfg }, &limits)
         }
+        Some("threaded") => {
+            let cfg = threaded::Cfg {
+                compare: !a.has("--no-compare"),
+                apply: !a.has("--no-apply"),
+                reread_after_wait: !a.has("--no-reread"),
+                ops: a.num("--ops", 2)? as u8,
+            };
+            println!("threaded {cfg:?}");
+            explore(&threaded::ThreadedModel { cfg }, &limits)
+        }
         _ => return Err("unknown model".into()),
     })
 }
@@ -697,6 +710,11 @@ const RELEASE: &[&str] = &[
     "integrate replay --kills 1 --hand 0 --mut-relock-write-first --expect WRONG-WRITE",
     "seats --ops 4",
     "seats --ops 2 --no-compare --expect WRONG-WRITE",
+    "threaded --ops 8",
+    "threaded --ops 4 --check-reduction",
+    "threaded --ops 2 --no-compare --expect WRONG-WRITE",
+    "threaded --ops 0 --no-apply --expect VIEW-DRIFT",
+    "threaded --ops 1 --no-reread --expect SPURIOUS-REFUSAL",
 ];
 
 const SMOKE: &[&str] = &[
@@ -709,6 +727,7 @@ const SMOKE: &[&str] = &[
     "integrate replay --repos 2 --picks 1 --kills 1 --hand 1",
     "seats --ops 2",
     "hold --hook-job",
+    "threaded --ops 2",
 ];
 
 fn main() {

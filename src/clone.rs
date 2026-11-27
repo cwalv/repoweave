@@ -153,6 +153,7 @@ pub fn run_clone(
     init_manifest: Option<crate::manifest::History>,
     activation: ActivateOptions,
 ) -> anyhow::Result<()> {
+    let views = &crate::views::Views::new();
     let project_vcs = project_vcs();
 
     let url = resolve_source(source)?;
@@ -234,6 +235,7 @@ pub fn run_clone(
         (false, Some(history)) => {
             crate::init::make_cloned_repo_a_project(
                 project_vcs.as_ref(),
+                views,
                 history,
                 workspace_root,
                 &name,
@@ -243,13 +245,15 @@ pub fn run_clone(
         }
     }
 
-    crate::branch::record_trunk(project_vcs.as_ref(), &name, &project_dir).with_context(|| {
-        format!(
-            "could not record the branch {} is on; once the cause is fixed, run \
+    crate::branch::record_trunk(project_vcs.as_ref(), views, &name, &project_dir).with_context(
+        || {
+            format!(
+                "could not record the branch {} is on; once the cause is fixed, run \
                  `rwv branch set-mode <branch> declared` in it",
-            project_dir.display()
-        )
-    })?;
+                project_dir.display()
+            )
+        },
+    )?;
 
     crate::lock_driver::install(project_vcs.as_ref(), &project_dir).with_context(|| {
         format!(
@@ -259,6 +263,7 @@ pub fn run_clone(
     })?;
 
     let run = match bring_members(
+        views,
         "clone",
         &project_dir,
         workspace_root,
@@ -279,7 +284,8 @@ pub fn run_clone(
     };
     let left = judge_left(&run.pins, workspace_root);
     let mut report = run.report;
-    crate::alignment::record(workspace_root, &name)?;
+    let views = &crate::views::Views::new();
+    crate::alignment::record(views, workspace_root, &name)?;
 
     let ctx = crate::workspace::WorkspaceContext::resolve_unbound(workspace_root)?;
     let active = match ctx.primary_identity() {
@@ -304,7 +310,7 @@ pub fn run_clone(
             report
                 .skipped
                 .extend(crate::activate::activate_with_options(
-                    &name, &ctx, activation,
+                    views, &name, &ctx, activation,
                 )?);
         }
     }

@@ -61,6 +61,7 @@ pub(crate) fn find_project(ctx: &WorkspaceContext) -> anyhow::Result<(ProjectNam
 #[allow(clippy::too_many_arguments)]
 fn create_worktree_in_workweave(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     primary_root: &Path,
     canonical_clone: &Path,
     workweave_dir: &Path,
@@ -76,7 +77,7 @@ fn create_worktree_in_workweave(
         return Ok(());
     }
 
-    let start = match crate::vcs::head_commit(vcs, canonical_clone) {
+    let start = match views.head(vcs, canonical_clone) {
         Ok(start) => start,
         Err(_) => {
             eprintln!(
@@ -93,6 +94,7 @@ fn create_worktree_in_workweave(
 
     let born = crate::workweave::materialize_member(
         vcs,
+        views,
         primary_root,
         workweave_dir,
         project,
@@ -110,7 +112,10 @@ fn create_worktree_in_workweave(
             dest.display(),
             canonical_clone.display()
         )
-    })?;
+    });
+    views.moved_unseen(canonical_clone);
+    views.moved_unseen(&dest);
+    let born = born?;
     if let Some(files) = born.files {
         eprintln!("Created the checkout of '{repo_path}' in this workweave ({files})");
     }
@@ -123,6 +128,7 @@ fn create_worktree_in_workweave(
 /// Nothing to do while the canonical clone is not on disk.
 fn place_member(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     ctx: &WorkspaceContext,
     canonical: &Path,
     repo_path: &RepoPath,
@@ -137,6 +143,7 @@ fn place_member(
             name, dir, project, ..
         } => create_worktree_in_workweave(
             vcs,
+            views,
             ctx.primary_path(),
             canonical,
             dir.as_path(),
@@ -353,8 +360,9 @@ pub fn run_add(
     // operates through and the `vcs_type` it records.
     let vcs_type = VcsType::Git;
     let vcs = vcs_for(vcs_type);
+    let views = &crate::views::Views::new();
     let (project, project_dir) = find_project(ctx)?;
-    crate::diagnosis::settle_project_drift(&project, &project_dir)?;
+    crate::diagnosis::settle_project_drift(views, &project, &project_dir)?;
     let manifest_path = project_dir.join(Manifest::FILE_NAME);
 
     // Load and check existing manifest.
@@ -391,6 +399,7 @@ pub fn run_add(
         }
         refuse_non_clone_at_placements(
             vcs.as_ref(),
+            views,
             ctx,
             &repo_path,
             &format!("rwv member add {url}"),
@@ -405,17 +414,21 @@ pub fn run_add(
                 existing.role,
             );
             clone_into(vcs.as_ref(), &declared, &dest)?;
+            views.moved_unseen(&dest);
         }
         crate::workweave::fetch_member_submodules(
             vcs.as_ref(),
+            views,
             &dest,
             &repo_path,
             existing.role,
             existing.recurse_submodules,
             "rwv member add: ",
         );
+        views.moved_unseen(&dest);
         place_member(
             vcs.as_ref(),
+            views,
             ctx,
             &dest,
             &repo_path,
@@ -429,21 +442,23 @@ pub fn run_add(
             &repo_path,
             &dest,
             vcs.as_ref(),
+            views,
             opts,
         );
     }
 
     refuse_non_clone_at_placements(
         vcs.as_ref(),
+        views,
         ctx,
         &repo_path,
         &format!("rwv member add {url}"),
     )?;
-    if vcs.open(&dest).is_ok() {
-        refuse_foreign_clone_at_placement(vcs.as_ref(), &clone_url, &dest, &repo_path)?;
+    if views.handle(vcs.as_ref(), &dest).is_ok() {
+        refuse_foreign_clone_at_placement(vcs.as_ref(), views, &clone_url, &dest, &repo_path)?;
     }
 
-    judge_commit_of_add(&project_dir)?;
+    judge_commit_of_add(views, &project_dir)?;
 
     // Warn when this clone path is already registered by another project.
     // The physical clone is shared; the operator should know. This is not a
@@ -458,6 +473,7 @@ pub fn run_add(
             );
         } else {
             clone_into(vcs.as_ref(), &clone_url, &dest)?;
+            views.moved_unseen(&dest);
             left.clone = Some(dest.clone());
         }
 
@@ -504,18 +520,21 @@ pub fn run_add(
         manifest.insert_repo(repo_path.clone(), entry);
         crate::workweave::fetch_member_submodules(
             vcs.as_ref(),
+            views,
             &dest,
             &repo_path,
             role,
             recurse_submodules,
             "rwv member add: ",
         );
+        views.moved_unseen(&dest);
 
         // In a workweave, also create a worktree at the workweave so the new
         // repo is materialized there. Before the manifest names it, because the
         // regeneration that follows authors only from members it finds on disk.
         place_member_noting(
             vcs.as_ref(),
+            views,
             ctx,
             &dest,
             &repo_path,
@@ -535,6 +554,7 @@ pub fn run_add(
             &repo_path,
             &dest,
             vcs.as_ref(),
+            views,
             opts,
         )
     })();
@@ -554,33 +574,39 @@ pub fn run_add(
 /// it; none where HEAD is unborn or holds commits only the clone has.
 pub(crate) fn first_pin(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     clone: &Path,
     entry: &RepoEntry,
 ) -> anyhow::Result<Option<crate::vcs::ResolvedRevisionId>> {
-    let attached = match crate::vcs::head_attachment(vcs, clone)? {
+    let attached = match views.attachment(vcs, clone)? {
         HeadAttachment::Unborn(_) => return Ok(None),
         HeadAttachment::Attached(attached) => Some(attached),
         HeadAttachment::Detached(_) => None,
     };
-    let head = crate::vcs::head_commit(vcs, clone)?;
+    let head = views.head(vcs, clone)?;
     let declared = crate::vcs::RawRefName::new(entry.branch.local_counterpart().as_str());
     let sits_on_declared = attached
         .is_some_and(|attached| attached.is_named(&crate::vcs::LocalRefName::of_branch(&declared)));
-    let store = vcs.open_store(clone)?;
-    let reached_by_upstream = store.view()?.copies_of(&declared).iter().any(|copy| {
-        copy.tip == head
-            || store
-                .history()
-                .is_ancestor(head.id(), copy.tip.id())
-                .unwrap_or(false)
-    });
+    let store = views.store_handle(vcs, clone)?;
+    let reached_by_upstream = views
+        .store(vcs, clone)?
+        .copies_of(&declared)
+        .iter()
+        .any(|copy| {
+            copy.tip == head
+                || store
+                    .history()
+                    .is_ancestor(head.id(), copy.tip.id())
+                    .unwrap_or(false)
+        });
     Ok((sits_on_declared || reached_by_upstream).then_some(head))
 }
 
 /// Refuse, before the add changes anything, a project with no repo to commit
 /// the addition to.
-fn judge_commit_of_add(project_dir: &Path) -> anyhow::Result<()> {
-    if !crate::vcs::project_vcs().open(project_dir).is_ok() {
+fn judge_commit_of_add(views: &crate::views::Views, project_dir: &Path) -> anyhow::Result<()> {
+    let vcs = crate::vcs::project_vcs();
+    if !views.handle(&*vcs, project_dir).is_ok() {
         return Err(crate::untokened!(
             Owed,
             "{} is not a repository, so `rwv member add` has nowhere to commit the member and its \
@@ -607,9 +633,10 @@ fn settle_and_commit(
     repo_path: &RepoPath,
     canonical: &Path,
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     opts: ActivateOptions,
 ) -> anyhow::Result<()> {
-    let (_, lock) = pinned_lock(project_dir, manifest, repo_path, canonical, vcs)?;
+    let (_, lock) = pinned_lock(project_dir, manifest, repo_path, canonical, vcs, views)?;
     let settled = settle_manifest_and_lock(ctx, project, Some(manifest), Some(&lock), &[], opts);
     let on_disk = Manifest::from_path(&project_dir.join(Manifest::FILE_NAME));
     let Some(on_disk) = on_disk.ok().filter(|m| m.contains_repo(repo_path)) else {
@@ -623,6 +650,7 @@ fn settle_and_commit(
         repo_path,
         canonical,
         vcs,
+        views,
     );
     settled.and(committed)
 }
@@ -638,6 +666,7 @@ fn settle_registered(
     repo_path: &RepoPath,
     canonical: &Path,
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     opts: ActivateOptions,
 ) -> anyhow::Result<()> {
     let manifest = Manifest::from_path(&project_dir.join(Manifest::FILE_NAME))?;
@@ -646,7 +675,7 @@ fn settle_registered(
     if pinned || !canonical.exists() || manifest.get_entry(repo_path).is_none() {
         return settle_manifest(ctx, project, None, &[], opts);
     }
-    let (_, lock) = pinned_lock(project_dir, &manifest, repo_path, canonical, vcs)?;
+    let (_, lock) = pinned_lock(project_dir, &manifest, repo_path, canonical, vcs, views)?;
     let settled = settle_manifest_and_lock(ctx, project, None, Some(&lock), &[], opts);
     let committed = commit_addition(
         ctx,
@@ -656,6 +685,7 @@ fn settle_registered(
         repo_path,
         canonical,
         vcs,
+        views,
     );
     settled.and(committed)
 }
@@ -667,16 +697,18 @@ fn pinned_lock(
     repo_path: &RepoPath,
     canonical: &Path,
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
 ) -> anyhow::Result<(Option<crate::vcs::ResolvedRevisionId>, LockFile)> {
     let entry = manifest
         .get_entry(repo_path)
         .expect("the manifest names the member just added");
-    let pin = first_pin(vcs, canonical, entry)?;
+    let pin = first_pin(vcs, views, canonical, entry)?;
     let old = crate::lock::read_old_lock(&LockFile::path_in(project_dir), "member add");
     let new = crate::lock::with_pins(manifest, old.as_ref(), pin.iter().map(|p| (repo_path, p)));
     Ok((pin, new))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn commit_addition(
     ctx: &WorkspaceContext,
     project: &ProjectName,
@@ -685,11 +717,12 @@ fn commit_addition(
     repo_path: &RepoPath,
     canonical: &Path,
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
 ) -> anyhow::Result<()> {
     let entry = manifest
         .get_entry(repo_path)
         .expect("the manifest names the member just added");
-    let (pin, new) = pinned_lock(project_dir, manifest, repo_path, canonical, vcs)?;
+    let (pin, new) = pinned_lock(project_dir, manifest, repo_path, canonical, vcs, views)?;
     crate::lock::write_lock_in(&new, project_dir)?;
     let message = match &pin {
         Some(pin) => format!(
@@ -698,7 +731,7 @@ fn commit_addition(
         ),
         None => format!("member add {repo_path}\n\n  - {repo_path}: no pin"),
     };
-    let authored = crate::manifest_commit::authored_across(ctx, project, &[manifest]);
+    let authored = crate::manifest_commit::authored_across(views, ctx, project, &[manifest]);
     let member = repo_path.clone();
     let added = entry.clone();
     let edit_manifest = move |committed: &mut Manifest| {
@@ -726,15 +759,18 @@ fn commit_addition(
             eprint!("{}", report.render_completed("member add"));
         }
     }
-    crate::manifest_commit::commit(&crate::manifest_commit::MemberCommit {
-        project,
-        project_dir,
-        edit_manifest: &edit_manifest,
-        edit_lock: Some(&edit_lock),
-        authored: &authored,
-        message: &message,
-        naming: crate::repin::Naming::Unnamed,
-    })?;
+    crate::manifest_commit::commit(
+        views,
+        &crate::manifest_commit::MemberCommit {
+            project,
+            project_dir,
+            edit_manifest: &edit_manifest,
+            edit_lock: Some(&edit_lock),
+            authored: &authored,
+            message: &message,
+            naming: crate::repin::Naming::Unnamed,
+        },
+    )?;
     Ok(())
 }
 
@@ -744,24 +780,26 @@ fn commit_addition(
 /// neither register it nor place a checkout over it.
 fn refuse_non_clone_at_placements(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     ctx: &WorkspaceContext,
     repo_path: &RepoPath,
     retry: &str,
 ) -> anyhow::Result<()> {
     let placements = [ctx.primary_path(), ctx.active_path()];
     for at in placements.map(|root| root.join(repo_path.as_path())) {
-        refuse_non_clone_at(vcs, &at, repo_path, retry)?;
+        refuse_non_clone_at(vcs, views, &at, repo_path, retry)?;
     }
     Ok(())
 }
 
 fn refuse_non_clone_at(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     at: &Path,
     repo_path: &RepoPath,
     retry: &str,
 ) -> anyhow::Result<()> {
-    if !at.exists() || vcs.open(at).is_ok() {
+    if !at.exists() || views.handle(vcs, at).is_ok() {
         return Ok(());
     }
     let found = if at.is_dir() {
@@ -783,11 +821,12 @@ fn refuse_non_clone_at(
 /// registered through `--adopt`, under its own remote.
 fn refuse_foreign_clone_at_placement(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     clone_url: &CloneUrl,
     dest: &Path,
     repo_path: &RepoPath,
 ) -> anyhow::Result<()> {
-    let recorded = recorded_remotes(vcs, dest)
+    let recorded = recorded_remotes(vcs, views, dest)
         .with_context(|| format!("could not determine the remotes of '{}'", dest.display()))?;
     if recorded.iter().any(
         |(_, remote)| matches!(remote, RecordedRemote::Url(r) if r.names_same_remote(clone_url)),
@@ -827,11 +866,12 @@ pub fn run_add_adopt(
     let (role, recurse_submodules) = (settings.role(), settings.recurse());
     let vcs_type = VcsType::Git;
     let vcs = vcs_for(vcs_type);
+    let views = &crate::views::Views::new();
     let (project, project_dir) = find_project(ctx)?;
-    crate::diagnosis::settle_project_drift(&project, &project_dir)?;
+    crate::diagnosis::settle_project_drift(views, &project, &project_dir)?;
     let manifest_path = project_dir.join(Manifest::FILE_NAME);
-    let (repo_path, candidate) = adopt_placement(vcs.as_ref(), ctx, path)?;
-    if !vcs.open(&candidate).is_ok() {
+    let (repo_path, candidate) = adopt_placement(vcs.as_ref(), views, ctx, path)?;
+    if !views.handle(vcs.as_ref(), &candidate).is_ok() {
         crate::refuse!(
             RefusalKind::NoCloneToAdopt,
             "rwv member add --adopt: no clone at '{}'. --adopt registers a clone already under \
@@ -840,10 +880,11 @@ pub fn run_add_adopt(
             candidate.display()
         );
     }
-    judge_commit_of_add(&project_dir)?;
+    judge_commit_of_add(views, &project_dir)?;
     warn_if_shared_clone(ctx.primary_path(), &project, &repo_path, &candidate, role);
     let registration = run_add_from_local_path(
         vcs.as_ref(),
+        views,
         vcs_type,
         &repo_path,
         path,
@@ -868,6 +909,7 @@ pub fn run_add_adopt(
     let added = (|| -> anyhow::Result<()> {
         place_member_noting(
             vcs.as_ref(),
+            views,
             ctx,
             &canonical,
             &repo_path,
@@ -891,6 +933,7 @@ pub fn run_add_adopt(
                 &repo_path,
                 &canonical,
                 vcs.as_ref(),
+                views,
                 opts,
             ),
             None => settle_registered(
@@ -900,6 +943,7 @@ pub fn run_add_adopt(
                 &repo_path,
                 &canonical,
                 vcs.as_ref(),
+                views,
                 opts,
             ),
         }
@@ -927,6 +971,7 @@ pub fn run_add_adopt(
 /// another.
 fn adopt_placement(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     ctx: &WorkspaceContext,
     path: &Path,
 ) -> anyhow::Result<(RepoPath, PathBuf)> {
@@ -981,7 +1026,8 @@ fn adopt_placement(
     let canonical = primary.as_path().join(repo_path.as_path());
     if let Some(ww) = workweave.filter(|ww| *ww == root) {
         let checkout = ww.as_path().join(repo_path.as_path());
-        if vcs.open(&checkout).is_ok() && !shares_store(vcs, &checkout, &canonical) {
+        if views.handle(vcs, &checkout).is_ok() && !shares_store(vcs, views, &checkout, &canonical)
+        {
             crate::refuse!(
                 RefusalKind::ForeignCloneInWorkweave,
                 "rwv member add --adopt: '{}' is a clone of its own, not a linked checkout of the primary's \
@@ -996,6 +1042,7 @@ fn adopt_placement(
         }
         refuse_non_clone_at(
             vcs,
+            views,
             &checkout,
             &repo_path,
             &format!("rwv member add --adopt {}", path.display()),
@@ -1004,9 +1051,10 @@ fn adopt_placement(
     Ok((repo_path, canonical))
 }
 
-fn shares_store(vcs: &dyn Vcs, a: &Path, b: &Path) -> bool {
+fn shares_store(vcs: &dyn Vcs, views: &crate::views::Views, a: &Path, b: &Path) -> bool {
     let store = |p: &Path| {
-        vcs.open_store(p)
+        views
+            .store_handle(vcs, p)
             .ok()
             .map(|store| store.shared_dir().to_path_buf())
             .and_then(|s| CanonicalPath::existing(&s).ok())
@@ -1015,8 +1063,10 @@ fn shares_store(vcs: &dyn Vcs, a: &Path, b: &Path) -> bool {
 }
 
 /// [`place_member`], noting in `left` a workweave worktree it created.
+#[allow(clippy::too_many_arguments)]
 fn place_member_noting(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     ctx: &WorkspaceContext,
     canonical: &Path,
     repo_path: &RepoPath,
@@ -1026,7 +1076,15 @@ fn place_member_noting(
 ) -> anyhow::Result<()> {
     let checkout = ctx.active_path().join(repo_path.as_path());
     let fresh = matches!(ctx.checkout, Checkout::Workweave { .. }) && !checkout.exists();
-    let placed = place_member(vcs, ctx, canonical, repo_path, role, recurse_submodules);
+    let placed = place_member(
+        vcs,
+        views,
+        ctx,
+        canonical,
+        repo_path,
+        role,
+        recurse_submodules,
+    );
     if fresh && checkout.exists() {
         left.worktree = Some(checkout);
     }
@@ -1198,8 +1256,10 @@ fn announce_already_registered(repo_path: &RepoPath) {
 ///
 /// Returns the manifest with the member added and the remote it was recorded
 /// under, unwritten, or `None` when the manifest already names it.
+#[allow(clippy::too_many_arguments)]
 fn run_add_from_local_path(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     vcs_type: VcsType,
     repo_path: &RepoPath,
     adopted: &Path,
@@ -1208,7 +1268,7 @@ fn run_add_from_local_path(
     manifest_path: &Path,
 ) -> anyhow::Result<Option<(Manifest, CloneUrl)>> {
     let (role, recurse_submodules) = (settings.role(), settings.recurse());
-    let remotes = recorded_remotes(vcs, clone_dir).with_context(|| {
+    let remotes = recorded_remotes(vcs, views, clone_dir).with_context(|| {
         format!(
             "could not determine the remotes of '{}'",
             clone_dir.display()
@@ -1363,8 +1423,9 @@ pub fn run_remove(
     ctx: &WorkspaceContext,
     opts: ActivateOptions,
 ) -> anyhow::Result<()> {
+    let views = &crate::views::Views::new();
     let (project, project_dir) = find_project(ctx)?;
-    crate::diagnosis::settle_project_drift(&project, &project_dir)?;
+    crate::diagnosis::settle_project_drift(views, &project, &project_dir)?;
     let manifest_path = project_dir.join(Manifest::FILE_NAME);
 
     let repo_path = RepoPath::new(path)?;
@@ -1376,7 +1437,7 @@ pub fn run_remove(
     let removed = manifest.remove_repo(&repo_path);
     let vcs_type = match &removed {
         Some(entry) => entry.vcs_type,
-        None => leftover_checkout_vcs(ctx, &project, &project_dir, &repo_path)?,
+        None => leftover_checkout_vcs(views, ctx, &project, &project_dir, &repo_path)?,
     };
     let vcs = vcs_for(vcs_type);
 
@@ -1391,6 +1452,7 @@ pub fn run_remove(
         }
         Some(crate::sync::plan_checkout_removal(
             vcs.as_ref(),
+            views,
             ctx,
             &repo_path,
             crate::sync::RemovalCause::RemoveDelete,
@@ -1404,7 +1466,7 @@ pub fn run_remove(
         Some(plan) if plan.removes_anything() => std::slice::from_ref(&repo_path),
         _ => &[],
     };
-    crate::manifest_commit::judge(&project_dir)?;
+    crate::manifest_commit::judge(views, &project_dir)?;
     let unpinned = crate::lock::read_old_lock(&LockFile::path_in(&project_dir), "member remove")
         .filter(|lock| lock.contains_repo(&repo_path))
         .map(|mut lock| {
@@ -1421,7 +1483,7 @@ pub fn run_remove(
     );
     let on_disk = Manifest::from_path(&manifest_path).ok();
     if on_disk.is_some_and(|m| !m.contains_repo(&repo_path)) {
-        commit_removal(ctx, &project, &project_dir, &repo_path, &before)?;
+        commit_removal(views, ctx, &project, &project_dir, &repo_path, &before)?;
     }
     settled?;
 
@@ -1449,7 +1511,9 @@ pub fn run_remove(
     if let Some(plan) = plan {
         let checkout = ctx.active_path().join(repo_path.as_path());
         let deleted = plan.removes_anything();
-        plan.perform(vcs.as_ref(), &repo_path, None)?;
+        let performed = plan.perform(vcs.as_ref(), views, &repo_path, None);
+        views.moved_unseen(&checkout);
+        performed?;
         if deleted {
             eprintln!("Deleted '{}'", checkout.display());
         }
@@ -1461,6 +1525,7 @@ pub fn run_remove(
 /// Commit the removal of `repo_path`: its entry, its pin, and what the
 /// regeneration without it rewrote.
 fn commit_removal(
+    views: &crate::views::Views,
     ctx: &WorkspaceContext,
     project: &ProjectName,
     project_dir: &Path,
@@ -1468,7 +1533,8 @@ fn commit_removal(
     before: &Manifest,
 ) -> anyhow::Result<()> {
     let on_disk = Manifest::from_path(&project_dir.join(Manifest::FILE_NAME))?;
-    let authored = crate::manifest_commit::authored_across(ctx, project, &[before, &on_disk]);
+    let authored =
+        crate::manifest_commit::authored_across(views, ctx, project, &[before, &on_disk]);
     let lock_path = LockFile::path_in(project_dir);
     if let Some(mut lock) = crate::lock::read_old_lock(&lock_path, "member remove") {
         if lock.repositories.remove(repo_path).is_some() {
@@ -1483,15 +1549,18 @@ fn commit_removal(
     let edit_lock = move |lock: &mut LockFile| {
         lock.repositories.remove(&member);
     };
-    crate::manifest_commit::commit(&crate::manifest_commit::MemberCommit {
-        project,
-        project_dir,
-        edit_manifest: &edit_manifest,
-        edit_lock: Some(&edit_lock),
-        authored: &authored,
-        message: &format!("member remove {repo_path}\n\n  - {repo_path}: removed"),
-        naming: crate::repin::Naming::Unnamed,
-    })?;
+    crate::manifest_commit::commit(
+        views,
+        &crate::manifest_commit::MemberCommit {
+            project,
+            project_dir,
+            edit_manifest: &edit_manifest,
+            edit_lock: Some(&edit_lock),
+            authored: &authored,
+            message: &format!("member remove {repo_path}\n\n  - {repo_path}: removed"),
+            naming: crate::repin::Naming::Unnamed,
+        },
+    )?;
     Ok(())
 }
 
@@ -1500,6 +1569,7 @@ fn commit_removal(
 /// project's to finish removing: this project's lock still names it, or no
 /// other project lists it.
 fn leftover_checkout_vcs(
+    views: &crate::views::Views,
     ctx: &WorkspaceContext,
     project: &ProjectName,
     project_dir: &Path,
@@ -1530,7 +1600,8 @@ fn leftover_checkout_vcs(
         None => return Err(not_in_manifest()),
     };
     let checkout = ctx.active_path().join(repo_path.as_path());
-    if !vcs_for(vcs_type).open(&checkout).is_ok() {
+    let vcs = vcs_for(vcs_type);
+    if !views.handle(vcs.as_ref(), &checkout).is_ok() {
         return Err(not_in_manifest());
     }
     Ok(vcs_type)
@@ -1792,8 +1863,9 @@ pub fn run_add_new(
     // operates through and the `vcs_type` it records.
     let vcs_type = VcsType::Git;
     let vcs = vcs_for(vcs_type);
+    let views = &crate::views::Views::new();
     let (project, project_dir) = find_project(ctx)?;
-    crate::diagnosis::settle_project_drift(&project, &project_dir)?;
+    crate::diagnosis::settle_project_drift(views, &project, &project_dir)?;
     let manifest_path = project_dir.join(Manifest::FILE_NAME);
     let CreationRequest {
         address,
@@ -1849,6 +1921,7 @@ pub fn run_add_new(
             announce_already_registered(&repo_path);
             place_member(
                 vcs.as_ref(),
+                views,
                 ctx,
                 &dest,
                 &repo_path,
@@ -1862,6 +1935,7 @@ pub fn run_add_new(
                 &repo_path,
                 &dest,
                 vcs.as_ref(),
+                views,
                 opts,
             );
         }
@@ -1876,7 +1950,7 @@ pub fn run_add_new(
         );
     }
 
-    judge_commit_of_add(&project_dir)?;
+    judge_commit_of_add(views, &project_dir)?;
 
     // Warn when this repo path is already registered by another project with
     // a potentially different role. The physical init'd repo is shared; the
@@ -1933,9 +2007,11 @@ pub fn run_add_new(
                         left.make_dir_all(parent)?;
                     }
                     left.made.push(Made::Repo(dest.clone()));
-                    vcs.clone_repo(&plan.url, &dest).with_context(|| {
+                    let cloned = vcs.clone_repo(&plan.url, &dest).with_context(|| {
                         format!("failed to clone '{}' into {}", plan.url, dest.display())
-                    })?;
+                    });
+                    views.moved_unseen(&dest);
+                    cloned?;
                     cloned_from = Some(bare_path);
                 }
             }
@@ -1950,8 +2026,11 @@ pub fn run_add_new(
                         left.make_dir_all(parent)?;
                     }
                     left.made.push(Made::Repo(dest.clone()));
-                    vcs.init_repo(&dest)
-                        .with_context(|| format!("failed to init repo at {}", dest.display()))?;
+                    let initialized = vcs
+                        .init_repo(&dest)
+                        .with_context(|| format!("failed to init repo at {}", dest.display()));
+                    views.moved_unseen(&dest);
+                    initialized?;
                     crate::url_remote::ensure(
                         vcs.as_ref(),
                         dest.display(),
@@ -1960,11 +2039,12 @@ pub fn run_add_new(
                         &plan.url,
                     )
                     .with_context(|| format!("failed to add the remote in {}", dest.display()))?;
+                    views.moved_unseen(&dest);
                 }
             }
         }
 
-        let created_on = match crate::vcs::head_attachment(&*vcs, &dest)? {
+        let created_on = match views.attachment(&*vcs, &dest)? {
             HeadAttachment::Unborn(u) => TrackingRef::parse(u.name().clone()),
             HeadAttachment::Attached(a) => TrackingRef::try_from(&a),
             HeadAttachment::Detached(_) => match cloned_from {
@@ -2027,6 +2107,7 @@ pub fn run_add_new(
         // commit lands.
         place_member_noting(
             vcs.as_ref(),
+            views,
             ctx,
             &dest,
             &repo_path,
@@ -2044,6 +2125,7 @@ pub fn run_add_new(
             &repo_path,
             &dest,
             vcs.as_ref(),
+            views,
             opts,
         )
     })();

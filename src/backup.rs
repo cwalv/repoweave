@@ -6,7 +6,6 @@
 //! reached by no branch, remote-tracking branch or backup, and a pin is live
 //! in every project of the weave, not only the one the verb runs in.
 
-use crate::vcs::ReadStore;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -45,29 +44,36 @@ struct BackupRepo {
 /// The manifest naming the members on disk: while a merge or replay has
 /// left `rwv.toml` unmerged, or the working file is not a manifest, the one
 /// the checked-out commit holds.
-pub(crate) fn members_manifest(project_dir: &std::path::Path) -> anyhow::Result<Manifest> {
+pub(crate) fn members_manifest(
+    views: &crate::views::Views,
+    project_dir: &std::path::Path,
+) -> anyhow::Result<Manifest> {
     let vcs = project_vcs();
-    let unmerged = vcs.open(project_dir).is_ok()
-        && crate::vcs::read_view(&*vcs, project_dir)
+    let unmerged = views.handle(&*vcs, project_dir).is_ok()
+        && views
+            .checkout(&*vcs, project_dir)
             .map(|view| view.unresolved_paths())?
             .iter()
             .any(|path| path == Manifest::FILE_NAME);
     let working = Manifest::from_path(&project_dir.join(Manifest::FILE_NAME));
-    if !unmerged && (working.is_ok() || !vcs.open(project_dir).is_ok()) {
+    if !unmerged && (working.is_ok() || !views.handle(&*vcs, project_dir).is_ok()) {
         return working;
     }
-    let head = crate::vcs::head_commit(&*vcs, project_dir)?;
-    let text = vcs
-        .open_store(project_dir)?
+    let head = views.head(&*vcs, project_dir)?;
+    let text = views
+        .store_handle(&*vcs, project_dir)?
         .history()
         .text(head.id(), Manifest::FILE_NAME)?
         .ok_or_else(|| crate::refusal::file_not_at(project_dir, head.id(), Manifest::FILE_NAME))?;
     Manifest::from_toml_str(&text)
 }
 
-fn repos_of_project(ctx: &WorkspaceContext) -> anyhow::Result<(ProjectName, Vec<BackupRepo>)> {
+fn repos_of_project(
+    views: &crate::views::Views,
+    ctx: &WorkspaceContext,
+) -> anyhow::Result<(ProjectName, Vec<BackupRepo>)> {
     let (project, active_dir) = find_project(ctx)?;
-    let manifest = members_manifest(&active_dir)
+    let manifest = members_manifest(views, &active_dir)
         .with_context(|| format!("failed to load the manifest of project `{project}`"))?;
     let primary = ctx.primary_path();
     let mut repos = vec![BackupRepo {
@@ -88,11 +94,12 @@ fn repos_of_project(ctx: &WorkspaceContext) -> anyhow::Result<(ProjectName, Vec<
                 .map(|info| info.url),
         });
     }
-    repos.retain(|repo| repo.vcs.open(&repo.dir).is_ok());
+    repos.retain(|repo| views.handle(&*repo.vcs, &repo.dir).is_ok());
     Ok((project, repos))
 }
 
 fn repo_named(
+    views: &crate::views::Views,
     ctx: &WorkspaceContext,
     project: &ProjectName,
     operand: &RepoOperand,
@@ -128,7 +135,7 @@ fn repo_named(
             };
             let Some(vcs) = vcs_type
                 .map(crate::vcs::vcs_for)
-                .filter(|vcs| vcs.open(&dir).is_ok())
+                .filter(|vcs| views.handle(vcs.as_ref(), &dir).is_ok())
             else {
                 return Err(crate::untokened!(
                     Owed,
@@ -211,13 +218,15 @@ fn listing_error(repo: &BackupRepo, e: VcsError) -> anyhow::Error {
 
 /// Every backup the project's repos hold, as `rwv status` reports them: the
 /// repos that hold one, with what each backup holds.
-pub(crate) fn held_by_project(ctx: &WorkspaceContext) -> anyhow::Result<Vec<RepoBackupsOutput>> {
-    let (_, repos) = repos_of_project(ctx)?;
+pub(crate) fn held_by_project(
+    views: &crate::views::Views,
+    ctx: &WorkspaceContext,
+) -> anyhow::Result<Vec<RepoBackupsOutput>> {
+    let (_, repos) = repos_of_project(views, ctx)?;
     let mut held = Vec::new();
     for repo in &repos {
-        let listed = repo
-            .vcs
-            .listed_backups(&repo.dir, RemoteTracking::Counted)
+        let listed = views
+            .listed_backups(repo.vcs.as_ref(), &repo.dir, RemoteTracking::Counted)
             .map_err(|e| listing_error(repo, e))?;
         if !listed.is_empty() {
             held.push(RepoBackupsOutput {
@@ -231,12 +240,12 @@ pub(crate) fn held_by_project(ctx: &WorkspaceContext) -> anyhow::Result<Vec<Repo
 
 /// `rwv backup list`: every backup the project's repos hold.
 pub fn run_list(ctx: &WorkspaceContext, output: OutputMode) -> anyhow::Result<()> {
-    let (_, repos) = repos_of_project(ctx)?;
+    let views = &crate::views::Views::new();
+    let (_, repos) = repos_of_project(views, ctx)?;
     let mut held: Vec<(String, Vec<ListedBackup>)> = Vec::new();
     for repo in &repos {
-        let listed = repo
-            .vcs
-            .listed_backups(&repo.dir, RemoteTracking::Counted)
+        let listed = views
+            .listed_backups(repo.vcs.as_ref(), &repo.dir, RemoteTracking::Counted)
             .map_err(|e| listing_error(repo, e))?;
         if !listed.is_empty() {
             held.push((repo.operand.to_string(), listed));
@@ -292,6 +301,7 @@ fn backup_line(entry: &ListedBackup) -> String {
 /// Refuse to drop `dropping` from `repo` when that would leave a live pin
 /// reached by no branch, remote-tracking branch or backup, naming the locks.
 fn apply_pin_rule(
+    views: &crate::views::Views,
     repo: &BackupRepo,
     dropping: &[&Backup],
     pins: &BTreeMap<RepoPath, Vec<LivePin>>,
@@ -302,8 +312,9 @@ fn apply_pin_rule(
     let Some(live) = pins.get(member) else {
         return Ok(None);
     };
-    let stranded = crate::pins::stranded_by_dropping(repo.vcs.as_ref(), &repo.dir, live, dropping)
-        .with_context(|| format!("{}: could not judge the pin rule", repo.operand))?;
+    let stranded =
+        crate::pins::stranded_by_dropping(repo.vcs.as_ref(), views, &repo.dir, live, dropping)
+            .with_context(|| format!("{}: could not judge the pin rule", repo.operand))?;
     if stranded.is_empty() {
         return Ok(None);
     }
@@ -323,11 +334,12 @@ fn apply_pin_rule(
 /// A backup a listing of `dir` read just now, as the witness a drop takes.
 fn witness(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &std::path::Path,
     backup: &Backup,
 ) -> Result<BackupWitness, VcsError> {
     Ok(BackupWitness::listed(
-        vcs.open_store(dir)?.id().clone(),
+        views.store_handle(vcs, dir)?.id().clone(),
         backup.clone(),
     ))
 }
@@ -335,12 +347,17 @@ fn witness(
 /// Drop `backup` of `dir` on the proof `prove` mints from its witness.
 pub(crate) fn drop_proved(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &std::path::Path,
     backup: &Backup,
     prove: impl FnOnce(BackupWitness) -> Result<Result<DestroyProof, BackupKept>, VcsError>,
 ) -> Result<Result<(), BackupKept>, VcsError> {
-    match prove(witness(vcs, dir, backup)?)? {
-        Ok(proof) => crate::vcs::destroy(vcs, proof).map(|_| Ok(())),
+    match prove(witness(vcs, views, dir, backup)?)? {
+        Ok(proof) => {
+            let effect = crate::vcs::destroy(vcs, proof)?;
+            views.applied(vcs, dir, &effect)?;
+            Ok(Ok(()))
+        }
         Err(kept) => Ok(Err(kept)),
     }
 }
@@ -402,20 +419,20 @@ fn refuse_if_any(refusals: Vec<crate::diagnosis::Judged>) -> anyhow::Result<()> 
 /// The checkout of `operand` in the workspace the verb runs in, and its
 /// view.
 fn checkout_here(
+    views: &crate::views::Views,
     ctx: &WorkspaceContext,
     operand: &RepoOperand,
 ) -> anyhow::Result<(crate::vcs::Checkout, crate::vcs::CheckoutView)> {
     let (project, _) = find_project(ctx)?;
-    let repo = repo_named(ctx, &project, operand)?;
+    let repo = repo_named(views, ctx, &project, operand)?;
     let dir = match operand {
         RepoOperand::Project(p) => project_dir(ctx.active_path(), p),
         RepoOperand::Member(path) => ctx.active_path().join(path.as_path()),
     };
-    let checkout = repo
-        .vcs
-        .open(&dir)
+    let checkout = views
+        .handle(repo.vcs.as_ref(), &dir)
         .with_context(|| format!("{operand}: no checkout at {}", dir.display()))?;
-    let view = checkout.view()?;
+    let view = (*views.checkout(repo.vcs.as_ref(), &dir)?).clone();
     Ok((checkout, view))
 }
 
@@ -427,7 +444,7 @@ pub fn run_show(
     version: Option<(String, crate::vcs::BackupVersion)>,
 ) -> anyhow::Result<()> {
     use crate::vcs::{BackupRead, BackupReading, Differs};
-    let (checkout, seen) = checkout_here(ctx, operand)?;
+    let (checkout, seen) = checkout_here(&crate::views::Views::new(), ctx, operand)?;
     let backup = crate::vcs::BackupName::new(name);
     let read = match &version {
         None => BackupRead::List,
@@ -472,7 +489,7 @@ pub fn run_restore(
     name: &str,
     what: crate::vcs::BackupRestore,
 ) -> anyhow::Result<()> {
-    let (checkout, seen) = checkout_here(ctx, operand)?;
+    let (checkout, seen) = checkout_here(&crate::views::Views::new(), ctx, operand)?;
     let backup = crate::vcs::BackupName::new(name);
     let whole = matches!(what, crate::vcs::BackupRestore::Whole);
     let restored = match checkout.restore_backup(&seen, &backup, what) {
@@ -571,11 +588,11 @@ pub fn run_drop(
     dropping: &Dropping,
     kept_versions: Option<DroppingKeptVersionsConsent>,
 ) -> anyhow::Result<()> {
-    let (project, _) = repos_of_project(ctx)?;
-    let target = repo_named(ctx, &project, repo)?;
-    let listed = target
-        .vcs
-        .listed_backups(&target.dir, RemoteTracking::Counted)
+    let views = &crate::views::Views::new();
+    let (project, _) = repos_of_project(views, ctx)?;
+    let target = repo_named(views, ctx, &project, repo)?;
+    let listed = views
+        .listed_backups(target.vcs.as_ref(), &target.dir, RemoteTracking::Counted)
         .map_err(|e| listing_error(&target, e))?;
     let chosen: Vec<&Backup> = match dropping {
         Dropping::All => listed.iter().map(|l| &l.backup).collect(),
@@ -600,7 +617,7 @@ pub fn run_drop(
     let mut proved = Vec::new();
     let mut refused = Vec::new();
     for backup in &chosen {
-        let w = witness(target.vcs.as_ref(), &target.dir, backup)?;
+        let w = witness(target.vcs.as_ref(), views, &target.dir, backup)?;
         match DestroyProof::named_backup(target.vcs.as_ref(), &target.dir, w, kept_versions)? {
             Ok(proof) => proved.push((*backup, proof)),
             Err(kept) => refused.extend(kept_line(&target.operand, backup.name.as_str(), &kept)),
@@ -621,8 +638,8 @@ pub fn run_drop(
             }
         ));
     }
-    let pins = live_pins(ctx.primary_path())?;
-    let refusal = apply_pin_rule(&target, &chosen, &pins)?;
+    let pins = live_pins(views, ctx.primary_path())?;
+    let refusal = apply_pin_rule(views, &target, &chosen, &pins)?;
     refuse_if_any(refusal.into_iter().collect())?;
     drop_backups(&target, proved)
 }
@@ -630,7 +647,8 @@ pub fn run_drop(
 /// `rwv backup prune`: after a pruning fetch, every redundant backup of every
 /// repo.
 pub fn run_prune(ctx: &WorkspaceContext) -> anyhow::Result<()> {
-    let (_, repos) = repos_of_project(ctx)?;
+    let views = &crate::views::Views::new();
+    let (_, repos) = repos_of_project(views, ctx)?;
     let mut judged: Vec<(&BackupRepo, Vec<ListedBackup>, RemoteTracking)> = Vec::new();
     let mut taken = crate::diagnosis::Report::default();
     let mut planned = Vec::with_capacity(repos.len());
@@ -657,9 +675,11 @@ pub fn run_prune(ctx: &WorkspaceContext) -> anyhow::Result<()> {
     }
     taken.into_result()?;
     for (repo, add) in repos.iter().zip(&planned) {
-        let unconfirmed = crate::fetch::pruning_fetch(repo.vcs.as_ref(), &repo.dir, add.as_ref())
-            .with_context(|| format!("{}: the pruning fetch failed", repo.operand))?
-            .unconfirmed;
+        let unconfirmed =
+            crate::fetch::pruning_fetch(repo.vcs.as_ref(), views, &repo.dir, add.as_ref())
+                .with_context(|| format!("{}: the pruning fetch failed", repo.operand))?
+                .fetch
+                .unconfirmed;
         for remote in &unconfirmed {
             eprintln!(
                 "{}: remote {} unconfirmed ({}); its remote-tracking branches do not count \
@@ -672,9 +692,8 @@ pub fn run_prune(ctx: &WorkspaceContext) -> anyhow::Result<()> {
         } else {
             RemoteTracking::Ignored
         };
-        let redundant: Vec<ListedBackup> = repo
-            .vcs
-            .listed_backups(&repo.dir, counted)
+        let redundant: Vec<ListedBackup> = views
+            .listed_backups(repo.vcs.as_ref(), &repo.dir, counted)
             .map_err(|e| listing_error(repo, e))?
             .into_iter()
             .filter(ListedBackup::redundant)
@@ -691,8 +710,14 @@ pub fn run_prune(ctx: &WorkspaceContext) -> anyhow::Result<()> {
     for (repo, redundant, counted) in &judged {
         let mut dropping = Vec::new();
         for listed in redundant {
-            let w = witness(repo.vcs.as_ref(), &repo.dir, &listed.backup)?;
-            match DestroyProof::redundant_backup(repo.vcs.as_ref(), &repo.dir, w, *counted)? {
+            let w = witness(repo.vcs.as_ref(), views, &repo.dir, &listed.backup)?;
+            match DestroyProof::redundant_backup(
+                repo.vcs.as_ref(),
+                &repo.dir,
+                &*views.store(repo.vcs.as_ref(), &repo.dir)?,
+                w,
+                *counted,
+            )? {
                 Ok(proof) => dropping.push((&listed.backup, proof)),
                 Err(kept) => {
                     if let Some(line) = kept_line(&repo.operand, listed.backup.name.as_str(), &kept)
@@ -706,11 +731,11 @@ pub fn run_prune(ctx: &WorkspaceContext) -> anyhow::Result<()> {
             proved.push((repo, dropping));
         }
     }
-    let pins = live_pins(ctx.primary_path())?;
+    let pins = live_pins(views, ctx.primary_path())?;
     let mut refusals = Vec::new();
     for (repo, dropping) in &proved {
         let backups: Vec<&Backup> = dropping.iter().map(|(b, _)| *b).collect();
-        refusals.extend(apply_pin_rule(repo, &backups, &pins)?);
+        refusals.extend(apply_pin_rule(views, repo, &backups, &pins)?);
     }
     refuse_if_any(refusals)?;
     for (repo, dropping) in proved {
@@ -723,21 +748,23 @@ pub fn run_prune(ctx: &WorkspaceContext) -> anyhow::Result<()> {
 /// copy of its name, as last fetched, whether or not it takes in from it.
 pub(crate) fn published(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &std::path::Path,
     branch: &crate::vcs::RawRefName,
 ) -> bool {
-    let upstream = vcs
-        .store_view(dir)
+    let upstream = views
+        .store(vcs, dir)
         .map(|view| view.takes_in_from(branch).cloned())
         .ok()
         .flatten();
-    let Ok(Some(target)) = vcs
-        .store_view(dir)
+    let Ok(Some(target)) = views
+        .store(vcs, dir)
         .map(|view| view.push_target(branch, upstream.as_ref().map(|u| &u.remote)))
     else {
         return false;
     };
-    vcs.store_view(dir)
+    views
+        .store(vcs, dir)
         .map(|view| view.copies_of(branch))
         .is_ok_and(|copies| copies.iter().any(|copy| copy.remote == target))
 }
@@ -749,15 +776,18 @@ pub(crate) fn published(
 /// the tip it holds.
 pub(crate) fn keep_rebased(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &std::path::Path,
     branch: &crate::vcs::RawRefName,
     head: &crate::vcs::ResolvedRevisionId,
 ) -> anyhow::Result<String> {
-    let (kept, _) = vcs.open_store(dir)?.keep(
-        &crate::vcs::BackupSource::Branch(branch.clone()),
-        head.id(),
-        Some(BackupMark::Rebased),
-    )?;
+    let kept = views.store_write(vcs, dir, |store, _| {
+        store.keep(
+            &crate::vcs::BackupSource::Branch(branch.clone()),
+            head.id(),
+            Some(BackupMark::Rebased),
+        )
+    })?;
     Ok(kept.backup().name.as_str().to_owned())
 }
 
@@ -782,13 +812,14 @@ fn op_checkout(
 /// The backup of `branch`'s tip `tip` marked `mark` that `dir`'s store holds.
 fn kept_at(
     vcs: &dyn crate::vcs::Vcs,
+    views: &crate::views::Views,
     dir: &std::path::Path,
     branch: &str,
     tip: &crate::vcs::CommitId,
     mark: Option<BackupMark>,
 ) -> Option<String> {
     let source = crate::vcs::BackupSource::Branch(crate::vcs::RawRefName::new(branch));
-    vcs.store_view(dir).ok().and_then(|view| {
+    views.store(vcs, dir).ok().and_then(|view| {
         view.kept
             .backups
             .iter()
@@ -802,6 +833,7 @@ fn kept_at(
 /// that followed its receiving branch, its tip kept in a backup of its own.
 /// A replay whose backup the store does not hold has moved nothing yet.
 pub(crate) fn replays_reported(
+    views: &crate::views::Views,
     record: &crate::op_state::OwnerRecord,
     root: &std::path::Path,
 ) -> Vec<crate::op_state::LandingReport> {
@@ -819,7 +851,7 @@ pub(crate) fn replays_reported(
         };
         let follows = r.base == r.from && r.from != r.onto;
         let mark = (!follows).then_some(BackupMark::Rebased);
-        let Some(backup) = kept_at(vcs.as_ref(), &dir, &r.branch, &r.from, mark) else {
+        let Some(backup) = kept_at(vcs.as_ref(), views, &dir, &r.branch, &r.from, mark) else {
             continue;
         };
         let report = match follows {
@@ -847,6 +879,7 @@ pub(crate) fn replays_reported(
 /// stores of `root`'s checkouts. One outlives the op where its branch is
 /// published, or where its carry composed fewer commits than it held.
 pub(crate) fn made_by(
+    views: &crate::views::Views,
     record: &crate::op_state::OwnerRecord,
     root: &std::path::Path,
 ) -> Vec<crate::op_state::KeptBackup> {
@@ -855,7 +888,7 @@ pub(crate) fn made_by(
         return Vec::new();
     };
     let mut made: Vec<crate::op_state::KeptBackup> = Vec::new();
-    let composed = crate::take_in::composed_carries(record, root);
+    let composed = crate::take_in::composed_carries(views, record, root);
     for step in take_in.steps() {
         let (repo, branch, from, carry) = match &step.intent {
             Intent::Replay(r) => (&r.repo, &r.branch, &r.from, None),
@@ -868,6 +901,7 @@ pub(crate) fn made_by(
         let branch = crate::vcs::RawRefName::new(branch.clone());
         let Some(name) = kept_at(
             vcs.as_ref(),
+            views,
             &dir,
             branch.as_str(),
             from,
@@ -883,7 +917,7 @@ pub(crate) fn made_by(
                 .iter()
                 .find(|composed| composed.step == step.key(&record.id))
                 .and_then(|composed| {
-                    let store = vcs.open_store(&dir).ok()?;
+                    let store = views.store_handle(&*vcs, &dir).ok()?;
                     let history = store.history();
                     let now = history
                         .commits(&crate::vcs::Range::beyond(&composed.tip, &c.onto))
@@ -900,7 +934,7 @@ pub(crate) fn made_by(
         made.push(crate::op_state::KeptBackup {
             repo: repo.clone(),
             name,
-            outlives_op: dropped_a_commit || published(vcs.as_ref(), &dir, &branch),
+            outlives_op: dropped_a_commit || published(vcs.as_ref(), views, &dir, &branch),
         });
     }
     made
@@ -911,6 +945,7 @@ pub(crate) fn made_by(
 /// tip. One whose drop would leave a live pin reached by nothing stays,
 /// reported, and so does every one while the live locks cannot be read.
 pub(crate) fn drop_rebased<'a>(
+    views: &crate::views::Views,
     primary: &std::path::Path,
     root: &std::path::Path,
     project: &ProjectName,
@@ -921,7 +956,7 @@ pub(crate) fn drop_rebased<'a>(
     if kept.is_empty() {
         return;
     }
-    let live = match live_pins(primary) {
+    let live = match live_pins(views, primary) {
         Ok(live) => live,
         Err(e) => {
             for one in &kept {
@@ -951,7 +986,7 @@ pub(crate) fn drop_rebased<'a>(
                 )
             }
         };
-        let Ok(listed) = vcs.listed_backups(&dir, RemoteTracking::Counted) else {
+        let Ok(listed) = views.listed_backups(&*vcs, &dir, RemoteTracking::Counted) else {
             eprintln!(
                 "rwv: kept the rebased backup {}: {} could not be read",
                 one.name,
@@ -970,9 +1005,9 @@ pub(crate) fn drop_rebased<'a>(
             .and_then(|m| live.get(m))
             .map(Vec::as_slice)
             .unwrap_or_default();
-        match crate::pins::stranded_by_dropping(vcs.as_ref(), &dir, held, &[&found]) {
+        match crate::pins::stranded_by_dropping(vcs.as_ref(), views, &dir, held, &[&found]) {
             Ok(stranded) if stranded.is_empty() => {
-                match drop_proved(vcs.as_ref(), &dir, &found, |w| {
+                match drop_proved(vcs.as_ref(), views, &dir, &found, |w| {
                     DestroyProof::spent_rebased_backup(vcs.as_ref(), &dir, w)
                 }) {
                     Ok(Ok(())) => {}
@@ -1008,17 +1043,18 @@ fn rebased_of(backup: &Backup, branch: &crate::vcs::RawRefName, tip: &CommitId) 
 /// remote hold its work.
 pub(crate) fn drop_republished(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &std::path::Path,
     branch: &crate::vcs::RawRefName,
     replaced: &CommitId,
 ) {
-    let Ok(listed) = vcs.listed_backups(dir, RemoteTracking::Counted) else {
+    let Ok(listed) = views.listed_backups(vcs, dir, RemoteTracking::Counted) else {
         return;
     };
     for entry in listed {
         let backup = entry.backup;
         if rebased_of(&backup, branch, replaced) {
-            match drop_proved(vcs, dir, &backup, |w| {
+            match drop_proved(vcs, views, dir, &backup, |w| {
                 DestroyProof::spent_rebased_backup(vcs, dir, w)
             }) {
                 Ok(Ok(())) => eprintln!(
@@ -1044,11 +1080,12 @@ pub(crate) fn drop_republished(
 /// nothing stays, reported.
 pub(crate) fn drop_rebased_of_branch(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &std::path::Path,
     branch: &crate::vcs::RawRefName,
     held: &[crate::pins::LivePin],
 ) {
-    let Ok(listed) = vcs.listed_backups(dir, RemoteTracking::Counted) else {
+    let Ok(listed) = views.listed_backups(vcs, dir, RemoteTracking::Counted) else {
         return;
     };
     for entry in listed {
@@ -1058,23 +1095,25 @@ pub(crate) fn drop_rebased_of_branch(
         if !rebased_of_branch {
             continue;
         }
-        match crate::pins::stranded_by_dropping(vcs, dir, held, &[&backup]) {
-            Ok(stranded) if stranded.is_empty() => match drop_proved(vcs, dir, &backup, |w| {
-                DestroyProof::spent_rebased_backup(vcs, dir, w)
-            }) {
-                Ok(Ok(())) => eprintln!(
-                    "dropped the rebased backup {} (held {}): no republish can use it",
-                    backup.name,
-                    backup.tip.id().short()
-                ),
-                Ok(Err(kept)) => {
-                    eprintln!("rwv: kept the rebased backup {}: {kept:?}", backup.name)
+        match crate::pins::stranded_by_dropping(vcs, views, dir, held, &[&backup]) {
+            Ok(stranded) if stranded.is_empty() => {
+                match drop_proved(vcs, views, dir, &backup, |w| {
+                    DestroyProof::spent_rebased_backup(vcs, dir, w)
+                }) {
+                    Ok(Ok(())) => eprintln!(
+                        "dropped the rebased backup {} (held {}): no republish can use it",
+                        backup.name,
+                        backup.tip.id().short()
+                    ),
+                    Ok(Err(kept)) => {
+                        eprintln!("rwv: kept the rebased backup {}: {kept:?}", backup.name)
+                    }
+                    Err(e) => eprintln!(
+                        "rwv: could not drop the rebased backup {}: {e:#}",
+                        backup.name
+                    ),
                 }
-                Err(e) => eprintln!(
-                    "rwv: could not drop the rebased backup {}: {e:#}",
-                    backup.name
-                ),
-            },
+            }
             Ok(_) => eprintln!(
                 "rwv: kept the rebased backup {}: a live lock pins a commit only it reaches",
                 backup.name
@@ -1092,11 +1131,13 @@ pub(crate) fn drop_rebased_of_branch(
 /// and the republish recovery applies.
 pub(crate) fn rebased_holding(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &std::path::Path,
     branch: &crate::vcs::RawRefName,
     push_tip: &CommitId,
 ) -> bool {
-    vcs.listed_backups(dir, RemoteTracking::Counted)
+    views
+        .listed_backups(vcs, dir, RemoteTracking::Counted)
         .is_ok_and(|listed| {
             listed
                 .iter()
@@ -1145,16 +1186,26 @@ mod tests {
         git(&repo, &["commit", "--allow-empty", "-m", "two"]);
         let vcs = crate::git::git_vcs();
         let feat = crate::vcs::RawRefName::new("feat");
-        assert!(!published(vcs.as_ref(), &repo, &feat));
+        assert!(!published(
+            vcs.as_ref(),
+            &crate::views::Views::new(),
+            &repo,
+            &feat
+        ));
 
         git(&repo, &["push", "origin", "feat"]);
 
-        assert!(vcs
-            .store_view(&repo)
+        assert!(crate::views::Views::new()
+            .store(vcs.as_ref(), &repo)
             .map(|view| view.takes_in_from(&feat).cloned())
             .unwrap()
             .is_none());
-        assert!(published(vcs.as_ref(), &repo, &feat));
+        assert!(published(
+            vcs.as_ref(),
+            &crate::views::Views::new(),
+            &repo,
+            &feat
+        ));
     }
 
     fn init(dir: &std::path::Path) {
@@ -1177,7 +1228,8 @@ mod tests {
     }
 
     fn rebased_backups(vcs: &dyn Vcs, app: &std::path::Path) -> Vec<String> {
-        vcs.listed_backups(app, RemoteTracking::Counted)
+        crate::views::Views::new()
+            .listed_backups(vcs, app, RemoteTracking::Counted)
             .unwrap()
             .into_iter()
             .filter(|l| l.backup.mark == Some(BackupMark::Rebased))
@@ -1196,7 +1248,7 @@ mod tests {
         git(&app, &["commit", "-q", "--allow-empty", "-m", "old"]);
         let vcs = crate::git::git_vcs();
         let feat = crate::vcs::RawRefName::new("feat");
-        let old = crate::vcs::head_commit(&*vcs, &app).unwrap();
+        let old = crate::views::Views::new().head(&*vcs, &app).unwrap();
         let backup_old = || {
             vcs.open_store(&app)
                 .unwrap()
@@ -1217,7 +1269,7 @@ mod tests {
             &app,
             &["commit", "-q", "--amend", "--allow-empty", "-m", "new"],
         );
-        let new = crate::vcs::head_commit(&*vcs, &app).unwrap();
+        let new = crate::views::Views::new().head(&*vcs, &app).unwrap();
         init(&proj);
         std::fs::write(proj.join("rwv.toml"), "").unwrap();
         git(&proj, &["add", "rwv.toml"]);
@@ -1233,22 +1285,48 @@ mod tests {
             outlives_op: false,
         };
         let app_pins = |root: &std::path::Path| {
-            live_pins(root)
+            live_pins(&crate::views::Views::new(), root)
                 .unwrap()
                 .remove(&RepoPath::new("app").unwrap())
                 .unwrap_or_default()
         };
 
-        drop_rebased(root, root, &project, &backends, std::iter::once(&kept));
+        drop_rebased(
+            &crate::views::Views::new(),
+            root,
+            root,
+            &project,
+            &backends,
+            std::iter::once(&kept),
+        );
         assert_eq!(rebased_backups(vcs.as_ref(), &app), vec![name.clone()]);
-        drop_rebased_of_branch(vcs.as_ref(), &app, &feat, &app_pins(root));
+        drop_rebased_of_branch(
+            vcs.as_ref(),
+            &crate::views::Views::new(),
+            &app,
+            &feat,
+            &app_pins(root),
+        );
         assert_eq!(rebased_backups(vcs.as_ref(), &app), vec![name.clone()]);
 
         lock_pinning(&proj, new.id());
-        drop_rebased(root, root, &project, &backends, std::iter::once(&kept));
+        drop_rebased(
+            &crate::views::Views::new(),
+            root,
+            root,
+            &project,
+            &backends,
+            std::iter::once(&kept),
+        );
         assert!(rebased_backups(vcs.as_ref(), &app).is_empty());
         backup_old();
-        drop_rebased_of_branch(vcs.as_ref(), &app, &feat, &app_pins(root));
+        drop_rebased_of_branch(
+            vcs.as_ref(),
+            &crate::views::Views::new(),
+            &app,
+            &feat,
+            &app_pins(root),
+        );
         assert!(rebased_backups(vcs.as_ref(), &app).is_empty());
     }
 }

@@ -329,6 +329,8 @@ pub(super) fn restore(
     let mut lines = Vec::new();
     let mut views = Vec::new();
     let mut kept = Vec::new();
+    let mut effects = Vec::new();
+    let mut keys = Vec::new();
     for ((what, line), step) in plan.lines.into_iter().zip(plan.steps) {
         let outcome = match (&what, step) {
             (_, RestoreStep::Nothing) => LineOutcome::Done(line.clone()),
@@ -361,33 +363,57 @@ pub(super) fn restore(
                             run_line(dir, &mut bracket, &now, &key, (&p, &wrote), &mut kept)?;
                         handle_restored(dir, &key)?;
                         bracket.unmark()?;
-                        views.push((dir.to_path_buf(), checkout.view()?));
+                        let after = checkout.view()?;
+                        effects.push(super::bring::effect_between(dir, &now, &after));
+                        views.push((dir.to_path_buf(), after));
+                        keys.push(key);
                         outcome_of(&line, done, &mut kept)
                     }
                 }
             }
             (RestoreWhat::Branch(_), RestoreStep::Branch(key, saved, p)) => {
-                match GitVcs.execute_ref_restore(run_in, &key, &saved, &p)? {
+                let outcome = GitVcs.execute_ref_restore(run_in, &key, &saved, &p)?;
+                let moved_back = |from: &CommitId| Effect::Branch {
+                    name: saved.branch.clone(),
+                    from: Some(from.clone()),
+                    to: Some(saved.at.clone()),
+                };
+                keys.push(key);
+                match outcome {
                     RefRestoreOutcome::Foreign { observed, .. } => {
                         LineOutcome::Changed { now: observed }
                     }
-                    RefRestoreOutcome::Kept { backup, .. } => {
+                    RefRestoreOutcome::Kept { tip, backup } => {
+                        effects.push(moved_back(&tip));
                         kept.push(backup);
                         LineOutcome::Done(line.clone())
                     }
-                    RefRestoreOutcome::Untouched | RefRestoreOutcome::Restored => {
+                    RefRestoreOutcome::Restored => {
+                        if let RefRestorePlan::Restore { from } = &p {
+                            effects.push(moved_back(from));
+                        }
                         LineOutcome::Done(line.clone())
                     }
+                    RefRestoreOutcome::Untouched => LineOutcome::Done(line.clone()),
                 }
             }
             _ => unreachable!("a step is planned for the target it was planned for"),
         };
         lines.push((what, outcome));
     }
+    keys.dedup();
+    for key in keys {
+        let left = GitVcs::entries_under(run_in, &key)?;
+        effects.push(Effect::Savepoints {
+            key,
+            filed: (!left.is_empty()).then_some(left),
+        });
+    }
+    effects.push(super::bring::kept_effect(&kept));
     Ok(Restored {
         lines,
         views,
-        effect: Effect::Many(Vec::new()),
+        effect: Effect::Many(effects),
         kept,
     })
 }

@@ -1790,10 +1790,11 @@ fn migrations_before_discard(dir: &Path) -> Vec<String> {
         verbs.push(doctor_fix_in(&primary));
     }
     let vcs = crate::vcs::project_vcs();
+    let views = crate::views::Views::new();
     let earlier_manifest = crate::workspace::discover_projects(dir)
         .iter()
         .map(|project| crate::workspace::project_dir(dir, project))
-        .filter(|project_dir| crate::vcs::mid_operation(&*vcs, project_dir).is_none())
+        .filter(|project_dir| views.mid_operation(&*vcs, project_dir).is_none())
         .filter_map(|project_dir| {
             std::fs::read_to_string(project_dir.join(crate::manifest::Manifest::FILE_NAME)).ok()
         })
@@ -2049,7 +2050,9 @@ pub fn mark_retire_stopped(workspace_dir: &Path, stopped: bool) -> anyhow::Resul
 /// restores it from that savepoint.
 pub fn move_ref(
     workspace_dir: &Path,
-    store: &crate::vcs::Store,
+    vcs: &dyn crate::vcs::Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
     moved: RefMove,
     from: &CommitId,
     warrant: crate::vcs::MoveWarrant,
@@ -2067,19 +2070,29 @@ pub fn move_ref(
         take_in.journal(Intent::MoveRef(moved));
     }
     write_owner(workspace_dir, &record)?;
-    store.file_savepoints(
-        &SavepointKey::Op(record.id),
-        &[crate::vcs::SavepointFiling::Branch {
-            name: branch.clone(),
-            tip: from.clone(),
-        }],
-    )?;
+    views.store_write(vcs, dir, |store, _| {
+        Ok((
+            (),
+            store.file_savepoints(
+                &SavepointKey::Op(record.id),
+                &[crate::vcs::SavepointFiling::Branch {
+                    name: branch.clone(),
+                    tip: from.clone(),
+                }],
+            )?,
+        ))
+    })?;
     crate::test_pause::point("ref-savepoint-filed");
-    store.move_branch(crate::vcs::BranchMove::Tip {
-        branch,
-        expect: crate::vcs::Expect::Tip(from.clone()),
-        to,
-        warrant,
+    views.store_write(vcs, dir, |store, _| {
+        Ok((
+            (),
+            store.move_branch(crate::vcs::BranchMove::Tip {
+                branch,
+                expect: crate::vcs::Expect::Tip(from.clone()),
+                to,
+                warrant,
+            })?,
+        ))
     })?;
     crate::test_pause::point("ref-moved");
     Ok(())
@@ -3195,10 +3208,13 @@ mod tests {
         );
         write_owner(tmp.path(), &record).unwrap();
         let store = crate::git::git_vcs().open_store(&repo).unwrap();
+        let views = crate::views::Views::new();
         for (from, to) in [(&tips[0], &tips[1]), (&tips[1], &tips[2])] {
             move_ref(
                 tmp.path(),
-                &store,
+                &*crate::git::git_vcs(),
+                &views,
+                &repo,
                 RefMove {
                     repo: member("m"),
                     branch: "side".to_owned(),

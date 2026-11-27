@@ -5,13 +5,13 @@ use crate::path_spelling::{printed_path, CanonicalPath};
 use crate::registry::{CloneUrl, RecordedRemote};
 use crate::vcs::{
     AbsentRemote, Action, Annotation, Arg, AttachedRef, BackupMark, BackupName, BackupSource,
-    BackupWitness, BranchChange, CommitId, ConflictOp, ContentIdentity, DerivedContentPolicy,
+    BackupWitness, CommitId, ConflictOp, ContentIdentity, DerivedContentPolicy,
     DerivedContentResolution, DiffBeyond, DiscardOutcome, HeadAttachment, Holds, InTheWay,
     LocalRefName, LockDriverPart, MemberBirth, MidOperation, On, PathStanding, PinOutcome,
     PruningFetch, RawRefName, RawRevisionId, RecordedSubmodule, RefOrigin, RefRestoreOutcome,
-    RefSavepoint, RefreshScope, RefreshWrite, RemoteBranchCopies, RemoteBranchMove,
-    RemoteDefaultBranch, RemoteHandle, RemoteNameTaken, RemoteRef, ResolvedRevisionId, Spelling,
-    StoppedKind, SubmoduleBirth, SubmoduleCheckout, SubmoduleFollow, ToolReadiness, TrackedFile,
+    RefSavepoint, RefreshScope, RefreshWrite, RemoteBranchCopies, RemoteDefaultBranch,
+    RemoteHandle, RemoteNameTaken, RemoteRef, ResolvedRevisionId, Spelling, StoppedKind,
+    SubmoduleBirth, SubmoduleCheckout, SubmoduleFollow, ToolReadiness, TrackedFile,
     TrackedFileKind, UnconfirmedRemote, Upstream, UrlRemote, Vcs, VcsAction, VcsError,
     VerifiedRestoreOutcome, WorkspacePopulation,
 };
@@ -1561,9 +1561,7 @@ fn record_checkout_at_head(repo: &Path, head: &CommitId) -> Result<(), VcsError>
 ///
 /// `None` when the probe itself failed — the caller cannot read that as clean.
 pub fn repo_is_dirty(repo: &Path) -> Option<bool> {
-    crate::vcs::read_view(&GitVcs, repo)
-        .ok()
-        .map(|view| view.reports_edits())
+    read_now(repo).ok().map(|view| view.reports_edits())
 }
 
 /// The only way to obtain a git backend from outside this module.
@@ -1572,6 +1570,12 @@ pub fn repo_is_dirty(repo: &Path) -> Option<bool> {
 /// must accept it as a [`Vcs`] handle and can be handed a different one.
 pub fn git_vcs() -> Box<dyn crate::vcs::Vcs> {
     Box::new(GitVcs)
+}
+
+/// The checkout at `dir`, read now: the backend's own read inside one of its
+/// writes.
+fn read_now(dir: &Path) -> Result<crate::vcs::CheckoutView, VcsError> {
+    handle::open(dir)?.view()
 }
 
 impl GitVcs {
@@ -1893,59 +1897,42 @@ impl GitVcs {
             }
         }
         let after = Self::remote_tracking_tips(repo)?;
-        let mut moves = Vec::new();
         let mut kept = Vec::new();
+        let mut moved: Vec<(&String, Option<&String>)> = Vec::new();
         for (branch, to) in &after {
-            let change = match before.get(branch) {
-                None => BranchChange::Created { to: to.clone() },
+            match before.get(branch) {
                 Some(from) if from == to => continue,
-                Some(from) if Self::descends(repo, from, to)? => BranchChange::Advanced {
-                    from: from.clone(),
-                    to: to.clone(),
-                },
-                Some(from) => {
-                    if superseded == crate::vcs::Superseded::Kept {
-                        kept.push(crate::vcs::Effect::Backup {
-                            entry: Self::record_superseded_tip(repo, branch, from)?,
-                            kept: true,
-                        });
-                    }
-                    BranchChange::Rewritten {
-                        from: from.clone(),
-                        to: to.clone(),
-                    }
+                Some(from)
+                    if !Self::descends(repo, from, to)?
+                        && superseded == crate::vcs::Superseded::Kept =>
+                {
+                    kept.push(crate::vcs::Effect::Backup {
+                        entry: Self::record_superseded_tip(repo, branch, from)?,
+                        kept: true,
+                    });
                 }
-            };
-            moves.push(RemoteBranchMove {
-                branch: branch.clone(),
-                change,
-            });
+                _ => {}
+            }
+            moved.push((branch, Some(to)));
         }
-        for (branch, from) in &before {
+        for branch in before.keys() {
             if !after.contains_key(branch) {
-                moves.push(RemoteBranchMove {
-                    branch: branch.clone(),
-                    change: BranchChange::Pruned { from: from.clone() },
-                });
+                moved.push((branch, None));
             }
         }
-        moves.sort_by(|a, b| a.branch.cmp(&b.branch));
         let names: Vec<String> = remotes.lines().map(|r| r.trim().to_owned()).collect();
         let mut copies: BTreeMap<String, BTreeMap<RawRefName, Option<CommitId>>> = BTreeMap::new();
-        for m in &moves {
-            let Some((remote, branch)) = store_view::split_remote(&m.branch, &names) else {
+        for (spelled, to) in moved {
+            let Some((remote, branch)) = store_view::split_remote(spelled, &names) else {
                 continue;
             };
-            let tip = match &m.change {
-                BranchChange::Created { to }
-                | BranchChange::Advanced { to, .. }
-                | BranchChange::Rewritten { to, .. } => {
-                    Some(CommitId::parse(to).map_err(|_| {
+            let tip = to
+                .map(|to| {
+                    CommitId::parse(to).map_err(|_| {
                         VcsError::unreadable(repo.to_path_buf(), format!("not a commit id: {to}"))
-                    })?)
-                }
-                BranchChange::Pruned { .. } => None,
-            };
+                    })
+                })
+                .transpose()?;
             copies
                 .entry(remote.to_owned())
                 .or_default()
@@ -1961,7 +1948,6 @@ impl GitVcs {
         );
         Ok((
             PruningFetch {
-                moves,
                 fetched,
                 log,
                 unconfirmed,
@@ -2392,7 +2378,7 @@ impl GitVcs {
     /// Detect if a repo is in a mid-operation VCS state (mid-rebase, mid-merge, etc.).
     ///
     /// A bisect counts. It has no conflict-resume path, so it never
-    /// appears in [`crate::vcs::mid_op`] — but it is operator state living in
+    /// appears in a stopped checkout's view — but it is operator state living in
     /// HEAD's *position*, and repositioning HEAD out from under it loses
     /// the bisect with nothing to resume from. That is the state the
     /// detached-MOVE precondition exists to see.
@@ -2498,12 +2484,12 @@ impl GitVcs {
             Some(sha) => Ok(ResolvedRevisionId::from(commit_id_printed(
                 &sha, &args, repo,
             )?)),
-            None => crate::vcs::read_view(self, repo)?.head(repo),
+            None => read_now(repo)?.head(repo),
         }
     }
 
     fn head_attachment(&self, repo: &Path) -> Result<HeadAttachment, VcsError> {
-        crate::vcs::head_attachment(self, repo)
+        read_now(repo).map(|view| view.attachment(repo))
     }
 
     fn mid_op(&self, repo: &Path) -> Option<ConflictOp> {
@@ -3230,7 +3216,7 @@ impl Vcs for GitVcs {
     // =======================================================================
 
     fn head_backup_source(&self, repo: &Path) -> Result<crate::vcs::BackupSource, VcsError> {
-        Ok(match crate::vcs::read_view(self, repo)?.on {
+        Ok(match read_now(repo)?.on {
             On::Branch { name, .. } => crate::vcs::BackupSource::Branch(name),
             On::Detached { .. } => match Self::rebasing(repo)? {
                 Some(branch) => crate::vcs::BackupSource::Branch(branch),
@@ -3694,7 +3680,7 @@ impl GitVcs {
         };
         let held = CheckoutHolds {
             stopped: self.mid_op(repo),
-            on: match crate::vcs::read_view(self, repo)?.on {
+            on: match read_now(repo)?.on {
                 On::Branch { name, tip: Some(_) } => Some(name),
                 On::Detached { .. } | On::Branch { tip: None, .. } => None,
             },
@@ -3741,9 +3727,10 @@ impl GitVcs {
     ) -> Result<ResolvedRevisionId, VcsError> {
         handle::open_store(dir)?.file_savepoints(
             key,
-            &[crate::vcs::SavepointFiling::Checkout {
-                dir: dir.to_path_buf(),
-            }],
+            &[crate::vcs::SavepointFiling::checkout(
+                dir,
+                &handle::open(dir)?.view()?,
+            )],
         )?;
         GitVcs.head_revision(dir)
     }
@@ -3975,7 +3962,7 @@ impl GitVcs {
         repo: &Path,
         kept: &mut Vec<BackupWitness>,
     ) -> Result<(), VcsError> {
-        if !crate::vcs::read_view(self, repo)?.edits.is_empty() {
+        if !read_now(repo)?.edits.is_empty() {
             self.keep_working_copy(repo, &[], kept)?;
         }
         Self::run(["reset", "--hard", "HEAD"], repo).map(|_| ())
@@ -4379,7 +4366,7 @@ impl GitVcs {
         let Some(on) = on else {
             return Ok(true);
         };
-        Ok(match crate::vcs::read_view(self, repo)?.on {
+        Ok(match read_now(repo)?.on {
             On::Branch { name, tip: Some(_) } => on.as_ref() == Some(&name),
             On::Detached { .. } | On::Branch { tip: None, .. } => on.is_none(),
         })
@@ -4488,7 +4475,7 @@ impl GitVcs {
                     }
                 }
                 if let Err(refused) = switch_back(self) {
-                    if crate::vcs::read_view(self, repo)?.edits.is_empty() {
+                    if read_now(repo)?.edits.is_empty() {
                         return Err(refused);
                     }
                     self.discard_edits_kept(repo, kept)?;
@@ -5538,7 +5525,7 @@ impl WorkspacePopulation for GitVcs {
             let branch = full.strip_prefix(LOCAL_BRANCH_NAMESPACE).unwrap_or(&full);
             return left(format!("it is on branch {branch}"));
         }
-        if crate::vcs::read_view(self, &dest)?.reports_edits() {
+        if read_now(&dest)?.reports_edits() {
             return left("it holds edits".to_owned());
         }
         if Self::run_trimmed(["for-each-ref", "--count=1", "--contains", &head], &dest)?.is_empty()
@@ -5851,7 +5838,6 @@ mod branch_model_tests {
     use crate::cli::consent::{DiscardUnlandedConsent, OverwriteConsent};
     use crate::manifest::{RepoOperand, RepoPath};
     use crate::op_state::OpId;
-    use crate::vcs::ReadStore;
     use crate::vcs::RemoteTracking;
     use crate::vcs::{
         DestroyProof, FoundBranch, PublishRef, RawRefName, Replace, Site, TrackingRef, VcsErrorKind,
@@ -5981,6 +5967,7 @@ mod branch_model_tests {
 
         let failed = crate::vcs::create_on(
             &GitVcs,
+            &crate::views::Views::new(),
             &found(store.path(), "p--ww", &start),
             &dest,
             crate::vcs::CheckoutFiles::Written,
@@ -5992,7 +5979,12 @@ mod branch_model_tests {
             matches!(&failed, VcsError::HookRejected { stderr, .. } if stderr.contains("the hook said no")),
             "{failed:?}"
         );
-        let writes = GitVcs.store_view(store.path()).unwrap().linked_writes;
+        let writes = GitVcs
+            .open_store(store.path())
+            .unwrap()
+            .view()
+            .unwrap()
+            .linked_writes;
         assert_eq!(writes.len(), 1, "{writes:?}");
         let stopped = writes[0].interrupted.as_ref().expect("interrupted");
         assert_eq!(stopped.operation, crate::vcs::Operation::CreateCheckout);
@@ -6018,7 +6010,9 @@ mod branch_model_tests {
             "{recovered:?}"
         );
         assert!(GitVcs
-            .store_view(store.path())
+            .open_store(store.path())
+            .unwrap()
+            .view()
             .unwrap()
             .linked_writes
             .is_empty());
@@ -6044,6 +6038,7 @@ mod branch_model_tests {
 
         crate::vcs::create_on(
             &GitVcs,
+            &crate::views::Views::new(),
             &found(store.path(), "p--ww", &start),
             &other,
             crate::vcs::CheckoutFiles::Written,
@@ -6052,7 +6047,9 @@ mod branch_model_tests {
         .unwrap_err();
 
         assert!(GitVcs
-            .store_view(store.path())
+            .open_store(store.path())
+            .unwrap()
+            .view()
             .unwrap()
             .linked_writes
             .is_empty());
@@ -6067,6 +6064,7 @@ mod branch_model_tests {
 
         let origin = crate::vcs::create_on(
             &GitVcs,
+            &crate::views::Views::new(),
             &found(store.path(), "p--ww", &start),
             &dest,
             crate::vcs::CheckoutFiles::Written,
@@ -6097,6 +6095,7 @@ mod branch_model_tests {
         let (_dest_home, dest) = worktree_dest();
         let origin = crate::vcs::create_on(
             &GitVcs,
+            &crate::views::Views::new(),
             &found(store.path(), "p--ww", &start),
             &dest,
             crate::vcs::CheckoutFiles::Written,
@@ -6129,6 +6128,7 @@ mod branch_model_tests {
         let (_dest_home, dest) = worktree_dest();
         crate::vcs::create_on(
             &GitVcs,
+            &crate::views::Views::new(),
             &found(store.path(), "p--ww", &start),
             &dest,
             crate::vcs::CheckoutFiles::Written,
@@ -6171,6 +6171,7 @@ mod branch_model_tests {
 
         let err = crate::vcs::create_on(
             &GitVcs,
+            &crate::views::Views::new(),
             &found(store.path(), "p--ww", &start),
             &dest,
             crate::vcs::CheckoutFiles::Written,
@@ -6200,6 +6201,7 @@ mod branch_model_tests {
 
         crate::vcs::create_on(
             &GitVcs,
+            &crate::views::Views::new(),
             &found(store.path(), "p--ww", &start),
             &dest,
             crate::vcs::CheckoutFiles::Written,
@@ -6209,6 +6211,7 @@ mod branch_model_tests {
 
         let err = crate::vcs::create_on(
             &GitVcs,
+            &crate::views::Views::new(),
             &found(store.path(), "p--ww2", &start),
             &dest,
             crate::vcs::CheckoutFiles::Written,
@@ -6237,6 +6240,7 @@ mod branch_model_tests {
 
         let err = crate::vcs::create_on(
             &GitVcs,
+            &crate::views::Views::new(),
             &found(store.path(), "p--ww", &start),
             &dest,
             crate::vcs::CheckoutFiles::Written,
@@ -6470,8 +6474,8 @@ mod branch_model_tests {
             .is_none());
 
         assert_eq!(kept.tip, work);
-        let listed = GitVcs
-            .listed_backups(store.path(), RemoteTracking::Counted)
+        let listed = crate::views::Views::new()
+            .listed_backups(&GitVcs, store.path(), RemoteTracking::Counted)
             .unwrap();
         assert_eq!(
             listed.iter().map(|l| &l.backup).collect::<Vec<_>>(),
@@ -6593,6 +6597,7 @@ mod branch_model_tests {
 
         let err = crate::vcs::create_on(
             &GitVcs,
+            &crate::views::Views::new(),
             &found(store.path(), "p--ww", &start),
             &dest,
             crate::vcs::CheckoutFiles::Written,
@@ -7479,6 +7484,7 @@ mod population_tests {
         let dest = repo.with_file_name(name);
         crate::vcs::create_on(
             &GitVcs,
+            &crate::views::Views::new(),
             &found(repo, name),
             &dest,
             crate::vcs::CheckoutFiles::Unwritten,
@@ -7493,6 +7499,7 @@ mod population_tests {
         let dest = repo.with_file_name(name);
         crate::vcs::create_on(
             &GIT,
+            &crate::views::Views::new(),
             &found(repo, name),
             &dest,
             crate::vcs::CheckoutFiles::Written,
@@ -7569,6 +7576,7 @@ mod population_tests {
 
         let born = crate::vcs::create_on(
             &GitVcs,
+            &crate::views::Views::new(),
             &found(repo, "p--w"),
             &dest,
             crate::vcs::CheckoutFiles::Unwritten,
@@ -7602,6 +7610,7 @@ mod population_tests {
 
         let born = crate::vcs::create_on(
             &GitVcs,
+            &crate::views::Views::new(),
             &found(repo, "p--w"),
             &repo.with_file_name("w"),
             crate::vcs::CheckoutFiles::Unwritten,
@@ -7865,7 +7874,7 @@ mod population_tests {
         git(&w, &["read-tree", "HEAD"]);
         git(&w, &["update-index", "-q", "--refresh"]);
         assert!(
-            !crate::vcs::read_view(&GIT, &w)
+            !read_now(&w)
                 .map(|view| view.tracked_paths())
                 .unwrap()
                 .contains(&"auto.txt".to_owned()),
@@ -7982,7 +7991,7 @@ mod population_tests {
 
         population().finish_checkout(&dest).unwrap();
 
-        assert!(crate::vcs::read_view(&GIT, &dest)
+        assert!(read_now(&dest)
             .map(|view| view.tracked_paths())
             .unwrap()
             .is_empty());
@@ -8297,7 +8306,13 @@ mod peer_registration_tests {
         let fx = Fixture::new();
         let finishing = fx.leave_peer_unwritten(LATER);
 
-        let removed = crate::workweave::remove_linked(&GitVcs, &fx.store, &fx.path("other"), None);
+        let removed = crate::workweave::remove_linked(
+            &GitVcs,
+            &crate::views::Views::new(),
+            &fx.store,
+            &fx.path("other"),
+            None,
+        );
         finishing.join().unwrap();
 
         removed.expect("the peer finished within the wait");
@@ -8377,6 +8392,7 @@ mod peer_registration_tests {
         let dest = fx.path("new");
         let origin = crate::vcs::create_on(
             &GitVcs,
+            &crate::views::Views::new(),
             &crate::vcs::FoundBranch::named(fx.store.clone(), "p--w", start.clone()),
             &dest,
             crate::vcs::CheckoutFiles::Written,
@@ -8439,6 +8455,7 @@ mod peer_registration_tests {
         let dest = fx.path("new");
         let origin = crate::vcs::create_on(
             &GitVcs,
+            &crate::views::Views::new(),
             &crate::vcs::FoundBranch::named(fx.store.clone(), "p--w", start.clone()),
             &dest,
             crate::vcs::CheckoutFiles::Written,
@@ -8753,7 +8770,8 @@ mod remote_role_tests {
     #[test]
     fn the_project_url_remote_of_a_non_repo_is_an_error_not_an_absence() {
         let dir = crate::tempdir().unwrap();
-        let read = crate::vcs::ReadStore::store_view(&GitVcs, dir.path())
+        let read = handle::open_store(dir.path())
+            .and_then(|store| store.view())
             .map(|view| view.project_url_remote());
         assert!(read.is_err(), "{read:?}");
     }
@@ -8934,6 +8952,14 @@ mod remote_role_tests {
         assert!(!reached(&local, &fork));
     }
 
+    fn unpushed(
+        repo: &Path,
+        branch: &RawRefName,
+    ) -> Result<Vec<crate::vcs::CommitSummary>, VcsError> {
+        let store = handle::open_store(repo).unwrap();
+        crate::vcs::unpushed_on(&store, &store.view().unwrap(), branch)
+    }
+
     #[test]
     fn unpushed_commits_are_those_no_remote_tracking_branch_reaches() {
         let (_tmp, repo, _bare) = tracking("fork");
@@ -8941,22 +8967,14 @@ mod remote_role_tests {
         commit(&repo, "own");
         let branch = RawRefName::new("feature");
 
-        let unpushed =
-            crate::vcs::unpushed_on(&handle::open_store(&repo).unwrap(), &branch).unwrap();
+        let own = unpushed(&repo, &branch).unwrap();
         assert_eq!(
-            unpushed
-                .iter()
-                .map(|c| c.subject.as_str())
-                .collect::<Vec<_>>(),
+            own.iter().map(|c| c.subject.as_str()).collect::<Vec<_>>(),
             ["own"]
         );
 
         git(&repo, &["push", "fork", "feature"]);
-        assert!(
-            crate::vcs::unpushed_on(&handle::open_store(&repo).unwrap(), &branch)
-                .unwrap()
-                .is_empty()
-        );
+        assert!(unpushed(&repo, &branch).unwrap().is_empty());
     }
 
     #[test]
@@ -8980,12 +8998,9 @@ mod remote_role_tests {
         git(&repo, &["fetch", "--prune", "fork"]);
 
         assert!(
-            crate::vcs::unpushed_on(
-                &handle::open_store(&repo).unwrap(),
-                &RawRefName::new("feature")
-            )
-            .unwrap()
-            .is_empty(),
+            unpushed(&repo, &RawRefName::new("feature"))
+                .unwrap()
+                .is_empty(),
             "the commit was published once: the record says so"
         );
     }
@@ -9657,7 +9672,7 @@ mod floor_tests {
 
 #[cfg(test)]
 fn standing(dir: &Path) -> crate::vcs::Standing {
-    crate::vcs::read_view(&GitVcs, dir).unwrap().standing
+    read_now(dir).unwrap().standing
 }
 
 #[cfg(test)]

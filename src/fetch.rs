@@ -11,9 +11,7 @@ use crate::manifest::{Manifest, ProjectName};
 use crate::member_selection::MemberSelection;
 use crate::parallel::{run_in_parallel, OutputMode};
 use crate::refusal::RefusalKind;
-use crate::vcs::{
-    project_vcs, vcs_for, AbsentRemote, BranchChange, PruningFetch, RemoteBranchMove, Vcs,
-};
+use crate::vcs::{project_vcs, vcs_for, AbsentRemote, PruningFetch, Vcs};
 use crate::workspace::{project_dir, Checkout, Resolution, WorkspaceContext};
 use anyhow::Context;
 use schemars::JsonSchema;
@@ -55,27 +53,46 @@ pub struct BranchMoveOutput {
 }
 
 impl BranchMoveOutput {
-    fn of(moved: &RemoteBranchMove) -> Self {
-        let (kind, from, to) = match &moved.change {
-            BranchChange::Created { to } => (BranchMoveKind::Created, None, Some(to.clone())),
-            BranchChange::Advanced { from, to } => (
-                BranchMoveKind::Advanced,
-                Some(from.clone()),
-                Some(to.clone()),
-            ),
-            BranchChange::Rewritten { from, to } => (
-                BranchMoveKind::Rewritten,
-                Some(from.clone()),
-                Some(to.clone()),
-            ),
-            BranchChange::Pruned { from } => (BranchMoveKind::Pruned, Some(from.clone()), None),
-        };
-        Self {
-            branch: moved.branch.clone(),
-            kind,
-            from,
-            to,
+    /// Each remote copy `effect` moved, against where `before` held it; a
+    /// copy whose new tip does not descend from its old one was rewritten.
+    fn of(
+        before: &crate::vcs::StoreView,
+        effect: &crate::vcs::Effect,
+        history: &dyn crate::vcs::History,
+    ) -> Vec<Self> {
+        let mut moved = Vec::new();
+        let mut walk = vec![effect];
+        while let Some(effect) = walk.pop() {
+            match effect {
+                crate::vcs::Effect::Many(all) => walk.extend(all.iter()),
+                crate::vcs::Effect::Copies { remote, copies } => {
+                    let held = before.remote(remote).map(|facts| &facts.copies);
+                    for (branch, to) in copies {
+                        let from = held.and_then(|copies| copies.get(branch));
+                        let kind = match (from, to) {
+                            (None, Some(_)) => BranchMoveKind::Created,
+                            (Some(_), None) => BranchMoveKind::Pruned,
+                            (Some(from), Some(to))
+                                if history.is_ancestor(from, to).unwrap_or(false) =>
+                            {
+                                BranchMoveKind::Advanced
+                            }
+                            (Some(_), Some(_)) => BranchMoveKind::Rewritten,
+                            (None, None) => continue,
+                        };
+                        moved.push(Self {
+                            branch: format!("{remote}/{branch}"),
+                            kind,
+                            from: from.map(ToString::to_string),
+                            to: to.as_ref().map(ToString::to_string),
+                        });
+                    }
+                }
+                _ => {}
+            }
         }
+        moved.sort_by(|a, b| a.branch.cmp(&b.branch));
+        moved
     }
 
     fn line(&self) -> String {
@@ -166,33 +183,80 @@ impl FetchJsonOutput {
 /// url remote the repo lacks, added first under the same claim.
 pub(crate) fn pruning_fetch(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     add: Option<&AbsentRemote>,
-) -> anyhow::Result<PruningFetch> {
-    FetchClaim::hold(vcs, dir, |claim| {
+) -> anyhow::Result<Fetched> {
+    FetchClaim::hold(vcs, views, dir, |claim| {
+        views.waited();
         if let Some(absent) = add {
-            vcs.open_store(dir)?.add_remote(absent)?;
+            views.store_write(vcs, dir, |store, _| store.add_remote(absent))?;
         }
-        claim.fetch_pruning(vcs, dir, None, crate::vcs::Superseded::Kept)
+        fetch_under(claim, vcs, views, dir, None, crate::vcs::Superseded::Kept)
     })
+}
+
+fn fetch_under(
+    claim: &FetchClaim,
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+    only: Option<&[crate::vcs::RemoteHandle]>,
+    superseded: crate::vcs::Superseded,
+) -> anyhow::Result<Fetched> {
+    let before = views.store(vcs, dir)?;
+    let (fetch, effect) = views.store_write(vcs, dir, |store, _| {
+        let (fetch, effect) = store.fetch(claim, only, superseded)?;
+        Ok(((fetch, effect.clone()), effect))
+    })?;
+    let history = views.store_handle(vcs, dir)?;
+    let moved = BranchMoveOutput::of(&before, &effect, history.history());
+    Ok(Fetched { fetch, moved })
+}
+
+/// A pruning fetch, and each remote copy it moved.
+pub(crate) struct Fetched {
+    pub(crate) fetch: PruningFetch,
+    moved: Vec<BranchMoveOutput>,
 }
 
 /// A pruning fetch of every remote of the repo at `dir` that writes nothing
 /// but its remote-tracking branches.
-pub(crate) fn refreshing_fetch(vcs: &dyn Vcs, dir: &Path) -> anyhow::Result<PruningFetch> {
-    FetchClaim::hold(vcs, dir, |claim| {
-        claim.fetch_pruning(vcs, dir, None, crate::vcs::Superseded::Forgotten)
+pub(crate) fn refreshing_fetch(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+) -> anyhow::Result<Fetched> {
+    FetchClaim::hold(vcs, views, dir, |claim| {
+        views.waited();
+        fetch_under(
+            claim,
+            vcs,
+            views,
+            dir,
+            None,
+            crate::vcs::Superseded::Forgotten,
+        )
     })
 }
 
 /// A pruning fetch of only the remotes `remotes` names.
 pub(crate) fn pruning_fetch_of(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     remotes: &[crate::vcs::RemoteHandle],
-) -> anyhow::Result<PruningFetch> {
-    FetchClaim::hold(vcs, dir, |claim| {
-        claim.fetch_pruning(vcs, dir, Some(remotes), crate::vcs::Superseded::Kept)
+) -> anyhow::Result<Fetched> {
+    FetchClaim::hold(vcs, views, dir, |claim| {
+        views.waited();
+        fetch_under(
+            claim,
+            vcs,
+            views,
+            dir,
+            Some(remotes),
+            crate::vcs::Superseded::Kept,
+        )
     })
 }
 
@@ -295,7 +359,8 @@ pub fn run_fetch(
     jobs: usize,
     output: OutputMode,
 ) -> anyhow::Result<()> {
-    let fetched = fetch_repos(ctx, selection, jobs, output)?;
+    let views = &crate::views::Views::new();
+    let fetched = fetch_repos(views, ctx, selection, jobs, output)?;
     let total = fetched.records.len();
     let unconfirmed = fetched.unconfirmed;
     if output.is_json() {
@@ -334,6 +399,7 @@ pub(crate) struct FetchedRepos {
 /// The pruning fetch of the repos `selection` covers, each record printed as
 /// it is reported under text output.
 pub(crate) fn fetch_repos(
+    views: &crate::views::Views,
     ctx: &WorkspaceContext,
     selection: &MemberSelection,
     jobs: usize,
@@ -343,15 +409,15 @@ pub(crate) fn fetch_repos(
     let targets = targets(ctx, &project, selection)?;
     let adds = url_remotes_to_add(&targets)?;
 
-    let results: Vec<anyhow::Result<Option<PruningFetch>>> =
+    let results: Vec<anyhow::Result<Option<Fetched>>> =
         run_in_parallel(&targets, jobs, |idx, target| {
             if !target.dir.exists() {
                 return Ok(None);
             }
-            pruning_fetch(target.vcs.as_ref(), &target.dir, adds[idx].as_ref()).map(Some)
+            pruning_fetch(target.vcs.as_ref(), views, &target.dir, adds[idx].as_ref()).map(Some)
         });
 
-    let off_remote = OffRemote::open(ctx, &project);
+    let off_remote = OffRemote::open(views, ctx, &project);
     let mut records = Vec::new();
     let mut unconfirmed = 0usize;
     for (target, result) in targets.iter().zip(results) {
@@ -370,7 +436,7 @@ pub(crate) fn fetch_repos(
                 pins_off_remote: Vec::new(),
             },
             Ok(Some(fetched)) => {
-                let unreached = unreached_remotes(&fetched.unconfirmed);
+                let unreached = unreached_remotes(&fetched.fetch.unconfirmed);
                 if unreached.is_some() {
                     unconfirmed += 1;
                 } else {
@@ -384,7 +450,7 @@ pub(crate) fn fetch_repos(
                     } else {
                         FetchStatus::Fetched
                     },
-                    moved: fetched.moves.iter().map(BranchMoveOutput::of).collect(),
+                    moved: fetched.moved,
                     message: unreached,
                     refusal: None,
                     pins_off_remote: pins_off.iter().map(Judged::output).collect(),
@@ -424,6 +490,7 @@ pub(crate) fn fetch_repos(
 /// What `pin off remote` is judged against: the pins every live lock holds,
 /// and how the lock this workspace has checked out holds them.
 struct OffRemote<'a> {
+    views: &'a crate::views::Views,
     ctx: &'a WorkspaceContext,
     project: ProjectName,
     live: std::collections::BTreeMap<crate::manifest::RepoPath, Vec<crate::pins::LivePin>>,
@@ -432,18 +499,24 @@ struct OffRemote<'a> {
 }
 
 impl<'a> OffRemote<'a> {
-    fn open(ctx: &'a WorkspaceContext, project: &ProjectName) -> Self {
+    fn open(
+        views: &'a crate::views::Views,
+        ctx: &'a WorkspaceContext,
+        project: &ProjectName,
+    ) -> Self {
         let project_dir = project_dir(ctx.active_path(), project);
         let lock_path = crate::manifest::LockFile::path_in(&project_dir);
         Self {
+            views,
             ctx,
             project: project.clone(),
-            live: crate::pins::live_pins(ctx.primary_path()).unwrap_or_default(),
+            live: crate::pins::live_pins(views, ctx.primary_path()).unwrap_or_default(),
             checked_out: lock_path
                 .exists()
                 .then(|| crate::manifest::LockFile::from_state(&lock_path).ok())
                 .flatten(),
             mode: crate::alignment::Aligner::open(
+                views,
                 ctx.active_path(),
                 project,
                 crate::alignment::Accounting::default(),
@@ -479,11 +552,12 @@ impl<'a> OffRemote<'a> {
         };
         match crate::pins::off_remote(
             target.vcs.as_ref(),
+            self.views,
             &target.dir,
             member,
             live,
             holding,
-            || crate::feature_sync::reset_offer(self.ctx, &self.project, member),
+            || crate::feature_sync::reset_offer(self.views, self.ctx, &self.project, member),
         ) {
             Ok(lines) => lines,
             Err(e) => {

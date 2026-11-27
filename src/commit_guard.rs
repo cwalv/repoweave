@@ -13,24 +13,30 @@ use std::path::Path;
 /// name its continue and abort.
 pub(crate) fn refuse_commit_mid_operation(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     repo: impl fmt::Display,
     dir: &Path,
     workspace: Option<&Path>,
 ) -> anyhow::Result<()> {
-    judge(vcs, repo, dir, workspace)
+    judge(vcs, views, repo, dir, workspace)
 }
 
 fn judge(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     repo: impl fmt::Display,
     dir: &Path,
     workspace: Option<&Path>,
 ) -> anyhow::Result<()> {
-    if !vcs.open(dir).is_ok() {
+    if !views.handle(vcs, dir).is_ok() {
         return Ok(());
     }
-    let op = crate::vcs::mid_operation(vcs, dir).and_then(MidOperation::conflict);
-    let unmerged = crate::vcs::read_view(vcs, dir).map(|view| view.unresolved_paths())?;
+    let op = views
+        .mid_operation(vcs, dir)
+        .and_then(MidOperation::conflict);
+    let unmerged = views
+        .checkout(vcs, dir)
+        .map(|view| view.unresolved_paths())?;
     if op.is_none() && unmerged.is_empty() {
         return Ok(());
     }
@@ -155,6 +161,7 @@ mod tests {
         assert!(git(repo, &["add", "rwv.toml"]));
         crate::repin::commit(
             git_vcs().as_ref(),
+            &crate::views::Views::new(),
             repo,
             &["rwv.toml"],
             "a setting",

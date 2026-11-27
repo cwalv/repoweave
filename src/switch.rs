@@ -2,7 +2,6 @@
 //! judge every repo they would move before anything moves, write the branch's
 //! record, put the project repo on the branch, and align the members.
 
-use crate::vcs::ReadStore;
 use std::path::{Path, PathBuf};
 
 use crate::add_remove::find_project;
@@ -78,10 +77,11 @@ pub(crate) fn named(
 /// repo alone; a lock that is there and does not read is an error.
 pub(crate) fn project_files(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     at: &ResolvedRevisionId,
 ) -> anyhow::Result<(anyhow::Result<Manifest>, Option<LockFile>)> {
-    if &crate::vcs::head_commit(vcs, dir)? == at {
+    if &views.head(vcs, dir)? == at {
         let lock_path = LockFile::path_in(dir);
         let lock = match lock_path.exists() {
             true => Some(LockFile::from_state(&lock_path)?),
@@ -89,17 +89,18 @@ pub(crate) fn project_files(
         };
         return Ok((Manifest::from_path(&dir.join(Manifest::FILE_NAME)), lock));
     }
-    committed_files(vcs, dir, at)
+    committed_files(vcs, views, dir, at)
 }
 
 /// The manifest and lock the project repo holds at the commit `at`, whatever
 /// its working tree says.
 pub(crate) fn committed_files(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     at: &ResolvedRevisionId,
 ) -> anyhow::Result<(anyhow::Result<Manifest>, Option<LockFile>)> {
-    let store = vcs.open_store(dir)?;
+    let store = views.store_handle(vcs, dir)?;
     let history = store.history();
     let manifest = history
         .text(at.id(), Manifest::FILE_NAME)
@@ -118,8 +119,12 @@ pub(crate) fn committed_files(
 /// Every uncommitted name in the project repo that matters to a move of its
 /// checkout: tracked files with changes, and `rwv.toml` or `rwv.lock` where
 /// untracked.
-pub(crate) fn uncommitted_names(vcs: &dyn Vcs, dir: &Path) -> anyhow::Result<Vec<String>> {
-    let mut names = crate::vcs::read_view(vcs, dir).map(|view| view.tracked_paths())?;
+pub(crate) fn uncommitted_names(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+) -> anyhow::Result<Vec<String>> {
+    let mut names = views.checkout(vcs, dir).map(|view| view.tracked_paths())?;
     for name in [Manifest::FILE_NAME, LockFile::FILE_NAME] {
         if dir.join(name).exists() && !vcs.is_tracked(dir, Path::new(name))? {
             names.push(name.to_owned());
@@ -143,8 +148,13 @@ pub(crate) struct ProjectMove<'a> {
 impl ProjectMove<'_> {
     /// Refuse the uncommitted files the move refuses, and every edited file
     /// the move to the destination would overwrite.
-    pub(crate) fn judge(&self, vcs: &dyn Vcs, report: &mut Report) -> anyhow::Result<()> {
-        let uncommitted = uncommitted_names(vcs, self.dir)?;
+    pub(crate) fn judge(
+        &self,
+        vcs: &dyn Vcs,
+        views: &crate::views::Views,
+        report: &mut Report,
+    ) -> anyhow::Result<()> {
+        let uncommitted = uncommitted_names(vcs, views, self.dir)?;
         let files: Vec<String> = uncommitted
             .iter()
             .filter(|name| self.refused_files.contains(&name.as_str()))
@@ -155,14 +165,17 @@ impl ProjectMove<'_> {
             .filter(|name| !files.contains(name))
             .collect();
         if let Some(to) = self.destination {
-            let from = crate::vcs::head_commit(vcs, self.dir)?;
-            let changed = vcs
-                .open_store(self.dir)?
+            let from = views.head(vcs, self.dir)?;
+            let changed = views
+                .store_handle(vcs, self.dir)?
                 .history()
                 .changed_paths(from.id(), to.id())?;
             dirty.retain(|name| changed.contains(name));
-            let tracked = crate::vcs::read_view(vcs, self.dir).map(|view| view.tracked_paths())?;
-            let untracked: Vec<String> = crate::vcs::read_view(vcs, self.dir)
+            let tracked = views
+                .checkout(vcs, self.dir)
+                .map(|view| view.tracked_paths())?;
+            let untracked: Vec<String> = views
+                .checkout(vcs, self.dir)
                 .map(|view| view.reported_paths())?
                 .into_iter()
                 .filter(|name| !tracked.contains(name))
@@ -180,12 +193,13 @@ impl ProjectMove<'_> {
         }
         report.extend(crate::diagnosis::judge_edits(
             vcs,
+            views,
             label(self.project),
             self.dir,
             dirty,
             None,
         ));
-        if !files.is_empty() && !crate::vcs::carry_holds(vcs, self.dir) {
+        if !files.is_empty() && !crate::vcs::carry_holds(vcs, views, self.dir) {
             let choice = if self.detached {
                 ChoiceId::C30
             } else {
@@ -209,6 +223,7 @@ impl ProjectMove<'_> {
 /// Each member the workspace has on disk that moving the project repo to the
 /// branch would move, judged as alignment would judge it.
 fn judge_members(
+    views: &crate::views::Views,
     ctx: &WorkspaceContext,
     aligner: &Aligner,
     manifest: &Manifest,
@@ -230,29 +245,31 @@ fn judge_members(
             dir: &dir,
             vcs: vcs.as_ref(),
         };
-        if !vcs.open(&dir).is_ok() {
+        if !views.handle(vcs.as_ref(), &dir).is_ok() {
             continue;
         }
-        let plan = aligner.plan(&member, lock)?;
-        aligner.refuse_claimed(&member, &plan)?;
-        for judged in aligner.blocked(&member, &plan, path)? {
+        let plan = aligner.plan(views, &member, lock)?;
+        aligner.refuse_claimed(views, &member, &plan)?;
+        for judged in aligner.blocked(views, &member, &plan, path)? {
             report.add(judged);
         }
     }
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn judge_members_at(
     ctx: &WorkspaceContext,
     project: &ProjectName,
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     at: &ResolvedRevisionId,
     branch: Option<(&BranchName, &Record)>,
     report: &mut Report,
 ) -> anyhow::Result<()> {
-    let (manifest, lock) = project_files(vcs, dir, at)?;
-    let manifest = match crate::vcs::head_commit(vcs, dir)? == *at {
+    let (manifest, lock) = project_files(vcs, views, dir, at)?;
+    let manifest = match views.head(vcs, dir)? == *at {
         true => manifest,
         false => {
             crate::cherry_pick::refuse_unparseable_at(vcs, label(project), dir, at.id(), manifest)?
@@ -262,30 +279,31 @@ fn judge_members_at(
         return Ok(());
     };
     let aligner = Aligner::prospective(
+        views,
         ctx.active_path(),
         project,
-        Accounting::scan(ctx.primary_path())?,
+        Accounting::scan(views, ctx.primary_path())?,
         branch,
     )?;
-    judge_members(ctx, &aligner, &manifest, lock.as_ref(), report)
+    judge_members(views, ctx, &aligner, &manifest, lock.as_ref(), report)
 }
 
 /// The copy of `branch` a remote holds that this clone takes it from: the
 /// only one, else the project's home remote's.
 fn remote_copy(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     branch: &RawRefName,
 ) -> anyhow::Result<Option<RemoteTip>> {
-    let copies = vcs.store_view(dir).map(|view| view.copies_of(branch))?;
+    let view = views.store(vcs, dir)?;
+    let copies = view.copies_of(branch);
     Ok(match copies.as_slice() {
         [] => None,
         [only] => Some(only.clone()),
-        several => match vcs.store_view(dir).map(|view| view.project_url_remote())? {
+        several => match view.project_url_remote() {
             Some(url_remote) => {
-                let home = vcs
-                    .store_view(dir)
-                    .map(|view| view.home_remote(&url_remote))?;
+                let home = view.home_remote(&url_remote);
                 several.iter().find(|copy| copy.remote == home).cloned()
             }
             None => None,
@@ -314,32 +332,36 @@ pub(crate) fn no_such_branch(
 /// overwritten, where the repo holds any.
 fn refused_move(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     project: &ProjectName,
     dir: &Path,
     error: VcsError,
 ) -> anyhow::Error {
-    let dirty = crate::vcs::read_view(vcs, dir)
+    let dirty = views
+        .checkout(vcs, dir)
         .map(|view| view.reported_paths())
         .unwrap_or_default();
-    match crate::diagnosis::judge_edits(vcs, label(project), dir, dirty, None) {
+    match crate::diagnosis::judge_edits(vcs, views, label(project), dir, dirty, None) {
         Some(judged) => judged.refused(),
         None => anyhow::Error::new(error),
     }
 }
 
 fn after_project_move(
+    views: &crate::views::Views,
     ctx: &WorkspaceContext,
     dir: &Path,
     verb: &'static str,
 ) -> anyhow::Result<()> {
     Manifest::from_path(&dir.join(Manifest::FILE_NAME))?;
-    crate::update::align_after_switch(ctx, verb)
+    crate::update::align_after_switch(views, ctx, verb)
 }
 
 /// A failed record computation as the judged line of the state it is: the
 /// target that lacks a record, the cycle, the record that does not read.
 fn judged_write_error(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     store: &Store<'_>,
     project: &ProjectName,
     dir: &Path,
@@ -348,16 +370,24 @@ fn judged_write_error(
 ) -> anyhow::Result<Judged> {
     use crate::records::WriteError;
     match error {
-        WriteError::Cycle(chain) => {
-            judge_lookup(vcs, store, project, dir, branch, Lookup::Cycle(chain))
-        }
+        WriteError::Cycle(chain) => judge_lookup(
+            vcs,
+            views,
+            store,
+            project,
+            dir,
+            branch,
+            Lookup::Cycle(chain),
+        ),
         WriteError::TargetUnrecorded(target) | WriteError::Unrecorded(target) => {
-            judge_lookup(vcs, store, project, dir, &target, Lookup::Unrecorded)
+            judge_lookup(vcs, views, store, project, dir, &target, Lookup::Unrecorded)
         }
         WriteError::TargetUnreadable(target, lookup) => {
-            judge_lookup(vcs, store, project, dir, &target, lookup)
+            judge_lookup(vcs, views, store, project, dir, &target, lookup)
         }
-        other => Err(write_refusal(vcs, store, project, dir, branch, other)),
+        other => Err(write_refusal(
+            vcs, views, store, project, dir, branch, other,
+        )),
     }
 }
 
@@ -423,6 +453,7 @@ pub(crate) struct Planned {
 pub(crate) fn judge_creation(
     ctx: &WorkspaceContext,
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     project: &ProjectName,
     dir: &Path,
     branch: &str,
@@ -434,9 +465,9 @@ pub(crate) fn judge_creation(
 ) -> anyhow::Result<Option<Planned>> {
     let parse = |text: &str| named(vcs, project, dir, text, verb);
     let new = parse(branch)?;
-    let current = checked_out(vcs, dir)?;
+    let current = checked_out(vcs, views, dir)?;
     let detached = current.is_none();
-    let head = crate::vcs::head_commit(vcs, dir)?;
+    let head = views.head(vcs, dir)?;
 
     let target = match (spelling, &current) {
         (Some(Spelling::Declared), _) => None,
@@ -445,6 +476,7 @@ pub(crate) fn judge_creation(
         (None, None) => {
             return Err(crate::branch::refuse_off_branch(
                 vcs,
+                views,
                 dir,
                 project,
                 verb,
@@ -454,17 +486,19 @@ pub(crate) fn judge_creation(
         }
     };
 
-    let store = Store::open(vcs, dir)?;
-    let view = store
-        .settle()
-        .map_err(|e| write_refusal(vcs, &store, project, dir, &new, e))?;
+    let store = Store::open(vcs, views, dir)?;
+    let settled = store.settle();
+    views.moved_unseen(dir);
+    let view = settled.map_err(|e| write_refusal(vcs, views, &store, project, dir, &new, e))?;
 
     let record = match &target {
         None => Some(Record::Declared),
         Some(target) => match feature_record(&view, &new, target) {
             Ok(record) => Some(record),
             Err(error) => {
-                report.add(judged_write_error(vcs, &store, project, dir, &new, error)?);
+                report.add(judged_write_error(
+                    vcs, views, &store, project, dir, &new, error,
+                )?);
                 None
             }
         },
@@ -478,8 +512,8 @@ pub(crate) fn judge_creation(
         (None, Some(target_raw)) => Start::TargetTip(target_raw),
     };
     let start = match start_from {
-        Start::At(rev) => match vcs
-            .open(dir)?
+        Start::At(rev) => match views
+            .handle(vcs, dir)?
             .resolve_spelled(&crate::vcs::Spelled::by_operator(rev))?
         {
             Some(at) => Some(at),
@@ -490,16 +524,19 @@ pub(crate) fn judge_creation(
         },
         Start::Head => Some(head.clone()),
         Start::TargetTip(target_raw) => {
-            let home = vcs.store_view(dir).map(|view| view.project_url_remote())?;
+            let home = views
+                .store(vcs, dir)
+                .map(|view| view.project_url_remote())?;
             match crate::push_branch::newer_of_branch_and_upstream(
                 vcs,
+                views,
                 dir,
                 target_raw,
                 home.as_ref(),
             )? {
                 crate::push_branch::NewerOfBranchAndUpstream::Tip(tip) => Some(tip),
                 crate::push_branch::NewerOfBranchAndUpstream::Diverged { local, .. } => {
-                    diverged_start(vcs, project, dir, target_raw, verb, report)?;
+                    diverged_start(vcs, views, project, dir, target_raw, verb, report)?;
                     Some(local)
                 }
                 crate::push_branch::NewerOfBranchAndUpstream::Nowhere => {
@@ -516,6 +553,7 @@ pub(crate) fn judge_creation(
     report_names(
         ctx,
         vcs,
+        views,
         project,
         dir,
         &new,
@@ -538,14 +576,15 @@ pub(crate) fn judge_creation(
 /// reporting a record it replaced because its branch existed nowhere.
 pub(crate) fn write_created_record(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     project: &ProjectName,
     dir: &Path,
     new: &BranchName,
     record: &Record,
 ) -> anyhow::Result<Option<String>> {
-    let store = Store::open(vcs, dir)?;
+    let store = Store::open(vcs, views, dir)?;
     let replaced = store.settle().ok().and_then(|view| view.entry(new));
-    store
+    let written = store
         .write_created(|view| {
             Ok(vec![Write {
                 branch: new.clone(),
@@ -555,7 +594,9 @@ pub(crate) fn write_created_record(
                 },
             }])
         })
-        .map_err(|e| write_refusal(vcs, &store, project, dir, new, e))?;
+        .map_err(|e| write_refusal(vcs, views, &store, project, dir, new, e));
+    views.moved_unseen(dir);
+    written?;
     Ok(replaced.map(|old| {
         format!(
             "replaced the record of {new}: its branch exists nowhere ({})",
@@ -575,8 +616,9 @@ pub fn run_create(
     output: crate::parallel::OutputMode,
 ) -> anyhow::Result<()> {
     let diverted = output.is_json().then(crate::stdout::Diverted::begin);
+    let views = &crate::views::Views::new();
     let (project, dir) = find_project(ctx)?;
-    crate::diagnosis::settle_project_drift(&project, &dir)?;
+    crate::diagnosis::settle_project_drift(views, &project, &dir)?;
     let vcs = project_vcs();
     let vcs = vcs.as_ref();
     let mut report = Report::default();
@@ -589,6 +631,7 @@ pub fn run_create(
     }) = judge_creation(
         ctx,
         vcs,
+        views,
         &project,
         &dir,
         &request.branch,
@@ -616,12 +659,13 @@ pub fn run_create(
         },
         destination: (!at_head).then_some(&start),
     }
-    .judge(vcs, &mut report)?;
+    .judge(vcs, views, &mut report)?;
     if let Some(record) = &record {
         judge_members_at(
             ctx,
             &project,
             vcs,
+            views,
             &dir,
             &start,
             Some((&new, record)),
@@ -630,9 +674,10 @@ pub fn run_create(
     }
     let mut steps = Vec::new();
     if let Some(record) = &record {
-        let (manifest, lock) = project_files(vcs, &dir, &start)?;
+        let (manifest, lock) = project_files(vcs, views, &dir, &start)?;
         if let Ok(manifest) = manifest {
             steps = crate::member_branch::judge_entries(
+                views,
                 ctx,
                 CREATE,
                 (manifest, lock),
@@ -648,21 +693,26 @@ pub fn run_create(
     };
     report.into_result()?;
 
-    let departure = Departure::of_move(vcs, &dir, &start)?;
-    crate::vcs::bring_now(
-        vcs,
-        &dir,
-        crate::vcs::BringTo::Switch {
-            branch: crate::vcs::FoundBranch::new_at(dir.clone(), new_raw.clone(), start.clone()),
-            departure,
-        },
-        None,
-    )
-    .map_err(|e| refused_move(vcs, &project, &dir, e))?;
-    crate::alignment::forget_branch(vcs, &dir, new.as_str())?;
-    let replaced = write_created_record(vcs, &project, &dir, &new, &record)?;
-    if let Lookup::Value(written) = Store::open(vcs, &dir)?.view()?.lookup(&new) {
-        crate::alignment::store_record(vcs, &dir, &new, &written)?;
+    let departure = Departure::of_move(vcs, views, &dir, &start)?;
+    views
+        .bring_to(
+            vcs,
+            &dir,
+            crate::vcs::BringTo::Switch {
+                branch: crate::vcs::FoundBranch::new_at(
+                    dir.clone(),
+                    new_raw.clone(),
+                    start.clone(),
+                ),
+                departure,
+            },
+            None,
+        )
+        .map_err(|e| refused_move(vcs, views, &project, &dir, e))?;
+    crate::alignment::forget_branch(vcs, views, &dir, new.as_str())?;
+    let replaced = write_created_record(vcs, views, &project, &dir, &new, &record)?;
+    if let Lookup::Value(written) = Store::open(vcs, views, &dir)?.view()?.lookup(&new) {
+        crate::alignment::store_record(vcs, views, &dir, &new, &written)?;
     }
     if let Some(line) = replaced {
         outln!("{line}");
@@ -672,12 +722,13 @@ pub fn run_create(
         short_revision(start.id().as_str())
     );
     if let Record::Feature { target, as_mode } = &record {
-        for line in target_recorded_lines(vcs, &dir, &new, target, *as_mode)? {
+        for line in target_recorded_lines(vcs, views, &dir, &new, target, *as_mode)? {
             outln!("{line}");
         }
     }
-    after_project_move(ctx, &dir, CREATE)?;
+    after_project_move(views, ctx, &dir, CREATE)?;
     crate::member_branch::apply_entries(
+        views,
         ctx,
         CREATE,
         &steps,
@@ -697,19 +748,22 @@ pub fn run_create(
 
 fn diverged_start(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     project: &ProjectName,
     dir: &Path,
     target: &RawRefName,
     verb: &'static str,
     report: &mut Report,
 ) -> anyhow::Result<()> {
-    let home = vcs.store_view(dir).map(|view| view.project_url_remote())?;
+    let home = views
+        .store(vcs, dir)
+        .map(|view| view.project_url_remote())?;
     let crate::push_branch::NewerOfBranchAndUpstream::Diverged { upstream, .. } =
-        crate::push_branch::newer_of_branch_and_upstream(vcs, dir, target, home.as_ref())?
+        crate::push_branch::newer_of_branch_and_upstream(vcs, views, dir, target, home.as_ref())?
     else {
         return Ok(());
     };
-    let unpushed = crate::vcs::unpushed_on(&vcs.open_store(dir)?, target)?;
+    let unpushed = views.unpushed_on(vcs, dir, target)?;
     report.add(
         State::PushBranchDiverged
             .of(label(project))
@@ -733,6 +787,7 @@ fn diverged_start(
 fn report_names(
     ctx: &WorkspaceContext,
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     project: &ProjectName,
     dir: &Path,
     new: &BranchName,
@@ -743,11 +798,11 @@ fn report_names(
     report: &mut Report,
 ) -> anyhow::Result<()> {
     let (manifest, _) = if from_commits {
-        committed_files(vcs, dir, start)?
+        committed_files(vcs, views, dir, start)?
     } else {
-        project_files(vcs, dir, start)?
+        project_files(vcs, views, dir, start)?
     };
-    let manifest = if from_commits || crate::vcs::head_commit(vcs, dir)? != *start {
+    let manifest = if from_commits || views.head(vcs, dir)? != *start {
         crate::cherry_pick::refuse_unparseable_at(vcs, label(project), dir, start.id(), manifest)??
     } else {
         manifest?
@@ -761,7 +816,7 @@ fn report_names(
     for (path, entry) in manifest.iter_entries() {
         let member_dir = ctx.active_path().join(path.as_path());
         let member_vcs = vcs_for(entry.vcs_type);
-        if !member_vcs.open(&member_dir).is_ok() {
+        if !views.handle(member_vcs.as_ref(), &member_dir).is_ok() {
             continue;
         }
         repos.push(Moving::present(
@@ -772,15 +827,17 @@ fn report_names(
         ));
     }
     if matches!(record, Some(Record::Feature { .. })) {
-        let scan = NameScan::of(ctx.primary_path(), project)?;
-        for judged in judge_feature_names(ctx.active_path(), &scan, new, &manifest, Some(verb))? {
+        let scan = NameScan::of(views, ctx.primary_path(), project)?;
+        for judged in
+            judge_feature_names(views, ctx.active_path(), &scan, new, &manifest, Some(verb))?
+        {
             report.add(judged);
         }
     }
     let mut project_repo_has_it = false;
     for repo in &repos {
         let offer_open = repo.member.is_none() || project_repo_has_it;
-        let taken = judge_name_taken(repo, new, false, offer_open, verb, report)?;
+        let taken = judge_name_taken(views, repo, new, false, offer_open, verb, report)?;
         project_repo_has_it |= repo.member.is_none() && taken;
     }
     Ok(())
@@ -814,6 +871,7 @@ pub(crate) struct Opening {
 pub(crate) fn judge_opening(
     ctx: &WorkspaceContext,
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     project: &ProjectName,
     dir: &Path,
     text: &str,
@@ -825,9 +883,9 @@ pub(crate) fn judge_opening(
     let branch = parse(text)?;
     let raw = RawRefName::new(branch.as_str());
 
-    let local = vcs.store_view(dir).map(|view| view.resolved_tip(&raw))?;
+    let local = views.store(vcs, dir).map(|view| view.resolved_tip(&raw))?;
     let copy = if local.is_none() {
-        remote_copy(vcs, dir, &raw)?
+        remote_copy(vcs, views, dir, &raw)?
     } else {
         None
     };
@@ -835,27 +893,34 @@ pub(crate) fn judge_opening(
         .clone()
         .or_else(|| copy.as_ref().map(|c| c.tip.clone()));
     let Some(destination) = destination else {
-        return Err(no_branch_here(ctx, project, vcs, dir, &branch, verb));
+        return Err(no_branch_here(ctx, project, vcs, views, dir, &branch, verb));
     };
 
-    let store = Store::open(vcs, dir)?;
-    let view = store
-        .settle()
-        .map_err(|e| write_refusal(vcs, &store, project, dir, &branch, e))?;
+    let store = Store::open(vcs, views, dir)?;
+    let settled = store.settle();
+    views.moved_unseen(dir);
+    let view = settled.map_err(|e| write_refusal(vcs, views, &store, project, dir, &branch, e))?;
     let record = match view.lookup(&branch) {
         Lookup::Value(record) => Some(record),
         lookup => {
-            report.add(judge_lookup(vcs, &store, project, dir, &branch, lookup)?);
+            report.add(judge_lookup(
+                vcs, views, &store, project, dir, &branch, lookup,
+            )?);
             None
         }
     };
 
     if let Some(Record::Feature { .. }) = &record {
-        if let Ok(manifest) = committed_files(vcs, dir, &destination)?.0 {
-            let scan = NameScan::of(ctx.primary_path(), project)?;
-            for judged in
-                judge_feature_names(ctx.active_path(), &scan, &branch, &manifest, Some(verb))?
-            {
+        if let Ok(manifest) = committed_files(vcs, views, dir, &destination)?.0 {
+            let scan = NameScan::of(views, ctx.primary_path(), project)?;
+            for judged in judge_feature_names(
+                views,
+                ctx.active_path(),
+                &scan,
+                &branch,
+                &manifest,
+                Some(verb),
+            )? {
                 report.add(judged);
             }
         }
@@ -867,15 +932,16 @@ pub(crate) fn judge_opening(
             Checkouts::Except(here) => Some(crate::path_spelling::CanonicalPath::of(here)),
             _ => None,
         };
-        let holding = vcs
-            .store_view(dir)
-            .map(|view| view.holders(&raw))?
+        let seen = views.store(vcs, dir)?;
+        let holding = seen
+            .holders(&raw)
             .into_iter()
-            .chain(vcs.store_view(dir).map(|view| view.gone_holders(&raw))?);
+            .chain(seen.gone_holders(&raw));
         for checkout in holding {
             if Some(crate::path_spelling::CanonicalPath::of(&checkout)) != here {
                 report.add(crate::sync::judge_checkout(
                     vcs,
+                    views,
                     label(project),
                     &checkout,
                     dir,
@@ -897,7 +963,12 @@ pub(crate) fn judge_opening(
 
 /// Give the project repo a local branch from the remote copy a branch only
 /// a remote had.
-pub(crate) fn localize_opened(vcs: &dyn Vcs, dir: &Path, opening: &Opening) -> anyhow::Result<()> {
+pub(crate) fn localize_opened(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+    opening: &Opening,
+) -> anyhow::Result<()> {
     if opening.local.is_some() {
         return Ok(());
     }
@@ -905,31 +976,37 @@ pub(crate) fn localize_opened(vcs: &dyn Vcs, dir: &Path, opening: &Opening) -> a
         .copy
         .clone()
         .expect("a branch found nowhere refused before");
-    crate::vcs::create_branch(
-        &vcs.open_store(dir)?,
-        &opening.raw,
-        copy.tip.id(),
-        Some(&Upstream {
-            remote: copy.remote,
-            branch: opening.raw.clone(),
-        }),
-    )?;
+    views.store_write(vcs, dir, |store, _| {
+        Ok((
+            (),
+            crate::vcs::create_branch(
+                store,
+                &opening.raw,
+                copy.tip.id(),
+                Some(&Upstream {
+                    remote: copy.remote,
+                    branch: opening.raw.clone(),
+                }),
+            )?,
+        ))
+    })?;
     Ok(())
 }
 
 /// `rwv switch <W> [--target <T> | --declared]` and `rwv switch --detach
 /// <rev>`.
 pub fn run_switch(ctx: &WorkspaceContext, request: Switch) -> anyhow::Result<()> {
+    let views = &crate::views::Views::new();
     let (project, dir) = find_project(ctx)?;
-    crate::diagnosis::settle_project_drift(&project, &dir)?;
+    crate::diagnosis::settle_project_drift(views, &project, &dir)?;
     let vcs = project_vcs();
     let vcs = vcs.as_ref();
-    crate::vcs::finish_own_in(vcs, &dir, crate::vcs::Operation::Switch)?;
+    views.finish_own_in(vcs, &dir, crate::vcs::Operation::Switch)?;
     let text = match &request {
-        Switch::Detach(rev) => return switch_detached(ctx, vcs, &project, &dir, rev),
+        Switch::Detach(rev) => return switch_detached(ctx, vcs, views, &project, &dir, rev),
         Switch::Branch(branch) => branch,
     };
-    let current = checked_out(vcs, &dir)?;
+    let current = checked_out(vcs, views, &dir)?;
     let detached = current.is_none();
     if current.as_deref() != Some(text.as_str()) {
         let moved: Vec<_> = current
@@ -937,13 +1014,14 @@ pub fn run_switch(ctx: &WorkspaceContext, request: Switch) -> anyhow::Result<()>
             .chain([text])
             .map(|name| (RepoKey::Project, name.clone()))
             .collect();
-        crate::landing_claim::refuse_moving_claimed(vcs, &dir, &project, &moved, None)?;
+        crate::landing_claim::refuse_moving_claimed(vcs, views, &dir, &project, &moved, None)?;
     }
     let mut report = Report::default();
     let already = current.as_deref() == Some(text.as_str());
     let opening = judge_opening(
         ctx,
         vcs,
+        views,
         &project,
         &dir,
         text,
@@ -973,12 +1051,13 @@ pub fn run_switch(ctx: &WorkspaceContext, request: Switch) -> anyhow::Result<()>
         refused_files: &[Manifest::FILE_NAME, LockFile::FILE_NAME],
         destination: Some(&destination),
     }
-    .judge(vcs, &mut report)?;
+    .judge(vcs, views, &mut report)?;
     if let Some(record) = &record {
         judge_members_at(
             ctx,
             &project,
             vcs,
+            views,
             &dir,
             &destination,
             Some((&branch, record)),
@@ -988,26 +1067,30 @@ pub fn run_switch(ctx: &WorkspaceContext, request: Switch) -> anyhow::Result<()>
     report.into_result()?;
 
     if current.as_deref() != Some(branch.as_str()) {
-        let departure = Departure::of_move(vcs, &dir, &destination)?;
-        localize_opened(vcs, &dir, &opening)?;
-        match crate::vcs::head_attachment(vcs, &dir)? {
+        let departure = Departure::of_move(vcs, views, &dir, &destination)?;
+        localize_opened(vcs, views, &dir, &opening)?;
+        match views.attachment(vcs, &dir)? {
             head @ HeadAttachment::Unborn(_) => {
-                vcs.reattach_head(head, &LocalRefName::of_branch(&raw), &departure)
+                let reattached =
+                    vcs.reattach_head(head, &LocalRefName::of_branch(&raw), &departure);
+                views.moved_unseen(&dir);
+                reattached
             }
-            HeadAttachment::Attached(_) | HeadAttachment::Detached(_) => {
-                crate::vcs::switch_now(vcs, &dir, &raw, &destination, departure).map(drop)
-            }
+            HeadAttachment::Attached(_) | HeadAttachment::Detached(_) => views
+                .switch_to(vcs, &dir, &raw, &destination, departure)
+                .map(drop),
         }
-        .map_err(|e| refused_move(vcs, &project, &dir, e))?;
+        .map_err(|e| refused_move(vcs, views, &project, &dir, e))?;
     }
     outln!("switched to {branch}");
-    after_project_move(ctx, &dir, SWITCH)
+    after_project_move(views, ctx, &dir, SWITCH)
 }
 
 fn no_branch_here(
     ctx: &WorkspaceContext,
     project: &ProjectName,
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     branch: &BranchName,
     verb: &'static str,
@@ -1020,17 +1103,17 @@ fn no_branch_here(
     for (path, entry) in manifest.iter().flat_map(|m| m.iter_entries()) {
         let member_dir = ctx.active_path().join(path.as_path());
         let member_vcs = vcs_for(entry.vcs_type);
-        if !member_vcs.open(&member_dir).is_ok() {
+        if !views.handle(member_vcs.as_ref(), &member_dir).is_ok() {
             continue;
         }
-        let local = member_vcs
-            .store_view(&member_dir)
+        let local = views
+            .store(member_vcs.as_ref(), &member_dir)
             .map(|view| view.resolved_tip(&raw))
             .ok()
             .flatten()
             .is_some();
-        let copy = member_vcs
-            .store_view(&member_dir)
+        let copy = views
+            .store(member_vcs.as_ref(), &member_dir)
             .map(|view| view.copies_of(&raw))
             .ok()
             .and_then(|copies| copies.into_iter().next());
@@ -1042,10 +1125,10 @@ fn no_branch_here(
         report.add(no_such_branch(vcs, project, dir, branch, verb));
     }
     for (path, member_dir, member_vcs, copy) in members {
-        let unpushed = match crate::vcs::read_view(&*member_vcs, &member_dir).map(|view| view.on) {
-            Ok(crate::vcs::On::Detached { at }) => member_vcs
-                .open_store(&member_dir)
-                .and_then(|store| crate::vcs::stray_commits(&store, &at, None, None))
+        let seen = views.checkout(&*member_vcs, &member_dir);
+        let unpushed = match seen.as_deref().map(|view| &view.on) {
+            Ok(crate::vcs::On::Detached { at }) => views
+                .stray_commits(&*member_vcs, &member_dir, at, None, None)
                 .map(|commits| !commits.is_empty())
                 .unwrap_or(true),
             _ => false,
@@ -1076,20 +1159,21 @@ fn no_branch_here(
 fn switch_detached(
     ctx: &WorkspaceContext,
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     project: &ProjectName,
     dir: &Path,
     rev: &str,
 ) -> anyhow::Result<()> {
     let mut report = Report::default();
-    let current = checked_out(vcs, dir)?;
+    let current = checked_out(vcs, views, dir)?;
     let detached = current.is_none();
     let left: Vec<_> = current
         .into_iter()
         .map(|name| (RepoKey::Project, name))
         .collect();
-    crate::landing_claim::refuse_moving_claimed(vcs, dir, project, &left, None)?;
-    let destination = match vcs
-        .open(dir)?
+    crate::landing_claim::refuse_moving_claimed(vcs, views, dir, project, &left, None)?;
+    let destination = match views
+        .handle(vcs, dir)?
         .resolve_spelled(&crate::vcs::Spelled::by_operator(rev))?
     {
         Some(destination) => destination,
@@ -1103,31 +1187,41 @@ fn switch_detached(
         refused_files: &[Manifest::FILE_NAME, LockFile::FILE_NAME],
         destination: Some(&destination),
     }
-    .judge(vcs, &mut report)?;
-    judge_members_at(ctx, project, vcs, dir, &destination, None, &mut report)?;
+    .judge(vcs, views, &mut report)?;
+    judge_members_at(
+        ctx,
+        project,
+        vcs,
+        views,
+        dir,
+        &destination,
+        None,
+        &mut report,
+    )?;
     report.into_result()?;
 
-    let departure = Departure::of_move(vcs, dir, &destination)?;
-    match crate::vcs::head_attachment(vcs, dir)? {
-        HeadAttachment::Attached(_) | HeadAttachment::Detached(_) => crate::vcs::bring_now(
-            vcs,
-            dir,
-            crate::vcs::BringTo::Detach {
-                at: destination.id().clone(),
-                departure,
-            },
-            None,
-        )
-        .map(drop),
+    let departure = Departure::of_move(vcs, views, dir, &destination)?;
+    match views.attachment(vcs, dir)? {
+        HeadAttachment::Attached(_) | HeadAttachment::Detached(_) => views
+            .bring_to(
+                vcs,
+                dir,
+                crate::vcs::BringTo::Detach {
+                    at: destination.id().clone(),
+                    departure,
+                },
+                None,
+            )
+            .map(drop),
         HeadAttachment::Unborn(_) => Err(VcsError::command_failed(
             vec!["switch".to_owned(), "--detach".to_owned()],
             dir,
             "the project repo has no commit to leave".to_owned(),
         )),
     }
-    .map_err(|e| refused_move(vcs, project, dir, e))?;
+    .map_err(|e| refused_move(vcs, views, project, dir, e))?;
     let manifest = Manifest::from_path(&dir.join(Manifest::FILE_NAME));
-    let aligner = Aligner::open(ctx.active_path(), project, Accounting::default())?;
+    let aligner = Aligner::open(views, ctx.active_path(), project, Accounting::default())?;
     if let Some(why) = &aligner.corrupt {
         eprintln!(
             "rwv {SWITCH}: the workspace state of {} reads as absent: {why}",
@@ -1136,11 +1230,11 @@ fn switch_detached(
     }
     let mut state = aligner.state.clone();
     state.aligned = Some(Aligned::Detached);
-    crate::alignment::store_state(vcs, dir, &state)?;
+    crate::alignment::store_state(vcs, views, dir, &state)?;
     outln!(
         "detached at {}: this workspace is detached; every repo is at its pin",
         short_revision(destination.id().as_str())
     );
     manifest?;
-    crate::update::align_after_switch(ctx, SWITCH)
+    crate::update::align_after_switch(views, ctx, SWITCH)
 }

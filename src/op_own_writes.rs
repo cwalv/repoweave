@@ -52,10 +52,21 @@ pub(crate) fn checkouts(record: &OwnerRecord, owner: &Path) -> Vec<PathBuf> {
 
 /// Finish every write of `record`'s operation a kill or a failed step left
 /// cut short in [`checkouts`].
-pub(crate) fn finish(record: &OwnerRecord, owner: &Path) -> Result<(), crate::vcs::VcsError> {
-    let op = record.header().id;
+pub(crate) fn finish(
+    views: &crate::views::Views,
+    record: &OwnerRecord,
+    owner: &Path,
+) -> Result<(), crate::vcs::VcsError> {
+    let key = crate::vcs::RecordKey::Op {
+        op: record.header().id,
+        n: 0,
+    };
+    let vcs = crate::vcs::project_vcs();
     for dir in checkouts(record, owner).iter().filter(|dir| dir.exists()) {
-        crate::vcs::finish_interrupted_of(dir, &op)?;
+        if views.handle(vcs.as_ref(), dir).is_err() {
+            continue;
+        }
+        views.finish_interrupted(vcs.as_ref(), dir, Some(&key))?;
     }
     Ok(())
 }

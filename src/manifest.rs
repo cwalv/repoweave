@@ -2278,7 +2278,7 @@ pub struct ResolvedLockEntry {
 /// There is no [`serde::Deserialize`] impl on purpose — the only way to
 /// obtain a `ResolvedLockFile` is via [`LockFile::resolve_versions`] (or
 /// via [`crate::lock::generate_lock`], which constructs entries from
-/// [`crate::vcs::head_commit`] return values that are already
+/// [`crate::views::Views::head`] return values that are already
 /// canonical-SHA-form). This makes the parse/resolve boundary visible in
 /// the type system.
 ///
@@ -2459,6 +2459,7 @@ impl LockFile {
     /// string would be misleading to keep around.
     pub fn resolve_versions(
         self,
+        views: &crate::views::Views,
         workspace_dir: &Path,
     ) -> (ResolvedLockFile, Vec<(RepoPath, RawRevisionId, VcsType)>) {
         let LockFile { repositories } = self;
@@ -2476,7 +2477,7 @@ impl LockFile {
                 continue;
             }
             let vcs = crate::vcs::vcs_for(vcs_type);
-            let found = vcs.open(&repo_abs).and_then(|checkout| {
+            let found = views.handle(&*vcs, &repo_abs).and_then(|checkout| {
                 checkout.resolve_spelled(&crate::vcs::Spelled::in_lock(version.as_str()))
             });
             match found {

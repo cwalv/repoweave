@@ -798,7 +798,7 @@ fn lock_records_the_commit_id_when_head_is_tagged() {
     common::git_in(&repo_dir, &["tag", "-d", "v1.0.0"]);
     let (resolved, failures) = repoweave::manifest::LockFile::from_path(&lock_path)
         .unwrap()
-        .resolve_versions(&root);
+        .resolve_versions(&repoweave::views::Views::new(), &root);
     assert!(
         failures.is_empty(),
         "the lock must still resolve once the tag is gone: {failures:?}"
@@ -977,14 +977,15 @@ fn lock_resolve_versions_makes_tag_form_equal_head() {
     );
 
     let lock = repoweave::manifest::LockFile::from_path(&lock_path).unwrap();
-    let (resolved_lock, failures) = lock.resolve_versions(&root);
+    let (resolved_lock, failures) = lock.resolve_versions(&repoweave::views::Views::new(), &root);
     assert!(
         failures.is_empty(),
         "resolution should succeed: {failures:?}"
     );
 
-    let head =
-        repoweave::vcs::head_commit(&*repoweave::git::git_vcs(), &root.join(repo_path)).unwrap();
+    let head = repoweave::views::Views::new()
+        .head(&*repoweave::git::git_vcs(), &root.join(repo_path))
+        .unwrap();
     let entry = &resolved_lock.repo_map()
         [&repoweave::manifest::RepoPath::new(repo_path).expect("known-safe literal")];
     assert_eq!(
@@ -1019,7 +1020,7 @@ fn lock_resolve_versions_unknown_revision_returns_failure() {
     );
 
     let lock = repoweave::manifest::LockFile::from_path(&lock_path).unwrap();
-    let (resolved_lock, failures) = lock.resolve_versions(&root);
+    let (resolved_lock, failures) = lock.resolve_versions(&repoweave::views::Views::new(), &root);
     let repo = repoweave::manifest::RepoPath::new(repo_path).expect("known-safe literal");
     assert_eq!(failures.len(), 1, "exactly one failure expected");
     assert_eq!(
@@ -1482,7 +1483,7 @@ fn resolve_versions_surfaces_unknown_ref_in_failures() {
     );
 
     let lock = repoweave::manifest::LockFile::from_path(&lock_path).unwrap();
-    let (resolved, failures) = lock.resolve_versions(&root);
+    let (resolved, failures) = lock.resolve_versions(&repoweave::views::Views::new(), &root);
     let repo = repoweave::manifest::RepoPath::new(repo_path).expect("known-safe literal");
     assert!(
         !resolved.contains_repo(&repo),
@@ -1516,7 +1517,7 @@ fn a_resolved_tag_form_entry_is_written_back_as_its_commit_id() {
     );
 
     let lock = repoweave::manifest::LockFile::from_path(&lock_path).unwrap();
-    let (resolved, _failures) = lock.resolve_versions(&root);
+    let (resolved, _failures) = lock.resolve_versions(&repoweave::views::Views::new(), &root);
     // A scratch directory rather than a scratch file name: what is under test
     // is the serialized round-trip, and `write_lock` publishes a lock file
     // rather than arbitrary bytes at an arbitrary path.

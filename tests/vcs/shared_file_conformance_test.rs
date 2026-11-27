@@ -106,6 +106,7 @@ impl Weave {
         let dest = self.tmp.path().join(name);
         let origin = repoweave::vcs::create_on(
             vcs,
+            &repoweave::views::Views::new(),
             &found,
             &dest,
             repoweave::vcs::CheckoutFiles::Unwritten,
@@ -123,7 +124,9 @@ fn commit(repo: &Path, files: &[(&str, &[u8])]) -> ResolvedRevisionId {
     }
     common::git_in(repo, &["add", "."]);
     common::git_in(repo, &["commit", "-q", "-m", "commit"]);
-    repoweave::vcs::head_commit(&*git_vcs(), repo).unwrap()
+    repoweave::views::Views::new()
+        .head(&*git_vcs(), repo)
+        .unwrap()
 }
 
 fn population(vcs: &dyn Vcs) -> &dyn WorkspacePopulation {
@@ -252,11 +255,18 @@ impl Update {
                         w.after.id().as_str(),
                     ],
                 );
-                let reading = repoweave::check::read_drift(vcs, updater).unwrap();
-                repoweave::check::refresh_drift(vcs, updater, &reading)
-                    .unwrap()
-                    .refreshed
-                    .expect("the moved branch left the shared file stale");
+                let reading =
+                    repoweave::check::read_drift(vcs, &repoweave::views::Views::new(), updater)
+                        .unwrap();
+                repoweave::check::refresh_drift(
+                    vcs,
+                    &repoweave::views::Views::new(),
+                    updater,
+                    &reading,
+                )
+                .unwrap()
+                .refreshed
+                .expect("the moved branch left the shared file stale");
             }
             Update::Repair => population(vcs).check_out_paths(updater, &paths).unwrap(),
         }
@@ -379,7 +389,9 @@ fn population_leaves_every_placed_file_as_it_was_placed() {
     common::git_in(&w.store, &["update-index", "--chmod=+x", "run.sh"]);
     common::git_in(&w.store, &["commit", "-q", "-m", "executable"]);
     let vcs = git_vcs();
-    let at = repoweave::vcs::head_commit(&*vcs, &w.store).unwrap();
+    let at = repoweave::views::Views::new()
+        .head(&*vcs, &w.store)
+        .unwrap();
     let source = w.checked_out("source", &at);
     set_writable(&source.join("read-only.txt"), false);
     let target = w.unpopulated(vcs.as_ref(), "target", &at);
@@ -688,7 +700,9 @@ fn measure_status_after_a_shared_files_ctime_moves() {
     }
     common::git_in(&w.store, &["add", "."]);
     common::git_in(&w.store, &["commit", "-q", "-m", "bulk"]);
-    let at = repoweave::vcs::head_commit(&*git_vcs(), &w.store).unwrap();
+    let at = repoweave::views::Views::new()
+        .head(&*git_vcs(), &w.store)
+        .unwrap();
     let source = w.checked_out("source", &at);
     stat_clean_and_settled(&source);
     let tracked: Vec<String> = common::git_in(&source, &["ls-files"])

@@ -1852,9 +1852,10 @@ mod tests {
         c.store()
             .file_savepoints(
                 &sp,
-                &[crate::vcs::SavepointFiling::Checkout {
-                    dir: d.to_path_buf(),
-                }],
+                &[crate::vcs::SavepointFiling::checkout(
+                    d,
+                    &crate::git::handle::open(d).and_then(|c| c.view()).unwrap(),
+                )],
             )
             .unwrap();
         let seen = c.view().unwrap();
@@ -1934,9 +1935,10 @@ mod tests {
         c.store()
             .file_savepoints(
                 &sp,
-                &[crate::vcs::SavepointFiling::Checkout {
-                    dir: d.to_path_buf(),
-                }],
+                &[crate::vcs::SavepointFiling::checkout(
+                    d,
+                    &crate::git::handle::open(d).and_then(|c| c.view()).unwrap(),
+                )],
             )
             .unwrap();
         let start = id(d, branch);
@@ -2085,9 +2087,10 @@ mod tests {
         c.store()
             .file_savepoints(
                 &sp,
-                &[crate::vcs::SavepointFiling::Checkout {
-                    dir: d.to_path_buf(),
-                }],
+                &[crate::vcs::SavepointFiling::checkout(
+                    d,
+                    &crate::git::handle::open(d).and_then(|c| c.view()).unwrap(),
+                )],
             )
             .unwrap();
         let k = RecordKey::Op { op, n: 1 };
@@ -2174,9 +2177,10 @@ mod tests {
         c.store()
             .file_savepoints(
                 &sp,
-                &[crate::vcs::SavepointFiling::Checkout {
-                    dir: d.to_path_buf(),
-                }],
+                &[crate::vcs::SavepointFiling::checkout(
+                    d,
+                    &crate::git::handle::open(d).and_then(|c| c.view()).unwrap(),
+                )],
             )
             .unwrap();
         let k = RecordKey::Op { op, n: 1 };
@@ -2234,9 +2238,10 @@ mod tests {
         c.store()
             .file_savepoints(
                 &sp,
-                &[crate::vcs::SavepointFiling::Checkout {
-                    dir: d.to_path_buf(),
-                }],
+                &[crate::vcs::SavepointFiling::checkout(
+                    d,
+                    &crate::git::handle::open(d).and_then(|c| c.view()).unwrap(),
+                )],
             )
             .unwrap();
         git(d, &["switch", "-q", "topic"]);
@@ -2285,9 +2290,10 @@ mod tests {
         c.store()
             .file_savepoints(
                 &sp,
-                &[crate::vcs::SavepointFiling::Checkout {
-                    dir: d.to_path_buf(),
-                }],
+                &[crate::vcs::SavepointFiling::checkout(
+                    d,
+                    &crate::git::handle::open(d).and_then(|c| c.view()).unwrap(),
+                )],
             )
             .unwrap();
         let start = id(d, "topic");
@@ -2354,9 +2360,10 @@ mod tests {
         c.store()
             .file_savepoints(
                 &sp,
-                &[crate::vcs::SavepointFiling::Checkout {
-                    dir: d.to_path_buf(),
-                }],
+                &[crate::vcs::SavepointFiling::checkout(
+                    d,
+                    &crate::git::handle::open(d).and_then(|c| c.view()).unwrap(),
+                )],
             )
             .unwrap();
         c.store()
@@ -2593,9 +2600,10 @@ mod tests {
         c.store()
             .file_savepoints(
                 &sp,
-                &[crate::vcs::SavepointFiling::Checkout {
-                    dir: d.to_path_buf(),
-                }],
+                &[crate::vcs::SavepointFiling::checkout(
+                    d,
+                    &crate::git::handle::open(d).and_then(|c| c.view()).unwrap(),
+                )],
             )
             .unwrap();
         c.store()
@@ -2753,9 +2761,10 @@ mod tests {
         c.store()
             .file_savepoints(
                 &sp,
-                &[crate::vcs::SavepointFiling::Checkout {
-                    dir: d.to_path_buf(),
-                }],
+                &[crate::vcs::SavepointFiling::checkout(
+                    d,
+                    &crate::git::handle::open(d).and_then(|c| c.view()).unwrap(),
+                )],
             )
             .unwrap();
         let seen = c.view().unwrap();
@@ -3068,9 +3077,10 @@ mod tests {
         c.store()
             .file_savepoints(
                 &sp,
-                &[crate::vcs::SavepointFiling::Checkout {
-                    dir: d.to_path_buf(),
-                }],
+                &[crate::vcs::SavepointFiling::checkout(
+                    d,
+                    &crate::git::handle::open(d).and_then(|c| c.view()).unwrap(),
+                )],
             )
             .unwrap();
         git(d, &["reset", "-q", "--hard", was.as_str()]);

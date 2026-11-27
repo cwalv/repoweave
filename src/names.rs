@@ -2,7 +2,6 @@
 //! never both. Every verb that writes, opens, aligns or publishes a feature
 //! judges it here.
 
-use crate::vcs::ReadStore;
 use std::path::Path;
 
 use crate::alignment::Accounting;
@@ -19,11 +18,15 @@ pub(crate) struct NameScan<'a> {
 }
 
 impl<'a> NameScan<'a> {
-    pub(crate) fn of(primary: &'a Path, project: &'a ProjectName) -> anyhow::Result<Self> {
+    pub(crate) fn of(
+        views: &crate::views::Views,
+        primary: &'a Path,
+        project: &'a ProjectName,
+    ) -> anyhow::Result<Self> {
         Ok(Self {
             primary,
             project,
-            accounting: Accounting::scan(primary)?,
+            accounting: Accounting::scan(views, primary)?,
         })
     }
 }
@@ -31,6 +34,7 @@ impl<'a> NameScan<'a> {
 /// The projects other than `project` whose feature `name` lists `member` in
 /// the `rwv.toml` at its tip.
 pub(crate) fn other_projects_with_feature(
+    views: &crate::views::Views,
     primary: &Path,
     project: &ProjectName,
     name: &BranchName,
@@ -43,20 +47,22 @@ pub(crate) fn other_projects_with_feature(
             continue;
         }
         let dir = crate::workspace::project_dir(primary, &other);
-        if !vcs.open(&dir).is_ok() {
+        if !views.handle(vcs.as_ref(), &dir).is_ok() {
             continue;
         }
-        let view = Store::open(vcs.as_ref(), &dir)?.view()?;
+        let view = Store::open(vcs.as_ref(), views, &dir)?.view()?;
         if !matches!(view.lookup(name), Lookup::Value(Record::Feature { .. })) {
             continue;
         }
-        let branches = vcs.store_view(&dir).map(|view| view.named_branches())?;
+        let branches = views
+            .store(vcs.as_ref(), &dir)
+            .map(|view| view.named_branches())?;
         let Some(branch) = branches.iter().find(|b| b.name == name.as_str()) else {
             continue;
         };
         let tip = ResolvedRevisionId::from(branch.tip.clone());
-        let Some(text) = vcs
-            .open_store(&dir)?
+        let Some(text) = views
+            .store_handle(vcs.as_ref(), &dir)?
             .history()
             .text(tip.id(), Manifest::FILE_NAME)?
         else {
@@ -76,6 +82,7 @@ pub(crate) fn other_projects_with_feature(
 /// branch `name` a live weave branch declares (`name` declared), or another
 /// project's feature `name` uses for a member both list (`name` feature).
 pub(crate) fn judge_feature_names(
+    views: &crate::views::Views,
     root: &Path,
     scan: &NameScan<'_>,
     name: &BranchName,
@@ -110,7 +117,7 @@ pub(crate) fn judge_feature_names(
                     .judge(vcs.as_ref()),
             );
         }
-        let elsewhere = other_projects_with_feature(scan.primary, scan.project, name, path)?;
+        let elsewhere = other_projects_with_feature(views, scan.primary, scan.project, name, path)?;
         if !elsewhere.is_empty() {
             judged.push(
                 judging(State::NameFeature)
@@ -125,6 +132,7 @@ pub(crate) fn judge_feature_names(
 /// Refuse a feature `name` the Names rule refuses: the gate of the verbs that
 /// align, land or publish a branch whose record is `record`.
 pub(crate) fn require_feature_names(
+    views: &crate::views::Views,
     root: &Path,
     scan: &NameScan<'_>,
     name: &BranchName,
@@ -136,7 +144,7 @@ pub(crate) fn require_feature_names(
         return Ok(());
     }
     let mut report = Report::default();
-    for judged in judge_feature_names(root, scan, name, manifest, verb)? {
+    for judged in judge_feature_names(views, root, scan, name, manifest, verb)? {
         report.add(judged);
     }
     report.into_result()

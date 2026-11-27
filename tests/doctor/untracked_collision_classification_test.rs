@@ -32,7 +32,9 @@ fn seed(repo: &Path) -> ResolvedRevisionId {
     std::fs::write(repo.join("arriving.txt"), "arriving\n").unwrap();
     common::git_in(repo, &["add", "."]);
     common::git_in(repo, &["commit", "-m", "side"]);
-    let tip = repoweave::vcs::head_commit(&*repoweave::git::git_vcs(), repo).unwrap();
+    let tip = repoweave::views::Views::new()
+        .head(&*repoweave::git::git_vcs(), repo)
+        .unwrap();
     common::git_in(repo, &["checkout", "main"]);
     tip
 }
@@ -159,7 +161,7 @@ fn a_diverged_tip_is_not_an_untracked_collision() {
     std::fs::write(repo.join("arriving.txt"), "mine, untracked\n").unwrap();
 
     let vcs = repoweave::git::git_vcs();
-    let head = repoweave::vcs::head_commit(&*vcs, &repo).unwrap();
+    let head = repoweave::views::Views::new().head(&*vcs, &repo).unwrap();
     assert!(
         !vcs.open_store(&repo)
             .unwrap()

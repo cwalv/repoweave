@@ -114,11 +114,12 @@ pub fn run(
     output: crate::parallel::OutputMode,
 ) -> anyhow::Result<()> {
     let diverted = output.is_json().then(crate::stdout::Diverted::begin);
-    let loaded = Loaded::open(ctx, VERB)?;
+    let views = &crate::views::Views::new();
+    let loaded = Loaded::open(views, ctx, VERB)?;
     let key = key_of(&loaded.project, &loaded.manifest, request.repo.as_ref())?;
     let authored =
-        crate::manifest_commit::authored_across(ctx, &loaded.project, &[&loaded.manifest]);
-    crate::manifest_commit::judge(&loaded.project_dir)?;
+        crate::manifest_commit::authored_across(views, ctx, &loaded.project, &[&loaded.manifest]);
+    crate::manifest_commit::judge(views, &loaded.project_dir)?;
 
     let was = key.read(&loaded.manifest);
     let now = request.history;
@@ -136,6 +137,7 @@ pub fn run(
     )?;
     let committed_was = crate::manifest_commit::committed_manifest(
         crate::vcs::project_vcs().as_ref(),
+        views,
         &loaded.project_dir,
     )?
     .and_then(|head| key.read(&head));
@@ -143,20 +145,23 @@ pub fn run(
         let key = key.clone();
         move |manifest: &mut Manifest| key.write(manifest, now)
     };
-    let committed = crate::manifest_commit::commit(&crate::manifest_commit::MemberCommit {
-        project: &loaded.project,
-        project_dir: &loaded.project_dir,
-        edit_manifest: &edit,
-        edit_lock: None,
-        authored: &authored,
-        message: &format!(
-            "branch set-history {key} {}\n\n  - {key}: history {} -> {}",
-            spelled(now),
-            spelled(committed_was),
-            spelled(now)
-        ),
-        naming: crate::repin::Naming::Unnamed,
-    })?;
+    let committed = crate::manifest_commit::commit(
+        views,
+        &crate::manifest_commit::MemberCommit {
+            project: &loaded.project,
+            project_dir: &loaded.project_dir,
+            edit_manifest: &edit,
+            edit_lock: None,
+            authored: &authored,
+            message: &format!(
+                "branch set-history {key} {}\n\n  - {key}: history {} -> {}",
+                spelled(now),
+                spelled(committed_was),
+                spelled(now)
+            ),
+            naming: crate::repin::Naming::Unnamed,
+        },
+    )?;
     if was == now && !committed {
         eprintln!(
             "rwv {VERB}: {key}: history is already {}; nothing to change",
@@ -195,6 +200,7 @@ pub(crate) fn contradicted(
     member: bool,
     scoped: impl Fn(crate::diagnosis::State) -> crate::diagnosis::Judging,
     vcs: &dyn crate::vcs::Vcs,
+    views: &crate::views::Views,
 ) -> Option<crate::diagnosis::Judged> {
     use crate::diagnosis::{Form, State};
     let (Some(recorded), Some(one_run)) = (recorded, one_run) else {
@@ -210,7 +216,7 @@ pub(crate) fn contradicted(
     };
     Some(
         scoped(State::HistoryContradicted)
-            .on_target(vcs)
+            .on_target(vcs, views)
             .subject(format!(
                 "`--history {one_run}` for one run, where the target records {recorded}"
             ))
@@ -229,9 +235,10 @@ pub(crate) fn governing(
     member: bool,
     scoped: impl Fn(crate::diagnosis::State) -> crate::diagnosis::Judging,
     vcs: &dyn crate::vcs::Vcs,
+    views: &crate::views::Views,
 ) -> Result<History, Box<crate::diagnosis::Judged>> {
     use crate::diagnosis::{Form, State};
-    if let Some(judged) = contradicted(recorded, one_run, member, &scoped, vcs) {
+    if let Some(judged) = contradicted(recorded, one_run, member, &scoped, vcs, views) {
         return Err(Box::new(judged));
     }
     let set = if member {
@@ -245,7 +252,7 @@ pub(crate) fn governing(
         (None, None) => {
             let judging =
                 scoped(State::HistoryUnset).subject("the target records no history for it");
-            let judging = match feature_chain_root(&judging) {
+            let judging = match feature_chain_root(views, &judging) {
                 Some(root) => match (root.history, root.unset_links.is_empty()) {
                     (Some(history), false) => {
                         let repo = judging
@@ -288,11 +295,11 @@ pub(crate) fn governing(
                             },
                         ]),
                 },
-                None => {
-                    judging
-                        .on_target(vcs)
-                        .only_forms(&[Form::C23SetHistory, set, Form::C23Rerun])
-                }
+                None => judging.on_target(vcs, views).only_forms(&[
+                    Form::C23SetHistory,
+                    set,
+                    Form::C23Rerun,
+                ]),
             };
             Err(Box::new(judging.judge(vcs)))
         }
@@ -308,11 +315,15 @@ struct ChainRoot {
 
 /// Where the judged target is a feature, the branch its chain of landing
 /// records ends on and what that records for the judged repo.
-fn feature_chain_root(judging: &crate::diagnosis::Judging) -> Option<ChainRoot> {
+fn feature_chain_root(
+    views: &crate::views::Views,
+    judging: &crate::diagnosis::Judging,
+) -> Option<ChainRoot> {
     let records_dir = std::path::Path::new(judging.bound("<records>")?);
     let target = judging.bound("<T>")?;
     chain_root(
         crate::vcs::project_vcs().as_ref(),
+        views,
         records_dir,
         target,
         judging.bound("<m>"),
@@ -321,13 +332,13 @@ fn feature_chain_root(judging: &crate::diagnosis::Judging) -> Option<ChainRoot> 
 
 fn history_on(
     vcs: &dyn crate::vcs::Vcs,
+    views: &crate::views::Views,
     dir: &std::path::Path,
     branch: &str,
     member: Option<&str>,
 ) -> Option<History> {
-    use crate::vcs::ReadStore;
-    let tip = vcs
-        .store_view(dir)
+    let tip = views
+        .store(vcs, dir)
         .ok()?
         .named_branches()
         .into_iter()
@@ -347,12 +358,13 @@ fn history_on(
 
 fn chain_root(
     vcs: &dyn crate::vcs::Vcs,
+    views: &crate::views::Views,
     records_dir: &std::path::Path,
     target: &str,
     member: Option<&str>,
 ) -> Option<ChainRoot> {
     use crate::records::{Lookup, Record, Store};
-    let view = Store::open(vcs, records_dir).ok()?.view().ok()?;
+    let view = Store::open(vcs, views, records_dir).ok()?.view().ok()?;
     let mut at = crate::records::BranchName::parse(vcs, target).ok()?;
     if !matches!(view.lookup(&at), Lookup::Value(Record::Feature { .. })) {
         return None;
@@ -364,16 +376,16 @@ fn chain_root(
             links.push(at.clone());
         }
     }
-    let history = history_on(vcs, records_dir, at.as_str(), member);
+    let history = history_on(vcs, views, records_dir, at.as_str(), member);
     let unset_links = match history {
         Some(_) => links
             .iter()
             .rev()
-            .filter(|link| history_on(vcs, records_dir, link.as_str(), member).is_none())
+            .filter(|link| history_on(vcs, views, records_dir, link.as_str(), member).is_none())
             .filter_map(|link| {
                 Some((
                     link.as_str().to_owned(),
-                    crate::diagnosis::workspace_holding(vcs, records_dir, link.as_str())?,
+                    crate::diagnosis::workspace_holding(vcs, views, records_dir, link.as_str())?,
                 ))
             })
             .collect(),
@@ -382,7 +394,7 @@ fn chain_root(
     Some(ChainRoot {
         branch: at.as_str().to_owned(),
         history,
-        workspace: crate::diagnosis::workspace_holding(vcs, records_dir, at.as_str()),
+        workspace: crate::diagnosis::workspace_holding(vcs, views, records_dir, at.as_str()),
         unset_links,
     })
 }
@@ -392,13 +404,13 @@ fn chain_root(
 /// more than a fast-forward refuses.
 pub(crate) fn unset_history_advisory(
     vcs: &dyn crate::vcs::Vcs,
+    views: &crate::views::Views,
     project_dir: &std::path::Path,
     target: &crate::records::BranchName,
 ) -> Option<String> {
-    use crate::vcs::ReadStore;
-    let root = chain_root(vcs, project_dir, target.as_str(), None)?;
-    let tip = vcs
-        .store_view(project_dir)
+    let root = chain_root(vcs, views, project_dir, target.as_str(), None)?;
+    let tip = views
+        .store(vcs, project_dir)
         .ok()?
         .named_branches()
         .into_iter()
@@ -429,13 +441,14 @@ pub(crate) fn unset_history_advisory(
 /// the commits a rebase onto `onto` would replay.
 pub(crate) fn merge_in_range(
     vcs: &dyn crate::vcs::Vcs,
+    views: &crate::views::Views,
     dir: &std::path::Path,
     tip: &crate::vcs::CommitId,
     onto: &crate::vcs::CommitId,
 ) -> Result<Option<crate::vcs::CommitId>, crate::vcs::VcsError> {
     let range = crate::vcs::Range::beyond(tip, onto);
-    Ok(vcs
-        .open_store(dir)?
+    Ok(views
+        .store_handle(vcs, dir)?
         .history()
         .commits(&range)?
         .into_iter()
@@ -518,7 +531,14 @@ mod tests {
             ],
         );
 
-        let found = merge_in_range(git_vcs().as_ref(), repo, &merge, &onto).unwrap();
+        let found = merge_in_range(
+            git_vcs().as_ref(),
+            &crate::views::Views::new(),
+            repo,
+            &merge,
+            &onto,
+        )
+        .unwrap();
 
         assert_eq!(found, Some(merge));
     }

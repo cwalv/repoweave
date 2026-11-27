@@ -629,6 +629,7 @@ fn commits_project(command: Option<&Commands>) -> bool {
 /// the project repo or its lock, while its lock merge driver is not set up as
 /// this release sets it up.
 fn refuse_unsettled_lock(ctx: &WorkspaceContext, binding: Binding) -> anyhow::Result<()> {
+    let views = &crate::views::Views::new();
     let Some(project) = ctx.active_project() else {
         return Ok(());
     };
@@ -638,17 +639,24 @@ fn refuse_unsettled_lock(ctx: &WorkspaceContext, binding: Binding) -> anyhow::Re
     }
     let vcs = crate::vcs::project_vcs();
     let repo = crate::workspace::project_rel_path(project);
-    crate::lock_driver::refuse_unresolved(vcs.as_ref(), &repo, &dir, Some(ctx.active_path()))?;
+    crate::lock_driver::refuse_unresolved(
+        vcs.as_ref(),
+        views,
+        &repo,
+        &dir,
+        Some(ctx.active_path()),
+    )?;
     if binding.commits_project {
         crate::commit_guard::refuse_commit_mid_operation(
             vcs.as_ref(),
+            views,
             &repo,
             &dir,
             Some(ctx.active_path()),
         )?;
     }
     if binding.writes_project {
-        crate::lock_driver::refuse_unmigrated(vcs.as_ref(), &repo, &dir, None)?;
+        crate::lock_driver::refuse_unmigrated(vcs.as_ref(), views, &repo, &dir, None)?;
     }
     Ok(())
 }
@@ -860,6 +868,7 @@ fn rejects_force(err: &clap::Error) -> bool {
 /// Parse `argv` and run the requested verb. The whole of `rwv`'s behavior
 /// hangs off this call; `main.rs` does nothing but forward to it.
 pub fn run() -> anyhow::Result<()> {
+    let views = &crate::views::Views::new();
     let cmd = super::command(plugins::external_commands_help_section(
         None::<&std::ffi::OsStr>,
     ));
@@ -993,6 +1002,7 @@ pub fn run() -> anyhow::Result<()> {
 
     let enclosing = crate::workspace::enclosing_root(origin_dir);
     super::during_op::refuse_where_held(
+        views,
         &spelling,
         enclosing.as_deref(),
         binding.commits_project,
@@ -1013,6 +1023,7 @@ pub fn run() -> anyhow::Result<()> {
     if let Some((typed, keep)) = continues(cli.command.as_ref()) {
         let ctx = WorkspaceContext::resolve_invocation(origin_dir, None)?;
         crate::workweave::finish_own_linked_writes(
+            &crate::views::Views::new(),
             &ctx,
             &typed.to_string(),
             crate::workweave::OpEnding::Continue,
@@ -1040,9 +1051,9 @@ pub fn run() -> anyhow::Result<()> {
                 ..Default::default()
             };
             if update {
-                activate::activate_aligning(&project, &ctx, opts)?;
+                activate::activate_aligning(views, &project, &ctx, opts)?;
             } else {
-                activate::activate_with_options(&project, &ctx, opts)?;
+                activate::activate_with_options(views, &project, &ctx, opts)?;
             }
             eprintln!("rwv activate: {project} is the active project");
         }
@@ -1421,9 +1432,11 @@ pub fn run() -> anyhow::Result<()> {
                             },
                         )?;
                         if let Some(gone) = &gone {
-                            for line in
-                                check::release_holds_of_gone(ctx.primary_path(), gone.as_path())?
-                            {
+                            for line in check::release_holds_of_gone(
+                                views,
+                                ctx.primary_path(),
+                                gone.as_path(),
+                            )? {
                                 eprintln!("rwv workweave delete: {line}");
                             }
                         }
@@ -1580,7 +1593,11 @@ pub fn run() -> anyhow::Result<()> {
                 ctx.refuse_cwd_in_inactive_project()?;
             }
             if let Some(gone) = forget_gone_workspace {
-                check::forget_gone_workspace(ctx.primary_path(), &gone.locate(&invocation))?;
+                check::forget_gone_workspace(
+                    &crate::views::Views::new(),
+                    ctx.primary_path(),
+                    &gone.locate(&invocation),
+                )?;
             }
             let scope = check::Scope::from_all_flag(all);
             let verdict = if locked {
@@ -1680,12 +1697,13 @@ pub fn run() -> anyhow::Result<()> {
                 sync::run_discard_unreadable_record(&ctx, output)?;
             } else {
                 let removed = crate::workweave::finish_own_linked_writes(
+                    &crate::views::Views::new(),
                     &ctx,
                     "abort",
                     crate::workweave::OpEnding::Abort,
                 )?;
                 sync::run_abort(&ctx, leave_target, output)?;
-                crate::workweave::remake_removed(&ctx, &removed)?;
+                crate::workweave::remake_removed(&crate::views::Views::new(), &ctx, &removed)?;
             }
         }
         Some(Commands::Branch { action }) => match action {
@@ -1972,7 +1990,11 @@ pub fn run() -> anyhow::Result<()> {
             let ctx = resolve_project_scoped(origin_dir, project_override.clone(), binding)?;
             let request = if do_continue {
                 let op = crate::op_state::resume(ctx.active_path())?;
-                crate::op_own_writes::finish(&op.record, op.owner_workspace.as_path())?;
+                crate::op_own_writes::finish(
+                    &crate::views::Views::new(),
+                    &op.record,
+                    op.owner_workspace.as_path(),
+                )?;
                 sync::SyncRequest::Continue {
                     op: Box::new(op),
                     project_override,
@@ -1982,7 +2004,7 @@ pub fn run() -> anyhow::Result<()> {
                     ),
                 }
             } else {
-                crate::branch::require_recorded(&ctx)?;
+                crate::branch::require_recorded(views, &ctx)?;
                 sync::SyncRequest::Fresh {
                     landing: Box::new(crate::land::resolve(
                         &ctx,

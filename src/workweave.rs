@@ -43,7 +43,6 @@ use crate::placement::PlacementOutput;
 use crate::refusal::RefusalKind;
 use crate::share::{FilePlacement, FilePrimitives, Filesystem};
 use crate::symlink::LinkTarget;
-use crate::vcs::ReadStore;
 use crate::vcs::{
     project_vcs, vcs_for, DestroyProof, EphemeralRefName, FoundBranch, RawRefName, RefOrigin,
     RegistrationPrune, ResolvedRevisionId, Site, Vcs, VcsError,
@@ -312,6 +311,7 @@ pub fn registered_workweaves(primary_root: &Path) -> Vec<WorkweaveId> {
 /// so the operator sees the right remediation ("run `rwv doctor --fix`,
 /// then retry", not "did you make a typo in the name").
 pub fn ensure_registered_workweave(
+    views: &crate::views::Views,
     primary_root: &Path,
     project: &ProjectName,
     name: &WorkweaveName,
@@ -330,6 +330,7 @@ pub fn ensure_registered_workweave(
     match validate_registry_entry(&CanonicalPath::of(primary_root), project, raw.as_path()) {
         RegistryEntryValidation::Valid => {
             crate::workspace::require_agreement(
+                views,
                 &CanonicalPath::of(primary_root),
                 project,
                 raw.as_path(),
@@ -524,12 +525,16 @@ fn grant_removal_as(dir: &Path, euid: u32) -> Vec<PathBuf> {
     denied
 }
 
-pub fn prune_orphan_worktrees_for(vcs: &dyn Vcs, pairs: &[(PathBuf, PathBuf)]) {
+pub fn prune_orphan_worktrees_for(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    pairs: &[(PathBuf, PathBuf)],
+) {
     for (repo_abs, worktree_path) in pairs {
         if worktree_path.exists() {
             // Directory still on disk — use `remove --force` which handles
             // both the on-disk tree and the `.git/worktrees/` registration.
-            if let Err(e) = remove_linked(vcs, repo_abs, worktree_path, None) {
+            if let Err(e) = remove_linked(vcs, views, repo_abs, worktree_path, None) {
                 eprintln!(
                     "rwv workweave rollback: warning: could not remove the linked checkout {}: {e:#}",
                     worktree_path.display()
@@ -537,7 +542,7 @@ pub fn prune_orphan_worktrees_for(vcs: &dyn Vcs, pairs: &[(PathBuf, PathBuf)]) {
             }
         }
         // Always prune stale entries regardless of remove outcome.
-        if let Err(e) = prune_registrations_under(vcs, repo_abs, worktree_path) {
+        if let Err(e) = prune_registrations_under(vcs, views, repo_abs, worktree_path) {
             eprintln!(
                 "rwv workweave rollback: warning: pruning the records of gone checkouts failed in {}: {e:#}",
                 repo_abs.display()
@@ -631,13 +636,14 @@ struct RefAttempt {
 /// cannot accidentally bypass it. Adding a new failure point that returns early
 /// (via `?` or `bail!`) automatically triggers cleanup — no extra boilerplate
 /// required.
-struct CreateRollbackGuard {
+struct CreateRollbackGuard<'v> {
     /// The handle the create ran through, used again to undo it. One create
     /// spans every repo in the manifest, so this is the backend of the
     /// workweave rather than of any one repo: a manifest whose entries
     /// declared different backends would need one handle per recorded
     /// worktree, not one per guard.
     vcs: Box<dyn Vcs>,
+    views: &'v crate::views::Views,
     /// The top-level workweave directory created for this attempt.
     workweave_dir: PathBuf,
     /// Pairs of `(repo_abs, worktree_dest)` for every worktree that was
@@ -659,10 +665,11 @@ struct CreateRollbackGuard {
     defused: bool,
 }
 
-impl CreateRollbackGuard {
-    fn new(vcs: Box<dyn Vcs>, workweave_dir: PathBuf) -> Self {
+impl<'v> CreateRollbackGuard<'v> {
+    fn new(vcs: Box<dyn Vcs>, views: &'v crate::views::Views, workweave_dir: PathBuf) -> Self {
         Self {
             vcs,
+            views,
             workweave_dir,
             registered_worktrees: Vec::new(),
             ref_attempts: Vec::new(),
@@ -723,7 +730,9 @@ impl CreateRollbackGuard {
         // repos that SUCCESSFULLY registered a worktree.
         for (repo_abs, worktree_path) in &self.registered_worktrees {
             if worktree_path.exists() {
-                if let Err(e) = remove_linked(self.vcs.as_ref(), repo_abs, worktree_path, None) {
+                if let Err(e) =
+                    remove_linked(self.vcs.as_ref(), self.views, repo_abs, worktree_path, None)
+                {
                     eprintln!(
                         "rwv workweave rollback: warning: could not remove the linked checkout {}: {e:#}",
                         worktree_path.display()
@@ -741,7 +750,9 @@ impl CreateRollbackGuard {
                 }
             }
             // Always prune stale admin entries regardless of remove outcome.
-            if let Err(e) = prune_registrations_under(self.vcs.as_ref(), repo_abs, worktree_path) {
+            if let Err(e) =
+                prune_registrations_under(self.vcs.as_ref(), self.views, repo_abs, worktree_path)
+            {
                 eprintln!(
                     "rwv workweave rollback: warning: pruning the records of gone checkouts failed in {}: {e:#}",
                     repo_abs.display()
@@ -750,9 +761,12 @@ impl CreateRollbackGuard {
         }
 
         for repo_abs in &self.prune_on_rollback {
-            if let Err(e) =
-                remove_interrupted_under(self.vcs.as_ref(), repo_abs, &self.workweave_dir)
-            {
+            if let Err(e) = remove_interrupted_under(
+                self.vcs.as_ref(),
+                self.views,
+                repo_abs,
+                &self.workweave_dir,
+            ) {
                 eprintln!(
                     "rwv workweave rollback: warning: could not finish and remove an interrupted \
                      checkout of {}: {e:#}",
@@ -803,9 +817,12 @@ impl CreateRollbackGuard {
         // now-gone directory). Repos already handled in step 1 are included here
         // too — prune is idempotent.
         for repo_abs in &self.prune_on_rollback {
-            if let Err(e) =
-                prune_registrations_under(self.vcs.as_ref(), repo_abs, &self.workweave_dir)
-            {
+            if let Err(e) = prune_registrations_under(
+                self.vcs.as_ref(),
+                self.views,
+                repo_abs,
+                &self.workweave_dir,
+            ) {
                 eprintln!(
                     "rwv workweave rollback: warning: pruning the records of gone checkouts failed in {}: {e:#}",
                     repo_abs.display()
@@ -856,7 +873,9 @@ impl CreateRollbackGuard {
                 std::slice::from_ref(found.start()),
             ) {
                 Ok(Some(proof)) => {
-                    if let Err(e) = crate::vcs::destroy(vcs, proof).map(drop) {
+                    if let Err(e) = self.views.store_write(vcs, &store, |_, _| {
+                        Ok(((), crate::vcs::destroy(vcs, proof)?))
+                    }) {
                         eprintln!(
                             "rwv workweave rollback: warning: could not delete ephemeral \
                              branch {found} in {}: {e:#}",
@@ -869,8 +888,9 @@ impl CreateRollbackGuard {
                         ));
                     }
                 }
-                Ok(None) => match vcs
-                    .store_view(&store)
+                Ok(None) => match self
+                    .views
+                    .store(vcs, &store)
                     .map(|view| view.resolved_tip(found.name()))
                 {
                     Ok(None) => {}
@@ -894,7 +914,7 @@ impl CreateRollbackGuard {
     }
 }
 
-impl Drop for CreateRollbackGuard {
+impl Drop for CreateRollbackGuard<'_> {
     fn drop(&mut self) {
         if self.defused {
             return;
@@ -907,11 +927,12 @@ impl Drop for CreateRollbackGuard {
         //
         // 1. Prune orphan worktree registrations and remove worktree directories
         //    for repos that SUCCESSFULLY registered (same as registered_worktrees).
-        prune_orphan_worktrees_for(self.vcs.as_ref(), &self.registered_worktrees);
+        prune_orphan_worktrees_for(self.vcs.as_ref(), self.views, &self.registered_worktrees);
 
         let vcs = self.vcs.as_ref();
         for repo_abs in &self.prune_on_rollback {
-            if let Err(e) = remove_interrupted_under(vcs, repo_abs, &self.workweave_dir) {
+            if let Err(e) = remove_interrupted_under(vcs, self.views, repo_abs, &self.workweave_dir)
+            {
                 eprintln!(
                     "rwv workweave rollback: warning: could not finish and remove an interrupted \
                      checkout of {}: {e:#}",
@@ -939,7 +960,9 @@ impl Drop for CreateRollbackGuard {
         //    to force-delete a branch registered in any worktree entry, even
         //    when the worktree directory no longer exists on disk.
         for repo_abs in &self.prune_on_rollback {
-            if let Err(e) = prune_registrations_under(vcs, repo_abs, &self.workweave_dir) {
+            if let Err(e) =
+                prune_registrations_under(vcs, self.views, repo_abs, &self.workweave_dir)
+            {
                 eprintln!(
                     "rwv workweave rollback: warning: pruning the records of gone checkouts failed in {}: {e:#}",
                     repo_abs.display()
@@ -971,6 +994,7 @@ impl Drop for CreateRollbackGuard {
 /// failure leaves no partial workweave directory on disk.
 pub fn preflight_check_heads(
     project_vcs: &dyn Vcs,
+    views: &crate::views::Views,
     source_root: &Path,
     project: &ProjectName,
     manifest: &Manifest,
@@ -979,8 +1003,8 @@ pub fn preflight_check_heads(
 
     // Check project repo.
     let project_dir = project_dir(source_root, project);
-    if project_vcs.open(&project_dir).is_ok()
-        && crate::vcs::head_commit(project_vcs, &project_dir).is_err()
+    if views.handle(project_vcs, &project_dir).is_ok()
+        && views.head(project_vcs, &project_dir).is_err()
     {
         missing.push(format!(
             "project {name} has no commits yet — commit its files \
@@ -995,7 +1019,9 @@ pub fn preflight_check_heads(
     for (repo_path, entry) in &manifest.repositories {
         let vcs = vcs_for(entry.vcs_type);
         let repo_abs = source_root.join(repo_path.as_path());
-        if vcs.open(&repo_abs).is_ok() && crate::vcs::head_commit(&*vcs, &repo_abs).is_err() {
+        if views.handle(vcs.as_ref(), &repo_abs).is_ok()
+            && views.head(vcs.as_ref(), &repo_abs).is_err()
+        {
             missing.push(format!(
                 "repo {path} has no commits yet — run \
                  `git -C {dir} commit --allow-empty -m init` to create an initial \
@@ -1023,6 +1049,7 @@ pub fn preflight_check_heads(
 /// uninitialized.
 pub(crate) fn populate_member_submodules(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     member: &Path,
     repo_path: &RepoPath,
     role: Role,
@@ -1032,7 +1059,7 @@ pub(crate) fn populate_member_submodules(
     if recurse_submodules == SubmoduleRecursion::Skip {
         return crate::share::SubmodulePopulation::default();
     }
-    let populated = crate::share::populate_submodules(vcs, member, role, &Filesystem);
+    let populated = crate::share::populate_submodules(vcs, views, member, role, &Filesystem);
     populated.report(prefix, repo_path);
     populated
 }
@@ -1041,6 +1068,7 @@ pub(crate) fn populate_member_submodules(
 /// whose manifest entry asks for `recurse-submodules`, reporting each under `prefix`.
 pub(crate) fn fetch_member_submodules(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     canonical: &Path,
     repo_path: &RepoPath,
     role: Role,
@@ -1050,7 +1078,7 @@ pub(crate) fn fetch_member_submodules(
     if recurse_submodules == SubmoduleRecursion::Skip {
         return;
     }
-    crate::share::fetch_submodules(vcs, canonical, role).report(prefix, repo_path);
+    crate::share::fetch_submodules(vcs, views, canonical, role).report(prefix, repo_path);
 }
 
 /// Scan `.gitmodules` in `worktree_path` and return the submodule `path =`
@@ -1161,8 +1189,8 @@ impl BirthOutcome {
 /// a create made is invisible to the delete that has to judge it. Resolving
 /// through git's common-dir is what makes that true — the path each verb
 /// happens to hold is not.
-pub(crate) fn store_behind(vcs: &dyn Vcs, checkout: &Path) -> PathBuf {
-    resolved_worktree_parent(vcs, checkout, checkout).into_path_buf()
+pub(crate) fn store_behind(vcs: &dyn Vcs, views: &crate::views::Views, checkout: &Path) -> PathBuf {
+    resolved_worktree_parent(vcs, views, checkout, checkout).into_path_buf()
 }
 
 /// A member worktree [`materialize_member`] gave a workweave.
@@ -1231,6 +1259,7 @@ impl Materialized {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn materialize_member(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     primary_root: &Path,
     workweave_dir: &Path,
     project: &ProjectName,
@@ -1270,23 +1299,23 @@ pub(crate) fn materialize_member(
     );
     let in_place = is_dangling_link(&dest);
     if in_place {
-        if vcs
-            .linked_in(&canonical, |linked| {
-                linked.repair_registrations(crate::vcs::RegistrationRepair::Reattach {
-                    checkout: &dest,
-                })
-            })
-            .with_context(|| format!("cannot relink {repo_path}"))?
+        let reattached = vcs.linked_in(&canonical, |linked| {
+            linked
+                .repair_registrations(crate::vcs::RegistrationRepair::Reattach { checkout: &dest })
+        });
+        views.moved_unseen(&canonical);
+        views.moved_unseen(&dest);
+        if reattached.with_context(|| format!("cannot relink {repo_path}"))?
             == crate::vcs::Repaired::Done
         {
             return Ok(Materialized {
-                at: crate::vcs::head_commit(vcs, &dest)?,
+                at: views.head(vcs, &dest)?,
                 files: None,
                 relink: Relink::Repaired,
                 branch: Some(branch),
             });
         }
-    } else if drop_gone(vcs, &canonical, &dest)?
+    } else if drop_gone(vcs, views, &canonical, &dest)?
         == crate::vcs::Repaired::Left(RegistrationPrune::Locked)
     {
         crate::refuse!(
@@ -1303,7 +1332,8 @@ pub(crate) fn materialize_member(
     }
 
     let resolve_start = || -> anyhow::Result<ResolvedRevisionId> {
-        vcs.open(&canonical)?
+        views
+            .handle(vcs, &canonical)?
             .resolve_spelled(&crate::vcs::Spelled::in_lock(start))?
             .ok_or_else(|| crate::refusal::revision_not_found(&canonical, start))
             .with_context(|| format!("failed to resolve {start} in canonical clone"))
@@ -1312,6 +1342,7 @@ pub(crate) fn materialize_member(
         let at = resolve_start()?;
         let files = crate::share::create_detached_populated(
             vcs,
+            views,
             &canonical,
             &dest,
             &at,
@@ -1320,8 +1351,18 @@ pub(crate) fn materialize_member(
             key,
         )
         .with_context(|| format!("cannot materialize {repo_path}"))?;
-        crate::settle::settle(vcs, &dest, role)?;
-        populate_member_submodules(vcs, &dest, repo_path, role, recurse_submodules, "rwv: ");
+        let settled = crate::settle::settle(vcs, &dest, role);
+        views.moved_unseen(&dest);
+        settled?;
+        populate_member_submodules(
+            vcs,
+            views,
+            &dest,
+            repo_path,
+            role,
+            recurse_submodules,
+            "rwv: ",
+        );
         return Ok(Materialized {
             at,
             files,
@@ -1330,10 +1371,12 @@ pub(crate) fn materialize_member(
         });
     }
 
-    let store = store_behind(vcs, &canonical);
+    let store = store_behind(vcs, views, &canonical);
     let raw = branch.to_raw();
     let surviving = match policy {
-        BranchPolicy::Restore => vcs.store_view(&store).map(|view| view.resolved_tip(&raw))?,
+        BranchPolicy::Restore => views
+            .store(vcs, &store)
+            .map(|view| view.resolved_tip(&raw))?,
         BranchPolicy::Fresh => None,
     };
     let (at, relink) = match surviving {
@@ -1341,12 +1384,13 @@ pub(crate) fn materialize_member(
         None => (resolve_start()?, Relink::Created),
     };
     let files = if in_place {
-        attach_in_place(vcs, &canonical, &dest, &branch, &at, relink)
+        attach_in_place(vcs, views, &canonical, &dest, &branch, &at, relink)
             .with_context(|| format!("cannot relink {repo_path}"))?;
         None
     } else {
         let outcome = birth_ephemeral_worktree(
             vcs,
+            views,
             &canonical,
             &dest,
             &branch,
@@ -1362,8 +1406,18 @@ pub(crate) fn materialize_member(
             .with_context(|| format!("creating the linked checkout of {repo_path} failed"))?;
         files
     };
-    crate::settle::settle(vcs, &dest, role)?;
-    populate_member_submodules(vcs, &dest, repo_path, role, recurse_submodules, "rwv: ");
+    let settled = crate::settle::settle(vcs, &dest, role);
+    views.moved_unseen(&dest);
+    settled?;
+    populate_member_submodules(
+        vcs,
+        views,
+        &dest,
+        repo_path,
+        role,
+        recurse_submodules,
+        "rwv: ",
+    );
     Ok(Materialized {
         at,
         files,
@@ -1376,6 +1430,7 @@ pub(crate) fn materialize_member(
 /// at `at`, its tip, when it exists, created there otherwise.
 fn attach_in_place(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     canonical: &Path,
     dest: &Path,
     branch: &EphemeralRefName,
@@ -1387,13 +1442,16 @@ fn attach_in_place(
         Relink::Attached => None,
         Relink::Created | Relink::Repaired => Some(at),
     };
-    vcs.linked_in(canonical, |linked| {
+    let registered = vcs.linked_in(canonical, |linked| {
         linked.repair_registrations(crate::vcs::RegistrationRepair::RegisterInPlace {
             checkout: dest,
             branch: &raw,
             create_at,
         })
-    })?;
+    });
+    views.moved_unseen(canonical);
+    views.moved_unseen(dest);
+    registered?;
     Ok(())
 }
 
@@ -1410,12 +1468,13 @@ pub(crate) fn is_own_store(store: &Path, checkout: &Path) -> bool {
 /// anything `start` lacks stays, and the birth refuses it.
 fn release_branch_the_clone_reaches(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     canonical: &Path,
     project: &ProjectName,
     workweave: &WorkweaveName,
     start: &ResolvedRevisionId,
 ) -> anyhow::Result<()> {
-    let store = store_behind(vcs, canonical);
+    let store = store_behind(vcs, views, canonical);
     let branch = EphemeralRefName::mint(
         &WorkweaveId {
             project: project.clone(),
@@ -1431,7 +1490,9 @@ fn release_branch_the_clone_reaches(
         &branch,
         std::slice::from_ref(start),
     )? {
-        crate::vcs::destroy(vcs, proof).map(drop)?;
+        views.store_write(vcs, &store, |_, _| {
+            Ok(((), crate::vcs::destroy(vcs, proof)?))
+        })?;
     }
     Ok(())
 }
@@ -1447,6 +1508,7 @@ fn release_branch_the_clone_reaches(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn replace_standalone_member(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     primary_root: &Path,
     workweave_dir: &Path,
     project: &ProjectName,
@@ -1462,24 +1524,27 @@ pub(crate) fn replace_standalone_member(
         .rsplit_once('/')
         .map_or(repo_path.as_str(), |(_, leaf)| leaf);
     let aside = slot.with_file_name(format!(".{leaf}.rwv-replaced"));
-    let at = refuse_unless_replaceable(vcs, project, &slot, &canonical, &aside)?;
+    let at = refuse_unless_replaceable(vcs, views, project, &slot, &canonical, &aside)?;
 
-    std::fs::rename(&slot, &aside).with_context(|| {
+    let moved_aside = std::fs::rename(&slot, &aside).with_context(|| {
         format!(
             "failed to move the full clone at {} aside to {}",
             slot.display(),
             aside.display()
         )
-    })?;
+    });
+    views.moved_unseen(&slot);
+    moved_aside?;
 
     // A worktree once registered at the slot is stale now that the slot is
     // empty, and git refuses to add one where a registration stands.
-    let born = prune_registrations_under(vcs, &canonical, &slot)
+    let born = prune_registrations_under(vcs, views, &canonical, &slot)
         .map_err(anyhow::Error::from)
         .and_then(|()| {
-            release_branch_the_clone_reaches(vcs, &canonical, project, workweave, &at)?;
+            release_branch_the_clone_reaches(vcs, views, &canonical, project, workweave, &at)?;
             materialize_member(
                 vcs,
+                views,
                 primary_root,
                 workweave_dir,
                 project,
@@ -1504,7 +1569,10 @@ pub(crate) fn replace_standalone_member(
             Ok(born)
         }
         Err(e) if slot.symlink_metadata().is_err() => match std::fs::rename(&aside, &slot) {
-            Ok(()) => Err(e),
+            Ok(()) => {
+                views.moved_unseen(&slot);
+                Err(e)
+            }
             Err(restore) => Err(e.context(format!(
                 "the full clone of {repo_path} is left at {} (moving it back failed: {restore})",
                 aside.display()
@@ -1525,6 +1593,7 @@ pub(crate) fn replace_standalone_member(
 /// checked out.
 fn refuse_unless_replaceable(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     project: &ProjectName,
     standalone: &Path,
     canonical: &Path,
@@ -1542,8 +1611,8 @@ fn refuse_unless_replaceable(
         ));
     }
 
-    let canonical_is_clone = match vcs
-        .open_store(canonical)
+    let canonical_is_clone = match views
+        .store_handle(vcs, canonical)
         .ok()
         .map(|store| store.shared_dir().to_path_buf())
     {
@@ -1568,8 +1637,8 @@ fn refuse_unless_replaceable(
     };
 
     let own = CanonicalPath::of(standalone);
-    let dependents: Vec<String> = vcs
-        .store_view(standalone)
+    let dependents: Vec<String> = views
+        .store(vcs, standalone)
         .map(|view| view.checkout_dirs())?
         .into_iter()
         .filter(|wt| CanonicalPath::of(wt) != own)
@@ -1583,7 +1652,9 @@ fn refuse_unless_replaceable(
         ));
     }
 
-    let dirty = crate::vcs::read_view(vcs, standalone).map(|view| view.reported_paths())?;
+    let dirty = views
+        .checkout(vcs, standalone)
+        .map(|view| view.reported_paths())?;
     if !dirty.is_empty() {
         reasons.push(format!(
             "it holds uncommitted or untracked files; commit, move or delete them:{}",
@@ -1603,13 +1674,11 @@ fn refuse_unless_replaceable(
     }
 
     if canonical_is_clone {
-        let unreached: Vec<String> = crate::vcs::refs_unreachable_from(
-            &vcs.open_store(standalone)?,
-            &vcs.open_store(canonical)?,
-        )?
-        .iter()
-        .map(ToString::to_string)
-        .collect();
+        let unreached: Vec<String> = views
+            .refs_unreachable_from(vcs, standalone, canonical)?
+            .iter()
+            .map(ToString::to_string)
+            .collect();
         if !unreached.is_empty() {
             reasons.push(format!(
                 "these refs hold commits no ref of the canonical clone at {} reaches; land \
@@ -1620,7 +1689,7 @@ fn refuse_unless_replaceable(
         }
     }
 
-    let view = crate::vcs::read_view(vcs, standalone)?;
+    let view = views.checkout(vcs, standalone)?;
     let at = match view.on.commit() {
         None => {
             reasons.push(
@@ -1683,6 +1752,7 @@ fn is_hook_rejection(e: &anyhow::Error) -> bool {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn birth_ephemeral_worktree(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     source_repo: &Path,
     dest: &Path,
     ephemeral: &EphemeralRefName,
@@ -1691,14 +1761,14 @@ pub(crate) fn birth_ephemeral_worktree(
     policy: BranchPolicy,
     key: Option<&crate::vcs::RecordKey>,
 ) -> anyhow::Result<BirthOutcome> {
-    let store = store_behind(vcs, source_repo);
+    let store = store_behind(vcs, views, source_repo);
     let raw = ephemeral.to_raw();
 
     // Classify the D/F collision before asking git, so it surfaces as a
     // migration error naming a command rather than as `fatal: cannot lock
     // ref`. git cannot hold both `refs/heads/p--ww` and `refs/heads/p--ww/x`,
     // so any pre-flat-name branch in this namespace blocks the flat one.
-    let view = vcs.store_view(&store)?;
+    let view = views.store(vcs, &store)?;
     let occupied: Vec<RawRefName> = view
         .names_starting(raw.as_str())
         .into_iter()
@@ -1748,6 +1818,7 @@ pub(crate) fn birth_ephemeral_worktree(
         WorktreeFiles::Written => crate::share::Populated {
             created: crate::vcs::create_on(
                 vcs,
+                views,
                 &found,
                 dest,
                 crate::vcs::CheckoutFiles::Written,
@@ -1756,7 +1827,7 @@ pub(crate) fn birth_ephemeral_worktree(
             filled: Ok(None),
         },
         WorktreeFiles::Shared(fs, role) => {
-            crate::share::create_worktree_populated(vcs, &found, dest, role, fs, key)
+            crate::share::create_worktree_populated(vcs, views, &found, dest, role, fs, key)
         }
     };
     let (placement, filling_failed) = match populated.filled {
@@ -1780,17 +1851,18 @@ pub(crate) fn birth_ephemeral_worktree(
 fn pinned_start(
     lock: &Option<LockFile>,
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     repo: &Path,
     repo_path: &RepoPath,
 ) -> anyhow::Result<ResolvedRevisionId> {
     if let Some(entry) = lock.as_ref().and_then(|lock| lock.get_entry(repo_path)) {
-        if let Ok(Some(at)) = vcs.open(repo).and_then(|checkout| {
+        if let Ok(Some(at)) = views.handle(vcs, repo).and_then(|checkout| {
             checkout.resolve_spelled(&crate::vcs::Spelled::in_lock(entry.version.as_str()))
         }) {
             return Ok(at);
         }
     }
-    Ok(crate::vcs::head_commit(vcs, repo)?)
+    Ok(views.head(vcs, repo)?)
 }
 
 /// Copy, byte for byte, an enabled integration's managed or generated file
@@ -1958,6 +2030,7 @@ impl Intent {
 fn judge_intent(
     ctx: &crate::workspace::WorkspaceContext,
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     project: &ProjectName,
     source_project: &Path,
     flat: &crate::naming::FlatAddress,
@@ -1967,7 +2040,7 @@ fn judge_intent(
     entries: &[crate::member_branch::BranchEntry],
     report: &mut crate::diagnosis::Report,
 ) -> anyhow::Result<Option<Intent>> {
-    let head = crate::vcs::head_commit(vcs, source_project)?;
+    let head = views.head(vcs, source_project)?;
     let mut intent = match branch {
         BranchChoice::Minted | BranchChoice::New(_) => {
             let text = match branch {
@@ -1977,6 +2050,7 @@ fn judge_intent(
             let Some(planned) = crate::switch::judge_creation(
                 ctx,
                 vcs,
+                views,
                 project,
                 source_project,
                 &text,
@@ -2002,6 +2076,7 @@ fn judge_intent(
             let opening = crate::switch::judge_opening(
                 ctx,
                 vcs,
+                views,
                 project,
                 source_project,
                 text,
@@ -2019,8 +2094,8 @@ fn judge_intent(
             }
         }
         BranchChoice::Detach(rev) => {
-            let Some(start) = vcs
-                .open(source_project)?
+            let Some(start) = views
+                .handle(vcs, source_project)?
                 .resolve_spelled(&crate::vcs::Spelled::by_operator(rev.as_str()))?
             else {
                 report.add(crate::switch::no_such_branch(
@@ -2043,9 +2118,11 @@ fn judge_intent(
         }
     };
     if let (Some(branch), Some(record)) = (&intent.branch, &intent.creating) {
-        let (manifest, lock) = crate::switch::committed_files(vcs, source_project, &intent.start)?;
+        let (manifest, lock) =
+            crate::switch::committed_files(vcs, views, source_project, &intent.start)?;
         if let Ok(manifest) = manifest {
             intent.steps = crate::member_branch::judge_entries(
+                views,
                 ctx,
                 CREATE,
                 (manifest, lock),
@@ -2094,6 +2171,7 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
         placement,
         activation,
     } = request;
+    let views = &crate::views::Views::new();
     let project_vcs = project_vcs();
     workweave_index::require_clone(primary_root, project)?;
     refuse_symlinked_members(source_root, project)?;
@@ -2159,7 +2237,7 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
             &CanonicalPath::of(primary_root),
             project,
             name,
-        )? || rename_duplicate_claimant(primary_root, project, name, &workweave_dir)?
+        )? || rename_duplicate_claimant(views, primary_root, project, name, &workweave_dir)?
         {
             let marker = WorkweaveMarker::read(&workweave_dir)?.ok_or_else(|| {
                 crate::untokened!(
@@ -2187,6 +2265,7 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
         }
         refuse_symlinked_members(&workweave_dir, project)?;
         return reuse_existing_workweave(
+            views,
             &ReuseRequest {
                 primary_root,
                 source_root,
@@ -2211,6 +2290,7 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
     let Some(intent) = judge_intent(
         &ctx,
         project_vcs.as_ref(),
+        views,
         project,
         &source_project,
         &flat,
@@ -2226,8 +2306,12 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
             .expect_err("a create with no start reports why"));
     };
     report.into_result()?;
-    let (manifest, workspace_lock) =
-        crate::switch::committed_files(project_vcs.as_ref(), &source_project, &intent.start)?;
+    let (manifest, workspace_lock) = crate::switch::committed_files(
+        project_vcs.as_ref(),
+        views,
+        &source_project,
+        &intent.start,
+    )?;
     let manifest = crate::cherry_pick::refuse_unparseable_at(
         project_vcs.as_ref(),
         crate::workspace::project_rel_path(project),
@@ -2236,7 +2320,7 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
         manifest,
     )??;
     if let Some(opening) = &intent.opening {
-        crate::switch::localize_opened(project_vcs.as_ref(), &source_project, opening)?;
+        crate::switch::localize_opened(project_vcs.as_ref(), views, &source_project, opening)?;
     }
 
     // Pre-flight: verify every repo we are about to worktree has at least one
@@ -2244,7 +2328,7 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
     // the user gets a raw "fatal: ambiguous argument 'HEAD'" from git, which
     // names no path and suggests no fix. We run this BEFORE any disk mutation
     // so a missing-HEAD failure leaves no partial workweave directory behind.
-    preflight_check_heads(project_vcs.as_ref(), source_root, project, &manifest)?;
+    preflight_check_heads(project_vcs.as_ref(), views, source_root, project, &manifest)?;
 
     // Clear any orphaned `.git/worktrees/<name>` registrations left over from
     // a previous (failed or manually-deleted) create attempt. Without this
@@ -2253,6 +2337,7 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
     // whose directory is absent, so a live workweave's files are never touched.
     prune_orphan_worktrees_for(
         project_vcs.as_ref(),
+        views,
         &orphan_prune_pairs(&manifest, source_root, &workweave_dir),
     );
 
@@ -2272,7 +2357,8 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
     // `bail!` / `?` propagation). Tracks which repos got worktrees added so
     // orphan `.git/worktrees/` registrations can be pruned in addition to
     // removing the workweave directory.
-    let mut rollback = CreateRollbackGuard::new(crate::vcs::project_vcs(), workweave_dir.clone());
+    let mut rollback =
+        CreateRollbackGuard::new(crate::vcs::project_vcs(), views, workweave_dir.clone());
 
     let ephemeral = intent
         .branch
@@ -2312,11 +2398,12 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
             let on_branch = intent.feature()
                 && matches!(entry.role, Role::Owned | Role::Fork)
                 && ephemeral.is_some();
-            let started = pinned_start(&workspace_lock, vcs.as_ref(), &repo_abs, repo_path);
+            let started = pinned_start(&workspace_lock, vcs.as_ref(), views, &repo_abs, repo_path);
             match (&ephemeral, on_branch) {
                 (Some(ephemeral), true) => match started.and_then(|start| {
                     birth_ephemeral_worktree(
                         vcs.as_ref(),
+                        views,
                         &repo_abs,
                         &worktree_dest,
                         ephemeral,
@@ -2340,6 +2427,7 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
                 _ => match started.and_then(|at| {
                     crate::share::create_detached_populated(
                         vcs.as_ref(),
+                        views,
                         &repo_abs,
                         &worktree_dest,
                         &at,
@@ -2357,6 +2445,7 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
         if result.is_ok() {
             rollback.record_worktree(repo_abs, worktree_dest.clone());
             result = crate::settle::settle(vcs.as_ref(), &worktree_dest, entry.role).map(|_| ());
+            views.moved_unseen(&worktree_dest);
         }
         match result {
             Ok(()) => {
@@ -2366,6 +2455,7 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
                 }
                 let submodules = populate_member_submodules(
                     vcs.as_ref(),
+                    views,
                     &worktree_dest,
                     repo_path,
                     entry.role,
@@ -2447,7 +2537,7 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
     let project_dir = project_dir(source_root, project);
     {
         std::fs::create_dir_all(project_wt_dest.parent().unwrap())?;
-        if drop_gone(project_vcs.as_ref(), &project_dir, &project_wt_dest)?
+        if drop_gone(project_vcs.as_ref(), views, &project_dir, &project_wt_dest)?
             == crate::vcs::Repaired::Left(RegistrationPrune::Locked)
         {
             crate::refuse!(
@@ -2473,6 +2563,7 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
         let birth = match &ephemeral {
             Some(ephemeral) => birth_ephemeral_worktree(
                 project_vcs.as_ref(),
+                views,
                 &project_dir,
                 &project_wt_dest,
                 ephemeral,
@@ -2496,6 +2587,7 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
             }),
             None => crate::share::create_detached_populated(
                 project_vcs.as_ref(),
+                views,
                 &project_dir,
                 &project_wt_dest,
                 &intent.start,
@@ -2652,31 +2744,38 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
         CanonicalPath::of(source_root),
     )
     .context("failed to record workweave in the primary-side registry")?;
+    views.waited();
 
     let vcs = project_vcs.as_ref();
     if let (Some(branch), Some(record)) = (&intent.branch, &intent.creating) {
         if let Some(line) =
-            crate::switch::write_created_record(vcs, project, &project_dir, branch, record)?
+            crate::switch::write_created_record(vcs, views, project, &project_dir, branch, record)?
         {
             eprintln!("rwv workweave create: {line}");
         }
         if let crate::records::Record::Feature { target, as_mode } = record {
-            for line in
-                crate::branch::target_recorded_lines(vcs, &project_dir, branch, target, *as_mode)?
-            {
+            for line in crate::branch::target_recorded_lines(
+                vcs,
+                views,
+                &project_dir,
+                branch,
+                target,
+                *as_mode,
+            )? {
                 eprintln!("rwv workweave create: {line}");
             }
         }
     }
     let seat = crate::workspace::WorkspaceContext::resolve_for_project(&workweave_dir, project)?;
-    crate::member_branch::apply_entries(&seat, CREATE, &intent.steps, activation)?;
-    align_new_workweave(&seat, project, primary_root, intent.branch.is_none())?;
+    crate::member_branch::apply_entries(views, &seat, CREATE, &intent.steps, activation)?;
+    align_new_workweave(views, &seat, project, primary_root, intent.branch.is_none())?;
 
     // All steps complete — defuse the rollback guard so Drop is a no-op.
     rollback.defuse();
 
     report_parent_leftovers(
         vcs,
+        views,
         source_root,
         project,
         &project_dir,
@@ -2717,6 +2816,7 @@ fn placed_files_line(members: &[FilePlacement]) -> Option<String> {
 /// Put the members of a new workweave where `rwv update` would, and record
 /// the workspace as aligned for what its project repo has checked out.
 fn align_new_workweave(
+    views: &crate::views::Views,
     seat: &crate::workspace::WorkspaceContext,
     project: &ProjectName,
     primary_root: &Path,
@@ -2727,13 +2827,14 @@ fn align_new_workweave(
     let vcs = project_vcs();
     if detached {
         let aligner = crate::alignment::Aligner::open(
+            views,
             root,
             project,
             crate::alignment::Accounting::default(),
         )?;
         let mut state = aligner.state.clone();
         state.aligned = Some(crate::alignment::Aligned::Detached);
-        crate::alignment::store_state(vcs.as_ref(), &project_dir, &state)?;
+        crate::alignment::store_state(vcs.as_ref(), views, &project_dir, &state)?;
         return Ok(());
     }
     let manifest = Manifest::from_path(&project_dir.join(Manifest::FILE_NAME))?;
@@ -2743,14 +2844,18 @@ fn align_new_workweave(
         .then(|| LockFile::from_state(&lock_path).ok())
         .flatten();
     let aligner = crate::alignment::Aligner::open(
+        views,
         root,
         project,
-        crate::alignment::Accounting::scan(primary_root)?,
+        crate::alignment::Accounting::scan(views, primary_root)?,
     )?;
     for (path, entry) in manifest.iter_entries() {
         let dir = root.join(path.as_path());
         let member_vcs = vcs_for(entry.vcs_type);
-        if is_symlinked_member(&dir) || is_dangling_link(&dir) || !member_vcs.open(&dir).is_ok() {
+        if is_symlinked_member(&dir)
+            || is_dangling_link(&dir)
+            || !views.handle(member_vcs.as_ref(), &dir).is_ok()
+        {
             continue;
         }
         let member = crate::alignment::Member {
@@ -2759,8 +2864,8 @@ fn align_new_workweave(
             dir: &dir,
             vcs: member_vcs.as_ref(),
         };
-        let plan = aligner.plan(&member, lock.as_ref())?;
-        match aligner.apply(&member, &plan, path)? {
+        let plan = aligner.plan(views, &member, lock.as_ref())?;
+        match aligner.apply(views, &member, &plan, path)? {
             crate::alignment::Applied::Aligned { .. } => {}
             crate::alignment::Applied::Left { judged } => {
                 let mut report = crate::diagnosis::Report::default();
@@ -2771,7 +2876,7 @@ fn align_new_workweave(
             }
         }
     }
-    crate::alignment::record(root, project)?;
+    crate::alignment::record(views, root, project)?;
     Ok(())
 }
 
@@ -2779,6 +2884,7 @@ fn align_new_workweave(
 /// carry: it starts from commits.
 fn report_parent_leftovers(
     project_vcs: &dyn Vcs,
+    views: &crate::views::Views,
     source_root: &Path,
     project: &ProjectName,
     source_project: &Path,
@@ -2786,7 +2892,8 @@ fn report_parent_leftovers(
     workweave_dir: &Path,
 ) {
     let mut held: Vec<String> = Vec::new();
-    for name in crate::vcs::read_view(project_vcs, source_project)
+    for name in views
+        .checkout(project_vcs, source_project)
         .map(|view| view.reported_paths())
         .unwrap_or_default()
     {
@@ -2795,8 +2902,9 @@ fn report_parent_leftovers(
     for (path, entry) in manifest.iter_entries() {
         let vcs = vcs_for(entry.vcs_type);
         let dir = source_root.join(path.as_path());
-        if vcs.open(&dir).is_ok()
-            && crate::vcs::read_view(&*vcs, &dir)
+        if views.handle(vcs.as_ref(), &dir).is_ok()
+            && views
+                .checkout(vcs.as_ref(), &dir)
                 .map(|view| view.reports_edits())
                 .unwrap_or(false)
         {
@@ -2870,6 +2978,7 @@ pub fn hand_over_seat(created: anyhow::Result<PathBuf>) -> anyhow::Result<PathBu
 /// its project checkout is a checkout of the project clone recorded there:
 /// what settles a duplicated name.
 fn rename_duplicate_claimant(
+    views: &crate::views::Views,
     primary_root: &Path,
     project: &ProjectName,
     name: &WorkweaveName,
@@ -2883,11 +2992,11 @@ fn rename_duplicate_claimant(
     let renames = marker.name() != name
         && marker.names_primary(&CanonicalPath::of(primary_root))
         && marker.project() == project
-        && vcs.open(&checkout).is_ok()
+        && views.handle(vcs.as_ref(), &checkout).is_ok()
         && vcs.checkout_recorded_elsewhere(&checkout).is_none()
         && workweave_index::read(primary_root, project)?
             .is_none_or(|index| index.entry_at(dir).is_none())
-        && crate::check::workweave_claimants(primary_root, project, marker.name()).len() > 1;
+        && crate::check::workweave_claimants(views, primary_root, project, marker.name()).len() > 1;
     if renames {
         WorkweaveMarker::new(
             primary_root,
@@ -2920,6 +3029,7 @@ struct ReuseRequest<'a> {
 /// differs. Nothing changes either way, so non-git state an agent wrote
 /// between invocations survives.
 fn reuse_existing_workweave(
+    views: &crate::views::Views,
     request: &ReuseRequest<'_>,
     workweave_dir: &Path,
 ) -> anyhow::Result<PathBuf> {
@@ -2991,14 +3101,20 @@ fn reuse_existing_workweave(
     for (repo_path, entry) in manifest.iter_entries() {
         let vcs = vcs_for(entry.vcs_type);
         let dest = workweave_dir.join(repo_path.as_path());
-        if dest.exists() && crate::vcs::read_view(&*vcs, &dest).map(|view| view.reports_edits())? {
+        if dest.exists()
+            && views
+                .checkout(vcs.as_ref(), &dest)
+                .map(|view| view.reports_edits())?
+        {
             differing.push(format!("{}: uncommitted changes", repo_path.as_str()));
         }
     }
     let project_vcs = project_vcs();
     let seat_project = project_dir(workweave_dir, project);
-    if project_vcs.open(&seat_project).is_ok()
-        && crate::vcs::read_view(&*project_vcs, &seat_project).map(|view| view.reports_edits())?
+    if views.handle(project_vcs.as_ref(), &seat_project).is_ok()
+        && views
+            .checkout(project_vcs.as_ref(), &seat_project)
+            .map(|view| view.reports_edits())?
     {
         differing.push(format!(
             "{}: uncommitted changes",
@@ -3009,13 +3125,14 @@ fn reuse_existing_workweave(
     differing.extend(spelling_differences(
         request,
         project_vcs.as_ref(),
+        views,
         &seat_project,
         &manifest,
     )?);
     if !differing.is_empty() {
         return Err(taken_holding(differing, edits));
     }
-    record_what_a_stopped_create_left(request, project_vcs.as_ref())?;
+    record_what_a_stopped_create_left(request, project_vcs.as_ref(), views)?;
     eprintln!(
         "rwv workweave create: {name} already exists at {} and holds what this create would \
          make; returned as it is",
@@ -3030,6 +3147,7 @@ fn reuse_existing_workweave(
 fn record_what_a_stopped_create_left(
     request: &ReuseRequest<'_>,
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
 ) -> anyhow::Result<()> {
     let text = match request.branch {
         BranchChoice::Minted => EphemeralRefName::mint(request.flat).to_string(),
@@ -3039,7 +3157,7 @@ fn record_what_a_stopped_create_left(
     let project = request.project;
     let source_project = project_dir(request.source_root, project);
     let branch = crate::switch::named(vcs, project, &source_project, &text, CREATE)?;
-    let store = crate::records::Store::open(vcs, &source_project)?;
+    let store = crate::records::Store::open(vcs, views, &source_project)?;
     let view = store.view()?;
     if !matches!(view.lookup(&branch), crate::records::Lookup::Unrecorded) {
         return Ok(());
@@ -3049,27 +3167,49 @@ fn record_what_a_stopped_create_left(
         Some(crate::switch::Spelling::Target(target)) => {
             let target = crate::switch::named(vcs, project, &source_project, target, CREATE)?;
             crate::branch::feature_record(&view, &branch, &target).map_err(|e| {
-                crate::branch::write_refusal(vcs, &store, project, &source_project, &branch, e)
+                crate::branch::write_refusal(
+                    vcs,
+                    views,
+                    &store,
+                    project,
+                    &source_project,
+                    &branch,
+                    e,
+                )
             })?
         }
         None => {
-            let Some(parent) = crate::branch::workweave_parent(&source_project, project)? else {
+            let Some(parent) = crate::branch::workweave_parent(views, &source_project, project)?
+            else {
                 return Ok(());
             };
             crate::branch::feature_record(&view, &branch, &parent).map_err(|e| {
-                crate::branch::write_refusal(vcs, &store, project, &source_project, &branch, e)
+                crate::branch::write_refusal(
+                    vcs,
+                    views,
+                    &store,
+                    project,
+                    &source_project,
+                    &branch,
+                    e,
+                )
             })?
         }
     };
     if let Some(line) =
-        crate::switch::write_created_record(vcs, project, &source_project, &branch, &record)?
+        crate::switch::write_created_record(vcs, views, project, &source_project, &branch, &record)?
     {
         eprintln!("rwv workweave create: {line}");
     }
     if let crate::records::Record::Feature { target, as_mode } = &record {
-        for line in
-            crate::branch::target_recorded_lines(vcs, &source_project, &branch, target, *as_mode)?
-        {
+        for line in crate::branch::target_recorded_lines(
+            vcs,
+            views,
+            &source_project,
+            &branch,
+            target,
+            *as_mode,
+        )? {
             eprintln!("rwv workweave create: {line}");
         }
     }
@@ -3081,19 +3221,20 @@ fn record_what_a_stopped_create_left(
 fn spelling_differences(
     request: &ReuseRequest<'_>,
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     seat_project: &Path,
     seat_manifest: &Manifest,
 ) -> anyhow::Result<Vec<String>> {
     let source_project = project_dir(request.source_root, request.project);
-    let on = crate::branch::checked_out(vcs, seat_project)?;
+    let on = crate::branch::checked_out(vcs, views, seat_project)?;
     let mut differing = Vec::new();
     let wanted = match request.branch {
         BranchChoice::Minted => Some(EphemeralRefName::mint(request.flat).to_string()),
         BranchChoice::New(text) | BranchChoice::Open(text) => Some(text.clone()),
         BranchChoice::Detach(rev) => {
-            let head = crate::vcs::head_commit(vcs, seat_project)?;
-            let wanted = vcs
-                .open(&source_project)
+            let head = views.head(vcs, seat_project)?;
+            let wanted = views
+                .handle(vcs, &source_project)
                 .and_then(|checkout| {
                     checkout.resolve_spelled(&crate::vcs::Spelled::by_operator(rev.as_str()))
                 })
@@ -3121,7 +3262,7 @@ fn spelling_differences(
         CREATE,
     )?;
     if let Some(spelling) = request.spelling {
-        let store = crate::records::Store::open(vcs, &source_project)?;
+        let store = crate::records::Store::open(vcs, views, &source_project)?;
         let view = store.view()?;
         let agrees = match view.lookup(&branch) {
             crate::records::Lookup::Value(record) => crate::switch::spelling_agrees(
@@ -3141,14 +3282,15 @@ fn spelling_differences(
         }
     }
     if let Some(at) = request.at {
-        let seat_head = crate::vcs::head_commit(vcs, seat_project)?;
-        let reaches = vcs
-            .open(&source_project)
+        let seat_head = views.head(vcs, seat_project)?;
+        let reaches = views
+            .handle(vcs, &source_project)
             .and_then(|checkout| checkout.resolve(&crate::vcs::Spelled::by_operator(at)))
             .ok()
             .flatten()
             .is_some_and(|at| {
-                vcs.open_store(seat_project)
+                views
+                    .store_handle(vcs, seat_project)
                     .and_then(|store| store.history().is_ancestor(&at, seat_head.id()))
                     .unwrap_or(false)
             });
@@ -3258,12 +3400,13 @@ fn recorded_name_at(
 /// fails is reported as dirty (conservative: "we couldn't confirm clean").
 pub fn collect_dirty_paths(
     project_vcs: &dyn Vcs,
+    views: &crate::views::Views,
     workweave_dir: &Path,
     project: &ProjectName,
     manifest: &Manifest,
 ) -> anyhow::Result<Vec<String>> {
     Ok(
-        dirty_checkouts(project_vcs, workweave_dir, project, manifest)?
+        dirty_checkouts(project_vcs, views, workweave_dir, project, manifest)?
             .into_iter()
             .map(|dirty| {
                 let label = if dirty.in_manifest {
@@ -3286,16 +3429,18 @@ pub fn collect_dirty_paths(
 /// also offers deleting it past the edits.
 pub fn judge_dirty_checkouts(
     project_vcs: &dyn Vcs,
+    views: &crate::views::Views,
     workweave_dir: &Path,
     project: &ProjectName,
     manifest: &Manifest,
     deleting: Option<&WorkweaveName>,
 ) -> anyhow::Result<crate::diagnosis::Report> {
     let mut report = crate::diagnosis::Report::default();
-    for busy in judge_mid_operation_checkouts(project_vcs, workweave_dir, project, manifest)? {
+    for busy in judge_mid_operation_checkouts(project_vcs, views, workweave_dir, project, manifest)?
+    {
         report.add(busy);
     }
-    for dirty in dirty_checkouts(project_vcs, workweave_dir, project, manifest)? {
+    for dirty in dirty_checkouts(project_vcs, views, workweave_dir, project, manifest)? {
         if report.lines().iter().any(|line| line.repo() == dirty.repo) {
             continue;
         }
@@ -3305,9 +3450,12 @@ pub fn judge_dirty_checkouts(
             Err(why) => vec![format!("(status check failed: {why})")],
         };
         let judging = match deleting {
-            Some(_) => crate::diagnosis::dirty_beside_drift(vcs, &dirty.repo, &dirty.dir, listed),
+            Some(_) => {
+                crate::diagnosis::dirty_beside_drift(vcs, views, &dirty.repo, &dirty.dir, listed)
+            }
             None => Some(crate::diagnosis::dirty(
                 vcs,
+                views,
                 &dirty.repo,
                 &dirty.dir,
                 listed,
@@ -3340,15 +3488,17 @@ pub fn judge_dirty_checkouts(
 /// operation's own continue or abort ends it, so no discard flag lifts it.
 pub fn judge_mid_operation_checkouts(
     project_vcs: &dyn Vcs,
+    views: &crate::views::Views,
     workweave_dir: &Path,
     project: &ProjectName,
     manifest: &Manifest,
 ) -> anyhow::Result<Vec<crate::diagnosis::Judged>> {
     let mut busy = Vec::new();
     let project_wt = project_dir(workweave_dir, project);
-    if project_vcs.open(&project_wt).is_ok() {
+    if views.handle(project_vcs, &project_wt).is_ok() {
         busy.extend(crate::diagnosis::judge_edits(
             project_vcs,
+            views,
             project_rel_path(project),
             &project_wt,
             Vec::new(),
@@ -3357,9 +3507,10 @@ pub fn judge_mid_operation_checkouts(
     }
     for checkout in member_depth_checkouts(workweave_dir, manifest)? {
         let wt = workweave_dir.join(checkout.repo_path.as_path());
-        if checkout.vcs.open(&wt).is_ok() {
+        if views.handle(checkout.vcs.as_ref(), &wt).is_ok() {
             busy.extend(crate::diagnosis::judge_edits(
                 checkout.vcs.as_ref(),
+                views,
                 &checkout.repo_path,
                 &wt,
                 Vec::new(),
@@ -3384,13 +3535,15 @@ struct DirtyCheckout {
 
 fn dirty_checkouts(
     project_vcs: &dyn Vcs,
+    views: &crate::views::Views,
     workweave_dir: &Path,
     project: &ProjectName,
     manifest: &Manifest,
 ) -> anyhow::Result<Vec<DirtyCheckout>> {
     let mut dirty = Vec::new();
     let mut judge = |repo: String, in_manifest: bool, dir: PathBuf, vcs: Option<Box<dyn Vcs>>| {
-        let files = crate::vcs::read_view(vcs.as_deref().unwrap_or(project_vcs), &dir)
+        let files = views
+            .checkout(vcs.as_deref().unwrap_or(project_vcs), &dir)
             .map(|view| view.reported_paths())
             .map_err(|e| format!("{e:#}"));
         if !matches!(&files, Ok(names) if names.is_empty()) {
@@ -3405,7 +3558,7 @@ fn dirty_checkouts(
     };
 
     let project_wt = project_dir(workweave_dir, project);
-    if project_vcs.open(&project_wt).is_ok() {
+    if views.handle(project_vcs, &project_wt).is_ok() {
         judge(project_rel_path(project), true, project_wt, None);
     }
 
@@ -3539,16 +3692,17 @@ fn merge_baselines(
 /// authoritative for the live case.
 pub(crate) fn resolved_worktree_parent(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     checkout: &Path,
     fallback: &Path,
 ) -> CanonicalPath {
     if !checkout.exists() {
         return CanonicalPath::of(fallback);
     }
-    match vcs
-        .open(checkout)
+    match views
+        .store(vcs, checkout)
         .ok()
-        .and_then(|c| c.store().view().ok()?.home().map(CanonicalPath::of))
+        .and_then(|view| view.home().map(CanonicalPath::of))
     {
         Some(p) => p,
         None => CanonicalPath::of(fallback),
@@ -3577,6 +3731,7 @@ pub(crate) fn resolved_worktree_parent(
 /// records the checkout as its own worktree).
 fn refuse_if_checkouts_host_foreign_worktrees(
     project_vcs: &dyn Vcs,
+    views: &crate::views::Views,
     ws_root: &Path,
     workweave_dir: &Path,
     project: &ProjectName,
@@ -3590,10 +3745,10 @@ fn refuse_if_checkouts_host_foreign_worktrees(
         if !checkout.exists() {
             return;
         }
-        let canonical = match vcs
-            .open(checkout)
+        let canonical = match views
+            .store(vcs, checkout)
             .ok()
-            .and_then(|c| c.store().view().ok()?.home().map(CanonicalPath::of))
+            .and_then(|view| view.home().map(CanonicalPath::of))
         {
             Some(p) => p,
             None => return, // not a repo; nothing to host
@@ -3607,7 +3762,7 @@ fn refuse_if_checkouts_host_foreign_worktrees(
         // checkout IS the canonical store. Enumerate every worktree this
         // store knows about and flag any whose path is NOT under our
         // workweave_dir (foreign — would be orphaned by delete).
-        let worktrees = match vcs.store_view(checkout).map(|view| view.checkout_dirs()) {
+        let worktrees = match views.store(vcs, checkout).map(|view| view.checkout_dirs()) {
             Ok(ws) => ws,
             Err(_) => return,
         };
@@ -3635,9 +3790,9 @@ fn refuse_if_checkouts_host_foreign_worktrees(
         }
         let weave_clone = crate::workspace::quoted(&ws_root.join(&label));
         let held_in = crate::workspace::quoted(checkout);
-        let holding = match vcs
-            .open_store(checkout)
-            .and_then(|store| Ok((store.view()?, store)))
+        let holding = match views
+            .store(vcs, checkout)
+            .and_then(|view| Ok((view, views.store_handle(vcs, checkout)?)))
         {
             Ok((view, store)) => view
                 .branches
@@ -3755,7 +3910,7 @@ fn adoptive_parent_for_children(retiree_dir: &Path, primary_root: &Path) -> Path
 /// stderr but does not abort the retire/delete (the alternative — leaving the
 /// retiree in place — is strictly worse, and `rwv doctor --fix` re-points any
 /// child left dangling by a partial failure).
-fn adopt_children_of(retiree_dir: &Path, primary_root: &Path) {
+fn adopt_children_of(views: &crate::views::Views, retiree_dir: &Path, primary_root: &Path) {
     let new_parent = adoptive_parent_for_children(retiree_dir, primary_root);
 
     let retiree_canonical = CanonicalPath::of(retiree_dir);
@@ -3765,7 +3920,7 @@ fn adopt_children_of(retiree_dir: &Path, primary_root: &Path) {
     // against it defensively.
     let new_parent_canonical = CanonicalPath::of(&new_parent);
 
-    for (child, child_dir) in list_workweave_dirs(primary_root) {
+    for (child, child_dir) in list_workweave_dirs(views, primary_root) {
         let child_canonical = CanonicalPath::of(&child_dir);
         // Never re-point the retiree's own marker.
         if child_canonical == retiree_canonical {
@@ -3809,6 +3964,7 @@ fn adopt_children_of(retiree_dir: &Path, primary_root: &Path) {
 /// whose canonical store differs is simply not a baseline here.
 fn baseline_tips_in_store(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     store: &Path,
     baselines: &[PathBuf],
     rel: &Path,
@@ -3816,10 +3972,10 @@ fn baseline_tips_in_store(
     let mut tips = Vec::new();
     for base in baselines {
         let candidate = base.join(rel);
-        if !vcs.open(&candidate).is_ok() || store_behind(vcs, &candidate) != store {
+        if !views.handle(vcs, &candidate).is_ok() || store_behind(vcs, views, &candidate) != store {
             continue;
         }
-        if let Ok(tip) = crate::vcs::head_commit(vcs, &candidate) {
+        if let Ok(tip) = views.head(vcs, &candidate) {
             tips.push(tip);
         }
     }
@@ -3833,6 +3989,7 @@ fn baseline_tips_in_store(
 /// branch to judge it by.
 fn retire_lineage_branch(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     store: &Path,
     ephemeral: &EphemeralRefName,
     label: &str,
@@ -3844,13 +4001,15 @@ fn retire_lineage_branch(
     match DestroyProof::landed(vcs, store, Site::Local, &raw, baseline_tips) {
         Ok(Some(proof)) => {
             let why = proof.describe();
-            if let Err(e) = crate::vcs::destroy(vcs, proof).map(drop) {
+            if let Err(e) = views.store_write(vcs, store, |_, _| {
+                Ok(((), crate::vcs::destroy(vcs, proof)?))
+            }) {
                 eprintln!("{say}warning: {label}: could not delete branch {raw} ({why}): {e:#}");
             }
         }
         Ok(None) => {
             if matches!(
-                vcs.store_view(store).map(|view| view.resolved_tip(&raw)),
+                views.store(vcs, store).map(|view| view.resolved_tip(&raw)),
                 Ok(Some(_))
             ) {
                 eprintln!(
@@ -3903,6 +4062,7 @@ impl WorkweaveCheckout {
     /// landed work ([`merge_baselines`]); only those sharing `store` vouch.
     fn new(
         vcs: &dyn Vcs,
+        views: &crate::views::Views,
         store: PathBuf,
         path: PathBuf,
         workweave: &WorkweaveId,
@@ -3910,7 +4070,7 @@ impl WorkweaveCheckout {
         rel: &Path,
     ) -> Self {
         Self {
-            baseline_tips: baseline_tips_in_store(vcs, &store, baselines, rel),
+            baseline_tips: baseline_tips_in_store(vcs, views, &store, baselines, rel),
             ephemeral: EphemeralRefName::mint(&workweave.flat()),
             store,
             path,
@@ -3919,8 +4079,10 @@ impl WorkweaveCheckout {
 
     /// For a workweave that stays: what lands its work is its parent's
     /// lineage and the primary weave's.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn of_live_workweave(
         vcs: &dyn Vcs,
+        views: &crate::views::Views,
         primary_root: &Path,
         workweave_dir: &Path,
         workweave: &WorkweaveId,
@@ -3929,7 +4091,7 @@ impl WorkweaveCheckout {
         rel: &Path,
     ) -> Self {
         let baselines = merge_baselines(workweave_dir, &CanonicalPath::of(primary_root), None);
-        Self::new(vcs, store, path, workweave, &baselines, rel)
+        Self::new(vcs, views, store, path, workweave, &baselines, rel)
     }
 }
 
@@ -3942,14 +4104,16 @@ impl WorkweaveCheckout {
 /// own failure is what returns.
 pub(crate) fn release_checkout(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     checkout: &WorkweaveCheckout,
     label: &str,
     releaser: Releaser,
     key: Option<&crate::vcs::RecordKey>,
 ) -> Result<(), VcsError> {
-    let removed = remove_checkout(vcs, &checkout.store, &checkout.path, key).map(drop);
+    let removed = remove_checkout(vcs, views, &checkout.store, &checkout.path, key).map(drop);
     retire_lineage_branch(
         vcs,
+        views,
         &checkout.store,
         &checkout.ephemeral,
         label,
@@ -3963,12 +4127,13 @@ pub(crate) fn release_checkout(
 /// and drop its registration.
 fn remove_checkout(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     store: &Path,
     path: &Path,
     key: Option<&crate::vcs::RecordKey>,
 ) -> Result<Option<String>, VcsError> {
     let removed = if path.exists() {
-        remove_linked(vcs, store, path, key).map(|removed| {
+        remove_linked(vcs, views, store, path, key).map(|removed| {
             removed.kept.map(|kept| {
                 eprintln!(
                     "rwv: what {} held that no branch does is kept as backup {} \
@@ -3982,7 +4147,7 @@ fn remove_checkout(
     } else {
         Ok(None)
     };
-    let _ = prune_registrations_under(vcs, store, path);
+    let _ = prune_registrations_under(vcs, views, store, path);
     removed
 }
 
@@ -3993,18 +4158,23 @@ fn remove_checkout(
 /// answer names.
 pub(crate) fn remove_linked(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     store: &Path,
     path: &Path,
     key: Option<&crate::vcs::RecordKey>,
 ) -> Result<crate::vcs::Removed, VcsError> {
     let at = CanonicalPath::of(path);
-    let standing = vcs
-        .store_view(store)?
+    let standing = views
+        .store(vcs, store)?
         .linked_writes
-        .into_iter()
+        .iter()
         .find(|write| CanonicalPath::of(&write.dir) == at)
-        .and_then(|write| write.interrupted);
-    vcs.linked_in(store, |linked| {
+        .and_then(|write| write.interrupted.clone());
+    let seen = match path.exists() {
+        true => Some((views.handle(vcs, path)?, views.checkout(vcs, path)?)),
+        false => None,
+    };
+    let removed = vcs.linked_in(store, |linked| {
         if let Some(stopped) = standing {
             if !same_op(stopped.key.as_ref(), key) {
                 return Err(VcsError::Refused {
@@ -4018,16 +4188,25 @@ pub(crate) fn remove_linked(
             }
             linked.recover(path, crate::vcs::RecoverHow::Resolve)?;
         }
-        if !path.exists() {
+        let Some((checkout, seen)) = seen else {
             return Ok(crate::vcs::Removed {
                 kept: None,
                 effect: crate::vcs::Effect::none(),
             });
-        }
-        let checkout = vcs.open(path)?;
-        let seen = checkout.view()?;
+        };
         linked.remove_checkout(checkout, &seen, key)
-    })
+    });
+    views.moved_unseen(path);
+    match removed {
+        Ok(removed) => {
+            views.applied(vcs, store, &removed.effect)?;
+            Ok(removed)
+        }
+        Err(e) => {
+            views.moved_unseen(store);
+            Err(e)
+        }
+    }
 }
 
 /// Finish, before the operation stopped at `ctx`'s workspace goes on or
@@ -4040,6 +4219,7 @@ pub(crate) fn remove_linked(
 /// manifest does not list until the abort restores it are returned, for
 /// [`remake_removed`] once it has.
 pub(crate) fn finish_own_linked_writes(
+    views: &crate::views::Views,
     ctx: &crate::workspace::WorkspaceContext,
     verb: &str,
     ending: OpEnding,
@@ -4087,27 +4267,28 @@ pub(crate) fn finish_own_linked_writes(
     };
     for (vcs_type, store) in stores {
         let vcs = crate::vcs::vcs_for(vcs_type);
-        let Ok(view) = vcs.store_view(&store) else {
+        let Ok(view) = views.store(vcs.as_ref(), &store) else {
             continue;
         };
-        for write in view.linked_writes {
+        for write in view.linked_writes.clone() {
             let Some(stopped) = write.interrupted else {
                 continue;
             };
             if !same_op(stopped.key.as_ref(), Some(&own)) {
                 continue;
             }
-            let finished = vcs
-                .linked_in(&store, |linked| {
-                    linked.recover(&write.dir, crate::vcs::RecoverHow::Resolve)
-                })
-                .with_context(|| {
-                    format!(
-                        "the interrupted write of the checkout {} this operation began cannot \
+            let finished = vcs.linked_in(&store, |linked| {
+                linked.recover(&write.dir, crate::vcs::RecoverHow::Resolve)
+            });
+            views.moved_unseen(&store);
+            views.moved_unseen(&write.dir);
+            let finished = finished.with_context(|| {
+                format!(
+                    "the interrupted write of the checkout {} this operation began cannot \
                          be finished; `rwv doctor` reports it",
-                        write.dir.display()
-                    )
-                })?;
+                    write.dir.display()
+                )
+            })?;
             if let crate::vcs::LinkedRecovered::Finished { kept } = &finished {
                 eprintln!(
                     "rwv {verb}: finished the interrupted write of the checkout {} this \
@@ -4145,7 +4326,7 @@ pub(crate) fn finish_own_linked_writes(
         .unwrap_or_default();
     let mut pending = Vec::new();
     for dir in &removed {
-        if !dir.exists() && remake_project_checkout(ctx, dir)? {
+        if !dir.exists() && remake_project_checkout(views, ctx, dir)? {
             eprintln!(
                 "rwv {verb}: made again the checkout {} this operation had removed",
                 dir.display()
@@ -4156,7 +4337,7 @@ pub(crate) fn finish_own_linked_writes(
         if dir.exists() {
             continue;
         }
-        match crate::check::remake_member(ctx, &dir, true)? {
+        match crate::check::remake_member(views, ctx, &dir, true)? {
             true => eprintln!(
                 "rwv {verb}: made again the checkout {} this operation had removed",
                 dir.display()
@@ -4170,6 +4351,7 @@ pub(crate) fn finish_own_linked_writes(
 /// Make again the project checkout of the workweave `ctx` stands in, where
 /// `dir` is it, on the workweave's branch where it stands; whether it was.
 fn remake_project_checkout(
+    views: &crate::views::Views,
     ctx: &crate::workspace::WorkspaceContext,
     dir: &Path,
 ) -> anyhow::Result<bool> {
@@ -4193,15 +4375,16 @@ fn remake_project_checkout(
         }
         .flat(),
     );
-    let Some(tip) = vcs
-        .store_view(&store)
+    let Some(tip) = views
+        .store(vcs.as_ref(), &store)
         .map(|view| view.resolved_tip(&branch.to_raw()))?
     else {
         return Ok(false);
     };
-    let _ = prune_registrations_under(vcs.as_ref(), &store, dir);
+    let _ = prune_registrations_under(vcs.as_ref(), views, &store, dir);
     birth_ephemeral_worktree(
         vcs.as_ref(),
+        views,
         &store,
         dir,
         &branch,
@@ -4217,11 +4400,12 @@ fn remake_project_checkout(
 /// Make again each checkout in `dirs` an aborted operation had removed, once
 /// the abort has restored the manifest that lists it.
 pub(crate) fn remake_removed(
+    views: &crate::views::Views,
     ctx: &crate::workspace::WorkspaceContext,
     dirs: &[PathBuf],
 ) -> anyhow::Result<()> {
     for dir in dirs {
-        if !dir.exists() && crate::check::remake_member(ctx, dir, false)? {
+        if !dir.exists() && crate::check::remake_member(views, ctx, dir, false)? {
             eprintln!(
                 "rwv abort: made again the checkout {} the operation had removed",
                 dir.display()
@@ -4244,15 +4428,16 @@ pub(crate) enum OpEnding {
 /// put back.
 pub(crate) fn require_saved(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     key: Option<&crate::vcs::RecordKey>,
 ) -> anyhow::Result<()> {
     let Some(crate::vcs::RecordKey::Op { op, .. }) = key else {
         return Ok(());
     };
-    let on = vcs.open(dir)?.view()?.on;
-    let saved = match vcs
-        .store_view(dir)?
+    let on = views.checkout(vcs, dir)?.on.clone();
+    let saved = match views
+        .store(vcs, dir)?
         .saved_checkout(&crate::op_state::SavepointKey::Op(op.clone()))
     {
         Some((Some(branch), _)) => on.branch() == Some(branch),
@@ -4311,14 +4496,22 @@ fn removal_step(
 
 /// Finish, then remove, each create or remove of a checkout of `store` at or
 /// inside `dir` that stopped with its marker standing and no live holder.
-fn remove_interrupted_under(vcs: &dyn Vcs, store: &Path, dir: &Path) -> Result<(), VcsError> {
+fn remove_interrupted_under(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    store: &Path,
+    dir: &Path,
+) -> Result<(), VcsError> {
     let dir = CanonicalPath::of(dir);
-    for write in vcs.store_view(store)?.linked_writes {
+    for write in views.store(vcs, store)?.linked_writes.clone() {
         if write.interrupted.is_some() && dir.contains(&CanonicalPath::of(&write.dir)) {
-            vcs.linked_in(store, |linked| {
+            let recovered = vcs.linked_in(store, |linked| {
                 linked.recover(&write.dir, crate::vcs::RecoverHow::Resolve)
-            })?;
-            remove_linked(vcs, store, &write.dir, None)?;
+            });
+            views.moved_unseen(store);
+            views.moved_unseen(&write.dir);
+            recovered?;
+            remove_linked(vcs, views, store, &write.dir, None)?;
         }
     }
     Ok(())
@@ -4327,12 +4520,15 @@ fn remove_interrupted_under(vcs: &dyn Vcs, store: &Path, dir: &Path) -> Result<(
 /// [`crate::vcs::RegistrationRepair::DropGone`] of `checkout` in `store`.
 fn drop_gone(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     store: &Path,
     checkout: &Path,
 ) -> Result<crate::vcs::Repaired, VcsError> {
-    vcs.linked_in(store, |linked| {
+    let dropped = vcs.linked_in(store, |linked| {
         linked.repair_registrations(crate::vcs::RegistrationRepair::DropGone { checkout })
-    })
+    });
+    views.moved_unseen(store);
+    dropped
 }
 
 /// Drop each of `repo`'s registrations of a worktree at or inside `dir`
@@ -4340,13 +4536,14 @@ fn drop_gone(
 /// which may only have moved, so it stays.
 pub(crate) fn prune_registrations_under(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     repo: &Path,
     dir: &Path,
 ) -> Result<(), VcsError> {
     let dir = CanonicalPath::of(dir);
-    for registered in vcs.store_view(repo).map(|view| view.gone_checkouts())? {
+    for registered in views.store(vcs, repo).map(|view| view.gone_checkouts())? {
         if dir.contains(&CanonicalPath::of(&registered)) {
-            drop_gone(vcs, repo, &registered)?;
+            drop_gone(vcs, views, repo, &registered)?;
         }
     }
     Ok(())
@@ -4455,8 +4652,9 @@ pub fn delete_workweave(
     discard_unpublished: Option<DiscardUnpublishedConsent>,
     remote_deletes: &crate::deletion::RemoteDeletes,
 ) -> anyhow::Result<WorkweaveDeletion> {
-    let workweave_dir = ensure_registered_workweave(ws_root, project, name)?;
-    let claimants = crate::check::workweave_claimants(ws_root, project, name);
+    let views = &crate::views::Views::new();
+    let workweave_dir = ensure_registered_workweave(views, ws_root, project, name)?;
+    let claimants = crate::check::workweave_claimants(views, ws_root, project, name);
     if claimants.len() > 1 {
         crate::refuse!(
             RefusalKind::RegistryPathDisagreement,
@@ -4469,7 +4667,7 @@ pub fn delete_workweave(
                 .map(|dir| dir.display().to_string())
                 .collect::<Vec<_>>()
                 .join(", "),
-            settle = crate::check::settle_duplicate_name(ws_root, project, name, &claimants)
+            settle = crate::check::settle_duplicate_name(views, ws_root, project, name, &claimants)
                 .join("\n  "),
         );
     }
@@ -4490,6 +4688,7 @@ pub fn delete_workweave(
         }
     }
     delete_workweave_inner_at(
+        views,
         ws_root,
         project,
         name,
@@ -4508,6 +4707,7 @@ pub fn delete_workweave(
 /// checkout that is its own store is removed with its refs, so a backup
 /// written there would keep nothing.
 fn keep_work_before_discarding(
+    views: &crate::views::Views,
     ws_root: &Path,
     workweave_dir: &Path,
     project: &ProjectName,
@@ -4543,17 +4743,18 @@ fn keep_work_before_discarding(
         }
     }
     for (label, worktree, fallback, vcs) in checkouts {
-        if resolved_worktree_parent(vcs.as_ref(), &worktree, &fallback)
+        if resolved_worktree_parent(vcs.as_ref(), views, &worktree, &fallback)
             == CanonicalPath::of(&worktree)
         {
             continue;
         }
-        let view = vcs.open(&worktree)?.view()?;
+        let view = views.checkout(vcs.as_ref(), &worktree)?;
         let edits = discard_uncommitted && !view.edits.is_empty();
         let detached = discard_unlanded
             && match &view.on {
                 crate::vcs::On::Detached { at } => !crate::vcs::reached_by_no_branch(
-                    &vcs.open_store(&worktree)?,
+                    &views.store_handle(vcs.as_ref(), &worktree)?,
+                    &*views.store(vcs.as_ref(), &worktree)?,
                     at,
                     crate::vcs::RemoteTracking::Counted,
                 )?
@@ -4607,23 +4808,21 @@ fn discarded_as_kept(plans: &[DiscardPlan], kept: &[(PathBuf, String)]) -> Disca
 /// branch or remote-tracking branch reaches, judged on the `alignment` axis.
 fn judge_detached_commits(
     project_vcs: &dyn Vcs,
+    views: &crate::views::Views,
     workweave_dir: &Path,
     project: &ProjectName,
     manifest: &Manifest,
 ) -> anyhow::Result<crate::diagnosis::Report> {
     let mut report = crate::diagnosis::Report::default();
     let mut judge = |vcs: &dyn Vcs, label: String, worktree: PathBuf| -> anyhow::Result<()> {
-        if !worktree.exists() || !vcs.open(&worktree).is_ok() {
+        if !worktree.exists() || !views.handle(vcs, &worktree).is_ok() {
             return Ok(());
         }
-        let crate::vcs::On::Detached { at } = crate::vcs::read_view(vcs, &worktree)?.on else {
+        let crate::vcs::On::Detached { at } = views.checkout(vcs, &worktree)?.on.clone() else {
             return Ok(());
         };
-        let stray = crate::vcs::reached_by_no_branch(
-            &vcs.open_store(&worktree)?,
-            &at,
-            crate::vcs::RemoteTracking::Counted,
-        )?;
+        let stray =
+            views.reached_by_no_branch(vcs, &worktree, &at, crate::vcs::RemoteTracking::Counted)?;
         if stray.is_empty() {
             return Ok(());
         }
@@ -4660,6 +4859,7 @@ fn judge_detached_commits(
 /// checkout no longer stands, the branch its registration has checked out,
 /// when its record is a feature's. A detached or declared workspace has none.
 fn feature_of(
+    views: &crate::views::Views,
     ws_root: &Path,
     project: &ProjectName,
     workweave_dir: &Path,
@@ -4676,13 +4876,13 @@ fn feature_of(
             None => return Ok(None),
         }
     } else {
-        if !vcs.open(&checkout).is_ok() {
+        if !views.handle(vcs.as_ref(), &checkout).is_ok() {
             return Ok(None);
         }
         let crate::alignment::WorkspaceState {
             aligned: Some(crate::alignment::Aligned::Branch(aligned)),
             ..
-        } = crate::alignment::read_state(vcs.as_ref(), &checkout)?.state
+        } = crate::alignment::read_state(vcs.as_ref(), views, &checkout)?.state
         else {
             return Ok(None);
         };
@@ -4692,7 +4892,7 @@ fn feature_of(
         Ok(branch) => branch,
         Err(_) => return Ok(None),
     };
-    let store = crate::records::Store::open(vcs.as_ref(), &primary_project)?;
+    let store = crate::records::Store::open(vcs.as_ref(), views, &primary_project)?;
     let view = store.view()?;
     match view.lookup(&branch) {
         crate::records::Lookup::Value(crate::records::Record::Feature { target, .. }) => {
@@ -4701,6 +4901,7 @@ fn feature_of(
         crate::records::Lookup::Value(crate::records::Record::Declared) => Ok(None),
         lookup => Err(crate::branch::judge_lookup(
             vcs.as_ref(),
+            views,
             &store,
             project,
             &primary_project,
@@ -4787,6 +4988,7 @@ pub fn report_deletion(
 /// work and a detached HEAD holding unlanded commits refuse, and a branch
 /// that has not landed survives the rule.
 pub(crate) fn delete_workweave_for_retire(
+    views: &crate::views::Views,
     ws_root: &Path,
     project: &ProjectName,
     name: &WorkweaveName,
@@ -4794,8 +4996,14 @@ pub(crate) fn delete_workweave_for_retire(
     landed_into: crate::records::BranchName,
     discard_unpublished: Option<DiscardUnpublishedConsent>,
 ) -> anyhow::Result<WorkweaveDeletion> {
-    crate::workspace::require_agreement(&CanonicalPath::of(ws_root), project, workweave_dir)?;
+    crate::workspace::require_agreement(
+        views,
+        &CanonicalPath::of(ws_root),
+        project,
+        workweave_dir,
+    )?;
     delete_workweave_inner_at(
+        views,
         ws_root,
         project,
         name,
@@ -4813,6 +5021,7 @@ pub(crate) fn delete_workweave_for_retire(
 /// judges the stores it removes. A checkout no longer standing is judged by
 /// the stores its record keeps, which go with the record.
 fn judge_nested_stores(
+    views: &crate::views::Views,
     ws_root: &Path,
     workweave_dir: &Path,
     project: &ProjectName,
@@ -4844,9 +5053,10 @@ fn judge_nested_stores(
     );
     for (label, checkout, canonical, vcs) in checkouts {
         if checkout.symlink_metadata().is_err() {
-            if vcs.open(&canonical).is_ok() {
+            if views.handle(vcs.as_ref(), &canonical).is_ok() {
                 crate::sync::judge_stores_kept_for_gone(
                     vcs.as_ref(),
+                    views,
                     &canonical,
                     &checkout,
                     &label,
@@ -4857,11 +5067,12 @@ fn judge_nested_stores(
             }
             continue;
         }
-        if !vcs.open(&checkout).is_ok() {
+        if !views.handle(vcs.as_ref(), &checkout).is_ok() {
             continue;
         }
         crate::sync::judge_removed_stores(
             vcs.as_ref(),
+            views,
             &checkout,
             crate::sync::StoresRemoved::Nested,
             &label,
@@ -4998,6 +5209,7 @@ fn holds_only_surfaced(root: &Path, name: &str) -> bool {
 /// mid-crash resume that finds a pre-crash entry keeps the index in sync.
 #[allow(clippy::too_many_arguments)]
 fn delete_workweave_inner_at(
+    views: &crate::views::Views,
     ws_root: &Path,
     project: &ProjectName,
     name: &WorkweaveName,
@@ -5023,6 +5235,7 @@ fn delete_workweave_inner_at(
     if workweave_dir.exists() {
         refuse_if_checkouts_host_foreign_worktrees(
             project_vcs.as_ref(),
+            views,
             ws_root,
             &workweave_dir,
             project,
@@ -5039,15 +5252,20 @@ fn delete_workweave_inner_at(
     // Every refusal is judged before anything changes.
     let mut refusals = crate::diagnosis::Report::default();
     if discard_uncommitted.is_some() && workweave_dir.exists() {
-        for line in
-            judge_mid_operation_checkouts(project_vcs.as_ref(), &workweave_dir, project, &manifest)?
-        {
+        for line in judge_mid_operation_checkouts(
+            project_vcs.as_ref(),
+            views,
+            &workweave_dir,
+            project,
+            &manifest,
+        )? {
             refusals.add(line);
         }
     }
     if discard_uncommitted.is_none() && workweave_dir.exists() {
         for line in judge_dirty_checkouts(
             project_vcs.as_ref(),
+            views,
             &workweave_dir,
             project,
             &manifest,
@@ -5059,8 +5277,13 @@ fn delete_workweave_inner_at(
         }
     }
     if discard_unlanded.is_none() && workweave_dir.exists() {
-        let detached =
-            judge_detached_commits(project_vcs.as_ref(), &workweave_dir, project, &manifest)?;
+        let detached = judge_detached_commits(
+            project_vcs.as_ref(),
+            views,
+            &workweave_dir,
+            project,
+            &manifest,
+        )?;
         if !detached.is_empty() {
             for line in detached.lines() {
                 refusals.add(line.clone());
@@ -5072,6 +5295,7 @@ fn delete_workweave_inner_at(
     }
     refusals.into_result()?;
     judge_nested_stores(
+        views,
         ws_root,
         &workweave_dir,
         project,
@@ -5083,23 +5307,26 @@ fn delete_workweave_inner_at(
         discard_unpublished,
     )?;
 
-    let rule = match feature_of(ws_root, project, &workweave_dir)? {
-        Some((branch, recorded)) => Some(crate::deletion::Rule::open(crate::deletion::Request {
-            primary: ws_root,
-            project,
-            branch,
-            target: match &deleter {
-                Deleter::Operator => recorded,
-                Deleter::RetiringOp { landed_into } => landed_into.clone(),
+    let rule = match feature_of(views, ws_root, project, &workweave_dir)? {
+        Some((branch, recorded)) => Some(crate::deletion::Rule::open(
+            views,
+            crate::deletion::Request {
+                primary: ws_root,
+                project,
+                branch,
+                target: match &deleter {
+                    Deleter::Operator => recorded,
+                    Deleter::RetiringOp { landed_into } => landed_into.clone(),
+                },
+                discard_unlanded,
+                remote_deletes,
+                leaving: Some(&workweave_dir),
+                verb: match &deleter {
+                    Deleter::Operator => "workweave delete",
+                    Deleter::RetiringOp { .. } => "land",
+                },
             },
-            discard_unlanded,
-            remote_deletes,
-            leaving: Some(&workweave_dir),
-            verb: match &deleter {
-                Deleter::Operator => "workweave delete",
-                Deleter::RetiringOp { .. } => "land",
-            },
-        })?),
+        )?),
         None => None,
     };
 
@@ -5139,6 +5366,7 @@ fn delete_workweave_inner_at(
     // removed, and a backup that cannot be written stops the delete here.
     let discards = if workweave_dir.exists() {
         keep_work_before_discarding(
+            views,
             ws_root,
             &workweave_dir,
             project,
@@ -5156,7 +5384,9 @@ fn delete_workweave_inner_at(
     // presented the project; that ends here.
     if workweave_dir.exists() {
         let project_checkout = workweave_dir.join(project_rel_dir(project));
-        for issue in crate::activate::strip_project_regions(&project_checkout, &manifest) {
+        let stripped = crate::activate::strip_project_regions(&project_checkout, &manifest);
+        views.moved_unseen(&project_checkout);
+        for issue in stripped {
             eprintln!(
                 "rwv workweave delete: warning: {}: {}",
                 issue.source, issue.message
@@ -5170,7 +5400,7 @@ fn delete_workweave_inner_at(
     // does not later die on a dangling parent. Runs while the retiree's marker
     // still exists (it names the grandparent). Shared by delete and retire.
     if workweave_dir.exists() {
-        adopt_children_of(&workweave_dir, ws_root);
+        adopt_children_of(views, &workweave_dir, ws_root);
     }
 
     // Remove worktrees for each repo, collecting errors.
@@ -5188,7 +5418,8 @@ fn delete_workweave_inner_at(
         // know about this checkout — running `worktree remove` there leaves
         // a stale registration. See docs/explanation/joints/clone-topology.md.
         let fallback_repo_abs = ws_root.join(repo_path.as_path());
-        let repo_store = resolved_worktree_parent(vcs.as_ref(), &worktree_path, &fallback_repo_abs);
+        let repo_store =
+            resolved_worktree_parent(vcs.as_ref(), views, &worktree_path, &fallback_repo_abs);
 
         // A checkout that is its own canonical store has no parent to
         // unregister from, and nothing else can know about its refs once the
@@ -5207,10 +5438,11 @@ fn delete_workweave_inner_at(
             &worktree_path,
         )?;
         if worktree_path.exists() {
-            require_saved(vcs.as_ref(), &worktree_path, step.as_ref())?;
+            require_saved(vcs.as_ref(), views, &worktree_path, step.as_ref())?;
         }
         match remove_checkout(
             vcs.as_ref(),
+            views,
             repo_store.as_path(),
             &worktree_path,
             step.as_ref(),
@@ -5242,6 +5474,7 @@ fn delete_workweave_inner_at(
     // is still there to be asked.
     let project_store = resolved_worktree_parent(
         project_vcs.as_ref(),
+        views,
         &project_worktree,
         &project_dir_fallback,
     )
@@ -5255,10 +5488,16 @@ fn delete_workweave_inner_at(
             &project_worktree,
         )?;
         if project_worktree.exists() {
-            require_saved(project_vcs.as_ref(), &project_worktree, step.as_ref())?;
+            require_saved(
+                project_vcs.as_ref(),
+                views,
+                &project_worktree,
+                step.as_ref(),
+            )?;
         }
         match remove_checkout(
             project_vcs.as_ref(),
+            views,
             &project_store,
             &project_worktree,
             step.as_ref(),
@@ -5330,8 +5569,9 @@ fn delete_workweave_inner_at(
             name.as_str()
         );
     }
+    views.waited();
 
-    let rule = rule.map(crate::deletion::Rule::apply).transpose()?;
+    let rule = rule.map(|rule| rule.apply(views)).transpose()?;
     Ok(WorkweaveDeletion {
         discarded: discarded_as_kept(&discards, &kept),
         rule,
@@ -5354,11 +5594,12 @@ pub fn list_workweaves(
     ws_root: &Path,
     project: &ProjectName,
 ) -> anyhow::Result<Vec<ListedWorkweave>> {
+    let views = &crate::views::Views::new();
     Ok(list_workweave_dirs_for_project(ws_root, project)?
         .into_iter()
         .map(|(name, path)| ListedWorkweave {
             name: name.to_string(),
-            branch: project_branch_of(&path, project),
+            branch: project_branch_of(views, &path, project),
             path: crate::path_spelling::WirePath::of(&path),
         })
         .collect())
@@ -5366,9 +5607,13 @@ pub fn list_workweaves(
 
 /// The branch the project repo of the workspace at `workspace` is on, absent
 /// when it is detached or cannot be read.
-fn project_branch_of(workspace: &Path, project: &ProjectName) -> Option<String> {
+fn project_branch_of(
+    views: &crate::views::Views,
+    workspace: &Path,
+    project: &ProjectName,
+) -> Option<String> {
     let vcs = project_vcs();
-    match crate::vcs::head_attachment(&*vcs, &project_dir(workspace, project)) {
+    match views.attachment(&*vcs, &project_dir(workspace, project)) {
         Ok(crate::vcs::HeadAttachment::Attached(attached)) => Some(attached.to_string()),
         Ok(crate::vcs::HeadAttachment::Unborn(unborn)) => Some(unborn.name().as_str().to_owned()),
         Ok(crate::vcs::HeadAttachment::Detached(_)) | Err(_) => None,
@@ -5406,7 +5651,7 @@ impl WorkweaveCreateJsonOutput {
             },
             name: name.to_string(),
             path: crate::path_spelling::WirePath::of(path),
-            branch: project_branch_of(path, project),
+            branch: project_branch_of(&crate::views::Views::new(), path, project),
             placements: created.placements,
         }
     }
@@ -5475,7 +5720,10 @@ fn list_workweave_dirs_for_project(
 /// names is reported by doctor's `unregistered-workweave` finding, which
 /// scans the containers. A project whose index cannot be read contributes
 /// only its registered checkouts: [`unreadable_indexes`] names it.
-pub fn list_workweave_dirs(ws_root: &Path) -> Vec<(WorkweaveId, PathBuf)> {
+pub fn list_workweave_dirs(
+    views: &crate::views::Views,
+    ws_root: &Path,
+) -> Vec<(WorkweaveId, PathBuf)> {
     let primary = CanonicalPath::of(ws_root);
     let mut seen = std::collections::HashSet::new();
     let mut result: Vec<(WorkweaveId, PathBuf)> = Vec::new();
@@ -5491,7 +5739,7 @@ pub fn list_workweave_dirs(ws_root: &Path) -> Vec<(WorkweaveId, PathBuf)> {
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
-        let registered = linked_workspace_roots(ws_root, &project)
+        let registered = linked_workspace_roots(views, ws_root, &project)
             .into_iter()
             .map(|dir| (None, dir));
         for (name, dir) in recorded.into_iter().chain(registered) {
@@ -5518,11 +5766,15 @@ pub fn list_workweave_dirs(ws_root: &Path) -> Vec<(WorkweaveId, PathBuf)> {
 
 /// The workspace roots, other than `ws_root`, that a checkout of the
 /// project clone of `project` is registered in, standing or not.
-pub fn linked_workspace_roots(ws_root: &Path, project: &ProjectName) -> Vec<PathBuf> {
+pub fn linked_workspace_roots(
+    views: &crate::views::Views,
+    ws_root: &Path,
+    project: &ProjectName,
+) -> Vec<PathBuf> {
     let primary = CanonicalPath::of(ws_root);
     let depth = project_rel_dir(project).components().count();
-    project_vcs()
-        .store_view(&project_dir(ws_root, project))
+    views
+        .store(project_vcs().as_ref(), &project_dir(ws_root, project))
         .map(|view| view.checkout_dirs())
         .unwrap_or_default()
         .iter()
@@ -5823,8 +6075,8 @@ mod tests {
     }
 
     /// A guard with nothing but the ref attempt under test recorded.
-    fn guard_for(primary: &Path) -> CreateRollbackGuard {
-        let mut g = CreateRollbackGuard::new(git_vcs(), primary.join("never-created"));
+    fn guard_for<'v>(primary: &Path, views: &'v crate::views::Views) -> CreateRollbackGuard<'v> {
+        let mut g = CreateRollbackGuard::new(git_vcs(), views, primary.join("never-created"));
         g.defuse(); // Drop must not re-run what the test drives explicitly.
         g
     }
@@ -5844,6 +6096,7 @@ mod tests {
         let (_tmp, primary, project, _store) = weave();
         let err = materialize_member(
             git_vcs().as_ref(),
+            &crate::views::Views::new(),
             &primary,
             &primary.join("ww"),
             &project,
@@ -5872,12 +6125,15 @@ mod tests {
     fn rollback_destroys_a_ref_this_create_authored() {
         let (_tmp, primary, project, store) = weave();
         let name = minted(&project);
-        let at = crate::vcs::head_commit(&*git_vcs(), &store).unwrap();
+        let at = crate::views::Views::new()
+            .head(&*git_vcs(), &store)
+            .unwrap();
         let found = FoundBranch::minted(store.clone(), &name, at);
 
         let dest = primary.join("wt");
         let origin = crate::vcs::create_on(
             git_vcs().as_ref(),
+            &crate::views::Views::new(),
             &found,
             &dest,
             crate::vcs::CheckoutFiles::Written,
@@ -5889,15 +6145,23 @@ mod tests {
             RefOrigin::Authored,
             "a fresh name must be AUTHORED, not adopted"
         );
-        remove_linked(git_vcs().as_ref(), &store, &dest, None).unwrap();
+        remove_linked(
+            git_vcs().as_ref(),
+            &crate::views::Views::new(),
+            &store,
+            &dest,
+            None,
+        )
+        .unwrap();
 
-        let mut g = guard_for(&primary);
+        let views = &crate::views::Views::new();
+        let mut g = guard_for(&primary, views);
         g.record_ref_attempt(found, RefBirth::from(origin));
         assert!(g.undo_ref_births().is_empty(), "the destroy should succeed");
 
         assert!(
-            git_vcs()
-                .store_view(&store)
+            crate::views::Views::new()
+                .store(&*git_vcs(), &store)
                 .map(|view| view.resolved_tip(&name.to_raw()))
                 .unwrap()
                 .is_none(),
@@ -5921,11 +6185,14 @@ mod tests {
         let found = FoundBranch::minted(
             store.clone(),
             &name,
-            crate::vcs::head_commit(&*git_vcs(), &store).unwrap(),
+            crate::views::Views::new()
+                .head(&*git_vcs(), &store)
+                .unwrap(),
         );
         let dest = primary.join("wt");
         let origin = crate::vcs::create_on(
             git_vcs().as_ref(),
+            &crate::views::Views::new(),
             &found,
             &dest,
             crate::vcs::CheckoutFiles::Written,
@@ -5937,9 +6204,17 @@ mod tests {
             RefOrigin::Adopted,
             "fixture: a name already in the store must be ADOPTED, not authored"
         );
-        remove_linked(git_vcs().as_ref(), &store, &dest, None).unwrap();
+        remove_linked(
+            git_vcs().as_ref(),
+            &crate::views::Views::new(),
+            &store,
+            &dest,
+            None,
+        )
+        .unwrap();
 
-        let mut g = guard_for(&primary);
+        let views = &crate::views::Views::new();
+        let mut g = guard_for(&primary, views);
         g.record_ref_attempt(found, RefBirth::from(origin));
         assert!(g.undo_ref_births().is_empty());
 
@@ -5954,12 +6229,15 @@ mod tests {
     fn rollback_reports_a_ref_that_moved_instead_of_destroying_it() {
         let (_tmp, primary, project, store) = weave();
         let name = minted(&project);
-        let at = crate::vcs::head_commit(&*git_vcs(), &store).unwrap();
+        let at = crate::views::Views::new()
+            .head(&*git_vcs(), &store)
+            .unwrap();
         let found = FoundBranch::minted(store.clone(), &name, at);
 
         let dest = primary.join("wt");
         let origin = crate::vcs::create_on(
             git_vcs().as_ref(),
+            &crate::views::Views::new(),
             &found,
             &dest,
             crate::vcs::CheckoutFiles::Written,
@@ -5974,9 +6252,17 @@ mod tests {
         git(&dest, &["add", "."]);
         git(&dest, &["commit", "-m", "later"]);
         let moved_tip = git(&store, &["rev-parse", &name.to_string()]);
-        remove_linked(git_vcs().as_ref(), &store, &dest, None).unwrap();
+        remove_linked(
+            git_vcs().as_ref(),
+            &crate::views::Views::new(),
+            &store,
+            &dest,
+            None,
+        )
+        .unwrap();
 
-        let mut g = guard_for(&primary);
+        let views = &crate::views::Views::new();
+        let mut g = guard_for(&primary, views);
         g.record_ref_attempt(found, RefBirth::from(origin));
         let failures = g.undo_ref_births();
 
@@ -6200,6 +6486,7 @@ mod tests {
 
         let outcome = birth_ephemeral_worktree(
             &fake,
+            &crate::views::Views::new(),
             &store,
             &primary.join("wt"),
             &ephemeral,
@@ -6232,6 +6519,7 @@ mod tests {
 
         let err = match birth_ephemeral_worktree(
             &fake,
+            &crate::views::Views::new(),
             &store,
             &primary.join("wt"),
             &ephemeral,
@@ -6267,6 +6555,7 @@ mod tests {
 
         let outcome = birth_ephemeral_worktree(
             &fake,
+            &crate::views::Views::new(),
             &store,
             &primary.join("wt"),
             &ephemeral,
@@ -6295,6 +6584,7 @@ mod tests {
 
         let outcome = birth_ephemeral_worktree(
             &fake,
+            &crate::views::Views::new(),
             &store,
             &primary.join("wt"),
             &ephemeral,
@@ -6311,7 +6601,8 @@ mod tests {
             "restoring never deletes the branch"
         );
         assert_eq!(
-            fake.store_view(&store)
+            crate::views::Views::new()
+                .store(&fake, &store)
                 .map(|view| view.resolved_tip(&raw))
                 .unwrap(),
             Some(fake_rev('c'))
@@ -6331,6 +6622,7 @@ mod tests {
 
         let outcome = birth_ephemeral_worktree(
             &fake,
+            &crate::views::Views::new(),
             &store,
             &primary.join("wt"),
             &ephemeral,
@@ -6366,6 +6658,7 @@ mod tests {
 
         retire_lineage_branch(
             &fake,
+            &crate::views::Views::new(),
             &store,
             &ephemeral,
             "github/org/repo",
@@ -6391,6 +6684,7 @@ mod tests {
 
         retire_lineage_branch(
             &fake,
+            &crate::views::Views::new(),
             &store,
             &ephemeral,
             "github/org/repo",
@@ -6417,6 +6711,7 @@ mod tests {
 
         retire_lineage_branch(
             &fake,
+            &crate::views::Views::new(),
             &store,
             &ephemeral,
             "github/org/repo",
@@ -6439,6 +6734,7 @@ mod tests {
 
         retire_lineage_branch(
             &fake,
+            &crate::views::Views::new(),
             &store,
             &ephemeral,
             "github/org/repo",

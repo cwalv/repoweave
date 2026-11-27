@@ -20,7 +20,6 @@ use crate::op_state::{MemberPick, OpVerb, PickRecord, SavepointKey, TakeInRecord
 use crate::parallel::OutputMode;
 use crate::records::Record;
 use crate::refusal::RefusalKind;
-use crate::vcs::ReadStore;
 use crate::vcs::{
     project_vcs, vcs_for, Annotation, CommitId, CommitInfo, HeadAttachment, Range,
     ResolvedRevisionId, Spelled, Vcs, VcsError,
@@ -136,7 +135,8 @@ pub fn run_cherry_pick(ctx: &WorkspaceContext, run: Run, output: OutputMode) -> 
         schema: CHERRY_PICK_JSON_SCHEMA_URL.to_owned(),
         ..CherryPickJsonOutput::default()
     };
-    let result = pick(ctx, run, output, &mut reported);
+    let views = &crate::views::Views::new();
+    let result = pick(ctx, views, run, output, &mut reported);
     if output.is_json() {
         reported.complete = result.is_ok();
         reported.refused = result
@@ -151,6 +151,11 @@ pub fn run_cherry_pick(ctx: &WorkspaceContext, run: Run, output: OutputMode) -> 
         );
     }
     result
+}
+
+fn moved<T, E>(views: &crate::views::Views, dir: &Path, written: Result<T, E>) -> Result<T, E> {
+    views.moved_unseen(dir);
+    written
 }
 
 fn say(output: OutputMode, line: &str) {
@@ -168,11 +173,12 @@ fn rev(commit: &CommitId) -> ResolvedRevisionId {
 /// nothing.
 fn manifest_at(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     label: &str,
     dir: &Path,
     commit: &CommitId,
 ) -> anyhow::Result<Option<Manifest>> {
-    let Some(text) = crate::vcs::text_at(vcs, dir, commit, Manifest::FILE_NAME) else {
+    let Some(text) = text_at(vcs, views, dir, commit, Manifest::FILE_NAME) else {
         return Ok(None);
     };
     Manifest::from_other_commit(&text)
@@ -206,14 +212,15 @@ pub(crate) fn unparseable_commit(
 /// refuses the verb.
 pub(crate) fn branch_tip_manifest(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     label: impl std::fmt::Display,
     dir: &Path,
     tip: &ResolvedRevisionId,
     branch: impl std::fmt::Display,
     verb: &'static str,
 ) -> anyhow::Result<Option<Manifest>> {
-    let Some(text) = vcs
-        .open_store(dir)?
+    let Some(text) = views
+        .store_handle(vcs, dir)?
         .history()
         .text(tip.id(), Manifest::FILE_NAME)?
     else {
@@ -256,8 +263,28 @@ pub(crate) fn refuse_unparseable_at(
     }
 }
 
-fn lock_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Option<LockFile> {
-    LockFile::from_json_str(&crate::vcs::text_at(vcs, dir, commit, LockFile::FILE_NAME)?).ok()
+fn text_at(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+    commit: &CommitId,
+    path: &str,
+) -> Option<String> {
+    views
+        .store_handle(vcs, dir)
+        .ok()?
+        .history()
+        .text(commit, path)
+        .ok()?
+}
+
+fn lock_at(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+    commit: &CommitId,
+) -> Option<LockFile> {
+    LockFile::from_json_str(&text_at(vcs, views, dir, commit, LockFile::FILE_NAME)?).ok()
 }
 
 fn pins_of(lock: Option<&LockFile>) -> BTreeMap<RepoPath, CommitId> {
@@ -267,10 +294,15 @@ fn pins_of(lock: Option<&LockFile>) -> BTreeMap<RepoPath, CommitId> {
         .collect()
 }
 
-fn listed(vcs: &dyn Vcs, dir: &Path, commits: &[CommitId]) -> Vec<String> {
+fn listed(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+    commits: &[CommitId],
+) -> Vec<String> {
     let subjects: BTreeMap<CommitId, String> = commits
         .iter()
-        .filter_map(|c| Some((c.clone(), info_of(vcs, dir, c).ok()?.summary)))
+        .filter_map(|c| Some((c.clone(), info_of(vcs, views, dir, c).ok()?.summary)))
         .collect();
     commits
         .iter()
@@ -284,6 +316,7 @@ fn listed(vcs: &dyn Vcs, dir: &Path, commits: &[CommitId]) -> Vec<String> {
 /// The workspace's project and the branch it has checked out.
 struct Here<'a> {
     ctx: &'a WorkspaceContext,
+    views: &'a crate::views::Views,
     project: ProjectName,
     dir: PathBuf,
     vcs: Box<dyn Vcs>,
@@ -301,6 +334,7 @@ impl Here<'_> {
 
 fn pick(
     ctx: &WorkspaceContext,
+    views: &crate::views::Views,
     run: Run,
     output: OutputMode,
     reported: &mut CherryPickJsonOutput,
@@ -310,6 +344,7 @@ fn pick(
     let vcs = project_vcs();
     let here = Here {
         ctx,
+        views,
         project,
         dir,
         vcs,
@@ -320,7 +355,7 @@ fn pick(
             fresh(&here, args, output, reported)
         }
         Run::Continue => {
-            let (op, recorded, take_in) = Op::resume(ctx, OpVerb::CherryPick)?;
+            let (op, recorded, take_in) = Op::resume(views, ctx, OpVerb::CherryPick)?;
             if recorded != here.project {
                 return Err(crate::untokened!(
                     Owed,
@@ -333,9 +368,13 @@ fn pick(
                 .clone()
                 .context("the op record holds no port to resume")?;
             reported.rev = Some(record.rev.to_string());
-            if let Some(ours) =
-                manifest_at(here.vcs.as_ref(), &here.label(), &here.dir, &record.head)?
-            {
+            if let Some(ours) = manifest_at(
+                here.vcs.as_ref(),
+                views,
+                &here.label(),
+                &here.dir,
+                &record.head,
+            )? {
                 crate::workweave::refuse_symlinked_members_named(
                     ctx.active_path(),
                     &here.project,
@@ -515,18 +554,27 @@ fn fresh(
     let vcs = here.vcs.as_ref();
     let dir = &here.dir;
     let label = here.label();
-    crate::diagnosis::settle_project_drift(&here.project, dir)?;
-    let Some(branch) = crate::branch::checked_out(vcs, dir)? else {
-        return Err(crate::alignment::detached_project(vcs, dir, &here.project)
-            .judge(vcs)
-            .refused());
+    let views = here.views;
+    crate::diagnosis::settle_project_drift(views, &here.project, dir)?;
+    let Some(branch) = crate::branch::checked_out(vcs, views, dir)? else {
+        return Err(
+            crate::alignment::detached_project(vcs, views, dir, &here.project)
+                .judge(vcs)
+                .refused(),
+        );
     };
-    crate::branch::require_recorded(ctx)?;
+    crate::branch::require_recorded(views, ctx)?;
     let name = crate::branch::named(vcs, &here.project, dir, &branch)?;
-    let record = crate::branch::recorded_value(vcs, &here.project, dir, &name)?;
-    if let Some(line) =
-        crate::alignment::unseen_record_change(vcs, &here.project, dir, &name, &record, VERB)?
-    {
+    let record = crate::branch::recorded_value(vcs, views, &here.project, dir, &name)?;
+    if let Some(line) = crate::alignment::unseen_record_change(
+        vcs,
+        views,
+        &here.project,
+        dir,
+        &name,
+        &record,
+        VERB,
+    )? {
         return Err(line.refused());
     }
     if let Record::Declared = record {
@@ -612,7 +660,9 @@ fn fresh(
         ..TakeInRecord::default()
     };
     let repos = savepoint_repos(here, &plan.record);
+    views.waited();
     let op = Op::begin(
+        views,
         ctx.active_path(),
         &here.project,
         OpVerb::CherryPick,
@@ -641,7 +691,7 @@ fn savepoint_repos(here: &Here<'_>, record: &PickRecord) -> Vec<(PathBuf, Box<dy
     repos
 }
 
-/// The parent `<rev>` is read against, judged as the VCS's own cherry-pick
+/// The parent `<rev>` is read against, judged as the vcs.as_ref()'s own cherry-pick
 /// judges `-m`.
 fn judge_mainline(
     here: &Here<'_>,
@@ -657,7 +707,7 @@ fn judge_mainline(
             format!(
                 "{} {}",
                 i + 1,
-                listed(vcs, &here.dir, std::slice::from_ref(parent)).join("")
+                listed(vcs, here.views, &here.dir, std::slice::from_ref(parent)).join("")
             )
         })
         .collect();
@@ -699,10 +749,11 @@ fn plan(here: &Here<'_>, args: &Args) -> anyhow::Result<Plan> {
     let vcs = here.vcs.as_ref();
     let dir = &here.dir;
     let label = here.label();
+    let views = here.views;
     let mut report = Report::default();
 
-    let Some(resolved) = vcs
-        .open(dir)?
+    let Some(resolved) = views
+        .handle(vcs, dir)?
         .resolve_spelled(&Spelled::by_operator(args.rev.as_str()))?
     else {
         return Err(State::NameNoSuchBranch
@@ -716,32 +767,38 @@ fn plan(here: &Here<'_>, args: &Args) -> anyhow::Result<Plan> {
             .refused());
     };
     let commit = resolved.id().clone();
-    let parents = info_of(vcs, dir, &commit)?.parents;
+    let parents = info_of(vcs, views, dir, &commit)?.parents;
     let parent = judge_mainline(here, args, &commit, &parents)?;
 
     let empty = Manifest::from_toml_str("[repositories]\n")?;
-    let theirs = manifest_at(vcs, &label, dir, &commit)?.unwrap_or_else(|| empty.clone());
+    let theirs = manifest_at(vcs, views, &label, dir, &commit)?.unwrap_or_else(|| empty.clone());
     let base = match &parent {
-        Some(p) => manifest_at(vcs, &label, dir, p)?,
+        Some(p) => manifest_at(vcs, views, &label, dir, p)?,
         None => None,
     }
     .unwrap_or_else(|| empty.clone());
-    let p0s = pins_of(parent.as_ref().and_then(|p| lock_at(vcs, dir, p)).as_ref());
-    let p1s = pins_of(lock_at(vcs, dir, &commit).as_ref());
+    let p0s = pins_of(
+        parent
+            .as_ref()
+            .and_then(|p| lock_at(vcs, views, dir, p))
+            .as_ref(),
+    );
+    let p1s = pins_of(lock_at(vcs, views, dir, &commit).as_ref());
 
-    let head = crate::vcs::head_commit(vcs, dir)?.id().clone();
+    let head = views.head(vcs, dir)?.id().clone();
     let ours = Manifest::from_path(&dir.join(Manifest::FILE_NAME))?;
-    let our_lock = lock_at(vcs, dir, &head);
+    let our_lock = lock_at(vcs, views, dir, &head);
     let our_pins = pins_of(our_lock.as_ref());
 
     let authored = crate::activate::owned_paths(ctx.active_path(), &here.project, &ours);
-    let dirty: Vec<String> = crate::vcs::read_view(vcs, dir)
+    let dirty: Vec<String> = views
+        .checkout(vcs, dir)
         .map(|view| view.tracked_paths())?
         .into_iter()
         .filter(|path| !authored.contains(path))
         .collect();
     let lock_files = [Manifest::FILE_NAME, LockFile::FILE_NAME];
-    if crate::vcs::mid_operation(vcs, dir).is_none()
+    if views.mid_operation(vcs, dir).is_none()
         && !dirty.is_empty()
         && dirty.iter().all(|p| lock_files.contains(&p.as_str()))
     {
@@ -754,7 +811,9 @@ fn plan(here: &Here<'_>, args: &Args) -> anyhow::Result<Plan> {
                 .judge(vcs),
         );
     } else {
-        report.extend(crate::diagnosis::judge_edits(vcs, &label, dir, dirty, None));
+        report.extend(crate::diagnosis::judge_edits(
+            vcs, views, &label, dir, dirty, None,
+        ));
     }
 
     let moved: BTreeSet<RepoPath> = p0s
@@ -786,8 +845,13 @@ fn plan(here: &Here<'_>, args: &Args) -> anyhow::Result<Plan> {
         }
     }
 
-    let aligner = Aligner::open(ctx.active_path(), &here.project, Accounting::default())?;
-    let live = crate::pins::live_pins(ctx.primary_path())?;
+    let aligner = Aligner::open(
+        views,
+        ctx.active_path(),
+        &here.project,
+        Accounting::default(),
+    )?;
+    let live = crate::pins::live_pins(views, ctx.primary_path())?;
     let mut record = PickRecord {
         rev: commit.clone(),
         mainline: args.mainline,
@@ -811,7 +875,9 @@ fn plan(here: &Here<'_>, args: &Args) -> anyhow::Result<Plan> {
                 {
                     record.excepted.insert(RepoKey::Member(path.clone()), tip);
                 } else if our_pins.contains_key(path)
-                    && vcs_for(entry.vcs_type).open(&here.member_dir(path)).is_ok()
+                    && views
+                        .handle(vcs_for(entry.vcs_type).as_ref(), &here.member_dir(path))
+                        .is_ok()
                 {
                     notes.push(format!("{path}: left out; its checkout is at its pin here"));
                 } else {
@@ -853,7 +919,7 @@ fn plan(here: &Here<'_>, args: &Args) -> anyhow::Result<Plan> {
         };
         let mdir = here.member_dir(path);
         let mvcs = vcs_for(entry.vcs_type);
-        if !mvcs.open(&mdir).is_ok() {
+        if !views.handle(mvcs.as_ref(), &mdir).is_ok() {
             return Err(crate::untokened!(
                 Owed,
                 "{path}: no checkout in this workspace; run `rwv update` to create it, then run \
@@ -864,8 +930,8 @@ fn plan(here: &Here<'_>, args: &Args) -> anyhow::Result<Plan> {
         let unreachable: Vec<&CommitId> = [p0, p1]
             .into_iter()
             .filter(|c| {
-                !mvcs
-                    .open(&mdir)
+                !views
+                    .handle(mvcs, &mdir)
                     .and_then(|checkout| checkout.resolve(&Spelled::in_lock(c.as_str())))
                     .is_ok_and(|found| found.is_some())
             })
@@ -890,9 +956,13 @@ fn plan(here: &Here<'_>, args: &Args) -> anyhow::Result<Plan> {
             );
             continue;
         }
-        if !mvcs.open_store(&mdir)?.history().is_ancestor(p0, p1)? {
-            let dropped = mvcs
-                .open_store(&mdir)?
+        if !views
+            .store_handle(mvcs, &mdir)?
+            .history()
+            .is_ancestor(p0, p1)?
+        {
+            let dropped = views
+                .store_handle(mvcs, &mdir)?
                 .history()
                 .commits(&Range::beyond(p0, p1))?;
             let ids: Vec<CommitId> = dropped.iter().rev().map(|c| c.id.clone()).collect();
@@ -906,7 +976,7 @@ fn plan(here: &Here<'_>, args: &Args) -> anyhow::Result<Plan> {
                     p0.short(),
                     p1.short()
                 ))
-                .listing(listed(mvcs, &mdir, &ids))
+                .listing(listed(mvcs, views, &mdir, &ids))
                 .checkout(&mdir)
                 .bind("<m>", path)
                 .bind("<rev>", p1.short())
@@ -931,6 +1001,7 @@ fn plan(here: &Here<'_>, args: &Args) -> anyhow::Result<Plan> {
         match entry.role {
             Role::Owned | Role::Fork => {
                 if let Some(pick) = plan_copies(
+                    views,
                     &aligner,
                     &member,
                     (p0, p1),
@@ -945,7 +1016,7 @@ fn plan(here: &Here<'_>, args: &Args) -> anyhow::Result<Plan> {
                         base_not_held.push(BaseNotHeld {
                             path: path.clone(),
                             pin: p0.clone(),
-                            shown: listed(mvcs, &mdir, shown),
+                            shown: listed(mvcs, views, &mdir, shown),
                             commits: pick.base_not_held.clone(),
                         });
                     }
@@ -957,13 +1028,19 @@ fn plan(here: &Here<'_>, args: &Args) -> anyhow::Result<Plan> {
             Role::Dependency | Role::Reference => {
                 let here_pin = our_pins.get(path);
                 if let Some(pin) = here_pin {
-                    if mvcs.open_store(&mdir)?.history().is_ancestor(p1, pin)? {
+                    if views
+                        .store_handle(mvcs, &mdir)?
+                        .history()
+                        .is_ancestor(p1, pin)?
+                    {
                         continue;
                     }
                 }
                 let candidate =
                     crate::lock::with_pins(&ours, our_lock.as_ref(), [(path, &rev(p1))]);
-                for line in crate::member_pin::pin_refusals(&aligner, &member, &candidate, true)? {
+                for line in
+                    crate::member_pin::pin_refusals(views, &aligner, &member, &candidate, true)?
+                {
                     if line.state() == State::PinNotOnDeclaredBranch {
                         report.add(
                             State::PinNotOnDeclaredBranch
@@ -993,6 +1070,7 @@ fn plan(here: &Here<'_>, args: &Args) -> anyhow::Result<Plan> {
 
     let project_moves = project_files_move(
         vcs,
+        views,
         dir,
         &head,
         parent.as_ref(),
@@ -1004,8 +1082,8 @@ fn plan(here: &Here<'_>, args: &Args) -> anyhow::Result<Plan> {
     report.into_result()?;
     if project_moves {
         let added = match &parent {
-            Some(parent) => vcs
-                .open_store(dir)?
+            Some(parent) => views
+                .store_handle(vcs, dir)?
                 .history()
                 .changed_paths(parent, &commit)?,
             None => Vec::new(),
@@ -1074,6 +1152,7 @@ impl PlannedCopies {
 /// `<rev>` made to its pin; judged as a member the port moves.
 #[allow(clippy::too_many_arguments)]
 fn plan_copies(
+    views: &crate::views::Views,
     aligner: &Aligner,
     member: &Member<'_>,
     (p0, p1): (&CommitId, &CommitId),
@@ -1083,8 +1162,8 @@ fn plan_copies(
     report: &mut Report,
 ) -> anyhow::Result<Option<PlannedCopies>> {
     let (path, mdir, mvcs) = (member.path, member.dir, member.vcs);
-    let head = crate::vcs::head_commit(mvcs, mdir)?;
-    let store = mvcs.open_store(mdir)?;
+    let head = views.head(mvcs, mdir)?;
+    let store = views.store_handle(mvcs, mdir)?;
     let history = store.history();
     let range = crate::push::oldest_first(history.commits(&Range::beyond(p1, p0))?);
     let mut unreached = Vec::new();
@@ -1116,7 +1195,7 @@ fn plan_copies(
             mainline: None,
             left_out,
             base_not_held,
-            branch: crate::branch::checked_out(mvcs, mdir)?.unwrap_or_default(),
+            branch: crate::branch::checked_out(mvcs, views, mdir)?.unwrap_or_default(),
             start: head.id().clone(),
         }));
     }
@@ -1144,16 +1223,17 @@ fn plan_copies(
                     .filter(|c| c.parents.len() > 1)
                     .map(|c| &c.id)
                     .collect();
-                let lines = listed(mvcs, mdir, &ids)
-                    .into_iter()
-                    .zip(&ids)
-                    .map(|(line, id)| {
-                        if merges.contains(id) {
-                            format!("{line} (merge)")
-                        } else {
-                            line
-                        }
-                    });
+                let lines =
+                    listed(mvcs, views, mdir, &ids)
+                        .into_iter()
+                        .zip(&ids)
+                        .map(|(line, id)| {
+                            if merges.contains(id) {
+                                format!("{line} (merge)")
+                            } else {
+                                line
+                            }
+                        });
                 report.add(
                     State::PortMergeInRange
                         .of(path)
@@ -1173,22 +1253,22 @@ fn plan_copies(
         }
     };
 
-    let plan = aligner.plan(member, None)?;
-    if let Some(off) = aligner.refusal(member, &plan, path)? {
+    let plan = aligner.plan(views, member, None)?;
+    if let Some(off) = aligner.refusal(views, member, &plan, path)? {
         report.add(off);
         return Ok(None);
     }
     report.extend(crate::diagnosis::judge_edits(
         mvcs,
+        views,
         path,
         mdir,
-        crate::vcs::read_view(mvcs, mdir).map(|view| view.tracked_paths())?,
+        views
+            .checkout(mvcs, mdir)
+            .map(|view| view.tracked_paths())?,
         None,
     ));
-    if !matches!(
-        crate::vcs::head_attachment(mvcs, mdir)?,
-        HeadAttachment::Attached(_)
-    ) {
+    if !matches!(views.attachment(mvcs, mdir)?, HeadAttachment::Attached(_)) {
         return Err(crate::untokened!(
             Owed,
             "{path}: its checkout is on no branch here, so there is no branch to copy onto"
@@ -1197,9 +1277,9 @@ fn plan_copies(
     match pin_here {
         Some(pin) => {
             let held = live.get(path).map(Vec::as_slice).unwrap_or_default();
-            let standing = crate::pins::standing(mvcs, mdir, &head, &rev(pin), held)?;
+            let standing = crate::pins::standing(mvcs, views, mdir, &head, &rev(pin), held)?;
             if let Some(line) =
-                crate::pins::judge(path, mdir, mvcs, &standing, (&head, &rev(pin)), None)
+                crate::pins::judge(path, mdir, mvcs, views, &standing, (&head, &rev(pin)), None)
             {
                 report.add(line);
             }
@@ -1213,7 +1293,7 @@ fn plan_copies(
                 .judge(mvcs),
         ),
     }
-    let branch = crate::branch::checked_out(mvcs, mdir)?.unwrap_or_default();
+    let branch = crate::branch::checked_out(mvcs, views, mdir)?.unwrap_or_default();
     Ok(Some(PlannedCopies {
         repo: RepoKey::Member(path.clone()),
         commits,
@@ -1257,17 +1337,21 @@ fn judge_excepted(
     pin: Option<&CommitId>,
     report: &mut Report,
 ) -> anyhow::Result<Option<CommitId>> {
+    let views = here.views;
     let mdir = here.member_dir(path);
     let mvcs = vcs_for(entry.vcs_type);
-    if !mvcs.open(&mdir).is_ok() {
+    if !views.handle(mvcs.as_ref(), &mdir).is_ok() {
         return Ok(None);
     }
     let mvcs = mvcs.as_ref();
     if let Some(busy) = crate::diagnosis::judge_edits(
         mvcs,
+        views,
         path,
         &mdir,
-        crate::vcs::read_view(mvcs, &mdir).map(|view| view.tracked_paths())?,
+        views
+            .checkout(mvcs, &mdir)
+            .map(|view| view.tracked_paths())?,
         None,
     ) {
         report.add(busy);
@@ -1279,25 +1363,25 @@ fn judge_excepted(
         dir: &mdir,
         vcs: mvcs,
     };
-    let planned = aligner.plan(&member, None)?;
-    if let Some(off) = aligner.refusal(&member, &planned, path)? {
+    let planned = aligner.plan(views, &member, None)?;
+    if let Some(off) = aligner.refusal(views, &member, &planned, path)? {
         report.add(off);
         return Ok(None);
     }
-    let tip = crate::vcs::head_commit(mvcs, &mdir)?;
+    let tip = views.head(mvcs, &mdir)?;
     if let Some(pin) = pin {
         let pinned = rev(pin);
-        let forward = mvcs
-            .open(&mdir)
+        let forward = views
+            .handle(mvcs, &mdir)
             .and_then(|checkout| checkout.resolve(&Spelled::in_lock(pin.as_str())))
             .is_ok_and(|found| found.is_some())
-            && mvcs
-                .open_store(&mdir)?
+            && views
+                .store_handle(mvcs, &mdir)?
                 .history()
                 .is_ancestor(pinned.id(), tip.id())?;
         if !forward {
-            let relation = mvcs
-                .open_store(&mdir)?
+            let relation = views
+                .store_handle(mvcs, &mdir)?
                 .history()
                 .relation(tip.id(), pinned.id())?;
             let subject = crate::lock::backwards_subject("its checkout", &tip, &pinned, relation);
@@ -1321,6 +1405,7 @@ fn judge_excepted(
 #[allow(clippy::too_many_arguments)]
 fn project_files_move(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     head: &CommitId,
     parent: Option<&CommitId>,
@@ -1330,12 +1415,12 @@ fn project_files_move(
     theirs: &Manifest,
 ) -> anyhow::Result<bool> {
     let changed = match parent {
-        Some(parent) => vcs
-            .open_store(dir)?
+        Some(parent) => views
+            .store_handle(vcs, dir)?
             .history()
             .changed_paths(parent, commit)?,
-        None => vcs
-            .open_store(dir)?
+        None => views
+            .store_handle(vcs, dir)?
             .history()
             .files(commit)?
             .into_iter()
@@ -1346,7 +1431,7 @@ fn project_files_move(
         if path == LockFile::FILE_NAME || path == Manifest::FILE_NAME {
             continue;
         }
-        let at = |c: &CommitId| crate::vcs::text_at(vcs, dir, c, &path);
+        let at = |c: &CommitId| text_at(vcs, views, dir, c, &path);
         if at(head) != at(commit) {
             return Ok(true);
         }
@@ -1437,6 +1522,7 @@ fn member_output(pick: &MemberPick, rewrites: Option<&crate::vcs::Rewrites>) -> 
 /// record; `None` until the step is done.
 fn copies(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     op: &Op,
     pick: &MemberPick,
@@ -1444,7 +1530,7 @@ fn copies(
     let Some(key) = copy_step(op, pick)? else {
         return Ok(None);
     };
-    Ok(crate::take_in::rewrites(vcs, dir, &key)?)
+    Ok(crate::take_in::rewrites(vcs, views, dir, &key)?)
 }
 
 /// Each member's copies, as [`copies`] reads them.
@@ -1466,6 +1552,7 @@ fn member_copies(
             };
             copies(
                 vcs_for(entry.vcs_type).as_ref(),
+                here.views,
                 &here.member_dir(path),
                 op,
                 pick,
@@ -1552,7 +1639,7 @@ fn conflict_stop(
     )
 }
 
-/// A step the VCS refused once the op had started: the op is held.
+/// A step the vcs.as_ref() refused once the op had started: the op is held.
 fn held(repo: &str, what: &str, error: &dyn std::fmt::Display) -> anyhow::Error {
     crate::refusal::refusal(
         RefusalKind::OpParked,
@@ -1598,6 +1685,7 @@ fn recheck(
     ours: &Manifest,
     record: &mut PickRecord,
 ) -> anyhow::Result<()> {
+    let views = here.views;
     for pick in &record.members {
         let RepoKey::Member(path) = &pick.repo else {
             continue;
@@ -1611,7 +1699,7 @@ fn recheck(
         let dir = here.member_dir(path);
         let vcs = vcs_for(entry.vcs_type);
         let vcs = vcs.as_ref();
-        let found = crate::branch::checked_out(vcs, &dir)?;
+        let found = crate::branch::checked_out(vcs, views, &dir)?;
         if found.as_deref() != Some(pick.branch.as_str()) {
             return Err(off_branch(
                 path.as_str(),
@@ -1621,21 +1709,24 @@ fn recheck(
                 found.as_deref(),
             ));
         }
-        crate::sync::hold_on_drift(vcs, path, &dir, Judging::member, OpVerb::CherryPick)?;
-        let seen = crate::vcs::read_view(vcs, &dir)?;
+        crate::sync::hold_on_drift(vcs, views, path, &dir, Judging::member, OpVerb::CherryPick)?;
+        let seen = views.checkout(vcs, &dir)?;
         if seen.stopped.is_none() {
             continue;
         }
         let own =
             copy_step(op, pick)?.is_some_and(|key| crate::take_in::stopped_under(&seen, &key));
         if !own {
-            if let Some(busy) = crate::diagnosis::judge_edits(vcs, path, &dir, Vec::new(), None) {
+            if let Some(busy) =
+                crate::diagnosis::judge_edits(vcs, views, path, &dir, Vec::new(), None)
+            {
                 return Err(busy.refused());
             }
         }
     }
     crate::sync::hold_on_drift(
         here.vcs.as_ref(),
+        views,
         here.label(),
         &here.dir,
         Judging::project_repo,
@@ -1644,15 +1735,20 @@ fn recheck(
     if step_of(op, project_copying(record))?.is_none() {
         let vcs = here.vcs.as_ref();
         if let Some(busy) =
-            crate::diagnosis::judge_edits(vcs, here.label(), &here.dir, Vec::new(), None)
+            crate::diagnosis::judge_edits(vcs, views, here.label(), &here.dir, Vec::new(), None)
         {
             return Err(busy.refused());
         }
-        record.head = crate::vcs::head_commit(vcs, &here.dir)?.id().clone();
+        record.head = views.head(vcs, &here.dir)?.id().clone();
     }
     if !record.excepted.is_empty() {
-        let aligner = Aligner::open(here.ctx.active_path(), &here.project, Accounting::default())?;
-        let our_pins = pins_of(lock_at(here.vcs.as_ref(), &here.dir, &record.head).as_ref());
+        let aligner = Aligner::open(
+            views,
+            here.ctx.active_path(),
+            &here.project,
+            Accounting::default(),
+        )?;
+        let our_pins = pins_of(lock_at(here.vcs.as_ref(), views, &here.dir, &record.head).as_ref());
         let mut report = Report::default();
         let mut excepted = BTreeMap::new();
         for key in record.excepted.keys() {
@@ -1674,7 +1770,7 @@ fn recheck(
     Ok(())
 }
 
-/// A repo the port moves: its label, checkout, VCS, the tip it was planned
+/// A repo the port moves: its label, checkout, vcs.as_ref(), the tip it was planned
 /// on and the branch it copies onto.
 type Moved<'a> = (String, PathBuf, Box<dyn Vcs>, &'a CommitId, Option<&'a str>);
 
@@ -1687,6 +1783,7 @@ fn ensure_savepoints(
     ours: &Manifest,
     record: &PickRecord,
 ) -> anyhow::Result<()> {
+    let views = here.views;
     let key = SavepointKey::Op(op.id.clone());
     let mut repos: Vec<Moved<'_>> = Vec::new();
     for pick in &record.members {
@@ -1715,29 +1812,31 @@ fn ensure_savepoints(
         None,
     ));
     for (repo, dir, vcs, start, branch) in repos {
-        if vcs
-            .store_view(&dir)
+        if views
+            .store(vcs.as_ref(), &dir)
             .ok()
             .and_then(|view| view.saved_tip(&key))
             .is_some()
         {
             continue;
         }
-        let head = crate::vcs::head_commit(&*vcs, &dir)?.id().clone();
-        let on = crate::branch::checked_out(vcs.as_ref(), &dir)?;
+        let head = views.head(vcs.as_ref(), &dir)?.id().clone();
+        let on = crate::branch::checked_out(vcs.as_ref(), views, &dir)?;
         let off_branch = branch.is_some_and(|b| on.as_deref() != Some(b));
-        if head != *start || off_branch || crate::vcs::mid_operation(&*vcs, &dir).is_some() {
+        if head != *start || off_branch || views.mid_operation(vcs.as_ref(), &dir).is_some() {
             return Err(crate::untokened!(
                 Owed,
                 "{repo}: the op's savepoint of it is gone and it has moved since the port began, so \
                  nothing would put it back; run `rwv abort` and port again"
             ));
         }
-        let filing = [crate::vcs::SavepointFiling::Checkout { dir: dir.clone() }];
-        if let Err(e) = vcs
-            .open_store(&dir)
-            .and_then(|store| store.file_savepoints(&key, &filing))
-        {
+        let filing = [crate::vcs::SavepointFiling::checkout(
+            &dir,
+            &*views.checkout(vcs.as_ref(), &dir)?,
+        )];
+        if let Err(e) = views.store_write(vcs.as_ref(), &dir, |store, _| {
+            Ok(((), store.file_savepoints(&key, &filing)?))
+        }) {
             crate::refuse!(
                 RefusalKind::SavepointUnfiled,
                 "{repo}: its savepoint could not be filed again, so the port does not go on: {e:#}"
@@ -1758,9 +1857,16 @@ fn act(
     output: OutputMode,
     reported: &mut CherryPickJsonOutput,
 ) -> anyhow::Result<()> {
+    let views = here.views;
     let pre_head = record.head.clone();
-    let ours = manifest_at(here.vcs.as_ref(), &here.label(), &here.dir, &pre_head)?
-        .context("the project had no rwv.toml when the port began")?;
+    let ours = manifest_at(
+        here.vcs.as_ref(),
+        views,
+        &here.label(),
+        &here.dir,
+        &pre_head,
+    )?
+    .context("the project had no rwv.toml when the port began")?;
     if resumed {
         recheck(here, op, &ours, &mut record)?;
         save(op, &record)?;
@@ -1789,7 +1895,7 @@ fn act(
     let made = commit_project(here, op, &ours, &pre_head, &mut record, output)?;
     reported.commit = made.as_ref().map(ToString::to_string);
     if reported.carried.is_empty() {
-        let before = pins_of(lock_at(here.vcs.as_ref(), &here.dir, &pre_head).as_ref());
+        let before = pins_of(lock_at(here.vcs.as_ref(), views, &here.dir, &pre_head).as_ref());
         for (key, to) in &record.carried {
             if let RepoKey::Member(path) = key {
                 reported.carried.push(CarriedOutput {
@@ -1800,9 +1906,14 @@ fn act(
             }
         }
     }
-    let run = crate::update::align_after(here.ctx, 1, output, VERB)?;
+    let run = crate::update::align_after(views, here.ctx, 1, output, VERB);
+    let repos = savepoint_repos(here, &record);
+    for (dir, _) in &repos {
+        views.moved_unseen(dir);
+    }
+    let run = run?;
     run.tail?;
-    op.finish(&savepoint_repos(here, &record));
+    op.finish(views, &repos);
     match made {
         Some(commit) => say(
             output,
@@ -1832,6 +1943,7 @@ fn copy_members(
     record: &PickRecord,
     output: OutputMode,
 ) -> anyhow::Result<()> {
+    let views = here.views;
     for pick in &record.members {
         let RepoKey::Member(path) = &pick.repo else {
             continue;
@@ -1845,7 +1957,7 @@ fn copy_members(
         let dir = here.member_dir(path);
         let vcs = vcs_for(entry.vcs_type);
         let vcs = vcs.as_ref();
-        if copies(vcs, &dir, op, pick)?.is_some() {
+        if copies(vcs, views, &dir, op, pick)?.is_some() {
             continue;
         }
         let what = match pick.commits.as_slice() {
@@ -1856,6 +1968,7 @@ fn copy_members(
         let key = crate::op_state::journal_copying(&op.workspace, copying(pick))?;
         let taken = crate::take_in::integrate(
             vcs,
+            views,
             &dir,
             crate::vcs::Integration::Copy {
                 commits: pick.commits.clone(),
@@ -1869,7 +1982,7 @@ fn copy_members(
         if let crate::take_in::Taken::Stopped(paths) = taken {
             return Err(conflict_stop(path.as_str(), &dir, &paths, &what, "", vcs));
         }
-        let rewrites = crate::take_in::rewrites(vcs, &dir, &key)?.unwrap_or_default();
+        let rewrites = crate::take_in::rewrites(vcs, views, &dir, &key)?.unwrap_or_default();
         for (from, to) in &rewrites.map {
             say(
                 output,
@@ -1891,12 +2004,20 @@ fn copy_members(
 fn set_aside_authored(here: &Here<'_>, ours: &Manifest) -> anyhow::Result<()> {
     let vcs = here.vcs.as_ref();
     let authored = crate::activate::owned_paths(here.ctx.active_path(), &here.project, ours);
-    for path in crate::vcs::read_view(vcs, &here.dir).map(|view| view.tracked_paths())? {
+    for path in here
+        .views
+        .checkout(vcs, &here.dir)
+        .map(|view| view.tracked_paths())?
+    {
         if !authored.contains(&path) {
             continue;
         }
         let captured = std::fs::read(here.dir.join(&path)).unwrap_or_default();
-        vcs.discard_captured_change(&here.dir, Path::new(&path), &captured)?;
+        moved(
+            here.views,
+            &here.dir,
+            vcs.discard_captured_change(&here.dir, Path::new(&path), &captured),
+        )?;
     }
     Ok(())
 }
@@ -1916,20 +2037,21 @@ fn start_project_copy(
     ours: &Manifest,
     record: &PickRecord,
 ) -> anyhow::Result<ProjectCopy> {
+    let views = here.views;
     let vcs = here.vcs.as_ref();
     let dir = &here.dir;
     let label = here.label();
     let commit = record.rev.clone();
     if let Some(key) = step_of(op, project_copying(record))? {
-        if let Some(done) = crate::take_in::integrated(vcs, dir, &key)? {
+        if let Some(done) = crate::take_in::integrated(vcs, views, dir, &key)? {
             return Ok(ProjectCopy::Made(done.tip));
         }
-        let seen = crate::vcs::read_view(vcs, dir)?;
+        let seen = views.checkout(vcs, dir)?;
         if crate::take_in::stopped_under(&seen, &key) {
             return Ok(ProjectCopy::Conflicted(seen.unresolved_paths()));
         }
         if seen.stopped.is_some() {
-            let busy = crate::diagnosis::judge_edits(vcs, &label, dir, Vec::new(), None)
+            let busy = crate::diagnosis::judge_edits(vcs, views, &label, dir, Vec::new(), None)
                 .context("a checkout in an operation is judged busy")?;
             return Err(busy.refused());
         }
@@ -1939,7 +2061,7 @@ fn start_project_copy(
             .into_iter()
             .filter(|path| !authored.contains(path))
             .collect();
-        if let Some(busy) = crate::diagnosis::judge_edits(vcs, &label, dir, dirty, None) {
+        if let Some(busy) = crate::diagnosis::judge_edits(vcs, views, &label, dir, dirty, None) {
             return Err(busy.refused());
         }
     }
@@ -1948,6 +2070,7 @@ fn start_project_copy(
     crate::test_pause::point("cherry-pick-project-copy");
     let taken = crate::take_in::integrate(
         vcs,
+        views,
         dir,
         crate::vcs::Integration::Copy {
             commits: vec![commit.clone()],
@@ -1974,19 +2097,20 @@ fn commit_project(
     record: &mut PickRecord,
     output: OutputMode,
 ) -> anyhow::Result<Option<CommitId>> {
+    let views = here.views;
     let vcs = here.vcs.as_ref();
     let dir = &here.dir;
     let label = here.label();
     let commit = record.rev.clone();
-    let parents = info_of(vcs, dir, &commit)?.parents;
+    let parents = info_of(vcs, views, dir, &commit)?.parents;
     let parent = match record.mainline {
         Some(n) => parents.get(n - 1).cloned(),
         None => parents.first().cloned(),
     };
     let empty = Manifest::from_toml_str("[repositories]\n")?;
-    let theirs = manifest_at(vcs, &label, dir, &commit)?.unwrap_or_else(|| empty.clone());
+    let theirs = manifest_at(vcs, views, &label, dir, &commit)?.unwrap_or_else(|| empty.clone());
     let base = match &parent {
-        Some(p) => manifest_at(vcs, &label, dir, p)?,
+        Some(p) => manifest_at(vcs, views, &label, dir, p)?,
         None => None,
     }
     .unwrap_or_else(|| empty.clone());
@@ -2002,8 +2126,8 @@ fn commit_project(
     conflicted.retain(|p| p != LockFile::FILE_NAME);
 
     let manifest_path = dir.join(Manifest::FILE_NAME);
-    let ours_text = vcs
-        .open_store(dir)?
+    let ours_text = views
+        .store_handle(vcs, dir)?
         .history()
         .text(pre_head, Manifest::FILE_NAME)?
         .ok_or_else(|| crate::refusal::file_not_at(dir, pre_head, Manifest::FILE_NAME))?;
@@ -2013,7 +2137,7 @@ fn commit_project(
         && !conflicted.iter().any(|p| p == Manifest::FILE_NAME)
     {
         let sides =
-            crate::manifest_conflict::sides_at(vcs, dir, parent.as_ref(), pre_head, &commit);
+            crate::manifest_conflict::sides_at(vcs, views, dir, parent.as_ref(), pre_head, &commit);
         let text_merge = std::fs::read_to_string(&manifest_path)
             .with_context(|| format!("{label}: failed to read the merged rwv.toml"))?;
         if let Some(lines) = crate::manifest_conflict::check_ported_text_merge(
@@ -2031,12 +2155,20 @@ fn commit_project(
         conflicted.retain(|p| p != Manifest::FILE_NAME);
         let settled = with_tables(ours, &theirs, &ported.taken);
         let (settled_text, _) = Manifest::edit_text(&ours_text, |m| *m = settled)?;
-        crate::durable_file::replace(&manifest_path, settled_text.as_bytes())?;
+        moved(
+            views,
+            dir,
+            crate::durable_file::replace(&manifest_path, settled_text.as_bytes()),
+        )?;
     } else if applied && differs.is_empty() && conflicted.iter().any(|p| p == Manifest::FILE_NAME) {
-        crate::durable_file::replace(&manifest_path, ours_text.as_bytes())?;
+        moved(
+            views,
+            dir,
+            crate::durable_file::replace(&manifest_path, ours_text.as_bytes()),
+        )?;
     }
 
-    let held_lock = lock_at(vcs, dir, pre_head);
+    let held_lock = lock_at(vcs, views, dir, pre_head);
     let mut pins: Vec<(RepoPath, ResolvedRevisionId)> = Vec::new();
     for (member, copied) in record
         .members
@@ -2054,13 +2186,13 @@ fn commit_project(
         }
     }
     let lock = crate::lock::with_pins(ours, held_lock.as_ref(), pins.iter().map(|(p, c)| (p, c)));
-    crate::lock::write_lock_in(&lock, dir)?;
+    moved(views, dir, crate::lock::write_lock_in(&lock, dir))?;
     let settled_files: Vec<&str> = if conflicted.iter().any(|p| p == Manifest::FILE_NAME) {
         vec![LockFile::FILE_NAME]
     } else {
         vec![Manifest::FILE_NAME, LockFile::FILE_NAME]
     };
-    vcs.stage_paths(dir, &settled_files)?;
+    moved(views, dir, vcs.stage_paths(dir, &settled_files))?;
 
     if !conflicted.is_empty() {
         let note = if conflicted.iter().any(|p| p == Manifest::FILE_NAME) {
@@ -2080,7 +2212,7 @@ fn commit_project(
                 .collect();
             let listed: String = differs.iter().map(|line| format!("{line}\n")).collect();
             let holds = if !differs.is_empty() {
-                "rwv.toml holds the VCS's text merge"
+                "rwv.toml holds the vcs.as_ref()'s text merge"
             } else if applied {
                 "rwv.toml holds this branch's tables"
             } else {
@@ -2137,20 +2269,28 @@ fn commit_project(
         resolved.history = ours.history;
         resolved.repositories = ours.repositories.clone();
         if resolved.declares_same(ours) {
-            crate::durable_file::replace(&manifest_path, ours_text.as_bytes())?;
+            moved(
+                views,
+                dir,
+                crate::durable_file::replace(&manifest_path, ours_text.as_bytes()),
+            )?;
         } else {
-            Manifest::edit_file(&manifest_path, |m| {
-                m.history = ours.history;
-                m.repositories = ours.repositories.clone();
-            })?;
+            moved(
+                views,
+                dir,
+                Manifest::edit_file(&manifest_path, |m| {
+                    m.history = ours.history;
+                    m.repositories = ours.repositories.clone();
+                }),
+            )?;
         }
-        vcs.stage_paths(dir, &[Manifest::FILE_NAME])?;
+        moved(views, dir, vcs.stage_paths(dir, &[Manifest::FILE_NAME]))?;
     }
 
     let paths: Vec<String> = vcs.staged_paths(dir)?;
     if let Some(parent) = &parent {
-        let copied = vcs
-            .open_store(dir)?
+        let copied = views
+            .store_handle(vcs, dir)?
             .history()
             .changed_paths(parent, &commit)?;
         let by_hand: Vec<&str> = paths
@@ -2171,7 +2311,11 @@ fn commit_project(
             );
         }
     }
-    vcs.stage_paths(dir, &[Manifest::FILE_NAME, LockFile::FILE_NAME])?;
+    moved(
+        views,
+        dir,
+        vcs.stage_paths(dir, &[Manifest::FILE_NAME, LockFile::FILE_NAME]),
+    )?;
     let message = vcs.message_without(dir, &commit, &[crate::repin::KEY, PICKED_FROM])?;
     let naming = crate::repin::Naming::by_name(
         VERB,
@@ -2181,12 +2325,13 @@ fn commit_project(
         }),
     );
     let key = crate::op_state::journal_copying(&op.workspace, project_copying(record))?;
-    let mut notes = crate::repin::merge_notes(vcs, dir, pre_head, &lock, &naming, Vec::new());
+    let mut notes =
+        crate::repin::merge_notes(vcs, views, dir, pre_head, &lock, &naming, Vec::new());
     notes.push(Annotation {
         key: PICKED_FROM.into(),
         value: commit.to_string(),
     });
-    let Some(tip) = crate::take_in::conclude(vcs, dir, &key, &message, &notes)? else {
+    let Some(tip) = crate::take_in::conclude(vcs, views, dir, &key, &message, &notes)? else {
         return Ok(None);
     };
     crate::test_pause::point("cherry-pick-project-committed");
@@ -2203,6 +2348,7 @@ fn commit_project(
         match before.get(path) {
             Some(was) => crate::lock::report_backward_repin(
                 mvcs.as_ref(),
+                views,
                 &mdir,
                 VERB,
                 path,
@@ -2219,8 +2365,14 @@ fn commit_project(
 }
 
 /// `commit`'s own facts: its parents, summary and annotations.
-fn info_of(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Result<CommitInfo, VcsError> {
-    vcs.open_store(dir)?
+fn info_of(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+    commit: &CommitId,
+) -> Result<CommitInfo, VcsError> {
+    views
+        .store_handle(vcs, dir)?
         .history()
         .commit(commit)?
         .ok_or_else(|| VcsError::NotInStore {

@@ -3,7 +3,6 @@
 
 use crate::branch_ref::BranchRef;
 use crate::diagnosis::{ChoiceId, Judged, State};
-use crate::vcs::ReadStore;
 use crate::vcs::{
     short_revision, AttachedRef, CommitSummary, Range, RawRefName, Relation, RemoteHandle,
     ResolvedRevisionId, TrackingRef, Vcs, VcsError,
@@ -47,11 +46,13 @@ pub(crate) enum Standing {
 /// where the branch stands to the same-named branch there.
 pub(crate) fn standing(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     attached: &AttachedRef,
     url_remote: Option<&RemoteHandle>,
 ) -> anyhow::Result<(Standing, Option<RemoteHandle>)> {
     standing_of_branch(
         vcs,
+        views,
         attached.repo(),
         &RawRefName::new(attached.to_string()),
         url_remote,
@@ -61,18 +62,19 @@ pub(crate) fn standing(
 /// [`standing`] for the local branch `branch` of `repo`, checked out or not.
 pub(crate) fn standing_of_branch(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     repo: &Path,
     branch: &RawRefName,
     url_remote: Option<&RemoteHandle>,
 ) -> anyhow::Result<(Standing, Option<RemoteHandle>)> {
-    let Some(target) = vcs
-        .store_view(repo)
+    let Some(target) = views
+        .store(vcs, repo)
         .map(|view| view.push_target(branch, url_remote))?
     else {
         return Ok((Standing::NoPushTarget, None));
     };
-    let upstream = vcs
-        .store_view(repo)
+    let upstream = views
+        .store(vcs, repo)
         .map(|view| view.takes_in_from(branch).cloned())?;
     if let Some(upstream) = &upstream {
         if upstream.branch != *branch {
@@ -84,8 +86,8 @@ pub(crate) fn standing_of_branch(
             ));
         }
     }
-    let unpushed = || crate::vcs::unpushed_on(&vcs.open_store(repo)?, branch);
-    let copies = vcs.store_view(repo).map(|view| view.copies_of(branch))?;
+    let unpushed = || views.unpushed_on(vcs, repo, branch);
+    let copies = views.store(vcs, repo).map(|view| view.copies_of(branch))?;
     let standing = match copies.iter().find(|copy| copy.remote == target) {
         None if upstream
             .as_ref()
@@ -97,11 +99,11 @@ pub(crate) fn standing_of_branch(
         }
         None => Standing::Unpublished,
         Some(pushed) => {
-            let tip = vcs
-                .store_view(repo)
+            let tip = views
+                .store(vcs, repo)
                 .map(|view| view.resolved_tip(branch))?
                 .ok_or_else(|| crate::refusal::revision_not_found(repo, branch))?;
-            let store = vcs.open_store(repo)?;
+            let store = views.store_handle(vcs, repo)?;
             let history = store.history();
             let beyond = |tip: &ResolvedRevisionId, base: &ResolvedRevisionId| {
                 history
@@ -123,7 +125,7 @@ pub(crate) fn standing_of_branch(
                             to: vec![tip.id().clone()],
                             excluding: [pushed.tip.id().clone()]
                                 .into_iter()
-                                .chain(store.view()?.superseded_tips())
+                                .chain(views.store(vcs, repo)?.superseded_tips())
                                 .collect(),
                             ..Range::default()
                         })?
@@ -185,7 +187,12 @@ pub(crate) struct Subject<'a> {
 }
 
 /// `standing` judged for `subject`, when it is worth a line.
-pub(crate) fn judge(vcs: &dyn Vcs, subject: &Subject<'_>, standing: &Standing) -> Option<Judged> {
+pub(crate) fn judge(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    subject: &Subject<'_>,
+    standing: &Standing,
+) -> Option<Judged> {
     let state = standing.state()?;
     let mut judging = state.of(subject.repo).checkout(subject.checkout);
     judging = if subject.member {
@@ -227,8 +234,8 @@ pub(crate) fn judge(vcs: &dyn Vcs, subject: &Subject<'_>, standing: &Standing) -
         judging = judging.bind("<b>", subject.branch);
     }
     if let Standing::NoPushTarget = standing {
-        let remotes = vcs
-            .store_view(subject.checkout)
+        let remotes = views
+            .store(vcs, subject.checkout)
             .map(|view| view.recorded_urls())
             .unwrap_or_default();
         judging = judging.listing(
@@ -281,6 +288,7 @@ pub(crate) fn judge(vcs: &dyn Vcs, subject: &Subject<'_>, standing: &Standing) -
         && !nothing_to_settle
         && !upstream_is_push_branch(
             vcs,
+            views,
             subject.checkout,
             &RawRefName::new(subject.branch),
             None,
@@ -302,19 +310,20 @@ pub(crate) fn judge(vcs: &dyn Vcs, subject: &Subject<'_>, standing: &Standing) -
 /// answers a diverged push branch.
 pub(crate) fn upstream_is_push_branch(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     repo: &Path,
     branch: &RawRefName,
     url_remote: Option<&RemoteHandle>,
 ) -> bool {
-    let Ok(Some(upstream)) = vcs
-        .store_view(repo)
+    let Ok(Some(upstream)) = views
+        .store(vcs, repo)
         .map(|view| view.takes_in_from(branch).cloned())
     else {
         return false;
     };
     upstream.branch == *branch
-        && vcs
-            .store_view(repo)
+        && views
+            .store(vcs, repo)
             .map(|view| view.push_target(branch, url_remote))
             .ok()
             .flatten()
@@ -325,24 +334,25 @@ pub(crate) fn upstream_is_push_branch(
 /// with none recorded, the only remote's copy of its name, else `home`'s.
 pub(crate) fn upstream_copy(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     repo: &Path,
     branch: &RawRefName,
     home: Option<&RemoteHandle>,
 ) -> Result<Option<(BranchRef, ResolvedRevisionId)>, VcsError> {
-    let (name, copies) = match vcs
-        .store_view(repo)
+    let (name, copies) = match views
+        .store(vcs, repo)
         .map(|view| view.takes_in_from(branch).cloned())?
     {
         Some(upstream) => {
-            let copy = vcs
-                .store_view(repo)
+            let copy = views
+                .store(vcs, repo)
                 .map(|view| view.copies_of(&upstream.branch))?
                 .into_iter()
                 .find(|copy| copy.remote == upstream.remote);
             (upstream.branch, copy.into_iter().collect::<Vec<_>>())
         }
         None => {
-            let copies = vcs.store_view(repo).map(|view| view.copies_of(branch))?;
+            let copies = views.store(vcs, repo).map(|view| view.copies_of(branch))?;
             let chosen = match copies.as_slice() {
                 [only] => Some(only.clone()),
                 _ => copies.into_iter().find(|copy| Some(&copy.remote) == home),
@@ -376,18 +386,21 @@ pub(crate) enum NewerOfBranchAndUpstream {
 /// The newer of `branch` and its [`upstream_copy`], or that they diverged.
 pub(crate) fn newer_of_branch_and_upstream(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     repo: &Path,
     branch: &RawRefName,
     home: Option<&RemoteHandle>,
 ) -> Result<NewerOfBranchAndUpstream, VcsError> {
-    let local = vcs.store_view(repo).map(|view| view.resolved_tip(branch))?;
-    let upstream = upstream_copy(vcs, repo, branch, home)?;
+    let local = views
+        .store(vcs, repo)
+        .map(|view| view.resolved_tip(branch))?;
+    let upstream = upstream_copy(vcs, views, repo, branch, home)?;
     Ok(match (local, upstream) {
         (None, None) => NewerOfBranchAndUpstream::Nowhere,
         (Some(tip), None) | (None, Some((_, tip))) => NewerOfBranchAndUpstream::Tip(tip),
         (Some(local), Some((upstream, upstream_tip))) => {
-            match vcs
-                .open_store(repo)?
+            match views
+                .store_handle(vcs, repo)?
                 .history()
                 .relation(local.id(), upstream_tip.id())?
             {

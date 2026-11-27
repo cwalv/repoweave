@@ -17,7 +17,6 @@
 //! the refusals page, and carries the finding's sub-kinds with the severity
 //! and `--fix` disposition the doctor register gives them.
 
-use crate::vcs::ReadStore;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt;
@@ -4309,12 +4308,12 @@ impl Judging {
 
     /// The workspace on the branch `<T>` names, where the choices that belong
     /// in one run. Where none has it checked out they are not offered.
-    pub fn on_target(mut self, vcs: &dyn Vcs) -> Self {
+    pub fn on_target(mut self, vcs: &dyn Vcs, views: &crate::views::Views) -> Self {
         let held = self
             .bindings
             .get("<checkout>")
             .zip(self.bindings.get("<T>"))
-            .and_then(|(dir, target)| workspace_holding(vcs, Path::new(dir), target));
+            .and_then(|(dir, target)| workspace_holding(vcs, views, Path::new(dir), target));
         match held {
             Some(workspace) => self.target_workspace = Some(workspace),
             None => self.without_at.push(Where::OnTarget),
@@ -4366,6 +4365,7 @@ impl Judging {
     pub fn dependent(
         mut self,
         vcs: &dyn Vcs,
+        views: &crate::views::Views,
         project_dir: &Path,
         dependent: &str,
         target: Option<&str>,
@@ -4375,8 +4375,8 @@ impl Judging {
             Some(target) => self = self.bind("<T>", target),
             None => self.without.push(ChoiceId::C12),
         }
-        let workspace = vcs
-            .store_view(project_dir)
+        let workspace = views
+            .store(vcs, project_dir)
             .map(|view| view.holders(&crate::vcs::RawRefName::new(dependent)))
             .ok()
             .and_then(|held| held.into_iter().next())
@@ -4524,9 +4524,14 @@ impl Judging {
 }
 
 /// The workspace that has `branch` checked out in the repo at `dir`.
-pub(crate) fn workspace_holding(vcs: &dyn Vcs, dir: &Path, branch: &str) -> Option<PathBuf> {
-    let held = vcs
-        .store_view(dir)
+pub(crate) fn workspace_holding(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+    branch: &str,
+) -> Option<PathBuf> {
+    let held = views
+        .store(vcs, dir)
         .map(|view| view.holders(&crate::vcs::RawRefName::new(branch)))
         .ok()?;
     let checkout = held.into_iter().next()?;
@@ -5097,42 +5102,47 @@ pub fn choices(
 /// workspace `dir` is in when the verb runs in another.
 pub fn judge_edits(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     repo: impl fmt::Display,
     dir: &Path,
     dirty: Vec<String>,
     elsewhere: Option<&Path>,
 ) -> Option<Judged> {
-    judge_edits_settling(vcs, repo, dir, dirty, elsewhere, true)
+    judge_edits_settling(vcs, views, repo, dir, dirty, elsewhere, true)
 }
 
 /// [`judge_edits`], with any drift judged as the dirt it looks like and
 /// nothing refreshed, for a landing that settles drift itself.
 pub fn judge_edits_as_found(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     repo: impl fmt::Display,
     dir: &Path,
     dirty: Vec<String>,
     elsewhere: Option<&Path>,
 ) -> Option<Judged> {
-    judge_edits_settling(vcs, repo, dir, dirty, elsewhere, false)
+    judge_edits_settling(vcs, views, repo, dir, dirty, elsewhere, false)
 }
 
 fn judge_edits_settling(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     repo: impl fmt::Display,
     dir: &Path,
     dirty: Vec<String>,
     elsewhere: Option<&Path>,
     settle: bool,
 ) -> Option<Judged> {
-    let mut judging = match crate::vcs::mid_operation(vcs, dir) {
+    let mut judging = match views.mid_operation(vcs, dir) {
         Some(op) => State::EditsMidOperation.of(repo).subject(op.operation()),
-        None if crate::vcs::carry_interrupted(vcs, dir) => interrupted_carry(vcs, repo, dir),
-        None => match crate::vcs::set_back_in(vcs, dir) {
-            Ok(Some(back)) => set_back(vcs, repo, dir, &back, None, None),
+        None if crate::vcs::carry_interrupted(vcs, views, dir) => {
+            interrupted_carry(vcs, views, repo, dir)
+        }
+        None => match crate::vcs::set_back_in(vcs, views, dir) {
+            Ok(Some(back)) => set_back(vcs, views, repo, dir, &back, None, None),
             _ if dirty.is_empty() => return None,
-            _ if settle => dirty_beside_drift(vcs, repo, dir, dirty)?,
-            _ => self::dirty(vcs, repo, dir, dirty),
+            _ if settle => dirty_beside_drift(vcs, views, repo, dir, dirty)?,
+            _ => self::dirty(vcs, views, repo, dir, dirty),
         },
     };
     if let Some(workspace) = elsewhere {
@@ -5145,31 +5155,38 @@ fn judge_edits_settling(
 /// since no commit clears any of these: a merge of edits onto a moved tip
 /// left set back, conflicted files, or files both a move of its branch
 /// under it and an edit here changed. Otherwise `dirty`, listing `files`.
-pub fn dirty(vcs: &dyn Vcs, repo: impl fmt::Display, dir: &Path, files: Vec<String>) -> Judging {
-    if crate::vcs::carry_interrupted(vcs, dir) {
-        return interrupted_carry(vcs, repo, dir);
+pub fn dirty(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    repo: impl fmt::Display,
+    dir: &Path,
+    files: Vec<String>,
+) -> Judging {
+    if crate::vcs::carry_interrupted(vcs, views, dir) {
+        return interrupted_carry(vcs, views, repo, dir);
     }
-    if let Ok(Some(back)) = crate::vcs::set_back_in(vcs, dir) {
-        return set_back(vcs, repo, dir, &back, None, None);
+    if let Ok(Some(back)) = crate::vcs::set_back_in(vcs, views, dir) {
+        return set_back(vcs, views, repo, dir, &back, None, None);
     }
-    if let Ok(conflicted) = crate::vcs::read_view(vcs, dir).map(|view| view.unresolved_paths()) {
+    if let Ok(conflicted) = views.checkout(vcs, dir).map(|view| view.unresolved_paths()) {
         if !conflicted.is_empty() {
             return unresolved(repo, conflicted);
         }
     }
-    if let Ok(reading) = crate::check::read_drift(vcs, dir) {
+    if let Ok(reading) = crate::check::read_drift(vcs, views, dir) {
         if !reading.moved_and_edited().is_empty() {
             return held(vcs, repo, dir, &reading);
         }
     }
-    let behind = submodules_behind(vcs, dir);
+    let behind = submodules_behind(vcs, views, dir);
     if !files.is_empty() && files.iter().all(|file| behind.contains(file)) {
         return State::EditsSubmoduleBehind
             .of(repo)
             .bind_list("<paths>", &files)
             .listing(files);
     }
-    let tracked = crate::vcs::read_view(vcs, dir)
+    let tracked = views
+        .checkout(vcs, dir)
         .map(|view| view.tracked_paths())
         .unwrap_or_default();
     let reference = crate::settle::Listing::of(dir).is_reference();
@@ -5184,7 +5201,7 @@ pub fn dirty(vcs: &dyn Vcs, repo: impl fmt::Display, dir: &Path, files: Vec<Stri
 
 /// The paths of `dir`'s submodules whose checkout stands at a commit other
 /// than the one `dir` records and holds no edits of its own.
-fn submodules_behind(vcs: &dyn Vcs, dir: &Path) -> Vec<String> {
+fn submodules_behind(vcs: &dyn Vcs, views: &crate::views::Views, dir: &Path) -> Vec<String> {
     let Some(population) = vcs.population() else {
         return Vec::new();
     };
@@ -5194,10 +5211,12 @@ fn submodules_behind(vcs: &dyn Vcs, dir: &Path) -> Vec<String> {
         .into_iter()
         .filter(|submodule| {
             let checkout = dir.join(&submodule.path);
-            vcs.open(&checkout).is_ok()
-                && crate::vcs::head_commit(vcs, &checkout)
+            views.handle(vcs, &checkout).is_ok()
+                && views
+                    .head(vcs, &checkout)
                     .is_ok_and(|head| *head.id() != submodule.commit)
-                && crate::vcs::read_view(vcs, &checkout)
+                && views
+                    .checkout(vcs, &checkout)
                     .map(|view| view.reported_paths())
                     .is_ok_and(|edits| edits.is_empty())
         })
@@ -5212,24 +5231,28 @@ fn submodules_behind(vcs: &dyn Vcs, dir: &Path) -> Vec<String> {
 /// choice reads the checkout afresh.
 pub fn dirty_beside_drift(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     repo: impl fmt::Display,
     dir: &Path,
     files: Vec<String>,
 ) -> Option<Judging> {
     let repo = repo.to_string();
-    let held = crate::vcs::carry_holds(vcs, dir)
-        || crate::vcs::read_view(vcs, dir)
+    let held = crate::vcs::carry_holds(vcs, views, dir)
+        || views
+            .checkout(vcs, dir)
             .map(|view| view.unresolved_paths())
             .is_ok_and(|u| !u.is_empty());
-    let reading = match crate::check::read_drift(vcs, dir) {
+    let reading = match crate::check::read_drift(vcs, views, dir) {
         Ok(reading) if !held && reading.moved_and_edited().is_empty() => reading,
-        Err(e) if !held && vcs.open(dir).is_ok() => return Some(drift_unread(vcs, repo, dir, &e)),
-        _ => return Some(dirty(vcs, repo, dir, files)),
+        Err(e) if !held && views.handle(vcs, dir).is_ok() => {
+            return Some(drift_unread(vcs, repo, dir, &e))
+        }
+        _ => return Some(dirty(vcs, views, repo, dir, files)),
     };
     if !reading.is_refreshable() {
-        return (!files.is_empty()).then(|| dirty(vcs, repo, dir, files));
+        return (!files.is_empty()).then(|| dirty(vcs, views, repo, dir, files));
     }
-    let outcome = match crate::check::refresh_drift(vcs, dir, &reading) {
+    let outcome = match crate::check::refresh_drift(vcs, views, dir, &reading) {
         Ok(outcome) => outcome,
         Err(e) => crate::check::DriftRefresh {
             left_in_place: Some(crate::check::LeftInPlace {
@@ -5259,7 +5282,7 @@ pub fn dirty_beside_drift(
         );
     }
     if !outcome.held.is_empty() {
-        return Some(dirty(vcs, repo, dir, files));
+        return Some(dirty(vcs, views, repo, dir, files));
     }
     let left: Vec<String> = files
         .into_iter()
@@ -5270,7 +5293,7 @@ pub fn dirty_beside_drift(
                 .is_some_and(|refreshed| refreshed.replaced(file))
         })
         .collect();
-    (!left.is_empty()).then(|| dirty(vcs, repo, dir, left))
+    (!left.is_empty()).then(|| dirty(vcs, views, repo, dir, left))
 }
 
 /// `dir` given [`dirty_beside_drift`]'s judgment before a verb reads, stages,
@@ -5278,14 +5301,20 @@ pub fn dirty_beside_drift(
 /// and the checkout is held where that move's content cannot be told from what
 /// the verb would carry or commit, or where a file is conflicted. Edits of the
 /// operator's own are the verb's to handle.
-pub fn drift_held(vcs: &dyn Vcs, repo: impl fmt::Display, dir: &Path) -> Option<Judging> {
-    if !vcs.open(dir).is_ok() || crate::vcs::head_commit(vcs, dir).is_err() {
+pub fn drift_held(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    repo: impl fmt::Display,
+    dir: &Path,
+) -> Option<Judging> {
+    if !views.handle(vcs, dir).is_ok() || views.head(vcs, dir).is_err() {
         return None;
     }
-    let files = crate::vcs::read_view(vcs, dir)
+    let files = views
+        .checkout(vcs, dir)
         .map(|view| view.tracked_paths())
         .unwrap_or_default();
-    dirty_beside_drift(vcs, repo, dir, files).filter(|judging| {
+    dirty_beside_drift(vcs, views, repo, dir, files).filter(|judging| {
         matches!(
             judging.judged_state(),
             State::EditsMovedAndEdited
@@ -5298,12 +5327,13 @@ pub fn drift_held(vcs: &dyn Vcs, repo: impl fmt::Display, dir: &Path) -> Option<
 
 /// [`drift_held`] for the project repo at `dir`, refused.
 pub fn settle_project_drift(
+    views: &crate::views::Views,
     project: &crate::manifest::ProjectName,
     dir: &Path,
 ) -> anyhow::Result<()> {
     let vcs = crate::vcs::project_vcs();
     let repo = crate::workspace::project_rel_path(project);
-    let Some(judging) = drift_held(vcs.as_ref(), &repo, dir) else {
+    let Some(judging) = drift_held(vcs.as_ref(), views, &repo, dir) else {
         return Ok(());
     };
     let mut report = Report::default();
@@ -5381,13 +5411,15 @@ pub fn judge_settle_stop(vcs: &dyn Vcs, repo: impl fmt::Display, dir: &Path) -> 
 /// `dir`'s conflicted files, judged `unresolved` whatever else it holds.
 pub fn judge_unresolved(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     repo: impl fmt::Display,
     dir: &Path,
     elsewhere: Option<&Path>,
 ) -> Judged {
     let mut judging = unresolved(
         repo,
-        crate::vcs::read_view(vcs, dir)
+        views
+            .checkout(vcs, dir)
             .map(|view| view.unresolved_paths())
             .unwrap_or_default(),
     );
@@ -5479,15 +5511,21 @@ pub struct KeptBackup {
 /// `refused` is the VCS's own account of the step it refused.
 /// An interrupted carry in `dir`, named by its backup and the step that
 /// failed, if one did.
-pub fn interrupted_carry(vcs: &dyn Vcs, repo: impl fmt::Display, dir: &Path) -> Judging {
-    let backup = crate::vcs::carry_backup_in(vcs, dir)
+pub fn interrupted_carry(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    repo: impl fmt::Display,
+    dir: &Path,
+) -> Judging {
+    let backup = crate::vcs::carry_backup_in(vcs, views, dir)
         .ok()
         .flatten()
         .map(|b| b.as_str().to_owned())
         .unwrap_or_default();
-    let failed = crate::vcs::read_view(vcs, dir)
+    let failed = views
+        .checkout(vcs, dir)
         .ok()
-        .and_then(|view| view.interrupted)
+        .and_then(|view| view.interrupted.clone())
         .and_then(|i| i.failed);
     let mut subject = format!("the carry's backup is {backup}");
     if let Some(failed) = failed {
@@ -5512,6 +5550,7 @@ pub fn interrupted_carry(vcs: &dyn Vcs, repo: impl fmt::Display, dir: &Path) -> 
 
 pub fn set_back(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     repo: impl fmt::Display,
     dir: &Path,
     back: &crate::vcs::SetBack,
@@ -5538,12 +5577,12 @@ pub fn set_back(
             .collect();
         subject.push_str(&format!("; the VCS refused: {}", said.join(" ")));
     }
-    let gone = !vcs
-        .store_view(dir)
+    let gone = !views
+        .store(vcs, dir)
         .map(|view| view.resolved_tip(&crate::vcs::RawRefName::new(back.branch.clone())))
         .is_ok_and(|tip| tip.is_some());
-    let elsewhere: Vec<PathBuf> = vcs
-        .store_view(dir)
+    let elsewhere: Vec<PathBuf> = views
+        .store(vcs, dir)
         .map(|view| view.holders(&crate::vcs::RawRefName::new(back.branch.clone())))
         .unwrap_or_default()
         .into_iter()
@@ -5579,7 +5618,7 @@ pub fn set_back(
     }
     edits.sort();
     let staged = vcs.staged_against_head(dir).unwrap_or_default();
-    let all_kept = set_asides_against(vcs, dir, back).unwrap_or_default();
+    let all_kept = set_asides_against(vcs, views, dir, back).unwrap_or_default();
     if !all_kept.is_empty() {
         subject.push_str(&format!(
             "; edits set aside here are kept as {}",
@@ -5593,7 +5632,7 @@ pub fn set_back(
     let kept = all_kept.last();
     let carried = match gone {
         true => Ok(crate::vcs::UncomparedPaths::default()),
-        false => carried_over(vcs, dir, back, &edits),
+        false => carried_over(vcs, views, dir, back, &edits),
     };
     if let Ok(uncompared) = &carried {
         if !uncompared.ignored.is_empty() {
@@ -5667,13 +5706,14 @@ pub fn set_back(
 /// hold, oldest first.
 fn set_asides_against(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     back: &crate::vcs::SetBack,
 ) -> Result<Vec<crate::vcs::BackupName>, crate::vcs::VcsError> {
-    let store = vcs.open_store(dir)?;
+    let store = views.store_handle(vcs, dir)?;
     let history = store.history();
     let mut kept = Vec::new();
-    for backup in store.view()?.kept.backups {
+    for backup in views.store(vcs, dir)?.kept.backups.iter().cloned() {
         let ours = backup.mark == Some(crate::vcs::BackupMark::SetAside)
             && backup.source
                 == crate::vcs::BackupSource::Branch(crate::vcs::RawRefName::new(
@@ -5697,16 +5737,17 @@ fn set_asides_against(
 /// tip changes from the tip the files hold, and each edit standing there.
 pub fn carried_over(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     back: &crate::vcs::SetBack,
     edits: &[String],
 ) -> anyhow::Result<crate::vcs::UncomparedPaths> {
-    let tip = vcs
-        .store_view(dir)
+    let tip = views
+        .store(vcs, dir)
         .map(|view| view.resolved_tip(&crate::vcs::RawRefName::new(back.branch.clone())))?
         .ok_or_else(|| crate::refusal::revision_not_found(dir, &back.branch))?;
-    let mut paths = vcs
-        .open_store(dir)?
+    let mut paths = views
+        .store_handle(vcs, dir)?
         .history()
         .changed_paths(&back.at, tip.id())?;
     paths.extend(edits.iter().cloned());

@@ -61,61 +61,14 @@ pub use restore::{
     Restored,
 };
 pub use store_view::{
-    create_branch, destroy, retake_in_from, BranchFacts, BranchMove, Effect, Expect, Kept,
-    LinkedWrite, MoveWarrant, Named, OtherKind, OtherRef, Publish, ReadStore, Registered,
-    RemoteFacts, RemoteRoles, SavepointDrop, SavepointEntry, SavepointFiling, StoreView, Unclaimed,
+    create_branch, destroy, BranchFacts, BranchMove, Effect, Expect, Kept, LinkedWrite,
+    MoveWarrant, Named, OtherKind, OtherRef, Publish, Registered, RemoteFacts, RemoteRoles,
+    SavepointDrop, SavepointEntry, SavepointFiling, StoreView, Unclaimed,
 };
 pub use view::{
-    head_attachment, head_commit, mid_op, mid_operation, named_head, read_view, Busy, BusyBy,
-    CheckoutView, ConflictKind, Edit, EditKind, Hold, Holder, Interrupted, On, Operation, Progress,
-    Standing, StepFailed, Stopped, StoppedKind, Unknown,
+    Busy, BusyBy, CheckoutView, ConflictKind, Edit, EditKind, Hold, Holder, Interrupted, On,
+    Operation, Progress, Standing, StepFailed, Stopped, StoppedKind, Unknown,
 };
-
-/// Read the checkout at `dir` afresh, plan `to` from that read, and carry
-/// it out: the interim rule until views are threaded through each verb.
-pub fn bring_now(
-    vcs: &dyn Vcs,
-    dir: &Path,
-    to: BringTo,
-    key: Option<&RecordKey>,
-) -> Result<Brought, VcsError> {
-    let checkout = vcs.open(dir)?;
-    let key = match (&to, key) {
-        (_, Some(key)) => Some(key.clone()),
-        (BringTo::BranchTip { .. } | BringTo::TakeFilesAsEdits, None) => None,
-        (BringTo::Advance { .. } | BringTo::Switch { .. } | BringTo::Detach { .. }, None) => {
-            op_key_for(dir)
-        }
-        (BringTo::Rewritten { key, .. }, None) => Some(key.clone()),
-    };
-    let seen = finish_interrupted(&checkout, checkout.view()?, key.as_ref())?;
-    let writing = match (&to, &key) {
-        (BringTo::Advance { .. }, None) => Operation::Advance,
-        (BringTo::Switch { .. }, None) => Operation::Switch,
-        (BringTo::Detach { .. }, None) => Operation::Detach,
-        _ => Operation::BringUp,
-    };
-    let seen = finish_keyless(&checkout, seen, writing)?;
-    if let Some(operation) = seen.stopped.as_ref().and_then(|s| s.kind.mid_operation()) {
-        return Err(VcsError::MidOperation {
-            repo: dir.to_path_buf(),
-            operation,
-        });
-    }
-    let plan = checkout.plan_bring(&seen, to)?;
-    checkout.bring(plan, key.as_ref()).map_err(|e| match e {
-        VcsError::Refused { repo, refusal } => match &refusal.why {
-            Why::EditsHeld(held) if held.iter().all(|h| h.why == HeldWhy::InTheWay) => {
-                VcsError::UntrackedCollision {
-                    repo,
-                    paths: held.iter().map(|h| h.path.clone()).collect(),
-                }
-            }
-            _ => VcsError::Refused { repo, refusal },
-        },
-        other => other,
-    })
-}
 
 /// The key of the operation in flight in the workspace holding the checkout
 /// at `dir`, for the writes that operation makes there: `None` outside an
@@ -144,30 +97,6 @@ pub fn op_key_for(dir: &Path) -> Option<RecordKey> {
     }
 }
 
-/// Finish the write of rwv's own that a kill cut short in the checkout under
-/// `key`, the operation's own, as that operation's next write there does
-/// before its own: the checkout as it stands after, or as `seen` where
-/// nothing of the operation's was interrupted. A write under another key, or
-/// none, is left for the verb that recovers it.
-pub fn finish_interrupted(
-    checkout: &Checkout,
-    seen: CheckoutView,
-    key: Option<&RecordKey>,
-) -> Result<CheckoutView, VcsError> {
-    let ours = match (&seen.interrupted, key) {
-        (Some(interrupted), Some(RecordKey::Op { op, .. })) => matches!(
-            &interrupted.key,
-            Some(RecordKey::Op { op: theirs, .. }) if theirs == op
-        ),
-        _ => false,
-    };
-    if !ours {
-        return Ok(seen);
-    }
-    checkout.recover(&seen, RecoverHow::Resolve)?;
-    checkout.view()
-}
-
 /// Whether a verb about to make a `writing` write outside any operation
 /// finishes the keyless `interrupted` write it meets: every such verb
 /// finishes a bring-up, and a move or a commit is finished by a verb that
@@ -179,42 +108,6 @@ pub fn recovers_keyless(interrupted: Operation, writing: Operation) -> bool {
         _ => None,
     };
     interrupted == Operation::BringUp || row(interrupted).is_some_and(|r| row(writing) == Some(r))
-}
-
-/// Finish the keyless write a kill cut short in the checkout where
-/// [`recovers_keyless`] says a `writing` write outside any operation
-/// finishes it: the checkout as it stands after, or as `seen`.
-pub fn finish_keyless(
-    checkout: &Checkout,
-    seen: CheckoutView,
-    writing: Operation,
-) -> Result<CheckoutView, VcsError> {
-    let finishes = seen
-        .interrupted
-        .as_ref()
-        .is_some_and(|i| i.key.is_none() && recovers_keyless(i.operation, writing));
-    if !finishes {
-        return Ok(seen);
-    }
-    checkout.recover(&seen, RecoverHow::Resolve)?;
-    checkout.view()
-}
-
-/// Finish the write a kill cut short in the checkout at `dir` that this
-/// call's own place finishes: inside an operation, that operation's keyed
-/// write ([`finish_interrupted`]); outside one, the keyless write of
-/// `writing`'s row ([`finish_keyless`]). The checkout as it stands after.
-pub fn finish_own_in(
-    vcs: &dyn Vcs,
-    dir: &Path,
-    writing: Operation,
-) -> Result<CheckoutView, VcsError> {
-    let checkout = vcs.open(dir)?;
-    let seen = checkout.view()?;
-    match op_key_for(dir) {
-        Some(key) => finish_interrupted(&checkout, seen, Some(&key)),
-        None => finish_keyless(&checkout, seen, writing),
-    }
 }
 
 /// Refuse `Interrupted` where `seen`, the checkout at `dir`, holds an
@@ -257,39 +150,6 @@ pub fn recovering_verb(interrupted: &Interrupted) -> &'static str {
             | Operation::Rewritten,
         ) => "`rwv doctor --fix --abandon-interrupted`",
     }
-}
-
-/// [`finish_interrupted`] in the checkout at `dir` for the operation `op`,
-/// as that operation's abort does before it restores anything.
-pub fn finish_interrupted_of(dir: &Path, op: &crate::op_state::OpId) -> Result<(), VcsError> {
-    let Ok(checkout) = project_vcs().open(dir) else {
-        return Ok(());
-    };
-    let key = RecordKey::Op {
-        op: op.clone(),
-        n: 0,
-    };
-    finish_interrupted(&checkout, checkout.view()?, Some(&key)).map(drop)
-}
-
-/// [`bring_now`] onto `branch`, which stands in the checkout's store at
-/// `tip`.
-pub fn switch_now(
-    vcs: &dyn Vcs,
-    dir: &Path,
-    branch: &RawRefName,
-    tip: &ResolvedRevisionId,
-    departure: Departure,
-) -> Result<Brought, VcsError> {
-    bring_now(
-        vcs,
-        dir,
-        BringTo::Switch {
-            branch: FoundBranch::existing(dir.to_path_buf(), branch.clone(), tip.clone()),
-            departure,
-        },
-        None,
-    )
 }
 
 /// The key a backend keeps what one write left behind under.
@@ -2393,7 +2253,6 @@ pub struct MemberBirth {
 /// What a pruning fetch did, and what the VCS said while it did it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PruningFetch {
-    pub moves: Vec<RemoteBranchMove>,
     /// The remotes the fetch completed.
     pub fetched: Vec<RemoteHandle>,
     /// The VCS's own progress report, for a caller that relays it.
@@ -2408,29 +2267,6 @@ pub struct PruningFetch {
 pub enum Superseded {
     Kept,
     Forgotten,
-}
-
-/// What a pruning fetch did to one remote-tracking branch.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RemoteBranchMove {
-    /// The branch as the repo spells it remote-qualified (git: `origin/main`).
-    pub branch: String,
-    pub change: BranchChange,
-}
-
-/// How a remote-tracking branch moved in a pruning fetch.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum BranchChange {
-    /// The remote has the branch and the repo had no record of it.
-    Created { to: String },
-    /// The new tip descends from the old one.
-    Advanced { from: String, to: String },
-    /// The new tip does not descend from the old one. The old tip is kept as
-    /// the branch's superseded tip.
-    Rewritten { from: String, to: String },
-    /// The remote no longer has the branch. Nothing is kept: a prune
-    /// supersedes nothing.
-    Pruned { from: String },
 }
 
 /// A local branch name arrived at through a *named* projection.
@@ -2607,7 +2443,7 @@ impl fmt::Display for FoundBranch {
 /// # Compile-time invariant
 ///
 /// A witness cannot be forged: the fields are private and the only
-/// producer is [`head_attachment`], from a view it reads.
+/// producer is the attachment a `CheckoutView` reads.
 ///
 /// ```compile_fail
 /// use repoweave::vcs::{AttachedRef, RawRefName};
@@ -2841,17 +2677,6 @@ pub enum RemoteBranchCopies {
     AsLastFetched,
 }
 
-/// What HEAD is, in a workspace that is **known to be a repo**.
-///
-/// The `current_ref` this replaced (now deleted) collapsed four distinct
-/// conditions into a single `Ok(None)` — on a branch, unborn, detached, and
-/// not-a-repo-at-all — which is how `rwv push` came to report "is on a
-/// detached HEAD" for a directory that was not a repo. Two of the four are
-/// errors rather than
-/// states ([`VcsError::Open`], [`VcsError::Failed`]), so
-/// [`head_attachment`] is total over the remaining three and every
-/// caller's `match` is exhaustive. The value that meant all four does not
-/// exist.
 /// What one of a path's index entry or file holds, against `HEAD` and the
 /// tip the checkout's branch moved from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2916,28 +2741,38 @@ impl SetBack {
 
 /// Whether a carry holds the checkout at `dir` off its branch: set back, or
 /// cut short part-way.
-pub fn carry_holds(vcs: &dyn Vcs, dir: &Path) -> bool {
-    matches!(set_back_in(vcs, dir), Ok(Some(_))) || carry_interrupted(vcs, dir)
+pub fn carry_holds(vcs: &dyn Vcs, views: &crate::views::Views, dir: &Path) -> bool {
+    views
+        .checkout(vcs, dir)
+        .is_ok_and(|view| SetBack::of(&view).is_some() || carry_cut_short(&view))
 }
 
 /// Whether a carry's write in the checkout at `dir` was cut short.
-pub fn carry_interrupted(vcs: &dyn Vcs, dir: &Path) -> bool {
-    read_view(vcs, dir).is_ok_and(|view| {
-        view.interrupted
-            .is_some_and(|i| i.operation == Operation::Carry)
-    })
+pub fn carry_interrupted(vcs: &dyn Vcs, views: &crate::views::Views, dir: &Path) -> bool {
+    views
+        .checkout(vcs, dir)
+        .is_ok_and(|view| carry_cut_short(&view))
 }
 
-/// The backup an interrupted carry in the checkout at `dir` names, and the
-/// view it was read from.
-pub fn carry_backup_in(vcs: &dyn Vcs, dir: &Path) -> Result<Option<BackupName>, VcsError> {
-    let store = vcs.open_store(dir)?;
-    let names: Vec<BackupName> = store
-        .view()?
+fn carry_cut_short(view: &CheckoutView) -> bool {
+    view.interrupted
+        .as_ref()
+        .is_some_and(|i| i.operation == Operation::Carry)
+}
+
+/// The backup an interrupted carry in the checkout at `dir` names.
+pub fn carry_backup_in(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+) -> Result<Option<BackupName>, VcsError> {
+    let store = views.store_handle(vcs, dir)?;
+    let names: Vec<BackupName> = views
+        .store(vcs, dir)?
         .kept
         .backups
-        .into_iter()
-        .map(|b| b.name)
+        .iter()
+        .map(|b| b.name.clone())
         .collect();
     let here = crate::path_spelling::CanonicalPath::of(dir);
     Ok(store
@@ -2951,9 +2786,13 @@ pub fn carry_backup_in(vcs: &dyn Vcs, dir: &Path) -> Result<Option<BackupName>, 
         .map(|g| g.name))
 }
 
-/// Where the checkout at `dir` stands set back, read afresh.
-pub fn set_back_in(vcs: &dyn Vcs, dir: &Path) -> Result<Option<SetBack>, VcsError> {
-    read_view(vcs, dir).map(|view| SetBack::of(&view))
+/// Where the held view shows the checkout at `dir` set back.
+pub fn set_back_in(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+) -> Result<Option<SetBack>, VcsError> {
+    views.checkout(vcs, dir).map(|view| SetBack::of(&view))
 }
 
 /// What a VCS command did that the VCS may refuse: its result, or its own
@@ -3180,9 +3019,13 @@ impl DestroyProof {
         branch: &RawRefName,
     ) -> Result<Option<ResolvedRevisionId>, VcsError> {
         match site {
-            Site::Local => vcs.store_view(store).map(|view| view.resolved_tip(branch)),
+            Site::Local => vcs
+                .open_store(store)?
+                .view()
+                .map(|view| view.resolved_tip(branch)),
             Site::Remote(remote) => Ok(vcs
-                .store_view(store)
+                .open_store(store)?
+                .view()
                 .map(|view| view.copies_of(branch))?
                 .into_iter()
                 .find(|copy| copy.remote == *remote)
@@ -3321,6 +3164,7 @@ impl DestroyProof {
     pub fn redundant_backup(
         vcs: &dyn Vcs,
         store: &Path,
+        view: &StoreView,
         backup: BackupWitness,
         counted: RemoteTracking,
     ) -> Result<Result<Self, BackupKept>, VcsError> {
@@ -3331,12 +3175,14 @@ impl DestroyProof {
         if guard.sole_home {
             return Ok(Err(BackupKept::SoleHome));
         }
-        let redundant = vcs.listed_backups(store, counted)?.iter().any(|l| {
-            l.backup.name == backup.backup().name
-                && l.backup.tip.id() == backup.backup().tip.id()
-                && l.redundant()
-        });
-        if !redundant {
+        if !reached_by_no_branch(
+            &vcs.open_store(store)?,
+            view,
+            backup.backup().tip.id(),
+            counted,
+        )?
+        .is_empty()
+        {
             return Ok(Err(BackupKept::NotRedundant));
         }
         Ok(Ok(Self::of_backup(store, backup, BackupGround::Redundant)))
@@ -3704,18 +3550,19 @@ pub enum LeftBehind {
 /// its store, saying whether this call authored the branch.
 pub fn create_on(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     found: &FoundBranch,
     dest: &Path,
     files: CheckoutFiles,
     key: Option<&RecordKey>,
 ) -> Result<RefOrigin, VcsError> {
-    vcs.linked_in(found.store(), |linked| {
+    let born = vcs.linked_in(found.store(), |linked| {
         linked.create_checkout(dest, Birth::OnBranch(found), files, key)
-    })
-    .map(|born| {
-        born.ref_origin
-            .expect("a checkout born on a branch says whether it authored it")
-    })
+    })?;
+    views.applied(vcs, found.store(), &born.effect)?;
+    Ok(born
+        .ref_origin
+        .expect("a checkout born on a branch says whether it authored it"))
 }
 
 impl dyn Vcs + '_ {
@@ -4502,7 +4349,8 @@ pub trait Vcs: Send + Sync {
             return Ok(None);
         };
         let at = ResolvedRevisionId::from(at);
-        if reached_by_no_branch(&self.open_store(repo)?, at.id(), RemoteTracking::Counted)?
+        let store = self.open_store(repo)?;
+        if reached_by_no_branch(&store, &store.view()?, at.id(), RemoteTracking::Counted)?
             .is_empty()
         {
             return Ok(None);

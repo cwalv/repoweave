@@ -992,10 +992,17 @@ mod tests {
             move |vcs| vcs.put_branch(Path::new("/store"), &name, rev('a'))
         });
 
-        assert_eq!(fake.store_view(store).unwrap().resolved_tip(&name), None);
+        assert_eq!(
+            crate::views::Views::new()
+                .store(&fake, store)
+                .unwrap()
+                .resolved_tip(&name),
+            None
+        );
         assert_eq!(
             crate::vcs::create_on(
                 &fake,
+                &crate::views::Views::new(),
                 &FoundBranch::named(store.to_path_buf(), name.as_str(), rev('b')),
                 Path::new("/dest"),
                 crate::vcs::CheckoutFiles::Written,
@@ -1016,6 +1023,7 @@ mod tests {
         assert_eq!(
             crate::vcs::create_on(
                 &fake,
+                &crate::views::Views::new(),
                 &FoundBranch::named(store.to_path_buf(), name.as_str(), rev('b')),
                 Path::new("/dest"),
                 crate::vcs::CheckoutFiles::Written,
@@ -1037,8 +1045,8 @@ mod tests {
             VcsError::not_a_checkout(store.to_path_buf()),
         );
 
-        assert!(fake.store_view(store).is_err());
-        assert!(fake.store_view(store).is_ok());
+        assert!(crate::views::Views::new().store(&fake, store).is_err());
+        assert!(crate::views::Views::new().store(&fake, store).is_ok());
     }
 
     #[test]
@@ -1089,6 +1097,7 @@ mod tests {
         assert_eq!(
             crate::vcs::create_on(
                 &fake,
+                &crate::views::Views::new(),
                 &FoundBranch::named(store.to_path_buf(), name.as_str(), rev('b')),
                 Path::new("/dest"),
                 crate::vcs::CheckoutFiles::Written,
@@ -1149,13 +1158,21 @@ mod tests {
                 if unpopulated {
                     crate::vcs::create_on(
                         &fake,
+                        &crate::views::Views::new(),
                         r,
                         dest,
                         crate::vcs::CheckoutFiles::Unwritten,
                         None,
                     )
                 } else {
-                    crate::vcs::create_on(&fake, r, dest, crate::vcs::CheckoutFiles::Written, None)
+                    crate::vcs::create_on(
+                        &fake,
+                        &crate::views::Views::new(),
+                        r,
+                        dest,
+                        crate::vcs::CheckoutFiles::Written,
+                        None,
+                    )
                 }
             };
 
@@ -1192,6 +1209,7 @@ mod tests {
 
         let created = crate::vcs::create_on(
             &fake,
+            &crate::views::Views::new(),
             &found("p--w", rev('b')),
             Path::new("/one"),
             crate::vcs::CheckoutFiles::Unwritten,

@@ -557,14 +557,24 @@ impl GitVcs {
         };
         for filing in filing {
             match filing {
-                SavepointFiling::Checkout { dir } => {
+                SavepointFiling::Checkout { dir, on, standing } => {
                     if handle::open_store(dir)?.id() != store {
                         return Err(refused(format!(
                             "{} is not a checkout of this store",
                             dir.display()
                         )));
                     }
-                    let view = crate::vcs::read_view(&GitVcs, dir)?;
+                    let view = handle::open(dir)?.view()?;
+                    if view.on != *on || view.standing != *standing {
+                        return Err(VcsError::Refused {
+                            repo: dir.clone(),
+                            refusal: Box::new(crate::vcs::Refusal {
+                                why: crate::vcs::Why::Moved,
+                                now: Some(crate::vcs::Now::Checkout(Box::new(view))),
+                                effect: None,
+                            }),
+                        });
+                    }
                     let head = view.head(dir)?;
                     let saved = match view.on {
                         On::Branch { name, tip: Some(_) } => {
@@ -675,7 +685,10 @@ impl GitVcs {
         })
     }
 
-    fn entries_under(run_in: &Path, key: &SavepointKey) -> Result<Vec<SavepointEntry>, VcsError> {
+    pub(super) fn entries_under(
+        run_in: &Path,
+        key: &SavepointKey,
+    ) -> Result<Vec<SavepointEntry>, VcsError> {
         Ok(Self::savepoints_under(run_in, key)?
             .into_iter()
             .map(|f| match f.saved {
@@ -1453,9 +1466,12 @@ mod tests {
         git(&upstream, &["branch", "-f", "moved", a.as_str()]);
         git(&upstream, &["branch", "fresh", b.as_str()]);
         let mut view = GitVcs::store_view(&clone).unwrap();
-        let (_, fetched) = crate::fetch_claim::FetchClaim::hold(&GitVcs, &clone, |claim| {
-            Ok(store(&clone).fetch(claim, None, crate::vcs::Superseded::Kept)?)
-        })
+        let (_, fetched) = crate::fetch_claim::FetchClaim::hold(
+            &GitVcs,
+            &crate::views::Views::new(),
+            &clone,
+            |claim| Ok(store(&clone).fetch(claim, None, crate::vcs::Superseded::Kept)?),
+        )
         .unwrap();
         view.apply(&fetched);
         let now = GitVcs::store_view(&clone).unwrap();
@@ -1584,19 +1600,26 @@ mod tests {
     fn a_filing_is_all_or_none_and_a_checkout_s_replaces_its_last() {
         let (_tmp, main, a, b) = store_with(&["side"]);
         let key = op_key("op-1");
-        let checkout = SavepointFiling::Checkout { dir: main.clone() };
+        let checkout = || {
+            SavepointFiling::checkout(
+                &main,
+                &crate::git::handle::open(&main)
+                    .and_then(|c| c.view())
+                    .unwrap(),
+            )
+        };
         let side_at = |tip: &CommitId| SavepointFiling::Branch {
             name: name("side"),
             tip: tip.clone(),
         };
-        let refused = store(&main).file_savepoints(&key, &[checkout.clone(), side_at(&b)]);
+        let refused = store(&main).file_savepoints(&key, &[checkout(), side_at(&b)]);
         assert!(refused.is_err(), "'side' is at a, not b");
         assert_eq!(
             GitVcs::store_view(&main).unwrap().kept.savepoints,
             BTreeMap::new()
         );
         let filed = store(&main)
-            .file_savepoints(&key, &[checkout.clone(), side_at(&a)])
+            .file_savepoints(&key, &[checkout(), side_at(&a)])
             .unwrap();
         let both = vec![
             SavepointEntry::Checkout {
@@ -1616,9 +1639,7 @@ mod tests {
             }
         );
         git(&main, &["switch", "-q", "--detach", a.as_str()]);
-        store(&main)
-            .file_savepoints(&key, std::slice::from_ref(&checkout))
-            .unwrap();
+        store(&main).file_savepoints(&key, &[checkout()]).unwrap();
         let view = GitVcs::store_view(&main).unwrap();
         assert_eq!(
             view.kept.savepoints[&key],
@@ -1634,27 +1655,23 @@ mod tests {
             ]
         );
         git(&main, &["switch", "-q", "main"]);
-        store(&main)
-            .file_savepoints(&key, std::slice::from_ref(&checkout))
-            .unwrap();
+        store(&main).file_savepoints(&key, &[checkout()]).unwrap();
         git(&main, &["commit", "-q", "--allow-empty", "-m", "c"]);
         let c = id(&git(&main, &["rev-parse", "HEAD"]));
-        store(&main)
-            .file_savepoints(&key, std::slice::from_ref(&checkout))
-            .unwrap();
+        store(&main).file_savepoints(&key, &[checkout()]).unwrap();
         assert_eq!(
             GitVcs::store_view(&main).unwrap().saved_checkout(&key),
             Some((Some(&name("main")), &c)),
             "a re-file on the same branch replaces the savepoint in place"
         );
         git(&main, &["switch", "-q", "-c", "x"]);
-        store(&main)
-            .file_savepoints(&key, std::slice::from_ref(&checkout))
-            .unwrap();
+        store(&main).file_savepoints(&key, &[checkout()]).unwrap();
         git(&main, &["switch", "-q", "main"]);
         git(&main, &["branch", "-q", "-D", "x"]);
         git(&main, &["switch", "-q", "-c", "x/nested"]);
-        let err = store(&main).file_savepoints(&key, &[checkout]).unwrap_err();
+        let err = store(&main)
+            .file_savepoints(&key, &[checkout()])
+            .unwrap_err();
         assert!(format!("{err}").contains("nests"), "{err}");
         assert_eq!(
             GitVcs::store_view(&main).unwrap().saved_checkout(&key),
@@ -1663,11 +1680,41 @@ mod tests {
     }
 
     #[test]
+    fn a_checkout_s_filing_refuses_a_checkout_that_moved_since_it_was_read() {
+        let (_tmp, main, _a, _b) = store_with(&[]);
+        let read = crate::git::handle::open(&main)
+            .and_then(|c| c.view())
+            .unwrap();
+        git(&main, &["commit", "-q", "--allow-empty", "-m", "moved"]);
+        let err = store(&main)
+            .file_savepoints(&op_key("op-1"), &[SavepointFiling::checkout(&main, &read)])
+            .unwrap_err();
+        assert!(
+            matches!(&err, VcsError::Refused { refusal, .. } if refusal.why == crate::vcs::Why::Moved),
+            "{err}"
+        );
+        assert_eq!(
+            GitVcs::store_view(&main)
+                .unwrap()
+                .saved_checkout(&op_key("op-1")),
+            None
+        );
+    }
+
+    #[test]
     fn a_checkout_s_filing_refuses_a_checkout_of_another_store() {
         let (_tmp, main, _a, _b) = store_with(&[]);
         let (_other_tmp, other, _, _) = store_with(&[]);
         let err = store(&main)
-            .file_savepoints(&op_key("op-1"), &[SavepointFiling::Checkout { dir: other }])
+            .file_savepoints(
+                &op_key("op-1"),
+                &[SavepointFiling::checkout(
+                    &other,
+                    &crate::git::handle::open(&other)
+                        .and_then(|c| c.view())
+                        .unwrap(),
+                )],
+            )
             .unwrap_err();
         assert!(
             format!("{err}").contains("not a checkout of this store"),
@@ -1685,7 +1732,12 @@ mod tests {
         let key = op_key("op-1");
         let filing = |tip: &CommitId| {
             [
-                SavepointFiling::Checkout { dir: main.clone() },
+                SavepointFiling::checkout(
+                    &main,
+                    &crate::git::handle::open(&main)
+                        .and_then(|c| c.view())
+                        .unwrap(),
+                ),
                 SavepointFiling::Branch {
                     name: name("side"),
                     tip: tip.clone(),
@@ -1734,7 +1786,12 @@ mod tests {
             .file_savepoints(
                 &key,
                 &[
-                    SavepointFiling::Checkout { dir: main.clone() },
+                    SavepointFiling::checkout(
+                        &main,
+                        &crate::git::handle::open(&main)
+                            .and_then(|c| c.view())
+                            .unwrap(),
+                    ),
                     SavepointFiling::Branch {
                         name: name("side"),
                         tip: a.clone(),

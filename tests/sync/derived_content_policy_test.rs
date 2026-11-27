@@ -140,9 +140,11 @@ fn resume(p: &Path) -> Integrated {
 }
 
 fn stopped_replay(p: &Path) -> bool {
-    repoweave::vcs::read_view(&*git_vcs(), p)
+    repoweave::views::Views::new()
+        .checkout(&*git_vcs(), p)
         .unwrap()
         .stopped
+        .clone()
         .is_some_and(|stopped| stopped.kind == StoppedKind::Replay)
 }
 

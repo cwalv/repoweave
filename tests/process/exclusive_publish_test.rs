@@ -130,6 +130,7 @@ fn called(
             let vcs = repoweave::git::git_vcs();
             repoweave::landing_claim::LandingClaim::take(
                 vcs.as_ref(),
+                &repoweave::views::Views::new(),
                 other(),
                 &repoweave::manifest::ProjectName::new("web-app").expect("project"),
                 "main",
@@ -140,7 +141,12 @@ fn called(
         }
         "fetch" => {
             let vcs = repoweave::git::git_vcs();
-            repoweave::fetch_claim::FetchClaim::hold(vcs.as_ref(), other(), |_| Ok(()))
+            repoweave::fetch_claim::FetchClaim::hold(
+                vcs.as_ref(),
+                &repoweave::views::Views::new(),
+                other(),
+                |_| Ok(()),
+            )
         }
         "stamp" => repoweave::owned_state::stamp_owned_digest(workspace, "Cargo.lock", b"x"),
         other => panic!("no such call {other}"),
@@ -281,6 +287,7 @@ fn a_takeover_whose_guard_refuses_leaves_the_dead_claim_and_no_guard() {
     let vcs = repoweave::git::git_vcs();
     let _dead = repoweave::landing_claim::LandingClaim::take(
         vcs.as_ref(),
+        &repoweave::views::Views::new(),
         &project,
         &repoweave::manifest::ProjectName::new("web-app").expect("project"),
         "main",

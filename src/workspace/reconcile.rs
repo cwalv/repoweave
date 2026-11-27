@@ -201,7 +201,10 @@ fn candidate_projects(root: &Path, presence: &MarkerPresence) -> anyhow::Result<
 /// None while the index the other two are judged against is at the old path:
 /// it is read by nothing until it is converted, and the verbs that read it
 /// refuse then.
-pub fn disagreement_at(root: &Path) -> anyhow::Result<Option<Disagreement>> {
+pub fn disagreement_at(
+    views: &crate::views::Views,
+    root: &Path,
+) -> anyhow::Result<Option<Disagreement>> {
     let presence = observe_marker(&WorkweaveMarker::path_in(root));
     for project in candidate_projects(root, &presence)? {
         let Some(primary) = relation_primary(root, &project)? else {
@@ -240,6 +243,7 @@ pub fn disagreement_at(root: &Path) -> anyhow::Result<Option<Disagreement>> {
                 if marker.names_primary(&primary)
                     && marker.project() == &project
                     && crate::check::workweave_claimants(
+                        views,
                         primary.as_path(),
                         &project,
                         marker.name(),
@@ -272,10 +276,11 @@ pub fn reconcile_invocation(
     cwd: &Path,
     policy: impl FnOnce(&Path) -> anyhow::Result<Policy>,
 ) -> anyhow::Result<()> {
+    let views = &crate::views::Views::new();
     let Ok((site, _)) = walk_to_weave_root(cwd) else {
         return Ok(());
     };
-    let Some(disagreement) = disagreement_at(site.dir.as_path())? else {
+    let Some(disagreement) = disagreement_at(views, site.dir.as_path())? else {
         return Ok(());
     };
     match policy(site.dir.as_path())? {
@@ -290,6 +295,7 @@ pub fn reconcile_invocation(
 /// Refuse unless the marker, the index entry at `dir` and the worktree
 /// relation agree that `dir` is a workweave of `primary`'s `project`.
 pub fn require_agreement(
+    views: &crate::views::Views,
     primary: &CanonicalPath,
     project: &ProjectName,
     dir: &Path,
@@ -306,7 +312,7 @@ pub fn require_agreement(
             ),
         ));
     }
-    match disagreement_at(dir)? {
+    match disagreement_at(views, dir)? {
         Some(disagreement) => Err(disagreement.refusal()),
         None => Ok(()),
     }

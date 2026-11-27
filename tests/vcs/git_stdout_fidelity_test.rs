@@ -27,9 +27,9 @@ fn a_changed_path_keeps_its_leading_whitespace() {
     let repo = tmp.path();
     repo_with_one_commit(repo);
     let vcs = repoweave::git::git_vcs();
-    let from = repoweave::vcs::head_commit(&*vcs, repo).unwrap();
+    let from = repoweave::views::Views::new().head(&*vcs, repo).unwrap();
     commit_edit_to_leading_space_file(repo);
-    let to = repoweave::vcs::head_commit(&*vcs, repo).unwrap();
+    let to = repoweave::views::Views::new().head(&*vcs, repo).unwrap();
 
     assert_eq!(
         vcs.open_store(repo)
@@ -47,11 +47,17 @@ fn a_moved_member_reshares_the_file_whose_name_begins_with_whitespace() {
     let repo = tmp.path();
     repo_with_one_commit(repo);
     let vcs = repoweave::git::git_vcs();
-    let from = repoweave::vcs::head_commit(&*vcs, repo).unwrap();
+    let from = repoweave::views::Views::new().head(&*vcs, repo).unwrap();
     commit_edit_to_leading_space_file(repo);
 
-    let settled =
-        repoweave::settle::settle_moved(vcs.as_ref(), repo, Role::Reference, Some(&from)).unwrap();
+    let settled = repoweave::settle::settle_moved(
+        vcs.as_ref(),
+        &repoweave::views::Views::new(),
+        repo,
+        Role::Reference,
+        Some(&from),
+    )
+    .unwrap();
 
     let placement = settled.files.expect("git answers population questions");
     assert_eq!(

@@ -81,7 +81,7 @@ fn build_commit_message(
 /// from the workspace (weave or workweave).
 ///
 /// Returns a [`ResolvedLockFile`] (not a raw [`LockFile`]) because each
-/// entry's version comes from [`crate::vcs::named_head`], which
+/// entry's version comes from [`crate::views::Views::named_head`], which
 /// already carries the canonical SHA — there is no parse step in this
 /// path that could leave the value unresolved.
 ///
@@ -89,6 +89,7 @@ fn build_commit_message(
 /// (untracked files cannot change HEAD) and an error is returned if any are found. When `dirty` is true, the check
 /// is skipped.
 pub fn generate_lock(
+    views: &crate::views::Views,
     manifest: &Manifest,
     workspace_root: &Path,
     workweave_dir: Option<&Path>,
@@ -102,12 +103,14 @@ pub fn generate_lock(
             let checkout =
                 crate::workspace::member_checkout_dir(repo_path, workspace_root, workweave_dir);
             let vcs = vcs_for(entry.vcs_type);
-            let tracked =
-                crate::vcs::read_view(&*vcs, checkout.path()).map(|view| view.tracked_paths())?;
+            let tracked = views
+                .checkout(&*vcs, checkout.path())
+                .map(|view| view.tracked_paths())?;
             if let Some(judging) = (!tracked.is_empty())
                 .then(|| {
                     crate::diagnosis::dirty_beside_drift(
                         vcs.as_ref(),
+                        views,
                         repo_path,
                         checkout.path(),
                         tracked,
@@ -143,7 +146,8 @@ pub fn generate_lock(
         // down (that refusal is keyed off this same classification). Warning
         // about the branch first would print advice ahead of the error that
         // says the commit does not exist.
-        let detached = match crate::vcs::head_attachment(&*vcs, repo_dir)
+        let detached = match views
+            .attachment(&*vcs, repo_dir)
             .map_err(|e| crate::untokened!(EnvironmentPassthrough, "{}: {:#}", repo_path, e))?
         {
             HeadAttachment::Attached(_) | HeadAttachment::Unborn(_) => None,
@@ -153,7 +157,8 @@ pub fn generate_lock(
         // Unborn HEAD: `named_head` returns a `CommandFailed` whose stderr
         // contains "unborn HEAD" — return it as-is; the message already names
         // the repo path and the fix.
-        let version = crate::vcs::named_head(&*vcs, repo_dir)
+        let version = views
+            .named_head(&*vcs, repo_dir)
             .map_err(|e| crate::untokened!(EnvironmentPassthrough, "{}: {:#}", repo_path, e))?;
 
         // Detached HEAD: warn but do not refuse. Lock runs inside automation
@@ -218,37 +223,36 @@ pub fn write_lock_in<L: serde::Serialize>(lock: &L, project_dir: &Path) -> anyho
         .with_context(|| format!("failed to write {path}"))
 }
 
-/// Stage and commit `rwv.lock` in `project_dir` with `message`, recording
-/// each re-pin `naming` names, then `extra`, as an operation's step keyed
-/// `key`; a refused commit leaves it unstaged again.
-/// `Ok(false)` where the lock is unchanged.
-pub(crate) fn commit_lock_file_keyed(
+/// Write `lock` as the project checkout's `rwv.lock` and commit it alone with
+/// `message` as the operation's step keyed `key`, recording each re-pin
+/// `naming` names, then `extra`. `Ok(false)` where the tip already holds
+/// that lock: nothing is written or committed.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn relock_keyed(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     project_dir: &Path,
+    lock: &LockFile,
     message: &str,
     naming: &Naming,
     extra: Vec<crate::vcs::Annotation>,
     key: &crate::vcs::RecordKey,
 ) -> anyhow::Result<bool> {
-    let paths = [LockFile::FILE_NAME];
-    vcs.stage_paths(project_dir, &paths)
-        .context("failed to record the paths for the lock commit")?;
-    let lock = LockFile::from_state(&LockFile::path_in(project_dir)).ok();
-    let notes = crate::repin::lock_notes(vcs, project_dir, lock.as_ref(), naming, extra);
-    match crate::repin::commit_keyed(vcs, project_dir, &paths, message, &notes, key) {
-        Ok(committed) => Ok(committed),
-        Err(refused) => {
-            let refused = refused.context("failed to commit the lock");
-            Err(match vcs.unstage_paths(project_dir, &paths) {
-                Ok(()) => refused,
-                Err(e) => refused.context(format!(
-                    "{} left marked for commit: taking it back out after the refused commit \
-                     failed ({e:#})",
-                    paths.join(", ")
-                )),
-            })
-        }
+    let rendered = render(lock)?;
+    let tip = views.head(vcs, project_dir)?;
+    let held = views
+        .store_handle(vcs, project_dir)?
+        .history()
+        .file(tip.id().into(), LockFile::FILE_NAME)?;
+    if held.as_deref() == Some(rendered.as_bytes()) {
+        return Ok(false);
     }
+    let notes = crate::repin::lock_notes(vcs, views, project_dir, Some(lock), naming, extra);
+    views
+        .write_in_checkout(vcs, project_dir, LockFile::FILE_NAME, rendered.as_bytes())?
+        .commit_paths(views, vcs, message, &notes, Some(key))
+        .context("failed to commit the lock")?;
+    Ok(true)
 }
 
 /// Stage `paths` (relative to `project_dir`) and commit from `project_dir`.
@@ -259,6 +263,7 @@ pub(crate) fn commit_lock_file_keyed(
 /// ignored files. A refused commit leaves `paths` unstaged again.
 fn stage_and_commit(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     project_dir: &Path,
     paths: &[&str],
     message: &str,
@@ -267,10 +272,12 @@ fn stage_and_commit(
 ) -> anyhow::Result<bool> {
     vcs.stage_paths(project_dir, paths)
         .context("failed to record the paths for the lock commit")?;
+    views.moved_unseen(project_dir);
     let staged = LockFile::from_state(&LockFile::path_in(project_dir)).ok();
 
     match crate::repin::commit_annotated(
         vcs,
+        views,
         project_dir,
         paths,
         message,
@@ -339,10 +346,12 @@ pub(crate) fn authored_among(
 /// `rwv.lock`, `rwv.toml` and `authored`: edits no rwv commit carries.
 pub(crate) fn unrelated_edits(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     project_dir: &Path,
     authored: &BTreeSet<String>,
 ) -> anyhow::Result<Vec<String>> {
-    Ok(crate::vcs::read_view(vcs, project_dir)
+    Ok(views
+        .checkout(vcs, project_dir)
         .map(|view| view.tracked_paths())
         .context("failed to read project repo status")?
         .into_iter()
@@ -357,11 +366,12 @@ pub(crate) fn unrelated_edits(
 /// Say which edits a commit of the project repo left as they are.
 pub(crate) fn report_left_edits(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     project: &crate::manifest::ProjectName,
     project_dir: &Path,
     authored: &BTreeSet<String>,
 ) -> anyhow::Result<()> {
-    let left = unrelated_edits(vcs, project_dir, authored)?;
+    let left = unrelated_edits(vcs, views, project_dir, authored)?;
     if left.is_empty() {
         return Ok(());
     }
@@ -402,13 +412,16 @@ pub(crate) fn report_left_edits(
 /// Changes outside that set are left as they are, staged or not, and named.
 fn commit_lock_file(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     pending: &PendingLockCommit,
     authored: &BTreeSet<String>,
 ) -> anyhow::Result<()> {
     let project_dir = pending.project_dir.as_path();
+    views.moved_unseen(project_dir);
     // Files omitted from the dirty set — absent, or ignored by operator
     // policy — are omitted from the commit.
-    let dirty = crate::vcs::read_view(vcs, project_dir)
+    let dirty = views
+        .checkout(vcs, project_dir)
         .map(|view| view.reported_paths())
         .context("failed to read project repo status")?;
     let carried: Vec<String> = authored_among(project_dir, &dirty, authored, true)
@@ -421,13 +434,14 @@ fn commit_lock_file(
     let message = match &pending.message {
         CommitMessage::Generated => build_commit_message(
             &pending.new_lock,
-            committed_lock(vcs, project_dir).as_ref(),
+            committed_lock(vcs, views, project_dir).as_ref(),
             paths.contains(&Manifest::FILE_NAME),
         ),
         CommitMessage::Given(message) => message.clone(),
     };
     if stage_and_commit(
         vcs,
+        views,
         project_dir,
         &paths,
         &message,
@@ -438,13 +452,18 @@ fn commit_lock_file(
     } else {
         eprintln!("Lock unchanged, nothing to commit.");
     }
-    report_left_edits(vcs, &pending.project_name, project_dir, authored)
+    views.moved_unseen(project_dir);
+    report_left_edits(vcs, views, &pending.project_name, project_dir, authored)
 }
 
-fn committed_lock(vcs: &dyn Vcs, project_dir: &Path) -> Option<LockFile> {
-    let head = crate::vcs::head_commit(vcs, project_dir).ok()?;
-    let text = vcs
-        .open_store(project_dir)
+fn committed_lock(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    project_dir: &Path,
+) -> Option<LockFile> {
+    let head = views.head(vcs, project_dir).ok()?;
+    let text = views
+        .store_handle(vcs, project_dir)
         .ok()?
         .history()
         .text(head.id(), LockFile::FILE_NAME)
@@ -474,15 +493,16 @@ pub fn lock(
     dirty: bool,
     commit: Option<CommitMessage>,
 ) -> anyhow::Result<()> {
-    crate::branch::require_record(ctx)?;
+    let views = &crate::views::Views::new();
+    crate::branch::require_record(views, ctx)?;
     let (project, _) = scope(ctx)?;
     let project_dir = crate::workspace::project_dir(ctx.active_path(), &project);
-    crate::diagnosis::settle_project_drift(&project, &project_dir)?;
+    crate::diagnosis::settle_project_drift(views, &project, &project_dir)?;
     if commit.is_some() {
         let vcs = crate::vcs::project_vcs();
         let seen =
-            crate::vcs::finish_own_in(vcs.as_ref(), &project_dir, crate::vcs::Operation::Commit)?;
-        crate::vcs::refuse_interrupted(&project_dir, seen)?;
+            views.finish_own_in(vcs.as_ref(), &project_dir, crate::vcs::Operation::Commit)?;
+        crate::vcs::refuse_interrupted(&project_dir, (*seen).clone())?;
     }
     let relocking = Relocking {
         verb: "lock",
@@ -495,12 +515,12 @@ pub fn lock(
         moved_as_refs: None,
     };
     if commit.is_some() {
-        if let Some(whole) = crate::lock_commit::plan(ctx, &relocking)? {
-            return crate::lock_commit::run(ctx, &relocking, whole, commit);
+        if let Some(whole) = crate::lock_commit::plan(views, ctx, &relocking)? {
+            return crate::lock_commit::run(views, ctx, &relocking, whole, commit);
         }
     }
-    match relock(ctx, &relocking, commit)? {
-        Some(pending) => commit_project_lock(&pending, &BTreeSet::new()),
+    match relock(views, ctx, &relocking, commit)? {
+        Some(pending) => commit_project_lock(views, &pending, &BTreeSet::new()),
         None => Ok(()),
     }
 }
@@ -635,6 +655,7 @@ pub(crate) fn backwards_subject(
 /// Judge one member of a relock: what its checkout allows, and what it records.
 #[allow(clippy::too_many_arguments)]
 fn judge_member(
+    views: &crate::views::Views,
     relocking: &Relocking<'_>,
     aligner: &Aligner,
     manifest: &Manifest,
@@ -653,14 +674,16 @@ fn judge_member(
         vcs: vcs.as_ref(),
     };
     let plan = aligner
-        .plan(&member, old)
+        .plan(views, &member, old)
         .map_err(|e| crate::untokened!(EnvironmentPassthrough, "{path}: {e:#}"))?;
     let mut lines: Vec<Judged> = Vec::new();
 
     if !relocking.dirty {
-        let tracked = crate::vcs::read_view(&*vcs, dir).map(|view| view.tracked_paths())?;
+        let tracked = views
+            .checkout(&*vcs, dir)
+            .map(|view| view.tracked_paths())?;
         if let Some(judging) = (!tracked.is_empty())
-            .then(|| crate::diagnosis::dirty_beside_drift(vcs.as_ref(), path, dir, tracked))
+            .then(|| crate::diagnosis::dirty_beside_drift(vcs.as_ref(), views, path, dir, tracked))
             .flatten()
         {
             refusals.add(
@@ -674,18 +697,22 @@ fn judge_member(
     }
 
     let branch_tip = relocking.moved_as_refs.and_then(|moved| moved.get(path));
-    let placed = match (relocking.unaligned, crate::vcs::head_commit(&*vcs, dir)) {
+    let placed = match (relocking.unaligned, views.head(&*vcs, dir)) {
         _ if branch_tip.is_some() => None,
         (Unaligned::Placed, Ok(head)) => Some(
             aligner
-                .plan(&member, Some(&with_pins(manifest, old, [(path, &head)])))
+                .plan(
+                    views,
+                    &member,
+                    Some(&with_pins(manifest, old, [(path, &head)])),
+                )
                 .map_err(|e| crate::untokened!(EnvironmentPassthrough, "{path}: {e:#}"))?,
         ),
         _ => None,
     };
     if let Some(off) = branch_tip
         .is_none()
-        .then(|| aligner.refusal(&member, placed.as_ref().unwrap_or(&plan), path))
+        .then(|| aligner.refusal(views, &member, placed.as_ref().unwrap_or(&plan), path))
         .transpose()?
         .flatten()
     {
@@ -701,13 +728,14 @@ fn judge_member(
     let was = old
         .and_then(|lock| lock.get_entry(path))
         .map(|e| e.version.clone());
-    if let HeadAttachment::Unborn(_) = crate::vcs::head_attachment(&*vcs, dir)? {
+    if let HeadAttachment::Unborn(_) = views.attachment(&*vcs, dir)? {
         lines.extend(Aligner::pin_note(&member, &plan, path));
         return Ok(Judgment::kept(lines));
     }
     let head = match branch_tip {
         Some(tip) => tip.clone(),
-        None => crate::vcs::named_head(&*vcs, dir)
+        None => views
+            .named_head(&*vcs, dir)
             .map_err(|e| crate::untokened!(EnvironmentPassthrough, "{path}: {e:#}"))?,
     };
 
@@ -716,15 +744,15 @@ fn judge_member(
             if relocking.first_pins == FirstPins::Withheld
                 || matches!(plan.target, Target::AsFound) =>
         {
-            lines.extend(aligner.status_lines(&member, old, path)?);
+            lines.extend(aligner.status_lines(views, &member, old, path)?);
             lines.extend(Aligner::pin_note(&member, &plan, path));
             return Ok(Judgment::kept(lines));
         }
         Pin::None => How::First,
         Pin::Unreachable | Pin::At(_) => {
             let backwards = match &plan.pin {
-                Pin::At(pin) => match vcs
-                    .open_store(dir)?
+                Pin::At(pin) => match views
+                    .store_handle(&*vcs, dir)?
                     .history()
                     .relation(head.id(), pin.id())?
                 {
@@ -752,10 +780,11 @@ fn judge_member(
                 }
                 Some(subject) => {
                     let candidate = with_pins(manifest, old, [(path, &head)]);
-                    let repin =
-                        crate::member_pin::pin_refusals(aligner, &member, &candidate, aligns)?
-                            .is_empty()
-                            .then_some(head.id().as_str());
+                    let repin = crate::member_pin::pin_refusals(
+                        views, aligner, &member, &candidate, aligns,
+                    )?
+                    .is_empty()
+                    .then_some(head.id().as_str());
                     refusals.add(backwards_line(path, dir, subject, repin).judge(vcs.as_ref()));
                     return Ok(Judgment::kept(lines));
                 }
@@ -812,6 +841,7 @@ pub(crate) fn read_old_lock(
 /// Refuse a detached workspace or project repo: there is no branch to record
 /// the pins on.
 pub(crate) fn refuse_detached(
+    views: &crate::views::Views,
     aligner: &Aligner,
     _project: &crate::manifest::ProjectName,
 ) -> anyhow::Result<()> {
@@ -819,7 +849,7 @@ pub(crate) fn refuse_detached(
         return Ok(());
     }
     Err(aligner
-        .project_detached()?
+        .project_detached(views)?
         .judge(project_vcs().as_ref())
         .refused())
 }
@@ -831,6 +861,7 @@ pub(crate) fn refuse_detached(
 /// Returns the pending commit when `commit` is set; the caller finishes with
 /// [`commit_project_lock`], after any authoring pass of its own.
 pub(crate) fn relock(
+    views: &crate::views::Views,
     ctx: &WorkspaceContext,
     relocking: &Relocking<'_>,
     commit: Option<CommitMessage>,
@@ -846,11 +877,12 @@ pub(crate) fn relock(
     let old = read_old_lock(&lock_path, relocking.verb);
 
     let aligner = Aligner::open(
+        views,
         ctx.active_path(),
         &project_name,
-        Accounting::scan(ctx.primary_path())?,
+        Accounting::scan(views, ctx.primary_path())?,
     )?;
-    refuse_detached(&aligner, &project_name)?;
+    refuse_detached(views, &aligner, &project_name)?;
 
     let mut refusals = Report::default();
     let mut failures: Vec<String> = Vec::new();
@@ -884,6 +916,7 @@ pub(crate) fn relock(
         }
         let aligns = workweave_dir.is_none() || checkout.is_workweave_slot();
         match judge_member(
+            views,
             relocking,
             &aligner,
             &project.manifest,
@@ -932,8 +965,9 @@ pub(crate) fn relock(
         write_lock_in(&new, &project_dir)?;
         eprintln!("Wrote {lock_path}");
     }
-    report_recorded(relocking, ctx, &project_name, &recorded);
+    report_recorded(views, relocking, ctx, &project_name, &recorded);
     crate::entry_report::report(
+        views,
         relocking.verb,
         ctx,
         &aligner,
@@ -998,6 +1032,7 @@ fn repinned_line(verb: &str, path: &RepoPath, was: &str, to: &str) -> String {
 /// from `was`.
 pub(crate) fn report_backward_repin(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     verb: &str,
     path: &RepoPath,
@@ -1006,7 +1041,10 @@ pub(crate) fn report_backward_repin(
 ) -> anyhow::Result<()> {
     if was != to
         && matches!(
-            vcs.open_store(dir)?.history().relation(to.id(), was.id())?,
+            views
+                .store_handle(vcs, dir)?
+                .history()
+                .relation(to.id(), was.id())?,
             Relation::Behind(_) | Relation::Diverged { .. } | Relation::Unrelated
         )
     {
@@ -1022,6 +1060,7 @@ pub(crate) fn report_backward_repin(
 /// pin moved backward by name, and a forward move over commits another
 /// project's lock does not pin.
 fn report_recorded(
+    views: &crate::views::Views,
     relocking: &Relocking<'_>,
     ctx: &WorkspaceContext,
     project: &crate::manifest::ProjectName,
@@ -1047,15 +1086,18 @@ fn report_recorded(
             How::Forward => {
                 let vcs = vcs_for(one.vcs_type);
                 let Some(was) = one.was.as_ref().and_then(|was| {
-                    vcs.open(&one.dir)
+                    views
+                        .handle(&*vcs, &one.dir)
                         .ok()?
                         .resolve_spelled(&Spelled::in_lock(was.as_str()))
                         .ok()?
                 }) else {
                     continue;
                 };
-                let Ok(unpushed) = vcs.open_store(&one.dir).and_then(|store| {
-                    let range = store.view()?.unpushed_beyond(one.to.id(), was.id());
+                let Ok(unpushed) = views.store_handle(&*vcs, &one.dir).and_then(|store| {
+                    let range = views
+                        .store(&*vcs, &one.dir)?
+                        .unpushed_beyond(one.to.id(), was.id());
                     store.history().commits(&range)
                 }) else {
                     continue;
@@ -1064,7 +1106,7 @@ fn report_recorded(
                     continue;
                 }
                 let live = live.get_or_insert_with(|| {
-                    crate::pins::live_pins(ctx.primary_path()).unwrap_or_default()
+                    crate::pins::live_pins(views, ctx.primary_path()).unwrap_or_default()
                 });
                 let others: BTreeSet<String> = live
                     .get(path)
@@ -1136,8 +1178,9 @@ impl PendingLockCommit {
 /// Commit a written `rwv.lock`, carrying whatever of `authored` the caller
 /// rewrote against the same tips.
 pub(crate) fn commit_project_lock(
+    views: &crate::views::Views,
     pending: &PendingLockCommit,
     authored: &BTreeSet<String>,
 ) -> anyhow::Result<()> {
-    commit_lock_file(project_vcs().as_ref(), pending, authored)
+    commit_lock_file(project_vcs().as_ref(), views, pending, authored)
 }

@@ -60,9 +60,14 @@ pub(crate) struct PinHistory {
     source: Option<CommitId>,
 }
 
-fn pins_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Option<BTreeMap<RepoPath, CommitId>> {
-    let text = vcs
-        .open_store(dir)
+fn pins_at(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+    commit: &CommitId,
+) -> Option<BTreeMap<RepoPath, CommitId>> {
+    let text = views
+        .store_handle(vcs, dir)
         .and_then(|store| store.history().text(commit, LockFile::FILE_NAME))
         .ok()??;
     let lock = LockFile::from_json_str(&text).ok()?;
@@ -76,6 +81,7 @@ fn pins_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Option<BTreeMap<Repo
 impl PinHistory {
     /// Read every lock `tip`'s history held.
     pub(crate) fn of(
+        views: &crate::views::Views,
         project_vcs: &dyn Vcs,
         project_dir: &Path,
         tip: &CommitId,
@@ -85,8 +91,8 @@ impl PinHistory {
             tip: Some(tip.clone()),
             ..Self::default()
         };
-        let changing = project_vcs
-            .open_store(project_dir)?
+        let changing = views
+            .store_handle(project_vcs, project_dir)?
             .history()
             .commits(&Range {
                 to: vec![tip.clone()],
@@ -94,7 +100,7 @@ impl PinHistory {
                 ..Range::default()
             })?;
         for commit in changing.into_iter().map(|c| c.id) {
-            let held = pins_at(project_vcs, project_dir, &commit).unwrap_or_default();
+            let held = pins_at(project_vcs, views, project_dir, &commit).unwrap_or_default();
             for (path, pin) in &held {
                 history
                     .pins
@@ -123,6 +129,7 @@ impl PinHistory {
     /// the source does not reach holds, each with the oldest such commit.
     pub(crate) fn considered(
         &self,
+        views: &crate::views::Views,
         project_vcs: &dyn Vcs,
         member: &RepoPath,
         absent: &[CommitId],
@@ -130,8 +137,8 @@ impl PinHistory {
         let Some(tip) = self.tip.as_ref().filter(|_| !absent.is_empty()) else {
             return Ok(Vec::new());
         };
-        let in_range: BTreeSet<CommitId> = project_vcs
-            .open_store(&self.dir)?
+        let in_range: BTreeSet<CommitId> = views
+            .store_handle(project_vcs, &self.dir)?
             .history()
             .commits(&Range {
                 to: vec![tip.clone()],
@@ -185,10 +192,11 @@ pub(crate) enum Lineage {
 /// The pins of `pins` this clone holds, and those it lacks.
 pub(crate) fn split_present(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     pins: &BTreeSet<CommitId>,
 ) -> (Vec<CommitId>, Vec<CommitId>) {
-    let checkout = vcs.open(dir);
+    let checkout = views.handle(vcs, dir);
     pins.iter().cloned().partition(|pin| {
         checkout
             .as_ref()
@@ -207,11 +215,12 @@ pub(crate) fn split_present(
 /// suffix of it.
 fn newest_contained(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     chain: &[CommitId],
     of: &CommitId,
 ) -> Result<Option<usize>, VcsError> {
-    let store = vcs.open_store(dir)?;
+    let store = views.store_handle(vcs, dir)?;
     let contains = |i: usize| store.history().is_ancestor(&chain[i], of);
     if chain.is_empty() || !contains(chain.len() - 1)? {
         return Ok(None);
@@ -232,12 +241,13 @@ fn newest_contained(
 /// pin in `pins` is, or contains. `None` where no pin reaches the chain.
 pub(crate) fn base_of(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     work: &CommitId,
     present: &[CommitId],
 ) -> Result<Option<CommitId>, VcsError> {
-    let chain: Vec<CommitId> = vcs
-        .open_store(dir)?
+    let chain: Vec<CommitId> = views
+        .store_handle(vcs, dir)?
         .history()
         .commits(&Range {
             to: vec![work.clone()],
@@ -249,7 +259,7 @@ pub(crate) fn base_of(
         .collect();
     let mut newest: Option<usize> = None;
     for pin in present {
-        if let Some(at) = newest_contained(vcs, dir, &chain, pin)? {
+        if let Some(at) = newest_contained(vcs, views, dir, &chain, pin)? {
             newest = Some(newest.map_or(at, |n| n.min(at)));
         }
     }
@@ -260,6 +270,7 @@ pub(crate) fn base_of(
 /// that this clone holds.
 pub(crate) fn judge(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     work: &CommitId,
     pins: &BTreeSet<CommitId>,
@@ -268,9 +279,9 @@ pub(crate) fn judge(
     if pins.is_empty() {
         return Ok(Lineage::Passes { base: None });
     }
-    let (present, absent) = split_present(vcs, dir, pins);
-    let base = base_of(vcs, dir, work, &present)?;
-    let store = vcs.open_store(dir)?;
+    let (present, absent) = split_present(vcs, views, dir, pins);
+    let base = base_of(vcs, views, dir, work, &present)?;
+    let store = views.store_handle(vcs, dir)?;
     let history = store.history();
     if let Some(base) = &base {
         if !history.is_ancestor(base, receiving)? {
@@ -307,12 +318,13 @@ pub(crate) fn judge_by_history(
     history: &PinHistory,
     member: &RepoPath,
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     work: &CommitId,
     receiving: &CommitId,
 ) -> Result<Verdict, VcsError> {
     let pins = history.of_member(member);
-    Ok(match judge(vcs, dir, work, &pins, receiving)? {
+    Ok(match judge(vcs, views, dir, work, &pins, receiving)? {
         Lineage::Passes { base } => Verdict::Passes {
             base,
             absent: Vec::new(),
@@ -320,7 +332,7 @@ pub(crate) fn judge_by_history(
         Lineage::Off { base } => Verdict::Off { base },
         Lineage::Lacks { base, absent } => Verdict::Passes {
             base,
-            absent: history.considered(project_vcs, member, &absent)?,
+            absent: history.considered(views, project_vcs, member, &absent)?,
         },
     })
 }
@@ -330,15 +342,16 @@ pub(crate) fn judge_by_history(
 /// prints. Pins this clone lacks reach nothing here.
 pub(crate) fn new_work(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     work: &CommitId,
     receiving: Option<&CommitId>,
     pins: &BTreeSet<CommitId>,
 ) -> Result<Vec<crate::vcs::CommitSummary>, VcsError> {
-    let (mut excluding, _) = split_present(vcs, dir, pins);
+    let (mut excluding, _) = split_present(vcs, views, dir, pins);
     excluding.extend(receiving.cloned());
-    Ok(vcs
-        .open_store(dir)?
+    Ok(views
+        .store_handle(vcs, dir)?
         .history()
         .commits(&Range {
             to: vec![work.clone()],
@@ -399,7 +412,15 @@ mod tests {
         git(&dir, &["checkout", "-q", "main"]);
         let u = commit(&dir, "b");
         assert_eq!(
-            judge(vcs.as_ref(), &dir, &work, &pins(&[&pin]), &u).unwrap(),
+            judge(
+                vcs.as_ref(),
+                &crate::views::Views::new(),
+                &dir,
+                &work,
+                &pins(&[&pin]),
+                &u
+            )
+            .unwrap(),
             Lineage::Passes { base: Some(pin) }
         );
     }
@@ -415,7 +436,15 @@ mod tests {
         git(&dir, &["checkout", "-q", "main"]);
         let u = commit(&dir, "b");
         assert_eq!(
-            judge(vcs.as_ref(), &dir, &work, &pins(&[&root, &old_pin]), &u).unwrap(),
+            judge(
+                vcs.as_ref(),
+                &crate::views::Views::new(),
+                &dir,
+                &work,
+                &pins(&[&root, &old_pin]),
+                &u
+            )
+            .unwrap(),
             Lineage::Off { base: old_pin }
         );
     }
@@ -434,7 +463,15 @@ mod tests {
         git(&dir, &["checkout", "-q", "main"]);
         let u = commit(&dir, "b");
         assert_eq!(
-            judge(vcs.as_ref(), &dir, &work, &pins(&[&pin, &other_pin]), &u).unwrap(),
+            judge(
+                vcs.as_ref(),
+                &crate::views::Views::new(),
+                &dir,
+                &work,
+                &pins(&[&pin, &other_pin]),
+                &u
+            )
+            .unwrap(),
             Lineage::Passes { base: Some(pin) }
         );
     }
@@ -453,7 +490,15 @@ mod tests {
         git(&dir, &["checkout", "-q", "main"]);
         let u = commit(&dir, "b");
         assert!(matches!(
-            judge(vcs.as_ref(), &dir, &work, &pins(&[&pin]), &u).unwrap(),
+            judge(
+                vcs.as_ref(),
+                &crate::views::Views::new(),
+                &dir,
+                &work,
+                &pins(&[&pin]),
+                &u
+            )
+            .unwrap(),
             Lineage::Passes { .. }
         ));
     }
@@ -469,7 +514,15 @@ mod tests {
         let u = commit(&dir, "b");
         let absent = CommitId::parse(&"ab".repeat(20)).unwrap();
         assert_eq!(
-            judge(vcs.as_ref(), &dir, &work, &pins(&[&pin, &absent]), &u).unwrap(),
+            judge(
+                vcs.as_ref(),
+                &crate::views::Views::new(),
+                &dir,
+                &work,
+                &pins(&[&pin, &absent]),
+                &u
+            )
+            .unwrap(),
             Lineage::Lacks {
                 base: Some(pin),
                 absent: vec![absent]
@@ -486,7 +539,15 @@ mod tests {
         let u = commit(&dir, "b");
         let absent = CommitId::parse(&"ab".repeat(20)).unwrap();
         assert_eq!(
-            judge(vcs.as_ref(), &dir, &work, &pins(&[&pin, &absent]), &u).unwrap(),
+            judge(
+                vcs.as_ref(),
+                &crate::views::Views::new(),
+                &dir,
+                &work,
+                &pins(&[&pin, &absent]),
+                &u
+            )
+            .unwrap(),
             Lineage::Passes { base: Some(pin) }
         );
     }
@@ -528,7 +589,8 @@ mod tests {
 
     fn history_in(dir: &Path, since: Option<&CommitId>) -> (PinHistory, RepoPath) {
         let vcs = crate::git::git_vcs();
-        let history = PinHistory::of(vcs.as_ref(), dir, &head(dir)).unwrap();
+        let history =
+            PinHistory::of(&crate::views::Views::new(), vcs.as_ref(), dir, &head(dir)).unwrap();
         let history = match since {
             Some(source) => history.since(source),
             None => history,
@@ -543,7 +605,9 @@ mod tests {
     ) -> Vec<HistoryPin> {
         let vcs = crate::git::git_vcs();
         let absent: Vec<CommitId> = absent.iter().map(|c| (*c).clone()).collect();
-        history.considered(vcs.as_ref(), member, &absent).unwrap()
+        history
+            .considered(&crate::views::Views::new(), vcs.as_ref(), member, &absent)
+            .unwrap()
     }
 
     #[test]
@@ -720,6 +784,7 @@ mod tests {
             &history,
             &m,
             vcs.as_ref(),
+            &crate::views::Views::new(),
             &pair.member,
             work,
             e,
@@ -766,12 +831,18 @@ mod tests {
         let mine = commit(&dir, "f");
         git(&dir, &["checkout", "-q", "main"]);
         let u = commit(&dir, "b");
-        let listed: Vec<CommitId> =
-            new_work(vcs.as_ref(), &dir, &mine, Some(&u), &pins(&[&pinned]))
-                .unwrap()
-                .into_iter()
-                .map(|c| c.id)
-                .collect();
+        let listed: Vec<CommitId> = new_work(
+            vcs.as_ref(),
+            &crate::views::Views::new(),
+            &dir,
+            &mine,
+            Some(&u),
+            &pins(&[&pinned]),
+        )
+        .unwrap()
+        .into_iter()
+        .map(|c| c.id)
+        .collect();
         assert_eq!(listed, vec![mine]);
     }
 }

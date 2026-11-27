@@ -147,6 +147,7 @@ pub struct Settled {
 /// writes every replaced file as a new, unshared one.
 pub fn settle_moved(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     member: &Path,
     role: Role,
     from: Option<&ResolvedRevisionId>,
@@ -154,16 +155,23 @@ pub fn settle_moved(
     let role = role_held(member, role);
     let files = match from {
         Some(from) => {
-            let to = crate::vcs::head_commit(vcs, member)?;
+            let to = views.head(vcs, member)?;
             if *from == to {
                 None
             } else {
-                let changed = vcs
-                    .open_store(member)?
+                let changed = views
+                    .store_handle(vcs, member)?
                     .history()
                     .changed_paths(from.id(), to.id())?;
-                crate::share::reshare(vcs, member, role, &changed, &crate::share::Filesystem)
-                    .with_context(|| format!("failed to share files in {}", member.display()))?
+                crate::share::reshare(
+                    vcs,
+                    views,
+                    member,
+                    role,
+                    &changed,
+                    &crate::share::Filesystem,
+                )
+                .with_context(|| format!("failed to share files in {}", member.display()))?
             }
         }
         None => None,
@@ -192,8 +200,12 @@ pub fn unsettled(vcs: &dyn Vcs, member: &Path, role: Role) -> anyhow::Result<usi
 /// symlink is not a checkout of the member and is skipped.
 ///
 /// Returns the members that failed, with why.
-pub fn settle_workspace(workspace: &Path, manifest: &Manifest) -> Vec<(RepoPath, anyhow::Error)> {
-    settle_workspace_moved(workspace, manifest, &|_, _| None)
+pub fn settle_workspace(
+    views: &crate::views::Views,
+    workspace: &Path,
+    manifest: &Manifest,
+) -> Vec<(RepoPath, anyhow::Error)> {
+    settle_workspace_moved(views, workspace, manifest, &|_, _| None)
         .into_iter()
         .filter_map(|(repo, settled)| settled.err().map(|e| (repo, e)))
         .collect()
@@ -202,6 +214,7 @@ pub fn settle_workspace(workspace: &Path, manifest: &Manifest) -> Vec<(RepoPath,
 /// [`settle_moved`] every member of `manifest` checked out under
 /// `workspace`, each from the revision `moved_from` answers for its checkout.
 pub fn settle_workspace_moved(
+    views: &crate::views::Views,
     workspace: &Path,
     manifest: &Manifest,
     moved_from: &dyn Fn(&dyn Vcs, &Path) -> Option<ResolvedRevisionId>,
@@ -217,7 +230,7 @@ pub fn settle_workspace_moved(
             let from = moved_from(vcs.as_ref(), &member);
             Some((
                 repo.clone(),
-                settle_moved(vcs.as_ref(), &member, entry.role, from.as_ref()),
+                settle_moved(vcs.as_ref(), views, &member, entry.role, from.as_ref()),
             ))
         })
         .collect()

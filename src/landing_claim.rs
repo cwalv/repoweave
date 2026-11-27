@@ -96,9 +96,13 @@ pub struct LandingClaim {
     held_before: bool,
 }
 
-fn claims_dir(vcs: &dyn Vcs, project_dir: &Path) -> anyhow::Result<std::path::PathBuf> {
-    let store = vcs
-        .open_store(project_dir)
+fn claims_dir(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    project_dir: &Path,
+) -> anyhow::Result<std::path::PathBuf> {
+    let store = views
+        .store_handle(vcs, project_dir)
         .ok()
         .map(|store| store.shared_dir().to_path_buf())
         .with_context(|| {
@@ -115,12 +119,13 @@ fn claims_dir(vcs: &dyn Vcs, project_dir: &Path) -> anyhow::Result<std::path::Pa
 /// so any branch name spells a short file name on every platform.
 fn claim_path(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     project_dir: &Path,
     project: &ProjectName,
     target: &str,
 ) -> anyhow::Result<StatePath> {
     Ok(StateFile::LandingClaim
-        .in_dir(&claims_dir(vcs, project_dir)?.join(claim_dir_name(project, target))))
+        .in_dir(&claims_dir(vcs, views, project_dir)?.join(claim_dir_name(project, target))))
 }
 
 pub fn claim_dir_name(project: &ProjectName, target: &str) -> String {
@@ -196,6 +201,7 @@ impl LandingClaim {
     /// run.
     pub fn take(
         vcs: &dyn Vcs,
+        views: &crate::views::Views,
         project_dir: &Path,
         project: &ProjectName,
         target: &str,
@@ -203,7 +209,7 @@ impl LandingClaim {
         owner: &Path,
     ) -> anyhow::Result<Self> {
         take_within(
-            claim_path(vcs, project_dir, project, target)?,
+            claim_path(vcs, views, project_dir, project, target)?,
             project,
             target,
             op,
@@ -228,8 +234,13 @@ impl LandingClaim {
     /// Remove every landing claim `op` holds in the store of `project_dir`,
     /// whatever target it is on: what `rwv abort` does, whether or not the
     /// op's record names its target.
-    pub fn release_held_by(vcs: &dyn Vcs, project_dir: &Path, op: &OpId) -> anyhow::Result<()> {
-        release_matching(vcs, project_dir, &|holder| holder.op == *op).map(|_| ())
+    pub fn release_held_by(
+        vcs: &dyn Vcs,
+        views: &crate::views::Views,
+        project_dir: &Path,
+        op: &OpId,
+    ) -> anyhow::Result<()> {
+        release_matching(vcs, views, project_dir, &|holder| holder.op == *op).map(|_| ())
     }
 
     /// Remove every landing claim in the store of `project_dir` whose op
@@ -238,21 +249,23 @@ impl LandingClaim {
     /// Returns each claim file it removed.
     pub fn release_owned_by(
         vcs: &dyn Vcs,
+        views: &crate::views::Views,
         project_dir: &Path,
         owner: &Path,
     ) -> anyhow::Result<Vec<std::path::PathBuf>> {
         let owner = CanonicalPath::of(owner);
-        release_matching(vcs, project_dir, &|holder| holder.owner == owner)
+        release_matching(vcs, views, project_dir, &|holder| holder.owner == owner)
     }
 }
 
 fn release_matching(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     project_dir: &Path,
     held: &dyn Fn(&Holder) -> bool,
 ) -> anyhow::Result<Vec<std::path::PathBuf>> {
     let mut released = Vec::new();
-    for claim in claim_dirs(&claims_dir(vcs, project_dir)?)? {
+    for claim in claim_dirs(&claims_dir(vcs, views, project_dir)?)? {
         release_takeovers_held_by(&claim, held)?;
         let path = StateFile::LandingClaim.in_dir(&claim);
         if release_if_held(&path, held)? {
@@ -268,6 +281,7 @@ fn release_matching(
 /// op making the move, whose own claims never refuse it.
 pub fn refuse_moving_claimed(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     project_dir: &Path,
     project: &ProjectName,
     branches: &[(RepoKey, String)],
@@ -276,7 +290,12 @@ pub fn refuse_moving_claimed(
     if branches.is_empty() {
         return Ok(());
     }
-    refuse_claimed_in(&claims_dir(vcs, project_dir)?, project, branches, own)
+    refuse_claimed_in(
+        &claims_dir(vcs, views, project_dir)?,
+        project,
+        branches,
+        own,
+    )
 }
 
 fn refuse_claimed_in(
@@ -386,9 +405,13 @@ fn claim_dirs(dir: &Path) -> anyhow::Result<Vec<std::path::PathBuf>> {
 /// Refuse where the store of `project_dir`, which holds the landing claims,
 /// makes neither exclusive publish mode: what a landing runs before it records
 /// its op.
-pub fn refuse_without_exclusive_publish(vcs: &dyn Vcs, project_dir: &Path) -> anyhow::Result<()> {
-    match vcs
-        .open_store(project_dir)
+pub fn refuse_without_exclusive_publish(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    project_dir: &Path,
+) -> anyhow::Result<()> {
+    match views
+        .store_handle(vcs, project_dir)
         .ok()
         .map(|store| store.shared_dir().to_path_buf())
     {
@@ -409,8 +432,12 @@ pub struct UnreachableClaim {
 
 /// Every claim in the store of `repo_dir` whose owner workspace is not here to
 /// read while a directory stands at its path.
-pub fn unreachable_claims(vcs: &dyn Vcs, repo_dir: &Path) -> Vec<UnreachableClaim> {
-    claims_not_here(vcs, repo_dir)
+pub fn unreachable_claims(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    repo_dir: &Path,
+) -> Vec<UnreachableClaim> {
+    claims_not_here(vcs, views, repo_dir)
         .into_iter()
         .filter(|claim| claim.owner.is_dir())
         .collect()
@@ -419,15 +446,23 @@ pub fn unreachable_claims(vcs: &dyn Vcs, repo_dir: &Path) -> Vec<UnreachableClai
 /// Every claim in the store of `repo_dir` whose owner path is not a
 /// directory: whether its op stands cannot be told, so only the release of
 /// that workspace as gone ends it.
-pub fn claims_of_absent_owners(vcs: &dyn Vcs, repo_dir: &Path) -> Vec<UnreachableClaim> {
-    claims_not_here(vcs, repo_dir)
+pub fn claims_of_absent_owners(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    repo_dir: &Path,
+) -> Vec<UnreachableClaim> {
+    claims_not_here(vcs, views, repo_dir)
         .into_iter()
         .filter(|claim| !claim.owner.is_dir())
         .collect()
 }
 
-fn claims_not_here(vcs: &dyn Vcs, repo_dir: &Path) -> Vec<UnreachableClaim> {
-    let Ok(dir) = claims_dir(vcs, repo_dir) else {
+fn claims_not_here(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    repo_dir: &Path,
+) -> Vec<UnreachableClaim> {
+    let Ok(dir) = claims_dir(vcs, views, repo_dir) else {
         return Vec::new();
     };
     let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -481,8 +516,12 @@ pub struct UnreadableClaim {
 
 /// Every claim and takeover guard in the store of `repo_dir` whose bytes this
 /// rwv does not read.
-pub fn unreadable_claims(vcs: &dyn Vcs, repo_dir: &Path) -> Vec<UnreadableClaim> {
-    match claims_dir(vcs, repo_dir) {
+pub fn unreadable_claims(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    repo_dir: &Path,
+) -> Vec<UnreadableClaim> {
+    match claims_dir(vcs, views, repo_dir) {
         Ok(dir) => unreadable_in(&dir),
         Err(_) => Vec::new(),
     }
@@ -498,8 +537,12 @@ pub struct UnopenableClaim {
 
 /// Every claim and takeover guard in the store of `repo_dir` that this rwv
 /// cannot read.
-pub fn unopenable_claims(vcs: &dyn Vcs, repo_dir: &Path) -> Vec<UnopenableClaim> {
-    match claims_dir(vcs, repo_dir) {
+pub fn unopenable_claims(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    repo_dir: &Path,
+) -> Vec<UnopenableClaim> {
+    match claims_dir(vcs, views, repo_dir) {
         Ok(dir) => unopenable_in(&dir),
         Err(_) => Vec::new(),
     }

@@ -218,6 +218,7 @@ pub mod update;
 pub mod update_remote;
 pub mod url_remote;
 pub mod vcs;
+pub mod views;
 mod wire_token;
 pub mod workspace;
 pub mod workweave;

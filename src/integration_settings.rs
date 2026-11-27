@@ -13,6 +13,7 @@ use std::collections::BTreeSet;
 /// Commit `apply` to the manifest as HEAD has it, with what the verb's
 /// regeneration wrote and nothing else the project repo holds uncommitted.
 fn commit_change(
+    views: &crate::views::Views,
     ctx: &WorkspaceContext,
     project: &crate::manifest::ProjectName,
     project_dir: &std::path::Path,
@@ -22,16 +23,19 @@ fn commit_change(
 ) -> anyhow::Result<()> {
     let on_disk = Manifest::from_path(&project_dir.join(Manifest::FILE_NAME))?;
     let authored: BTreeSet<String> =
-        crate::manifest_commit::authored_across(ctx, project, &[before, &on_disk]);
-    crate::manifest_commit::commit(&crate::manifest_commit::MemberCommit {
-        project,
-        project_dir,
-        edit_manifest: &apply,
-        edit_lock: None,
-        authored: &authored,
-        message: &message,
-        naming: crate::repin::Naming::Unnamed,
-    })?;
+        crate::manifest_commit::authored_across(views, ctx, project, &[before, &on_disk]);
+    crate::manifest_commit::commit(
+        views,
+        &crate::manifest_commit::MemberCommit {
+            project,
+            project_dir,
+            edit_manifest: &apply,
+            edit_lock: None,
+            authored: &authored,
+            message: &message,
+            naming: crate::repin::Naming::Unnamed,
+        },
+    )?;
     Ok(())
 }
 
@@ -83,7 +87,8 @@ pub fn run_set_enabled(
         &toml::Value::Boolean(enabled),
     )?;
     let (project, project_dir) = find_project(ctx)?;
-    crate::diagnosis::settle_project_drift(&project, &project_dir)?;
+    let views = &crate::views::Views::new();
+    crate::diagnosis::settle_project_drift(views, &project, &project_dir)?;
     let manifest_path = project_dir.join(Manifest::FILE_NAME);
     let mut manifest = Manifest::from_path(&manifest_path)
         .with_context(|| format!("failed to load manifest at {}", manifest_path.display()))?;
@@ -92,7 +97,7 @@ pub fn run_set_enabled(
     }
     let was = manifest.integration_enablement(name);
     let before = manifest.clone();
-    crate::manifest_commit::judge(&project_dir)?;
+    crate::manifest_commit::judge(views, &project_dir)?;
     let stated = if enabled {
         Enablement::On
     } else {
@@ -104,7 +109,7 @@ pub fn run_set_enabled(
     let apply = move |m: &mut Manifest| m.set_integration_enabled(&name_for_edit, enabled);
     if was == stated {
         settle_manifest(ctx, &project, None, &[], opts)?;
-        commit_change(ctx, &project, &project_dir, &before, apply, message)?;
+        commit_change(views, ctx, &project, &project_dir, &before, apply, message)?;
         eprintln!("[integrations.{name}] already has enabled = {enabled}; nothing to change");
     } else {
         manifest.set_integration_enabled(name, enabled);
@@ -116,7 +121,7 @@ pub fn run_set_enabled(
                 },
             );
         let committed = if landed.is_ok() {
-            commit_change(ctx, &project, &project_dir, &before, apply, message)
+            commit_change(views, ctx, &project, &project_dir, &before, apply, message)
         } else {
             Ok(())
         };
@@ -177,13 +182,14 @@ pub fn run_set(
         .expect("the value was just spelled");
     judge_setting(name, key, &value)?;
     let (project, project_dir) = find_project(ctx)?;
-    crate::diagnosis::settle_project_drift(&project, &project_dir)?;
+    let views = &crate::views::Views::new();
+    crate::diagnosis::settle_project_drift(views, &project, &project_dir)?;
     let manifest_path = project_dir.join(Manifest::FILE_NAME);
     let mut manifest = Manifest::from_path(&manifest_path)
         .with_context(|| format!("failed to load manifest at {}", manifest_path.display()))?;
     let held = manifest.integration_setting(name, key).cloned();
     let before = manifest.clone();
-    crate::manifest_commit::judge(&project_dir)?;
+    crate::manifest_commit::judge(views, &project_dir)?;
     let (name_for_edit, key_for_edit, value_for_edit) =
         (name.to_owned(), key.to_owned(), value.clone());
     let apply = move |m: &mut Manifest| {
@@ -192,14 +198,14 @@ pub fn run_set(
     let message = format!("integration set {name} {key}\n\n  - {name}: {key} = {value}");
     if held.as_ref() == Some(&value) {
         settle_manifest(ctx, &project, None, &[], opts)?;
-        commit_change(ctx, &project, &project_dir, &before, apply, message)?;
+        commit_change(views, ctx, &project, &project_dir, &before, apply, message)?;
         eprintln!("[integrations.{name}] already has {key} = {value}; nothing to change");
         return Ok(());
     }
     manifest.set_integration_setting(name, key, value.clone());
     let landed = settle_manifest(ctx, &project, Some(&manifest), &[], opts);
     let committed = if landed.is_ok() {
-        commit_change(ctx, &project, &project_dir, &before, apply, message)
+        commit_change(views, ctx, &project, &project_dir, &before, apply, message)
     } else {
         Ok(())
     };

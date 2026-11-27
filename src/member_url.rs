@@ -6,7 +6,6 @@ use crate::diagnosis::{Report, State};
 use crate::manifest::{LockEntry, RepoEntry, RepoPath, RepoUrl};
 use crate::member_branch::Loaded;
 use crate::registry::CloneUrl;
-use crate::vcs::ReadStore;
 use crate::vcs::{HeadAttachment, RawRefName, RemoteHandle, Upstream, Vcs};
 use crate::workspace::WorkspaceContext;
 use std::path::Path;
@@ -21,8 +20,22 @@ pub(crate) struct Relink {
 }
 
 impl Relink {
-    pub(crate) fn apply(&self, vcs: &dyn Vcs, dir: &Path) -> anyhow::Result<()> {
-        crate::vcs::retake_in_from(&vcs.open_store(dir)?, &self.branch, &self.upstream)?;
+    pub(crate) fn apply(
+        &self,
+        vcs: &dyn Vcs,
+        views: &crate::views::Views,
+        dir: &Path,
+    ) -> anyhow::Result<()> {
+        views.store_write(vcs, dir, |store, seen| {
+            Ok((
+                (),
+                store.set_takes_in_from(
+                    &self.branch,
+                    seen.takes_in_from(&self.branch),
+                    Some(&self.upstream),
+                )?,
+            ))
+        })?;
         Ok(())
     }
 
@@ -48,9 +61,14 @@ pub(crate) enum Relinking {
 }
 
 impl Relinking {
-    pub(crate) fn apply(&self, vcs: &dyn Vcs, dir: &Path) -> anyhow::Result<()> {
+    pub(crate) fn apply(
+        &self,
+        vcs: &dyn Vcs,
+        views: &crate::views::Views,
+        dir: &Path,
+    ) -> anyhow::Result<()> {
         match self {
-            Relinking::To(relink) => relink.apply(vcs, dir),
+            Relinking::To(relink) => relink.apply(vcs, views, dir),
             Relinking::Unfetched { .. } | Relinking::Stays => Ok(()),
         }
     }
@@ -84,8 +102,10 @@ fn clone_url(url: &RepoUrl) -> anyhow::Result<CloneUrl> {
 /// The branch relinks when it takes in from the old url's remote and has no
 /// push remote of its own, and the new url's remote has a branch of its name
 /// as last fetched. A branch that has diverged from that one is refused.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn judge_relink(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     member: &RepoPath,
     dir: &Path,
     old: &RepoUrl,
@@ -93,11 +113,12 @@ pub(crate) fn judge_relink(
     verb: &'static str,
     refusals: &mut Report,
 ) -> anyhow::Result<Relinking> {
-    let HeadAttachment::Attached(attached) = crate::vcs::head_attachment(vcs, dir)? else {
+    let HeadAttachment::Attached(attached) = views.attachment(vcs, dir)? else {
         return Ok(Relinking::Stays);
     };
     judge_relink_of(
         vcs,
+        views,
         member,
         dir,
         &RawRefName::new(attached.to_string()),
@@ -111,6 +132,7 @@ pub(crate) fn judge_relink(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn judge_relink_of(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     member: &RepoPath,
     dir: &Path,
     branch: &RawRefName,
@@ -119,7 +141,7 @@ pub(crate) fn judge_relink_of(
     verb: &'static str,
     refusals: &mut Report,
 ) -> anyhow::Result<Relinking> {
-    let view = vcs.store_view(dir)?;
+    let view = views.store(vcs, dir)?;
     let Some(upstream) = view.takes_in_from(branch).cloned() else {
         return Ok(Relinking::Stays);
     };
@@ -147,16 +169,15 @@ pub(crate) fn judge_relink_of(
                 return Ok(Relinking::Stays);
             }
         };
-    let Some(copy) = vcs
-        .store_view(dir)
-        .map(|view| view.copies_of(branch))?
+    let Some(copy) = view
+        .copies_of(branch)
         .into_iter()
         .find(|copy| copy.remote == new_remote)
     else {
         return Ok(unfetched);
     };
-    if let Some(local) = vcs.store_view(dir).map(|view| view.resolved_tip(branch))? {
-        let store = vcs.open_store(dir)?;
+    if let Some(local) = view.resolved_tip(branch) {
+        let store = views.store_handle(vcs, dir)?;
         let history = store.history();
         if history.relation(local.id(), copy.tip.id())?.is_diverged() {
             let count = |tip: &crate::vcs::CommitId, base: &crate::vcs::CommitId| {
@@ -206,17 +227,18 @@ pub fn run_set_url(
     if let Ok(crate::manifest::RepoOperand::Project(project)) = repo.parse() {
         return run_set_project_url(&project, url, ctx);
     }
-    let loaded = Loaded::open(ctx, VERB)?;
+    let views = &crate::views::Views::new();
+    let loaded = Loaded::open(views, ctx, VERB)?;
     let member = RepoPath::new(repo)?;
     let new: RepoUrl = url.parse()?;
     let mut refusals = Report::default();
-    let step = judge_set_url(ctx, &loaded, &member, &new, &mut refusals)?;
-    if let Err(e) = crate::manifest_commit::judge(&loaded.project_dir) {
+    let step = judge_set_url(views, ctx, &loaded, &member, &new, &mut refusals)?;
+    if let Err(e) = crate::manifest_commit::judge(views, &loaded.project_dir) {
         merge_refusal(&mut refusals, e)?;
     }
     refusals.into_result()?;
     let step = step.expect("an unrefused judgment has a step");
-    step.finish(ctx, &loaded, &member, new, opts)
+    step.finish(views, ctx, &loaded, &member, new, opts)
 }
 
 /// Record `url`'s remote as the project repo's url remote, adding the remote
@@ -264,6 +286,7 @@ pub(crate) struct SetUrl {
 }
 
 fn judge_set_url(
+    views: &crate::views::Views,
     ctx: &WorkspaceContext,
     loaded: &Loaded,
     member: &RepoPath,
@@ -296,7 +319,16 @@ fn judge_set_url(
         {
             refusals.add(judged);
         }
-        judge_relink(vcs.as_ref(), member, dir, &entry.url, new, VERB, refusals)?
+        judge_relink(
+            vcs.as_ref(),
+            views,
+            member,
+            dir,
+            &entry.url,
+            new,
+            VERB,
+            refusals,
+        )?
     };
     Ok(Some(SetUrl {
         was: entry.clone(),
@@ -308,6 +340,7 @@ fn judge_set_url(
 impl SetUrl {
     fn finish(
         self,
+        views: &crate::views::Views,
         ctx: &WorkspaceContext,
         loaded: &Loaded,
         member: &RepoPath,
@@ -341,9 +374,11 @@ impl SetUrl {
             &[],
             opts,
         )?;
-        self.relink.apply(vcs.as_ref(), &dir)?;
+        views.moved_unseen(&dir);
+        self.relink.apply(vcs.as_ref(), views, &dir)?;
 
         let authored = crate::manifest_commit::authored_across(
+            views,
             ctx,
             &loaded.project,
             &[&loaded.manifest, &manifest],
@@ -361,15 +396,18 @@ impl SetUrl {
         let edit_lock = move |l: &mut crate::manifest::LockFile| {
             set_lock_url(l, &member_for_lock, &url_for_lock);
         };
-        crate::manifest_commit::commit(&crate::manifest_commit::MemberCommit {
-            project: &loaded.project,
-            project_dir: &loaded.project_dir,
-            edit_manifest: &edit_manifest,
-            edit_lock: had_pin.then_some(&edit_lock as &dyn Fn(&mut crate::manifest::LockFile)),
-            authored: &authored,
-            message: &format!("member set-url {member}\n\n  - {member}: {}", new),
-            naming: crate::repin::Naming::Unnamed,
-        })?;
+        crate::manifest_commit::commit(
+            views,
+            &crate::manifest_commit::MemberCommit {
+                project: &loaded.project,
+                project_dir: &loaded.project_dir,
+                edit_manifest: &edit_manifest,
+                edit_lock: had_pin.then_some(&edit_lock as &dyn Fn(&mut crate::manifest::LockFile)),
+                authored: &authored,
+                message: &format!("member set-url {member}\n\n  - {member}: {}", new),
+                naming: crate::repin::Naming::Unnamed,
+            },
+        )?;
         eprintln!("rwv {VERB}: {member}: url {} -> {}", self.was.url, new);
         if let Some(lines) = self.relink.describe(vcs.as_ref(), member) {
             eprintln!("rwv {VERB}: {lines}");

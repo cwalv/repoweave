@@ -1,7 +1,6 @@
 //! `rwv log` — the VCS's log in every repo of the workspace, or the commits
 //! beyond what a weave branch pins.
 
-use crate::vcs::ReadStore;
 use std::path::Path;
 
 use anyhow::Context;
@@ -190,19 +189,19 @@ pub fn run(ctx: &WorkspaceContext, query: &LogQuery, mode: OutputMode) -> anyhow
     let workspace = ctx.active_path();
     let project_repo = project_dir(workspace, project);
     let project_vcs = project_vcs();
-    let manifest = crate::backup::members_manifest(&project_repo)?;
+    let views = &crate::views::Views::new();
+    let manifest = crate::backup::members_manifest(views, &project_repo)?;
 
     let branch = match query {
         LogQuery::Against { weave_branch, .. } => Some(
-            read_weave_branch(project_vcs.as_ref(), &project_repo, weave_branch)?.ok_or_else(
-                || {
+            read_weave_branch(project_vcs.as_ref(), views, &project_repo, weave_branch)?
+                .ok_or_else(|| {
                     State::NameNoSuchBranch
                         .of(project_rel_path(project))
                         .subject(weave_branch)
                         .judge(project_vcs.as_ref())
                         .refused()
-                },
-            )?,
+                })?,
         ),
         LogQuery::Range(_) => None,
     };
@@ -219,6 +218,7 @@ pub fn run(ctx: &WorkspaceContext, query: &LogQuery, mode: OutputMode) -> anyhow
         };
         sections.push(read_repo(
             vcs_for(entry.vcs_type).as_ref(),
+            views,
             RepoKey::Member(path.clone()),
             path.as_str(),
             &workspace.join(path.as_path()),
@@ -231,6 +231,7 @@ pub fn run(ctx: &WorkspaceContext, query: &LogQuery, mode: OutputMode) -> anyhow
     };
     sections.push(read_repo(
         project_vcs.as_ref(),
+        views,
         RepoKey::Project,
         &project_rel_path(project),
         &project_repo,
@@ -270,13 +271,14 @@ pub fn run(ctx: &WorkspaceContext, query: &LogQuery, mode: OutputMode) -> anyhow
 /// when `name` is no branch there or its tip carries no `rwv.toml`.
 fn read_weave_branch(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     project_repo: &Path,
     name: &str,
 ) -> anyhow::Result<Option<WeaveBranch>> {
-    let Some(tip) = branch_tip(vcs, project_repo, name)? else {
+    let Some(tip) = branch_tip(vcs, views, project_repo, name)? else {
         return Ok(None);
     };
-    let store = vcs.open_store(project_repo)?;
+    let store = views.store_handle(vcs, project_repo)?;
     let history = store.history();
     if history
         .file(tip.id().into(), Manifest::FILE_NAME)?
@@ -298,25 +300,30 @@ fn read_weave_branch(
 /// one on its url remote as last fetched.
 fn branch_tip(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     repo: &Path,
     name: &str,
 ) -> anyhow::Result<Option<ResolvedRevisionId>> {
     let raw = RawRefName::new(name);
-    if let Some(tip) = vcs.store_view(repo).map(|view| view.resolved_tip(&raw))? {
+    if let Some(tip) = views.store(vcs, repo).map(|view| view.resolved_tip(&raw))? {
         return Ok(Some(tip));
     }
     let Ok(tracking) = TrackingRef::parse(raw) else {
         return Ok(None);
     };
-    let Some(url_remote) = vcs.store_view(repo).map(|view| view.project_url_remote())? else {
+    let Some(url_remote) = views
+        .store(vcs, repo)
+        .map(|view| view.project_url_remote())?
+    else {
         return Ok(None);
     };
     let branch = RawRefName::new(tracking.on_remote().branch());
-    Ok(vcs.store_view(repo)?.on_remote(&url_remote, &branch))
+    Ok(views.store(vcs, repo)?.on_remote(&url_remote, &branch))
 }
 
 fn read_repo(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     key: RepoKey,
     judged_as: &str,
     repo: &Path,
@@ -329,10 +336,10 @@ fn read_repo(
             repo.display()
         ));
     }
-    let head = crate::vcs::head_commit(vcs, repo);
+    let head = views.head(vcs, repo);
     section.repo.head = head.as_ref().ok().map(|h| h.id().clone());
     match measure {
-        Measure::Range(range) => match log_range(vcs, repo, range) {
+        Measure::Range(range) => match log_range(vcs, views, repo, range) {
             Ok((endpoints, commits)) => {
                 section.repo.endpoints = endpoints;
                 section.repo.commits = commits;
@@ -357,8 +364,8 @@ fn read_repo(
             let base = match base {
                 Base::NotPinned => return section.noting(format!("not in {branch}")),
                 Base::Tip(tip) => tip.clone(),
-                Base::Pin(pin) => match vcs
-                    .open(repo)
+                Base::Pin(pin) => match views
+                    .handle(vcs, repo)
                     .and_then(|checkout| checkout.resolve_spelled(&Spelled::in_lock(pin.as_str())))
                 {
                     Ok(Some(pin)) => pin,
@@ -384,7 +391,7 @@ fn read_repo(
                     Err(e) => section.repo.note = Some(format!("diff failed: {e:#}")),
                 }
             } else {
-                match vcs.open_store(repo).and_then(|store| {
+                match views.store_handle(vcs, repo).and_then(|store| {
                     store
                         .history()
                         .commits(&Range::beyond(head.id(), base.id()))
@@ -410,15 +417,16 @@ fn read_repo(
 /// whole history.
 fn log_range(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     repo: &Path,
     range: Option<&str>,
 ) -> Result<(Vec<LogEndpoint>, Vec<LogCommit>), RangeFailure> {
-    let checkout = vcs.open(repo)?;
+    let checkout = views.handle(vcs, repo)?;
     let store = checkout.store();
     let mut endpoints = Vec::new();
     let mut side = |spelled: &str| -> Result<CommitId, RangeFailure> {
         if spelled.is_empty() {
-            return Ok(checkout.view()?.head(repo)?.id().clone());
+            return Ok(views.head(vcs, repo)?.id().clone());
         }
         let id = checkout
             .resolve(&Spelled::by_operator(spelled))?
@@ -528,7 +536,12 @@ mod tests {
         dir: &Path,
         range: Option<&str>,
     ) -> Result<(Vec<LogEndpoint>, Vec<LogCommit>), RangeFailure> {
-        log_range(&*crate::git::git_vcs(), dir, range)
+        log_range(
+            &*crate::git::git_vcs(),
+            &crate::views::Views::new(),
+            dir,
+            range,
+        )
     }
 
     fn git(dir: &Path, args: &[&str]) -> String {
@@ -549,7 +562,8 @@ mod tests {
         std::fs::write(repo.join(name), name).unwrap();
         git(repo, &["add", "."]);
         git(repo, &["commit", "-m", name]);
-        crate::vcs::head_commit(&*crate::git::git_vcs(), repo)
+        crate::views::Views::new()
+            .head(&*crate::git::git_vcs(), repo)
             .unwrap()
             .id()
             .clone()

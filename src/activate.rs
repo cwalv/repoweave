@@ -132,10 +132,11 @@ fn report_and_check_activation_issues(issues: &[crate::integration::Issue]) -> a
 /// authoring**. Runs integration activate hooks (`npm install`, `uv sync`,
 /// etc.) by default. See [`activate_with_options`] to suppress them.
 pub fn activate(
+    views: &crate::views::Views,
     project: &ProjectName,
     ctx: &WorkspaceContext,
 ) -> anyhow::Result<Vec<SkippedEffect>> {
-    activate_with_options(project, ctx, ActivateOptions::default())
+    activate_with_options(views, project, ctx, ActivateOptions::default())
 }
 
 /// Regenerate `project`'s integration content in **intent mode**: it is
@@ -512,6 +513,7 @@ fn settle_per_weave(
     );
     match crate::repin::commit(
         project_vcs,
+        &crate::views::Views::new(),
         dir,
         &tracked,
         &message,
@@ -550,13 +552,15 @@ pub(crate) struct RwvWrites {
 /// where it is not a repository.
 pub(crate) fn changed_tracked(
     project_vcs: &dyn Vcs,
+    views: &crate::views::Views,
     project_dir: &Path,
 ) -> anyhow::Result<Option<BTreeSet<String>>> {
-    if project_vcs.open(project_dir).is_err() {
+    if views.handle(project_vcs, project_dir).is_err() {
         return Ok(None);
     }
     Ok(Some(
-        crate::vcs::read_view(project_vcs, project_dir)
+        views
+            .checkout(project_vcs, project_dir)
             .map(|view| view.tracked_paths())
             .context("failed to read project repo status")?
             .into_iter()
@@ -570,12 +574,14 @@ pub(crate) fn changed_tracked(
 /// operator wrote. A written file that did hold one is left uncommitted.
 pub(crate) fn commit_rwv_writes(
     project_vcs: &dyn Vcs,
+    views: &crate::views::Views,
     project_dir: &Path,
     written: &[String],
     dirty_before: &BTreeSet<String>,
     message: &str,
 ) -> anyhow::Result<RwvWrites> {
-    let Some(changed) = changed_tracked(project_vcs, project_dir)? else {
+    views.moved_unseen(project_dir);
+    let Some(changed) = changed_tracked(project_vcs, views, project_dir)? else {
         return Ok(RwvWrites::default());
     };
     let (carried, left): (Vec<&str>, Vec<&str>) = written
@@ -590,9 +596,9 @@ pub(crate) fn commit_rwv_writes(
             left,
         });
     }
-    project_vcs
-        .stage_paths(project_dir, &carried)
-        .context("failed to record rwv's writes for their commit")?;
+    let staged = project_vcs.stage_paths(project_dir, &carried);
+    views.moved_unseen(project_dir);
+    staged.context("failed to record rwv's writes for their commit")?;
     let message = format!(
         "{message}\n\n{}",
         carried
@@ -603,6 +609,7 @@ pub(crate) fn commit_rwv_writes(
     );
     let committed = crate::repin::commit(
         project_vcs,
+        views,
         project_dir,
         &carried,
         &message,
@@ -621,7 +628,7 @@ pub(crate) fn commit_rwv_writes(
             committed: Vec::new(),
             left,
         }),
-        Err(refused) => Err(match project_vcs.unstage_paths(project_dir, &carried) {
+        Err(refused) => Err(match unstage(project_vcs, views, project_dir, &carried) {
             Ok(()) => refused.context("failed to commit rwv's writes"),
             Err(e) => refused.context(format!(
                 "failed to commit rwv's writes, and taking {} back out failed ({e:#})",
@@ -629,6 +636,17 @@ pub(crate) fn commit_rwv_writes(
             )),
         }),
     }
+}
+
+fn unstage(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+    paths: &[&str],
+) -> Result<(), crate::vcs::VcsError> {
+    let unstaged = vcs.unstage_paths(dir, paths);
+    views.moved_unseen(dir);
+    unstaged
 }
 
 /// Unsurface every weave-root link a disabled integration declares, whether
@@ -828,12 +846,13 @@ impl ActivateOptions {
 /// presents that holds edits, or is not aligned for the project, refuses the
 /// activation, because the project's install hooks would build against it.
 pub fn activate_with_options(
+    views: &crate::views::Views,
     project: &ProjectName,
     ctx: &WorkspaceContext,
     opts: ActivateOptions,
 ) -> anyhow::Result<Vec<SkippedEffect>> {
     let primary = require_primary(ctx)?;
-    crate::shared_members::refuse_for_activation(ctx.primary_path(), project)?;
+    crate::shared_members::refuse_for_activation(views, ctx.primary_path(), project)?;
     present(project, ctx, primary, opts)
 }
 
@@ -842,18 +861,20 @@ pub fn activate_with_options(
 /// holding edits refuse before anything moves, and one the alignment leaves
 /// unaligned refuses the activation after.
 pub fn activate_aligning(
+    views: &crate::views::Views,
     project: &ProjectName,
     ctx: &WorkspaceContext,
     opts: ActivateOptions,
 ) -> anyhow::Result<Vec<SkippedEffect>> {
     let primary = require_primary(ctx)?;
     let root = ctx.primary_path();
-    crate::shared_members::refuse_edits(root, project)?;
+    crate::shared_members::refuse_edits(views, root, project)?;
     crate::update::align_for_activation(
+        views,
         &WorkspaceContext::resolve_for_project(root, project)?,
         opts,
     )?;
-    crate::shared_members::refuse_for_activation(root, project)?;
+    crate::shared_members::refuse_for_activation(views, root, project)?;
     present(project, ctx, primary, opts)
 }
 
@@ -1080,13 +1101,15 @@ fn author_and_surface(
             settle_per_weave(project_vcs, integrations, manifest, ctx_base)?;
         }
         ActivationMode::Materialize(consent) => {
-            let dirty_before: BTreeSet<String> =
-                crate::vcs::read_view(project_vcs, ctx_base.output_dir())
-                    .map(|view| view.reported_paths().into_iter().collect())
-                    .unwrap_or_default();
+            let views = &crate::views::Views::new();
+            let dirty_before: BTreeSet<String> = views
+                .checkout(project_vcs, ctx_base.output_dir())
+                .map(|view| view.reported_paths().into_iter().collect())
+                .unwrap_or_default();
             let stripped = strip_disabled_integrations(root, integrations, manifest, ctx_base)?;
             commit_rwv_writes(
                 project_vcs,
+                views,
                 ctx_base.output_dir(),
                 &stripped,
                 &dirty_before,

@@ -17,7 +17,6 @@ use crate::parallel::{run_in_parallel, OutputMode, Reporter};
 use crate::placement::PlacementOutput;
 use crate::project_merge::{conflict_stop, merge_member, MemberStop, Order};
 use crate::selector::RepoFilter;
-use crate::vcs::ReadStore;
 use crate::vcs::{
     vcs_for, AttachedRef, HeadAttachment, LocalRefName, RawRefName, Relation, ResolvedRevisionId,
     Spelled, Vcs, VcsError,
@@ -135,8 +134,9 @@ pub fn run_update_remote(
     opts: crate::activate::ActivateOptions,
     take: Take,
 ) -> anyhow::Result<()> {
+    let views = &crate::views::Views::new();
     let resumed = match &take {
-        Take::Continue => Some(Op::resume(ctx, OpVerb::UpdateRemote)?),
+        Take::Continue => Some(Op::resume(views, ctx, OpVerb::UpdateRemote)?),
         Take::Fresh(..) => None,
     };
     let record_selection;
@@ -196,6 +196,7 @@ pub fn run_update_remote(
     };
 
     update_for_project(
+        views,
         ctx,
         &project_name,
         workweave_dir.as_deref(),
@@ -350,6 +351,7 @@ struct WorkItem {
 /// Internal: do the update for a specific project under `ctx.active_path()`.
 #[allow(clippy::too_many_arguments)]
 fn update_for_project(
+    views: &crate::views::Views,
     ctx: &WorkspaceContext,
     project_name: &ProjectName,
     workweave_dir: Option<&Path>,
@@ -365,12 +367,13 @@ fn update_for_project(
     let active_root = ctx.active_path();
     let primary_root = ctx.primary_path();
     let project_dir = crate::workspace::project_dir(active_root, project_name);
-    crate::diagnosis::settle_project_drift(project_name, &project_dir)?;
+    crate::diagnosis::settle_project_drift(views, project_name, &project_dir)?;
     let project = Project::from_dir(&project_dir, project_name.clone())
         .with_context(|| format!("failed to load project '{}'", project_name))?;
-    crate::branch::require_recorded(ctx)?;
+    crate::branch::require_recorded(views, ctx)?;
     if let Some((op, _)) = &state.resumed {
         crate::sync::hold_on_member_drift(
+            views,
             active_root,
             project_name,
             &crate::op_state::SavepointKey::Op(op.id.clone()),
@@ -378,16 +381,17 @@ fn update_for_project(
         )?;
     }
     if matches!(ctx.checkout, Checkout::Primary { .. }) {
-        crate::shared_members::refuse_moving(primary_root, project_name, &|path, role| {
+        crate::shared_members::refuse_moving(views, primary_root, project_name, &|path, role| {
             filter.matches(path, role)
         })?;
     }
     let aligner = crate::alignment::Aligner::open(
+        views,
         active_root,
         project_name,
         crate::alignment::Accounting::default(),
     )?;
-    lock::refuse_detached(&aligner, project_name)?;
+    lock::refuse_detached(views, &aligner, project_name)?;
 
     // Snapshot the repo list into a Vec so the parallel loop can index by
     // position. The BTreeMap iteration is deterministic, so the resulting
@@ -409,11 +413,11 @@ fn update_for_project(
                 .resumed
                 .as_ref()
                 .and_then(|(op, _)| {
-                    vcs.store_view(checkout.path()).ok().and_then(|view| {
+                    views.store(&*vcs, checkout.path()).ok().and_then(|view| {
                         view.saved_tip(&crate::op_state::SavepointKey::Op(op.id.clone()))
                     })
                 })
-                .or_else(|| crate::vcs::head_commit(&*vcs, checkout.path()).ok());
+                .or_else(|| views.head(&*vcs, checkout.path()).ok());
             let (expected, declared) = aligner.wanted(entry.role, entry);
             WorkItem {
                 repo_path: rp.clone(),
@@ -460,28 +464,37 @@ fn update_for_project(
             })
             .collect(),
         None => run_in_parallel(&work_items, jobs, |_idx, item| {
-            fetch_and_resolve(item, &reporter_for(item), use_reporter)
+            fetch_and_resolve(views, item, &reporter_for(item), use_reporter)
         }),
     };
     refuse_backwards(
+        views,
         &work_items,
         &fetched,
         state,
         &project,
         &crate::alignment::Aligner::open(
+            views,
             active_root,
             project_name,
-            crate::alignment::Accounting::scan(primary_root)?,
+            crate::alignment::Accounting::scan(views, primary_root)?,
         )?,
         workweave_dir.is_some(),
     )?;
-    let settled = settle_diverged(ctx, project_name, &work_items, &fetched, selection, state)?;
+    let settled = settle_diverged(
+        views,
+        ctx,
+        project_name,
+        &work_items,
+        &fetched,
+        selection,
+        state,
+    )?;
     let mut moved_as_refs = BTreeMap::new();
     for (&idx, before) in &settled.as_refs {
         let item = &work_items[idx];
-        let tip = item
-            .vcs
-            .store_view(item.checkout.path())
+        let tip = views
+            .store(&*item.vcs, item.checkout.path())
             .ok()
             .and_then(|view| view.resolved_tip(&RawRefName::new(item.expected.as_str())))
             .with_context(|| format!("{}: '{}' is gone", item.repo_path, item.expected))?;
@@ -490,10 +503,11 @@ fn update_for_project(
 
     let outcomes: Vec<RepoOutcome> = run_in_parallel(&work_items, jobs, |idx, item| {
         if let Some((before, tip)) = moved_as_refs.get(&item.repo_path) {
-            return follow_detached(item, before.as_ref(), tip);
+            return follow_detached(views, item, before.as_ref(), tip);
         }
         if selection.branch_only(&item.repo_path, item.entry.role) {
-            let head = crate::vcs::named_head(&*item.vcs, item.checkout.path())
+            let head = views
+                .named_head(&*item.vcs, item.checkout.path())
                 .map(|head| head.display_str().to_owned())
                 .map_err(|e| format!("{}: {e:#}", item.repo_path))?;
             return Ok((head, None));
@@ -501,15 +515,17 @@ fn update_for_project(
         let resolved = match &fetched[idx] {
             Ok(Some(resolved)) => resolved,
             Ok(None) => {
-                return crate::vcs::named_head(&*item.vcs, item.checkout.path())
+                return views
+                    .named_head(&*item.vcs, item.checkout.path())
                     .map(|head| (head.display_str().to_owned(), None))
                     .map_err(|e| format!("{}: {e:#}", item.repo_path));
             }
             Err(message) => return Err(message.clone()),
         };
-        advance_one(item, resolved).and_then(|new_sha| {
+        advance_one(views, item, resolved).and_then(|new_sha| {
             crate::settle::settle_moved(
                 item.vcs.as_ref(),
+                views,
                 item.checkout.path(),
                 item.entry.role,
                 item.old.as_ref(),
@@ -630,6 +646,7 @@ fn update_for_project(
         crate::op_state::set_phase(&op.workspace, crate::op_state::OpPhase::Relock)?;
     }
     let pending_commit = lock::relock(
+        views,
         ctx,
         &lock::Relocking {
             verb: "update --remote",
@@ -698,12 +715,12 @@ fn update_for_project(
     // When authoring was withheld, `authored` is empty and this is the
     // lock-only commit `rwv lock --commit` makes.
     if let Some(pending) = &pending_commit {
-        lock::commit_project_lock(pending, &authored)
+        lock::commit_project_lock(views, pending, &authored)
             .context("failed to commit lock after update")?;
     }
 
     if let Some(op) = &settled.op {
-        op.finish(&settled.repos);
+        op.finish(views, &settled.repos);
     }
 
     // Emit JSON envelope after lock write (so the lock is coherent before
@@ -761,7 +778,12 @@ fn plan_url_remotes(mut items: Vec<WorkItem>) -> anyhow::Result<Vec<WorkItem>> {
 /// All user-facing text output is routed through `reporter`, which prefixes
 /// `[<repo>]` and serializes writes under `-j > 1`; under `-j 1` the
 /// reporter is a no-prefix passthrough.
-fn fetch_and_resolve(item: &WorkItem, reporter: &Reporter<'_>, use_reporter: bool) -> Fetched {
+fn fetch_and_resolve(
+    views: &crate::views::Views,
+    item: &WorkItem,
+    reporter: &Reporter<'_>,
+    use_reporter: bool,
+) -> Fetched {
     let vcs = item.vcs.as_ref();
     let repo_path = &item.repo_path;
     let entry = &item.entry;
@@ -797,9 +819,11 @@ fn fetch_and_resolve(item: &WorkItem, reporter: &Reporter<'_>, use_reporter: boo
             repo_path.as_str()
         ));
     }
-    let fetched = crate::fetch::pruning_fetch(vcs, repo_dir, planned.add.as_ref())
-        .map_err(|e| format!("{}: fetch failed: {e:#}", repo_path.as_str()))?;
-    if let Some(remote) = fetched.unconfirmed.first() {
+    let fetched = crate::fetch::pruning_fetch(vcs, views, repo_dir, planned.add.as_ref())
+        .map_err(|e| format!("{}: fetch failed: {e:#}", repo_path.as_str()));
+    views.waited();
+    let fetched = fetched?;
+    if let Some(remote) = fetched.fetch.unconfirmed.first() {
         return Err(format!(
             "{}: fetch failed: remote {}: {}",
             repo_path.as_str(),
@@ -808,17 +832,18 @@ fn fetch_and_resolve(item: &WorkItem, reporter: &Reporter<'_>, use_reporter: boo
         ));
     }
     if use_reporter {
-        for line in fetched.log.lines() {
+        for line in fetched.fetch.log.lines() {
             reporter.err(line);
         }
     }
 
     if item.feature {
-        return feature_upstream_tip(item).map_err(|e| format!("{}: {e:#}", repo_path.as_str()));
+        return feature_upstream_tip(views, item)
+            .map_err(|e| format!("{}: {e:#}", repo_path.as_str()));
     }
 
     // No fallback to the local branch: a branch the remote lacks is an error.
-    let view = vcs.store_view(repo_dir).ok();
+    let view = views.store(vcs, repo_dir).ok();
     let on_remote = view
         .as_ref()
         .and_then(|view| view.on_remote(&planned.remote, &RawRefName::new(branch.branch())));
@@ -848,15 +873,18 @@ fn fetch_and_resolve(item: &WorkItem, reporter: &Reporter<'_>, use_reporter: boo
 /// branch it takes in from, or the same-named branch it is given first.
 /// `None` where it has none, or takes in from a branch of another name, which
 /// [`refuse_backwards`] refuses.
-fn feature_upstream_tip(item: &WorkItem) -> anyhow::Result<Option<ResolvedRevisionId>> {
+fn feature_upstream_tip(
+    views: &crate::views::Views,
+    item: &WorkItem,
+) -> anyhow::Result<Option<ResolvedRevisionId>> {
     let vcs = item.vcs.as_ref();
     let dir = item.checkout.path();
     let branch = RawRefName::new(item.expected.as_str());
-    let remote = match crate::alignment::find_e(vcs, dir, &item.entry, &branch)? {
+    let remote = match crate::alignment::find_e(vcs, views, dir, &item.entry, &branch)? {
         crate::alignment::Found::OnRemote { tip, .. } => return Ok(Some(tip)),
         crate::alignment::Found::LocalGivenUpstream { upstream, .. } => upstream.remote,
-        crate::alignment::Found::Local { .. } => match vcs
-            .store_view(dir)
+        crate::alignment::Found::Local { .. } => match views
+            .store(vcs, dir)
             .map(|view| view.takes_in_from(&branch).cloned())?
         {
             Some(upstream) => upstream.remote,
@@ -866,8 +894,8 @@ fn feature_upstream_tip(item: &WorkItem) -> anyhow::Result<Option<ResolvedRevisi
             return Ok(None)
         }
     };
-    Ok(vcs
-        .store_view(dir)
+    Ok(views
+        .store(vcs, dir)
         .map(|view| view.copies_of(&branch))?
         .into_iter()
         .find(|copy| copy.remote == remote)
@@ -883,6 +911,7 @@ fn feature_upstream_tip(item: &WorkItem) -> anyhow::Result<Option<ResolvedRevisi
 /// branch already holds the upstream's or merges it, else the upstream's tip;
 /// a member `--reset-to-upstream` names is re-pinned by name.
 fn refuse_backwards(
+    views: &crate::views::Views,
     items: &[WorkItem],
     fetched: &[Fetched],
     state: &State,
@@ -897,7 +926,7 @@ fn refuse_backwards(
         let vcs = item.vcs.as_ref();
         if dir.exists() {
             let branch = RawRefName::new(item.expected.as_str());
-            match crate::alignment::find_e(vcs, dir, &item.entry, &branch)? {
+            match crate::alignment::find_e(vcs, views, dir, &item.entry, &branch)? {
                 crate::alignment::Found::Nowhere if !item.feature => {
                     report.add(
                         crate::alignment::declared_nowhere(&item.repo_path, dir, &branch)
@@ -926,7 +955,7 @@ fn refuse_backwards(
                 _ => {}
             }
             if let (Some((Site::Refs(_), _)), Ok(HeadAttachment::Attached(_))) =
-                (site_of(item), crate::vcs::head_attachment(vcs, dir))
+                (site_of(views, item), views.attachment(vcs, dir))
             {
                 let member = crate::alignment::Member {
                     path: &item.repo_path,
@@ -934,8 +963,8 @@ fn refuse_backwards(
                     dir,
                     vcs,
                 };
-                let plan = aligner.plan(&member, lock)?;
-                if let Some(off) = aligner.refusal(&member, &plan, &item.repo_path)? {
+                let plan = aligner.plan(views, &member, lock)?;
+                if let Some(off) = aligner.refusal(views, &member, &plan, &item.repo_path)? {
                     report.add(off);
                     continue;
                 }
@@ -947,9 +976,9 @@ fn refuse_backwards(
         )) {
             continue;
         }
-        let (label, repin) = match site_of(item) {
-            Some((_, local)) => match vcs
-                .open_store(dir)
+        let (label, repin) = match site_of(views, item) {
+            Some((_, local)) => match views
+                .store_handle(vcs, dir)
                 .and_then(|store| store.history().relation(local.id(), tip.id()))
             {
                 Ok(Relation::Ahead(_)) => ("the branch's tip", local),
@@ -960,11 +989,11 @@ fn refuse_backwards(
             },
             None => ("the upstream's tip", tip.clone()),
         };
-        let subject = match crate::alignment::pin_of(vcs, dir, lock, &item.repo_path)? {
+        let subject = match crate::alignment::pin_of(vcs, views, dir, lock, &item.repo_path)? {
             crate::alignment::Pin::None => continue,
             crate::alignment::Pin::Unreachable => "the pin is in no ref here".to_owned(),
-            crate::alignment::Pin::At(pin) => match vcs
-                .open_store(dir)
+            crate::alignment::Pin::At(pin) => match views
+                .store_handle(vcs, dir)
                 .and_then(|store| store.history().relation(repin.id(), pin.id()))
             {
                 Ok(Relation::Same | Relation::Ahead(_)) | Err(_) => continue,
@@ -980,7 +1009,7 @@ fn refuse_backwards(
         let candidate = lock::with_pins(&project.manifest, lock, [(&item.repo_path, &repin)]);
         let aligns = !in_workweave || item.checkout.is_workweave_slot();
         let rev = repin.id().short().to_owned();
-        let offered = crate::member_pin::pin_refusals(aligner, &member, &candidate, aligns)?
+        let offered = crate::member_pin::pin_refusals(views, aligner, &member, &candidate, aligns)?
             .is_empty()
             .then_some(rev.as_str());
         report.add(
@@ -997,6 +1026,7 @@ fn refuse_backwards(
 /// or at a commit `tip` holds follows it, detached; any other stays where it
 /// is.
 fn follow_detached(
+    views: &crate::views::Views,
     item: &WorkItem,
     before: Option<&ResolvedRevisionId>,
     tip: &ResolvedRevisionId,
@@ -1012,10 +1042,11 @@ fn follow_detached(
                     .history()
                     .is_ancestor(at.id(), tip.id())?))
     };
-    let files = match crate::vcs::head_attachment(vcs, dir).map_err(describe)? {
+    let files = match views.attachment(vcs, dir).map_err(describe)? {
         HeadAttachment::Detached(was) if follows(was.at()).map_err(describe)? => {
             vcs.advance_detached_head(&was, tip).map_err(describe)?;
-            crate::settle::settle_moved(vcs, dir, item.entry.role, item.old.as_ref())
+            views.moved_unseen(dir);
+            crate::settle::settle_moved(vcs, views, dir, item.entry.role, item.old.as_ref())
                 .map_err(|e| format!("{}: {e:#}", item.repo_path))?
                 .files
         }
@@ -1026,13 +1057,18 @@ fn follow_detached(
 
 /// Advance the checkout onto `resolved`, the tip fetched for it
 /// ([`advance_checkout`]), and return the commit it is then at.
-fn advance_one(item: &WorkItem, resolved: &ResolvedRevisionId) -> Result<String, String> {
+fn advance_one(
+    views: &crate::views::Views,
+    item: &WorkItem,
+    resolved: &ResolvedRevisionId,
+) -> Result<String, String> {
     let vcs = item.vcs.as_ref();
     let repo_dir = item.checkout.path();
-    advance_checkout(item, resolved)?;
+    advance_checkout(views, item, resolved)?;
 
     // Capture the new SHA after checkout for JSON reporting.
-    let new_sha = crate::vcs::named_head(vcs, repo_dir)
+    let new_sha = views
+        .named_head(vcs, repo_dir)
         .ok()
         .map(|r| r.display_str().to_owned())
         .unwrap_or_else(|| resolved.to_string());
@@ -1042,18 +1078,20 @@ fn advance_one(item: &WorkItem, resolved: &ResolvedRevisionId) -> Result<String,
 
 fn advance(
     vcs: &dyn crate::vcs::Vcs,
+    views: &crate::views::Views,
     dir: &std::path::Path,
     to: &ResolvedRevisionId,
 ) -> Result<(), VcsError> {
-    crate::vcs::bring_now(
-        vcs,
-        dir,
-        crate::vcs::BringTo::Advance {
-            to: to.id().clone(),
-        },
-        None,
-    )
-    .map(drop)
+    views
+        .bring_to(
+            vcs,
+            dir,
+            crate::vcs::BringTo::Advance {
+                to: to.id().clone(),
+            },
+            None,
+        )
+        .map(drop)
 }
 
 /// Advance one checkout onto `target`, the tip fetched for its branch.
@@ -1065,7 +1103,11 @@ fn advance(
 /// on when `target` is a fast-forward, and `rwv sync` is named otherwise. A
 /// detached HEAD moves, under the mid-operation precondition of
 /// [`Vcs::advance_detached_head`]. An unborn branch refuses.
-fn advance_checkout(item: &WorkItem, target: &ResolvedRevisionId) -> Result<(), String> {
+fn advance_checkout(
+    views: &crate::views::Views,
+    item: &WorkItem,
+    target: &ResolvedRevisionId,
+) -> Result<(), String> {
     let vcs = item.vcs.as_ref();
     let repo_path = &item.repo_path;
     let entry = &item.entry;
@@ -1073,24 +1115,25 @@ fn advance_checkout(item: &WorkItem, target: &ResolvedRevisionId) -> Result<(), 
     let in_workweave = item.checkout.is_workweave_slot() && !item.feature;
     let describe = |e: VcsError| format!("{}: {e:#}", repo_path.as_str());
 
-    let attached = match crate::vcs::head_attachment(vcs, repo_dir).map_err(describe)? {
+    let attached = match views.attachment(vcs, repo_dir).map_err(describe)? {
         HeadAttachment::Detached(was) => {
             if was.at() == target {
                 return Ok(());
             }
-            let departure = crate::alignment::Departure::of_move(vcs, repo_dir, target)
+            let departure = crate::alignment::Departure::of_move(vcs, views, repo_dir, target)
                 .map_err(|e| format!("{}: {e:#}", repo_path.as_str()))?;
-            return crate::vcs::bring_now(
-                vcs,
-                repo_dir,
-                crate::vcs::BringTo::Detach {
-                    at: target.id().clone(),
-                    departure,
-                },
-                None,
-            )
-            .map(drop)
-            .map_err(describe);
+            return views
+                .bring_to(
+                    vcs,
+                    repo_dir,
+                    crate::vcs::BringTo::Detach {
+                        at: target.id().clone(),
+                        departure,
+                    },
+                    None,
+                )
+                .map(drop)
+                .map_err(describe);
         }
         HeadAttachment::Unborn(u) => {
             return Err(format!(
@@ -1104,8 +1147,8 @@ fn advance_checkout(item: &WorkItem, target: &ResolvedRevisionId) -> Result<(), 
         HeadAttachment::Attached(a) => a,
     };
 
-    let head = crate::vcs::head_commit(vcs, repo_dir).map_err(describe)?;
-    let store = vcs.open_store(repo_dir).map_err(describe)?;
+    let head = views.head(vcs, repo_dir).map_err(describe)?;
+    let store = views.store_handle(vcs, repo_dir).map_err(describe)?;
     let history = store.history();
     let holds_target = history
         .is_ancestor(target.id(), head.id())
@@ -1120,7 +1163,7 @@ fn advance_checkout(item: &WorkItem, target: &ResolvedRevisionId) -> Result<(), 
             return Ok(());
         }
         if is_fast_forward {
-            return advance(vcs, repo_dir, target).map_err(describe);
+            return advance(vcs, views, repo_dir, target).map_err(describe);
         }
         return Err(format!(
             "{}: advancing '{attached}' to {} is not a fast-forward — this \
@@ -1157,7 +1200,7 @@ fn advance_checkout(item: &WorkItem, target: &ResolvedRevisionId) -> Result<(), 
         return Ok(());
     }
     if is_fast_forward {
-        return advance(vcs, repo_dir, target).map_err(describe);
+        return advance(vcs, views, repo_dir, target).map_err(describe);
     }
     Err(format!(
         "{}: advancing '{attached}' to {} is not a fast-forward — the branch \
@@ -1195,24 +1238,25 @@ struct Divergence {
 
 /// Where the branch a member's advance moves lives, with its tip: attached
 /// in the checkout, or checked out nowhere.
-fn site_of(item: &WorkItem) -> Option<(Site, ResolvedRevisionId)> {
+fn site_of(views: &crate::views::Views, item: &WorkItem) -> Option<(Site, ResolvedRevisionId)> {
     let dir = item.checkout.path();
     if !dir.exists() {
         return None;
     }
     let vcs = item.vcs.as_ref();
     let any_attached = item.checkout.is_workweave_slot() && !item.feature;
-    match crate::vcs::head_attachment(vcs, dir) {
+    match views.attachment(vcs, dir) {
         Ok(HeadAttachment::Attached(attached))
             if any_attached || attached.is_named(&item.expected) =>
         {
-            crate::vcs::head_commit(vcs, dir)
+            views
+                .head(vcs, dir)
                 .ok()
                 .map(|head| (Site::Checkout(attached), head))
         }
         _ => {
             let branch = RawRefName::new(item.expected.as_str());
-            let view = vcs.store_view(dir).ok()?;
+            let view = views.store(vcs, dir).ok()?;
             let local = view.resolved_tip(&branch)?;
             view.holders(&branch)
                 .is_empty()
@@ -1223,16 +1267,19 @@ fn site_of(item: &WorkItem) -> Option<(Site, ResolvedRevisionId)> {
 
 /// The members whose branch differs from its upstream tip, with the place the
 /// branch lives.
-fn divergences(items: &[WorkItem], fetched: &[Fetched]) -> Vec<Divergence> {
+fn divergences(
+    views: &crate::views::Views,
+    items: &[WorkItem],
+    fetched: &[Fetched],
+) -> Vec<Divergence> {
     let mut found = Vec::new();
     for (idx, (item, tip)) in items.iter().zip(fetched).enumerate() {
         let Ok(Some(tip)) = tip else { continue };
-        let Some((site, local)) = site_of(item) else {
+        let Some((site, local)) = site_of(views, item) else {
             continue;
         };
-        let Ok(relation) = item
-            .vcs
-            .open_store(item.checkout.path())
+        let Ok(relation) = views
+            .store_handle(item.vcs.as_ref(), item.checkout.path())
             .and_then(|store| store.history().relation(local.id(), tip.id()))
         else {
             continue;
@@ -1275,6 +1322,7 @@ struct Elsewhere {
 /// that a commit of the project branch's unpushed range declares, that
 /// exists here and no checkout holds; the ones off their upstream found.
 fn declared_elsewhere(
+    views: &crate::views::Views,
     items: &[WorkItem],
     project_dir: &Path,
     named: &[BranchOperand],
@@ -1284,8 +1332,7 @@ fn declared_elsewhere(
         return Ok(Elsewhere::default());
     }
     let pvcs = crate::vcs::project_vcs();
-    let HeadAttachment::Attached(attached) = crate::vcs::head_attachment(&*pvcs, project_dir)?
-    else {
+    let HeadAttachment::Attached(attached) = views.attachment(&*pvcs, project_dir)? else {
         crate::refuse!(
             InapplicableFlag,
             "`{}` names a branch a commit of the project branch's unpushed range declares, and \
@@ -1294,12 +1341,13 @@ fn declared_elsewhere(
         );
     };
     let raw = RawRefName::new(attached.to_string());
-    let tip = crate::vcs::head_commit(&*pvcs, project_dir)?;
-    let url_remote = pvcs
-        .store_view(project_dir)
+    let tip = views.head(&*pvcs, project_dir)?;
+    let url_remote = views
+        .store(&*pvcs, project_dir)
         .map(|view| view.project_url_remote())?;
     let declared = crate::push::declared_by_unpushed_range(
         pvcs.as_ref(),
+        views,
         project_dir,
         &raw,
         &tip,
@@ -1345,19 +1393,15 @@ fn declared_elsewhere(
                 m = item.repo_path
             );
         }
-        let Some(local) = vcs.store_view(dir).map(|view| view.resolved_tip(branch))? else {
+        let seen = views.store(vcs, dir)?;
+        let Some(local) = seen.resolved_tip(branch) else {
             crate::refuse!(
                 InapplicableFlag,
                 "`{operand}`: {m} has no branch '{branch}' here",
                 m = item.repo_path
             );
         };
-        if let Some(holder) = vcs
-            .store_view(dir)
-            .map(|view| view.holders(branch))?
-            .into_iter()
-            .next()
-        {
+        if let Some(holder) = seen.holders(branch).into_iter().next() {
             crate::refuse!(
                 InapplicableFlag,
                 "`{operand}`: '{branch}' is checked out in {}; run `rwv update --remote` in the \
@@ -1367,15 +1411,15 @@ fn declared_elsewhere(
             );
         }
         let Some((upstream_ref, upstream)) =
-            crate::push_branch::upstream_copy(vcs, dir, branch, None)?
+            crate::push_branch::upstream_copy(vcs, views, dir, branch, None)?
         else {
             crate::refuse!(
                 InapplicableFlag,
                 "`{operand}`: '{branch}' takes in from no upstream",
             );
         };
-        let relation = vcs
-            .open_store(dir)?
+        let relation = views
+            .store_handle(vcs, dir)?
             .history()
             .relation(local.id(), upstream.id())?;
         if relation == Relation::Same {
@@ -1398,6 +1442,7 @@ fn declared_elsewhere(
         true => Vec::new(),
         false => crate::push::locks_of_unpushed_range(
             pvcs.as_ref(),
+            views,
             project_dir,
             &raw,
             &tip,
@@ -1414,6 +1459,7 @@ fn declared_elsewhere(
 /// another name, then the reset. Each project commit of the unpushed range
 /// whose pin a reset leaves only a backup holding is listed.
 fn judge_conflicting_as_refs(
+    views: &crate::views::Views,
     item: &WorkItem,
     e: &DeclaredElsewhere,
     paths: &[String],
@@ -1424,11 +1470,10 @@ fn judge_conflicting_as_refs(
     let vcs = item.vcs.as_ref();
     let dir = item.checkout.path();
     let declared = RawRefName::new(item.expected.as_str());
-    let unpushed = crate::vcs::unpushed_on(&vcs.open_store(dir)?, &e.branch)?;
-    let declared_tip = vcs
-        .store_view(dir)
-        .map(|view| view.resolved_tip(&declared))?;
-    let store = vcs.open_store(dir)?;
+    let unpushed = views.unpushed_on(vcs, dir, &e.branch)?;
+    let seen = views.store(vcs, dir)?;
+    let declared_tip = seen.resolved_tip(&declared);
+    let store = views.store_handle(vcs, dir)?;
     let history = store.history();
     let mut off_declared = Vec::new();
     for commit in &unpushed {
@@ -1460,7 +1505,8 @@ fn judge_conflicting_as_refs(
     let mut listing: Vec<String> = Vec::new();
     for (project_commit, lock) in range_locks {
         let Some(pin) = lock.get_entry(&item.repo_path).and_then(|entry| {
-            vcs.open(dir)
+            views
+                .handle(vcs, dir)
                 .ok()?
                 .resolve_spelled(&Spelled::in_lock(entry.version.as_str()))
                 .ok()?
@@ -1523,12 +1569,7 @@ fn judge_conflicting_as_refs(
         )
         .bind("<sha>", e.local.id().short());
     let mut forms = Vec::new();
-    if let Some(onto) = vcs
-        .store_view(dir)
-        .map(|view| view.holders(&declared))?
-        .into_iter()
-        .next()
-    {
+    if let Some(onto) = seen.holders(&declared).into_iter().next() {
         judging = judging.bind_place("<b-checkout>", &onto);
         forms.push(Form::C15ThenReset);
     }
@@ -1547,6 +1588,7 @@ fn judge_conflicting_as_refs(
 /// at its upstream, so no divergence names it, yet its pin and detached
 /// checkout follow it as they would have in the run the kill cut short.
 fn moved_before_the_kill(
+    views: &crate::views::Views,
     items: &[WorkItem],
     op: &Op,
     take_in: &TakeInRecord,
@@ -1560,15 +1602,14 @@ fn moved_before_the_kill(
             };
             let idx = items.iter().position(|item| item.repo_path == *path)?;
             let item = &items[idx];
-            let Some((Site::Refs(branch), _)) = site_of(item) else {
+            let Some((Site::Refs(branch), _)) = site_of(views, item) else {
                 return None;
             };
             if branch.as_str() != moved.branch {
                 return None;
             }
-            let saved = item
-                .vcs
-                .store_view(item.checkout.path())
+            let saved = views
+                .store(item.vcs.as_ref(), item.checkout.path())
                 .ok()?
                 .ref_savepoints(&key)
                 .into_iter()
@@ -1579,6 +1620,7 @@ fn moved_before_the_kill(
 }
 
 fn settle_diverged(
+    views: &crate::views::Views,
     ctx: &WorkspaceContext,
     project: &ProjectName,
     items: &[WorkItem],
@@ -1604,9 +1646,9 @@ fn settle_diverged(
     if let Some((op, take_in)) = &state.resumed {
         settled
             .as_refs
-            .extend(moved_before_the_kill(items, op, take_in));
+            .extend(moved_before_the_kill(views, items, op, take_in));
     }
-    let mut found = divergences(items, fetched);
+    let mut found = divergences(views, items, fetched);
     found.retain(|d| {
         let item = &items[d.idx];
         !selection.branch_only(&item.repo_path, item.entry.role)
@@ -1638,11 +1680,11 @@ fn settle_diverged(
             }
         }
     }
-    let elsewhere = declared_elsewhere(items, &project_dir, &named_branches)?;
+    let elsewhere = declared_elsewhere(views, items, &project_dir, &named_branches)?;
     let mut report = crate::diagnosis::Report::default();
     let mut acting: Vec<(&Divergence, bool)> = Vec::new();
     let lineage = if state.flags.merge_upstream && !found.is_empty() {
-        crate::feature_sync::feature_lineage(ctx, project)?
+        crate::feature_sync::feature_lineage(views, ctx, project)?
     } else {
         None
     };
@@ -1666,7 +1708,7 @@ fn settle_diverged(
         }
         if !reset && !merging {
             if d.relation.is_diverged() {
-                let (ahead, behind) = vcs.open_store(dir).map_or((0, 0), |store| {
+                let (ahead, behind) = views.store_handle(vcs, dir).map_or((0, 0), |store| {
                     store
                         .history()
                         .ahead_behind(tip.id(), d.local.id())
@@ -1679,7 +1721,7 @@ fn settle_diverged(
                     .bind("<m>", item.repo_path.as_str())
                     .bind("<repo>", item.repo_path.as_str())
                     .subject(format!("{ahead} ahead, {behind} behind"));
-                if !upstream_is_push_branch(vcs, dir, d) {
+                if !upstream_is_push_branch(vcs, views, dir, d) {
                     judging = judging.only(&[crate::diagnosis::ChoiceId::C2]);
                 }
                 report.add(judging.judge(vcs));
@@ -1692,13 +1734,15 @@ fn settle_diverged(
                 Site::Refs(branch) => branch.clone(),
             };
             let tracked = match d.site {
-                Site::Checkout(_) => crate::vcs::read_view(vcs, dir)
+                Site::Checkout(_) => views
+                    .checkout(vcs, dir)
                     .map(|view| view.tracked_paths())
                     .unwrap_or_default(),
                 Site::Refs(_) => Vec::new(),
             };
             crate::merge_upstream::judge_dependents(
                 project_vcs.as_ref(),
+                views,
                 &project_dir,
                 branch.as_str(),
                 &mut report,
@@ -1706,7 +1750,7 @@ fn settle_diverged(
             crate::merge_upstream::judge_reset(
                 item.repo_path.as_str(),
                 Some(tip),
-                crate::diagnosis::judge_edits(vcs, &item.repo_path, dir, tracked, None),
+                crate::diagnosis::judge_edits(vcs, views, &item.repo_path, dir, tracked, None),
                 &mut report,
             );
         } else {
@@ -1720,6 +1764,7 @@ fn settle_diverged(
                         &item.repo_path,
                         dir,
                         vcs,
+                        views,
                         d.local.id(),
                         tip.id(),
                         crate::feature_sync::MergeUpstreamBy::UpdateRemote,
@@ -1727,17 +1772,19 @@ fn settle_diverged(
                 }
             }
             let merging_its_tip = state.resumed.is_some()
-                && crate::vcs::read_view(vcs, dir).is_ok_and(|seen| {
+                && views.checkout(vcs, dir).is_ok_and(|seen| {
                     crate::take_in::stopped_in(&seen, crate::vcs::StoppedKind::Merge)
                 });
             match &d.site {
                 Site::Checkout(_) if merging_its_tip => {}
                 Site::Checkout(_) => {
-                    let tracked = crate::vcs::read_view(vcs, dir)
+                    let tracked = views
+                        .checkout(vcs, dir)
                         .map(|view| view.tracked_paths())
                         .unwrap_or_default();
                     report.extend(crate::diagnosis::judge_edits(
                         vcs,
+                        views,
                         &item.repo_path,
                         dir,
                         tracked,
@@ -1745,8 +1792,8 @@ fn settle_diverged(
                     ));
                 }
                 Site::Refs(_) => {
-                    let paths = vcs
-                        .open_store(dir)?
+                    let paths = views
+                        .store_handle(vcs, dir)?
                         .history()
                         .merge(
                             tip.id(),
@@ -1792,7 +1839,7 @@ fn settle_diverged(
                 repo: item.repo_path.clone(),
                 branch: e.branch.clone(),
             };
-            let (ahead, behind) = vcs.open_store(dir).map_or((0, 0), |store| {
+            let (ahead, behind) = views.store_handle(vcs, dir).map_or((0, 0), |store| {
                 store
                     .history()
                     .ahead_behind(e.upstream.id(), e.local.id())
@@ -1813,8 +1860,8 @@ fn settle_diverged(
                     .judge(vcs),
             );
             continue;
-        } else if let paths @ [_, ..] = vcs
-            .open_store(dir)?
+        } else if let paths @ [_, ..] = views
+            .store_handle(vcs, dir)?
             .history()
             .merge(
                 e.upstream.id(),
@@ -1825,6 +1872,7 @@ fn settle_diverged(
             .as_slice()
         {
             report.add(judge_conflicting_as_refs(
+                views,
                 item,
                 e,
                 paths,
@@ -1850,6 +1898,7 @@ fn settle_diverged(
         .collect();
     crate::landing_claim::refuse_moving_claimed(
         project_vcs.as_ref(),
+        views,
         &project_dir,
         project,
         &moved,
@@ -1871,7 +1920,7 @@ fn settle_diverged(
     }
     let op = match &state.resumed {
         Some((op, _)) => {
-            op.refile(&repos)?;
+            op.refile(views, &repos)?;
             Op::adopt(op)
         }
         None => {
@@ -1890,6 +1939,7 @@ fn settle_diverged(
                 }
             }
             Op::begin(
+                views,
                 ctx.active_path(),
                 project,
                 OpVerb::UpdateRemote,
@@ -1918,6 +1968,7 @@ fn settle_diverged(
             workspace,
             RepoKey::Member(item.repo_path.clone()),
             item.vcs.as_ref(),
+            views,
             item.checkout.path(),
             &branch,
             on,
@@ -1944,7 +1995,8 @@ fn settle_diverged(
             .and_then(Option::as_ref)
             .expect("a divergence has a tip");
         let message = format!("Merge the upstream of {} into it", item.expected);
-        match merge_member(
+        let merged = merge_member(
+            views,
             matches!(d.site, Site::Refs(_)),
             workspace,
             &item.repo_path,
@@ -1954,7 +2006,9 @@ fn settle_diverged(
             Order::SourceFirst,
             &message,
             crate::vcs::DerivedContentPolicy::keep_incoming(tip.id().clone()),
-        ) {
+        );
+        views.moved_unseen(item.checkout.path());
+        match merged {
             Ok(joined) => {
                 if joined.tip().is_some() {
                     eprintln!(
@@ -1988,6 +2042,7 @@ fn settle_diverged(
                 workspace,
                 RepoKey::Member(item.repo_path.clone()),
                 item.vcs.as_ref(),
+                views,
                 dir,
                 &e.branch,
                 None,
@@ -2003,17 +2058,20 @@ fn settle_diverged(
             continue;
         }
         let message = format!("Merge the upstream of {} into it", e.branch);
-        match crate::project_merge::merge_branch_as_refs(
+        let merged = crate::project_merge::merge_branch_as_refs(
             workspace,
             &item.repo_path,
             item.vcs.as_ref(),
+            views,
             dir,
             &e.branch,
             e.upstream.id(),
             Order::SourceFirst,
             &message,
             crate::vcs::DerivedContentPolicy::keep_incoming(e.upstream.id().clone()),
-        ) {
+        );
+        views.moved_unseen(dir);
+        match merged {
             Ok(_) => eprintln!(
                 "rwv update --remote: {}: merged the upstream {} into '{}'",
                 item.repo_path,
@@ -2038,10 +2096,15 @@ fn settle_diverged(
     Ok(settled)
 }
 
-fn upstream_is_push_branch(vcs: &dyn Vcs, dir: &Path, d: &Divergence) -> bool {
+fn upstream_is_push_branch(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+    d: &Divergence,
+) -> bool {
     let branch = match &d.site {
         Site::Checkout(attached) => RawRefName::new(attached.to_string()),
         Site::Refs(branch) => branch.clone(),
     };
-    crate::push_branch::upstream_is_push_branch(vcs, dir, &branch, None)
+    crate::push_branch::upstream_is_push_branch(vcs, views, dir, &branch, None)
 }

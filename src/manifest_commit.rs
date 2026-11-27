@@ -23,12 +23,13 @@ pub(crate) struct MemberCommit<'a> {
 /// of each, since a regeneration rewrites what the new manifest declares and
 /// strips what only the old one did.
 pub(crate) fn authored_across(
+    views: &crate::views::Views,
     ctx: &crate::workspace::WorkspaceContext,
     project: &ProjectName,
     manifests: &[&Manifest],
 ) -> BTreeSet<String> {
     let dir = crate::workspace::project_dir(ctx.active_path(), project);
-    let committed = committed_manifest(project_vcs().as_ref(), &dir)
+    let committed = committed_manifest(project_vcs().as_ref(), views, &dir)
         .ok()
         .flatten();
     manifests
@@ -40,9 +41,9 @@ pub(crate) fn authored_across(
 }
 
 /// What a commit would leave out, judged before the verb writes anything.
-pub(crate) fn judge(project_dir: &Path) -> anyhow::Result<()> {
+pub(crate) fn judge(views: &crate::views::Views, project_dir: &Path) -> anyhow::Result<()> {
     let vcs = project_vcs();
-    if !vcs.open(project_dir).is_ok() {
+    if !views.handle(vcs.as_ref(), project_dir).is_ok() {
         return Err(crate::untokened!(
             Owed,
             "{} is not a repository, so there is nowhere to commit the change",
@@ -54,9 +55,10 @@ pub(crate) fn judge(project_dir: &Path) -> anyhow::Result<()> {
 
 pub(crate) fn committed_manifest(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     project_dir: &Path,
 ) -> anyhow::Result<Option<Manifest>> {
-    let Some(text) = committed_text(vcs, project_dir) else {
+    let Some(text) = committed_text(vcs, views, project_dir) else {
         return Ok(None);
     };
     Manifest::from_toml_str(&text)
@@ -64,19 +66,28 @@ pub(crate) fn committed_manifest(
         .with_context(|| format!("the committed {} does not parse", Manifest::FILE_NAME))
 }
 
-fn committed_text(vcs: &dyn Vcs, project_dir: &Path) -> Option<String> {
-    let head = crate::vcs::head_commit(vcs, project_dir).ok()?;
-    vcs.open_store(project_dir)
+fn committed_text(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    project_dir: &Path,
+) -> Option<String> {
+    let head = views.head(vcs, project_dir).ok()?;
+    views
+        .store_handle(vcs, project_dir)
         .ok()?
         .history()
         .text(head.id(), Manifest::FILE_NAME)
         .ok()?
 }
 
-fn committed_lock(vcs: &dyn Vcs, project_dir: &Path) -> Option<LockFile> {
-    let head = crate::vcs::head_commit(vcs, project_dir).ok()?;
-    let text = vcs
-        .open_store(project_dir)
+fn committed_lock(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    project_dir: &Path,
+) -> Option<LockFile> {
+    let head = views.head(vcs, project_dir).ok()?;
+    let text = views
+        .store_handle(vcs, project_dir)
         .ok()?
         .history()
         .text(head.id(), LockFile::FILE_NAME)
@@ -94,7 +105,10 @@ fn lock_bytes(lock: &LockFile) -> anyhow::Result<Vec<u8>> {
 /// staged as content so that nothing else the working files carry is in the
 /// commit, and the regenerated files besides when the working manifest holds
 /// no other edit. Returns whether a commit was made.
-pub(crate) fn commit(change: &MemberCommit<'_>) -> anyhow::Result<bool> {
+pub(crate) fn commit(
+    views: &crate::views::Views,
+    change: &MemberCommit<'_>,
+) -> anyhow::Result<bool> {
     let vcs = project_vcs();
     let vcs = vcs.as_ref();
     let dir = change.project_dir;
@@ -103,7 +117,7 @@ pub(crate) fn commit(change: &MemberCommit<'_>) -> anyhow::Result<bool> {
         .with_context(|| format!("failed to load project '{}'", change.project))?
         .manifest;
 
-    let base_text = match committed_text(vcs, dir) {
+    let base_text = match committed_text(vcs, views, dir) {
         Some(text) => text,
         None => std::fs::read_to_string(dir.join(manifest_file))
             .with_context(|| format!("failed to read {}", dir.join(manifest_file).display()))?,
@@ -113,31 +127,35 @@ pub(crate) fn commit(change: &MemberCommit<'_>) -> anyhow::Result<bool> {
     let carries_only_this_change = edited.declares_same(&working);
 
     let mut paths: Vec<String> = Vec::new();
-    vcs.stage_content(dir, manifest_file, edited_text.as_bytes())
-        .context("failed to record rwv.toml for the commit")?;
+    let staged = vcs.stage_content(dir, manifest_file, edited_text.as_bytes());
+    views.moved_unseen(dir);
+    staged.context("failed to record rwv.toml for the commit")?;
     paths.push(Manifest::FILE_NAME.to_owned());
 
     let mut staged_lock = None;
     if let Some(edit_lock) = change.edit_lock {
-        let mut lock = committed_lock(vcs, dir).unwrap_or(LockFile {
+        let mut lock = committed_lock(vcs, views, dir).unwrap_or(LockFile {
             repositories: Default::default(),
         });
         edit_lock(&mut lock);
-        vcs.stage_content(dir, Path::new(LockFile::FILE_NAME), &lock_bytes(&lock)?)
-            .context("failed to record rwv.lock for the commit")?;
+        let staged = vcs.stage_content(dir, Path::new(LockFile::FILE_NAME), &lock_bytes(&lock)?);
+        views.moved_unseen(dir);
+        staged.context("failed to record rwv.lock for the commit")?;
         paths.push(LockFile::FILE_NAME.to_owned());
         staged_lock = Some(lock);
     }
 
     if carries_only_this_change {
-        let dirty = crate::vcs::read_view(vcs, dir)
+        let dirty = views
+            .checkout(vcs, dir)
             .map(|view| view.reported_paths())
             .context("failed to read project repo status")?;
         let carried = crate::lock::authored_among(dir, &dirty, change.authored, false);
         if !carried.is_empty() {
             let refs: Vec<&str> = carried.iter().map(String::as_str).collect();
-            vcs.stage_paths(dir, &refs)
-                .context("failed to record the regenerated files for the commit")?;
+            let staged = vcs.stage_paths(dir, &refs);
+            views.moved_unseen(dir);
+            staged.context("failed to record the regenerated files for the commit")?;
             paths.extend(carried);
         }
     }
@@ -145,6 +163,7 @@ pub(crate) fn commit(change: &MemberCommit<'_>) -> anyhow::Result<bool> {
     let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
     let committed = match crate::repin::commit(
         vcs,
+        views,
         dir,
         &refs,
         change.message,
@@ -154,7 +173,9 @@ pub(crate) fn commit(change: &MemberCommit<'_>) -> anyhow::Result<bool> {
         Ok(committed) => committed,
         Err(refused) => {
             let refused = refused.context("failed to commit the change");
-            return Err(match vcs.unstage_paths(dir, &refs) {
+            let unstaged = vcs.unstage_paths(dir, &refs);
+            views.moved_unseen(dir);
+            return Err(match unstaged {
                 Ok(()) => refused,
                 Err(e) => refused.context(format!(
                     "{} left marked for commit: taking them back out after the refused commit failed ({e:#})",
@@ -166,6 +187,6 @@ pub(crate) fn commit(change: &MemberCommit<'_>) -> anyhow::Result<bool> {
     if committed {
         eprintln!("Committed {}", paths.join(", "));
     }
-    crate::lock::report_left_edits(vcs, change.project, dir, change.authored)?;
+    crate::lock::report_left_edits(vcs, views, change.project, dir, change.authored)?;
     Ok(committed)
 }

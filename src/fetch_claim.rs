@@ -8,7 +8,7 @@
 use crate::durable_file::ClaimFile;
 use crate::refusal::RefusalKind;
 use crate::state_file::StateFile;
-use crate::vcs::{PruningFetch, RemoteHandle, Vcs};
+use crate::vcs::Vcs;
 use anyhow::Context;
 use std::path::{Path, PathBuf};
 
@@ -31,10 +31,11 @@ impl FetchClaim {
     /// an error naming the file left behind, whatever `fetch` returned.
     pub fn hold<T>(
         vcs: &dyn Vcs,
+        views: &crate::views::Views,
         repo: &Path,
         fetch: impl FnOnce(&Self) -> anyhow::Result<T>,
     ) -> anyhow::Result<T> {
-        let claim = Self::acquire(vcs, repo)?;
+        let claim = Self::acquire(vcs, views, repo)?;
         crate::test_pause::point("fetch-under-claim");
         let outcome = fetch(&claim);
         let released = claim.file.release().with_context(|| {
@@ -48,21 +49,9 @@ impl FetchClaim {
         crate::durable_file::after_release(outcome, released)
     }
 
-    /// The pruning fetch of `only`'s remotes into `repo` (every remote, when
-    /// `only` is `None`).
-    pub(crate) fn fetch_pruning(
-        &self,
-        vcs: &dyn Vcs,
-        repo: &Path,
-        only: Option<&[RemoteHandle]>,
-        superseded: crate::vcs::Superseded,
-    ) -> anyhow::Result<PruningFetch> {
-        Ok(vcs.open_store(repo)?.fetch(self, only, superseded)?.0)
-    }
-
-    fn acquire(vcs: &dyn Vcs, repo: &Path) -> anyhow::Result<Self> {
-        let store = vcs
-            .open_store(repo)
+    fn acquire(vcs: &dyn Vcs, views: &crate::views::Views, repo: &Path) -> anyhow::Result<Self> {
+        let store = views
+            .store_handle(vcs, repo)
             .ok()
             .map(|store| store.shared_dir().to_path_buf())
             .with_context(|| format!("{} has no object store to fetch into", repo.display()))?;

@@ -3,7 +3,6 @@
 
 use crate::manifest::{LockEntry, LockFile, Manifest, RepoKey, RepoPath};
 use crate::op_state::{Keyed, Rebasing};
-use crate::vcs::ReadStore;
 use crate::vcs::{vcs_for, CommitId, RawRefName, RawRevisionId, RecordKey, Replayed, Vcs};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -58,13 +57,14 @@ impl MemberReplay {
 /// is then unknown.
 pub(crate) fn recorded(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     label: &str,
     key: &RecordKey,
     tip: &CommitId,
     held_by: HeldBy<'_>,
 ) -> anyhow::Result<Replayed> {
-    match crate::take_in::integrated(vcs, dir, key)? {
+    match crate::take_in::integrated(vcs, views, dir, key)? {
         Some(done) if done.rewrites.complete && done.tip == *tip => Ok(Replayed {
             images: done.rewrites.map,
             written: done.rewrites.written,
@@ -105,6 +105,7 @@ impl HeldBy<'_> {
 /// and the member carries of `carries` that composed, each read back from the
 /// tip it composed.
 pub(crate) fn member_replays(
+    views: &crate::views::Views,
     root: &Path,
     manifest: &Manifest,
     rebases: &[Keyed<Rebasing>],
@@ -127,6 +128,7 @@ pub(crate) fn member_replays(
         };
         let replayed = recorded(
             vcs_for(entry.vcs_type).as_ref(),
+            views,
             &root.join(path.as_path()),
             path.as_str(),
             key,
@@ -151,14 +153,14 @@ pub(crate) fn member_replays(
         };
         let vcs = vcs_for(entry.vcs_type);
         let dir = root.join(path.as_path());
-        let Some(tip) = vcs
-            .store_view(&dir)
+        let Some(tip) = views
+            .store(vcs.as_ref(), &dir)
             .map(|view| view.resolved_tip(&RawRefName::new(rebase.branch.clone())))?
         else {
             continue;
         };
-        if vcs
-            .open_store(&dir)?
+        if views
+            .store_handle(vcs.as_ref(), &dir)?
             .history()
             .is_ancestor(&rebase.from, tip.id())?
         {
@@ -170,7 +172,7 @@ pub(crate) fn member_replays(
                 written: Vec::new(),
             }
         } else {
-            let at = match crate::take_in::integrated(vcs.as_ref(), &dir, key)? {
+            let at = match crate::take_in::integrated(vcs.as_ref(), views, &dir, key)? {
                 Some(done)
                     if done.tip != *tip.id()
                         && vcs
@@ -184,6 +186,7 @@ pub(crate) fn member_replays(
             };
             recorded(
                 vcs.as_ref(),
+                views,
                 &dir,
                 path.as_str(),
                 key,
@@ -207,6 +210,7 @@ pub(crate) const REBASE_VERB: &str = "rebase";
 /// of it by name, from the one pin to the other. A member the replay did not
 /// hold, or whose pins it does not map so, is left out.
 pub(crate) fn rebase_jumps(
+    views: &crate::views::Views,
     root: &Path,
     manifest: &Manifest,
     rebases: &[Keyed<Rebasing>],
@@ -223,7 +227,7 @@ pub(crate) fn rebase_jumps(
         return Ok(Vec::new());
     }
     let mut jumps = Vec::new();
-    for (member, replays) in &member_replays(root, manifest, &rebases, &[], workspace)? {
+    for (member, replays) in &member_replays(views, root, manifest, &rebases, &[], workspace)? {
         let (Some(was), Some(now)) = (from.get(member), to.get(member)) else {
             continue;
         };
@@ -232,7 +236,7 @@ pub(crate) fn rebase_jumps(
         };
         let checkout = root.join(member.as_path());
         let vcs = vcs_for(entry.vcs_type);
-        let store = vcs.open_store(&checkout)?;
+        let store = views.store_handle(vcs.as_ref(), &checkout)?;
         jumps.extend(jump(member, replays, was, now, |image| {
             Ok(store
                 .history()
@@ -317,6 +321,7 @@ fn map_pin(
 /// changed that pin from its parent's.
 pub(crate) fn remapped(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     images: &[(CommitId, Option<CommitId>)],
     replays: &BTreeMap<RepoPath, Vec<MemberReplay>>,
@@ -327,10 +332,10 @@ pub(crate) fn remapped(
     };
     let mut remapped: Vec<Remapped> = Vec::new();
     for (original, now) in images {
-        let Some(was_lock) = lock_at(vcs, dir, original) else {
+        let Some(was_lock) = lock_at(vcs, views, dir, original) else {
             continue;
         };
-        let now_lock = now.as_ref().and_then(|now| lock_at(vcs, dir, now));
+        let now_lock = now.as_ref().and_then(|now| lock_at(vcs, views, dir, now));
         let parent_lock = match now {
             Some(_) => None,
             None => vcs
@@ -338,9 +343,12 @@ pub(crate) fn remapped(
                 .ok()
                 .and_then(|store| store.history().commit(original).ok().flatten())
                 .and_then(|info| info.parents.first().cloned())
-                .and_then(|parent| lock_at(vcs, dir, &parent)),
+                .and_then(|parent| lock_at(vcs, views, dir, &parent)),
         };
-        let members: Vec<RepoPath> = match now.as_ref().and_then(|now| manifest_at(vcs, dir, now)) {
+        let members: Vec<RepoPath> = match now
+            .as_ref()
+            .and_then(|now| manifest_at(vcs, views, dir, now))
+        {
             Some(manifest) => manifest.iter_entries().map(|(p, _)| p.clone()).collect(),
             None => was_lock.iter_entries().map(|(p, _)| p.clone()).collect(),
         };
@@ -372,12 +380,37 @@ pub(crate) fn remapped(
     remapped
 }
 
-fn lock_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Option<LockFile> {
-    LockFile::from_json_str(&crate::vcs::text_at(vcs, dir, commit, LockFile::FILE_NAME)?).ok()
+fn text_at(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+    commit: &CommitId,
+    path: &str,
+) -> Option<String> {
+    views
+        .store_handle(vcs, dir)
+        .ok()?
+        .history()
+        .text(commit, path)
+        .ok()?
 }
 
-fn manifest_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Option<Manifest> {
-    Manifest::from_toml_str(&crate::vcs::text_at(vcs, dir, commit, Manifest::FILE_NAME)?).ok()
+fn lock_at(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+    commit: &CommitId,
+) -> Option<LockFile> {
+    LockFile::from_json_str(&text_at(vcs, views, dir, commit, LockFile::FILE_NAME)?).ok()
+}
+
+fn manifest_at(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+    commit: &CommitId,
+) -> Option<Manifest> {
+    Manifest::from_toml_str(&text_at(vcs, views, dir, commit, Manifest::FILE_NAME)?).ok()
 }
 
 /// The lock a replayed commit carries: each pin the original commit changed
@@ -415,12 +448,13 @@ fn replayed_lock(
 /// `manifest` where that is given.
 fn changes_nothing_but_the_lock(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     commit: &CommitId,
     manifest: Option<&str>,
 ) -> anyhow::Result<bool> {
-    let Some(parent) = vcs
-        .open_store(dir)?
+    let Some(parent) = views
+        .store_handle(vcs, dir)?
         .history()
         .commit(commit)?
         .map(|c| c.parents)
@@ -431,13 +465,13 @@ fn changes_nothing_but_the_lock(
         return Ok(false);
     };
     if let Some(manifest) = manifest {
-        let at_parent = crate::vcs::text_at(vcs, dir, &parent, Manifest::FILE_NAME);
+        let at_parent = text_at(vcs, views, dir, &parent, Manifest::FILE_NAME);
         if at_parent.as_deref() != Some(manifest) {
             return Ok(false);
         }
     }
-    Ok(vcs
-        .open_store(dir)?
+    Ok(views
+        .store_handle(vcs, dir)?
         .history()
         .changed_paths(&parent, commit)?
         .iter()
@@ -470,6 +504,7 @@ pub(crate) struct ProjectRemap {
 /// re-mapped keeps it.
 pub(crate) fn remap_project(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     replayed: &Replayed,
     onto: &CommitId,
@@ -478,32 +513,32 @@ pub(crate) fn remap_project(
 ) -> anyhow::Result<ProjectRemap> {
     let mut became: Vec<(CommitId, CommitId)> = Vec::new();
     let mut parent = onto.clone();
-    let mut before = lock_at(vcs, dir, onto);
+    let mut before = lock_at(vcs, views, dir, onto);
     let mut rewritten = false;
     let mut emptied = None;
     for written in &replayed.written {
         let carried = tip_manifest.filter(|_| replayed.written.last() == Some(written));
         let manifest = match carried {
             Some(text) => Manifest::from_toml_str(text).ok(),
-            None => manifest_at(vcs, dir, written),
+            None => manifest_at(vcs, views, dir, written),
         };
         let members: Vec<RepoPath> = match manifest {
             Some(manifest) => manifest.iter_entries().map(|(p, _)| p.clone()).collect(),
-            None => lock_at(vcs, dir, written)
+            None => lock_at(vcs, views, dir, written)
                 .map(|lock| lock.iter_entries().map(|(p, _)| p.clone()).collect())
                 .unwrap_or_default(),
         };
         let original = replayed.original(written).or(Some(written));
-        let original_lock = original.and_then(|o| lock_at(vcs, dir, o));
+        let original_lock = original.and_then(|o| lock_at(vcs, views, dir, o));
         let original_parent_lock = match original {
-            Some(o) => vcs
-                .open_store(dir)?
+            Some(o) => views
+                .store_handle(vcs, dir)?
                 .history()
                 .commit(o)?
                 .map(|c| c.parents)
                 .unwrap_or_default()
                 .first()
-                .and_then(|p| lock_at(vcs, dir, p)),
+                .and_then(|p| lock_at(vcs, views, dir, p)),
             None => None,
         };
         let lock = replayed_lock(
@@ -514,13 +549,13 @@ pub(crate) fn remap_project(
             replays,
         );
         let rendered = crate::lock::render(&lock)?;
-        let current = crate::vcs::text_at(vcs, dir, written, LockFile::FILE_NAME);
+        let current = text_at(vcs, views, dir, written, LockFile::FILE_NAME);
         let pins_as_before = before
             .as_ref()
             .map(crate::lock::render)
             .transpose()?
             .is_some_and(|text| text == rendered);
-        if pins_as_before && changes_nothing_but_the_lock(vcs, dir, written, carried)? {
+        if pins_as_before && changes_nothing_but_the_lock(vcs, views, dir, written, carried)? {
             if carried.is_some() {
                 emptied = Some(written.clone());
             }
@@ -534,6 +569,7 @@ pub(crate) fn remap_project(
             rewritten = true;
             crate::repin::copy_with_lock(
                 vcs,
+                views,
                 dir,
                 written,
                 &parent,
@@ -582,6 +618,7 @@ pub(crate) struct RemappedProject {
 /// replayed tip; `None` where it was not rebased.
 pub(crate) fn remap_rebased_project(
     project_vcs: &dyn Vcs,
+    views: &crate::views::Views,
     project_dir: &Path,
     root: &Path,
     rebases: &[Keyed<Rebasing>],
@@ -595,8 +632,7 @@ pub(crate) fn remap_rebased_project(
     else {
         return Ok(None);
     };
-    let checkout = project_vcs.open(project_dir)?;
-    let seen = checkout.view()?;
+    let seen = views.checkout(project_vcs, project_dir)?;
     let crate::vcs::On::Branch { tip: Some(tip), .. } = &seen.on else {
         return Err(crate::untokened!(
             EnvironmentPassthrough,
@@ -606,24 +642,25 @@ pub(crate) fn remap_rebased_project(
         ));
     };
     let tip = tip.clone();
-    if let Some(done) = crate::take_in::integrated(project_vcs, project_dir, key)?
+    if let Some(done) = crate::take_in::integrated(project_vcs, views, project_dir, key)?
         .filter(|done| done.tip != tip && done.rewrites.superseded.contains(&tip))
     {
-        let plan = checkout.plan_bring(
-            &seen,
+        views.bring_to(
+            project_vcs,
+            project_dir,
             crate::vcs::BringTo::Rewritten {
                 to: done.tip,
                 key: key.clone(),
             },
+            Some(key),
         )?;
-        checkout.bring(plan, Some(key))?;
         crate::test_pause::point("remap-moved");
         return Ok(Some(RemappedProject::default()));
     }
-    if let Some(done) = crate::take_in::integrated(project_vcs, project_dir, key)? {
+    if let Some(done) = crate::take_in::integrated(project_vcs, views, project_dir, key)? {
         let built_on = done.tip != tip
-            && project_vcs
-                .open_store(project_dir)?
+            && views
+                .store_handle(project_vcs, project_dir)?
                 .history()
                 .is_ancestor(&done.tip, &tip)?;
         if built_on {
@@ -632,6 +669,7 @@ pub(crate) fn remap_rebased_project(
     }
     let replayed = recorded(
         project_vcs,
+        views,
         project_dir,
         &project_dir.display().to_string(),
         key,
@@ -642,9 +680,10 @@ pub(crate) fn remap_rebased_project(
         Some(text) => Manifest::from_toml_str(text)?,
         None => Manifest::from_path(&project_dir.join(Manifest::FILE_NAME))?,
     };
-    let replays = member_replays(root, &manifest, rebases, &[], workspace)?;
+    let replays = member_replays(views, root, &manifest, rebases, &[], workspace)?;
     let remap = remap_project(
         project_vcs,
+        views,
         project_dir,
         &replayed,
         &project.onto,
@@ -652,16 +691,19 @@ pub(crate) fn remap_rebased_project(
         tip_manifest,
     )?;
     if let Some((rewritten, became)) = &remap.rewritten {
-        checkout.store().compose_rewrites(key, became, rewritten)?;
+        views.store_write(project_vcs, project_dir, |store, _| {
+            Ok(((), store.compose_rewrites(key, became, rewritten)?))
+        })?;
         crate::test_pause::point("remap-recorded");
-        let plan = checkout.plan_bring(
-            &seen,
+        views.bring_to(
+            project_vcs,
+            project_dir,
             crate::vcs::BringTo::Rewritten {
                 to: rewritten.clone(),
                 key: key.clone(),
             },
+            Some(key),
         )?;
-        checkout.bring(plan, Some(key))?;
         crate::test_pause::point("remap-moved");
     }
     Ok(Some(RemappedProject {
@@ -680,6 +722,7 @@ pub(crate) fn remap_rebased_project(
 /// gone.
 pub(crate) fn remapped_by_project_replay(
     project_vcs: &dyn Vcs,
+    views: &crate::views::Views,
     project_dir: &Path,
     root: &Path,
     manifest: &Manifest,
@@ -689,12 +732,13 @@ pub(crate) fn remapped_by_project_replay(
     let Some(Keyed { key, .. }) = rebases.iter().find(|r| r.intent.repo == RepoKey::Project) else {
         return Ok(Vec::new());
     };
-    let Some(done) = crate::take_in::integrated(project_vcs, project_dir, key)? else {
+    let Some(done) = crate::take_in::integrated(project_vcs, views, project_dir, key)? else {
         return Ok(Vec::new());
     };
-    let replays = member_replays(root, manifest, rebases, &[], workspace)?;
+    let replays = member_replays(views, root, manifest, rebases, &[], workspace)?;
     Ok(remapped(
         project_vcs,
+        views,
         project_dir,
         &done.rewrites.map,
         &replays,
@@ -792,7 +836,8 @@ mod tests {
         .unwrap();
         git(dir, &["add", "."]);
         git(dir, &["commit", "-qm", "lock"]);
-        crate::vcs::head_commit(&*crate::git::git_vcs(), dir)
+        crate::views::Views::new()
+            .head(&*crate::git::git_vcs(), dir)
             .unwrap()
             .id()
             .clone()
@@ -812,6 +857,7 @@ mod tests {
 
         let remap = remap_project(
             crate::git::git_vcs().as_ref(),
+            &crate::views::Views::new(),
             dir,
             &replayed,
             &onto,

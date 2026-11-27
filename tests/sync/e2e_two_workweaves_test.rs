@@ -836,7 +836,8 @@ fn sync_rebase_continue_then_resync_does_not_clobber_user_resolution() {
         ww2.project_dir.join(".git").exists() || ww2.project_dir.join(".git").is_file(),
         "ww2 project repo should still exist"
     );
-    let mid_op = repoweave::vcs::mid_operation(&*repoweave::git::git_vcs(), &ww2.project_dir);
+    let mid_op =
+        repoweave::views::Views::new().mid_operation(&*repoweave::git::git_vcs(), &ww2.project_dir);
     assert_eq!(
         mid_op,
         Some(MidOperation::Conflict(ConflictOp::Rebase)),
@@ -854,7 +855,9 @@ fn sync_rebase_continue_then_resync_does_not_clobber_user_resolution() {
 
     // After --continue, the repo is no longer mid-rebase.
     assert!(
-        repoweave::vcs::mid_operation(&*repoweave::git::git_vcs(), &ww2.project_dir).is_none(),
+        repoweave::views::Views::new()
+            .mid_operation(&*repoweave::git::git_vcs(), &ww2.project_dir)
+            .is_none(),
         "after `git rebase --continue` the repo must not be mid-op"
     );
     let resolved_content =

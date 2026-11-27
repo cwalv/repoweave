@@ -338,8 +338,8 @@ impl GitVcs {
 mod tests {
     use super::*;
     use crate::op_state::SavepointKey;
+    use crate::vcs::ListedBackup;
     use crate::vcs::{Attribution, Vcs, VerifiedRestoreOutcome};
-    use crate::vcs::{ListedBackup, ReadStore};
 
     fn git(dir: &Path, args: &[&str]) -> String {
         let out = super::super::git_command()
@@ -384,7 +384,9 @@ mod tests {
     }
 
     fn listed(p: &Path) -> Vec<ListedBackup> {
-        GitVcs.listed_backups(p, RemoteTracking::Counted).unwrap()
+        crate::views::Views::new()
+            .listed_backups(&GitVcs, p, RemoteTracking::Counted)
+            .unwrap()
     }
 
     #[test]
@@ -539,9 +541,15 @@ mod tests {
         git(&c, &["checkout", "-q", "--detach"]);
         git(&c, &["branch", "-D", "main"]);
 
-        assert!(GitVcs.listed_backups(&c, RemoteTracking::Counted).unwrap()[0].redundant());
+        assert!(crate::views::Views::new()
+            .listed_backups(&GitVcs, &c, RemoteTracking::Counted)
+            .unwrap()[0]
+            .redundant());
         assert!(
-            !GitVcs.listed_backups(&c, RemoteTracking::Ignored).unwrap()[0].redundant(),
+            !crate::views::Views::new()
+                .listed_backups(&GitVcs, &c, RemoteTracking::Ignored)
+                .unwrap()[0]
+                .redundant(),
             "origin/main is not known to be current, so it vouches for nothing"
         );
     }
@@ -680,9 +688,11 @@ mod tests {
         git(origin.path(), &["branch", "-D", "gone-soon"]);
         git(&c, &["remote", "add", "lost", "/nonexistent/remote/path"]);
 
-        let unconfirmed = crate::fetch::pruning_fetch(&GitVcs, &c, None)
-            .unwrap()
-            .unconfirmed;
+        let unconfirmed =
+            crate::fetch::pruning_fetch(&GitVcs, &crate::views::Views::new(), &c, None)
+                .unwrap()
+                .fetch
+                .unconfirmed;
 
         assert_eq!(unconfirmed.len(), 1);
         assert_eq!(unconfirmed[0].remote, "lost");

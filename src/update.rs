@@ -185,7 +185,8 @@ pub fn run_update(
     output: OutputMode,
     activation: ActivateOptions,
 ) -> anyhow::Result<()> {
-    let run = update_members(ctx, selection, jobs, output, activation)?;
+    let views = &crate::views::Views::new();
+    let run = update_members(views, ctx, selection, jobs, output, activation)?;
     if output.is_json() {
         run.envelope.print()?;
     }
@@ -230,6 +231,7 @@ enum SharedMembers {
 
 /// [`run_update`] without the printing of its envelope.
 pub(crate) fn update_members(
+    views: &crate::views::Views,
     ctx: &WorkspaceContext,
     selection: &MemberSelection,
     jobs: usize,
@@ -237,6 +239,7 @@ pub(crate) fn update_members(
     activation: ActivateOptions,
 ) -> anyhow::Result<UpdateRun> {
     update_members_for(
+        views,
         ctx,
         selection,
         jobs,
@@ -250,8 +253,13 @@ pub(crate) fn update_members(
 /// The alignment `switch` and `branch create` run once the project repo is on
 /// its branch: `rwv update`'s, reported under the verb's name, and moving a
 /// member that holds edits as the VCS carries them.
-pub(crate) fn align_after_switch(ctx: &WorkspaceContext, verb: &'static str) -> anyhow::Result<()> {
+pub(crate) fn align_after_switch(
+    views: &crate::views::Views,
+    ctx: &WorkspaceContext,
+    verb: &'static str,
+) -> anyhow::Result<()> {
     update_members_for(
+        views,
         ctx,
         &MemberSelection::new(crate::selector::RepoFilter::parse(&[], &[])?, false),
         crate::parallel::resolve_jobs(None),
@@ -271,11 +279,13 @@ pub(crate) fn align_after_switch(ctx: &WorkspaceContext, verb: &'static str) -> 
 /// checked out, and then in its source: `rwv update`'s, reported under
 /// `land`'s name. Only the alignment that ends the landing says it is done.
 pub(crate) fn align_after_landing(
+    views: &crate::views::Views,
     ctx: &WorkspaceContext,
     jobs: usize,
     output: OutputMode,
 ) -> anyhow::Result<UpdateRun> {
     update_members_for(
+        views,
         ctx,
         &MemberSelection::new(crate::selector::RepoFilter::parse(&[], &[])?, false),
         jobs,
@@ -293,6 +303,7 @@ pub(crate) fn align_after_landing(
 /// Move the populated submodules of each member checkout of `ctx`'s
 /// workspace that recurses into them to the commits their members record.
 fn follow_member_submodules(
+    views: &crate::views::Views,
     ctx: &WorkspaceContext,
     project_dir: &Path,
     selection: &MemberSelection,
@@ -309,8 +320,9 @@ fn follow_member_submodules(
         if !member.exists() {
             continue;
         }
-        crate::share::follow_submodules(vcs_for(entry.vcs_type).as_ref(), &member)
+        crate::share::follow_submodules(vcs_for(entry.vcs_type).as_ref(), views, &member)
             .report(&format!("rwv {verb}: "), repo_path);
+        views.moved_unseen(&member);
     }
     Ok(())
 }
@@ -318,22 +330,25 @@ fn follow_member_submodules(
 /// The alignment `sync` runs once the project branch has taken in its
 /// source: `rwv update`'s, reported under `sync`'s name.
 pub(crate) fn align_after_sync(
+    views: &crate::views::Views,
     ctx: &WorkspaceContext,
     jobs: usize,
     output: OutputMode,
 ) -> anyhow::Result<UpdateRun> {
-    align_after(ctx, jobs, output, "sync")
+    align_after(views, ctx, jobs, output, "sync")
 }
 
 /// Align every member of the project `ctx` is bound to after `verb` moved
 /// the project branch, as `rwv update` aligns them.
 pub(crate) fn align_after(
+    views: &crate::views::Views,
     ctx: &WorkspaceContext,
     jobs: usize,
     output: OutputMode,
     verb: &'static str,
 ) -> anyhow::Result<UpdateRun> {
     update_members_for(
+        views,
         ctx,
         &MemberSelection::new(crate::selector::RepoFilter::parse(&[], &[])?, false),
         jobs,
@@ -352,10 +367,12 @@ pub(crate) fn align_after(
 /// `ctx` is bound to, cloned where missing and aligned as `rwv update` aligns
 /// them, the ones it shares with the presented project included.
 pub(crate) fn align_for_activation(
+    views: &crate::views::Views,
     ctx: &WorkspaceContext,
     activation: ActivateOptions,
 ) -> anyhow::Result<()> {
     update_members_for(
+        views,
         ctx,
         &MemberSelection::new(crate::selector::RepoFilter::parse(&[], &[])?, false),
         crate::parallel::resolve_jobs(None),
@@ -367,7 +384,9 @@ pub(crate) fn align_for_activation(
     .tail
 }
 
+#[allow(clippy::too_many_arguments)]
 fn update_members_for(
+    views: &crate::views::Views,
     ctx: &WorkspaceContext,
     selection: &MemberSelection,
     jobs: usize,
@@ -387,13 +406,14 @@ fn update_members_for(
         None => invocation,
     };
     let name = ctx.require_active_project_on_disk()?.clone();
-    crate::branch::require_recorded(ctx)?;
+    crate::branch::require_recorded(views, ctx)?;
     let aligner = Aligner::open(
+        views,
         ctx.active_path(),
         &name,
-        crate::alignment::Accounting::scan(ctx.primary_path())?,
+        crate::alignment::Accounting::scan(views, ctx.primary_path())?,
     )?;
-    refuse_detached_project(&aligner, flavor.verb)?;
+    refuse_detached_project(views, &aligner, flavor.verb)?;
     let aligner = if flavor.carry_edits {
         aligner.carrying_edits()
     } else {
@@ -401,14 +421,18 @@ fn update_members_for(
     };
     let aligner = match (&ctx.checkout, shared) {
         (Checkout::Primary { .. }, SharedMembers::Refuse) => {
-            crate::shared_members::refuse_moving(ctx.primary_path(), &name, &|path, role| {
-                selection.covers(path, role)
-            })?;
+            crate::shared_members::refuse_moving(
+                views,
+                ctx.primary_path(),
+                &name,
+                &|path, role| selection.covers(path, role),
+            )?;
             aligner
         }
         (Checkout::Primary { .. }, SharedMembers::Align) => {
             match crate::shared_members::outgoing(ctx.primary_path(), &name) {
                 Some(outgoing) => aligner.leaving(Aligner::open(
+                    views,
                     ctx.primary_path(),
                     &outgoing,
                     crate::alignment::Accounting::default(),
@@ -458,6 +482,7 @@ fn update_members_for(
     };
 
     let run = match bring_members(
+        views,
         flavor.verb,
         &project_dir,
         workspace_root,
@@ -489,6 +514,7 @@ fn update_members_for(
             project,
             ..
         } => materialize_workweave_members(
+            views,
             ctx,
             &name,
             workweave.require(dir.as_path(), project)?,
@@ -502,6 +528,7 @@ fn update_members_for(
     };
     let aligned = match &created {
         Ok(_) => align_checkouts(
+            views,
             ctx,
             &aligner,
             &project_dir,
@@ -523,7 +550,7 @@ fn update_members_for(
     };
     report.outcomes_merge(&aligned);
     report.judged.extend(aligned.judged.iter().cloned());
-    follow_member_submodules(ctx, &project_dir, selection, flavor.verb)?;
+    follow_member_submodules(views, ctx, &project_dir, selection, flavor.verb)?;
     if output.is_json() {
         for (rp, dir, files) in &aligned.placed {
             report
@@ -531,13 +558,21 @@ fn update_members_for(
                 .push(PlacementOutput::new(rp, dir, *files));
         }
     }
-    aligner.report_record_change(flavor.verb)?;
+    aligner.report_record_change(views, flavor.verb)?;
     if aligned.failures.is_empty() && created.is_ok() && selection.names_every_member() {
         let manifest = Manifest::from_path(&project_dir.join(Manifest::FILE_NAME))?;
-        let standing =
-            crate::entry_report::report("update", ctx, &aligner, &project_dir, &manifest, true);
+        let standing = crate::entry_report::report(
+            views,
+            "update",
+            ctx,
+            &aligner,
+            &project_dir,
+            &manifest,
+            true,
+        );
         crate::alignment::store_state(
             crate::vcs::project_vcs().as_ref(),
+            views,
             &project_dir,
             &aligner.next_state_storing(&manifest, standing.store),
         )?;
@@ -563,7 +598,7 @@ fn update_members_for(
         report
             .skipped
             .extend(crate::activate::activate_with_options(
-                project, invocation, activation,
+                views, project, invocation, activation,
             )?);
     } else if checkout_changed
         && shared == SharedMembers::Refuse
@@ -621,6 +656,7 @@ fn sole_unselected_project(ctx: &WorkspaceContext) -> Option<crate::manifest::Pr
 /// files were placed is added to `placements` for the envelope.
 #[allow(clippy::too_many_arguments)]
 fn materialize_workweave_members(
+    views: &crate::views::Views,
     ctx: &WorkspaceContext,
     project: &crate::manifest::ProjectName,
     workweave: &crate::manifest::WorkweaveName,
@@ -645,6 +681,7 @@ fn materialize_workweave_members(
             continue;
         }
         let slot = ctx.active_path().join(repo_path.as_path());
+        let canonical = ctx.primary_path().join(repo_path.as_path());
         let symlinked = crate::workweave::is_symlinked_member(&slot);
         if !symlinked && !crate::workweave::is_dangling_link(&slot) && slot.exists() {
             if crate::workweave::scan_uninitialized_submodules(&slot).is_empty() {
@@ -652,28 +689,27 @@ fn materialize_workweave_members(
             }
             crate::workweave::populate_member_submodules(
                 vcs_for(entry.vcs_type).as_ref(),
+                views,
                 &slot,
                 repo_path,
                 entry.role,
                 entry.recurse_submodules,
                 &format!("rwv {verb}: "),
             );
+            views.moved_unseen(&slot);
             continue;
         }
         let vcs = vcs_for(entry.vcs_type);
         let start = match lock.as_ref().and_then(|lock| lock.get_entry(repo_path)) {
             Some(pin) => pin.version.as_str().to_owned(),
-            None if symlinked => {
-                let canonical = ctx.primary_path().join(repo_path.as_path());
-                match crate::vcs::head_commit(&*vcs, &canonical) {
-                    Ok(head) => head.id().as_str().to_owned(),
-                    Err(e) => {
-                        kinds.push(None);
-                        failures.push(format!("{repo_path}: {e:#}"));
-                        continue;
-                    }
+            None if symlinked => match views.head(&*vcs, &canonical) {
+                Ok(head) => head.id().as_str().to_owned(),
+                Err(e) => {
+                    kinds.push(None);
+                    failures.push(format!("{repo_path}: {e:#}"));
+                    continue;
                 }
-            }
+            },
             None => continue,
         };
         let step = crate::op_state::journal_linked(
@@ -686,8 +722,9 @@ fn materialize_workweave_members(
                 done: false,
             },
         )?;
-        match crate::workweave::materialize_member(
+        let materialized = crate::workweave::materialize_member(
             vcs.as_ref(),
+            views,
             ctx.primary_path(),
             ctx.active_path(),
             project,
@@ -698,7 +735,10 @@ fn materialize_workweave_members(
             &start,
             crate::workweave::BranchPolicy::Restore,
             step.as_ref(),
-        ) {
+        );
+        views.moved_unseen(&slot);
+        views.moved_unseen(&canonical);
+        match materialized {
             Ok(born) => {
                 if let Some(step) = &step {
                     crate::op_state::linked_done(ctx.active_path(), step)?;
@@ -780,6 +820,7 @@ pub(crate) struct MemberPin {
 /// [`MembersAborted`] with the refusal, for the caller to print first.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn bring_members(
+    views: &crate::views::Views,
     verb: &'static str,
     project_dir: &Path,
     workspace_root: &Path,
@@ -858,10 +899,11 @@ pub(crate) fn bring_members(
                 Reporter::serial()
             };
             let member = workspace_root.join(repo_path.as_path());
-            let before = crate::vcs::head_commit(&**vcs, &member).ok();
+            let before = views.head(&**vcs, &member).ok();
             let step = bring_one(
                 verb,
                 vcs.as_ref(),
+                views,
                 repo_path,
                 entry,
                 workspace_root,
@@ -874,6 +916,7 @@ pub(crate) fn bring_members(
             if matches!(step, MemberStep::Ok { .. }) {
                 crate::workweave::fetch_member_submodules(
                     vcs.as_ref(),
+                    views,
                     &member,
                     repo_path,
                     entry.role,
@@ -885,6 +928,7 @@ pub(crate) fn bring_members(
                 MemberStep::Ok { .. } => {
                     match crate::settle::settle_moved(
                         vcs.as_ref(),
+                        views,
                         &member,
                         entry.role,
                         before.as_ref(),
@@ -895,8 +939,9 @@ pub(crate) fn bring_members(
                 }
                 other => (other, None),
             };
-            let moved_or_created = matches!(step, MemberStep::Ok { .. })
-                && before != crate::vcs::head_commit(&**vcs, &member).ok();
+            views.moved_unseen(&member);
+            let moved_or_created =
+                matches!(step, MemberStep::Ok { .. }) && before != views.head(&**vcs, &member).ok();
 
             (step, files, moved_or_created)
         });
@@ -1051,12 +1096,16 @@ struct AlignRun {
     placed: Vec<(RepoPath, PathBuf, crate::share::FilePlacement)>,
 }
 
-fn refuse_detached_project(aligner: &Aligner, verb: &'static str) -> anyhow::Result<()> {
+fn refuse_detached_project(
+    views: &crate::views::Views,
+    aligner: &Aligner,
+    verb: &'static str,
+) -> anyhow::Result<()> {
     if aligner.standing != ProjectStanding::Detached {
         return Ok(());
     }
     Err(aligner
-        .project_detached()?
+        .project_detached(views)?
         .by_verb(verb)
         .judge(crate::vcs::project_vcs().as_ref())
         .refused())
@@ -1064,7 +1113,9 @@ fn refuse_detached_project(aligner: &Aligner, verb: &'static str) -> anyhow::Res
 
 /// Put each selected member's checkout where the checked-out branch says,
 /// moving only those the engine may move, and report the rest.
+#[allow(clippy::too_many_arguments)]
 fn align_checkouts(
+    views: &crate::views::Views,
     ctx: &WorkspaceContext,
     aligner: &Aligner,
     project_dir: &Path,
@@ -1104,18 +1155,26 @@ fn align_checkouts(
             dir,
             vcs: vcs.as_ref(),
         };
-        let before = crate::vcs::head_commit(&**vcs, dir).ok();
+        let before = views.head(&**vcs, dir).ok();
         let applied = aligner
-            .plan(&member, lock.as_ref())
-            .and_then(|plan| aligner.apply(&member, &plan, rp));
+            .plan(views, &member, lock.as_ref())
+            .and_then(|plan| aligner.apply(views, &member, &plan, rp));
         let files = match &applied {
             Ok(Applied::Aligned { .. }) => {
-                crate::settle::settle_moved(vcs.as_ref(), dir, entry.role, before.as_ref())
-                    .map(|settled| settled.files)
+                let settled = crate::settle::settle_moved(
+                    vcs.as_ref(),
+                    views,
+                    dir,
+                    entry.role,
+                    before.as_ref(),
+                )
+                .map(|settled| settled.files);
+                views.moved_unseen(dir);
+                settled
             }
             _ => Ok(None),
         };
-        let moved = before != crate::vcs::head_commit(&**vcs, dir).ok();
+        let moved = before != views.head(&**vcs, dir).ok();
         (applied, files, moved)
     });
     let mut run = AlignRun::default();
@@ -1239,6 +1298,7 @@ pub(crate) enum CloneDuty<'a> {
 fn bring_one(
     verb: &'static str,
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     repo_path: &RepoPath,
     entry: &RepoEntry,
     workspace_root: &Path,
@@ -1274,12 +1334,23 @@ fn bring_one(
             let birth = primary_lock
                 .and_then(|l| l.get_entry(repo_path))
                 .or(lock_entry.as_ref());
-            if let Err(error) = clone_member(verb, vcs, repo_path, entry, &dest, birth, &emit) {
+            if let Err(error) =
+                clone_member(verb, vcs, views, repo_path, entry, &dest, birth, &emit)
+            {
                 return MemberStep::Failed(error);
             }
         }
         return match lock_entry {
-            Some(pin) => make_pin_local(verb, vcs, repo_path, entry, &dest, &pin.version, &emit),
+            Some(pin) => make_pin_local(
+                verb,
+                vcs,
+                views,
+                repo_path,
+                entry,
+                &dest,
+                &pin.version,
+                &emit,
+            ),
             None => MemberStep::Ok {
                 pin: PinOutcome::None,
             },
@@ -1289,7 +1360,7 @@ fn bring_one(
     if dest.exists() {
         let pin = match lock_entry {
             None => PinOutcome::None,
-            Some(lock_entry) => match resolve_pin(vcs, &dest, &lock_entry.version) {
+            Some(lock_entry) => match resolve_pin(vcs, views, &dest, &lock_entry.version) {
                 Ok(Some(_)) => PinOutcome::Reached,
                 Ok(None) | Err(_) => PinOutcome::Unreachable,
             },
@@ -1300,6 +1371,7 @@ fn bring_one(
     match clone_member(
         verb,
         vcs,
+        views,
         repo_path,
         entry,
         &dest,
@@ -1314,9 +1386,11 @@ fn bring_one(
 /// Clone the member at `repo_path` into `dest`: born attached to the local
 /// counterpart of the branch the manifest declares, at `birth`'s pin where the
 /// clone holds it, else at that branch's tip on the remote.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn clone_member(
     verb: &'static str,
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     repo_path: &RepoPath,
     entry: &RepoEntry,
     dest: &Path,
@@ -1349,7 +1423,7 @@ pub(crate) fn clone_member(
     // to the pin would leave the member detached, which is not a state a
     // clone is entitled to put an operator's checkout in.
     let counterpart = entry.branch.local_counterpart();
-    let born = vcs
+    let cloned = vcs
         .clone_attached_at(
             &clone_url,
             dest,
@@ -1364,7 +1438,9 @@ pub(crate) fn clone_member(
                 clone_url,
                 entry.branch,
             )
-        })?;
+        });
+    views.moved_unseen(dest);
+    let born = cloned?;
     match (born.pin, birth) {
         (PinOutcome::Reached, Some(pin)) => emit(&format!(
             "rwv {verb}: cloned {} onto {counterpart} at {}",
@@ -1390,15 +1466,20 @@ pub(crate) fn clone_member(
 /// remote only when it is not already there. Nothing checked out moves.
 fn resolve_pin(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     store: &Path,
     pin: &RawRevisionId,
 ) -> Result<Option<CommitId>, VcsError> {
-    vcs.open(store)?.resolve(&Spelled::in_lock(pin.as_str()))
+    views
+        .handle(vcs, store)?
+        .resolve(&Spelled::in_lock(pin.as_str()))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn make_pin_local(
     verb: &'static str,
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     repo_path: &RepoPath,
     entry: &RepoEntry,
     store: &Path,
@@ -1408,16 +1489,17 @@ fn make_pin_local(
     let reached = MemberStep::Ok {
         pin: PinOutcome::Reached,
     };
-    if matches!(resolve_pin(vcs, store, pin), Ok(Some(_))) {
+    if matches!(resolve_pin(vcs, views, store, pin), Ok(Some(_))) {
         return reached;
     }
     emit(&format!(
         "rwv {verb}: fetching {pin} into the canonical clone of {}",
         repo_path.as_str()
     ));
-    let url_remote = match registry::resolve_to_clone_info(&entry.url)
-        .and_then(|info| crate::url_remote::ensure(vcs, repo_path, verb, store, &info.url))
-    {
+    let ensured = registry::resolve_to_clone_info(&entry.url)
+        .and_then(|info| crate::url_remote::ensure(vcs, repo_path, verb, store, &info.url));
+    views.moved_unseen(store);
+    let url_remote = match ensured {
         Ok(remote) => remote,
         Err(e) => {
             return MemberStep::Failed(e.context(format!(
@@ -1432,10 +1514,10 @@ fn make_pin_local(
             repo_path.as_str(),
         )))
     };
-    match crate::fetch::pruning_fetch_of(vcs, store, std::slice::from_ref(&url_remote)) {
+    match crate::fetch::pruning_fetch_of(vcs, views, store, std::slice::from_ref(&url_remote)) {
         Err(e) => return failed(e),
         Ok(fetched) => {
-            if let Some(unconfirmed) = fetched.unconfirmed.first() {
+            if let Some(unconfirmed) = fetched.fetch.unconfirmed.first() {
                 return failed(crate::untokened!(
                     EnvironmentPassthrough,
                     "{}",
@@ -1444,7 +1526,7 @@ fn make_pin_local(
             }
         }
     }
-    let found = resolve_pin(vcs, store, pin)
+    let found = resolve_pin(vcs, views, store, pin)
         .map_err(anyhow::Error::from)
         .and_then(|found| found.ok_or_else(|| crate::refusal::revision_not_found(store, pin)));
     match found {

@@ -10,7 +10,6 @@
 
 use crate::manifest::{RepoPath, Role};
 use crate::path_spelling::CanonicalPath;
-use crate::vcs::ReadStore;
 use crate::vcs::{Birth, CheckoutFiles};
 use crate::vcs::{
     CommitId, FoundBranch, RecordedSubmodule, RefOrigin, ResolvedRevisionId, SubmoduleBirth,
@@ -114,13 +113,14 @@ pub(crate) struct Populated {
 /// the rest written by the backend.
 pub(crate) fn create_worktree_populated(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     found: &FoundBranch,
     dest: &Path,
     role: Role,
     fs: &dyn FilePrimitives,
     key: Option<&crate::vcs::RecordKey>,
 ) -> Populated {
-    let create = |files| crate::vcs::create_on(vcs, found, dest, files, key);
+    let create = |files| crate::vcs::create_on(vcs, views, found, dest, files, key);
     let Some(population) = vcs.population() else {
         return Populated {
             created: create(CheckoutFiles::Written),
@@ -130,8 +130,10 @@ pub(crate) fn create_worktree_populated(
     let created = create(CheckoutFiles::Unwritten);
     let filled = match &created {
         Ok(_) => {
-            let sources = sources(vcs, dest, found.start());
-            fill(population, dest, role, &sources, fs).map(Some)
+            let sources = sources(vcs, views, dest, found.start());
+            let filled = fill(population, dest, role, &sources, fs).map(Some);
+            views.moved_unseen(dest);
+            filled
         }
         Err(_) => Ok(None),
     };
@@ -141,8 +143,10 @@ pub(crate) fn create_worktree_populated(
 /// Create a worktree of `store` at `dest`, detached at `at`, with every file
 /// another workspace of the repository holds placed from it for a member of
 /// `role`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn create_detached_populated(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     store: &Path,
     dest: &Path,
     at: &ResolvedRevisionId,
@@ -150,18 +154,21 @@ pub(crate) fn create_detached_populated(
     fs: &dyn FilePrimitives,
     key: Option<&crate::vcs::RecordKey>,
 ) -> anyhow::Result<Option<FilePlacement>> {
-    let create = |files| {
-        vcs.linked_in(store, |linked| {
+    let create = |files| -> Result<(), VcsError> {
+        let born = vcs.linked_in(store, |linked| {
             linked.create_checkout(dest, Birth::Detached(at), files, key)
-        })
+        })?;
+        views.applied(vcs, store, &born.effect)
     };
     let Some(population) = vcs.population() else {
         create(CheckoutFiles::Written)?;
         return Ok(None);
     };
     create(CheckoutFiles::Unwritten)?;
-    let sources = sources(vcs, dest, at);
-    fill(population, dest, role, &sources, fs).map(Some)
+    let sources = sources(vcs, views, dest, at);
+    let filled = fill(population, dest, role, &sources, fs).map(Some);
+    views.moved_unseen(dest);
+    filled
 }
 
 fn fill(
@@ -198,6 +205,7 @@ fn fill(
 /// `None` for a backend that answers no population questions.
 pub(crate) fn reshare(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     member: &Path,
     role: Role,
     changed: &[String],
@@ -230,17 +238,19 @@ pub(crate) fn reshare(
         .iter()
         .filter(|f| intact.contains(&f.path))
         .collect();
-    let at = crate::vcs::head_commit(vcs, member)?;
+    let at = views.head(vcs, member)?;
     let placed = place(
         population,
         member,
         role,
-        &sources(vcs, member, &at),
+        &sources(vcs, views, member, &at),
         &wanted,
         fs,
         Placing::OverIntact,
     );
-    let mut placement = verify_and_repair(population, member, &placed)?;
+    let repaired = verify_and_repair(population, member, &placed);
+    views.moved_unseen(member);
+    let mut placement = repaired?;
     placement.written = rewritten.len() - placement.reflinked - placement.hardlinked;
     Ok(Some(placement))
 }
@@ -326,23 +336,28 @@ struct Source {
 
 /// Every other workspace of the repository `dest` belongs to, those at
 /// `at` first and then the primary's checkout.
-fn sources(vcs: &dyn Vcs, dest: &Path, at: &ResolvedRevisionId) -> Vec<Source> {
+fn sources(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dest: &Path,
+    at: &ResolvedRevisionId,
+) -> Vec<Source> {
     let same = |a: &Path, b: &Path| match (CanonicalPath::existing(a), CanonicalPath::existing(b)) {
         (Ok(a), Ok(b)) => a == b,
         _ => false,
     };
-    let primary = vcs
-        .open(dest)
+    let primary = views
+        .store(vcs, dest)
         .ok()
-        .and_then(|c| c.store().view().ok()?.home().map(Path::to_path_buf));
-    let mut found: Vec<(bool, bool, PathBuf)> = vcs
-        .store_view(dest)
+        .and_then(|view| view.home().map(Path::to_path_buf));
+    let mut found: Vec<(bool, bool, PathBuf)> = views
+        .store(vcs, dest)
         .map(|view| view.checkout_dirs())
         .unwrap_or_default()
         .into_iter()
         .filter(|w| w.is_dir() && !same(w, dest))
         .map(|w| {
-            let elsewhere = crate::vcs::head_commit(vcs, &w).map_or(true, |head| head != *at);
+            let elsewhere = views.head(vcs, &w).map_or(true, |head| head != *at);
             let secondary = !primary.as_deref().is_some_and(|p| same(p, &w));
             (elsewhere, secondary, w)
         })
@@ -500,6 +515,7 @@ impl SubmodulePopulation {
 /// a submodule whose commit is not held locally is left as it was.
 pub(crate) fn populate_submodules(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     member: &Path,
     role: Role,
     fs: &dyn FilePrimitives,
@@ -509,10 +525,11 @@ pub(crate) fn populate_submodules(
         return done;
     };
     let (Some(store), Ok(at)) = (
-        vcs.open_store(member)
+        views
+            .store_handle(vcs, member)
             .ok()
             .map(|store| store.shared_dir().to_path_buf()),
-        crate::vcs::head_commit(vcs, member),
+        views.head(vcs, member),
     ) else {
         return done;
     };
@@ -520,9 +537,10 @@ pub(crate) fn populate_submodules(
         workspace: member,
         shown_as: String::new(),
         module_data: &store,
-        sources: sources(vcs, member, &at),
+        sources: sources(vcs, views, member, &at),
     };
-    populate_level(vcs, population, &level, role, fs, &mut done);
+    populate_level(vcs, views, population, &level, role, fs, &mut done);
+    views.moved_unseen(member);
     done
 }
 
@@ -561,11 +579,16 @@ impl SubmoduleFollowing {
 /// Move every populated submodule of the member at `member`, at depth, to
 /// the commit its checkout records, from the copies its canonical store
 /// holds; nothing is fetched from a remote.
-pub(crate) fn follow_submodules(vcs: &dyn Vcs, member: &Path) -> SubmoduleFollowing {
+pub(crate) fn follow_submodules(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    member: &Path,
+) -> SubmoduleFollowing {
     let mut done = SubmoduleFollowing::default();
     let (Some(population), Some(store)) = (
         vcs.population(),
-        vcs.open_store(member)
+        views
+            .store_handle(vcs, member)
             .ok()
             .map(|store| store.shared_dir().to_path_buf()),
     ) else {
@@ -596,6 +619,7 @@ pub(crate) fn follow_submodules(vcs: &dyn Vcs, member: &Path) -> SubmoduleFollow
             }
         }
     }
+    views.moved_unseen(member);
     done
 }
 
@@ -611,6 +635,7 @@ struct Level<'a> {
 
 fn populate_level(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     population: &dyn WorkspacePopulation,
     level: &Level<'_>,
     role: Role,
@@ -668,17 +693,18 @@ fn populate_level(
             workspace: &dest,
             shown_as: format!("{shown}/"),
             module_data: &source,
-            sources: submodule_sources(vcs, &level.sources, &submodule),
+            sources: submodule_sources(vcs, views, &level.sources, &submodule),
         };
         let filled = fill(population, &dest, role, &nested.sources, fs).and_then(|placement| {
             population.connect_submodule_upstream(level.workspace, &submodule, &source)?;
             crate::settle::settle(vcs, &dest, role)?;
             Ok(placement)
         });
+        views.moved_unseen(&dest);
         match filled {
             Ok(placement) => {
                 done.populated.push((shown, placement));
-                populate_level(vcs, population, &nested, role, fs, done);
+                populate_level(vcs, views, population, &nested, role, fs, done);
             }
             Err(e) => {
                 let _ = population.discard_submodule(level.workspace, &submodule);
@@ -721,14 +747,20 @@ impl SubmoduleFetch {
 /// own is checked out, with every one nested in it, and settled for `role`;
 /// a copy it already holds is fetched into wherever a commit a checkout
 /// records is missing. A submodule its configuration declines is left alone.
-pub(crate) fn fetch_submodules(vcs: &dyn Vcs, canonical: &Path, role: Role) -> SubmoduleFetch {
+pub(crate) fn fetch_submodules(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    canonical: &Path,
+    role: Role,
+) -> SubmoduleFetch {
     let mut done = SubmoduleFetch::default();
     let Some(population) = vcs.population() else {
         return done;
     };
     let mut recorders = vec![canonical.to_path_buf()];
     recorders.extend(
-        vcs.store_view(canonical)
+        views
+            .store(vcs, canonical)
             .map(|view| view.checkout_dirs())
             .unwrap_or_default(),
     );
@@ -736,12 +768,17 @@ pub(crate) fn fetch_submodules(vcs: &dyn Vcs, canonical: &Path, role: Role) -> S
     if recorders.is_empty() {
         return done;
     }
-    fetch_level(vcs, population, canonical, "", &recorders, role, &mut done);
+    fetch_level(
+        vcs, views, population, canonical, "", &recorders, role, &mut done,
+    );
+    views.moved_unseen(canonical);
     done
 }
 
+#[allow(clippy::too_many_arguments)]
 fn fetch_level(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     population: &dyn WorkspacePopulation,
     workspace: &Path,
     shown_as: &str,
@@ -749,8 +786,8 @@ fn fetch_level(
     role: Role,
     done: &mut SubmoduleFetch,
 ) {
-    let Some(module_data) = vcs
-        .open_store(workspace)
+    let Some(module_data) = views
+        .store_handle(vcs, workspace)
         .ok()
         .map(|store| store.shared_dir().to_path_buf())
     else {
@@ -780,7 +817,8 @@ fn fetch_level(
         let checked_out = population
             .check_out_submodule_from_upstream(workspace, submodule)
             .map_err(anyhow::Error::from)
-            .and_then(|()| settle_submodule_tree(vcs, population, &dest, role));
+            .and_then(|()| settle_submodule_tree(vcs, views, population, &dest, role));
+        views.moved_unseen(&dest);
         match checked_out {
             Ok(()) => done.checked_out.push(shown),
             Err(e) => done.left.push((shown, format!("{e:#}"))),
@@ -814,9 +852,10 @@ fn fetch_level(
     }
     for submodule in own.iter().filter(|s| wanted(s)) {
         let dest = workspace.join(&submodule.path);
-        if vcs.open(&dest).is_ok() {
+        if views.handle(vcs, &dest).is_ok() {
             fetch_level(
                 vcs,
+                views,
                 population,
                 &dest,
                 &format!("{shown_as}{}/", submodule.path),
@@ -836,6 +875,7 @@ fn records_submodules(checkout: &Path) -> bool {
 /// in it.
 fn settle_submodule_tree(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     population: &dyn WorkspacePopulation,
     checkout: &Path,
     role: Role,
@@ -843,8 +883,8 @@ fn settle_submodule_tree(
     crate::settle::settle(vcs, checkout, role)?;
     for nested in population.recorded_submodules(checkout)? {
         let dest = checkout.join(&nested.path);
-        if vcs.open(&dest).is_ok() {
-            settle_submodule_tree(vcs, population, &dest, role)?;
+        if views.handle(vcs, &dest).is_ok() {
+            settle_submodule_tree(vcs, views, population, &dest, role)?;
         }
     }
     Ok(())
@@ -854,6 +894,7 @@ fn settle_submodule_tree(
 /// commit first.
 fn submodule_sources(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     parents: &[Source],
     submodule: &RecordedSubmodule,
 ) -> Vec<Source> {
@@ -863,9 +904,10 @@ fn submodule_sources(
             path: parent.path.join(&submodule.path),
             reference: parent.reference,
         })
-        .filter(|source| vcs.open(&source.path).is_ok())
+        .filter(|source| views.handle(vcs, &source.path).is_ok())
         .map(|source| {
-            let elsewhere = crate::vcs::head_commit(vcs, &source.path)
+            let elsewhere = views
+                .head(vcs, &source.path)
                 .map_or(true, |head| *head.id() != submodule.commit);
             (elsewhere, source)
         })
@@ -1086,7 +1128,9 @@ mod tests {
         }
 
         fn head(&self) -> ResolvedRevisionId {
-            crate::vcs::head_commit(&*git_vcs(), &self.store).unwrap()
+            crate::views::Views::new()
+                .head(&*git_vcs(), &self.store)
+                .unwrap()
         }
 
         /// A workspace git checked out itself.
@@ -1125,8 +1169,15 @@ mod tests {
         ) -> (PathBuf, FilePlacement) {
             let dest = self.root.join(name);
             let found = FoundBranch::named(self.store.join(".git"), name, at.clone());
-            let populated =
-                create_worktree_populated(git_vcs().as_ref(), &found, &dest, role, fs, None);
+            let populated = create_worktree_populated(
+                git_vcs().as_ref(),
+                &crate::views::Views::new(),
+                &found,
+                &dest,
+                role,
+                fs,
+                None,
+            );
             assert_eq!(populated.created.unwrap(), RefOrigin::Authored);
             (
                 dest,
@@ -1521,6 +1572,7 @@ mod tests {
 
         let populated = create_worktree_populated(
             &fake,
+            &crate::views::Views::new(),
             &found,
             Path::new("/dest"),
             Role::Reference,
@@ -1562,9 +1614,16 @@ mod tests {
             .unwrap();
         let fs = FakePrimitives::default();
 
-        let placement = reshare(git_vcs().as_ref(), &member, Role::Owned, &changed, &fs)
-            .unwrap()
-            .unwrap();
+        let placement = reshare(
+            git_vcs().as_ref(),
+            &crate::views::Views::new(),
+            &member,
+            Role::Owned,
+            &changed,
+            &fs,
+        )
+        .unwrap()
+        .unwrap();
 
         let cloned: Vec<String> = placements(&fs, &[&w.store])
             .into_iter()
@@ -1612,6 +1671,7 @@ mod tests {
 
         let placement = reshare(
             git_vcs().as_ref(),
+            &crate::views::Views::new(),
             &member,
             Role::Owned,
             &["a.bin".to_owned()],
@@ -1638,9 +1698,16 @@ mod tests {
         fs.fail_from(&w.store.join("b.bin"), io::ErrorKind::PermissionDenied);
         let changed = vec!["a.bin".to_owned(), "b.bin".to_owned()];
 
-        let placement = reshare(git_vcs().as_ref(), &member, Role::Owned, &changed, &fs)
-            .unwrap()
-            .unwrap();
+        let placement = reshare(
+            git_vcs().as_ref(),
+            &crate::views::Views::new(),
+            &member,
+            Role::Owned,
+            &changed,
+            &fs,
+        )
+        .unwrap()
+        .unwrap();
 
         assert_eq!(placement.reflinked, 1);
         assert_eq!(file_identity(&member.join("b.bin")), b_before);
@@ -1904,6 +1971,7 @@ mod tests {
 
         let placement = reshare(
             git_vcs().as_ref(),
+            &crate::views::Views::new(),
             &member,
             Role::Reference,
             &["a.bin".to_owned()],

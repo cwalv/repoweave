@@ -12,7 +12,6 @@ use crate::op_state::{
     TouchedWorkspaces,
 };
 use crate::refusal::RefusalKind;
-use crate::vcs::ReadStore;
 use crate::vcs::{
     AttachedRef, BackupSource, CommitId, RawRefName, ResolvedRevisionId, SavepointDrop, Vcs,
 };
@@ -78,6 +77,7 @@ pub(crate) struct Op {
 impl Op {
     /// Acquire the op for `workspace` and savepoint every repo it may move.
     pub(crate) fn begin(
+        views: &crate::views::Views,
         workspace: &Path,
         project: &ProjectName,
         verb: OpVerb,
@@ -93,19 +93,20 @@ impl Op {
         record.journal_backends(&crate::manifest::Manifest::from_path(&manifest_path)?);
         let touched = TouchedWorkspaces::of(verb, workspace, Some(workspace));
         let held: AcquiredOp = op_state::acquire_op(&touched, &record)?;
+        views.waited();
         let key = SavepointKey::Op(id.clone());
         for (filed, (dir, vcs)) in repos.iter().enumerate() {
-            let filing = [crate::vcs::SavepointFiling::Checkout {
-                dir: dir.to_path_buf(),
-            }];
-            if let Err(e) = vcs
-                .open_store(dir)
-                .and_then(|store| store.file_savepoints(&key, &filing))
-            {
+            let filing = [crate::vcs::SavepointFiling::checkout(
+                dir,
+                &*views.checkout(&**vcs, dir)?,
+            )];
+            if let Err(e) = views.store_write(&**vcs, dir, |store, _| {
+                Ok(((), store.file_savepoints(&key, &filing)?))
+            }) {
                 for (dir, vcs) in &repos[..filed] {
-                    let _ = vcs
-                        .open_store(dir)
-                        .and_then(|store| store.drop_savepoints(&key, SavepointDrop::All));
+                    let _ = views.store_write(&**vcs, dir, |store, _| {
+                        Ok(((), store.drop_savepoints(&key, SavepointDrop::All)?))
+                    });
                 }
                 op_state::release_acquired(&held);
                 crate::refuse!(
@@ -124,11 +125,12 @@ impl Op {
 
     /// The op a `--continue` resumes: the record kept where it runs.
     pub(crate) fn resume(
+        views: &crate::views::Views,
         ctx: &WorkspaceContext,
         verb: OpVerb,
     ) -> anyhow::Result<(Self, ProjectName, TakeInRecord)> {
         let resolved = op_state::resume(ctx.active_path())?;
-        crate::op_own_writes::finish(&resolved.record, resolved.owner_workspace.as_path())?;
+        crate::op_own_writes::finish(views, &resolved.record, resolved.owner_workspace.as_path())?;
         let record = resolved.record;
         if record.verb != verb {
             crate::refuse!(
@@ -140,7 +142,6 @@ impl Op {
                 resume = op_state::resume_command(record.verb),
             );
         }
-        crate::take_in::recover_interrupted(&record, resolved.owner_workspace.as_path())?;
         let take_in = record
             .take_in
             .context("the op record holds no take-in to resume")?;
@@ -157,24 +158,28 @@ impl Op {
     /// File a savepoint under the op's key in each of `repos` that holds
     /// none. [`Op::begin`] files every one before the op moves any repo, so
     /// one it holds none in is one a kill stopped it filing, and unmoved.
-    pub(crate) fn refile(&self, repos: &[(PathBuf, Box<dyn Vcs>)]) -> anyhow::Result<()> {
+    pub(crate) fn refile(
+        &self,
+        views: &crate::views::Views,
+        repos: &[(PathBuf, Box<dyn Vcs>)],
+    ) -> anyhow::Result<()> {
         let key = SavepointKey::Op(self.id.clone());
         for (dir, vcs) in repos {
-            if vcs
-                .store_view(dir)
+            if views
+                .store(&**vcs, dir)
                 .ok()
                 .and_then(|view| view.saved_tip(&key))
                 .is_some()
             {
                 continue;
             }
-            let filing = [crate::vcs::SavepointFiling::Checkout {
-                dir: dir.to_path_buf(),
-            }];
-            if let Err(e) = vcs
-                .open_store(dir)
-                .and_then(|store| store.file_savepoints(&key, &filing))
-            {
+            let filing = [crate::vcs::SavepointFiling::checkout(
+                dir,
+                &*views.checkout(&**vcs, dir)?,
+            )];
+            if let Err(e) = views.store_write(&**vcs, dir, |store, _| {
+                Ok(((), store.file_savepoints(&key, &filing)?))
+            }) {
                 crate::refuse!(
                     RefusalKind::SavepointUnfiled,
                     "could not file the savepoint of {} the operation began filing, so it does \
@@ -195,15 +200,15 @@ impl Op {
     }
 
     /// The op is done: clear its record and drop its savepoints.
-    pub(crate) fn finish(&self, repos: &[(PathBuf, Box<dyn Vcs>)]) {
+    pub(crate) fn finish(&self, views: &crate::views::Views, repos: &[(PathBuf, Box<dyn Vcs>)]) {
         if let Ok(Some(owner)) = op_state::read_owner(&self.workspace) {
-            crate::sync::release_records_in(&self.workspace, &owner);
+            crate::sync::release_records_in(views, &self.workspace, &owner);
         }
         for (dir, vcs) in repos {
             let key = SavepointKey::Op(self.id.clone());
-            let _ = vcs
-                .open_store(dir)
-                .and_then(|store| store.drop_savepoints(&key, SavepointDrop::All));
+            let _ = views.store_write(&**vcs, dir, |store, _| {
+                Ok(((), store.drop_savepoints(&key, SavepointDrop::All)?))
+            });
         }
         op_state::clear_all_at(&self.workspace);
     }
@@ -223,6 +228,7 @@ impl Op {
 /// moved to its upstream while another record lands into it would leave that
 /// record on commits it never named.
 pub(crate) fn dependents_of(
+    views: &crate::views::Views,
     project_vcs: &dyn Vcs,
     project_dir: &Path,
     branch: &str,
@@ -230,9 +236,9 @@ pub(crate) fn dependents_of(
     let Ok(name) = crate::records::BranchName::parse(project_vcs, branch) else {
         return Ok(Vec::new());
     };
-    let store = crate::records::Store::open(project_vcs, project_dir)?;
+    let store = crate::records::Store::open(project_vcs, views, project_dir)?;
     let view = store.view()?;
-    let existing = crate::branch::ExistingBranches::of_checkout(project_vcs, project_dir)?;
+    let existing = crate::branch::ExistingBranches::of_checkout(project_vcs, views, project_dir)?;
     Ok(crate::branch::live_dependents(&view, &name, &existing)
         .into_iter()
         .map(|dependent| dependent.to_string())
@@ -261,11 +267,12 @@ pub(crate) fn judge_reset(
 /// choices addressed to the workspace holding that branch.
 pub(crate) fn judge_dependents(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     project_dir: &Path,
     branch: &str,
     report: &mut Report,
 ) -> anyhow::Result<()> {
-    let dependents = dependents_of(vcs, project_dir, branch)?;
+    let dependents = dependents_of(views, vcs, project_dir, branch)?;
     if dependents.is_empty() {
         return Ok(());
     }
@@ -277,7 +284,7 @@ pub(crate) fn judge_dependents(
             .and_then(|n| n.to_str())
             .unwrap_or_default()
     );
-    let store = crate::records::Store::open(vcs, project_dir)?;
+    let store = crate::records::Store::open(vcs, views, project_dir)?;
     let target = crate::records::BranchName::parse(vcs, branch)
         .ok()
         .and_then(|name| match store.view().ok()?.lookup(&name) {
@@ -291,7 +298,7 @@ pub(crate) fn judge_dependents(
                 .project_repo()
                 .subject(&dependent)
                 .listing([format!("{dependent} lands into this branch")])
-                .dependent(vcs, project_dir, &dependent, target.as_deref())
+                .dependent(vcs, views, project_dir, &dependent, target.as_deref())
                 .judge(vcs),
         );
     }
@@ -300,23 +307,24 @@ pub(crate) fn judge_dependents(
 
 /// Move `branch`, which the checkout `on` holds or nothing holds, to
 /// `upstream`, after a backup of the tip it leaves. Returns the backup's name.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn reset_to_upstream(
     workspace: &Path,
     key: RepoKey,
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     branch: &RawRefName,
     on: Option<&AttachedRef>,
     upstream: &ResolvedRevisionId,
 ) -> anyhow::Result<String> {
-    let tip = vcs
-        .store_view(dir)
+    let tip = views
+        .store(vcs, dir)
         .map(|view| view.resolved_tip(branch))?
         .with_context(|| format!("'{branch}' does not exist here"))?;
-    let kept = vcs
-        .open_store(dir)
-        .and_then(|store| store.keep(&BackupSource::Branch(branch.clone()), tip.id(), None))
-        .map(|(kept, _)| kept)?;
+    let kept = views.store_write(vcs, dir, |store, _| {
+        store.keep(&BackupSource::Branch(branch.clone()), tip.id(), None)
+    })?;
     match on {
         Some(on) => {
             op_state::journal_held_ref_move(
@@ -328,10 +336,13 @@ pub(crate) fn reset_to_upstream(
                 },
             )?;
             vcs.reset_attached_ref_keeping(on, upstream, &kept)?;
+            views.moved_unseen(dir);
         }
         None => op_state::move_ref(
             workspace,
-            &vcs.open_store(dir)?,
+            vcs,
+            views,
+            dir,
             RefMove {
                 repo: key,
                 branch: branch.as_str().to_owned(),

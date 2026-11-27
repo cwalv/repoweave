@@ -328,11 +328,12 @@ fn put(table: &mut toml::Table, path: &[String], value: Option<toml::Value>) {
 /// stands and the VCS holds it merged.
 pub(crate) fn reading(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     stop: Option<&ManifestStop>,
 ) -> anyhow::Result<Option<Reading>> {
     let checked = stop.is_some_and(|stop| stop.kind == ManifestStopKind::Checked);
-    if !checked && !unmerged(vcs, dir)? {
+    if !checked && !unmerged(vcs, views, dir)? {
         return Ok(None);
     }
     let Some(stop) = stop else {
@@ -553,12 +554,13 @@ pub(crate) fn check_ported_text_merge(
 /// `base` records.
 pub(crate) fn sides_at(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     base: Option<&CommitId>,
     yours: &CommitId,
     incoming: &CommitId,
 ) -> ConflictSides {
-    let store = vcs.open_store(dir).ok();
+    let store = views.store_handle(vcs, dir).ok();
     let at = |commit: &CommitId| {
         store
             .as_ref()?
@@ -578,15 +580,16 @@ pub(crate) fn sides_at(
 /// common one, and the VCS's own merge stands unchecked.
 pub(crate) fn sides_to_check(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     yours: &CommitId,
     incoming: &CommitId,
 ) -> anyhow::Result<Option<ConflictSides>> {
-    let bases = vcs
-        .open_store(dir)?
+    let bases = views
+        .store_handle(vcs, dir)?
         .history()
         .merge_bases(yours, incoming)?;
-    Ok((bases.len() <= 1).then(|| sides_at(vcs, dir, bases.first(), yours, incoming)))
+    Ok((bases.len() <= 1).then(|| sides_at(vcs, views, dir, bases.first(), yours, incoming)))
 }
 
 /// Whether `text_merge`, the text the VCS merged `rwv.toml` into with no
@@ -601,11 +604,12 @@ pub(crate) fn text_merge_differs(sides: &ConflictSides, text_merge: &str) -> any
 /// VCS merged it; return whether it did.
 pub(crate) fn check_merge_in_flight(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     incoming: &CommitId,
     workspace: &Path,
 ) -> anyhow::Result<bool> {
-    let seen = crate::vcs::read_view(vcs, dir)?;
+    let seen = views.checkout(vcs, dir)?;
     if !crate::take_in::stopped_in(&seen, crate::vcs::StoppedKind::Merge)
         || seen
             .unresolved_paths()
@@ -617,8 +621,8 @@ pub(crate) fn check_merge_in_flight(
     let Some(text_merge) = vcs.staged_file(dir, Manifest::FILE_NAME)? else {
         return Ok(false);
     };
-    let yours = crate::vcs::head_commit(vcs, dir)?.id().clone();
-    let Some(sides) = sides_to_check(vcs, dir, &yours, incoming)? else {
+    let yours = views.head(vcs, dir)?.id().clone();
+    let Some(sides) = sides_to_check(vcs, views, dir, &yours, incoming)? else {
         return Ok(false);
     };
     if differing(&sides, &text_merge)?.is_none() {
@@ -649,7 +653,8 @@ pub(crate) fn continue_at_stop(
     let dir = crate::workspace::project_dir(ctx.active_path(), project);
     let vcs = crate::vcs::project_vcs();
     let vcs = vcs.as_ref();
-    if !vcs.open(&dir).is_ok() {
+    let views = &crate::views::Views::new();
+    if !views.handle(vcs, &dir).is_ok() {
         return Ok(());
     }
     let Some(record) = crate::op_state::read_owner(ctx.active_path())? else {
@@ -678,6 +683,7 @@ pub(crate) fn continue_at_stop(
     let workspace = ctx.active_path();
     crate::sync::hold_on_drift(
         vcs,
+        views,
         crate::workspace::project_rel_path(project),
         &dir,
         crate::diagnosis::Judging::project_repo,
@@ -718,19 +724,24 @@ pub(crate) fn continue_at_stop(
         .as_ref()
         .and_then(|take_in| take_in.manifest_stop.clone());
     let resolved = || -> anyhow::Result<()> {
-        vcs.stage_paths(&dir, &[Manifest::FILE_NAME])?;
+        let staged = vcs.stage_paths(&dir, &[Manifest::FILE_NAME]);
+        views.moved_unseen(&dir);
+        staged?;
         crate::op_state::journal_manifest_stop(workspace, None)
     };
-    let Some(reading) = reading(vcs, &dir, stop.as_ref())? else {
+    let Some(reading) = reading(vcs, views, &dir, stop.as_ref())? else {
         if stop.is_some() {
             crate::op_state::journal_manifest_stop(workspace, None)?;
         }
         if record.verb != typed {
             return Ok(());
         }
-        if let Some((rebase, _)) = crate::project_merge::replayed_tip_differs(vcs, &dir, workspace)?
+        if let Some((rebase, _)) =
+            crate::project_merge::replayed_tip_differs(vcs, views, &dir, workspace)?
         {
-            return settle_tip(vcs, &dir, workspace, rebase, keep, &done, &refused, &resume);
+            return settle_tip(
+                vcs, views, &dir, workspace, rebase, keep, &done, &refused, &resume,
+            );
         }
         match keep {
             Some(side @ (Side::TextMerge | Side::Working)) => {
@@ -751,7 +762,7 @@ pub(crate) fn continue_at_stop(
         }
         return Ok(());
     };
-    let carried = carried_branch(workspace);
+    let carried = carried_branch(views, workspace);
     let still = |reading: &Reading| {
         refused(
             match reading {
@@ -769,13 +780,13 @@ pub(crate) fn continue_at_stop(
         return Err(still(&reading));
     }
     if let (Reading::Checked { text_merge, lines }, true) =
-        (&reading, nothing_in_flight(vcs, &dir)?)
+        (&reading, nothing_in_flight(vcs, views, &dir)?)
     {
         return concluded_outside(
-            vcs, &dir, workspace, text_merge, lines, keep, &done, &resume,
+            vcs, views, &dir, workspace, text_merge, lines, keep, &done, &resume,
         );
     }
-    if !in_flight_is_the_operations(vcs, &dir, &record)? {
+    if !in_flight_is_the_operations(vcs, views, &dir, &record)? {
         return Err(refused(
             "the merge or replay in progress is not the one the stopped operation started",
             vec![format!(
@@ -910,6 +921,7 @@ pub(crate) fn continue_at_stop(
 #[allow(clippy::too_many_arguments)]
 fn settle_tip(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     workspace: &Path,
     rebase: crate::op_state::Rebasing,
@@ -936,9 +948,9 @@ fn settle_tip(
             ],
         ));
     }
-    let head = crate::vcs::head_commit(vcs, dir)?;
-    let committed = vcs
-        .open_store(dir)?
+    let head = views.head(vcs, dir)?;
+    let committed = views
+        .store_handle(vcs, dir)?
         .history()
         .text(head.id(), Manifest::FILE_NAME)
         .ok()
@@ -977,8 +989,12 @@ fn edited_text_merge(
 }
 
 /// Whether no merge, replay or copy is in progress in `dir`.
-fn nothing_in_flight(vcs: &dyn Vcs, dir: &Path) -> anyhow::Result<bool> {
-    Ok(crate::vcs::read_view(vcs, dir)?.stopped.is_none())
+fn nothing_in_flight(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+) -> anyhow::Result<bool> {
+    Ok(views.checkout(vcs, dir)?.stopped.is_none())
 }
 
 /// A check's stop that still stands where what it stopped was concluded
@@ -988,6 +1004,7 @@ fn nothing_in_flight(vcs: &dyn Vcs, dir: &Path) -> anyhow::Result<bool> {
 #[allow(clippy::too_many_arguments)]
 fn concluded_outside(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     workspace: &Path,
     text_merge: &str,
@@ -996,9 +1013,9 @@ fn concluded_outside(
     done: &str,
     resume: &str,
 ) -> anyhow::Result<()> {
-    let head = crate::vcs::head_commit(vcs, dir)?;
-    let committed = vcs
-        .open_store(dir)?
+    let head = views.head(vcs, dir)?;
+    let committed = views
+        .store_handle(vcs, dir)?
         .history()
         .text(head.id(), Manifest::FILE_NAME)
         .ok()
@@ -1051,10 +1068,11 @@ fn concluded_outside(
 /// the operation `record`.
 fn in_flight_is_the_operations(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     record: &crate::op_state::OwnerRecord,
 ) -> anyhow::Result<bool> {
-    let seen = crate::vcs::read_view(vcs, dir)?;
+    let seen = views.checkout(vcs, dir)?;
     Ok(seen.stopped.is_none() || crate::take_in::own_stop(&seen, &record.id).is_some())
 }
 
@@ -1108,14 +1126,20 @@ fn keyed_in(path: &[String]) -> Option<&[String]> {
 /// the ways on. A stop the check did not journal is a conflict the VCS left,
 /// journaled here with its working file. `resume` is the continue of the
 /// operation stopped there, spelled to run against its workspace.
-pub(crate) fn enter_stop(vcs: &dyn Vcs, dir: &Path, workspace: &Path, resume: &str) -> Vec<String> {
-    match entered(vcs, dir, workspace) {
+pub(crate) fn enter_stop(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+    workspace: &Path,
+    resume: &str,
+) -> Vec<String> {
+    match entered(vcs, views, dir, workspace) {
         Ok(Some(reading)) => reading_lines(
             vcs,
             dir,
             &reading,
             Some(resume),
-            carried_branch(workspace).as_deref(),
+            carried_branch(views, workspace).as_deref(),
         ),
         _ => Vec::new(),
     }
@@ -1123,29 +1147,35 @@ pub(crate) fn enter_stop(vcs: &dyn Vcs, dir: &Path, workspace: &Path, resume: &s
 
 /// The project branch a carry of the op at `workspace` is replaying, while
 /// one is: the last carry journaled whose replay has not ended.
-fn carried_branch(workspace: &Path) -> Option<String> {
+fn carried_branch(views: &crate::views::Views, workspace: &Path) -> Option<String> {
     let owner = crate::op_state::read_owner(workspace).ok()??;
-    crate::take_in::uncomposed_project_carries(&owner, workspace)
+    crate::take_in::uncomposed_project_carries(views, &owner, workspace)
         .pop()
         .map(|c| c.branch)
 }
 
-fn unmerged(vcs: &dyn Vcs, dir: &Path) -> anyhow::Result<bool> {
-    Ok(crate::vcs::read_view(vcs, dir)
+fn unmerged(vcs: &dyn Vcs, views: &crate::views::Views, dir: &Path) -> anyhow::Result<bool> {
+    Ok(views
+        .checkout(vcs, dir)
         .map(|view| view.unresolved_paths())?
         .iter()
         .any(|path| path == Manifest::FILE_NAME))
 }
 
-fn entered(vcs: &dyn Vcs, dir: &Path, workspace: &Path) -> anyhow::Result<Option<Reading>> {
+fn entered(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+    workspace: &Path,
+) -> anyhow::Result<Option<Reading>> {
     let mut stop = journaled_stop(workspace)?;
     if stop
         .as_ref()
         .is_some_and(|stop| stop.kind == ManifestStopKind::Checked)
     {
-        return reading(vcs, dir, stop.as_ref());
+        return reading(vcs, views, dir, stop.as_ref());
     }
-    if !unmerged(vcs, dir)? {
+    if !unmerged(vcs, views, dir)? {
         return Ok(None);
     }
     if stop.is_none() {
@@ -1164,7 +1194,7 @@ fn entered(vcs: &dyn Vcs, dir: &Path, workspace: &Path) -> anyhow::Result<Option
             stop = Some(conflicted);
         }
     }
-    reading(vcs, dir, stop.as_ref())
+    reading(vcs, views, dir, stop.as_ref())
 }
 
 fn journaled_stop(workspace: &Path) -> anyhow::Result<Option<ManifestStop>> {
@@ -1573,7 +1603,9 @@ mod tests {
             member("a", "y").as_bytes(),
         );
         let vcs = crate::git::git_vcs();
-        let what = unreadable(reading(vcs.as_ref(), tmp.path(), None).unwrap());
+        let what = unreadable(
+            reading(vcs.as_ref(), &crate::views::Views::new(), tmp.path(), None).unwrap(),
+        );
         assert!(
             what.contains("the stop at rwv.toml was not recorded"),
             "{what}"
@@ -1600,7 +1632,13 @@ mod tests {
                 Err(e) => StopSides::NotText(format!("{e:#}")),
             },
         };
-        let reading = reading(vcs.as_ref(), tmp.path(), Some(&stop)).unwrap();
+        let reading = reading(
+            vcs.as_ref(),
+            &crate::views::Views::new(),
+            tmp.path(),
+            Some(&stop),
+        )
+        .unwrap();
         let lines = reading_lines(
             vcs.as_ref(),
             tmp.path(),
@@ -1673,7 +1711,7 @@ mod tests {
             ),
         };
         let Some(Reading::Conflicted { conflicts, taking }) =
-            reading(vcs.as_ref(), repo, Some(&stop)).unwrap()
+            reading(vcs.as_ref(), &crate::views::Views::new(), repo, Some(&stop)).unwrap()
         else {
             panic!("not read as a conflict: {}", stop.working);
         };

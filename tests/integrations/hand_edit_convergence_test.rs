@@ -243,13 +243,17 @@ fn clones(clone: &Path, url: &str) -> bool {
     let wanted = repoweave::registry::resolve_to_clone_info(&source)
         .unwrap()
         .url;
-    repoweave::registry::recorded_remotes(repoweave::git::git_vcs().as_ref(), clone)
-        .unwrap()
-        .iter()
-        .any(|(_, recorded)| match recorded {
-            repoweave::registry::RecordedRemote::Url(url) => url.names_same_remote(&wanted),
-            repoweave::registry::RecordedRemote::RelativePath(_) => false,
-        })
+    repoweave::registry::recorded_remotes(
+        repoweave::git::git_vcs().as_ref(),
+        &repoweave::views::Views::new(),
+        clone,
+    )
+    .unwrap()
+    .iter()
+    .any(|(_, recorded)| match recorded {
+        repoweave::registry::RecordedRemote::Url(url) => url.names_same_remote(&wanted),
+        repoweave::registry::RecordedRemote::RelativePath(_) => false,
+    })
 }
 
 /// An add over an entry the manifest maps to another URL, whose clone is on

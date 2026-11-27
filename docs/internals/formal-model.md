@@ -43,11 +43,16 @@ how many reached states violate:
 | `STALE-MARKER` | an operation's own marker stands once its record is gone, so neither its `--continue` nor its abort can finish it, only `rwv doctor --fix` |
 | `DUPLICATE-BACKUP` | a set-aside rerun after a kill before its marker took a second backup of a state a backup of the same operation already holds: a rerun over the same state finds and reuses it, and one over a changed state takes a new one, which then holds what it takes out |
 | `RECORD-UNTRUTHFUL` | an integration's record says `complete` with a rewrite map that names a pick's image wrongly, or core relocked a repo whose record does not account for its tip (stopped, interrupted, or `complete: false` without `--take-as-finished`) |
+| `VIEW-DRIFT` | (threaded) with nothing moved by anyone else since the verb's last wait, the store or checkout view the verb holds differs from what stands: a write's effect or view-after went unapplied |
+| `SPURIOUS-REFUSAL` | (threaded) a write refused with nothing moved by anyone else since the verb's last wait: the verb planned from a view read before the wait, or from one its own writes left stale |
 | `RECOVERY-FAILS` | from a state no rwv call holds, following the advice (finish, walk away, abandon after `Moved`, remove the VCS's own mark, recreate or free the branch, resolve conflicts) does not reach a checkout with no marker, record or mark: it loses a version, cycles, or finds no advised step |
 
 `PARITY-GUARD-WINDOW` is counted and does not fail a run: a seat's VCS write
 acting on a state that changed after its last compare, which two git
-commands racing in one checkout also do.
+commands racing in one checkout also do. `PARITY-OWN-WRITE` is counted the
+same way: the operator's edit of a file core wrote in a checkout, made before
+core commits it, is committed with it, as `git commit <path>` after another
+process wrote the path also does.
 
 A violation prints the shortest trace from an initial state, and for
 `RECOVERY-FAILS` the advised recovery that failed.
@@ -167,6 +172,14 @@ A violation prints the shortest trace from an initial state, and for
 - `seats.rs`: two seats landing into one checkout beside the operator's own
   git commands, each under the checkout's hold with a re-read and compare
   before the VCS write.
+- `threaded.rs`: one verb's run of writes in one store (advance a checkout's
+  branch, move a branch no checkout holds, write a file in the checkout and
+  commit it, advance again), planned from one store view and one checkout
+  view read after its last wait, each write compared inside the call and its
+  effect and view-after applied to what the verb holds; the file write takes
+  the checkout's view until the commit hands one back. The operator commits,
+  edits, detaches and moves the other branch during the wait and between
+  steps. `--no-compare`, `--no-apply` and `--no-reread` are its mutants.
 - `explore.rs`: the explorer. States are kept as 64-bit fingerprints: two
   states that hash alike merge, so a run can miss a state but never reports
   one that does not exist (at 10^8 states the chance of any merge is about
@@ -204,6 +217,7 @@ The reductions in use:
 | Explorer | `budget` | `canonical` |
 |---|---|---|
 | `seats` | operator moves left | the two seats swapped into fingerprint order, the hold's index with them: the seats run one program |
+| `threaded` | operator moves left | none |
 | `integrate` | kills, hand commands, moves | typed-version tokens renamed by first appearance; `kept` trimmed to tokens still owed (it is read only to decide whether an owed token is lost) |
 | `carry`, `bracket`, `restore` | kills, edits, moves, resets, carries, walk-aways as the explorer has them | the same token renaming and trimming over every content the state holds |
 | `checkouts` | kills, edits, commits | typed-version tokens renamed by first appearance in the directory's files, the compare's, the keep-first's and the marker's; a token no file holds is named by which of the commits only HEAD reaches, the backups of files, the backups of those commits and what is owed hold it. Backups of files and of commits are two sets, so renaming the one renames the other alike |

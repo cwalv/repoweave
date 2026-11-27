@@ -1356,6 +1356,7 @@ mod tests {
             DestroyProof::redundant_backup(
                 &GitVcs,
                 p,
+                &GitVcs::store_view(p).unwrap(),
                 w.clone(),
                 crate::vcs::RemoteTracking::Counted
             )

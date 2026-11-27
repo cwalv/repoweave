@@ -124,6 +124,7 @@ pub fn init(
         .map(|p| provider_remote_url(p, name.as_str()))
         .transpose()?;
     let vcs = project_vcs();
+    let views = &crate::views::Views::new();
     judge_commit_identity(vcs.as_ref(), origin_dir)?;
 
     // Bootstrap here rather than at dispatch — the origin dir may be empty
@@ -168,10 +169,14 @@ pub fn init(
 
     let declaration_file = match vcs.project(&project_dir)?.merge_driver() {
         Some(driver) => driver
-            .declare(&vcs.open(&project_dir)?, crate::vcs::DeclareIn::WorkingCopy)?
+            .declare(
+                &views.handle(vcs.as_ref(), &project_dir)?,
+                crate::vcs::DeclareIn::WorkingCopy,
+            )?
             .map(|declared| declared.file),
         None => None,
     };
+    views.moved_unseen(&project_dir);
     crate::lock_driver::install(vcs.as_ref(), &project_dir).with_context(|| {
         format!(
             "failed to define the lock merge driver in {}",
@@ -192,8 +197,8 @@ pub fn init(
             })?;
     }
 
-    record_trunk(vcs.as_ref(), name, &project_dir)?;
-    crate::alignment::record(ctx.primary_path(), name)?;
+    record_trunk(vcs.as_ref(), views, name, &project_dir)?;
+    crate::alignment::record(views, ctx.primary_path(), name)?;
 
     eprintln!(
         "Initialized project '{}' at {}",
@@ -210,14 +215,16 @@ pub fn init(
             .collect();
     written.insert(PathBuf::from(Manifest::FILE_NAME));
     written.extend(declaration_file);
+    views.moved_unseen(&project_dir);
     commit_written(
         vcs.as_ref(),
+        views,
         &project_dir,
         &written,
         &format!("init {name}"),
     )?;
     let select = if activate {
-        crate::activate::activate(name, &ctx)?;
+        crate::activate::activate(views, name, &ctx)?;
         String::new()
     } else {
         format!("rwv activate {name}\n  ")
@@ -263,6 +270,7 @@ pub(crate) fn judge_commit_identity(vcs: &dyn crate::vcs::Vcs, dir: &Path) -> an
 /// commit those and nothing else.
 pub(crate) fn make_cloned_repo_a_project(
     vcs: &dyn crate::vcs::Vcs,
+    views: &crate::views::Views,
     history: crate::manifest::History,
     root: &Path,
     name: &crate::manifest::ProjectName,
@@ -272,9 +280,10 @@ pub(crate) fn make_cloned_repo_a_project(
     write_skeleton(project_dir, history)?;
     let mut written = BTreeSet::from([PathBuf::from(Manifest::FILE_NAME)]);
     if let Some(driver) = vcs.project(project_dir)?.merge_driver() {
-        if let Some(declared) =
-            driver.declare(&vcs.open(project_dir)?, crate::vcs::DeclareIn::WorkingCopy)?
-        {
+        if let Some(declared) = driver.declare(
+            &views.handle(vcs, project_dir)?,
+            crate::vcs::DeclareIn::WorkingCopy,
+        )? {
             written.insert(declared.file);
         }
     }
@@ -285,8 +294,10 @@ pub(crate) fn make_cloned_repo_a_project(
             .into_iter()
             .map(PathBuf::from),
     );
+    views.moved_unseen(project_dir);
     commit_written(
         vcs,
+        views,
         project_dir,
         &written,
         &format!("clone --init-manifest {source}"),
@@ -297,11 +308,13 @@ pub(crate) fn make_cloned_repo_a_project(
 /// each still differs from the committed tree.
 fn commit_written(
     vcs: &dyn crate::vcs::Vcs,
+    views: &crate::views::Views,
     project_dir: &Path,
     written: &BTreeSet<PathBuf>,
     message: &str,
 ) -> anyhow::Result<()> {
-    let dirty: BTreeSet<PathBuf> = crate::vcs::read_view(vcs, project_dir)
+    let dirty: BTreeSet<PathBuf> = views
+        .checkout(vcs, project_dir)
         .map(|view| view.reported_paths())
         .context("failed to read project repo status")?
         .into_iter()
@@ -319,8 +332,10 @@ fn commit_written(
         .stage_paths(project_dir, &refs)
         .map_err(anyhow::Error::from)
         .and_then(|()| {
+            views.moved_unseen(project_dir);
             crate::repin::commit(
                 vcs,
+                views,
                 project_dir,
                 &refs,
                 message,
@@ -328,6 +343,7 @@ fn commit_written(
                 &crate::repin::Naming::Unnamed,
             )
         });
+    views.moved_unseen(project_dir);
     match committed {
         Ok(true) => {
             eprintln!("Committed {}", paths.join(", "));
@@ -348,10 +364,11 @@ fn commit_written(
 /// already says how it is used.
 fn record_trunk(
     vcs: &dyn crate::vcs::Vcs,
+    views: &crate::views::Views,
     name: &crate::manifest::ProjectName,
     project_dir: &Path,
 ) -> anyhow::Result<()> {
-    crate::branch::record_trunk(vcs, name, project_dir).with_context(|| {
+    crate::branch::record_trunk(vcs, views, name, project_dir).with_context(|| {
         format!(
             "could not record the branch {} is on; once the cause is fixed, run \
              `rwv branch set-mode <branch> declared` in it",

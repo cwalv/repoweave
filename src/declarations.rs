@@ -45,15 +45,15 @@ impl LiveDeclarations {
     /// Read every project of the weave at `primary`. A tip with no
     /// `rwv.toml`, or a pre-schema one, declares nothing; a tip or a file
     /// that cannot be read is an error, never "declares nothing".
-    pub fn scan(primary: &Path) -> anyhow::Result<Self> {
+    pub fn scan(views: &crate::views::Views, primary: &Path) -> anyhow::Result<Self> {
         let mut live = Self::default();
         let vcs = project_vcs();
         for project in crate::workspace::discover_projects(primary) {
             let dir = crate::workspace::project_dir(primary, &project);
-            if !vcs.open(&dir).is_ok() {
+            if !views.handle(&*vcs, &dir).is_ok() {
                 continue;
             }
-            let store = vcs.open_store(&dir)?;
+            let store = views.store_handle(&*vcs, &dir)?;
             for tip in store.view()?.branch_tips() {
                 let Some(text) = store.history().text(tip.tip.id(), Manifest::FILE_NAME)? else {
                     continue;

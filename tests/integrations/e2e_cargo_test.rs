@@ -262,8 +262,14 @@ fn cargo_release_version_pin_workflow() {
 
     // dirty=true because the server repo still has untracked build artifacts
     // from `cargo check` (or simply because we don't need a pristine check here).
-    let lock = repoweave::lock::generate_lock(&manifest, root, None, /*dirty=*/ true)
-        .expect("generate_lock should succeed");
+    let lock = repoweave::lock::generate_lock(
+        &repoweave::views::Views::new(),
+        &manifest,
+        root,
+        None,
+        /*dirty=*/ true,
+    )
+    .expect("generate_lock should succeed");
 
     let protocol_key =
         repoweave::manifest::RepoPath::new("github/chatly/protocol").expect("known-safe literal");

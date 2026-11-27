@@ -5,7 +5,6 @@
 //! lock say. The engine reads the refs and the workspace's own pointer state
 //! and nothing else; uncommitted edits only stop it from moving a checkout.
 
-use crate::vcs::ReadStore;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -43,16 +42,18 @@ impl Departure {
     /// first, and a branch keeps its own commits.
     pub fn of_move(
         vcs: &dyn Vcs,
+        views: &crate::views::Views,
         dir: &Path,
         destination: &ResolvedRevisionId,
     ) -> anyhow::Result<Self> {
-        let head = crate::vcs::head_commit(vcs, dir)?;
-        if !vcs
-            .open_store(dir)?
+        let head = views.head(vcs, dir)?;
+        if !views
+            .store_handle(vcs, dir)?
             .history()
             .is_ancestor(head.id(), destination.id())?
         {
             vcs.backup_unpreserved_head(dir)?;
+            views.moved_unseen(dir);
         }
         Ok(Self(()))
     }
@@ -134,6 +135,7 @@ pub struct Renaming {
 /// begun and not finished.
 pub fn is_renaming(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     project_dir: &Path,
     from: &str,
     to: &str,
@@ -142,7 +144,7 @@ pub fn is_renaming(
         from: from.to_owned(),
         to: to.to_owned(),
     };
-    Ok(read_state(vcs, project_dir)?.state.renaming == Some(wanted))
+    Ok(read_state(vcs, views, project_dir)?.state.renaming == Some(wanted))
 }
 
 /// Note in the workspace at `project_dir` that a rename of `from` to `to` has
@@ -150,10 +152,11 @@ pub fn is_renaming(
 /// as it is.
 pub fn mark_renaming(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     project_dir: &Path,
     renaming: Option<(&str, &str)>,
 ) -> anyhow::Result<()> {
-    let StateReading { mut state, corrupt } = read_state(vcs, project_dir)?;
+    let StateReading { mut state, corrupt } = read_state(vcs, views, project_dir)?;
     if corrupt.is_some() {
         return Ok(());
     }
@@ -161,7 +164,7 @@ pub fn mark_renaming(
         from: from.to_owned(),
         to: to.to_owned(),
     });
-    store_state(vcs, project_dir, &state)?;
+    store_state(vcs, views, project_dir, &state)?;
     Ok(())
 }
 
@@ -178,12 +181,17 @@ pub struct Stored {
 
 /// Forget what the workspace at `project_dir` stored for `branch`, as for a
 /// branch created under the name. Whether the state file changed is returned.
-pub fn forget_branch(vcs: &dyn Vcs, project_dir: &Path, branch: &str) -> anyhow::Result<bool> {
-    let StateReading { mut state, corrupt } = read_state(vcs, project_dir)?;
+pub fn forget_branch(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    project_dir: &Path,
+    branch: &str,
+) -> anyhow::Result<bool> {
+    let StateReading { mut state, corrupt } = read_state(vcs, views, project_dir)?;
     if corrupt.is_some() || state.stored.remove(branch).is_none() {
         return Ok(false);
     }
-    store_state(vcs, project_dir, &state)
+    store_state(vcs, views, project_dir, &state)
 }
 
 pub struct StateReading {
@@ -193,9 +201,10 @@ pub struct StateReading {
 
 fn state_path(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     project_dir: &Path,
 ) -> anyhow::Result<Option<crate::state_file::StatePath>> {
-    let checkout = match vcs.open(project_dir) {
+    let checkout = match views.handle(vcs, project_dir) {
         Ok(checkout) => checkout,
         Err(crate::vcs::VcsError::Open {
             failure: crate::vcs::OpenFailure::NotACheckout,
@@ -210,12 +219,16 @@ fn state_path(
 
 /// The workspace state of the project repo at `project_dir`. A file that
 /// cannot be read or does not parse reads as absent, and the reading says so.
-pub fn read_state(vcs: &dyn Vcs, project_dir: &Path) -> anyhow::Result<StateReading> {
+pub fn read_state(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    project_dir: &Path,
+) -> anyhow::Result<StateReading> {
     let absent = |corrupt| StateReading {
         state: WorkspaceState::default(),
         corrupt,
     };
-    let Some(path) = state_path(vcs, project_dir)? else {
+    let Some(path) = state_path(vcs, views, project_dir)? else {
         return Ok(absent(None));
     };
     let bytes = match path.read() {
@@ -236,10 +249,11 @@ pub fn read_state(vcs: &dyn Vcs, project_dir: &Path) -> anyhow::Result<StateRead
 /// differ from what is there. Whether it wrote is returned.
 pub fn store_state(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     project_dir: &Path,
     next: &WorkspaceState,
 ) -> anyhow::Result<bool> {
-    let Some(path) = state_path(vcs, project_dir)? else {
+    let Some(path) = state_path(vcs, views, project_dir)? else {
         return Ok(false);
     };
     let bytes = serde_json::to_vec_pretty(next).context("failed to render the workspace state")?;
@@ -256,11 +270,12 @@ pub fn store_state(
 /// it is, and why it reads so is returned.
 pub fn rename_branch(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     project_dir: &Path,
     from: &str,
     to: &str,
 ) -> anyhow::Result<Option<String>> {
-    let StateReading { mut state, corrupt } = read_state(vcs, project_dir)?;
+    let StateReading { mut state, corrupt } = read_state(vcs, views, project_dir)?;
     if corrupt.is_some() {
         return Ok(corrupt);
     }
@@ -278,7 +293,7 @@ pub fn rename_branch(
             record.target = Some(to.to_owned());
         }
     }
-    store_state(vcs, project_dir, &state)?;
+    store_state(vcs, views, project_dir, &state)?;
     Ok(None)
 }
 
@@ -288,26 +303,29 @@ pub fn rename_branch(
 /// next aligning verb to write whole.
 pub(crate) fn store_record(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     project_dir: &Path,
     branch: &BranchName,
     record: &Record,
 ) -> anyhow::Result<()> {
-    let StateReading { mut state, corrupt } = read_state(vcs, project_dir)?;
+    let StateReading { mut state, corrupt } = read_state(vcs, views, project_dir)?;
     if corrupt.is_some() {
         return Ok(());
     }
     state
         .records
         .insert(branch.to_string(), SeenRecord::from(record));
-    store_state(vcs, project_dir, &state)?;
+    store_state(vcs, views, project_dir, &state)?;
     Ok(())
 }
 
 /// The `record changed` line for `branch`, read as recorded by `record`,
 /// against the record `state` stored for it: `None` when they agree or
 /// nothing is stored. The choices accept the new record or restore the old.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn record_change_line(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     project: &ProjectName,
     project_dir: &Path,
     state: &WorkspaceState,
@@ -322,7 +340,7 @@ pub(crate) fn record_change_line(
     if *was == now {
         return Ok(None);
     }
-    let store = Store::open(vcs, project_dir)?;
+    let store = Store::open(vcs, views, project_dir)?;
     let view = store.view()?;
     let arrival = if store.published_names(&view)?.contains(branch.as_str()) {
         "arrived by fetch"
@@ -358,18 +376,28 @@ pub(crate) fn record_change_line(
 /// the record is stored, silently, so losing workspace state loses no record.
 pub(crate) fn unseen_record_change(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     project: &ProjectName,
     project_dir: &Path,
     branch: &BranchName,
     record: &Record,
     verb: &'static str,
 ) -> anyhow::Result<Option<Judged>> {
-    let StateReading { state, corrupt } = read_state(vcs, project_dir)?;
+    let StateReading { state, corrupt } = read_state(vcs, views, project_dir)?;
     if corrupt.is_none() && !state.records.contains_key(branch.as_str()) {
-        store_record(vcs, project_dir, branch, record)?;
+        store_record(vcs, views, project_dir, branch, record)?;
         return Ok(None);
     }
-    record_change_line(vcs, project, project_dir, &state, branch, record, verb)
+    record_change_line(
+        vcs,
+        views,
+        project,
+        project_dir,
+        &state,
+        branch,
+        record,
+        verb,
+    )
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -391,18 +419,27 @@ pub enum ProjectStanding {
 /// Record the workspace at `root` as aligned for the branch its project repo
 /// has checked out, as `rwv update` does once it has aligned every member.
 /// Whether the state file changed is returned.
-pub fn record(root: &Path, project: &ProjectName) -> anyhow::Result<bool> {
+pub fn record(
+    views: &crate::views::Views,
+    root: &Path,
+    project: &ProjectName,
+) -> anyhow::Result<bool> {
     let vcs = project_vcs();
     let project_dir = crate::workspace::project_dir(root, project);
-    if !vcs.open(&project_dir).is_ok() {
+    if !views.handle(&*vcs, &project_dir).is_ok() {
         return Ok(false);
     }
-    let aligner = Aligner::open(root, project, Accounting::default())?;
+    let aligner = Aligner::open(views, root, project, Accounting::default())?;
     if aligner.standing == ProjectStanding::Detached {
         return Ok(false);
     }
     let manifest = Manifest::from_path(&project_dir.join(Manifest::FILE_NAME))?;
-    store_state(vcs.as_ref(), &project_dir, &aligner.next_state(&manifest))
+    store_state(
+        vcs.as_ref(),
+        views,
+        &project_dir,
+        &aligner.next_state(&manifest),
+    )
 }
 
 /// Branches nothing the operator made by hand explains: the declared branches
@@ -421,19 +458,19 @@ impl Accounting {
     /// Read every project of the weave at `primary`: what its live weave
     /// branches declare, and which branches have a record. A project whose
     /// branches or records cannot be read is an error.
-    pub fn scan(primary: &Path) -> anyhow::Result<Self> {
+    pub fn scan(views: &crate::views::Views, primary: &Path) -> anyhow::Result<Self> {
         let mut recorded = BTreeSet::new();
         let vcs = project_vcs();
         for project in crate::workspace::discover_projects(primary) {
             let dir = crate::workspace::project_dir(primary, &project);
-            if !vcs.open(&dir).is_ok() {
+            if !views.handle(&*vcs, &dir).is_ok() {
                 continue;
             }
-            let view = Store::open(vcs.as_ref(), &dir)?.view()?;
+            let view = Store::open(vcs.as_ref(), views, &dir)?.view()?;
             recorded.extend(view.names().map(ToOwned::to_owned));
         }
         Ok(Self {
-            declarations: crate::declarations::LiveDeclarations::scan(primary)?,
+            declarations: crate::declarations::LiveDeclarations::scan(views, primary)?,
             recorded,
         })
     }
@@ -490,6 +527,7 @@ pub enum Pin {
 
 pub fn pin_of(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     lock: Option<&LockFile>,
     path: &RepoPath,
@@ -498,7 +536,7 @@ pub fn pin_of(
         return Ok(Pin::None);
     };
     let spelled = crate::vcs::Spelled::in_lock(entry.version.as_str());
-    Ok(match vcs.open(dir)?.resolve_spelled(&spelled)? {
+    Ok(match views.handle(vcs, dir)?.resolve_spelled(&spelled)? {
         Some(at) => Pin::At(at),
         None => Pin::Unreachable,
     })
@@ -527,12 +565,15 @@ pub enum Found {
 
 pub(crate) fn find_e(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     entry: &RepoEntry,
     branch: &RawRefName,
 ) -> anyhow::Result<Found> {
-    let local = vcs.store_view(dir).map(|view| view.resolved_tip(branch))?;
-    let copies = vcs.store_view(dir).map(|view| view.copies_of(branch))?;
+    let local = views
+        .store(vcs, dir)
+        .map(|view| view.resolved_tip(branch))?;
+    let copies = views.store(vcs, dir).map(|view| view.copies_of(branch))?;
     let chosen = || -> anyhow::Result<Option<crate::vcs::RemoteTip>> {
         match copies.as_slice() {
             [] => Ok(None),
@@ -542,8 +583,8 @@ pub(crate) fn find_e(
                 let Some(url_remote) = url_remote else {
                     return Ok(None);
                 };
-                let home = vcs
-                    .store_view(dir)
+                let home = views
+                    .store(vcs, dir)
                     .map(|view| view.home_remote(&url_remote))?;
                 Ok(several.iter().find(|copy| copy.remote == home).cloned())
             }
@@ -554,8 +595,8 @@ pub(crate) fn find_e(
         branch: branch.clone(),
     };
     match local {
-        Some(tip) => match vcs
-            .store_view(dir)
+        Some(tip) => match views
+            .store(vcs, dir)
             .map(|view| view.takes_in_from(branch).cloned())?
         {
             Some(upstream) if upstream.branch == *branch => Ok(Found::Local { tip }),
@@ -660,8 +701,12 @@ pub struct Member<'a> {
 }
 
 /// The member's branch, and its files, forward to `pin`.
-fn advance(m: &Member<'_>, pin: &ResolvedRevisionId) -> anyhow::Result<()> {
-    crate::vcs::bring_now(
+fn advance(
+    views: &crate::views::Views,
+    m: &Member<'_>,
+    pin: &ResolvedRevisionId,
+) -> anyhow::Result<()> {
+    views.bring_to(
         m.vcs,
         m.dir,
         crate::vcs::BringTo::Advance {
@@ -674,20 +719,25 @@ fn advance(m: &Member<'_>, pin: &ResolvedRevisionId) -> anyhow::Result<()> {
 
 fn reaches(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     pin: &ResolvedRevisionId,
     tip: &ResolvedRevisionId,
 ) -> anyhow::Result<bool> {
-    Ok(vcs
-        .open_store(dir)?
+    Ok(views
+        .store_handle(vcs, dir)?
         .history()
         .is_ancestor(pin.id(), tip.id())?)
 }
 
-fn checked_out_elsewhere(m: &Member<'_>, branch: &RawRefName) -> anyhow::Result<Vec<PathBuf>> {
+fn checked_out_elsewhere(
+    views: &crate::views::Views,
+    m: &Member<'_>,
+    branch: &RawRefName,
+) -> anyhow::Result<Vec<PathBuf>> {
     let own = crate::path_spelling::CanonicalPath::of(m.dir);
-    Ok(m.vcs
-        .store_view(m.dir)
+    Ok(views
+        .store(m.vcs, m.dir)
         .map(|view| view.holders(branch))?
         .into_iter()
         .filter(|p| crate::path_spelling::CanonicalPath::of(p) != own)
@@ -698,6 +748,7 @@ fn checked_out_elsewhere(m: &Member<'_>, branch: &RawRefName) -> anyhow::Result<
 /// the commit it stands on and the branch it left, where the VCS knows it.
 pub fn detached_project(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     project_dir: &Path,
     project: &ProjectName,
 ) -> crate::diagnosis::Judging {
@@ -705,12 +756,13 @@ pub fn detached_project(
         .of(crate::workspace::project_rel_path(project))
         .project_repo()
         .checkout(project_dir);
-    if let Ok(head) = crate::vcs::head_commit(vcs, project_dir) {
+    if let Ok(head) = views.head(vcs, project_dir) {
         judging = judging.bind("<sha>", head.id().short());
     }
     let still_there = |left: &crate::vcs::RawRefName| {
         matches!(
-            vcs.store_view(project_dir)
+            views
+                .store(vcs, project_dir)
                 .map(|view| view.resolved_tip(left)),
             Ok(Some(_))
         )
@@ -729,13 +781,15 @@ pub fn detached_project(
 /// the one that returns the project repo to a branch. One a merge of its
 /// edits left set back is judged as that.
 pub fn project_detached(
+    views: &crate::views::Views,
     project_dir: &Path,
     project: &ProjectName,
 ) -> anyhow::Result<crate::diagnosis::Judging> {
     let vcs = project_vcs();
-    if let Ok(Some(back)) = crate::vcs::set_back_in(&*vcs, project_dir) {
+    if let Ok(Some(back)) = crate::vcs::set_back_in(&*vcs, views, project_dir) {
         return Ok(crate::diagnosis::set_back(
             vcs.as_ref(),
+            views,
             crate::workspace::project_rel_path(project),
             project_dir,
             &back,
@@ -745,14 +799,14 @@ pub fn project_detached(
         .project_repo()
         .checkout(project_dir));
     }
-    let head = crate::vcs::head_commit(&*vcs, project_dir)?;
-    let held = crate::vcs::stray_commits(&vcs.open_store(project_dir)?, head.id(), None, None)?;
+    let head = views.head(&*vcs, project_dir)?;
+    let held = views.stray_commits(&*vcs, project_dir, head.id(), None, None)?;
     let choice = if held.is_empty() {
         crate::diagnosis::ChoiceId::C30
     } else {
         crate::diagnosis::ChoiceId::C14
     };
-    Ok(detached_project(vcs.as_ref(), project_dir, project)
+    Ok(detached_project(vcs.as_ref(), views, project_dir, project)
         .listing(held.iter().map(|c| {
             format!(
                 "{} {}",
@@ -784,6 +838,7 @@ impl Aligner {
     /// belongs to. The project repo's branch must be recorded, or the
     /// workspace detached.
     pub fn open(
+        views: &crate::views::Views,
         root: &Path,
         project: &ProjectName,
         accounting: Accounting,
@@ -791,9 +846,9 @@ impl Aligner {
         let root = root.to_path_buf();
         let project_dir = crate::workspace::project_dir(&root, project);
         let vcs = project_vcs();
-        let reading = read_state(vcs.as_ref(), &project_dir)?;
-        let head = if vcs.open(&project_dir).is_ok() {
-            Some(crate::vcs::head_attachment(&*vcs, &project_dir)?)
+        let reading = read_state(vcs.as_ref(), views, &project_dir)?;
+        let head = if views.handle(&*vcs, &project_dir).is_ok() {
+            Some(views.attachment(&*vcs, &project_dir)?)
         } else {
             None
         };
@@ -812,7 +867,7 @@ impl Aligner {
                         "`{branch}` is not a usable weave branch name: {e:?}"
                     )
                 })?;
-                let store = Store::open(vcs.as_ref(), &project_dir)?;
+                let store = Store::open(vcs.as_ref(), views, &project_dir)?;
                 let lookup = store.view()?.lookup(&name);
                 let mode = match &lookup {
                     Lookup::Value(Record::Feature { .. }) => Mode::Feature {
@@ -835,8 +890,8 @@ impl Aligner {
             (_, Some(Aligned::Branch(aligned))) => {
                 if checked_out.as_deref() == Some(aligned.as_str()) {
                     ProjectStanding::Aligned
-                } else if vcs
-                    .store_view(&project_dir)
+                } else if views
+                    .store(&*vcs, &project_dir)
                     .map(|view| view.resolved_tip(&RawRefName::new(aligned.clone())))?
                     .is_some()
                 {
@@ -868,13 +923,14 @@ impl Aligner {
     /// (`None`: detached), judged before the project repo moves. Members that
     /// hold edits move as the VCS carries them.
     pub fn prospective(
+        views: &crate::views::Views,
         root: &Path,
         project: &ProjectName,
         accounting: Accounting,
         branch: Option<(&BranchName, &Record)>,
     ) -> anyhow::Result<Self> {
         let project_dir = crate::workspace::project_dir(root, project);
-        let reading = read_state(project_vcs().as_ref(), &project_dir)?;
+        let reading = read_state(project_vcs().as_ref(), views, &project_dir)?;
         let (mode, checked_out) = match branch {
             Some((name, Record::Feature { .. })) => (
                 Mode::Feature {
@@ -921,8 +977,11 @@ impl Aligner {
     }
 
     /// [`project_detached`] for this workspace's project repo.
-    pub fn project_detached(&self) -> anyhow::Result<crate::diagnosis::Judging> {
-        project_detached(&self.project_dir, &self.project)
+    pub fn project_detached(
+        &self,
+        views: &crate::views::Views,
+    ) -> anyhow::Result<crate::diagnosis::Judging> {
+        project_detached(views, &self.project_dir, &self.project)
     }
 
     /// The aligned branch as a choice spells it: its name, or `detached`.
@@ -953,10 +1012,15 @@ impl Aligner {
     }
 
     /// Usability: the member's expected state against its pin.
-    pub fn plan(&self, m: &Member<'_>, lock: Option<&LockFile>) -> anyhow::Result<Plan> {
-        let pin = pin_of(m.vcs, m.dir, lock, m.path)?;
+    pub fn plan(
+        &self,
+        views: &crate::views::Views,
+        m: &Member<'_>,
+        lock: Option<&LockFile>,
+    ) -> anyhow::Result<Plan> {
+        let pin = pin_of(m.vcs, views, m.dir, lock, m.path)?;
         let (branch, declared) = self.wanted(m.entry.role, m.entry);
-        let found = find_e(m.vcs, m.dir, m.entry, &branch)?;
+        let found = find_e(m.vcs, views, m.dir, m.entry, &branch)?;
         let unfound =
             (declared && matches!(found, Found::Nowhere)).then(|| branch.as_str().to_owned());
         let unaligned = !declared
@@ -970,7 +1034,7 @@ impl Aligner {
             },
             (Pin::None, _) => match &found {
                 Found::Foreign { .. } | Found::Nowhere => Target::AsFound,
-                _ if !checked_out_elsewhere(m, &branch)?.is_empty() => Target::AsFound,
+                _ if !checked_out_elsewhere(views, m, &branch)?.is_empty() => Target::AsFound,
                 _ => Target::Branch {
                     name: branch,
                     found,
@@ -979,7 +1043,7 @@ impl Aligner {
             },
             (Pin::Unreachable, _) => Target::AsFound,
             (Pin::At(_), false) if unfound.is_some() => Target::AsFound,
-            (Pin::At(at), false) => self.usable(m, &branch, declared, found, at.clone())?,
+            (Pin::At(at), false) => self.usable(views, m, &branch, declared, found, at.clone())?,
         };
         Ok(Plan {
             target,
@@ -991,13 +1055,14 @@ impl Aligner {
 
     fn usable(
         &self,
+        views: &crate::views::Views,
         m: &Member<'_>,
         branch: &RawRefName,
         declared: bool,
         found: Found,
         pin: ResolvedRevisionId,
     ) -> anyhow::Result<Target> {
-        let elsewhere = checked_out_elsewhere(m, branch)?;
+        let elsewhere = checked_out_elsewhere(views, m, branch)?;
         if !elsewhere.is_empty() {
             return Ok(Target::Detached {
                 at: pin,
@@ -1014,9 +1079,8 @@ impl Aligner {
         };
         if declared {
             let upstream_tip = match &found {
-                Found::Local { .. } | Found::LocalGivenUpstream { .. } => m
-                    .vcs
-                    .store_view(m.dir)
+                Found::Local { .. } | Found::LocalGivenUpstream { .. } => views
+                    .store(m.vcs, m.dir)
                     .map(|view| view.copies_of(branch))?
                     .into_iter()
                     .map(|copy| copy.tip)
@@ -1026,7 +1090,7 @@ impl Aligner {
             };
             let mut on_declared = false;
             for tip in tip.iter().chain(upstream_tip.iter()) {
-                if reaches(m.vcs, m.dir, &pin, tip)? {
+                if reaches(m.vcs, views, m.dir, &pin, tip)? {
                     on_declared = true;
                     break;
                 }
@@ -1042,7 +1106,7 @@ impl Aligner {
         }
         let fast_forward_to = match &found {
             Found::Local { tip } | Found::LocalGivenUpstream { tip, .. }
-                if *tip != pin && reaches(m.vcs, m.dir, tip, &pin)? =>
+                if *tip != pin && reaches(m.vcs, views, m.dir, tip, &pin)? =>
             {
                 Some(pin)
             }
@@ -1056,8 +1120,13 @@ impl Aligner {
     }
 
     /// Whether the member sits where the plan says, by attachment.
-    pub fn is_aligned(&self, m: &Member<'_>, plan: &Plan) -> anyhow::Result<bool> {
-        let head = crate::vcs::head_attachment(m.vcs, m.dir)?;
+    pub fn is_aligned(
+        &self,
+        views: &crate::views::Views,
+        m: &Member<'_>,
+        plan: &Plan,
+    ) -> anyhow::Result<bool> {
+        let head = views.attachment(m.vcs, m.dir)?;
         Ok(match (&plan.target, &head) {
             (Target::AsFound, _) => true,
             (Target::Detached { at, .. }, HeadAttachment::Detached(now)) => now.at() == at,
@@ -1071,8 +1140,13 @@ impl Aligner {
     }
 
     /// What a member that is not aligned is standing on.
-    pub fn standing_of(&self, m: &Member<'_>, plan: &Plan) -> anyhow::Result<Off> {
-        let head = crate::vcs::head_attachment(m.vcs, m.dir)?;
+    pub fn standing_of(
+        &self,
+        views: &crate::views::Views,
+        m: &Member<'_>,
+        plan: &Plan,
+    ) -> anyhow::Result<Off> {
+        let head = views.attachment(m.vcs, m.dir)?;
         let onto = match &plan.target {
             Target::Branch {
                 found:
@@ -1086,10 +1160,11 @@ impl Aligner {
         };
         Ok(match head {
             HeadAttachment::Attached(a) => {
-                let tip = crate::vcs::head_commit(m.vcs, m.dir)?;
+                let tip = views.head(m.vcs, m.dir)?;
                 let leaving = RawRefName::new(a.to_string());
-                let mut stray = crate::vcs::stray_commits(
-                    &m.vcs.open_store(m.dir)?,
+                let mut stray = views.stray_commits(
+                    m.vcs,
+                    m.dir,
                     tip.id(),
                     Some(&leaving),
                     onto.as_ref().map(ResolvedRevisionId::id),
@@ -1097,14 +1172,13 @@ impl Aligner {
                 let wanted = self.wanted(m.entry.role, m.entry).0;
                 if let (false, Some(wanted_tip)) = (
                     stray.is_empty(),
-                    m.vcs
-                        .store_view(m.dir)
+                    views
+                        .store(m.vcs, m.dir)
                         .map(|view| view.resolved_tip(&wanted))?,
                 ) {
                     let ids: Vec<_> = stray.iter().map(|c| c.id.clone()).collect();
-                    let copied: BTreeSet<_> = m
-                        .vcs
-                        .open_store(m.dir)?
+                    let copied: BTreeSet<_> = views
+                        .store_handle(m.vcs, m.dir)?
                         .history()
                         .commits(&crate::vcs::Range {
                             to: vec![wanted_tip.id().clone()],
@@ -1126,8 +1200,7 @@ impl Aligner {
                 stray: Vec::new(),
             },
             HeadAttachment::Detached(d) => {
-                let unpushed =
-                    crate::vcs::stray_commits(&m.vcs.open_store(m.dir)?, d.at().id(), None, None)?;
+                let unpushed = views.stray_commits(m.vcs, m.dir, d.at().id(), None, None)?;
                 if unpushed.is_empty() {
                     Off::DetachedElsewhere
                 } else {
@@ -1205,11 +1278,12 @@ impl Aligner {
     /// Put the member in its expected state when it may move there.
     pub fn apply(
         &self,
+        views: &crate::views::Views,
         m: &Member<'_>,
         plan: &Plan,
         repo: &dyn std::fmt::Display,
     ) -> anyhow::Result<Applied> {
-        crate::vcs::finish_own_in(m.vcs, m.dir, crate::vcs::Operation::Switch)?;
+        views.finish_own_in(m.vcs, m.dir, crate::vcs::Operation::Switch)?;
         let facts: Vec<Fact> = match &plan.target {
             Target::Detached { why, .. } => why.fact().into_iter().collect(),
             _ => Vec::new(),
@@ -1241,21 +1315,26 @@ impl Aligner {
             ..
         } = &plan.target
         {
-            crate::vcs::retake_in_from(&m.vcs.open_store(m.dir)?, name, upstream)?;
+            views.store_write(m.vcs, m.dir, |store, seen| {
+                Ok((
+                    (),
+                    store.set_takes_in_from(name, seen.takes_in_from(name), Some(upstream))?,
+                ))
+            })?;
         }
-        if self.is_aligned(m, plan)? {
-            self.finish_in_place(m, plan)?;
+        if self.is_aligned(views, m, plan)? {
+            self.finish_in_place(views, m, plan)?;
             return Ok(Applied::Aligned {
                 moved_from: None,
                 facts,
                 notes,
             });
         }
-        let blocked = self.blocked(m, plan, repo)?;
+        let blocked = self.blocked(views, m, plan, repo)?;
         if !blocked.is_empty() {
             return Ok(Applied::Left { judged: blocked });
         }
-        let off = self.standing_of(m, plan)?;
+        let off = self.standing_of(views, m, plan)?;
         let departure = Departure(());
         let moved_from = match &off {
             Off::OnBranch { branch, .. }
@@ -1267,7 +1346,7 @@ impl Aligner {
             }
             _ => None,
         };
-        self.move_to(m, plan, &departure)?;
+        self.move_to(views, m, plan, &departure)?;
         Ok(Applied::Aligned {
             moved_from,
             facts,
@@ -1278,15 +1357,21 @@ impl Aligner {
     /// Refuse a plan that would switch the member onto a branch a live
     /// landing claim of another op names. A verb judging a move it has not
     /// begun calls this; an op's own alignment under its claim does not.
-    pub fn refuse_claimed(&self, m: &Member<'_>, plan: &Plan) -> anyhow::Result<()> {
+    pub fn refuse_claimed(
+        &self,
+        views: &crate::views::Views,
+        m: &Member<'_>,
+        plan: &Plan,
+    ) -> anyhow::Result<()> {
         let Target::Branch { name, .. } = &plan.target else {
             return Ok(());
         };
-        if self.is_aligned(m, plan)? {
+        if self.is_aligned(views, m, plan)? {
             return Ok(());
         }
         crate::landing_claim::refuse_moving_claimed(
             crate::vcs::project_vcs().as_ref(),
+            views,
             &self.project_dir,
             &self.project,
             &[(
@@ -1302,27 +1387,30 @@ impl Aligner {
     /// operation in progress where it is stopped in one.
     pub fn blocked(
         &self,
+        views: &crate::views::Views,
         m: &Member<'_>,
         plan: &Plan,
         repo: &dyn std::fmt::Display,
     ) -> anyhow::Result<Vec<Judged>> {
-        if self.is_aligned(m, plan)? {
+        if self.is_aligned(views, m, plan)? {
             return Ok(Vec::new());
         }
         let facts: Vec<Fact> = match &plan.target {
             Target::Detached { why, .. } => why.fact().into_iter().collect(),
             _ => Vec::new(),
         };
-        let off = self.standing_of(m, plan)?;
-        let mut dirty = crate::vcs::read_view(m.vcs, m.dir).map(|view| view.tracked_paths())?;
+        let off = self.standing_of(views, m, plan)?;
+        let mut dirty = views
+            .checkout(m.vcs, m.dir)
+            .map(|view| view.tracked_paths())?;
         if self.carry_edits {
-            dirty = self.overwritten(m, plan, dirty)?;
+            dirty = self.overwritten(views, m, plan, dirty)?;
         }
-        if crate::vcs::mid_operation(m.vcs, m.dir).is_some()
-            || crate::vcs::carry_holds(m.vcs, m.dir)
+        if views.mid_operation(m.vcs, m.dir).is_some()
+            || crate::vcs::carry_holds(m.vcs, views, m.dir)
         {
             return Ok(
-                crate::diagnosis::judge_edits(m.vcs, repo, m.dir, dirty, None)
+                crate::diagnosis::judge_edits(m.vcs, views, repo, m.dir, dirty, None)
                     .into_iter()
                     .collect(),
             );
@@ -1330,15 +1418,19 @@ impl Aligner {
         if dirty.is_empty() && self.may_leave(m, &off) {
             return Ok(Vec::new());
         }
-        let mut judged = vec![self.judge_off(m, &off, repo, &facts)];
-        if let Some(edits) = crate::diagnosis::judge_edits(m.vcs, repo, m.dir, dirty, None) {
+        let mut judged = vec![self.judge_off(views, m, &off, repo, &facts)];
+        if let Some(edits) = crate::diagnosis::judge_edits(m.vcs, views, repo, m.dir, dirty, None) {
             judged.push(edits);
         }
         Ok(judged)
     }
 
     /// The commit the plan leaves the member's checkout at, where it has one.
-    fn destination(m: &Member<'_>, plan: &Plan) -> anyhow::Result<Option<ResolvedRevisionId>> {
+    fn destination(
+        views: &crate::views::Views,
+        m: &Member<'_>,
+        plan: &Plan,
+    ) -> anyhow::Result<Option<ResolvedRevisionId>> {
         Ok(match &plan.target {
             Target::AsFound => None,
             Target::Detached { at, .. } => Some(at.clone()),
@@ -1350,7 +1442,9 @@ impl Aligner {
                 (Found::Local { tip } | Found::LocalGivenUpstream { tip, .. }, _) => {
                     Some(tip.clone())
                 }
-                (Found::OnRemote { tip, .. }, Pin::At(pin)) if reaches(m.vcs, m.dir, pin, tip)? => {
+                (Found::OnRemote { tip, .. }, Pin::At(pin))
+                    if reaches(m.vcs, views, m.dir, pin, tip)? =>
+                {
                     Some(pin.clone())
                 }
                 (Found::OnRemote { tip, .. }, _) => Some(tip.clone()),
@@ -1364,6 +1458,7 @@ impl Aligner {
     /// them where the destination is not known.
     fn overwritten(
         &self,
+        views: &crate::views::Views,
         m: &Member<'_>,
         plan: &Plan,
         dirty: Vec<String>,
@@ -1371,13 +1466,12 @@ impl Aligner {
         if dirty.is_empty() {
             return Ok(dirty);
         }
-        let Some(to) = Self::destination(m, plan)? else {
+        let Some(to) = Self::destination(views, m, plan)? else {
             return Ok(dirty);
         };
-        let from = crate::vcs::head_commit(m.vcs, m.dir)?;
-        let changed = m
-            .vcs
-            .open_store(m.dir)?
+        let from = views.head(m.vcs, m.dir)?;
+        let changed = views
+            .store_handle(m.vcs, m.dir)?
             .history()
             .changed_paths(from.id(), to.id())?;
         Ok(dirty
@@ -1392,26 +1486,29 @@ impl Aligner {
     /// mid-operation is the operation's, not its alignment.
     pub fn refusal(
         &self,
+        views: &crate::views::Views,
         m: &Member<'_>,
         plan: &Plan,
         repo: &dyn std::fmt::Display,
     ) -> anyhow::Result<Option<Judged>> {
-        self.refusal_in(m, plan, repo, None)
+        self.refusal_in(views, m, plan, repo, None)
     }
 
     /// [`Aligner::refusal`] for a checkout judged in `workspace`, not the one
     /// the verb runs in: its choices run there.
     pub fn refusal_in(
         &self,
+        views: &crate::views::Views,
         m: &Member<'_>,
         plan: &Plan,
         repo: &dyn std::fmt::Display,
         workspace: Option<&Path>,
     ) -> anyhow::Result<Option<Judged>> {
-        if matches!(plan.target, Target::AsFound) || self.is_aligned(m, plan)? {
+        if matches!(plan.target, Target::AsFound) || self.is_aligned(views, m, plan)? {
             return Ok(None);
         }
-        if let Some(busy) = crate::diagnosis::judge_edits(m.vcs, repo, m.dir, Vec::new(), workspace)
+        if let Some(busy) =
+            crate::diagnosis::judge_edits(m.vcs, views, repo, m.dir, Vec::new(), workspace)
         {
             return Ok(Some(busy));
         }
@@ -1419,8 +1516,8 @@ impl Aligner {
             Target::Detached { why, .. } => why.fact().into_iter().collect(),
             _ => Vec::new(),
         };
-        let off = self.standing_of(m, plan)?;
-        let mut judging = self.judging_off(m, &off, repo, &facts);
+        let off = self.standing_of(views, m, plan)?;
+        let mut judging = self.judging_off(views, m, &off, repo, &facts);
         if let Some(workspace) = workspace {
             judging = judging.elsewhere(workspace);
         }
@@ -1471,27 +1568,38 @@ impl Aligner {
         }
     }
 
-    fn finish_in_place(&self, m: &Member<'_>, plan: &Plan) -> anyhow::Result<()> {
+    fn finish_in_place(
+        &self,
+        views: &crate::views::Views,
+        m: &Member<'_>,
+        plan: &Plan,
+    ) -> anyhow::Result<()> {
         if let (
             Target::Branch {
                 fast_forward_to: Some(pin),
                 ..
             },
             HeadAttachment::Attached(_),
-        ) = (&plan.target, crate::vcs::head_attachment(m.vcs, m.dir)?)
+        ) = (&plan.target, views.attachment(m.vcs, m.dir)?)
         {
-            advance(m, pin)?;
+            advance(views, m, pin)?;
         }
         Ok(())
     }
 
-    fn move_to(&self, m: &Member<'_>, plan: &Plan, departure: &Departure) -> anyhow::Result<()> {
-        let head = crate::vcs::head_attachment(m.vcs, m.dir)?;
+    fn move_to(
+        &self,
+        views: &crate::views::Views,
+        m: &Member<'_>,
+        plan: &Plan,
+        departure: &Departure,
+    ) -> anyhow::Result<()> {
+        let head = views.attachment(m.vcs, m.dir)?;
         match &plan.target {
             Target::AsFound => {}
             Target::Detached { at, .. } => match head {
                 HeadAttachment::Attached(_) | HeadAttachment::Detached(_) => {
-                    crate::vcs::bring_now(
+                    views.bring_to(
                         m.vcs,
                         m.dir,
                         crate::vcs::BringTo::Detach {
@@ -1517,32 +1625,35 @@ impl Aligner {
                 match found {
                     Found::OnRemote { upstream, tip } => {
                         let at = match &plan.pin {
-                            Pin::At(pin) if reaches(m.vcs, m.dir, pin, tip)? => pin.clone(),
+                            Pin::At(pin) if reaches(m.vcs, views, m.dir, pin, tip)? => pin.clone(),
                             _ => tip.clone(),
                         };
-                        crate::vcs::create_branch(
-                            &m.vcs.open_store(m.dir)?,
-                            name,
-                            at.id(),
-                            Some(upstream),
-                        )?;
+                        views.store_write(m.vcs, m.dir, |store, _| {
+                            Ok((
+                                (),
+                                crate::vcs::create_branch(store, name, at.id(), Some(upstream))?,
+                            ))
+                        })?;
                     }
                     Found::Nowhere => {
                         let Pin::At(pin) = &plan.pin else {
                             return Ok(());
                         };
-                        crate::vcs::create_branch(&m.vcs.open_store(m.dir)?, name, pin.id(), None)?;
+                        views.store_write(m.vcs, m.dir, |store, _| {
+                            Ok(((), crate::vcs::create_branch(store, name, pin.id(), None)?))
+                        })?;
                     }
                     _ => {}
                 }
                 let local = LocalRefName::of_branch(name);
                 match head {
-                    HeadAttachment::Unborn(_) => m.vcs.reattach_head(head, &local, departure)?,
+                    HeadAttachment::Unborn(_) => {
+                        m.vcs.reattach_head(head, &local, departure)?;
+                        views.moved_unseen(m.dir);
+                    }
                     HeadAttachment::Attached(_) | HeadAttachment::Detached(_) => {
-                        let tip: ResolvedRevisionId = m
-                            .vcs
-                            .open_store(m.dir)?
-                            .view()?
+                        let tip: ResolvedRevisionId = views
+                            .store(m.vcs, m.dir)?
                             .branches
                             .get(name)
                             .map(|facts| facts.tip.clone().into())
@@ -1553,13 +1664,12 @@ impl Aligner {
                                     m.path
                                 )
                             })?;
-                        crate::vcs::switch_now(m.vcs, m.dir, name, &tip, *departure)?;
+                        views.switch_to(m.vcs, m.dir, name, &tip, *departure)?;
                     }
                 }
                 if let Some(pin) = fast_forward_to {
-                    if let HeadAttachment::Attached(_) = crate::vcs::head_attachment(m.vcs, m.dir)?
-                    {
-                        advance(m, pin)?;
+                    if let HeadAttachment::Attached(_) = views.attachment(m.vcs, m.dir)? {
+                        advance(views, m, pin)?;
                     }
                 }
             }
@@ -1569,16 +1679,18 @@ impl Aligner {
 
     fn judge_off(
         &self,
+        views: &crate::views::Views,
         m: &Member<'_>,
         off: &Off,
         repo: &dyn std::fmt::Display,
         facts: &[Fact],
     ) -> Judged {
-        self.judging_off(m, off, repo, facts).judge(m.vcs)
+        self.judging_off(views, m, off, repo, facts).judge(m.vcs)
     }
 
     fn judging_off(
         &self,
+        views: &crate::views::Views,
         m: &Member<'_>,
         off: &Off,
         repo: &dyn std::fmt::Display,
@@ -1641,7 +1753,7 @@ impl Aligner {
         if !commits.is_empty() {
             let already_on_wanted =
                 matches!(off, Off::OnBranch { branch, .. } if *branch == wanted.to_string());
-            let onto = checked_out_elsewhere(m, &wanted)
+            let onto = checked_out_elsewhere(views, m, &wanted)
                 .unwrap_or_default()
                 .into_iter()
                 .next()
@@ -1667,21 +1779,22 @@ impl Aligner {
     /// expected state to put it in.
     pub fn activation_line(
         &self,
+        views: &crate::views::Views,
         m: &Member<'_>,
         lock: Option<&LockFile>,
         repo: &dyn std::fmt::Display,
     ) -> anyhow::Result<Option<Judged>> {
-        let plan = self.plan(m, lock)?;
-        if self.is_aligned(m, &plan)? {
+        let plan = self.plan(views, m, lock)?;
+        if self.is_aligned(views, m, &plan)? {
             return Ok(None);
         }
         let facts: Vec<Fact> = match &plan.target {
             Target::Detached { why, .. } => why.fact().into_iter().collect(),
             _ => Vec::new(),
         };
-        let off = self.standing_of(m, &plan)?;
+        let off = self.standing_of(views, m, &plan)?;
         Ok(Some(
-            self.judging_off(m, &off, repo, &facts)
+            self.judging_off(views, m, &off, repo, &facts)
                 .by_verb(crate::diagnosis::ACTIVATE)
                 .bind("<project>", &self.project)
                 .judge(m.vcs),
@@ -1692,22 +1805,23 @@ impl Aligner {
     /// is not aligned, and the pin state it was detached for.
     pub fn status_lines(
         &self,
+        views: &crate::views::Views,
         m: &Member<'_>,
         lock: Option<&LockFile>,
         repo: &dyn std::fmt::Display,
     ) -> anyhow::Result<Vec<Judged>> {
-        if crate::vcs::carry_holds(m.vcs, m.dir) {
+        if crate::vcs::carry_holds(m.vcs, views, m.dir) {
             return Ok(Vec::new());
         }
-        let plan = self.plan(m, lock)?;
+        let plan = self.plan(views, m, lock)?;
         let facts: Vec<Fact> = match &plan.target {
             Target::Detached { why, .. } => why.fact().into_iter().collect(),
             _ => Vec::new(),
         };
         let mut lines = Vec::new();
-        if !self.is_aligned(m, &plan)? && !matches!(plan.target, Target::AsFound) {
-            let off = self.standing_of(m, &plan)?;
-            lines.push(self.judge_off(m, &off, repo, &facts));
+        if !self.is_aligned(views, m, &plan)? && !matches!(plan.target, Target::AsFound) {
+            let off = self.standing_of(views, m, &plan)?;
+            lines.push(self.judge_off(views, m, &off, repo, &facts));
         }
         lines.extend(self.notes(m, &plan, repo));
         Ok(lines)
@@ -1715,12 +1829,17 @@ impl Aligner {
 
     /// The `record changed` line for the checked-out branch, judged against
     /// the record this workspace stored for it.
-    pub fn record_change_line(&self, verb: &'static str) -> anyhow::Result<Option<Judged>> {
+    pub fn record_change_line(
+        &self,
+        views: &crate::views::Views,
+        verb: &'static str,
+    ) -> anyhow::Result<Option<Judged>> {
         let Some((branch, record)) = &self.record else {
             return Ok(None);
         };
         record_change_line(
             project_vcs().as_ref(),
+            views,
             &self.project,
             &self.project_dir,
             &self.state,
@@ -1732,8 +1851,12 @@ impl Aligner {
 
     /// Print the `record changed` line for the checked-out branch, for `verb`,
     /// as a report: nothing is refused.
-    pub fn report_record_change(&self, verb: &'static str) -> anyhow::Result<()> {
-        if let Some(line) = self.record_change_line(verb)? {
+    pub fn report_record_change(
+        &self,
+        views: &crate::views::Views,
+        verb: &'static str,
+    ) -> anyhow::Result<()> {
+        if let Some(line) = self.record_change_line(views, verb)? {
             let mut report = crate::diagnosis::Report::default();
             report.add(line);
             eprint!("{}", report.render_completed(verb));

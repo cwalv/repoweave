@@ -8,7 +8,6 @@
 //! writing at once lose nothing: the one that loses reads again and applies
 //! its change to what the winner wrote.
 
-use crate::vcs::ReadStore;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -614,6 +613,7 @@ struct Fold {
 /// The records of one project repo.
 pub struct Store<'a> {
     vcs: &'a dyn Vcs,
+    views: &'a crate::views::Views,
     project: &'a dyn crate::vcs::ProjectStore,
     repo: &'a Path,
     handle: crate::vcs::Store,
@@ -623,8 +623,12 @@ pub struct Store<'a> {
 impl<'a> Store<'a> {
     /// The store of `repo`, reading the records remotes: the project repo's
     /// url remote and every remote a branch of it publishes to.
-    pub fn open(vcs: &'a dyn Vcs, repo: &'a Path) -> Result<Self, VcsError> {
-        let view = vcs.store_view(repo)?;
+    pub fn open(
+        vcs: &'a dyn Vcs,
+        views: &'a crate::views::Views,
+        repo: &'a Path,
+    ) -> Result<Self, VcsError> {
+        let view = views.store(vcs, repo)?;
         let url = view.project_url_remote();
         let mut remotes: Vec<RemoteHandle> = url.iter().cloned().collect();
         for target in view.branch_push_targets(url.as_ref()) {
@@ -634,9 +638,10 @@ impl<'a> Store<'a> {
         }
         Ok(Self {
             vcs,
+            views,
             project: vcs.project(repo)?,
             repo,
-            handle: vcs.open_store(repo)?,
+            handle: views.store_handle(vcs, repo)?,
             remotes,
         })
     }
@@ -760,16 +765,16 @@ impl<'a> Store<'a> {
     fn exists_here(&self, name: &str) -> Result<bool, VcsError> {
         let branch = RawRefName::new(name);
         if self
-            .vcs
-            .store_view(self.repo)
+            .views
+            .store(self.vcs, self.repo)
             .map(|view| view.resolved_tip(&branch))?
             .is_some()
         {
             return Ok(true);
         }
         Ok(self
-            .vcs
-            .store_view(self.repo)
+            .views
+            .store(self.vcs, self.repo)
             .map(|view| view.copies_of(&branch))?
             .iter()
             .any(|copy| self.remotes.contains(&copy.remote)))
@@ -923,9 +928,10 @@ impl<'a> Store<'a> {
             }
             let committed = tip != local;
             if let (true, Some(to)) = (committed, &tip) {
-                let (advance, _) =
+                let (advance, effect) =
                     self.project
                         .advance_records(&self.handle, local.as_ref(), to)?;
+                self.views.applied(self.vcs, self.repo, &effect)?;
                 if advance == RecordsAdvance::Lost {
                     continue;
                 }
@@ -1073,10 +1079,9 @@ impl<'a> Store<'a> {
                 &commit_message(&parts.join("; ")),
             )?;
             crate::test_pause::point("records-publish");
-            match self
-                .project
-                .publish_records(&self.handle, remote, &commit)?
-            {
+            let published = self.project.publish_records(&self.handle, remote, &commit);
+            self.views.moved_unseen(self.repo);
+            match published? {
                 RecordsPublish::Published => return Ok(Published::Sent { dropped }),
                 RecordsPublish::Rejected(why) => return Ok(Published::Rejected(why)),
                 RecordsPublish::RemoteMoved => refetch()?,
@@ -1310,7 +1315,8 @@ mod tests {
     fn the_drop_rule_is_judged_once_per_attempt_and_a_judgment_that_fails_fails_the_write() {
         let (_tmp, dir) = store_repo();
         let vcs = crate::git::git_vcs();
-        let store = Store::open(vcs.as_ref(), &dir).unwrap();
+        let views = crate::views::Views::new();
+        let store = Store::open(vcs.as_ref(), &views, &dir).unwrap();
         declare(&store, &["a", "b", "c"]);
 
         let calls = std::cell::Cell::new(0);
@@ -1357,7 +1363,8 @@ mod tests {
                 })
                 .unwrap()
         };
-        let store = Store::open(vcs.as_ref(), &dir).unwrap();
+        let views = &crate::views::Views::new();
+        let store = Store::open(vcs.as_ref(), views, &dir).unwrap();
         assert_eq!(declared(&store, "a").began, Some(Began::Started));
         assert_eq!(declared(&store, "b").began, None);
 
@@ -1369,7 +1376,7 @@ mod tests {
             .output()
             .unwrap();
         assert!(out.status.success());
-        let store = Store::open(vcs.as_ref(), &clone).unwrap();
+        let store = Store::open(vcs.as_ref(), views, &clone).unwrap();
         let restored = declared(&store, "c");
         assert_eq!(
             restored.began,
@@ -1389,7 +1396,8 @@ mod tests {
     fn a_created_branch_record_commits_even_where_the_entry_holds_its_value() {
         let (_tmp, dir) = store_repo();
         let vcs = crate::git::git_vcs();
-        let store = Store::open(vcs.as_ref(), &dir).unwrap();
+        let views = crate::views::Views::new();
+        let store = Store::open(vcs.as_ref(), &views, &dir).unwrap();
         declare(&store, &["a"]);
         let tip = vcs
             .project(&dir)

@@ -6,7 +6,6 @@ use crate::alignment::{Accounting, Aligner, Applied, Found, Member, Mode, Pin, P
 use crate::diagnosis::{ChoiceId, Report, State};
 use crate::manifest::{LockFile, Manifest, Project, ProjectName, RepoEntry, RepoPath, Role};
 use crate::refusal::RefusalKind;
-use crate::vcs::ReadStore;
 use crate::vcs::{
     project_vcs, vcs_for, RawRefName, Relation, ResolvedRevisionId, TrackingRef, Vcs,
 };
@@ -97,21 +96,26 @@ pub(crate) struct Loaded {
 }
 
 impl Loaded {
-    pub(crate) fn open(ctx: &WorkspaceContext, verb: &str) -> anyhow::Result<Self> {
-        crate::branch::require_recorded(ctx)?;
+    pub(crate) fn open(
+        views: &crate::views::Views,
+        ctx: &WorkspaceContext,
+        verb: &str,
+    ) -> anyhow::Result<Self> {
+        crate::branch::require_recorded(views, ctx)?;
         let (project, workweave_dir) = crate::lock::scope(ctx)?;
         let project_dir = project_dir(ctx.active_path(), &project);
-        crate::diagnosis::settle_project_drift(&project, &project_dir)?;
+        crate::diagnosis::settle_project_drift(views, &project, &project_dir)?;
         let Project { manifest, .. } =
             Project::from_dir_skip_lock(&project_dir, project.clone())
                 .with_context(|| format!("failed to load project '{project}'"))?;
         let old = crate::lock::read_old_lock(&LockFile::path_in(&project_dir), verb);
         let aligner = Aligner::open(
+            views,
             ctx.active_path(),
             &project,
-            Accounting::scan(ctx.primary_path())?,
+            Accounting::scan(views, ctx.primary_path())?,
         )?;
-        crate::lock::refuse_detached(&aligner, &project)?;
+        crate::lock::refuse_detached(views, &aligner, &project)?;
         Ok(Self {
             project,
             project_dir,
@@ -163,17 +167,20 @@ impl EntryStep {
     pub(crate) fn apply(
         &self,
         vcs: &dyn Vcs,
+        views: &crate::views::Views,
         dir: &Path,
         manifest: &mut Manifest,
         lock: &mut LockFile,
     ) -> anyhow::Result<()> {
         if let Some((name, at)) = &self.creates {
-            if vcs
-                .store_view(dir)
+            if views
+                .store(vcs, dir)
                 .map(|view| view.resolved_tip(name))?
                 .is_none()
             {
-                crate::vcs::create_branch(&vcs.open_store(dir)?, name, at.id(), None)?;
+                views.store_write(vcs, dir, |store, _| {
+                    Ok(((), crate::vcs::create_branch(store, name, at.id(), None)?))
+                })?;
             }
         }
         let mut entry = manifest
@@ -198,28 +205,34 @@ impl EntryStep {
 
 fn branch_tip(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     entry: &RepoEntry,
     branch: &RawRefName,
 ) -> anyhow::Result<Option<ResolvedRevisionId>> {
-    Ok(match crate::alignment::find_e(vcs, dir, entry, branch)? {
-        Found::Local { tip }
-        | Found::LocalGivenUpstream { tip, .. }
-        | Found::OnRemote { tip, .. } => Some(tip),
-        Found::Foreign { .. } => vcs.store_view(dir).map(|view| view.resolved_tip(branch))?,
-        Found::Nowhere => None,
-    })
+    Ok(
+        match crate::alignment::find_e(vcs, views, dir, entry, branch)? {
+            Found::Local { tip }
+            | Found::LocalGivenUpstream { tip, .. }
+            | Found::OnRemote { tip, .. } => Some(tip),
+            Found::Foreign { .. } => views
+                .store(vcs, dir)
+                .map(|view| view.resolved_tip(branch))?,
+            Found::Nowhere => None,
+        },
+    )
 }
 
 fn reaches_branch(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     pin: &ResolvedRevisionId,
     branch: &RawRefName,
 ) -> anyhow::Result<bool> {
     let mut tips: Vec<ResolvedRevisionId> = Vec::new();
-    let store = vcs.open_store(dir)?;
-    let view = store.view()?;
+    let store = views.store_handle(vcs, dir)?;
+    let view = views.store(vcs, dir)?;
     tips.extend(view.resolved_tip(branch));
     tips.extend(view.copies_of(branch).into_iter().map(|c| c.tip));
     Ok(tips.iter().any(|tip| {
@@ -234,6 +247,7 @@ fn reaches_branch(
 /// Judge one entry-setting step against the workspace, adding every refusal
 /// to `refusals` and changing nothing. `None` where it refused.
 pub(crate) fn judge_entry(
+    views: &crate::views::Views,
     ctx: &WorkspaceContext,
     loaded: &Loaded,
     verb: &'static str,
@@ -322,13 +336,14 @@ pub(crate) fn judge_entry(
         tracking.local_counterpart().as_str(),
     ) {
         let mut features = crate::names::other_projects_with_feature(
+            views,
             ctx.primary_path(),
             &loaded.project,
             &name,
             member,
         )?;
         let pvcs = project_vcs();
-        if let Ok(store) = crate::records::Store::open(pvcs.as_ref(), &loaded.project_dir) {
+        if let Ok(store) = crate::records::Store::open(pvcs.as_ref(), views, &loaded.project_dir) {
             if let Ok(view) = store.view() {
                 if matches!(
                     view.lookup(&name),
@@ -352,7 +367,7 @@ pub(crate) fn judge_entry(
         }
     }
     let raw = RawRefName::new(tracking.local_counterpart().as_str());
-    let tip = branch_tip(vcs, dir, entry, &raw)?;
+    let tip = branch_tip(vcs, views, dir, entry, &raw)?;
     let already_declared = entry.branch == tracking;
     match (request.creation, &tip) {
         (Creation::Existing, None) => {
@@ -380,7 +395,7 @@ pub(crate) fn judge_entry(
         _ => {}
     }
 
-    let was_pin = match crate::alignment::pin_of(vcs, dir, loaded.old.as_ref(), member)? {
+    let was_pin = match crate::alignment::pin_of(vcs, views, dir, loaded.old.as_ref(), member)? {
         Pin::At(at) => Some(at),
         Pin::None | Pin::Unreachable => None,
     };
@@ -388,7 +403,8 @@ pub(crate) fn judge_entry(
     if owned_in_feature {
         let creates = match (request.creation, &tip) {
             (Creation::New, None) => {
-                let Some(at) = start_of_new_branch(loaded, vcs, dir, member, refusals)? else {
+                let Some(at) = start_of_new_branch(loaded, vcs, views, dir, member, refusals)?
+                else {
                     return Ok(None);
                 };
                 Some((raw, at))
@@ -412,8 +428,8 @@ pub(crate) fn judge_entry(
             match &request.rev {
                 None => (tip, None),
                 Some(rev) => {
-                    let Some(at) = vcs
-                        .open(dir)?
+                    let Some(at) = views
+                        .handle(vcs, dir)?
                         .resolve_spelled(&crate::vcs::Spelled::by_operator(rev.as_str()))?
                     else {
                         refusals.add(
@@ -426,7 +442,7 @@ pub(crate) fn judge_entry(
                         );
                         return Ok(None);
                     };
-                    if !reaches_branch(vcs, dir, &at, &raw)? {
+                    if !reaches_branch(vcs, views, dir, &at, &raw)? {
                         refusals.add(
                             State::PinNotOnDeclaredBranch
                                 .of(member)
@@ -440,8 +456,8 @@ pub(crate) fn judge_entry(
                         return Ok(None);
                     }
                     ahead_of_rev = at != tip
-                        && vcs
-                            .open_store(dir)?
+                        && views
+                            .store_handle(vcs, dir)?
                             .history()
                             .relation(tip.id(), at.id())
                             .is_ok_and(|rel| matches!(rel, Relation::Ahead(_)));
@@ -452,8 +468,8 @@ pub(crate) fn judge_entry(
         Creation::New => {
             let at = match (&request.rev, &tip, &was_pin) {
                 (_, Some(tip), _) if already_declared && request.rev.is_none() => tip.clone(),
-                (Some(rev), _, _) => match vcs
-                    .open(dir)?
+                (Some(rev), _, _) => match views
+                    .handle(vcs, dir)?
                     .resolve_spelled(&crate::vcs::Spelled::by_operator(rev.as_str()))?
                 {
                     Some(at) => at,
@@ -527,11 +543,12 @@ fn refused_name(
 fn start_of_new_branch(
     loaded: &Loaded,
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     member: &RepoPath,
     refusals: &mut Report,
 ) -> anyhow::Result<Option<ResolvedRevisionId>> {
-    let version = match target_pin(loaded, member, refusals)? {
+    let version = match target_pin(views, loaded, member, refusals)? {
         TargetPin::Pinned(version) => Some(version),
         TargetPin::Lacks => loaded
             .old
@@ -541,7 +558,8 @@ fn start_of_new_branch(
         TargetPin::Refused => return Ok(None),
     };
     let at = version.and_then(|version| {
-        vcs.open(dir)
+        views
+            .handle(vcs, dir)
             .and_then(|checkout| {
                 checkout.resolve_spelled(&crate::vcs::Spelled::in_lock(version.as_str()))
             })
@@ -569,6 +587,7 @@ enum TargetPin {
 }
 
 fn target_pin(
+    views: &crate::views::Views,
     loaded: &Loaded,
     member: &RepoPath,
     refusals: &mut Report,
@@ -583,14 +602,21 @@ fn target_pin(
         crate::untokened!(Owed, "`{branch}` is not a usable weave branch name: {e:?}")
     })?;
     let crate::records::Record::Feature { target, .. } =
-        crate::branch::recorded_value(vcs, &loaded.project, dir, &name)?
+        crate::branch::recorded_value(vcs, views, &loaded.project, dir, &name)?
     else {
         return Ok(TargetPin::Lacks);
     };
     let raw = RawRefName::new(target.as_str());
-    let home = vcs.store_view(dir).map(|view| view.project_url_remote())?;
-    let tip = match crate::push_branch::newer_of_branch_and_upstream(vcs, dir, &raw, home.as_ref())?
-    {
+    let home = views
+        .store(vcs, dir)
+        .map(|view| view.project_url_remote())?;
+    let tip = match crate::push_branch::newer_of_branch_and_upstream(
+        vcs,
+        views,
+        dir,
+        &raw,
+        home.as_ref(),
+    )? {
         crate::push_branch::NewerOfBranchAndUpstream::Tip(tip) => tip,
         crate::push_branch::NewerOfBranchAndUpstream::Nowhere => return Ok(TargetPin::Lacks),
         crate::push_branch::NewerOfBranchAndUpstream::Diverged { .. } => {
@@ -605,8 +631,8 @@ fn target_pin(
             return Ok(TargetPin::Refused);
         }
     };
-    let Ok(Some(text)) = vcs
-        .open_store(dir)
+    let Ok(Some(text)) = views
+        .store_handle(vcs, dir)
         .and_then(|store| store.history().text(tip.id(), LockFile::FILE_NAME))
     else {
         return Ok(TargetPin::Lacks);
@@ -626,6 +652,7 @@ fn target_pin(
 pub(crate) fn judge_move(
     loaded: &Loaded,
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     member: &RepoPath,
     dir: &Path,
     after: &RepoEntry,
@@ -639,8 +666,8 @@ pub(crate) fn judge_move(
         dir,
         vcs,
     };
-    let plan = candidate_plan(&loaded.aligner, &candidate, step, lock)?;
-    for line in loaded.aligner.blocked(&candidate, &plan, member)? {
+    let plan = candidate_plan(views, &loaded.aligner, &candidate, step, lock)?;
+    for line in loaded.aligner.blocked(views, &candidate, &plan, member)? {
         refusals.add(line);
     }
     Ok(())
@@ -648,9 +675,11 @@ pub(crate) fn judge_move(
 
 /// Put the member where `lock` and its entry say, reporting what that found.
 /// The notes are what the verb adds to its own report.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn align_member(
     loaded: &Loaded,
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     member: &RepoPath,
     dir: &Path,
     after: &RepoEntry,
@@ -663,10 +692,10 @@ pub(crate) fn align_member(
         dir,
         vcs,
     };
-    let plan = loaded.aligner.plan(&candidate, Some(lock))?;
+    let plan = loaded.aligner.plan(views, &candidate, Some(lock))?;
     let mut notes = Vec::new();
     let mut report = Report::default();
-    match loaded.aligner.apply(&candidate, &plan, member)? {
+    match loaded.aligner.apply(views, &candidate, &plan, member)? {
         Applied::Aligned {
             facts, notes: more, ..
         } => {
@@ -694,7 +723,9 @@ pub(crate) fn align_member(
 /// `lock` as its first commit starts from. Nothing is written. `moves` also
 /// judges the move of each member this workspace aligns, and what the commit
 /// would sweep up.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn judge_entries(
+    views: &crate::views::Views,
     ctx: &WorkspaceContext,
     verb: &'static str,
     (manifest, lock): (Manifest, Option<LockFile>),
@@ -706,9 +737,10 @@ pub(crate) fn judge_entries(
     let (project, workweave_dir) = crate::lock::scope(ctx)?;
     let project_dir = project_dir(ctx.active_path(), &project);
     let aligner = Aligner::prospective(
+        views,
         ctx.active_path(),
         &project,
-        Accounting::scan(ctx.primary_path())?,
+        Accounting::scan(views, ctx.primary_path())?,
         Some(branch),
     )?;
     let loaded = Loaded {
@@ -735,7 +767,7 @@ pub(crate) fn judge_entries(
         repositories: Default::default(),
     });
     for entry in entries {
-        let Some(step) = judge_entry(ctx, &loaded, verb, entry, refusals)? else {
+        let Some(step) = judge_entry(views, ctx, &loaded, verb, entry, refusals)? else {
             continue;
         };
         let member_entry = loaded
@@ -762,6 +794,7 @@ pub(crate) fn judge_entries(
             judge_move(
                 &loaded,
                 vcs.as_ref(),
+                views,
                 &entry.member,
                 &located.dir,
                 &after,
@@ -773,7 +806,7 @@ pub(crate) fn judge_entries(
         steps.push(step);
     }
     if moves && !steps.is_empty() {
-        if let Err(e) = crate::manifest_commit::judge(&loaded.project_dir) {
+        if let Err(e) = crate::manifest_commit::judge(views, &loaded.project_dir) {
             crate::member_url::merge_refusal(refusals, e)?;
         }
     }
@@ -785,6 +818,7 @@ pub(crate) fn judge_entries(
 /// they set, each member they move, and one commit for all of them with no
 /// relock between.
 pub(crate) fn apply_entries(
+    views: &crate::views::Views,
     ctx: &WorkspaceContext,
     verb: &'static str,
     steps: &[EntryStep],
@@ -793,7 +827,7 @@ pub(crate) fn apply_entries(
     if steps.is_empty() {
         return Ok(());
     }
-    let loaded = Loaded::open(ctx, verb)?;
+    let loaded = Loaded::open(views, ctx, verb)?;
     let mut manifest = loaded.manifest.clone();
     let mut lock = loaded.old.clone().unwrap_or(LockFile {
         repositories: Default::default(),
@@ -810,8 +844,9 @@ pub(crate) fn apply_entries(
             && !(loaded.in_feature() && matches!(entry.role, Role::Owned | Role::Fork));
         if aligns {
             vcs.backup_unpreserved_head(&located.dir)?;
+            views.moved_unseen(&located.dir);
         }
-        step.apply(vcs.as_ref(), &located.dir, &mut manifest, &mut lock)?;
+        step.apply(vcs.as_ref(), views, &located.dir, &mut manifest, &mut lock)?;
         if aligns {
             let mut after = entry.clone();
             after.branch = step.branch.clone();
@@ -832,6 +867,7 @@ pub(crate) fn apply_entries(
         for note in align_member(
             &loaded,
             vcs.as_ref(),
+            views,
             &step.member,
             &located.dir,
             after,
@@ -881,6 +917,7 @@ pub(crate) fn apply_entries(
         }
     };
     let authored = crate::manifest_commit::authored_across(
+        views,
         ctx,
         &loaded.project,
         &[&loaded.manifest, &manifest],
@@ -896,15 +933,21 @@ pub(crate) fn apply_entries(
             format!("\n  - {}: branch {was} -> {}", step.member, step.branch)
         })
         .collect();
-    crate::manifest_commit::commit(&crate::manifest_commit::MemberCommit {
-        project: &loaded.project,
-        project_dir: &loaded.project_dir,
-        edit_manifest: &edit_manifest,
-        edit_lock: touches_lock.then_some(&edit_lock as &dyn Fn(&mut LockFile)),
-        authored: &authored,
-        message: &format!("{verb}: set member branches\n{listing}"),
-        naming: crate::repin::Naming::by_name(verb, steps.iter().map(|step| step.member.clone())),
-    })?;
+    crate::manifest_commit::commit(
+        views,
+        &crate::manifest_commit::MemberCommit {
+            project: &loaded.project,
+            project_dir: &loaded.project_dir,
+            edit_manifest: &edit_manifest,
+            edit_lock: touches_lock.then_some(&edit_lock as &dyn Fn(&mut LockFile)),
+            authored: &authored,
+            message: &format!("{verb}: set member branches\n{listing}"),
+            naming: crate::repin::Naming::by_name(
+                verb,
+                steps.iter().map(|step| step.member.clone()),
+            ),
+        },
+    )?;
     for step in steps {
         eprintln!("rwv {verb}: {}: branch -> {}", step.member, step.branch);
     }
@@ -921,24 +964,17 @@ pub struct SetBranch<'a> {
 }
 
 fn candidate_plan(
+    views: &crate::views::Views,
     aligner: &Aligner,
     member: &Member<'_>,
     step: &EntryStep,
     lock: &LockFile,
 ) -> anyhow::Result<Plan> {
     let raw = RawRefName::new(step.branch.local_counterpart().as_str());
-    let exists = member
-        .vcs
-        .store_view(member.dir)
-        .map(|view| view.resolved_tip(&raw))?
-        .is_some()
-        || !member
-            .vcs
-            .store_view(member.dir)
-            .map(|view| view.copies_of(&raw))?
-            .is_empty();
+    let seen = views.store(member.vcs, member.dir)?;
+    let exists = seen.resolved_tip(&raw).is_some() || !seen.copies_of(&raw).is_empty();
     if exists {
-        return aligner.plan(member, Some(lock));
+        return aligner.plan(views, member, Some(lock));
     }
     let at = step
         .creates
@@ -969,7 +1005,8 @@ pub fn run_set_branch(
     ctx: &WorkspaceContext,
     opts: crate::activate::ActivateOptions,
 ) -> anyhow::Result<()> {
-    let loaded = Loaded::open(ctx, VERB)?;
+    let views = &crate::views::Views::new();
+    let loaded = Loaded::open(views, ctx, VERB)?;
     let entry_request = BranchEntry {
         member: RepoPath::new(request.repo)?,
         branch: request.branch.to_owned(),
@@ -982,16 +1019,18 @@ pub fn run_set_branch(
     };
     let member = entry_request.member.clone();
     let project_vcs = crate::vcs::project_vcs();
-    let moved: Vec<_> = crate::branch::checked_out(project_vcs.as_ref(), &loaded.project_dir)?
-        .map(|on| (crate::manifest::RepoKey::Project, on))
-        .into_iter()
-        .chain([(
-            crate::manifest::RepoKey::Member(member.clone()),
-            request.branch.to_owned(),
-        )])
-        .collect();
+    let moved: Vec<_> =
+        crate::branch::checked_out(project_vcs.as_ref(), views, &loaded.project_dir)?
+            .map(|on| (crate::manifest::RepoKey::Project, on))
+            .into_iter()
+            .chain([(
+                crate::manifest::RepoKey::Member(member.clone()),
+                request.branch.to_owned(),
+            )])
+            .collect();
     crate::landing_claim::refuse_moving_claimed(
         project_vcs.as_ref(),
+        views,
         &loaded.project_dir,
         &loaded.project,
         &moved,
@@ -999,7 +1038,7 @@ pub fn run_set_branch(
     )?;
     let new_url: Option<crate::manifest::RepoUrl> = request.url.map(str::parse).transpose()?;
     let mut refusals = Report::default();
-    let step = judge_entry(ctx, &loaded, VERB, &entry_request, &mut refusals)?;
+    let step = judge_entry(views, ctx, &loaded, VERB, &entry_request, &mut refusals)?;
     let located = loaded.checkout(ctx, &member);
     let dir = located.dir.clone();
     let entry = loaded
@@ -1010,7 +1049,7 @@ pub fn run_set_branch(
     let vcs = vcs_for(entry.vcs_type);
     let vcs = vcs.as_ref();
 
-    if let Err(e) = crate::manifest_commit::judge(&loaded.project_dir) {
+    if let Err(e) = crate::manifest_commit::judge(views, &loaded.project_dir) {
         crate::member_url::merge_refusal(&mut refusals, e)?;
     }
 
@@ -1018,6 +1057,7 @@ pub fn run_set_branch(
     if let (Some(step), Some(new_url)) = (&step, &new_url) {
         relink = crate::member_url::judge_relink_of(
             vcs,
+            views,
             &member,
             &dir,
             &RawRefName::new(step.branch.local_counterpart().as_str()),
@@ -1054,6 +1094,7 @@ pub fn run_set_branch(
             judge_move(
                 &loaded,
                 vcs,
+                views,
                 &member,
                 &dir,
                 &after,
@@ -1070,9 +1111,10 @@ pub fn run_set_branch(
         .then(|| vcs.backup_unpreserved_head(&dir))
         .transpose()?
         .flatten();
+    views.moved_unseen(&dir);
 
     let mut manifest = loaded.manifest.clone();
-    step.apply(vcs, &dir, &mut manifest, &mut new_lock)?;
+    step.apply(vcs, views, &dir, &mut manifest, &mut new_lock)?;
     if let Some(new_url) = &new_url {
         let mut held = manifest
             .get_entry(&member)
@@ -1114,10 +1156,10 @@ pub fn run_set_branch(
     }
     if located.aligns && !owned_in_feature {
         notes.extend(align_member(
-            &loaded, vcs, &member, &dir, &after, &new_lock, VERB,
+            &loaded, vcs, views, &member, &dir, &after, &new_lock, VERB,
         )?);
     }
-    relink.apply(vcs, &dir)?;
+    relink.apply(vcs, views, &dir)?;
     if let Some(lines) = relink.describe(vcs, &member) {
         notes.push(lines.replacen(&format!("{member}: "), "", 1));
     }
@@ -1164,12 +1206,13 @@ pub fn run_set_branch(
         }
     };
     let settled_authored = crate::manifest_commit::authored_across(
+        views,
         ctx,
         &loaded.project,
         &[&loaded.manifest, &manifest],
     );
     let touches_lock = step.pin.is_some() || new_url.is_some();
-    crate::manifest_commit::commit(&crate::manifest_commit::MemberCommit {
+    crate::manifest_commit::commit(views, &crate::manifest_commit::MemberCommit {
         project: &loaded.project,
         project_dir: &loaded.project_dir,
         edit_manifest: &edit_manifest,
@@ -1186,7 +1229,7 @@ pub fn run_set_branch(
         eprintln!("rwv {VERB}: {member}: {note}");
     }
     if let (Some(pin), Some(was)) = (&step.pin, &step.was_pin) {
-        crate::lock::report_backward_repin(vcs, &dir, VERB, &member, was, pin)?;
+        crate::lock::report_backward_repin(vcs, views, &dir, VERB, &member, was, pin)?;
     }
     let own = loaded.aligner.checked_out().map(|branch| {
         format!(

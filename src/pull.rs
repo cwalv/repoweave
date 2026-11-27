@@ -20,7 +20,6 @@ use crate::refusal::RefusalKind;
 use crate::selector::RepoFilter;
 use crate::skipped::SkippedEffect;
 use crate::update::{update_members, MemberOutcomeOutput};
-use crate::vcs::ReadStore;
 use crate::vcs::{
     project_vcs, vcs_for, AttachedRef, HeadAttachment, Range, RawRefName, ResolvedRevisionId,
     Spelled, Vcs,
@@ -184,15 +183,16 @@ pub fn run_pull(
     activation: ActivateOptions,
     take: Take,
 ) -> anyhow::Result<()> {
+    let views = &crate::views::Views::new();
     let resumed = match &take {
-        Take::Continue => Some(Op::resume(ctx, OpVerb::Pull)?),
+        Take::Continue => Some(Op::resume(views, ctx, OpVerb::Pull)?),
         Take::Fresh { .. } => None,
     };
     let fetched = match &resumed {
         Some(_) => None,
         None => {
             let everything = MemberSelection::new(RepoFilter::parse(&[], &[])?, false);
-            let fetched = fetch_repos(ctx, &everything, jobs, output)?;
+            let fetched = fetch_repos(views, ctx, &everything, jobs, output)?;
             if fetched.unconfirmed > 0 {
                 crate::refuse!(
                     RefusalKind::PartialRunAborted,
@@ -205,13 +205,15 @@ pub fn run_pull(
             Some(fetched)
         }
     };
+    let views = &crate::views::Views::new();
     let project_name = match &ctx.checkout {
         Checkout::Primary { .. } => ctx.require_active_project_on_disk()?.clone(),
         Checkout::Workweave { project, .. } => project.clone(),
     };
-    crate::branch::require_recorded(ctx)?;
+    crate::branch::require_recorded(views, ctx)?;
     if let Some((op, _, _)) = &resumed {
         crate::sync::hold_on_member_drift(
+            views,
             ctx.active_path(),
             &project_name,
             &crate::op_state::SavepointKey::Op(op.id.clone()),
@@ -220,6 +222,7 @@ pub fn run_pull(
     }
     if resumed.is_none() {
         crate::diagnosis::settle_project_drift(
+            views,
             &project_name,
             &crate::workspace::project_dir(ctx.active_path(), &project_name),
         )?;
@@ -260,10 +263,10 @@ pub fn run_pull(
         }
         (Take::Continue, None) => unreachable!("a continue resumes an op"),
     };
-    let project = take_in_project(ctx, &project_name, output, &how)?;
+    let project = take_in_project(views, ctx, &project_name, output, &how)?;
 
     crate::test_pause::point("aligning-source");
-    let run = update_members(ctx, selection, jobs, output, activation)?;
+    let run = update_members(views, ctx, selection, jobs, output, activation)?;
     if output.is_json() {
         PullJsonOutput {
             schema: PULL_SCHEMA_URL.to_owned(),
@@ -315,21 +318,23 @@ fn savepoint_repos(ctx: &WorkspaceContext, project: &ProjectName) -> Vec<(PathBu
 /// it is behind, and merge or reset it where it has diverged and the flags
 /// say so; report what the commits it took in changed.
 fn take_in_project(
+    views: &crate::views::Views,
     ctx: &WorkspaceContext,
     project: &ProjectName,
     output: OutputMode,
     how: &How,
 ) -> anyhow::Result<ProjectTakeInOutput> {
-    let taken = take_in_project_branch(ctx, project, output, how)?;
+    let taken = take_in_project_branch(views, ctx, project, output, how)?;
     if let Some((op, _)) = &how.resumed {
         if crate::op_state::read_owner(&op.workspace)?.is_some() {
-            op.finish(&savepoint_repos(ctx, project));
+            op.finish(views, &savepoint_repos(ctx, project));
         }
     }
     Ok(taken)
 }
 
 fn take_in_project_branch(
+    views: &crate::views::Views,
     ctx: &WorkspaceContext,
     project: &ProjectName,
     output: OutputMode,
@@ -354,7 +359,7 @@ fn take_in_project_branch(
         member_changes: Vec::new(),
     };
 
-    let attached = match crate::vcs::head_attachment(&*vcs, &dir)? {
+    let attached = match views.attachment(&*vcs, &dir)? {
         HeadAttachment::Attached(attached) => attached,
         HeadAttachment::Detached(_) | HeadAttachment::Unborn(_) => {
             say(format!("{path}: on no branch, so nothing to take in"));
@@ -376,9 +381,9 @@ fn take_in_project_branch(
         say(format!("{path}: '{attached}' has no upstream to take in"));
         return Ok(taken);
     };
-    let head = crate::vcs::head_commit(&*vcs, &dir)?;
+    let head = views.head(&*vcs, &dir)?;
     let operand = RepoOperand::Project(project.clone());
-    let store = vcs.open_store(&dir)?;
+    let store = views.store_handle(&*vcs, &dir)?;
     let relation = store.history().relation(head.id(), upstream.id())?;
     let contains_upstream = relation.contains_other();
     let reset = how.flags.resets(&operand) && head != upstream;
@@ -402,6 +407,7 @@ fn take_in_project_branch(
         };
         crate::cherry_pick::branch_tip_manifest(
             vcs.as_ref(),
+            views,
             &path,
             &dir,
             &upstream,
@@ -411,7 +417,7 @@ fn take_in_project_branch(
     }
     if reset {
         return reset_project(
-            ctx, project, &dir, &attached, &upstream, &head, how, taken, &say,
+            views, ctx, project, &dir, &attached, &upstream, &head, how, taken, &say,
         );
     }
     if diverged || (contains_upstream && how.resumed.is_some()) {
@@ -427,13 +433,14 @@ fn take_in_project_branch(
                 .checkout(&dir)
                 .bind("<repo>", &path)
                 .subject(format!("{ahead} ahead, {behind} behind"));
-            let url_remote = vcs
-                .store_view(&dir)
+            let url_remote = views
+                .store(&*vcs, &dir)
                 .map(|view| view.project_url_remote())
                 .ok()
                 .flatten();
             if !crate::push_branch::upstream_is_push_branch(
                 vcs.as_ref(),
+                views,
                 &dir,
                 &RawRefName::new(attached.to_string()),
                 url_remote.as_ref(),
@@ -443,7 +450,7 @@ fn take_in_project_branch(
             return Err(judging.judge(vcs.as_ref()).refused());
         }
         return merge_project(
-            ctx, project, &dir, &attached, &upstream, &head, how, taken, &say,
+            views, ctx, project, &dir, &attached, &upstream, &head, how, taken, &say,
         );
     }
 
@@ -456,11 +463,11 @@ fn take_in_project_branch(
         refused_files: &[Manifest::FILE_NAME, LockFile::FILE_NAME],
         destination: Some(&upstream),
     }
-    .judge(vcs.as_ref(), &mut report)?;
+    .judge(vcs.as_ref(), views, &mut report)?;
     report.into_result()?;
 
     let before = Recorded::read(&dir)?;
-    crate::vcs::bring_now(
+    views.bring_to(
         vcs.as_ref(),
         &dir,
         crate::vcs::BringTo::Advance {
@@ -468,7 +475,7 @@ fn take_in_project_branch(
         },
         None,
     )?;
-    crate::lock::report_left_edits(vcs.as_ref(), project, &dir, &BTreeSet::new())?;
+    crate::lock::report_left_edits(vcs.as_ref(), views, project, &dir, &BTreeSet::new())?;
     let after = Recorded::read(&dir)?;
     taken.result = TakeIn::Advanced;
     taken.from = Some(head.id().as_str().to_owned());
@@ -479,7 +486,7 @@ fn take_in_project_branch(
         upstream.id().short()
     ));
 
-    taken.re_pinned = re_pinned(ctx, &before, &after);
+    taken.re_pinned = re_pinned(views, ctx, &before, &after);
     for moved in &taken.re_pinned {
         say(format!(
             "re-pinned {}: {} -> {}",
@@ -510,7 +517,12 @@ fn describe_change(change: &MemberChangeOutput) -> String {
 /// The members `after`'s lock pins at a commit that does not descend from the
 /// one `before`'s pinned. A pin either clone cannot place is not reported:
 /// nothing here can tell which way it moved.
-fn re_pinned(ctx: &WorkspaceContext, before: &Recorded, after: &Recorded) -> Vec<RePinnedOutput> {
+fn re_pinned(
+    views: &crate::views::Views,
+    ctx: &WorkspaceContext,
+    before: &Recorded,
+    after: &Recorded,
+) -> Vec<RePinnedOutput> {
     let (Some(old), Some(new)) = (&before.lock, &after.lock) else {
         return Vec::new();
     };
@@ -527,7 +539,9 @@ fn re_pinned(ctx: &WorkspaceContext, before: &Recorded, after: &Recorded) -> Vec
         };
         let vcs = vcs_for(entry.vcs_type);
         let dir = ctx.primary_path().join(path.as_path());
-        let (Ok(checkout), Ok(store)) = (vcs.open(&dir), vcs.open_store(&dir)) else {
+        let (Ok(checkout), Ok(store)) =
+            (views.handle(&*vcs, &dir), views.store_handle(&*vcs, &dir))
+        else {
             continue;
         };
         let (Ok(Some(from)), Ok(Some(to))) = (
@@ -595,6 +609,7 @@ pub(crate) fn differing_fields(was: &RepoEntry, now: &RepoEntry) -> Vec<String> 
 
 #[allow(clippy::too_many_arguments)]
 fn reset_project(
+    views: &crate::views::Views,
     ctx: &WorkspaceContext,
     project: &ProjectName,
     dir: &Path,
@@ -608,10 +623,13 @@ fn reset_project(
     let vcs = project_vcs();
     let path = project_rel_path(project);
     let branch = RawRefName::new(attached.to_string());
-    let tracked = crate::vcs::read_view(&*vcs, dir).map(|view| view.tracked_paths())?;
+    let tracked = views
+        .checkout(&*vcs, dir)
+        .map(|view| view.tracked_paths())?;
     let mut report = Report::default();
     crate::merge_upstream::judge_dependents(
         vcs.as_ref(),
+        views,
         dir,
         attached.to_string().as_str(),
         &mut report,
@@ -619,17 +637,18 @@ fn reset_project(
     crate::merge_upstream::judge_reset(
         &path,
         Some(upstream),
-        judge_edits(vcs.as_ref(), &path, dir, tracked, None),
+        judge_edits(vcs.as_ref(), views, &path, dir, tracked, None),
         &mut report,
     );
     report.into_result()?;
     let repos = savepoint_repos(ctx, project);
     let op = match &how.resumed {
         Some((op, _)) => {
-            op.refile(&repos)?;
+            op.refile(views, &repos)?;
             Op::adopt(op)
         }
         None => Op::begin(
+            views,
             ctx.active_path(),
             project,
             OpVerb::Pull,
@@ -643,12 +662,13 @@ fn reset_project(
         ctx.active_path(),
         RepoKey::Project,
         vcs.as_ref(),
+        views,
         dir,
         &branch,
         Some(attached),
         upstream,
     )?;
-    op.finish(&repos);
+    op.finish(views, &repos);
     taken.result = TakeIn::Reset;
     taken.from = Some(head.id().as_str().to_owned());
     taken.to = Some(upstream.id().as_str().to_owned());
@@ -664,6 +684,7 @@ fn reset_project(
 
 #[allow(clippy::too_many_arguments)]
 fn merge_project(
+    views: &crate::views::Views,
     ctx: &WorkspaceContext,
     project: &ProjectName,
     dir: &Path,
@@ -677,7 +698,7 @@ fn merge_project(
     let vcs = project_vcs();
     let path = project_rel_path(project);
     let repos = savepoint_repos(ctx, project);
-    let lineage = crate::feature_sync::feature_lineage(ctx, project)?;
+    let lineage = crate::feature_sync::feature_lineage(views, ctx, project)?;
     let sides = Sides {
         first: upstream.id().clone(),
         second: head.id().clone(),
@@ -686,13 +707,16 @@ fn merge_project(
     let op = match &how.resumed {
         Some((op, _)) => op,
         None => {
-            let tracked = crate::vcs::read_view(&*vcs, dir).map(|view| view.tracked_paths())?;
+            let tracked = views
+                .checkout(&*vcs, dir)
+                .map(|view| view.tracked_paths())?;
             let mut report = Report::default();
-            report.extend(judge_edits(vcs.as_ref(), &path, dir, tracked, None));
+            report.extend(judge_edits(vcs.as_ref(), views, &path, dir, tracked, None));
             if let (Some(lineage), Some((merged, merging))) = (
                 &lineage,
                 crate::project_merge::member_merges_planned(
                     vcs.as_ref(),
+                    views,
                     ctx.active_path(),
                     dir,
                     &sides,
@@ -700,6 +724,7 @@ fn merge_project(
                 )?,
             ) {
                 lineage.judge_member_merges(
+                    views,
                     ctx.active_path(),
                     &merged,
                     &merging,
@@ -709,6 +734,7 @@ fn merge_project(
             }
             report.into_result()?;
             began = Op::begin(
+                views,
                 ctx.active_path(),
                 project,
                 OpVerb::Pull,
@@ -722,8 +748,8 @@ fn merge_project(
     if how.resumed.is_none() {
         op.record_upstream(RepoKey::Project, upstream.id())?;
     }
-    let merged = if vcs
-        .open_store(dir)?
+    let merged = if views
+        .store_handle(&*vcs, dir)?
         .history()
         .is_ancestor(upstream.id(), head.id())?
     {
@@ -740,7 +766,7 @@ fn merge_project(
             members: crate::project_merge::MemberMerging::BothChanged(lineage),
             rebases: Vec::new(),
         }
-        .run(&sides)
+        .run(views, &sides)
         .and_then(|(commit, pruning)| {
             for line in pruning
                 .iter()
@@ -752,7 +778,7 @@ fn merge_project(
             Ok(commit)
         })?
     };
-    op.finish(&repos);
+    op.finish(views, &repos);
     taken.result = TakeIn::Merged;
     taken.from = Some(head.id().as_str().to_owned());
     taken.to = Some(merged.as_str().to_owned());

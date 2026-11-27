@@ -181,6 +181,7 @@ pub enum Recovered {
     LeftStopped { view: CheckoutView, effect: Effect },
     Abandoned {
         view: CheckoutView,
+        effect: Effect,
         kept: Vec<BackupWitness>,
     },
 }

@@ -42,36 +42,49 @@ pub(crate) fn outgoing(root: &Path, project: &ProjectName) -> Option<ProjectName
 /// The members of `project` that the project the weave root at `root`
 /// presents, when it is not `project`, lists too: their checkouts there are
 /// that project's.
-pub(crate) fn held_by_presented(root: &Path, project: &ProjectName) -> Vec<RepoPath> {
+pub(crate) fn held_by_presented(
+    views: &crate::views::Views,
+    root: &Path,
+    project: &ProjectName,
+) -> Vec<RepoPath> {
     let Some(outgoing) = outgoing(root, project) else {
         return Vec::new();
     };
-    shared_members(root, project, &outgoing, &|_, _| true)
+    shared_members(views, root, project, &outgoing, &|_, _| true)
         .map(|held| held.into_iter().map(|held| held.path).collect())
         .unwrap_or_default()
 }
 
 /// Refuse an activation of `project` over a member it shares with the project
 /// the root presents that holds edits or is not aligned for `project`.
-pub(crate) fn refuse_for_activation(root: &Path, project: &ProjectName) -> anyhow::Result<()> {
-    refuse(root, project, Rule::Activation, &|_, _| true)
+pub(crate) fn refuse_for_activation(
+    views: &crate::views::Views,
+    root: &Path,
+    project: &ProjectName,
+) -> anyhow::Result<()> {
+    refuse(views, root, project, Rule::Activation, &|_, _| true)
 }
 
 /// Refuse an activation of `project` over a member it shares with the project
 /// the root presents that holds edits, before anything is aligned.
-pub(crate) fn refuse_edits(root: &Path, project: &ProjectName) -> anyhow::Result<()> {
-    refuse(root, project, Rule::Edits, &|_, _| true)
+pub(crate) fn refuse_edits(
+    views: &crate::views::Views,
+    root: &Path,
+    project: &ProjectName,
+) -> anyhow::Result<()> {
+    refuse(views, root, project, Rule::Edits, &|_, _| true)
 }
 
 /// Refuse a verb run for `project`, which the root does not present, that
 /// would move a member `project` shares with the project the root presents:
 /// one `covers` names that is not aligned for `project`.
 pub(crate) fn refuse_moving(
+    views: &crate::views::Views,
     root: &Path,
     project: &ProjectName,
     covers: &dyn Fn(&RepoPath, Role) -> bool,
 ) -> anyhow::Result<()> {
-    refuse(root, project, Rule::Movement, covers)
+    refuse(views, root, project, Rule::Movement, covers)
 }
 
 struct Held {
@@ -82,6 +95,7 @@ struct Held {
 }
 
 fn refuse(
+    views: &crate::views::Views,
     root: &Path,
     project: &ProjectName,
     rule: Rule,
@@ -90,19 +104,25 @@ fn refuse(
     let Some(outgoing) = outgoing(root, project) else {
         return Ok(());
     };
-    let shared = shared_members(root, project, &outgoing, covers)?;
+    let shared = shared_members(views, root, project, &outgoing, covers)?;
     if shared.is_empty() {
         return Ok(());
     }
     let mut report = Report::default();
     if rule == Rule::Activation {
-        crate::branch::require_recorded(&WorkspaceContext::resolve_for_project(root, project)?)?;
+        crate::branch::require_recorded(
+            views,
+            &WorkspaceContext::resolve_for_project(root, project)?,
+        )?;
     }
     let aligner = match rule {
         Rule::Edits => None,
-        Rule::Activation | Rule::Movement => {
-            Some(Aligner::open(root, project, Accounting::scan(root)?)?)
-        }
+        Rule::Activation | Rule::Movement => Some(Aligner::open(
+            views,
+            root,
+            project,
+            Accounting::scan(views, root)?,
+        )?),
     };
     let lock = lock_of(root, project)?;
     for held in &shared {
@@ -113,14 +133,16 @@ fn refuse(
             vcs: held.vcs.as_ref(),
         };
         let off = match &aligner {
-            Some(aligner) => aligner.activation_line(&member, lock.as_ref(), &held.path)?,
+            Some(aligner) => aligner.activation_line(views, &member, lock.as_ref(), &held.path)?,
             None => None,
         };
         let edits = || -> anyhow::Result<_> {
-            let dirty =
-                crate::vcs::read_view(&*held.vcs, &held.dir).map(|view| view.tracked_paths())?;
+            let dirty = views
+                .checkout(&*held.vcs, &held.dir)
+                .map(|view| view.tracked_paths())?;
             Ok(judge_edits(
                 held.vcs.as_ref(),
+                views,
                 &held.path,
                 &held.dir,
                 dirty,
@@ -147,6 +169,7 @@ fn refuse(
 }
 
 fn shared_members(
+    views: &crate::views::Views,
     root: &Path,
     project: &ProjectName,
     outgoing: &ProjectName,
@@ -169,7 +192,7 @@ fn shared_members(
             dir: root.join(path.as_path()),
         })
         .filter(|held| {
-            held.vcs.open(&held.dir).is_ok()
+            views.handle(held.vcs.as_ref(), &held.dir).is_ok()
                 && !crate::workweave::is_symlinked_member(&held.dir)
                 && !crate::workweave::is_dangling_link(&held.dir)
         })

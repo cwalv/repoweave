@@ -1,5 +1,4 @@
 use repoweave::git::git_vcs;
-use repoweave::vcs::ReadStore;
 use repoweave::vcs::{
     ConflictOp, DiscardOutcome, LockDriverPart, LockDriverSetup, RawRefName, RegistrationPrune,
     ResolvedRevisionId, VcsError,
@@ -34,7 +33,8 @@ fn init_repo() -> TempDir {
 fn has_uncommitted_changes_clean_repo() {
     let dir = init_repo();
     let vcs = git_vcs();
-    assert!(!repoweave::vcs::read_view(&*vcs, dir.path())
+    assert!(!repoweave::views::Views::new()
+        .checkout(&*vcs, dir.path())
         .map(|view| view.reported().next().is_some())
         .unwrap());
 }
@@ -48,7 +48,8 @@ fn has_uncommitted_changes_staged_changes() {
     common::git_in(p, &["add", "new.txt"]);
 
     let vcs = git_vcs();
-    assert!(repoweave::vcs::read_view(&*vcs, p)
+    assert!(repoweave::views::Views::new()
+        .checkout(&*vcs, p)
         .map(|view| view.reported().next().is_some())
         .unwrap());
 }
@@ -62,7 +63,8 @@ fn has_uncommitted_changes_unstaged_modification() {
     fs::write(p.join("README.md"), "modified").unwrap();
 
     let vcs = git_vcs();
-    assert!(repoweave::vcs::read_view(&*vcs, p)
+    assert!(repoweave::views::Views::new()
+        .checkout(&*vcs, p)
         .map(|view| view.reported().next().is_some())
         .unwrap());
 }
@@ -75,7 +77,8 @@ fn has_uncommitted_changes_untracked_file() {
     fs::write(p.join("untracked.txt"), "hello").unwrap();
 
     let vcs = git_vcs();
-    assert!(repoweave::vcs::read_view(&*vcs, p)
+    assert!(repoweave::views::Views::new()
+        .checkout(&*vcs, p)
         .map(|view| view.reported().next().is_some())
         .unwrap());
 }
@@ -86,7 +89,7 @@ fn has_uncommitted_changes_untracked_file() {
 
 fn display_name_of_head(p: &std::path::Path) -> Option<String> {
     let vcs = git_vcs();
-    let head = repoweave::vcs::head_commit(&*vcs, p).unwrap();
+    let head = repoweave::views::Views::new().head(&*vcs, p).unwrap();
     vcs.open(p)
         .unwrap()
         .store()
@@ -216,7 +219,7 @@ fn a_named_head_skips_a_savepoint_tag() {
     common::git_in(p, &["tag", "rwv/pre-op/op-1"]);
 
     let vcs = git_vcs();
-    let head = repoweave::vcs::named_head(&*vcs, p).unwrap();
+    let head = repoweave::views::Views::new().named_head(&*vcs, p).unwrap();
     assert_eq!(head.display_str(), head.id().as_str());
     assert_eq!(head.display_str().len(), 40);
 }
@@ -230,7 +233,7 @@ fn a_named_head_picks_the_release_tag_over_a_transient_one() {
     common::git_in(p, &["tag", "v9.9.9"]);
 
     let vcs = git_vcs();
-    let head = repoweave::vcs::named_head(&*vcs, p).unwrap();
+    let head = repoweave::views::Views::new().named_head(&*vcs, p).unwrap();
     assert_eq!(head.display_str(), "v9.9.9");
 }
 
@@ -248,7 +251,7 @@ fn revision_id_tag_form_equals_sha_form_after_resolve() {
     common::git_in(p, &["tag", "v1.0.0"]);
 
     let vcs = git_vcs();
-    let head_sha_form = repoweave::vcs::head_commit(&*vcs, p).unwrap();
+    let head_sha_form = repoweave::views::Views::new().head(&*vcs, p).unwrap();
     let tag_form_resolved = resolve(p, "v1.0.0").unwrap();
     assert_eq!(tag_form_resolved, head_sha_form);
 }
@@ -262,7 +265,8 @@ fn has_uncommitted_changes_deleted_tracked_file() {
     fs::remove_file(p.join("README.md")).unwrap();
 
     let vcs = git_vcs();
-    assert!(repoweave::vcs::read_view(&*vcs, p)
+    assert!(repoweave::views::Views::new()
+        .checkout(&*vcs, p)
         .map(|view| view.reported().next().is_some())
         .unwrap());
 }
@@ -281,7 +285,8 @@ fn has_uncommitted_changes_gitignored_file() {
 
     let vcs = git_vcs();
     // Ignored files should NOT count as uncommitted changes.
-    assert!(!repoweave::vcs::read_view(&*vcs, p)
+    assert!(!repoweave::views::Views::new()
+        .checkout(&*vcs, p)
         .map(|view| view.reported().next().is_some())
         .unwrap());
 }
@@ -295,7 +300,8 @@ fn has_uncommitted_changes_staged_deletion() {
     common::git_in(p, &["rm", "README.md"]);
 
     let vcs = git_vcs();
-    assert!(repoweave::vcs::read_view(&*vcs, p)
+    assert!(repoweave::views::Views::new()
+        .checkout(&*vcs, p)
         .map(|view| view.reported().next().is_some())
         .unwrap());
 }
@@ -311,7 +317,8 @@ fn dirty_file_names_lists_tracked_and_untracked() {
     fs::write(p.join("README.md"), "modified").unwrap();
     fs::write(p.join("scratch.txt"), "new").unwrap();
 
-    let mut names = repoweave::vcs::read_view(&*git_vcs(), p)
+    let mut names = repoweave::views::Views::new()
+        .checkout(&*git_vcs(), p)
         .map(|view| view.reported_paths())
         .unwrap();
     names.sort();
@@ -326,7 +333,8 @@ fn tracked_dirty_file_names_excludes_untracked() {
     fs::write(p.join("scratch.txt"), "new").unwrap();
 
     assert_eq!(
-        repoweave::vcs::read_view(&*git_vcs(), p)
+        repoweave::views::Views::new()
+            .checkout(&*git_vcs(), p)
             .map(|view| view.tracked_paths())
             .unwrap(),
         ["README.md"]
@@ -338,11 +346,13 @@ fn dirty_file_names_empty_on_clean_repo() {
     let dir = init_repo();
     let p = dir.path();
 
-    assert!(repoweave::vcs::read_view(&*git_vcs(), p)
+    assert!(repoweave::views::Views::new()
+        .checkout(&*git_vcs(), p)
         .map(|view| view.reported_paths())
         .unwrap()
         .is_empty());
-    assert!(repoweave::vcs::read_view(&*git_vcs(), p)
+    assert!(repoweave::views::Views::new()
+        .checkout(&*git_vcs(), p)
         .map(|view| view.tracked_paths())
         .unwrap()
         .is_empty());
@@ -624,7 +634,7 @@ fn resolve_revision_then_equal_to_head_revision() {
 
     let vcs = git_vcs();
     let lock_entry = resolve(p, "v0.3.4").unwrap();
-    let head = repoweave::vcs::head_commit(&*vcs, p).unwrap();
+    let head = repoweave::views::Views::new().head(&*vcs, p).unwrap();
     assert_eq!(
         lock_entry, head,
         "tag-form lock and SHA HEAD should compare equal once both resolved"
@@ -638,7 +648,7 @@ fn the_head_commit_is_an_id_and_its_tag_is_a_display_name() {
     common::git_in(p, &["tag", "v0.3.4"]);
 
     let vcs = git_vcs();
-    let head = repoweave::vcs::head_commit(&*vcs, p).unwrap();
+    let head = repoweave::views::Views::new().head(&*vcs, p).unwrap();
     let head_sha = common::git_in(p, &["rev-parse", "HEAD"]);
     assert_eq!(head.id().as_str(), &head_sha);
     assert_eq!(head.display_str(), head_sha);
@@ -689,7 +699,7 @@ fn raw_revision_id_tag_resolves_to_head_sha() {
     let raw = RawRevisionId::new("v1.0.0");
     let vcs = git_vcs();
     let resolved = resolve(p, raw.as_str()).unwrap();
-    let head = repoweave::vcs::head_commit(&*vcs, p).unwrap();
+    let head = repoweave::views::Views::new().head(&*vcs, p).unwrap();
     assert_eq!(resolved, head);
     // Display preserves the tag form for human-readable output / lock writes.
     assert_eq!(resolved.display_str(), "v1.0.0");
@@ -732,8 +742,8 @@ fn only_remote(
     vcs: &dyn repoweave::vcs::Vcs,
     repo: &std::path::Path,
 ) -> repoweave::vcs::RemoteHandle {
-    let mut remotes = vcs
-        .store_view(repo)
+    let mut remotes = repoweave::views::Views::new()
+        .store(vcs, repo)
         .map(|view| view.recorded_urls())
         .unwrap();
     assert_eq!(remotes.len(), 1, "the fixture clone has one remote");
@@ -747,8 +757,8 @@ fn a_remote_copy_is_read_from_the_remote_it_is_asked_of() {
 
     let vcs = git_vcs();
     let remote = only_remote(vcs.as_ref(), &local);
-    let resolved = vcs
-        .store_view(&local)
+    let resolved = repoweave::views::Views::new()
+        .store(&*vcs, &local)
         .unwrap()
         .on_remote(&remote, &RawRefName::new("main"))
         .unwrap();
@@ -763,7 +773,7 @@ fn a_branch_the_remote_lacks_has_no_remote_copy() {
 
     let vcs = git_vcs();
     let remote = only_remote(vcs.as_ref(), &local);
-    let view = vcs.store_view(&local).unwrap();
+    let view = repoweave::views::Views::new().store(&*vcs, &local).unwrap();
 
     assert_eq!(
         view.on_remote(&remote, &RawRefName::new("nonexistent-branch")),
@@ -1489,9 +1499,14 @@ fn edits_dirty_for_an_untracked_file_prints_choices_that_clear_it() {
     fs::write(dir.join("notes.txt"), "mine\n").unwrap();
     let vcs = git_vcs();
 
-    let judged =
-        repoweave::diagnosis::dirty(vcs.as_ref(), "lib", dir, vec!["notes.txt".to_owned()])
-            .judge(vcs.as_ref());
+    let judged = repoweave::diagnosis::dirty(
+        vcs.as_ref(),
+        &repoweave::views::Views::new(),
+        "lib",
+        dir,
+        vec!["notes.txt".to_owned()],
+    )
+    .judge(vcs.as_ref());
     let lines: Vec<String> = judged
         .output()
         .choices

@@ -18,12 +18,13 @@ use crate::vcs::{vcs_for, Checkout, CommitId, DeclareIn, LockDriverPart, MergeDr
 /// its backend runs none, so the lock merges as text.
 pub(crate) fn driver_state(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
 ) -> Result<Option<crate::vcs::LockDriverSetup>, crate::vcs::VcsError> {
     let Some(driver) = vcs.project(dir)?.merge_driver() else {
         return Ok(None);
     };
-    driver.state(&vcs.open(dir)?).map(Some)
+    driver.state(&views.handle(vcs, dir)?).map(Some)
 }
 
 /// Define the lock merge driver in the project repo `dir`'s store, where its
@@ -40,11 +41,12 @@ pub(crate) fn install(vcs: &dyn Vcs, dir: &Path) -> Result<(), crate::vcs::VcsEr
 /// belongs to when that is not the one the verb runs in.
 pub(crate) fn refuse_unmigrated(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     repo: impl fmt::Display,
     dir: &Path,
     workspace: Option<&Path>,
 ) -> anyhow::Result<()> {
-    let Ok(checkout) = vcs.open(dir) else {
+    let Ok(checkout) = views.handle(vcs, dir) else {
         return Ok(());
     };
     let Some(driver) = vcs.project(dir)?.merge_driver() else {
@@ -74,14 +76,17 @@ pub(crate) fn refuse_unmigrated(
 /// holds, it is not a lock any side agreed on.
 pub(crate) fn refuse_unresolved(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     repo: impl fmt::Display,
     dir: &Path,
     workspace: Option<&Path>,
 ) -> anyhow::Result<()> {
-    if !vcs.open(dir).is_ok() {
+    if !views.handle(vcs, dir).is_ok() {
         return Ok(());
     }
-    let unmerged = crate::vcs::read_view(vcs, dir).map(|view| view.unresolved_paths())?;
+    let unmerged = views
+        .checkout(vcs, dir)
+        .map(|view| view.unresolved_paths())?;
     if !unmerged.iter().any(|path| path == LockFile::FILE_NAME) {
         return Ok(());
     }
@@ -123,20 +128,24 @@ pub(crate) struct Migrated {
 /// The commit holds the rewrite alone, whatever else is staged; it is
 /// withheld, the working copy then left alone too, while an operation is in
 /// progress.
-pub(crate) fn migrate(vcs: &dyn Vcs, dir: &Path) -> anyhow::Result<Migrated> {
+pub(crate) fn migrate(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+) -> anyhow::Result<Migrated> {
     let mut migrated = Migrated::default();
     let Some(driver) = vcs.project(dir)?.merge_driver() else {
         return Ok(migrated);
     };
-    let checkout = vcs.open(dir)?;
+    let checkout = views.handle(vcs, dir)?;
     let setup = driver.state(&checkout)?;
     if setup.declaration != LockDriverPart::Current {
-        let head = crate::vcs::head_commit(vcs, dir).ok();
+        let head = views.head(vcs, dir).ok();
         let rewritten = match &head {
             Some(head) => driver.declare(&checkout, DeclareIn::Commit(head.id()))?,
             None => None,
         };
-        match (&rewritten, crate::vcs::mid_operation(vcs, dir)) {
+        match (&rewritten, views.mid_operation(vcs, dir)) {
             (Some(_), Some(op)) => {
                 migrated.withheld = Some(format!(
                     "a {} is in progress in the project repo; finish or abort it first",
@@ -144,10 +153,13 @@ pub(crate) fn migrate(vcs: &dyn Vcs, dir: &Path) -> anyhow::Result<Migrated> {
                 ))
             }
             (Some(declared), None) => {
-                vcs.stage_content(dir, &declared.file, declared.text.as_bytes())?;
+                let staged = vcs.stage_content(dir, &declared.file, declared.text.as_bytes());
+                views.moved_unseen(dir);
+                staged?;
                 let file = declared.file.to_string_lossy();
                 migrated.committed = crate::repin::commit(
                     vcs,
+                    views,
                     dir,
                     &[file.as_ref()],
                     "chore: set up the rwv.lock merge driver (rwv doctor --fix)",
@@ -159,7 +171,9 @@ pub(crate) fn migrate(vcs: &dyn Vcs, dir: &Path) -> anyhow::Result<Migrated> {
             (None, _) => {}
         }
         if migrated.withheld.is_none() {
-            migrated.declared = driver.declare(&checkout, DeclareIn::WorkingCopy)?.is_some();
+            let declared = driver.declare(&checkout, DeclareIn::WorkingCopy);
+            views.moved_unseen(dir);
+            migrated.declared = declared?.is_some();
         }
     }
     if setup.definition != LockDriverPart::Current {
@@ -221,7 +235,13 @@ pub fn run(
     };
     let (base_text, yours_text, incoming_text) = (read(base)?, read(yours)?, read(incoming)?);
     let vcs = crate::vcs::project_vcs();
-    let decided = decide(vcs.as_ref(), dir, [&base_text, &yours_text, &incoming_text]);
+    let views = &crate::views::Views::new();
+    let decided = decide(
+        vcs.as_ref(),
+        views,
+        dir,
+        [&base_text, &yours_text, &incoming_text],
+    );
     let (written, outcome) = match decided {
         Ok(lock) => {
             let mut json =
@@ -268,7 +288,12 @@ fn pins_of(text: &str) -> Option<(Held, BTreeMap<RepoPath, LockEntry>)> {
     Some((held, lock.repo_map().clone()))
 }
 
-fn decide(vcs: &dyn Vcs, dir: &Path, texts: [&str; 3]) -> Result<LockFile, Vec<String>> {
+fn decide(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+    texts: [&str; 3],
+) -> Result<LockFile, Vec<String>> {
     let [base, yours, incoming] = texts.map(pins_of);
     let (Some(base), Some(yours), Some(incoming)) = (base, yours, incoming) else {
         return Err(vec![
@@ -289,16 +314,17 @@ fn decide(vcs: &dyn Vcs, dir: &Path, texts: [&str; 3]) -> Result<LockFile, Vec<S
         });
     let mut ours_manifest = None;
     if let Some((ours_commit, theirs_commit)) = &sides {
-        yours_held.declared = declared_at(vcs, dir, ours_commit);
-        incoming_held.declared = declared_at(vcs, dir, theirs_commit);
+        yours_held.declared = declared_at(vcs, views, dir, ours_commit);
+        incoming_held.declared = declared_at(vcs, views, dir, theirs_commit);
         if let Ok([only]) = <[CommitId; 1]>::try_from(
-            vcs.open_store(dir)
+            views
+                .store_handle(vcs, dir)
                 .and_then(|store| store.history().merge_bases(ours_commit, theirs_commit))
                 .unwrap_or_default(),
         ) {
-            base_held.declared = declared_at(vcs, dir, &only);
+            base_held.declared = declared_at(vcs, views, dir, &only);
         }
-        ours_manifest = manifest_at(vcs, dir, ours_commit);
+        ours_manifest = manifest_at(vcs, views, dir, ours_commit);
     }
 
     let members: BTreeSet<&RepoPath> = base_held
@@ -327,6 +353,7 @@ fn decide(vcs: &dyn Vcs, dir: &Path, texts: [&str; 3]) -> Result<LockFile, Vec<S
     }
 
     let reach = MemberReach {
+        views,
         root: weave_root_of(dir),
         manifest: ours_manifest.as_ref(),
     };
@@ -412,9 +439,14 @@ fn three_way<'a, T: PartialEq>(
     }
 }
 
-fn manifest_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Option<Manifest> {
-    let text = vcs
-        .open_store(dir)
+fn manifest_at(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+    commit: &CommitId,
+) -> Option<Manifest> {
+    let text = views
+        .store_handle(vcs, dir)
         .ok()?
         .history()
         .text(commit, Manifest::FILE_NAME)
@@ -422,8 +454,13 @@ fn manifest_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Option<Manifest>
     Manifest::from_toml_str(&text).ok()
 }
 
-fn declared_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> BTreeMap<RepoPath, String> {
-    manifest_at(vcs, dir, commit)
+fn declared_at(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+    commit: &CommitId,
+) -> BTreeMap<RepoPath, String> {
+    manifest_at(vcs, views, dir, commit)
         .map(|manifest| {
             manifest
                 .iter_entries()
@@ -445,6 +482,7 @@ fn weave_root_of(dir: &Path) -> Option<&Path> {
 }
 
 struct MemberReach<'a> {
+    views: &'a crate::views::Views,
     root: Option<&'a Path>,
     manifest: Option<&'a Manifest>,
 }
@@ -452,8 +490,12 @@ struct MemberReach<'a> {
 impl Reach for MemberReach<'_> {
     fn reaches(&self, member: &RepoPath, ancestor: &CommitId, of: &CommitId) -> Option<bool> {
         let entry = self.manifest?.get_entry(member)?;
-        let store = vcs_for(entry.vcs_type)
-            .open_store(&self.root?.join(member.as_path()))
+        let store = self
+            .views
+            .store_handle(
+                &*vcs_for(entry.vcs_type),
+                &self.root?.join(member.as_path()),
+            )
             .ok()?;
         match store.history().is_ancestor(ancestor, of) {
             Err(crate::vcs::VcsError::NotInStore { .. }) => Some(false),
@@ -463,8 +505,11 @@ impl Reach for MemberReach<'_> {
 
     fn named(&self, member: &RepoPath, name: &str) -> Option<CommitId> {
         let entry = self.manifest?.get_entry(member)?;
-        vcs_for(entry.vcs_type)
-            .open(&self.root?.join(member.as_path()))
+        self.views
+            .handle(
+                &*vcs_for(entry.vcs_type),
+                &self.root?.join(member.as_path()),
+            )
             .ok()?
             .resolve(&crate::vcs::Spelled::in_lock(name))
             .ok()?

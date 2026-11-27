@@ -34,16 +34,17 @@ fn other_tables(manifest: &Manifest) -> toml::Value {
 /// The changes the whole-file commit carries, or `None` where the working
 /// `rwv.toml` is the committed one.
 pub(crate) fn plan(
+    views: &crate::views::Views,
     ctx: &WorkspaceContext,
     _relocking: &Relocking<'_>,
 ) -> anyhow::Result<Option<WholeChanges>> {
     let (project, _) = crate::lock::scope(ctx)?;
     let dir = crate::workspace::project_dir(ctx.active_path(), &project);
     let vcs = project_vcs();
-    if !vcs.open(&dir).is_ok() {
+    if !views.handle(&*vcs, &dir).is_ok() {
         return Ok(None);
     }
-    let Some(head) = crate::manifest_commit::committed_manifest(vcs.as_ref(), &dir)? else {
+    let Some(head) = crate::manifest_commit::committed_manifest(vcs.as_ref(), views, &dir)? else {
         return Ok(None);
     };
     let working = Manifest::from_path(&dir.join(Manifest::FILE_NAME))?;
@@ -99,18 +100,26 @@ fn relocking_for<'a>(relocking: &Relocking<'a>, whole: WholeFile<'a>) -> Relocki
 }
 
 pub(crate) fn run(
+    views: &crate::views::Views,
     ctx: &WorkspaceContext,
     relocking: &Relocking<'_>,
     changes: WholeChanges,
     commit: Option<CommitMessage>,
 ) -> anyhow::Result<()> {
-    let loaded = Loaded::open(ctx, VERB)?;
+    let loaded = Loaded::open(views, ctx, VERB)?;
     let working = loaded.manifest.clone();
-    let committed =
-        crate::manifest_commit::committed_manifest(project_vcs().as_ref(), &loaded.project_dir)?
-            .unwrap_or_else(|| working.clone());
-    let authored =
-        crate::manifest_commit::authored_across(ctx, &loaded.project, &[&committed, &working]);
+    let committed = crate::manifest_commit::committed_manifest(
+        project_vcs().as_ref(),
+        views,
+        &loaded.project_dir,
+    )?
+    .unwrap_or_else(|| working.clone());
+    let authored = crate::manifest_commit::authored_across(
+        views,
+        ctx,
+        &loaded.project,
+        &[&committed, &working],
+    );
 
     let mut refusals = Report::default();
     let mut moving: Vec<Moving> = Vec::new();
@@ -125,7 +134,7 @@ pub(crate) fn run(
             creation: Creation::Existing,
         };
         let Some(step) =
-            crate::member_branch::judge_entry(ctx, &loaded, VERB, &request, &mut refusals)?
+            crate::member_branch::judge_entry(views, ctx, &loaded, VERB, &request, &mut refusals)?
         else {
             continue;
         };
@@ -154,6 +163,7 @@ pub(crate) fn run(
             crate::member_branch::judge_move(
                 &loaded,
                 vcs.as_ref(),
+                views,
                 &entry.member,
                 &located.dir,
                 &entry.after,
@@ -169,6 +179,7 @@ pub(crate) fn run(
         let vcs = vcs_for(change.now.vcs_type);
         let relink = crate::member_url::judge_relink(
             vcs.as_ref(),
+            views,
             &change.path,
             &located.dir,
             &change.was.url,
@@ -190,14 +201,17 @@ pub(crate) fn run(
     {
         let located = loaded.checkout(ctx, &change.path);
         let vcs = vcs_for(change.now.vcs_type);
-        if !vcs.open(&located.dir).is_ok() {
+        if !views.handle(&*vcs, &located.dir).is_ok() {
             continue;
         }
-        let dirty = crate::vcs::read_view(&*vcs, &located.dir).map(|view| view.tracked_paths())?;
+        let dirty = views
+            .checkout(&*vcs, &located.dir)
+            .map(|view| view.tracked_paths())?;
         if let Some(judging) = (!dirty.is_empty())
             .then(|| {
                 crate::diagnosis::dirty_beside_drift(
                     vcs.as_ref(),
+                    views,
                     &change.path,
                     &located.dir,
                     dirty,
@@ -222,6 +236,7 @@ pub(crate) fn run(
     }
     let skipping: BTreeSet<RepoPath> = moving.iter().map(|m| m.member.clone()).collect();
     if let Err(e) = crate::lock::relock(
+        views,
         ctx,
         &relocking_for(
             relocking,
@@ -243,7 +258,7 @@ pub(crate) fn run(
             .expect("an added member is in the manifest");
         let vcs = vcs_of(entry.vcs_type);
         let located = loaded.checkout(ctx, path);
-        if let Some(pin) = crate::add_remove::first_pin(vcs.as_ref(), &located.dir, entry)? {
+        if let Some(pin) = crate::add_remove::first_pin(vcs.as_ref(), views, &located.dir, entry)? {
             lock.insert_entry(
                 path.clone(),
                 LockEntry {
@@ -260,7 +275,7 @@ pub(crate) fn run(
         let vcs = vcs_of(entry.after.vcs_type);
         entry
             .step
-            .apply(vcs.as_ref(), &located.dir, &mut scratch, &mut lock)?;
+            .apply(vcs.as_ref(), views, &located.dir, &mut scratch, &mut lock)?;
     }
     if !moving.is_empty() || !changes.added.is_empty() {
         crate::lock::write_lock_in(&lock, &loaded.project_dir)?;
@@ -274,6 +289,7 @@ pub(crate) fn run(
             crate::member_branch::align_member(
                 &loaded,
                 vcs.as_ref(),
+                views,
                 &entry.member,
                 &located.dir,
                 &entry.after,
@@ -284,7 +300,7 @@ pub(crate) fn run(
     }
     for (member, dir, vcs_type, relink) in &relinks {
         let vcs = vcs_of(*vcs_type);
-        relink.apply(vcs.as_ref(), dir)?;
+        relink.apply(vcs.as_ref(), views, dir)?;
         if let Some(lines) = relink.describe(vcs.as_ref(), member) {
             eprintln!("rwv {VERB}: {lines}");
         }
@@ -292,7 +308,7 @@ pub(crate) fn run(
     for change in changes.changed.iter().filter(|c| c.changed("role")) {
         let located = loaded.checkout(ctx, &change.path);
         let vcs = vcs_of(change.now.vcs_type);
-        if vcs.open(&located.dir).is_ok() && !located.dir.is_symlink() {
+        if views.handle(&*vcs, &located.dir).is_ok() && !located.dir.is_symlink() {
             crate::settle::settle(vcs.as_ref(), &located.dir, change.now.role)?;
         }
     }
@@ -308,6 +324,7 @@ pub(crate) fn run(
     )?;
 
     let pending = crate::lock::relock(
+        views,
         ctx,
         &relocking_for(
             relocking,
@@ -318,18 +335,23 @@ pub(crate) fn run(
         ),
         commit,
     )?;
-    report(ctx, &loaded, &changes, &moving)?;
+    report(views, ctx, &loaded, &changes, &moving)?;
     if let Some(pending) = pending {
         let named = moving
             .iter()
             .filter(|entry| entry.step.pin.is_some())
             .map(|entry| entry.member.clone());
-        crate::lock::commit_project_lock(&pending.by_name("lock --commit", named), &authored)?;
+        crate::lock::commit_project_lock(
+            views,
+            &pending.by_name("lock --commit", named),
+            &authored,
+        )?;
     }
     Ok(())
 }
 
 fn report(
+    views: &crate::views::Views,
     ctx: &WorkspaceContext,
     loaded: &Loaded,
     changes: &WholeChanges,
@@ -365,6 +387,7 @@ fn report(
             if let Some(was) = &entry.step.was_pin {
                 crate::lock::report_backward_repin(
                     vcs_for(entry.after.vcs_type).as_ref(),
+                    views,
                     &loaded.checkout(ctx, &entry.member).dir,
                     VERB,
                     &entry.member,

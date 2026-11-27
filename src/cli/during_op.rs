@@ -133,6 +133,7 @@ pub(crate) fn during_an_operation(spelling: &str) -> DuringAnOperation {
 /// where the operation stopped in it, is refused as that commit would be,
 /// naming the continues that settle the stop.
 pub(crate) fn refuse_where_held(
+    views: &crate::views::Views,
     spelling: &str,
     workspace: Option<&Path>,
     commits_project: bool,
@@ -155,20 +156,24 @@ pub(crate) fn refuse_where_held(
         DuringAnOperation::Runs => Ok(()),
         DuringAnOperation::Refused => {
             if commits_project {
-                refuse_a_commit_at_the_stop(workspace)?;
+                refuse_a_commit_at_the_stop(views, workspace)?;
             }
             crate::op_state::check_no_op_in_progress(&[workspace])
         }
     }
 }
 
-fn refuse_a_commit_at_the_stop(workspace: &Path) -> anyhow::Result<()> {
+fn refuse_a_commit_at_the_stop(
+    views: &crate::views::Views,
+    workspace: &Path,
+) -> anyhow::Result<()> {
     let Some(header) = crate::op_state::read_owner_header(workspace).ok().flatten() else {
         return Ok(());
     };
     let dir = crate::workspace::project_dir(workspace, &header.project);
     crate::commit_guard::refuse_commit_mid_operation(
         crate::vcs::project_vcs().as_ref(),
+        views,
         crate::workspace::project_rel_path(&header.project),
         &dir,
         Some(workspace),

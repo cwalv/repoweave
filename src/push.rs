@@ -19,7 +19,6 @@ use crate::push_branch::{NewerOfBranchAndUpstream, Standing};
 use crate::records::{BranchName, Published, Record, Store};
 use crate::refusal::RefusalKind;
 use crate::selector::RepoFilter;
-use crate::vcs::ReadStore;
 use crate::vcs::{
     project_vcs, vcs_for, BackupSource, HeadAttachment, LocalRefName, PublishRef, Range,
     RawRefName, RemoteHandle, Replace, ResolvedRevisionId, Spelled, Vcs,
@@ -274,16 +273,22 @@ fn refuse_json(
 /// is reported, and the project branch is published without it.
 pub fn run_push(ctx: &WorkspaceContext, request: PushRequest<'_>) -> anyhow::Result<()> {
     let pvcs = project_vcs();
-    let pushed = resolve(ctx, &request, pvcs.as_ref())?;
+    let views = &crate::views::Views::new();
+    let pushed = resolve(ctx, &request, pvcs.as_ref(), views)?;
     let json_refusal = |reported: &Report, e: anyhow::Error| -> anyhow::Error {
         refuse_json(&request, ctx, Vec::new(), reported, e)
     };
     let nothing_reported = Report::default();
 
     if pushed.checked_out && request.mode == PushMode::Publish {
-        let project_aligner =
-            Aligner::open(ctx.active_path(), &pushed.project, Accounting::default())?;
+        let project_aligner = Aligner::open(
+            views,
+            ctx.active_path(),
+            &pushed.project,
+            Accounting::default(),
+        )?;
         crate::entry_report::report(
+            views,
             "push",
             ctx,
             &project_aligner,
@@ -291,7 +296,7 @@ pub fn run_push(ctx: &WorkspaceContext, request: PushRequest<'_>) -> anyhow::Res
             &pushed.manifest,
             false,
         );
-        project_aligner.report_record_change("push")?;
+        project_aligner.report_record_change(views, "push")?;
     }
 
     let members = members_of(ctx, &request, &pushed);
@@ -310,17 +315,18 @@ pub fn run_push(ctx: &WorkspaceContext, request: PushRequest<'_>) -> anyhow::Res
         .collect();
     crate::landing_claim::refuse_moving_claimed(
         pvcs.as_ref(),
+        views,
         &pushed.project_dir,
         &pushed.project,
         &published,
         None,
     )
     .map_err(|e| json_refusal(&nothing_reported, e))?;
-    validate_overwrites(ctx, &request, &pushed, &members, push_project)
+    validate_overwrites(views, ctx, &request, &pushed, &members, push_project)
         .map_err(|e| json_refusal(&nothing_reported, e))?;
 
-    let project_url_remote = pvcs
-        .store_view(&pushed.project_dir)
+    let project_url_remote = views
+        .store(&*pvcs, &pushed.project_dir)
         .map(|view| view.project_url_remote())
         .with_context(|| format!("failed to read the remotes of {}", pushed.project))?;
 
@@ -329,6 +335,7 @@ pub fn run_push(ctx: &WorkspaceContext, request: PushRequest<'_>) -> anyhow::Res
         &pushed,
         &members,
         pvcs.as_ref(),
+        views,
         project_url_remote.as_ref(),
     )
     .map_err(|e| json_refusal(&nothing_reported, e))?;
@@ -339,6 +346,7 @@ pub fn run_push(ctx: &WorkspaceContext, request: PushRequest<'_>) -> anyhow::Res
         &pushed,
         &members,
         pvcs.as_ref(),
+        views,
         project_url_remote.as_ref(),
         &fetched,
         push_project,
@@ -354,6 +362,7 @@ pub fn run_push(ctx: &WorkspaceContext, request: PushRequest<'_>) -> anyhow::Res
                 .collect();
             let mut gate = Report::default();
             gate_reachability(
+                views,
                 &pushed,
                 &members,
                 &fetched,
@@ -374,6 +383,7 @@ pub fn run_push(ctx: &WorkspaceContext, request: PushRequest<'_>) -> anyhow::Res
         &pushed,
         &members,
         pvcs.as_ref(),
+        views,
         &fetched,
         plan,
         push_project,
@@ -387,10 +397,12 @@ fn resolve(
     ctx: &WorkspaceContext,
     request: &PushRequest<'_>,
     pvcs: &dyn Vcs,
+    views: &crate::views::Views,
 ) -> anyhow::Result<Pushed> {
     let (project, workweave_dir) = crate::lock::scope(ctx)?;
     let dir = project_dir(ctx.active_path(), &project);
-    let attachment = crate::vcs::head_attachment(pvcs, &dir)
+    let attachment = views
+        .attachment(pvcs, &dir)
         .with_context(|| format!("failed to read current branch for {project}"))?;
     let current = match &attachment {
         HeadAttachment::Attached(attached) => attached.to_string(),
@@ -400,8 +412,8 @@ fn resolve(
              commits yet; make an initial commit before pushing"
         ),
         HeadAttachment::Detached(_) => {
-            let aligner = Aligner::open(ctx.active_path(), &project, Accounting::default())?;
-            crate::lock::refuse_detached(&aligner, &project)?;
+            let aligner = Aligner::open(views, ctx.active_path(), &project, Accounting::default())?;
+            crate::lock::refuse_detached(views, &aligner, &project)?;
             crate::refuse!(
                 RefusalKind::HeadNotOnBranch,
                 "rwv push: project repo at projects/{project}/ stands on no branch; \
@@ -424,7 +436,9 @@ fn resolve(
             .refused());
     }
     let raw = RawRefName::new(branch.as_str());
-    let tip = pvcs.store_view(&dir).map(|view| view.resolved_tip(&raw))?;
+    let tip = views
+        .store(pvcs, &dir)
+        .map(|view| view.resolved_tip(&raw))?;
     if tip.is_none() && !checked_out {
         return Err(State::NameNoSuchBranch
             .of(project_label(&project))
@@ -434,16 +448,18 @@ fn resolve(
             .refused());
     }
     let record = match request.mode {
-        PushMode::Publish => crate::branch::recorded_value(pvcs, &project, &dir, &branch)?,
-        PushMode::DryRun => crate::branch::recorded_value_unwritten(pvcs, &project, &dir, &branch)?,
+        PushMode::Publish => crate::branch::recorded_value(pvcs, views, &project, &dir, &branch)?,
+        PushMode::DryRun => {
+            crate::branch::recorded_value_unwritten(pvcs, views, &project, &dir, &branch)?
+        }
     };
     let tip = tip.expect("an attached branch with commits has a tip");
     if checked_out {
-        refuse_uncommitted_project_state(pvcs, &dir, &project, request.output)
+        refuse_uncommitted_project_state(pvcs, views, &dir, &project, request.output)
             .map_err(|e| refuse_json(request, ctx, Vec::new(), &Report::default(), e))?;
     }
     let (manifest, lock) = {
-        let (manifest, lock) = crate::switch::committed_files(pvcs, &dir, &tip)?;
+        let (manifest, lock) = crate::switch::committed_files(pvcs, views, &dir, &tip)?;
         let manifest = match manifest {
             Ok(manifest) => manifest,
             Err(e) if checked_out => {
@@ -468,8 +484,9 @@ fn resolve(
         (manifest, lock)
     };
     crate::names::require_feature_names(
+        views,
         ctx.active_path(),
-        &crate::names::NameScan::of(ctx.primary_path(), &project)?,
+        &crate::names::NameScan::of(views, ctx.primary_path(), &project)?,
         &branch,
         &record,
         &manifest,
@@ -523,6 +540,7 @@ fn members_of(ctx: &WorkspaceContext, request: &PushRequest<'_>, pushed: &Pushed
 /// `--overwrite` names repos this push acts on, and none of them is a branch
 /// something declares.
 fn validate_overwrites(
+    views: &crate::views::Views,
     ctx: &WorkspaceContext,
     request: &PushRequest<'_>,
     pushed: &Pushed,
@@ -564,7 +582,7 @@ fn validate_overwrites(
                 };
                 let expected = pushed.expected(member.entry.role, &member.entry);
                 if accounting.is_none() {
-                    accounting = Some(Accounting::scan(ctx.primary_path())?);
+                    accounting = Some(Accounting::scan(views, ctx.primary_path())?);
                 }
                 let accounting = accounting.as_ref().expect("scanned just above");
                 let declarers = accounting.declarers(&member.path, expected.as_str());
@@ -608,6 +626,7 @@ fn fetch_all(
     pushed: &Pushed,
     members: &[Member],
     pvcs: &dyn Vcs,
+    views: &crate::views::Views,
     project_url_remote: Option<&RemoteHandle>,
 ) -> anyhow::Result<Fetched> {
     let mut report = Report::default();
@@ -660,17 +679,17 @@ fn fetch_all(
         }
     }
     let results = run_in_parallel(&jobs, request.jobs, |_, job| {
-        crate::fetch::pruning_fetch(job.vcs, job.dir, job.add)
+        crate::fetch::pruning_fetch(job.vcs, views, job.dir, job.add)
             .map_err(|e| format!("{}: fetch failed: {e:#}", job.label))
     });
     let mut fetched = Fetched::default();
     for (job, result) in jobs.iter().zip(results) {
         match result {
-            Ok(done) if done.unconfirmed.is_empty() => {}
+            Ok(done) if done.fetch.unconfirmed.is_empty() => {}
             Ok(done) => {
                 fetched
                     .unconfirmed
-                    .insert(job.label.clone(), done.unconfirmed);
+                    .insert(job.label.clone(), done.fetch.unconfirmed);
             }
             Err(message) => return Err(crate::untokened!(EnvironmentPassthrough, "{message}")),
         }
@@ -685,8 +704,8 @@ fn fetch_all(
     }
 
     let mut blocked = Report::default();
-    let project_target = pvcs
-        .store_view(&pushed.project_dir)
+    let project_target = views
+        .store(pvcs, &pushed.project_dir)
         .map(|view| view.push_target(&pushed.raw, project_url_remote))?;
     let mut judged_unconfirmed = |label: &str,
                                   dir: &Path,
@@ -734,9 +753,8 @@ fn fetch_all(
     );
     for member in members.iter().filter(|m| m.dir.exists()) {
         let expected = pushed.expected(member.entry.role, &member.entry);
-        let target = member
-            .vcs
-            .store_view(&member.dir)
+        let target = views
+            .store(member.vcs.as_ref(), &member.dir)
             .map(|view| view.push_target(&expected, fetched.url_remote(&member.path)))?;
         judged_unconfirmed(
             member.path.as_str(),
@@ -819,6 +837,7 @@ fn judge(
     pushed: &Pushed,
     members: &[Member],
     pvcs: &dyn Vcs,
+    views: &crate::views::Views,
     project_url_remote: Option<&RemoteHandle>,
     fetched: &Fetched,
     push_project: bool,
@@ -832,6 +851,7 @@ fn judge(
         pushed,
         members,
         pvcs,
+        views,
         project_url_remote,
         fetched,
         push_project,
@@ -880,6 +900,7 @@ fn judge_into(
     pushed: &Pushed,
     members: &[Member],
     pvcs: &dyn Vcs,
+    views: &crate::views::Views,
     project_url_remote: Option<&RemoteHandle>,
     fetched: &Fetched,
     push_project: bool,
@@ -888,12 +909,13 @@ fn judge_into(
     failures: &mut Vec<String>,
 ) -> anyhow::Result<Plan> {
     let primary = ctx.primary_path();
-    let live = crate::pins::live_pins(primary)?;
+    let live = crate::pins::live_pins(views, primary)?;
     let aligner = if pushed.checked_out {
         Some(Aligner::open(
+            views,
             ctx.active_path(),
             &pushed.project,
-            Accounting::scan(primary)?,
+            Accounting::scan(views, primary)?,
         )?)
     } else {
         None
@@ -907,8 +929,8 @@ fn judge_into(
         reported: Report::default(),
     };
 
-    let target_lock = target_lock_of(pushed, pvcs, project_url_remote, refusals)?;
-    let declared = declared_by_pushed_range(pushed, pvcs, project_url_remote)?;
+    let target_lock = target_lock_of(pushed, pvcs, views, project_url_remote, refusals)?;
+    let declared = declared_by_pushed_range(pushed, pvcs, views, project_url_remote)?;
     for member in members {
         if !member.acting {
             if request.filter.is_empty() {
@@ -925,6 +947,7 @@ fn judge_into(
             continue;
         }
         judge_member(
+            views,
             request,
             pushed,
             member,
@@ -939,6 +962,7 @@ fn judge_into(
         )?;
         if let Some(names) = declared.get(&member.path) {
             plan_declared_branches(
+                views,
                 pushed,
                 member,
                 fetched.url_remote(&member.path),
@@ -954,18 +978,28 @@ fn judge_into(
         pushed,
         members,
         pvcs,
+        views,
         project_url_remote,
         push_project,
         refusals,
         reported,
         &mut plan,
     )?;
-    judge_overwrites(pushed, members, &live, push_project, refusals, &mut plan)?;
+    judge_overwrites(
+        views,
+        pushed,
+        members,
+        &live,
+        push_project,
+        refusals,
+        &mut plan,
+    )?;
     if push_project {
         report_pins_held_by_no_branch(
             pushed,
             members,
             pvcs,
+            views,
             project_url_remote,
             fetched,
             reported,
@@ -982,6 +1016,7 @@ fn report_pins_held_by_no_branch(
     pushed: &Pushed,
     members: &[Member],
     pvcs: &dyn Vcs,
+    views: &crate::views::Views,
     project_url_remote: Option<&RemoteHandle>,
     fetched: &Fetched,
     reported: &mut Report,
@@ -991,6 +1026,7 @@ fn report_pins_held_by_no_branch(
     }
     let range = locks_of_unpushed_range(
         pvcs,
+        views,
         &pushed.project_dir,
         &pushed.raw,
         &pushed.tip,
@@ -1010,7 +1046,7 @@ fn report_pins_held_by_no_branch(
         for (project_commit, lock) in &range {
             let Some(pin) = lock
                 .get_entry(&member.path)
-                .and_then(|entry| pin_at(vcs, &member.dir, entry.version.as_str()))
+                .and_then(|entry| pin_at(vcs, views, &member.dir, entry.version.as_str()))
             else {
                 continue;
             };
@@ -1023,13 +1059,14 @@ fn report_pins_held_by_no_branch(
             .lock
             .as_ref()
             .and_then(|lock| lock.get_entry(&member.path))
-            .and_then(|entry| pin_at(vcs, &member.dir, entry.version.as_str()));
+            .and_then(|entry| pin_at(vcs, views, &member.dir, entry.version.as_str()));
         let mut backups = None;
         let mut unheld = Vec::new();
         for (pin, project_commits) in pinned_by {
             let at = ResolvedRevisionId::from(pin.clone());
-            let unreached = crate::vcs::reached_by_no_branch(
-                &vcs.open_store(&member.dir)?,
+            let unreached = views.reached_by_no_branch(
+                vcs,
+                &member.dir,
                 at.id(),
                 crate::vcs::RemoteTracking::Counted,
             )?;
@@ -1038,8 +1075,11 @@ fn report_pins_held_by_no_branch(
             }
             let backups = match &mut backups {
                 Some(listed) => listed,
-                None => backups
-                    .insert(vcs.listed_backups(&member.dir, crate::vcs::RemoteTracking::Counted)?),
+                None => backups.insert(views.listed_backups(
+                    vcs,
+                    &member.dir,
+                    crate::vcs::RemoteTracking::Counted,
+                )?),
             };
             let listing: Vec<String> = project_commits
                 .iter()
@@ -1071,7 +1111,7 @@ fn report_pins_held_by_no_branch(
                     range
                         .iter()
                         .map(|(commit, _)| {
-                            crate::repin::recorded(pvcs, &pushed.project_dir, commit)
+                            crate::repin::recorded(pvcs, views, &pushed.project_dir, commit)
                         })
                         .collect::<Result<Vec<_>, _>>()?
                         .into_iter()
@@ -1079,7 +1119,8 @@ fn report_pins_held_by_no_branch(
                         .collect::<Vec<_>>(),
                 ),
             };
-            moved_off = moved_off_by_name(vcs, &member.dir, &member.path, records, unbacked)?;
+            moved_off =
+                moved_off_by_name(vcs, views, &member.dir, &member.path, records, unbacked)?;
         }
         for (pin, mut listing, holding) in unheld {
             if holding.is_empty() && moved_off.contains(&pin) {
@@ -1090,11 +1131,14 @@ fn report_pins_held_by_no_branch(
                 names => format!("held by backup {}", names.join(", ")),
             });
             if let Some(tip_pin) = &tip_pin {
-                let copies = vcs.open_store(&member.dir)?.history().commits(&Range {
-                    to: vec![tip_pin.id().clone()],
-                    excluding: vec![pin.clone()],
-                    ..Range::default()
-                })?;
+                let copies = views
+                    .store_handle(vcs, &member.dir)?
+                    .history()
+                    .commits(&Range {
+                        to: vec![tip_pin.id().clone()],
+                        excluding: vec![pin.clone()],
+                        ..Range::default()
+                    })?;
                 if copies
                     .iter()
                     .any(|copy| copy.copied_from.as_ref() == Some(&pin))
@@ -1105,8 +1149,8 @@ fn report_pins_held_by_no_branch(
                     ));
                 }
             }
-            let remote = vcs
-                .store_view(&member.dir)
+            let remote = views
+                .store(vcs, &member.dir)
                 .map(|view| {
                     view.push_target(
                         &RawRefName::new(member.entry.branch.local_counterpart().as_str()),
@@ -1137,6 +1181,7 @@ fn report_pins_held_by_no_branch(
 /// it.
 fn moved_off_by_name(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     member: &RepoPath,
     records: &[crate::repin::Repin],
@@ -1145,16 +1190,16 @@ fn moved_off_by_name(
     let exits: Vec<ResolvedRevisionId> = records
         .iter()
         .filter(|record| &record.member == member)
-        .filter_map(|record| pin_at(vcs, dir, record.from.as_ref()?.as_str()))
+        .filter_map(|record| pin_at(vcs, views, dir, record.from.as_ref()?.as_str()))
         .collect();
     let mut moved_off = BTreeSet::new();
     for pin in pins {
-        let Some(at) = pin_at(vcs, dir, pin.as_str()) else {
+        let Some(at) = pin_at(vcs, views, dir, pin.as_str()) else {
             continue;
         };
         for exit in &exits {
-            if vcs
-                .open_store(dir)?
+            if views
+                .store_handle(vcs, dir)?
                 .history()
                 .is_ancestor(at.id(), exit.id())?
             {
@@ -1168,6 +1213,7 @@ fn moved_off_by_name(
 
 #[allow(clippy::too_many_arguments)]
 fn judge_member(
+    views: &crate::views::Views,
     request: &PushRequest<'_>,
     pushed: &Pushed,
     member: &Member,
@@ -1192,9 +1238,9 @@ fn judge_member(
     let mut branch = Some(expected.clone());
     if let Some(aligner) = aligner {
         let aligned_plan = aligner
-            .plan(&aligned, pushed.lock.as_ref())
+            .plan(views, &aligned, pushed.lock.as_ref())
             .map_err(|e| crate::untokened!(EnvironmentPassthrough, "{path}: {e:#}"))?;
-        if let Some(off) = aligner.refusal(&aligned, &aligned_plan, path)? {
+        if let Some(off) = aligner.refusal(views, &aligned, &aligned_plan, path)? {
             refusals.add(off);
         }
         branch = match &aligned_plan.target {
@@ -1210,7 +1256,7 @@ fn judge_member(
             .checkout(&member.dir)
             .bind("<m>", path.as_str())
     };
-    let pin = match crate::alignment::pin_of(vcs, &member.dir, pushed.lock.as_ref(), path)? {
+    let pin = match crate::alignment::pin_of(vcs, views, &member.dir, pushed.lock.as_ref(), path)? {
         Pin::None => {
             refusals.add(judging(State::PinNone).judge(vcs));
             return Ok(());
@@ -1230,8 +1276,8 @@ fn judge_member(
     let Some(branch) = branch else {
         return Ok(());
     };
-    let head = match vcs
-        .store_view(&member.dir)
+    let head = match views
+        .store(vcs, &member.dir)
         .map(|view| view.resolved_tip(&branch))?
     {
         Some(tip) => tip,
@@ -1245,15 +1291,22 @@ fn judge_member(
         }
     };
     let held = live.get(path).map(Vec::as_slice).unwrap_or_default();
-    let standing = match crate::pins::standing(vcs, &member.dir, &head, &pin, held) {
+    let standing = match crate::pins::standing(vcs, views, &member.dir, &head, &pin, held) {
         Ok(standing) => standing,
         Err(e) => {
             failures.push(format!("{path}: {e:#}"));
             return Ok(());
         }
     };
-    if let Some(judged) = crate::pins::judge(path, &member.dir, vcs, &standing, (&head, &pin), None)
-    {
+    if let Some(judged) = crate::pins::judge(
+        path,
+        &member.dir,
+        vcs,
+        views,
+        &standing,
+        (&head, &pin),
+        None,
+    ) {
         if judged.state() == State::PinAhead {
             reported.add(judged);
         } else {
@@ -1263,7 +1316,7 @@ fn judge_member(
     }
 
     let (branch_standing, target) =
-        crate::push_branch::standing_of_branch(vcs, &member.dir, &branch, url_remote)
+        crate::push_branch::standing_of_branch(vcs, views, &member.dir, &branch, url_remote)
             .with_context(|| format!("{path}: failed to find where the branch publishes"))?;
     let subject = crate::push_branch::Subject {
         repo: path,
@@ -1271,13 +1324,20 @@ fn judge_member(
         branch: branch.as_str(),
         declared: Some(&member.entry.branch),
         member: true,
-        republish: republishable(vcs, &member.dir, &branch, target.as_ref(), &branch_standing),
+        republish: republishable(
+            vcs,
+            views,
+            &member.dir,
+            &branch,
+            target.as_ref(),
+            &branch_standing,
+        ),
         why: None,
     };
-    let judged = crate::push_branch::judge(vcs, &subject, &branch_standing);
+    let judged = crate::push_branch::judge(vcs, views, &subject, &branch_standing);
     if pushed.is_feature()
         && matches!(member.entry.role, Role::Owned | Role::Fork)
-        && !holds_commits_beyond_target_pin(vcs, member, &head, target_lock)?
+        && !holds_commits_beyond_target_pin(vcs, views, member, &head, target_lock)?
     {
         plan.state_skipped.push(path.clone());
         plan.in_target.insert(path.clone());
@@ -1294,7 +1354,8 @@ fn judge_member(
             let remote_tip = target
                 .as_ref()
                 .and_then(|target| {
-                    vcs.store_view(&member.dir)
+                    views
+                        .store(vcs, &member.dir)
                         .map(|view| view.copies_of(&branch))
                         .ok()?
                         .into_iter()
@@ -1345,6 +1406,7 @@ fn judge_member(
 fn target_lock_of(
     pushed: &Pushed,
     pvcs: &dyn Vcs,
+    views: &crate::views::Views,
     project_url_remote: Option<&RemoteHandle>,
     refusals: &mut Report,
 ) -> anyhow::Result<Option<LockFile>> {
@@ -1354,6 +1416,7 @@ fn target_lock_of(
     let raw = RawRefName::new(target.as_str());
     let tip = match crate::push_branch::newer_of_branch_and_upstream(
         pvcs,
+        views,
         &pushed.project_dir,
         &raw,
         project_url_remote,
@@ -1395,6 +1458,7 @@ fn target_lock_of(
 /// this clone lacks, has no pin to lack them: the branch is published.
 fn holds_commits_beyond_target_pin(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     member: &Member,
     head: &ResolvedRevisionId,
     target_lock: Option<&LockFile>,
@@ -1402,11 +1466,11 @@ fn holds_commits_beyond_target_pin(
     let Some(entry) = target_lock.and_then(|lock| lock.get_entry(&member.path)) else {
         return Ok(true);
     };
-    let Some(pin) = pin_at(vcs, &member.dir, entry.version.as_str()) else {
+    let Some(pin) = pin_at(vcs, views, &member.dir, entry.version.as_str()) else {
         return Ok(true);
     };
-    Ok(!vcs
-        .open_store(&member.dir)?
+    Ok(!views
+        .store_handle(vcs, &member.dir)?
         .history()
         .relation(head.id(), pin.id())?
         .is_contained())
@@ -1426,25 +1490,26 @@ pub(crate) fn oldest_first(
 /// lacks.
 fn unpushed_project_range(
     pvcs: &dyn Vcs,
+    views: &crate::views::Views,
     project_dir: &Path,
     raw: &RawRefName,
     tip: &ResolvedRevisionId,
     project_url_remote: Option<&RemoteHandle>,
 ) -> anyhow::Result<Vec<crate::vcs::CommitInfo>> {
     let (standing, target) =
-        crate::push_branch::standing_of_branch(pvcs, project_dir, raw, project_url_remote)?;
+        crate::push_branch::standing_of_branch(pvcs, views, project_dir, raw, project_url_remote)?;
     let on_target = match (&standing, &target) {
         (Standing::Unpublished | Standing::Gone { .. }, _) | (_, None) => None,
-        (_, Some(target)) => pvcs
-            .store_view(project_dir)
+        (_, Some(target)) => views
+            .store(pvcs, project_dir)
             .map(|view| view.copies_of(raw))?
             .into_iter()
             .find(|copy| &copy.remote == target)
             .map(|copy| copy.tip),
     };
-    let store = pvcs.open_store(project_dir)?;
-    let range = store
-        .view()?
+    let store = views.store_handle(pvcs, project_dir)?;
+    let range = views
+        .store(pvcs, project_dir)?
         .published_by(tip.id(), on_target.as_ref().map(ResolvedRevisionId::id));
     Ok(oldest_first(store.history().commits(&range)?))
 }
@@ -1454,13 +1519,14 @@ fn unpushed_project_range(
 /// left out.
 pub(crate) fn locks_of_unpushed_range(
     pvcs: &dyn Vcs,
+    views: &crate::views::Views,
     project_dir: &Path,
     raw: &RawRefName,
     tip: &ResolvedRevisionId,
     project_url_remote: Option<&RemoteHandle>,
 ) -> anyhow::Result<Vec<(crate::vcs::CommitId, LockFile)>> {
     Ok(
-        unpushed_project_range(pvcs, project_dir, raw, tip, project_url_remote)?
+        unpushed_project_range(pvcs, views, project_dir, raw, tip, project_url_remote)?
             .into_iter()
             .filter_map(|commit| {
                 let at = ResolvedRevisionId::from(commit.id.clone());
@@ -1475,13 +1541,14 @@ pub(crate) fn locks_of_unpushed_range(
 /// declares, per member.
 pub(crate) fn declared_by_unpushed_range(
     pvcs: &dyn Vcs,
+    views: &crate::views::Views,
     project_dir: &Path,
     raw: &RawRefName,
     tip: &ResolvedRevisionId,
     project_url_remote: Option<&RemoteHandle>,
 ) -> anyhow::Result<BTreeMap<RepoPath, std::collections::BTreeSet<String>>> {
     let mut declared: BTreeMap<RepoPath, std::collections::BTreeSet<String>> = BTreeMap::new();
-    for commit in unpushed_project_range(pvcs, project_dir, raw, tip, project_url_remote)? {
+    for commit in unpushed_project_range(pvcs, views, project_dir, raw, tip, project_url_remote)? {
         let at = ResolvedRevisionId::from(commit.id);
         let Some(manifest) = crate::vcs::text_at(pvcs, project_dir, at.id(), Manifest::FILE_NAME)
             .and_then(|text| Manifest::from_toml_str(&text).ok())
@@ -1504,6 +1571,7 @@ pub(crate) fn declared_by_unpushed_range(
 fn declared_by_pushed_range(
     pushed: &Pushed,
     pvcs: &dyn Vcs,
+    views: &crate::views::Views,
     project_url_remote: Option<&RemoteHandle>,
 ) -> anyhow::Result<BTreeMap<RepoPath, std::collections::BTreeSet<String>>> {
     let mut declared: BTreeMap<RepoPath, std::collections::BTreeSet<String>> = BTreeMap::new();
@@ -1518,6 +1586,7 @@ fn declared_by_pushed_range(
     }
     for (path, names) in declared_by_unpushed_range(
         pvcs,
+        views,
         &pushed.project_dir,
         &pushed.raw,
         &pushed.tip,
@@ -1533,6 +1602,7 @@ fn declared_by_pushed_range(
 /// here and has commits the push target lacks or no push branch; one diverged
 /// from its push branch while holding unpushed commits refuses.
 fn plan_declared_branches(
+    views: &crate::views::Views,
     pushed: &Pushed,
     member: &Member,
     url_remote: Option<&RemoteHandle>,
@@ -1552,14 +1622,14 @@ fn plan_declared_branches(
         {
             continue;
         }
-        let Some(tip) = vcs
-            .store_view(&member.dir)
+        let Some(tip) = views
+            .store(vcs, &member.dir)
             .map(|view| view.resolved_tip(&branch))?
         else {
             continue;
         };
         let (standing, target) =
-            crate::push_branch::standing_of_branch(vcs, &member.dir, &branch, url_remote)?;
+            crate::push_branch::standing_of_branch(vcs, views, &member.dir, &branch, url_remote)?;
         let Some(target) = target else { continue };
         let publishes = match standing {
             Standing::Unpublished => true,
@@ -1573,10 +1643,17 @@ fn plan_declared_branches(
                     branch: name,
                     declared: None,
                     member: true,
-                    republish: republishable(vcs, &member.dir, &branch, Some(&target), &standing),
+                    republish: republishable(
+                        vcs,
+                        views,
+                        &member.dir,
+                        &branch,
+                        Some(&target),
+                        &standing,
+                    ),
                     why: Some("is declared by a commit being pushed"),
                 };
-                refusals.extend(crate::push_branch::judge(vcs, &subject, &standing));
+                refusals.extend(crate::push_branch::judge(vcs, views, &subject, &standing));
                 false
             }
             _ => false,
@@ -1602,6 +1679,7 @@ fn plan_declared_branches(
 /// project branch this run publishes, fast-forward, is exempt where the lock
 /// it publishes pins a commit the new member tip reaches.
 fn judge_overwrites(
+    views: &crate::views::Views,
     pushed: &Pushed,
     members: &[Member],
     live: &BTreeMap<RepoPath, Vec<crate::pins::LivePin>>,
@@ -1633,9 +1711,10 @@ fn judge_overwrites(
             .lock
             .as_ref()
             .and_then(|lock| lock.get_entry(&member.path))
-            .and_then(|entry| pin_at(vcs, &member.dir, entry.version.as_str()))
+            .and_then(|entry| pin_at(vcs, views, &member.dir, entry.version.as_str()))
             .map(|pin| {
-                vcs.open_store(&member.dir)?
+                views
+                    .store_handle(vcs, &member.dir)?
                     .history()
                     .is_ancestor(pin.id(), head.id())
             })
@@ -1660,7 +1739,7 @@ fn judge_overwrites(
             .get(&member.path)
             .map(Vec::as_slice)
             .unwrap_or_default();
-        let stranded = crate::pins::stranded_by(vcs, &member.dir, held, &change, exempt)?;
+        let stranded = crate::pins::stranded_by(vcs, views, &member.dir, held, &change, exempt)?;
         if stranded.is_empty() {
             item.held_pins = held.to_vec();
             kept.push(item);
@@ -1686,6 +1765,7 @@ fn judge_project(
     pushed: &Pushed,
     members: &[Member],
     pvcs: &dyn Vcs,
+    views: &crate::views::Views,
     project_url_remote: Option<&RemoteHandle>,
     push_project: bool,
     refusals: &mut Report,
@@ -1698,6 +1778,7 @@ fn judge_project(
     let label = project_label(&pushed.project);
     let (standing, target) = crate::push_branch::standing_of_branch(
         pvcs,
+        views,
         &pushed.project_dir,
         &pushed.raw,
         project_url_remote,
@@ -1712,13 +1793,14 @@ fn judge_project(
         why: None,
         republish: republishable(
             pvcs,
+            views,
             &pushed.project_dir,
             &pushed.raw,
             target.as_ref(),
             &standing,
         ),
     };
-    let judged = crate::push_branch::judge(pvcs, &subject, &standing);
+    let judged = crate::push_branch::judge(pvcs, views, &subject, &standing);
     let operand = RepoOperand::Project(pushed.project.clone());
     let mut replace = Replace::FastForwardOnly;
     let push_branch = match &standing {
@@ -1730,7 +1812,8 @@ fn judge_project(
             let remote_tip = target
                 .as_ref()
                 .and_then(|target| {
-                    pvcs.store_view(&pushed.project_dir)
+                    views
+                        .store(pvcs, &pushed.project_dir)
                         .map(|view| view.copies_of(&pushed.raw))
                         .ok()?
                         .into_iter()
@@ -1764,8 +1847,8 @@ fn judge_project(
         target: lands_into, ..
     } = &pushed.record
     {
-        let published = pvcs
-            .store_view(&pushed.project_dir)
+        let published = views
+            .store(pvcs, &pushed.project_dir)
             .map(|view| view.copies_of(&RawRefName::new(lands_into.as_str())))?
             .iter()
             .any(|copy| copy.remote == target);
@@ -1797,7 +1880,7 @@ fn judge_project(
 
     if push_branch {
         judge_range(
-            pushed, members, pvcs, &standing, &target, refusals, reported,
+            pushed, members, pvcs, views, &standing, &target, refusals, reported,
         )?;
     }
     plan.project = Some(ProjectPlan {
@@ -1810,10 +1893,12 @@ fn judge_project(
 
 /// The merges in the range the project branch publishes: each member one
 /// joined without joining the member is refused unless waived.
+#[allow(clippy::too_many_arguments)]
 fn judge_range(
     pushed: &Pushed,
     members: &[Member],
     pvcs: &dyn Vcs,
+    views: &crate::views::Views,
     standing: &Standing,
     target: &RemoteHandle,
     refusals: &mut Report,
@@ -1822,16 +1907,16 @@ fn judge_range(
     let tip = pushed.tip.clone();
     let pushed_tip = match standing {
         Standing::Unpublished | Standing::Gone { .. } => None,
-        _ => pvcs
-            .store_view(&pushed.project_dir)
+        _ => views
+            .store(pvcs, &pushed.project_dir)
             .map(|view| view.copies_of(&pushed.raw))?
             .into_iter()
             .find(|copy| &copy.remote == target)
             .map(|copy| copy.tip),
     };
-    let store = pvcs.open_store(&pushed.project_dir)?;
-    let range = store
-        .view()?
+    let store = views.store_handle(pvcs, &pushed.project_dir)?;
+    let range = views
+        .store(pvcs, &pushed.project_dir)?
         .published_by(tip.id(), pushed_tip.as_ref().map(ResolvedRevisionId::id));
     let range = oldest_first(store.history().commits(&range)?);
     if !range.iter().any(|commit| commit.parents.len() > 1) {
@@ -1846,7 +1931,8 @@ fn judge_range(
             vcs: m.vcs.as_ref(),
         })
         .collect();
-    let findings = crate::unmerged::analyze(pvcs, &pushed.project_dir, &judged, &range, tip.id())?;
+    let findings =
+        crate::unmerged::analyze(views, pvcs, &pushed.project_dir, &judged, &range, tip.id())?;
     for finding in findings {
         let dir = members
             .iter()
@@ -1945,6 +2031,7 @@ fn publish(
     pushed: &Pushed,
     members: &[Member],
     pvcs: &dyn Vcs,
+    views: &crate::views::Views,
     fetched: &Fetched,
     plan: Plan,
     push_project: bool,
@@ -1974,7 +2061,7 @@ fn publish(
         } else {
             Reporter::serial()
         };
-        push_one(plan_vcs[idx].as_ref(), item, &dirs[idx], &reporter)
+        push_one(plan_vcs[idx].as_ref(), views, item, &dirs[idx], &reporter)
     });
 
     let mut json_outcomes: Vec<PushOutcomeOutput> = Vec::new();
@@ -2032,8 +2119,8 @@ fn publish(
                     .bind("<b>", &item.branch)
                     .bind("<r>", &item.target);
                 withheld.add(
-                    match item_vcs
-                        .store_view(dir)
+                    match views
+                        .store(item_vcs.as_ref(), dir)
                         .map(|view| view.resolved_tip(&RawRefName::new(item.branch.as_str())))
                     {
                         Ok(Some(tip)) => failed.bind("<sha>", tip.id().short()),
@@ -2104,6 +2191,7 @@ fn publish(
     if project_plan.push_branch {
         let mut gate = Report::default();
         gate_reachability(
+            views,
             pushed,
             members,
             fetched,
@@ -2121,10 +2209,11 @@ fn publish(
 
     let project_path = project_label(&pushed.project);
     let project_abs = crate::path_spelling::WirePath::of(&pushed.project_dir);
-    let store = Store::open(pvcs, &pushed.project_dir)?;
+    let store = Store::open(pvcs, views, &pushed.project_dir)?;
     let refetch = || {
         crate::fetch::pruning_fetch_of(
             pvcs,
+            views,
             &pushed.project_dir,
             std::slice::from_ref(&project_plan.target),
         )
@@ -2198,6 +2287,7 @@ fn publish(
         let judged = PublishRef::judged(&LocalRefName::of_branch(&pushed.raw), pushed.tip.clone());
         let result = publish_ref(
             pvcs,
+            views,
             &pushed.project_dir,
             &project_plan.target,
             &judged,
@@ -2206,8 +2296,14 @@ fn publish(
         )
         .map_err(|e| format!("{e:#}"))
         .and_then(|()| {
-            give_upstream(pvcs, &pushed.project_dir, &pushed.raw, &project_plan.target)
-                .map_err(|e| format!("pushed, but could not record the upstream: {e:#}"))
+            give_upstream(
+                pvcs,
+                views,
+                &pushed.project_dir,
+                &pushed.raw,
+                &project_plan.target,
+            )
+            .map_err(|e| format!("pushed, but could not record the upstream: {e:#}"))
         });
         match &result {
             Ok(()) => json_outcomes.push(PushOutcomeOutput::ProjectRepoPushed {
@@ -2276,6 +2372,7 @@ fn publish(
 /// and a `dependency` or `reference` member's by a remote-tracking branch of
 /// its url remote.
 fn gate_reachability(
+    views: &crate::views::Views,
     pushed: &Pushed,
     members: &[Member],
     fetched: &Fetched,
@@ -2298,7 +2395,7 @@ fn gate_reachability(
             continue;
         };
         let pin = match member.dir.exists() {
-            true => pin_at(vcs, &member.dir, entry.version.as_str()),
+            true => pin_at(vcs, views, &member.dir, entry.version.as_str()),
             false => None,
         };
         let Some(pin) = pin else {
@@ -2311,15 +2408,17 @@ fn gate_reachability(
         };
         let url_remote = fetched.url_remote(path);
         let reaches = |tip: &ResolvedRevisionId| {
-            vcs.open_store(&member.dir)
+            views
+                .store_handle(vcs, &member.dir)
                 .and_then(|store| store.history().is_ancestor(pin.id(), tip.id()))
                 .unwrap_or(false)
         };
         let reached_by = |remote: Option<&RemoteHandle>| {
             remote.is_some_and(|remote| {
-                vcs.open_store(&member.dir)
+                views
+                    .store_handle(vcs, &member.dir)
                     .and_then(|store| {
-                        let view = store.view()?;
+                        let view = views.store(vcs, &member.dir)?;
                         crate::vcs::reached_by_remote(&store, &view, pin.id(), remote)
                     })
                     .unwrap_or(false)
@@ -2327,8 +2426,8 @@ fn gate_reachability(
         };
         let reached = match member.entry.role {
             Role::Owned | Role::Fork if pushed.is_feature() => {
-                let target = vcs
-                    .store_view(&member.dir)
+                let target = views
+                    .store(vcs, &member.dir)
                     .map(|view| view.push_target(&pushed.raw, url_remote))
                     .ok()
                     .flatten();
@@ -2336,12 +2435,13 @@ fn gate_reachability(
             }
             Role::Owned | Role::Fork => {
                 let declared = RawRefName::new(member.entry.branch.local_counterpart().as_str());
-                let target = vcs
-                    .store_view(&member.dir)
+                let target = views
+                    .store(vcs, &member.dir)
                     .map(|view| view.push_target(&declared, url_remote))
                     .ok()
                     .flatten();
-                vcs.store_view(&member.dir)
+                views
+                    .store(vcs, &member.dir)
                     .map(|view| view.copies_of(&declared))
                     .unwrap_or_default()
                     .into_iter()
@@ -2354,8 +2454,8 @@ fn gate_reachability(
         if reached {
             continue;
         }
-        let reaching: Vec<String> = vcs
-            .store_view(&member.dir)
+        let reaching: Vec<String> = views
+            .store(vcs, &member.dir)
             .map(|view| view.branch_tips())
             .unwrap_or_default()
             .into_iter()
@@ -2378,8 +2478,8 @@ fn gate_reachability(
         let mut withheld = judging(State::PublishWithheld)
             .bind("<b>", member.entry.branch.local_counterpart().as_str())
             .bind("<sha>", pin.id().short());
-        let publishing_remote = vcs
-            .store_view(&member.dir)
+        let publishing_remote = views
+            .store(vcs, &member.dir)
             .map(|view| {
                 view.push_target(
                     &RawRefName::new(member.entry.branch.local_counterpart().as_str()),
@@ -2419,6 +2519,7 @@ fn gate_reachability(
 /// and serializes writes under `-j > 1`.
 fn push_one(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     item: &PushPlanItem,
     repo_dir: &Path,
     reporter: &Reporter<'_>,
@@ -2431,6 +2532,7 @@ fn push_one(
     ));
     match publish_ref(
         vcs,
+        views,
         repo_dir,
         &item.target,
         &item.publish_ref,
@@ -2439,7 +2541,7 @@ fn push_one(
     ) {
         Ok(()) => {
             let branch = RawRefName::new(item.branch.clone());
-            match give_upstream(vcs, repo_dir, &branch, &item.target) {
+            match give_upstream(vcs, views, repo_dir, &branch, &item.target) {
                 Ok(()) => PushOutcome::Pushed,
                 Err(e) => PushOutcome::Failed(format!(
                     "{}: pushed, but could not record the upstream: {e:#}",
@@ -2472,6 +2574,7 @@ impl std::fmt::Display for PublishFailure {
 /// push branch's tip, so the divergence is rwv's own rebase of it.
 fn republishable(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     branch: &RawRefName,
     target: Option<&RemoteHandle>,
@@ -2483,17 +2586,19 @@ fn republishable(
     let Some(target) = target else {
         return false;
     };
-    vcs.store_view(dir)
+    views
+        .store(vcs, dir)
         .map(|view| view.copies_of(branch))
         .ok()
         .and_then(|copies| copies.into_iter().find(|copy| &copy.remote == target))
-        .is_some_and(|copy| crate::backup::rebased_holding(vcs, dir, branch, copy.tip.id()))
+        .is_some_and(|copy| crate::backup::rebased_holding(vcs, views, dir, branch, copy.tip.id()))
 }
 
 /// Publish `r` to `target`. A leased replace keeps the tip it replaces as a
 /// backup of the branch first, so the remote's commits stay reachable here.
 fn publish_ref(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     repo: &Path,
     target: &RemoteHandle,
     r: &PublishRef,
@@ -2502,36 +2607,36 @@ fn publish_ref(
 ) -> Result<(), PublishFailure> {
     let republish = match replace {
         Replace::Leased(lease) => {
-            { crate::backup::rebased_holding(vcs, repo, r.name(), lease.expected().id()) }
+            { crate::backup::rebased_holding(vcs, views, repo, r.name(), lease.expected().id()) }
                 .then(|| lease.expected().id().clone())
         }
         Replace::FastForwardOnly => None,
     };
     if let (Replace::Leased(lease), None) = (replace, &republish) {
-        vcs.open_store(repo)
-            .and_then(|store| {
+        views
+            .store_write(vcs, repo, |store, _| {
                 store.keep(
                     &BackupSource::Branch(r.name().clone()),
                     lease.expected().id(),
                     None,
                 )
             })
-            .map(|(kept, _)| kept)
             .map_err(PublishFailure::Backup)?;
     }
-    vcs.open_store(repo)
-        .and_then(|store| {
-            store.push(crate::vcs::Publish::Tip {
+    views
+        .store_write(vcs, repo, |store, _| {
+            let effect = store.push(crate::vcs::Publish::Tip {
                 remote: target.clone(),
                 r: r.clone(),
                 replace: replace.clone(),
-            })
+            })?;
+            Ok(((), effect))
         })
         .map_err(PublishFailure::Push)?;
     match republish {
-        Some(replaced) => crate::backup::drop_republished(vcs, repo, r.name(), &replaced),
+        Some(replaced) => crate::backup::drop_republished(vcs, views, repo, r.name(), &replaced),
         None if matches!(replace, Replace::Leased(_)) => {
-            crate::backup::drop_rebased_of_branch(vcs, repo, r.name(), held);
+            crate::backup::drop_rebased_of_branch(vcs, views, repo, r.name(), held);
         }
         None => {}
     }
@@ -2542,26 +2647,28 @@ fn publish_ref(
 /// nothing yet; one that already has an upstream keeps it.
 fn give_upstream(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     repo: &Path,
     branch: &RawRefName,
     target: &RemoteHandle,
 ) -> Result<(), crate::vcs::VcsError> {
-    if vcs
-        .store_view(repo)
+    if views
+        .store(vcs, repo)
         .map(|view| view.takes_in_from(branch).cloned())?
         .is_some()
     {
         return Ok(());
     }
-    crate::vcs::retake_in_from(
-        &vcs.open_store(repo)?,
-        branch,
-        &crate::vcs::Upstream {
-            remote: target.clone(),
-            branch: branch.clone(),
-        },
-    )
-    .map(drop)
+    let upstream = crate::vcs::Upstream {
+        remote: target.clone(),
+        branch: branch.clone(),
+    };
+    views.store_write(vcs, repo, |store, seen| {
+        Ok((
+            (),
+            store.set_takes_in_from(branch, seen.takes_in_from(branch), Some(&upstream))?,
+        ))
+    })
 }
 
 /// Push publishes the project repo's last commit and plans from the
@@ -2569,11 +2676,12 @@ fn give_upstream(
 /// those refuses; other uncommitted files are named as left out of the push.
 fn refuse_uncommitted_project_state(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     project_dir: &Path,
     project_name: &ProjectName,
     output: OutputMode,
 ) -> anyhow::Result<()> {
-    let uncommitted = crate::switch::uncommitted_names(vcs, project_dir)
+    let uncommitted = crate::switch::uncommitted_names(vcs, views, project_dir)
         .with_context(|| format!("failed to read project repo status for {project_name}"))?;
     let (lock_files, others): (Vec<String>, Vec<String>) = uncommitted
         .into_iter()
@@ -2600,8 +2708,14 @@ fn refuse_uncommitted_project_state(
 }
 
 /// The commit a lock's pin `version` names in the checkout at `dir`.
-fn pin_at(vcs: &dyn Vcs, dir: &Path, version: &str) -> Option<ResolvedRevisionId> {
-    vcs.open(dir)
+fn pin_at(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+    version: &str,
+) -> Option<ResolvedRevisionId> {
+    views
+        .handle(vcs, dir)
         .ok()?
         .resolve_spelled(&Spelled::in_lock(version))
         .ok()?
@@ -2656,7 +2770,15 @@ mod tests {
             .cloned()
             .collect();
         assert_eq!(
-            moved_off_by_name(vcs.as_ref(), &dir, &m, &records, pins).unwrap(),
+            moved_off_by_name(
+                vcs.as_ref(),
+                &crate::views::Views::new(),
+                &dir,
+                &m,
+                &records,
+                pins
+            )
+            .unwrap(),
             [early, left].into_iter().collect()
         );
     }

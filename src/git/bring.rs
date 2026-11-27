@@ -723,6 +723,7 @@ pub(super) fn bring(
         outcome,
         &plan.seen,
         plan.writes,
+        &[],
     )
 }
 
@@ -799,13 +800,14 @@ fn finish_call(
     outcome: Outcome,
     seen: &CheckoutView,
     wrote: Vec<String>,
+    kept: &[BackupWitness],
 ) -> Result<Brought, VcsError> {
     if let Some(key) = key {
         write_record(at.dir, key, &outcome)?;
     }
     bracket.unmark()?;
     let view = at.view()?;
-    let effect = effect_between(at.dir, seen, &view);
+    let effect = Effect::Many(vec![effect_between(at.dir, seen, &view), kept_effect(kept)]);
     let edits = match outcome {
         Outcome::Brought { edits, .. } => edits,
         Outcome::Committed { .. } | Outcome::Integrated { .. } => EditsOutcome::None,
@@ -1181,7 +1183,8 @@ fn set_aside(at: At<'_>, plan: BringPlan, key: Option<&RecordKey>) -> Result<Bro
             backup: backup.backup().name.clone(),
         },
     };
-    finish_call(at, bracket, key, outcome, &plan.seen, plan.writes)
+    kept.push(backup);
+    finish_call(at, bracket, key, outcome, &plan.seen, plan.writes, &kept)
 }
 
 fn reached_by_a_branch(dir: &Path, c: &CommitId) -> Result<bool, VcsError> {
@@ -1636,11 +1639,22 @@ fn finished(
         Outcome::Committed { .. } | Outcome::Integrated { .. } => None,
     };
     Ok(Recovered::Finished {
-        effect: Effect::Many(Vec::new()),
+        effect: kept_effect(&kept),
         view,
         outcome: edits,
         kept,
     })
+}
+
+pub(super) fn kept_effect(kept: &[BackupWitness]) -> Effect {
+    Effect::Many(
+        kept.iter()
+            .map(|w| Effect::Backup {
+                entry: w.backup().clone(),
+                kept: true,
+            })
+            .collect(),
+    )
 }
 
 fn moved(dir: &Path) -> VcsError {
@@ -2045,6 +2059,7 @@ fn abandon(at: At<'_>, bracket: Bracket, marker: &Marker) -> Result<Recovered, V
     bracket.unmark()?;
     Ok(Recovered::Abandoned {
         view: at.view()?,
+        effect: kept_effect(&kept),
         kept,
     })
 }
@@ -2387,10 +2402,11 @@ fn bring_carry(at: At<'_>, plan: BringPlan) -> Result<Brought, VcsError> {
         a.on == b.on && a.standing == b.standing
     })?;
     let start = carry_start(private_dir, &now)?;
+    let before = CarryBefore::read(dir, &now)?;
     let mut frame = BracketFrame::new(bracket, private_dir, Standpoint::of(&now));
     let ended = write::carry(&mut frame, dir, start)?;
     drop(frame);
-    brought(dir, ended, read)
+    brought(dir, ended, read, &before)
 }
 
 /// `recover` of an interrupted carry, its marker taken over.
@@ -2403,12 +2419,13 @@ fn recover_carry(
     let (dir, private_dir) = (at.dir, at.private_dir);
     let read = || at.view();
     let record = write::read_record(private_dir)?;
+    let before = CarryBefore::read(dir, &read()?)?;
     let mut frame = BracketFrame::new(bracket, private_dir, marker.start.clone());
     let finished = write::finish(&mut frame, dir, intent, record)?;
     drop(frame);
     Ok(match finished {
         write::Finished::Ended(ended) => {
-            let b = brought(dir, ended, read)?;
+            let b = brought(dir, ended, read, &before)?;
             Recovered::Finished {
                 view: b.view,
                 effect: b.effect,
@@ -2417,10 +2434,11 @@ fn recover_carry(
             }
         }
         write::Finished::NothingWritten => Recovered::NothingWritten { view: read()? },
-        write::Finished::LeftSetBack => Recovered::LeftStopped {
-            view: read()?,
-            effect: no_effect(dir),
-        },
+        write::Finished::LeftSetBack => {
+            let view = read()?;
+            let effect = before.effect(dir, &view)?;
+            Recovered::LeftStopped { view, effect }
+        }
         write::Finished::Moved => return Err(refusal(dir, Why::Moved, &read()?)),
         write::Finished::NotInStore => {
             return Err(VcsError::unreadable(
@@ -2450,10 +2468,11 @@ pub(super) fn resume_carry(at: At<'_>, seen: &CheckoutView) -> Result<Brought, V
     if write::unresolved(dir)? {
         return Err(bracket.refuse(Why::Stopped, now));
     }
+    let before = CarryBefore::read(dir, &now)?;
     let mut frame = BracketFrame::new(bracket, private_dir, Standpoint::of(&now));
     let ended = write::resume(&mut frame, dir, record)?;
     drop(frame);
-    brought(dir, ended, read)
+    brought(dir, ended, read, &before)
 }
 
 /// Where a carry starts on `view`: a `Behind` checkout's branch and the
@@ -2538,44 +2557,104 @@ fn refusal(dir: &Path, why: Why, now: &CheckoutView) -> VcsError {
     refused(dir, why, Some(now.clone()))
 }
 
-fn no_effect(_dir: &Path) -> Effect {
-    Effect::none()
+/// What a carry's effect is measured against: the checkout as the carry
+/// found it, and the backups its store held then.
+struct CarryBefore {
+    seen: CheckoutView,
+    backups: std::collections::BTreeMap<String, CommitId>,
+}
+
+impl CarryBefore {
+    fn read(dir: &Path, seen: &CheckoutView) -> Result<Self, VcsError> {
+        Ok(Self {
+            seen: seen.clone(),
+            backups: backup_tips(dir)?,
+        })
+    }
+
+    /// The branch the carry moved or attached, and each backup it kept.
+    fn effect(&self, dir: &Path, after: &CheckoutView) -> Result<Effect, VcsError> {
+        let mut effects = vec![effect_between(dir, &self.seen, after)];
+        for (name, tip) in backup_tips(dir)? {
+            if self.backups.get(&name) != Some(&tip) {
+                effects.push(Effect::Backup {
+                    entry: GitVcs::backup_named(&name, tip),
+                    kept: true,
+                });
+            }
+        }
+        Ok(Effect::Many(effects))
+    }
+
+    fn refused(&self, dir: &Path, why: Why, now: CheckoutView) -> VcsError {
+        let effect = self.effect(dir, &now).ok();
+        VcsError::Refused {
+            repo: dir.to_path_buf(),
+            refusal: Box::new(Refusal {
+                why,
+                now: Some(crate::vcs::Now::Checkout(Box::new(now))),
+                effect,
+            }),
+        }
+    }
+}
+
+fn backup_tips(dir: &Path) -> Result<std::collections::BTreeMap<String, CommitId>, VcsError> {
+    let prefix = super::RwvRef::Backup.prefix();
+    let listing = GitVcs::run(
+        [
+            "for-each-ref",
+            "--format=%(objectname) %(refname)",
+            prefix.trim_end_matches('/'),
+        ],
+        dir,
+    )?;
+    Ok(listing
+        .lines()
+        .filter_map(|line| {
+            let (oid, refname) = line.split_once(' ')?;
+            let name = refname.strip_prefix(&prefix)?;
+            Some((name.to_owned(), CommitId::parse(oid).ok()?))
+        })
+        .collect())
 }
 
 fn brought(
     dir: &Path,
     ended: write::Ended,
     read: impl Fn() -> Result<CheckoutView, VcsError>,
+    before: &CarryBefore,
 ) -> Result<Brought, VcsError> {
     let (carries, held) = match ended {
         write::Ended::Done(carries) => (carries, None),
         write::Ended::Stopped { stop, carries } => (carries, Some(seam_hold(stop)?)),
-        write::Ended::Refused(r) => return Err(refusal(dir, carry_refusal(r), &read()?)),
+        write::Ended::Refused(r) => return Err(before.refused(dir, carry_refusal(r), read()?)),
         write::Ended::Held(h) => {
-            return Err(refusal(
+            return Err(before.refused(
                 dir,
                 Why::EditsHeld(h.iter().map(seam_held).collect()),
-                &read()?,
+                read()?,
             ))
         }
-        write::Ended::Failed(_) => return Err(refusal(dir, Why::Interrupted, &read()?)),
-        write::Ended::Busy => return Err(refusal(dir, Why::Busy(BusyBy::VcsMark), &read()?)),
+        write::Ended::Failed(_) => return Err(before.refused(dir, Why::Interrupted, read()?)),
+        write::Ended::Busy => return Err(before.refused(dir, Why::Busy(BusyBy::VcsMark), read()?)),
     };
     let wrote = carries
         .iter()
         .flat_map(|c| c.conflicts.iter().map(|x| x.path.clone()))
         .collect();
     let view = read()?;
-    let effect = match super::checkout_record::read(&private_dir_of(dir)?)? {
-        Some(record) => Effect::Record {
+    let mut effects = vec![before.effect(dir, &view)?];
+    if let Some(record) = super::checkout_record::read(&private_dir_of(dir)?)? {
+        effects.push(Effect::Record {
             key: RecordKey::Checkout {
                 dir: dir.to_path_buf(),
                 id: record.id,
             },
             kept: true,
-        },
-        None => no_effect(dir),
-    };
+        });
+    }
+    let effect = Effect::Many(effects);
     Ok(Brought {
         view,
         effect,

@@ -1,0 +1,800 @@
+//! What one verb has read of the stores and checkouts it acts on: one
+//! [`StoreView`] per store and one [`CheckoutView`] per checkout, each read
+//! the first time the verb asks and kept from then on. A write the verb makes
+//! through these views hands back the effect and the checkout's view after
+//! it, and those replace what is held; nothing is read again behind the
+//! verb's back.
+//!
+//! A verb that waits (a claim, a lease, a hold) starts a new `Views` after
+//! the wait, since another process may have acted meanwhile.
+
+use crate::alignment::Departure;
+use crate::path_spelling::CanonicalPath;
+use crate::vcs::{
+    Annotation, BackupWitness, BringPlan, BringTo, Brought, Checkout, CheckoutView, CommitId,
+    CommitSummary, CommitWhat, Committed, ConflictOp, Effect, FoundBranch, HeadAttachment,
+    HeldAlone, HeldWhy, Integrated, Integration, ListedBackup, MidOperation, Now, OpRecord,
+    Operation, RawRefName, RecordKey, RecoverHow, Recovered, RemoteTracking, ResolvedRevisionId,
+    RestoreConsent, RestorePlan, RestoreWhat, Restored, Resumed, Store, StoreId, StoreView, Vcs,
+    VcsError, Why,
+};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+#[derive(Default)]
+pub struct Views {
+    held: Mutex<Held>,
+}
+
+#[derive(Default)]
+struct Held {
+    checkouts: HashMap<CanonicalPath, HeldCheckout>,
+    stores: HashMap<StoreId, HeldStore>,
+    store_of: HashMap<CanonicalPath, StoreId>,
+}
+
+struct HeldCheckout {
+    handle: Checkout,
+    seen: Seen,
+}
+
+enum Seen {
+    /// Opened, not yet read.
+    Unread,
+    Read(Arc<CheckoutView>),
+    /// Core wrote a file in the checkout and has not committed or re-read
+    /// it: no view of its edits stands.
+    Written,
+}
+
+struct HeldStore {
+    handle: Store,
+    seen: Arc<StoreView>,
+    records: HashMap<RecordKey, Option<OpRecord>>,
+}
+
+impl Views {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The checkout at `dir`, opened the first time it is asked for.
+    pub fn handle(&self, vcs: &dyn Vcs, dir: &Path) -> Result<Checkout, VcsError> {
+        let mut held = self.lock();
+        Ok(held.checkout(vcs, dir)?.handle.clone())
+    }
+
+    /// The checkout at `dir` as this verb read it, or as its own last write
+    /// there left it.
+    pub fn checkout(&self, vcs: &dyn Vcs, dir: &Path) -> Result<Arc<CheckoutView>, VcsError> {
+        let mut held = self.lock();
+        let checkout = held.checkout(vcs, dir)?;
+        if let Seen::Unread = checkout.seen {
+            checkout.seen = Seen::Read(Arc::new(checkout.handle.view()?));
+        }
+        match &checkout.seen {
+            Seen::Read(view) => Ok(view.clone()),
+            Seen::Unread => unreachable!("read above"),
+            Seen::Written => Err(VcsError::unreadable(
+                dir.to_path_buf(),
+                "core wrote a file here and has not committed or re-read it".to_owned(),
+            )),
+        }
+    }
+
+    /// The commit the checkout at `dir` stands on.
+    pub fn head(&self, vcs: &dyn Vcs, dir: &Path) -> Result<ResolvedRevisionId, VcsError> {
+        self.checkout(vcs, dir)?.head(dir)
+    }
+
+    /// [`Views::head`], carrying the name display text shows for it where
+    /// its store has one. For printing only: a name can move, the id cannot.
+    pub fn named_head(&self, vcs: &dyn Vcs, dir: &Path) -> Result<ResolvedRevisionId, VcsError> {
+        let head = self.head(vcs, dir)?;
+        let name = self
+            .handle(vcs, dir)?
+            .store()
+            .display_names(std::slice::from_ref(head.id()))?
+            .remove(head.id());
+        Ok(ResolvedRevisionId::from_canonical(head.id().clone(), name))
+    }
+
+    /// What the checkout at `dir` stands on, as a witness.
+    pub fn attachment(&self, vcs: &dyn Vcs, dir: &Path) -> Result<HeadAttachment, VcsError> {
+        Ok(self.checkout(vcs, dir)?.attachment(dir))
+    }
+
+    /// The operation the checkout at `dir` is stopped in; `None` too where
+    /// no checkout reads there.
+    pub fn mid_operation(&self, vcs: &dyn Vcs, dir: &Path) -> Option<MidOperation> {
+        self.checkout(vcs, dir)
+            .ok()?
+            .stopped
+            .as_ref()?
+            .kind
+            .mid_operation()
+    }
+
+    /// [`Views::mid_operation`] where it has a conflict-resume path.
+    pub fn mid_op(&self, vcs: &dyn Vcs, dir: &Path) -> Option<ConflictOp> {
+        self.mid_operation(vcs, dir)
+            .and_then(MidOperation::conflict)
+    }
+
+    /// The store at `dir`, a checkout of it or its home, as this verb read
+    /// it with every effect of its own writes applied.
+    pub fn store(&self, vcs: &dyn Vcs, dir: &Path) -> Result<Arc<StoreView>, VcsError> {
+        let mut held = self.lock();
+        Ok(held.store(vcs, dir)?.seen.clone())
+    }
+
+    /// [`crate::vcs::stray_commits`] in the store `dir` belongs to.
+    pub fn stray_commits(
+        &self,
+        vcs: &dyn Vcs,
+        dir: &Path,
+        tip: &CommitId,
+        leaving: Option<&RawRefName>,
+        onto: Option<&CommitId>,
+    ) -> Result<Vec<CommitSummary>, VcsError> {
+        let (store, view) = self.store_and_view(vcs, dir)?;
+        crate::vcs::stray_commits(&store, &view, tip, leaving, onto)
+    }
+
+    /// [`crate::vcs::reached_by_no_branch`] in the store `dir` belongs to.
+    pub fn reached_by_no_branch(
+        &self,
+        vcs: &dyn Vcs,
+        dir: &Path,
+        tip: &CommitId,
+        remote_tracking: RemoteTracking,
+    ) -> Result<Vec<CommitSummary>, VcsError> {
+        let (store, view) = self.store_and_view(vcs, dir)?;
+        crate::vcs::reached_by_no_branch(&store, &view, tip, remote_tracking)
+    }
+
+    /// [`crate::vcs::unpushed_on`] in the store `dir` belongs to.
+    pub fn unpushed_on(
+        &self,
+        vcs: &dyn Vcs,
+        dir: &Path,
+        branch: &RawRefName,
+    ) -> Result<Vec<CommitSummary>, VcsError> {
+        let (store, view) = self.store_and_view(vcs, dir)?;
+        crate::vcs::unpushed_on(&store, &view, branch)
+    }
+
+    /// [`crate::vcs::held_by_no_remote`] in the store `dir` belongs to.
+    pub fn held_by_no_remote(&self, vcs: &dyn Vcs, dir: &Path) -> Result<Vec<HeldAlone>, VcsError> {
+        let (store, view) = self.store_and_view(vcs, dir)?;
+        crate::vcs::held_by_no_remote(&store, &view)
+    }
+
+    /// [`crate::vcs::refs_unreachable_from`]: what the store of `dir` names
+    /// that the store of `other` does not reach.
+    pub fn refs_unreachable_from(
+        &self,
+        vcs: &dyn Vcs,
+        dir: &Path,
+        other: &Path,
+    ) -> Result<Vec<HeldAlone>, VcsError> {
+        let (_, view) = self.store_and_view(vcs, dir)?;
+        let (other_store, other_view) = self.store_and_view(vcs, other)?;
+        crate::vcs::refs_unreachable_from(&view, &other_store, &other_view)
+    }
+
+    /// Every backup the store of `dir` holds, with the commits each keeps that
+    /// no branch reaches.
+    pub fn listed_backups(
+        &self,
+        vcs: &dyn Vcs,
+        dir: &Path,
+        remote_tracking: RemoteTracking,
+    ) -> Result<Vec<ListedBackup>, VcsError> {
+        let (store, view) = self.store_and_view(vcs, dir)?;
+        view.kept
+            .backups
+            .iter()
+            .map(|backup| {
+                let range = view.reached_by_no_branch(backup.tip.id(), remote_tracking);
+                let held = crate::vcs::summaries(store.history().commits(&range)?);
+                Ok(ListedBackup {
+                    backup: backup.clone(),
+                    held,
+                })
+            })
+            .collect()
+    }
+
+    fn store_and_view(
+        &self,
+        vcs: &dyn Vcs,
+        dir: &Path,
+    ) -> Result<(Store, Arc<StoreView>), VcsError> {
+        let mut held = self.lock();
+        let store = held.store(vcs, dir)?;
+        Ok((store.handle.clone(), store.seen.clone()))
+    }
+
+    /// The store handle `dir` belongs to.
+    pub fn store_handle(&self, vcs: &dyn Vcs, dir: &Path) -> Result<Store, VcsError> {
+        let mut held = self.lock();
+        Ok(held.store(vcs, dir)?.handle.clone())
+    }
+
+    /// Apply the effect of a write to the store `dir` belongs to, where it
+    /// is held; one not yet read reads with the write in it.
+    pub fn applied(&self, vcs: &dyn Vcs, dir: &Path, effect: &Effect) -> Result<(), VcsError> {
+        let mut held = self.lock();
+        let key = CanonicalPath::of(dir);
+        let id = match held.store_of.get(&key) {
+            Some(id) => id.clone(),
+            None => {
+                let handle = match held.checkouts.get(&key) {
+                    Some(checkout) => checkout.handle.store().clone(),
+                    None => vcs.open_store(dir)?,
+                };
+                let id = handle.id().clone();
+                if !held.stores.contains_key(&id) {
+                    return Ok(());
+                }
+                held.store_of.insert(key, id.clone());
+                id
+            }
+        };
+        if let Some(store) = held.stores.get_mut(&id) {
+            Arc::make_mut(&mut store.seen).apply(effect);
+        }
+        Ok(())
+    }
+
+    /// Run a write of the store `dir` belongs to against the view held, and
+    /// apply its effect.
+    pub fn store_write<T>(
+        &self,
+        vcs: &dyn Vcs,
+        dir: &Path,
+        write: impl FnOnce(&Store, &StoreView) -> Result<(T, Effect), VcsError>,
+    ) -> Result<T, VcsError> {
+        let handle = self.store_handle(vcs, dir)?;
+        let seen = self.store(vcs, dir)?;
+        let (out, effect) = match write(&handle, &seen) {
+            Ok(written) => written,
+            Err(e) => {
+                self.moved_unseen(dir);
+                return Err(e);
+            }
+        };
+        self.applied(vcs, dir, &effect)?;
+        Ok(out)
+    }
+
+    /// The verb waited (a claim, a lease, a hold) and another process may
+    /// have acted meanwhile: everything is read again when next asked.
+    pub fn waited(&self) {
+        let mut held = self.lock();
+        held.checkouts.clear();
+        held.stores.clear();
+        held.store_of.clear();
+    }
+
+    /// A write that hands back no view, or that failed, acted on the checkout
+    /// at `dir`: what is held of it and of its store is read again when next
+    /// asked.
+    pub fn moved_unseen(&self, dir: &Path) {
+        let mut held = self.lock();
+        let key = CanonicalPath::of(dir);
+        held.checkouts.remove(&key);
+        if let Some(id) = held.store_of.get(&key).cloned() {
+            held.stores.remove(&id);
+            held.store_of.retain(|_, of| *of != id);
+        }
+    }
+
+    /// Take `view`, read after a write in the checkout at `dir`, and the
+    /// write's effect on its store.
+    pub fn wrote(
+        &self,
+        vcs: &dyn Vcs,
+        dir: &Path,
+        view: CheckoutView,
+        effect: &Effect,
+    ) -> Result<(), VcsError> {
+        let mut held = self.lock();
+        held.checkout(vcs, dir)?.seen = Seen::Read(Arc::new(view));
+        Arc::make_mut(&mut held.store(vcs, dir)?.seen).apply(effect);
+        Ok(())
+    }
+
+    /// What the write keyed `key` left in the store `dir` belongs to, read
+    /// once for this verb; a keyed write through these views reads it again.
+    pub fn record(
+        &self,
+        vcs: &dyn Vcs,
+        dir: &Path,
+        key: &RecordKey,
+    ) -> Result<Option<OpRecord>, VcsError> {
+        let mut held = self.lock();
+        let store = held.store(vcs, dir)?;
+        if let Some(record) = store.records.get(key) {
+            return Ok(record.clone());
+        }
+        let record = store.handle.record(key)?;
+        store.records.insert(key.clone(), record.clone());
+        Ok(record)
+    }
+
+    /// Release what stands under `key` in the store `dir` belongs to.
+    pub fn release(&self, vcs: &dyn Vcs, dir: &Path, key: &RecordKey) -> Result<(), VcsError> {
+        let mut held = self.lock();
+        let store = held.store(vcs, dir)?;
+        let effect = store.handle.release(key)?;
+        store.records.insert(key.clone(), None);
+        Arc::make_mut(&mut store.seen).apply(&effect);
+        Ok(())
+    }
+
+    /// What bringing the checkout at `dir` to `to` would write, planned from
+    /// the view held.
+    pub fn plan_bring(
+        &self,
+        vcs: &dyn Vcs,
+        dir: &Path,
+        to: BringTo,
+    ) -> Result<BringPlan, VcsError> {
+        let handle = self.handle(vcs, dir)?;
+        handle.plan_bring(&*self.checkout(vcs, dir)?, to)
+    }
+
+    /// Carry out `plan` in the checkout at `dir`.
+    pub fn bring(
+        &self,
+        vcs: &dyn Vcs,
+        dir: &Path,
+        plan: BringPlan,
+        key: Option<&RecordKey>,
+    ) -> Result<Brought, VcsError> {
+        let handle = self.handle(vcs, dir)?;
+        let brought = handle.bring(plan, key);
+        self.forget_record(vcs, dir, key)?;
+        let brought = self.took_refusal(vcs, dir, brought)?;
+        self.wrote(vcs, dir, brought.view.clone(), &brought.effect)?;
+        Ok(brought)
+    }
+
+    /// Plan `to` from the view held of the checkout at `dir` and carry it
+    /// out; a refusal only over untracked files in the way reads as that.
+    pub fn bring_to(
+        &self,
+        vcs: &dyn Vcs,
+        dir: &Path,
+        to: BringTo,
+        key: Option<&RecordKey>,
+    ) -> Result<Brought, VcsError> {
+        let key = match (&to, key) {
+            (_, Some(key)) => Some(key.clone()),
+            (BringTo::BranchTip { .. } | BringTo::TakeFilesAsEdits, None) => None,
+            (BringTo::Advance { .. } | BringTo::Switch { .. } | BringTo::Detach { .. }, None) => {
+                crate::vcs::op_key_for(dir)
+            }
+            (BringTo::Rewritten { key, .. }, None) => Some(key.clone()),
+        };
+        self.finish_interrupted(vcs, dir, key.as_ref())?;
+        let writing = match (&to, &key) {
+            (BringTo::Advance { .. }, None) => Operation::Advance,
+            (BringTo::Switch { .. }, None) => Operation::Switch,
+            (BringTo::Detach { .. }, None) => Operation::Detach,
+            _ => Operation::BringUp,
+        };
+        self.finish_keyless(vcs, dir, writing)?;
+        if let Some(operation) = self
+            .checkout(vcs, dir)?
+            .stopped
+            .as_ref()
+            .and_then(|s| s.kind.mid_operation())
+        {
+            return Err(VcsError::MidOperation {
+                repo: dir.to_path_buf(),
+                operation,
+            });
+        }
+        let plan = self.plan_bring(vcs, dir, to)?;
+        self.bring(vcs, dir, plan, key.as_ref())
+            .map_err(|e| match e {
+                VcsError::Refused { repo, refusal } => match &refusal.why {
+                    Why::EditsHeld(held) if held.iter().all(|h| h.why == HeldWhy::InTheWay) => {
+                        VcsError::UntrackedCollision {
+                            repo,
+                            paths: held.iter().map(|h| h.path.clone()).collect(),
+                        }
+                    }
+                    _ => VcsError::Refused { repo, refusal },
+                },
+                other => other,
+            })
+    }
+
+    /// [`Views::bring_to`] onto `branch`, which stands in the checkout's
+    /// store at `tip`.
+    pub fn switch_to(
+        &self,
+        vcs: &dyn Vcs,
+        dir: &Path,
+        branch: &RawRefName,
+        tip: &ResolvedRevisionId,
+        departure: Departure,
+    ) -> Result<Brought, VcsError> {
+        self.bring_to(
+            vcs,
+            dir,
+            BringTo::Switch {
+                branch: FoundBranch::existing(dir.to_path_buf(), branch.clone(), tip.clone()),
+                departure,
+            },
+            None,
+        )
+    }
+
+    /// Finish the write of rwv's own a kill cut short in the checkout at
+    /// `dir` under `key`, the operation's own, as that operation's next write
+    /// there does before its own. A write under another key, or none, is left
+    /// for the verb that recovers it.
+    pub fn finish_interrupted(
+        &self,
+        vcs: &dyn Vcs,
+        dir: &Path,
+        key: Option<&RecordKey>,
+    ) -> Result<Arc<CheckoutView>, VcsError> {
+        let seen = self.checkout(vcs, dir)?;
+        let ours = match (&seen.interrupted, key) {
+            (Some(interrupted), Some(RecordKey::Op { op, .. })) => matches!(
+                &interrupted.key,
+                Some(RecordKey::Op { op: theirs, .. }) if theirs == op
+            ),
+            _ => false,
+        };
+        if !ours {
+            return Ok(seen);
+        }
+        self.recover(vcs, dir, RecoverHow::Resolve)?;
+        self.checkout(vcs, dir)
+    }
+
+    /// Finish the keyless write a kill cut short in the checkout at `dir`
+    /// where [`crate::vcs::recovers_keyless`] says a `writing` write outside
+    /// any operation finishes it.
+    pub fn finish_keyless(
+        &self,
+        vcs: &dyn Vcs,
+        dir: &Path,
+        writing: Operation,
+    ) -> Result<Arc<CheckoutView>, VcsError> {
+        let seen = self.checkout(vcs, dir)?;
+        let finishes = seen
+            .interrupted
+            .as_ref()
+            .is_some_and(|i| i.key.is_none() && crate::vcs::recovers_keyless(i.operation, writing));
+        if !finishes {
+            return Ok(seen);
+        }
+        self.recover(vcs, dir, RecoverHow::Resolve)?;
+        self.checkout(vcs, dir)
+    }
+
+    /// Finish the write a kill cut short in the checkout at `dir` that this
+    /// call's own place finishes: inside an operation, that operation's keyed
+    /// write; outside one, the keyless write of `writing`'s row.
+    pub fn finish_own_in(
+        &self,
+        vcs: &dyn Vcs,
+        dir: &Path,
+        writing: Operation,
+    ) -> Result<Arc<CheckoutView>, VcsError> {
+        match crate::vcs::op_key_for(dir) {
+            Some(key) => self.finish_interrupted(vcs, dir, Some(&key)),
+            None => self.finish_keyless(vcs, dir, writing),
+        }
+    }
+
+    /// Take `how` into the checkout at `dir`, from the view held.
+    pub fn integrate(
+        &self,
+        vcs: &dyn Vcs,
+        dir: &Path,
+        how: Integration,
+    ) -> Result<Integrated, VcsError> {
+        let key = how.key().clone();
+        let handle = self.handle(vcs, dir)?;
+        let integrated = handle.integrate(&*self.checkout(vcs, dir)?, how);
+        self.forget_record(vcs, dir, Some(&key))?;
+        let integrated = self.took_refusal(vcs, dir, integrated)?;
+        self.took_integrated(vcs, dir, &integrated)?;
+        Ok(integrated)
+    }
+
+    /// Continue the stop the held view of the checkout at `dir` shows.
+    pub fn resume(&self, vcs: &dyn Vcs, dir: &Path) -> Result<Resumed, VcsError> {
+        let handle = self.handle(vcs, dir)?;
+        let seen = self.checkout(vcs, dir)?;
+        let key = seen.stopped.as_ref().and_then(|s| s.record.clone());
+        let resumed = handle.resume(&seen);
+        self.forget_record(vcs, dir, key.as_ref())?;
+        match self.took_refusal(vcs, dir, resumed)? {
+            Resumed::Integration(integrated) => {
+                self.took_integrated(vcs, dir, &integrated)?;
+                Ok(Resumed::Integration(integrated))
+            }
+            Resumed::Carry(brought) => {
+                self.wrote(vcs, dir, brought.view.clone(), &brought.effect)?;
+                Ok(Resumed::Carry(brought))
+            }
+        }
+    }
+
+    /// Finish or put back the interrupted write the held view of the
+    /// checkout at `dir` shows.
+    pub fn recover(
+        &self,
+        vcs: &dyn Vcs,
+        dir: &Path,
+        how: RecoverHow,
+    ) -> Result<Recovered, VcsError> {
+        let handle = self.handle(vcs, dir)?;
+        let recovered = handle.recover(&*self.checkout(vcs, dir)?, how);
+        let recovered = self.took_refusal(vcs, dir, recovered)?;
+        let effect = match &recovered {
+            Recovered::Finished { effect, .. }
+            | Recovered::LeftStopped { effect, .. }
+            | Recovered::Abandoned { effect, .. } => effect.clone(),
+            Recovered::NothingWritten { .. } => Effect::none(),
+        };
+        self.wrote(vcs, dir, recovered.view().clone(), &effect)?;
+        Ok(recovered)
+    }
+
+    /// Commit `what` in the checkout at `dir`, onto the tip the held view
+    /// shows.
+    pub fn commit(
+        &self,
+        vcs: &dyn Vcs,
+        dir: &Path,
+        what: CommitWhat,
+        message: &str,
+        notes: &[Annotation],
+        key: Option<&RecordKey>,
+    ) -> Result<Committed, VcsError> {
+        let handle = self.handle(vcs, dir)?;
+        let committed = handle.commit(&*self.checkout(vcs, dir)?, what, message, notes, key);
+        self.forget_record(vcs, dir, key)?;
+        let committed = self.took_refusal(vcs, dir, committed)?;
+        self.wrote(vcs, dir, committed.view.clone(), &committed.effect)?;
+        Ok(committed)
+    }
+
+    /// Keep the whole state of the checkout at `dir` as a backup, as the held
+    /// view shows it; `None` where nothing differs from its commit.
+    pub fn keep_edits(&self, vcs: &dyn Vcs, dir: &Path) -> Result<Option<BackupWitness>, VcsError> {
+        let handle = self.handle(vcs, dir)?;
+        let kept = handle.keep_edits(&*self.checkout(vcs, dir)?);
+        match self.took_refusal(vcs, dir, kept)? {
+            Some((witness, effect)) => {
+                self.applied(vcs, dir, &effect)?;
+                Ok(Some(witness))
+            }
+            None => Ok(None),
+        }
+    }
+
+    /// Carry out `plan` in the store `dir` belongs to, taking the view of
+    /// each checkout it restored and its effect on the store.
+    pub fn restore(
+        &self,
+        vcs: &dyn Vcs,
+        dir: &Path,
+        plan: RestorePlan,
+        consent: &RestoreConsent,
+    ) -> Result<Restored, VcsError> {
+        let store = self.store_handle(vcs, dir)?;
+        let touched: Vec<PathBuf> = plan
+            .lines
+            .iter()
+            .filter_map(|(what, _)| match what {
+                RestoreWhat::Checkout { checkout, .. } => Some(checkout.dir().to_path_buf()),
+                RestoreWhat::Branch(_) => None,
+            })
+            .collect();
+        let restored = match store.restore(plan, consent) {
+            Ok(restored) => restored,
+            Err(e) => {
+                self.moved_unseen(dir);
+                for at in &touched {
+                    self.moved_unseen(at);
+                }
+                return Err(e);
+            }
+        };
+        let mut held = self.lock();
+        for (at, view) in &restored.views {
+            held.checkout(vcs, at)?.seen = Seen::Read(Arc::new(view.clone()));
+        }
+        Arc::make_mut(&mut held.store(vcs, dir)?.seen).apply(&restored.effect);
+        Ok(restored)
+    }
+
+    /// Write `bytes` to `path`, relative to the checkout at `dir`, as core's
+    /// own write. The checkout's view is given up until the write is
+    /// committed or the checkout read again.
+    pub fn write_in_checkout(
+        &self,
+        vcs: &dyn Vcs,
+        dir: &Path,
+        path: &str,
+        bytes: &[u8],
+    ) -> anyhow::Result<Written> {
+        let seen = self.checkout(vcs, dir)?;
+        let mut held = self.lock();
+        let checkout = held.checkout(vcs, dir)?;
+        match std::mem::replace(&mut checkout.seen, Seen::Written) {
+            Seen::Read(_) => {}
+            Seen::Unread | Seen::Written => {
+                return Err(crate::untokened!(
+                    InternalInvariant,
+                    "{} holds a write of core's not yet committed",
+                    dir.display()
+                ))
+            }
+        }
+        if let Err(e) = crate::durable_file::replace(&dir.join(path), bytes) {
+            checkout.seen = Seen::Read(seen);
+            return Err(e);
+        }
+        Ok(Written {
+            dir: dir.to_path_buf(),
+            seen,
+            path: path.to_owned(),
+        })
+    }
+
+    fn took_integrated(
+        &self,
+        vcs: &dyn Vcs,
+        dir: &Path,
+        integrated: &Integrated,
+    ) -> Result<(), VcsError> {
+        let (Integrated::Done { view, effect }
+        | Integrated::Stopped { view, effect, .. }
+        | Integrated::Composed { view, effect }) = integrated;
+        self.wrote(vcs, dir, view.clone(), effect)
+    }
+
+    /// A refused write hands back what the backend read when it refused, and
+    /// whatever it did before refusing: those replace what is held. A refusal
+    /// saying the checkout moved, with no view of it, leaves nothing held.
+    fn took_refusal<T>(
+        &self,
+        vcs: &dyn Vcs,
+        dir: &Path,
+        outcome: Result<T, VcsError>,
+    ) -> Result<T, VcsError> {
+        if let Err(e) = &outcome {
+            if !matches!(e, VcsError::Refused { .. }) {
+                self.moved_unseen(dir);
+                return outcome;
+            }
+        }
+        if let Err(VcsError::Refused { refusal, .. }) = &outcome {
+            if refusal.why == Why::Moved && refusal.now.is_none() {
+                self.moved_unseen(dir);
+            }
+            let mut held = self.lock();
+            match &refusal.now {
+                Some(Now::Checkout(view)) => {
+                    held.checkout(vcs, dir)?.seen = Seen::Read(Arc::new((**view).clone()))
+                }
+                Some(Now::Store(view)) => held.store(vcs, dir)?.seen = Arc::new((**view).clone()),
+                None => {}
+            }
+            if let Some(effect) = &refusal.effect {
+                Arc::make_mut(&mut held.store(vcs, dir)?.seen).apply(effect);
+            }
+        }
+        outcome
+    }
+
+    fn forget_record(
+        &self,
+        vcs: &dyn Vcs,
+        dir: &Path,
+        key: Option<&RecordKey>,
+    ) -> Result<(), VcsError> {
+        if let Some(key) = key {
+            self.lock().store(vcs, dir)?.records.remove(key);
+        }
+        Ok(())
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Held> {
+        self.held.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl Held {
+    fn checkout(&mut self, vcs: &dyn Vcs, dir: &Path) -> Result<&mut HeldCheckout, VcsError> {
+        let key = CanonicalPath::of(dir);
+        if !self.checkouts.contains_key(&key) {
+            let handle = vcs.open(dir)?;
+            let seen = Seen::Unread;
+            self.checkouts
+                .insert(key.clone(), HeldCheckout { handle, seen });
+        }
+        Ok(self.checkouts.get_mut(&key).expect("inserted above"))
+    }
+
+    fn store(&mut self, vcs: &dyn Vcs, dir: &Path) -> Result<&mut HeldStore, VcsError> {
+        let key = CanonicalPath::of(dir);
+        let id = match self.store_of.get(&key) {
+            Some(id) => id.clone(),
+            None => {
+                let handle = match self.checkouts.get(&key) {
+                    Some(held) => held.handle.store().clone(),
+                    None => vcs.open_store(dir)?,
+                };
+                let id = handle.id().clone();
+                if !self.stores.contains_key(&id) {
+                    let seen = Arc::new(handle.view()?);
+                    self.stores.insert(
+                        id.clone(),
+                        HeldStore {
+                            handle,
+                            seen,
+                            records: HashMap::new(),
+                        },
+                    );
+                }
+                self.store_of.insert(key, id.clone());
+                id
+            }
+        };
+        Ok(self.stores.get_mut(&id).expect("inserted above"))
+    }
+}
+
+/// A file core wrote in a checkout, not yet committed. It offers no view of
+/// the checkout's edits: what core wrote is core's, not the operator's.
+#[must_use]
+pub struct Written {
+    dir: PathBuf,
+    seen: Arc<CheckoutView>,
+    path: String,
+}
+
+impl Written {
+    /// Commit the file written, onto the tip the checkout stood on before
+    /// the write.
+    pub fn commit_paths(
+        self,
+        views: &Views,
+        vcs: &dyn Vcs,
+        message: &str,
+        notes: &[Annotation],
+        key: Option<&RecordKey>,
+    ) -> Result<Committed, VcsError> {
+        let handle = views.handle(vcs, &self.dir)?;
+        vcs.stage_paths(&self.dir, &[self.path.as_str()])?;
+        let committed = handle.commit(
+            &self.seen,
+            CommitWhat::Paths(vec![self.path.clone()]),
+            message,
+            notes,
+            key,
+        );
+        if committed.is_err() {
+            let _ = vcs.unstage_paths(&self.dir, &[self.path.as_str()]);
+        }
+        views.forget_record(vcs, &self.dir, key)?;
+        let committed = views.took_refusal(vcs, &self.dir, committed)?;
+        views.wrote(vcs, &self.dir, committed.view.clone(), &committed.effect)?;
+        Ok(committed)
+    }
+}

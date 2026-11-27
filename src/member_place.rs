@@ -35,7 +35,8 @@ pub fn run_place(
             ctx.primary_path().display()
         );
     }
-    let loaded = Loaded::open(ctx, VERB)?;
+    let views = &crate::views::Views::new();
+    let loaded = Loaded::open(views, ctx, VERB)?;
     let from = RepoPath::new(repo)?;
     let Some(entry) = loaded.manifest.get_entry(&from).cloned() else {
         crate::refuse!(
@@ -92,13 +93,13 @@ pub fn run_place(
              re-materialize it, then re-run `rwv {VERB} {from}`"
         ),
         (true, false) => {
-            if vcs.open(&from_dir).is_err() {
+            if views.handle(vcs.as_ref(), &from_dir).is_err() {
                 crate::refuse!(
                     RefusalKind::NonCloneAtPlacement,
                     "rwv {VERB}: '{from}' holds no clone to move"
                 );
             }
-            let held = crate::check::workweaves_holding(ctx, &from_dir, entry.vcs_type);
+            let held = crate::check::workweaves_holding(views, ctx, &from_dir, entry.vcs_type);
             if !held.is_empty() {
                 crate::refuse!(
                     RefusalKind::CloneTopology,
@@ -113,23 +114,25 @@ pub fn run_place(
             Placement::MoveFrom
         }
         (false, true) => {
-            if vcs.open(&to_dir).is_err() {
+            if views.handle(vcs.as_ref(), &to_dir).is_err() {
                 crate::refuse!(
                     RefusalKind::NonCloneAtPlacement,
                     "rwv {VERB}: '{to}' holds a directory or file that is not a clone; move it \
                      aside and re-run `rwv {VERB} {from}`"
                 );
             }
-            refuse_foreign(vcs.as_ref(), &to_dir, &to, &entry.url)?;
+            refuse_foreign(vcs.as_ref(), views, &to_dir, &to, &entry.url)?;
             Placement::AlreadyAt
         }
     };
-    crate::manifest_commit::judge(&loaded.project_dir)?;
+    crate::manifest_commit::judge(views, &loaded.project_dir)?;
 
     if let Placement::MoveFrom = placement {
         if let Some(parent) = to_dir.parent() {
             std::fs::create_dir_all(parent)?;
         }
+        views.moved_unseen(&from_dir);
+        views.moved_unseen(&to_dir);
         std::fs::rename(&from_dir, &to_dir).map_err(|e| {
             crate::untokened!(
                 EnvironmentPassthrough,
@@ -161,8 +164,10 @@ pub fn run_place(
         &[],
         opts,
     )?;
+    views.moved_unseen(&loaded.project_dir);
 
     let authored = crate::manifest_commit::authored_across(
+        views,
         ctx,
         &loaded.project,
         &[&loaded.manifest, &manifest],
@@ -178,29 +183,33 @@ pub fn run_place(
             l.insert_entry(lock_to.clone(), held);
         }
     };
-    crate::manifest_commit::commit(&crate::manifest_commit::MemberCommit {
-        project: &loaded.project,
-        project_dir: &loaded.project_dir,
-        edit_manifest: &edit_manifest,
-        edit_lock: pin
-            .is_some()
-            .then_some(&edit_lock as &dyn Fn(&mut crate::manifest::LockFile)),
-        authored: &authored,
-        message: &format!("member move {from}\n\n  - {from}: moved to {to}"),
-        naming: crate::repin::Naming::Unnamed,
-    })?;
+    crate::manifest_commit::commit(
+        views,
+        &crate::manifest_commit::MemberCommit {
+            project: &loaded.project,
+            project_dir: &loaded.project_dir,
+            edit_manifest: &edit_manifest,
+            edit_lock: pin
+                .is_some()
+                .then_some(&edit_lock as &dyn Fn(&mut crate::manifest::LockFile)),
+            authored: &authored,
+            message: &format!("member move {from}\n\n  - {from}: moved to {to}"),
+            naming: crate::repin::Naming::Unnamed,
+        },
+    )?;
     eprintln!("rwv {VERB}: {from} -> {to}");
     Ok(())
 }
 
 fn refuse_foreign(
     vcs: &dyn crate::vcs::Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     at: &RepoPath,
     url: &RepoUrl,
 ) -> anyhow::Result<()> {
     let declared = resolve_to_clone_info(url)?.url;
-    let recorded = recorded_remotes(vcs, dir)?;
+    let recorded = recorded_remotes(vcs, views, dir)?;
     if recorded.iter().any(
         |(_, remote)| matches!(remote, RecordedRemote::Url(r) if r.names_same_remote(&declared)),
     ) {

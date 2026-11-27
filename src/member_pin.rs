@@ -6,7 +6,6 @@ use crate::diagnosis::{Judged, Report, State};
 use crate::lock::{self, CommitMessage};
 use crate::manifest::{LockFile, Project, RepoPath};
 use crate::refusal::RefusalKind;
-use crate::vcs::ReadStore;
 use crate::vcs::{vcs_for, HeadAttachment};
 use crate::workspace::{project_dir, WorkspaceContext};
 use anyhow::Context;
@@ -17,13 +16,14 @@ use std::collections::BTreeSet;
 /// (`aligns`), a checkout that may not leave where it is. A detached HEAD
 /// holding unpushed commits does not refuse: it is backed up first.
 pub(crate) fn pin_refusals(
+    views: &crate::views::Views,
     aligner: &Aligner,
     member: &Member<'_>,
     candidate: &LockFile,
     aligns: bool,
 ) -> anyhow::Result<Vec<Judged>> {
     let mut lines = Vec::new();
-    let plan = aligner.plan(member, Some(candidate))?;
+    let plan = aligner.plan(views, member, Some(candidate))?;
     if let Target::Detached {
         why: DetachedBecause::NotOnDeclaredBranch { branch },
         ..
@@ -40,14 +40,14 @@ pub(crate) fn pin_refusals(
         );
     }
     let moving_detached_head = matches!(
-        crate::vcs::head_attachment(member.vcs, member.dir)?,
+        views.attachment(member.vcs, member.dir)?,
         HeadAttachment::Detached(_)
     );
     if aligns {
-        for line in aligner.blocked(member, &plan, member.path)? {
+        for line in aligner.blocked(views, member, &plan, member.path)? {
             let held_for_backup = moving_detached_head
                 && line.state() == State::AlignmentDetachedUnpushed
-                && crate::vcs::mid_operation(member.vcs, member.dir).is_none();
+                && views.mid_operation(member.vcs, member.dir).is_none();
             if !held_for_backup {
                 lines.push(line);
             }
@@ -72,10 +72,12 @@ pub fn run_pin(
     commit: Option<CommitMessage>,
     ctx: &WorkspaceContext,
 ) -> anyhow::Result<()> {
-    crate::branch::require_recorded(ctx)?;
+    let views = &crate::views::Views::new();
+    crate::branch::require_recorded(views, ctx)?;
+    let views = &crate::views::Views::new();
     let (project_name, workweave_dir) = lock::scope(ctx)?;
     let dir_of_project = project_dir(ctx.active_path(), &project_name);
-    crate::diagnosis::settle_project_drift(&project_name, &dir_of_project)?;
+    crate::diagnosis::settle_project_drift(views, &project_name, &dir_of_project)?;
     let project = Project::from_dir_skip_lock(&dir_of_project, project_name.clone())
         .with_context(|| format!("failed to load project '{project_name}'"))?;
     let path = RepoPath::new(repo)?;
@@ -90,11 +92,12 @@ pub fn run_pin(
     let lock_path = LockFile::path_in(&dir_of_project);
     let old = lock::read_old_lock(&lock_path, "member pin");
     let aligner = Aligner::open(
+        views,
         ctx.active_path(),
         &project_name,
-        Accounting::scan(ctx.primary_path())?,
+        Accounting::scan(views, ctx.primary_path())?,
     )?;
-    lock::refuse_detached(&aligner, &project_name)?;
+    lock::refuse_detached(views, &aligner, &project_name)?;
 
     let checkout =
         crate::workspace::member_checkout_dir(&path, ctx.primary_path(), workweave_dir.as_deref());
@@ -116,7 +119,7 @@ pub fn run_pin(
     };
 
     let mut refusals = Report::default();
-    let Some(to) = resolve_pin_target(vcs.as_ref(), dir, rev)? else {
+    let Some(to) = resolve_pin_target(vcs.as_ref(), views, dir, rev)? else {
         return Err(State::NameNoSuchBranch
             .of(&path)
             .member()
@@ -126,7 +129,7 @@ pub fn run_pin(
             .refused());
     };
     let candidate = lock::with_pins(&project.manifest, old.as_ref(), [(&path, &to)]);
-    for line in pin_refusals(&aligner, &member, &candidate, aligns)? {
+    for line in pin_refusals(views, &aligner, &member, &candidate, aligns)? {
         refusals.add(line);
     }
     refusals.into_result()?;
@@ -136,6 +139,7 @@ pub fn run_pin(
         .transpose()?
         .flatten()
     {
+        views.moved_unseen(dir);
         eprintln!(
             "rwv member pin: {path}: the commits its checkout holds on no branch are kept as {}",
             witness.backup().name
@@ -154,13 +158,13 @@ pub fn run_pin(
         to.id().short(),
         was.as_ref().map_or("none", |was| was.short_display())
     );
-    if let Pin::At(was) = crate::alignment::pin_of(vcs.as_ref(), dir, old.as_ref(), &path)? {
-        lock::report_backward_repin(vcs.as_ref(), dir, "member pin", &path, &was, &to)?;
+    if let Pin::At(was) = crate::alignment::pin_of(vcs.as_ref(), views, dir, old.as_ref(), &path)? {
+        lock::report_backward_repin(vcs.as_ref(), views, dir, "member pin", &path, &was, &to)?;
     }
 
     if aligns {
-        let plan = aligner.plan(&member, Some(&new))?;
-        match aligner.apply(&member, &plan, &path)? {
+        let plan = aligner.plan(views, &member, Some(&new))?;
+        match aligner.apply(views, &member, &plan, &path)? {
             Applied::Aligned { facts, notes, .. } => {
                 for fact in &facts {
                     eprintln!(
@@ -172,7 +176,7 @@ pub fn run_pin(
             }
             Applied::Left { judged } => report_lines(judged),
         }
-        report_standing(ctx, &path, dir, vcs.as_ref(), &to)?;
+        report_standing(views, ctx, &path, dir, vcs.as_ref(), &to)?;
     } else {
         eprintln!(
             "rwv member pin: {path}: this workspace holds no checkout of it; `rwv update` \
@@ -183,7 +187,7 @@ pub fn run_pin(
     if let Some(message) = commit {
         let pending = lock::PendingLockCommit::new(project_name, dir_of_project, new, message)
             .by_name("member pin", [path]);
-        lock::commit_project_lock(&pending, &BTreeSet::new())?;
+        lock::commit_project_lock(views, &pending, &BTreeSet::new())?;
     }
     Ok(())
 }
@@ -192,11 +196,12 @@ pub fn run_pin(
 /// branch of that name on the repo's url remote as last fetched.
 fn resolve_pin_target(
     vcs: &dyn crate::vcs::Vcs,
+    views: &crate::views::Views,
     dir: &std::path::Path,
     rev: &str,
 ) -> anyhow::Result<Option<crate::vcs::ResolvedRevisionId>> {
-    if let Some(at) = vcs
-        .open(dir)?
+    if let Some(at) = views
+        .handle(vcs, dir)?
         .resolve_spelled(&crate::vcs::Spelled::by_operator(rev))?
     {
         return Ok(Some(at));
@@ -204,11 +209,12 @@ fn resolve_pin_target(
     let Ok(tracking) = crate::vcs::TrackingRef::parse(crate::vcs::RawRefName::new(rev)) else {
         return Ok(None);
     };
-    let Some(remote) = vcs.store_view(dir).map(|view| view.project_url_remote())? else {
+    let view = views.store(vcs, dir)?;
+    let Some(remote) = view.project_url_remote() else {
         return Ok(None);
     };
     let branch = crate::vcs::RawRefName::new(tracking.on_remote().branch());
-    Ok(vcs.store_view(dir)?.on_remote(&remote, &branch))
+    Ok(view.on_remote(&remote, &branch))
 }
 
 fn report_lines(lines: Vec<Judged>) {
@@ -225,17 +231,18 @@ fn report_lines(lines: Vec<Judged>) {
 /// Where the checkout stands against the pin it was just given, when that is
 /// not at it: a pin behind the branch's tip leaves the checkout at the tip.
 fn report_standing(
+    views: &crate::views::Views,
     ctx: &WorkspaceContext,
     path: &RepoPath,
     dir: &std::path::Path,
     vcs: &dyn crate::vcs::Vcs,
     pin: &crate::vcs::ResolvedRevisionId,
 ) -> anyhow::Result<()> {
-    let head = crate::vcs::head_commit(vcs, dir)?;
-    let live = crate::pins::live_pins(ctx.primary_path())?;
+    let head = views.head(vcs, dir)?;
+    let live = crate::pins::live_pins(views, ctx.primary_path())?;
     let held = live.get(path).map(Vec::as_slice).unwrap_or_default();
-    let standing = crate::pins::standing(vcs, dir, &head, pin, held)?;
-    if let Some(line) = crate::pins::judge(path, dir, vcs, &standing, (&head, pin), None) {
+    let standing = crate::pins::standing(vcs, views, dir, &head, pin, held)?;
+    if let Some(line) = crate::pins::judge(path, dir, vcs, views, &standing, (&head, pin), None) {
         report_lines(vec![line]);
     }
     Ok(())

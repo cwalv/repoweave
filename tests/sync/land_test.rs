@@ -1524,7 +1524,8 @@ fn a_rebase_landing_leaves_the_target_lock_pinning_the_tips_it_holds() {
         primary.project_dir.join("rwv.lock"),
     ))
     .expect("the landed lock parses");
-    let (landed, unresolvable) = raw.resolve_versions(&primary.root);
+    let (landed, unresolvable) =
+        raw.resolve_versions(&repoweave::views::Views::new(), &primary.root);
     assert!(
         unresolvable.is_empty(),
         "the landed lock names revisions the target cannot resolve: {unresolvable:?}"

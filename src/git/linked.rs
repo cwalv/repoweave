@@ -312,10 +312,13 @@ pub(super) fn remove(
     let head = now.on.commit().cloned();
     let branch = now.on.branch().cloned();
     let unreached = match (&now.on, &head) {
-        (On::Detached { .. }, Some(at)) => {
-            !crate::vcs::reached_by_no_branch(c.store(), at, crate::vcs::RemoteTracking::Counted)?
-                .is_empty()
-        }
+        (On::Detached { .. }, Some(at)) => !crate::vcs::reached_by_no_branch(
+            c.store(),
+            &c.store().view()?,
+            at,
+            crate::vcs::RemoteTracking::Counted,
+        )?
+        .is_empty(),
         _ => false,
     };
     let snapshot = whole_state::snapshot(&dir, &[])?;

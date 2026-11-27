@@ -115,40 +115,47 @@ fn claim_taker_child() {
 
     record(&owner, &op);
     let vcs = repoweave::git::git_vcs();
-    let outcome =
-        match LandingClaim::take(vcs.as_ref(), &project_dir, &project(), TARGET, &op, &owner) {
-            Err(e) => match repoweave::refusal::kind_of(&e) {
-                Some(kind) => format!("refused {}", kind.token()),
-                None => format!("failed {e:#}"),
-            },
-            Ok(claim) => {
-                let marker = results.join(HOLDING_MARKER);
-                let mut outcome = match std::fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(&marker)
-                {
-                    Ok(_) => "ok".to_owned(),
-                    Err(e) => format!("overlap: another taker holds it too ({e})"),
-                };
-                for _ in 0..HOLD_CHECKS {
-                    if !names_op(&project_dir, &op) {
-                        outcome = "stolen: the claim no longer names this taker".to_owned();
-                        break;
-                    }
-                    std::thread::sleep(Duration::from_millis(1));
+    let outcome = match LandingClaim::take(
+        vcs.as_ref(),
+        &repoweave::views::Views::new(),
+        &project_dir,
+        &project(),
+        TARGET,
+        &op,
+        &owner,
+    ) {
+        Err(e) => match repoweave::refusal::kind_of(&e) {
+            Some(kind) => format!("refused {}", kind.token()),
+            None => format!("failed {e:#}"),
+        },
+        Ok(claim) => {
+            let marker = results.join(HOLDING_MARKER);
+            let mut outcome = match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&marker)
+            {
+                Ok(_) => "ok".to_owned(),
+                Err(e) => format!("overlap: another taker holds it too ({e})"),
+            };
+            for _ in 0..HOLD_CHECKS {
+                if !names_op(&project_dir, &op) {
+                    outcome = "stolen: the claim no longer names this taker".to_owned();
+                    break;
                 }
-                if outcome == "ok" {
-                    std::fs::remove_file(&marker).expect("the taker drops its marker");
-                }
-                if !dies {
-                    if let Err(e) = claim.release() {
-                        outcome = format!("failed to release: {e:#}");
-                    }
-                }
-                outcome
+                std::thread::sleep(Duration::from_millis(1));
             }
-        };
+            if outcome == "ok" {
+                std::fs::remove_file(&marker).expect("the taker drops its marker");
+            }
+            if !dies {
+                if let Err(e) = claim.release() {
+                    outcome = format!("failed to release: {e:#}");
+                }
+            }
+            outcome
+        }
+    };
     op_state::clear_owner(&owner);
     std::fs::write(results.join(op.as_str()), outcome).expect("the taker records its result");
 }
@@ -174,6 +181,7 @@ fn takers_contending_for_a_claim_never_remove_a_live_one_and_all_get_it() {
     let vcs = repoweave::git::git_vcs();
     let held = LandingClaim::take(
         vcs.as_ref(),
+        &repoweave::views::Views::new(),
         &project_dir,
         &project(),
         TARGET,
@@ -260,6 +268,7 @@ fn takers_contending_for_a_claim_never_remove_a_live_one_and_all_get_it() {
     record(&last_ws, &last_op);
     LandingClaim::take(
         vcs.as_ref(),
+        &repoweave::views::Views::new(),
         &project_dir,
         &project(),
         TARGET,
@@ -292,6 +301,7 @@ fn a_taker_whose_dead_claim_went_with_its_directory_takes_the_claim() {
     let vcs = repoweave::git::git_vcs();
     let _dead = LandingClaim::take(
         vcs.as_ref(),
+        &repoweave::views::Views::new(),
         &project_dir,
         &project(),
         TARGET,

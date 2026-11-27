@@ -13,7 +13,6 @@ use crate::manifest::{LockFile, Manifest, ProjectName, RepoEntry, RepoPath, Role
 use crate::op_state::{self, RefMove};
 use crate::refusal::RefusalKind;
 use crate::vcs::DerivedContentPolicy;
-use crate::vcs::ReadStore;
 use crate::vcs::{project_vcs, vcs_for, CommitId, RawRefName, ResolvedRevisionId, Vcs, VcsError};
 use crate::workspace::{project_dir, WorkspaceContext};
 use std::collections::BTreeMap;
@@ -66,12 +65,13 @@ fn both_changed(
 /// checkout; `None` where the merged `rwv.toml` does not come out clean.
 pub(crate) fn member_merges_planned(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     root: &Path,
     dir: &Path,
     sides: &Sides,
     derived: &DerivedContentPolicy,
 ) -> anyhow::Result<Option<(Manifest, Vec<MemberMerge>)>> {
-    let store = vcs.open_store(dir)?;
+    let store = views.store_handle(vcs, dir)?;
     let history = store.history();
     let merged = history.merge(&sides.first, &sides.second, derived)?;
     if !merged
@@ -92,6 +92,7 @@ pub(crate) fn member_merges_planned(
         .into_iter()
         .next();
     let reach = MemberReach {
+        views,
         root,
         manifest: &manifest,
     };
@@ -122,9 +123,15 @@ enum Merged {
 }
 
 impl Merged {
-    fn file(&self, vcs: &dyn Vcs, dir: &Path, path: &str) -> anyhow::Result<Option<String>> {
+    fn file(
+        &self,
+        vcs: &dyn Vcs,
+        views: &crate::views::Views,
+        dir: &Path,
+        path: &str,
+    ) -> anyhow::Result<Option<String>> {
         match self {
-            Self::Tree(tree) => Ok(vcs.open_store(dir)?.history().text(tree, path)?),
+            Self::Tree(tree) => Ok(views.store_handle(vcs, dir)?.history().text(tree, path)?),
             Self::Index => Ok(vcs.staged_file(dir, path)?),
         }
     }
@@ -190,6 +197,7 @@ impl From<VcsError> for MemberStop {
 /// finished, one already made is left.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn merge_member(
+    views: &crate::views::Views,
     as_refs: bool,
     workspace: &Path,
     repo: &RepoPath,
@@ -202,12 +210,13 @@ pub(crate) fn merge_member(
 ) -> Result<Joined, MemberStop> {
     let vcs = vcs_for(entry.vcs_type);
     let member = crate::manifest::RepoKey::Member(repo.clone());
-    let seen = crate::vcs::read_view(&*vcs, dir)?;
+    let seen = views.checkout(vcs.as_ref(), dir)?;
     if let Some(key) = crate::take_in::own_stop(&seen, &op_id(workspace)?)
         .filter(|_| crate::take_in::stopped_in(&seen, crate::vcs::StoppedKind::Merge))
     {
         return merge_in_checkout(
             vcs.as_ref(),
+            views,
             repo,
             dir,
             source,
@@ -219,7 +228,7 @@ pub(crate) fn merge_member(
     }
     let attached = match &seen.on {
         crate::vcs::On::Branch { tip: Some(_), .. } if !as_refs => {
-            match crate::vcs::head_attachment(&*vcs, dir)? {
+            match views.attachment(vcs.as_ref(), dir)? {
                 crate::vcs::HeadAttachment::Attached(attached) => Some(attached),
                 _ => None,
             }
@@ -232,6 +241,7 @@ pub(crate) fn merge_member(
             workspace,
             repo,
             vcs.as_ref(),
+            views,
             dir,
             &branch,
             source,
@@ -240,16 +250,16 @@ pub(crate) fn merge_member(
             derived,
         );
     };
-    let head = crate::vcs::head_commit(&*vcs, dir)?;
+    let head = views.head(vcs.as_ref(), dir)?;
     let source_rev = ResolvedRevisionId::from(source.clone());
-    let store = vcs.open_store(dir)?;
+    let store = views.store_handle(vcs.as_ref(), dir)?;
     let history = store.history();
     if history.is_ancestor(source, head.id())? {
         return Ok(Joined::Nothing);
     }
     if !matches!(order, Order::HeadFirstAlwaysMerge) && history.is_ancestor(head.id(), source)? {
-        crate::vcs::bring_now(
-            &*vcs,
+        views.bring_to(
+            vcs.as_ref(),
             dir,
             crate::vcs::BringTo::Advance {
                 to: source_rev.id().clone(),
@@ -258,8 +268,12 @@ pub(crate) fn merge_member(
         )?;
         return Ok(Joined::Moved(source.clone()));
     }
-    let tracked = crate::vcs::read_view(&*vcs, dir).map(|view| view.tracked_paths())?;
-    if let Some(edits) = crate::diagnosis::judge_edits(vcs.as_ref(), repo, dir, tracked, None) {
+    let tracked = views
+        .checkout(vcs.as_ref(), dir)
+        .map(|view| view.tracked_paths())?;
+    if let Some(edits) =
+        crate::diagnosis::judge_edits(vcs.as_ref(), views, repo, dir, tracked, None)
+    {
         let mut report = crate::diagnosis::Report::default();
         report.add(edits);
         return Err(MemberStop::Refused(
@@ -269,6 +283,7 @@ pub(crate) fn merge_member(
     let key = op_state::journal_merging(workspace, member, source)?;
     merge_in_checkout(
         vcs.as_ref(),
+        views,
         repo,
         dir,
         source,
@@ -297,6 +312,7 @@ fn op_id(workspace: &Path) -> anyhow::Result<op_state::OpId> {
 #[allow(clippy::too_many_arguments)]
 fn merge_in_checkout(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     repo: &RepoPath,
     dir: &Path,
     source: &CommitId,
@@ -307,6 +323,7 @@ fn merge_in_checkout(
 ) -> Result<Joined, MemberStop> {
     let taken = crate::take_in::integrate(
         vcs,
+        views,
         dir,
         crate::vcs::Integration::Merge {
             with: source.clone(),
@@ -326,7 +343,7 @@ fn merge_in_checkout(
             for_check: false,
         }));
     }
-    let tip = crate::take_in::integrated(vcs, dir, &key)?
+    let tip = crate::take_in::integrated(vcs, views, dir, &key)?
         .map(|done| done.tip)
         .ok_or_else(|| {
             crate::untokened!(
@@ -359,6 +376,7 @@ pub(crate) fn merge_branch_as_refs(
     workspace: &Path,
     repo: &RepoPath,
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     branch: &RawRefName,
     source: &CommitId,
@@ -368,14 +386,17 @@ pub(crate) fn merge_branch_as_refs(
 ) -> Result<Joined, MemberStop> {
     let branch = branch.clone();
     let refuse = |why: String| MemberStop::Refused(crate::untokened!(Owed, "{repo}: {why}"));
-    let Some(tip) = vcs.store_view(dir).map(|view| view.resolved_tip(&branch))? else {
+    let Some(tip) = views
+        .store(vcs, dir)
+        .map(|view| view.resolved_tip(&branch))?
+    else {
         return Err(refuse(format!(
             "no checkout has a branch attached and '{branch}' does not exist here, so there is \
              nothing to merge into"
         )));
     };
-    if !vcs
-        .store_view(dir)
+    if !views
+        .store(vcs, dir)
         .map(|view| view.holders(&branch))?
         .is_empty()
     {
@@ -383,16 +404,18 @@ pub(crate) fn merge_branch_as_refs(
             "'{branch}' is checked out in another workspace; run the merge there"
         )));
     }
-    let store = vcs.open_store(dir)?;
+    let store = views.store_handle(vcs, dir)?;
     let history = store.history();
     if history.is_ancestor(source, tip.id())? {
         return Ok(Joined::Nothing);
     }
     let at = tip.id().clone();
     let moved = |to: &CommitId| -> Result<(), MemberStop> {
-        op_state::move_ref(
+        let moved_ref = op_state::move_ref(
             workspace,
-            &store,
+            vcs,
+            views,
+            dir,
             RefMove {
                 repo: crate::manifest::RepoKey::Member(repo.clone()),
                 branch: branch.as_str().to_owned(),
@@ -400,7 +423,9 @@ pub(crate) fn merge_branch_as_refs(
             },
             &at,
             crate::vcs::MoveWarrant::FastForward,
-        )?;
+        );
+        views.moved_unseen(dir);
+        moved_ref?;
         Ok(())
     };
     if !matches!(order, Order::HeadFirstAlwaysMerge) && history.is_ancestor(tip.id(), source)? {
@@ -475,6 +500,7 @@ pub(crate) fn conflict_stop(
 }
 
 struct MemberReach<'a> {
+    views: &'a crate::views::Views,
     root: &'a Path,
     manifest: &'a Manifest,
 }
@@ -482,8 +508,12 @@ struct MemberReach<'a> {
 impl Reach for MemberReach<'_> {
     fn reaches(&self, member: &RepoPath, ancestor: &CommitId, of: &CommitId) -> Option<bool> {
         let entry = self.manifest.get_entry(member)?;
-        let store = vcs_for(entry.vcs_type)
-            .open_store(&self.root.join(member.as_path()))
+        let store = self
+            .views
+            .store_handle(
+                vcs_for(entry.vcs_type).as_ref(),
+                &self.root.join(member.as_path()),
+            )
             .ok()?;
         match store.history().is_ancestor(ancestor, of) {
             Err(crate::vcs::VcsError::NotInStore { .. }) => Some(false),
@@ -493,8 +523,11 @@ impl Reach for MemberReach<'_> {
 
     fn named(&self, member: &RepoPath, name: &str) -> Option<CommitId> {
         let entry = self.manifest.get_entry(member)?;
-        vcs_for(entry.vcs_type)
-            .open(&self.root.join(member.as_path()))
+        self.views
+            .handle(
+                vcs_for(entry.vcs_type).as_ref(),
+                &self.root.join(member.as_path()),
+            )
             .ok()?
             .resolve(&crate::vcs::Spelled::in_lock(name))
             .ok()?
@@ -545,20 +578,21 @@ impl Sides {
 impl ProjectMerge<'_> {
     pub(crate) fn run(
         &self,
+        views: &crate::views::Views,
         sides: &Sides,
     ) -> anyhow::Result<(CommitId, Vec<crate::sync::MemberOutput>)> {
         let dir = project_dir(self.ctx.active_path(), self.project);
         let vcs = project_vcs();
         let vcs = vcs.as_ref();
         let repo = crate::workspace::project_rel_path(self.project);
-        let base = vcs
-            .open_store(&dir)?
+        let base = views
+            .store_handle(vcs, &dir)?
             .history()
             .merge_bases(&sides.first, &sides.second)?
             .into_iter()
             .next();
-        let merged = self.read_merged(vcs, &dir, sides, &repo)?;
-        let Some(text) = merged.file(vcs, &dir, Manifest::FILE_NAME)? else {
+        let merged = self.read_merged(vcs, views, &dir, sides, &repo)?;
+        let Some(text) = merged.file(vcs, views, &dir, Manifest::FILE_NAME)? else {
             return Err(unparseable_result(
                 vcs,
                 &repo,
@@ -573,12 +607,13 @@ impl ProjectMerge<'_> {
                 if matches!(merged, Merged::Tree(_)) {
                     refuse_untracked_in_the_way(
                         vcs,
+                        views,
                         &repo,
                         &dir,
                         (base.as_ref(), sides.incoming(self.head)),
                         &self.resume,
                     )?;
-                    self.start(vcs, &dir, sides)?;
+                    self.start(vcs, views, &dir, sides)?;
                 }
                 return Err(unparseable_result(
                     vcs,
@@ -594,6 +629,7 @@ impl ProjectMerge<'_> {
         }
 
         let reach = MemberReach {
+            views,
             root: self.ctx.active_path(),
             manifest: &manifest,
         };
@@ -620,6 +656,7 @@ impl ProjectMerge<'_> {
                 if let Some(lineage) = lineage {
                     let mut report = crate::diagnosis::Report::default();
                     lineage.judge_member_merges(
+                        views,
                         self.ctx.active_path(),
                         &manifest,
                         &merging,
@@ -628,12 +665,12 @@ impl ProjectMerge<'_> {
                     )?;
                     report.into_result()?;
                 }
-                self.merge_members(vcs, &dir, &merging, sides)?
+                self.merge_members(vcs, views, &dir, &merging, sides)?
             }
             MemberMerging::Done(tips) => tips.clone(),
         };
 
-        let before = read_manifest_at(vcs, &dir, sides.held(self.head));
+        let before = read_manifest_at(vcs, views, &dir, sides.held(self.head));
         let mut pruning = Vec::new();
         if let Some(before) = &before {
             for (path, entry) in before.iter_entries() {
@@ -642,6 +679,7 @@ impl ProjectMerge<'_> {
                     pruning.push(
                         match crate::sync::prune_dropped_repo(
                             vcs_for(entry.vcs_type).as_ref(),
+                            views,
                             self.ctx,
                             path,
                         ) {
@@ -654,7 +692,7 @@ impl ProjectMerge<'_> {
         }
 
         if matches!(merged, Merged::Tree(_)) {
-            let paths = self.start(vcs, &dir, sides)?.unwrap_or_default();
+            let paths = self.start(vcs, views, &dir, sides)?.unwrap_or_default();
             if !paths.iter().all(|path| path == LockFile::FILE_NAME) {
                 return Err(crate::untokened!(
                     InternalInvariant,
@@ -665,6 +703,7 @@ impl ProjectMerge<'_> {
         }
 
         let reach = MemberReach {
+            views,
             root: self.ctx.active_path(),
             manifest: &manifest,
         };
@@ -689,16 +728,21 @@ impl ProjectMerge<'_> {
             None,
             resolved.iter().map(|(path, pin)| (path, pin)),
         );
-        crate::lock::write_lock_in(&lock, &dir)?;
-        vcs.stage_paths(&dir, &[LockFile::FILE_NAME])?;
+        let written = crate::lock::write_lock_in(&lock, &dir);
+        views.moved_unseen(&dir);
+        written?;
+        let staged = vcs.stage_paths(&dir, &[LockFile::FILE_NAME]);
+        views.moved_unseen(&dir);
+        staged?;
 
-        self.settle(vcs, &dir, &manifest)?;
+        self.settle(vcs, views, &dir, &manifest)?;
 
         let ours = match self.head {
             Parent::First => &first_held,
             Parent::Second => &second_held,
         };
         let jumps = crate::remap::rebase_jumps(
+            views,
             self.ctx.active_path(),
             &manifest,
             &self.rebases,
@@ -708,6 +752,7 @@ impl ProjectMerge<'_> {
         )?;
         let commit = crate::take_in::conclude(
             vcs,
+            views,
             &dir,
             &op_state::journal_merging(
                 self.ctx.active_path(),
@@ -736,6 +781,7 @@ impl ProjectMerge<'_> {
     fn start(
         &self,
         vcs: &dyn Vcs,
+        views: &crate::views::Views,
         dir: &Path,
         sides: &Sides,
     ) -> anyhow::Result<Option<Vec<String>>> {
@@ -747,6 +793,7 @@ impl ProjectMerge<'_> {
         )?;
         let taken = crate::take_in::integrate(
             vcs,
+            views,
             dir,
             crate::vcs::Integration::Merge {
                 with: incoming.clone(),
@@ -771,6 +818,7 @@ impl ProjectMerge<'_> {
     fn read_merged(
         &self,
         vcs: &dyn Vcs,
+        views: &crate::views::Views,
         dir: &Path,
         sides: &Sides,
         repo: &str,
@@ -778,6 +826,7 @@ impl ProjectMerge<'_> {
         let stop = |paths: Vec<String>, for_check: bool| {
             let setters = crate::manifest_conflict::enter_stop(
                 vcs,
+                views,
                 dir,
                 self.ctx.active_path(),
                 &self.resume,
@@ -801,7 +850,7 @@ impl ProjectMerge<'_> {
             crate::manifest::RepoKey::Project,
             sides.incoming(self.head),
         )?;
-        let seen = crate::vcs::read_view(vcs, dir)?;
+        let seen = views.checkout(vcs, dir)?;
         if crate::take_in::stopped_under(&seen, &key) {
             let unmerged: Vec<String> = seen
                 .unresolved_paths()
@@ -813,15 +862,15 @@ impl ProjectMerge<'_> {
             }
             return Err(stop(unmerged, false));
         }
-        let tracked = crate::vcs::read_view(vcs, dir).map(|view| view.tracked_paths())?;
-        if let Some(edits) = crate::diagnosis::judge_edits(vcs, repo, dir, tracked, None) {
+        let tracked = views.checkout(vcs, dir).map(|view| view.tracked_paths())?;
+        if let Some(edits) = crate::diagnosis::judge_edits(vcs, views, repo, dir, tracked, None) {
             let mut report = crate::diagnosis::Report::default();
             report.add(edits);
             report.into_result()?;
         }
         let held = sides.held(self.head);
         let incoming = sides.incoming(self.head);
-        let tree = vcs.open_store(dir)?.history().merge(
+        let tree = views.store_handle(vcs, dir)?.history().merge(
             held,
             incoming,
             &DerivedContentPolicy::keep_incoming(incoming.clone()),
@@ -833,19 +882,21 @@ impl ProjectMerge<'_> {
         {
             let merged = Merged::Tree(tree.tree);
             let text = merged
-                .file(vcs, dir, Manifest::FILE_NAME)?
+                .file(vcs, views, dir, Manifest::FILE_NAME)?
                 .unwrap_or_default();
-            let differs = match crate::manifest_conflict::sides_to_check(vcs, dir, held, incoming)?
-            {
-                Some(recorded) => crate::manifest_conflict::text_merge_differs(&recorded, &text)?,
-                None => false,
-            };
+            let differs =
+                match crate::manifest_conflict::sides_to_check(vcs, views, dir, held, incoming)? {
+                    Some(recorded) => {
+                        crate::manifest_conflict::text_merge_differs(&recorded, &text)?
+                    }
+                    None => false,
+                };
             if !differs {
                 return Ok(merged);
             }
         }
         let mut paths: Vec<String> = self
-            .start(vcs, dir, sides)?
+            .start(vcs, views, dir, sides)?
             .unwrap_or(tree.conflicts)
             .into_iter()
             .filter(|path| path != LockFile::FILE_NAME)
@@ -853,6 +904,7 @@ impl ProjectMerge<'_> {
         let mut for_check = false;
         if crate::manifest_conflict::check_merge_in_flight(
             vcs,
+            views,
             dir,
             sides.incoming(self.head),
             self.ctx.active_path(),
@@ -871,6 +923,7 @@ impl ProjectMerge<'_> {
     fn merge_members(
         &self,
         vcs: &dyn Vcs,
+        views: &crate::views::Views,
         dir: &Path,
         merging: &[MemberMerge],
         sides: &Sides,
@@ -888,6 +941,7 @@ impl ProjectMerge<'_> {
             }
             let message = format!("Merge the pin of {path} taken from {}", sides.first.short());
             match merge_member(
+                views,
                 false,
                 self.ctx.active_path(),
                 path,
@@ -905,7 +959,7 @@ impl ProjectMerge<'_> {
                     let vcs = vcs_for(entry.vcs_type);
                     merged.insert(
                         path.clone(),
-                        crate::vcs::head_commit(&*vcs, &member_dir)?.id().clone(),
+                        views.head(vcs.as_ref(), &member_dir)?.id().clone(),
                     );
                 }
                 Ok(Joined::Moved(_) | Joined::Nothing) => {}
@@ -918,6 +972,7 @@ impl ProjectMerge<'_> {
                         vcs_for(entry.vcs_type).as_ref(),
                         &crate::manifest_conflict::enter_stop(
                             vcs,
+                            views,
                             dir,
                             self.ctx.active_path(),
                             &self.resume,
@@ -979,31 +1034,47 @@ impl ProjectMerge<'_> {
         }
     }
 
-    fn settle(&self, vcs: &dyn Vcs, dir: &Path, manifest: &Manifest) -> anyhow::Result<()> {
+    fn settle(
+        &self,
+        vcs: &dyn Vcs,
+        views: &crate::views::Views,
+        dir: &Path,
+        manifest: &Manifest,
+    ) -> anyhow::Result<()> {
         let root = self.ctx.active_path();
         let whole = manifest
             .iter_entries()
             .all(|(path, _)| root.join(path.as_path()).exists());
         if whole {
-            crate::add_remove::settle_manifest(self.ctx, self.project, None, &[], self.opts)?;
+            let settled =
+                crate::add_remove::settle_manifest(self.ctx, self.project, None, &[], self.opts);
+            views.moved_unseen(dir);
+            settled?;
         }
         let authored = crate::activate::owned_paths(root, self.project, manifest);
-        let dirty = crate::vcs::read_view(vcs, dir).map(|view| view.reported_paths())?;
+        let dirty = views.checkout(vcs, dir).map(|view| view.reported_paths())?;
         let carried: Vec<&str> = dirty
             .iter()
             .map(String::as_str)
             .filter(|path| authored.contains(*path))
             .collect();
         if !carried.is_empty() {
-            vcs.stage_paths(dir, &carried)?;
+            let staged = vcs.stage_paths(dir, &carried);
+            views.moved_unseen(dir);
+            staged?;
         }
         Ok(())
     }
 }
 
-fn read_manifest_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Option<Manifest> {
-    let text = vcs
-        .open_store(dir)
+fn read_manifest_at(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+    commit: &CommitId,
+) -> Option<Manifest> {
+    let text = views
+        .store_handle(vcs, dir)
         .ok()?
         .history()
         .text(commit, Manifest::FILE_NAME)
@@ -1103,6 +1174,7 @@ fn unparseable_result_saying(
 /// merge would refuse to overwrite it.
 fn refuse_untracked_in_the_way(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     repo: impl std::fmt::Display,
     dir: &Path,
     (base, incoming): (Option<&CommitId>, &CommitId),
@@ -1112,8 +1184,8 @@ fn refuse_untracked_in_the_way(
         return Ok(());
     };
     let mut in_the_way = Vec::new();
-    for path in vcs
-        .open_store(dir)?
+    for path in views
+        .store_handle(vcs, dir)?
         .history()
         .changed_paths(base, incoming)?
     {
@@ -1169,17 +1241,18 @@ pub(crate) fn refuse_unparseable_working_manifest(
 /// on [`unparseable_result`].
 pub(crate) fn settle_replayed_manifest(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     repo: impl std::fmt::Display,
     dir: &Path,
     workspace: &Path,
     verb: op_state::OpVerb,
 ) -> anyhow::Result<Option<String>> {
-    let head = crate::vcs::head_commit(vcs, dir)?;
-    let at_head = manifest_text_at(vcs, dir, head.id());
-    let unparsed = unparseable_at(vcs, dir, head.id());
+    let head = views.head(vcs, dir)?;
+    let at_head = manifest_text_at(vcs, views, dir, head.id());
+    let unparsed = unparseable_at(vcs, views, dir, head.id());
     let differs = match unparsed {
         Some(_) => None,
-        None => replayed_tip_differs(vcs, dir, workspace)?.map(|(_, differs)| differs),
+        None => replayed_tip_differs(vcs, views, dir, workspace)?.map(|(_, differs)| differs),
     };
     let staged = vcs
         .staged_file(dir, Manifest::FILE_NAME)?
@@ -1190,7 +1263,7 @@ pub(crate) fn settle_replayed_manifest(
         return Ok(None);
     }
     if let Some((rebase, true)) = &rebase {
-        if settled_copy_recorded(vcs, dir, &rebase.key, head.id())? {
+        if settled_copy_recorded(vcs, views, dir, &rebase.key, head.id())? {
             return Ok(None);
         }
     }
@@ -1202,8 +1275,8 @@ pub(crate) fn settle_replayed_manifest(
             head.id().short()
         ));
     };
-    let history = vcs.open_store(dir)?;
-    let replayed = crate::take_in::integrated(vcs, dir, &rebase.key)?
+    let history = views.store_handle(vcs, dir)?;
+    let replayed = crate::take_in::integrated(vcs, views, dir, &rebase.key)?
         .filter(|done| {
             done.tip == *head.id()
                 || history
@@ -1227,7 +1300,9 @@ pub(crate) fn settle_replayed_manifest(
         replayed
             .written
             .iter()
-            .filter(|commit| *commit != head.id() && unparseable_at(vcs, dir, commit).is_some())
+            .filter(|commit| {
+                *commit != head.id() && unparseable_at(vcs, views, dir, commit).is_some()
+            })
             .count()
     });
     if earlier > 0 {
@@ -1259,7 +1334,7 @@ pub(crate) fn settle_replayed_manifest(
         },
     };
     refuse_unparseable_working_manifest(vcs, &repo, dir, &resume, &fix)?;
-    let in_the_way = match crate::vcs::head_attachment(vcs, dir)? {
+    let in_the_way = match views.attachment(vcs, dir)? {
         crate::vcs::HeadAttachment::Attached(on) if on.to_string() != rebase.intent.branch => {
             Some(format!(
                 "'{on}' is checked out, not '{}', the branch the replay wrote",
@@ -1287,7 +1362,8 @@ pub(crate) fn settle_replayed_manifest(
     });
     let in_the_way = match in_the_way {
         Some(line) => Some(line),
-        None => crate::vcs::read_view(vcs, dir)
+        None => views
+            .checkout(vcs, dir)
             .map(|view| view.tracked_paths())?
             .iter()
             .any(|path| path == LockFile::FILE_NAME)
@@ -1310,20 +1386,22 @@ pub(crate) fn settle_replayed_manifest(
 /// and differs from the merge of the values, and that nobody settled.
 pub(crate) fn replayed_tip_differs(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     workspace: &Path,
 ) -> anyhow::Result<Option<(op_state::Rebasing, Vec<String>)>> {
     let Some((rebase, false)) = project_rebase(workspace)? else {
         return Ok(None);
     };
-    if crate::vcs::mid_op(vcs, dir).is_some() {
+    if views.mid_op(vcs, dir).is_some() {
         return Ok(None);
     }
-    let Some(tip) = manifest_text_at(vcs, dir, crate::vcs::head_commit(vcs, dir)?.id()) else {
+    let Some(tip) = manifest_text_at(vcs, views, dir, views.head(vcs, dir)?.id()) else {
         return Ok(None);
     };
     let Some(sides) = crate::manifest_conflict::sides_to_check(
         vcs,
+        views,
         dir,
         &rebase.intent.from,
         &rebase.intent.onto,
@@ -1339,11 +1417,12 @@ pub(crate) fn replayed_tip_differs(
 /// and was cut short before it moved the branch there.
 fn settled_copy_recorded(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     key: &crate::vcs::RecordKey,
     head: &CommitId,
 ) -> anyhow::Result<bool> {
-    Ok(crate::take_in::integrated(vcs, dir, key)?
+    Ok(crate::take_in::integrated(vcs, views, dir, key)?
         .is_some_and(|done| done.tip != *head && done.rewrites.superseded.contains(head)))
 }
 
@@ -1369,8 +1448,14 @@ fn project_rebase(
         }))
 }
 
-pub(crate) fn manifest_text_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Option<String> {
-    vcs.open_store(dir)
+pub(crate) fn manifest_text_at(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+    commit: &CommitId,
+) -> Option<String> {
+    views
+        .store_handle(vcs, dir)
         .ok()?
         .history()
         .text(commit, Manifest::FILE_NAME)
@@ -1379,8 +1464,13 @@ pub(crate) fn manifest_text_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> 
 
 /// The parser's error for the `rwv.toml` at `commit` in `dir`, and the file,
 /// where it does not parse.
-fn unparseable_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Option<(anyhow::Error, String)> {
-    let text = manifest_text_at(vcs, dir, commit)?;
+fn unparseable_at(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+    commit: &CommitId,
+) -> Option<(anyhow::Error, String)> {
+    let text = manifest_text_at(vcs, views, dir, commit)?;
     Manifest::from_toml_str(&text)
         .err()
         .map(|error| (error, text))

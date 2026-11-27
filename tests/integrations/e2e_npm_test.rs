@@ -406,8 +406,9 @@ role = "owned"
     let manifest = repoweave::manifest::Manifest::from_path(&project_dir.join("rwv.toml"))
         .expect("manifest should parse");
 
-    let lock = repoweave::lock::generate_lock(&manifest, ws, None, true)
-        .expect("generate_lock should succeed");
+    let lock =
+        repoweave::lock::generate_lock(&repoweave::views::Views::new(), &manifest, ws, None, true)
+            .expect("generate_lock should succeed");
 
     let shared_types_entry = lock
         .get_entry(

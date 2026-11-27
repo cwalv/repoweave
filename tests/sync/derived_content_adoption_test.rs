@@ -306,7 +306,7 @@ fn a_land_conflict_in_a_generated_artifact_resolves_mechanically() {
         .success();
 
     assert_eq!(
-        repoweave::vcs::mid_op(&*git_vcs(), &ww.managed_repo),
+        repoweave::views::Views::new().mid_op(&*git_vcs(), &ww.managed_repo),
         None,
         "a declared derived path must not leave the land half-finished"
     );
@@ -395,7 +395,7 @@ fn the_same_land_conflict_without_the_declaration_stops_the_sync() {
     let stdout = String::from_utf8_lossy(&out.get_output().stdout).into_owned();
 
     assert_eq!(
-        repoweave::vcs::mid_op(&*git_vcs(), &ww.managed_repo),
+        repoweave::views::Views::new().mid_op(&*git_vcs(), &ww.managed_repo),
         Some(ConflictOp::Rebase),
         "an undeclared conflict must leave the land where an operator can act \
          on it.\nstdout:\n{stdout}\nstderr:\n{stderr}"

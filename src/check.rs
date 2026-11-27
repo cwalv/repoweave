@@ -11,7 +11,6 @@ use crate::manifest::{
 use crate::op_state::SavepointKey;
 use crate::path_spelling::{CanonicalPath, WirePath};
 use crate::refusal::{refusal, RefusalKind};
-use crate::vcs::ReadStore;
 use crate::vcs::{
     CommitId, Holds, LeftBehind, PathStanding, RawRevisionId, ResolvedRevisionId, VcsError,
 };
@@ -1810,9 +1809,14 @@ impl Hold {
 
 /// What holds the checkout at `dir` of the weave at `primary`; `None` where
 /// nothing does.
-pub(crate) fn read_hold(vcs: &dyn crate::vcs::Vcs, primary: &Path, dir: &Path) -> Option<Hold> {
-    let view = vcs.open(dir).ok()?.view().ok()?;
-    if let Some(busy) = view.busy {
+pub(crate) fn read_hold(
+    vcs: &dyn crate::vcs::Vcs,
+    views: &crate::views::Views,
+    primary: &Path,
+    dir: &Path,
+) -> Option<Hold> {
+    let view = views.checkout(vcs, dir).ok()?;
+    if let Some(busy) = &view.busy {
         let (sub_kind, operation, process, host) = busy_parts(&busy.by);
         return Some(Hold::Busy {
             sub_kind,
@@ -1823,9 +1827,10 @@ pub(crate) fn read_hold(vcs: &dyn crate::vcs::Vcs, primary: &Path, dir: &Path) -
     }
     let interrupted = view
         .interrupted
+        .clone()
         .filter(|i| InterruptedCheckoutWriteKind::of(i.operation, false).is_none())?;
     let op = match &interrupted.key {
-        Some(crate::vcs::RecordKey::Op { op, .. }) => Some(op_of_write(primary, op.clone())),
+        Some(crate::vcs::RecordKey::Op { op, .. }) => Some(op_of_write(views, primary, op.clone())),
         _ => None,
     };
     Some(Hold::Interrupted {
@@ -1843,12 +1848,13 @@ pub(crate) fn read_hold(vcs: &dyn crate::vcs::Vcs, primary: &Path, dir: &Path) -
 /// in, as doctor reports it; `None` where neither stands.
 pub(crate) fn checkout_hold_finding(
     vcs: &dyn crate::vcs::Vcs,
+    views: &crate::views::Views,
     primary: &Path,
     workweave: Option<WorkweaveId>,
     repo: RepoPath,
     dir: &Path,
 ) -> Option<CheckViolation> {
-    Some(match read_hold(vcs, primary, dir)? {
+    Some(match read_hold(vcs, views, primary, dir)? {
         Hold::Busy {
             sub_kind,
             operation,
@@ -3799,7 +3805,10 @@ pub struct LegacyWorkweaveMarkerFile {
 /// report, is not included — both are
 /// `crate::workspace::legacy_marker_primary`'s call, the single parse of
 /// `.rwv-workweave` behind this scan.
-pub fn scan_for_legacy_workweave_markers(ws_root: &Path) -> Vec<LegacyWorkweaveMarkerFile> {
+pub fn scan_for_legacy_workweave_markers(
+    views: &crate::views::Views,
+    ws_root: &Path,
+) -> Vec<LegacyWorkweaveMarkerFile> {
     let in_containers = workweave_containers_for_scan(ws_root)
         .into_iter()
         .filter_map(|container| std::fs::read_dir(container.as_path()).ok())
@@ -3807,7 +3816,7 @@ pub fn scan_for_legacy_workweave_markers(ws_root: &Path) -> Vec<LegacyWorkweaveM
         .filter(|dir| dir.is_dir());
     let linked = crate::workspace::discover_projects(ws_root)
         .into_iter()
-        .flat_map(|project| linked_roots(ws_root, &project));
+        .flat_map(|project| linked_roots(views, ws_root, &project));
     let mut found = Vec::new();
     let mut seen = BTreeSet::new();
     for dir in in_containers.chain(linked) {
@@ -3991,6 +4000,7 @@ pub(crate) enum PreSchemaFix {
 /// project repo or anything but `rwv.toml` is staged: a commit would carry it.
 pub(crate) fn fix_pre_schema_manifest(
     vcs: &dyn crate::vcs::Vcs,
+    views: &crate::views::Views,
     manifest_path: &Path,
 ) -> anyhow::Result<PreSchemaFix> {
     let file = Path::new(Manifest::FILE_NAME);
@@ -4005,20 +4015,19 @@ pub(crate) fn fix_pre_schema_manifest(
             Manifest::FILE_NAME
         )));
     };
-    let committed = crate::vcs::head_commit(vcs, project_dir)
-        .ok()
-        .and_then(|head| {
-            vcs.open_store(project_dir)
-                .and_then(|store| store.history().text(head.id(), Manifest::FILE_NAME))
-                .ok()
-                .flatten()
-        });
+    let committed = views.head(vcs, project_dir).ok().and_then(|head| {
+        views
+            .store_handle(vcs, project_dir)
+            .and_then(|store| store.history().text(head.id(), Manifest::FILE_NAME))
+            .ok()
+            .flatten()
+    });
     let committed_rewritten = match committed {
         Some(text) => crate::manifest::rewrite_pre_schema_keys(&text)?,
         None => None,
     };
     if let Some(committed_rewritten) = &committed_rewritten {
-        if let Some(op) = crate::vcs::mid_operation(vcs, project_dir) {
+        if let Some(op) = views.mid_operation(vcs, project_dir) {
             return Ok(PreSchemaFix::Withheld(format!(
                 "a {} is in progress in the project repo; finish or abort it first",
                 op.operation()
@@ -4112,7 +4121,10 @@ fn scan_unreadable_owned_state(ws_root: &Path) -> Vec<CheckViolation> {
         .collect()
 }
 
-fn scan_registry_reconciliation(ws_root: &Path) -> Vec<CheckViolation> {
+fn scan_registry_reconciliation(
+    views: &crate::views::Views,
+    ws_root: &Path,
+) -> Vec<CheckViolation> {
     let mut violations = Vec::new();
 
     // Pass 1 — every recorded entry that fails validation is stale. Also
@@ -4160,7 +4172,7 @@ fn scan_registry_reconciliation(ws_root: &Path) -> Vec<CheckViolation> {
                 crate::workweave::RegistryEntryValidation::Valid => {
                     recorded_valid_paths.insert((project.as_str().to_string(), path.clone()));
                     if let Ok(Some(disagreement)) =
-                        crate::workspace::disagreement_at(path.as_path())
+                        crate::workspace::disagreement_at(views, path.as_path())
                     {
                         violations.push(CheckViolation::WorkweaveTreeIntegrity {
                             workweave_dir: path.as_path().to_path_buf(),
@@ -4174,7 +4186,7 @@ fn scan_registry_reconciliation(ws_root: &Path) -> Vec<CheckViolation> {
                     }
                 }
                 crate::workweave::RegistryEntryValidation::MissingDirectory
-                    if registers_under(&primary, &project, path.as_path()) => {}
+                    if registers_under(views, &primary, &project, path.as_path()) => {}
                 other => {
                     let reason = match other {
                         crate::workweave::RegistryEntryValidation::MissingDirectory => {
@@ -4223,7 +4235,7 @@ fn scan_registry_reconciliation(ws_root: &Path) -> Vec<CheckViolation> {
     let linked = crate::workspace::discover_projects(ws_root)
         .into_iter()
         .flat_map(|project| {
-            linked_workweaves(ws_root, &project)
+            linked_workweaves(views, ws_root, &project)
                 .into_iter()
                 .map(move |(marker, dir)| {
                     (
@@ -4252,13 +4264,23 @@ fn scan_registry_reconciliation(ws_root: &Path) -> Vec<CheckViolation> {
         if !seen_orphans.insert(canonical) {
             continue;
         }
-        let claimants = workweave_claimants(ws_root, &workweave.project, &workweave.name);
+        let claimants = workweave_claimants(views, ws_root, &workweave.project, &workweave.name);
         if claimants.len() > 1 {
             if seen_duplicates.insert(workweave.clone()) {
-                let settle =
-                    settle_duplicate_name(ws_root, &workweave.project, &workweave.name, &claimants);
-                let removable =
-                    removable_copies(ws_root, &workweave.project, &workweave.name, &claimants);
+                let settle = settle_duplicate_name(
+                    views,
+                    ws_root,
+                    &workweave.project,
+                    &workweave.name,
+                    &claimants,
+                );
+                let removable = removable_copies(
+                    views,
+                    ws_root,
+                    &workweave.project,
+                    &workweave.name,
+                    &claimants,
+                );
                 violations.push(CheckViolation::WorkweaveTreeIntegrity {
                     workweave_dir: dir,
                     sub_kind: WorkweaveTreeIntegrityKind::DuplicateName {
@@ -4287,11 +4309,12 @@ fn scan_registry_reconciliation(ws_root: &Path) -> Vec<CheckViolation> {
 /// Each workweave of `ws_root`'s `project` a linked checkout of the project
 /// clone sits in, wherever its directory is, with its marker.
 fn linked_workweaves(
+    views: &crate::views::Views,
     ws_root: &Path,
     project: &crate::manifest::ProjectName,
 ) -> Vec<(crate::workspace::WorkweaveMarker, PathBuf)> {
     let primary = CanonicalPath::of(ws_root);
-    linked_roots(ws_root, project)
+    linked_roots(views, ws_root, project)
         .into_iter()
         .filter_map(|root| {
             let marker = crate::workspace::WorkweaveMarker::read(&root).ok()??;
@@ -4303,8 +4326,12 @@ fn linked_workweaves(
 
 /// The workspace roots, other than `ws_root`, that the project clone's linked
 /// checkouts sit in.
-fn linked_roots(ws_root: &Path, project: &crate::manifest::ProjectName) -> Vec<PathBuf> {
-    crate::workweave::linked_workspace_roots(ws_root, project)
+fn linked_roots(
+    views: &crate::views::Views,
+    ws_root: &Path,
+    project: &crate::manifest::ProjectName,
+) -> Vec<PathBuf> {
+    crate::workweave::linked_workspace_roots(views, ws_root, project)
 }
 
 /// Every directory of `ws_root`'s `project` whose marker claims `name`: among
@@ -4312,6 +4339,7 @@ fn linked_roots(ws_root: &Path, project: &crate::manifest::ProjectName) -> Vec<P
 /// children of each workweave container, and the directory the index records
 /// under that name.
 pub(crate) fn workweave_claimants(
+    views: &crate::views::Views,
     ws_root: &Path,
     project: &crate::manifest::ProjectName,
     name: &WorkweaveName,
@@ -4332,7 +4360,7 @@ pub(crate) fn workweave_claimants(
         .flat_map(|entries| entries.flatten().map(|entry| entry.path()));
     let mut seen = BTreeSet::new();
     let mut found = Vec::new();
-    for dir in linked_roots(ws_root, project)
+    for dir in linked_roots(views, ws_root, project)
         .into_iter()
         .chain(in_containers)
         .chain(recorded)
@@ -4356,6 +4384,7 @@ pub(crate) fn workweave_claimants(
 /// verb that names it otherwise, or, for a copy whose checkouts the VCS
 /// records in another directory, that it is one.
 pub(crate) fn settle_duplicate_name(
+    views: &crate::views::Views,
     ws_root: &Path,
     project: &crate::manifest::ProjectName,
     name: &WorkweaveName,
@@ -4370,7 +4399,7 @@ pub(crate) fn settle_duplicate_name(
         })
         .map(|dir| {
             let checkout = project_dir(dir, project);
-            if let Some((original, state)) = copy_of_another(dir, &checkout) {
+            if let Some((original, state)) = copy_of_another(views, dir, &checkout) {
                 return match state {
                     CopyState::Clean => format!(
                         "{} is a copy: its project checkout is the one at {}, and it holds no \
@@ -4430,7 +4459,11 @@ enum CopyState {
 /// Where the copy at `dir`, whose project checkout is `checkout`, was copied
 /// from, and what its own status says it holds. `None` where `dir` is no copy
 /// of a directory that still stands.
-fn copy_of_another(dir: &Path, checkout: &Path) -> Option<(PathBuf, CopyState)> {
+fn copy_of_another(
+    views: &crate::views::Views,
+    dir: &Path,
+    checkout: &Path,
+) -> Option<(PathBuf, CopyState)> {
     let vcs = crate::vcs::project_vcs();
     let original = vcs.checkout_recorded_elsewhere(checkout)?;
     if !original.exists() {
@@ -4439,8 +4472,11 @@ fn copy_of_another(dir: &Path, checkout: &Path) -> Option<(PathBuf, CopyState)> 
     let mut held: Vec<String> = Vec::new();
     let mut pending = vec![dir.to_path_buf()];
     while let Some(here) = pending.pop() {
-        if vcs.open(&here).is_ok() {
-            match crate::vcs::read_view(&*vcs, &here).map(|view| view.reported_paths()) {
+        if views.handle(&*vcs, &here).is_ok() {
+            match views
+                .checkout(&*vcs, &here)
+                .map(|view| view.reported_paths())
+            {
                 Ok(paths) => held.extend(paths),
                 Err(_) => held.push(format!("{} (status unreadable)", here.display())),
             }
@@ -4468,6 +4504,7 @@ fn copy_of_another(dir: &Path, checkout: &Path) -> Option<(PathBuf, CopyState)> 
 /// The claimants of `name`, other than the one the index keeps, that are
 /// copies holding no uncommitted or untracked work.
 fn removable_copies(
+    views: &crate::views::Views,
     ws_root: &Path,
     project: &crate::manifest::ProjectName,
     name: &WorkweaveName,
@@ -4482,7 +4519,7 @@ fn removable_copies(
         })
         .filter(|dir| {
             matches!(
-                copy_of_another(dir, &project_dir(dir, project)),
+                copy_of_another(views, dir, &project_dir(dir, project)),
                 Some((_, CopyState::Clean))
             )
         })
@@ -4526,10 +4563,11 @@ pub enum RebuiltIndex {
 /// directories are; `None` where the index read by the time its claim was
 /// held and no file stood at the old path.
 pub fn rebuild_workweave_index(
+    views: &crate::views::Views,
     ws_root: &Path,
     project: &crate::manifest::ProjectName,
 ) -> anyhow::Result<Option<RebuiltIndex>> {
-    let mut found: Vec<_> = linked_workweaves(ws_root, project)
+    let mut found: Vec<_> = linked_workweaves(views, ws_root, project)
         .into_iter()
         .map(|(marker, root)| {
             (
@@ -4936,7 +4974,10 @@ fn scan_confusable_siblings(ws_root: &Path, projects: &[Project]) -> Vec<CheckVi
     violations
 }
 
-pub fn scan_workweave_tree_integrity(ws_root: &Path) -> Vec<CheckViolation> {
+pub fn scan_workweave_tree_integrity(
+    views: &crate::views::Views,
+    ws_root: &Path,
+) -> Vec<CheckViolation> {
     let ws_canonical = CanonicalPath::of(ws_root);
 
     let mut violations = Vec::new();
@@ -4947,7 +4988,7 @@ pub fn scan_workweave_tree_integrity(ws_root: &Path) -> Vec<CheckViolation> {
     // findings the registry-based design added; the marker-integrity
     // checks that follow are unchanged from the pre-registry era except
     // that they now iterate over every recorded container.
-    violations.extend(scan_registry_reconciliation(ws_root));
+    violations.extend(scan_registry_reconciliation(views, ws_root));
     violations.extend(scan_unreadable_owned_state(ws_root));
 
     // Enumerate every unique container to scan for marker-shape issues.
@@ -5278,15 +5319,16 @@ pub fn scan_cargo_ecosystem(
 
 /// The workweaves holding a linked checkout of the clone at `clone`.
 pub(crate) fn workweaves_holding(
+    views: &crate::views::Views,
     ctx: &crate::workspace::WorkspaceContext,
     clone: &Path,
     vcs_type: crate::manifest::VcsType,
 ) -> Vec<WorkweaveId> {
-    let worktrees = crate::vcs::vcs_for(vcs_type)
-        .store_view(clone)
+    let worktrees = views
+        .store(crate::vcs::vcs_for(vcs_type).as_ref(), clone)
         .map(|view| view.checkout_dirs())
         .unwrap_or_default();
-    crate::workweave::list_workweave_dirs(ctx.primary_path())
+    crate::workweave::list_workweave_dirs(views, ctx.primary_path())
         .into_iter()
         .filter(|(_, dir)| {
             let dir = CanonicalPath::of(dir);
@@ -5302,6 +5344,7 @@ pub(crate) fn workweaves_holding(
 /// primary weave when doctor runs in a workweave, and otherwise here, after
 /// every workweave holding a worktree of it.
 fn placement_convergence(
+    views: &crate::views::Views,
     ctx: &crate::workspace::WorkspaceContext,
     clone: &Path,
     vcs_type: crate::manifest::VcsType,
@@ -5310,7 +5353,7 @@ fn placement_convergence(
         return PlacementConvergence::FromPrimary;
     }
     PlacementConvergence::Here {
-        retire_first: workweaves_holding(ctx, clone, vcs_type),
+        retire_first: workweaves_holding(views, ctx, clone, vcs_type),
     }
 }
 
@@ -5318,36 +5361,38 @@ fn placement_convergence(
 /// project checks out: the url it was added with. `None` where `D` cannot be
 /// read or does not list the member.
 fn url_on_default_branch(
+    views: &crate::views::Views,
     workspace_dir: &Path,
     project: &crate::manifest::ProjectName,
     repo_path: &crate::manifest::RepoPath,
 ) -> Option<crate::manifest::RepoUrl> {
     let vcs = crate::vcs::project_vcs();
     let dir = crate::workspace::project_dir(workspace_dir, project);
-    if !vcs.open(&dir).is_ok() {
+    if !views.handle(&*vcs, &dir).is_ok() {
         return None;
     }
-    let remote = vcs
-        .store_view(&dir)
+    let remote = views
+        .store(&*vcs, &dir)
         .map(|view| view.project_url_remote())
         .ok()??;
     let default = vcs.remote_default_branch(&dir, &remote).ok()??;
     let branch = crate::vcs::TrackingRef::try_from(&default).ok()?;
     let raw = crate::vcs::RawRefName::new(branch.local_counterpart().as_str());
-    let tip = vcs
-        .store_view(&dir)
+    let tip = views
+        .store(&*vcs, &dir)
         .map(|view| view.resolved_tip(&raw))
         .ok()?
         .or_else(|| {
-            vcs.store_view(&dir)
+            views
+                .store(&*vcs, &dir)
                 .map(|view| view.copies_of(&raw))
                 .ok()?
                 .into_iter()
                 .find(|copy| copy.remote == remote)
                 .map(|copy| copy.tip)
         })?;
-    let text = vcs
-        .open_store(&dir)
+    let text = views
+        .store_handle(&*vcs, &dir)
         .ok()?
         .history()
         .text(tip.id(), crate::manifest::Manifest::FILE_NAME)
@@ -5380,6 +5425,7 @@ fn url_on_default_branch(
 ///    path, which names no one remote. Warning severity; report-only. It
 ///    takes the place of the `origin-url-mismatch` comparison for that clone.
 pub fn scan_provenance(
+    views: &crate::views::Views,
     ctx: &crate::workspace::WorkspaceContext,
     workspace_dir: &Path,
     projects: &[Project],
@@ -5396,7 +5442,7 @@ pub fn scan_provenance(
             if matches!(entry.role, Role::Reference | Role::Fork) {
                 continue;
             }
-            let on_default = url_on_default_branch(workspace_dir, &project.name, repo_path);
+            let on_default = url_on_default_branch(views, workspace_dir, &project.name, repo_path);
             let Some(expected) =
                 crate::registry::placement(on_default.as_ref().unwrap_or(&entry.url))
             else {
@@ -5409,6 +5455,7 @@ pub fn scan_provenance(
                     sub_kind: ProvenanceKind::PlacementDisagreement {
                         expected_path: expected.as_str().to_string(),
                         converge: placement_convergence(
+                            views,
                             ctx,
                             &workspace_dir.join(repo_path.as_path()),
                             entry.vcs_type,
@@ -5439,7 +5486,7 @@ pub fn scan_provenance(
                 continue;
             }
 
-            let recorded = match recorded_remotes(vcs.as_ref(), &repo_abs) {
+            let recorded = match recorded_remotes(vcs.as_ref(), views, &repo_abs) {
                 Ok(r) if !r.is_empty() => r,
                 _ => continue, // no remote recorded, or none readable — not this check's concern
             };
@@ -5662,8 +5709,9 @@ fn split_attribute_line(line: &str) -> Option<(&str, &str)> {
 ///
 /// Symlink/trailing-slash differences are absorbed by canonicalizing both
 /// sides before equality.
-pub fn scan_clone_topology(
-    vcs: &dyn crate::vcs::Vcs,
+fn scan_clone_topology(
+    backends: &Backends,
+    views: &crate::views::Views,
     ws_root: &Path,
     repo_paths: &BTreeSet<RepoPath>,
 ) -> Vec<CheckViolation> {
@@ -5674,12 +5722,12 @@ pub fn scan_clone_topology(
 
     // Collect every workweave under this weave once; we iterate per-repo
     // inside the loop.
-    let workweaves = crate::workweave::list_workweave_dirs(ws_root);
+    let workweaves = crate::workweave::list_workweave_dirs(views, ws_root);
 
     for repo in repo_paths {
         let canonical_slot = ws_root.join(repo.as_path());
-        let canonical_store_raw = vcs
-            .open_store(&canonical_slot)
+        let canonical_store_raw = views
+            .store_handle(&*backends.at(&canonical_slot), &canonical_slot)
             .ok()
             .map(|store| store.shared_dir().to_path_buf());
 
@@ -5730,8 +5778,8 @@ pub fn scan_clone_topology(
                 continue;
             }
 
-            let ww_store_raw = match vcs
-                .open_store(&ww_checkout)
+            let ww_store_raw = match views
+                .store_handle(&*backends.at(&ww_checkout), &ww_checkout)
                 .ok()
                 .map(|store| store.shared_dir().to_path_buf())
             {
@@ -5838,12 +5886,13 @@ pub fn scan_clone_topology(
 /// own: git refuses to switch branches mid-rebase, and moving HEAD
 /// mid-bisect abandons the bisect.
 pub fn scan_alignment(
+    views: &crate::views::Views,
     ws_root: &Path,
     projects: &[Project],
     unjudged: &mut Vec<String>,
 ) -> Vec<CheckViolation> {
     let mut out = Vec::new();
-    let accounting = match crate::alignment::Accounting::scan(ws_root) {
+    let accounting = match crate::alignment::Accounting::scan(views, ws_root) {
         Ok(accounting) => accounting,
         Err(e) => {
             unjudged.push(format!(
@@ -5855,13 +5904,14 @@ pub fn scan_alignment(
     for project in projects {
         let mut workspaces: Vec<PathBuf> = vec![ws_root.to_path_buf()];
         workspaces.extend(
-            crate::workweave::list_workweave_dirs(ws_root)
+            crate::workweave::list_workweave_dirs(views, ws_root)
                 .into_iter()
                 .filter(|(id, _)| id.project == project.name)
                 .map(|(_, dir)| dir),
         );
         for workspace in workspaces {
             scan_workspace_alignment(
+                views,
                 ws_root,
                 &workspace,
                 project,
@@ -5875,6 +5925,7 @@ pub fn scan_alignment(
 }
 
 fn scan_workspace_alignment(
+    views: &crate::views::Views,
     ws_root: &Path,
     workspace: &Path,
     project: &Project,
@@ -5900,7 +5951,7 @@ fn scan_workspace_alignment(
         return;
     };
     let lock = LockFile::from_state(&LockFile::path_in(&project_dir)).ok();
-    let aligner = match Aligner::open(workspace, &project.name, accounting.clone()) {
+    let aligner = match Aligner::open(views, workspace, &project.name, accounting.clone()) {
         Ok(aligner) => aligner,
         Err(e) => {
             unjudged.push(format!(
@@ -5912,14 +5963,16 @@ fn scan_workspace_alignment(
     };
     if aligner.standing == crate::alignment::ProjectStanding::Detached {
         let vcs = crate::vcs::project_vcs();
-        if crate::vcs::carry_holds(&*vcs, &project_dir) {
+        if crate::vcs::carry_holds(&*vcs, views, &project_dir) {
             return;
         }
-        let listed = crate::vcs::head_commit(&*vcs, &project_dir)
+        let listed = views
+            .head(&*vcs, &project_dir)
             .ok()
             .and_then(|head| {
-                let store = vcs.open_store(&project_dir).ok()?;
-                crate::vcs::stray_commits(&store, head.id(), None, None).ok()
+                views
+                    .stray_commits(&*vcs, &project_dir, head.id(), None, None)
+                    .ok()
             })
             .unwrap_or_default()
             .iter()
@@ -5947,12 +6000,12 @@ fn scan_workspace_alignment(
             continue;
         }
         let member_vcs = crate::vcs::vcs_for(entry.vcs_type);
-        if crate::vcs::mid_operation(&*member_vcs, &dir).is_some() {
+        if views.mid_operation(&*member_vcs, &dir).is_some() {
             continue;
         }
         let standalone = workspace != ws_root
-            && member_vcs
-                .open_store(&dir)
+            && views
+                .store_handle(&*member_vcs, &dir)
                 .ok()
                 .map(|store| store.shared_dir().to_path_buf())
                 .is_some_and(|store| crate::workweave::is_own_store(&store, &dir));
@@ -5965,7 +6018,7 @@ fn scan_workspace_alignment(
             dir: &dir,
             vcs: member_vcs.as_ref(),
         };
-        let lines = match aligner.status_lines(&member, lock.as_ref(), repo_path) {
+        let lines = match aligner.status_lines(views, &member, lock.as_ref(), repo_path) {
             Ok(lines) => lines,
             Err(e) => {
                 unjudged.push(format!(
@@ -6007,12 +6060,13 @@ fn scan_workspace_alignment(
 /// **Cost**: one `Path::exists` call per repo per workweave when `.gitmodules`
 /// is absent (the common case). No network I/O.
 fn scan_uninitialized_submodules_in_workweaves(
+    views: &crate::views::Views,
     ctx: &crate::workspace::WorkspaceContext,
     project_scope: Option<&ProjectName>,
 ) -> Vec<CheckViolation> {
     let mut violations = Vec::new();
 
-    for (workweave, workweave_dir, loaded) in workweaves_in_scope(ctx, project_scope) {
+    for (workweave, workweave_dir, loaded) in workweaves_in_scope(views, ctx, project_scope) {
         for (repo_path, entry) in loaded.manifest.iter_entries() {
             if entry.recurse_submodules == crate::manifest::SubmoduleRecursion::Skip {
                 continue;
@@ -6027,7 +6081,7 @@ fn scan_uninitialized_submodules_in_workweaves(
             }
             let vcs = crate::vcs::vcs_for(entry.vcs_type);
             let (fetched, unfetched) =
-                partition_uninitialized(vcs.as_ref(), &worktree, empty_paths);
+                partition_uninitialized(vcs.as_ref(), views, &worktree, empty_paths);
             for (sub_kind, empty_paths) in [
                 (SubmoduleCommitKind::Fetched, fetched),
                 (SubmoduleCommitKind::Unfetched, unfetched),
@@ -6052,6 +6106,7 @@ fn scan_uninitialized_submodules_in_workweaves(
 /// commit.
 fn partition_uninitialized(
     vcs: &dyn crate::vcs::Vcs,
+    views: &crate::views::Views,
     worktree: &Path,
     empty_paths: Vec<String>,
 ) -> (Vec<String>, Vec<String>) {
@@ -6059,8 +6114,8 @@ fn partition_uninitialized(
         .population()
         .and_then(|population| population.recorded_submodules(worktree).ok())
         .unwrap_or_default();
-    let store = vcs
-        .open_store(worktree)
+    let store = views
+        .store_handle(vcs, worktree)
         .ok()
         .map(|store| store.shared_dir().to_path_buf());
     let mut fetched = Vec::new();
@@ -6090,10 +6145,11 @@ fn partition_uninitialized(
 /// that does not opt out, from the canonical clone's copies. What cannot be
 /// checked out stays, and the scan that follows reports it.
 fn repair_uninitialized_submodules(
+    views: &crate::views::Views,
     ctx: &crate::workspace::WorkspaceContext,
     project_scope: Option<&ProjectName>,
 ) {
-    for (workweave, workweave_dir, loaded) in workweaves_in_scope(ctx, project_scope) {
+    for (workweave, workweave_dir, loaded) in workweaves_in_scope(views, ctx, project_scope) {
         for (repo, entry) in loaded.manifest.iter_entries() {
             let member = workweave_dir.join(repo.as_path());
             if entry.recurse_submodules == crate::manifest::SubmoduleRecursion::Skip
@@ -6106,6 +6162,7 @@ fn repair_uninitialized_submodules(
             let vcs = crate::vcs::vcs_for(entry.vcs_type);
             let populated = crate::share::populate_submodules(
                 vcs.as_ref(),
+                views,
                 &member,
                 entry.role,
                 &crate::share::Filesystem,
@@ -6131,6 +6188,7 @@ fn repair_uninitialized_submodules(
 /// scope. A workweave no registry entry names has no name to act under; the
 /// tree-integrity scan reports it.
 fn workweaves_in_scope(
+    views: &crate::views::Views,
     ctx: &crate::workspace::WorkspaceContext,
     project_scope: Option<&ProjectName>,
 ) -> Vec<(WorkweaveId, PathBuf, Project)> {
@@ -6138,10 +6196,12 @@ fn workweaves_in_scope(
 
     let workweave_dirs: Vec<PathBuf> = match &ctx.checkout {
         Checkout::Workweave { .. } => vec![ctx.active_path().to_path_buf()],
-        Checkout::Primary { .. } => crate::workweave::list_workweave_dirs(ctx.primary_path())
-            .into_iter()
-            .map(|(_, dir)| dir)
-            .collect(),
+        Checkout::Primary { .. } => {
+            crate::workweave::list_workweave_dirs(views, ctx.primary_path())
+                .into_iter()
+                .map(|(_, dir)| dir)
+                .collect()
+        }
     };
     workweave_dirs
         .into_iter()
@@ -6179,6 +6239,7 @@ struct MemberSlot {
 /// slot that is absent or a symlink is not a checkout. A clone several
 /// projects of the primary list is counted once.
 fn member_slots(
+    views: &crate::views::Views,
     ctx: &crate::workspace::WorkspaceContext,
     projects: &[Project],
     project_scope: Option<&ProjectName>,
@@ -6211,7 +6272,7 @@ fn member_slots(
             push(None, ctx.primary_path(), project);
         }
     }
-    for (workweave, dir, project) in workweaves_in_scope(ctx, project_scope) {
+    for (workweave, dir, project) in workweaves_in_scope(views, ctx, project_scope) {
         push(Some(workweave), &dir, &project);
     }
     slots
@@ -6246,6 +6307,7 @@ fn scan_locks_pinned_by_name(projects: &[Project]) -> Vec<CheckViolation> {
 /// commits they name. A project with no lock file is a separate, unlocked
 /// state and earns no finding.
 fn scan_pins(
+    views: &crate::views::Views,
     ctx: &crate::workspace::WorkspaceContext,
     world: &DoctorWorld,
     unjudged: &mut Vec<String>,
@@ -6274,6 +6336,7 @@ fn scan_pins(
         };
         let feature = matches!(
             crate::alignment::Aligner::open(
+                views,
                 &world.workspace_dir,
                 &project.name,
                 crate::alignment::Accounting::default(),
@@ -6303,31 +6366,38 @@ fn scan_pins(
             }
             let dir = world.workspace_dir.join(repo.as_path());
             let vcs = crate::vcs::vcs_for(entry.vcs_type);
-            if crate::vcs::carry_holds(&*vcs, &dir)
-                || crate::vcs::mid_operation(&*vcs, &dir).is_some()
+            if crate::vcs::carry_holds(&*vcs, views, &dir)
+                || views.mid_operation(&*vcs, &dir).is_some()
             {
                 continue;
             }
-            let live =
-                live.get_or_insert_with(|| match crate::pins::live_pins(ctx.primary_path()) {
+            let live = live.get_or_insert_with(|| {
+                match crate::pins::live_pins(views, ctx.primary_path()) {
                     Ok(live) => live,
                     Err(e) => {
                         unjudged.push(format!("the weave's live pins could not be read: {e:#}"));
                         Default::default()
                     }
-                });
+                }
+            });
             let held = live.get(repo).map(Vec::as_slice).unwrap_or_default();
-            let standing =
-                match crate::pins::standing(vcs.as_ref(), &dir, head, &entry.version, held) {
-                    Ok(standing) => standing,
-                    Err(e) => {
-                        unjudged.push(format!(
-                            "{}: its pin could not be judged: {e:#}",
-                            dir.display()
-                        ));
-                        continue;
-                    }
-                };
+            let standing = match crate::pins::standing(
+                vcs.as_ref(),
+                views,
+                &dir,
+                head,
+                &entry.version,
+                held,
+            ) {
+                Ok(standing) => standing,
+                Err(e) => {
+                    unjudged.push(format!(
+                        "{}: its pin could not be judged: {e:#}",
+                        dir.display()
+                    ));
+                    continue;
+                }
+            };
             let (sub_kind, listed) = match standing {
                 crate::pins::Standing::At => continue,
                 crate::pins::Standing::Behind { .. } => (PinKind::Behind, Vec::new()),
@@ -6344,7 +6414,7 @@ fn scan_pins(
             };
             let landing_records = feature
                 && matches!(
-                    crate::vcs::head_attachment(vcs.as_ref(), &dir),
+                    views.attachment(vcs.as_ref(), &dir),
                     Ok(crate::vcs::HeadAttachment::Attached(_))
                 )
                 && project.manifest.get_entry(repo).is_some_and(|e| {
@@ -6400,6 +6470,7 @@ fn scan_role_disagreements(
 /// list that two projects' live weave branches record different `history`
 /// for. Every live branch recording one is named, in scope or not.
 fn scan_history_disagreements(
+    views: &crate::views::Views,
     ctx: &crate::workspace::WorkspaceContext,
     projects: &[Project],
     unjudged: &mut Vec<String>,
@@ -6408,7 +6479,7 @@ fn scan_history_disagreements(
         .iter()
         .flat_map(|project| project.manifest.iter_repo_paths())
         .collect();
-    let accounting = match crate::alignment::Accounting::scan(ctx.primary_path()) {
+    let accounting = match crate::alignment::Accounting::scan(views, ctx.primary_path()) {
         Ok(accounting) => accounting,
         Err(e) => {
             unjudged.push(format!(
@@ -6446,6 +6517,7 @@ fn member_permissions_finding(slot: &MemberSlot) -> Option<CheckViolation> {
 /// findings of the ones that settled. Runs after the per-finding repairs,
 /// which can rewrite a member's files.
 fn repair_member_permissions(
+    views: &crate::views::Views,
     ctx: &crate::workspace::WorkspaceContext,
     projects: &[Project],
     project_scope: Option<&ProjectName>,
@@ -6454,7 +6526,7 @@ fn repair_member_permissions(
 ) -> Vec<CheckViolation> {
     let mut settled: std::collections::HashSet<(Option<WorkweaveId>, RepoPath)> =
         std::collections::HashSet::new();
-    for slot in member_slots(ctx, projects, project_scope) {
+    for slot in member_slots(views, ctx, projects, project_scope) {
         let location = match &slot.workweave {
             Some(ww) => format!("{ww}/{}", slot.repo),
             None => slot.repo.to_string(),
@@ -6542,21 +6614,23 @@ impl MemberGap {
 /// link showed — the canonical clone's HEAD: every verb refuses while the link
 /// stands, `rwv lock` included, so it cannot wait for a pin.
 fn scan_member_gaps(
+    views: &crate::views::Views,
     ctx: &crate::workspace::WorkspaceContext,
     project_scope: Option<&ProjectName>,
 ) -> Vec<MemberGap> {
-    scan_gaps(ctx, project_scope, false)
+    scan_gaps(views, ctx, project_scope, false)
 }
 
 /// The member gaps of the workweaves in scope; `in_its_op` includes the
 /// gaps of a workweave an operation stands in, which places its own.
 fn scan_gaps(
+    views: &crate::views::Views,
     ctx: &crate::workspace::WorkspaceContext,
     project_scope: Option<&ProjectName>,
     in_its_op: bool,
 ) -> Vec<MemberGap> {
     let mut gaps = Vec::new();
-    for (workweave, workweave_dir, loaded) in workweaves_in_scope(ctx, project_scope) {
+    for (workweave, workweave_dir, loaded) in workweaves_in_scope(views, ctx, project_scope) {
         let branch = crate::vcs::EphemeralRefName::mint(&workweave.flat()).to_raw();
         let placed_by_its_op =
             !in_its_op && matches!(crate::op_state::read_owner(&workweave_dir), Ok(Some(_)));
@@ -6577,7 +6651,7 @@ fn scan_gaps(
             let symlinked = slot == GapSlot::Symlink;
             let vcs = crate::vcs::vcs_for(entry.vcs_type);
             let canonical = ctx.primary_path().join(repo.as_path());
-            let canonical_is_repo = vcs.open(&canonical).is_ok();
+            let canonical_is_repo = views.handle(&*vcs, &canonical).is_ok();
             let pinned = loaded
                 .lock
                 .as_ref()
@@ -6586,18 +6660,19 @@ fn scan_gaps(
             let revision = match pinned {
                 Some(rev) => Some(rev),
                 None if symlinked => canonical_is_repo
-                    .then(|| crate::vcs::head_commit(&*vcs, &canonical).ok())
+                    .then(|| views.head(&*vcs, &canonical).ok())
                     .flatten()
                     .map(|rev| rev.id().as_str().to_owned()),
                 None => continue,
             };
             let local = canonical_is_repo
                 && (revision.as_ref().is_some_and(|rev| {
-                    vcs.open(&canonical)
+                    views
+                        .handle(&*vcs, &canonical)
                         .and_then(|s| s.resolve(&crate::vcs::Spelled::in_lock(rev.as_str())))
                         .is_ok_and(|c| c.is_some())
-                }) || vcs
-                    .store_view(&canonical)
+                }) || views
+                    .store(&*vcs, &canonical)
                     .map(|view| view.resolved_tip(&branch))
                     .is_ok_and(|tip| tip.is_some())
                     || (slot == GapSlot::DanglingLink
@@ -6626,6 +6701,7 @@ fn scan_gaps(
 /// worktree in each workweave [`workweaves_in_scope`] names. A path neither
 /// file names is not this scan's: the orphan walk reports it under `--all`.
 fn scan_leftover_checkouts(
+    views: &crate::views::Views,
     ctx: &crate::workspace::WorkspaceContext,
     project_scope: Option<&ProjectName>,
     projects: &[Project],
@@ -6673,7 +6749,7 @@ fn scan_leftover_checkouts(
             }
         }
     }
-    for (workweave, workweave_dir, project) in workweaves_in_scope(ctx, project_scope) {
+    for (workweave, workweave_dir, project) in workweaves_in_scope(views, ctx, project_scope) {
         for repo in leftovers(&project, &workweave_dir) {
             found.push(drift(Some(workweave.clone()), repo));
         }
@@ -6690,19 +6766,25 @@ fn scan_leftover_checkouts(
 /// checkout is gone, on the workweave's branch where the canonical clone
 /// holds it; whether there was one to make.
 pub(crate) fn remake_member(
+    views: &crate::views::Views,
     ctx: &crate::workspace::WorkspaceContext,
     dir: &Path,
     in_its_op: bool,
 ) -> anyhow::Result<bool> {
     let at = crate::path_spelling::CanonicalPath::of(dir);
-    let Some(gap) = scan_gaps(ctx, None, in_its_op).into_iter().find(|gap| {
-        crate::path_spelling::CanonicalPath::of(&gap.workweave_dir.join(gap.repo.as_path())) == at
-    }) else {
+    let Some(gap) = scan_gaps(views, ctx, None, in_its_op)
+        .into_iter()
+        .find(|gap| {
+            crate::path_spelling::CanonicalPath::of(&gap.workweave_dir.join(gap.repo.as_path()))
+                == at
+        })
+    else {
         return Ok(false);
     };
     let vcs = crate::vcs::vcs_for(gap.vcs_type);
     crate::workweave::materialize_member(
         vcs.as_ref(),
+        views,
         ctx.primary_path(),
         &gap.workweave_dir,
         &gap.workweave.project,
@@ -6718,17 +6800,18 @@ pub(crate) fn remake_member(
 }
 
 fn repair_member_gaps(
+    views: &crate::views::Views,
     ctx: &crate::workspace::WorkspaceContext,
     project_scope: Option<&ProjectName>,
     abandon_lost_pins: Option<crate::cli::consent::AbandonLostPinsConsent>,
     fix_errors: &mut FixErrors,
 ) {
-    for gap in scan_member_gaps(ctx, project_scope) {
+    for gap in scan_member_gaps(views, ctx, project_scope) {
         let vcs = crate::vcs::vcs_for(gap.vcs_type);
         let abandoned = match (gap.local, gap.slot, abandon_lost_pins) {
             (true, _, _) => None,
             (false, GapSlot::DanglingLink, Some(_)) => {
-                match crate::vcs::head_commit(&*vcs, &ctx.primary_path().join(gap.repo.as_path())) {
+                match views.head(&*vcs, &ctx.primary_path().join(gap.repo.as_path())) {
                     Ok(head) => Some(head),
                     Err(e) => {
                         fix_errors.push(crate::integration::IssueMessage::failed(
@@ -6750,7 +6833,7 @@ fn repair_member_gaps(
             None => gap.revision.as_deref().unwrap_or_default(),
         };
         match crate::workweave::materialize_member(
-            vcs.as_ref(),
+            vcs.as_ref(), views,
             ctx.primary_path(),
             &gap.workweave_dir,
             &gap.workweave.project,
@@ -6803,19 +6886,20 @@ fn repair_member_gaps(
 /// [`workweaves_in_scope`] names: replace each member that is a full clone
 /// with a worktree of the canonical clone, or report why it was left.
 fn repair_standalone_members(
+    views: &crate::views::Views,
     ctx: &crate::workspace::WorkspaceContext,
     project_scope: Option<&ProjectName>,
     fix_errors: &mut FixErrors,
 ) {
-    for (workweave, workweave_dir, loaded) in workweaves_in_scope(ctx, project_scope) {
+    for (workweave, workweave_dir, loaded) in workweaves_in_scope(views, ctx, project_scope) {
         for (repo, entry) in loaded.manifest.iter_entries() {
             let slot = workweave_dir.join(repo.as_path());
             if crate::workweave::is_symlinked_member(&slot) {
                 continue;
             }
             let vcs = crate::vcs::vcs_for(entry.vcs_type);
-            let standalone = vcs
-                .open_store(&slot)
+            let standalone = views
+                .store_handle(&*vcs, &slot)
                 .ok()
                 .map(|store| store.shared_dir().to_path_buf())
                 .is_some_and(|store| crate::workweave::is_own_store(&store, &slot));
@@ -6824,6 +6908,7 @@ fn repair_standalone_members(
             }
             match crate::workweave::replace_standalone_member(
                 vcs.as_ref(),
+                views,
                 ctx.primary_path(),
                 &workweave_dir,
                 &workweave.project,
@@ -6900,8 +6985,9 @@ pub struct StateHygieneOpStateTarget {
 /// Returns the violations in the canonical order produced by iterating
 /// `repos` and then `op_state_targets`; the caller is responsible for
 /// any further sorting.
-pub fn scan_state_hygiene(
-    vcs: &dyn crate::vcs::Vcs,
+fn scan_state_hygiene(
+    backends: &Backends,
+    views: &crate::views::Views,
     repos: &[StateHygieneScanTarget],
     op_state_targets: &[StateHygieneOpStateTarget],
     primary: &Path,
@@ -6967,18 +7053,22 @@ pub fn scan_state_hygiene(
     let mut listed: Vec<(&StateHygieneScanTarget, SavepointKey)> = Vec::new();
     let mut unrecognized: Vec<(&StateHygieneScanTarget, String)> = Vec::new();
     for repo in repos {
+        let vcs = &*backends.at(&repo.abs);
         // Skip repos that are not vcs-managed (the manifest may list a
         // path that hasn't been cloned yet).
-        if !vcs.open(&repo.abs).is_ok() {
+        if !views.handle(vcs, &repo.abs).is_ok() {
             continue;
         }
-        let store = vcs
-            .open_store(&repo.abs)
+        let store = views
+            .store_handle(vcs, &repo.abs)
             .ok()
             .map(|store| store.shared_dir().to_path_buf())
             .unwrap_or_else(|| repo.abs.clone());
 
-        if let Ok(stale_paths) = vcs.store_view(&repo.abs).map(|view| view.gone_checkouts()) {
+        if let Ok(stale_paths) = views
+            .store(vcs, &repo.abs)
+            .map(|view| view.gone_checkouts())
+        {
             for worktree_path in stale_paths {
                 if !reported_refs.insert((
                     store.clone(),
@@ -7022,7 +7112,7 @@ pub fn scan_state_hygiene(
 
         if reported_refs.insert((store.clone(), String::new())) {
             violations.extend(
-                crate::landing_claim::unreachable_claims(vcs, &repo.abs)
+                crate::landing_claim::unreachable_claims(vcs, views, &repo.abs)
                     .into_iter()
                     .map(|claim| CheckViolation::ClaimOwnerUnreachable {
                         claim_dir: claim.dir,
@@ -7031,7 +7121,7 @@ pub fn scan_state_hygiene(
                     }),
             );
             violations.extend(
-                crate::landing_claim::unreadable_claims(vcs, &repo.abs)
+                crate::landing_claim::unreadable_claims(vcs, views, &repo.abs)
                     .into_iter()
                     .map(|claim| CheckViolation::ClaimUnreadable {
                         file: claim.file,
@@ -7039,7 +7129,7 @@ pub fn scan_state_hygiene(
                     }),
             );
             violations.extend(
-                crate::landing_claim::unopenable_claims(vcs, &repo.abs)
+                crate::landing_claim::unopenable_claims(vcs, views, &repo.abs)
                     .into_iter()
                     .map(|claim| CheckViolation::ClaimUnopenable {
                         file: claim.file,
@@ -7050,12 +7140,13 @@ pub fn scan_state_hygiene(
 
         violations.extend(unreachable_claim_findings(
             vcs,
+            views,
             &repo.abs,
             &mut reported_refs,
         ));
 
-        let listing = match vcs
-            .store_view(&repo.abs)
+        let listing = match views
+            .store(vcs, &repo.abs)
             .map(|view| view.savepoint_listing())
         {
             Ok(listing) => listing,
@@ -7077,7 +7168,7 @@ pub fn scan_state_hygiene(
     // listed. A verb writes its record before it files a savepoint, so a key
     // listed above whose operation no record names below has ended.
     crate::test_pause::point("doctor-savepoints-listed");
-    let mut holders = OpHolders::of(vcs, primary);
+    let mut holders = OpHolders::of(crate::vcs::project_vcs().as_ref(), views, primary);
     holders.dirs.extend(
         op_state_targets
             .iter()
@@ -7130,10 +7221,11 @@ pub fn scan_state_hygiene(
             withheld = true;
             continue;
         }
-        let sub_kind = match unreached_savepoint_tips(vcs, &repo.abs, &key) {
-            Ok(unreached) if unreached.is_empty() => OrphanedSavepointKind::Redundant,
-            Ok(_) | Err(_) => OrphanedSavepointKind::Live,
-        };
+        let sub_kind =
+            match unreached_savepoint_tips(&*backends.at(&repo.abs), views, &repo.abs, &key) {
+                Ok(unreached) if unreached.is_empty() => OrphanedSavepointKind::Redundant,
+                Ok(_) | Err(_) => OrphanedSavepointKind::Live,
+            };
         violations.push(CheckViolation::OrphanedSavepoint {
             workweave: repo.workweave.clone(),
             repo: repo.repo.clone(),
@@ -7215,7 +7307,11 @@ pub fn scan_state_hygiene(
 /// checkout under it, held or not, the lease each workspace holds for an
 /// operation it owns, and the landing claims it owns. Run before the scan, so
 /// the scan no longer counts it as a workspace that may hold an operation.
-pub fn forget_gone_workspace(primary: &Path, gone: &Path) -> anyhow::Result<()> {
+pub fn forget_gone_workspace(
+    views: &crate::views::Views,
+    primary: &Path,
+    gone: &Path,
+) -> anyhow::Result<()> {
     if gone.symlink_metadata().is_ok() {
         crate::refuse!(
             RefusalKind::InapplicableFlag,
@@ -7273,9 +7369,12 @@ pub fn forget_gone_workspace(primary: &Path, gone: &Path) -> anyhow::Result<()> 
     }
     stores.sort();
     stores.dedup();
-    for store in stores.iter().filter(|store| vcs.open(store).is_ok()) {
-        for checkout in vcs
-            .store_view(store)
+    for store in stores
+        .iter()
+        .filter(|store| views.handle(&*vcs, store).is_ok())
+    {
+        for checkout in views
+            .store(&*vcs, store)
             .map(|view| view.checkout_dirs())
             .unwrap_or_default()
         {
@@ -7289,8 +7388,9 @@ pub fn forget_gone_workspace(primary: &Path, gone: &Path) -> anyhow::Result<()> 
                 linked.repair_registrations(crate::vcs::RegistrationRepair::DropGone {
                     checkout: &checkout,
                 })
-            })?;
-            if pruned == crate::vcs::Repaired::Done {
+            });
+            views.moved_unseen(store);
+            if pruned? == crate::vcs::Repaired::Done {
                 released += 1;
                 outln!(
                     "[fixed] core: forgot the checkout {} that {} registered",
@@ -7300,7 +7400,7 @@ pub fn forget_gone_workspace(primary: &Path, gone: &Path) -> anyhow::Result<()> 
             }
         }
     }
-    for line in release_holds_of_gone(primary, gone)? {
+    for line in release_holds_of_gone(views, primary, gone)? {
         released += 1;
         outln!("[fixed] core: released what the gone workspace held: {line}");
     }
@@ -7317,10 +7417,14 @@ pub fn forget_gone_workspace(primary: &Path, gone: &Path) -> anyhow::Result<()> 
 /// Release the lease each workspace of the weave at `primary` holds for an
 /// operation the workspace at `gone`, which is not there, owns, and the
 /// landing claims it owns; what was released, a line each.
-pub fn release_holds_of_gone(primary: &Path, gone: &Path) -> anyhow::Result<Vec<String>> {
+pub fn release_holds_of_gone(
+    views: &crate::views::Views,
+    primary: &Path,
+    gone: &Path,
+) -> anyhow::Result<Vec<String>> {
     let vcs = crate::vcs::project_vcs();
     let mut released = Vec::new();
-    let holders = OpHolders::of(vcs.as_ref(), primary);
+    let holders = OpHolders::of(vcs.as_ref(), views, primary);
     for dir in &holders.dirs {
         if let Ok(Some(lease)) = crate::op_state::read_lease(dir) {
             if lease.owner.same_directory(gone) {
@@ -7337,6 +7441,7 @@ pub fn release_holds_of_gone(primary: &Path, gone: &Path) -> anyhow::Result<Vec<
     for project in crate::workspace::discover_projects(primary) {
         for claim in crate::landing_claim::claims_of_absent_owners(
             vcs.as_ref(),
+            views,
             &project_dir(primary, &project),
         ) {
             if CanonicalPath::of(&claim.owner).same_directory(gone)
@@ -7373,10 +7478,11 @@ pub struct UnreadableHolder {
 /// migrates.
 fn scan_unmigrated_workweaves(
     vcs: &dyn crate::vcs::Vcs,
+    views: &crate::views::Views,
     primary: &Path,
     project_scope: Option<&ProjectName>,
 ) -> Vec<CheckViolation> {
-    crate::workweave::list_workweave_dirs(primary)
+    crate::workweave::list_workweave_dirs(views, primary)
         .into_iter()
         .filter(|(id, _)| project_scope.is_none_or(|scope| &id.project == scope))
         .filter_map(|(id, dir)| {
@@ -7387,7 +7493,7 @@ fn scan_unmigrated_workweaves(
             if !crate::manifest::pre_schema_keys(&manifest).is_empty() {
                 parts.push(UnmigratedPart::PreSchemaKeys);
             }
-            let declared = crate::lock_driver::driver_state(vcs, &checkout).map(|setup| {
+            let declared = crate::lock_driver::driver_state(vcs, views, &checkout).map(|setup| {
                 setup.is_none_or(|setup| setup.declaration == crate::vcs::LockDriverPart::Current)
             });
             if declared.is_ok_and(|current| !current) {
@@ -7417,7 +7523,7 @@ impl OpHolders {
     /// project's clone is registered in, recorded or not; then the owner of
     /// every lease those hold and of every landing claim in the project
     /// clones.
-    pub fn of(vcs: &dyn crate::vcs::Vcs, primary: &Path) -> Self {
+    pub fn of(vcs: &dyn crate::vcs::Vcs, views: &crate::views::Views, primary: &Path) -> Self {
         let mut dirs = vec![primary.to_path_buf()];
         let mut unknown = Vec::new();
         let mut absent: BTreeSet<PathBuf> = BTreeSet::new();
@@ -7465,7 +7571,7 @@ impl OpHolders {
             }
         }
         for project in crate::workspace::discover_projects(primary) {
-            for root in linked_roots(primary, &project) {
+            for root in linked_roots(views, primary, &project) {
                 if root.is_dir() {
                     dirs.push(root);
                 } else if absent.insert(root.clone()) {
@@ -7498,6 +7604,7 @@ impl OpHolders {
         for project in crate::workspace::discover_projects(primary) {
             for claim in crate::landing_claim::claims_of_absent_owners(
                 vcs,
+                views,
                 &crate::workspace::project_dir(primary, &project),
             ) {
                 owners.push((
@@ -7545,10 +7652,18 @@ pub struct MovedCheckout {
 /// Whether the project repo of `project` in the primary holds a worktree
 /// registration inside `dir`: what `workweave-directory-gone` reports, and
 /// what keeps the index entry naming `dir`.
-fn registers_under(primary: &CanonicalPath, project: &ProjectName, dir: &Path) -> bool {
+fn registers_under(
+    views: &crate::views::Views,
+    primary: &CanonicalPath,
+    project: &ProjectName,
+    dir: &Path,
+) -> bool {
     let dir = CanonicalPath::of(dir);
-    crate::vcs::project_vcs()
-        .store_view(&project_dir(primary.as_path(), project))
+    views
+        .store(
+            crate::vcs::project_vcs().as_ref(),
+            &project_dir(primary.as_path(), project),
+        )
         .map(|view| view.gone_checkouts())
         .is_ok_and(|registered| {
             registered
@@ -7644,17 +7759,21 @@ fn moved_checkouts(ctx: &crate::workspace::WorkspaceContext) -> Vec<MovedCheckou
 /// branch's, that no branch reaches, with what a backup of it backs up.
 fn unreached_savepoint_tips(
     vcs: &dyn crate::vcs::Vcs,
+    views: &crate::views::Views,
     repo: &Path,
     key: &SavepointKey,
 ) -> Result<Vec<(crate::vcs::BackupSource, ResolvedRevisionId)>, crate::vcs::VcsError> {
-    let mut tips: Vec<(crate::vcs::BackupSource, ResolvedRevisionId)> = vcs
-        .store_view(repo)
+    let mut tips: Vec<(crate::vcs::BackupSource, ResolvedRevisionId)> = views
+        .store(vcs, repo)
         .ok()
         .and_then(|view| view.saved_tip(key))
         .map(|tip| (crate::vcs::BackupSource::DetachedHead, tip))
         .into_iter()
         .collect();
-    for saved in vcs.store_view(repo).map(|view| view.ref_savepoints(key))? {
+    for saved in views
+        .store(vcs, repo)
+        .map(|view| view.ref_savepoints(key))?
+    {
         tips.push((
             crate::vcs::BackupSource::Branch(saved.branch),
             ResolvedRevisionId::from(saved.at),
@@ -7662,12 +7781,9 @@ fn unreached_savepoint_tips(
     }
     let mut unreached = Vec::new();
     for (source, tip) in tips {
-        if !crate::vcs::reached_by_no_branch(
-            &vcs.open_store(repo)?,
-            tip.id(),
-            crate::vcs::RemoteTracking::Counted,
-        )?
-        .is_empty()
+        if !views
+            .reached_by_no_branch(vcs, repo, tip.id(), crate::vcs::RemoteTracking::Counted)?
+            .is_empty()
         {
             unreached.push((source, tip));
         }
@@ -7704,6 +7820,7 @@ fn unreached_savepoint_tips(
 /// underlying VCS operation itself errored.
 pub fn fix_state_hygiene(
     vcs: &dyn crate::vcs::Vcs,
+    views: &crate::views::Views,
     violation: &CheckViolation,
     repo_abs: &Path,
 ) -> anyhow::Result<bool> {
@@ -7719,6 +7836,8 @@ pub fn fix_state_hygiene(
                 })
             })
             .with_context(|| format!("could not record {} where it stands", stands_at.display()))?;
+            views.moved_unseen(repo_abs);
+            views.moved_unseen(stands_at);
             Ok(true)
         }
         CheckViolation::StaleCheckoutRegistration {
@@ -7738,12 +7857,16 @@ pub fn fix_state_hygiene(
                         repo_abs.display()
                     )
                 })?;
+            views.moved_unseen(repo_abs);
             Ok(outcome == crate::vcs::Repaired::Done)
         }
         CheckViolation::OrphanedSavepoint { key, .. } => {
-            vcs.open_store(repo_abs)
-                .and_then(|store| {
-                    store.drop_savepoints(key, crate::vcs::SavepointDrop::KeepUnreached)
+            views
+                .store_write(vcs, repo_abs, |store, _| {
+                    Ok((
+                        (),
+                        store.drop_savepoints(key, crate::vcs::SavepointDrop::KeepUnreached)?,
+                    ))
                 })
                 .with_context(|| {
                     format!(
@@ -7754,22 +7877,26 @@ pub fn fix_state_hygiene(
             Ok(true)
         }
         CheckViolation::UnrecognizedSavepointRef { ref_name, .. } => {
-            let store = vcs.open_store(repo_abs)?;
-            let Some(unclaimed) = store
-                .view()?
+            let Some(unclaimed) = views
+                .store(vcs, repo_abs)?
                 .kept
                 .unclaimed
-                .into_iter()
+                .iter()
                 .find(|u| &u.spelled == ref_name && u.tip.is_some())
+                .cloned()
             else {
                 return Ok(false);
             };
-            store.drop_unclaimed(&unclaimed).with_context(|| {
-                format!(
-                    "could not keep {ref_name} as a backup and drop it in {}",
-                    repo_abs.display()
-                )
-            })?;
+            views
+                .store_write(vcs, repo_abs, |store, _| {
+                    Ok(((), store.drop_unclaimed(&unclaimed)?))
+                })
+                .with_context(|| {
+                    format!(
+                        "could not keep {ref_name} as a backup and drop it in {}",
+                        repo_abs.display()
+                    )
+                })?;
             Ok(true)
         }
         CheckViolation::DeadOpLease { workspace_dir, .. } => {
@@ -7870,6 +7997,7 @@ pub struct CheckInput {
 /// `repo`'s checkout went if it was moved to its placement before the entry was
 /// re-keyed.
 fn clone_at_placement(
+    views: &crate::views::Views,
     workspace_dir: &Path,
     manifest: &Manifest,
     repo: &RepoPath,
@@ -7882,11 +8010,11 @@ fn clone_at_placement(
     }
     let vcs = crate::vcs::vcs_for(entry.vcs_type);
     let clone = workspace_dir.join(placed.as_path());
-    if !vcs.open(&clone).is_ok() {
+    if !views.handle(&*vcs, &clone).is_ok() {
         return None;
     }
     let declared = resolve_to_clone_info(&entry.url).ok()?.url;
-    let recorded = recorded_remotes(vcs.as_ref(), &clone).ok()?;
+    let recorded = recorded_remotes(vcs.as_ref(), views, &clone).ok()?;
     recorded
         .iter()
         .any(|(_, remote)| matches!(remote, RecordedRemote::Url(actual) if declared.names_same_remote(actual)))
@@ -9444,6 +9572,7 @@ impl DriftReading {
 /// checkout on no branch is not behind.
 pub(crate) fn left_behind(
     vcs: &dyn crate::vcs::Vcs,
+    views: &crate::views::Views,
     repo: &Path,
     view: &crate::vcs::CheckoutView,
 ) -> Result<LeftBehind, VcsError> {
@@ -9457,8 +9586,8 @@ pub(crate) fn left_behind(
         return Ok(LeftBehind::No);
     };
     Ok(
-        match vcs
-            .open_store(repo)?
+        match views
+            .store_handle(vcs, repo)?
             .history()
             .is_ancestor(files_at, head)?
         {
@@ -9485,13 +9614,17 @@ pub(crate) fn left_behind(
 /// between its two writes leaves, a path still holding the old tip in both
 /// cannot be told from a return to it, so the checkout cannot be read, and
 /// every other difference is an edit.
-pub fn read_drift(vcs: &dyn crate::vcs::Vcs, repo: &Path) -> Result<DriftReading, VcsError> {
+pub fn read_drift(
+    vcs: &dyn crate::vcs::Vcs,
+    views: &crate::views::Views,
+    repo: &Path,
+) -> Result<DriftReading, VcsError> {
     // Refreshing an index entry ends a merge, cherry-pick or revert in
     // progress, so a checkout stopped in one has no drift to refresh.
-    let view = crate::vcs::read_view(vcs, repo)?;
+    let view = views.checkout(vcs, repo)?;
     let behind = match view.stopped {
         Some(_) => LeftBehind::No,
-        None => left_behind(vcs, repo, &view)?,
+        None => left_behind(vcs, views, repo, &view)?,
     };
     let left = match &behind {
         LeftBehind::At(left) => Some(left.clone()),
@@ -9506,7 +9639,7 @@ pub fn read_drift(vcs: &dyn crate::vcs::Vcs, repo: &Path) -> Result<DriftReading
             return Err(VcsError::BranchRewritten {
                 repo: repo.to_path_buf(),
                 stood_at,
-                head: crate::vcs::head_commit(vcs, repo)?.id().clone(),
+                head: views.head(vcs, repo)?.id().clone(),
             });
         }
     }
@@ -9553,7 +9686,7 @@ pub fn read_drift(vcs: &dyn crate::vcs::Vcs, repo: &Path) -> Result<DriftReading
         }
     }
     let head = match left {
-        Some(_) => Some(crate::vcs::head_commit(vcs, repo)?.id().clone()),
+        Some(_) => Some(views.head(vcs, repo)?.id().clone()),
         None => None,
     };
     let paths = standings
@@ -9744,10 +9877,11 @@ impl DriftRefresh {
 /// there, which reads as drift again.
 pub fn refresh_drift(
     vcs: &dyn crate::vcs::Vcs,
+    views: &crate::views::Views,
     repo: &Path,
     reading: &DriftReading,
 ) -> Result<DriftRefresh, VcsError> {
-    if let Some(finished) = finish_an_interrupted_bring_up(vcs, repo, reading)? {
+    if let Some(finished) = finish_an_interrupted_bring_up(vcs, views, repo, reading)? {
         return Ok(finished);
     }
     let (Some(moved_from), Some(moved_to)) = (&reading.left, &reading.head) else {
@@ -9778,7 +9912,7 @@ pub fn refresh_drift(
         ..DriftRefresh::default()
     };
     crate::test_pause::point("drift-read");
-    let brought = crate::vcs::bring_now(
+    let brought = views.bring_to(
         vcs,
         repo,
         crate::vcs::BringTo::BranchTip {
@@ -9815,9 +9949,10 @@ pub fn refresh_drift(
                 ..DriftRefresh::default()
             },
             crate::vcs::Why::Interrupted => {
-                let interrupted = crate::vcs::read_view(vcs, repo)
+                let interrupted = views
+                    .checkout(vcs, repo)
                     .ok()
-                    .and_then(|v| v.interrupted);
+                    .and_then(|v| v.interrupted.clone());
                 match interrupted {
                     Some(i) if i.operation == crate::vcs::Operation::SetAside => {
                         left_in_place(LeftWhy::SetAsideInterrupted)
@@ -9829,7 +9964,7 @@ pub fn refresh_drift(
                     )),
                 }
             }
-            _ => match crate::vcs::head_commit(vcs, repo)?.id() == moved_to {
+            _ => match views.head(vcs, repo)?.id() == moved_to {
                 true => left_in_place(LeftWhy::Changed),
                 false => left_in_place(LeftWhy::MovedAgain),
             },
@@ -9847,20 +9982,21 @@ pub fn refresh_drift(
 /// `None` where nothing is interrupted there.
 fn abandon_interrupted(
     vcs: &dyn crate::vcs::Vcs,
+    views: &crate::views::Views,
     repo: &Path,
     _consent: crate::cli::consent::AbandonInterruptedConsent,
 ) -> Result<Option<Vec<String>>, VcsError> {
-    let checkout = vcs.open(repo)?;
-    let now = checkout.view()?;
+    let now = views.checkout(vcs, repo)?;
     if now.interrupted.as_ref().is_none_or(|i| i.key.is_some()) {
         return Ok(None);
     }
-    match checkout.recover(&now, crate::vcs::RecoverHow::Abandon)? {
+    match views.recover(vcs, repo, crate::vcs::RecoverHow::Abandon)? {
         crate::vcs::Recovered::Abandoned { kept, .. } => Ok(Some(
             kept.iter()
                 .map(|w| format!("backup {}", w.backup().name))
                 .collect(),
         )),
+        crate::vcs::Recovered::NothingWritten { .. } => Ok(None),
         _ => Ok(Some(Vec::new())),
     }
 }
@@ -9871,10 +10007,11 @@ fn abandon_interrupted(
 /// kept in a reported backup.
 fn finish_an_interrupted_bring_up(
     vcs: &dyn crate::vcs::Vcs,
+    views: &crate::views::Views,
     repo: &Path,
     reading: &DriftReading,
 ) -> Result<Option<DriftRefresh>, VcsError> {
-    let checkout = vcs.open(repo)?;
+    let checkout = views.handle(vcs, repo)?;
     let now = checkout.view()?;
     let Some(interrupted) = &now.interrupted else {
         return Ok(None);
@@ -10173,9 +10310,13 @@ impl EditedDriftMerge {
 
 /// The edits standing over a moved branch, carried onto its tip under
 /// `--merge-edited-drift`.
-fn carry_drift(vcs: &dyn crate::vcs::Vcs, repo: &Path) -> Result<EditedDriftMerge, VcsError> {
-    abandon_an_unfinishable_refresh(vcs, repo)?;
-    let brought = crate::vcs::bring_now(
+fn carry_drift(
+    vcs: &dyn crate::vcs::Vcs,
+    views: &crate::views::Views,
+    repo: &Path,
+) -> Result<EditedDriftMerge, VcsError> {
+    abandon_an_unfinishable_refresh(vcs, views, repo)?;
+    let brought = views.bring_to(
         vcs,
         repo,
         crate::vcs::BringTo::BranchTip {
@@ -10190,9 +10331,12 @@ fn carry_drift(vcs: &dyn crate::vcs::Vcs, repo: &Path) -> Result<EditedDriftMerg
 /// again can no longer finish; a carry or set-aside, which takes the whole
 /// state along, abandons it first, printing the backup that keeps what it
 /// left. One that can still finish is finished.
-fn abandon_an_unfinishable_refresh(vcs: &dyn crate::vcs::Vcs, repo: &Path) -> Result<(), VcsError> {
-    let checkout = vcs.open(repo)?;
-    let now = checkout.view()?;
+fn abandon_an_unfinishable_refresh(
+    vcs: &dyn crate::vcs::Vcs,
+    views: &crate::views::Views,
+    repo: &Path,
+) -> Result<(), VcsError> {
+    let now = views.checkout(vcs, repo)?;
     let refresh = now
         .interrupted
         .as_ref()
@@ -10200,7 +10344,7 @@ fn abandon_an_unfinishable_refresh(vcs: &dyn crate::vcs::Vcs, repo: &Path) -> Re
     if !refresh {
         return Ok(());
     }
-    let kept = match checkout.recover(&now, crate::vcs::RecoverHow::Resolve) {
+    let kept = match views.recover(vcs, repo, crate::vcs::RecoverHow::Resolve) {
         Ok(crate::vcs::Recovered::Finished { kept, .. }) => {
             for backup in &kept {
                 eprintln!(
@@ -10214,7 +10358,7 @@ fn abandon_an_unfinishable_refresh(vcs: &dyn crate::vcs::Vcs, repo: &Path) -> Re
         }
         Ok(_) => return Ok(()),
         Err(VcsError::Refused { refusal, .. }) if refusal.why == crate::vcs::Why::Moved => {
-            match checkout.recover(&checkout.view()?, crate::vcs::RecoverHow::Abandon)? {
+            match views.recover(vcs, repo, crate::vcs::RecoverHow::Abandon)? {
                 crate::vcs::Recovered::Abandoned { kept, .. } => kept,
                 _ => Vec::new(),
             }
@@ -10238,10 +10382,7 @@ fn abandon_an_unfinishable_refresh(vcs: &dyn crate::vcs::Vcs, repo: &Path) -> Re
 }
 
 fn carry_outcome(edits: crate::vcs::EditsOutcome, effect: &crate::vcs::Effect) -> EditedDriftMerge {
-    let record = match effect {
-        crate::vcs::Effect::Record { key, .. } => Some(key.clone()),
-        _ => None,
-    };
+    let record = effect.record_kept().cloned();
     match edits {
         crate::vcs::EditsOutcome::Carried { carries, held } => EditedDriftMerge::Carry {
             carries,
@@ -10262,6 +10403,7 @@ fn carry_outcome(edits: crate::vcs::EditsOutcome, effect: &crate::vcs::Effect) -
 /// edits alone; where it then refuses, the checkout stays there, set back.
 pub fn merge_edited_drift(
     vcs: &dyn crate::vcs::Vcs,
+    views: &crate::views::Views,
     repo: &Path,
     reading: &DriftReading,
     resolution: crate::vcs::EditResolution,
@@ -10274,8 +10416,10 @@ pub fn merge_edited_drift(
         return Ok(EditedDriftMerge::NothingHeld);
     }
     match resolution {
-        crate::vcs::EditResolution::Merge => carry_drift(vcs, repo),
-        crate::vcs::EditResolution::SetAside => set_aside_drift(vcs, repo, moved_from, &held),
+        crate::vcs::EditResolution::Merge => carry_drift(vcs, views, repo),
+        crate::vcs::EditResolution::SetAside => {
+            set_aside_drift(vcs, views, repo, moved_from, &held)
+        }
     }
 }
 
@@ -10283,12 +10427,13 @@ pub fn merge_edited_drift(
 /// branch's tip.
 fn set_aside_drift(
     vcs: &dyn crate::vcs::Vcs,
+    views: &crate::views::Views,
     repo: &Path,
     moved_from: &CommitId,
     held: &[String],
 ) -> Result<EditedDriftMerge, VcsError> {
-    abandon_an_unfinishable_refresh(vcs, repo)?;
-    let brought = crate::vcs::bring_now(
+    abandon_an_unfinishable_refresh(vcs, views, repo)?;
+    let brought = views.bring_to(
         vcs,
         repo,
         crate::vcs::BringTo::BranchTip {
@@ -10321,10 +10466,10 @@ fn set_aside_drift(
 /// starts one: `None` where none stands there.
 fn finish_an_interrupted_set_aside(
     vcs: &dyn crate::vcs::Vcs,
+    views: &crate::views::Views,
     repo: &Path,
 ) -> Option<Result<EditedDriftMerge, VcsError>> {
-    let checkout = vcs.open(repo).ok()?;
-    let now = checkout.view().ok()?;
+    let now = views.checkout(vcs, repo).ok()?;
     let interrupted = now.interrupted.as_ref()?;
     if interrupted.key.is_some() || interrupted.operation != crate::vcs::Operation::SetAside {
         return None;
@@ -10334,8 +10479,8 @@ fn finish_an_interrupted_set_aside(
         _ => now.on.commit().cloned()?,
     };
     Some(
-        checkout
-            .recover(&now, crate::vcs::RecoverHow::Resolve)
+        views
+            .recover(vcs, repo, crate::vcs::RecoverHow::Resolve)
             .and_then(|recovered| {
                 let crate::vcs::Recovered::Finished { view, outcome, .. } = recovered else {
                     return Err(VcsError::Refused {
@@ -10371,12 +10516,13 @@ fn finish_an_interrupted_set_aside(
 /// standing there is carried, or set aside, onto wherever the branch is now.
 pub fn carry_set_back(
     vcs: &dyn crate::vcs::Vcs,
+    views: &crate::views::Views,
     repo: &Path,
     back: &crate::vcs::SetBack,
     resolution: crate::vcs::EditResolution,
 ) -> Result<EditedDriftMerge, VcsError> {
     match resolution {
-        crate::vcs::EditResolution::Merge => carry_drift(vcs, repo),
+        crate::vcs::EditResolution::Merge => carry_drift(vcs, views, repo),
         crate::vcs::EditResolution::SetAside => {
             let mut edits = vcs.staged_against_head(repo)?;
             for path in vcs.unstaged_paths(repo)? {
@@ -10384,7 +10530,7 @@ pub fn carry_set_back(
                     edits.push(path);
                 }
             }
-            set_aside_drift(vcs, repo, &back.at, &edits)
+            set_aside_drift(vcs, views, repo, &back.at, &edits)
         }
     }
 }
@@ -10461,6 +10607,7 @@ pub fn worktree_canonical_clone_missing(repo: &Path) -> Option<PathBuf> {
 /// `ctx` is the already-resolved invocation context (with `--project` baked
 /// in when passed). Handlers must not re-resolve.
 pub fn run_check_locked(ctx: &crate::workspace::WorkspaceContext) -> anyhow::Result<Verdict> {
+    let views = &crate::views::Views::new();
     use crate::manifest::Project;
     use crate::vcs::vcs_for;
     use crate::workspace::Checkout;
@@ -10497,7 +10644,7 @@ pub fn run_check_locked(ctx: &crate::workspace::WorkspaceContext) -> anyhow::Res
         // that "missing on disk" entries (which are silently dropped by
         // `resolve_versions`) still get a diagnostic.
         let raw_entries = raw_lock.repo_map().clone();
-        let (resolved, failures) = raw_lock.resolve_versions(&workspace_dir);
+        let (resolved, failures) = raw_lock.resolve_versions(views, &workspace_dir);
         let unresolved: std::collections::BTreeMap<RepoPath, crate::vcs::RawRevisionId> = failures
             .into_iter()
             .map(|(path, raw, _)| (path, raw))
@@ -10514,7 +10661,7 @@ pub fn run_check_locked(ctx: &crate::workspace::WorkspaceContext) -> anyhow::Res
                 );
             }
 
-            let actual = match crate::vcs::head_commit(&*vcs, &repo_abs) {
+            let actual = match views.head(&*vcs, &repo_abs) {
                 Ok(rev) => rev,
                 Err(_) => {
                     outln!(
@@ -10572,8 +10719,12 @@ pub fn run_check_locked(ctx: &crate::workspace::WorkspaceContext) -> anyhow::Res
 /// this file to a finding [`CheckViolation::fix_disposition`] marks Auto or
 /// Consented. An arm added here for a report-only finding fails there
 /// instead of running unsanctioned.
-fn apply_prelude_repairs(ctx: &crate::workspace::WorkspaceContext, fix_errors: &mut FixErrors) {
-    for finding in scan_for_legacy_workweave_markers(ctx.primary_path()) {
+fn apply_prelude_repairs(
+    views: &crate::views::Views,
+    ctx: &crate::workspace::WorkspaceContext,
+    fix_errors: &mut FixErrors,
+) {
+    for finding in scan_for_legacy_workweave_markers(views, ctx.primary_path()) {
         match fix_legacy_workweave_marker(&finding) {
             Ok(true) => outln!(
                 "[fixed] core: migrated legacy workweave marker {}",
@@ -10592,8 +10743,12 @@ fn apply_prelude_repairs(ctx: &crate::workspace::WorkspaceContext, fix_errors: &
 /// now agree and the index does not: a repair above can be what makes the
 /// checkout a worktree of the project clone again, which the reconcile ahead
 /// of the run could not yet see.
-fn relist_this_root(ctx: &crate::workspace::WorkspaceContext, fix_errors: &mut FixErrors) {
-    match crate::workspace::disagreement_at(ctx.active_path()) {
+fn relist_this_root(
+    views: &crate::views::Views,
+    ctx: &crate::workspace::WorkspaceContext,
+    fix_errors: &mut FixErrors,
+) {
+    match crate::workspace::disagreement_at(views, ctx.active_path()) {
         Ok(None) => {}
         Ok(Some(disagreement)) => match disagreement.apply() {
             Ok(line) => outln!("[fixed] core: recorded the workweave this run stands in: {line}"),
@@ -10617,6 +10772,7 @@ fn relist_this_root(ctx: &crate::workspace::WorkspaceContext, fix_errors: &mut F
 /// them, see it in the same run. A rewrite withheld or failed here is left
 /// for the `unparseable-project` finding's arm, which reports why.
 fn repair_pre_schema_manifests(
+    views: &crate::views::Views,
     ctx: &crate::workspace::WorkspaceContext,
     project_scope: Option<&ProjectName>,
 ) {
@@ -10633,7 +10789,7 @@ fn repair_pre_schema_manifests(
             continue;
         }
         if let Ok(PreSchemaFix::Rewritten { committed }) =
-            fix_pre_schema_manifest(vcs.as_ref(), &manifest_path)
+            fix_pre_schema_manifest(vcs.as_ref(), views, &manifest_path)
         {
             announce_pre_schema_rewrite(&project, committed);
         }
@@ -10667,12 +10823,14 @@ fn announce_pre_schema_rewrite(project: &ProjectName, committed: bool) {
 /// finding the register marks Auto or Consented, so an arm added here for a
 /// report-only finding is a red test rather than dead code.
 fn apply_workspace_repairs(
+    views: &crate::views::Views,
     ctx: &crate::workspace::WorkspaceContext,
     world: &DoctorWorld,
     kind_filter: Option<&KindFilter>,
     fix_errors: &mut FixErrors,
 ) {
-    let vcs = world.vcs.as_ref();
+    let project_vcs = crate::vcs::project_vcs();
+    let vcs = project_vcs.as_ref();
     let repairs = |kind| repairs(kind_filter, kind);
 
     match primary_pointer(ctx.primary_path()) {
@@ -10752,11 +10910,12 @@ fn apply_workspace_repairs(
     for project in driver_projects {
         let project_repo = project_dir(&world.workspace_dir, &project.name);
         if !project_repo.is_dir()
-            || !crate::lock_driver::driver_state(vcs, &project_repo).is_ok_and(|s| s.is_some())
+            || !crate::lock_driver::driver_state(vcs, views, &project_repo)
+                .is_ok_and(|s| s.is_some())
         {
             continue;
         }
-        match crate::lock_driver::migrate(vcs, &project_repo) {
+        match crate::lock_driver::migrate(vcs, views, &project_repo) {
             Ok(migrated) => {
                 if migrated.outranked.is_empty() {
                     if migrated.committed {
@@ -10865,7 +11024,8 @@ struct HeldPass {
 }
 
 fn settle_held_drift(
-    vcs: &dyn crate::vcs::Vcs,
+    backends: &Backends,
+    views: &crate::views::Views,
     violations: &[CheckViolation],
     repo_locations: &std::collections::HashMap<(Option<WorkweaveId>, RepoPath), std::path::PathBuf>,
     held: &mut HeldDrift,
@@ -10911,6 +11071,7 @@ fn settle_held_drift(
                        outcome: Result<EditedDriftMerge, VcsError>,
                        fix_errors: &mut FixErrors|
      -> bool {
+        let vcs = &*backends.at(repo_abs);
         let repo_name = repo_locations
             .iter()
             .find(|(_, at)| at.as_path() == repo_abs)
@@ -10947,7 +11108,7 @@ fn settle_held_drift(
                     outln!("[fixed] core: drift in {location}: {said}");
                 }
                 if let Some(key) = record {
-                    if let Err(e) = vcs.open_store(repo_abs).and_then(|s| s.release(&key)) {
+                    if let Err(e) = views.release(vcs, repo_abs, &key) {
                         fix_errors.push(format!("{location}: the carry's report was printed and its record stays: {e:#}"));
                     }
                 }
@@ -10971,10 +11132,11 @@ fn settle_held_drift(
         }
     };
     for (location, workweave, repo_abs) in &locations {
-        let Ok(checkout) = vcs.open(repo_abs) else {
+        let vcs = &*backends.at(repo_abs);
+        if views.handle(vcs, repo_abs).is_err() {
             continue;
-        };
-        if let Some((key, edits)) = unprinted_carry(vcs, repo_abs) {
+        }
+        if let Some((key, edits)) = unprinted_carry(vcs, views, repo_abs) {
             let outcome = carry_outcome(edits, &crate::vcs::Effect::none());
             let repo_name = repo_locations
                 .iter()
@@ -10984,52 +11146,53 @@ fn settle_held_drift(
             if let Some(said) = outcome.describe_carry(&repo_name) {
                 outln!("[fixed] core: drift in {location}: {said}");
             }
-            if let Err(e) = vcs.open_store(repo_abs).and_then(|s| s.release(&key)) {
+            if let Err(e) = views.release(vcs, repo_abs, &key) {
                 fix_errors.push(format!(
                     "{location}: the carry's report was printed and its record stays: {e:#}"
                 ));
             }
             merged_any |= held.resolving == Some(crate::vcs::EditResolution::Merge);
         }
-        let interrupted_carry = checkout.view().ok().filter(|view| {
-            view.interrupted
-                .as_ref()
-                .is_some_and(|i| i.operation == crate::vcs::Operation::Carry)
-        });
-        if let Some(view) = interrupted_carry {
+        if crate::vcs::carry_interrupted(vcs, views, repo_abs) {
             held_checkouts.insert(repo_abs.clone());
             if held.resolving != Some(crate::vcs::EditResolution::Merge)
                 || held.homes.elsewhere(workweave).is_some()
             {
                 held.refused.add(
-                    crate::diagnosis::interrupted_carry(vcs, location, repo_abs)
+                    crate::diagnosis::interrupted_carry(vcs, views, location, repo_abs)
                         .checkout(repo_abs)
                         .judge(vcs),
                 );
                 continue;
             }
             merged_any = true;
-            let outcome = match checkout.recover(&view, crate::vcs::RecoverHow::Resolve) {
+            let outcome = match views.recover(vcs, repo_abs, crate::vcs::RecoverHow::Resolve) {
                 Ok(crate::vcs::Recovered::Finished {
                     outcome: Some(edits),
                     effect,
                     ..
                 }) => Ok(carry_outcome(edits, &effect)),
-                Ok(crate::vcs::Recovered::NothingWritten { .. }) => match read_drift(vcs, repo_abs)
-                {
-                    Ok(reading) => self::merge_edited_drift(
-                        vcs,
-                        repo_abs,
-                        &reading,
-                        crate::vcs::EditResolution::Merge,
-                    ),
-                    Err(e) => Err(e),
-                },
+                Ok(crate::vcs::Recovered::NothingWritten { .. }) => {
+                    match read_drift(vcs, views, repo_abs) {
+                        Ok(reading) => self::merge_edited_drift(
+                            vcs,
+                            views,
+                            repo_abs,
+                            &reading,
+                            crate::vcs::EditResolution::Merge,
+                        ),
+                        Err(e) => Err(e),
+                    }
+                }
                 Ok(crate::vcs::Recovered::LeftStopped { .. }) => {
-                    match crate::vcs::set_back_in(vcs, repo_abs) {
-                        Ok(Some(back)) => {
-                            carry_set_back(vcs, repo_abs, &back, crate::vcs::EditResolution::Merge)
-                        }
+                    match crate::vcs::set_back_in(vcs, views, repo_abs) {
+                        Ok(Some(back)) => carry_set_back(
+                            vcs,
+                            views,
+                            repo_abs,
+                            &back,
+                            crate::vcs::EditResolution::Merge,
+                        ),
                         Ok(None) => Ok(EditedDriftMerge::NothingHeld),
                         Err(e) => Err(e),
                     }
@@ -11042,7 +11205,7 @@ fn settle_held_drift(
             }
             continue;
         }
-        let back = match crate::vcs::set_back_in(vcs, repo_abs) {
+        let back = match crate::vcs::set_back_in(vcs, views, repo_abs) {
             Ok(Some(back)) => back,
             Ok(None) => continue,
             Err(e) => {
@@ -11060,8 +11223,9 @@ fn settle_held_drift(
             .elsewhere(workweave)
             .map(std::path::Path::to_path_buf);
         let judged = || {
-            let judging = crate::diagnosis::set_back(vcs, location, repo_abs, &back, None, None)
-                .checkout(repo_abs);
+            let judging =
+                crate::diagnosis::set_back(vcs, views, location, repo_abs, &back, None, None)
+                    .checkout(repo_abs);
             match &elsewhere {
                 Some(home) => judging.elsewhere(home),
                 None => judging,
@@ -11070,16 +11234,16 @@ fn settle_held_drift(
         merged_any |= held.resolving.is_some();
         let mut edits = vcs.staged_paths(repo_abs).unwrap_or_default();
         edits.extend(vcs.unstaged_paths(repo_abs).unwrap_or_default());
-        let carries = !crate::diagnosis::carried_over(vcs, repo_abs, &back, &edits)
+        let carries = !crate::diagnosis::carried_over(vcs, views, repo_abs, &back, &edits)
             .is_ok_and(|uncompared| uncompared.is_empty());
         let Some(resolution) = held.resolving.filter(|_| elsewhere.is_none() && !carries) else {
             held.refused.add(judged().judge(vcs));
             continue;
         };
-        let outcome = carry_set_back(vcs, repo_abs, &back, resolution);
+        let outcome = carry_set_back(vcs, views, repo_abs, &back, resolution);
         if cut_short(&outcome) {
             held.refused.add(
-                crate::diagnosis::interrupted_carry(vcs, location, repo_abs)
+                crate::diagnosis::interrupted_carry(vcs, views, location, repo_abs)
                     .checkout(repo_abs)
                     .judge(vcs),
             );
@@ -11106,7 +11270,9 @@ fn settle_held_drift(
     }
     if held.resolving == Some(crate::vcs::EditResolution::SetAside) {
         for (location, _, repo_abs) in &locations {
-            if let Some(outcome) = finish_an_interrupted_set_aside(vcs, repo_abs) {
+            if let Some(outcome) =
+                finish_an_interrupted_set_aside(&*backends.at(repo_abs), views, repo_abs)
+            {
                 merged_any = true;
                 if !carried(location, repo_abs, outcome, fix_errors) {
                     held_checkouts.insert(repo_abs.clone());
@@ -11115,10 +11281,11 @@ fn settle_held_drift(
         }
     }
     for (location, workweave, repo_abs) in &drifted {
+        let vcs = &*backends.at(repo_abs);
         if held_checkouts.contains(repo_abs) {
             continue;
         }
-        let reading = match read_drift(vcs, repo_abs) {
+        let reading = match read_drift(vcs, views, repo_abs) {
             Ok(reading) if !reading.moved_and_edited().is_empty() => reading,
             Ok(_) => continue,
             Err(e) => {
@@ -11139,12 +11306,14 @@ fn settle_held_drift(
             Some(home) => judging.elsewhere(home),
             None => judging,
         };
-        if crate::vcs::read_view(vcs, repo_abs)
+        if views
+            .checkout(vcs, repo_abs)
             .map(|view| view.unresolved_paths())
             .is_ok_and(|u| !u.is_empty())
         {
             held.refused.add(crate::diagnosis::judge_unresolved(
                 vcs,
+                views,
                 location,
                 repo_abs,
                 elsewhere.as_deref(),
@@ -11161,10 +11330,10 @@ fn settle_held_drift(
             held.refused.add(place(judging).judge(vcs));
             continue;
         };
-        let outcome = self::merge_edited_drift(vcs, repo_abs, &reading, resolution);
+        let outcome = self::merge_edited_drift(vcs, views, repo_abs, &reading, resolution);
         if cut_short(&outcome) {
             held.refused.add(
-                crate::diagnosis::interrupted_carry(vcs, location, repo_abs)
+                crate::diagnosis::interrupted_carry(vcs, views, location, repo_abs)
                     .checkout(repo_abs)
                     .judge(vcs),
             );
@@ -11186,17 +11355,24 @@ fn settle_held_drift(
 /// the call ended, and the process died before its report.
 fn unprinted_carry(
     vcs: &dyn crate::vcs::Vcs,
+    views: &crate::views::Views,
     dir: &Path,
 ) -> Option<(crate::vcs::RecordKey, crate::vcs::EditsOutcome)> {
-    let store = vcs.open_store(dir).ok()?;
     let here = crate::path_spelling::CanonicalPath::of(dir);
-    let key = store.view().ok()?.kept.records.into_iter().find(|key| {
-        matches!(key, crate::vcs::RecordKey::Checkout { dir, .. } if here.same_directory(dir))
-    })?;
-    if crate::vcs::read_view(vcs, dir).ok()?.interrupted.is_some() {
+    let key = views
+        .store(vcs, dir)
+        .ok()?
+        .kept
+        .records
+        .iter()
+        .find(|key| {
+            matches!(key, crate::vcs::RecordKey::Checkout { dir, .. } if here.same_directory(dir))
+        })?
+        .clone();
+    if views.checkout(vcs, dir).ok()?.interrupted.is_some() {
         return None;
     }
-    match store.record(&key).ok()?? {
+    match views.record(vcs, dir, &key).ok()?? {
         crate::vcs::OpRecord {
             stop: None,
             done:
@@ -11223,7 +11399,8 @@ fn cut_short(outcome: &Result<EditedDriftMerge, VcsError>) -> bool {
 /// which its refusal names instead, and with a merged checkout's drift
 /// findings read again.
 fn drift_findings_standing(
-    vcs: &dyn crate::vcs::Vcs,
+    backends: &Backends,
+    views: &crate::views::Views,
     violations: Vec<CheckViolation>,
     repo_locations: &std::collections::HashMap<(Option<WorkweaveId>, RepoPath), std::path::PathBuf>,
     pass: &HeldPass,
@@ -11235,12 +11412,14 @@ fn drift_findings_standing(
         .merged
         .iter()
         .map(|at| {
-            let conflicted = crate::vcs::read_view(vcs, at)
+            let vcs = &*backends.at(at);
+            let conflicted = views
+                .checkout(vcs, at)
                 .map(|view| view.unresolved_paths())
                 .is_ok_and(|u| !u.is_empty());
             (
                 at.clone(),
-                read_drift(vcs, at)
+                read_drift(vcs, views, at)
                     .ok()
                     .filter(|_| !conflicted)
                     .map(|reading| drift_findings(&reading))
@@ -11285,13 +11464,14 @@ fn drift_findings_standing(
 /// directory `repo` may be, whose holders this host cannot check.
 fn unreachable_claim_findings(
     vcs: &dyn crate::vcs::Vcs,
+    views: &crate::views::Views,
     repo: &Path,
     reported: &mut std::collections::HashSet<(PathBuf, String)>,
 ) -> Vec<CheckViolation> {
     use crate::state_file::StateFile;
     let mut files = vec![StateFile::OwnedDigestsClaim.in_dir(repo).reported()];
-    if let Some(store) = vcs
-        .open_store(repo)
+    if let Some(store) = views
+        .store_handle(vcs, repo)
         .ok()
         .map(|store| store.shared_dir().to_path_buf())
     {
@@ -11313,20 +11493,22 @@ fn unreachable_claim_findings(
 /// from that stopped part way with no live holder, once per store.
 fn interrupted_checkout_writes(
     vcs: &dyn crate::vcs::Vcs,
+    views: &crate::views::Views,
     primary: &Path,
     repo: &Path,
     reported: &mut std::collections::HashSet<(PathBuf, String)>,
 ) -> Vec<CheckViolation> {
-    let Ok(store) = vcs.open_store(repo) else {
+    let Ok(store) = views.store_handle(vcs, repo) else {
         return Vec::new();
     };
     if !reported.insert((store.shared_dir().to_path_buf(), "linked-writes".to_owned())) {
         return Vec::new();
     }
-    let Ok(view) = vcs.store_view(repo) else {
+    let Ok(view) = views.store(vcs, repo) else {
         return Vec::new();
     };
     view.linked_writes
+        .clone()
         .into_iter()
         .filter(|write| write.busy.is_none())
         .filter_map(|write| {
@@ -11340,7 +11522,9 @@ fn interrupted_checkout_writes(
                 )?,
                 failed: stopped.failed.map(|failed| failed.vcs_said),
                 op: match stopped.key {
-                    Some(crate::vcs::RecordKey::Op { op, .. }) => Some(op_of_write(primary, op)),
+                    Some(crate::vcs::RecordKey::Op { op, .. }) => {
+                        Some(op_of_write(views, primary, op))
+                    }
                     _ => None,
                 },
             })
@@ -11350,10 +11534,14 @@ fn interrupted_checkout_writes(
 
 /// The operation `id`, and the workspace of the weave at `primary` whose
 /// record it is.
-fn op_of_write(primary: &Path, id: crate::op_state::OpId) -> OpOfWrite {
+fn op_of_write(
+    views: &crate::views::Views,
+    primary: &Path,
+    id: crate::op_state::OpId,
+) -> OpOfWrite {
     let mut workspaces = vec![primary.to_path_buf()];
     workspaces.extend(
-        crate::workweave::list_workweave_dirs(primary)
+        crate::workweave::list_workweave_dirs(views, primary)
             .into_iter()
             .map(|(_, dir)| dir),
     );
@@ -11384,13 +11572,14 @@ pub struct OpOfWrite {
 /// `repos` draw from that stopped part way, as `rwv status` judges it.
 pub(crate) fn interrupted_checkout_judgings(
     vcs: &dyn crate::vcs::Vcs,
+    views: &crate::views::Views,
     primary: &Path,
     repos: &[PathBuf],
 ) -> Vec<crate::diagnosis::Judged> {
     let mut reported = std::collections::HashSet::new();
     repos
         .iter()
-        .flat_map(|repo| interrupted_checkout_writes(vcs, primary, repo, &mut reported))
+        .flat_map(|repo| interrupted_checkout_writes(vcs, views, primary, repo, &mut reported))
         .filter_map(|finding| match finding {
             CheckViolation::InterruptedCheckoutWrite {
                 checkout,
@@ -11432,6 +11621,7 @@ fn primary_stores(primary: &Path) -> Vec<PathBuf> {
 /// weave that stopped part way, before any repair makes a checkout: each is
 /// an `interrupted-checkout-write` finding, finished as that finding says.
 fn repair_interrupted_checkout_writes(
+    views: &crate::views::Views,
     ctx: &crate::workspace::WorkspaceContext,
     fix_errors: &mut FixErrors,
 ) {
@@ -11441,7 +11631,7 @@ fn repair_interrupted_checkout_writes(
     stores.extend(primary_stores(ctx.primary_path()));
     for store in stores {
         for finding in
-            interrupted_checkout_writes(vcs.as_ref(), ctx.primary_path(), &store, &mut seen)
+            interrupted_checkout_writes(vcs.as_ref(), views, ctx.primary_path(), &store, &mut seen)
         {
             if let CheckViolation::InterruptedCheckoutWrite {
                 store,
@@ -11451,7 +11641,7 @@ fn repair_interrupted_checkout_writes(
                 ..
             } = finding
             {
-                finish_checkout_write(vcs.as_ref(), &store, &checkout, sub_kind, fix_errors);
+                finish_checkout_write(vcs.as_ref(), views, &store, &checkout, sub_kind, fix_errors);
             }
         }
     }
@@ -11461,15 +11651,19 @@ fn repair_interrupted_checkout_writes(
 /// part way; whether it is gone from the findings.
 fn finish_checkout_write(
     vcs: &dyn crate::vcs::Vcs,
+    views: &crate::views::Views,
     store: &Path,
     checkout: &Path,
     sub_kind: InterruptedCheckoutWriteKind,
     fix_errors: &mut FixErrors,
 ) -> bool {
     let token = crate::wire_token::wire_token(&sub_kind);
-    match vcs.linked_in(store, |linked| {
+    let recovered = vcs.linked_in(store, |linked| {
         linked.recover(checkout, crate::vcs::RecoverHow::Resolve)
-    }) {
+    });
+    views.moved_unseen(store);
+    views.moved_unseen(checkout);
+    match recovered {
         Ok(crate::vcs::LinkedRecovered::Finished { kept }) => {
             outln!(
                 "[fixed] core: interrupted-checkout-write {token} at {}: finished it",
@@ -11508,7 +11702,9 @@ fn finish_checkout_write(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn apply_finding_repairs(
+    views: &crate::views::Views,
     ctx: &crate::workspace::WorkspaceContext,
     world: &DoctorWorld,
     violations: Vec<CheckViolation>,
@@ -11517,7 +11713,7 @@ fn apply_finding_repairs(
     held: &mut HeldDrift,
     fix_errors: &mut FixErrors,
 ) -> Vec<CheckViolation> {
-    let vcs = world.vcs.as_ref();
+    let backends = &world.backends;
 
     let location_of = |workweave: &Option<WorkweaveId>, repo: &RepoPath| match workweave {
         Some(ww) => format!("{ww}/{repo}"),
@@ -11554,7 +11750,8 @@ fn apply_finding_repairs(
             unreachable!()
         };
         let repaired = match repo_locations.get(&(workweave.clone(), repo.clone())) {
-            Some(repo_abs) => match fix_state_hygiene(vcs, &v, repo_abs) {
+            Some(repo_abs) => match fix_state_hygiene(&*backends.at(repo_abs), views, &v, repo_abs)
+            {
                 Ok(true) => {
                     match stands_at {
                         Some(stands_at) => outln!(
@@ -11587,11 +11784,18 @@ fn apply_finding_repairs(
     }
 
     crate::test_pause::point("doctor-repairs-begun");
-    let pass = settle_held_drift(vcs, &violations, repo_locations, held, fix_errors);
+    let pass = settle_held_drift(
+        backends,
+        views,
+        &violations,
+        repo_locations,
+        held,
+        fix_errors,
+    );
     let held_checkouts = pass.held.clone();
     let mut refreshed_checkouts: std::collections::HashSet<std::path::PathBuf> =
         pass.merged.clone();
-    let violations = drift_findings_standing(vcs, violations, repo_locations, &pass);
+    let violations = drift_findings_standing(backends, views, violations, repo_locations, &pass);
     for v in violations {
         if matches!(v.fix_disposition(), FixDisposition::ReportOnly) {
             kept.push(v);
@@ -11671,7 +11875,7 @@ fn apply_finding_repairs(
             }
 
             CheckViolation::UnreadableWorkweaveIndex { project, .. } => {
-                match rebuild_workweave_index(ctx.primary_path(), project) {
+                match rebuild_workweave_index(views, ctx.primary_path(), project) {
                     Ok(Some(RebuiltIndex::Replaced {
                         names,
                         basedir,
@@ -11732,7 +11936,7 @@ fn apply_finding_repairs(
                 let mut removed = false;
                 for dir in removable {
                     let still_clean = matches!(
-                        copy_of_another(dir, &project_dir(dir, project)),
+                        copy_of_another(views, dir, &project_dir(dir, project)),
                         Some((_, CopyState::Clean))
                     );
                     if !still_clean {
@@ -11814,7 +12018,8 @@ fn apply_finding_repairs(
                 Some(repo_abs) => {
                     let location = location_of(workweave, repo);
                     if let Some(consent) = held.abandoning {
-                        match abandon_interrupted(vcs, repo_abs, consent) {
+                        match abandon_interrupted(&*backends.at(repo_abs), views, repo_abs, consent)
+                        {
                             Ok(Some(kept)) => outln!(
                                 "[fixed] core: interrupted write in {location}: abandoned; the \
                                  checkout stands as it was left{}",
@@ -11831,8 +12036,10 @@ fn apply_finding_repairs(
                             )),
                         }
                     }
-                    let refreshed = read_drift(vcs, repo_abs)
-                        .and_then(|reading| refresh_drift(vcs, repo_abs, &reading));
+                    let refreshed =
+                        read_drift(&*backends.at(repo_abs), views, repo_abs).and_then(|reading| {
+                            refresh_drift(&*backends.at(repo_abs), views, repo_abs, &reading)
+                        });
                     match refreshed {
                         Ok(outcome) => {
                             match &outcome.refreshed {
@@ -11848,9 +12055,11 @@ fn apply_finding_repairs(
                                 ),
                                 None => {}
                             }
-                            if let Some(left) =
-                                outcome.describe_left_in_place(vcs, repo_abs, "rwv doctor --fix")
-                            {
+                            if let Some(left) = outcome.describe_left_in_place(
+                                &*backends.at(repo_abs),
+                                repo_abs,
+                                "rwv doctor --fix",
+                            ) {
                                 fix_errors.push(format!("{location}: {left}"));
                             }
                             if let Some(unrecorded) = outcome.describe_unrecorded() {
@@ -11876,29 +12085,31 @@ fn apply_finding_repairs(
                 key,
                 sub_kind,
             } => match repo_locations.get(&(workweave.clone(), repo.clone())) {
-                Some(repo_abs) => match fix_state_hygiene(vcs, &v, repo_abs) {
-                    Ok(true) => {
-                        let done = match sub_kind {
-                            OrphanedSavepointKind::Redundant => "dropped",
-                            OrphanedSavepointKind::Live => {
-                                "kept as a backup (`rwv backup list`) and dropped"
-                            }
-                        };
-                        outln!(
-                            "[fixed] core: orphaned-savepoint for {}: {done} op_id={key}",
-                            location_of(workweave, repo)
-                        );
-                        true
+                Some(repo_abs) => {
+                    match fix_state_hygiene(&*backends.at(repo_abs), views, &v, repo_abs) {
+                        Ok(true) => {
+                            let done = match sub_kind {
+                                OrphanedSavepointKind::Redundant => "dropped",
+                                OrphanedSavepointKind::Live => {
+                                    "kept as a backup (`rwv backup list`) and dropped"
+                                }
+                            };
+                            outln!(
+                                "[fixed] core: orphaned-savepoint for {}: {done} op_id={key}",
+                                location_of(workweave, repo)
+                            );
+                            true
+                        }
+                        Ok(false) => false,
+                        Err(e) => {
+                            fix_errors.push(crate::integration::IssueMessage::failed(
+                                "state-hygiene --fix failed",
+                                &e,
+                            ));
+                            true
+                        }
                     }
-                    Ok(false) => false,
-                    Err(e) => {
-                        fix_errors.push(crate::integration::IssueMessage::failed(
-                            "state-hygiene --fix failed",
-                            &e,
-                        ));
-                        true
-                    }
-                },
+                }
                 None => false,
             },
 
@@ -11932,24 +12143,26 @@ fn apply_finding_repairs(
                 ref_name,
                 ..
             } => match repo_locations.get(&(workweave.clone(), repo.clone())) {
-                Some(repo_abs) => match fix_state_hygiene(vcs, &v, repo_abs) {
-                    Ok(true) => {
-                        outln!(
+                Some(repo_abs) => {
+                    match fix_state_hygiene(&*backends.at(repo_abs), views, &v, repo_abs) {
+                        Ok(true) => {
+                            outln!(
                             "[fixed] core: unrecognized-savepoint-ref for {}: kept as a backup \
                              (`rwv backup list`) and removed {ref_name}",
                             location_of(workweave, repo)
                         );
-                        true
+                            true
+                        }
+                        Ok(false) => false,
+                        Err(e) => {
+                            fix_errors.push(crate::integration::IssueMessage::failed(
+                                "state-hygiene --fix failed",
+                                &e,
+                            ));
+                            true
+                        }
                     }
-                    Ok(false) => false,
-                    Err(e) => {
-                        fix_errors.push(crate::integration::IssueMessage::failed(
-                            "state-hygiene --fix failed",
-                            &e,
-                        ));
-                        true
-                    }
-                },
+                }
                 None => false,
             },
 
@@ -12038,7 +12251,12 @@ fn apply_finding_repairs(
                         host: host.clone(),
                         reachable: false,
                     };
-                    match vcs.open(dir).and_then(|c| c.release_unreachable(&holder)) {
+                    let vcs = &*backends.at(dir);
+                    let released = views
+                        .handle(vcs, dir)
+                        .and_then(|c| c.release_unreachable(&holder));
+                    views.moved_unseen(dir);
+                    match released {
                         Ok(true) => {
                             outln!(
                                 "[fixed] core: checkout-busy other-host at {}: released it (process \
@@ -12064,11 +12282,11 @@ fn apply_finding_repairs(
                 sub_kind: CheckoutInterruptedKind::Keyless,
                 ..
             } => match held.abandoning {
-                None => vcs
-                    .open(dir)
-                    .and_then(|c| c.view())
+                None => views
+                    .checkout(&*backends.at(dir), dir)
                     .is_ok_and(|now| now.interrupted.is_none() && now.busy.is_none()),
-                Some(consent) => match abandon_interrupted(vcs, dir, consent) {
+                Some(consent) => match abandon_interrupted(&*backends.at(dir), views, dir, consent)
+                {
                     Ok(Some(kept)) => {
                         outln!(
                             "[fixed] core: checkout-interrupted keyless at {}: abandoned; the \
@@ -12121,7 +12339,7 @@ fn apply_finding_repairs(
                 workspace_dir,
                 op_id,
                 ..
-            } => match fix_state_hygiene(vcs, &v, workspace_dir) {
+            } => match fix_state_hygiene(&*backends.at(workspace_dir), views, &v, workspace_dir) {
                 Ok(true) => {
                     outln!(
                         "[fixed] core: dead-op-lease for {}: removed lease (op_id={op_id})",
@@ -12144,7 +12362,7 @@ fn apply_finding_repairs(
                 manifest_path,
                 sub_kind: UnparseableProjectKind::PreSchema,
                 ..
-            } => match fix_pre_schema_manifest(world.project_vcs.as_ref(), manifest_path) {
+            } => match fix_pre_schema_manifest(world.project_vcs.as_ref(), views, manifest_path) {
                 Ok(PreSchemaFix::Rewritten { committed }) => {
                     announce_pre_schema_rewrite(project, committed);
                     true
@@ -12348,6 +12566,7 @@ fn disabled_integration_issues(
 /// Under `kind_filter`, a repair runs only for a project holding an issue of a
 /// kind the filter names.
 fn collect_doctor_issues(
+    views: &crate::views::Views,
     world: &DoctorWorld,
     repair: Repair,
     kind_filter: Option<&KindFilter>,
@@ -12435,10 +12654,11 @@ fn collect_doctor_issues(
             };
             let before: Vec<Option<Vec<u8>>> = owned.iter().map(bytes_of).collect();
             let project_vcs = crate::vcs::project_vcs();
-            let dirty_before = crate::activate::changed_tracked(project_vcs.as_ref(), &project_dir)
-                .ok()
-                .flatten()
-                .unwrap_or_default();
+            let dirty_before =
+                crate::activate::changed_tracked(project_vcs.as_ref(), views, &project_dir)
+                    .ok()
+                    .flatten()
+                    .unwrap_or_default();
             match crate::activate::activate_intent_at(&project.name, workspace_dir).and_then(|_| {
                 let written: Vec<String> = owned
                     .iter()
@@ -12454,6 +12674,7 @@ fn collect_doctor_issues(
                     .collect();
                 crate::activate::commit_rwv_writes(
                     project_vcs.as_ref(),
+                    views,
                     &project_dir,
                     &written,
                     &dirty_before,
@@ -12873,32 +13094,42 @@ pub fn run_check(
         Scope::Weave => None,
         Scope::ActiveProject => ctx.active_project(),
     };
-    if repairs(ViolationKind::LegacyWorkweaveMarker) {
-        apply_prelude_repairs(ctx, &mut fix_errors);
-    }
-    if repairs(ViolationKind::InterruptedCheckoutWrite) {
-        repair_interrupted_checkout_writes(ctx, &mut fix_errors);
-    }
-    if repairs(ViolationKind::UnparseableProject) {
-        repair_pre_schema_manifests(ctx, project_scope);
-    }
-    if repairs(ViolationKind::WorkweaveDrift) {
-        repair_member_gaps(ctx, project_scope, abandon_lost_pins, &mut fix_errors);
-    }
-    if repairs(ViolationKind::CloneTopology) {
-        repair_standalone_members(ctx, project_scope, &mut fix_errors);
-    }
-    if repairs(ViolationKind::UninitializedSubmodule) {
-        repair_uninitialized_submodules(ctx, project_scope);
+    {
+        let views = &crate::views::Views::new();
+        if repairs(ViolationKind::LegacyWorkweaveMarker) {
+            apply_prelude_repairs(views, ctx, &mut fix_errors);
+        }
+        if repairs(ViolationKind::InterruptedCheckoutWrite) {
+            repair_interrupted_checkout_writes(views, ctx, &mut fix_errors);
+        }
+        if repairs(ViolationKind::UnparseableProject) {
+            repair_pre_schema_manifests(views, ctx, project_scope);
+        }
+        if repairs(ViolationKind::WorkweaveDrift) {
+            repair_member_gaps(
+                views,
+                ctx,
+                project_scope,
+                abandon_lost_pins,
+                &mut fix_errors,
+            );
+        }
+        if repairs(ViolationKind::CloneTopology) {
+            repair_standalone_members(views, ctx, project_scope, &mut fix_errors);
+        }
+        if repairs(ViolationKind::UninitializedSubmodule) {
+            repair_uninitialized_submodules(views, ctx, project_scope);
+        }
     }
 
-    let world = load_doctor_world(ctx, scope)?;
+    let views = &crate::views::Views::new();
+    let world = load_doctor_world(views, ctx, scope)?;
 
     if fix {
-        apply_workspace_repairs(ctx, &world, kind_filter, &mut fix_errors);
+        apply_workspace_repairs(views, ctx, &world, kind_filter, &mut fix_errors);
     }
 
-    let mut findings = collect_doctor_violations(ctx, &world, ScanProgress::Heartbeat);
+    let mut findings = collect_doctor_violations(views, ctx, &world, ScanProgress::Heartbeat);
     held.homes = Homes {
         here: ctx.active_path().to_path_buf(),
         primary: world.workspace_dir.clone(),
@@ -12908,14 +13139,16 @@ pub fn run_check(
     if !fix {
         let violations = std::mem::take(&mut findings.violations);
         let pass = settle_held_drift(
-            world.vcs.as_ref(),
+            &world.backends,
+            views,
             &violations,
             &findings.repo_locations,
             &mut held,
             &mut fix_errors,
         );
         findings.violations = drift_findings_standing(
-            world.vcs.as_ref(),
+            &world.backends,
+            views,
             violations,
             &findings.repo_locations,
             &pass,
@@ -12926,6 +13159,7 @@ pub fn run_check(
             .into_iter()
             .partition(|v| repairs(v.kind()));
         let mut violations = apply_finding_repairs(
+            views,
             ctx,
             &world,
             in_scope,
@@ -12936,6 +13170,7 @@ pub fn run_check(
         );
         if repairs(ViolationKind::MemberPermissions) {
             violations = repair_member_permissions(
+                views,
                 ctx,
                 &world.input.projects,
                 world.project_scope(),
@@ -12944,14 +13179,14 @@ pub fn run_check(
             );
         }
         if repairs(ViolationKind::WorkweaveTreeIntegrity) {
-            relist_this_root(ctx, &mut fix_errors);
+            relist_this_root(views, ctx, &mut fix_errors);
         }
         violations.extend(out_of_scope);
         findings.violations = violations;
     }
 
     let findings = findings
-        .with_issues(collect_doctor_issues(&world, repair, kind_filter))
+        .with_issues(collect_doctor_issues(views, &world, repair, kind_filter))
         .admitting(kind_filter);
     let lines = text_report(findings, fix_errors, &world.workspace_dir);
 
@@ -13036,10 +13271,50 @@ pub fn build_doctor_json(
 /// `head_read_failures`, `lock_resolve_failures` and `projects_dir_read_error`
 /// are raised as findings by [`collect_doctor_violations`] rather than here,
 /// so both renderers see them on the same terms as every other scan.
+/// The backend doctor reads each checkout of the weave with: the type its
+/// manifest entry declares, else the one its directory opens as.
+struct Backends {
+    roots: Vec<PathBuf>,
+    by_path: BTreeMap<String, crate::manifest::VcsType>,
+    opened: std::sync::Mutex<std::collections::HashMap<PathBuf, Option<crate::manifest::VcsType>>>,
+}
+
+impl Backends {
+    fn at(&self, dir: &Path) -> Box<dyn crate::vcs::Vcs> {
+        let rel = self
+            .roots
+            .iter()
+            .filter_map(|root| dir.strip_prefix(root).ok())
+            .min_by_key(|rel| rel.components().count());
+        if rel.is_some_and(|rel| {
+            rel.components().next()
+                == Some(std::path::Component::Normal(std::ffi::OsStr::new(
+                    crate::workspace::PROJECTS_DIR,
+                )))
+        }) {
+            return crate::vcs::project_vcs();
+        }
+        let declared = rel.and_then(|rel| {
+            self.by_path
+                .get(&crate::path_spelling::weave_relative(rel))
+                .copied()
+        });
+        let vcs_type = declared.or_else(|| {
+            *self
+                .opened
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .entry(dir.to_path_buf())
+                .or_insert_with(|| crate::manifest::VcsType::opening(dir).ok().flatten())
+        });
+        vcs_type.map_or_else(crate::vcs::project_vcs, crate::vcs::vcs_for)
+    }
+}
+
 struct DoctorWorld {
     workspace_dir: PathBuf,
     session: crate::workspace::WorkspaceSession,
-    vcs: Box<dyn crate::vcs::Vcs>,
+    backends: Backends,
     project_vcs: Box<dyn crate::vcs::Vcs>,
     active_project: Option<crate::manifest::ProjectName>,
     scope: Scope,
@@ -13095,6 +13370,7 @@ impl UnparseableProject {
 }
 
 fn load_doctor_world(
+    views: &crate::views::Views,
     ctx: &crate::workspace::WorkspaceContext,
     scope: Scope,
 ) -> anyhow::Result<DoctorWorld> {
@@ -13121,7 +13397,7 @@ fn load_doctor_world(
                 continue;
             }
         };
-        match crate::vcs::named_head(&*vcs, &abs) {
+        match views.named_head(&*vcs, &abs) {
             Ok(rev) => {
                 head_revisions.insert(repo_path.clone(), rev);
             }
@@ -13174,7 +13450,7 @@ fn load_doctor_world(
                 // rather than dropped: dropping it leaves the repo with no
                 // `head_revisions` entry, which reads as healthy.
                 if let Some(raw_lock) = project.lock.clone() {
-                    let (resolved, failures) = raw_lock.resolve_versions(&workspace_dir);
+                    let (resolved, failures) = raw_lock.resolve_versions(views, &workspace_dir);
                     for (unresolved, _raw_rev, _) in failures {
                         if !crate::workweave::is_dangling_link(
                             &workspace_dir.join(unresolved.as_path()),
@@ -13219,7 +13495,7 @@ fn load_doctor_world(
                 .iter_entries()
                 .filter(|(repo, _)| !session.repos_on_disk().contains(repo))
                 .filter_map(|(repo, entry)| {
-                    clone_at_placement(&workspace_dir, &project.manifest, repo, entry)
+                    clone_at_placement(views, &workspace_dir, &project.manifest, repo, entry)
                         .map(|placed| ((project.name.clone(), repo.clone()), placed))
                 })
                 .collect::<Vec<_>>()
@@ -13251,40 +13527,32 @@ fn load_doctor_world(
         .flat_map(|project| project.manifest.iter_entries())
         .map(|(path, entry)| (path, entry.vcs_type))
         .collect();
-    let backend_of: BTreeMap<&RepoPath, crate::manifest::VcsType> = input
-        .repos_on_disk
+    let mut roots: Vec<PathBuf> = vec![workspace_dir.clone()];
+    if let crate::workspace::Checkout::Primary { .. } = &ctx.checkout {
+        roots.extend(
+            crate::workweave::list_workweave_dirs(views, ctx.primary_path())
+                .into_iter()
+                .map(|(_, dir)| dir),
+        );
+    }
+    let mut by_path: BTreeMap<String, crate::manifest::VcsType> = detected
         .iter()
-        .filter_map(|path| {
-            declared
-                .get(path)
-                .or_else(|| detected.get(path))
-                .map(|vcs_type| (path, *vcs_type))
-        })
+        .map(|(path, vcs_type)| (path.as_str().to_owned(), *vcs_type))
         .collect();
-    let kinds: std::collections::BTreeSet<crate::manifest::VcsType> =
-        backend_of.values().copied().collect();
-    let vcs = match kinds.into_iter().collect::<Vec<_>>()[..] {
-        [] => crate::vcs::project_vcs(),
-        [one] => crate::vcs::vcs_for(one),
-        _ => {
-            return Err(crate::untokened!(
-                Owed,
-                "doctor reads every repo of this weave with one backend, and they differ: {}",
-                backend_of
-                    .iter()
-                    .map(|(path, vcs_type)| format!(
-                        "{path} ({})",
-                        crate::wire_token::wire_token(vcs_type)
-                    ))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ))
-        }
+    by_path.extend(
+        declared
+            .iter()
+            .map(|(path, vcs_type)| (path.as_str().to_owned(), *vcs_type)),
+    );
+    let backends = Backends {
+        roots,
+        by_path,
+        opened: Default::default(),
     };
     Ok(DoctorWorld {
         workspace_dir,
         session,
-        vcs,
+        backends,
         project_vcs: crate::vcs::project_vcs(),
         active_project,
         scope,
@@ -13422,8 +13690,12 @@ struct ReportLine {
 /// Whether `dir` is stopped in a VCS operation of a workspace that records
 /// an operation of its own: its HEAD and edits are that operation's until it
 /// ends.
-fn stopped_in_recorded_operation(vcs: &dyn crate::vcs::Vcs, dir: &Path) -> bool {
-    crate::vcs::mid_operation(vcs, dir).is_some()
+fn stopped_in_recorded_operation(
+    vcs: &dyn crate::vcs::Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+) -> bool {
+    views.mid_operation(vcs, dir).is_some()
         && crate::workspace::WorkspaceContext::resolve_unbound(dir)
             .ok()
             .is_some_and(|ctx| {
@@ -13432,6 +13704,7 @@ fn stopped_in_recorded_operation(vcs: &dyn crate::vcs::Vcs, dir: &Path) -> bool 
 }
 
 fn collect_doctor_violations(
+    views: &crate::views::Views,
     ctx: &crate::workspace::WorkspaceContext,
     world: &DoctorWorld,
     progress: ScanProgress,
@@ -13440,20 +13713,21 @@ fn collect_doctor_violations(
 
     let workspace_dir = &world.workspace_dir;
     let input = &world.input;
-    let vcs = world.vcs.as_ref();
+    let backends = &world.backends;
+    let project_vcs = crate::vcs::project_vcs();
     let project_scope = world.project_scope();
 
     let mut violations = find_violations(input);
 
-    let member_gaps = scan_member_gaps(ctx, project_scope);
+    let member_gaps = scan_member_gaps(views, ctx, project_scope);
     violations.extend(member_gaps.iter().map(MemberGap::finding));
     violations.extend(
-        member_slots(ctx, &input.projects, project_scope)
+        member_slots(views, ctx, &input.projects, project_scope)
             .iter()
             .filter_map(member_permissions_finding),
     );
     violations.extend(scan_role_disagreements(ctx, &input.projects));
-    let leftovers = scan_leftover_checkouts(ctx, project_scope, &input.projects);
+    let leftovers = scan_leftover_checkouts(views, ctx, project_scope, &input.projects);
     violations.retain(|v| match v {
         CheckViolation::OrphanedClone { path } => !leftovers.iter().any(|l| {
             matches!(l, CheckViolation::WorkweaveDrift { workweave: None, repo, .. } if repo == path)
@@ -13464,11 +13738,12 @@ fn collect_doctor_violations(
     violations.extend(scan_locks_pinned_by_name(&input.projects));
     let mut unjudged: Vec<String> = Vec::new();
     violations.extend(scan_history_disagreements(
+        views,
         ctx,
         &input.projects,
         &mut unjudged,
     ));
-    violations.extend(scan_pins(ctx, world, &mut unjudged));
+    violations.extend(scan_pins(views, ctx, world, &mut unjudged));
 
     match primary_pointer(ctx.primary_path()) {
         Some(PointerContent::Selects(active_name)) => {
@@ -13517,19 +13792,19 @@ fn collect_doctor_violations(
         });
     }
 
-    for finding in scan_for_legacy_workweave_markers(ctx.primary_path()) {
+    for finding in scan_for_legacy_workweave_markers(views, ctx.primary_path()) {
         violations.push(CheckViolation::LegacyWorkweaveMarker {
             marker_path: finding.marker_path,
             primary: finding.primary,
         });
     }
 
-    violations.extend(scan_workweave_tree_integrity(ctx.primary_path()));
+    violations.extend(scan_workweave_tree_integrity(views, ctx.primary_path()));
     violations.extend(scan_confusable_siblings(
         ctx.primary_path(),
         &input.projects,
     ));
-    violations.extend(scan_provenance(ctx, workspace_dir, &input.projects));
+    violations.extend(scan_provenance(views, ctx, workspace_dir, &input.projects));
     violations.extend(scan_phantom_merge_drivers(workspace_dir, &input.projects));
 
     // Warning severity throughout, so `--json` reports them while the default
@@ -13566,18 +13841,20 @@ fn collect_doctor_violations(
     }
 
     violations.extend(scan_uninitialized_submodules_in_workweaves(
+        views,
         ctx,
         project_scope,
     ));
 
     violations.extend(scan_clone_topology(
-        vcs,
+        backends,
+        views,
         ctx.primary_path(),
         &input.known_repos,
     ));
 
     violations.extend(
-        scan_alignment(ctx.primary_path(), &input.projects, &mut unjudged)
+        scan_alignment(views, ctx.primary_path(), &input.projects, &mut unjudged)
             .into_iter()
             .filter(|v| match (project_scope, v) {
                 (Some(active), CheckViolation::Alignment { project, .. }) => project == active,
@@ -13609,7 +13886,7 @@ fn collect_doctor_violations(
     }
 
     if matches!(ctx.checkout, Checkout::Primary { .. }) {
-        for (ww, ww_dir) in crate::workweave::list_workweave_dirs(ctx.primary_path()) {
+        for (ww, ww_dir) in crate::workweave::list_workweave_dirs(views, ctx.primary_path()) {
             workweave_dirs.insert(ww.clone(), ww_dir.clone());
             for project in &input.projects {
                 for repo_path in project.manifest.iter_repo_paths() {
@@ -13646,7 +13923,7 @@ fn collect_doctor_violations(
     }
     drop(scan_seen);
 
-    let this_workweave = workweaves_in_scope(ctx, None)
+    let this_workweave = workweaves_in_scope(views, ctx, None)
         .into_iter()
         .find(|_| matches!(ctx.checkout, Checkout::Workweave { .. }))
         .map(|(workweave, _, _)| workweave);
@@ -13657,6 +13934,7 @@ fn collect_doctor_violations(
     }
 
     for (i, (ww_label, repo_abs, repo_path)) in index_scan.iter().enumerate() {
+        let vcs = &*backends.at(repo_abs);
         if progress == ScanProgress::Heartbeat && total_scans >= 50 && (i + 1) % progress_every == 0
         {
             eprintln!("doctor: scanned {}/{total_scans}", i + 1);
@@ -13679,12 +13957,12 @@ fn collect_doctor_violations(
         }
 
         if crate::git::repo_is_dirty(repo_abs) == Some(false)
-            || stopped_in_recorded_operation(vcs, repo_abs)
+            || stopped_in_recorded_operation(vcs, views, repo_abs)
         {
             continue;
         }
         let project_repo = project_repos.contains(repo_abs);
-        let (index_kinds, working_tree_kinds) = match read_drift(vcs, repo_abs) {
+        let (index_kinds, working_tree_kinds) = match read_drift(vcs, views, repo_abs) {
             Ok(reading) if reading.left.is_none() && project_repo => continue,
             Err(_) if project_repo => continue,
             Ok(reading) => drift_findings(&reading),
@@ -13752,7 +14030,8 @@ fn collect_doctor_violations(
     }
 
     violations.extend(scan_state_hygiene(
-        vcs,
+        backends,
+        views,
         &hygiene_targets,
         &hygiene_op_state_targets,
         ctx.primary_path(),
@@ -13764,7 +14043,8 @@ fn collect_doctor_violations(
     let mut linked_seen = std::collections::HashSet::new();
     for store in &linked_stores {
         violations.extend(interrupted_checkout_writes(
-            vcs,
+            &*backends.at(store),
+            views,
             ctx.primary_path(),
             store,
             &mut linked_seen,
@@ -13772,7 +14052,8 @@ fn collect_doctor_violations(
     }
     violations.extend(hygiene_targets.iter().filter_map(|target| {
         checkout_hold_finding(
-            vcs,
+            &*backends.at(&target.abs),
+            views,
             ctx.primary_path(),
             target.workweave.clone(),
             target.repo.clone(),
@@ -13782,7 +14063,8 @@ fn collect_doctor_violations(
 
     if matches!(ctx.checkout, Checkout::Primary { .. }) {
         violations.extend(scan_unmigrated_workweaves(
-            vcs,
+            project_vcs.as_ref(),
+            views,
             ctx.primary_path(),
             project_scope,
         ));
@@ -13793,7 +14075,7 @@ fn collect_doctor_violations(
         if !project_repo.is_dir() {
             continue;
         }
-        match crate::lock_driver::driver_state(vcs, &project_repo) {
+        match crate::lock_driver::driver_state(project_vcs.as_ref(), views, &project_repo) {
             Ok(None) => {}
             Ok(Some(setup)) => {
                 violations.extend(MissingLockMergeDriverKind::of(setup).into_iter().map(
@@ -13908,9 +14190,10 @@ pub fn run_check_json(
     scope: Scope,
     kind_filter: Option<&KindFilter>,
 ) -> anyhow::Result<Verdict> {
-    let world = load_doctor_world(ctx, scope)?;
-    let findings = collect_doctor_violations(ctx, &world, ScanProgress::Silent)
-        .with_issues(collect_doctor_issues(&world, Repair::Report, None))
+    let views = &crate::views::Views::new();
+    let world = load_doctor_world(views, ctx, scope)?;
+    let findings = collect_doctor_violations(views, ctx, &world, ScanProgress::Silent)
+        .with_issues(collect_doctor_issues(views, &world, Repair::Report, None))
         .admitting(kind_filter);
     let verdict = doctor_verdict(
         kind_filter,

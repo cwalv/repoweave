@@ -9,7 +9,6 @@
 use crate::manifest::{RepoPath, RepoUrl, VcsType};
 use crate::path_spelling::{file_url_suggestion, is_absolute_spelling, mint_file_url};
 use crate::refusal::RefusalKind;
-use crate::vcs::ReadStore;
 use crate::vcs::{RemoteHandle, Vcs, VcsError};
 use std::path::{Path, PathBuf};
 
@@ -538,10 +537,11 @@ fn names_a_local_path(text: &str) -> bool {
 /// Every remote `repo` records, each with the url it records.
 pub fn recorded_remotes(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     repo: &Path,
 ) -> Result<Vec<(RemoteHandle, RecordedRemote)>, VcsError> {
-    Ok(vcs
-        .store_view(repo)
+    Ok(views
+        .store(vcs, repo)
         .map(|view| view.recorded_urls())?
         .into_iter()
         .map(|r| (r.remote, RecordedRemote::read(r.url)))
