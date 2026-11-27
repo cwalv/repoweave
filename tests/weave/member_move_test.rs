@@ -337,8 +337,8 @@ fn a_move_killed_after_a_commit_is_ended_by_abort_with_both_projects_back() {
         let w = weave();
         let heads = |w: &Weave| {
             (
-                common::git_in(&project_dir(&w.ws, "app"), &["rev-parse", "HEAD"]),
-                common::git_in(&project_dir(&w.ws, "tools"), &["rev-parse", "HEAD"]),
+                common::git_in(project_dir(&w.ws, "app"), &["rev-parse", "HEAD"]),
+                common::git_in(project_dir(&w.ws, "tools"), &["rev-parse", "HEAD"]),
             )
         };
         let before = heads(&w);
