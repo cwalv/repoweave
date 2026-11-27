@@ -1329,8 +1329,8 @@ mod unix {
     use super::*;
     use std::io::Write;
 
-    /// `rwv each` as the foreground job of a terminal of its own, which the
-    /// test types into through `master`.
+    /// `cmd` as the foreground job of a terminal of its own, which the test
+    /// types into and reads through `master`.
     fn on_a_terminal(mut cmd: Command) -> (std::process::Child, std::fs::File) {
         use std::os::unix::process::CommandExt;
         let pty = nix::pty::openpty(None, None).expect("a pty");
@@ -1350,16 +1350,14 @@ mod unix {
         }
         let child = cmd.spawn().expect("rwv each starts on the terminal");
         drop(cmd);
-        let master = std::fs::File::from(pty.master);
-        let mut screen = master.try_clone().unwrap();
-        std::thread::spawn(move || std::io::copy(&mut screen, &mut std::io::sink()));
-        (child, master)
+        (child, std::fs::File::from(pty.master))
     }
 
     #[test]
     fn ctrl_c_typed_under_one_job_ends_what_the_command_left_running() {
         let w = Weave::new(&[(APP, "owned")]);
         let (mut child, mut master) = on_a_terminal(w.each_orphaning_tree(&["-j", "1"]));
+        let _screen = Screen::mirror(master.try_clone().unwrap());
         let leaf = common::job::leaf_pid(&w.ws.join(APP));
         master.write_all(b"\x03").unwrap();
         let status = child.wait().unwrap();
@@ -1442,67 +1440,83 @@ mod unix {
     }
 
     /// docs/reference/rwv-each.md, Output and the how-to's `-j 1` recipe: under
+    /// What a terminal's master side has shown, mirrored by a reader that
+    /// runs until every slave descriptor is closed and the last byte read.
+    struct Screen {
+        shown: std::sync::Arc<std::sync::Mutex<String>>,
+        reader: Option<std::thread::JoinHandle<()>>,
+    }
+
+    impl Screen {
+        fn mirror(mut master: std::fs::File) -> Screen {
+            let shown = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+            let into = std::sync::Arc::clone(&shown);
+            let reader = std::thread::spawn(move || {
+                let mut buf = [0u8; 4096];
+                while let Ok(n) = std::io::Read::read(&mut master, &mut buf) {
+                    if n == 0 {
+                        break;
+                    }
+                    into.lock()
+                        .unwrap()
+                        .push_str(&String::from_utf8_lossy(&buf[..n]));
+                }
+            });
+            Screen {
+                shown,
+                reader: Some(reader),
+            }
+        }
+
+        fn shows(&self, what: &str) -> bool {
+            self.shown.lock().unwrap().contains(what)
+        }
+
+        /// Waits until `what` is shown. A child that has ended is judged on
+        /// everything it wrote: its last output can still be in the
+        /// terminal's buffer, unread, when its exit is seen.
+        fn wait_for(&mut self, child: &mut std::process::Child, what: &str) {
+            while !self.shows(what) {
+                if let Some(status) = child.try_wait().unwrap() {
+                    if let Some(reader) = self.reader.take() {
+                        reader.join().unwrap();
+                    }
+                    assert!(
+                        self.shows(what),
+                        "ended ({status}) and never showed {what:?}; terminal showed {:?}",
+                        self.shown.lock().unwrap()
+                    );
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    }
+
+    #[test]
+    fn a_command_that_ends_before_its_output_is_read_is_judged_on_all_it_wrote() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "printf 'said\\n'"]);
+        let (mut child, master) = on_a_terminal(cmd);
+        child.wait().unwrap();
+        let mut screen = Screen::mirror(master);
+        screen.wait_for(&mut child, "said");
+    }
+
     /// `-j 1` on a terminal, "colors, prompts and pagers work" because the
     /// command's process group is handed the terminal. A command that changes
     /// the terminal's modes and reads it is stopped by the kernel, and never
     /// answers, when it is not the foreground group.
     #[test]
     fn one_job_on_a_terminal_lets_the_command_prompt_and_set_terminal_modes() {
-        use std::os::unix::process::CommandExt;
-        use std::sync::{Arc, Mutex};
-
         let w = Weave::new(&[(APP, "owned")]);
-        let pty = nix::pty::openpty(None, None).expect("a pseudo-terminal");
         let script = "stty -echo; printf 'ok? '; read a; echo \"answer=$a\"";
-        let mut cmd = w.each_cmd(&["-j", "1", "--shell", script]);
-        cmd.stdin(pty.slave.try_clone().unwrap())
-            .stdout(pty.slave.try_clone().unwrap())
-            .stderr(pty.slave.try_clone().unwrap());
-        // SAFETY: only async-signal-safe calls run between fork and exec.
-        unsafe {
-            cmd.pre_exec(|| {
-                nix::unistd::setsid()?;
-                if nix::libc::ioctl(0, nix::libc::TIOCSCTTY as _, 0) == -1 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
-        let mut child = cmd.spawn().unwrap();
-        drop(cmd);
-        drop(pty.slave);
-
-        let screen = Arc::new(Mutex::new(String::new()));
-        let mut master = std::fs::File::from(pty.master);
+        let (mut child, master) = on_a_terminal(w.each_cmd(&["-j", "1", "--shell", script]));
         let mut typing = master.try_clone().unwrap();
-        let mirror = Arc::clone(&screen);
-        std::thread::spawn(move || {
-            let mut buf = [0u8; 4096];
-            while let Ok(n) = std::io::Read::read(&mut master, &mut buf) {
-                if n == 0 {
-                    break;
-                }
-                mirror
-                    .lock()
-                    .unwrap()
-                    .push_str(&String::from_utf8_lossy(&buf[..n]));
-            }
-        });
-
-        let mut wait_for = |what: &str| {
-            while !screen.lock().unwrap().contains(what) {
-                if let Some(status) = child.try_wait().unwrap() {
-                    panic!(
-                        "ended ({status}) and never showed {what:?}; terminal showed {:?}",
-                        screen.lock().unwrap()
-                    );
-                }
-                std::thread::sleep(Duration::from_millis(20));
-            }
-        };
-        wait_for("ok? ");
+        let mut screen = Screen::mirror(master);
+        screen.wait_for(&mut child, "ok? ");
         typing.write_all(b"yes\n").unwrap();
-        wait_for("answer=yes");
+        screen.wait_for(&mut child, "answer=yes");
         assert!(child.wait().unwrap().success());
     }
 }
