@@ -1,0 +1,317 @@
+//! `rwv member move`: members change projects as one operation, each project
+//! repo committing its half, the whole put back by `rwv abort` and finished by
+//! `--continue`.
+
+use std::path::{Path, PathBuf};
+
+use crate::common::{self, cli};
+
+struct Weave {
+    _tmp: tempfile::TempDir,
+    ws: PathBuf,
+    member: String,
+}
+
+fn project_dir(ws: &Path, name: &str) -> PathBuf {
+    ws.join("projects").join(name)
+}
+
+fn head_subject(dir: &Path) -> String {
+    common::git_in(dir, &["log", "-1", "--format=%s"])
+}
+
+fn commits(dir: &Path) -> String {
+    common::git_in(dir, &["rev-list", "--count", "HEAD"])
+}
+
+/// Projects `app` (presented) and `tools`, and `app` listing one member of
+/// role `reference`.
+fn weave() -> Weave {
+    let tmp = common::tempdir().unwrap();
+    let ws = tmp.path().join("ws");
+    std::fs::create_dir_all(ws.join("projects")).unwrap();
+    cli::succeed(&["init", "tools", "--history", "linear"], &ws);
+    cli::succeed(&["init", "app", "--history", "linear"], &ws);
+    let bare = tmp.path().join("origin/acme/util.git");
+    std::fs::create_dir_all(bare.parent().unwrap()).unwrap();
+    common::init_bare_repo_with_commit(&bare);
+    cli::succeed(
+        &[
+            "member",
+            "add",
+            &common::file_url(&bare),
+            "--role",
+            "reference",
+        ],
+        &ws,
+    );
+    let manifest = std::fs::read_to_string(project_dir(&ws, "app").join("rwv.toml")).unwrap();
+    let member = manifest
+        .lines()
+        .find_map(|l| l.strip_prefix("[repositories.\"")?.strip_suffix("\"]"))
+        .expect("the member add listed one repo")
+        .to_owned();
+    Weave {
+        _tmp: tmp,
+        ws,
+        member,
+    }
+}
+
+fn leaves_nothing_of_the_op(w: &Weave) {
+    for project in ["app", "tools"] {
+        let out = common::rwv()
+            .args(["doctor", "--all", "--json", "--project", project])
+            .current_dir(&w.ws)
+            .output()
+            .unwrap();
+        let report = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            !report.contains("orphaned-record") && !report.contains("savepoint"),
+            "{project}: {report}"
+        );
+    }
+}
+
+fn manifest(ws: &Path, project: &str) -> String {
+    std::fs::read_to_string(project_dir(ws, project).join("rwv.toml")).unwrap()
+}
+
+fn lock(ws: &Path, project: &str) -> String {
+    std::fs::read_to_string(project_dir(ws, project).join("rwv.lock")).unwrap_or_default()
+}
+
+#[test]
+fn a_member_moves_with_its_role_and_pin_as_a_commit_in_each_project() {
+    let w = weave();
+    let (app_before, tools_before) = (
+        commits(&project_dir(&w.ws, "app")),
+        commits(&project_dir(&w.ws, "tools")),
+    );
+    let pin_in_app = lock(&w.ws, "app");
+    assert!(pin_in_app.contains(&w.member), "fixture: {pin_in_app}");
+
+    let out = cli::succeed(&["member", "move", &w.member, "--to", "tools"], &w.ws);
+
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("Moved"),
+        "{}",
+        cli::describe(&out)
+    );
+    assert!(!manifest(&w.ws, "app").contains(&w.member));
+    assert!(!lock(&w.ws, "app").contains(&w.member));
+    let moved = manifest(&w.ws, "tools");
+    assert!(
+        moved.contains(&w.member) && moved.contains("role = \"reference\""),
+        "{moved}"
+    );
+    assert!(lock(&w.ws, "tools").contains(&w.member));
+    for (project, before) in [("app", app_before), ("tools", tools_before)] {
+        let dir = project_dir(&w.ws, project);
+        assert_eq!(
+            commits(&dir).parse::<u32>().unwrap(),
+            before.parse::<u32>().unwrap() + 1,
+            "{project} commits once"
+        );
+        assert!(head_subject(&dir).starts_with("member move"), "{project}");
+        assert_eq!(common::git_in(&dir, &["status", "--porcelain"]), "");
+    }
+    assert!(
+        w.ws.join(&w.member).join(".git").exists(),
+        "the clone stays"
+    );
+}
+
+fn refuse_commits_in(dir: &Path, hooks: &Path) {
+    std::fs::create_dir_all(hooks).unwrap();
+    common::write_executable(&hooks.join("commit-msg"), "#!/bin/sh\nexit 1\n");
+    common::git_in(dir, &["config", "core.hooksPath", &hooks.to_string_lossy()]);
+}
+
+fn allow_commits_in(dir: &Path) {
+    common::git_in(dir, &["config", "--unset", "core.hooksPath"]);
+}
+
+#[test]
+fn a_refused_source_commit_parks_the_move_and_continue_finishes_it() {
+    let w = weave();
+    let app = project_dir(&w.ws, "app");
+    let tools = project_dir(&w.ws, "tools");
+    let app_before = common::git_in(&app, &["rev-parse", "HEAD"]);
+    refuse_commits_in(&app, &w.ws.parent().unwrap().join("hooks"));
+
+    let parked = cli::run(&["member", "move", &w.member, "--to", "tools"], &w.ws);
+    let said = cli::describe(&parked);
+
+    assert!(!parked.status.success(), "{said}");
+    assert!(said.contains("rwv member move --continue"), "{said}");
+    assert!(
+        manifest(&w.ws, "tools").contains(&w.member),
+        "the add stands"
+    );
+    assert_eq!(common::git_in(&app, &["rev-parse", "HEAD"]), app_before);
+    assert!(w.ws.join(".rwv-op").exists(), "the op is recorded");
+
+    allow_commits_in(&app);
+    let resumed = cli::succeed(&["member", "move", "--continue"], &w.ws);
+
+    assert!(
+        cli::describe(&resumed).contains("Moved"),
+        "{}",
+        cli::describe(&resumed)
+    );
+    assert!(!manifest(&w.ws, "app").contains(&w.member));
+    assert!(!w.ws.join(".rwv-op").exists());
+    assert_eq!(commits(&tools).parse::<u32>().unwrap(), 2);
+    leaves_nothing_of_the_op(&w);
+}
+
+#[test]
+fn abort_puts_both_projects_back_where_they_were() {
+    let w = weave();
+    let app = project_dir(&w.ws, "app");
+    let tools = project_dir(&w.ws, "tools");
+    let before = (
+        common::git_in(&app, &["rev-parse", "HEAD"]),
+        common::git_in(&tools, &["rev-parse", "HEAD"]),
+    );
+    refuse_commits_in(&app, &w.ws.parent().unwrap().join("hooks"));
+    let parked = cli::run(&["member", "move", &w.member, "--to", "tools"], &w.ws);
+    assert!(!parked.status.success(), "{}", cli::describe(&parked));
+    assert_ne!(common::git_in(&tools, &["rev-parse", "HEAD"]), before.1);
+
+    let aborted = cli::succeed(&["abort"], &w.ws);
+
+    assert_eq!(
+        (
+            common::git_in(&app, &["rev-parse", "HEAD"]),
+            common::git_in(&tools, &["rev-parse", "HEAD"]),
+        ),
+        before,
+        "{}",
+        cli::describe(&aborted)
+    );
+    assert!(manifest(&w.ws, "app").contains(&w.member));
+    assert!(!manifest(&w.ws, "tools").contains(&w.member));
+    assert!(!w.ws.join(".rwv-op").exists());
+    assert_eq!(common::git_in(&tools, &["status", "--porcelain"]), "");
+    assert_eq!(common::git_in(&app, &["status", "--porcelain"]), "");
+    leaves_nothing_of_the_op(&w);
+}
+
+fn refused(w: &Weave, args: &[&str]) -> String {
+    let out = cli::run(args, &w.ws);
+    assert_eq!(out.status.code(), Some(1), "{}", cli::describe(&out));
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+fn nothing_moved(w: &Weave) {
+    assert!(manifest(&w.ws, "app").contains(&w.member));
+    assert!(!manifest(&w.ws, "tools").contains(&w.member));
+    assert!(!w.ws.join(".rwv-op").exists());
+    assert_eq!(
+        common::git_in(&project_dir(&w.ws, "app"), &["status", "--porcelain"]),
+        ""
+    );
+}
+
+#[test]
+fn each_refusal_is_made_before_anything_is_written() {
+    let w = weave();
+
+    let missing = refused(
+        &w,
+        &["member", "move", "github/acme/absent", "--to", "tools"],
+    );
+    assert!(
+        missing.contains("is not listed by project `app`"),
+        "{missing}"
+    );
+    assert!(
+        missing.ends_with("rwv explain repo-not-in-manifest\n"),
+        "{missing}"
+    );
+
+    let same = refused(&w, &["member", "move", &w.member, "--to", "app"]);
+    assert!(same.contains("already in"), "{same}");
+
+    let unknown = refused(&w, &["member", "move", &w.member, "--to", "nowhere"]);
+    assert!(unknown.contains("nowhere"), "{unknown}");
+    nothing_moved(&w);
+}
+
+#[test]
+fn a_destination_that_already_lists_the_member_is_refused_naming_the_remove() {
+    let w = weave();
+    let bare = w._tmp.path().join("origin/acme/util.git");
+    cli::succeed(
+        &[
+            "member",
+            "add",
+            &common::file_url(&bare),
+            "--project",
+            "tools",
+        ],
+        &w.ws,
+    );
+
+    let said = refused(&w, &["member", "move", &w.member, "--to", "tools"]);
+
+    assert!(
+        said.contains("project `tools` already lists") && said.contains("`rwv member remove"),
+        "{said}"
+    );
+    assert!(
+        said.ends_with("rwv explain repo-already-in-project\n"),
+        "{said}"
+    );
+    assert!(manifest(&w.ws, "app").contains(&w.member));
+}
+
+#[test]
+fn a_member_moves_back_and_several_move_at_once() {
+    let w = weave();
+    let bare = w._tmp.path().join("origin/acme/second.git");
+    std::fs::create_dir_all(bare.parent().unwrap()).unwrap();
+    common::init_bare_repo_with_commit(&bare);
+    cli::succeed(&["member", "add", &common::file_url(&bare)], &w.ws);
+
+    let tools_before = commits(&project_dir(&w.ws, "tools"));
+    let app_manifest = manifest(&w.ws, "app");
+    let both: Vec<String> = app_manifest
+        .lines()
+        .filter_map(|l| l.strip_prefix("[repositories.\"")?.strip_suffix("\"]"))
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(both.len(), 2, "{app_manifest}");
+    let mut args = vec!["member", "move"];
+    args.extend(both.iter().map(String::as_str));
+    args.extend(["--to", "tools"]);
+    cli::succeed(&args, &w.ws);
+
+    assert_eq!(
+        commits(&project_dir(&w.ws, "tools"))
+            .parse::<u32>()
+            .unwrap(),
+        tools_before.parse::<u32>().unwrap() + 1,
+        "one commit for every member moved"
+    );
+    for repo in &both {
+        assert!(manifest(&w.ws, "tools").contains(repo.as_str()));
+        assert!(!manifest(&w.ws, "app").contains(repo.as_str()));
+    }
+    cli::succeed(
+        &[
+            "member",
+            "move",
+            &both[0],
+            "--to",
+            "app",
+            "--project",
+            "tools",
+        ],
+        &w.ws,
+    );
+    assert!(manifest(&w.ws, "app").contains(both[0].as_str()));
+    assert!(manifest(&w.ws, "tools").contains(both[1].as_str()));
+}

@@ -3842,7 +3842,8 @@ fn announce_completion(ctx: &OpContext<'_>) {
         op_state::OpVerb::Sync
         | op_state::OpVerb::Pull
         | op_state::OpVerb::UpdateRemote
-        | op_state::OpVerb::CherryPick => {}
+        | op_state::OpVerb::CherryPick
+        | op_state::OpVerb::MemberMove => {}
         op_state::OpVerb::Land => {
             eprintln!(
                 "rwv land: done: {} fast-forwarded to this workspace's tip",
@@ -3910,7 +3911,8 @@ fn next_after_relock(ctx: &OpContext<'_>) -> Option<op_state::OpPhase> {
         op_state::OpVerb::Sync
         | op_state::OpVerb::Pull
         | op_state::OpVerb::UpdateRemote
-        | op_state::OpVerb::CherryPick => None,
+        | op_state::OpVerb::CherryPick
+        | op_state::OpVerb::MemberMove => None,
         op_state::OpVerb::Land => Some(op_state::OpPhase::AdvanceTarget),
     }
 }
@@ -9495,15 +9497,32 @@ pub(crate) fn release_records_in(
     workspace: &Path,
     record: &op_state::OwnerRecord,
 ) {
-    for (repo, vcs_type) in &record.backends {
-        let dir = match repo {
-            RepoKey::Project => project_dir(workspace, &record.project),
-            RepoKey::Member(path) => workspace.join(path.as_path()),
-        };
+    let moved_to = record
+        .take_in
+        .as_ref()
+        .and_then(|take_in| take_in.moving.as_ref())
+        .map(|moving| {
+            (
+                project_dir(workspace, &moving.to),
+                crate::manifest::VcsType::Git,
+            )
+        });
+    let dirs = record
+        .backends
+        .iter()
+        .map(|(repo, vcs_type)| {
+            let dir = match repo {
+                RepoKey::Project => project_dir(workspace, &record.project),
+                RepoKey::Member(path) => workspace.join(path.as_path()),
+            };
+            (dir, *vcs_type)
+        })
+        .chain(moved_to);
+    for (dir, vcs_type) in dirs {
         if !dir.exists() {
             continue;
         }
-        let vcs = crate::vcs::vcs_for(*vcs_type);
+        let vcs = crate::vcs::vcs_for(vcs_type);
         let Ok(store) = views
             .store_handle(&*vcs, &dir)
             .and_then(|store| store.view())
@@ -10522,6 +10541,34 @@ fn abort_op(
             }
         }
 
+        if let Some(moving) = record.take_in.as_ref().and_then(|t| t.moving.as_ref()) {
+            let side = AbortSide::of(workspace, &header);
+            let to_dir = project_dir(&workspace_dir, &moving.to);
+            match project_to_abort(
+                views,
+                &to_dir,
+                moving.to.clone(),
+                &side.savepoint_key(&op_id),
+            ) {
+                Ok(to_project) => plan_abort_workspace(
+                    views,
+                    &workspace_dir,
+                    &to_dir,
+                    &to_project,
+                    side,
+                    "",
+                    &op_id,
+                    &moved_in_target,
+                    record,
+                    &mut plan,
+                ),
+                Err(e) => plan.unread(
+                    false,
+                    format!("the project at {}", to_dir.display()),
+                    format!("{e:#}"),
+                ),
+            }
+        }
         plan_in_place(views, record, &op_project_name, &stores, &mut plan);
         let target_dir = if header.target.as_ref() == Some(workspace) {
             Some(workspace_dir.as_path())

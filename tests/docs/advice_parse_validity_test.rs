@@ -296,6 +296,7 @@ fn all_op_verbs() -> Vec<OpVerb> {
         OpVerb::Pull,
         OpVerb::UpdateRemote,
         OpVerb::CherryPick,
+        OpVerb::MemberMove,
     ];
     for verb in &all {
         match verb {
@@ -303,7 +304,8 @@ fn all_op_verbs() -> Vec<OpVerb> {
             | OpVerb::Land
             | OpVerb::Pull
             | OpVerb::UpdateRemote
-            | OpVerb::CherryPick => {}
+            | OpVerb::CherryPick
+            | OpVerb::MemberMove => {}
         }
     }
     all

@@ -282,6 +282,7 @@ impl FromStr for SavepointKey {
 pub fn resume_command(verb: OpVerb) -> String {
     let words = match verb {
         OpVerb::UpdateRemote => "update --remote".to_owned(),
+        OpVerb::MemberMove => "member move".to_owned(),
         other => other.to_string(),
     };
     format!("rwv {words} --continue")
@@ -317,6 +318,9 @@ pub enum OpVerb {
     /// `rwv cherry-pick`: copy each member's range of a project commit, then
     /// the project commit with the relock.
     CherryPick,
+    /// `rwv member move`: members change projects, the add in the destination
+    /// and the remove in the source committed as one operation.
+    MemberMove,
 }
 
 impl std::fmt::Display for OpVerb {
@@ -434,6 +438,9 @@ pub struct TakeInRecord {
     /// What a `cherry-pick` ports, and how far it got.
     #[serde(default)]
     pub pick: Option<PickRecord>,
+    /// What a `member move` carries between projects.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moving: Option<MoveRecord>,
     /// The repos the op integrates by a merge commit rather than a rebase.
     #[serde(default)]
     pub merged: Vec<RepoKey>,
@@ -1038,6 +1045,14 @@ pub struct LeftBehind {
     pub checkout: Option<PathBuf>,
 }
 
+/// The members a `member move` carries from the op's project to `to`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MoveRecord {
+    pub to: ProjectName,
+    pub repos: Vec<crate::manifest::RepoPath>,
+}
+
 /// The port a `cherry-pick` planned, and each member's copies so far.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1567,7 +1582,11 @@ impl OwnerHeader {
     /// as long as its record exists.
     pub fn savepoint_keys(&self) -> Vec<SavepointKey> {
         match self.verb {
-            OpVerb::Sync | OpVerb::Pull | OpVerb::UpdateRemote | OpVerb::CherryPick => {
+            OpVerb::Sync
+            | OpVerb::Pull
+            | OpVerb::UpdateRemote
+            | OpVerb::CherryPick
+            | OpVerb::MemberMove => {
                 vec![SavepointKey::Op(self.id.clone())]
             }
             OpVerb::Land => vec![
@@ -2548,7 +2567,11 @@ pub struct TouchedWorkspaces {
 impl TouchedWorkspaces {
     pub fn of(verb: OpVerb, owner_workspace_dir: &Path, dest_workspace_dir: Option<&Path>) -> Self {
         let leases = match verb {
-            OpVerb::Sync | OpVerb::Pull | OpVerb::UpdateRemote | OpVerb::CherryPick => Vec::new(),
+            OpVerb::Sync
+            | OpVerb::Pull
+            | OpVerb::UpdateRemote
+            | OpVerb::CherryPick
+            | OpVerb::MemberMove => Vec::new(),
             OpVerb::Land => dest_workspace_dir
                 .map(Path::to_path_buf)
                 .into_iter()

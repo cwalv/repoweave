@@ -16,17 +16,13 @@ Committed .gitattributes, rwv.toml, tools.code-workspace
 Next steps:
   rwv member add <url>
   rwv workweave create <name>
-# the move is a remove from one project and an add to the other
-$ rwv member remove github/acme/util --project app
+# the move is one verb
+$ rwv member move github/acme/util --to tools --project app
+Committed rwv.toml, rwv.lock
 [skipped] core: the weave-root links were not refreshed (`app` is not the project this weave root presents); `rwv activate app` refreshes them
 [skipped] core: the install hooks did not run (`app` is not the project this weave root presents); `rwv activate app` runs them
 Committed rwv.toml, rwv.lock, app.code-workspace
-Removed 'github/acme/util' from manifest
-The clone at '<sandbox>/ws/github/acme/util' stays on disk, where `rwv doctor --all` reports it as orphaned-clone; `rwv member remove github/acme/util --delete` removes it
-$ rwv member add --adopt github/acme/util --role fork --project tools
-Added 'github/acme/util' to manifest (url: file://<sandbox>/github_acme_util.git)
-Pinned 'github/acme/util' at <sha>
-Committed rwv.toml, rwv.lock
+Moved 'github/acme/util' from project `app` to project `tools`
 $ rwv status --project app
 github/acme/lib  main    <sha>  lock: <sha>  [ok]
 
@@ -55,12 +51,5 @@ doctor: scanning 4 checkout(s) for drift...
 
 ## Target
 
-A single verb moves a set of members between projects in one transaction,
-keeping their roles and staging a paired commit in both project repos.
-
-## Gaps
-
-- `move-members-between-projects-in-one-transaction`: a member moves as a
-  remove in one project and an add in the other, two commits that are not
-  paired or savepointed together, with the shared clone left as an orphan
-  between them and the weave root's links to refresh by hand.
+Shipped: [Move members between projects](../how-to/move-members-between-projects.md).
+The transcript above is the regression record.

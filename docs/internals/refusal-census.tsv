@@ -212,6 +212,10 @@ src/member_branch.rs	pin none	tests/doctor/benign_staleness_test.rs	2
 src/member_branch.rs	pin not on declared branch	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/member_branch.rs	push-branch diverged	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/member_branch.rs	repo-not-in-manifest	tests/weave/branch_set_history_test.rs	1
+src/member_move.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	2
+src/member_move.rs	op-parked	tests/kill_matrix/kill_matrix_test.rs	1
+src/member_move.rs	repo-already-in-project	-	1
+src/member_move.rs	repo-not-in-manifest	tests/weave/branch_set_history_test.rs	1
 src/member_pin.rs	(untokened:owed)	-	1
 src/member_pin.rs	alignment detached with unpushed commits	tests/doctor/benign_staleness_test.rs	1
 src/member_pin.rs	name no-such-branch	tests/scenario/scenario_harness_test/scenarios.rs	1

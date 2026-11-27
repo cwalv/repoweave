@@ -635,6 +635,11 @@ fn continued(command: Option<&Commands>) -> Option<(crate::op_state::OpVerb, Opt
             consent,
             ..
         } => Some((OpVerb::CherryPick, None, consent.abandon_interrupted)),
+        Commands::Member {
+            action: MemberAction::Move {
+                do_continue: true, ..
+            },
+        } => Some((OpVerb::MemberMove, None, false)),
         Commands::Update {
             do_continue: true,
             consent,
@@ -719,6 +724,11 @@ fn continues(
 /// `--continue` is not counted: it concludes the operation that stopped.
 fn commits_project(command: Option<&Commands>) -> bool {
     match command {
+        Some(Commands::Member {
+            action: MemberAction::Move {
+                do_continue: true, ..
+            },
+        }) => false,
         Some(Commands::Member { .. }) | Some(Commands::Integration { .. }) => true,
         Some(Commands::Lock { commit, mint, .. }) => *commit || *mint,
         Some(Commands::Sync { do_continue, .. })
@@ -1418,6 +1428,28 @@ pub fn run() -> anyhow::Result<()> {
                         ..Default::default()
                     },
                 )?;
+            }
+            MemberAction::Move {
+                repos,
+                to,
+                do_continue,
+                project,
+                no_materialize,
+            } => {
+                let project_override =
+                    project.map(crate::manifest::ProjectName::new).transpose()?;
+                let ctx = resolve_project_scoped(origin_dir, project_override, binding)?;
+                let run = match to {
+                    Some(to) if !do_continue => {
+                        crate::member_move::Run::Fresh(crate::member_move::MoveArgs {
+                            repos,
+                            to,
+                            no_materialize,
+                        })
+                    }
+                    _ => crate::member_move::Run::Continue,
+                };
+                crate::member_move::run_move(&ctx, run)?;
             }
             MemberAction::SetRole {
                 repo,

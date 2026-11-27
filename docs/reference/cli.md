@@ -837,6 +837,19 @@ Remove the repository from `rwv.toml`, regenerate integration-managed workspace 
 | `--no-materialize` | Skip the install hooks; regeneration still runs, and `rwv materialize` runs the hooks later |
 | `--project <name>` | Operate on this project instead of the active project (does not change `.rwv-active`) |
 
+### `rwv member move <repo> [...] --to <project>`
+
+Move members to another project in one operation. Each entry is copied as it stands, with its role and every other field, from the project the verb runs in to `<project>`, with its pin from `rwv.lock`; then the entries are removed from the source. Each project repo takes one commit, the destination's first, so a stop between the two leaves the members listed by both projects, never by neither. The clone stays where it is: both projects key it by the same path, so nothing is cloned, placed or deleted, and the weave-root links and install hooks refresh the way `rwv member add` and `rwv member remove` refresh them for a project the root does or does not present.
+
+It runs as an operation: a refused commit or a kill stops it with the repos named, `rwv member move --continue` finishes it from the workspace it runs in, and `rwv abort` puts both project branches back where they were, keeping what it discards as backups. Refused before anything is written: a repo the source does not list (`repo-not-in-manifest`), a repo the destination already lists (`repo-already-in-project`, naming `rwv member remove <repo>` for dropping it from the source alone), `--to` the source project itself, and a project that does not exist.
+
+| Flag | Effect |
+|---|---|
+| `--to <project>` | The project to move the members to. Required unless `--continue` |
+| `--project <name>` | Move them out of this project instead of the active project (does not change `.rwv-active`) |
+| `--no-materialize` | Skip the install hooks; regeneration still runs, and `rwv materialize` runs them later |
+| `--continue` | Finish the move a stop left; takes no other argument |
+
 ### `rwv member pin <path> <rev> [--commit]`
 
 Pin a member at `<rev>`, a commit id or a name that resolves to one in the member's clone (a branch only the member's remote has, as last fetched, resolves to that remote's tip), in either direction, and align the member to the pin. This is the verb that gives a member its first pin when `member add` could not, and the one that moves a pin backward; it reports `re-pinned` when it does.

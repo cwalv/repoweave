@@ -348,22 +348,17 @@ fn splitting_a_project() {
 
     t.note("a second project to take the fork");
     t.rwv(&primary, &["init", "tools", "--history", "linear"]);
-    t.note("the move is a remove from one project and an add to the other");
-    t.rwv(
-        &primary,
-        &["member", "remove", "github/acme/util", "--project", "app"],
-    );
+    t.note("the move is one verb");
     t.rwv(
         &primary,
         &[
             "member",
-            "add",
-            "--adopt",
+            "move",
             "github/acme/util",
-            "--role",
-            "fork",
-            "--project",
+            "--to",
             "tools",
+            "--project",
+            "app",
         ],
     );
     t.rwv(&primary, &["status", "--project", "app"]);

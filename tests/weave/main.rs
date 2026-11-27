@@ -28,6 +28,7 @@ mod manifest_test;
 mod manifest_verbs_test;
 mod member_and_workweave_surface_test;
 mod member_incompatibility_test;
+mod member_move_test;
 mod member_place_test;
 mod member_recurse_submodules_test;
 mod member_set_branch_test;

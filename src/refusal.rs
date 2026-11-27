@@ -192,6 +192,8 @@ pub enum RefusalKind {
     MalformedProvider,
     /// `rwv member remove` names a path the manifest does not carry.
     RepoNotInManifest,
+    /// `rwv member move` names a repo the destination project already lists.
+    RepoAlreadyInProject,
     /// The clone `--delete` would destroy is referenced by other projects.
     SharedCloneReferenced,
     /// The local clone has no remote, or several, or one that records a

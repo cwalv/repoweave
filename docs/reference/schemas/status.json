@@ -840,6 +840,13 @@
           "enum": [
             "cherry-pick"
           ]
+        },
+        {
+          "description": "`rwv member move`: members change projects, the add in the destination and the remove in the source committed as one operation.",
+          "type": "string",
+          "enum": [
+            "member-move"
+          ]
         }
       ]
     },
