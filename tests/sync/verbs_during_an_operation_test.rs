@@ -47,6 +47,7 @@ fn sample(spelling: &str) -> Option<Vec<&'static str>> {
         }
         "member set-role" => vec!["member", "set-role", DOCS, "reference"],
         "integration set-enabled" => vec!["integration", "set-enabled", "gita", "true"],
+        "integration swap" => vec!["integration", "swap", "npm-workspaces", "pnpm-workspaces"],
         "integration set" => vec!["integration", "set", "static-files", "files", "[]"],
         "member set-url" => vec!["member", "set-url", DOCS, "file:///nowhere/docs.git"],
         "member place" => vec!["member", "place", DOCS],
