@@ -457,6 +457,7 @@ fn explore_one(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String
                 reread_after_wait: !a.has("--no-reread"),
                 ops: a.num("--ops", 2)? as u8,
                 failed_unapplied: a.has("--mut-failed-unapplied"),
+                record_unforgotten: a.has("--mut-record-unforgotten"),
             };
             println!("threaded {cfg:?}");
             explore(&threaded::ThreadedModel { cfg }, &limits)
@@ -697,6 +698,7 @@ const RELEASE: &[&str] = &[
     "threaded --ops 2 --no-compare --expect WRONG-WRITE",
     "threaded --ops 0 --no-apply --expect VIEW-DRIFT",
     "threaded --ops 0 --mut-failed-unapplied --expect VIEW-DRIFT",
+    "threaded --ops 0 --mut-record-unforgotten --expect VIEW-DRIFT",
     "threaded --ops 1 --no-reread --expect SPURIOUS-REFUSAL",
     "carry --edits 1 --concurrent --mut-c5-unchecked --expect LOSS",
     "carry --edits 2 --concurrent --init0 0 --init1 0 --mut-k2-before-c6 --expect LOSS",

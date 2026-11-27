@@ -233,8 +233,12 @@ the stop state after its last commit), so a kill falls between or
   edits, detaches and moves the other branch during the wait and between
   steps. The first advance's VCS step may fail after it moved the branch
   and before it wrote the checkout's files, reporting what it wrote: the
-  verb applies that to its views and goes on. `--no-compare`, `--no-apply`,
-  `--no-reread` and `--mut-failed-unapplied` are its mutants.
+  verb applies that to its views and goes on. The store view also holds the
+  integration record as the verb read it; the verb's write of a record
+  naming the moved branch's tip takes the held one away, so the next read
+  is of what the store holds. `--no-compare`, `--no-apply`, `--no-reread`,
+  `--mut-failed-unapplied` and `--mut-record-unforgotten` (a record write
+  that leaves the held record in place, `VIEW-DRIFT`) are its mutants.
 - `explore.rs`: the explorer. States are kept as 64-bit fingerprints: two
   states that hash alike merge, so a run can miss a state but never reports
   one that does not exist (at 10^8 states the chance of any merge is about

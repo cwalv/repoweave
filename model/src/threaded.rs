@@ -8,7 +8,10 @@
 //! away until the commit of that file hands one back.
 //!
 //! The verb's program: advance A's branch `main`, move the branch `b` no
-//! checkout holds, write the lock file in A, commit it, advance A again.
+//! checkout holds, write the integration record naming `b`'s new tip, write
+//! the lock file in A, commit it, advance A again. The store view holds the
+//! record as the verb last read it; a write whose effect is a record takes
+//! the held one away, to be read again when next asked for.
 //! Before it reads, it waits (a claim, a lease); the operator may act during
 //! the wait and between any two of the verb's steps. Without the read after
 //! the wait the verb plans from what it saw before it.
@@ -50,6 +53,7 @@ enum Pc {
     Read,
     Advance,
     MoveB,
+    WriteRecord,
     WriteLock,
     CommitLock,
     AdvanceAgain,
@@ -80,6 +84,11 @@ pub struct S {
     early: Option<(StoreSeen, CheckoutSeen)>,
     store: Option<StoreSeen>,
     checkout: Option<CheckoutSeen>,
+    /// The tip the store's integration record names.
+    rec: u8,
+    /// The record as the store view holds it; `None` until read, or once a
+    /// record write took it away.
+    rec_view: Option<u8>,
     foreign_since_wait: bool,
     ops_left: u8,
     last: Last,
@@ -93,6 +102,8 @@ pub struct Cfg {
     pub ops: u8,
     /// A failed step's effect is not applied to the verb's views.
     pub failed_unapplied: bool,
+    /// A record write's effect leaves the store view's held record in place.
+    pub record_unforgotten: bool,
 }
 
 fn ancestor(s: &S, a: u8, mut b: u8) -> bool {
@@ -184,6 +195,7 @@ fn verb_step(s: &S, cfg: &Cfg) -> Option<(S, String)> {
             };
             t.store = Some(store);
             t.checkout = Some(checkout);
+            t.rec_view = Some(s.rec);
             t.pc = if checkout.head == Head::Main && checkout.files == store.main {
                 Pc::Advance
             } else {
@@ -232,8 +244,16 @@ fn verb_step(s: &S, cfg: &Cfg) -> Option<(S, String)> {
                 if cfg.apply {
                     t.store = Some(StoreSeen { b: to, ..store });
                 }
-                t.pc = Pc::WriteLock;
+                t.pc = Pc::WriteRecord;
             }
+        }
+        Pc::WriteRecord => {
+            let store = s.store.expect("read");
+            t.rec = store.b;
+            if !cfg.record_unforgotten {
+                t.rec_view = None;
+            }
+            t.pc = Pc::WriteLock;
         }
         Pc::WriteLock => {
             t.lock = Lock::Verbs;
@@ -374,6 +394,8 @@ impl Model for ThreadedModel {
                 early: None,
                 store: None,
                 checkout: None,
+                rec: 0,
+                rec_view: None,
                 foreign_since_wait: false,
                 ops_left: self.cfg.ops,
                 last: Last::Fine,
@@ -399,7 +421,8 @@ impl Model for ThreadedModel {
                 && !matches!(t.pc, Pc::Before | Pc::Waiting | Pc::Read | Pc::Refused)
             {
                 let drifted = t.store.is_some_and(|v| v != store_now(t))
-                    || t.checkout.is_some_and(|v| v != checkout_now(t));
+                    || t.checkout.is_some_and(|v| v != checkout_now(t))
+                    || t.rec_view.is_some_and(|v| v != t.rec);
                 if drifted {
                     t.last = Last::ViewDrift;
                 }
@@ -452,7 +475,7 @@ impl Model for ThreadedModel {
 
     fn show(&self, s: &S) -> String {
         format!(
-            "main={} b={} head={:?} files={} dirty={} lock={:?} pc={:?} store={:?} checkout={:?} foreign={}",
+            "main={} b={} head={:?} files={} dirty={} lock={:?} pc={:?} store={:?} checkout={:?} rec={} rec_view={:?} foreign={}",
             s.main,
             s.b,
             s.head,
@@ -462,6 +485,8 @@ impl Model for ThreadedModel {
             s.pc,
             s.store,
             s.checkout,
+            s.rec,
+            s.rec_view,
             s.foreign_since_wait
         )
     }
