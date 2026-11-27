@@ -2779,11 +2779,7 @@ fn a_reason_that_points_at_another_row_names_a_real_one() {
             row.point
         );
         if let Some(rest) = reason.strip_prefix("as ") {
-            let target = rest
-                .split(|c: char| matches!(c, ';' | '.' | ',' | ':'))
-                .next()
-                .unwrap()
-                .trim();
+            let target = rest.split([';', '.', ',', ':']).next().unwrap().trim();
             assert!(
                 points.contains(target) && target != row.point,
                 "{} says `as {target}`, which is not another row's point",
