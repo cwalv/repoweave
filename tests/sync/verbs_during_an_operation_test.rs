@@ -55,6 +55,7 @@ fn sample(spelling: &str) -> Option<Vec<&'static str>> {
         "member place" => vec!["member", "place", DOCS],
         "pull" => vec!["pull"],
         "push" => vec!["push"],
+        "retire" => vec!["retire", PROJECT, "--no-successor"],
         "switch" => vec!["switch", "main"],
         "sync" => vec!["sync"],
         "update" => vec!["update"],
