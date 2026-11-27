@@ -105,6 +105,9 @@ pub struct Mutants {
     /// Releasing the hold closes its file without unlocking the open
     /// description, so a forked child's copy keeps the lock.
     pub close_without_unlock: bool,
+    /// A verb judging a checkout reads it without the busy test, so a
+    /// checkout another live process holds reads idle.
+    pub busy_read_idle: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -162,6 +165,12 @@ fn group_busy(s: &S, cfg: &Cfg) -> bool {
 
 /// What a probe reads now.
 fn read(s: &S, cfg: &Cfg) -> Reading {
+    if cfg.mutants.busy_read_idle {
+        return match s.marker {
+            true => Reading::Interrupted,
+            false => Reading::Clean,
+        };
+    }
     if cfg.locks() {
         if s.exclusive != 0 || s.probing.is_some() {
             return Reading::BusyRwv;
@@ -192,6 +201,7 @@ fn misread(s: &S, cfg: &Cfg, r: Reading) -> Option<&'static str> {
         Reading::Interrupted if may_still_write => {
             Some("interrupted while a process may still write there")
         }
+        Reading::Clean if may_still_write => Some("idle while a process may still write there"),
         Reading::BusyRwv | Reading::BusyLeftRunning
             if !any_process && !(cfg.unavailable && cfg.other_host) =>
         {

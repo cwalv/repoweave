@@ -101,6 +101,9 @@ pub struct Mutants {
     /// The record drop leaves the records of the operation's own writes in
     /// the checkouts it wrote.
     pub release_skips_writes: bool,
+    /// The operation's writes in the slot of a workspace it holds only by
+    /// lease, the last, go unkeyed.
+    pub lease_unkeyed: bool,
 }
 
 /// How a create fills its files: by writing every one, or by placing what
@@ -409,7 +412,8 @@ fn call_step(cfg: &Cfg, s: &mut S, i: u8, act: Act, pc: CallPc) -> String {
     if pc != CallPc::Hold && s.slots[ri].child.is_some() {
         s.race = true;
     }
-    let key = if s.record.is_some() {
+    let leased = cfg.mutants.lease_unkeyed && ri + 1 == SLOTS;
+    let key = if s.record.is_some() && !leased {
         Key::Own
     } else {
         Key::Unkeyed

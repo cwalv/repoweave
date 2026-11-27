@@ -5,7 +5,10 @@
 //!
 //! The continue goes on from what the record journaled for each repo, not
 //! from divergence read again: a branch reset before the kill no longer
-//! diverges, and is still the operation's to pin.
+//! diverges, and is still the operation's to pin. The first repo is the
+//! project, whose pin is the relock commit the operation journals and makes
+//! on its branch: a continue meeting that commit at the branch's tip does not
+//! reset over it.
 
 use crate::explore::{Budget, Model, Violation};
 
@@ -14,6 +17,9 @@ pub struct Mutants {
     /// The continue reads each repo's divergence again instead of the
     /// record's plan for it.
     pub recompute: bool,
+    /// The continue's reset of the project ignores the relock commit the
+    /// operation journaled, and resets over it as over a foreign commit.
+    pub reset_over_relock: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -27,6 +33,8 @@ pub struct Cfg {
 enum At {
     Local,
     Remote,
+    /// The operation's own relock commit, on the remote's tip.
+    Relocked,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
@@ -36,6 +44,8 @@ struct Repo {
     /// The record's plan for the repo: reset it to the remote.
     planned: Option<bool>,
     pinned: bool,
+    /// The relock commit the operation journaled for this repo.
+    relock_journaled: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
@@ -62,6 +72,8 @@ pub struct S {
     proc: Option<(Verb, Pc)>,
     kills: u8,
     untruthful: Option<&'static str>,
+    /// A backup the operation kept, as foreign, of a commit it wrote.
+    own_kept: bool,
 }
 
 fn goto(s: &mut S, pc: Pc) {
@@ -122,12 +134,24 @@ fn step(cfg: &Cfg, s: &mut S) -> String {
             format!("repo {ri}: plan journaled: reset {reset}")
         }
         Pc::Reset(i) => {
-            s.repos[i as usize].branch = At::Remote;
+            let r = &mut s.repos[i as usize];
+            if r.branch == At::Relocked && r.relock_journaled && !cfg.mutants.reset_over_relock {
+                goto(s, after(s, i, verb));
+                return format!("repo {i}: at the relock commit the operation journaled: no reset");
+            }
+            if r.branch == At::Relocked {
+                s.own_kept = true;
+            }
+            r.branch = At::Remote;
             goto(s, Pc::Pin(i));
             format!("repo {i}: branch reset to the remote's tip as a ref")
         }
         Pc::Pin(i) => {
             let r = &mut s.repos[i as usize];
+            if i == 0 {
+                r.relock_journaled = true;
+                r.branch = At::Relocked;
+            }
             r.lock = r.branch;
             r.pinned = true;
             goto(s, after(s, i, verb));
@@ -137,6 +161,7 @@ fn step(cfg: &Cfg, s: &mut S) -> String {
             let r = &mut s.repos[i as usize];
             r.branch = At::Local;
             r.lock = At::Local;
+            r.relock_journaled = false;
             goto(s, after(s, i, verb));
             format!("repo {i}: branch and pin back at the savepoint")
         }
@@ -149,6 +174,7 @@ fn step(cfg: &Cfg, s: &mut S) -> String {
             for r in s.repos.iter_mut() {
                 r.planned = None;
                 r.pinned = false;
+                r.relock_journaled = false;
             }
             s.record = false;
             s.proc = None;
@@ -174,6 +200,7 @@ impl Model for UpdateModel {
             lock: At::Local,
             planned: None,
             pinned: false,
+            relock_journaled: false,
         };
         vec![(
             S {
@@ -182,6 +209,7 @@ impl Model for UpdateModel {
                 proc: Some((Verb::Run, Pc::Start)),
                 kills: 0,
                 untruthful: None,
+                own_kept: false,
             },
             "every branch behind its remote".into(),
         )]
@@ -215,14 +243,24 @@ impl Model for UpdateModel {
     }
 
     fn check(&self, t: &S, _: &str) -> Vec<Violation> {
-        t.untruthful
+        let mut v: Vec<Violation> = t
+            .untruthful
             .map(|w| Violation {
                 kind: "RECORD-UNTRUTHFUL",
                 key: w.into(),
                 recovery: None,
             })
             .into_iter()
-            .collect()
+            .collect();
+        if t.own_kept {
+            v.push(Violation {
+                kind: "WRONG-WRITE",
+                key: "a reset kept the operation's own relock commit as foreign and reset over it"
+                    .into(),
+                recovery: None,
+            });
+        }
+        v
     }
 
     fn terminal(&self, kind: &str) -> bool {
@@ -230,7 +268,7 @@ impl Model for UpdateModel {
     }
 
     fn recovery(&self, t: &S) -> Option<Result<usize, Violation>> {
-        if t.proc.is_some() || t.untruthful.is_some() {
+        if t.proc.is_some() || t.untruthful.is_some() || t.own_kept {
             return None;
         }
         for verb in [Verb::Continue, Verb::Abort] {

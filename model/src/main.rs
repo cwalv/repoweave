@@ -52,7 +52,7 @@ const USAGE: &str = "usage:
                   [--mut-remap-unless-written]
                   [COMMON]
                   OPERATION: replay | merge | copy
-  rwv-model update [--repos N] [--kills N] [--mut-recompute] [COMMON]
+  rwv-model update [--repos N] [--kills N] [--mut-recompute] [--mut-reset-over-relock] [COMMON]
   rwv-model seats [--ops N] [--no-compare] [--no-reread]
   rwv-model recovers [--calls N] [--mut-any-key] [--mut-op-finishes-keyless]
                   [--mut-keyless-move-refused] [--mut-keyless-commit-refused]
@@ -224,6 +224,7 @@ fn linked_cfg(a: &Args) -> Result<linked::Cfg, String> {
             placed_unverified: a.has("--mut-placed-unverified"),
             verify_unkept: a.has("--mut-verify-unkept"),
             release_skips_writes: a.has("--mut-release-skips-writes"),
+            lease_unkeyed: a.has("--mut-lease-unkeyed"),
             repair_unkept: a.has("--mut-repair-unkept"),
             finish_unrepaired: a.has("--mut-finish-unrepaired"),
         },
@@ -283,6 +284,7 @@ fn hold_cfg(a: &Args) -> Result<hold::Cfg, String> {
             group_members_count: a.has("--mut-group-members-count"),
             own_read_lock_test: a.has("--mut-own-read-lock-test"),
             close_without_unlock: a.has("--mut-close-without-unlock"),
+            busy_read_idle: a.has("--mut-busy-read-idle"),
         },
     })
 }
@@ -440,6 +442,7 @@ fn explore_one(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String
                 kills: a.num("--kills", 2)? as u8,
                 mutants: update::Mutants {
                     recompute: a.has("--mut-recompute"),
+                    reset_over_relock: a.has("--mut-reset-over-relock"),
                 },
             };
             println!("update {cfg:?}");
@@ -764,6 +767,7 @@ const RELEASE: &[&str] = &[
     "hold --unavailable --other-host --mut-other-host-gone --expect RACE",
     "hold --hook-job --mut-group-members-count --expect WRONG-READ",
     "hold --mut-own-read-lock-test --expect WRONG-READ",
+    "hold --mut-busy-read-idle --expect WRONG-READ",
     "hold --unavailable --mut-own-read-lock-test --expect WRONG-READ",
     "hold --mut-close-without-unlock --expect WRONG-READ",
     "seats --ops 4 --check-reduction",
@@ -803,6 +807,8 @@ const RELEASE: &[&str] = &[
     "integrate merge --kills 0 --hand 1 --mut-foreign-unchecked --expect RECORD-UNTRUTHFUL",
     "update --repos 3 --kills 6",
     "update --repos 2 --kills 1 --mut-recompute --expect RECORD-UNTRUTHFUL",
+    "update --repos 2 --kills 2 --mut-reset-over-relock --expect WRONG-WRITE",
+    "linked align --kills 1 --edits 0 --mut-lease-unkeyed --expect STALE-MARKER",
     "integrate replay --kills 1 --hand 0 --mut-relock-no-skip --expect WRONG-WRITE",
     "integrate replay --kills 1 --hand 0 --mut-relock-write-first --expect WRONG-WRITE",
     "seats --ops 2 --no-compare --expect WRONG-WRITE",

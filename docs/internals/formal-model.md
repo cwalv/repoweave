@@ -111,7 +111,10 @@ A violation prints the shortest trace from an initial state, and for
   included. A create that ends holding a placed file not the record's is
   `WRONG-WRITE` (mutants `--mut-placed-unverified`,
   `--mut-finish-unrepaired`); a recovery that checks out again without
-  keeping first is `LOSS` (`--mut-repair-unkept`). One file per checkout.
+  keeping first is `LOSS` (`--mut-repair-unkept`). One file per checkout. Every write the operation makes, in the
+  workspace it owns or one it holds by lease, carries its key
+  (`--mut-lease-unkeyed`, a write in the leased workspace left unkeyed,
+  is `STALE-MARKER`: its own abort cannot take it up).
 - `hold.rs`: one checkout's hold and marker as other processes see them.
   A writer runs a bracketed write whose VCS step is a child it leads (the
   marker names the child's group before the handshake byte lets it run
@@ -125,9 +128,11 @@ A violation prints the shortest trace from an initial state, and for
   checkout under its own hold, and another of its threads forks a child that
   keeps a copy of the hold until it execs; a release unlocks the hold's
   open description before closing it, so that copy holds no lock. A
-  reading of `interrupted` while a
+  reading of `interrupted` or of idle while a
   process may still write there, or of `busy` once none exists, is
-  WRONG-READ; a write while another may still write is RACE.
+  WRONG-READ (`--mut-busy-read-idle`, a verb judging a checkout without the
+  busy test, reads idle under another's hold); a write while another may
+  still write is RACE.
 - `restore.rs`: `restore_backup` of a backup no carry names: a `Paths`
   restore of the working or the next-commit versions, with and without
   `merge` and `resolve`, and `Whole` of a backup taken on a branch or
@@ -228,7 +233,10 @@ the stop state after its last commit), so a kill falls between or
   record, with rwv killed between any two steps, then `--continue` or
   `rwv abort`. The continue goes on from the plan the record journaled for
   each repo, not from divergence read again, so a branch reset before the
-  kill is still pinned.
+  kill is still pinned. The first repo is the project, whose pin is the
+  relock commit the operation journals and makes on its branch; a continue
+  meeting that commit does not reset over it (`--mut-reset-over-relock`, a
+  reset that keeps the operation's own commit as foreign, is `WRONG-WRITE`).
 - `seats.rs`: two seats landing into one checkout beside the operator's own
   git commands, each under the checkout's hold with a re-read and compare
   before the VCS write.
