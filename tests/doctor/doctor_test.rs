@@ -1468,6 +1468,11 @@ mod doctor_json {
             checkout: String,
             sub_kind: String,
         },
+        CheckoutUnrecordedClean {
+            path: String,
+            absolute_path: String,
+            workweave: Option<String>,
+        },
         CheckoutBusy {
             path: String,
             absolute_path: String,

@@ -130,6 +130,7 @@ Schema is `docs/reference/schemas/doctor.json`.
 | [`interrupted-checkout-write`](#interrupted-checkout-write) / `create-in-an-operation`, `remove-in-an-operation` | Error | Report-only |
 | [`checkout-busy`](#checkout-busy) / `rwv`, `left-running`, `vcs-mark` | Warning | Report-only |
 | [`checkout-busy`](#checkout-busy) / `other-host` | Warning | Report-only by default (`--release-unreachable-claims`) |
+| [`checkout-unrecorded-clean`](#checkout-unrecorded-clean) | Warning | Auto-fixable |
 | [`checkout-interrupted`](#checkout-interrupted) / `keyless` | Error | Report-only by default (`--abandon-interrupted`) |
 | [`checkout-interrupted`](#checkout-interrupted) / `in-an-operation` | Error | Report-only |
 | [`cargo-version-skew`](#cargo-version-skew) | Warning | Report-only |
@@ -1894,6 +1895,19 @@ checkout reads `checkout-interrupted`.
 
 **What to do:** if no VCS command runs there, remove the mark, then run the
 same command.
+
+### `checkout-unrecorded-clean`
+
+**Warning. Auto-fixable.** A checkout whose record of its moves was cleared
+(a garbage collection expired it, or the VCS records none) and that holds no
+tracked edit, so its files are its tip's. Until the record is written again,
+a move of its branch made from another checkout cannot be told from one made
+here.
+
+**What to do:** `rwv doctor --fix` records it as standing at its tip, as does
+the next verb that leases its workspace (a landing into it, `rwv sync`,
+`rwv pull`, `rwv cherry-pick`, `rwv update --remote`), which says so in one
+line. A record that cannot be written is named, and the verb goes on.
 
 ### `checkout-interrupted`
 

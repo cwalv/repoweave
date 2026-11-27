@@ -92,6 +92,7 @@ impl Op {
         let touched = TouchedWorkspaces::of(verb, workspace, Some(workspace));
         let held: AcquiredOp = op_state::acquire_op(&touched, &record)?;
         views.waited();
+        crate::unrecorded::record_clean(views, repos, &op_state::verb_words(verb));
         views.enter_operation(id.clone());
         let key = SavepointKey::Op(id.clone());
         for (filed, (dir, vcs)) in repos.iter().enumerate() {

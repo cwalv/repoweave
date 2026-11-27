@@ -1538,6 +1538,10 @@ fn repair_bindings() -> Vec<(&'static str, Binding)> {
             Findings(&["checkout-busy/other-host"]),
         ),
         (
+            "checkout-unrecorded-clean at",
+            Findings(&["checkout-unrecorded-clean"]),
+        ),
+        (
             "checkout-interrupted keyless at",
             Findings(&["checkout-interrupted/keyless"]),
         ),

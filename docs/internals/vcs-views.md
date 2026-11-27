@@ -95,6 +95,16 @@ appends to it too.
   `CheckoutUnrecorded` (`src/check.rs`), whose exits set the differences aside.
   `BringTo::TakeFilesAsEdits` records that the files stand on the tip, so every
   difference reads as an edit from then on.
+- **Recording a clean unrecorded checkout.** A `Current { recorded: false }`
+  checkout is recorded as housekeeping: every verb that leases its workspace
+  (the landing's guard for its target's workspace, and `merge_upstream::Op::begin`
+  for the checkouts a take-in may move) brings it `TakeFilesAsEdits` with no
+  consent, in `src/unrecorded.rs`, and says so in one line. The write is never
+  a reason the verb fails: one that cannot be made is named and the checkout
+  left as it was. It never records over a `NotCompared` edit, since such an
+  edit makes the checkout `Unknown`, and the backend refuses the write where a
+  tracked edit stands as it is made. `rwv doctor` reports such a checkout as
+  `checkout-unrecorded-clean`, and `--fix` records it the same way.
 - **Moves that append without moving files.** An in-checkout ref write, a soft
   or mixed reset, or a switch to the branch it is on after that branch moved
   elsewhere appends an entry naming the branch's tip without writing files. The

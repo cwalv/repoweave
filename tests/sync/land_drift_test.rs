@@ -5413,3 +5413,137 @@ fn a_set_aside_killed_once_moved_is_finished_by_its_flag() {
 fn a_set_aside_killed_once_recorded_is_finished_by_its_flag() {
     a_set_aside_killed_at("setaside-recorded");
 }
+
+// ---------------------------------------------------------------------------
+// A clean checkout whose record of its moves was cleared
+// ---------------------------------------------------------------------------
+
+fn head_log(repo: &Path) -> String {
+    common::git_in(repo, &["reflog", "show", "HEAD"])
+}
+
+fn clear_head_log(repo: &Path) {
+    common::git_in(repo, &["reflog", "expire", "--expire=now", "--all"]);
+    assert_eq!(
+        head_log(repo),
+        "",
+        "fixture: the checkout's HEAD log holds nothing"
+    );
+}
+
+/// The landing's guard records the target's clean, unrecorded checkout as
+/// housekeeping, says so in one line, and lands.
+#[test]
+fn a_landing_records_a_clean_unrecorded_target_checkout() {
+    let f = fixture();
+    clear_head_log(&f.primary_lib);
+
+    let out = common::cli::describe(&common::cli::succeed(&["land"], &f.ww));
+
+    assert!(
+        out.contains("recorded as standing at its tip"),
+        "the housekeeping is reported:\n{out}"
+    );
+    assert_ne!(head_log(&f.primary_lib), "", "{out}");
+}
+
+/// A record the VCS refuses to write is named, the checkout is left as it
+/// was, and the landing goes on.
+#[cfg(unix)]
+#[test]
+fn a_record_that_cannot_be_written_never_fails_the_landing() {
+    let f = fixture();
+    clear_head_log(&f.primary_lib);
+    let hooks = f.primary_lib.join(".git/hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    let tip = common::git_in(&f.primary_lib, &["rev-parse", "HEAD"]);
+    common::write_executable(
+        &hooks.join("reference-transaction"),
+        format!(
+            "#!/bin/sh\n[ \"$1\" = prepared ] || exit 0\n\
+             while read old new ref; do\n  [ \"$old\" = {tip} ] && [ \"$new\" = {tip} ] && exit 1\n\
+             done\nexit 0\n"
+        ),
+    );
+
+    let out = common::cli::describe(&common::cli::succeed(&["land"], &f.ww));
+
+    assert!(
+        out.contains("its record of its moves could not be written"),
+        "the refused record is named:\n{out}"
+    );
+    assert_eq!(
+        read(&f.primary_lib.join("feature.txt")).as_deref(),
+        Some("feature\n"),
+        "the landing went on:\n{out}"
+    );
+}
+
+/// A file the VCS does not compare is an edit the record cannot vouch for:
+/// neither the landing's housekeeping nor doctor records that checkout.
+#[test]
+fn a_checkout_holding_a_file_the_vcs_does_not_compare_is_never_recorded() {
+    let f = fixture();
+    common::git_in(
+        &f.primary_lib,
+        &["update-index", "--skip-worktree", "spare.txt"],
+    );
+    clear_head_log(&f.primary_lib);
+
+    let doctor = common::cli::run(&["doctor"], &f.primary);
+    assert!(
+        !common::cli::describe(&doctor).contains("checkout-unrecorded-clean"),
+        "{}",
+        common::cli::describe(&doctor)
+    );
+    let landed = common::cli::run(&["land"], &f.ww);
+    common::cli::run(&["doctor", "--fix"], &f.primary);
+
+    assert_eq!(
+        head_log(&f.primary_lib),
+        "",
+        "nothing recorded the checkout:\n{}",
+        common::cli::describe(&landed)
+    );
+}
+
+/// Doctor names a clean, unrecorded checkout, and `--fix` records it.
+#[test]
+fn doctor_reports_a_clean_unrecorded_checkout_and_fix_records_it() {
+    let f = fixture();
+    clear_head_log(&f.primary_lib);
+
+    let doctor = common::cli::run(&["doctor"], &f.primary);
+    let said = common::cli::describe(&doctor);
+    assert!(said.contains("checkout-unrecorded-clean"), "{said}");
+
+    let fixed = common::cli::describe(&common::cli::succeed(&["doctor", "--fix"], &f.primary));
+    assert!(
+        fixed.contains("[fixed] core: checkout-unrecorded-clean"),
+        "{fixed}"
+    );
+    assert_ne!(head_log(&f.primary_lib), "", "{fixed}");
+    let again = common::cli::describe(&common::cli::run(&["doctor"], &f.primary));
+    assert!(!again.contains("checkout-unrecorded-clean"), "{again}");
+}
+
+/// An operation of the take-in verbs records the clean, unrecorded checkouts
+/// it may move as it starts, as the landing's guard does.
+#[test]
+fn a_sync_records_a_clean_unrecorded_checkout_it_may_move() {
+    let f = fixture();
+    let moved = f.move_from_elsewhere("main", "notes.txt", "three\n");
+    f.pin_primary(&moved);
+    clear_head_log(&f.ww_lib);
+
+    let out = common::cli::describe(&common::cli::succeed(
+        &["sync", "--history", "linear"],
+        &f.ww,
+    ));
+
+    assert!(
+        out.contains("rwv sync: recorded as standing at its tip"),
+        "the housekeeping is reported:\n{out}"
+    );
+    assert_ne!(head_log(&f.ww_lib), "", "{out}");
+}

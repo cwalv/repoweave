@@ -9,8 +9,8 @@
 
 use rwv_model::explore::{explore, Limits, Outcome};
 use rwv_model::{
-    adopt, bracket, carry, checkouts, hold, integrate, linked, member_move, restore, seats,
-    threaded, update,
+    adopt, bracket, carry, checkouts, hold, housekeep, integrate, linked, member_move, restore,
+    seats, threaded, update,
 };
 
 const USAGE: &str = "usage:
@@ -58,6 +58,8 @@ const USAGE: &str = "usage:
   rwv-model adopt [--members N] [--cross-fs] [--kills N] [--edits N] [--mut-both-unchecked]
                   [--mut-staging-trusted] [--mut-abort-skips-repoint] [--mut-remove-before-rename] [COMMON]
   rwv-model seats [--ops N] [--no-compare] [--no-reread]
+  rwv-model housekeep [--moves N] [--kills N] [--mut-no-compare] [--mut-records-not-compared]
+                  [--mut-fails-the-verb] [COMMON]
   rwv-model recovers [--calls N] [--mut-any-key] [--mut-op-finishes-keyless]
                   [--mut-keyless-move-refused] [--mut-keyless-commit-refused]
                   [--mut-keyless-any-row] [COMMON]
@@ -485,6 +487,19 @@ fn explore_one(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String
             println!("update {cfg:?}");
             explore(&update::UpdateModel { cfg }, &limits)
         }
+        Some("housekeep") => {
+            let cfg = housekeep::Cfg {
+                moves: a.num("--moves", 2)? as u8,
+                kills: a.num("--kills", 2)? as u8,
+                mutants: housekeep::Mutants {
+                    no_compare: a.has("--mut-no-compare"),
+                    records_not_compared: a.has("--mut-records-not-compared"),
+                    fails_the_verb: a.has("--mut-fails-the-verb"),
+                },
+            };
+            println!("housekeep {cfg:?}");
+            explore(&housekeep::HousekeepModel { cfg }, &limits)
+        }
         Some("seats") => {
             let cfg = seats::Cfg {
                 compare: !a.has("--no-compare"),
@@ -856,6 +871,10 @@ const RELEASE: &[&str] = &[
     "integrate merge --held --repos 2 --kills 2 --hand 1 --moves 1 --check-reduction",
     "integrate merge --held --kills 0 --hand 0 --mut-held-claims-start --expect RECORD-UNTRUTHFUL",
     "update --repos 3 --kills 6",
+    "housekeep --moves 2 --kills 2",
+    "housekeep --mut-no-compare --expect WRONG-WRITE",
+    "housekeep --mut-records-not-compared --expect WRONG-WRITE",
+    "housekeep --mut-fails-the-verb --expect VERB-FAILED",
     "update --repos 2 --kills 1 --mut-recompute --expect RECORD-UNTRUTHFUL",
     "update --repos 2 --kills 2 --mut-reset-over-relock --expect WRONG-WRITE",
     "linked align --kills 1 --edits 0 --mut-lease-unkeyed --expect STALE-MARKER",

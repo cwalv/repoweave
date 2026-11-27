@@ -280,12 +280,16 @@ impl FromStr for SavepointKey {
 /// field ([`OpVerb`]) so the string is derived from op-state, not from a guess
 /// made where the message is written.
 pub fn resume_command(verb: OpVerb) -> String {
-    let words = match verb {
+    format!("rwv {} --continue", verb_words(verb))
+}
+
+/// `verb` as the operator types it after `rwv`.
+pub fn verb_words(verb: OpVerb) -> String {
+    match verb {
         OpVerb::UpdateRemote => "update --remote".to_owned(),
         OpVerb::MemberMove => "member move".to_owned(),
         other => other.to_string(),
-    };
-    format!("rwv {words} --continue")
+    }
 }
 
 /// [`resume_command`] as a line to run against `workspace`, the one the

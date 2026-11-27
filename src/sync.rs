@@ -4515,6 +4515,18 @@ fn run_preconditions_after_acquire(
         report.note(format!("{e:#}"));
     }
     report.into_result()?;
+    if let Some((project_dir, workspace)) = dest {
+        if let Ok(manifest) = Manifest::from_path(&project_dir.join(Manifest::FILE_NAME)) {
+            let mut checkouts: Vec<(PathBuf, Box<dyn Vcs>)> =
+                vec![(project_dir.to_path_buf(), crate::vcs::project_vcs())];
+            checkouts.extend(
+                manifest
+                    .iter_entries()
+                    .map(|(path, entry)| (workspace.join(path.as_path()), vcs_for(entry.vcs_type))),
+            );
+            crate::unrecorded::record_clean(views, &checkouts, "land");
+        }
+    }
 
     Ok(PreconditionOutcome {
         snapshot,

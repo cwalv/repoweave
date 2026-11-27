@@ -559,6 +559,15 @@ pub enum CheckViolation {
         op: Option<OpOfWrite>,
     },
 
+    /// A checkout whose record of its moves was cleared and that holds no
+    /// tracked edit, so its files are provably its tip's: `--fix` records it
+    /// so, as does the next verb that leases its workspace.
+    CheckoutUnrecordedClean {
+        workweave: Option<WorkweaveId>,
+        repo: RepoPath,
+        dir: PathBuf,
+    },
+
     /// A checkout another process is writing: a live rwv call holds it, the
     /// VCS process a killed call started still runs there, or the VCS's own
     /// in-use mark stands. Nothing writes it until that ends.
@@ -835,6 +844,7 @@ impl CheckViolation {
                 ..
             } => Consented("--release-unreachable-claims"),
             CheckViolation::CheckoutBusy { .. } => ReportOnly,
+            CheckViolation::CheckoutUnrecordedClean { .. } => Auto,
             CheckViolation::CheckoutInterrupted { sub_kind, .. } => sub_kind.fix_disposition(),
             CheckViolation::UnreadableHolder { .. } => Consented("--forget-gone-workspace"),
 
@@ -955,6 +965,7 @@ impl CheckViolation {
             | CheckViolation::ClaimHolderUnreachable { .. }
             | CheckViolation::ClaimUnopenable { .. }
             | CheckViolation::CheckoutBusy { .. }
+            | CheckViolation::CheckoutUnrecordedClean { .. }
             | CheckViolation::OrphanedSavepoint { .. }
             | CheckViolation::OrphanedRecord { .. }
             | CheckViolation::UnrecognizedSavepointRef { .. }
@@ -1048,6 +1059,9 @@ impl CheckViolation {
                 ViolationKind::InterruptedCheckoutWrite
             }
             CheckViolation::CheckoutBusy { .. } => ViolationKind::CheckoutBusy,
+            CheckViolation::CheckoutUnrecordedClean { .. } => {
+                ViolationKind::CheckoutUnrecordedClean
+            }
             CheckViolation::CheckoutInterrupted { .. } => ViolationKind::CheckoutInterrupted,
             CheckViolation::OrphanedSavepoint { .. } => ViolationKind::OrphanedSavepoint,
             CheckViolation::OrphanedRecord { .. } => ViolationKind::OrphanedRecord,
@@ -1110,6 +1124,7 @@ pub enum ViolationKind {
     ClaimUnopenable,
     InterruptedCheckoutWrite,
     CheckoutBusy,
+    CheckoutUnrecordedClean,
     CheckoutInterrupted,
     OrphanedSavepoint,
     OrphanedRecord,
@@ -1123,7 +1138,7 @@ pub enum ViolationKind {
 }
 
 impl ViolationKind {
-    pub const ALL: [Self; 51] = [
+    pub const ALL: [Self; 52] = [
         Self::OrphanedClone,
         Self::UnknownSegmentClone,
         Self::DanglingReference,
@@ -1165,6 +1180,7 @@ impl ViolationKind {
         Self::ClaimUnopenable,
         Self::InterruptedCheckoutWrite,
         Self::CheckoutBusy,
+        Self::CheckoutUnrecordedClean,
         Self::CheckoutInterrupted,
         Self::OrphanedSavepoint,
         Self::OrphanedRecord,
@@ -2928,6 +2944,11 @@ pub enum ViolationOutput {
         #[serde(skip_serializing_if = "Option::is_none")]
         op: Option<OpOfWrite>,
     },
+    CheckoutUnrecordedClean {
+        path: String,
+        absolute_path: WirePath,
+        workweave: Option<WorkweaveId>,
+    },
     CheckoutBusy {
         path: String,
         absolute_path: WirePath,
@@ -3493,6 +3514,15 @@ impl ViolationOutput {
                 sub_kind,
                 failed,
                 op,
+            },
+            CheckViolation::CheckoutUnrecordedClean {
+                workweave,
+                repo,
+                dir,
+            } => Self::CheckoutUnrecordedClean {
+                path: repo.to_string(),
+                absolute_path: WirePath::of(&dir),
+                workweave,
             },
             CheckViolation::CheckoutBusy {
                 workweave,
@@ -9425,6 +9455,13 @@ impl CheckViolation {
                  holder would lose its claim.",
                 file.display()
             ),
+            CheckViolation::CheckoutUnrecordedClean { dir, .. } => format!(
+                "{}: checkout-unrecorded-clean — its record of its moves was cleared, and it \
+                 holds no tracked edit, so its files are its tip's. `rwv doctor --fix` records it \
+                 so, as does the next verb that leases this workspace; until then a move of its \
+                 branch made elsewhere cannot be told from one made here.",
+                dir.display()
+            ),
             CheckViolation::CheckoutBusy {
                 dir,
                 sub_kind,
@@ -12556,6 +12593,26 @@ fn apply_finding_repairs(
                 },
             },
 
+            CheckViolation::CheckoutUnrecordedClean { dir, .. } => {
+                let vcs = &*backends.at(dir);
+                match views.bring_to(vcs, dir, crate::vcs::BringTo::TakeFilesAsEdits, None) {
+                    Ok(_) => {
+                        outln!(
+                            "[fixed] core: checkout-unrecorded-clean at {}: recorded as standing \
+                             at its tip",
+                            dir.display()
+                        );
+                        true
+                    }
+                    Err(e) => {
+                        fix_errors.push(crate::integration::IssueMessage::failed(
+                            "recording an unrecorded checkout failed",
+                            &e,
+                        ));
+                        false
+                    }
+                }
+            }
             CheckViolation::CheckoutBusy {
                 dir,
                 sub_kind: CheckoutBusyKind::OtherHost,
@@ -14447,6 +14504,15 @@ fn collect_doctor_violations(
             target.repo.clone(),
             &target.abs,
         )
+    }));
+    violations.extend(hygiene_targets.iter().filter_map(|target| {
+        let vcs = &*backends.at(&target.abs);
+        let view = views.checkout(vcs, &target.abs).ok()?;
+        crate::unrecorded::recordable(&view).then(|| CheckViolation::CheckoutUnrecordedClean {
+            workweave: target.workweave.clone(),
+            repo: target.repo.clone(),
+            dir: target.abs.clone(),
+        })
     }));
 
     if matches!(ctx.checkout, Checkout::Primary { .. }) {

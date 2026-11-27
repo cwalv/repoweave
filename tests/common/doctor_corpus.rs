@@ -286,6 +286,7 @@ pub fn case_token(v: &CheckViolation) -> String {
                 "interrupted-checkout-write/remove-in-an-operation".into()
             }
         },
+        CheckViolation::CheckoutUnrecordedClean { .. } => "checkout-unrecorded-clean".into(),
         CheckViolation::CheckoutBusy { sub_kind, .. } => match sub_kind {
             CheckoutBusyKind::Rwv => "checkout-busy/rwv".into(),
             CheckoutBusyKind::OtherHost => "checkout-busy/other-host".into(),
@@ -920,6 +921,11 @@ pub fn corpus() -> Vec<CheckViolation> {
                 verb: OpVerb::Land,
                 held_in: Some(repoweave::path_spelling::WirePath::of(&path("/ws/w"))),
             }),
+        },
+        CheckViolation::CheckoutUnrecordedClean {
+            workweave: Some(workweave()),
+            repo: repo(),
+            dir: path("/ws/github/owner/repo"),
         },
     ];
     v.extend(
