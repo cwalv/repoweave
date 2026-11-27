@@ -3009,14 +3009,6 @@ impl Vcs for GitVcs {
         Ok(())
     }
 
-    fn savepoint_label(&self, key: &SavepointKey) -> String {
-        savepoint_ref(key)
-    }
-
-    fn savepoint_namespace(&self) -> String {
-        RwvRef::PreOp.namespace().to_owned()
-    }
-
     fn holds_only_what_it_fetched(&self, repo: &Path) -> Result<bool, VcsError> {
         Self::holds_only_what_it_fetched_at(&Self::work_dir_for_store(repo))
     }
@@ -3188,16 +3180,6 @@ impl Vcs for GitVcs {
             .parent()?
             .to_path_buf();
         (!same_location(&recorded, checkout)).then_some(recorded)
-    }
-
-    fn holds_only_its_own(
-        &self,
-        repo: &Path,
-        tip: &CommitId,
-        branch: Option<&RawRefName>,
-        beside: &CommitId,
-    ) -> Result<bool, VcsError> {
-        Self::holds_unreached(&Self::work_dir_for_store(repo), tip, branch, beside)
     }
 
     fn show_kept(&self, checkout: &Path, base: &CommitId, kept: &[&BackupName]) -> String {
@@ -3380,14 +3362,6 @@ impl Vcs for GitVcs {
             )),
             Err(_) => Ok(None),
         }
-    }
-
-    fn remote_default_branch_repair_hint(&self, remote: &RemoteHandle) -> String {
-        let remote = remote.name();
-        format!(
-            "{remote}/HEAD is unset; run `git fetch {remote} && git remote set-head \
-             {remote} -a` there to record its canonical branch"
-        )
     }
 
     fn clone_default_branch_repair_hint(
@@ -3717,10 +3691,34 @@ impl GitVcs {
 /// a ref (`ref/<branch>`).
 ///
 /// The namespacing is a git impl detail — callers of the [`Vcs`] trait pass
-/// a [`SavepointKey`] and reach the name, when they must show it to an
-/// operator, through [`Vcs::savepoint_label`] or [`Vcs::savepoint_namespace`].
+/// a [`SavepointKey`] and never see the name.
 /// Centralizing the format here means create / resolve / drop / restore all
 /// agree on the layout.
+impl GitVcs {
+    /// Keep `tip` in the one backup slot of `source`, overwriting what the
+    /// slot held, where it holds a commit that neither `beside` nor any other
+    /// branch reaches; `None` where it holds none.
+    pub(crate) fn keep_in_slot(
+        &self,
+        repo: &Path,
+        source: &BackupSource,
+        tip: &CommitId,
+        beside: &CommitId,
+    ) -> Result<Option<BackupWitness>, VcsError> {
+        let branch = match source {
+            BackupSource::Branch(branch) => Some(branch),
+            BackupSource::DetachedHead => None,
+        };
+        if !Self::holds_unreached(&Self::work_dir_for_store(repo), tip, branch, beside)? {
+            return Ok(None);
+        }
+        let (kept, _) = self
+            .open_store(repo)?
+            .keep(source, tip, Some(BackupMark::Aborted))?;
+        Ok(Some(kept))
+    }
+}
+
 #[cfg(test)]
 impl GitVcs {
     /// File where the checkout at `dir` stands under `key`, and say where.
@@ -3818,7 +3816,14 @@ impl GitVcs {
         };
         let discards = Self::hard_move_discards(repo, &lands_at)?;
         let head = self.head_revision(repo)?;
-        if discards.is_some() || self.holds_only_its_own(repo, head.id(), None, lands_at.id())? {
+        if discards.is_some()
+            || Self::holds_unreached(
+                &Self::work_dir_for_store(repo),
+                head.id(),
+                None,
+                lands_at.id(),
+            )?
+        {
             self.keep_working_copy(repo, &discards.unwrap_or_default(), kept)?;
         }
         if let Some(in_the_way) = clear {
@@ -6976,10 +6981,7 @@ mod branch_model_tests {
                 ),
                 head.id().as_str()
             );
-            assert_eq!(
-                GitVcs.savepoint_label(&key),
-                format!("refs/rwv/pre-op/{leaf}")
-            );
+            assert_eq!(savepoint_ref(&key), format!("refs/rwv/pre-op/{leaf}"));
         }
     }
 

@@ -3833,19 +3833,6 @@ pub trait Vcs: Send + Sync {
     /// For git: runs `git reset --hard <to>`.
     fn hard_reset(&self, repo: &Path, to: &ResolvedRevisionId) -> Result<(), VcsError>;
 
-    /// The operator-spellable, VCS-native name of the savepoint reference
-    /// filed under `key`, for recovery hints that must name a resolvable
-    /// reference.
-    ///
-    /// For git: `refs/rwv/pre-op/<key>`.
-    fn savepoint_label(&self, key: &SavepointKey) -> String;
-
-    /// The reference namespace savepoints live under, for operator text
-    /// written where no op exists yet to key a [`Vcs::savepoint_label`].
-    ///
-    /// For git: `refs/rwv/pre-op`.
-    fn savepoint_namespace(&self) -> String;
-
     /// Whether everything `repo`'s store holds came from its remotes and
     /// nothing was made in it: [`held_by_no_remote`]
     /// is empty, it holds
@@ -4203,28 +4190,6 @@ pub trait Vcs: Send + Sync {
         remote: &RemoteHandle,
     ) -> Result<Option<RemoteDefaultBranch>, VcsError>;
 
-    /// Human-readable hint for the `None` arm of [`remote_default_branch`]:
-    /// what is unset, and the VCS-native ways to record it. Embedded verbatim
-    /// in the bail messages of verbs that need the canonical branch and refuse
-    /// to guess one.
-    ///
-    /// Returned text is a clause, not a whole message — the caller supplies
-    /// the repo it is talking about before it and the `rwv` verb to re-run
-    /// after it.
-    ///
-    /// ## Seam rule
-    ///
-    /// This is the one place the repair is spelled. It carries the name of the
-    /// unset ref and the native command that sets it, which is why core does
-    /// not: respelling the remote name at a call site would leave the command
-    /// beside it still naming git's. The impl owns both or neither. It must
-    /// not name an rwv verb — that half is the caller's, the same split
-    /// [`conflict_resolution_hint`] makes for `ConflictOp::Rebase`.
-    ///
-    /// [`remote_default_branch`]: Vcs::remote_default_branch
-    /// [`conflict_resolution_hint`]: Vcs::conflict_resolution_hint
-    fn remote_default_branch_repair_hint(&self, remote: &RemoteHandle) -> String;
-
     /// [`remote_default_branch_repair_hint`] for `clone`, read from the
     /// clone's copies of the remote's branches. Where those copies show
     /// branches, the remote's default names none of them, and the hint names
@@ -4246,45 +4211,11 @@ pub trait Vcs: Send + Sync {
 
     // ---- backups ----------------------------------------------------------
 
-    /// Whether `tip` holds a commit that neither `beside` nor any local or
-    /// remote-tracking branch reaches, `branch` itself left out of those.
-    fn holds_only_its_own(
-        &self,
-        repo: &Path,
-        tip: &CommitId,
-        branch: Option<&RawRefName>,
-        beside: &CommitId,
-    ) -> Result<bool, VcsError>;
-
     /// The command an operator runs in `checkout` to see what the backups
     /// `kept` hold that neither `base` nor any local or remote-tracking
     /// branch reaches: each commit with its changes, a working copy's edits
     /// among them.
     fn show_kept(&self, checkout: &Path, base: &CommitId, kept: &[&BackupName]) -> String;
-
-    /// Keep `tip` in the one backup slot of `source`, overwriting what the
-    /// slot held (which stays in the slot's history, as [`StoreOps::keep`]
-    /// states), where it holds a commit that neither `beside` nor any other
-    /// branch reaches; `None` where it holds none.
-    fn keep_in_slot(
-        &self,
-        repo: &Path,
-        source: &BackupSource,
-        tip: &CommitId,
-        beside: &CommitId,
-    ) -> Result<Option<BackupWitness>, VcsError> {
-        let branch = match source {
-            BackupSource::Branch(branch) => Some(branch),
-            BackupSource::DetachedHead => None,
-        };
-        if !self.holds_only_its_own(repo, tip, branch, beside)? {
-            return Ok(None);
-        }
-        let (kept, _) = self
-            .open_store(repo)?
-            .keep(source, tip, Some(BackupMark::Aborted))?;
-        Ok(Some(kept))
-    }
 
     /// What a backup of `repo`'s HEAD is a backup of.
     fn head_backup_source(&self, repo: &Path) -> Result<BackupSource, VcsError> {

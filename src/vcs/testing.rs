@@ -673,10 +673,6 @@ impl Vcs for FakeVcs {
         unsupported("hint")
     }
 
-    fn remote_default_branch_repair_hint(&self, _remote: &RemoteHandle) -> String {
-        unsupported("remote_default_branch_repair_hint")
-    }
-
     fn clone_default_branch_repair_hint(
         &self,
         _clone: &Path,
@@ -696,24 +692,6 @@ impl Vcs for FakeVcs {
 
     fn hard_reset(&self, _repo: &Path, _to: &ResolvedRevisionId) -> Result<(), VcsError> {
         unsupported("hard_reset")
-    }
-
-    fn savepoint_label(&self, _key: &SavepointKey) -> String {
-        unsupported("savepoint_label")
-    }
-
-    fn savepoint_namespace(&self) -> String {
-        unsupported("savepoint_namespace")
-    }
-
-    fn holds_only_its_own(
-        &self,
-        _repo: &Path,
-        _tip: &CommitId,
-        _branch: Option<&RawRefName>,
-        _beside: &CommitId,
-    ) -> Result<bool, VcsError> {
-        unsupported("holds_only_its_own")
     }
 
     fn show_kept(&self, _checkout: &Path, _base: &CommitId, _kept: &[&BackupName]) -> String {
