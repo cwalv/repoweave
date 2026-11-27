@@ -602,7 +602,7 @@ const ALLOWLIST: &[Allowed] = &[
         file: "git.rs",
         pattern: "\"read-tree\", \"-m\"",
         count: 1,
-        callers: &[("refresh_paths_if_left", 4)],
+        callers: &[("refresh_paths_if_left", 3)],
         justification: "refresh_paths_if_left, the one write of a drift \
             refresh: a two-way merge from the moved-from tip to that tip's \
             tree with the stale paths taken from HEAD, so in an index that \
@@ -614,8 +614,7 @@ const ALLOWLIST: &[Allowed] = &[
             untracked file is in the way; no --reset. What git's check passes \
             (an ignored file or directory where HEAD adds a path, a tracked \
             file deleted from disk) is checked immediately before the spawn. \
-            Reached through the backend's Vcs method of the same name (one \
-            site) and from git/bring.rs: a bring-up's U1 (the files scope, \
+            Reached from git/bring.rs: a bring-up's U1 (the files scope, \
             run through a copy of the checkout's index so the checkout's own \
             index is untouched, over the residue read under the checkout's \
             hold and compare) and U2 (the index-only scope over the planned \
