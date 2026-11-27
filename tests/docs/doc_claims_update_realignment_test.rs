@@ -39,7 +39,7 @@ fn git_ok(args: &[&str], cwd: &Path) -> bool {
 
 /// The ref this checkout is on, or `None` when HEAD is detached.
 ///
-/// Delegates to the shared §4.7 primitive, which asks `vcs::head_attachment`
+/// Delegates to the shared §4.7 primitive, which asks `Views::on`
 /// — the production classifier — rather than `git symbolic-ref --short HEAD`.
 /// `--short` returns the shortest *unambiguous* name, so a same-named tag
 /// makes it answer `heads/main`; and its failure exit collapses detached,

@@ -5551,10 +5551,9 @@ fn project_branch_of(
     project: &ProjectName,
 ) -> Option<String> {
     let vcs = project_vcs();
-    match views.attachment(&*vcs, &project_dir(workspace, project)) {
-        Ok(crate::vcs::HeadAttachment::Attached(attached)) => Some(attached.to_string()),
-        Ok(crate::vcs::HeadAttachment::Unborn(unborn)) => Some(unborn.name().as_str().to_owned()),
-        Ok(crate::vcs::HeadAttachment::Detached(_)) | Err(_) => None,
+    match views.on(&*vcs, &project_dir(workspace, project)) {
+        Ok(crate::vcs::On::Branch { name, .. }) => Some(name.as_str().to_owned()),
+        Ok(crate::vcs::On::Detached { .. }) | Err(_) => None,
     }
 }
 

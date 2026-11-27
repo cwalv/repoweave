@@ -1501,11 +1501,6 @@ fn every_vcs_error() -> Vec<VcsErrorOutput> {
             repo: repo.clone(),
             op: ConflictOp::Revert,
         },
-        VcsErrorOutput::StaleRefWitness {
-            repo: repo.clone(),
-            expected: sha('a'),
-            observed: sha('b'),
-        },
         VcsErrorOutput::HookRejected {
             repo: repo.clone(),
             stderr: "pre-push refused".to_owned(),
@@ -1553,7 +1548,6 @@ fn vcs_error_tag(e: &VcsErrorOutput) -> &'static str {
         VcsErrorOutput::CheckoutUnreadable { .. } => "checkout-unreadable",
         VcsErrorOutput::NotInStore { .. } => "not-in-store",
         VcsErrorOutput::RebaseConflict { .. } => "rebase-conflict",
-        VcsErrorOutput::StaleRefWitness { .. } => "stale-ref-witness",
         VcsErrorOutput::MidOperation { .. } => "mid-operation",
         VcsErrorOutput::HookRejected { .. } => "hook-rejected",
         VcsErrorOutput::UntrackedCollision { .. } => "untracked-collision",

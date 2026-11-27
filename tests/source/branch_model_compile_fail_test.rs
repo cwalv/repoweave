@@ -44,38 +44,20 @@ fn the_harness_can_compile_a_legal_snippet() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn an_attached_ref_cannot_be_compared_with_a_tracking_ref() {
+fn the_branch_a_checkout_is_on_cannot_be_compared_with_a_tracking_ref() {
     // E0308, not E0277: each type derives `PartialEq` against itself, so
     // the right-hand side of `==` is already typed and rustc reports the
     // mismatch before it gets as far as an unsatisfied trait bound. The
-    // refusal is the same one either way — "expected `AttachedRef`, found
+    // refusal is the same one either way — "expected `RawRefName`, found
     // `TrackingRef`" — and pinning the code is how that stays true.
     assert_fails_with(
         "E0308",
         "a declared channel and an observed attachment are different notions",
         r#"
-        use repoweave::vcs::{AttachedRef, RawRefName, TrackingRef};
-        pub fn compare(attached: AttachedRef) -> bool {
+        use repoweave::vcs::{RawRefName, TrackingRef};
+        pub fn compare(attached: RawRefName) -> bool {
             let declared = TrackingRef::parse(RawRefName::new("main")).unwrap();
             attached == declared
-        }
-        "#,
-    );
-}
-
-#[test]
-fn an_attached_ref_has_no_as_str() {
-    // One type per probe. The two-sided form below emits an error per side,
-    // and `AttachedRef::as_str()` alone would re-enable `push.rs:367` —
-    // which already holds a single-sided `.as_str()` on the value that
-    // becomes an `AttachedRef` — with the suite still green.
-    assert_fails_with(
-        "E0599",
-        "a witness is compared witness-to-witness, never as a string",
-        r#"
-        use repoweave::vcs::AttachedRef;
-        pub fn spell(attached: &AttachedRef) -> String {
-            attached.as_str().to_owned()
         }
         "#,
     );
@@ -94,27 +76,6 @@ fn a_tracking_ref_has_no_as_str() {
         pub fn spell() -> String {
             let declared = TrackingRef::parse(RawRefName::new("main")).unwrap();
             declared.as_str().to_owned()
-        }
-        "#,
-    );
-}
-
-#[test]
-fn the_comparison_cannot_be_laundered_through_as_str() {
-    // This is the shipped spelling. `push.rs` compares with `.as_str()` on
-    // both sides at two sites, so if these types carried `as_str()` the
-    // lines would compile verbatim after the split and the whole exercise
-    // would report nothing. Both sides must fail: one error left standing
-    // means the other type got its accessor back.
-    assert_fails_n_times(
-        "E0599",
-        2,
-        "as_str() must not exist on AttachedRef or TrackingRef",
-        r#"
-        use repoweave::vcs::{AttachedRef, RawRefName, TrackingRef};
-        pub fn compare(attached: AttachedRef) -> bool {
-            let declared = TrackingRef::parse(RawRefName::new("main")).unwrap();
-            attached.as_str() != declared.as_str()
         }
         "#,
     );
@@ -173,21 +134,6 @@ fn there_is_no_ref_name_type_without_a_notion() {
 // ---------------------------------------------------------------------------
 // §4.2 — a witness cannot be forged
 // ---------------------------------------------------------------------------
-
-#[test]
-fn an_attached_ref_cannot_be_constructed_by_hand() {
-    assert_fails_with(
-        "E0451",
-        "the only producer of a witness is vcs::head_attachment",
-        r#"
-        use repoweave::vcs::{AttachedRef, RawRefName};
-        use std::path::PathBuf;
-        pub fn forge() -> AttachedRef {
-            AttachedRef { repo: PathBuf::from("/tmp/repo"), name: RawRefName::new("main") }
-        }
-        "#,
-    );
-}
 
 #[test]
 fn a_destroy_proof_cannot_be_written_by_literal() {
@@ -427,8 +373,8 @@ fn an_ephemeral_name_cannot_be_derived_from_an_observed_attachment() {
         "E0308",
         "a minted name never comes from what a checkout happens to be on",
         r#"
-        use repoweave::vcs::{AttachedRef, EphemeralRefName};
-        pub fn mint(a: &AttachedRef) -> EphemeralRefName {
+        use repoweave::vcs::{EphemeralRefName, RawRefName};
+        pub fn mint(a: &RawRefName) -> EphemeralRefName {
             EphemeralRefName::mint(a)
         }
         "#,
@@ -475,9 +421,8 @@ fn detaching_a_checkout_requires_a_departure_proof_nobody_else_can_mint() {
         "the unconditional mint does not exist outside a test build of the crate",
         r#"
         use repoweave::alignment::Departure;
-        use repoweave::vcs::{AttachedRef, ResolvedRevisionId, Vcs};
-        pub fn detach(vcs: &dyn Vcs, a: &AttachedRef, to: &ResolvedRevisionId) {
-            let _ = vcs.detach_head(a, to, &Departure::granted());
+        pub fn grant() -> Departure {
+            Departure::granted()
         }
         "#,
     );

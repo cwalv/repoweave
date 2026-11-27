@@ -6,7 +6,7 @@ use crate::diagnosis::{Report, State};
 use crate::manifest::{LockEntry, RepoEntry, RepoPath, RepoUrl};
 use crate::member_branch::Loaded;
 use crate::registry::CloneUrl;
-use crate::vcs::{HeadAttachment, RawRefName, RemoteHandle, Upstream, Vcs};
+use crate::vcs::{RawRefName, RemoteHandle, Upstream, Vcs};
 use crate::workspace::WorkspaceContext;
 use std::path::Path;
 
@@ -113,20 +113,10 @@ pub(crate) fn judge_relink(
     verb: &'static str,
     refusals: &mut Report,
 ) -> anyhow::Result<Relinking> {
-    let HeadAttachment::Attached(attached) = views.attachment(vcs, dir)? else {
+    let Some(attached) = views.on(vcs, dir)?.attached().cloned() else {
         return Ok(Relinking::Stays);
     };
-    judge_relink_of(
-        vcs,
-        views,
-        member,
-        dir,
-        &RawRefName::new(attached.to_string()),
-        old,
-        new,
-        verb,
-        refusals,
-    )
+    judge_relink_of(vcs, views, member, dir, &attached, old, new, verb, refusals)
 }
 
 #[allow(clippy::too_many_arguments)]

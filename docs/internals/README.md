@@ -69,7 +69,7 @@ backstop unnecessary.
   `waived` reads it.
 - [branch-model](./branch-model.md) — what a branch is for, the MOVE / ATTACH /
   DESTROY / DESTROY-STORE classification of every ref write, the deletion rule,
-  backups and their marks, and the type split (`AttachedRef`, `DestroyProof`,
+  backups and their marks, and the type split (`DestroyProof`,
   `BackupWitness`, consent tokens) that makes ref discipline hold by
   construction.
 - [records-branch](./records-branch.md) — how each weave branch's mode and

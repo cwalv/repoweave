@@ -779,7 +779,7 @@ fn push_refuses_project_repo_detached_head_by_route_token() {
 /// B2's other case: an unborn project repo (HEAD symbolic, no commits yet)
 /// also refuses with `head-not-on-branch`. Revert to watch it go red: in
 /// `run_push` (src/push.rs), change the project-repo
-/// `HeadAttachment::Unborn` arm's `RefusalKind::HeadNotOnBranch` to
+/// unborn-branch arm's `RefusalKind::HeadNotOnBranch` to
 /// `RefusalKind::ProjectRepoOffCanonicalBranch`.
 #[test]
 fn push_refuses_project_repo_unborn_head_by_route_token() {

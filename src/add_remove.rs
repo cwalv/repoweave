@@ -13,7 +13,7 @@ use crate::registry::{
     ParamKind, ParamMap, RecordedRemote, RegistryName, Upstream,
 };
 
-use crate::vcs::{vcs_for, HeadAttachment, RemoteHandle, TrackingRef, UrlRemote, Vcs};
+use crate::vcs::{vcs_for, On, RemoteHandle, TrackingRef, UrlRemote, Vcs};
 use crate::workspace::{project_dir, Checkout, WorkspaceContext};
 use anyhow::Context;
 use std::path::{Path, PathBuf};
@@ -660,15 +660,14 @@ pub(crate) fn first_pin(
     clone: &Path,
     entry: &RepoEntry,
 ) -> anyhow::Result<Option<crate::vcs::ResolvedRevisionId>> {
-    let attached = match views.attachment(vcs, clone)? {
-        HeadAttachment::Unborn(_) => return Ok(None),
-        HeadAttachment::Attached(attached) => Some(attached),
-        HeadAttachment::Detached(_) => None,
+    let attached = match views.on(vcs, clone)? {
+        On::Branch { tip: None, .. } => return Ok(None),
+        On::Branch { name, .. } => Some(name),
+        On::Detached { .. } => None,
     };
     let head = views.head(vcs, clone)?;
     let declared = crate::vcs::RawRefName::new(entry.branch.local_counterpart().as_str());
-    let sits_on_declared = attached
-        .is_some_and(|attached| attached.is_named(&crate::vcs::LocalRefName::of_branch(&declared)));
+    let sits_on_declared = attached.is_some_and(|attached| attached == declared);
     let store = views.store_handle(vcs, clone)?;
     let reached_by_upstream = views
         .store(vcs, clone)?
@@ -2121,10 +2120,9 @@ pub fn run_add_new(
             }
         }
 
-        let created_on = match views.attachment(&*vcs, &dest)? {
-            HeadAttachment::Unborn(u) => TrackingRef::parse(u.name().clone()),
-            HeadAttachment::Attached(a) => TrackingRef::try_from(&a),
-            HeadAttachment::Detached(_) => match cloned_from {
+        let created_on = match views.on(&*vcs, &dest)? {
+            On::Branch { name, .. } => TrackingRef::parse(name),
+            On::Detached { .. } => match cloned_from {
                 Some(upstream) => {
                     return Err(crate::untokened!(
                     InternalInvariant,

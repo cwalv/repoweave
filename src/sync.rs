@@ -19,8 +19,8 @@ use crate::refusal::RefusalKind;
 use crate::set_history::Integration;
 use crate::status::{compute_relation, LockRelation};
 use crate::vcs::{
-    project_vcs, vcs_for, AttachedRef, CommitId, ConflictOp, DerivedContentPolicy, HeadAttachment,
-    InTheWay, Range, RefSavepoint, ResolvedRevisionId, Spelled, Vcs, VcsError, VcsErrorOutput,
+    project_vcs, vcs_for, CommitId, ConflictOp, DerivedContentPolicy, InTheWay, On, Range,
+    RefSavepoint, ResolvedRevisionId, Spelled, Vcs, VcsError, VcsErrorOutput,
 };
 use crate::wire_token::wire_token;
 use crate::workspace::{
@@ -2385,10 +2385,8 @@ pub(crate) fn plan_checkout_removal(
                             .store_handle(vcs, &dest)
                             .and_then(|store| store.history().is_ancestor(w.id(), c.id()))
                             .unwrap_or(false);
-                        let on_a_branch = matches!(
-                            views.attachment(vcs, &dest),
-                            Ok(HeadAttachment::Attached(_))
-                        );
+                        let on_a_branch =
+                            views.on(vcs, &dest).is_ok_and(|on| on.attached().is_some());
                         if !is_ancestor && !on_a_branch {
                             crate::refuse!(RefusalKind::DroppedRepoHasUniqueCommits,
                                 "{repo_path}: {dropped} but its checkout has commits not in the canonical clone; {}",
@@ -5782,10 +5780,8 @@ fn off_its_branch(
     dir: &Path,
     branch: &str,
 ) -> anyhow::Result<Option<String>> {
-    Ok(match views.attachment(vcs, dir)? {
-        HeadAttachment::Attached(on) if on.to_string() != branch => {
-            Some(format!("on '{on}', not on '{branch}'"))
-        }
+    Ok(match views.on(vcs, dir)?.attached() {
+        Some(on) if on.as_str() != branch => Some(format!("on '{on}', not on '{branch}'")),
         _ => None,
     })
 }
@@ -7078,10 +7074,7 @@ fn checkout_moved_only_by_this_operation(
         return Ok(());
     };
     let head = views.head(vcs, dir)?;
-    let on = match views.attachment(vcs, dir)? {
-        HeadAttachment::Attached(attached) => Some(attached.to_string()),
-        HeadAttachment::Unborn(_) | HeadAttachment::Detached(_) => None,
-    };
+    let on = views.on(vcs, dir)?.attached().map(|on| on.to_string());
     let holds_onto = match replay {
         Some(replay) => {
             head.id() == &replay.onto
@@ -7152,14 +7145,13 @@ fn journal_composition(
         return Ok(None);
     }
     let head = views.head(vcs, dir)?;
-    let HeadAttachment::Attached(attached) = views.attachment(vcs, dir)? else {
+    let Some(branch) = views.on(vcs, dir)?.attached().cloned() else {
         return Err(crate::untokened!(
             EnvironmentPassthrough,
             "{}: is on no branch, so nothing is replayed in it",
             dir.display()
         ));
     };
-    let branch = crate::vcs::RawRefName::new(attached.to_string());
     let key = op_state::journal_rebasing(
         &ctx.owner_workspace_dir,
         op_state::Rebasing {
@@ -7204,13 +7196,12 @@ fn follow_receiving(
     if head.id() == source {
         return Ok(());
     }
-    let HeadAttachment::Attached(attached) = views.attachment(vcs, abs)? else {
+    let Some(branch) = views.on(vcs, abs)?.attached().cloned() else {
         return Err(crate::untokened!(
             EnvironmentPassthrough,
             "{repo_path}: left its branch during the landing"
         ));
     };
-    let branch = crate::vcs::RawRefName::new(attached.to_string());
     op_state::journal_rebasing(
         &ctx.owner_workspace_dir,
         op_state::Rebasing {
@@ -7546,9 +7537,9 @@ fn run_relock(ctx: &OpContext<'_>) -> anyhow::Result<()> {
 fn landing_feature(ctx: &OpContext<'_>) -> anyhow::Result<crate::records::BranchName> {
     let views = &ctx.views;
     let vcs = ctx.project_vcs.as_ref();
-    let name = match views.attachment(vcs, &ctx.cwd_project_dir)? {
-        HeadAttachment::Attached(on) => on.to_string(),
-        _ => op_state::read_owner(&ctx.owner_workspace_dir)?
+    let name = match views.on(vcs, &ctx.cwd_project_dir)?.attached() {
+        Some(on) => on.to_string(),
+        None => op_state::read_owner(&ctx.owner_workspace_dir)?
             .and_then(|owner| owner.take_in)
             .and_then(|take_in| {
                 take_in
@@ -8360,8 +8351,11 @@ fn switch_primary_to_target(ctx: &OpContext<'_>, target_branch: &str) -> anyhow:
     let vcs = ctx.project_vcs.as_ref();
     let dir = &ctx.cwd_project_dir;
     let raw = crate::vcs::RawRefName::new(target_branch);
-    let attachment = views.attachment(vcs, dir)?;
-    if matches!(&attachment, HeadAttachment::Attached(on) if on.to_string() == target_branch) {
+    if views
+        .on(vcs, dir)?
+        .attached()
+        .is_some_and(|on| on.as_str() == target_branch)
+    {
         return Ok(());
     }
     journal(ctx, |take_in| {
@@ -8847,10 +8841,7 @@ fn standing(vcs: &dyn Vcs, views: &crate::views::Views, dir: &Path) -> Option<St
         return None;
     }
     let at = views.head(vcs, dir).ok()?.id().clone();
-    let on = match views.attachment(vcs, dir).ok()? {
-        HeadAttachment::Attached(on) => Some(on.to_string()),
-        _ => None,
-    };
+    let on = views.on(vcs, dir).ok()?.attached().map(|on| on.to_string());
     Some(Standing { at, on })
 }
 
@@ -9246,10 +9237,11 @@ fn retire_feature_in_primary(ctx: &OpContext<'_>) -> anyhow::Result<()> {
     let feature = crate::branch::named(vcs, project, &ctx.cwd_project_dir, feature.as_str())?;
     let target = landed_into(ctx, project)?;
     align_after_landing(ctx, &ctx.cwd_ctx);
-    if matches!(
-        views.attachment(vcs, &ctx.cwd_project_dir)?,
-        HeadAttachment::Attached(on) if on.to_string() == feature.as_str()
-    ) {
+    if views
+        .on(vcs, &ctx.cwd_project_dir)?
+        .attached()
+        .is_some_and(|on| on.as_str() == feature.as_str())
+    {
         if ctx.handler.emit_text() {
             eprintln!(
                 "left: {} {feature}: still checked out here, so --retire leaves it and its \
@@ -14052,7 +14044,7 @@ struct FfAdvance {
     from: ResolvedRevisionId,
     /// The branch that received the landing; `None` when the target was
     /// already at CWD's tip and nothing moved.
-    onto: Option<AttachedRef>,
+    onto: Option<crate::vcs::RawRefName>,
 }
 
 /// Per-repo advance-target line, naming the branch that received the landing.
@@ -14093,7 +14085,7 @@ fn does_not_fast_forward(now: &ResolvedRevisionId, composed: &ResolvedRevisionId
 }
 
 /// Fast-forward `branch`, which `target_repo` must have checked out, to
-/// `cwd_tip`, returning the witness for that branch. `None` means the target
+/// `cwd_tip`, returning that branch. `None` means the target
 /// was already at `cwd_tip` and nothing moved.
 ///
 /// We need the objects to be reachable in `target_repo`. For a worktree
@@ -14108,22 +14100,6 @@ fn does_not_fast_forward(now: &ResolvedRevisionId, composed: &ResolvedRevisionId
 ///
 /// The fetch-then-advance approach works for both worktrees (same object
 /// store, fetch is a no-op) and independent clones (fetch copies objects).
-///
-/// # The landing target is a witness, not a path
-///
-/// The refusal below is not the only thing standing between a detached
-/// target and a landing that referenced nothing; it is also a *type*:
-/// the MOVE takes an [`AttachedRef`] and derives the repo it moves from
-/// that witness, so there is no signature in which the branch this function
-/// establishes and the repo it advances can come apart. `target_repo` is
-/// where the witness is *obtained*; it is never handed to the MOVE.
-///
-/// That closes the dodge the runtime check alone left open. `cwd_repo` is a
-/// workweave checkout and is therefore always attached, so a witness taken
-/// from it would satisfy any "did you check for a branch" gate while the
-/// advance still landed on the detached target. With the witness carrying
-/// its own repo, using CWD's attachment to move the target is not a check
-/// someone can route around — it is a call that does not typecheck.
 #[allow(clippy::too_many_arguments)]
 fn ff_advance_repo(
     vcs: &dyn Vcs,
@@ -14185,38 +14161,36 @@ fn ff_advance_repo(
     // force-deleted by `--retire`. Checked after the equal-tip return, like
     // the dirty gate below: a checkout we won't move needs no destination.
     //
-    // Obtaining the witness IS the refusal: the MOVE below cannot be written
-    // without one, and the only producer is a `head_attachment` read of this
-    // repo. `Unborn` is a third state rather than a second spelling of
-    // detached — unreachable here, because a branch with no commits
-    // fails the `head_commit` read above, but it is answered rather than
-    // folded in so the arm cannot be quietly re-collapsed.
+    // `Unborn` is a third state rather than a second spelling of detached —
+    // unreachable here, because a branch with no commits fails the
+    // `head_commit` read above, but it is answered rather than folded in so
+    // the arm cannot be quietly re-collapsed.
     let on = match views
-        .attachment(vcs, target_repo)
+        .on(vcs, target_repo)
         .context("failed to read the branch the target's checkout stands on")?
     {
-        HeadAttachment::Attached(a) => a,
-        HeadAttachment::Detached(d) => crate::refuse!(
+        On::Branch { name, tip: Some(_) } => name,
+        On::Detached { at } => crate::refuse!(
             RefusalKind::HeadNotOnBranch,
             "target repo at {} is not on a branch (it stands at {}); refusing to \
              land onto it. Nothing would record the advance to {}. Check out the branch \
              that should receive this work (`git switch <branch>` in the target), then \
              re-run.",
             target_repo.display(),
-            d.at(),
+            ResolvedRevisionId::from(at),
             cwd_tip,
         ),
-        HeadAttachment::Unborn(u) => crate::refuse!(
+        On::Branch { name, tip: None } => crate::refuse!(
             RefusalKind::HeadNotOnBranch,
             "target repo at {} is on unborn branch '{}' (no commits yet); refusing to \
              land onto it. Nothing would record the advance to {}. Commit in the target, \
              or check out the branch that should receive this work, then re-run.",
             target_repo.display(),
-            u,
+            name,
             cwd_tip,
         ),
     };
-    if on.to_string() != branch {
+    if on.as_str() != branch {
         return Err(target_moved_line_for(
             label,
             target_repo,

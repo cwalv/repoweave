@@ -18,8 +18,7 @@ use crate::placement::PlacementOutput;
 use crate::project_merge::{conflict_stop, merge_member, MemberStop, Order};
 use crate::selector::RepoFilter;
 use crate::vcs::{
-    vcs_for, AttachedRef, HeadAttachment, LocalRefName, RawRefName, Relation, ResolvedRevisionId,
-    Spelled, Vcs, VcsError,
+    vcs_for, LocalRefName, On, RawRefName, Relation, ResolvedRevisionId, Spelled, Vcs, VcsError,
 };
 use crate::workspace::{
     member_checkout_dir, Checkout, MemberCheckout, Resolution, WorkspaceContext,
@@ -954,9 +953,10 @@ fn refuse_backwards(
                 }
                 _ => {}
             }
-            if let (Some((Site::Refs(_), _)), Ok(HeadAttachment::Attached(_))) =
-                (site_of(views, item), views.attachment(vcs, dir))
-            {
+            if let (Some((Site::Refs(_), _)), Ok(Some(_))) = (
+                site_of(views, item),
+                views.on(vcs, dir).map(|on| on.attached().cloned()),
+            ) {
                 let member = crate::alignment::Member {
                     path: &item.repo_path,
                     entry: &item.entry,
@@ -1042,8 +1042,10 @@ fn follow_detached(
                     .history()
                     .is_ancestor(at.id(), tip.id())?))
     };
-    let files = match views.attachment(vcs, dir).map_err(describe)? {
-        HeadAttachment::Detached(was) if follows(was.at()).map_err(describe)? => {
+    let files = match views.on(vcs, dir).map_err(describe)? {
+        On::Detached { at }
+            if follows(&ResolvedRevisionId::from(at.clone())).map_err(describe)? =>
+        {
             let departure = crate::alignment::Departure::of_move(vcs, views, dir, tip)
                 .map_err(|e| format!("{}: {e:#}", item.repo_path))?;
             views
@@ -1127,9 +1129,9 @@ fn advance_checkout(
     let in_workweave = item.checkout.is_workweave_slot() && !item.feature;
     let describe = |e: VcsError| format!("{}: {e:#}", repo_path.as_str());
 
-    let attached = match views.attachment(vcs, repo_dir).map_err(describe)? {
-        HeadAttachment::Detached(was) => {
-            if was.at() == target {
+    let attached = match views.on(vcs, repo_dir).map_err(describe)? {
+        On::Detached { at } => {
+            if at == *target.id() {
                 return Ok(());
             }
             let departure = crate::alignment::Departure::of_move(vcs, views, repo_dir, target)
@@ -1147,16 +1149,16 @@ fn advance_checkout(
                 .map(drop)
                 .map_err(describe);
         }
-        HeadAttachment::Unborn(u) => {
+        On::Branch { name, tip: None } => {
             return Err(format!(
-                "{}: branch '{u}' has no commits yet — rwv update --remote has no way \
+                "{}: branch '{name}' has no commits yet — rwv update --remote has no way \
                  to advance it to {}. Make an initial commit, or check out a branch \
                  that has one, then re-run.",
                 repo_path.as_str(),
                 target.display_str(),
             ));
         }
-        HeadAttachment::Attached(a) => a,
+        On::Branch { name, .. } => name,
     };
 
     let head = views.head(vcs, repo_dir).map_err(describe)?;
@@ -1189,7 +1191,7 @@ fn advance_checkout(
 
     let counterpart = &item.expected;
 
-    if item.feature && !attached.is_named(counterpart) {
+    if item.feature && attached.as_str() != counterpart.as_str() {
         return Err(format!(
             "{}: is on branch '{attached}', not '{counterpart}', the branch it sits on \
              in this feature — rwv update --remote moves only that branch.\n  \
@@ -1197,7 +1199,7 @@ fn advance_checkout(
             repo_path.as_str(),
         ));
     }
-    if !attached.is_named(counterpart) {
+    if attached.as_str() != counterpart.as_str() {
         return Err(format!(
             "{}: is on branch '{attached}', not the local counterpart \
              ('{counterpart}') of the branch the manifest declares — \
@@ -1237,7 +1239,7 @@ struct Settled {
 }
 
 enum Site {
-    Checkout(AttachedRef),
+    Checkout(RawRefName),
     Refs(RawRefName),
 }
 
@@ -1257,15 +1259,11 @@ fn site_of(views: &crate::views::Views, item: &WorkItem) -> Option<(Site, Resolv
     }
     let vcs = item.vcs.as_ref();
     let any_attached = item.checkout.is_workweave_slot() && !item.feature;
-    match views.attachment(vcs, dir) {
-        Ok(HeadAttachment::Attached(attached))
-            if any_attached || attached.is_named(&item.expected) =>
-        {
-            views
-                .head(vcs, dir)
-                .ok()
-                .map(|head| (Site::Checkout(attached), head))
-        }
+    match views.on(vcs, dir).map(|on| on.attached().cloned()) {
+        Ok(Some(attached)) if any_attached || attached.as_str() == item.expected.as_str() => views
+            .head(vcs, dir)
+            .ok()
+            .map(|head| (Site::Checkout(attached), head)),
         _ => {
             let branch = RawRefName::new(item.expected.as_str());
             let view = views.store(vcs, dir).ok()?;
@@ -1344,7 +1342,7 @@ fn declared_elsewhere(
         return Ok(Elsewhere::default());
     }
     let pvcs = crate::vcs::project_vcs();
-    let HeadAttachment::Attached(attached) = views.attachment(&*pvcs, project_dir)? else {
+    let Some(raw) = views.on(&*pvcs, project_dir)?.attached().cloned() else {
         crate::refuse!(
             InapplicableFlag,
             "`{}` names a branch a commit of the project branch's unpushed range declares, and \
@@ -1352,7 +1350,6 @@ fn declared_elsewhere(
             named[0]
         );
     };
-    let raw = RawRefName::new(attached.to_string());
     let tip = views.head(&*pvcs, project_dir)?;
     let url_remote = views
         .store(&*pvcs, project_dir)
@@ -1742,7 +1739,7 @@ fn settle_diverged(
         }
         if reset {
             let branch = match &d.site {
-                Site::Checkout(attached) => RawRefName::new(attached.to_string()),
+                Site::Checkout(attached) => attached.clone(),
                 Site::Refs(branch) => branch.clone(),
             };
             let tracked = match d.site {
@@ -1973,7 +1970,7 @@ fn settle_diverged(
             .and_then(Option::as_ref)
             .expect("a divergence has a tip");
         let (branch, on) = match &d.site {
-            Site::Checkout(attached) => (RawRefName::new(attached.to_string()), Some(attached)),
+            Site::Checkout(attached) => (attached.clone(), Some(attached)),
             Site::Refs(branch) => (branch.clone(), None),
         };
         let backup = crate::merge_upstream::reset_to_upstream(
@@ -2113,7 +2110,7 @@ fn upstream_is_push_branch(
     d: &Divergence,
 ) -> bool {
     let branch = match &d.site {
-        Site::Checkout(attached) => RawRefName::new(attached.to_string()),
+        Site::Checkout(attached) => attached.clone(),
         Site::Refs(branch) => branch.clone(),
     };
     crate::push_branch::upstream_is_push_branch(vcs, views, dir, &branch, None)

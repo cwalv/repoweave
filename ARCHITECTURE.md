@@ -541,13 +541,11 @@ rather than mechanism: **every ref write is one of four kinds —
 MOVE, ATTACH, DESTROY, DESTROY-STORE — and each method takes the proof its kind
 requires.** The proof is a value that cannot be forged:
 
-- **Observation witnesses.** `AttachedRef`, `UnbornRef` and
-  `DetachedHead` have no public constructor. The only code that
-  builds them is `vcs::head_attachment`, which reads the checkout's
-  view (`CheckoutOps::view`) and turns its `on` into a witness.
-  Keeping the view a plain value and the witness a value only that
-  function builds is what makes the witnesses unforgeable. `verify_attachment`
-  re-observes and fails with `VcsError::StaleRefWitness` if the world moved.
+- **Checkout moves.** A checkout moves only by a bring (`BringTo::Advance`,
+  `Switch`, `Detach`), planned from the checkout's view and refused under the
+  checkout's hold where the checkout no longer stands where that view read it.
+  An advance takes a `MoveWarrant`: a fast-forward, or a move off a tip a
+  `BackupWitness` holds.
 - **Destroy proofs.** `DestroyProof` is an opaque struct over a private enum:
   a branch deletion is representable only with a proof that every commit on the
   branch is reached by a ref that outlives it (`DestroyProof::landed`, which
@@ -555,8 +553,7 @@ requires.** The proof is a value that cannot be forged:
   (`DestroyProof::backed_up`, which makes the backup and holds the witness).
   The proof names the store, the branch and the tip it was proved about, and
   `vcs::destroy` deletes only at that tip, so a branch that moved since is
-  left. `Vcs::reset_attached_ref_keeping` takes a `BackupWitness`: a reset that
-  leaves a tip is representable only when a backup of that tip provably exists.
+  left.
 - **Found branches.** `FoundBranch` is the branch the alignment engine found
   in a store, with the revision a birth would start it at; a worktree is born
   only on one, so a birth derives its branch from the store rather than from an
@@ -574,7 +571,7 @@ requires.** The proof is a value that cannot be forged:
   stay empty (§2).
 
 Several witness types deliberately have **no `as_str()`** — `TrackingRef`,
-`FoundBranch`, `AttachedRef` — so a caller cannot launder a proof back into a
+`FoundBranch` — so a caller cannot launder a proof back into a
 bare string. `compile_fail` doctests pin this.
 
 A commit carries key/value **annotations** beside its message:

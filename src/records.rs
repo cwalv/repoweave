@@ -936,7 +936,7 @@ impl<'a> Store<'a> {
                         .advance_records(&self.handle, local.as_ref(), to)?;
                 self.views.applied(self.vcs, self.repo, &effect)?;
                 if advance == RecordsAdvance::Lost {
-                    self.views.moved_unseen(self.repo);
+                    self.views.may_have_moved(self.repo);
                     continue;
                 }
             }

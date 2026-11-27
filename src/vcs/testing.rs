@@ -713,30 +713,6 @@ impl Vcs for FakeVcs {
         unsupported("fetch_objects_from")
     }
 
-    fn upstream_tip(&self, _on: &AttachedRef) -> Result<Option<ResolvedRevisionId>, VcsError> {
-        unsupported("upstream_tip")
-    }
-
-    fn upstream(&self, _on: &AttachedRef) -> Result<Option<Upstream>, VcsError> {
-        unsupported("upstream")
-    }
-
-    fn push_target(
-        &self,
-        _on: &AttachedRef,
-        _url_remote: Option<&RemoteHandle>,
-    ) -> Result<Option<RemoteHandle>, VcsError> {
-        unsupported("push_target")
-    }
-
-    fn push_branch(
-        &self,
-        _on: &AttachedRef,
-        _target: &RemoteHandle,
-    ) -> Result<Option<ResolvedRevisionId>, VcsError> {
-        unsupported("push_branch")
-    }
-
     fn url_remote(&self, _repo: &Path, _url: &CloneUrl) -> Result<UrlRemote, VcsError> {
         unsupported("url_remote")
     }

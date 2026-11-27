@@ -16,7 +16,7 @@ use crate::records::{BranchName, Mode, Record, Store};
 use crate::refusal::RefusalKind;
 use crate::set_history::Integration;
 use crate::vcs::{
-    project_vcs, vcs_for, CommitId, CommitSummary, DestroyProof, HeadAttachment, Range, RawRefName,
+    project_vcs, vcs_for, CommitId, CommitSummary, DestroyProof, Range, RawRefName,
     ResolvedRevisionId, Site, Vcs, VcsError,
 };
 use crate::workspace::{project_dir, project_rel_path, Checkout, WorkspaceContext};
@@ -2120,7 +2120,7 @@ fn judge_member(
         dir,
         vcs,
     } = *member;
-    if !matches!(views.attachment(vcs, dir)?, HeadAttachment::Attached(_)) {
+    if views.on(vcs, dir)?.attached().is_none() {
         return Ok(());
     }
     let Some(their_entry) = sides.theirs.get_entry(path) else {
@@ -2571,12 +2571,12 @@ fn judge_receiving_checkout(
     if !views.handle(vcs, &there).is_ok() {
         return Ok(Moves::InCheckout);
     }
-    let sits_on = match views.attachment(vcs, &there)? {
-        HeadAttachment::Attached(on) if on.to_string() == receiving.as_str() => {
+    let sits_on = match views.on(vcs, &there)?.attached() {
+        Some(on) if on.as_str() == receiving.as_str() => {
             return Ok(Moves::InCheckout);
         }
-        HeadAttachment::Attached(on) => Some(on.to_string()),
-        _ => None,
+        Some(on) => Some(on.to_string()),
+        None => None,
     };
     if crate::shared_members::held_by_presented(views, target_workspace, &landing.project)
         .contains(path)

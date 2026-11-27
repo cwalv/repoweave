@@ -8,7 +8,7 @@ use crate::manifest::{
 use crate::repin::Naming;
 use crate::selector::RepoFilter;
 use crate::vcs::{
-    project_vcs, vcs_for, HeadAttachment, RawRevisionId, Relation, ResolvedRevisionId, Spelled, Vcs,
+    project_vcs, vcs_for, On, RawRevisionId, Relation, ResolvedRevisionId, Spelled, Vcs,
 };
 use crate::workspace::{project_dir, Checkout, WorkspaceContext};
 use anyhow::Context;
@@ -134,7 +134,7 @@ pub fn generate_lock(
         // Ask what HEAD *is* before asking what it resolves to.
         //
         // "On no branch" is four situations, not one: detached, unborn,
-        // not-a-repo, and an unreadable ref database. `head_attachment` is
+        // not-a-repo, and an unreadable ref database. The view's `on` is
         // total over the three that are states and returns the two that are
         // errors as errors, so the `Err` arm below must refuse and name the
         // repo. Collapsing it to a `.ok()` would leave an operator whose
@@ -147,11 +147,11 @@ pub fn generate_lock(
         // about the branch first would print advice ahead of the error that
         // says the commit does not exist.
         let detached = match views
-            .attachment(&*vcs, repo_dir)
+            .on(&*vcs, repo_dir)
             .map_err(|e| crate::untokened!(EnvironmentPassthrough, "{}: {:#}", repo_path, e))?
         {
-            HeadAttachment::Attached(_) | HeadAttachment::Unborn(_) => None,
-            HeadAttachment::Detached(d) => Some(d),
+            On::Branch { .. } => None,
+            On::Detached { at } => Some(at),
         };
 
         // Unborn HEAD: `named_head` returns a `CommandFailed` whose stderr
@@ -165,10 +165,10 @@ pub fn generate_lock(
         // (sync auto-relock) so a hard gate would break legitimate flows.
         // Warning text follows the house refusal pattern: name the state,
         // name the consequence, name the next verb. The SHA comes from the
-        // witness, which is the value that established the state, rather than
+        // view, which is the value that established the state, rather than
         // from `version` — which may carry a tag as its display form.
         if let Some(d) = detached {
-            let short = d.at().id().short();
+            let short = d.short();
             eprintln!(
                 "warning: pinning {short}, a checkout on no branch, in {repo_path}: \
                  no branch names this commit; a later fetch materializes it attached to \
@@ -727,7 +727,7 @@ fn judge_member(
     let was = old
         .and_then(|lock| lock.get_entry(path))
         .map(|e| e.version.clone());
-    if let HeadAttachment::Unborn(_) = views.attachment(&*vcs, dir)? {
+    if let On::Branch { tip: None, .. } = views.on(&*vcs, dir)? {
         lines.extend(Aligner::pin_note(&member, &plan, path));
         return Ok(Judgment::kept(lines));
     }

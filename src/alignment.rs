@@ -15,10 +15,7 @@ use crate::diagnosis::{Fact, FactKind, Form, Judged, Judging, State};
 use crate::manifest::{LockFile, Manifest, ProjectName, RepoEntry, RepoPath, Role};
 use crate::records::{BranchName, Lookup, Record, Store};
 use crate::state_file::StateFile;
-use crate::vcs::{
-    project_vcs, CommitSummary, HeadAttachment, LocalRefName, RawRefName, ResolvedRevisionId,
-    Upstream, Vcs,
-};
+use crate::vcs::{project_vcs, CommitSummary, On, RawRefName, ResolvedRevisionId, Upstream, Vcs};
 
 pub const WORKSPACE_STATE_FILE: &str = "rwv-workspace-state";
 
@@ -863,13 +860,12 @@ impl Aligner {
         let vcs = project_vcs();
         let reading = read_state(vcs.as_ref(), views, &project_dir)?;
         let head = if views.handle(&*vcs, &project_dir).is_ok() {
-            Some(views.attachment(&*vcs, &project_dir)?)
+            Some(views.on(&*vcs, &project_dir)?)
         } else {
             None
         };
         let checked_out = match &head {
-            Some(HeadAttachment::Attached(a)) => Some(a.to_string()),
-            Some(HeadAttachment::Unborn(u)) => Some(u.name().as_str().to_owned()),
+            Some(On::Branch { name, .. }) => Some(name.as_str().to_owned()),
             _ => None,
         };
         let mut record = None;
@@ -1141,15 +1137,18 @@ impl Aligner {
         m: &Member<'_>,
         plan: &Plan,
     ) -> anyhow::Result<bool> {
-        let head = views.attachment(m.vcs, m.dir)?;
+        let head = views.on(m.vcs, m.dir)?;
         Ok(match (&plan.target, &head) {
             (Target::AsFound, _) => true,
-            (Target::Detached { at, .. }, HeadAttachment::Detached(now)) => now.at() == at,
+            (Target::Detached { at, .. }, On::Detached { at: now }) => now == at.id(),
             (Target::Detached { .. }, _) => false,
-            (Target::Branch { name, found, .. }, HeadAttachment::Attached(a)) => {
-                a.is_named(&LocalRefName::of_branch(name))
-                    && !matches!(found, Found::Nowhere | Found::OnRemote { .. })
-            }
+            (
+                Target::Branch { name, found, .. },
+                On::Branch {
+                    name: on,
+                    tip: Some(_),
+                },
+            ) => on == name && !matches!(found, Found::Nowhere | Found::OnRemote { .. }),
             (Target::Branch { .. }, _) => false,
         })
     }
@@ -1161,7 +1160,7 @@ impl Aligner {
         m: &Member<'_>,
         plan: &Plan,
     ) -> anyhow::Result<Off> {
-        let head = views.attachment(m.vcs, m.dir)?;
+        let head = views.on(m.vcs, m.dir)?;
         let onto = match &plan.target {
             Target::Branch {
                 found:
@@ -1174,9 +1173,11 @@ impl Aligner {
             _ => None,
         };
         Ok(match head {
-            HeadAttachment::Attached(a) => {
+            On::Branch {
+                name: leaving,
+                tip: Some(_),
+            } => {
                 let tip = views.head(m.vcs, m.dir)?;
-                let leaving = RawRefName::new(a.to_string());
                 let mut stray = views.stray_commits(
                     m.vcs,
                     m.dir,
@@ -1206,16 +1207,16 @@ impl Aligner {
                     stray.retain(|c| !copied.contains(&c.id));
                 }
                 Off::OnBranch {
-                    branch: a.to_string(),
+                    branch: leaving.to_string(),
                     stray,
                 }
             }
-            HeadAttachment::Unborn(u) => Off::OnBranch {
-                branch: u.name().as_str().to_owned(),
+            On::Branch { name, tip: None } => Off::OnBranch {
+                branch: name.as_str().to_owned(),
                 stray: Vec::new(),
             },
-            HeadAttachment::Detached(d) => {
-                let unpushed = views.stray_commits(m.vcs, m.dir, d.at().id(), None, None)?;
+            On::Detached { at } => {
+                let unpushed = views.stray_commits(m.vcs, m.dir, &at, None, None)?;
                 if unpushed.is_empty() {
                     Off::DetachedElsewhere
                 } else {
@@ -1594,8 +1595,8 @@ impl Aligner {
                 fast_forward_to: Some(pin),
                 ..
             },
-            HeadAttachment::Attached(_),
-        ) = (&plan.target, views.attachment(m.vcs, m.dir)?)
+            Some(_),
+        ) = (&plan.target, views.on(m.vcs, m.dir)?.attached())
         {
             advance(views, m, pin)?;
         }
@@ -1609,11 +1610,11 @@ impl Aligner {
         plan: &Plan,
         departure: &Departure,
     ) -> anyhow::Result<()> {
-        let head = views.attachment(m.vcs, m.dir)?;
+        let head = views.on(m.vcs, m.dir)?;
         match &plan.target {
             Target::AsFound => {}
             Target::Detached { at, .. } => match head {
-                HeadAttachment::Attached(_) | HeadAttachment::Detached(_) => {
+                On::Branch { tip: Some(_), .. } | On::Detached { .. } => {
                     views.bring_to(
                         m.vcs,
                         m.dir,
@@ -1624,7 +1625,7 @@ impl Aligner {
                         None,
                     )?;
                 }
-                HeadAttachment::Unborn(_) => {
+                On::Branch { tip: None, .. } => {
                     return Err(crate::untokened!(
                         InternalInvariant,
                         "{}: an unborn branch cannot be detached",
@@ -1674,7 +1675,7 @@ impl Aligner {
                     })?;
                 views.switch_to(m.vcs, m.dir, name, &tip, *departure)?;
                 if let Some(pin) = fast_forward_to {
-                    if let HeadAttachment::Attached(_) = views.attachment(m.vcs, m.dir)? {
+                    if views.on(m.vcs, m.dir)?.attached().is_some() {
                         advance(views, m, pin)?;
                     }
                 }

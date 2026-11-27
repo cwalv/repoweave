@@ -6,7 +6,7 @@
 //!   1. **"Which ref is this checkout on."** The suite had no assertion of
 //!      that shape at all — the fetch-detach test asserts `rev-parse HEAD`
 //!      equality against a fixture that pre-detached the repo, so it cannot
-//!      see a detach. `head_attachment` gives that question a type, and
+//!      see a detach. `Views::on` gives that question a type, and
 //!      every test here that touches ref state asserts against it.
 //!   2. **Four states, not one `None`.** `current_ref` collapsed "on a
 //!      branch" / "unborn" / "detached" / "not a repo at all" into a single
@@ -26,8 +26,8 @@ use repoweave::git::git_vcs;
 use repoweave::manifest::{ProjectName, WorkweaveId, WorkweaveName};
 use repoweave::op_state::SavepointKey;
 use repoweave::vcs::{
-    EphemeralRefName, HeadAttachment, MidOperation, RawRefName, RefNameError, ResolvedRevisionId,
-    TrackingRef, VcsError, VcsErrorKind,
+    EphemeralRefName, MidOperation, On, RawRefName, RefNameError, ResolvedRevisionId, TrackingRef,
+    VcsError, VcsErrorKind,
 };
 use std::path::Path;
 use tempfile::TempDir;
@@ -81,7 +81,7 @@ fn commit(repo: &Path, file: &str, content: &str) -> ResolvedRevisionId {
 }
 
 /// The branch HEAD is on, as git itself reports it — the independent
-/// oracle the `head_attachment` assertions are checked against.
+/// oracle the `Views::on` assertions are checked against.
 fn git_says_branch(repo: &Path) -> Option<String> {
     let out = common::git()
         .args(["symbolic-ref", "--short", "HEAD"])
@@ -98,19 +98,16 @@ fn git_says_branch(repo: &Path) -> Option<String> {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn head_attachment_reports_the_branch_a_checkout_is_on() {
+fn checkout_on_reports_the_branch_a_checkout_is_on() {
     let repo = repo_with_commit();
 
     let observed = repoweave::views::Views::new()
-        .attachment(&*git_vcs(), repo.path())
+        .on(&*git_vcs(), repo.path())
         .unwrap();
 
     match &observed {
-        HeadAttachment::Attached(a) => {
-            assert_eq!(a.to_string(), "main");
-            assert_eq!(a.repo(), repo.path(), "witness carries its provenance");
-        }
-        other => panic!("expected Attached, got {other:?}"),
+        On::Branch { name, tip: Some(_) } => assert_eq!(name.as_str(), "main"),
+        other => panic!("expected a branch with a commit, got {other:?}"),
     }
     assert_eq!(
         observed.to_string(),
@@ -121,25 +118,24 @@ fn head_attachment_reports_the_branch_a_checkout_is_on() {
 }
 
 #[test]
-fn head_attachment_reports_unborn_separately_from_attached() {
+fn checkout_on_reports_unborn_separately_from_attached() {
     let repo = empty_repo();
 
     match repoweave::views::Views::new()
-        .attachment(&*git_vcs(), repo.path())
+        .on(&*git_vcs(), repo.path())
         .unwrap()
     {
-        HeadAttachment::Unborn(u) => {
+        On::Branch { name, tip: None } => {
             // `symbolic-ref` succeeds here, so the state is reportable
             // rather than merely diagnosable.
-            assert_eq!(u.name().as_str(), "main");
-            assert_eq!(u.repo(), repo.path());
+            assert_eq!(name.as_str(), "main");
         }
-        other => panic!("expected Unborn, got {other:?}"),
+        other => panic!("expected an unborn branch, got {other:?}"),
     }
 }
 
 #[test]
-fn head_attachment_reports_detached_separately_from_unborn() {
+fn checkout_on_reports_detached_separately_from_unborn() {
     let repo = repo_with_commit();
     let tip = repoweave::views::Views::new()
         .head(&*git_vcs(), repo.path())
@@ -147,14 +143,11 @@ fn head_attachment_reports_detached_separately_from_unborn() {
     common::git_in(repo.path(), &["checkout", "--detach", tip.id().as_str()]);
 
     match repoweave::views::Views::new()
-        .attachment(&*git_vcs(), repo.path())
+        .on(&*git_vcs(), repo.path())
         .unwrap()
     {
-        HeadAttachment::Detached(d) => {
-            assert_eq!(d.at(), &tip);
-            assert_eq!(d.repo(), repo.path());
-        }
-        other => panic!("expected Detached, got {other:?}"),
+        On::Detached { at } => assert_eq!(&at, tip.id()),
+        other => panic!("expected detached, got {other:?}"),
     }
     assert_eq!(
         git_says_branch(repo.path()),
@@ -164,7 +157,7 @@ fn head_attachment_reports_detached_separately_from_unborn() {
 }
 
 #[test]
-fn head_attachment_names_the_branch_not_the_shortest_unambiguous_ref() {
+fn checkout_on_names_the_branch_not_the_shortest_unambiguous_ref() {
     // `git symbolic-ref --short HEAD` answers with the shortest name that
     // is unambiguous *among all refs*, so a tag of the same name turns
     // `main` into `heads/main`. Every witness minted in the repo would then
@@ -178,18 +171,16 @@ fn head_attachment_names_the_branch_not_the_shortest_unambiguous_ref() {
     );
 
     let observed = repoweave::views::Views::new()
-        .attachment(&*git_vcs(), repo.path())
+        .on(&*git_vcs(), repo.path())
         .unwrap();
 
     assert_eq!(observed.to_string(), "on branch 'main'");
-    let HeadAttachment::Attached(a) = &observed else {
-        panic!("expected Attached, got {observed:?}");
-    };
-    // The round trip is the property that matters: the name a witness
+    assert!(observed.attached().is_some(), "{observed:?}");
+    // The round trip is the property that matters: the name the view
     // carries has to be resolvable as a branch.
     assert!(
         repoweave::views::Views::new()
-            .store(&*git_vcs(), a.repo())
+            .store(&*git_vcs(), repo.path())
             .map(|view| view.resolved_tip(&RawRefName::new("main")))
             .unwrap()
             .is_some(),
@@ -207,7 +198,7 @@ fn a_symbolic_head_that_names_no_branch_is_an_error_not_an_attachment() {
     common::git_in(repo.path(), &["symbolic-ref", "HEAD", "refs/foo/bar"]);
 
     let err = repoweave::views::Views::new()
-        .attachment(&*git_vcs(), repo.path())
+        .on(&*git_vcs(), repo.path())
         .unwrap_err();
     assert_eq!(err.kind(), VcsErrorKind::Failed);
     assert!(
@@ -217,13 +208,13 @@ fn a_symbolic_head_that_names_no_branch_is_an_error_not_an_attachment() {
 }
 
 #[test]
-fn head_attachment_on_a_non_repo_is_not_a_detached_head() {
+fn checkout_on_on_a_non_repo_is_not_a_detached_head() {
     // The shipped `current_ref` returned `Ok(None)` here, which is why
     // `rwv push` reported "stands on no branch" for a directory with no
     // git in it at all.
     let dir = common::tempdir().unwrap();
 
-    match repoweave::views::Views::new().attachment(&*git_vcs(), dir.path()) {
+    match repoweave::views::Views::new().on(&*git_vcs(), dir.path()) {
         Err(VcsError::Open {
             repo: p,
             failure: repoweave::vcs::OpenFailure::NotACheckout,
@@ -233,12 +224,12 @@ fn head_attachment_on_a_non_repo_is_not_a_detached_head() {
 }
 
 #[test]
-fn head_attachment_kinds_are_distinguishable_in_json_output() {
+fn checkout_on_kinds_are_distinguishable_in_json_output() {
     // Doctor / push / lock all report through the `--json` surface; the
     // point of the split is lost if the wire form re-collapses it.
     let dir = common::tempdir().unwrap();
     let err = repoweave::views::Views::new()
-        .attachment(&*git_vcs(), dir.path())
+        .on(&*git_vcs(), dir.path())
         .unwrap_err();
     assert_eq!(err.kind(), VcsErrorKind::NotACheckout);
 }

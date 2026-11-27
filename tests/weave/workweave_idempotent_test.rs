@@ -60,7 +60,7 @@ role = "owned"
 /// The ref this checkout is on. Panics when HEAD is detached — every caller
 /// here is asserting an attachment, so a detach is a failure, not a value.
 ///
-/// Delegates to the shared §4.7 primitive (`vcs::head_attachment`) rather
+/// Delegates to the shared §4.7 primitive (`Views::on`) rather
 /// than `git symbolic-ref --short HEAD`; see `tests/common/mod.rs`.
 fn current_branch(dir: &Path) -> String {
     common::checkout_ref(dir).unwrap_or_else(|| {

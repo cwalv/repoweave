@@ -356,11 +356,9 @@ pub(crate) fn compute_relation(
 ///   verb to reach for. Distinguishing the two in the *output* would be a
 ///   schema change.
 fn checkout_branch(vcs: &dyn Vcs, views: &crate::views::Views, repo_abs: &Path) -> Option<String> {
-    use crate::vcs::HeadAttachment;
-    match views.attachment(vcs, repo_abs) {
-        Ok(HeadAttachment::Attached(a)) => Some(a.to_string()),
-        Ok(HeadAttachment::Unborn(u)) => Some(u.name().as_str().to_owned()),
-        Ok(HeadAttachment::Detached(_)) | Err(_) => None,
+    match views.on(vcs, repo_abs) {
+        Ok(crate::vcs::On::Branch { name, .. }) => Some(name.as_str().to_owned()),
+        Ok(crate::vcs::On::Detached { .. }) | Err(_) => None,
     }
 }
 
@@ -1068,13 +1066,16 @@ fn judge_push_branch(
     repo_abs: &Path,
     entry: &crate::manifest::RepoEntry,
 ) -> Option<crate::diagnosis::Judged> {
-    use crate::vcs::HeadAttachment;
-    let Ok(HeadAttachment::Attached(attached)) = views.attachment(vcs, repo_abs) else {
-        return None;
-    };
+    let attached = views.on(vcs, repo_abs).ok()?.attached()?.clone();
     let url_remote = crate::url_remote::present(vcs, repo_abs, &entry.url).ok()?;
-    let (standing, _) =
-        crate::push_branch::standing(vcs, views, &attached, url_remote.as_ref()).ok()?;
+    let (standing, _) = crate::push_branch::standing_of_branch(
+        vcs,
+        views,
+        repo_abs,
+        &attached,
+        url_remote.as_ref(),
+    )
+    .ok()?;
     crate::push_branch::judge(
         vcs,
         views,

@@ -12,11 +12,10 @@ use crate::alignment::Departure;
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{
     Annotation, BackupWitness, BringPlan, BringTo, Brought, Checkout, CheckoutView, CommitId,
-    CommitSummary, CommitWhat, Committed, ConflictOp, Effect, FoundBranch, HeadAttachment,
-    HeldAlone, HeldWhy, Integrated, Integration, ListedBackup, MidOperation, Now, OpRecord,
-    Operation, RawRefName, RecordKey, RecoverHow, Recovered, RemoteTracking, ResolvedRevisionId,
-    RestoreConsent, RestorePlan, RestoreWhat, Restored, Resumed, Store, StoreId, StoreView, Vcs,
-    VcsError, Why,
+    CommitSummary, CommitWhat, Committed, ConflictOp, Effect, FoundBranch, HeldAlone, HeldWhy,
+    Integrated, Integration, ListedBackup, MidOperation, Now, On, OpRecord, Operation, RawRefName,
+    RecordKey, RecoverHow, Recovered, RemoteTracking, ResolvedRevisionId, RestoreConsent,
+    RestorePlan, RestoreWhat, Restored, Resumed, Store, StoreId, StoreView, Vcs, VcsError, Why,
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -118,9 +117,9 @@ impl Views {
         Ok(ResolvedRevisionId::from_canonical(head.id().clone(), name))
     }
 
-    /// What the checkout at `dir` stands on, as a witness.
-    pub fn attachment(&self, vcs: &dyn Vcs, dir: &Path) -> Result<HeadAttachment, VcsError> {
-        Ok(self.checkout(vcs, dir)?.attachment(dir))
+    /// What the checkout at `dir` stands on.
+    pub fn on(&self, vcs: &dyn Vcs, dir: &Path) -> Result<On, VcsError> {
+        Ok(self.checkout(vcs, dir)?.on.clone())
     }
 
     /// The operation the checkout at `dir` is stopped in; `None` too where
@@ -538,13 +537,6 @@ impl Views {
         held.checkouts.clear();
         held.stores.clear();
         held.store_of.clear();
-    }
-
-    /// A write that hands back no view, or that failed, acted on the checkout
-    /// at `dir`: what is held of it and of its store is read again when next
-    /// asked.
-    pub fn moved_unseen(&self, dir: &Path) {
-        self.forget(dir);
     }
 
     /// A population write placed files and submodule checkouts in the

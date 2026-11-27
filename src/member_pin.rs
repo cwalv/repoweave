@@ -6,7 +6,7 @@ use crate::diagnosis::{Judged, Report, State};
 use crate::lock::{self, CommitMessage};
 use crate::manifest::{LockFile, Project, RepoPath};
 use crate::refusal::RefusalKind;
-use crate::vcs::{vcs_for, HeadAttachment};
+use crate::vcs::{vcs_for, On};
 use crate::workspace::{project_dir, WorkspaceContext};
 use anyhow::Context;
 use std::collections::BTreeSet;
@@ -39,10 +39,7 @@ pub(crate) fn pin_refusals(
                 .judge(member.vcs),
         );
     }
-    let moving_detached_head = matches!(
-        views.attachment(member.vcs, member.dir)?,
-        HeadAttachment::Detached(_)
-    );
+    let moving_detached_head = matches!(views.on(member.vcs, member.dir)?, On::Detached { .. });
     if aligns {
         for line in aligner.blocked(views, member, &plan, member.path)? {
             let held_for_backup = moving_detached_head

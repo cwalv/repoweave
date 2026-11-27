@@ -689,10 +689,7 @@ impl Carrier<'_> {
             if crate::take_in::stopped_under(&*views.checkout(vcs.as_ref(), &dir)?, key) {
                 self.replay(views, carrying, key.clone())?;
             }
-            if matches!(
-                views.attachment(vcs.as_ref(), &dir)?,
-                crate::vcs::HeadAttachment::Attached(_)
-            ) {
+            if views.on(vcs.as_ref(), &dir)?.attached().is_some() {
                 continue;
             }
             let head = views.head(vcs.as_ref(), &dir)?.id().clone();
@@ -749,10 +746,12 @@ impl Carrier<'_> {
         let dir = self.repos.dir(&carrying.repo);
         let vcs = self.repos.vcs(&carrying.repo)?;
         let branch = carrying.checkout_on.clone();
-        if let crate::vcs::HeadAttachment::Attached(on) = views.attachment(vcs.as_ref(), &dir)? {
-            if on.to_string() == branch {
-                return Ok(());
-            }
+        if views
+            .on(vcs.as_ref(), &dir)?
+            .attached()
+            .is_some_and(|on| on.as_str() == branch)
+        {
+            return Ok(());
         }
         let raw = RawRefName::new(branch);
         let tip = views
@@ -1244,7 +1243,7 @@ impl Carrier<'_> {
     ) -> anyhow::Result<CommitId> {
         let dir = self.repos.dir(repo);
         let vcs = self.repos.vcs(repo)?;
-        let crate::vcs::HeadAttachment::Attached(on) = views.attachment(vcs.as_ref(), &dir)? else {
+        let Some(on) = views.on(vcs.as_ref(), &dir)?.attached().cloned() else {
             return Err(crate::untokened!(
                 EnvironmentPassthrough,
                 "{}: is on no branch, so no dependent is carried in it",

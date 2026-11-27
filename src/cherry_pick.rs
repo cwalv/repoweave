@@ -21,8 +21,8 @@ use crate::parallel::OutputMode;
 use crate::records::Record;
 use crate::refusal::RefusalKind;
 use crate::vcs::{
-    project_vcs, vcs_for, Annotation, CommitId, CommitInfo, HeadAttachment, Range,
-    ResolvedRevisionId, Spelled, Vcs, VcsError,
+    project_vcs, vcs_for, Annotation, CommitId, CommitInfo, Range, ResolvedRevisionId, Spelled,
+    Vcs, VcsError,
 };
 use crate::workspace::{project_dir, project_rel_path, WorkspaceContext};
 use anyhow::Context;
@@ -1263,7 +1263,7 @@ fn plan_copies(
             .map(|view| view.tracked_paths())?,
         None,
     ));
-    if !matches!(views.attachment(mvcs, mdir)?, HeadAttachment::Attached(_)) {
+    if views.on(mvcs, mdir)?.attached().is_none() {
         return Err(crate::untokened!(
             Owed,
             "{path}: its checkout is on no branch here, so there is no branch to copy onto"

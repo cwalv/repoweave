@@ -6,7 +6,7 @@
 
 use crate::alignment::{Aligner, Mode};
 use crate::manifest::{Manifest, RepoEntry, RepoPath, Role};
-use crate::vcs::{HeadAttachment, RawRefName, Vcs};
+use crate::vcs::{RawRefName, ResolvedRevisionId, Vcs};
 use crate::workspace::WorkspaceContext;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -105,15 +105,10 @@ fn published(
     views: &crate::views::Views,
     project_dir: &Path,
 ) -> Option<BTreeMap<String, RepoEntry>> {
-    let HeadAttachment::Attached(attached) = views.attachment(vcs, project_dir).ok()? else {
-        return None;
-    };
-    let url_remote = views
-        .store(vcs, project_dir)
-        .map(|view| view.project_url_remote())
-        .ok()?;
-    let target = vcs.push_target(&attached, url_remote.as_ref()).ok()??;
-    let tip = vcs.push_branch(&attached, &target).ok()??;
+    let attached = views.on(vcs, project_dir).ok()?.attached()?.clone();
+    let store = views.store(vcs, project_dir).ok()?;
+    let target = store.push_target(&attached, store.project_url_remote().as_ref())?;
+    let tip = ResolvedRevisionId::from(store.copy(&target, &attached)?.clone());
     let text = views
         .store_handle(vcs, project_dir)
         .ok()?

@@ -227,12 +227,7 @@ pub(crate) fn merge_member(
         );
     }
     let attached = match &seen.on {
-        crate::vcs::On::Branch { tip: Some(_), .. } if !as_refs => {
-            match views.attachment(vcs.as_ref(), dir)? {
-                crate::vcs::HeadAttachment::Attached(attached) => Some(attached),
-                _ => None,
-            }
-        }
+        crate::vcs::On::Branch { name, tip: Some(_) } if !as_refs => Some(name.clone()),
         _ => None,
     };
     let Some(_) = attached else {
@@ -1329,15 +1324,13 @@ pub(crate) fn settle_replayed_manifest(
         },
     };
     refuse_unparseable_working_manifest(vcs, &repo, dir, &resume, &fix)?;
-    let in_the_way = match views.attachment(vcs, dir)? {
-        crate::vcs::HeadAttachment::Attached(on) if on.to_string() != rebase.intent.branch => {
-            Some(format!(
-                "'{on}' is checked out, not '{}', the branch the replay wrote",
-                rebase.intent.branch
-            ))
-        }
-        crate::vcs::HeadAttachment::Attached(_) => None,
-        _ => Some(format!(
+    let in_the_way = match views.on(vcs, dir)?.attached() {
+        Some(on) if on.as_str() != rebase.intent.branch => Some(format!(
+            "'{on}' is checked out, not '{}', the branch the replay wrote",
+            rebase.intent.branch
+        )),
+        Some(_) => None,
+        None => Some(format!(
             "the checkout is on no branch, not on '{}', the branch the replay wrote",
             rebase.intent.branch
         )),

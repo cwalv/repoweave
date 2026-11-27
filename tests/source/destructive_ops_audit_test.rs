@@ -1408,8 +1408,7 @@ fn enumerated_wrapper_callers_match_audited_counts() {
 /// That declaration sits in the file's first twenty lines, so reading it as
 /// a test-module boundary would cut the scan there and put the whole typed
 /// VCS seam outside every count in this file — the trait the destructive
-/// wrappers are declared on, and `reset_attached_ref_keeping`, the sole caller
-/// the `--hard` justification names.
+/// wrappers are declared on.
 #[test]
 fn the_scan_reads_past_a_test_module_declaration() {
     let text = std::fs::read_to_string(src_dir().join("vcs.rs")).expect("read src/vcs.rs");

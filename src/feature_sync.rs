@@ -20,9 +20,8 @@ use crate::records::{Mode, Record};
 use crate::refusal::RefusalKind;
 use crate::set_history::Integration;
 use crate::vcs::{
-    project_vcs, vcs_for, AttachedRef, BackupSource, CommitId, CommitSummary, ConflictOp,
-    DerivedContentPolicy, HeadAttachment, Range, RawRefName, Relation, ResolvedRevisionId, Spelled,
-    Vcs, VcsError,
+    project_vcs, vcs_for, BackupSource, CommitId, CommitSummary, ConflictOp, DerivedContentPolicy,
+    Range, RawRefName, Relation, ResolvedRevisionId, Spelled, Vcs, VcsError,
 };
 use crate::workspace::{project_dir, project_rel_path, Checkout, WorkspaceContext};
 use anyhow::Context;
@@ -924,9 +923,9 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
         }
     }
 
-    let attached = match views.attachment(vcs, dir)? {
-        HeadAttachment::Attached(attached) => attached,
-        _ => {
+    let attached = match views.on(vcs, dir)?.attached() {
+        Some(attached) => attached.clone(),
+        None => {
             return Err(crate::untokened!(
                 EnvironmentPassthrough,
                 "the project repo left its branch while sync judged it"
@@ -1187,12 +1186,12 @@ fn judge_push_branch(
     views: &crate::views::Views,
     dir: &Path,
     repo: &str,
-    on: &AttachedRef,
+    on: &RawRefName,
     receiving: &[CommitId],
     project: bool,
     report: &mut Report,
 ) -> anyhow::Result<()> {
-    let branch = RawRefName::new(on.to_string());
+    let branch = on.clone();
     let Some(upstream) = views
         .store(vcs, dir)
         .map(|view| view.takes_in_from(&branch).cloned())?
@@ -1292,9 +1291,9 @@ fn plan_member(
     if !matches!(entry.role, Role::Owned | Role::Fork) {
         return Ok(None);
     }
-    let attached = match views.attachment(&*vcs, &dir)? {
-        HeadAttachment::Attached(attached) => attached,
-        _ => return Ok(None),
+    let attached = match views.on(&*vcs, &dir)?.attached() {
+        Some(attached) => attached.clone(),
+        None => return Ok(None),
     };
     let head = views.head(&*vcs, &dir)?.id().clone();
     let mut member = Member {
@@ -1451,7 +1450,7 @@ fn plan_member(
     }
     if inputs.reset {
         let live = crate::pins::live_pins(views, sync.ctx.primary_path())?;
-        let branch = crate::branch_ref::BranchRef::Local(RawRefName::new(attached.to_string()));
+        let branch = crate::branch_ref::BranchRef::Local(attached.clone());
         let (was, now) = (rev(&head), rev(&source));
         let change = crate::pins::RefChange {
             branch: &branch,
@@ -1652,7 +1651,7 @@ pub(crate) fn patch_fact(
 fn judge_member_moves(
     views: &crate::views::Views,
     member: &Member,
-    on: &AttachedRef,
+    on: &RawRefName,
     report: &mut Report,
 ) -> anyhow::Result<()> {
     let vcs = member.vcs.as_ref();
@@ -1665,7 +1664,7 @@ fn judge_member_moves(
         views.checkout(vcs, dir).map(|view| view.tracked_paths())?,
         None,
     ));
-    let branch = RawRefName::new(on.to_string());
+    let branch = on.clone();
     let own = crate::path_spelling::CanonicalPath::of(dir);
     let elsewhere: Vec<PathBuf> = views
         .store(vcs, dir)
@@ -2118,9 +2117,9 @@ fn take_member(
         .map_err(|e| rebase_refusal(sync, path.as_str(), dir, vcs, e))?;
         report_dropped_derived(path.as_str(), dir, vcs, views, &step);
     }
-    let attached = match views.attachment(vcs, dir)? {
-        HeadAttachment::Attached(attached) => attached,
-        _ => {
+    let attached = match views.on(vcs, dir)?.attached() {
+        Some(attached) => attached.clone(),
+        None => {
             return Err(crate::untokened!(
                 EnvironmentPassthrough,
                 "{path}: left its branch during the sync"
@@ -2128,7 +2127,7 @@ fn take_member(
         }
     };
     let head = views.head(vcs, dir)?;
-    let branch = RawRefName::new(attached.to_string());
+    let branch = attached.clone();
     let src = rev(source);
     if reset {
         if head.id() != source {
@@ -2467,9 +2466,9 @@ fn take_project(
         .map_err(|e| rebase_refusal(sync, &label, dir, vcs, e))?;
         return Ok(());
     }
-    let attached = match views.attachment(vcs, dir)? {
-        HeadAttachment::Attached(attached) => attached,
-        _ => {
+    let attached = match views.on(vcs, dir)?.attached() {
+        Some(attached) => attached.clone(),
+        None => {
             crate::project_merge::settle_replayed_manifest(
                 vcs,
                 views,
@@ -2484,7 +2483,7 @@ fn take_project(
             ));
         }
     };
-    let branch = RawRefName::new(attached.to_string());
+    let branch = attached.clone();
     let src = rev(source);
     let here = rev(head);
     if reset {

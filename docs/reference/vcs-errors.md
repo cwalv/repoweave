@@ -284,18 +284,3 @@ an ambiguous spelling, spell the one you mean in full — one of the spellings
 it again with `rwv member pin <repo> <rev>` using the full spelling, or rename
 the ref that was not meant.
 
-### `stale-ref-witness`
-
-**Condition.** rwv observed where a repo's HEAD was, and by the time it acted on
-that observation the repo had moved. Carries what was expected and what was
-found.
-
-**What it means.** rwv re-observes before every ref write rather than trusting
-the earlier read, and refuses when the two disagree. Something moved the repo in
-between: another rwv invocation, a git command in another terminal, an editor's
-VCS integration.
-
-**Exits.** Re-run. The second run observes the repo where it now is and proceeds
-from there. If it repeats, something is moving the repo concurrently — find it
-before re-running, because the refusal is the only thing standing between that
-process and an interleaved write.

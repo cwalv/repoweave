@@ -4,15 +4,15 @@ use crate::op_state::SavepointKey;
 use crate::path_spelling::{printed_path, CanonicalPath};
 use crate::registry::{CloneUrl, RecordedRemote};
 use crate::vcs::{
-    AbsentRemote, Action, Annotation, Arg, AttachedRef, BackupMark, BackupName, BackupSource,
-    BackupWitness, CommitId, ConflictOp, ContentIdentity, DerivedContentPolicy,
-    DerivedContentResolution, DiffBeyond, DiscardOutcome, HeadAttachment, Holds, InTheWay,
-    LocalRefName, LockDriverPart, MemberBirth, MidOperation, On, PathStanding, PinOutcome,
-    PruningFetch, RawRefName, RawRevisionId, RecordedSubmodule, RefOrigin, RefRestoreOutcome,
-    RefSavepoint, RefreshScope, RefreshWrite, RemoteDefaultBranch, RemoteHandle, RemoteNameTaken,
-    RemoteRef, ResolvedRevisionId, Spelling, StoppedKind, SubmoduleBirth, SubmoduleCheckout,
-    SubmoduleFollow, ToolReadiness, TrackedFile, TrackedFileKind, UnconfirmedRemote, Upstream,
-    UrlRemote, Vcs, VcsError, VerifiedRestoreOutcome, WorkspacePopulation,
+    AbsentRemote, Action, Annotation, Arg, BackupMark, BackupName, BackupSource, BackupWitness,
+    CommitId, ConflictOp, ContentIdentity, DerivedContentPolicy, DerivedContentResolution,
+    DiffBeyond, DiscardOutcome, Holds, InTheWay, LocalRefName, LockDriverPart, MemberBirth,
+    MidOperation, On, PathStanding, PinOutcome, PruningFetch, RawRefName, RawRevisionId,
+    RecordedSubmodule, RefOrigin, RefRestoreOutcome, RefSavepoint, RefreshScope, RefreshWrite,
+    RemoteDefaultBranch, RemoteHandle, RemoteNameTaken, RemoteRef, ResolvedRevisionId, Spelling,
+    StoppedKind, SubmoduleBirth, SubmoduleCheckout, SubmoduleFollow, ToolReadiness, TrackedFile,
+    TrackedFileKind, UnconfirmedRemote, UrlRemote, Vcs, VcsError, VerifiedRestoreOutcome,
+    WorkspacePopulation,
 };
 use crate::vcs::{Attribution, CheckoutRestorePlan, Integrates, OwnStep, RefRestorePlan};
 use crate::vcs::{Checkout, Identity, Registration, Store};
@@ -2368,8 +2368,8 @@ impl GitVcs {
         }
     }
 
-    fn head_attachment(&self, repo: &Path) -> Result<HeadAttachment, VcsError> {
-        read_now(repo).map(|view| view.attachment(repo))
+    fn on(&self, repo: &Path) -> Result<On, VcsError> {
+        read_now(repo).map(|view| view.on)
     }
 
     fn mid_op(&self, repo: &Path) -> Option<ConflictOp> {
@@ -2482,64 +2482,6 @@ impl Vcs for GitVcs {
         Self::only_remote(dest)
     }
 
-    fn upstream(&self, on: &AttachedRef) -> Result<Option<Upstream>, VcsError> {
-        self.verify_attachment(on)?;
-        let branch = on.to_string();
-        let remote = Self::config_get(on.repo(), &format!("branch.{branch}.remote"))?;
-        let merge = Self::config_get(on.repo(), &format!("branch.{branch}.merge"))?;
-        Ok(match (remote, merge) {
-            (Some(remote), Some(merge)) if remote != "." => merge
-                .strip_prefix(LOCAL_BRANCH_NAMESPACE)
-                .map(|upstream| Upstream {
-                    remote: RemoteHandle::new(remote),
-                    branch: RawRefName::new(upstream),
-                }),
-            _ => None,
-        })
-    }
-
-    fn push_target(
-        &self,
-        on: &AttachedRef,
-        url_remote: Option<&RemoteHandle>,
-    ) -> Result<Option<RemoteHandle>, VcsError> {
-        self.verify_attachment(on)?;
-        Ok(Self::store_view(on.repo())?.push_target(&RawRefName::new(on.to_string()), url_remote))
-    }
-
-    fn push_branch(
-        &self,
-        on: &AttachedRef,
-        target: &RemoteHandle,
-    ) -> Result<Option<ResolvedRevisionId>, VcsError> {
-        self.verify_attachment(on)?;
-        let tracking = remote_tracking(target, &on.to_string());
-        let args = [
-            "rev-parse",
-            "--verify",
-            "--quiet",
-            &format!("{tracking}^{{commit}}"),
-        ];
-        let output = git_command()
-            .args(args)
-            .current_dir(on.repo())
-            .output()
-            .map_err(|e| {
-                VcsError::io(
-                    format!("failed to spawn git rev-parse in {}", on.repo().display()),
-                    e,
-                )
-            })?;
-        if !output.status.success() {
-            return Ok(None);
-        }
-        let printed = String::from_utf8_lossy(&output.stdout);
-        Ok(Some(ResolvedRevisionId::from_canonical(
-            commit_id_printed(printed.trim(), &args, on.repo())?,
-            None,
-        )))
-    }
-
     fn url_remote(&self, repo: &Path, url: &CloneUrl) -> Result<UrlRemote, VcsError> {
         let recorded = Self::store_view(repo)?.recorded_urls();
         for r in &recorded {
@@ -2563,29 +2505,6 @@ impl Vcs for GitVcs {
             }),
             None => UrlRemote::Absent(AbsentRemote::new(remote, url.clone())),
         })
-    }
-
-    fn upstream_tip(&self, on: &AttachedRef) -> Result<Option<ResolvedRevisionId>, VcsError> {
-        self.verify_attachment(on)?;
-        let args = ["rev-parse", "--verify", "--quiet", "@{upstream}^{commit}"];
-        let output = git_command()
-            .args(args)
-            .current_dir(on.repo())
-            .output()
-            .map_err(|e| {
-                VcsError::io(
-                    format!("failed to spawn git rev-parse in {}", on.repo().display()),
-                    e,
-                )
-            })?;
-        if !output.status.success() {
-            return Ok(None);
-        }
-        let printed = String::from_utf8_lossy(&output.stdout);
-        Ok(Some(ResolvedRevisionId::from_canonical(
-            commit_id_printed(printed.trim(), &args, on.repo())?,
-            Some("upstream".to_owned()),
-        )))
     }
 
     fn ignored_file_names(&self, repo: &Path) -> Result<Vec<String>, VcsError> {
@@ -2642,7 +2561,7 @@ impl Vcs for GitVcs {
                 }) => true,
                 Err(e) => return Err(e),
             }
-            || matches!(self.head_attachment(repo)?, HeadAttachment::Unborn(_))
+            || matches!(self.on(repo)?, On::Branch { tip: None, .. })
         {
             return Ok(false);
         }
@@ -5731,10 +5650,7 @@ mod branch_model_tests {
 
         assert_eq!(origin, RefOrigin::Authored);
         // Which ref is this checkout on?
-        assert_eq!(
-            GitVcs.head_attachment(&dest).unwrap().to_string(),
-            "on branch 'p--ww'"
-        );
+        assert_eq!(GitVcs.on(&dest).unwrap().to_string(), "on branch 'p--ww'");
     }
 
     #[test]
@@ -5761,10 +5677,7 @@ mod branch_model_tests {
         .unwrap();
 
         assert_eq!(origin, RefOrigin::Adopted);
-        assert_eq!(
-            GitVcs.head_attachment(&dest).unwrap().to_string(),
-            "on branch 'p--ww'"
-        );
+        assert_eq!(GitVcs.on(&dest).unwrap().to_string(), "on branch 'p--ww'");
         assert_eq!(
             GitVcs.head_revision(&dest).unwrap(),
             unique,
@@ -5793,10 +5706,7 @@ mod branch_model_tests {
         )
         .unwrap();
 
-        assert_eq!(
-            GitVcs.head_attachment(&dest).unwrap().to_string(),
-            "on branch 'p--ww'"
-        );
+        assert_eq!(GitVcs.on(&dest).unwrap().to_string(), "on branch 'p--ww'");
         assert_eq!(GitVcs.head_revision(&dest).unwrap(), unique);
     }
 
@@ -6398,10 +6308,7 @@ mod branch_model_tests {
                 "{name}: the refusal must not have created the branch"
             );
             assert!(
-                matches!(
-                    GitVcs.head_attachment(&work).unwrap(),
-                    HeadAttachment::Detached(_)
-                ),
+                matches!(GitVcs.on(&work).unwrap(), On::Detached { .. }),
                 "{name}: the refusal must leave HEAD where it was"
             );
             assert_eq!(
@@ -6489,7 +6396,7 @@ mod branch_model_tests {
         GitVcs.attach_head_to(&work, &local("shared")).unwrap();
 
         assert_eq!(
-            GitVcs.head_attachment(&work).unwrap().to_string(),
+            GitVcs.on(&work).unwrap().to_string(),
             "on branch 'shared'",
             "the branch wins over the tag, the remote ref and the path"
         );
@@ -6597,21 +6504,16 @@ mod branch_model_tests {
     // -----------------------------------------------------------------------
 
     #[test]
-    fn an_unborn_head_yields_no_witness_to_move() {
+    fn an_unborn_head_is_on_a_branch_with_no_commit() {
         let tmp = crate::tempdir().unwrap();
         git(tmp.path(), &["init", "-b", "main"]);
 
-        let observed = GitVcs.head_attachment(tmp.path()).unwrap();
+        let observed = GitVcs.on(tmp.path()).unwrap();
         assert!(
-            matches!(observed, HeadAttachment::Unborn(_)),
-            "expected Unborn, got {observed:?}"
+            matches!(observed, On::Branch { tip: None, .. }),
+            "expected an unborn branch, got {observed:?}"
         );
-        assert!(
-            observed.attached().is_none(),
-            "an UnbornRef is not an AttachedRef, so there is nothing to pass \
-             to advance_attached_ref — MOVE semantics on an unborn HEAD are \
-             undefined, so the call is unrepresentable rather than wrong"
-        );
+        assert!(observed.attached().is_none());
         assert_eq!(
             observed.to_string(),
             "on unborn branch 'main' (no commits yet)"
@@ -6681,10 +6583,7 @@ mod branch_model_tests {
 
     /// The `PublishRef` for whatever branch `repo` is attached to.
     fn publish_ref_of(repo: &Path) -> PublishRef {
-        let HeadAttachment::Attached(a) = GitVcs.head_attachment(repo).unwrap() else {
-            panic!("fixture should be attached");
-        };
-        let name = RawRefName::new(a.to_string());
+        let name = GitVcs.on(repo).unwrap().attached().unwrap().clone();
         let tip = GitVcs.local_branch_tip(repo, &name).unwrap().unwrap();
         PublishRef::judged(&LocalRefName::of_branch(&name), tip)
     }
@@ -8136,11 +8035,12 @@ mod remote_role_tests {
         crate::registry::resolve_to_clone_info(&source).unwrap().url
     }
 
-    fn attached(dir: &Path) -> AttachedRef {
-        let HeadAttachment::Attached(a) = GitVcs.head_attachment(dir).unwrap() else {
-            panic!("fixture should be attached");
-        };
-        a
+    fn attached(dir: &Path) -> RawRefName {
+        GitVcs.on(dir).unwrap().attached().unwrap().clone()
+    }
+
+    fn store(dir: &Path) -> crate::vcs::StoreView {
+        GitVcs::store_view(dir).unwrap()
     }
 
     fn names(dir: &Path) -> Vec<String> {
@@ -8349,7 +8249,7 @@ mod remote_role_tests {
         let on = attached(repo.path());
         let url_remote = handle(repo.path(), "by-url");
         let target = |expect: Option<&str>| {
-            let found = GitVcs.push_target(&on, Some(&url_remote)).unwrap();
+            let found = store(repo.path()).push_target(&on, Some(&url_remote));
             assert_eq!(found.as_ref().map(|r| r.name()), expect);
         };
 
@@ -8371,7 +8271,7 @@ mod remote_role_tests {
         );
         target(Some("by-branch"));
         assert!(
-            GitVcs.push_target(&on, None).unwrap().is_some(),
+            store(repo.path()).push_target(&on, None).is_some(),
             "a configured remote needs no url remote"
         );
     }
@@ -8379,9 +8279,8 @@ mod remote_role_tests {
     #[test]
     fn a_branch_with_no_configured_remote_and_no_url_remote_has_no_push_target() {
         let repo = repo();
-        assert!(GitVcs
+        assert!(store(repo.path())
             .push_target(&attached(repo.path()), None)
-            .unwrap()
             .is_none());
     }
 
@@ -8445,16 +8344,16 @@ mod remote_role_tests {
     #[test]
     fn the_upstream_is_the_branch_the_vcs_records_for_taking_in() {
         let (_tmp, repo, _bare) = tracking("fork");
-        let upstream = GitVcs
-            .upstream(&attached(&repo))
-            .unwrap()
+        let upstream = store(&repo)
+            .takes_in_from(&attached(&repo))
+            .cloned()
             .expect("recorded");
         assert_eq!(upstream.remote.name(), "fork");
         assert_eq!(upstream.branch.as_str(), "main");
 
         git(&repo, &["switch", "-c", "feature"]);
         assert!(
-            GitVcs.upstream(&attached(&repo)).unwrap().is_none(),
+            store(&repo).takes_in_from(&attached(&repo)).is_none(),
             "a branch with no recorded upstream has none"
         );
     }
@@ -8465,26 +8364,20 @@ mod remote_role_tests {
         let on = attached(&repo);
         let fork = handle(&repo, "fork");
 
-        let pushed = GitVcs.push_branch(&on, &fork).unwrap().expect("pushed");
-        assert_eq!(pushed, GitVcs.head_revision(&repo).unwrap());
+        let pushed = store(&repo).copy(&fork, &on).cloned().expect("pushed");
+        assert_eq!(&pushed, GitVcs.head_revision(&repo).unwrap().id());
 
         git(&repo, &["switch", "-c", "feature"]);
-        assert!(GitVcs
-            .push_branch(&attached(&repo), &fork)
-            .unwrap()
-            .is_none());
+        assert!(store(&repo).copy(&fork, &attached(&repo)).is_none());
 
         let ahead = commit(&repo, "two");
         git(&repo, &["switch", "main"]);
         assert_eq!(
-            GitVcs
-                .push_branch(&attached(&repo), &fork)
-                .unwrap()
-                .unwrap(),
+            store(&repo).copy(&fork, &attached(&repo)).cloned().unwrap(),
             pushed,
             "main's push branch did not move with feature"
         );
-        assert_ne!(ahead, pushed);
+        assert_ne!(ahead.id(), &pushed);
         drop(bare);
     }
 

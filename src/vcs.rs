@@ -822,21 +822,6 @@ pub enum VcsError {
     /// mid-rebase with conflict markers in the working tree. Callers pair this
     /// with [`crate::vcs::resolving`] for the steps that finish it.
     RebaseConflict { repo: PathBuf, op: ConflictOp },
-    /// A ref witness no longer describes the repo it was taken from.
-    ///
-    /// An [`AttachedRef`] / [`DetachedHead`] proves what HEAD was at the
-    /// moment it was produced; the repo can move underneath it. Every
-    /// consumer re-observes before acting and returns this rather than
-    /// applying the operation to a state nobody authorized. (How wide a
-    /// witness's validity window *should* be is still open — this variant
-    /// is what makes the narrow answer observable.)
-    StaleRefWitness {
-        repo: PathBuf,
-        /// What the witness asserted, rendered.
-        expected: String,
-        /// What the repo actually reports now, rendered.
-        observed: String,
-    },
     /// The repo is mid-operation and the requested ref write would yank
     /// operator state out from under it.
     ///
@@ -927,7 +912,6 @@ pub enum VcsErrorKind {
     CheckoutUnreadable,
     NotInStore,
     RebaseConflict,
-    StaleRefWitness,
     MidOperation,
     HookRejected,
     UntrackedCollision,
@@ -940,12 +924,11 @@ pub enum VcsErrorKind {
 }
 
 impl VcsErrorKind {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 12] = [
         Self::NotACheckout,
         Self::CheckoutUnreadable,
         Self::NotInStore,
         Self::RebaseConflict,
-        Self::StaleRefWitness,
         Self::MidOperation,
         Self::HookRejected,
         Self::UntrackedCollision,
@@ -976,7 +959,6 @@ impl VcsError {
             } => VcsErrorKind::CheckoutUnreadable,
             Self::NotInStore { .. } => VcsErrorKind::NotInStore,
             Self::RebaseConflict { .. } => VcsErrorKind::RebaseConflict,
-            Self::StaleRefWitness { .. } => VcsErrorKind::StaleRefWitness,
             Self::MidOperation { .. } => VcsErrorKind::MidOperation,
             Self::HookRejected { .. } => VcsErrorKind::HookRejected,
             Self::UntrackedCollision { .. } => VcsErrorKind::UntrackedCollision,
@@ -1012,11 +994,6 @@ pub enum VcsErrorOutput {
     RebaseConflict {
         repo: crate::path_spelling::WirePath,
         op: ConflictOp,
-    },
-    StaleRefWitness {
-        repo: crate::path_spelling::WirePath,
-        expected: String,
-        observed: String,
     },
     MidOperation {
         repo: crate::path_spelling::WirePath,
@@ -1074,15 +1051,6 @@ impl From<&VcsError> for VcsErrorOutput {
             VcsError::RebaseConflict { repo, op } => Self::RebaseConflict {
                 repo: crate::path_spelling::WirePath::of(repo),
                 op: *op,
-            },
-            VcsError::StaleRefWitness {
-                repo,
-                expected,
-                observed,
-            } => Self::StaleRefWitness {
-                repo: crate::path_spelling::WirePath::of(repo),
-                expected: expected.clone(),
-                observed: observed.clone(),
             },
             VcsError::MidOperation { repo, operation } => Self::MidOperation {
                 repo: crate::path_spelling::WirePath::of(repo),
@@ -1231,15 +1199,6 @@ impl fmt::Display for VcsError {
                     repo.display()
                 )
             }
-            Self::StaleRefWitness {
-                repo,
-                expected,
-                observed,
-            } => write!(
-                f,
-                "{} moved since it was observed: expected {expected}, found {observed}",
-                repo.display()
-            ),
             Self::MidOperation { repo, operation } => write!(
                 f,
                 "{} is {operation}; finish or cancel it before rwv moves the checkout",
@@ -1981,7 +1940,7 @@ impl BackupWitness {
 ///
 /// It deliberately keeps [`RawRefName::as_str`]: raw VCS output has to stay
 /// inspectable. The types that must *not* be inspected as strings
-/// ([`TrackingRef`], [`AttachedRef`]) are exactly the ones
+/// ([`TrackingRef`]) are exactly the ones
 /// carrying a claim that a string comparison would silently discard.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, serde::Deserialize)]
 #[serde(transparent)]
@@ -2077,15 +2036,15 @@ pub(crate) fn is_release_shape_name(s: &str) -> bool {
 ///
 /// # Compile-time invariant
 ///
-/// A `TrackingRef` cannot be compared against an [`AttachedRef`]: a
-/// declared channel and an observed attachment are different notions, and
+/// A `TrackingRef` cannot be compared against the branch a checkout is on:
+/// a declared channel and an observed attachment are different notions, and
 /// the shipped bugs came from treating them as one.
 ///
 /// ```compile_fail
-/// use repoweave::vcs::{AttachedRef, RawRefName, TrackingRef};
-/// fn compare(attached: AttachedRef) {
+/// use repoweave::vcs::{RawRefName, TrackingRef};
+/// fn compare(on: RawRefName) {
 ///     let declared = TrackingRef::parse(RawRefName::new("main")).unwrap();
-///     let _ = attached == declared; // E0308: expected AttachedRef, found TrackingRef
+///     let _ = on == declared; // E0308: expected RawRefName, found TrackingRef
 /// }
 /// ```
 ///
@@ -2152,14 +2111,6 @@ impl TryFrom<RawRefName> for TrackingRef {
 
     fn try_from(raw: RawRefName) -> Result<Self, Self::Error> {
         Self::parse(raw)
-    }
-}
-
-impl TryFrom<&AttachedRef> for TrackingRef {
-    type Error = RefNameError;
-
-    fn try_from(attached: &AttachedRef) -> Result<Self, Self::Error> {
-        Self::parse(attached.name.clone())
     }
 }
 
@@ -2326,7 +2277,7 @@ impl fmt::Display for EphemeralRefName {
 ///
 /// Carries its store, so a birth derives its target from the branch rather
 /// than from an independent path argument — the same carry-your-provenance
-/// rule [`AttachedRef`] follows, for the same reason.
+/// rule a move's target follows: the place comes with what names it.
 ///
 /// Display only, deliberately: no `as_str()`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2386,153 +2337,6 @@ impl FoundBranch {
 impl fmt::Display for FoundBranch {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.name.as_str())
-    }
-}
-
-/// Notion (3): the ref a checkout is on — a **witness**.
-///
-/// Unlike [`ResolvedRevisionId`], which refines an immutable value, an
-/// `AttachedRef` observes mutable per-repo state. The proposition it
-/// carries — "at the moment this was produced, *that repo's* HEAD was
-/// symbolic and pointed here" — is bound to a place and can expire. So it
-/// carries its provenance, and every operation that consumes it derives
-/// the target repo *from the witness*: there is no independent `&Path`
-/// parameter to point a MOVE somewhere else. Without that binding a
-/// witness taken from the cwd repo (always attached inside a workweave)
-/// could authorize a MOVE on a detached target, which is the shipped
-/// cross-repo pass at `sync.rs`'s `ff_advance_repo`.
-///
-/// What is guaranteed: the MOVE lands on the repo whose attachment was
-/// actually observed. What is *not* guaranteed: that the attachment still
-/// holds at consumption time — each consumer re-observes and refuses a
-/// stale witness. How wide that window should be stays open.
-///
-/// # No string access at all
-///
-/// Not even `pub(crate)`. Every consumer in this crate is a place the
-/// laundered comparison could reappear, so the impls that act on a witness
-/// re-observe the repo and compare `AttachedRef` to `AttachedRef` — a
-/// same-type comparison, which is exactly the staleness check they need
-/// anyway. [`Display`](fmt::Display) exists for messages and for the
-/// "which ref is this checkout on" assertion shape the suite was missing.
-///
-/// # Compile-time invariant
-///
-/// A witness cannot be forged: the fields are private and the only
-/// producer is the attachment a `CheckoutView` reads.
-///
-/// ```compile_fail
-/// use repoweave::vcs::{AttachedRef, RawRefName};
-/// use std::path::PathBuf;
-/// let forged = AttachedRef {
-///     repo: PathBuf::from("/tmp/repo"),
-///     name: RawRefName::new("main"),
-/// }; // E0451: fields `repo` and `name` are private
-/// ```
-///
-/// Nor can it be read out as a string. This probe names only
-/// `AttachedRef`, so it starts passing the moment the method comes back —
-/// `push.rs` holds a one-sided `.as_str()` on the value that becomes one
-/// of these, so a two-sided probe would leave that site re-enabled and
-/// still green.
-///
-/// ```compile_fail
-/// use repoweave::vcs::AttachedRef;
-/// fn spell(attached: &AttachedRef) -> String {
-///     attached.as_str().to_owned() // E0599: no such method
-/// }
-/// ```
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AttachedRef {
-    repo: PathBuf,
-    name: RawRefName,
-}
-
-impl AttachedRef {
-    /// The repo this attachment was observed in. Consumers derive their
-    /// target from here.
-    pub fn repo(&self) -> &Path {
-        &self.repo
-    }
-
-    /// Whether this attachment names the same local branch as `name`.
-    ///
-    /// The comparison the L1 publish gate needs — "is the checkout on the
-    /// branch a projection names" — without ever exposing the witness's
-    /// name as a string. Every gate that asks whether a checkout sits on the
-    /// branch some projection names goes through this, against whichever
-    /// `local_counterpart` that projection yields.
-    pub fn is_named(&self, name: &LocalRefName) -> bool {
-        self.name.as_str() == name.as_str()
-    }
-}
-
-impl fmt::Display for AttachedRef {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.name.as_str())
-    }
-}
-
-/// HEAD is symbolic but the branch has no commits yet.
-///
-/// A distinct payload type from [`AttachedRef`], deliberately: MOVE
-/// semantics on an unborn HEAD are undefined (a fast-forward merge fails
-/// while a reset would stamp the branch into existence), so the model makes
-/// the call unrepresentable rather than picking one — an `UnbornRef` cannot
-/// be advanced as an attached one is — the same refusal to collapse
-/// distinct states that splits [`HeadAttachment`], applied one level in.
-///
-/// Carries the branch name because `git symbolic-ref --short HEAD` succeeds
-/// here, so the state is reportable ("on branch `main`, no commits yet")
-/// rather than merely diagnosable.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UnbornRef {
-    repo: PathBuf,
-    name: RawRefName,
-}
-
-impl UnbornRef {
-    /// The repo this observation came from.
-    pub fn repo(&self) -> &Path {
-        &self.repo
-    }
-
-    /// The branch HEAD points at, which has no commits yet.
-    pub fn name(&self) -> &RawRefName {
-        &self.name
-    }
-}
-
-impl fmt::Display for UnbornRef {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.name.as_str())
-    }
-}
-
-/// HEAD is not symbolic. Carries the commit, so a caller that wants to
-/// MOVE a detached HEAD has its witness, and carries its repo for the same
-/// reason [`AttachedRef`] does.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DetachedHead {
-    repo: PathBuf,
-    at: ResolvedRevisionId,
-}
-
-impl DetachedHead {
-    /// The repo this observation came from.
-    pub fn repo(&self) -> &Path {
-        &self.repo
-    }
-
-    /// The commit HEAD names directly.
-    pub fn at(&self) -> &ResolvedRevisionId {
-        &self.at
-    }
-}
-
-impl fmt::Display for DetachedHead {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "detached at {}", self.at.display_str())
     }
 }
 
@@ -2818,47 +2622,6 @@ pub struct PathStanding {
     /// The VCS compares this path's file with its recorded entry: it has one,
     /// or no file stands there, and nothing marks it to be skipped.
     pub compared: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum HeadAttachment {
-    /// HEAD is symbolic and the branch has at least one commit.
-    Attached(AttachedRef),
-    /// HEAD is symbolic but the branch has no commits yet.
-    Unborn(UnbornRef),
-    /// HEAD is not symbolic.
-    Detached(DetachedHead),
-}
-
-impl HeadAttachment {
-    /// The repo this observation came from, whichever state it found.
-    pub fn repo(&self) -> &Path {
-        match self {
-            Self::Attached(a) => a.repo(),
-            Self::Unborn(u) => u.repo(),
-            Self::Detached(d) => d.repo(),
-        }
-    }
-
-    /// The witness, when HEAD is attached. `None` for the other two states
-    /// — which is *not* the collapsed `Ok(None)`: the caller still has the
-    /// full value and can say which of unborn / detached it saw.
-    pub fn attached(&self) -> Option<&AttachedRef> {
-        match self {
-            Self::Attached(a) => Some(a),
-            _ => None,
-        }
-    }
-}
-
-impl fmt::Display for HeadAttachment {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Attached(a) => write!(f, "on branch '{a}'"),
-            Self::Unborn(u) => write!(f, "on unborn branch '{u}' (no commits yet)"),
-            Self::Detached(d) => write!(f, "{d}"),
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -3609,36 +3372,6 @@ pub trait Vcs: Send + Sync {
     /// role, the url remote of a member by the url it records.
     fn clone_repo(&self, url: &CloneUrl, dest: &Path) -> Result<RemoteHandle, VcsError>;
 
-    /// The tip of the branch `on` takes in from — the remote branch the VCS
-    /// records for it — or `None` when it records none, or the remote has
-    /// not got the branch (git: `@{upstream}`).
-    fn upstream_tip(&self, on: &AttachedRef) -> Result<Option<ResolvedRevisionId>, VcsError>;
-
-    /// The remote branch `on` takes in from, or `None` when the VCS records
-    /// none (git: `branch.<b>.remote` and `branch.<b>.merge`). The branch may
-    /// not exist on the remote: this reads the record, not the remote.
-    fn upstream(&self, on: &AttachedRef) -> Result<Option<Upstream>, VcsError>;
-
-    /// Where a branch publishes, in the VCS's own order, ending with the url
-    /// remote `url_remote` names; `None` where the order yields nothing and
-    /// `url_remote` is `None`: the branch has no push target.
-    ///
-    /// For git: `branch.<b>.pushRemote`, then `remote.pushDefault`, then
-    /// `branch.<b>.remote`, then `url_remote`.
-    fn push_target(
-        &self,
-        on: &AttachedRef,
-        url_remote: Option<&RemoteHandle>,
-    ) -> Result<Option<RemoteHandle>, VcsError>;
-
-    /// The tip of the branch on `target` named as `on` is, as last fetched, or
-    /// `None` when `target` has no such branch: the push branch.
-    fn push_branch(
-        &self,
-        on: &AttachedRef,
-        target: &RemoteHandle,
-    ) -> Result<Option<ResolvedRevisionId>, VcsError>;
-
     /// The remote that has `url`. Nothing is written: an absent remote comes
     /// back as the one [`StoreOps::add_remote`] would add, so a verb judges
     /// every repo before it changes one.
@@ -3827,28 +3560,6 @@ pub trait Vcs: Send + Sync {
     // Store-level destroys are not ref operations and have no method here.
 
     // ---- observation -------------------------------------------------------
-
-    /// Re-observe a witness's repo and confirm the attachment still holds.
-    ///
-    /// Returns [`VcsError::StaleRefWitness`] when the repo has moved on —
-    /// switched branches, been detached, or become unborn — since the
-    /// witness was produced. Every MOVE and post-birth ATTACH runs this
-    /// first, so "the attachment I planned against is the attachment I am
-    /// acting on" is checked rather than assumed.
-    fn verify_attachment(&self, witness: &AttachedRef) -> Result<(), VcsError> {
-        let observed = self
-            .open(witness.repo())?
-            .view()?
-            .attachment(witness.repo());
-        match &observed {
-            HeadAttachment::Attached(now) if now == witness => Ok(()),
-            _ => Err(VcsError::StaleRefWitness {
-                repo: witness.repo().to_path_buf(),
-                expected: format!("on branch '{witness}'"),
-                observed: observed.to_string(),
-            }),
-        }
-    }
 
     // ---- MOVE --------------------------------------------------------------
 

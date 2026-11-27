@@ -20,10 +20,7 @@ use crate::refusal::RefusalKind;
 use crate::selector::RepoFilter;
 use crate::skipped::SkippedEffect;
 use crate::update::{update_members, MemberOutcomeOutput};
-use crate::vcs::{
-    project_vcs, vcs_for, AttachedRef, HeadAttachment, Range, RawRefName, ResolvedRevisionId,
-    Spelled, Vcs,
-};
+use crate::vcs::{project_vcs, vcs_for, Range, RawRefName, ResolvedRevisionId, Spelled, Vcs};
 use crate::workspace::{project_dir, project_rel_path, Checkout, Resolution, WorkspaceContext};
 use anyhow::Context;
 use schemars::JsonSchema;
@@ -359,9 +356,9 @@ fn take_in_project_branch(
         member_changes: Vec::new(),
     };
 
-    let attached = match views.attachment(&*vcs, &dir)? {
-        HeadAttachment::Attached(attached) => attached,
-        HeadAttachment::Detached(_) | HeadAttachment::Unborn(_) => {
+    let attached = match views.on(&*vcs, &dir)?.attached() {
+        Some(attached) => attached.clone(),
+        None => {
             say(format!("{path}: on no branch, so nothing to take in"));
             return Ok(taken);
         }
@@ -374,7 +371,11 @@ fn take_in_project_branch(
         .map(|tip| ResolvedRevisionId::from(tip.clone()));
     let upstream = match recorded_upstream {
         Some(tip) => Some(tip),
-        None => vcs.upstream_tip(&attached)?,
+        None => views
+            .store(&*vcs, &dir)?
+            .upstream_tip(&attached)
+            .cloned()
+            .map(ResolvedRevisionId::from),
     };
     let Some(upstream) = upstream else {
         taken.result = TakeIn::NoUpstream;
@@ -401,7 +402,7 @@ fn take_in_project_branch(
         return Ok(taken);
     }
     if how.resumed.is_none() {
-        let upstream_name = match vcs.upstream(&attached)? {
+        let upstream_name = match views.store(&*vcs, &dir)?.takes_in_from(&attached) {
             Some(named) => format!("{}/{}", named.remote, named.branch),
             None => format!("the upstream of {attached}"),
         };
@@ -442,7 +443,7 @@ fn take_in_project_branch(
                 vcs.as_ref(),
                 views,
                 &dir,
-                &RawRefName::new(attached.to_string()),
+                &attached,
                 url_remote.as_ref(),
             ) {
                 judging = judging.only(&[crate::diagnosis::ChoiceId::C2]);
@@ -614,7 +615,7 @@ fn reset_project(
     ctx: &WorkspaceContext,
     project: &ProjectName,
     dir: &Path,
-    attached: &AttachedRef,
+    attached: &RawRefName,
     upstream: &ResolvedRevisionId,
     head: &ResolvedRevisionId,
     how: &How,
@@ -623,7 +624,7 @@ fn reset_project(
 ) -> anyhow::Result<ProjectTakeInOutput> {
     let vcs = project_vcs();
     let path = project_rel_path(project);
-    let branch = RawRefName::new(attached.to_string());
+    let branch = attached.clone();
     let tracked = views
         .checkout(&*vcs, dir)
         .map(|view| view.tracked_paths())?;
@@ -632,7 +633,7 @@ fn reset_project(
         vcs.as_ref(),
         views,
         dir,
-        attached.to_string().as_str(),
+        attached.as_str(),
         &mut report,
     )?;
     crate::merge_upstream::judge_reset(
@@ -689,7 +690,7 @@ fn merge_project(
     ctx: &WorkspaceContext,
     project: &ProjectName,
     dir: &Path,
-    attached: &AttachedRef,
+    attached: &RawRefName,
     upstream: &ResolvedRevisionId,
     head: &ResolvedRevisionId,
     how: &How,

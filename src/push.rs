@@ -20,8 +20,8 @@ use crate::records::{BranchName, Published, Record, Store};
 use crate::refusal::RefusalKind;
 use crate::selector::RepoFilter;
 use crate::vcs::{
-    project_vcs, vcs_for, BackupSource, HeadAttachment, LocalRefName, PublishRef, Range,
-    RawRefName, RemoteHandle, Replace, ResolvedRevisionId, Spelled, Vcs,
+    project_vcs, vcs_for, BackupSource, LocalRefName, On, PublishRef, Range, RawRefName,
+    RemoteHandle, Replace, ResolvedRevisionId, Spelled, Vcs,
 };
 use crate::workspace::{project_dir, project_rel_path, WorkspaceContext};
 use anyhow::Context;
@@ -402,16 +402,22 @@ fn resolve(
     let (project, workweave_dir) = crate::lock::scope(ctx)?;
     let dir = project_dir(ctx.active_path(), &project);
     let attachment = views
-        .attachment(pvcs, &dir)
+        .on(pvcs, &dir)
         .with_context(|| format!("failed to read current branch for {project}"))?;
     let current = match &attachment {
-        HeadAttachment::Attached(attached) => attached.to_string(),
-        HeadAttachment::Unborn(unborn) => crate::refuse!(
+        On::Branch {
+            name: attached,
+            tip: Some(_),
+        } => attached.to_string(),
+        On::Branch {
+            name: unborn,
+            tip: None,
+        } => crate::refuse!(
             RefusalKind::HeadNotOnBranch,
             "rwv push: project repo at projects/{project}/ is on branch '{unborn}' with no \
              commits yet; make an initial commit before pushing"
         ),
-        HeadAttachment::Detached(_) => {
+        On::Detached { .. } => {
             let aligner = Aligner::open(views, ctx.active_path(), &project, Accounting::default())?;
             crate::lock::refuse_detached(views, &aligner, &project)?;
             crate::refuse!(

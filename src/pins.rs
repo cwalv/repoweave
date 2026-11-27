@@ -204,11 +204,13 @@ fn push_branch_tip(
     views: &crate::views::Views,
     dir: &Path,
 ) -> Option<ResolvedRevisionId> {
-    let crate::vcs::HeadAttachment::Attached(attached) = views.attachment(vcs, dir).ok()? else {
-        return None;
-    };
-    let target = vcs.push_target(&attached, None).ok()??;
-    vcs.push_branch(&attached, &target).ok()?
+    let attached = views.on(vcs, dir).ok()?.attached()?.clone();
+    let store = views.store(vcs, dir).ok()?;
+    let target = store.push_target(&attached, None)?;
+    store
+        .copy(&target, &attached)
+        .cloned()
+        .map(ResolvedRevisionId::from)
 }
 
 /// The line for a member standing `standing` to `pin`, `None` where it is at

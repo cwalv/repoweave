@@ -6421,10 +6421,9 @@ fn scan_pins(
                 ),
             };
             let landing_records = feature
-                && matches!(
-                    views.attachment(vcs.as_ref(), &dir),
-                    Ok(crate::vcs::HeadAttachment::Attached(_))
-                )
+                && views
+                    .on(vcs.as_ref(), &dir)
+                    .is_ok_and(|on| on.attached().is_some())
                 && project.manifest.get_entry(repo).is_some_and(|e| {
                     matches!(
                         e.role,

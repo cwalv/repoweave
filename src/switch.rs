@@ -16,8 +16,8 @@ use crate::names::{judge_feature_names, NameScan};
 use crate::records::{BranchName, Entry, Lookup, NameError, Record, Store, View, Write};
 use crate::refusal::{refusal, RefusalKind};
 use crate::vcs::{
-    project_vcs, short_revision, vcs_for, HeadAttachment, RawRefName, RemoteTip,
-    ResolvedRevisionId, Upstream, Vcs, VcsError,
+    project_vcs, short_revision, vcs_for, On, RawRefName, RemoteTip, ResolvedRevisionId, Upstream,
+    Vcs, VcsError,
 };
 use crate::workspace::WorkspaceContext;
 
@@ -1190,8 +1190,8 @@ fn switch_detached(
     report.into_result()?;
 
     let departure = Departure::of_move(vcs, views, dir, &destination)?;
-    match views.attachment(vcs, dir)? {
-        HeadAttachment::Attached(_) | HeadAttachment::Detached(_) => views
+    match views.on(vcs, dir)? {
+        On::Branch { tip: Some(_), .. } | On::Detached { .. } => views
             .bring_to(
                 vcs,
                 dir,
@@ -1202,7 +1202,7 @@ fn switch_detached(
                 None,
             )
             .map(drop),
-        HeadAttachment::Unborn(_) => Err(VcsError::command_failed(
+        On::Branch { tip: None, .. } => Err(VcsError::command_failed(
             vec!["switch".to_owned(), "--detach".to_owned()],
             dir,
             "the project repo has no commit to leave".to_owned(),

@@ -803,7 +803,7 @@ fn land_advances_the_target_branch_not_just_head() {
     // §4.7's assertion primitive, asked of both sides. `--abbrev-ref` used to
     // stand here; like `--short` it answers the shortest *unambiguous* name,
     // so this pair asserted against a spelling git picks rather than against
-    // the ref. `assert_on_branch` asks `head_attachment` — the classifier the
+    // the ref. `assert_on_branch` asks `Views::on` — the classifier the
     // product itself uses — and keeps detached, unborn, and not-a-repo apart.
     common::assert_on_branch(&primary.server_dir, "main");
     common::assert_on_branch(&primary.project_dir, "main");

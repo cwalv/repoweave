@@ -4,8 +4,8 @@
 use crate::branch_ref::BranchRef;
 use crate::diagnosis::{ChoiceId, Judged, State};
 use crate::vcs::{
-    short_revision, AttachedRef, CommitSummary, Range, RawRefName, Relation, RemoteHandle,
-    ResolvedRevisionId, TrackingRef, Vcs, VcsError,
+    short_revision, CommitSummary, Range, RawRefName, Relation, RemoteHandle, ResolvedRevisionId,
+    TrackingRef, Vcs, VcsError,
 };
 use std::fmt;
 use std::path::Path;
@@ -42,24 +42,9 @@ pub(crate) enum Standing {
     },
 }
 
-/// `attached`'s push target, in the VCS's order, ending with `url_remote`, and
-/// where the branch stands to the same-named branch there.
-pub(crate) fn standing(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    attached: &AttachedRef,
-    url_remote: Option<&RemoteHandle>,
-) -> anyhow::Result<(Standing, Option<RemoteHandle>)> {
-    standing_of_branch(
-        vcs,
-        views,
-        attached.repo(),
-        &RawRefName::new(attached.to_string()),
-        url_remote,
-    )
-}
-
-/// [`standing`] for the local branch `branch` of `repo`, checked out or not.
+/// The push target of the local branch `branch` of `repo`, checked out or
+/// not, in the VCS's order, ending with `url_remote`, and where the branch
+/// stands to the same-named branch there.
 pub(crate) fn standing_of_branch(
     vcs: &dyn Vcs,
     views: &crate::views::Views,

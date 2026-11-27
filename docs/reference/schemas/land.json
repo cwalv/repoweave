@@ -1864,32 +1864,6 @@
         {
           "type": "object",
           "required": [
-            "expected",
-            "kind",
-            "observed",
-            "repo"
-          ],
-          "properties": {
-            "expected": {
-              "type": "string"
-            },
-            "kind": {
-              "type": "string",
-              "enum": [
-                "stale-ref-witness"
-              ]
-            },
-            "observed": {
-              "type": "string"
-            },
-            "repo": {
-              "$ref": "#/definitions/WirePath"
-            }
-          }
-        },
-        {
-          "type": "object",
-          "required": [
             "kind",
             "operation",
             "repo"

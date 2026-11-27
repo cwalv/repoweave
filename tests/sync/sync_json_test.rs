@@ -535,11 +535,6 @@ fn every_vcs_error() -> Vec<VcsError> {
             repo: repo(),
             op: ConflictOp::Merge,
         },
-        VcsError::StaleRefWitness {
-            repo: repo(),
-            expected: "a".into(),
-            observed: "b".into(),
-        },
         VcsError::MidOperation {
             repo: repo(),
             operation: MidOperation::Bisect,
@@ -581,7 +576,6 @@ fn every_vcs_error() -> Vec<VcsError> {
             VcsError::Open { .. }
             | VcsError::NotInStore { .. }
             | VcsError::RebaseConflict { .. }
-            | VcsError::StaleRefWitness { .. }
             | VcsError::MidOperation { .. }
             | VcsError::HookRejected { .. }
             | VcsError::UntrackedCollision { .. }

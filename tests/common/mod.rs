@@ -1280,7 +1280,7 @@ pub fn assert_log_ordering(repo: &std::path::Path, commit_messages: &[&str]) {
 //
 // Two things make this a primitive rather than another local helper:
 //
-//  1. **It asks the production classifier.** `vcs::head_attachment` is the
+//  1. **It asks the production classifier.** `Views::on` is the
 //     code under test's own answer, so a test cannot pass because the test
 //     and the product disagree about what "on a branch" means.
 //  2. **It does not ask git for a short name.** Every hand-rolled version of
@@ -1303,13 +1303,12 @@ pub fn assert_log_ordering(repo: &std::path::Path, commit_messages: &[&str]) {
 /// in a test those are fixture bugs, and letting them read as "detached"
 /// would conflate a fixture bug with a real detached HEAD.
 pub fn checkout_ref(repo: &std::path::Path) -> Option<String> {
-    use repoweave::vcs::HeadAttachment;
-    match repoweave::views::Views::new().attachment(&*repoweave::git::git_vcs(), repo) {
-        Ok(HeadAttachment::Attached(a)) => Some(a.to_string()),
-        Ok(HeadAttachment::Unborn(u)) => Some(u.name().as_str().to_owned()),
-        Ok(HeadAttachment::Detached(_)) => None,
+    use repoweave::vcs::On;
+    match repoweave::views::Views::new().on(&*repoweave::git::git_vcs(), repo) {
+        Ok(On::Branch { name, .. }) => Some(name.as_str().to_owned()),
+        Ok(On::Detached { .. }) => None,
         Err(e) => panic!(
-            "head_attachment failed for {}: {e} — this is a fixture bug, not a \
+            "reading what {} stands on failed: {e} — this is a fixture bug, not a \
              detached HEAD",
             repo.display()
         ),

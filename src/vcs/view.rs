@@ -1,8 +1,8 @@
 //! What one checkout holds at the moment it is read.
 
 use super::{
-    AttachedRef, CommitId, ConflictOp, DetachedHead, HeadAttachment, Holds, MidOperation,
-    PathStanding, RawRefName, RecordKey, ResolvedRevisionId, UnbornRef, VcsError,
+    CommitId, ConflictOp, Holds, MidOperation, PathStanding, RawRefName, RecordKey,
+    ResolvedRevisionId, VcsError,
 };
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -269,6 +269,30 @@ impl On {
             Self::Detached { .. } => None,
         }
     }
+
+    /// The branch the checkout is on, where that branch has a commit.
+    pub fn attached(&self) -> Option<&RawRefName> {
+        match self {
+            Self::Branch { name, tip: Some(_) } => Some(name),
+            _ => None,
+        }
+    }
+}
+
+impl std::fmt::Display for On {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Branch { name, tip: Some(_) } => write!(f, "on branch '{name}'"),
+            Self::Branch { name, tip: None } => {
+                write!(f, "on unborn branch '{name}' (no commits yet)")
+            }
+            Self::Detached { at } => write!(
+                f,
+                "detached at {}",
+                ResolvedRevisionId::from(at.clone()).display_str()
+            ),
+        }
+    }
 }
 
 impl CheckoutView {
@@ -380,27 +404,6 @@ impl CheckoutView {
             .filter(|edit| matches!(edit.kind, EditKind::Unresolved(_)))
             .map(|edit| edit.path.clone())
             .collect()
-    }
-
-    /// The witness of what the checkout at `dir` stands on. Built only from a
-    /// view this module's readers took, so a witness stays the proof of an
-    /// observation.
-    pub(crate) fn attachment(&self, dir: &Path) -> HeadAttachment {
-        let repo = dir.to_path_buf();
-        match &self.on {
-            On::Branch { name, tip: Some(_) } => HeadAttachment::Attached(AttachedRef {
-                repo,
-                name: name.clone(),
-            }),
-            On::Branch { name, tip: None } => HeadAttachment::Unborn(UnbornRef {
-                repo,
-                name: name.clone(),
-            }),
-            On::Detached { at } => HeadAttachment::Detached(DetachedHead {
-                repo,
-                at: ResolvedRevisionId::from(at.clone()),
-            }),
-        }
     }
 }
 

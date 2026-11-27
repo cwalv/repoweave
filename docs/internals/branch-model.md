@@ -59,7 +59,7 @@ what proof it needs. The `Vcs` methods are grouped by kind in `src/vcs.rs`.
 
 | Kind | What it is | The proof the method takes |
 |---|---|---|
-| **MOVE** | a branch or a detached HEAD moves along its own history or to a named place | an observation witness, `AttachedRef` or `DetachedHead`, from `vcs::head_attachment`, which reads the checkout's view (`advance_attached_ref`, `advance_detached_head`); a move off a fast-forward takes a `BackupWitness` (`reset_attached_ref_keeping`) |
+| **MOVE** | a branch or a detached HEAD moves along its own history or to a named place | the checkout's view, which a bring (`BringTo::Advance`, `Detach`, `Switch`) checks the checkout still stands on under its hold; an advance takes a `MoveWarrant`: a fast-forward, or a move off a tip a `BackupWitness` holds |
 | **ATTACH** | HEAD is pointed at a branch, or a worktree is born on one | a `FoundBranch` for a birth (`LinkedCheckouts::create_checkout`), a `Departure` for a checkout leaving its attachment (`src/alignment.rs`), a consent token otherwise |
 | **DESTROY** | a branch is deleted | a `DestroyProof` (`BranchMove::Gone`, `Publish::Gone`) |
 | **DESTROY-STORE** | an object store goes with a checkout | no method: it is not a ref operation, and the judgment that stands in front of it is [`store-removal.md`](./store-removal.md) |
