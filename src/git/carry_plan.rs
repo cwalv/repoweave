@@ -2261,6 +2261,32 @@ mod tests {
         );
     }
 
+    /// Where the checkout folds case, an untracked file whose name differs
+    /// from the one the move adds only in case stands in its way; where it
+    /// does not, the two are different files.
+    #[test]
+    fn a_file_differing_only_in_case_is_in_the_way_where_the_checkout_folds_case() {
+        for folds in [true, false] {
+            let fx = fixture(BASE);
+            fx.move_branch(&[("U", Some("theirs\n"))]);
+            git(&fx.c, &["config", "core.ignorecase", &folds.to_string()]);
+            write(&fx.c, "u", "mine\n");
+
+            let held = fx.plan().held;
+
+            match folds {
+                true => assert_eq!(
+                    held,
+                    vec![Held {
+                        path: "U".to_owned(),
+                        why: HeldWhy::InTheWay
+                    }]
+                ),
+                false => assert!(held.is_empty(), "{held:?}"),
+            }
+        }
+    }
+
     #[test]
     fn a_file_where_the_move_needs_a_directory_is_in_the_way() {
         let fx = fixture(BASE);

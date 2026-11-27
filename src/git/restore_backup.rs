@@ -1484,4 +1484,58 @@ mod tests {
         assert_eq!(git(p, &["ls-files", "new"]), "");
         assert_eq!(std::fs::read_to_string(p.join("a")).unwrap(), "edited\n");
     }
+
+    /// Where the checkout folds case, a path the carry's plan wrote whose
+    /// name folds to one the backup holds is that file spelled another way,
+    /// so it is not named as created by the plan; where the checkout does not
+    /// fold case it is another file, and it is.
+    #[test]
+    fn a_plan_path_folding_to_a_backup_path_is_not_created_where_the_checkout_folds_case() {
+        for folds in [true, false] {
+            let d = crate::tempdir().unwrap();
+            let p = d.path();
+            git(p, &["init", "-q", "-b", "main"]);
+            git(p, &["config", "user.email", "t@t"]);
+            git(p, &["config", "user.name", "t"]);
+            git(p, &["config", "core.ignorecase", &folds.to_string()]);
+            std::fs::write(p.join("A"), "the plan wrote it\n").unwrap();
+            git(p, &["add", "A"]);
+            let work = git(p, &["write-tree"]);
+            let plan_tree = {
+                let listing = format!("040000 tree {work}\twork\n");
+                let out = super::super::git_command_in_test()
+                    .args(["mktree"])
+                    .current_dir(p)
+                    .stdin(std::process::Stdio::piped())
+                    .stdout(std::process::Stdio::piped())
+                    .spawn()
+                    .and_then(|mut c| {
+                        use std::io::Write;
+                        c.stdin.take().unwrap().write_all(listing.as_bytes())?;
+                        c.wait_with_output()
+                    })
+                    .unwrap();
+                String::from_utf8_lossy(&out.stdout).trim().to_owned()
+            };
+            let plan =
+                CommitId::parse(&git(p, &["commit-tree", &plan_tree, "-m", "plan"])).unwrap();
+            let held = whole_state::Held {
+                files_at: None,
+                working: String::new(),
+                next_commit: String::new(),
+                stages: [None, None, None],
+                intent_to_add: None,
+                plan: Some(plan),
+                restore_target: None,
+            };
+            let backup = State {
+                files: BTreeMap::from([("a".to_owned(), ("100644".to_owned(), "0".repeat(40)))]),
+                recs: BTreeMap::new(),
+            };
+
+            let created = super::created_by_plan(p, &held, &backup).unwrap();
+
+            assert_eq!(created.contains("A"), !folds, "folds: {folds}");
+        }
+    }
 }

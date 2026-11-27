@@ -2412,6 +2412,93 @@ fn a_conflicted_carry_names_the_backup_that_puts_the_edits_back() {
     );
 }
 
+/// Under `safe.bareRepository=explicit`, the setting that refuses to find a
+/// bare repository from the directory git runs in, a carry runs as it does
+/// anywhere: it names every repository it reads.
+#[test]
+fn a_carry_under_explicit_bare_repository_discovery_runs_and_walks_back() {
+    let f = fixture();
+    edited_against_a_move(&f);
+    let explicit = common::git_config_env(&[("safe.bareRepository", "explicit")]);
+    let run = |args: &[&str]| {
+        common::rwv()
+            .args(args)
+            .current_dir(&f.ww)
+            .envs(explicit.clone())
+            .output()
+            .unwrap()
+    };
+
+    let out = run(&MERGE);
+
+    let said = common::cli::describe(&out);
+    assert!(said.contains("notes.txt did not merge"), "{said}");
+    let backup = carry_backup_named(&said);
+    let restored = run(&["backup", "restore", LIB, &backup, "--whole"]);
+    assert!(
+        restored.status.success(),
+        "{}",
+        common::cli::describe(&restored)
+    );
+    assert_eq!(read(&f.ww_lib.join("notes.txt")).as_deref(), Some("mine\n"));
+    assert_eq!(
+        read(&f.ww_lib.join("README.md")).as_deref(),
+        Some("init\nmy readme edit\n")
+    );
+}
+
+/// The project repo's `rwv.lock`, edited in the seat on a line its branch
+/// changed elsewhere, is carried through the merge driver `.gitattributes`
+/// assigns it: the two sides conflict as text and agree as a lock, so the
+/// carry merges it with no conflict to resolve.
+#[test]
+fn a_carried_lock_edited_on_a_moved_line_merges_through_its_driver() {
+    let f = fixture();
+    let ww_project = f.ww.join("projects").join(PROJECT);
+    let lock = ww_project.join("rwv.lock");
+    let had = std::fs::read_to_string(&lock).unwrap();
+    let spaced = |pad: &str| {
+        let mut lines: Vec<String> = had.lines().map(str::to_owned).collect();
+        lines[1].push_str(pad);
+        format!("{}\n", lines.join("\n"))
+    };
+    std::fs::write(&lock, spaced(" ")).unwrap();
+    std::fs::create_dir_all(&f.scratch).unwrap();
+    let elsewhere = f.scratch.join("project-elsewhere");
+    common::git_in(
+        &f.primary_project,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            elsewhere.to_str().unwrap(),
+            "ww/project",
+        ],
+    );
+    std::fs::write(elsewhere.join("rwv.lock"), spaced("  ")).unwrap();
+    common::git_in(&elsewhere, &["commit", "-q", "-am", "moved elsewhere"]);
+    let moved = common::git_in(&elsewhere, &["rev-parse", "HEAD"]);
+    common::git_in(&elsewhere, &["update-ref", "refs/heads/ww/project", &moved]);
+    common::git_in(
+        &f.primary_project,
+        &["worktree", "remove", elsewhere.to_str().unwrap()],
+    );
+
+    let out = common::cli::run(&MERGE, &f.ww);
+
+    let said = common::cli::describe(&out);
+    assert!(
+        said.contains("the edits were carried onto ww/project"),
+        "{said}"
+    );
+    assert!(!said.contains("rwv.lock did not merge"), "{said}");
+    let merged = std::fs::read_to_string(&lock).unwrap();
+    assert!(!merged.contains("<<<<<<<"), "{merged}\n{said}");
+    repoweave::manifest::LockFile::from_json_str(&merged)
+        .unwrap_or_else(|e| panic!("the carried lock does not parse ({e}):\n{merged}"));
+}
+
 /// A carry that conflicts writes nothing to the stash list every worktree
 /// shares, on any git: an entry the operator made stays, and none is added
 /// or named.
@@ -2712,6 +2799,50 @@ fn a_move_outside_the_sparse_set_is_refreshed() {
     );
     assert!(!f.ww_lib.join("out/b.txt").exists(), "{said}");
     assert_eq!(common::git_in(&f.ww_lib, &["show", ":out/b.txt"]), "o2");
+}
+
+/// A carry into a sparse checkout: the edit inside the sparse set is carried
+/// onto the moved tip, the path outside it takes the move's version in its
+/// record with no file written and its skip-worktree flag kept, and a path
+/// the move adds outside the set is recorded skipped, not written.
+#[test]
+fn a_carry_into_a_sparse_checkout_keeps_the_paths_outside_its_set_unwritten() {
+    let f = fixture();
+    std::fs::create_dir_all(f.ww_lib.join("out")).unwrap();
+    commit_file(&f.ww_lib, "out/b.txt", "o\n", "out");
+    common::git_in(
+        &f.ww_lib,
+        &["sparse-checkout", "set", "--no-cone", "/*", "!/out/"],
+    );
+    std::fs::write(f.ww_lib.join("notes.txt"), "mine\n").unwrap();
+    f.move_with("ww/project", |elsewhere| {
+        std::fs::write(elsewhere.join("out/b.txt"), "o2\n").unwrap();
+        std::fs::write(elsewhere.join("out/new.txt"), "added\n").unwrap();
+        std::fs::write(elsewhere.join("notes.txt"), "three\n").unwrap();
+    });
+
+    let out = common::cli::run(&MERGE, &f.ww);
+
+    let said = common::cli::describe(&out);
+    assert!(
+        said.contains("the edits were carried onto ww/project"),
+        "{said}"
+    );
+    assert!(said.contains("notes.txt did not merge"), "{said}");
+    let notes = read(&f.ww_lib.join("notes.txt")).unwrap();
+    assert!(notes.contains("mine") && notes.contains("three"), "{notes}");
+    for outside in ["out/b.txt", "out/new.txt"] {
+        assert!(!f.ww_lib.join(outside).exists(), "{outside}: {said}");
+        assert!(
+            common::git_in(&f.ww_lib, &["ls-files", "-t", outside]).starts_with("S "),
+            "{outside} keeps its skip-worktree flag: {said}"
+        );
+    }
+    assert_eq!(common::git_in(&f.ww_lib, &["show", ":out/b.txt"]), "o2");
+    assert_eq!(
+        common::git_in(&f.ww_lib, &["show", ":out/new.txt"]),
+        "added"
+    );
 }
 
 /// A landing refused before it knows its target reads drift without
