@@ -43,9 +43,9 @@ enum Seen {
     /// Opened, not yet read.
     Unread,
     Read(Arc<CheckoutView>),
-    /// Core wrote a file in the checkout and has not committed or re-read
-    /// it: no view of its edits stands.
-    Written,
+    /// Core wrote the file at this path in the checkout and has not
+    /// committed or re-read it: no view of its edits stands.
+    Written(String),
 }
 
 struct HeldStore {
@@ -76,9 +76,12 @@ impl Views {
         match &checkout.seen {
             Seen::Read(view) => Ok(view.clone()),
             Seen::Unread => unreachable!("read above"),
-            Seen::Written => Err(VcsError::unreadable(
+            Seen::Written(path) => Err(VcsError::unreadable(
                 dir.to_path_buf(),
-                "core wrote a file here and has not committed or re-read it".to_owned(),
+                format!(
+                    "rwv wrote {path} here and has not committed it, so no view of the \
+                     checkout's edits stands until it does"
+                ),
             )),
         }
     }
@@ -635,9 +638,9 @@ impl Views {
         let seen = self.checkout(vcs, dir)?;
         let mut held = self.lock();
         let checkout = held.checkout(vcs, dir)?;
-        match std::mem::replace(&mut checkout.seen, Seen::Written) {
+        match std::mem::replace(&mut checkout.seen, Seen::Written(path.to_owned())) {
             Seen::Read(_) => {}
-            Seen::Unread | Seen::Written => {
+            Seen::Unread | Seen::Written(_) => {
                 return Err(crate::untokened!(
                     InternalInvariant,
                     "{} holds a write of core's not yet committed",
@@ -670,7 +673,8 @@ impl Views {
 
     /// A refused write hands back what the backend read when it refused, and
     /// whatever it did before refusing: those replace what is held. A refusal
-    /// saying the checkout moved, with no view of it, leaves nothing held.
+    /// with no view of the checkout leaves nothing held of it: the backend
+    /// may have written before refusing, as a step that failed part way has.
     fn took_refusal<T>(
         &self,
         vcs: &dyn Vcs,
@@ -684,7 +688,7 @@ impl Views {
             }
         }
         if let Err(VcsError::Refused { refusal, .. }) = &outcome {
-            if refusal.why == Why::Moved && refusal.now.is_none() {
+            if refusal.now.is_none() {
                 self.moved_unseen(dir);
             }
             let mut held = self.lock();

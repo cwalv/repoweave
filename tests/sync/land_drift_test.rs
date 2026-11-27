@@ -1908,6 +1908,10 @@ fn an_index_lock_taken_between_the_writes_reads_as_drift() {
     let out = held.release();
 
     let said = left_in_place(&out, "the write failed");
+    assert!(
+        said.contains("index.lock"),
+        "git's own account is carried: {said}"
+    );
     assert!(holds_every_shape(&f), "{said}");
     std::fs::remove_file(&lock).unwrap();
 
