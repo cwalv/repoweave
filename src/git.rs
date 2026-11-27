@@ -1125,7 +1125,7 @@ fn unwatched_entries(repo: &Path) -> Result<BTreeSet<String>, VcsError> {
     Ok(unwatched)
 }
 
-/// [`Vcs::path_standings`] for git.
+/// The standings a checkout view carries where it stands behind, read from git.
 ///
 /// `diff-index` against a tree reads a path the index lacks as absent from
 /// the working tree whatever is on disk there, so such a path that something
