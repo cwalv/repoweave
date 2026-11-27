@@ -783,7 +783,9 @@ mod led {
     /// On Unix the child leads a new process group and blocks in a shell
     /// reading a pipe; `named` runs, then one byte lets it exec git. If rwv
     /// dies first, the pipe reads end of file and the child exits without
-    /// running git.
+    /// running git. Once git runs it outlives rwv: its output goes to files
+    /// no name reaches, not to pipes, so nothing git or a hook writes after
+    /// rwv is gone ends it.
     #[cfg(unix)]
     pub(super) fn run(
         command: GitCommand,
@@ -809,6 +811,8 @@ mod led {
 
         let mut command = command.into_wrapped(HANDSHAKE);
         let read_fd = read_end.as_raw_fd();
+        let mut out = unnamed_file()?;
+        let mut err = unnamed_file()?;
         command
             .process_group(0)
             .stdin(if input.is_some() {
@@ -816,8 +820,8 @@ mod led {
             } else {
                 Stdio::null()
             })
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+            .stdout(out.try_clone()?)
+            .stderr(err.try_clone()?);
         // SAFETY: dup2 is async-signal-safe, and the closure touches nothing
         // else between fork and exec.
         unsafe {
@@ -844,15 +848,58 @@ mod led {
         // the pipe; its exit status, read below, is the account.
         let _ = write_end.write_all(b"\n");
         drop(write_end);
-        if let Some(bytes) = input {
+        let feeder = input.map(|bytes| {
             let mut stdin = child.stdin.take().expect("stdin is piped");
             let bytes = bytes.to_vec();
-            let feeder = std::thread::spawn(move || stdin.write_all(&bytes));
-            let out = child.wait_with_output()?;
+            std::thread::spawn(move || stdin.write_all(&bytes))
+        });
+        let status = child.wait()?;
+        if let Some(feeder) = feeder {
             let _ = feeder.join();
-            return Ok(out);
         }
-        Ok(child.wait_with_output()?)
+        Ok(Output {
+            status,
+            stdout: read_from_start(&mut out)?,
+            stderr: read_from_start(&mut err)?,
+        })
+    }
+
+    #[cfg(unix)]
+    fn read_from_start(file: &mut std::fs::File) -> std::io::Result<Vec<u8>> {
+        use std::io::{Read, Seek};
+        file.rewind()?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)?;
+        Ok(bytes)
+    }
+
+    /// A file in the temporary directory whose name is removed as soon as it
+    /// is open, so it ends with the last process holding it.
+    #[cfg(unix)]
+    fn unnamed_file() -> std::io::Result<std::fs::File> {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir();
+        loop {
+            let path = dir.join(format!(
+                "rwv-git-output-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            match std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create_new(true)
+                .open(&path)
+            {
+                Ok(file) => {
+                    std::fs::remove_file(&path)?;
+                    return Ok(file);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e),
+            }
+        }
     }
 
     /// A descriptor `dup2` onto which closes nothing the child needs: a

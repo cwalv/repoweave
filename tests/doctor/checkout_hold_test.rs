@@ -219,22 +219,29 @@ fn an_unfinishable_keyless_commit_is_named_by_doctor_and_ended_by_abandon_interr
     assert_eq!(common::git_in(w.project(), &["status", "--porcelain"]), "");
 }
 
-/// `rwv lock --commit` killed while the git it leads runs a pre-commit hook
-/// that waits on the FIFO this returns; writing a line to it lets git end.
+/// `rwv lock --commit` killed while the git it leads runs a pre-commit hook.
+/// The hook then writes to its standard output and error, as hooks do, and
+/// waits on the FIFO this returns; writing a line to it lets git end.
 #[cfg(unix)]
 fn kill_while_git_runs(w: &Weave) -> PathBuf {
     let started = w.scratch.join("hook-started");
+    let say = w.scratch.join("hook-say");
+    let said = w.scratch.join("hook-said");
     let go = w.scratch.join("hook-go");
-    let made = std::process::Command::new("mkfifo")
-        .arg(&go)
-        .status()
-        .unwrap();
-    assert!(made.success(), "mkfifo {}", go.display());
+    for fifo in [&say, &go] {
+        let made = std::process::Command::new("mkfifo")
+            .arg(fifo)
+            .status()
+            .unwrap();
+        assert!(made.success(), "mkfifo {}", fifo.display());
+    }
     common::write_executable(
         &w.hooks.join("pre-commit"),
         format!(
-            "#!/bin/sh\ntouch '{}'\nread _ < '{}'\n",
+            "#!/bin/sh\ntouch '{}'\nread _ < '{}'\necho checking\necho checked >&2\ntouch '{}'\nread _ < '{}'\n",
             started.display(),
+            say.display(),
+            said.display(),
             go.display()
         ),
     );
@@ -253,6 +260,14 @@ fn kill_while_git_runs(w: &Weave) -> PathBuf {
     }
     lock.kill().unwrap();
     lock.wait().unwrap();
+    std::fs::write(&say, "say\n").unwrap();
+    while !said.exists() {
+        assert!(
+            Instant::now() < deadline,
+            "the hook did not outlive its own output once rwv was gone"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
     go
 }
 
@@ -264,6 +279,7 @@ fn kill_while_git_runs(w: &Weave) -> PathBuf {
 fn a_commit_whose_rwv_was_killed_reads_busy_while_git_runs_and_interrupted_after() {
     let w = weave();
     w.member_moves();
+    let head = common::git_in(w.project(), &["rev-parse", "HEAD"]);
     let go = kill_while_git_runs(&w);
 
     let doctor = said(&w.run(&["doctor"]));
@@ -304,6 +320,11 @@ fn a_commit_whose_rwv_was_killed_reads_busy_while_git_runs_and_interrupted_after
     };
     assert!(doctor.contains("checkout-interrupted keyless"), "{doctor}");
     assert!(doctor.contains("`rwv lock --commit`"), "{doctor}");
+    assert_ne!(
+        common::git_in(w.project(), &["rev-parse", "HEAD"]),
+        head,
+        "git finished the commit rwv started"
+    );
 }
 
 /// Two readers of a marker whose writer is gone both read interrupted:

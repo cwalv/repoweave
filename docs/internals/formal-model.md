@@ -101,7 +101,9 @@ A violation prints the shortest trace from an initial state, and for
   A writer runs a bracketed write whose VCS step is a child it leads (the
   marker names the child's group before the handshake byte lets it run
   git), and is killed at any step, its child left running, the child
-  maybe leaving a hook's job in its group. Readers (`rwv status`, `rwv
+  maybe leaving a hook's job in its group. The child writes its output to
+  files rather than to pipes rwv reads, so nothing it or a hook prints
+  after the kill ends it. Readers (`rwv status`, `rwv
   doctor`) probe, and other writers (`recover`, `doctor --fix`, a landing)
   try to write, on a filesystem with locks or under the pid-and-host rule,
   the holder on this host or another. The writer also reads its own
