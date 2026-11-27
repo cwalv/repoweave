@@ -290,6 +290,53 @@ fn nested_workspace_with_opt_out_drops_repo_from_members() {
 }
 
 #[test]
+fn two_opted_out_repos_each_get_an_excluded_line() {
+    let tmp = common::tempdir().unwrap();
+    let root = tmp.path();
+    let project_dir = root.join("projects/test-project");
+    project_on_disk(root, "test-project");
+
+    write_file(
+        root,
+        "github/cwalv/plain/Cargo.toml",
+        "[package]\nname = \"plain\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    for forked in ["forked-a", "forked-b"] {
+        write_file(
+            root,
+            &format!("github/cwalv/{forked}/Cargo.toml"),
+            &format!(
+                "[package]\nname = \"{forked}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+                 [workspace]\nmembers = [\"crates/*\"]\n"
+            ),
+        );
+    }
+    let manifest = make_manifest(vec![
+        ("github/cwalv/plain", Role::Owned),
+        ("github/cwalv/forked-a", Role::Fork),
+        ("github/cwalv/forked-b", Role::Fork),
+    ]);
+    let project = ProjectName::new("test-project").unwrap();
+    let config = IntegrationConfig::from_toml(
+        "exclude = [\"github/cwalv/forked-a\", \"github/cwalv/forked-b\"]",
+    );
+    let cache = HashMap::new();
+    let session = WorkspaceSession::new(root);
+    let base = IntegrationContextBase::new(&session, &project, &cache, None);
+    let ctx = base.build_context(&config, &manifest);
+
+    CargoWorkspace.activate(&ctx).unwrap();
+
+    let content = std::fs::read_to_string(project_dir.join("Cargo.toml")).unwrap();
+    for forked in ["forked-a", "forked-b"] {
+        assert!(
+            content.contains(&format!("# excluded: github/cwalv/{forked} (opted out)")),
+            "{forked} should have its own excluded line, got:\n{content}"
+        );
+    }
+}
+
+#[test]
 fn excluded_comment_sits_above_members_and_lists_each_opted_out_repo() {
     let tmp = common::tempdir().unwrap();
     let root = tmp.path();
