@@ -656,6 +656,16 @@ pub fn run_create(
     let new_raw = RawRefName::new(new.as_str());
 
     let at_head = start == head;
+    let regenerable = match at_head {
+        true => Vec::new(),
+        false => crate::activate::regenerable_in_the_way(
+            vcs,
+            views,
+            ctx.active_path(),
+            &project,
+            start.id(),
+        )?,
+    };
     ProjectMove {
         project: &project,
         dir: &dir,
@@ -667,7 +677,7 @@ pub fn run_create(
             &[crate::manifest::LockFile::FILE_NAME]
         },
         destination: (!at_head).then_some(&start),
-        regenerable: &[],
+        regenerable: &regenerable,
     }
     .judge(vcs, views, &mut report)?;
     if let Some(record) = &record {
@@ -704,6 +714,7 @@ pub fn run_create(
     report.into_result()?;
 
     let departure = Departure::of_move(vcs, views, &dir, &start)?;
+    take_out_of_the_way(views, &dir, &regenerable)?;
     views
         .bring_to(
             vcs,
@@ -1262,7 +1273,7 @@ fn switch_detached(
 
 /// Remove `paths` of the checkout at `dir`, each one the move about to run
 /// writes byte for byte.
-fn take_out_of_the_way(
+pub(crate) fn take_out_of_the_way(
     views: &crate::views::Views,
     dir: &Path,
     paths: &[String],

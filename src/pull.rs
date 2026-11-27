@@ -464,6 +464,13 @@ fn take_in_project_branch(
     }
 
     let mut report = Report::default();
+    let regenerable = crate::activate::regenerable_in_the_way(
+        vcs.as_ref(),
+        views,
+        ctx.active_path(),
+        project,
+        upstream.id(),
+    )?;
     crate::switch::ProjectMove {
         project,
         dir: &dir,
@@ -471,12 +478,13 @@ fn take_in_project_branch(
         verb: "pull",
         refused_files: &[Manifest::FILE_NAME, LockFile::FILE_NAME],
         destination: Some(&upstream),
-        regenerable: &[],
+        regenerable: &regenerable,
     }
     .judge(vcs.as_ref(), views, &mut report)?;
     report.into_result()?;
 
     let before = Recorded::read(&dir)?;
+    crate::switch::take_out_of_the_way(views, &dir, &regenerable)?;
     views.bring_to(
         vcs.as_ref(),
         &dir,

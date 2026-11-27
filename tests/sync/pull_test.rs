@@ -226,6 +226,27 @@ fn pull_takes_in_a_branch_of_the_same_repo_the_project_branch_records_as_its_ups
 }
 
 #[test]
+fn pull_takes_in_a_generated_file_the_upstream_commits_byte_for_byte_over_the_untracked_one() {
+    let weave = weave();
+    assert!(weave.rwv(&["doctor", "--fix"]).status.success());
+    let name = format!("{PROJECT}.code-workspace");
+    let generated = std::fs::read(weave.project().join(&name)).expect("generated");
+    let forge = &weave.project_forge;
+    common::git_in(forge, &["pull", "--quiet", "origin", "main"]);
+    std::fs::write(forge.join(&name), &generated).unwrap();
+    common::git_in(forge, &["add", &name]);
+    common::git_in(forge, &["commit", "-m", "commit the generated file"]);
+    common::git_in(forge, &["push", "origin", "main"]);
+    let upstream = common::git_in(forge, &["rev-parse", "HEAD"]);
+
+    let out = weave.rwv(&["pull"]);
+
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(weave.git_project(&["rev-parse", "HEAD"]), upstream);
+    assert_eq!(weave.git_project(&["status", "--porcelain"]), "");
+}
+
+#[test]
 fn pull_json_reports_the_fetch_the_project_branch_and_the_update() {
     let weave = weave();
     let new_member = weave.forge_member_commit("member-work.txt");
