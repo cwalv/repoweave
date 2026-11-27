@@ -1145,3 +1145,43 @@ fn a_switch_away_from_a_branch_whose_set_branch_committed_the_generated_file_aut
     succeed(&["switch", "env-x"], &root);
     assert_eq!(common::git_in(&project, &["status", "--porcelain"]), "");
 }
+
+#[test]
+fn a_switch_killed_after_it_took_a_generated_file_out_of_its_way_leaves_a_state_the_next_verb_settles(
+) {
+    let ws = weave(&[LIB]);
+    let root = ws.workspace.clone();
+    let project = project_dir(&root);
+    succeed(&["doctor", "--fix"], &root);
+    let generated = project.join(format!("{PROJECT}.code-workspace"));
+    succeed(&["branch", "create", "env-x", "--declared"], &root);
+    git_ok(
+        &project,
+        &["add", "-f", &format!("{PROJECT}.code-workspace")],
+    );
+    git_ok(
+        &project,
+        &["commit", "-qm", "the generated file, committed here"],
+    );
+    succeed(&["switch", "main"], &root);
+    let mut command = common::rwv_std();
+    command.args(["switch", "env-x"]).current_dir(&root);
+    let held =
+        common::pause::Paused::spawn(command, "switch-marked", &ws._tmp.path().join("pause"))
+            .unwrap_or_else(|e| panic!("{e}"));
+    held.kill();
+    assert!(
+        !generated.exists(),
+        "fixture check: the kill came after the removal"
+    );
+
+    let doctor = describe(&run(&["doctor"], &root));
+    assert!(
+        doctor.contains("managed-file-missing") && doctor.contains("doctor --fix"),
+        "{doctor}"
+    );
+    succeed(&["switch", "env-x"], &root);
+    assert!(generated.exists());
+    assert_eq!(head_branch(&project).as_deref(), Some("env-x"));
+    assert_eq!(common::git_in(&project, &["status", "--porcelain"]), "");
+}
