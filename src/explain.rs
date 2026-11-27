@@ -379,9 +379,9 @@ const VERB_BUNDLES: &[(&str, &str)] = &[
     ("materialize", MATERIALIZE_EXPLAIN),
     ("prime", PRIME_EXPLAIN),
     ("explain", EXPLAIN_EXPLAIN),
-    ("each", EACH_EXPLAIN),
     ("resolve", RESOLVE_EXPLAIN),
     ("setup", SETUP_EXPLAIN),
+    ("each", EACH_EXPLAIN),
 ];
 
 /// The complete set of verbs recognized by `rwv explain`, in index order.
