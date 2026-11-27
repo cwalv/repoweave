@@ -338,10 +338,7 @@ fn doctor_judges_no_alignment_in_a_workspace_a_landing_leases() {
     assert!(!out.status.success(), "{}", describe(&out));
     assert!(weave.primary.join(".rwv-op-lease").exists());
     assert!(!weave.primary.join(".rwv-op").exists());
-    common::git_in(
-        common::under(&weave.primary, DOCS),
-        &["switch", "--detach"],
-    );
+    common::git_in(common::under(&weave.primary, DOCS), &["switch", "--detach"]);
 
     let doctor = run(&["doctor", "--json"], &weave.primary);
     let report: serde_json::Value = serde_json::from_slice(&doctor.stdout)
