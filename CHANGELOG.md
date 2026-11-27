@@ -4,6 +4,220 @@ This changelog starts at 0.23.0. Releases 0.4.0 through 0.22.0 shipped without
 entries, and none are reconstructed here — the gap is a gap in the record, not a
 claim that nothing changed in them.
 
+## 0.27.0
+
+### Upgrade: finish or abort an operation in progress first
+
+This release writes and reads operation record schema 9 alone. An operation an
+earlier release left stopped cannot be resumed or rolled back by this one:
+finish it with `--continue`, or end it with `rwv abort`, on the release that
+started it before upgrading. Left in progress, it is refused as
+`unreadable-op-record`, and the refusal prints the lines that end it.
+
+### Breaking: spellings that change
+
+- `rwv init <name>` takes `--history <linear|merge|ff-only>`, required, and
+  records it in the new `rwv.toml`; `rwv clone <source> --init-manifest`
+  requires it the same way. `rwv init` acts on the directory it runs in: a
+  directory inside a weave that is not its root, or a workweave, refuses as
+  `init-inside-weave`, printing both the `rwv init` that starts a new weave and
+  the `rwv -C <weave-root> init` that adds the project to the one it found.
+- `rwv fetch --no-reference` is removed; `--role` selects the roles to fetch.
+- A `--role` or `--repo` selector that matches no repo of the project refuses
+  as `selector-matched-nothing` (`rwv status`, `lock`, `fetch`, `pull`,
+  `push`, `update`).
+- A flag that only a fresh run takes, given beside `--continue`, refuses as
+  `inapplicable-flag`, naming the flag and the resume.
+- The `pnpm-workspaces` install hook needs pnpm 10.6 or later and fails before
+  installing on an older one, naming the version it found.
+- Doctor findings renamed: `stale-op-state` is `op-stopped`, and
+  `stale-worktree-registration` is `stale-checkout-registration`. VCS failure
+  kinds renamed: `not-a-repo` is `not-a-checkout`; `io` and `command-failed`
+  are `vcs-failed`, carrying `what` and `detail`; `checkout-replaced` and
+  `ambiguous-revision` are `refused`, its `why` naming the reason. [Upgrade to a
+  new rwv](docs/how-to/upgrade-rwv.md#names-a-machine-consumer-reads) lists
+  them.
+- Every `$schema` names the schema at the release's own tag.
+
+### `rwv retire` reduces a project to a pointer
+
+`rwv retire <project> (--to-project <name> | --to-url <url>)... |
+--no-successor` ends a project's life in the weave. One commit of the project
+repo turns `rwv.toml` into a `[retired]` table naming the successors and the
+members it had, and `README.md` into a note saying where the work continues;
+each member clone no other project names is removed. Everything is judged
+before anything moves: a recorded workweave of the project
+(`project-has-workweaves`), an operation in progress, edits in the project
+repo, files the VCS ignores in the project directory or in a clone it would
+remove (`ignored-files-held`, with `--keep-ignored` and `--discard-ignored`),
+and anything in a clone no remote is confirmed to hold
+(`dropped-repo-has-unique-commits`, with `--discard-unpublished`). Run again,
+it finishes a retirement a kill cut short. Every verb that acts on a retired
+project refuses as `project-retired`, naming the successors.
+
+### Members change projects, and move to where their url places them
+
+- `rwv member move <repo>... --to <project>` moves members from the project it
+  runs in (or `--project`) to another, each entry with its role, fields and pin,
+  in one commit per project repo, the destination's first. The clone stays
+  where it is. It runs as an operation: `rwv member move --continue` finishes a
+  stopped move and `rwv abort` puts both project branches back. A repo the
+  destination already lists refuses as `repo-already-in-project`.
+- `rwv member place <repo>` re-keys a member's entry to the path its url places
+  it at and moves its clone there, carrying the pin.
+
+### Every `rwv.toml` change has a verb
+
+- `rwv workweave set-link [<path>...]` and `rwv workweave set-copy
+  [<path>...]` write the `[workweave]` lists, naming none to clear one.
+- `rwv integration set <name> <key> --unset` removes a key.
+- `rwv integration swap <from> <to>` replaces an enabled integration by its
+  rival in one commit, carrying the files each one authored and stripped.
+  `npm-workspaces` and `pnpm-workspaces` are rivals: enabling one while the
+  other is on refuses as `rival-integrations-enabled`, naming the swap, and a
+  swap of two integrations that are not rivals, or of which neither is on,
+  refuses as `integration-swap-unavailable`.
+- `rwv integration set-enabled <name> false` strips what the integration
+  authored and commits the strip with the key.
+- A key `rwv.toml` does not take refuses every verb that reads the file as
+  `unparseable-project` `unknown-key`, naming the repair and, where the key is
+  nearest one a verb writes, that verb with the value written under it.
+  `rwv doctor --fix` removes such keys, and a retired `[lock]` table, keeping
+  the checkout as a backup first and committing only the removal; it never
+  renames a key.
+- A project whose only manifest is an earlier release's `rwv.yaml` migrates by
+  verbs: `rwv init <name> --history <h> --adopt-project-repo` makes the
+  repository at `projects/<name>/` the project, and `rwv member add --adopt
+  <path> --role <role>` declares each member.
+
+### Integrations
+
+- Each `[integrations.<name>]` table takes `install`, default `true`; with
+  `install = false` no verb runs that integration's install hook, and each one
+  that would have prints a `[skipped]` line naming `rwv integration set <name>
+  install true`.
+- `cargo-workspace`, `npm-workspaces`, `pnpm-workspaces` and `uv-workspace`
+  take `locked`: with `locked = true` the hook installs only what the lock
+  records (`cargo fetch --locked`, `npm ci`, `pnpm install
+  --frozen-lockfile`, `uv sync --locked`) and never writes it, and a lock that
+  no longer matches the members fails the hook, naming `rwv integration set
+  <name> locked false`.
+- An install hook that runs and fails fails `rwv materialize`; any other verb
+  prints a `[warning]` naming the integration and the tool's error, with
+  `rwv materialize` to retry and `rwv integration set <name> install false`,
+  and exits 0.
+- pnpm writes `pnpm-lock.yaml` in the project directory, which the managed
+  `lockfileDir:` key in `pnpm-workspace.yaml` names; rwv surfaces the lock at
+  the weave root once it exists.
+- A weave `Cargo.lock` with no resolve yet is seeded from the members' own
+  locks and fetched onto, so its first resolve keeps the versions the members
+  pin.
+- Content that depends on the host or the weave's location is never tracked:
+  gita's `repos.csv` and `cargo-workspace`'s wrapper config are per-weave
+  files, kept out of the project repo, and a tracked one is untracked.
+  `vscode-workspace` writes only what the project's name and settings derive.
+- A weave-root link rwv surfaced at a name the project no longer declares is
+  removed by the next verb that surfaces the project; one made by hand is
+  reported, and `rwv materialize --remove-undeclared-links` removes it.
+
+### `rwv sync` carries a member's own work onto a target rewritten under it
+
+Each workspace records, per member, the commit it last took in from its
+target, at `rwv workweave create` and at each `rwv sync`. Where the target was
+rewritten under a member, so that its recorded commit, or the base lineage
+finds, is no longer on the target, a linear `rwv sync` carries only the
+member's own commits beyond that base onto the target: a replay a conflict
+stops and `rwv abort` undoes, printed as `carrying its <n> own commit(s)
+beyond that base onto <tip>`. A sync that merges still refuses.
+
+### Stopped operations
+
+- `--continue --take-as-finished` on `rwv sync` and `rwv land` takes a rebased
+  branch that no record the rebase kept describes (`replay-unrecorded`) as it
+  stands: the relock pins it, no other pin moves by a guess, and the rebased
+  backup is kept after the operation ends.
+- `--continue` of `sync`, `land`, `pull`, `update --remote` or `cherry-pick`
+  refuses while a file marked resolved still holds conflict-marker lines
+  (`conflict-markers-left`), naming each repo, path and line;
+  `--allow-conflict-markers <path>` accepts them in that path for that run.
+- A write an operation began that a kill or a failed step cut short, in a
+  checkout the operator moved since, refuses the continue as
+  `interrupted-write-moved`. `--abandon-interrupted` on the operation's
+  `--continue` or on `rwv abort` ends it where the checkout stands, keeping
+  what it held as a backup; on `rwv doctor --fix` it does the same for a write
+  of rwv's own that no operation owns.
+- `rwv abort` takes `--json`.
+
+### Backups
+
+- `rwv backup show <repo> <name>...` shows the paths a backup holds, each with
+  how it differs from the checkout, and the commits it holds that no branch
+  reaches; with `-- <path>`, one version of a path (`--next-commit`,
+  `--carried`).
+- `rwv backup restore <repo> <name> [-- <paths>...]` puts versions back in the
+  checkout, first keeping what stands as a new backup; a path changed since is
+  left and named. `--whole` puts the whole checkout back as it stood.
+- `rwv backup drop --dropping-kept-versions` drops a backup that is the only
+  home of versions rwv kept, such as set-aside edits; a backup a stopped
+  operation names is never dropped.
+
+### `rwv doctor`
+
+- New findings: `checkout-busy` (another process is writing the checkout),
+  `checkout-interrupted` and `interrupted-checkout-write` (a write cut short,
+  with the verb that finishes it), and `orphaned-record` (an operation's step
+  records that no operation record claims; `--fix` keeps what only they hold as
+  a backup, then releases them).
+- `rwv doctor --fix` commits what its regeneration rewrote, one commit per
+  project repo naming the findings it repaired; a rewritten file that also held
+  uncommitted edits keeps the rewrite uncommitted, and the fix says so.
+- `rwv doctor --fix --kind <kind>` repairs only the named kinds.
+- `rwv doctor --fix` repairs a weave whose directory moved: markers, the
+  workweave index, the checkouts' links, operation records, leases, landing
+  claims, and `file://` urls under the old root.
+
+### `rwv lock --mint`
+
+On a declared branch, a member whose checkout carries commits only this
+branch holds, on a branch other live weave branches also declare, is reported
+by `rwv lock` and `rwv status`. `rwv lock --mint` gives each such member a
+branch named after this one at those commits, switches its checkout onto it,
+declares and pins it, and moves the shared branch back to the newest commit
+something else holds, keeping its old tip as a backup.
+
+### Creating and removing
+
+- `rwv clone <source> [<dir>]` makes the weave in `<dir>`, created when
+  absent; a directory holding anything refuses.
+- `rwv init --no-activate` creates a project beside the active one.
+- `rwv workweave delete` and `rwv land --retire` remove a read-only directory
+  the user owns, and refuse up front, as `unremovable-entries`, a directory
+  another user owns that denies the access emptying it needs.
+
+### Output
+
+- `rwv --help` groups the verbs by workflow step, one line each.
+- A verb prints each integration finding as a `[warning: <kind>]` line headed
+  by the kind `rwv explain` and `rwv doctor --kind` take.
+- `rwv status` counts each checkout's uncommitted files (changed, marked for
+  commit, unresolved, untracked) on its row, and as `edits` under `--json`, and
+  names the verb that restores a missing checkout or weave-root link.
+- `--json` on `rwv branch create`, `rename`, `set-history` and `set-mode`, and
+  `rwv workweave create`.
+- `rwv explain <verb>` prints the schema URLs its bundle names, and
+  `--schema` prints each schema in full.
+- `rwv prime` lists the working verbs of where it runs.
+- `rwv each -V` prints its version.
+
+### Refusals
+
+New: `conflict-markers-left`, `ignored-files-held`, `init-inside-weave`,
+`integration-swap-unavailable`, `interrupted-write-moved`,
+`project-has-workweaves`, `project-retired`, `repo-already-in-project`,
+`revision-not-found`, `rival-integrations-enabled`,
+`selector-matched-nothing` and `unremovable-entries`. Removed:
+`ambiguous-workweave-address`, which nothing could reach.
+
 ## 0.26.1
 
 Releases the 0.26.0 code. No change to `rwv` or `rwv-each`. 0.26.0 was tagged but never published, because GitHub no longer offers the runner its Apple Silicon macOS build used. That build now runs on `macos-latest`.
