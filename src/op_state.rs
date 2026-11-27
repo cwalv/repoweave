@@ -3098,6 +3098,56 @@ mod tests {
         }
     }
 
+    /// A record of this schema number that a development build wrote in an
+    /// earlier shape, holding a step's results, does not read whole: it is
+    /// refused naming the discard, as every unreadable record is.
+    #[test]
+    fn a_record_of_this_schema_holding_a_steps_results_is_refused_naming_the_discard() {
+        type Edit = fn(&mut serde_json::Value);
+        let earlier: [(&str, Edit); 4] = [
+            ("reports", |r| {
+                r["take_in"]["reports"] = serde_json::json!([])
+            }),
+            ("backups", |r| {
+                r["take_in"]["backups"] = serde_json::json!([])
+            }),
+            ("tip_settled", |r| {
+                r["take_in"]["tip_settled"] = serde_json::Value::Null
+            }),
+            ("converged_tips", |r| {
+                r["converged_tips"] = serde_json::json!({})
+            }),
+        ];
+        for (field, edit) in earlier {
+            let tmp = crate::tempdir().unwrap();
+            let record = OwnerRecord::new_take_in(
+                &"1".parse().unwrap(),
+                OpVerb::Pull,
+                test_project(),
+                tmp.path(),
+                TakeInRecord::default(),
+            );
+            write_owner(tmp.path(), &record).unwrap();
+            assert!(read_owner(tmp.path()).unwrap().is_some(), "{field}");
+            let path = tmp.path().join(OP_STATE_FILE);
+            let mut json: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            assert_eq!(json["schema"], OP_RECORD_SCHEMA, "{field}");
+            edit(&mut json);
+            std::fs::write(&path, json.to_string()).unwrap();
+            let refused = read_owner(tmp.path()).unwrap_err();
+            assert_eq!(
+                crate::refusal::kind_of(&refused),
+                Some(RefusalKind::UnreadableOpRecord),
+                "{field}: {refused:#}"
+            );
+            assert!(
+                format!("{refused:#}").contains(&discard_unreadable_record_at(tmp.path())),
+                "{field}: {refused:#}"
+            );
+        }
+    }
+
     #[test]
     fn a_repo_the_op_journaled_no_backend_for_is_refused_never_probed() {
         let record = OwnerRecord::new_take_in(
