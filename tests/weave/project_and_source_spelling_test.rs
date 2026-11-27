@@ -472,6 +472,18 @@ fn add_refuses_a_clone_of_another_remote_already_at_the_placement() {
         placed.join(".git").exists(),
         "the existing clone is untouched"
     );
+
+    let advised = common::advised_command(&stderr, "rwv member add --adopt");
+    let findings_before = common::doctor_findings(&ws);
+    let followed = common::run_advised(&advised, &ws);
+    assert!(
+        followed.status.success(),
+        "`{advised}`:\n{}",
+        String::from_utf8_lossy(&followed.stderr)
+    );
+    let manifest = std::fs::read_to_string(ws.join("projects/web-app/rwv.toml")).unwrap();
+    assert!(manifest.contains("local/remotes/lib"), "{manifest}");
+    common::assert_no_new_findings(&ws, &findings_before);
 }
 
 #[test]

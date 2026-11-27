@@ -447,3 +447,75 @@ fn activate_refuses_to_switch_away_from_a_conflicting_lock_written_past_its_link
         Some("# edited\n")
     );
 }
+
+fn run_advised_in(weave: &Weave, advised: &str) -> std::process::Output {
+    common::run_advised_with_env(
+        advised,
+        &weave.ws,
+        &[("PATH".to_owned(), weave.path.to_string_lossy().into_owned())],
+    )
+}
+
+/// The notice a verb prints for a lock past its link, then the command it
+/// advises, run as printed: the lock is the project's, the link stands, and the
+/// verb that printed the notice stays quiet.
+#[test]
+fn the_advised_command_adopts_a_lock_written_past_its_link_and_silences_the_notice() {
+    let weave = Weave::new();
+    weave.add_cargo_member();
+    weave.write_past_the_link("version = 4\n# regenerated\n");
+
+    let notice = stderr_of(&weave.rwv(&["activate", "demo"]));
+    let advised = common::advised_command(&notice, "rwv doctor");
+    let ran = run_advised_in(&weave, &advised);
+
+    assert!(ran.status.success(), "`{advised}`: {}", stderr_of(&ran));
+    assert_eq!(
+        weave.project_file("Cargo.lock").as_deref(),
+        Some("version = 4\n# regenerated\n")
+    );
+    assert!(weave.is_linked("Cargo.lock"));
+    let again = stderr_of(&weave.rwv(&["activate", "demo"]));
+    assert!(!again.contains("not yet taken into"), "{again}");
+    assert_eq!(common::doctor_findings(&weave.ws), Vec::<String>::new());
+}
+
+/// A switch refused over a conflicting lock, the remedy it names followed (the
+/// project's copy committed, then the advised `rwv doctor --fix`), and the
+/// advised re-run of the switch.
+#[test]
+fn the_conflicting_lock_refusal_remedy_followed_as_printed_lets_the_switch_through() {
+    let weave = Weave::new();
+    let init = weave.rwv(&["init", "other", "--history", "linear"]);
+    assert!(init.status.success(), "fixture init: {}", stderr_of(&init));
+    let back = weave.rwv(&["activate", "demo"]);
+    assert!(back.status.success(), "fixture: {}", stderr_of(&back));
+    weave.add_cargo_member();
+    weave.commit_project_file("Cargo.lock");
+    weave.write_past_the_link("# the tool's\n");
+    std::fs::write(weave.ws.join("projects/demo/Cargo.lock"), "# edited\n").unwrap();
+
+    let refusal = stderr_of(&weave.rwv(&["activate", "other"]));
+    let fix = common::advised_command(&refusal, "rwv doctor --fix");
+    let rerun = common::advised_command(&refusal, "rwv activate other");
+    weave.commit_project_file("Cargo.lock");
+    let fixed = run_advised_in(&weave, &fix);
+    assert!(fixed.status.success(), "`{fix}`: {}", stderr_of(&fixed));
+    let switched = run_advised_in(&weave, &rerun);
+
+    assert!(
+        switched.status.success(),
+        "`{rerun}`: {}",
+        stderr_of(&switched)
+    );
+    assert_eq!(
+        std::fs::read_to_string(weave.ws.join(".rwv-active"))
+            .unwrap()
+            .trim(),
+        "other"
+    );
+    assert_eq!(
+        weave.project_file("Cargo.lock").as_deref(),
+        Some("# the tool's\n")
+    );
+}

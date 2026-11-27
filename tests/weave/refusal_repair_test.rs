@@ -647,3 +647,159 @@ fn drifted_generated_content_is_settled_by_either_consent() {
         cli::succeed(&["materialize"], &ws);
     }
 }
+
+fn add_new_args(extra: &[&str]) -> Vec<String> {
+    [
+        "member",
+        "add",
+        "local",
+        "--new",
+        "--param",
+        "owner=acme",
+        "--param",
+        "repo=fresh",
+    ]
+    .iter()
+    .chain(extra)
+    .map(|arg| (*arg).to_owned())
+    .collect()
+}
+
+fn run_args(ws: &Path, args: &[String]) -> Output {
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    cli::run(&args, ws)
+}
+
+#[test]
+fn a_missing_creation_param_is_repaired_by_the_flag_the_refusal_prints() {
+    let tmp = common::tempdir().unwrap();
+    let ws = init_weave(tmp.path(), &["demo"]);
+    let root = tmp.path().join("roots");
+    std::fs::create_dir_all(&root).unwrap();
+
+    let refused = run_args(&ws, &add_new_args(&[]));
+    let flag = text(&refused);
+    assert!(!refused.status.success(), "{flag}");
+    let start = flag
+        .find("--param root=<value>")
+        .expect("the flag is printed");
+    let printed = &flag[start..start + "--param root=<value>".len()];
+    let root = root.to_string_lossy().into_owned();
+    let repaired = printed.replace("<value>", &root);
+    let mut args = add_new_args(&[]);
+    args.extend(repaired.split(' ').map(str::to_owned));
+
+    let again = run_args(&ws, &args);
+
+    assert!(again.status.success(), "{}", cli::describe(&again));
+    assert_eq!(sole_member(&ws, "demo"), "local/acme/fresh");
+}
+
+#[test]
+fn a_creation_root_that_does_not_exist_is_repaired_by_creating_it() {
+    let tmp = common::tempdir().unwrap();
+    let ws = init_weave(tmp.path(), &["demo"]);
+    let root = tmp.path().join("roots");
+    let root_param = format!("root={}", root.display());
+    let args = add_new_args(&["--param", &root_param]);
+
+    let refused = run_args(&ws, &args);
+    assert!(!refused.status.success(), "{}", text(&refused));
+    assert!(
+        text(&refused).contains("create it first"),
+        "{}",
+        text(&refused)
+    );
+    std::fs::create_dir_all(&root).unwrap();
+    let again = run_args(&ws, &args);
+
+    assert!(again.status.success(), "{}", cli::describe(&again));
+    assert_eq!(sole_member(&ws, "demo"), "local/acme/fresh");
+}
+
+#[test]
+fn a_creation_root_inside_the_weave_is_repaired_by_a_root_outside_it() {
+    let tmp = common::tempdir().unwrap();
+    let ws = init_weave(tmp.path(), &["demo"]);
+    let inside = ws.join("roots");
+    std::fs::create_dir_all(&inside).unwrap();
+    let outside = tmp.path().join("roots");
+    std::fs::create_dir_all(&outside).unwrap();
+
+    let refused = run_args(
+        &ws,
+        &add_new_args(&["--param", &format!("root={}", inside.display())]),
+    );
+    assert!(!refused.status.success(), "{}", text(&refused));
+    assert!(text(&refused).contains("choose a root outside the weave"));
+    let again = run_args(
+        &ws,
+        &add_new_args(&["--param", &format!("root={}", outside.display())]),
+    );
+
+    assert!(again.status.success(), "{}", cli::describe(&again));
+    assert_eq!(sole_member(&ws, "demo"), "local/acme/fresh");
+}
+
+#[test]
+fn an_add_whose_role_flag_disagrees_is_repaired_by_the_set_role_the_refusal_prints() {
+    let tmp = common::tempdir().unwrap();
+    let ws = init_weave(tmp.path(), &["demo"]);
+    let url = remote(tmp.path(), "lib");
+    cli::succeed(&["member", "add", &url], &ws);
+
+    let refused = cli::run(&["member", "add", &url, "--role", "reference"], &ws);
+    let advised = common::advised_command(&text(&refused), "rwv member set-role");
+    assert!(!refused.status.success(), "{}", text(&refused));
+    let ran = common::run_advised(&advised, &ws);
+    assert!(ran.status.success(), "{}", cli::describe(&ran));
+
+    let again = cli::run(&["member", "add", &url, "--role", "reference"], &ws);
+    assert!(again.status.success(), "{}", cli::describe(&again));
+}
+
+#[test]
+fn an_init_manifest_over_a_repository_that_has_one_is_repaired_by_the_clone_the_refusal_prints() {
+    let tmp = common::tempdir().unwrap();
+    let ws = init_weave(tmp.path(), &["demo"]);
+    let bare = tmp.path().join("demo.git");
+    common::git_in(
+        tmp.path(),
+        &[
+            "clone",
+            "--bare",
+            &ws.join("projects/demo").to_string_lossy(),
+            &bare.to_string_lossy(),
+        ],
+    );
+    let source = common::file_url(&bare);
+    let target = tmp.path().join("fresh");
+    std::fs::create_dir_all(&target).unwrap();
+
+    let refused = cli::run(
+        &["clone", &source, "--init-manifest", "--history", "linear"],
+        &target,
+    );
+    assert!(!refused.status.success(), "{}", text(&refused));
+    let advised = common::advised_command(&text(&refused), "rwv clone");
+    let ran = common::run_advised(&advised, &target);
+
+    assert!(ran.status.success(), "{}", cli::describe(&ran));
+    assert!(target.join("projects/demo/rwv.toml").is_file());
+}
+
+#[test]
+fn an_unknown_registry_to_add_new_is_repaired_by_the_url_add_the_refusal_prints() {
+    let tmp = common::tempdir().unwrap();
+    let ws = init_weave(tmp.path(), &["demo"]);
+    let url = remote(tmp.path(), "lib");
+
+    let refused = cli::run(&["member", "add", "nosuchregistry/acme/lib", "--new"], &ws);
+    assert!(!refused.status.success(), "{}", text(&refused));
+    let advised =
+        common::advised_command(&text(&refused), "rwv member add <url>").replace("<url>", &url);
+    let ran = common::run_advised(&advised, &ws);
+
+    assert!(ran.status.success(), "{}", cli::describe(&ran));
+    sole_member(&ws, "demo");
+}

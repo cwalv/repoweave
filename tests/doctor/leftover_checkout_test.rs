@@ -209,3 +209,58 @@ fn a_workweave_reports_its_own_leftover_worktree() {
     assert_eq!(found[0]["workweave"], format!("{PROJECT}--s1"));
     assert_eq!(drift_for(&doc, KEPT), Vec::<Value>::new());
 }
+
+#[test]
+fn the_advised_member_remove_delete_clears_the_leftover_checkout() {
+    let w = weave();
+    let bare = w.root.join("../gone.git");
+    common::git_in(&w.root, &["init", "-q", "--bare", bare.to_str().unwrap()]);
+    common::git_in(
+        &w.root.join(GONE),
+        &["push", "-q", bare.to_str().unwrap(), "main"],
+    );
+    common::git_in(
+        &w.root.join(GONE),
+        &["remote", "add", "origin", bare.to_str().unwrap()],
+    );
+    common::git_in(&w.root.join(GONE), &["fetch", "-q", "origin"]);
+    common::git_in(
+        &w.root.join(GONE),
+        &["branch", "-q", "--set-upstream-to=origin/main", "main"],
+    );
+
+    let advised = common::assert_advised_repair_clears(
+        &w.root,
+        "workweave-drift extra",
+        "rwv member remove <path>",
+        &[("<path>", GONE)],
+        &w.root,
+    );
+
+    assert!(advised.ends_with("--delete"), "{advised}");
+    assert!(!w.root.join(GONE).exists(), "the checkout is deleted");
+    assert!(w.root.join(KEPT).exists());
+}
+
+#[test]
+fn the_advised_member_add_keeps_the_leftover_checkout_as_a_member() {
+    let w = weave();
+    let url = "https://github.com/acme/gone.git";
+    let gone = w.root.join(GONE);
+    common::git_in(&gone, &["remote", "add", "origin", url]);
+    common::git_in(&gone, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    common::git_in(&gone, &["remote", "set-head", "origin", "main"]);
+
+    let advised = common::assert_advised_repair_clears(
+        &w.root,
+        "workweave-drift extra",
+        "rwv member add <url>",
+        &[("<url>", url)],
+        &w.root,
+    );
+
+    assert!(advised.ends_with(url), "{advised}");
+    let manifest = std::fs::read_to_string(w.project_dir.join("rwv.toml")).unwrap();
+    assert!(manifest.contains(GONE), "{manifest}");
+    assert!(w.root.join(GONE).exists());
+}

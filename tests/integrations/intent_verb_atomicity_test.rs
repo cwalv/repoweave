@@ -273,3 +273,56 @@ fn a_remove_refused_by_activation_leaves_the_project_and_the_clone() {
     assert_eq!(tree(&project), project_before);
     assert!(clone.is_dir(), "a refused remove must not delete the clone");
 }
+
+#[test]
+fn an_add_stopped_by_a_foreign_symlink_goes_through_once_the_path_the_refusal_names_is_removed() {
+    let (tmp, ws) = weave();
+    let plain = origin_with(&tmp.path().join("origin/acme/plain.git"), &[]);
+    assert!(add(&ws, &plain).status.success(), "fixture add");
+    let crate_url = origin_with(
+        &tmp.path().join("origin/acme/server.git"),
+        &[
+            (
+                "Cargo.toml",
+                "[package]\nname = \"server\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+            ),
+            ("src/lib.rs", ""),
+        ],
+    );
+    let elsewhere = tmp.path().join("elsewhere.lock");
+    std::fs::write(&elsewhere, "# not rwv's\n").unwrap();
+    repoweave::symlink::create(
+        &elsewhere,
+        &ws.join("Cargo.lock"),
+        repoweave::symlink::LinkTarget::File,
+    )
+    .unwrap();
+
+    let refused = add(&ws, &crate_url);
+    let stderr = String::from_utf8_lossy(&refused.stderr).into_owned();
+    assert!(!refused.status.success(), "{stderr}");
+    assert_routes_to(&stderr, "surfacing-path-occupied");
+    let named = stderr
+        .split("already at ")
+        .nth(1)
+        .and_then(|rest| rest.split(" (a symlink to ").next())
+        .unwrap_or_else(|| panic!("the refusal names the occupied path:\n{stderr}"));
+    assert_eq!(Path::new(named), ws.join("Cargo.lock"), "{stderr}");
+    std::fs::remove_file(named).unwrap();
+
+    let again = add(&ws, &crate_url);
+
+    assert!(
+        again.status.success(),
+        "{}",
+        String::from_utf8_lossy(&again.stderr)
+    );
+    assert_eq!(
+        std::fs::read_link(ws.join("Cargo.lock")).unwrap(),
+        PathBuf::from("projects/demo/Cargo.lock")
+    );
+    assert_eq!(
+        std::fs::read_to_string(&elsewhere).unwrap(),
+        "# not rwv's\n"
+    );
+}

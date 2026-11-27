@@ -455,3 +455,50 @@ fn a_waived_merge_is_reported_as_a_fact_and_the_push_goes_on() {
     assert!(judges(&again_text, State::PinWaived), "{again_text}");
     assert!(!again_text.contains("choices:"), "{again_text}");
 }
+
+/// A member advanced past its pin refuses the push; the printed `rwv lock
+/// --commit` records it, and the push that follows is not refused for it.
+#[test]
+fn a_member_past_its_pin_is_recorded_by_the_printed_lock_commit_and_the_push_goes_through() {
+    let ws = common::build_workspace("alpha", &[("local/org/a", "owned")]);
+    advance(&member_dir(&ws), "past-the-pin.txt");
+
+    let refused = common::cli::run(&["push"], &ws.workspace);
+    let text = stderr(&refused);
+    assert!(!refused.status.success(), "{text}");
+    let run = common::run_advised(&printed(&text, "rwv lock --commit"), &ws.workspace);
+    assert!(run.status.success(), "{}", common::cli::describe(&run));
+
+    let pushed = common::cli::succeed(&["push"], &ws.workspace);
+    assert_eq!(
+        common::git_in(&ws.manifest_bares[0].1, &["rev-parse", "main"]),
+        common::git_in(&member_dir(&ws), &["rev-parse", "HEAD"]),
+        "{}",
+        common::cli::describe(&pushed)
+    );
+}
+
+/// A relock left uncommitted refuses the push; the printed `rwv lock --commit`
+/// commits it, and the push that follows publishes the project.
+#[test]
+fn an_uncommitted_relock_is_committed_by_the_printed_lock_commit_and_the_push_goes_through() {
+    let ws = common::build_workspace("alpha", &[("local/org/a", "owned")]);
+    advance(&member_dir(&ws), "past-the-pin.txt");
+    common::cli::succeed(&["lock"], &ws.workspace);
+
+    let refused = common::cli::run(&["push"], &ws.workspace);
+    let text = stderr(&refused);
+    assert!(!refused.status.success(), "{text}");
+    let run = common::run_advised(&printed(&text, "rwv lock --commit"), &ws.workspace);
+    assert!(run.status.success(), "{}", common::cli::describe(&run));
+    assert_eq!(
+        common::git_in(&project_dir(&ws), &["status", "--porcelain"]),
+        ""
+    );
+
+    common::cli::succeed(&["push"], &ws.workspace);
+    assert_eq!(
+        common::git_in(&ws.project_bare, &["rev-parse", "main"]),
+        common::git_in(&project_dir(&ws), &["rev-parse", "HEAD"])
+    );
+}

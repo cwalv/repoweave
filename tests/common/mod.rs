@@ -1437,6 +1437,52 @@ pub fn doctor_findings(cwd: impl AsRef<std::path::Path>) -> Vec<String> {
         .collect()
 }
 
+/// The whole repair a doctor finding advises, end to end. The caller has put
+/// the weave at `cwd` into the broken state. This asserts that `rwv doctor
+/// --all` reports a finding whose [`doctor_findings`] line starts with
+/// `finding`, takes the command its text advises (the first backtick span
+/// starting with `advice_prefix`, each `(placeholder, value)` of `fill`
+/// substituted), runs exactly that from `run_in`, and asserts it succeeded,
+/// that no finding of that kind remains, and that no finding appeared that was
+/// not there before. Returns the command that ran.
+pub fn assert_advised_repair_clears(
+    cwd: &std::path::Path,
+    finding: &str,
+    advice_prefix: &str,
+    fill: &[(&str, &str)],
+    run_in: &std::path::Path,
+) -> String {
+    let before = doctor_findings(cwd);
+    assert!(
+        before.iter().any(|f| f.starts_with(finding)),
+        "doctor must report `{finding}`; reported {before:?}"
+    );
+    let out = rwv()
+        .args(["doctor", "--all"])
+        .current_dir(cwd)
+        .output()
+        .unwrap();
+    let text =
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    let mut advised = advised_command(&text, advice_prefix);
+    for (placeholder, value) in fill {
+        advised = advised.replace(placeholder, value);
+    }
+    let ran = run_advised(&advised, run_in);
+    assert!(
+        ran.status.success(),
+        "`{advised}` failed:\n{}",
+        cli::describe(&ran)
+    );
+    let after = doctor_findings(cwd);
+    assert!(
+        !after.iter().any(|f| f.starts_with(finding)),
+        "`{advised}` must clear `{finding}`; doctor still reports {after:?}"
+    );
+    assert_no_new_findings(cwd, &before);
+    advised
+}
+
 /// Panics if `rwv doctor --all` from `cwd` reports a finding that was not in
 /// `before` (from [`doctor_findings`]), other than the two a fixture
 /// explains: an entry just added is not in `rwv.lock` yet, and a clone whose

@@ -825,3 +825,22 @@ fn a_role_made_reference_in_one_project_leaves_a_clone_another_declares_owned_wr
         &format!("after {PROJECT} made it reference, while {OTHER_PROJECT} declares it owned"),
     );
 }
+
+#[test]
+fn the_advised_set_role_clears_the_disagreement_and_settles_the_clone_read_only() {
+    let tmp = common::tempdir().unwrap();
+    let weave = make_weave(tmp.path());
+    add_project(&weave, OTHER_PROJECT, "owned");
+
+    let advised = common::assert_advised_repair_clears(
+        &weave.primary,
+        "role-disagreement",
+        "rwv member set-role",
+        &[("<name>", OTHER_PROJECT), ("<role>", "reference")],
+        &weave.primary,
+    );
+
+    assert!(advised.contains(REF_PATH), "{advised}");
+    assert_read_only(&weave.reference, "after the advised set-role");
+    assert_eq!(role_findings(&weave.primary, &["--all"]), vec![]);
+}

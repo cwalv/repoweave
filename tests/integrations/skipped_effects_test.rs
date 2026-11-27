@@ -644,3 +644,92 @@ fn an_update_in_a_workweave_names_materialize_only_for_a_worktree_it_created() {
     );
     assert_eq!(skipped(&run.json()).len(), 1, "{}", run.report());
 }
+
+impl Weave {
+    /// The remedy the `skipped` line in `report` prints for `prefix`, run as
+    /// printed from `cwd`, with the install hooks' witness cleared first.
+    fn follow(&self, cwd: &Path, report: &str, prefix: &str) -> Run {
+        let advised = common::advised_command(report, prefix);
+        let _ = std::fs::remove_file(&self.witness);
+        let out = common::run_advised_with_env(
+            &advised,
+            cwd,
+            &[("PATH".to_owned(), self.bin.to_string_lossy().into_owned())],
+        );
+        let run = Run {
+            ok: out.status.success(),
+            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+        };
+        assert!(run.ok, "`{advised}` failed:\n{}", run.report());
+        run
+    }
+}
+
+#[test]
+fn the_materialize_every_skipped_hook_line_names_runs_the_hooks() {
+    let weave = Weave::new();
+
+    let skipped_by_flag = weave.ok_in(&weave.ws, &["activate", "app", "--no-materialize"]);
+    let run = weave.follow(&weave.ws, &skipped_by_flag.stderr, "rwv materialize");
+    assert!(weave.npm_ran(), "{}", run.report());
+    assert_says_nothing_skipped(&run);
+
+    let skipped_by_narrowing = weave.ok_in(
+        &weave.ws,
+        &["update", "--remote", "--repo", "github/acme/web"],
+    );
+    let run = weave.follow(&weave.ws, &skipped_by_narrowing.stderr, "rwv materialize");
+    assert!(weave.npm_ran(), "{}", run.report());
+    assert_says_nothing_skipped(&run);
+
+    let seat = weave.seat();
+    let skipped_in_a_workweave =
+        weave.ok_in(&seat, &["member", "set-role", "github/acme/web", "owned"]);
+    let run = weave.follow(&seat, &skipped_in_a_workweave.stderr, "rwv materialize");
+    assert!(weave.npm_ran(), "{}", run.report());
+    assert_says_nothing_skipped(&run);
+}
+
+#[test]
+fn the_materialize_a_missing_tool_names_runs_the_hook_once_the_tool_is_installed() {
+    let weave = Weave::new();
+    std::fs::remove_file(weave.bin.join("npm")).unwrap();
+
+    let skipped_without_the_tool =
+        weave.ok_in(&weave.ws, &["update", "--remote", "--json", "-j", "1"]);
+    assert!(
+        skipped_without_the_tool
+            .stderr
+            .contains("[warning: tool-missing]"),
+        "{}",
+        skipped_without_the_tool.report()
+    );
+    weave.install_npm();
+    let run = weave.follow(
+        &weave.ws,
+        &skipped_without_the_tool.stderr,
+        "rwv materialize",
+    );
+
+    assert!(weave.npm_ran(), "{}", run.report());
+    assert!(!run.stderr.contains("tool-missing"), "{}", run.report());
+    assert_says_nothing_skipped(&run);
+}
+
+#[test]
+fn the_doctor_fix_a_narrowed_update_names_regenerates_the_integration_files() {
+    let weave = Weave::new();
+
+    let narrowed = weave.ok_in(
+        &weave.ws,
+        &["update", "--remote", "--repo", "github/acme/web"],
+    );
+    let run = weave.follow(&weave.ws, &narrowed.stderr, "rwv doctor --fix");
+
+    assert_says_nothing_skipped(&run);
+    common::assert_no_new_findings(
+        &weave.ws,
+        &["provenance placement-disagreement github/acme/web".to_owned()],
+    );
+}
