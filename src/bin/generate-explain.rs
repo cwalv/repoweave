@@ -611,13 +611,13 @@ fn verbs() -> Vec<Verb> {
             schema: None,
         },
         Verb {
-            name: "init",
-            summary: "create a new project and activate it",
+            name: "retire",
+            summary: "reduce a project to a pointer naming where its work went",
             schema: None,
         },
         Verb {
-            name: "retire",
-            summary: "reduce a project to a pointer naming where its work went",
+            name: "init",
+            summary: "create a new project and activate it",
             schema: None,
         },
         Verb {

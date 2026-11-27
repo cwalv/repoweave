@@ -422,7 +422,8 @@ fn writes_project(command: Option<&Commands>) -> bool {
         | Some(Commands::Sync { .. })
         | Some(Commands::Land { .. })
         | Some(Commands::CherryPick { .. })
-        | Some(Commands::Pull { .. }) => true,
+        | Some(Commands::Pull { .. })
+        | Some(Commands::Retire { .. }) => true,
         Some(Commands::Update { remote, .. }) => *remote,
         Some(Commands::Branch { action }) => !matches!(action, BranchAction::List { .. }),
         Some(Commands::Workweave {
@@ -2552,6 +2553,7 @@ mod tests {
             true,
         ),
         ("materialize", &["materialize"], false),
+        ("retire", &["retire", "p", "--no-successor"], true),
         ("prime", &["prime"], false),
         ("resolve", &["resolve"], false),
         ("clone", &["clone", "u"], false),

@@ -910,7 +910,7 @@ const ALLOWLIST: &[Allowed] = &[
         file: "state_file.rs",
         pattern: "remove_file",
         count: 1,
-        callers: &[("clear_active_project", 3)],
+        callers: &[("clear_active_project", 4)],
         justification: "StatePath::remove, the one unlink of a state file. A \
             StatePath names only a file of the closed StateFile list, and only \
             StateFile::in_dir builds one, so what this removes is rwv-internal \
@@ -923,7 +923,10 @@ const ALLOWLIST: &[Allowed] = &[
             which caller's precondition applies, so each caller establishes \
             its own in FRONT of the call, and the entry an auditor reads is \
             this one regardless of how many callers there are. \
-            Every current caller is a doctor --fix arm. \
+            Three callers are doctor --fix arms and one is retire. \
+            (4) retire: the pointer names the project retire has just reduced \
+            to a pointer, which activate now refuses, so it selects a project \
+            no verb presents; the selection it held is the retirement's to end. \
             (1) dangling pointer: the named project's directory \
             is gone, so the pointer selects nothing that exists. \
             (3) unreadable pointer: the file is empty, unreadable, or holds \

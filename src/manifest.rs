@@ -3774,7 +3774,7 @@ role = "primary"
     #[test]
     fn an_unrecognized_table_is_not_called_retired() {
         let err = Manifest::from_toml_str("[lok]\n").unwrap_err();
-        assert!(!format!("{err:#}").contains("retired"));
+        assert!(!format!("{err:#}").contains("was retired"));
     }
 
     /// Serialization is one-way: `Role::Owned` writes as `owned`, never

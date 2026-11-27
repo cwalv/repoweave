@@ -68,6 +68,7 @@ Configure a project:
   entry-point  Declare or remove one of the project's named entry points
   activate     Make a project the active one and run its install hooks
   materialize  Settle drift and run install hooks for the presented project
+  retire       Reduce a project to a pointer and remove its member clones
 
 Agents and scripting:
   prime        Print workspace context for an agent's system prompt

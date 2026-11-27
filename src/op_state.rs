@@ -3355,9 +3355,10 @@ mod tests {
     /// apart. It reads the declarations reachable from `WireOwnerRecord`,
     /// attributes and fields, comments and blank lines left out, in this
     /// file, then `vcs.rs`, then `manifest.rs`; a type declared in another
-    /// module is read by its name alone, and a hand-written serde impl is not
-    /// read at all, so a change inside one is not seen here.
-    const PINNED_SHAPE: (u32, &str) = (9, "ebd228db5b3708d3");
+    /// module is read by its name alone, a variant's own name is not a type
+    /// it reaches, and a hand-written serde impl is not read at all, so a
+    /// change inside one is not seen here.
+    const PINNED_SHAPE: (u32, &str) = (9, "8fd7004a1109f16a");
 
     fn declaration_of<'a>(source: &'a [&'a str], name: &str) -> Option<Vec<&'a str>> {
         let start = source.iter().position(|line| {
@@ -3419,7 +3420,13 @@ mod tests {
             };
             for word in lines
                 .iter()
-                .flat_map(|line| line.split(|c: char| !c.is_ascii_alphanumeric() && c != '_'))
+                .flat_map(|line| {
+                    let mut words = line.split(|c: char| !c.is_ascii_alphanumeric() && c != '_');
+                    if line.starts_with(|c: char| c.is_ascii_uppercase()) {
+                        words.next();
+                    }
+                    words
+                })
                 .filter(|word| word.starts_with(|c: char| c.is_ascii_uppercase()))
             {
                 pending.push(word.to_owned());

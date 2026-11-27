@@ -128,12 +128,6 @@ When it finishes, `init` prints the next steps for the new project: `rwv member 
 
 A project that already exists on a remote comes from [`rwv clone <source>`](#rwv-clone-source-dir-), the one verb that takes a project from a remote.
 
-### `rwv retire <project> (--to-project <name> | --to-url <url>)... | --no-successor [--keep-ignored] [--discard-ignored] [--discard-unpublished]`
-
-Reduce a project to a pointer: one commit of its repo turns `rwv.toml` into a `[retired]` table (no members, every integration off, `to` naming each successor and `members` the members it had) and `README.md` into a note naming where the work went, removing `rwv.lock` and what the integrations authored; then each member clone no other project names is removed. Where the weave root presents the project, its links come down and `.rwv-active` is cleared. Runs in the primary weave only. Each successor is spelled by what it is: `--to-project` for a project of this weave, `--to-url` for a location elsewhere, or `--no-successor`; one is required.
-
-Everything is judged before anything moves: a workweave of the project still recorded refuses (`project-has-workweaves`, printing each `rwv workweave delete`); so do an operation in progress, uncommitted changes or untracked files in the project repo, files its VCS ignores that rwv did not write (`ignored-files-held`, unless `--keep-ignored`, which leaves them on disk), and, in each clone it removes, edits, ignored files (unless `--discard-ignored`) and anything no remote is confirmed to hold, local branches, tags, set-aside edits and rwv's backups included (`dropped-repo-has-unique-commits`, unless `--discard-unpublished`). A run killed after its commit is finished by running `rwv retire <project>` again. Afterwards every verb acting on the project refuses as `project-retired`, naming the successors; a revert of the retire commit undoes it. See [Retire a project](../how-to/retire-a-project.md).
-
 ### `rwv workweave create <name> [--new-branch <W> | --branch <W> | --detach <rev>] [--target <T> | --declared] [--set-branch <m>=<b>]... [--set-new-branch <m>=<b>]... [--pin <m>=<rev>]... [--at <rev>] [--dir <path> | --basedir <path>] [--json]`
 
 `<name>` is spelled bare, or as the `-w` address `<project>--<name>` of the project the verb resolves to; both name the same workweave. Create an isolated workweave for the project the invocation resolves to (see [Project resolution](#project-resolution)); `--project <name>` names another. The workspace the verb runs in is the new workweave's parent and provenance only: it does not switch, and what it holds uncommitted, `rwv.toml` and `rwv.lock` included, stays there as it is, reported. The workweave starts from commits: the parent's checked-out commit, or `--at`, or the tip of the `--target` branch, with each member at the pin of that commit's `rwv.lock`. To fork a workweave from the one you are in, run `rwv workweave create <name>` inside it.
@@ -1055,6 +1049,12 @@ command), and `integration` for a single integration's hook. For example:
 ## Scripting helpers
 
 The verbs that serve shell scripts and agent harnesses rather than a workflow step.
+
+### `rwv retire <project> (--to-project <name> | --to-url <url>)... | --no-successor [--keep-ignored] [--discard-ignored] [--discard-unpublished]`
+
+Reduce a project to a pointer: one commit of its repo turns `rwv.toml` into a `[retired]` table (no members, every integration off, `to` naming each successor and `members` the members it had) and `README.md` into a note naming where the work went, removing `rwv.lock` and what the integrations authored; then each member clone no other project names is removed. Where the weave root presents the project, its links come down and `.rwv-active` is cleared. Runs in the primary weave only. Each successor is spelled by what it is: `--to-project` for a project of this weave, `--to-url` for a location elsewhere, or `--no-successor`; one is required.
+
+Everything is judged before anything moves: a workweave of the project still recorded refuses (`project-has-workweaves`, printing each `rwv workweave delete`); so do an operation in progress, uncommitted changes or untracked files in the project repo, files its VCS ignores that rwv did not write (`ignored-files-held`, unless `--keep-ignored`, which leaves them on disk), and, in each clone it removes, edits, ignored files (unless `--discard-ignored`) and anything no remote is confirmed to hold, local branches, tags, set-aside edits and rwv's backups included (`dropped-repo-has-unique-commits`, unless `--discard-unpublished`). A run killed after its commit is finished by running `rwv retire <project>` again. Afterwards every verb acting on the project refuses as `project-retired`, naming the successors; a revert of the retire commit undoes it. See [Retire a project](../how-to/retire-a-project.md).
 
 ### `rwv prime [--no-suppress]`
 

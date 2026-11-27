@@ -92,8 +92,8 @@ fn successors_phrase(successors: &[Successor]) -> String {
     }
 }
 
-pub fn run_retire(origin: &Path, retirement: Retirement) -> anyhow::Result<()> {
-    let ctx = WorkspaceContext::resolve_unbound(origin)?;
+pub fn run_retire(cwd: &Path, retirement: Retirement) -> anyhow::Result<()> {
+    let ctx = WorkspaceContext::resolve_unbound(cwd)?;
     if let crate::workspace::Checkout::Workweave { dir, .. } = &ctx.checkout {
         crate::refuse!(
             RefusalKind::WrongCheckoutKind,

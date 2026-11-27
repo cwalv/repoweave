@@ -142,6 +142,7 @@ pub const VERB_GROUPS: &[(&str, &[&str])] = &[
             "entry-point",
             "activate",
             "materialize",
+            "retire",
         ],
     ),
     (
@@ -226,7 +227,9 @@ pub enum Commands {
         no_materialize: bool,
     },
 
-    /// Reduce a project to a pointer: one commit of its repo turns `rwv.toml` into a `[retired]` table and `README.md` into a note naming where the work went, every integration off, then each member clone no other project names is removed. Refused while a workweave of it stands, while it or a clone holds edits, files its VCS ignores, or commits no remote has. Run again, it finishes a retire a kill cut short
+    /// Reduce a project to a pointer and remove its member clones
+    ///
+    /// One commit of its repo turns `rwv.toml` into a `[retired]` table and `README.md` into a note naming where the work went, every integration off, then each member clone no other project names is removed. Refused while a workweave of it stands, while it or a clone holds edits, files its VCS ignores, or commits no remote has. Run again, it finishes a retire a kill cut short.
     Retire {
         /// The project to retire
         project: String,

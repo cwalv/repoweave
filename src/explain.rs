@@ -360,7 +360,6 @@ pub fn documented_tokens() -> Vec<&'static str> {
 const VERB_BUNDLES: &[(&str, &str)] = &[
     ("clone", CLONE_EXPLAIN),
     ("init", INIT_EXPLAIN),
-    ("retire", RETIRE_EXPLAIN),
     ("workweave", WORKWEAVE_EXPLAIN),
     ("status", STATUS_EXPLAIN),
     ("log", LOG_EXPLAIN),
@@ -383,6 +382,7 @@ const VERB_BUNDLES: &[(&str, &str)] = &[
     ("entry-point", ENTRY_POINT_EXPLAIN),
     ("activate", ACTIVATE_EXPLAIN),
     ("materialize", MATERIALIZE_EXPLAIN),
+    ("retire", RETIRE_EXPLAIN),
     ("prime", PRIME_EXPLAIN),
     ("explain", EXPLAIN_EXPLAIN),
     ("resolve", RESOLVE_EXPLAIN),
