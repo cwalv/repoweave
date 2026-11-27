@@ -90,7 +90,7 @@ fn write_cargo_stub(dir: &Path, body: impl AsRef<str>) {
         .expect("a stub starts with its #! line");
     common::write_executable(
         &dir.join("cargo"),
-        &format!("{shebang}\n{ANSWERS_METADATA}{rest}"),
+        format!("{shebang}\n{ANSWERS_METADATA}{rest}"),
     );
 }
 
