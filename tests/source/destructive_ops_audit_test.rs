@@ -116,6 +116,16 @@ const ALLOWLIST: &[Allowed] = &[
             ignored ones included.",
     },
     Allowed {
+        file: "git/bracket.rs",
+        pattern: "remove_file",
+        count: 1,
+        callers: &[],
+        justification: "unnamed_file: removes the name of the file it has \
+            just created with create_new, a name minted from this process's \
+            id and a counter in the temporary directory, so it holds nothing \
+            but the empty file whose open handle the caller keeps.",
+    },
+    Allowed {
         file: "git/restore.rs",
         pattern: "remove_file",
         count: 1,

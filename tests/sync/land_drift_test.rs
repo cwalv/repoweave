@@ -4881,6 +4881,26 @@ fn killed_at(f: &Fixture, args: &[&str], point: &str) {
     }
 }
 
+/// `args` held at `point` inside the git it leads, then that git's process
+/// group and rwv both killed: the write ends where it stands, with no git
+/// left to finish it.
+#[cfg(unix)]
+fn killed_with_its_git_at(f: &Fixture, args: &[&str], point: &str) {
+    let held = held_at(f, &f.ww, args, point);
+    let marker = private_file(&f.ww_lib, "rwv-marker");
+    let group = std::fs::read(&marker)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .and_then(|m| m["group"].as_u64())
+        .unwrap_or_else(|| panic!("{point}: the marker names the git it leads"));
+    let pgid = nix::unistd::Pid::from_raw(i32::try_from(group).unwrap());
+    nix::sys::signal::killpg(pgid, nix::sys::signal::Signal::SIGKILL).unwrap();
+    held.kill();
+    while runs(group) {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
 #[cfg(unix)]
 fn runs(group: u64) -> bool {
     let Ok(pid) = i32::try_from(group) else {
@@ -4905,8 +4925,7 @@ fn private_file(repo: &Path, name: &str) -> PathBuf {
 /// A carry killed at each of its steps is finished by the flag run again:
 /// the checkout ends on its branch, the conflict standing, the untouched
 /// edit kept, and no marker or record of the carry left. Killed inside its
-/// file writes, the file it was writing reads as changed after the stop,
-/// a conflict whose edited version the backup keeps.
+/// file writes, the git it leads finishes them.
 #[test]
 fn a_carry_killed_at_each_step_is_finished_by_the_flag() {
     for point in CARRY_POINTS {
@@ -4918,24 +4937,6 @@ fn a_carry_killed_at_each_step_is_finished_by_the_flag() {
 
         let said = format!("{point}:\n{}", common::cli::describe(&out));
         assert!(on_branch(&f.ww_lib), "{said}");
-        if point == "carry-file-1" {
-            assert!(
-                said.contains(
-                    "notes.txt changed after the carry stopped, or was left part-written"
-                ),
-                "{said}"
-            );
-            let k = carry_backup_named(&said);
-            assert_eq!(
-                common::git_in(
-                    &f.ww_lib,
-                    &["show", &format!("refs/rwv/backup/{k}:notes.txt")]
-                ),
-                "mine",
-                "{said}"
-            );
-            continue;
-        }
         let notes = read(&f.ww_lib.join("notes.txt")).unwrap_or_else(|| {
             panic!(
                 "no notes.txt: {said}\n{}",
@@ -4954,6 +4955,35 @@ fn a_carry_killed_at_each_step_is_finished_by_the_flag() {
         assert!(!private_file(&f.ww_lib, "rwv-marker").exists(), "{said}");
         assert!(!private_file(&f.ww_lib, "rwv-record").exists(), "{said}");
     }
+}
+
+/// A carry whose git is killed with it inside its file writes is finished
+/// by the flag run again: the file it was writing reads as changed after
+/// the stop, a conflict whose edited version the backup keeps.
+#[cfg(unix)]
+#[test]
+fn a_carry_killed_with_its_git_inside_a_file_write_is_finished_by_the_flag() {
+    let f = fixture();
+    edited_against_a_move(&f);
+    killed_with_its_git_at(&f, &MERGE, "carry-file-1");
+
+    let out = common::cli::run(&MERGE, &f.ww);
+
+    let said = common::cli::describe(&out);
+    assert!(on_branch(&f.ww_lib), "{said}");
+    assert!(
+        said.contains("notes.txt changed after the carry stopped, or was left part-written"),
+        "{said}"
+    );
+    let k = carry_backup_named(&said);
+    assert_eq!(
+        common::git_in(
+            &f.ww_lib,
+            &["show", &format!("refs/rwv/backup/{k}:notes.txt")]
+        ),
+        "mine",
+        "{said}"
+    );
 }
 
 /// A carry killed at each step after its backup exists is walked away from
