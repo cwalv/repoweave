@@ -369,7 +369,12 @@ impl Views {
         let (out, effect) = match write(&handle, &seen) {
             Ok(written) => written,
             Err(e) => {
-                self.forget(dir);
+                match &e {
+                    VcsError::Refused { refusal, .. } if refusal.effect.is_some() => {
+                        self.applied(vcs, dir, refusal.effect.as_ref().expect("matched"))?;
+                    }
+                    _ => self.forget(dir),
+                }
                 return Err(e);
             }
         };

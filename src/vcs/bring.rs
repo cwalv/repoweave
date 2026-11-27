@@ -276,6 +276,9 @@ pub enum Why {
     },
     Replaced,
     Unsupported,
+    /// The write is done, and a step after it failed: what the VCS said. The
+    /// refusal's effect is what the write did.
+    Unfinished(String),
     /// The spelling names different commits by different meanings.
     Ambiguous {
         spelled: Spelled,
@@ -328,6 +331,9 @@ impl std::fmt::Display for Why {
                 tip.short()
             ),
             Self::Replaced => f.write_str("the checkout was replaced"),
+            Self::Unfinished(said) => {
+                write!(f, "it was written, and a step after it failed: {said}")
+            }
             Self::Unsupported => f.write_str("the VCS has no such move"),
             Self::Ambiguous { spelled, meanings } => write!(
                 f,

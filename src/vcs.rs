@@ -938,6 +938,21 @@ impl fmt::Display for VcsErrorKind {
 }
 
 impl VcsError {
+    /// A write at `repo` that did `effect` and then failed with `cause`: the
+    /// caller applies the effect, and the failure is still reported.
+    pub fn after_write(repo: &Path, effect: Effect, cause: VcsError) -> VcsError {
+        VcsError::Refused {
+            repo: repo.to_path_buf(),
+            refusal: Box::new(Refusal {
+                why: Why::Unfinished(format!("{cause:#}")),
+                now: None,
+                effect: Some(effect),
+            }),
+        }
+    }
+}
+
+impl VcsError {
     pub fn kind(&self) -> VcsErrorKind {
         match self {
             Self::Open {

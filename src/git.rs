@@ -1936,21 +1936,13 @@ impl GitVcs {
             }
         }
         let after = Self::remote_tracking_tips(repo)?;
-        let mut kept = Vec::new();
         let mut moved: Vec<(&String, Option<&String>)> = Vec::new();
+        let mut rewound: Vec<(&String, &String, &String)> = Vec::new();
         for (branch, to) in &after {
             match before.get(branch) {
                 Some(from) if from == to => continue,
-                Some(from)
-                    if !Self::descends(repo, from, to)?
-                        && superseded == crate::vcs::Superseded::Kept =>
-                {
-                    kept.push(crate::vcs::Effect::Backup {
-                        entry: Self::record_superseded_tip(repo, branch, from)?,
-                        kept: true,
-                    });
-                }
-                _ => {}
+                Some(from) => rewound.push((branch, from, to)),
+                None => {}
             }
             moved.push((branch, Some(to)));
         }
@@ -1977,14 +1969,32 @@ impl GitVcs {
                 .or_default()
                 .insert(RawRefName::new(branch), tip);
         }
-        kept.extend(
-            copies
-                .into_iter()
-                .map(|(remote, copies)| crate::vcs::Effect::Copies {
-                    remote: RemoteHandle::new(remote),
-                    copies,
-                }),
-        );
+        let mut kept: Vec<crate::vcs::Effect> = copies
+            .into_iter()
+            .map(|(remote, copies)| crate::vcs::Effect::Copies {
+                remote: RemoteHandle::new(remote),
+                copies,
+            })
+            .collect();
+        if superseded == crate::vcs::Superseded::Kept {
+            for (branch, from, to) in rewound {
+                let backup = Self::descends(repo, from, to).and_then(|descends| match descends {
+                    true => Ok(None),
+                    false => Self::record_superseded_tip(repo, branch, from).map(Some),
+                });
+                match backup {
+                    Ok(Some(entry)) => kept.push(crate::vcs::Effect::Backup { entry, kept: true }),
+                    Ok(None) => {}
+                    Err(cause) => {
+                        return Err(VcsError::after_write(
+                            repo,
+                            crate::vcs::Effect::Many(kept),
+                            cause,
+                        ))
+                    }
+                }
+            }
+        }
         Ok((
             PruningFetch {
                 fetched,

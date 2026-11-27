@@ -522,14 +522,29 @@ impl GitVcs {
                 )))
             }
         }
-        Self::run(["branch", "--move", from.as_str(), to.as_str()], run_in)?;
-        if Self::config_get(run_in, &format!("branch.{to}.merge"))?.is_some() {
-            Self::run(["branch", "--unset-upstream", to.as_str()], run_in)?;
-        }
-        Ok(Effect::Renamed {
+        let renamed = Effect::Renamed {
             from: from.clone(),
             to: to.clone(),
-        })
+        };
+        if let Err(cause) = Self::run(["branch", "--move", from.as_str(), to.as_str()], run_in) {
+            let moved = GitVcs.local_branch_tip(run_in, from)?.is_none()
+                && GitVcs
+                    .local_branch_tip(run_in, to)?
+                    .is_some_and(|tip| tip.id() == expect);
+            return Err(match moved {
+                true => VcsError::after_write(run_in, renamed, cause),
+                false => cause,
+            });
+        }
+        let unset =
+            Self::config_get(run_in, &format!("branch.{to}.merge")).and_then(|merge| match merge {
+                Some(_) => Self::run(["branch", "--unset-upstream", to.as_str()], run_in).map(drop),
+                None => Ok(()),
+            });
+        match unset {
+            Ok(()) => Ok(renamed),
+            Err(cause) => Err(VcsError::after_write(run_in, renamed, cause)),
+        }
     }
 }
 
@@ -792,17 +807,20 @@ impl GitVcs {
             )));
         }
         Self::run_awaiting_peers(["update-ref", "-d", &refname, tip.as_str()], run_in)?;
-        if Self::has_branch_section(run_in, branch.as_str())? {
-            Self::run(
-                ["config", "--remove-section", &format!("branch.{branch}")],
-                run_in,
-            )?;
-        }
-        Ok(Effect::Branch {
+        let section = format!("branch.{branch}");
+        let removed = Self::has_branch_section(run_in, branch.as_str()).and_then(|has| match has {
+            true => Self::run(["config", "--remove-section", &section], run_in).map(drop),
+            false => Ok(()),
+        });
+        let deleted = Effect::Branch {
             name: branch,
             from: Some(tip),
             to: None,
-        })
+        };
+        match removed {
+            Ok(()) => Ok(deleted),
+            Err(cause) => Err(VcsError::after_write(run_in, deleted, cause)),
+        }
     }
 
     pub(super) fn push(store: &StoreId, run_in: &Path, p: Publish) -> Result<Effect, VcsError> {
@@ -1472,6 +1490,70 @@ mod tests {
     }
 
     #[test]
+    fn a_rename_whose_config_write_fails_still_says_the_branch_moved() {
+        let (_tmp, main, a, _b) = store_with(&["side"]);
+        let lock = main.join(".git/config.lock");
+        std::fs::write(&lock, "").unwrap();
+        let failed = store(&main).rename_branch(&name("side"), &name("new"), &a);
+        std::fs::remove_file(&lock).unwrap();
+        let Err(VcsError::Refused { refusal, .. }) = failed else {
+            panic!("the config write's failure is reported: {failed:?}");
+        };
+        assert!(
+            matches!(refusal.why, crate::vcs::Why::Unfinished(_)),
+            "{:?}",
+            refusal.why
+        );
+        assert_eq!(
+            refusal.effect,
+            Some(Effect::Renamed {
+                from: name("side"),
+                to: name("new")
+            })
+        );
+        assert_eq!(
+            GitVcs::store_view(&main).unwrap().tip(&name("new")),
+            Some(&a)
+        );
+    }
+
+    #[test]
+    fn a_deletion_whose_config_cleanup_fails_still_says_the_branch_is_gone() {
+        let (_tmp, main, a, _b) = store_with(&["side"]);
+        git(&main, &["config", "branch.side.merge", "refs/heads/main"]);
+        let proof = crate::vcs::DestroyProof::landed(
+            &GitVcs,
+            &main,
+            crate::vcs::Site::Local,
+            &name("side"),
+            &[a.clone().into()],
+        )
+        .unwrap()
+        .unwrap();
+        let lock = main.join(".git/config.lock");
+        std::fs::write(&lock, "").unwrap();
+        let failed = store(&main).move_branch(BranchMove::Gone(proof));
+        std::fs::remove_file(&lock).unwrap();
+        let Err(VcsError::Refused { refusal, .. }) = failed else {
+            panic!("the cleanup's failure is reported: {failed:?}");
+        };
+        assert!(
+            matches!(refusal.why, crate::vcs::Why::Unfinished(_)),
+            "{:?}",
+            refusal.why
+        );
+        assert_eq!(
+            refusal.effect,
+            Some(Effect::Branch {
+                name: name("side"),
+                from: Some(a),
+                to: None
+            })
+        );
+        assert_eq!(GitVcs::store_view(&main).unwrap().tip(&name("side")), None);
+    }
+
+    #[test]
     fn a_fetch_and_an_added_remote_say_what_they_changed_in_the_view() {
         let (tmp, upstream, a, b) = store_with(&["gone", "moved"]);
         git(&upstream, &["branch", "-f", "moved", b.as_str()]);
@@ -1513,6 +1595,62 @@ mod tests {
         let (_, added) = store(&clone).add_remote(&absent).unwrap();
         view.apply(&added);
         assert_eq!(view, GitVcs::store_view(&clone).unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_fetch_whose_backup_of_a_superseded_tip_fails_still_says_what_it_moved() {
+        let (tmp, upstream, a, b) = store_with(&["moved"]);
+        git(&upstream, &["branch", "-f", "moved", b.as_str()]);
+        let clone = tmp.path().join("clone");
+        git(
+            tmp.path(),
+            &[
+                "clone",
+                "-q",
+                upstream.to_str().unwrap(),
+                clone.to_str().unwrap(),
+            ],
+        );
+        git(&upstream, &["branch", "-f", "moved", a.as_str()]);
+        let blocker = clone.join(".git/hooks/reference-transaction");
+        std::fs::write(
+            &blocker,
+            "#!/bin/sh\n[ \"$1\" = prepared ] && grep -q ' refs/rwv/' && exit 1\nexit 0\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(
+            &blocker,
+            std::os::unix::fs::PermissionsExt::from_mode(0o755),
+        )
+        .unwrap();
+        let failed = crate::fetch_claim::FetchClaim::hold(
+            &GitVcs,
+            &crate::views::Views::new(),
+            &clone,
+            |claim| Ok(store(&clone).fetch(claim, None, crate::vcs::Superseded::Kept)?),
+        );
+        std::fs::remove_file(&blocker).unwrap();
+        let refusal = match failed.unwrap_err().downcast::<VcsError>() {
+            Ok(VcsError::Refused { refusal, .. }) => refusal,
+            other => panic!("the backup's failure is reported: {other:?}"),
+        };
+        assert!(
+            matches!(refusal.why, crate::vcs::Why::Unfinished(_)),
+            "{:?}",
+            refusal.why
+        );
+        let Some(Effect::Many(effects)) = &refusal.effect else {
+            panic!("{:?}", refusal.effect);
+        };
+        assert!(
+            effects.iter().any(|e| matches!(
+                e,
+                Effect::Copies { copies, .. }
+                    if copies.get(&name("moved")) == Some(&Some(a.clone()))
+            )),
+            "the moved remote branch is in the effect: {effects:?}"
+        );
     }
 
     #[test]
