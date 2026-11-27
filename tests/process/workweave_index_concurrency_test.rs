@@ -26,6 +26,11 @@
 //! interleaving for a correct index; the exclusion pin carries the proof that
 //! it is the claim, not luck, that makes it hold.
 //!
+//! The halves are complementary, each reddened by what the other cannot see.
+//! Renaming the claim file (every recorder still excludes the others) reddens
+//! the exclusion pin alone, three runs of three; an index read that returns
+//! nothing reddens both convergence drives and not the exclusion pin.
+//!
 //! The `rwv workweave create` drive below runs the reachable topology end to
 //! end and asserts the same property of its outcome: every workweave it made
 //! is listed.

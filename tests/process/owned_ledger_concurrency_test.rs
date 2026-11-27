@@ -26,6 +26,11 @@
 //! stampers all succeed and all N entries are retained. That holds under every
 //! interleaving for a correct ledger; the exclusion pin carries the proof that
 //! it is the claim, not luck, that makes it hold.
+//!
+//! The halves are complementary, each reddened by what the other cannot see.
+//! Renaming the claim file (every stamper still excludes the others) reddens
+//! the exclusion pin alone, three runs of three; a writer that reads an empty
+//! ledger before editing reddens convergence alone.
 
 use crate::common;
 
