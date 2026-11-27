@@ -87,8 +87,8 @@ fn a_parked_land_survives_the_weave_and_its_container_moving() {
         "a second run carries nothing: {again}"
     );
 
-    common::git_in(&seat.join(MEMBER), &["status", "--short"]);
-    common::git_in(&seat.join("projects/app"), &["status", "--short"]);
+    common::git_in(seat.join(MEMBER), &["status", "--short"]);
+    common::git_in(seat.join("projects/app"), &["status", "--short"]);
     let marker = std::fs::read_to_string(seat.join(".rwv-workweave")).unwrap();
     assert!(marker.contains(primary.to_str().unwrap()), "{marker}");
     let listed = must(&primary, &["workweave", "list"]);
