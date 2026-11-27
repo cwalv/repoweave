@@ -49,7 +49,10 @@ how many reached states violate:
 
 `PARITY-GUARD-WINDOW` is counted and does not fail a run: a seat's VCS write
 acting on a state that changed after its last compare, which two git
-commands racing in one checkout also do. `PARITY-OWN-WRITE` is counted the
+commands racing in one checkout also do. `PARITY-WRITE-WINDOW` (carry) is
+counted the same way: an edit landing between `read-tree`'s compare of every
+file it will write and its write of that file is overwritten, as by any git
+checkout. `PARITY-OWN-WRITE` is counted the
 same way: the operator's edit of a file core wrote in a checkout, made before
 core commits it, is committed with it, as `git commit <path>` after another
 process wrote the path also does.
@@ -460,3 +463,10 @@ GB) and kills 2, hand 2 (33.9M states, 1.4 GB).
   (an edit is a file), and a checkout on a branch, whose commits the branch
   keeps reachable, so only a detached HEAD's commits are at stake.
 - `recovers` declares no reductions.
+- A set-aside taken from a set-back checkout: the carry explorer sets a
+  checkout back and sets edits aside, but not the one from the other.
+- `BringTo::TakeFilesAsEdits`, and a set-aside over a checkout whose
+  standing reads `Unknown`: the code's tests cover both.
+- A rerun of `restore_backup` with other arguments over a `RestoreBackup`
+  marker a kill left standing: the restore explorer reruns with the same
+  arguments only.
