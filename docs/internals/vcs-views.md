@@ -113,8 +113,7 @@ appends to it too.
 ### Stops, interruptions and busy
 
 A stop of rwv's own whose checkout no longer stands where the stop left it is
-not a stop: the view reads `stopped: None` and the record is listed as ended
-outside rwv. A marker whose operation is live reads `busy`, never
+not a stop: the view reads `stopped: None`. A marker whose operation is live reads `busy`, never
 `interrupted`; it reads `interrupted` only when its hold can be taken and the VCS
 process it names has exited. The rules that decide this are in
 [`vcs-checkout-writes.md`](./vcs-checkout-writes.md).

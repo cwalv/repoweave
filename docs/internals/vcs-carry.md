@@ -61,11 +61,8 @@ with, and anywhere else is `Moved`.
 | set back | detached at O | `stop: SetBack` (the branch B), and any carries done | `stopped: Carry { hold: SetBack }` |
 
 A stop of rwv's own reads as stopped only while HEAD is detached where the record says (N for
-a hold, O for a set-back); otherwise the record is listed as ended outside rwv, and `rwv
-doctor --fix` releases it. The marker names K and J, and K's shared backup ref roots both
-before the marker is published. A marker or record naming K whose backup ref is gone while K
-is readable is **unanchored**: `recover` and `rwv doctor --fix` re-create the ref before
-anything else, and status and doctor report it.
+a hold, O for a set-back); otherwise the view reads `stopped: None`. The marker names K and J,
+and K's shared backup ref roots both before the marker is published.
 
 ## Steps of a first run
 
@@ -201,7 +198,7 @@ decides:
 |---|---|
 | interrupted (a marker names K) | takes the hold and the marker over (phase `PuttingBack`, operation `RestoreBackup`); the carry is not finished |
 | stopped with a hold (the record names K) | publishes its own marker |
-| set back, ended, ended outside, or none | publishes its own marker; a standing set-back record is replaced at the end |
+| set back, ended, or none | publishes its own marker; a standing set-back record is replaced at the end |
 
 Then: keep what stands as a new backup (`KeptBeforeRestore`, reported); put back every file and
 next-commit entry as K holds them, `--resolve` implied, removing every file and entry at a path K's

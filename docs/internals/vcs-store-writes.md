@@ -130,13 +130,12 @@ key, is in [`vcs-checkout-writes.md`](./vcs-checkout-writes.md).
 - **Backups and set-aside edits are one kind of thing.** `keep` and `keep_edits`
   write a backup, and a set-aside of edits is a whole-state backup marked
   `BackupMark::SetAside`, under the same naming, never the VCS's own stash. Taking
-  set-aside edits back is `rwv backup restore <repo> <name> --merge`; a restore
-  that takes back every path the backup holds renames its mark in the same ref
-  transaction, so it stops counting as the only home of a typed version.
+  set-aside edits back is `rwv backup restore <repo> <name> --merge`.
 - **`guard_backups`** says, for the named backups, which a checkout's marker or
   record names (`held`) and which is the only home of a typed version (`sole_home`:
   a set-aside, or a carry's backup holding a version its plan names or a standing
-  stopped-carry conflict points at). It reads every checkout's marker and record,
+  stopped-carry conflict points at). A set-aside stays the only home until it is
+  dropped. It reads every checkout's marker and record,
   so only `rwv backup drop` and `prune` call it. A `sole_home` backup is never
   dropped by `prune`, and `drop` takes it only under `--dropping-kept-versions`.
   `drop_backup` re-checks `held` inside the call and refuses, whatever the flags.
