@@ -16,3 +16,4 @@ pub mod restore;
 pub mod seats;
 pub mod tables;
 pub mod threaded;
+pub mod update;

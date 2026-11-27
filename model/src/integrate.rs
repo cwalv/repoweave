@@ -79,6 +79,21 @@ pub struct Mutants {
     /// The continue's re-map moves the project branch back to the replay's
     /// recorded tip whenever its head is not a commit the replay wrote.
     pub remap_unless_written: bool,
+    /// A merge's or copy's continue reads the VCS's stop state left after
+    /// its last commit as a pick still to conclude, and commits it again.
+    pub quit_recommits: bool,
+    /// Abort drops the savepoint only of a repo one of its lines restored.
+    pub drop_per_line: bool,
+    /// The operation's own interrupted brings are not taken up when it is
+    /// resumed, and a step finds its checkout in place before its marker.
+    pub in_place_first: bool,
+    /// The recover of the re-map's rewrite, a bring keyed to the
+    /// integration, writes the bring's own outcome over the integration's
+    /// record under that key.
+    pub recover_writes_brought: bool,
+    /// The recover of the rewrite moves the branch to the rewrite though
+    /// the operator committed on the recorded tip since the kill.
+    pub rewrite_over_commits: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -156,6 +171,9 @@ enum Ph {
     /// The `--exec` line is in git's done list and its append has not run:
     /// a continue does not run it again.
     ExecRun,
+    /// A merge's or copy's last pick is committed and the VCS's stop state
+    /// (`MERGE_HEAD`, `CHERRY_PICK_HEAD`) still stands until its quit.
+    Quit,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
@@ -283,10 +301,37 @@ enum CorePc {
     RelockWrite,
     RelockCommit,
     RelockDone,
+    /// The re-map's rewrite bring: marked, moved, recorded, unmarked.
+    Rewrite(u8),
+    /// The operation taken up again: its own interrupted brings finished
+    /// before its first step.
+    Sweep {
+        remap: bool,
+    },
     Remap,
     Align(u8, AlignPc),
     Release,
     Drop,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+enum ProjRewrite {
+    /// At the replay's recorded tip.
+    Recorded,
+    /// The bring's marker stands; the branch is not moved yet.
+    Marked,
+    /// The branch is at the rewrite; the bring's marker stands.
+    Moved,
+    /// At the rewrite, the bring unmarked.
+    Rewritten,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+enum ProjRecord {
+    /// The integration's outcome, naming the recorded tip or its rewrite.
+    Integrated { rewritten: bool },
+    /// A bring's outcome, written over the integration's.
+    Brought,
 }
 
 /// Alignment's bring of one repo's checkout to the lock: the hold and
@@ -378,6 +423,11 @@ pub struct S {
     /// Commits the operator made on the project's branch, on top of what
     /// the operation wrote there, each holding a typed version.
     proj_typed: Vec<u8>,
+    /// The re-map's bring of the project's branch to a rewrite of the
+    /// replay's recorded tip, under the integration's key.
+    proj_rewrite: ProjRewrite,
+    /// What the integration's key records for the project.
+    proj_record: ProjRecord,
     relock_intent: bool,
     relock_commits: u8,
     wrong: Option<&'static str>,
@@ -593,12 +643,16 @@ fn git_step(cfg: &Cfg, s: &mut S, ri: usize, runner: Runner) -> (bool, String) {
             r.work = Work::Clean;
             r.git = match cfg.op {
                 Op::Replay => Some(Git { ph: Ph::Exec, ..g }),
-                Op::Merge | Op::Copy => next_ph(cfg, g.k),
+                Op::Merge | Op::Copy => next_ph(cfg, g.k).or(Some(Git { ph: Ph::Quit, ..g })),
             };
-            if r.git.is_none() {
-                return (false, format!("git: pick {} committed; done", g.k));
-            }
             (true, format!("git: pick {} committed", g.k))
+        }
+        Ph::Quit => {
+            r.git = None;
+            (
+                false,
+                format!("git: pick {} concluded; its stop state quit", g.k),
+            )
         }
         Ph::Exec => {
             r.git = Some(Git {
@@ -642,6 +696,12 @@ fn git_step(cfg: &Cfg, s: &mut S, ri: usize, runner: Runner) -> (bool, String) {
 /// already in git's done list is not run again.
 fn continue_from(cfg: &Cfg, r: &mut Repo) {
     if let Some(g) = r.git {
+        if g.ph == Ph::Quit && cfg.mutants.quit_recommits {
+            r.git = Some(Git {
+                ph: Ph::Commit,
+                ..g
+            });
+        }
         if g.ph == Ph::ExecRun {
             match next_ph(cfg, g.k) {
                 Some(n) => {
@@ -1032,8 +1092,8 @@ fn core_step(cfg: &Cfg, s: &mut S) -> String {
                     "an abort is under way: refused".into()
                 }
                 Some(Phase::Relocked) => {
-                    proc(s).pc = CorePc::Remap;
-                    "relocked already: the project's branch re-mapped, then alignment re-planned"
+                    proc(s).pc = CorePc::Sweep { remap: true };
+                    "relocked already: the operation's own writes, the project's branch re-mapped, then alignment re-planned"
                         .into()
                 }
                 Some(Phase::Running) => {
@@ -1047,8 +1107,9 @@ fn core_step(cfg: &Cfg, s: &mut S) -> String {
                     "nothing to abort".into()
                 }
                 Some(Phase::Relocked) => {
-                    proc(s).pc = CorePc::Align(0, AlignPc::Hold);
-                    "relocked: the operation finishes, alignment re-planned".into()
+                    proc(s).pc = CorePc::Sweep { remap: false };
+                    "relocked: the operation's own writes, then it finishes, alignment re-planned"
+                        .into()
                 }
                 Some(_) => {
                     s.core = Some(Phase::Aborting);
@@ -1138,6 +1199,66 @@ fn core_step(cfg: &Cfg, s: &mut S) -> String {
             };
             "relock".into()
         }
+        CorePc::Rewrite(n) => match n {
+            0 => {
+                s.proj_rewrite = ProjRewrite::Marked;
+                proc(s).pc = CorePc::Rewrite(1);
+                "re-map: the rewrite bring marked under the integration's key".into()
+            }
+            1 => {
+                s.proj_rewrite = ProjRewrite::Moved;
+                proc(s).pc = CorePc::Rewrite(2);
+                "re-map: the project's branch moved to the rewrite".into()
+            }
+            2 => {
+                s.proj_record = ProjRecord::Integrated { rewritten: true };
+                proc(s).pc = CorePc::Rewrite(3);
+                "re-map: the integration's record names the rewrite".into()
+            }
+            _ => {
+                s.proj_rewrite = ProjRewrite::Rewritten;
+                proc(s).pc = CorePc::Align(0, AlignPc::Hold);
+                "re-map: the rewrite bring unmarked".into()
+            }
+        },
+        CorePc::Sweep { remap } => {
+            proc(s).pc = if remap {
+                CorePc::Remap
+            } else {
+                CorePc::Align(0, AlignPc::Hold)
+            };
+            if cfg.mutants.in_place_first {
+                return "resume: the steps take up their own writes".into();
+            }
+            let mut finished = 0;
+            if s.proj_rewrite == ProjRewrite::Marked
+                && !s.proj_typed.is_empty()
+                && !cfg.mutants.rewrite_over_commits
+            {
+                s.proj_rewrite = ProjRewrite::Recorded;
+                finished += 1;
+            } else if matches!(s.proj_rewrite, ProjRewrite::Marked | ProjRewrite::Moved) {
+                if s.proj_rewrite == ProjRewrite::Marked {
+                    s.proj_typed.clear();
+                }
+                s.proj_rewrite = ProjRewrite::Rewritten;
+                s.proj_record = if cfg.mutants.recover_writes_brought {
+                    ProjRecord::Brought
+                } else {
+                    ProjRecord::Integrated { rewritten: true }
+                };
+                finished += 1;
+            }
+            for r in s.repos.iter_mut() {
+                if let Some(m) = r.align_marker.clone().filter(|m| m.keyed) {
+                    r.aligned = m.to;
+                    r.aligned_torn = false;
+                    r.align_marker = None;
+                    finished += 1;
+                }
+            }
+            format!("resume: {finished} of the operation's own interrupted brings finished")
+        }
         CorePc::Remap => {
             proc(s).pc = CorePc::Align(0, AlignPc::Hold);
             let on_written = s.proj_typed.is_empty();
@@ -1146,13 +1267,16 @@ fn core_step(cfg: &Cfg, s: &mut S) -> String {
                 s.proj_typed.clear();
                 return "re-map: the branch's head is not a commit the replay wrote: back to the recorded tip".into();
             }
-            if on_written {
+            if on_written && s.proj_rewrite == ProjRewrite::Recorded {
+                proc(s).pc = CorePc::Rewrite(0);
+                "re-map: the replay's recorded tip is rewritten to carry the relock".into()
+            } else if on_written {
                 "re-map: the branch at what the operation wrote".into()
             } else {
                 "re-map: the branch was built on the recorded tip: nothing moves".into()
             }
         }
-        CorePc::Align(i, pc) => align_step(s, i, pc),
+        CorePc::Align(i, pc) => align_step(s, i, pc, cfg.mutants.in_place_first),
         CorePc::Release => {
             for r in s.repos.iter_mut() {
                 r.rec = Rec::None;
@@ -1163,8 +1287,11 @@ fn core_step(cfg: &Cfg, s: &mut S) -> String {
         }
         CorePc::Drop => {
             let aborting = s.core == Some(Phase::Aborting);
-            for r in s.repos.iter_mut() {
-                r.savepoint = false;
+            let lined: Vec<bool> = s.repos.iter().map(|r| r.intent).collect();
+            for (i, r) in s.repos.iter_mut().enumerate() {
+                if !(cfg.mutants.drop_per_line && aborting && !lined[i]) {
+                    r.savepoint = false;
+                }
                 r.intent = false;
                 r.accepted = false;
                 r.told_cut = false;
@@ -1194,7 +1321,7 @@ fn core_step(cfg: &Cfg, s: &mut S) -> String {
 /// brought to the lock by a bracketed bring carrying the operation's key.
 /// The operation's own interrupted bring is finished first; one no key of
 /// the operation names refuses, for `rwv doctor --fix`.
-fn align_step(s: &mut S, i: u8, pc: AlignPc) -> String {
+fn align_step(s: &mut S, i: u8, pc: AlignPc, in_place_first: bool) -> String {
     let ri = i as usize;
     let next = |s: &mut S| {
         if ri + 1 < s.repos.len() {
@@ -1207,6 +1334,10 @@ fn align_step(s: &mut S, i: u8, pc: AlignPc) -> String {
     };
     match pc {
         AlignPc::Hold => {
+            if in_place_first && s.repos[ri].aligned == s.lock[ri] {
+                next(s);
+                return format!("align repo {ri}: at the lock");
+            }
             if let Some(m) = s.repos[ri].align_marker.clone() {
                 if m.keyed && s.core.is_some() {
                     let r = &mut s.repos[ri];
@@ -1491,6 +1622,7 @@ fn loss(s: &S) -> bool {
 fn goal(s: &S) -> bool {
     s.proc.is_none()
         && s.core.is_none()
+        && !matches!(s.proj_rewrite, ProjRewrite::Marked | ProjRewrite::Moved)
         && s.repos.iter().all(|r| {
             r.marker.is_none() && r.align_marker.is_none() && !r.child && !r.lock && r.git.is_none()
         })
@@ -1816,6 +1948,8 @@ impl IntegrateModel {
             kills: 0,
             proj: ProjLock::Clean,
             proj_typed: Vec::new(),
+            proj_rewrite: ProjRewrite::Recorded,
+            proj_record: ProjRecord::Integrated { rewritten: false },
             relock_intent: false,
             relock_commits: 0,
             wrong: None,
@@ -1948,6 +2082,21 @@ impl Model for IntegrateModel {
                             d.repos[ri].lock = true;
                             out.push((d, "KILL the group while git holds index.lock".into()));
                         }
+                        let finishing = s.repos[ri]
+                            .git
+                            .is_some_and(|g| g.ph == Ph::ExecRun && next_ph(cfg, g.k).is_none());
+                        if finishing {
+                            let mut d = s.clone();
+                            d.proc = None;
+                            if let Some(h) = d.repos[ri].head.clone() {
+                                d.repos[ri].branch = h;
+                            }
+                            out.push((
+                                d,
+                                "KILL git between its replay's branch move and the removal of its state"
+                                    .into(),
+                            ));
+                        }
                     }
                 }
                 if let CorePc::Align(i, AlignPc::Write) = p.pc {
@@ -1999,6 +2148,54 @@ impl Model for IntegrateModel {
 
     fn check(&self, t: &S, label: &str) -> Vec<Violation> {
         let mut v = Vec::new();
+        if t.proj_record == ProjRecord::Brought {
+            v.push(Violation {
+                kind: "RECORD-UNTRUTHFUL",
+                key: "a bring's outcome written over the integration's record under its key".into(),
+                recovery: None,
+            });
+        }
+        if t.proc.is_none()
+            && t.core.is_none()
+            && matches!(t.proj_rewrite, ProjRewrite::Marked | ProjRewrite::Moved)
+        {
+            v.push(Violation {
+                kind: "STALE-MARKER",
+                key: "the re-map's rewrite marker stands with the operation's record gone".into(),
+                recovery: None,
+            });
+        }
+        let twice = |tip: &Tip| {
+            let mut ks: Vec<u8> = tip
+                .picks
+                .iter()
+                .filter_map(|p| match p {
+                    Pick::Img(k, _) => Some(*k),
+                    Pick::Foreign => None,
+                })
+                .collect();
+            let n = ks.len();
+            ks.sort();
+            ks.dedup();
+            ks.len() != n
+        };
+        if t.repos
+            .iter()
+            .any(|r| twice(&r.branch) || r.head.as_ref().is_some_and(twice))
+        {
+            v.push(Violation {
+                kind: "WRONG-WRITE",
+                key: "a pick committed twice".into(),
+                recovery: None,
+            });
+        }
+        if t.proc.is_none() && t.core.is_none() && t.repos.iter().any(|r| r.savepoint) {
+            v.push(Violation {
+                kind: "STALE-MARKER",
+                key: "a savepoint outlives its operation".into(),
+                recovery: None,
+            });
+        }
         if loss(t) {
             v.push(Violation {
                 kind: "LOSS",

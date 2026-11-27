@@ -146,12 +146,20 @@ A violation prints the shortest trace from an initial state, and for
   then its commit under the operation's key, writing nothing where the
   project's tip already holds that lock, so a continue after a kill commits
   it once and abort puts back both an uncommitted write and the operation's
-  own commit), alignment and the release, and abort's lines (untouched, move back keeping the tip left,
+  own commit), the continue's re-map of the project's branch (a rewrite of
+  the replay's recorded tip carrying the relock, as a bring keyed to the
+  integration, whose recover finishes it and keeps the integration's record;
+  nothing moves where the operator committed on the recorded tip), the
+  operation's own interrupted writes finished when it is taken up again,
+  before its first step, alignment and the release, and abort's lines
+  (untouched, move back keeping the tip left,
   cancel keeping a whole-state backup first, foreign left). The VCS
   process is modeled step by step (apply, commit, the replay's `--exec`
-  line moved to git's done list, its append), so a kill falls between or
+  line moved to git's done list, its append, a merge's or copy's quit of
+the stop state after its last commit), so a kill falls between or
   inside its steps: rwv and its group, rwv alone with git running on, inside
-  a pick's write (a partial result), or while git holds `index.lock`. The
+  a pick's write (a partial result), while git holds `index.lock`, or git
+  between a replay's branch move and the removal of its state. The
   operator resolves conflicts, retypes a resolution while rwv runs
   (`--concurrent`), and with the `--hand` budget continues, cancels or
   skips by hand, adds a commit to the replay's plan or deletes its record
@@ -169,6 +177,12 @@ A violation prints the shortest trace from an initial state, and for
   moved after the kill, and otherwise finishes with the per-path finish rule:
   a path the operator wrote after the kill is kept in the finish's backup,
   and create leaves it standing, never repopulating over it.
+- `update.rs`: `rwv update --remote` over up to three repos: each branch
+  the remote moved past reset as a ref, then pinned, under the operation's
+  record, with rwv killed between any two steps, then `--continue` or
+  `rwv abort`. The continue goes on from the plan the record journaled for
+  each repo, not from divergence read again, so a branch reset before the
+  kill is still pinned.
 - `seats.rs`: two seats landing into one checkout beside the operator's own
   git commands, each under the checkout's hold with a re-read and compare
   before the VCS write.
@@ -350,6 +364,7 @@ The bounds each explorer reaches there:
 | `bracket` | bring-up, advance, switch, detach, commit: 15 edits, 15 moves, 15 kills, concurrent; set-aside: edits 1, moves 1, kills 3, a rerun, concurrent | set-aside 15.7M states, 3.9 GB |
 | `restore` | each target at edits 1, moves 1, kills 1; working, next-commit, merge and whole at edits 2, moves 1, kills 2, concurrent | |
 | `integrate` | replay over 2 repos at kills 2, hand 1, moves 1; copy and merge over 2 repos at kills 3, hand 2, moves 1; replay over 1 repo at kills 4, hand 3, moves 2; replay and copy concurrent at kills 2, hand 2, moves 1 | copy 12.0M states, 673 MB |
+| `update` | 3 repos, 6 kills | |
 | `checkouts` | create at edits 12, commits 8, kills 12; remove at edits 10, commits 6, kills 10, with and without consent; each concurrent | remove with consent 25.8M states, 1.7 GB, 6 minutes |
 | `recovers` | 4 calls | |
 | `linked` | every plan and leftover marker at 15 edits, 15 kills, concurrent | 293K states, 46 MB |

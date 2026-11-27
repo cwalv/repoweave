@@ -8,7 +8,9 @@
 //! a usage error.
 
 use rwv_model::explore::{explore, Limits, Outcome};
-use rwv_model::{bracket, carry, checkouts, hold, integrate, linked, restore, seats, threaded};
+use rwv_model::{
+    bracket, carry, checkouts, hold, integrate, linked, restore, seats, threaded, update,
+};
 
 const USAGE: &str = "usage:
   rwv-model carry [--concurrent] [--edits N] [--seat N] [--resets N] [--carries N]
@@ -50,6 +52,7 @@ const USAGE: &str = "usage:
                   [--mut-remap-unless-written]
                   [COMMON]
                   OPERATION: replay | merge | copy
+  rwv-model update [--repos N] [--kills N] [--mut-recompute] [COMMON]
   rwv-model seats [--ops N] [--no-compare] [--no-reread]
   rwv-model recovers [--calls N] [--mut-any-key] [--mut-op-finishes-keyless]
                   [--mut-keyless-move-refused] [--mut-keyless-commit-refused]
@@ -322,6 +325,11 @@ fn integrate_cfg(a: &Args) -> Result<integrate::Cfg, String> {
             relock_no_skip: a.has("--mut-relock-no-skip"),
             relock_write_first: a.has("--mut-relock-write-first"),
             remap_unless_written: a.has("--mut-remap-unless-written"),
+            quit_recommits: a.has("--mut-quit-recommits"),
+            drop_per_line: a.has("--mut-drop-per-line"),
+            in_place_first: a.has("--mut-in-place-first"),
+            recover_writes_brought: a.has("--mut-recover-writes-brought"),
+            rewrite_over_commits: a.has("--mut-rewrite-over-commits"),
         },
     })
 }
@@ -387,6 +395,17 @@ fn explore_one(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String
             let cfg = integrate_cfg(a)?;
             println!("integrate {cfg:?}");
             explore(&integrate::IntegrateModel::new(cfg), &limits)
+        }
+        Some("update") => {
+            let cfg = update::Cfg {
+                repos: a.num("--repos", 2)? as u8,
+                kills: a.num("--kills", 2)? as u8,
+                mutants: update::Mutants {
+                    recompute: a.has("--mut-recompute"),
+                },
+            };
+            println!("update {cfg:?}");
+            explore(&update::UpdateModel { cfg }, &limits)
         }
         Some("seats") => {
             let cfg = seats::Cfg {
@@ -709,6 +728,14 @@ const RELEASE: &[&str] = &[
     "integrate replay --kills 0 --hand 0 --mut-savepoint-unfiled --expect WRONG-WRITE",
     "integrate replay --kills 1 --hand 0 --mut-align-after-drop --expect STALE-MARKER",
     "integrate replay --kills 1 --hand 1 --mut-remap-unless-written --expect LOSS",
+    "integrate merge --kills 1 --hand 0 --mut-quit-recommits --expect WRONG-WRITE",
+    "integrate copy --kills 1 --hand 0 --mut-quit-recommits --expect WRONG-WRITE",
+    "integrate replay --repos 2 --picks 1 --kills 1 --hand 0 --mut-drop-per-line --expect STALE-MARKER",
+    "integrate replay --kills 1 --hand 0 --mut-in-place-first --expect STALE-MARKER",
+    "integrate replay --kills 2 --hand 0 --mut-recover-writes-brought --expect RECORD-UNTRUTHFUL",
+    "integrate replay --kills 2 --hand 1 --mut-rewrite-over-commits --expect LOSS",
+    "update --repos 3 --kills 6",
+    "update --repos 2 --kills 1 --mut-recompute --expect RECORD-UNTRUTHFUL",
     "integrate replay --kills 1 --hand 0 --mut-relock-no-skip --expect WRONG-WRITE",
     "integrate replay --kills 1 --hand 0 --mut-relock-write-first --expect WRONG-WRITE",
     "seats --ops 4",
