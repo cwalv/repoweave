@@ -361,3 +361,23 @@ fn splitting_a_project() {
     t.rwv(&primary, &["doctor", "--all"]);
     t.matches_today_of("docs/scenarios/split-a-project.md");
 }
+
+#[test]
+fn a_transcript_does_not_depend_on_how_the_filesystem_places_files() {
+    let reflinking =
+        "rwv workweave create: files of 1 member(s): 1 reflinked, 0 hardlinked, 0 written";
+    let copying =
+        "rwv workweave create: files of 1 member(s): 0 reflinked, 0 hardlinked, 1 written";
+    let hardlinking = "rwv switch: github/acme/lib: files 0 reflinked, 12 hardlinked, 0 written";
+    let one = common::scenario_doc::placement_counts_hidden(reflinking);
+    assert_eq!(one, common::scenario_doc::placement_counts_hidden(copying));
+    assert_eq!(one, "rwv workweave create: files of 1 member(s): <placed>");
+    assert_eq!(
+        common::scenario_doc::placement_counts_hidden(hardlinking),
+        "rwv switch: github/acme/lib: files <placed>"
+    );
+    assert_eq!(
+        common::scenario_doc::placement_counts_hidden("3 written elsewhere, 1 reflinked"),
+        "3 written elsewhere, 1 reflinked"
+    );
+}

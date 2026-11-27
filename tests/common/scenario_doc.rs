@@ -124,7 +124,7 @@ impl Transcript {
         {
             text = text.replace(&form.display().to_string(), "<tmp>");
         }
-        ages_hidden(&shas_hidden(&scratch_names_hidden(&text)))
+        placement_counts_hidden(&ages_hidden(&shas_hidden(&scratch_names_hidden(&text))))
     }
 
     /// Hold the recording equal to the `transcript` blocks of `file`'s Today
@@ -222,6 +222,38 @@ fn scratch_names_hidden(text: &str) -> String {
         }
     }
     out.push_str(rest);
+    out
+}
+
+/// `1 reflinked, 0 hardlinked, 0 written`: how a checkout's files were placed
+/// depends on what the filesystem under the sandbox supports, so a transcript
+/// holds the mode-independent `<placed>` instead.
+pub fn placement_counts_hidden(text: &str) -> String {
+    const PARTS: [&str; 3] = [" reflinked, ", " hardlinked, ", " written"];
+    let bytes = text.as_bytes();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < text.len() {
+        let mut j = i;
+        let mut matched = true;
+        for part in PARTS {
+            let digits = bytes[j..].iter().take_while(|b| b.is_ascii_digit()).count();
+            let after = j + digits;
+            if digits == 0 || !text[after..].starts_with(part) {
+                matched = false;
+                break;
+            }
+            j = after + part.len();
+        }
+        if matched {
+            out.push_str("<placed>");
+            i = j;
+        } else {
+            let ch = text[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
     out
 }
 

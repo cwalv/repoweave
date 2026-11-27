@@ -11,7 +11,7 @@ parent as it now stands, in one step, as an operation I can abort.
 ```transcript
 $ rwv workweave create --project app parent
 workweave parent: <sandbox>/.workweaves/app--parent
-rwv workweave create: files of 1 member(s): 1 reflinked, 0 hardlinked, 0 written
+rwv workweave create: files of 1 member(s): <placed>
 [warning: managed-file-missing] vscode-workspace: vscode-workspace managed file missing: <sandbox>/.workweaves/app--parent/projects/app/app.code-workspace; run rwv doctor --fix to regenerate
 rwv workweave create: target-recorded: app--parent lands into main
 $ git add parent.txt
@@ -21,7 +21,7 @@ Wrote <sandbox>/.workweaves/app--parent/projects/app/rwv.lock
 Committed rwv.lock
 $ rwv workweave create --project app seat
 workweave seat: <sandbox>/.workweaves/app--seat
-rwv workweave create: files of 1 member(s): 2 reflinked, 0 hardlinked, 0 written
+rwv workweave create: files of 1 member(s): <placed>
 [warning: managed-file-missing] vscode-workspace: vscode-workspace managed file missing: <sandbox>/.workweaves/app--seat/projects/app/app.code-workspace; run rwv doctor --fix to regenerate
 rwv workweave create: target-recorded: app--seat lands into app--parent
 rwv workweave create: target-recorded: app--parent records no history, so a landing or sync that needs more than a fast-forward refuses; give `--history <h>` for one run, or main records none: record it there with `rwv branch set-history <h>`

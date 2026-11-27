@@ -11,7 +11,7 @@ repair, one verb that names and does it.
 ```transcript
 $ rwv workweave create --project app feat
 workweave feat: <sandbox>/.workweaves/app--feat
-rwv workweave create: files of 1 member(s): 1 reflinked, 0 hardlinked, 0 written
+rwv workweave create: files of 1 member(s): <placed>
 [warning: managed-file-missing] vscode-workspace: vscode-workspace managed file missing: <sandbox>/.workweaves/app--feat/projects/app/app.code-workspace; run rwv doctor --fix to regenerate
 rwv workweave create: target-recorded: app--feat lands into main
 # the weave root moves: mv <sandbox>/ws <sandbox>/moved
