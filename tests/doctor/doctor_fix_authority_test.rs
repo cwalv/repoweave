@@ -1576,6 +1576,14 @@ fn repair_bindings() -> Vec<(&'static str, Binding)> {
             ),
         ),
         (
+            "recorded that its files stand on its",
+            NoVariant(
+                "an unrecorded checkout differing from its tip is an unjudged Issue, not a \
+                 CheckViolation; `--take-files-as-edits` is its consent, so it carries no \
+                 disposition for the register to state",
+            ),
+        ),
+        (
             "re-surfaced symlinks",
             NoVariant(
                 "surfacing symlinks are an integration Issue, not a CheckViolation; \

@@ -73,6 +73,7 @@ fn findings_cannot_be_assembled_outside_the_pipeline() {
             DoctorFindings {
                 violations,
                 issues: Vec::new(),
+                unrecorded: Vec::new(),
                 filtered: false,
                 workweave_dirs: Default::default(),
                 repo_locations: Default::default(),
