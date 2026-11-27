@@ -7051,30 +7051,33 @@ fn checkout_moved_only_by_this_operation(
     repo_path: &crate::manifest::RepoPath,
     dir: &Path,
 ) -> anyhow::Result<()> {
-    if crate::vcs::mid_op(vcs, dir).is_some() {
+    let views = &ctx.views;
+    if views.mid_op(vcs, dir).is_some() {
         return Ok(());
     }
     let key = RepoKey::Member(repo_path.clone());
     let replay = ctx.take_in.rebases().find(|r| r.repo == key);
-    let found_on = vcs
-        .store_view(dir)?
+    let found_on = views
+        .store(vcs, dir)?
         .saved_branch(&ctx.savepoint_key())
         .map(|branch| branch.as_str().to_owned())
         .or_else(|| replay.map(|r| r.branch.clone()));
     let Some(found_on) = found_on else {
         return Ok(());
     };
-    let head = crate::vcs::head_commit(vcs, dir)?;
-    let on = match crate::vcs::head_attachment(vcs, dir)? {
+    let head = views.head(vcs, dir)?;
+    let on = match views.attachment(vcs, dir)? {
         HeadAttachment::Attached(attached) => Some(attached.to_string()),
         HeadAttachment::Unborn(_) | HeadAttachment::Detached(_) => None,
     };
     let holds_onto = match replay {
-        Some(replay) => vcs
-            .open_store(dir)?
-            .history()
-            .relation(head.id(), &replay.onto)?
-            .contains_other(),
+        Some(replay) => {
+            head.id() == &replay.onto
+                || views
+                    .store_handle(vcs, dir)?
+                    .history()
+                    .is_ancestor(&replay.onto, head.id())?
+        }
         None => true,
     };
     if on.as_deref() == Some(found_on.as_str()) && holds_onto {
