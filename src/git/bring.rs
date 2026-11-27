@@ -1036,6 +1036,7 @@ fn undo_or_fail(bracket: &mut Bracket, said: String) -> Result<(), VcsError> {
     let head = GitVcs::run_trimmed(["rev-parse", "--verify", "-q", "HEAD"], &dir)
         .ok()
         .and_then(|h| CommitId::parse(&h).ok());
+    super::refresh_stat_data(&dir);
     let unchanged = head == marker.start.tip
         && super::text_fields(&["diff-index", "-z", "--name-only", "HEAD"], &dir)
             .is_ok_and(|changed| changed.is_empty() || index_lock_free(&dir));

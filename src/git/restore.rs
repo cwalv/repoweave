@@ -469,8 +469,11 @@ fn holds_only_its_own_writes(
         .edits
         .iter()
         .any(|e| e.kind == crate::vcs::EditKind::Untracked);
-    Ok(!untracked
-        && super::changed_against(dir, to.as_str(), false)?.is_empty()
+    if untracked {
+        return Ok(false);
+    }
+    super::refresh_stat_data(dir);
+    Ok(super::changed_against(dir, to.as_str(), false)?.is_empty()
         && super::changed_against(dir, to.as_str(), true)?.is_empty())
 }
 
@@ -741,4 +744,41 @@ pub(super) fn resolve(
         outcome: None,
         kept,
     })
+}
+
+#[cfg(test)]
+mod stat_tests {
+    use super::super::git_command_in_test;
+    use crate::vcs::CommitId;
+    use std::path::Path;
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let out = git_command_in_test()
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    }
+
+    #[test]
+    fn a_file_rewritten_with_the_same_content_still_holds_only_the_target() {
+        let tmp = crate::tempdir().unwrap();
+        let dir = tmp.path();
+        git(dir, &["init", "-q", "-b", "main"]);
+        std::fs::write(dir.join("f"), "a\n").unwrap();
+        git(dir, &["add", "f"]);
+        git(dir, &["commit", "-q", "-m", "a"]);
+        std::fs::write(dir.join("f"), "b\n").unwrap();
+        git(dir, &["commit", "-q", "-am", "b"]);
+        let to = CommitId::parse(&git(dir, &["rev-parse", "HEAD"])).unwrap();
+        git(dir, &["reset", "-q", "--soft", "HEAD~1"]);
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        std::fs::write(dir.join("f"), "b\n").unwrap();
+        let now = super::super::bring::view_of(dir).unwrap();
+        assert!(!now.edits.is_empty());
+        assert!(super::holds_only_its_own_writes(dir, &now, &to).unwrap());
+    }
 }
