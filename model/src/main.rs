@@ -44,12 +44,12 @@ const USAGE: &str = "usage:
                   [--mut-no-group-rule] [--mut-recover-ignores-moved] [COMMON]
                   WHAT: working | next-commit | merge | merge-next-commit | whole | whole-detached
   rwv-model integrate OPERATION [--repos N] [--picks N] [--conflicts MASK] [--kills N]
-                  [--hand N] [--moves N] [--concurrent] [--carry] [--mut-recover-continues]
+                  [--hand N] [--moves N] [--concurrent] [--carry] [--held] [--mut-recover-continues]
                   [--mut-continue-past-cut-short] [--mut-no-group-rule] [--mut-restore-drops-tip]
                   [--mut-cancel-unkept] [--mut-fold-missing-as-dropped] [--mut-relock-incomplete]
                   [--mut-abort-moves-foreign] [--mut-savepoint-unfiled]
                   [--mut-align-after-drop] [--mut-relock-no-skip] [--mut-relock-write-first]
-                  [--mut-remap-unless-written]
+                  [--mut-remap-unless-written] [--mut-held-claims-start]
                   [COMMON]
                   OPERATION: replay | merge | copy
   rwv-model update [--repos N] [--kills N] [--mut-recompute] [--mut-reset-over-relock] [COMMON]
@@ -333,6 +333,9 @@ fn integrate_cfg(a: &Args) -> Result<integrate::Cfg, String> {
         a.0.get(1)
             .and_then(|o| integrate::Op::parse(o))
             .ok_or_else(|| "integrate wants an operation".to_string())?;
+    if a.has("--held") && op != integrate::Op::Merge {
+        return Err("--held is a merge's: a `with` the tip already holds".into());
+    }
     let small = |f: &str, d: u64| a.num(f, d).map(|v| v.min(u8::MAX as u64) as u8);
     Ok(integrate::Cfg {
         op,
@@ -347,6 +350,7 @@ fn integrate_cfg(a: &Args) -> Result<integrate::Cfg, String> {
         moves: small("--moves", 0)?,
         concurrent: a.has("--concurrent"),
         carry: a.has("--carry"),
+        held: a.has("--held"),
         mutants: integrate::Mutants {
             recover_continues: a.has("--mut-recover-continues"),
             continue_past_cut_short: a.has("--mut-continue-past-cut-short"),
@@ -370,6 +374,7 @@ fn integrate_cfg(a: &Args) -> Result<integrate::Cfg, String> {
             foreign_unchecked: a.has("--mut-foreign-unchecked"),
             carry_base_unjournaled: a.has("--mut-carry-base-unjournaled"),
             release_skips_brings: a.has("--mut-release-skips-brings"),
+            held_claims_start: a.has("--mut-held-claims-start"),
         },
     })
 }
@@ -832,6 +837,8 @@ const RELEASE: &[&str] = &[
     "integrate replay --kills 1 --hand 0 --mut-release-skips-brings --expect STALE-RECORD",
     "linked align --kills 0 --edits 0 --mut-release-skips-writes --expect STALE-RECORD",
     "integrate merge --kills 0 --hand 1 --mut-foreign-unchecked --expect RECORD-UNTRUTHFUL",
+    "integrate merge --held --repos 2 --kills 2 --hand 1 --moves 1 --check-reduction",
+    "integrate merge --held --kills 0 --hand 0 --mut-held-claims-start --expect RECORD-UNTRUTHFUL",
     "update --repos 3 --kills 6",
     "update --repos 2 --kills 1 --mut-recompute --expect RECORD-UNTRUTHFUL",
     "update --repos 2 --kills 2 --mut-reset-over-relock --expect WRONG-WRITE",

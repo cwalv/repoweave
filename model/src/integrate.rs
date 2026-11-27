@@ -12,7 +12,8 @@
 //! the loss check follows into commits, backups and records. A replay's
 //! `--exec` line appends the pair (pick, HEAD) after each pick; the record
 //! folds those pairs into a rewrite map, `complete` only where every commit
-//! of the result is accounted for.
+//! of the result is accounted for. A head-first merge may find its `with`
+//! already held: nothing runs, and the tip it started from is the result.
 
 use std::collections::BTreeSet;
 
@@ -106,6 +107,10 @@ pub struct Mutants {
     /// The release drops the integrations' records and leaves the records
     /// of the operation's own brings of each checkout.
     pub release_skips_brings: bool,
+    /// A head-first merge of a `with` the tip already holds records the
+    /// tip it started from as a commit it wrote, and its rewrites as not
+    /// complete.
+    pub held_claims_start: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -128,13 +133,16 @@ pub struct Cfg {
     /// A replay that carries the member's own commits from a base above a
     /// commit it took in that the receiving tip dropped.
     pub carry: bool,
+    /// A head-first merge of a `with` the tip already holds: the VCS has
+    /// nothing to merge and the tip it started from is the result.
+    pub held: bool,
     pub mutants: Mutants,
 }
 
 impl Cfg {
     fn n(&self) -> u8 {
         match self.op {
-            Op::Merge => 1,
+            Op::Merge => u8::from(!self.held),
             Op::Replay | Op::Copy => self.picks.clamp(1, 2),
         }
     }
@@ -552,6 +560,7 @@ fn fold(cfg: &Cfg, r: &Repo) -> (bool, bool) {
         return (false, true);
     }
     match cfg.op {
+        Op::Merge if cfg.held && cfg.mutants.held_claims_start => (false, true),
         Op::Merge | Op::Copy => {
             let expect: Vec<u8> = (0..n).collect();
             let got: Vec<u8> = tip
@@ -810,6 +819,18 @@ fn end(s: &mut S, advice: Option<Advice>) {
 fn record_result(cfg: &Cfg, s: &mut S, ri: usize) {
     let (complete, truthful) = fold(cfg, &s.repos[ri]);
     let r = &mut s.repos[ri];
+    if cfg.held && r.at_start() {
+        r.rec = Rec::Done {
+            tip: Tip::start(),
+            complete: !cfg.mutants.held_claims_start,
+        };
+        if cfg.mutants.held_claims_start {
+            s.untruthful = Some(
+                "the record claims the tip a merge with nothing to take started from as written",
+            );
+        }
+        return;
+    }
     r.rec = match ret_of(r) {
         Ret::Done if r.at_start() => Rec::Cancelled,
         Ret::Done => Rec::Done {
@@ -889,7 +910,7 @@ fn call_step(cfg: &Cfg, s: &mut S) -> String {
                 CallOp::Integrate => {
                     let r = &mut s.repos[ri];
                     r.pairs.clear();
-                    r.git = Some(Git {
+                    r.git = (!cfg.held).then_some(Git {
                         k: 0,
                         ph: Ph::Apply,
                         plan_edited: false,
@@ -1517,7 +1538,7 @@ fn classify(cfg: &Cfg, s: &mut S) -> String {
         start_call(s, CallOp::Resume, How::Run);
         return format!("repo {ri} stopped: resume(Continue)");
     }
-    if r.at_start() {
+    if r.at_start() && !(cfg.held && matches!(r.rec, Rec::Done { .. })) {
         start_call(s, CallOp::Integrate, How::Run);
         return format!("repo {ri} at its start: integrate (again)");
     }
