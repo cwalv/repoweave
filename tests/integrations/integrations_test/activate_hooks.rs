@@ -433,7 +433,8 @@ fn pnpm_workspaces_activate_hook_refuses_a_pnpm_that_ignores_lockfile_dir() {
     assert_eq!(ran.trim(), "", "nothing was installed: {ran:?}");
     assert!(
         said.contains("pnpm 10.5.9 does not read lockfileDir")
-            && said.contains("needs pnpm 10.6 or later"),
+            && said.contains("needs pnpm 10.6 or later")
+            && said.contains("`pnpm self-update`"),
         "{said}"
     );
 

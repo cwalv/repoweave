@@ -319,3 +319,56 @@ fn a_config_holding_the_operators_keys_is_left_to_the_operator() {
         }
     }
 }
+
+/// `workspace-package` makes `package` a second key rwv authors, under the one
+/// marker that covers `[workspace]`. Either key standing unmarked leaves the
+/// file to the operator whole: an authoring verb adds neither beside it, and
+/// the finding names both, so a `doctor --fix` that would defer is never what
+/// it offers.
+#[test]
+fn an_unmarked_key_defers_every_key_rwv_authors_in_cargo_toml() {
+    const PACKAGE_ONLY: &str = "[workspace]\n\
+                                resolver = \"1\"\n\
+                                \n\
+                                [workspace.package]\n\
+                                version = \"1.0.0\"\n";
+    let file = "Cargo.toml";
+    for (state, held, names) in [
+        (
+            "an unmarked `members`",
+            UNMARKED_MEMBERS,
+            "an unmarked `members` as it is, and writes none of `members` and `package`",
+        ),
+        (
+            "an unmarked `package`",
+            PACKAGE_ONLY,
+            "an unmarked `package` as it is, and writes none of `members` and `package`",
+        ),
+    ] {
+        let tmp = common::tempdir().unwrap();
+        let ws = weave(tmp.path(), "workspace-package = true\n");
+        let cargo_toml = ws.join("projects/app/Cargo.toml");
+        rwv(&ws, None, &["doctor", "--fix"]);
+        std::fs::write(&cargo_toml, held).unwrap();
+
+        let said = user_held_message(&ws, None, file, state);
+        assert!(said.contains(names), "{state}: {said}");
+
+        rwv(
+            &ws,
+            None,
+            &[
+                "member",
+                "set-role",
+                "github/acme/beta",
+                "fork",
+                "--no-materialize",
+            ],
+        );
+        assert_eq!(
+            read(&cargo_toml),
+            held,
+            "{state}: an authoring verb must add no key of rwv's beside it"
+        );
+    }
+}

@@ -9,10 +9,11 @@ Merges a managed `workspaces` region into a project-level `package.json` listing
 | Manages | `package.json` (hybrid merge) |
 | Generates | `package-lock.json`, written by `npm install` ([commit policy](./index.md#committed-files-and-committability)) |
 | Install hook | `npm install` |
+| Rival | [`pnpm-workspaces`](./pnpm-workspaces.md) |
 
 ## Configuration
 
-Enabled by default. The table takes only `enabled`:
+Enabled by default. It and `pnpm-workspaces` drive the same member repos, so the two cannot both be enabled: enabling either one while the other is on is refused (`rival-integrations-enabled`). The table takes only `enabled`:
 
 ```toml
 [integrations.npm-workspaces]

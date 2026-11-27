@@ -17,6 +17,8 @@ For the conceptual frame, see the [workspace lens](../../explanation/lenses/work
 | [`vscode-workspace`](./vscode-workspace.md) | yes | — (every project) | `{project}.code-workspace` (hybrid) | — |
 | [`static-files`](./static-files.md) | no | n/a (configured explicitly) | surfaces declared files at the weave root | — |
 
+`npm-workspaces` and `pnpm-workspaces` are rivals: both drive the member repos with a `package.json`, each with its own tool, lock and install, so at most one of them is enabled. `rwv integration set-enabled` refuses to enable one while the other is on (`rival-integrations-enabled`), naming the command that turns the other off.
+
 ## Hook points
 
 Integration work is split across authoring, surfacing, install hooks, and inspection. The verbs below are the same for every integration.

@@ -1249,29 +1249,53 @@ impl CargoWorkspace {
             .parse()
             .with_context(|| format!("parsing {} for verify (toml_edit)", path.display()))?;
 
-        // Build the owned key set (same as activate uses).
-        let owned_keys: Vec<KeyPath> = vec![
-            keypath(["workspace", "members"]),
-            keypath(["workspace", "resolver"]),
-        ];
+        let mut authored: Vec<(&str, KeyPath)> =
+            vec![("members", keypath(["workspace", "members"]))];
+        if cfg.workspace_package {
+            authored.push(("package", keypath(["workspace", "package"])));
+        }
+        let mut owned_keys: Vec<KeyPath> = authored.iter().map(|(_, k)| k.clone()).collect();
+        owned_keys.push(keypath(["workspace", "resolver"]));
 
         let marker_present = toml_doc.has_marker(&owned_keys);
 
-        // cargo's USER-HELD predicate is bespoke: members OR resolver present
-        // (either owned [workspace] key counts). The other five integrations
-        // have a single owned key; cargo's two-key OR stays here, and the
-        // result feeds the shared four-state dispatch.
-        let members_present = toml_doc.key_present(&keypath(["workspace", "members"]));
+        // One marker covers the file, so an unmarked key rwv authors defers
+        // every key rwv authors; an unmarked `resolver` alone defers nothing.
+        let held: Vec<&str> = authored
+            .iter()
+            .filter(|(_, key)| toml_doc.key_present(key))
+            .map(|(name, _)| *name)
+            .collect();
         let owned_key_present =
-            members_present || toml_doc.key_present(&keypath(["workspace", "resolver"]));
-        let user_held_remedy = if members_present {
-            "An authoring verb leaves an unmarked `members` as it is. Add `# managed by rwv` \
-             on its own line directly above `members`, or delete `members` and `resolver` \
-             from `[workspace]`, then run `rwv doctor --fix`"
-        } else {
-            "The next authoring verb, such as `rwv member add` or `rwv member set-role`, writes `members` under \
-             the `# managed by rwv` marker and keeps `resolver`; or delete `resolver` from \
-             `[workspace]` and run `rwv doctor --fix`, which writes both"
+            !held.is_empty() || toml_doc.key_present(&keypath(["workspace", "resolver"]));
+        let spell = |names: &[&str]| {
+            names
+                .iter()
+                .map(|name| format!("`{name}`"))
+                .collect::<Vec<_>>()
+                .join(" and ")
+        };
+        let user_held_remedy = match held.as_slice() {
+            [] => "The next authoring verb, such as `rwv member add` or `rwv member set-role`, writes `members` under \
+                   the `# managed by rwv` marker and keeps `resolver`; or delete `resolver` from \
+                   `[workspace]` and run `rwv doctor --fix`, which writes both"
+                .to_owned(),
+            ["members"] if authored.len() == 1 => "An authoring verb leaves an unmarked `members` as it is. Add `# managed by rwv` \
+                 on its own line directly above `members`, or delete `members` and `resolver` \
+                 from `[workspace]`, then run `rwv doctor --fix`"
+                .to_owned(),
+            [first, ..] => {
+                let all: Vec<&str> = authored.iter().map(|(name, _)| *name).collect();
+                format!(
+                    "An authoring verb leaves an unmarked {} as it is, and writes none of \
+                     {} beside it. Add `# managed by rwv` on its own line directly above \
+                     `{first}`, or delete {} and `resolver` from `[workspace]`, then run \
+                     `rwv doctor --fix`",
+                    spell(&held),
+                    spell(&all),
+                    spell(&held),
+                )
+            }
         };
 
         // The nested-conflict early-return is cargo-specific and must run
@@ -1287,7 +1311,7 @@ impl CargoWorkspace {
                 Pen::User,
                 &[],
                 Remedy {
-                    user_held: user_held_remedy,
+                    user_held: &user_held_remedy,
                     drift: "",
                 },
             ));
@@ -1321,7 +1345,7 @@ impl CargoWorkspace {
             },
             &members,
             Remedy {
-                user_held: user_held_remedy,
+                user_held: &user_held_remedy,
                 drift: "on-disk [workspace] content differs from rwv.toml config.",
             },
         ))

@@ -4,7 +4,7 @@ use crate::integration::{
 };
 use crate::integrations::merge::{
     drift_issues, holds_owned_region, merge_activate, missing_issue, orphaned_region_issues,
-    strip_deactivate, KeyPath, ManagedDoc, OwnedValue, Ownership, Remedy, YamlDoc,
+    strip_deactivate, KeyPath, ManagedDoc, OwnedValue, Ownership, Pen, Remedy, YamlDoc,
 };
 use anyhow::Context;
 use saphyr::{LoadableYamlNode, YamlOwned};
@@ -134,10 +134,12 @@ fn require_lockfile_dir_support(program: &crate::tool_program::ToolProgram) -> a
         Some(found) if found >= LOCKFILE_DIR_FLOOR => Ok(()),
         Some(_) => Err(crate::untokened!(
             IntegrationChannel,
-            "pnpm {} does not read lockfileDir from pnpm-workspace.yaml, so it would write \
+            "pnpm {found} does not read lockfileDir from pnpm-workspace.yaml, so it would write \
              pnpm-lock.yaml at the weave root instead of the project directory; \
-             pnpm-workspaces needs pnpm {floor_major}.{floor_minor} or later",
-            printed.trim()
+             pnpm-workspaces needs pnpm {floor_major}.{floor_minor} or later. Upgrade it with \
+             `pnpm self-update`, or `corepack use pnpm@latest` where corepack manages it, then \
+             run `rwv materialize`",
+            found = printed.trim()
         )),
         None => Err(crate::untokened!(
             IntegrationChannel,
@@ -271,28 +273,37 @@ impl Integration for PnpmWorkspaces {
         // comparing; preserve that by passing `Some` of the (possibly empty) vec.
         let on_disk = read_pnpm_packages_globs(&path).unwrap_or_default();
 
+        let remedy = |drift| Remedy {
+            user_held: "An authoring verb writes neither `packages:` nor `lockfileDir:` into a \
+                        file holding either one unmarked. Add `# managed by repoweave` on its own \
+                        line directly above `packages:`, or delete both keys, then run \
+                        `rwv doctor --fix`",
+            drift,
+        };
+        let user_held =
+            !doc.has_marker(&owned_keys()) && owned_keys().iter().any(|key| doc.key_present(key));
+        let pen = |on_disk| match user_held {
+            true => Pen::User,
+            false => Pen::Rwv { on_disk },
+        };
         let mut issues = drift_issues(
             self.name(),
             &path,
-            doc.pen(&owned_keys(), &packages_key(), Some(&on_disk)),
+            pen(Some(&on_disk)),
             &expected,
-            Remedy {
-                user_held: "Cut over manually or add the '# managed by repoweave' marker",
-                drift: "on-disk packages: content differs from rwv.toml config.",
-            },
+            remedy("on-disk packages: content differs from rwv.toml config."),
         );
         if issues.is_empty() {
             let on_disk: Vec<String> = read_pnpm_lockfile_dir(&path).into_iter().collect();
             issues = drift_issues(
                 self.name(),
                 &path,
-                doc.pen(&owned_keys(), &lockfile_dir_key(), Some(&on_disk)),
+                pen(Some(&on_disk)),
                 &[lockfile_dir(ctx)],
-                Remedy {
-                    user_held: "Cut over manually or add the '# managed by repoweave' marker",
-                    drift: "on-disk lockfileDir: differs from the project directory, \
-                            where pnpm must write the lockfile.",
-                },
+                remedy(
+                    "on-disk lockfileDir: differs from the project directory, \
+                     where pnpm must write the lockfile.",
+                ),
             );
         }
         Ok(issues)
@@ -481,6 +492,48 @@ mod tests {
             "{text}"
         );
         assert!(PnpmWorkspaces.verify(&ctx).unwrap().is_empty());
+    }
+
+    /// One marker covers the file, so an unmarked `lockfileDir:` alone is the
+    /// operator's pen on the file: activate authors nothing into it, and the
+    /// finding says so rather than offering a regeneration that defers.
+    #[test]
+    fn an_unmarked_lockfile_dir_alone_holds_the_pen() {
+        let tmp = crate::tempdir().unwrap();
+        let root = tmp.path();
+        let project_dir = root.join("projects/test-project");
+        std::fs::create_dir_all(&project_dir).unwrap();
+        std::fs::create_dir_all(root.join("github/test/pkg")).unwrap();
+        std::fs::write(root.join("github/test/pkg/package.json"), "{}").unwrap();
+        let path = project_dir.join("pnpm-workspace.yaml");
+        let hand_written = "lockfileDir: elsewhere\n";
+        std::fs::write(&path, hand_written).unwrap();
+
+        let project = ProjectName::new("test-project").unwrap();
+        let config = IntegrationConfig::default();
+        let cache = HashMap::new();
+        let manifest = Manifest::from_toml_str(
+            "[repositories.\"github/test/pkg\"]\ntype = \"git\"\n\
+             url = \"https://example.com/pkg.git\"\nbranch = \"main\"\nrole = \"owned\"\n",
+        )
+        .unwrap();
+        let session = WorkspaceSession::new(root);
+        let base = IntegrationContextBase::new(&session, &project, &cache, None);
+        let ctx = base.build_context(&config, &manifest);
+
+        let issues = PnpmWorkspaces.verify(&ctx).unwrap();
+        assert_eq!(issues.len(), 1, "{issues:?}");
+        assert_eq!(issues[0].kind, IssueKind::ManagedFileUserHeld);
+        assert!(
+            issues[0]
+                .message
+                .to_string()
+                .contains("neither `packages:` nor `lockfileDir:`"),
+            "{}",
+            issues[0].message
+        );
+        PnpmWorkspaces.activate(&ctx).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), hand_written);
     }
 
     #[test]
