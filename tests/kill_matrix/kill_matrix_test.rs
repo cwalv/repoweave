@@ -25,6 +25,7 @@ use repoweave::diagnosis::State;
 use repoweave::manifest::Role;
 use repoweave::refusal::RefusalKind;
 use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
 
 use crate::common;
 use crate::common::scenario_runner::{self, Claim, Exit, Scenario, Step};
@@ -1843,26 +1844,48 @@ fn run_cell(
     point: &'static str,
     ending: Ending,
     reference: &std::sync::OnceLock<String>,
+    fixtures: &Fixtures,
 ) -> Option<String> {
     let name = named(shape, phase, point, ending);
     let steps = steps_of(shape, phase, point, ending);
+    if let Some(fixture) = fixtures.of(shape, &steps) {
+        return match fixture {
+            Ok(root) => in_its_namespace(shape, &name, ending, root, reference),
+            Err(why) => Some(format!("{name}:\n{why}")),
+        };
+    }
     let sandbox = Sandbox::new((shape.seed)());
     let report = scenario_runner::run_in(&sandbox, scenario_of(shape, leaked(name.clone()), steps));
-    let mut why = failures(&report);
+    judged(shape, point, ending, &name, &sandbox, &report, || {
+        reference.get_or_init(|| reference_end(shape)).clone()
+    })
+}
+
+/// What went wrong in a cell's run in `sandbox`, if anything: an unmet
+/// claim or a broken invariant, or a continue that ends other than an
+/// unkilled run does.
+fn judged(
+    shape: &Shape,
+    point: &str,
+    ending: Ending,
+    name: &str,
+    sandbox: &Sandbox,
+    report: &scenario_runner::Report,
+    reference: impl FnOnce() -> String,
+) -> Option<String> {
+    let mut why = failures(report);
     if matches!(
         ending,
         Ending::Continue | Ending::ContinueAfterDoctorElsewhere | Ending::Rerun
     ) && why.is_empty()
     {
-        let continued = scenario_runner::end_state(&sandbox);
-        let with_bystander;
+        let continued = scenario_runner::end_state(sandbox);
         let reference = if ending == Ending::ContinueAfterDoctorElsewhere {
-            with_bystander = reference_end_with(shape, true);
-            with_bystander.as_str()
+            reference_end_with(shape, true)
         } else {
-            reference.get_or_init(|| reference_end(shape))
+            reference()
         };
-        let differs = line_diff(reference, &continued);
+        let differs = line_diff(&reference, &continued);
         let left = left_by_the_kill(shape, point);
         if differs != left {
             why = format!(
@@ -1871,6 +1894,180 @@ fn run_cell(
         }
     }
     (!why.is_empty()).then(|| format!("{name}:\n{why}"))
+}
+
+/// Each shape's setup, built once and kept, where a cell can run in a mount
+/// namespace of its own with a copy of it bound at the path it was built
+/// at: the paths the fixture spells stay true, and cells sharing a shape
+/// stay apart. Where no namespace can be made, or
+/// `RWV_KILL_MATRIX_FIXTURES=per-cell` asks, each cell builds its own.
+struct Fixtures {
+    shared: bool,
+    built: Vec<std::sync::OnceLock<Result<PathBuf, String>>>,
+}
+
+impl Fixtures {
+    fn new() -> Fixtures {
+        let shared = std::env::var("RWV_KILL_MATRIX_FIXTURES").as_deref() != Ok("per-cell")
+            && namespaces_bind();
+        Fixtures {
+            shared,
+            built: SHAPES.iter().map(|_| std::sync::OnceLock::new()).collect(),
+        }
+    }
+
+    /// The shape's built setup, where its cell's steps begin with exactly
+    /// that setup and cells share it.
+    fn of(&self, shape: &Shape, steps: &[Step]) -> Option<&Result<PathBuf, String>> {
+        if !self.shared {
+            return None;
+        }
+        let setup = (shape.setup)();
+        let begins = steps.len() > setup.len()
+            && steps
+                .iter()
+                .zip(&setup)
+                .all(|(step, set)| step.label == set.label);
+        if !begins {
+            return None;
+        }
+        let at = SHAPES.iter().position(|listed| listed.id == shape.id)?;
+        Some(self.built[at].get_or_init(|| {
+            let sandbox = Sandbox::new((shape.seed)());
+            let report = scenario_runner::run_in(&sandbox, scenario_of(shape, "setup", setup));
+            let failed = failures(&report);
+            match failed.is_empty() {
+                true => Ok(sandbox.keep()),
+                false => Err(format!("the shape's setup failed:\n{failed}")),
+            }
+        }))
+    }
+}
+
+impl Drop for Fixtures {
+    fn drop(&mut self) {
+        for built in &self.built {
+            if let Some(Ok(root)) = built.get() {
+                let _ = std::fs::remove_dir_all(root);
+            }
+        }
+    }
+}
+
+/// Whether this host makes an unprivileged user and mount namespace whose
+/// process can bind one directory over another.
+fn namespaces_bind() -> bool {
+    let probe = common::tempdir().expect("a probe root");
+    let (from, onto) = (probe.path().join("from"), probe.path().join("onto"));
+    std::fs::create_dir(&from).unwrap();
+    std::fs::create_dir(&onto).unwrap();
+    std::fs::write(from.join("bound"), "").unwrap();
+    std::process::Command::new(namespace_tool())
+        .args(["--map-current-user", "--mount", "--keep-caps", "sh", "-c"])
+        .arg(r#"mount --bind "$1" "$2" && test -e "$2/bound""#)
+        .arg("sh")
+        .args([&from, &onto])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+/// The command that makes a cell's namespace; `RWV_KILL_MATRIX_UNSHARE`
+/// names another, as a host without one is spelled in a test.
+fn namespace_tool() -> std::ffi::OsString {
+    std::env::var_os("RWV_KILL_MATRIX_UNSHARE").unwrap_or_else(|| "unshare".into())
+}
+
+const CELL: &str = "RWV_KILL_MATRIX_CELL";
+const CELL_ROOT: &str = "RWV_KILL_MATRIX_CELL_ROOT";
+const CELL_REFERENCE: &str = "RWV_KILL_MATRIX_CELL_REFERENCE";
+const CELL_VERDICT: &str = "RWV_KILL_MATRIX_CELL_VERDICT";
+
+/// Run the cell `name` in a process of its own, in a mount namespace where a
+/// copy of the shape's built setup stands at `root`, and read its verdict.
+fn in_its_namespace(
+    shape: &Shape,
+    name: &str,
+    ending: Ending,
+    root: &Path,
+    reference: &std::sync::OnceLock<String>,
+) -> Option<String> {
+    let scratch = tempfile::TempDir::new_in(root.parent().expect("a fixture has a parent"))
+        .expect("a cell's scratch");
+    let copy = scratch.path().join("copy");
+    let copied = std::process::Command::new("cp")
+        .args(["-a", "--reflink=auto"])
+        .arg(root)
+        .arg(&copy)
+        .status()
+        .expect("cp runs");
+    assert!(copied.success(), "{name}: the fixture copy failed");
+    let reference_file = scratch.path().join("reference");
+    if matches!(ending, Ending::Continue | Ending::Rerun) {
+        std::fs::write(
+            &reference_file,
+            reference.get_or_init(|| reference_end(shape)),
+        )
+        .unwrap();
+    }
+    let verdict = scratch.path().join("verdict");
+    let out = std::process::Command::new(namespace_tool())
+        .args(["--map-current-user", "--mount", "--keep-caps", "sh", "-c"])
+        .arg(
+            r#"mount --bind "$1" "$2" && shift 2 && exec setpriv --inh-caps=-all --ambient-caps=-all "$@""#,
+        )
+        .arg("sh")
+        .arg(&copy)
+        .arg(root)
+        .arg(std::env::current_exe().expect("the test binary"))
+        .args(["kill_matrix_test::every_cell_of_every_shape", "--exact", "--test-threads=1", "--nocapture"])
+        .env(CELL, name)
+        .env(CELL_ROOT, root)
+        .env(CELL_REFERENCE, &reference_file)
+        .env(CELL_VERDICT, &verdict)
+        .output()
+        .expect("unshare runs");
+    match std::fs::read_to_string(&verdict) {
+        Ok(text) if text.is_empty() => None,
+        Ok(text) => Some(text),
+        Err(_) => Some(format!(
+            "{name}: its process left no verdict:\n{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )),
+    }
+}
+
+/// The cell this process was started for, run against the shape's built
+/// setup bound at its path: its steps after that setup, then the verdict.
+fn run_this_cell(name: &str) {
+    let (shape, point, phase, ending) = SHAPES
+        .iter()
+        .flat_map(|shape| {
+            cell_runs(shape)
+                .into_iter()
+                .map(move |(point, phase, ending)| (shape, point, phase, ending))
+        })
+        .find(|(shape, point, phase, ending)| named(shape, *phase, point, *ending) == name)
+        .expect("the cell is one of the matrix's");
+    let root = PathBuf::from(std::env::var_os(CELL_ROOT).expect("the cell's root"));
+    let steps = steps_of(shape, phase, point, ending);
+    let rest: Vec<Step> = steps.into_iter().skip((shape.setup)().len()).collect();
+    let sandbox = Sandbox::attach(root);
+    let report = scenario_runner::check_in(&sandbox, leaked(name.to_owned()), rest);
+    assert!(!report.ran.is_empty(), "{name}: no step ran past the setup");
+    let reference = || {
+        std::fs::read_to_string(std::env::var_os(CELL_REFERENCE).expect("a reference file"))
+            .expect("the unkilled run's end state")
+    };
+    let verdict = judged(shape, point, ending, name, &sandbox, &report, reference);
+    let _ = sandbox.keep();
+    std::fs::write(
+        std::env::var_os(CELL_VERDICT).expect("the verdict's file"),
+        verdict.unwrap_or_default(),
+    )
+    .unwrap();
 }
 
 /// The declared points the shape's verb passes in `phase`, read from the
@@ -2845,6 +3042,19 @@ fn every_cell_of_every_shape() {
         println!("kill matrix cells skipped: they run in `{STAGE}`");
         return;
     }
+    if let Ok(name) = std::env::var(CELL) {
+        return run_this_cell(&name);
+    }
+    let fixtures = Fixtures::new();
+    println!(
+        "kill matrix fixtures: {}",
+        if fixtures.shared {
+            "shared"
+        } else {
+            "per-cell"
+        }
+    );
+    let fixtures = &fixtures;
     let only = std::env::var("KILL_MATRIX_ONLY").ok();
     let references: Vec<std::sync::OnceLock<String>> =
         SHAPES.iter().map(|_| std::sync::OnceLock::new()).collect();
@@ -2890,7 +3100,7 @@ fn every_cell_of_every_shape() {
         let reference = reference_of(shape);
         jobs.push(Box::new(move || {
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                run_cell(shape, phase, point, ending, reference)
+                run_cell(shape, phase, point, ending, reference, fixtures)
             }))
             .unwrap_or_else(|_| {
                 Some(format!(
@@ -3178,6 +3388,44 @@ fn the_cells_are_exactly_where_the_shapes_reach_the_points() {
     assert!(
         without_a_cell.is_empty() && never_reached.is_empty(),
         "reached and not in POINTS: {without_a_cell:#?}\nin POINTS and not reached: {never_reached:#?}"
+    );
+}
+
+/// A host that makes no namespace runs each cell on a fixture of its own,
+/// and the cells pass as they do sharing one.
+#[test]
+fn a_host_that_makes_no_namespace_builds_each_cells_fixture() {
+    if std::env::var("RWV_KILL_MATRIX").as_deref() != Ok("run") {
+        println!("kill matrix cells skipped: they run in `{STAGE}`");
+        return;
+    }
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "kill_matrix_test::every_cell_of_every_shape",
+            "--nocapture",
+        ])
+        .env(
+            "KILL_MATRIX_ONLY",
+            "pull_merge_upstream killed at advance-moved",
+        )
+        .env("RWV_KILL_MATRIX_UNSHARE", "/nonexistent/unshare")
+        .env_remove("RWV_KILL_MATRIX_FIXTURES")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{stdout}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        stdout.contains("kill matrix fixtures: per-cell"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("test kill_matrix_test::every_cell_of_every_shape ... ok"),
+        "{stdout}"
     );
 }
 

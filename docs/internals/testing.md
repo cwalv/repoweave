@@ -590,7 +590,14 @@ runs tests (`RUST_TEST_THREADS`), the unkilled runs a continue is compared with
 first and then the cells with the most steps, so the stage ends on its
 shortest cells rather than on its longest shape. `KILL_MATRIX_ONLY=<text>`
 keeps the cells whose name (shape, point, phase and ending, as a failure
-names them) holds the text. A cell passes when `--continue` ends in the state an unkilled run
+names them) holds the text. Where the host makes an unprivileged user and
+mount namespace (`unshare --map-current-user --mount`, probed once per run),
+each shape's setup is built once, its invariant checks included, and each cell
+runs in a process of its own in a namespace where a copy of that fixture
+(`cp --reflink=auto`) is bound at the path it was built at, so the absolute
+paths the fixture holds stay true and cells of one shape stay apart. Elsewhere,
+or with `RWV_KILL_MATRIX_FIXTURES=per-cell`, every cell builds its own fixture.
+The run prints which (`kill matrix fixtures: shared` or `per-cell`). A cell passes when `--continue` ends in the state an unkilled run
 ends in and when abort, typed in the seat and, for a landing, in its target,
 puts every place back where `Step::capture` saw it. The end state compares
 each place's branch tips (by commit subject and depth, since ids differ
