@@ -14560,6 +14560,7 @@ mod tests {
                     &repo,
                     crate::vcs::BringTo::Advance {
                         to: ahead.id().clone(),
+                        warrant: crate::vcs::MoveWarrant::FastForward,
                     },
                     None,
                 )
