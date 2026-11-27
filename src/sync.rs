@@ -14184,7 +14184,7 @@ fn ff_advance_repo(
     //
     // Untracked files are not scanned here for the same reason the preflight
     // doesn't: a fast-forward only clobbers an untracked path that collides
-    // with one the incoming tree writes, and `advance_attached_ref` below
+    // with one the incoming tree writes, and `views.bring_to` below
     // catches that collision natively and re-mints it as a named refusal.
     let tracked = tracked_or_unreadable(vcs, views, target_repo);
     let mut edits = Report::default();
@@ -14215,11 +14215,11 @@ fn ff_advance_repo(
 
     crate::test_pause::point("advance-target-move");
 
-    // Fast-forward. The witness names both the ref that moves and the repo
-    // it moves in; `advance_attached_ref` re-observes before acting, so an
-    // attachment that changed since the read above is a refusal rather than
-    // a landing on whatever HEAD became (how wide that window should be
-    // stays open). Underneath, the ff refuses rather than clobbers if the
+    // Fast-forward. `views.bring_to(Advance)` plans the move from the view
+    // it holds of the checkout and the VCS carries it out, so a checkout
+    // that changed since the read above is a refusal rather than a landing
+    // on whatever HEAD became (how wide that window should be stays open).
+    // Underneath, the ff refuses rather than clobbers if the
     // update would touch tracked changes — the VCS-native backstop behind
     // the tracked-dirty gate above — or an untracked file colliding with an
     // incoming path, which the `UntrackedCollision` arm below names.

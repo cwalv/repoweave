@@ -173,9 +173,9 @@ landing judged (`Plan::relocked`, `docs/internals/landing.md`);
 no relock commit of the source's own is written. Replay composes each planned member onto its tip and nothing
 else; relock merges pins three ways against the merge base of `source_tip`
 and `T`'s tip, each planned member at its composed tip, and records every
-composed tip as the op's converged tips; advance-target fast-forwards only
+composed tip as the relock step's `members`; advance-target fast-forwards only
 the planned members and the project repo, each on exactly the branch the
-plan names and to exactly its converged tip, never to whatever the source
+plan names and to exactly its relocked tip, never to whatever the source
 checkout holds by then. A `--continue` reads the plan back and, before any
 phase, refuses when a checkout the plan fast-forwards is no longer on the
 branch it names, or that branch no longer fast-forwards to what the record
@@ -378,10 +378,10 @@ the result differs from what is currently committed, the engine commits
 it automatically with a message like `lock: auto-relock after sync from
 <named-workspace>`, or `lock: relock for the landing of <feature>`, naming the branch that landed, under `land`.
 
-On completion, record the per-repo **converged tips** in the owner
-record: the HEAD of each member repo and the project repo, keyed by
-repo path (e.g. `github/foo/bar`) and `"(project)"`. These are consumed
-by advance-target and by abort's HEAD-verified restore.
+On completion, the relock step in the owner record's journal holds the
+per-repo **relocked tips**: the tip of each member repo, keyed by repo
+path (e.g. `github/foo/bar`), and the project repo's tip as `onto`. These are
+consumed by advance-target and by abort's HEAD-verified restore.
 
 Re-entry rule: regenerating a lock that is already current is a no-op.
 
@@ -392,7 +392,7 @@ a lock that no longer pins them, and advance-target publishes that lock.
 ## advance-target (land only)
 
 FF-advance every member repo and the project repo in the target
-workspace to CWD's converged tips (written during relock). This step is
+workspace to CWD's relocked tips (journaled during relock). This step is
 always fast-forward whatever the history setting — every rebase and merge
 happened in CWD during replay.
 
@@ -525,7 +525,7 @@ before its write:
 
 `Attribution` carries only what decides whether a stopped operation is the
 op's to cancel (`Integrates`, the journaled `OwnStep`s); the tips the record
-journals (`converged_tips`) are read by `--continue` and by the landing's
+journals (the relock step's `members`) are read by `--continue` and by the landing's
 target judgment, never by a keep.
 
 **The target is judged from the record, toward refusing.** `judge_target`

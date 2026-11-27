@@ -3471,6 +3471,86 @@ mod tests {
         );
     }
 
+    fn declared_fields(name: &str) -> std::collections::BTreeSet<String> {
+        let source: Vec<&str> = include_str!("op_state.rs")
+            .split("\n#[cfg(test)]\nmod ")
+            .next()
+            .unwrap()
+            .lines()
+            .collect();
+        declaration_of(&source, name)
+            .unwrap_or_else(|| panic!("{name} is not declared in op_state.rs"))
+            .into_iter()
+            .filter(|line| !line.starts_with("#["))
+            .filter_map(|line| {
+                let field = line
+                    .trim_start_matches("pub(crate) ")
+                    .trim_start_matches("pub ");
+                let (word, _) = field.split_once(':')?;
+                word.chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+                    .then(|| word.to_owned())
+            })
+            .collect()
+    }
+
+    fn documented_fields(page: &str, heading: &str) -> std::collections::BTreeSet<String> {
+        let mut after = page
+            .lines()
+            .skip_while(|line| !line.starts_with(heading))
+            .skip(1)
+            .skip_while(|line| !line.starts_with('|'));
+        let mut fields = std::collections::BTreeSet::new();
+        for row in after.by_ref().take_while(|line| line.starts_with('|')) {
+            let first = row
+                .trim_start_matches('|')
+                .split('|')
+                .next()
+                .unwrap_or("")
+                .trim();
+            if let Some(name) = first.strip_prefix('`').and_then(|f| f.strip_suffix('`')) {
+                fields.insert(name.to_owned());
+            }
+        }
+        fields
+    }
+
+    /// Each persisted field of each record type is a row of the table the
+    /// internals page holds for it, and each row names a field.
+    #[test]
+    fn the_internals_page_documents_each_field_of_each_record_type() {
+        let page = include_str!("../docs/internals/op-state.md");
+        for (declared, heading) in [
+            ("WireOwnerRecord", "#### `OwnerRecord`"),
+            ("TakeInRecord", "#### `TakeInRecord`"),
+            ("Step", "#### `Step`"),
+            ("Rebasing", "#### `Rebasing`"),
+            ("Merging", "#### `Merging`"),
+            ("Copying", "#### `Copying`"),
+            ("Carrying", "#### `Carrying`"),
+            ("RefMove", "#### `RefMove`"),
+            ("RefWrite", "#### `RefWrite`"),
+            ("CreatedRef", "#### `CreatedRef`"),
+            ("InPlaceMove", "#### `InPlaceMove`"),
+            ("Relocking", "#### `Relocking`"),
+            ("LinkedWrite", "#### `LinkedWrite`"),
+            ("ManifestStop", "#### `ManifestStop`"),
+            ("Receiving", "#### `Receiving`"),
+            ("LeftBehind", "#### `LeftBehind`"),
+            ("PickRecord", "#### `PickRecord`"),
+            ("MemberPick", "#### `MemberPick`"),
+            ("PinTakenIn", "#### `PinTakenIn`"),
+            ("EntryTakenIn", "#### `EntryTakenIn`"),
+            ("LeaseRecord", "## `.rwv-op-lease`"),
+        ] {
+            assert_eq!(
+                documented_fields(page, heading),
+                declared_fields(declared),
+                "{heading} disagrees with {declared}"
+            );
+        }
+    }
+
     #[test]
     fn the_record_schema_number_moves_with_its_shape() {
         assert_eq!(

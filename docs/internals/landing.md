@@ -132,8 +132,8 @@ read from that result: members merge, checkouts the merged `rwv.toml` drops are
 pruned after every member has merged, and the project commit with the relock is
 written last (`src/project_merge.rs`). A landing composes in the source
 workspace: rebases and conflicting merges in its checkouts, the rest as commits
-no ref names in the shared object store. Every composed tip is written to the
-op record (`converged_tips`) before advance-target; advance-target
+no ref names in the shared object store. Every composed tip is journaled in the
+op record's relock step (`members`) before advance-target; advance-target
 fast-forwards `U` and `T` to those tips, as refs by compare-and-swap where no
 checkout holds them (`StoreOps::move_branch`), else in the checkout that has
 them, which must be clean.

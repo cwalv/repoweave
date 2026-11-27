@@ -26,7 +26,7 @@ It is the sole copy of mutable op state. Cleared on success, precondition
 refusal, and after `rwv abort`; preserved on phase failure so `--continue` and
 `rwv abort` can resume.
 
-Schema v8. One number names one shape in every tagged release: no tag ships
+Schema v9. One number names one shape in every tagged release: no tag ships
 a number another tag shipped with a different shape (releases up to 0.25.0
 wrote no `schema` at all, which every reader refuses). Between two tags the
 number moves once, at the first shape change after the earlier tag, and each
@@ -51,8 +51,8 @@ marked `serde(default)` in `TakeInRecord` read as empty when absent.
 
 ```json
 {
-  "schema": 8,
-  "release": "0.25.0",
+  "schema": 9,
+  "release": "0.27.0",
   "id": "1779769917405921588",
   "verb": "land",
   "history": null,
@@ -61,27 +61,274 @@ marked `serde(default)` in `TakeInRecord` read as empty when absent.
   "target": "/abs/path/tgt",
   "retire": false,
   "phase": "replay",
-  "converged_tips": {},
+  "backends": { "(project)": "git", "github/chatly/server": "git" },
   "started_at": "2026-06-10T21:14:03Z",
   "take_in": { "…": "the fields of `TakeInRecord`" }
 }
 ```
 
+The record holds what the op was asked to do, what it found as it planned, and
+a journal of the steps it set out to make true. It never holds what a step did:
+each step is journaled before the VCS call that performs it, and `--continue`
+reads the repo to learn what the call came to, through the step's record in
+the store, keyed by the op's id and the step's number (`RecordKey::Op`).
+
+The tables below hold every persisted field of each record type, and a test
+in `op_state` ties each table to the declaration it describes: a field
+added to or removed from a type fails it until the table agrees.
+
+#### `OwnerRecord`
+
+Declared as `WireOwnerRecord`, the flat shape `OwnerRecord` is written as.
+
 | Field | Description |
 |---|---|
-| `schema` | The record schema, `8`. A record carrying another, or none, is refused as `unreadable-op-record` |
+| `schema` | The record schema, `9`. A record carrying another, or none, is refused as `unreadable-op-record` |
 | `release` | The rwv release that wrote the record |
 | `id` | Unique operation identifier (nanosecond wall-clock string). Shared with savepoint refs and lease files |
 | `verb` | Which top-level verb started this op: `sync`, `land`, `pull`, `update-remote` or `cherry-pick` |
 | `history` | The `--history` the op was run with for one run (`linear`, `merge`, `ff-only`), or `null`. It governs a repo only where the target records no `history` for it, and `--continue` re-applies it |
 | `project` | The project the op operates on. Both `source` and `target` are resolved under it; neither workspace's `.rwv-active` is consulted, since an operator may retarget a pointer while the op is parked. `rwv abort` reads it to know which manifest to enumerate on each side |
 | `source` | Absolute path of the source workspace |
-| `target` | Absolute path of the target workspace. For `sync`: same as the owner workspace. For `land`: the workspace that has the target checked out, or `null` where it is checked out nowhere and the landing moves it as refs (no workspace is leased then; the project repo's entry in `take_in.receiving` is `{"as-ref": {"create": false}}`) |
+| `target` | Absolute path of the target workspace. For `sync`: same as the owner workspace. For `land`: the workspace that has the target checked out, or `null` where it is checked out nowhere and the landing moves it as refs (no workspace is leased then; the project repo's entry in `take_in.receiving` is `{"moves": {"as-ref": {"create": false}}, …}`) |
 | `retire` | Whether `--retire` was passed |
 | `phase` | Current phase in execution order: `replay` → `relock` → `advance-target` (land only) → `retire` (`--retire` only) |
-| `converged_tips` | Per-repo converged tips written at relock completion. Empty before. Consumed by advance-target and the landing's target judgment at abort. Key: repo path relative to workspace root, or `(project)` for the project repo (the flag spelling `projects/<name>` is the operator's, and is not stored). Value: SHA string |
+| `backends` | The backend of each repo the op may move, as its project declares it, keyed as `receiving` is (repo path, or `(project)`), so `--continue` and `rwv abort` open each repo with the backend the op did |
 | `started_at` | RFC3339 UTC timestamp when the op started |
-| `take_in` | For `land`: the landing's plan — `sync_from` naming the target; `receiving`, the one map of the landing's receiving branches, holding under `project` the target branch and its tip and under each planned member's path its receiving branch, that branch's tip as the landing read it, and how the landing moves it (`{"branch": ..., "tip": ..., "moves": ...}`, `moves` one of `"in-checkout"`: composed onto the tip, then fast-forwarded in the target workspace's checkout, which must be on that branch; `{"as-ref": {"create": ...}}`: composed, then moved as a ref no checkout holds, created at the tip first when `create`; `{"in-place": {"workspace": ...}}`: composed, then fast-forwarded in place in the clean checkout that workspace, neither the source nor the target's, has of the member, the landing holding a lease on that workspace until it releases the target and a savepoint of that checkout and of its receiving branch under `<id>-in-place`, from which abort restores the branch as a ref where the checkout has since gone or left it; `"enters"`: a member the target lacks, its branch created at the tip, its pin in the feature, nothing composed; `{"follows": {"create": ...}}`: takes the tip, merging nothing, the branch not moved, and created at the tip first when `create`). Advance-target and `--continue` check and move each of these by its name, to the repo's converged tip; `allow_member_change`, the repos `--allow-member-change` named, at the start or by a `--continue`; `created_refs`, each branch the landing created, which `rwv abort` deletes, the tip it was created at filed as a branch savepoint before the landing moves it, so abort's restore puts it back there first; `source_tip`, the source's project tip; `relocked`, the tip of each member the source's lock was behind, read once before anything moved and recorded by the landing's project commit (a `--continue` reads it, never re-reading the members); and `moved_in_target`, each repo of the target workspace the landing moves (by its fast-forward, by moving its receiving branch as a ref, or by the alignment of the target workspace that follows), written before the repo moves and taken back where the landing stopped before moving it, or where aligning the target workspace left it on the commit and the branch it stood on before aligning; `wrote_in_target`, the tip each of those checkouts is moved to (the composed tip for a fast-forward, the target's new pin for one aligning moves), against which abort judges whether something else moved the target since; `made_in_target`, each member checkout of the target's workspace the landing makes (materializing a member the workspace lacked, or by aligning the workspace), written before it is made, which `rwv abort` removes from its store where it holds nothing a commit does not (an edit, an untracked or ignored file, or an operation in progress there blocks the whole abort, and a checkout that is its own store is left); `moved_in_place`, each checkout the landing fast-forwards in place in a third workspace (`{"workspace": ..., "repo": ..., "wrote": ...}`, `wrote` the tip it moves it to), written before it moves and taken back where the landing stopped before moving it, kept apart from `moved_in_target` so one member moved in both is two entries; `moved_refs`, each branch the landing moves as a ref, as `{"repo": ..., "branch": ..., "to": ...}`, written before it moves, which abort alone puts back. `reports`, each move the landing reported as it made it (`LandingReport`; see below), which a resumed landing reports again and never twice. `merged`, the repos the landing composes by a merge commit (first parent the receiving tip) rather than a rebase; and `backups`, each `rebased` backup the op made of a branch it rewrote (`{"repo": ..., "name": ..., "outlives_op": ...}`). One of a branch it found unpublished is dropped once the landing completes, and one of a published branch stays until the republish replaces its push branch; one of a carried branch whose replay dropped a commit (fewer commits beyond where it was replayed onto than it had beyond its base) stays too, since no rebased commit holds that one's work; abort drops every `rebased` backup a branch reaches once it has restored, and reads this journal only to name, on a line of its own, each one it leaves holding a commit no branch reaches. `rwv abort` restores a target repo or branch the journal names and leaves every other one there where it stands, a repo stopped in someone else's rebase or merge included. A creation is journaled in `created_refs` before the branch is created, so abort undoes whichever step a stop interrupts. A `land` record without the target's entry in `receiving` is refused on `--continue`, naming `rwv abort`. For `sync`: the branch it takes in (`sync_from`: `{"kind": "target" or "from", "branch": ...}`), the repos `--reset-to-target` named (`reset_to_target`), and in `upstream_tips` the tip each member takes in (its merge source) and, under `project`, the tip of the branch taken in; `merged`, the repos it integrates by a merge commit (first parent the feature's) rather than a rebase, as the target's `history` setting or a range holding a merge decided at plan time; every other repo that still needs more than a fast-forward when the sync acts, a `--continue` included, is judged again from the repository as it then stands (the setting recorded at the tip taken in, else the run's `--history` from `history`; a range now holding a merge is merged; a rebase refuses a declared branch and a dependent it cannot carry along, before anything is rewritten); and `backups`, as for `land`, dropped when the sync completes. For every verb, `merges`: each merge the op started (`{"repo": ..., "source": ...}`, the commit it merges in), journaled before the merge starts. With `rebases`, `carries` and the pick's commits it is what `rwv abort` reads to tell the op's own operation in progress from one the operator started: only an operation that takes in what one of these does is canceled as the op's. And `abort_begun`, set by `rwv abort` before it moves anything; `--continue` refuses a record that holds it, so a refused or interrupted abort leaves an op only `rwv abort` takes up. For `pull` and `update-remote`: what `--continue` re-applies (`merge_upstream`, `reset_to_upstream`, the `--role` and `--repo` selection, `dirty`, `commit` and `message`, `no_materialize`), the upstream tip each repo was merged or reset against (`upstream_tips`, so a resumed op acts on the tips the first run planned), and each branch moved as a ref with no checkout (`ref_moves`: repo, branch, to; where it moved from is its branch savepoint). For `cherry-pick`: `pick`, holding the project commit ported (`rev`), its `mainline`, the repos `--except` named (`except`), each `owned` or `fork` member's copies (`members`: `repo`, `commits` oldest first, the member's `mainline`, `branch` and `start`, the branch the copies go onto and its tip when the port was planned, `copying`, set before a copy starts and cleared once its outcome is recorded, and as the copies run `copied` as `[from, to]` pairs, `dropped`, and `left_out`, the commits the branch already held), each carried `dependency` or `reference` pin (`carried`), each excepted member's recorded tip (`excepted`), `head`, the project repo's tip when the port was planned, and `project_started`, set before the project commit's copy begins. Each step is recorded before it moves a repo, and `--continue` reads the repo to learn what the step did: a copy in progress is finished; a member one commit past where the port left it, that commit recording the copy started as its source, holds that copy, and a project repo one commit past `head` recording `<rev>` holds the project commit; a project repo still at `head` with no copy in progress has the copy made again. Any other tip, such as a commit made by hand at the stop, is taken in: a member's copies go on from it, and the project commit is made on it, `head` moved to it; `--continue` refuses only a member on another branch than `branch`. A repo whose savepoint is missing gets one before it moves, where it still sits at its planned tip, so `rwv abort` restores a member the port moved |
+| `take_in` | The verb's plan and its journal: a `TakeInRecord`, below, or `null` |
+
+#### `TakeInRecord`
+
+Every key is written. A repo key is the repo's path relative to the workspace
+root, or `(project)` for the project repo (the flag spelling `projects/<name>`
+is the operator's, and is not stored).
+
+| Field | Description |
+|---|---|
+| `merge_upstream` | `pull` and `update-remote`: `--merge-upstream` was passed. `--continue` re-applies it |
+| `reset_to_upstream` | The repos `--reset-to-upstream` named, spelled as an operand |
+| `roles` | The `--role` selection `--continue` re-applies |
+| `repos` | The `--repo` selection `--continue` re-applies |
+| `dirty` | `update --remote --dirty` was passed |
+| `commit` | `update --remote --commit` was passed |
+| `message` | The `-m` message for `--commit`, or `null` |
+| `no_materialize` | `--no-materialize` was passed |
+| `upstream_tips` | The upstream tip each repo was merged or reset against, as the op's fetch left it, so a resumed op acts on the tips the first run planned. For `sync`: the tip each member takes in (its merge source) and, under `(project)`, the tip of the branch taken in |
+| `sync_from` | For `sync`: the branch it takes in, `{"kind": "target" or "from", "branch": ...}` |
+| `reset_to_target` | The repos `sync --reset-to-target` named, spelled as an operand |
+| `source_tip` | For `land`: the source's project tip the landing composes from |
+| `relocked` | For `land`: the tip of each member the source's lock was behind, read once before anything moved and recorded by the landing's project commit; a `--continue` reads it, never re-reading the members. Omitted while empty |
+| `allow_member_change` | The repos `land --allow-member-change` named, at the start or by a `--continue` |
+| `receiving` | For `land`: the one map of the landing's receiving branches, holding under `(project)` the target branch and its tip and under each planned member's path its receiving branch, that branch's tip as the landing read it, and how the landing moves it. A `Receiving`, below. A `land` record without the target's entry here is refused on `--continue`, naming `rwv abort` |
+| `realigned` | The members of the target's workspace a landing moves only by re-pinning them, which aligning that workspace then moves |
+| `left_behind` | For each declared-branch change a landing makes, the commits the old branch keeps. A `LeftBehind`, below |
+| `planned_reports` | What the op found as it planned and as it read what it takes in (a `LandingReport`: the type's variants and fields are in `src/op_state.rs`), so a resumed op reports it again. Never a move the op made, which is read back from its steps |
+| `steps` | The journal: each step the op set out to make true, in the order journaled, written before the VCS call that performs it. A `Step`, below |
+| `next_step` | The number the next journaled step takes. A step's number is never reused within its op, journaled again or not |
+| `pick` | For `cherry-pick`: the port, and each member's copies. A `PickRecord`, below. `null` for every other verb |
+| `merged` | The repos the op integrates by a merge commit (first parent the feature's, or the receiving tip's for a landing) rather than a rebase, as the target's `history` setting or a range holding a merge decided at plan time. Every other repo that still needs more than a fast-forward when the op acts, a `--continue` included, is judged again from the repository as it then stands: the setting recorded at the tip taken in, else the run's `--history`; a range now holding a merge is merged; a rebase refuses a declared branch and a dependent it cannot carry along, before anything is rewritten |
+| `abort_begun` | Set by `rwv abort` before it moves anything. `--continue` refuses a record that holds it, so a refused or interrupted abort leaves an op only `rwv abort` takes up |
+| `retire_stopped` | The retire was judged and refused and the process that ran it ended, which lets `rwv abort` typed in the target's workspace take up a landing that released it there. A retire killed leaves it unset |
+| `manifest_stop` | The stop the op is at with `rwv.toml` unmerged or its text merge checked. A `ManifestStop`, below. Omitted while none |
+
+#### `Step`
+
+| Field | Description |
+|---|---|
+| `n` | The step's number, which keys its record in the store |
+| `intent` | What the step sets out to make true, tagged by its kebab-case variant: `replay` (a `Rebasing`), `merge` (a `Merging`), `copy` (a `Copying`), `carry` (a `Carrying`), `move-ref` (a `RefMove`), `write-ref` (a `RefWrite`), `create-ref` (a `CreatedRef`), `advance-in-place` (an `InPlaceMove`), `advance-in-target` (`{repo, to}`: a checkout of the target's workspace advanced to `to`), `make-in-target` (`{path}`: a member checkout made in the target's workspace), `settle` (a `Rebasing`: the project replay whose `rwv.toml` the operator settled at a check stop, so its tip is not judged again), `relock` (a `Relocking`), `attach` (`{checkout, branch}`: the checkout attached to `branch`, or detached where `null`) and `linked` (a `LinkedWrite`) |
+
+With the steps' own records they are what `rwv abort` reads to tell the op's
+own operation in progress from one the operator started: only an operation that
+takes in what a journaled `replay`, `merge`, `carry` or `copy` does is canceled
+as the op's. `rwv abort` restores a target repo or branch a step names and
+leaves every other one there where it stands, a repo stopped in someone else's
+rebase or merge included. A creation is journaled before the branch is created,
+so abort undoes whichever step a stop interrupts.
+
+The `rebased` backups of the branches the op rewrote are not journaled: they are
+re-derived from the `replay` and `carry` steps and the stores (`backup::made_by`).
+One of a branch found unpublished is dropped once the op completes, and one of a
+published branch stays until the republish replaces its push branch; one of a
+carried branch whose replay dropped a commit stays too, since no rebased commit
+holds that one's work. Abort drops every `rebased` backup a branch reaches once
+it has restored, and names, on a line of its own, each one it leaves holding a
+commit no branch reaches.
+
+#### `Rebasing`
+
+| Field | Description |
+|---|---|
+| `repo` | The repo whose branch is replayed |
+| `branch` | The branch replayed |
+| `base` | The commits `base..from` are replayed. A branch moved to `onto` with nothing replayed has `base` at `from` |
+| `from` | The branch's tip before the replay |
+| `onto` | The commit the replay lands on |
+
+#### `Merging`
+
+| Field | Description |
+|---|---|
+| `repo` | The repo whose checkout the merge starts in |
+| `source` | The commit it merges in |
+
+#### `Copying`
+
+| Field | Description |
+|---|---|
+| `repo` | The repo whose checked-out branch the copies go onto |
+| `commits` | The commits copied, oldest first |
+| `mainline` | The parent number each is copied against, where set |
+
+#### `Carrying`
+
+| Field | Description |
+|---|---|
+| `repo` | The dependent's repo |
+| `branch` | The dependent's branch carried onto its target's new tip |
+| `checkout_on` | The branch the checkout the carry replays in was on, which it is put back on once the replay ends |
+| `base` | The commits `base..from` are replayed |
+| `from` | The branch's tip before the carry |
+| `onto` | The tip it is carried onto |
+| `reuses` | The number of an earlier step carrying the same commits onto the same tip, whose composed result this one takes; omitted while none |
+
+#### `RefMove`
+
+| Field | Description |
+|---|---|
+| `repo` | The repo |
+| `branch` | A branch moved as a ref (no checkout has it attached), or the branch a checkout holds that a reset moves |
+| `to` | The tip it moves to. Where it moved from is its branch savepoint |
+
+#### `RefWrite`
+
+| Field | Description |
+|---|---|
+| `repo` | The repo |
+| `branch` | A receiving branch no checkout holds, moved as a ref by a landing |
+| `to` | The tip written, against which abort judges whether something else moved the branch since |
+
+#### `CreatedRef`
+
+| Field | Description |
+|---|---|
+| `repo` | The repo |
+| `branch` | A branch the op created, checked out nowhere, which `rwv abort` deletes |
+| `at` | The tip it was created at, filed as a branch savepoint before the landing moves it, so abort's restore puts it back there first |
+
+#### `InPlaceMove`
+
+| Field | Description |
+|---|---|
+| `workspace` | The third workspace whose clean checkout the landing fast-forwards in place |
+| `repo` | The repo |
+| `to` | The tip it moves the checkout to. Kept apart from advances in the target, so one member moved in both is two steps |
+
+#### `Relocking`
+
+| Field | Description |
+|---|---|
+| `onto` | The project checkout's tip the relock was read at, which the lock commit goes onto |
+| `members` | Each member checkout's tip the relock records, by repo path. Consumed by advance-target and by the landing's target judgment at abort |
+
+#### `LinkedWrite`
+
+| Field | Description |
+|---|---|
+| `repo` | The repo whose checkout is made or removed |
+| `store` | The store the checkout is linked to |
+| `dir` | The checkout's directory |
+| `kind` | `create` or `remove` |
+| `done` | Set once the write is seen through |
+
+#### `ManifestStop`
+
+| Field | Description |
+|---|---|
+| `kind` | `checked` (the VCS merged the text without a conflict and the check stopped it) or `conflicted` (the VCS left regions in conflict). A `checked` stop is held here alone |
+| `working` | The file as the stop left it |
+| `sides` | The sides of `rwv.toml` the stop settles between as the stop read them on entering it, or why a side is not text |
+
+Journaled as the stop is entered and cleared when a continue takes it past. See
+the stops in [the phase machine](./sync-phase-machine.md#the-rwvtoml-stops).
+
+#### `Receiving`
+
+| Field | Description |
+|---|---|
+| `branch` | The receiving branch in the target's workspace |
+| `tip` | That branch's tip as the landing read it |
+| `moves` | How the landing moves it: `"in-checkout"` (composed onto the tip, then fast-forwarded in the target workspace's checkout, which must be on that branch), `{"as-ref": {"create": ...}}` (composed, then moved as a ref no checkout holds, created at the tip first when `create`), `{"in-place": {"workspace": ...}}` (composed, then fast-forwarded in place in the clean checkout that workspace, neither the source nor the target's, has of the member, the landing holding a lease on that workspace until it releases the target and a savepoint of that checkout and of its receiving branch under `<id>-in-place`, from which abort restores the branch as a ref where the checkout has since gone or left it), `"enters"` (a member the target lacks: its branch created at the tip, its pin in the feature, nothing composed) or `{"follows": {"create": ...}}` (takes the tip, merging nothing, the branch not moved, and created at the tip first when `create`). Advance-target and `--continue` check and move each of these by its name, to the repo's relocked tip |
+
+#### `LeftBehind`
+
+| Field | Description |
+|---|---|
+| `repo` | The repo whose declared branch the landing changes |
+| `vcs_type` | The repo's backend |
+| `was` | The old branch |
+| `now` | The new branch |
+| `feature_pin` | Whether the commits listed are those the feature's pin reaches, the landing keeping the target's declared branch; else the target's pin's |
+| `commits` | The commits the old branch keeps |
+| `checkout` | Where the new branch is checked out once the landing aligns the workspace on the target; `null` where the target is checked out nowhere |
+
+#### `PickRecord`
+
+For `cherry-pick`, the port as planned.
+
+| Field | Description |
+|---|---|
+| `rev` | The project commit ported |
+| `mainline` | The parent it is ported against, from 1, where it is a merge |
+| `except` | The repos `--except` named, spelled as an operand |
+| `members` | Each `owned` or `fork` member's copies, in the order they run: a `MemberPick` |
+| `carried` | Each carried `dependency` or `reference` member's pin |
+| `excepted` | Each excepted member's recorded tip |
+| `head` | The project repo's tip when the port was planned |
+
+#### `MemberPick`
+
+| Field | Description |
+|---|---|
+| `repo` | The member |
+| `commits` | The commits to copy, oldest first |
+| `mainline` | The parent number each is copied against, where set |
+| `left_out` | The commits of the range the branch already held, not copied |
+| `branch` | The branch the copies go onto |
+| `start` | The checkout's tip the port was planned on |
+
+Each step is journaled before it moves a repo, and `--continue` reads the repo
+to learn what the step did: a copy in progress is finished; a member one commit
+past where the port left it, that commit recording the copy started as its
+source, holds that copy, and a project repo one commit past `head` recording
+`rev` holds the project commit; a project repo still at `head` with no copy in
+progress has the copy made again. Any other tip, such as a commit made by hand
+at the stop, is taken in: a member's copies go on from it, and the project
+commit is made on it, `head` moved to it; `--continue` refuses only a member on
+another branch than `branch`. A repo whose savepoint is missing gets one before
+it moves, where it still sits at its planned tip, so `rwv abort` restores a
+member the port moved.
+
+#### `PinTakenIn`
+
+A member's pin as a landing's take-in of the target's upstream changed it.
+
+| Field | Description |
+|---|---|
+| `repo` | The member |
+| `was` | The pin before, or `null` |
+| `now` | The pin after, or `null` |
+| `backward` | `now` does not descend from `was` |
+
+#### `EntryTakenIn`
+
+A member's entry as a landing's take-in of the target's upstream changed it.
+
+| Field | Description |
+|---|---|
+| `repo` | The member |
+| `change` | What happened to the entry |
+| `fields` | Each field that differs, as `<field>: <was> -> <now>` |
 
 Lives at the workspace root (same directory as `.rwv-active`). Source:
 `src/op_state.rs`.
@@ -93,7 +340,7 @@ they ran in, and no leases. Their phases are `replay` (the member merges, the
 resets, the project merge up to its commit) and `relock`. Each checkout the op
 may move gets a savepoint under the op's own id, and one that cannot be filed
 stops the op before anything moves. A branch the op moves as a ref, because no checkout has it
-attached, is journaled in `take_in.ref_moves` (repo, branch, the tip it moves
+attached, is journaled as a `move-ref` step (repo, branch, the tip it moves
 to), then filed as a branch savepoint under the op's id where none is filed
 for it yet, then moved. `rwv abort` restores it as one line of its store's
 restore: from a tip the op wrote it moves back by compare-and-swap, keeping
@@ -120,7 +367,7 @@ each branch moved as a ref back by compare-and-swap against the tip the op
 wrote. For a landing it first reads every receiving branch it moved, by the
 branch's tip wherever it moved it, and every checkout of `T`'s workspace that
 aligning moved off the receiving branches by its HEAD, against the tip it
-wrote (`moved_refs`, `wrote_in_target`, `created_refs`) and the tip it found
+wrote (the `write-ref`, `advance-in-target` and `create-ref` steps) and the tip it found
 (`receiving`, or the savepoint): one elsewhere, or a ref-moved branch
 checked out outside both workspaces, refuses the whole abort before anything
 moves, and `--leave-target` drops the target's savepoints instead of
@@ -190,57 +437,32 @@ the slots outlive the record and belong to `rwv backup`. What goes in them: a
 tip a reset moves a branch off where no savepoint or other branch reaches it,
 the working copy of a checkout stopped in a rebase, merge or copy, the
 uncommitted edits a reset would discard, the commits a detached HEAD holds
-that no branch reaches, each backup the op journaled that the restore does
+that no branch reaches, each `rebased` backup the op made that the restore does
 not reach (named, not kept again), and a savepoint's tip no branch reaches when
 abort drops the savepoint of a repo it leaves. A savepoint that outlives its record is not
 a backup either: `rwv doctor` reports it as `orphaned-savepoint`, and `--fix`
 is what turns one that holds the last reference to its commits into a backup.
 
-### Journals not listed in the `take_in` cell
+### Linked writes
 
-- `realigned`: the members of the target's workspace a landing moves only by
-  re-pinning them, which aligning that workspace then moves.
-- `left_behind`: for each declared-branch change a landing makes, the commits
-  the old branch keeps (`LeftBehind`: the repo, `was` and `now` branch, whether
-  the listed commits are the feature's pin's or the target's pin's, the commits,
-  and the checkout of the new branch).
-- `retire_stopped`: the retire was judged and refused and the process that ran
-  it ended, which lets `rwv abort` typed in the target's workspace take up a
-  landing that released it there. A retire killed leaves it unset.
-- `rebases`: each rebase the op starts (`Rebasing`: repo, branch, `base`,
-  `from`, `onto`), written before it starts, so the replay is read back from
-  the commits once it ends.
-- `carries`: each dependent's branch carried onto its target's new tip
-  (`Carrying`: the `Rebasing` fields, `checkout_on`, `composed`, set once the
-  replay ended, and `remapped`, the pins the carry's project replay moved).
-- `tip_settled`: the project `Rebasing` whose replayed `rwv.toml` the operator
-  settled at a check stop; that tip is not judged again.
-- `manifest_stop`: the stop the op is at, `rwv.toml` unmerged or its text merge
-  checked; a `checked` stop is held here alone
-  (`ManifestStop`: `kind`, `checked` or `conflicted`, and `working`, the file as
-  the stop left it), journaled as the stop is entered and cleared when a
-  continue takes it past. See the stops in [the phase
-  machine](./sync-phase-machine.md#the-rwvtoml-stops).
-- `linked` steps: each create or remove of a linked checkout the op makes
-  while its record stands (`LinkedWrite`: repo, store, checkout dir, `kind`
-  create or remove, and `done`, set once the write is seen through),
-  journaled before the write; the write's marker in the store's shared state
-  carries the step's `RecordKey::Op`. The op's `--continue` and `rwv abort`
-  first take up every marker keyed to the op (`finish_own_linked_writes`):
-  each is finished by the per-path rule and its step marked done. An abort
-  then makes again every checkout a done removal took, the seat's project
-  checkout first, then each member, on the workweave's branch where it
-  stands; a member the restored manifest lists only once the abort has run
-  is made after it (`remake_removed`). Abort removes a checkout the op made
-  in the target only where a done create of the op names it, never by the
-  journaled `MakeInTarget` alone. A removal under the op's key refuses a
-  checkout the op filed no savepoint of under `SavepointKey::Op` on the
-  branch it stands on (`require_saved`), so abort's restore always has the
-  checkout's pre-op state to put back. A marker with no key, or another op's, is
-  left for the write that meets it to refuse and for `rwv doctor` to report
-  as `interrupted-checkout-write`.
-- `reports`: one `LandingReport` per move, tagged by `kind` in kebab case.
-  The variants and their fields are the type's in `src/op_state.rs`.
+A `linked` step is each create or remove of a linked checkout the op makes
+while its record stands (`LinkedWrite`: repo, store, checkout dir, `kind`
+create or remove, and `done`, set once the write is seen through),
+journaled before the write; the write's marker in the store's shared state
+carries the step's `RecordKey::Op`. The op's `--continue` and `rwv abort`
+first take up every marker keyed to the op (`finish_own_linked_writes`):
+each is finished by the per-path rule and its step marked done. An abort
+then makes again every checkout a done removal took, the seat's project
+checkout first, then each member, on the workweave's branch where it
+stands; a member the restored manifest lists only once the abort has run
+is made after it (`remake_removed`). Abort removes a checkout the op made
+in the target only where a done create of the op names it, never by the
+journaled `MakeInTarget` alone. A removal under the op's key refuses a
+checkout the op filed no savepoint of under `SavepointKey::Op` on the
+branch it stands on (`require_saved`), so abort's restore always has the
+checkout's pre-op state to put back. A marker with no key, or another op's, is
+left for the write that meets it to refuse and for `rwv doctor` to report
+as `interrupted-checkout-write`.
 
 ## `.rwv-op-lease` — thin lease pointer
 
