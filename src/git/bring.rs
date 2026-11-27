@@ -2991,6 +2991,7 @@ mod tests {
         let unborn = f._tmp.path().join("unborn");
         std::fs::create_dir(&unborn).unwrap();
         git(&unborn, &["init", "-q", "--initial-branch=main"]);
+        super::super::LineEndings::Verbatim.pin(&unborn);
         git(
             &unborn,
             &["fetch", "-q", f.home.to_str().unwrap(), "main:target"],
