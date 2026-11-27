@@ -31,8 +31,14 @@ const NEXT_COMMIT: Stands = Pending(
      view and writes, until its callers move onto them",
 );
 
-/// The seam's traits, each with its file under `src/` and its methods.
-const SEAM: &[(&str, &str, &[(&str, Stands)])] = &[
+/// One seam trait: its name, its file under `src/`, and its methods.
+type Trait = (
+    &'static str,
+    &'static str,
+    &'static [(&'static str, Stands)],
+);
+
+const SEAM: &[Trait] = &[
     (
         "Vcs",
         "vcs.rs",
