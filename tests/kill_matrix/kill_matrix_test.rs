@@ -2765,6 +2765,51 @@ fn every_shape_has_a_cell() {
     }
 }
 
+/// A row's reason is a sentence about its own point or a pointer to another
+/// row's: one that opens "as <point>" names a point that has a row, and no
+/// reason is a bare word.
+#[test]
+fn a_reason_that_points_at_another_row_names_a_real_one() {
+    let points: std::collections::BTreeSet<&str> = POINTS.iter().map(|row| row.point).collect();
+    for row in POINTS {
+        let reason = row.elsewhere.trim();
+        assert!(
+            reason.split_whitespace().count() >= 2,
+            "{}: {reason:?}",
+            row.point
+        );
+        if let Some(rest) = reason.strip_prefix("as ") {
+            let target = rest
+                .split(|c: char| matches!(c, ';' | '.' | ',' | ':'))
+                .next()
+                .unwrap()
+                .trim();
+            assert!(
+                points.contains(target) && target != row.point,
+                "{} says `as {target}`, which is not another row's point",
+                row.point
+            );
+        }
+    }
+}
+
+/// An operation's abort cell and its doctor-elsewhere cell start from a point
+/// the shape is killed at, and that point has a row naming the shape.
+#[test]
+fn every_operation_shape_has_a_cell_where_its_abort_starts() {
+    for shape in operations().filter(|shape| shape.contender.is_none()) {
+        assert!(
+            cells_of(shape)
+                .iter()
+                .any(|(point, phase)| *point == shape.abort_after && *phase == Start)
+                || shape.stop.is_some(),
+            "{} is aborted from {}, a point it has no Start cell at",
+            shape.id,
+            shape.abort_after
+        );
+    }
+}
+
 /// Every shape holds its operation once, and is aborted, and continued,
 /// after `rwv doctor --fix` has run twice elsewhere in its weave; the shapes
 /// whose abort cell cannot fail are named, each one real.
