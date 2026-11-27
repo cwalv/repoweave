@@ -75,7 +75,7 @@ Runs `npm install` at the weave root to update `node_modules/` and `package-lock
 Gated on the `"x-repoweave"` marker: strips `workspaces` (or `workspaces.packages`, pruning `workspaces` if empty) and `"x-repoweave"`, and deletes `package.json` only if no other keys remain. `name`, `private`, and all user-authored keys survive, so a file `rwv` seeded keeps `name` and `private`. An unmarked user-held `package.json` and its lockfile are left untouched. `node_modules/` is never removed.
 
 - **Disabled** (`enabled = false`): `rwv integration set-enabled` strips, in the commit that sets the key (and `rwv materialize`, after a hand edit, strips and commits), the marked region, removes `package-lock.json`, and removes both weave-root links.
-- **Last npm member removed**: the authoring verb strips the marked `workspaces` key on the same rule and leaves `package-lock.json` in place. The weave-root links stay; `rwv doctor` reports them as `surfacing` warnings, and `rwv materialize --remove-undeclared-links` removes them.
+- **Last npm member removed**: the authoring verb strips the marked `workspaces` key on the same rule and leaves `package-lock.json` in place. The weave-root links `rwv` surfaced for those files are removed by the next verb that surfaces the project (`rwv materialize`, `rwv doctor --fix`), which names each one; a link you made yourself at such a name is only reported, and `rwv materialize --remove-undeclared-links` removes it.
 
 ## Diagnostics
 

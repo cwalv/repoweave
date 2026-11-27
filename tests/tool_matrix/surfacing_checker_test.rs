@@ -210,7 +210,10 @@ fn a_surfaced_name_that_vanished_from_the_root_is_a_violation() {
 #[test]
 fn a_ledger_entry_for_a_file_the_project_does_not_hold_is_a_violation() {
     let root = Root::new();
-    root.project_file(".rwv-owned-digests", "{\"lock.txt\":{},\"gone.lock\":{}}");
+    root.project_file(
+        ".rwv-owned-digests",
+        "{\"generated\":{\"lock.txt\":\"sha256:0\",\"gone.lock\":\"sha256:0\"}}",
+    );
 
     let report = root.report(&root.baseline(), Strictness::Strict, &[]);
 

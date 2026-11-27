@@ -12,10 +12,12 @@
 //! negative case tripping on the first condition would say nothing about the
 //! other three, so each has its own fixture entry and its own assertion.
 //!
-//! The removal is reported and never auto-repaired. On disk rwv cannot tell
-//! its own residue from a link an operator made at the same shape, so
-//! `doctor --fix` leaves it and the operator chooses — which makes
-//! "`--fix` does not remove it" a promise with a test, not an omission.
+//! On disk rwv cannot tell its own residue from a link an operator made at the
+//! same shape, so the project's ledger records the links rwv surfaces. A
+//! recorded link at a withdrawn name is rwv's own, and `doctor --fix` or the
+//! next verb that surfaces the project removes it. An unrecorded one is only
+//! reported, and `--remove-undeclared-links` is the operator's choice — which
+//! makes "`--fix` does not remove it" a promise with a test, not an omission.
 
 use std::path::{Path, PathBuf};
 
@@ -31,8 +33,9 @@ const DECLARED: &str = "SHARED.md";
 /// Declared at first, then dropped from `rwv.toml` — the subject.
 const DROPPED: &str = "DROPPED.md";
 
-/// Same, but its source never existed, so its link is dangling. The filing
-/// found the class in this state; both states must be reached.
+/// Same, but its source never existed, so its link is dangling, and the link
+/// is made by hand rather than by rwv, so the ledger does not record it. The
+/// filing found the class in this state; both states must be reached.
 const DROPPED_DANGLING: &str = "GONE.md";
 
 fn git_init_with_commit(dir: &Path) {
@@ -172,19 +175,15 @@ fn doctor_reports_each_undeclared_link_with_its_target_and_the_remedy() {
     );
 }
 
-/// P6, half one — the wire says this finding is not waiting on `--fix`.
+/// P6, half one — the wire says which finding waits on `--fix`: the link rwv
+/// recorded surfacing, and not the one it never made.
 ///
-/// **Asserted on the published field, not only on the outcome, and that is a
-/// measured correction rather than belt-and-braces.** The outcome assertion
-/// below was written first and a mutation flipping `safe_to_fix` to `true` left
-/// it GREEN: doctor's repair arm re-runs surfacing, whose removal set is built
-/// from declarations, so it would not remove an undeclared link even when told
-/// the finding was fixable. Two independent things were holding the promise up
-/// and the test could only see one of them, so the flip that breaks the
-/// contract — an agent reading `--json` is told to wait for `--fix` — was
-/// invisible. This half closes that: it reddens on the one-line flip.
+/// **Asserted on the published field, not only on the outcome.** A mutation
+/// flipping `safe_to_fix` alone once left the outcome assertions green, since
+/// the repair arm's removal set is built apart from the flag; an agent reading
+/// `--json` would then be told to wait for a `--fix` that never comes.
 #[test]
-fn the_finding_is_published_as_not_auto_fixable() {
+fn the_finding_says_which_link_fix_removes() {
     let (_tmp, ws) = weave_with_dropped_links();
 
     let output = common::rwv()
@@ -198,58 +197,64 @@ fn the_finding_is_published_as_not_auto_fixable() {
     let issues = parsed["issues"]
         .as_array()
         .expect("`issues` must be an array");
-    let found: Vec<&serde_json::Value> = issues
-        .iter()
-        .filter(|i| {
-            i["message"]
-                .as_str()
-                .is_some_and(|m| m.contains("no longer declares"))
-        })
-        .collect();
-    assert_eq!(
-        found.len(),
-        2,
-        "both orphans must arrive on --json; a count that drifted means this \
-         test is asserting about a set it did not expect:\n{parsed:#}"
-    );
-    for issue in found {
+    for (name, fixable) in [(DROPPED, true), (DROPPED_DANGLING, false)] {
+        let found: Vec<&serde_json::Value> = issues
+            .iter()
+            .filter(|i| {
+                i["message"].as_str().is_some_and(|m| {
+                    m.contains("no longer declares") && m.contains(&format!("`{name}`"))
+                })
+            })
+            .collect();
+        assert_eq!(found.len(), 1, "`{name}`:\n{parsed:#}");
         assert_eq!(
-            issue["safe_to_fix"], false,
-            "an agent reading the report must be told this one is NOT waiting \
-             on `--fix`, or it will wait forever:\n{issue:#}"
+            found[0]["safe_to_fix"], fixable,
+            "`{name}`:\n{:#}",
+            found[0]
         );
-        assert_eq!(issue["kind"], "surfacing");
+        assert_eq!(found[0]["kind"], "surfacing");
     }
 }
 
-/// P6, half two — and the link really does survive `doctor --fix`.
-///
-/// The behavioral half. Kept alongside the wire assertion above because they
-/// fail to different defects: this one catches a repair arm that grows a
-/// removal, that one catches a finding that starts claiming to be repairable.
-/// Neither implies the other — proven, not assumed: the mutation flipping
-/// `safe_to_fix` reddens only the first, and a mutation adding the removal to
-/// the repair arm would leave the first green.
+/// P6, half two — `doctor --fix` removes the link rwv recorded and leaves the
+/// one it did not make.
 #[test]
-fn doctor_fix_does_not_remove_them() {
+fn doctor_fix_removes_only_the_link_rwv_recorded() {
     let (_tmp, ws) = weave_with_dropped_links();
 
     let fix = rwv_output(&ws, &["doctor", "--fix"]);
 
-    for name in [DROPPED, DROPPED_DANGLING] {
-        assert!(
-            link_exists(&ws, name),
-            "`doctor --fix` removed `{name}`. It must not: rwv cannot tell its own \
-             residue from a link made by hand at the same shape, so the choice is \
-             the operator's.\noutput:\n{fix}"
-        );
-    }
-    // And it is still reported afterwards — a finding that vanished without the
-    // link going away would be the worse failure of the two.
+    assert!(
+        !link_exists(&ws, DROPPED),
+        "`doctor --fix` must remove the link rwv surfaced at a withdrawn name:\n{fix}"
+    );
+    assert!(
+        ws.join("projects/alpha").join(DROPPED).is_file(),
+        "the file it pointed at is untouched:\n{fix}"
+    );
+    assert!(
+        link_exists(&ws, DROPPED_DANGLING),
+        "`doctor --fix` removed `{DROPPED_DANGLING}`, a link rwv never recorded. It must \
+         not: the choice is the operator's.\noutput:\n{fix}"
+    );
     let after = rwv_output(&ws, &["doctor"]);
     assert!(
-        after.contains(DROPPED),
-        "the finding must still stand after --fix declined to act:\n{after}"
+        after.contains(DROPPED_DANGLING) && !after.contains(&format!("`{DROPPED}`")),
+        "only the unrecorded link is still reported:\n{after}"
+    );
+
+    // The removal took the name out of the record, so a link the operator
+    // makes there afterwards, at the same shape, is theirs.
+    repoweave::symlink::create(
+        Path::new(&format!("projects/alpha/{DROPPED}")),
+        &ws.join(DROPPED),
+        repoweave::symlink::LinkTarget::File,
+    )
+    .unwrap();
+    let again = rwv_output(&ws, &["materialize"]);
+    assert!(
+        link_exists(&ws, DROPPED),
+        "a link made by hand after rwv removed its own must not be taken for rwv's:\n{again}"
     );
 }
 
@@ -292,19 +297,21 @@ fn the_named_flag_removes_exactly_the_reported_links() {
     }
 }
 
-/// Bare `materialize` — without the flag — changes nothing.
+/// Bare `materialize` — without the flag — removes only the link rwv recorded.
 #[test]
-fn materialize_without_the_flag_leaves_them() {
+fn materialize_without_the_flag_removes_only_the_recorded_link() {
     let (_tmp, ws) = weave_with_dropped_links();
 
     let out = rwv_output(&ws, &["materialize"]);
 
-    for name in [DROPPED, DROPPED_DANGLING] {
-        assert!(
-            link_exists(&ws, name),
-            "bare `materialize` must not remove `{name}` — the consent is the flag:\n{out}"
-        );
-    }
+    assert!(
+        !link_exists(&ws, DROPPED) && out.contains(&format!("[removed] core: `{DROPPED}`")),
+        "materialize removes, and announces, the link rwv surfaced:\n{out}"
+    );
+    assert!(
+        link_exists(&ws, DROPPED_DANGLING),
+        "bare `materialize` must not remove an unrecorded link — the consent is the flag:\n{out}"
+    );
 }
 
 // ---------------------------------------------------------------------------

@@ -2391,7 +2391,66 @@ fn surface_with_notices(
     ) {
         return Err(journal.roll_back(failure));
     }
+    let linked = to_create
+        .iter()
+        .map(|wanted| wanted.file.clone())
+        .chain(already_linked);
+    settle_surfaced_record(root, &sites, project, manifest, presents_project, linked)?;
     Ok(notices)
+}
+
+/// Record the links this surfacing holds into `project`, and take away each
+/// link the record says rwv surfaced at a name the presented project no longer
+/// declares.
+///
+/// The record is what tells rwv's link from one an operator made at the same
+/// shape: a link it does not name is never removed here, only reported. A
+/// name whose link is gone, or resolves elsewhere, leaves the record, so an
+/// operator's later link at that name is never mistaken for rwv's.
+fn settle_surfaced_record(
+    root: &Path,
+    sites: &SurfacingSites,
+    project: &ProjectName,
+    manifest: &Manifest,
+    presents_project: bool,
+    linked: impl Iterator<Item = String>,
+) -> anyhow::Result<()> {
+    let dir = project_dir(root, project);
+    let mut recorded = crate::owned_state::surfaced_links(&dir);
+    recorded.extend(linked);
+    if presents_project {
+        let declared: BTreeSet<String> = compute_owned_set(root, project, manifest)
+            .into_keys()
+            .collect();
+        let withdrawn: Vec<UndeclaredLink> =
+            undeclared_project_links(root, project, manifest, &declared)
+                .into_iter()
+                .filter(|link| recorded.contains(link.name()))
+                .collect();
+        for link in &withdrawn {
+            eprintln!(
+                "[removed] core: `{}` -> {} (rwv surfaced it at a name `{project}` no longer \
+                 declares; the file it pointed at is untouched)",
+                link.name(),
+                link.quoted_target(),
+            );
+        }
+        unsurface_undeclared(&withdrawn)?;
+    }
+    recorded.retain(|name| surfaces_into(root, sites, project, name));
+    if recorded.is_empty() && !crate::owned_state::ledger_path(&dir).exists() {
+        return Ok(());
+    }
+    crate::owned_state::record_surfaced_links(&dir, recorded)
+}
+
+/// Whether the weave-root link at `name` surfaces `name` out of `project`.
+fn surfaces_into(root: &Path, sites: &SurfacingSites, project: &ProjectName, name: &str) -> bool {
+    let rel = crate::path_spelling::native_relative(name);
+    let Ok(target) = std::fs::read_link(root.join(&rel)) else {
+        return false;
+    };
+    surfacing_owner_dir(sites, &rel, &target).as_deref() == Some(project.as_str())
 }
 
 /// The names `project` declares as written through their link, from its own
@@ -3143,7 +3202,28 @@ pub fn verify_surfacing_through(
 
     if presents_project {
         let declared: BTreeSet<String> = owned.keys().cloned().collect();
+        let recorded = crate::owned_state::surfaced_links(&project_dir(root, project));
         for link in undeclared_project_links_in(&session, root, project, manifest, &declared) {
+            if recorded.contains(link.name()) {
+                issues.push(Issue {
+                    source: IssueSource::Core,
+                    severity: Severity::Warning,
+                    message: format!(
+                        "surfacing: `{}` is a weave-root link rwv surfaced into project `{}` \
+                         at a name `{}` no longer declares (it resolves to {}). `rwv doctor \
+                         --fix`, or the next verb that surfaces this project, removes it; the \
+                         file it points at is untouched.",
+                        link.name(),
+                        link.owner(),
+                        project,
+                        link.quoted_target()
+                    )
+                    .into(),
+                    kind: IssueKind::Surfacing,
+                    safe_to_fix: true,
+                });
+                continue;
+            }
             issues.push(Issue {
                 source: IssueSource::Core,
                 severity: Severity::Warning,

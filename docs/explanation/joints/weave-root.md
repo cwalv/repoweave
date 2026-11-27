@@ -157,9 +157,12 @@ Three consequences:
 - **A root symlink is rwv's artifact, unconditionally.** Creating or removing
   one needs no authorship adjudication, because removing a link destroys
   nothing — the file it resolves to keeps its owner and its bytes. A link at
-  a name the presented project no longer declares is rwv residue, and rwv may
-  offer to remove it (`rwv materialize --remove-undeclared-links`, consented
-  per [destructive-operations](../destructive-operations.md)). The file
+  a name the presented project no longer declares is rwv residue. The
+  project's ledger records each link rwv surfaced, so the next verb that
+  surfaces the project removes a recorded one at a withdrawn name; one the
+  ledger does not record could be the operator's, and rwv only offers to
+  remove it (`rwv materialize --remove-undeclared-links`, consented per
+  [destructive-operations](../destructive-operations.md)). The file
   behind such a link is never touched and never named as removable.
 - **The file behind a link is governed by content ownership.** Who may write
   it, strip it, or delete it is [file-ownership](./file-ownership.md)'s Axis

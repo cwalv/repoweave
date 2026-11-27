@@ -78,7 +78,7 @@ rwv does not run or configure this hook. The install hook's contract is scoped t
 Gated on the `# managed by rwv` marker on `[tool.uv.workspace].members`: strips `members` and `{ workspace = true }` entries in `[tool.uv.sources]`, prunes empty `[tool.uv.workspace]`, `[tool.uv.sources]`, `[tool.uv]`, and `[tool]` tables, and deletes `pyproject.toml` only when the document is otherwise empty. Preserves `[project]`, `[tool.ruff]`, `[tool.uv].package`, and user-authored source entries (`git`, `url`, `index`, `path`), so a file `rwv` seeded keeps `[tool.uv] package = false`. Unmarked `pyproject.toml` files are left untouched, and `.venv/` is never removed.
 
 - **Disabled** (`enabled = false`): `rwv integration set-enabled` strips, in the commit that sets the key (and `rwv materialize`, after a hand edit, strips and commits), the marked region, removes `uv.lock`, and removes both weave-root links.
-- **Last Python member removed**: the authoring verb strips the marked region on the same rule and leaves `uv.lock` in place. The weave-root links stay; `rwv doctor` reports them as `surfacing` warnings, and `rwv materialize --remove-undeclared-links` removes them.
+- **Last Python member removed**: the authoring verb strips the marked region on the same rule and leaves `uv.lock` in place. The weave-root links `rwv` surfaced for those files are removed by the next verb that surfaces the project (`rwv materialize`, `rwv doctor --fix`), which names each one; a link you made yourself at such a name is only reported, and `rwv materialize --remove-undeclared-links` removes it.
 
 ## Diagnostics
 

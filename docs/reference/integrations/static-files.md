@@ -240,7 +240,7 @@ None.
 `static-files` authors no content, so there is nothing to strip. A link counts as surfacing only when it reads the declared path in a project directory: `projects/<project>/<path>` relative to the weave root, or, for a primary-sourced entry in a workweave, the same path under the primary. Any other link at a declared name is left alone. The original files in the project directory, including the primary's copy behind a primary-sourced link, are untouched.
 
 - **Disabled** (`enabled = false`): `rwv materialize` removes the weave-root links the integration surfaced.
-- **Name dropped from `files`**: the link it left is reported like any other undeclared surfacing link and removed by `rwv materialize --remove-undeclared-links`.
+- **Name dropped from `files`**: the link `rwv` surfaced for it is removed by the next verb that surfaces the project, like any other link `rwv` recorded at a withdrawn name.
 
 ## Diagnostics
 

@@ -338,10 +338,16 @@ fn materialize_clears_the_finding_where_no_generator_can_rebuild_the_record() {
 
     let (ok, out) = rwv_here(&["materialize"], &ws);
     assert!(ok, "{out}");
+    let generated = |text: &str| -> serde_json::Value {
+        serde_json::from_str::<serde_json::Value>(text).expect("the ledger is JSON")["generated"]
+            .clone()
+    };
     assert!(
-        !ledger.exists(),
+        std::fs::read_to_string(&ledger)
+            .map(|text| generated(&text).as_object().is_none_or(|g| g.is_empty()))
+            .unwrap_or(true),
         "the fixture is only the population it claims to be if a full \
-         materialize leaves no record at all — a record written here would mean \
+         materialize records no generation at all — one recorded here would mean \
          something DID generate, and every assertion below would be measuring \
          the cargo path under another name"
     );
@@ -364,7 +370,7 @@ fn materialize_clears_the_finding_where_no_generator_can_rebuild_the_record() {
         serde_json::from_str(&std::fs::read_to_string(&ledger).unwrap())
             .expect("what materialize leaves must be a record, not more unparseable bytes");
     assert_eq!(
-        rebuilt,
+        rebuilt["generated"],
         serde_json::json!({}),
         "and it must be the empty one: this project attests nothing, and a \
          record claiming otherwise would be a derivation nobody performed"

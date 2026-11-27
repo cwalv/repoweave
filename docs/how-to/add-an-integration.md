@@ -35,7 +35,7 @@ rwv integration set-enabled static-files true
 rwv integration set static-files files '["turbo.json", ".eslintrc.json", ".prettierrc", ".mise.toml"]'
 ```
 
-Each listed file must exist in `projects/<project>/`; `rwv doctor` names any that do not. If you later remove a filename from `files`, unlink the leftover weave-root symlink with `rwv materialize --remove-undeclared-links`. See [Static files integration reference](../reference/integrations/static-files.md) for worked examples.
+Each listed file must exist in `projects/<project>/`; `rwv doctor` names any that do not. If you later remove a filename from `files`, the next `rwv materialize` removes the weave-root symlink `rwv` made for it. See [Static files integration reference](../reference/integrations/static-files.md) for worked examples.
 
 ## Disable a default-enabled integration
 

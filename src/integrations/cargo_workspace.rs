@@ -941,7 +941,7 @@ impl Integration for CargoWorkspace {
             "fetch"
         } else if let Some(seed) = Self::seed_from_member_locks(&managed_text, ctx.workspace_root())
         {
-            std::fs::write(&lock_path, seed)
+            write_parseable::<TomlDoc>(&lock_path, &seed)
                 .with_context(|| format!("seeding {}", lock_path.display()))?;
             "fetch"
         } else {

@@ -74,7 +74,7 @@ While `npm-workspaces` is also enabled, the install hooks are not run and the ve
 Gated on the `# managed by repoweave` marker above `packages:`: strips the `packages:` block, `lockfileDir:` and the marker comment while preserving `catalog:`, `overrides:`, and all other user-authored keys and comments. Deletes `pnpm-workspace.yaml` only when nothing user-authored remains. Unmarked `pnpm-workspace.yaml` files are left untouched, and `node_modules/` is never removed.
 
 - **Disabled** (`enabled = false`): `rwv integration set-enabled` strips, in the commit that sets the key (and `rwv materialize`, after a hand edit, strips and commits), the marked block, removes `pnpm-lock.yaml`, and removes both weave-root links.
-- **Last matching member removed**: the authoring verb strips the marked block on the same rule and leaves `pnpm-lock.yaml` in place. The weave-root links stay; `rwv doctor` reports them as `surfacing` warnings, and `rwv materialize --remove-undeclared-links` removes them.
+- **Last matching member removed**: the authoring verb strips the marked block on the same rule and leaves `pnpm-lock.yaml` in place. The weave-root links `rwv` surfaced for those files are removed by the next verb that surfaces the project (`rwv materialize`, `rwv doctor --fix`), which names each one; a link you made yourself at such a name is only reported, and `rwv materialize --remove-undeclared-links` removes it.
 
 ## Diagnostics
 

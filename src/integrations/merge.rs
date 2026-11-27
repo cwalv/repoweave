@@ -358,7 +358,18 @@ pub fn merge_activate<D: ManagedDoc>(
 /// hooks, the next regeneration. Refusing here keeps the last good file in
 /// place for all of them.
 pub fn write_parseable<D: ManagedDoc>(path: &Path, text: &str) -> Result<()> {
-    if let Err(e) = D::parse(text) {
+    write_checked(path, text, |text| D::parse(text).map(drop))
+}
+
+/// [`write_parseable`] for a file whose format no [`ManagedDoc`] models:
+/// `parses` is that format's own reader. Every managed file an integration
+/// writes goes through here.
+pub fn write_checked(
+    path: &Path,
+    text: &str,
+    parses: impl FnOnce(&str) -> Result<()>,
+) -> Result<()> {
+    if let Err(e) = parses(text) {
         return Err(crate::untokened!(
             IntegrationChannel,
             "refusing to write {}: the content generated for it does not parse ({e:#}); \
@@ -375,7 +386,7 @@ pub fn write_parseable<D: ManagedDoc>(path: &Path, text: &str) -> Result<()> {
 /// A checkout under `core.autocrlf=true` holds CRLF where rwv generates LF.
 /// Rewriting such a file with identical content changes its size, and git
 /// reports a size change as a modification even when `git diff` is empty.
-pub fn write_unless_held(path: &Path, text: &str) -> Result<()> {
+fn write_unless_held(path: &Path, text: &str) -> Result<()> {
     if std::fs::read(path).is_ok_and(|on_disk| holds_text(&on_disk, text)) {
         return Ok(());
     }
@@ -2875,6 +2886,17 @@ overrides:
                 !text.contains(YAML_MARKER_LINE),
                 "marker must not appear: {text}"
             );
+        }
+
+        #[test]
+        fn content_its_reader_rejects_is_refused_and_the_file_kept() {
+            let dir = crate::tempdir().unwrap();
+            let path = write_file(&dir, "groups.csv", "kept\n");
+            let refused = write_checked(&path, "new\n", |_| anyhow::bail!("does not read"));
+            assert!(refused.is_err());
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "kept\n");
+            write_checked(&path, "new\n", |_| Ok(())).unwrap();
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "new\n");
         }
 
         fn packages_and_lockfile_dir() -> Vec<(KeyPath, Ownership, OwnedValue)> {

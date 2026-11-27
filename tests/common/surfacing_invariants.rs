@@ -359,7 +359,11 @@ fn ledger_violations(project_dir: &Path, report: &mut Report) {
             .push(".rwv-owned-digests is not JSON".to_string());
         return;
     };
-    for name in json.as_object().into_iter().flat_map(|map| map.keys()) {
+    for name in json["generated"]
+        .as_object()
+        .into_iter()
+        .flat_map(|map| map.keys())
+    {
         if project_dir.join(name).symlink_metadata().is_err() {
             report.violations.push(format!(
                 ".rwv-owned-digests names `{name}`, which the project dir does not hold"

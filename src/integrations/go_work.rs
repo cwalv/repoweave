@@ -61,8 +61,8 @@ use crate::integration::{
 };
 use crate::integrations::merge::{
     drift_issues, holds_owned_region, keypath, merge_activate, missing_issue,
-    orphaned_region_issues, strip_deactivate, GoWorkDoc, KeyPath, ManagedDoc, OwnedValue,
-    Ownership, Remedy,
+    orphaned_region_issues, strip_deactivate, write_parseable, GoWorkDoc, KeyPath, ManagedDoc,
+    OwnedValue, Ownership, Remedy,
 };
 use crate::manifest::GoWorkConfig;
 use crate::path_spelling::CanonicalPath;
@@ -642,7 +642,7 @@ fn restore_go_directive(path: &Path, want: Option<&str>) -> anyhow::Result<()> {
         }
     };
 
-    std::fs::write(path, out)
+    write_parseable::<GoWorkDoc>(path, &out)
         .with_context(|| format!("writing {} to restore its go directive", path.display()))?;
     Ok(())
 }
@@ -699,7 +699,7 @@ fn restore_toolchain_directive(path: &Path, want: Option<&str>) -> anyhow::Resul
     if text.ends_with('\n') {
         out.push('\n');
     }
-    std::fs::write(path, out)
+    write_parseable::<GoWorkDoc>(path, &out)
         .with_context(|| format!("writing {} to restore its toolchain", path.display()))?;
     Ok(())
 }
@@ -710,7 +710,7 @@ fn ensure_marker_present(path: &Path) -> anyhow::Result<()> {
     let text = std::fs::read_to_string(path)?;
     let mut doc = GoWorkDoc::parse(&text)?;
     doc.ensure_marker();
-    std::fs::write(path, doc.serialize()?)?;
+    write_parseable::<GoWorkDoc>(path, &doc.serialize()?)?;
     Ok(())
 }
 

@@ -273,7 +273,16 @@ fn the_ledger_carries_no_version_field() {
     )
     .expect("the ledger is JSON");
 
-    let entries = ledger.as_object().expect("a flat map of file to entry");
+    let sections = ledger.as_object().expect("an object of sections");
+    assert!(
+        sections
+            .keys()
+            .all(|key| key == "generated" || key == "surfaced-links"),
+        "the ledger holds only its two sections; a version key would be a third: {ledger:#}"
+    );
+    let entries = ledger["generated"]
+        .as_object()
+        .expect("a map of file to entry");
     assert_eq!(
         entries.keys().collect::<Vec<_>>(),
         vec!["Cargo.lock"],
@@ -958,7 +967,7 @@ fn a_member_manifest_is_not_a_recorded_input() {
         serde_json::from_str(&std::fs::read_to_string(project_dir.join(LEDGER)).unwrap())
             .expect("the ledger is JSON");
     assert_eq!(
-        ledger["Cargo.lock"]["inputs"]
+        ledger["generated"]["Cargo.lock"]["inputs"]
             .as_object()
             .expect("an attested entry carries an inputs map")
             .keys()

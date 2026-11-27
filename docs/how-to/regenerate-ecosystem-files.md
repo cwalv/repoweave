@@ -59,7 +59,7 @@ What `--regenerate-drifted` discards is not saved by `rwv`; copy anything you wa
 
 ## Remove weave-root symlinks for undeclared filenames
 
-Dropping a filename from `integrations.static-files.files` in `rwv.toml`, removing an ecosystem's last member repo, or uninstalling a `rustc-wrapper` binary leaves the earlier weave-root symlink in place (`rwv doctor` reports it as a `surfacing` warning). Unlink those undeclared symlinks without touching the target files they point to:
+Dropping a filename from `integrations.static-files.files` in `rwv.toml`, removing an ecosystem's last member repo, or uninstalling a `rustc-wrapper` binary withdraws a weave-root name. The symlink `rwv` surfaced there is removed by the next `rwv materialize` or `rwv doctor --fix`, which names it. A symlink at such a name that `rwv` did not make (one you made, or one an earlier `rwv` left before it recorded what it surfaced) is only reported, as a `surfacing` warning. Unlink those without touching the target files they point to:
 
 ```bash
 rwv materialize --remove-undeclared-links

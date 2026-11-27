@@ -182,8 +182,15 @@ fn doctor_fix_strips_a_region_no_membership_justifies() {
     author_and_assert_seeded(root);
 
     // Empty the manifest without an intent verb, so the stale region is the
-    // only thing that can drive the repair.
+    // only thing that can drive the repair. The links rwv surfaced for the
+    // withdrawn files would be fixable findings of their own, so they go too.
     write_manifest(root, &[]);
+    for name in ["Cargo.toml", "Cargo.lock", "go.work", "go.work.sum"] {
+        let link = root.join(name);
+        if link.symlink_metadata().is_ok() {
+            std::fs::remove_file(&link).unwrap();
+        }
+    }
 
     assert_eq!(
         fixable_findings(root),

@@ -17,11 +17,12 @@
 //! registry access).
 //!
 //! State file: `.rwv-owned-digests` in the directory the caller names (the
-//! `.rwv-active` / `.rwv-op` naming family). Format: a flat JSON map
-//! `filename -> "sha256:<hex>"` — room for future entries as more
-//! integrations adopt the axis. The file is advisory bookkeeping: it is
-//! wholly rewritten by the next stamp, so corruption is self-healing and
-//! never worth failing a verify pass over.
+//! `.rwv-active` / `.rwv-op` naming family). Format: a JSON object whose
+//! `generated` map takes each filename to its [`LedgerEntry`], and whose
+//! `surfaced-links` list names the weave-root links rwv surfaced into this
+//! project directory and has not taken away. The file is advisory
+//! bookkeeping: it is wholly rewritten by the next stamp, so corruption is
+//! self-healing and never worth failing a verify pass over.
 //!
 //! The directory every helper here wants is `output_dir`, and no signature
 //! can say so: generated files live in the project dir and are SURFACED at
@@ -145,10 +146,29 @@ impl LedgerEntry {
 /// it, and it is what keeps this total read from being a claim that nothing is
 /// wrong.
 fn read_owned_digests(state_dir: &Path) -> BTreeMap<String, LedgerEntry> {
+    read_ledger(state_dir).generated
+}
+
+/// The whole ledger of `state_dir`: empty when absent or unreadable, as
+/// [`read_owned_digests`] says.
+fn read_ledger(state_dir: &Path) -> Ledger {
     let Ok(text) = ledger_path(state_dir).read_to_string() else {
-        return BTreeMap::new();
+        return Ledger::default();
     };
     serde_json::from_str(&text).unwrap_or_default()
+}
+
+/// What one directory's ledger holds.
+#[derive(Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Ledger {
+    /// Each fully-owned generated file rwv accepted, by name.
+    #[serde(default)]
+    generated: BTreeMap<String, LedgerEntry>,
+    /// The weave-root links rwv surfaced into this directory and has not
+    /// removed, by weave-relative name.
+    #[serde(default, rename = "surfaced-links")]
+    surfaced_links: BTreeSet<String>,
 }
 
 /// Where `dir`'s ledger lives.
@@ -175,7 +195,7 @@ pub fn unreadable_ledger(dir: &Path) -> Option<String> {
     match ledger_path(dir).read_to_string() {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => Some(format!("read failed: {e:#}")),
-        Ok(text) => serde_json::from_str::<BTreeMap<String, LedgerEntry>>(&text)
+        Ok(text) => serde_json::from_str::<Ledger>(&text)
             .err()
             .map(|e| format!("parse failed: {e:#}")),
     }
@@ -293,11 +313,38 @@ fn edit_owned_digests(
     edit: impl FnOnce(&mut BTreeMap<String, LedgerEntry>) -> anyhow::Result<LedgerEdit>,
 ) -> anyhow::Result<()> {
     LedgerClaim::hold(dir, |claim| {
-        let mut entries = read_owned_digests_for_edit(claim);
-        match edit(&mut entries)? {
-            LedgerEdit::Changed => write_owned_digests(claim, &entries),
+        let mut ledger = read_ledger(claim.dir.as_path());
+        match edit(&mut ledger.generated)? {
+            LedgerEdit::Changed => write_owned_digests(claim, &ledger),
             LedgerEdit::Unchanged => Ok(()),
         }
+    })
+}
+
+/// The weave-root links `dir`'s ledger records rwv surfaced into `dir`.
+pub fn surfaced_links(dir: &Path) -> BTreeSet<String> {
+    read_ledger(dir).surfaced_links
+}
+
+/// Record `links` as the weave-root links rwv holds surfaced into `dir`,
+/// replacing what the ledger recorded. Writes nothing when that is already
+/// the record, so a directory rwv never surfaced into gains no ledger, nor
+/// over a ledger that does not read: [`reset_unreadable_ledger`] is the one
+/// writer that replaces those bytes, and it says so.
+pub fn record_surfaced_links(dir: &Path, links: BTreeSet<String>) -> anyhow::Result<()> {
+    if unreadable_ledger(dir).is_some() || read_ledger(dir).surfaced_links == links {
+        return Ok(());
+    }
+    LedgerClaim::hold(dir, |claim| {
+        if unreadable_ledger_for_edit(claim).is_some() {
+            return Ok(());
+        }
+        let mut ledger = read_ledger(claim.dir.as_path());
+        if ledger.surfaced_links == links {
+            return Ok(());
+        }
+        ledger.surfaced_links = links;
+        write_owned_digests(claim, &ledger)
     })
 }
 
@@ -305,13 +352,10 @@ fn edit_owned_digests(
 /// machine-local file out of VCS. Every writer goes through here so the
 /// on-disk shape has one author, and the claim parameter is why no writer can
 /// reach it without holding the exclusion.
-fn write_owned_digests(
-    claim: &LedgerClaim,
-    entries: &BTreeMap<String, LedgerEntry>,
-) -> anyhow::Result<()> {
+fn write_owned_digests(claim: &LedgerClaim, ledger: &Ledger) -> anyhow::Result<()> {
     let dir = claim.dir.as_path();
     let path = ledger_path(dir);
-    let json = serde_json::to_string_pretty(entries)
+    let json = serde_json::to_string_pretty(ledger)
         .with_context(|| format!("serializing owned-digest state for {path}"))?;
     path.publish(json.as_bytes())
         .with_context(|| format!("writing owned-digest state {path}"))?;
@@ -767,7 +811,7 @@ pub fn reset_unreadable_ledger(dir: &Path) -> anyhow::Result<Option<String>> {
     LedgerClaim::hold(dir, |claim| {
         let fault_under_claim = unreadable_ledger_for_edit(claim);
         if fault_under_claim.is_some() {
-            write_owned_digests(claim, &BTreeMap::new())?;
+            write_owned_digests(claim, &Ledger::default())?;
         }
         Ok(fault_under_claim)
     })
@@ -1198,8 +1242,10 @@ mod tests {
         let tmp = crate::tempdir().unwrap();
         stamp_owned_digest(tmp.path(), "Cargo.lock", b"content").unwrap();
         let text = std::fs::read_to_string(tmp.path().join(OWNED_DIGESTS_FILE)).unwrap();
-        let map: BTreeMap<String, String> = serde_json::from_str(&text).unwrap();
-        let digest = map.get("Cargo.lock").expect("entry must exist");
+        let ledger: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let digest = ledger["generated"]["Cargo.lock"]
+            .as_str()
+            .expect("entry must exist");
         assert!(
             digest.starts_with("sha256:"),
             "digest must be self-describing: {digest}"

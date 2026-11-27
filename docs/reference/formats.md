@@ -293,11 +293,11 @@ Lives in the project repo's private directory for the checkout (`git rev-parse -
 
 `rwv update` writes it when it aligned every member of the project and what it holds changed, and writes nothing otherwise; `rwv switch` writes it when it moves the workspace, `rwv branch rename` carries what it holds for the old name to the new one, and `rwv init`, `rwv clone` and `rwv workweave create` record it for the workspace they make. `rwv branch set-mode` and `rwv branch create` store the record they write, and `rwv sync` stores the record it reads where none is stored. `rwv status` reads it to say whether the project repo has moved to another branch since, and whether the checked-out branch's record changed elsewhere (`target` `record changed`). A file that cannot be read or does not parse reads as absent, and `rwv status`, `rwv update` and `rwv switch` say so: a workspace with no state is `project unaligned`, `rwv branch rename` leaves such a file as it is, and the next `rwv update` or `rwv switch` writes it again. Each workspace keeps its own and only a verb acting on that workspace writes it, so it is published whole, with no claim. Its field-level schema is an implementation detail; read it through `rwv status`.
 
-## `.rwv-owned-digests` — attested generated-file ledger
+## `.rwv-owned-digests` — attested generated-file and surfaced-link ledger
 
 Lives at `<workspace>/projects/<project>/.rwv-owned-digests` (with a transient `.rwv-owned-digests.lock` sibling while a write is in flight). Machine-local JSON state (excluded via `.git/info/exclude`) that records SHA-256 digests of ecosystem files produced by integration install hooks (such as `Cargo.lock`, `package-lock.json`, `pnpm-lock.yaml`, `uv.lock`) alongside the digests of the manifest inputs that produced them.
 
-Used by `rwv doctor` (`managed-file-drift`, `derived-state-stale`) and by `rwv materialize` (`--regenerate-drifted` / `--adopt-drifted`) to distinguish files last written by `rwv` from files modified out-of-band.
+Used by `rwv doctor` (`managed-file-drift`, `derived-state-stale`) and by `rwv materialize` (`--regenerate-drifted` / `--adopt-drifted`) to distinguish files last written by `rwv` from files modified out-of-band. It also records the weave-root links `rwv` surfaced into the project directory, so a link `rwv` made at a name the project no longer declares can be told from one you made: the next verb that surfaces the project removes the first, and only reports the second.
 
 ## `.rwv-op` — owner op record
 

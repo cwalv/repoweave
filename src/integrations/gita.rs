@@ -83,6 +83,18 @@ impl DrivesTool for Gita {
     const TOOL: Tool = Tool::new("gita");
 }
 
+/// Whether `text` reads as CSV records, as gita reads them.
+fn parses_as_csv(text: &str) -> anyhow::Result<()> {
+    let mut reader = csv::ReaderBuilder::new()
+        .has_headers(false)
+        .flexible(true)
+        .from_reader(text.as_bytes());
+    for record in reader.records() {
+        record?;
+    }
+    Ok(())
+}
+
 impl Integration for Gita {
     fn name(&self) -> &str {
         "gita"
@@ -104,10 +116,11 @@ impl Integration for Gita {
         let gita_dir = ctx.output_dir().join("gita");
         std::fs::create_dir_all(&gita_dir)?;
         for (name, body) in authored {
-            crate::integrations::merge::write_unless_held(
+            crate::integrations::merge::write_checked(
                 &ctx.output_dir()
                     .join(crate::path_spelling::native_relative(name)),
                 &body,
+                parses_as_csv,
             )?;
         }
         Ok(Vec::new())
@@ -231,7 +244,7 @@ impl Integration for Gita {
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent)?;
             }
-            crate::integrations::merge::write_unless_held(&path, &body)?;
+            crate::integrations::merge::write_checked(&path, &body, parses_as_csv)?;
         }
         Ok(())
     }

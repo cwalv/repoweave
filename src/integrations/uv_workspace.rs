@@ -80,7 +80,7 @@ use crate::integration::{
 };
 use crate::integrations::merge::{
     drift_issues, holds_owned_region, keypath, merge_activate, missing_issue,
-    orphaned_region_issues, strip_deactivate, toml_array_strings, write_unless_held, KeyPath,
+    orphaned_region_issues, strip_deactivate, toml_array_strings, write_parseable, KeyPath,
     ManagedDoc, MergeResult, OwnedValue, Ownership, Remedy, StripOutcome, TomlDoc,
 };
 use anyhow::Context;
@@ -267,7 +267,7 @@ impl UvWorkspace {
         }
 
         let out = doc.to_string();
-        write_unless_held(path, &out)?;
+        write_parseable::<TomlDoc>(path, &out)?;
         Ok(())
     }
 
@@ -347,7 +347,7 @@ impl UvWorkspace {
                 .with_context(|| format!("removing empty {}", path.display()))?;
         } else {
             let out = doc.to_string();
-            write_unless_held(path, &out)?;
+            write_parseable::<TomlDoc>(path, &out)?;
         }
         Ok(())
     }

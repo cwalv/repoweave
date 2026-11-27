@@ -239,9 +239,9 @@ performs — the named binary is looked up on `PATH`:
   through the wrapper.
 - **Absent** — the key is omitted, and a previously written marked key is
   stripped (the project's file and `.cargo/` directory are pruned when
-  nothing else remains). The weave-root `.cargo/config.toml` link stays
-  behind; `rwv doctor` reports it as a `surfacing` warning, and
-  `rwv materialize --remove-undeclared-links` removes it.
+  nothing else remains). The weave-root `.cargo/config.toml` link `rwv`
+  surfaced for it is removed by the next verb that surfaces the project
+  (`rwv materialize`, `rwv doctor --fix`).
 
 ```toml
 [build]
@@ -387,7 +387,7 @@ Strips only the `# managed by rwv`-marked keys (`[workspace].members` and its `#
 `[workspace].resolver` is `DefaultOnly` and is not stripped, so a `Cargo.toml` `rwv` seeded keeps `[workspace]` with `resolver = "2"` and is not deleted. If the integration is enabled again later, `rwv doctor` reports that file as `managed-file-drift`: an unmarked `resolver` holds no pen, since only a key `rwv` authors does. `rwv doctor --fix`, or the next authoring verb, writes `members` back under the marker and keeps `resolver`.
 
 - **Disabled** (`enabled = false`): `rwv integration set-enabled` strips, in the commit that sets the key (and `rwv materialize`, after a hand edit, strips and commits), the marked keys, removes `Cargo.lock`, and removes the weave-root links, including the weave-root `.cargo/` directory when that removal empties it. Its `[stripped]` line names each file it acted on.
-- **Last Rust member removed**: the authoring verb strips the marked keys on the same rule and leaves `Cargo.lock` in place. The weave-root links stay; `rwv doctor` reports them as `surfacing` warnings, and `rwv materialize --remove-undeclared-links` removes them.
+- **Last Rust member removed**: the authoring verb strips the marked keys on the same rule and leaves `Cargo.lock` in place. The weave-root links `rwv` surfaced for those files are removed by the next verb that surfaces the project (`rwv materialize`, `rwv doctor --fix`), which names each one; a link you made yourself at such a name is only reported, and `rwv materialize --remove-undeclared-links` removes it.
 
 ## Diagnostics
 

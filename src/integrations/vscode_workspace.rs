@@ -8,8 +8,8 @@
 
 use crate::integration::{Integration, IntegrationContext, Issue, OwnedPath, SurfacedFile};
 use crate::integrations::merge::{
-    drift_issues, holds_owned_region, keypath, missing_issue, write_unless_held, JsonDoc,
-    JsonMarker, ManagedDoc, Remedy, RwvGeneratedMarker,
+    drift_issues, holds_owned_region, keypath, missing_issue, write_parseable, JsonDoc, JsonMarker,
+    ManagedDoc, Remedy, RwvGeneratedMarker,
 };
 use anyhow::Context;
 use std::collections::{BTreeMap, HashSet};
@@ -246,7 +246,7 @@ fn strip_workspace_file(path: &Path) -> anyhow::Result<()> {
         std::fs::remove_file(path).with_context(|| format!("removing {}", path.display()))?;
     } else {
         let stripped = doc.serialize()?;
-        write_unless_held(path, &stripped)?;
+        write_parseable::<JsonDoc<RwvGeneratedMarker>>(path, &stripped)?;
     }
     Ok(())
 }
@@ -346,7 +346,7 @@ impl Integration for VscodeWorkspace {
         }
 
         let content = doc.serialize()?;
-        write_unless_held(&filepath, &content)?;
+        write_parseable::<JsonDoc<RwvGeneratedMarker>>(&filepath, &content)?;
         Ok(Vec::new())
     }
 

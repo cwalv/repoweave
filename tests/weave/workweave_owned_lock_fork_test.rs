@@ -96,8 +96,10 @@ impl Fixture {
 /// Read the `Cargo.lock` entry out of a `.rwv-owned-digests` state file.
 fn recorded_lock_digest(state_file: &Path) -> Option<String> {
     let text = std::fs::read_to_string(state_file).ok()?;
-    let map: std::collections::BTreeMap<String, String> = serde_json::from_str(&text).ok()?;
-    map.get("Cargo.lock").cloned()
+    let ledger: serde_json::Value = serde_json::from_str(&text).ok()?;
+    ledger["generated"]["Cargo.lock"]
+        .as_str()
+        .map(str::to_owned)
 }
 
 /// Pull the path out of a `<name> managed file missing: <path>; ...` line
