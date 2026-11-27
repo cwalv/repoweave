@@ -300,9 +300,9 @@ fn from_the_workweave_the_targets_tip_at_its_journaled_tip_is_left() {
     target_at_the_seats_journaled_tip_is_left(Invoked::Workweave);
 }
 
-/// What `path` holds in each backup abort printed a show line for: each
-/// line run as printed names `path`, and run again for it prints its version.
-fn shown_backups(out: &Output, path: &str) -> String {
+/// What each show line abort printed for a backup it kept prints, run as
+/// printed.
+fn shown_backups(out: &Output) -> String {
     let stdout = String::from_utf8_lossy(&out.stdout);
     let mut shown = String::new();
     for line in stdout.lines() {
@@ -312,23 +312,10 @@ fn shown_backups(out: &Output, path: &str) -> String {
         let Some((_, show)) = show.split_once("this shows it: ") else {
             panic!("{}", transcript(out));
         };
-        for command in show.split(", ") {
-            let words: Vec<&str> = command.split_whitespace().collect();
-            assert_eq!(words[0], "rwv", "{command}");
-            let listed = common::rwv().args(&words[1..]).output().unwrap();
-            assert!(listed.status.success(), "{command}: {listed:?}");
-            if !String::from_utf8_lossy(&listed.stdout).contains(path) {
-                continue;
-            }
-            let held = common::rwv()
-                .args(&words[1..])
-                .args(["--", path])
-                .output()
-                .unwrap();
-            assert!(held.status.success(), "{command} -- {path}: {held:?}");
-            shown.push_str(&String::from_utf8_lossy(&held.stdout));
-            shown.push('\n');
-        }
+        let words: Vec<&str> = show.split_whitespace().collect();
+        assert_eq!(words[0], "git", "{show}");
+        shown.push_str(&common::git_in(Path::new("."), &words[1..]));
+        shown.push('\n');
     }
     shown
 }
@@ -416,7 +403,7 @@ fn a_staged_resolution_is_kept_as_a_backup(from: Invoked) {
     );
     assert_restored(&parked, &pre, &out);
     assert!(
-        shown_backups(&out, "c.txt").contains("RESOLVED"),
+        shown_backups(&out).contains("RESOLVED"),
         "{from:?}: the printed show line returns the resolution\n{}",
         transcript(&out)
     );
@@ -461,7 +448,7 @@ fn an_uncommitted_edit_is_kept_as_a_backup(from: Invoked) {
     );
     assert_restored(&parked, &pre, &out);
     assert!(
-        shown_backups(&out, ".gitignore").contains("EDITED at the stop"),
+        shown_backups(&out).contains("EDITED at the stop"),
         "{from:?}: the printed show line returns the edit\n{}",
         transcript(&out)
     );

@@ -93,6 +93,10 @@ const SEAM: &[Trait] = &[
                 Pending("a fetch between two local stores, until it is the store's take_from"),
             ),
             (
+                "show_kept",
+                Pending("a VCS command reading rwv's own backups, until a verb of rwv's shows what they hold"),
+            ),
+            (
                 "diff_beyond",
                 Pending("a diff for the operator, until history answers it"),
             ),

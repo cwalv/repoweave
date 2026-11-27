@@ -412,18 +412,8 @@ fn abort_of_the_ops_own_converged_tip_keeps_it_in_the_branch_slot_in_one_line() 
     );
     let show = line.split_once("this shows it: ").unwrap().1;
     let words: Vec<&str> = show.split_whitespace().collect();
-    assert_eq!(words[0], "rwv");
-    let listed = common::rwv().args(&words[1..]).output().unwrap();
-    assert!(
-        String::from_utf8_lossy(&listed.stdout).contains("converged.txt"),
-        "{listed:?}"
-    );
-    let held = common::rwv()
-        .args(&words[1..])
-        .args(["--", "converged.txt"])
-        .output()
-        .unwrap();
-    assert_eq!(String::from_utf8_lossy(&held.stdout), "converged\n");
+    assert_eq!(words[0], "git");
+    assert!(common::git_in(Path::new("."), &words[1..]).contains("+converged"));
 
     assert_eq!(
         common::git_in(&ws.server_dir, &["rev-parse", "HEAD"]),

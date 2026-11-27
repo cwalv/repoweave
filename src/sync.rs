@@ -10676,37 +10676,35 @@ fn name_unreached_rebased_backups(
         else {
             continue;
         };
-        if !listed
+        let Some(unreached) = listed
             .iter()
-            .any(|l| l.backup.name.as_str() == made.name && !l.held.is_empty())
-        {
+            .find(|l| l.backup.name.as_str() == made.name && !l.held.is_empty())
+        else {
             continue;
-        }
-        let repo = RepoOperand::of(&made.repo, &record.project);
+        };
+        let Ok(head) = views.head(&*vcs, &dir) else {
+            continue;
+        };
         outln!(
-            "  {side}{repo}: what the operation rebased is kept as backup {}; this shows it: {}",
+            "  {side}{}: what the operation rebased is kept as backup {}; this shows it: {}",
+            RepoOperand::of(&made.repo, &record.project),
             made.name,
-            backup_show(&repo, &dir, &made.name)
+            vcs.show_kept(&dir, head.id(), &[&unreached.backup.name])
         );
     }
 }
 
-/// The command that shows backup `name` of the repo `named` names, checked
-/// out at `dir`, from the workspace that holds it.
-fn backup_show(named: &RepoOperand, dir: &Path, name: &dyn std::fmt::Display) -> String {
-    let depth = Path::new(&named.to_string()).components().count();
-    let workspace = dir.ancestors().nth(depth).unwrap_or(dir);
-    format!(
-        "rwv -C {} backup show {named} {name}",
-        crate::workspace::quoted(workspace)
-    )
-}
-
-/// The line saying what abort did to the checkout `at` names, and, where it
+/// The line saying what abort did to the checkout at `dir`, and, where it
 /// kept what that discarded, the backups holding it and the command that
-/// shows each.
-fn kept_line(at: &RepoAt, what: &str, kept: &[&crate::vcs::BackupName]) -> String {
-    let label = &at.label;
+/// shows what they hold beyond `base`.
+fn kept_line(
+    vcs: &dyn Vcs,
+    label: &str,
+    what: &str,
+    dir: &Path,
+    kept: &[&crate::vcs::BackupName],
+    base: &CommitId,
+) -> String {
     if kept.is_empty() {
         return format!("  {label}: {what}");
     }
@@ -10719,11 +10717,7 @@ fn kept_line(at: &RepoAt, what: &str, kept: &[&crate::vcs::BackupName]) -> Strin
     format!(
         "  {label}: what abort discarded is kept as backup {}{said}; this shows it: {}",
         names.join(", "),
-        names
-            .iter()
-            .map(|name| backup_show(&at.named, &at.dir, name))
-            .collect::<Vec<_>>()
-            .join(", ")
+        vcs.show_kept(dir, base, kept)
     )
 }
 
@@ -13556,7 +13550,7 @@ fn report_restore(
     tally: &mut AbortTally,
 ) {
     let at = &line_at.at;
-    let (label, named) = (&at.label, &at.named);
+    let (vcs, label, named, dir) = (at.vcs.as_ref(), &at.label, &at.named, &at.dir);
     let line = match outcome {
         None => planned,
         Some(crate::vcs::LineOutcome::Done(line)) => line,
@@ -13599,7 +13593,20 @@ fn report_restore(
         return;
     }
     let names: Vec<&crate::vcs::BackupName> = kept.iter().map(|kept| &kept.backup().name).collect();
-    outln!("{}", kept_line(at, &what.unwrap_or_default(), &names));
+    let base = match &line_at.saved {
+        Some(saved) => Ok(saved.clone()),
+        None => views.head(vcs, dir).map(|head| head.id().clone()),
+    };
+    match base {
+        Ok(base) => outln!(
+            "{}",
+            kept_line(vcs, label, &what.unwrap_or_default(), dir, &names, &base)
+        ),
+        Err(e) => {
+            eprintln!("  {label}: {e:#}");
+            tally.any_failure = true;
+        }
+    }
 }
 
 /// Report the line of `branch`, moved as a ref, as carried out, or as it

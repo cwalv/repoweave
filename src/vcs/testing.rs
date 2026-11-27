@@ -641,6 +641,10 @@ impl Vcs for FakeVcs {
         None
     }
 
+    fn show_kept(&self, _checkout: &Path, _base: &CommitId, _kept: &[&BackupName]) -> String {
+        String::new()
+    }
+
     fn conflict_sides(
         &self,
         _checkout: &Path,

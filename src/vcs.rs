@@ -3611,6 +3611,12 @@ pub trait Vcs: Send + Sync {
 
     // ---- backups ----------------------------------------------------------
 
+    /// The command an operator runs in `checkout` to see what the backups
+    /// `kept` hold that neither `base` nor any local or remote-tracking
+    /// branch reaches: each commit with its changes, a working copy's edits
+    /// among them.
+    fn show_kept(&self, checkout: &Path, base: &CommitId, kept: &[&BackupName]) -> String;
+
     /// What a backup of `repo`'s HEAD is a backup of.
     fn head_backup_source(&self, repo: &Path) -> Result<BackupSource, VcsError> {
         Ok(match self.open(repo)?.view()?.on {

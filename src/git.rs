@@ -4,13 +4,13 @@ use crate::op_state::SavepointKey;
 use crate::path_spelling::{printed_path, CanonicalPath};
 use crate::registry::{CloneUrl, RecordedRemote};
 use crate::vcs::{
-    AbsentRemote, Action, Annotation, Arg, BackupMark, BackupSource, BackupWitness, CommitId,
-    ConflictOp, ContentIdentity, DerivedContentPolicy, DerivedContentResolution, DiffBeyond,
-    DiscardOutcome, Holds, InTheWay, LocalRefName, LockDriverPart, MemberBirth, MidOperation, On,
-    PathStanding, PinOutcome, PruningFetch, RawRefName, RawRevisionId, RecordedSubmodule,
-    RefOrigin, RefRestoreOutcome, RefSavepoint, RefreshScope, RefreshWrite, RemoteDefaultBranch,
-    RemoteHandle, RemoteNameTaken, RemoteRef, ResolvedRevisionId, Spelling, StoppedKind,
-    SubmoduleBirth, SubmoduleCheckout, SubmoduleFollow, ToolReadiness, TrackedFile,
+    AbsentRemote, Action, Annotation, Arg, BackupMark, BackupName, BackupSource, BackupWitness,
+    CommitId, ConflictOp, ContentIdentity, DerivedContentPolicy, DerivedContentResolution,
+    DiffBeyond, DiscardOutcome, Holds, InTheWay, LocalRefName, LockDriverPart, MemberBirth,
+    MidOperation, On, PathStanding, PinOutcome, PruningFetch, RawRefName, RawRevisionId,
+    RecordedSubmodule, RefOrigin, RefRestoreOutcome, RefSavepoint, RefreshScope, RefreshWrite,
+    RemoteDefaultBranch, RemoteHandle, RemoteNameTaken, RemoteRef, ResolvedRevisionId, Spelling,
+    StoppedKind, SubmoduleBirth, SubmoduleCheckout, SubmoduleFollow, ToolReadiness, TrackedFile,
     TrackedFileKind, UnconfirmedRemote, UrlRemote, Vcs, VcsError, VerifiedRestoreOutcome,
 };
 use crate::vcs::{Attribution, CheckoutRestorePlan, Integrates, OwnStep, RefRestorePlan};
@@ -2961,6 +2961,10 @@ impl Vcs for GitVcs {
             )),
             Err(_) => Ok(None),
         }
+    }
+
+    fn show_kept(&self, checkout: &Path, base: &CommitId, kept: &[&BackupName]) -> String {
+        Self::show_kept_command(checkout, base, kept)
     }
 
     fn conflict_sides(
