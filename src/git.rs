@@ -1146,7 +1146,10 @@ fn unwatched_entries(repo: &Path) -> Result<BTreeSet<String>, VcsError> {
 /// it holds [`Holds::Head`] on disk. One the move turns into a file or link
 /// holds [`Holds::Other`] while anything is in its directory, since the merge
 /// would delete that directory whole.
-fn path_standings(repo: &Path, left: Option<&CommitId>) -> Result<Vec<PathStanding>, VcsError> {
+pub(super) fn path_standings(
+    repo: &Path,
+    left: Option<&CommitId>,
+) -> Result<Vec<PathStanding>, VcsError> {
     refresh_stat_data(repo);
     let file_vs_head = changed_against(repo, "HEAD", false)?;
     let index_vs_head = changed_against(repo, "HEAD", true)?;
@@ -2875,14 +2878,6 @@ impl Vcs for GitVcs {
             .status();
     }
 
-    fn path_standings(
-        &self,
-        repo: &Path,
-        left: Option<&CommitId>,
-    ) -> Result<Vec<PathStanding>, VcsError> {
-        path_standings(repo, left)
-    }
-
     fn rerecord_unchanged(&self, repo: &Path) -> Result<(), VcsError> {
         let unchanged: Vec<String> = listed_fields(&["diff-files", "--name-only", "-z"], repo)?
             .into_iter()
@@ -2900,18 +2895,6 @@ impl Vcs for GitVcs {
         args.extend(unchanged.iter().map(String::as_str));
         Self::run(args, repo)?;
         Ok(())
-    }
-
-    fn staged_against_head(&self, repo: &Path) -> Result<Vec<String>, VcsError> {
-        carry_edits::staged_against_head(repo, "--ita-visible-in-index")
-    }
-
-    fn index_lock(&self, repo: &Path) -> Result<Option<PathBuf>, VcsError> {
-        carry_edits::index_lock(repo)
-    }
-
-    fn staged_versions_against_head(&self, repo: &Path) -> Result<Vec<String>, VcsError> {
-        carry_edits::staged_against_head(repo, "--ita-invisible-in-index")
     }
 
     fn checkout_recorded_elsewhere(&self, checkout: &Path) -> Option<PathBuf> {
@@ -3037,14 +3020,6 @@ impl Vcs for GitVcs {
         keys: &[&str],
     ) -> Result<String, VcsError> {
         Self::commit_message_without(repo, commit, keys)
-    }
-
-    fn uncompared_paths(
-        &self,
-        checkout: &Path,
-        paths: &[String],
-    ) -> Result<crate::vcs::UncomparedPaths, VcsError> {
-        carry_edits::uncompared(checkout, paths)
     }
 
     fn conflict_sides(

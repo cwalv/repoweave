@@ -263,6 +263,16 @@ pub trait CheckoutOps: Send + Sync + std::fmt::Debug {
     /// the files stand on. Writes only the backup.
     fn keep_edits(&self, seen: &CheckoutView) -> Result<Option<(BackupWitness, Effect)>, VcsError>;
 
+    /// Of `paths`, those the VCS does not compare with what it records, as the
+    /// checkout `seen` shows it: a backup of its working copy would not keep
+    /// them. It answers for any path, an edit or not, which a view does not
+    /// list.
+    fn uncompared(
+        &self,
+        seen: &CheckoutView,
+        paths: &[String],
+    ) -> Result<crate::vcs::UncomparedPaths, VcsError>;
+
     /// The conflicts the checkout records, each with its sides.
     fn conflicts(&self, seen: &CheckoutView) -> Result<Vec<Conflict>, VcsError>;
 

@@ -164,7 +164,7 @@ fn still_to_write(
                 || in_record.contains_key(path)
                 || seen.edits.iter().any(|e| {
                     e.path == *path
-                        && matches!(e.kind, EditKind::Unresolved(_) | EditKind::NotCompared)
+                        && matches!(e.kind, EditKind::Unresolved(_) | EditKind::NotCompared(_))
                 })
         })
         .collect())
@@ -178,7 +178,7 @@ fn edits_on(seen: &CheckoutView, paths: &[String]) -> Vec<Held> {
             path: e.path.clone(),
             why: match e.kind {
                 EditKind::Unresolved(_) => HeldWhy::Unresolved,
-                EditKind::NotCompared => HeldWhy::NotCompared,
+                EditKind::NotCompared(_) => HeldWhy::NotCompared,
                 EditKind::Untracked => HeldWhy::InTheWay,
                 EditKind::Changed | EditKind::Added | EditKind::Removed => HeldWhy::EditedAndMoved,
             },
@@ -3463,6 +3463,7 @@ mod tests {
                 },
             },
             since: None,
+            mark: None,
         });
         let recovered = open(&f.linked)
             .recover(&during, RecoverHow::Resolve)

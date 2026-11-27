@@ -65,8 +65,8 @@ pub use store_view::{
     SavepointDrop, SavepointEntry, SavepointFiling, StoreView, Unclaimed,
 };
 pub use view::{
-    Busy, BusyBy, CheckoutView, ConflictKind, Edit, EditKind, Hold, Holder, Interrupted, On,
-    Operation, Progress, Standing, StepFailed, Stopped, StoppedKind, Unknown,
+    Busy, BusyBy, CheckoutView, ConflictKind, Edit, EditKind, Hold, Holder, Interrupted,
+    NotCompared, On, Operation, Progress, Standing, StepFailed, Stopped, StoppedKind, Unknown,
 };
 
 /// The key of the operation in flight in the workspace holding the checkout
@@ -3786,18 +3786,6 @@ pub trait Vcs: Send + Sync {
     /// if the fetch was needed but didn't run.
     fn fetch_objects_from(&self, dst_repo: &Path, src_repo: &Path);
 
-    /// Each path whose index entry or file differs from `HEAD`, with what
-    /// each holds measured against `HEAD` and against `left` — where the
-    /// checkout's branch moved from, or `None` when it did not move under the
-    /// checkout.
-    fn path_standings(
-        &self,
-        _repo: &Path,
-        _left: Option<&CommitId>,
-    ) -> Result<Vec<PathStanding>, VcsError> {
-        Ok(Vec::new())
-    }
-
     /// Re-record each tracked file of the checkout at `repo` whose content,
     /// stored as the VCS stores it, is what its record already holds: a
     /// rewrite that changed only how the file sits on disk, its line endings
@@ -3805,23 +3793,6 @@ pub trait Vcs: Send + Sync {
     /// recorded content changes.
     fn rerecord_unchanged(&self, _repo: &Path) -> Result<(), VcsError> {
         Ok(())
-    }
-
-    /// The paths whose index entry differs from HEAD's, an entry only
-    /// intended for adding included.
-    fn staged_against_head(&self, _repo: &Path) -> Result<Vec<String>, VcsError> {
-        Ok(Vec::new())
-    }
-
-    /// The paths whose index entry holds a version differing from HEAD's; an
-    /// entry only intended for adding holds none.
-    fn staged_versions_against_head(&self, _repo: &Path) -> Result<Vec<String>, VcsError> {
-        Ok(Vec::new())
-    }
-
-    /// The lock a killed VCS process left on `repo`'s index, if any.
-    fn index_lock(&self, _repo: &Path) -> Result<Option<std::path::PathBuf>, VcsError> {
-        Ok(None)
     }
 
     /// Where the store of the linked checkout at `checkout` records it, when
@@ -3958,16 +3929,6 @@ pub trait Vcs: Send + Sync {
         commit: &CommitId,
         keys: &[&str],
     ) -> Result<String, VcsError>;
-
-    /// Of `paths` in `checkout`, those the VCS does not compare with what it
-    /// records, so a backup of the working copy would not keep them.
-    fn uncompared_paths(
-        &self,
-        _checkout: &Path,
-        _paths: &[String],
-    ) -> Result<UncomparedPaths, VcsError> {
-        Ok(UncomparedPaths::default())
-    }
 
     /// The three sides a merge recorded for `path`, left conflicted in
     /// `checkout`; `None` when `path` is not conflicted there.

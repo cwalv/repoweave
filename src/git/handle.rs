@@ -421,6 +421,14 @@ impl CheckoutOps for GitCheckout {
         super::restore_backup::keep_edits(self.at()?, seen)
     }
 
+    fn uncompared(
+        &self,
+        _seen: &CheckoutView,
+        paths: &[String],
+    ) -> Result<crate::vcs::UncomparedPaths, VcsError> {
+        super::carry_edits::uncompared(&self.dir, paths)
+    }
+
     fn conflicts(&self, seen: &CheckoutView) -> Result<Vec<crate::vcs::Conflict>, VcsError> {
         super::restore_backup::conflicts(self.at()?, seen)
     }

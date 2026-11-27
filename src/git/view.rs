@@ -1,7 +1,7 @@
 use super::{git_command, newest_head_log_entry, Absent, GitVcs};
 use crate::vcs::{
-    Busy, BusyBy, CheckoutView, CommitId, ConflictKind, Edit, EditKind, On, Operation, RawRefName,
-    Standing, Stopped, StoppedKind, Unknown, VcsError,
+    Busy, BusyBy, CheckoutView, CommitId, ConflictKind, Edit, EditKind, NotCompared, On, Operation,
+    RawRefName, Standing, Stopped, StoppedKind, Unknown, VcsError,
 };
 use std::path::Path;
 
@@ -37,11 +37,11 @@ pub(super) fn read(at: &Layout) -> Result<CheckoutView, VcsError> {
     };
     let replaying = matches!(&stopped, Some(s) if s.kind == StoppedKind::Replay);
     let mut edits = status.edits(replaying);
-    for path in not_compared(at.dir)? {
+    for (path, why) in not_compared(at.dir)? {
         if !edits.iter().any(|edit| edit.path == path) {
             edits.push(Edit {
                 path,
-                kind: EditKind::NotCompared,
+                kind: EditKind::NotCompared(why),
                 next_commit: false,
                 file: false,
                 marker_lines: Vec::new(),
@@ -56,6 +56,12 @@ pub(super) fn read(at: &Layout) -> Result<CheckoutView, VcsError> {
         }
     }
     let standing = standing(at, reftable, &on, &stopped, &edits)?;
+    let behind = match &standing {
+        Standing::Behind { files_at } => {
+            Some(super::path_standings(at.dir, Some(files_at)).map_err(|e| format!("{e:#}")))
+        }
+        _ => None,
+    };
     let (interrupted, rwv_busy) = super::bracket::observe(at.private_dir);
     Ok(CheckoutView {
         on,
@@ -64,6 +70,7 @@ pub(super) fn read(at: &Layout) -> Result<CheckoutView, VcsError> {
         stopped,
         interrupted,
         busy: rwv_busy.or_else(|| busy(at.private_dir)),
+        behind,
     })
 }
 
@@ -267,7 +274,7 @@ fn conflict(xy: [u8; 2], nested: bool, replaying: bool) -> ConflictKind {
 
 /// Index entries git is told not to compare with their files: marked
 /// assume-unchanged, or skip-worktree with a file standing at the path.
-fn not_compared(dir: &Path) -> Result<Vec<String>, VcsError> {
+fn not_compared(dir: &Path) -> Result<Vec<(String, NotCompared)>, VcsError> {
     let listing = lossy(dir, &["ls-files", "-v", "-z"])?;
     Ok(listing
         .split('\0')
@@ -275,8 +282,13 @@ fn not_compared(dir: &Path) -> Result<Vec<String>, VcsError> {
             let (tag, path) = record.split_once(' ')?;
             let assumed = tag.chars().all(|c| c.is_ascii_lowercase());
             let skipped = tag.eq_ignore_ascii_case("s");
-            (assumed || (skipped && dir.join(path).symlink_metadata().is_ok()))
-                .then(|| path.to_owned())
+            let why = match (skipped, assumed) {
+                (true, _) if dir.join(path).symlink_metadata().is_ok() => NotCompared::Skipped,
+                (true, _) => return None,
+                (false, true) => NotCompared::Assumed,
+                (false, false) => return None,
+            };
+            Some((path.to_owned(), why))
         })
         .collect())
 }
@@ -512,6 +524,7 @@ fn busy(private_dir: &Path) -> Option<Busy> {
     Some(Busy {
         by: BusyBy::VcsMark,
         since: meta.modified().ok(),
+        mark: Some(mark),
     })
 }
 
@@ -519,7 +532,8 @@ fn busy(private_dir: &Path) -> Option<Busy> {
 mod tests {
     use super::super::{git_command_in_test, GitVcs};
     use crate::vcs::{
-        BusyBy, CheckoutView, ConflictKind, EditKind, On, Standing, StoppedKind, Unknown, Vcs,
+        BusyBy, CheckoutView, ConflictKind, EditKind, NotCompared, On, Standing, StoppedKind,
+        Unknown, Vcs,
     };
     use std::path::{Path, PathBuf};
 
@@ -620,8 +634,14 @@ mod tests {
         git(&dir, &["update-index", "--skip-worktree", "c.txt"]);
         std::fs::remove_file(dir.join("c.txt")).unwrap();
         let read = view(&dir);
-        assert_eq!(kind_of(&read, "a.txt"), Some(EditKind::NotCompared));
-        assert_eq!(kind_of(&read, "b.txt"), Some(EditKind::NotCompared));
+        assert_eq!(
+            kind_of(&read, "a.txt"),
+            Some(EditKind::NotCompared(NotCompared::Assumed))
+        );
+        assert_eq!(
+            kind_of(&read, "b.txt"),
+            Some(EditKind::NotCompared(NotCompared::Skipped))
+        );
         assert_eq!(kind_of(&read, "c.txt"), None);
         assert!(!read.reports_edits());
     }

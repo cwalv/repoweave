@@ -484,6 +484,7 @@ pub(super) fn observe(private_dir: &Path) -> (Option<Interrupted>, Option<Busy>)
                     },
                 },
                 since: Some(marker.since),
+                mark: None,
             }),
         );
     }
@@ -496,6 +497,7 @@ pub(super) fn observe(private_dir: &Path) -> (Option<Interrupted>, Option<Busy>)
                     process: group,
                 },
                 since: Some(marker.since),
+                mark: None,
             }),
         );
     }

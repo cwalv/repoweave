@@ -1,8 +1,8 @@
 //! What one checkout holds at the moment it is read.
 
 use super::{
-    AttachedRef, CommitId, ConflictOp, DetachedHead, HeadAttachment, MidOperation, RawRefName,
-    RecordKey, ResolvedRevisionId, UnbornRef, VcsError,
+    AttachedRef, CommitId, ConflictOp, DetachedHead, HeadAttachment, Holds, MidOperation,
+    PathStanding, RawRefName, RecordKey, ResolvedRevisionId, UnbornRef, VcsError,
 };
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -17,6 +17,12 @@ pub struct CheckoutView {
     pub stopped: Option<Stopped>,
     pub interrupted: Option<Interrupted>,
     pub busy: Option<Busy>,
+    /// Where the checkout stands [`Standing::Behind`]: each path whose
+    /// next-commit version or file differs from the commit it stands on, or
+    /// that the move under it changed, with what each holds against that
+    /// commit and against the one its files were last brought to; or why
+    /// they could not be read.
+    pub behind: Option<Result<Vec<PathStanding>, String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,7 +83,24 @@ pub enum EditKind {
     Unresolved(ConflictKind),
     /// The VCS is told not to compare this path with what it records, so it
     /// may hold anything.
-    NotCompared,
+    NotCompared(NotCompared),
+}
+
+impl Edit {
+    /// An entry only intended for adding: the next commit records no version
+    /// of it yet.
+    pub fn intended_only(&self) -> bool {
+        self.kind == EditKind::Added && !self.next_commit
+    }
+}
+
+/// Why the VCS does not compare a path with what it records.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotCompared {
+    /// It is told to assume the file unchanged.
+    Assumed,
+    /// It is told the path lies outside the working copy.
+    Skipped,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -160,6 +183,9 @@ pub struct StepFailed {
 pub struct Busy {
     pub by: BusyBy,
     pub since: Option<SystemTime>,
+    /// Where the VCS's own mark stands, for the operator; `None` for a hold
+    /// of rwv's.
+    pub mark: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -271,7 +297,64 @@ impl CheckoutView {
     pub fn reported(&self) -> impl Iterator<Item = &Edit> {
         self.edits
             .iter()
-            .filter(|edit| edit.kind != EditKind::NotCompared)
+            .filter(|edit| !matches!(edit.kind, EditKind::NotCompared(_)))
+    }
+
+    /// The paths marked for the next commit: those whose version recorded
+    /// for it differs from the commit, an entry only intended for adding
+    /// included.
+    pub fn marked_for_next_commit(&self) -> Vec<String> {
+        self.edits
+            .iter()
+            .filter(|edit| edit.next_commit || edit.intended_only())
+            .map(|edit| edit.path.clone())
+            .collect()
+    }
+
+    /// The paths marked to be added with no version recorded for the next
+    /// commit.
+    pub fn marked_to_add(&self) -> Vec<String> {
+        self.edits
+            .iter()
+            .filter(|edit| edit.intended_only())
+            .map(|edit| edit.path.clone())
+            .collect()
+    }
+
+    /// Each path that differs from the commit the checkout stands on, with
+    /// what its next-commit version and its file hold: against the commit
+    /// its files were last brought to too, where it stands behind.
+    pub fn path_standings(&self) -> Result<Vec<PathStanding>, VcsError> {
+        match &self.behind {
+            Some(Ok(behind)) => return Ok(behind.clone()),
+            Some(Err(why)) => {
+                return Err(VcsError::io(
+                    why.clone(),
+                    std::io::Error::new(std::io::ErrorKind::InvalidData, "unreadable"),
+                ))
+            }
+            None => {}
+        }
+        Ok(self
+            .reported()
+            .filter(|edit| edit.kind != EditKind::Untracked)
+            .map(|edit| {
+                let index = match edit.next_commit || edit.intended_only() {
+                    true => Holds::Other,
+                    false => Holds::Head,
+                };
+                PathStanding {
+                    path: edit.path.clone(),
+                    moved: false,
+                    index,
+                    file: match (index, edit.file) {
+                        (Holds::Head, false) => Holds::Head,
+                        _ => Holds::Other,
+                    },
+                    compared: true,
+                }
+            })
+            .collect())
     }
 
     pub fn reports_edits(&self) -> bool {

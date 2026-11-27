@@ -44,24 +44,6 @@ fn fields(listing: &[u8]) -> impl Iterator<Item = String> + '_ {
         .map(|l| String::from_utf8_lossy(l).into_owned())
 }
 
-pub(super) fn staged_against_head(repo: &Path, ita: &str) -> Result<Vec<String>, VcsError> {
-    Ok(fields(&succeeded(
-        [
-            "diff",
-            "--cached",
-            ita,
-            "--name-only",
-            "--no-renames",
-            "--ignore-submodules=all",
-            "-z",
-            "HEAD",
-            "--",
-        ],
-        repo,
-    )?)
-    .collect())
-}
-
 pub(super) fn index_lock(repo: &Path) -> Result<Option<PathBuf>, VcsError> {
     let lock = printed_path(text(succeeded(
         [

@@ -5200,7 +5200,7 @@ pub fn dirty(
     }
     if let Ok(reading) = crate::check::read_drift(vcs, views, dir) {
         if !reading.moved_and_edited().is_empty() {
-            return held(vcs, repo, dir, &reading);
+            return held(vcs, views, repo, dir, &reading);
         }
     }
     let behind = submodules_behind(vcs, views, dir);
@@ -5270,7 +5270,7 @@ pub fn dirty_beside_drift(
     let reading = match crate::check::read_drift(vcs, views, dir) {
         Ok(reading) if !held && reading.moved_and_edited().is_empty() => reading,
         Err(e) if !held && views.handle(vcs, dir).is_ok() => {
-            return Some(drift_unread(vcs, repo, dir, &e))
+            return Some(drift_unread(vcs, views, repo, dir, &e))
         }
         _ => return Some(dirty(vcs, views, repo, dir, files)),
     };
@@ -5373,6 +5373,7 @@ pub fn settle_project_drift(
 /// are unmarked first.
 pub fn drift_unread(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     repo: impl fmt::Display,
     dir: &Path,
     e: &crate::vcs::VcsError,
@@ -5380,7 +5381,7 @@ pub fn drift_unread(
     let judging = State::EditsDriftLeftInPlace
         .of(repo)
         .subject(format!("its drift could not be read: {e:#}"));
-    let marked = marked_to_add(vcs, dir);
+    let marked = marked_to_add(vcs, views, dir);
     if marked.is_empty() {
         return judging.only_forms(&[Form::StashUnreadDrift]);
     }
@@ -5391,13 +5392,11 @@ pub fn drift_unread(
 }
 
 /// The paths `dir`'s index marks to be added with no content recorded.
-pub fn marked_to_add(vcs: &dyn Vcs, dir: &Path) -> Vec<String> {
-    let versions = vcs.staged_versions_against_head(dir).unwrap_or_default();
-    vcs.staged_against_head(dir)
+pub fn marked_to_add(vcs: &dyn Vcs, views: &crate::views::Views, dir: &Path) -> Vec<String> {
+    views
+        .checkout(vcs, dir)
+        .map(|view| view.marked_to_add())
         .unwrap_or_default()
-        .into_iter()
-        .filter(|path| !versions.contains(path))
-        .collect()
 }
 
 /// Edits beside drift a verb refuses before refreshing: each listed, with
@@ -5470,6 +5469,7 @@ pub fn moved_and_edited(repo: impl fmt::Display) -> Judging {
 /// them, the choices are those that have it compare them.
 pub fn held(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     repo: impl fmt::Display,
     dir: &Path,
     reading: &crate::check::DriftReading,
@@ -5482,7 +5482,7 @@ pub fn held(
     if !reading.in_the_way(dir).is_empty() {
         return judging.only_forms(&[Form::ReplaceThenMerge]);
     }
-    let uncompared = match vcs.uncompared_paths(dir, &held) {
+    let uncompared = match views.uncompared(vcs, dir, &held) {
         Ok(uncompared) => uncompared,
         Err(e) => {
             return judging
@@ -5626,7 +5626,10 @@ pub fn set_back(
             other.display()
         ));
     }
-    let lock = vcs.index_lock(dir).ok().flatten();
+    let lock = views
+        .checkout(vcs, dir)
+        .ok()
+        .and_then(|view| view.busy.as_ref()?.mark.clone());
     if let Some(lock) = &lock {
         if refused.is_none() {
             subject.push_str(&format!(
@@ -5642,7 +5645,10 @@ pub fn set_back(
         }
     }
     edits.sort();
-    let staged = vcs.staged_against_head(dir).unwrap_or_default();
+    let staged = views
+        .checkout(vcs, dir)
+        .map(|view| view.marked_for_next_commit())
+        .unwrap_or_default();
     let all_kept = set_asides_against(vcs, views, dir, back).unwrap_or_default();
     if !all_kept.is_empty() {
         subject.push_str(&format!(
@@ -5778,7 +5784,7 @@ pub fn carried_over(
     paths.extend(edits.iter().cloned());
     paths.sort();
     paths.dedup();
-    Ok(vcs.uncompared_paths(dir, &paths)?)
+    Ok(views.uncompared(vcs, dir, &paths)?)
 }
 
 /// The error a [`Report`] refuses with.

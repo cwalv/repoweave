@@ -9647,7 +9647,7 @@ pub fn read_drift(
         LeftBehind::At(left) => Some(left.clone()),
         LeftBehind::No | LeftBehind::Rewritten(_) => None,
     };
-    let standings = vcs.path_standings(repo, left.as_ref())?;
+    let standings = view.path_standings()?;
     let differs = standings
         .iter()
         .any(|standing| (standing.index, standing.file) != (Holds::Head, Holds::Head));
@@ -10541,7 +10541,7 @@ pub fn carry_set_back(
     match resolution {
         crate::vcs::EditResolution::Merge => carry_drift(vcs, views, repo),
         crate::vcs::EditResolution::SetAside => {
-            let mut edits = vcs.staged_against_head(repo)?;
+            let mut edits = views.checkout(vcs, repo)?.marked_for_next_commit();
             for path in vcs.unstaged_paths(repo)? {
                 if !edits.contains(&path) {
                     edits.push(path);
@@ -11337,10 +11337,11 @@ fn settle_held_drift(
             ));
             continue;
         }
-        let judging = crate::diagnosis::held(vcs, location, repo_abs, &reading).checkout(repo_abs);
+        let judging =
+            crate::diagnosis::held(vcs, views, location, repo_abs, &reading).checkout(repo_abs);
         let carries = !reading.in_the_way(repo_abs).is_empty()
-            || !vcs
-                .uncompared_paths(repo_abs, &reading.moved_and_edited())
+            || !views
+                .uncompared(vcs, repo_abs, &reading.moved_and_edited())
                 .is_ok_and(|uncompared| uncompared.is_empty());
         merged_any |= held.resolving.is_some();
         let Some(resolution) = held.resolving.filter(|_| elsewhere.is_none() && !carries) else {
@@ -13979,7 +13980,7 @@ fn collect_doctor_violations(
                     crate::vcs::spelled(vcs, action)
                         .replace("<checkout>", &repo_abs.display().to_string())
                 };
-                let marked = crate::diagnosis::marked_to_add(vcs, repo_abs);
+                let marked = crate::diagnosis::marked_to_add(vcs, views, repo_abs);
                 let unmark = match marked.is_empty() {
                     true => String::new(),
                     false => format!(

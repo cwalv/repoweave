@@ -140,6 +140,18 @@ impl Views {
             .and_then(MidOperation::conflict)
     }
 
+    /// Of `paths`, those the VCS does not compare with what the checkout at
+    /// `dir` records, asked against the view held.
+    pub fn uncompared(
+        &self,
+        vcs: &dyn Vcs,
+        dir: &Path,
+        paths: &[String],
+    ) -> Result<crate::vcs::UncomparedPaths, VcsError> {
+        let handle = self.handle(vcs, dir)?;
+        handle.uncompared(&*self.checkout(vcs, dir)?, paths)
+    }
+
     /// The store at `dir`, a checkout of it or its home, as this verb read
     /// it with every effect of its own writes applied.
     pub fn store(&self, vcs: &dyn Vcs, dir: &Path) -> Result<Arc<StoreView>, VcsError> {

@@ -6004,7 +6004,8 @@ fn judge_edits_beside_drift(
         Ok(reading) => reading,
         Err(_) if !views.handle(&*vcs, &at.dir).is_ok() => crate::check::DriftReading::default(),
         Err(e) => {
-            let mut judging = crate::diagnosis::drift_unread(vcs.as_ref(), &at.repo, &at.dir, &e);
+            let mut judging =
+                crate::diagnosis::drift_unread(vcs.as_ref(), views, &at.repo, &at.dir, &e);
             if let Some(workspace) = &at.elsewhere {
                 judging = judging.elsewhere(workspace);
             }
@@ -6105,6 +6106,7 @@ fn settle_drift(
             report.add(
                 elsewhere(crate::diagnosis::held(
                     vcs,
+                    views,
                     &at.repo,
                     &at.dir,
                     &checkout.reading,
