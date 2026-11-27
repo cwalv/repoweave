@@ -178,7 +178,20 @@ pub trait StoreOps: Send + Sync + std::fmt::Debug {
     /// where the backend makes them.
     fn nested(&self) -> Option<&dyn super::NestedCheckouts>;
 
-    /// Add the remote [`super::Vcs::url_remote`] found absent.
+    /// The remote that has `url`, as `seen` holds the store's remotes.
+    /// Nothing is written: an absent remote comes back as the one
+    /// [`StoreOps::add_remote`] would add, so a verb judges every repo before
+    /// it changes one.
+    ///
+    /// Urls are compared as [`CloneUrl::names_same_remote`] compares them. The
+    /// name an absent remote would take is the VCS's (git: the url's owner
+    /// segment, `origin` for a repo with no remote yet), and a name that
+    /// holds another url is [`super::UrlRemote::NameTaken`].
+    ///
+    /// [`CloneUrl::names_same_remote`]: crate::registry::CloneUrl::names_same_remote
+    fn url_remote(&self, seen: &StoreView, url: &crate::registry::CloneUrl) -> super::UrlRemote;
+
+    /// Add the remote [`StoreOps::url_remote`] found absent.
     fn add_remote(&self, absent: &AbsentRemote) -> Result<(RemoteHandle, Effect), VcsError>;
 
     /// Point `remote`, as `seen` holds it, at `url`: the copies of its branches

@@ -586,8 +586,8 @@ states what each requires of a second backend):
 
 | Trait | What it answers or writes |
 |---|---|
-| `Vcs` | The backend's identity and its tool's readiness (`identity`); opening a checkout or a store (`open`, `open_store`); births of repositories (`init_repo`, `init_bare_repo`, `clone_repo`, whose checkout stands on the remote's default branch or on no commit for core to bring onto its branch); whether a commit would have an author (`has_commit_identity`, read before any repository exists); the project store capability (`project_store`); and reads core has not yet moved onto a view: `url_remote`, `registration`, `checkout_recorded_elsewhere`, `branch_left`, `advice` |
-| `StoreOps` | What a store holds, as a `StoreView` (`view`), its `History`, and every ref write, each returning the `Effect` it made true: `move_branch` (a `BranchMove`: `Tip` with a `MoveWarrant`, or `Gone` with a `DestroyProof`), `set_takes_in_from`, `rename_branch`, `push`, `fetch` (with a `FetchClaim`), `keep` and `drop_backup`, `file_savepoints` and `drop_savepoints`, `plan_restore` and `restore`, the operation records (`record`, `release`, `compose_rewrites`, `write_commit`), and `linked` |
+| `Vcs` | The backend's identity and its tool's readiness (`identity`); opening a checkout or a store (`open`, `open_store`); births of repositories (`init_repo`, `init_bare_repo`, `clone_repo`, whose checkout stands on the remote's default branch or on no commit for core to bring onto its branch); whether a commit would have an author (`has_commit_identity`, read before any repository exists); the project store capability (`project_store`); and the spelling the VCS gives an action for the operator (`advice`) |
+| `StoreOps` | What a store holds, as a `StoreView` (`view`), its `History`, and every ref write, each returning the `Effect` it made true: `move_branch` (a `BranchMove`: `Tip` with a `MoveWarrant`, or `Gone` with a `DestroyProof`), `set_takes_in_from`, `rename_branch`, `push`, `fetch` (with a `FetchClaim`), the remote a url names as the view holds it (`url_remote`, read only) and its addition (`add_remote`), `keep` and `drop_backup`, `file_savepoints` and `drop_savepoints`, `plan_restore` and `restore`, the operation records (`record`, `release`, `compose_rewrites`, `write_commit`), and `linked` |
 | `CheckoutOps` | What a checkout holds, as a `CheckoutView` (`view`), and every write to its files, each bracketed by the checkout's hold and marker: `plan_bring` and `bring` (`BringTo`), `commit` (`CommitWhat`), `integrate` and `resume`, `recover`, `keep_edits`, `restore_backup`, `stage`, `place` |
 | `History` | Facts about commit ids, memoized: `relation`, `merge_bases`, `commits` over a `Range`, `file`, `files`, `changed_paths`, `merge` (a tree merge written into no checkout), `patch_equivalents`; and `diff`, text for the operator |
 | `LinkedCheckouts` | Checkouts sharing one store: `create_checkout`, `remove_checkout`, `repair_registrations`, `recover` |
@@ -628,7 +628,7 @@ hook; `git_command_in_test` builds the same command for one. A remote is held th
 the seam as a `RemoteHandle`, which only a backend constructs and which
 displays but does not give its name back, and no trait method accepts text for
 one — so core can neither spell a remote nor be handed a parameter to spell it
-into. It reaches one by the role that resolves to it: `Vcs::url_remote`,
+into. It reaches one by the role that resolves to it: `StoreOps::url_remote`,
 `StoreView::project_url_remote`, `push_target`, `home_remote` and `upstream`
 (`tests/source/clone_url_compile_fail_test.rs` pins the absence of a way in). Inside
 `git.rs`, a path reaches argv only as a `GitArg`: `git_command` returns a

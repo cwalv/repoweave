@@ -433,7 +433,7 @@ fn update_for_project(
             }
         })
         .collect();
-    let work_items = plan_url_remotes(work_items)?;
+    let work_items = plan_url_remotes(views, work_items)?;
 
     let parallel = jobs > 1;
     // Under JSON mode we suppress text-mode prefix output so stdout only
@@ -745,7 +745,10 @@ fn update_for_project(
 
 /// Find each member's url remote before anything is fetched or added: a name
 /// held by another url refuses for every member that has one.
-fn plan_url_remotes(mut items: Vec<WorkItem>) -> anyhow::Result<Vec<WorkItem>> {
+fn plan_url_remotes(
+    views: &crate::views::Views,
+    mut items: Vec<WorkItem>,
+) -> anyhow::Result<Vec<WorkItem>> {
     let mut report = crate::diagnosis::Report::default();
     for item in &mut items {
         if !item.checkout.path().exists() {
@@ -756,6 +759,7 @@ fn plan_url_remotes(mut items: Vec<WorkItem>) -> anyhow::Result<Vec<WorkItem>> {
         };
         match crate::url_remote::find(
             item.vcs.as_ref(),
+            views,
             &item.repo_path,
             "update",
             item.checkout.path(),

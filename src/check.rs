@@ -4625,7 +4625,11 @@ fn copy_of_another(
     checkout: &Path,
 ) -> Option<(PathBuf, CopyState)> {
     let vcs = crate::vcs::project_vcs();
-    let original = vcs.checkout_recorded_elsewhere(checkout)?;
+    let original = views
+        .checkout(&*vcs, checkout)
+        .ok()?
+        .recorded_elsewhere
+        .clone()?;
     if !original.exists() {
         return None;
     }
@@ -6833,9 +6837,9 @@ fn scan_gaps(
                     .map(|view| view.resolved_tip(&branch))
                     .is_ok_and(|tip| tip.is_some())
                     || (slot == GapSlot::DanglingLink
-                        && vcs
-                            .registration(&canonical, &slot_path)
-                            .is_ok_and(|r| r.is_some())));
+                        && views
+                            .store(&*vcs, &canonical)
+                            .is_ok_and(|view| view.registration(&slot_path).is_some())));
             gaps.push(MemberGap {
                 workweave: workweave.clone(),
                 workweave_dir: workweave_dir.clone(),
@@ -7907,7 +7911,10 @@ fn gone_workweaves(ctx: &crate::workspace::WorkspaceContext) -> Vec<GoneWorkweav
 /// container or at the invoking workspace, wherever their store records them,
 /// that it records elsewhere: what a workweave directory moved by hand
 /// leaves.
-fn moved_checkouts(ctx: &crate::workspace::WorkspaceContext) -> Vec<MovedCheckout> {
+fn moved_checkouts(
+    views: &crate::views::Views,
+    ctx: &crate::workspace::WorkspaceContext,
+) -> Vec<MovedCheckout> {
     let primary = CanonicalPath::of(ctx.primary_path());
     let roots = workweave_containers_for_scan(ctx.primary_path())
         .into_iter()
@@ -7943,7 +7950,11 @@ fn moved_checkouts(ctx: &crate::workspace::WorkspaceContext) -> Vec<MovedCheckou
         for (checkout, vcs) in
             std::iter::once((project_checkout, crate::vcs::project_vcs())).chain(members)
         {
-            if let Some(recorded) = vcs.checkout_recorded_elsewhere(&checkout) {
+            if let Some(recorded) = views
+                .checkout(&*vcs, &checkout)
+                .ok()
+                .and_then(|seen| seen.recorded_elsewhere.clone())
+            {
                 moved.push(MovedCheckout {
                     recorded,
                     stands: checkout,
@@ -14481,7 +14492,7 @@ fn collect_doctor_violations(
         &hygiene_targets,
         &hygiene_op_state_targets,
         ctx.primary_path(),
-        &moved_checkouts(ctx),
+        &moved_checkouts(views, ctx),
         &gone_workweaves(ctx),
     ));
     let mut linked_stores: Vec<PathBuf> = hygiene_targets.iter().map(|t| t.abs.clone()).collect();

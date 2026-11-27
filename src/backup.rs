@@ -705,6 +705,7 @@ pub fn run_prune(ctx: &WorkspaceContext) -> anyhow::Result<()> {
         };
         match crate::url_remote::find(
             repo.vcs.as_ref(),
+            views,
             &repo.operand,
             "backup prune",
             &repo.dir,

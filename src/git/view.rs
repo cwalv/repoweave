@@ -71,7 +71,48 @@ pub(super) fn read(at: &Layout) -> Result<CheckoutView, VcsError> {
         interrupted,
         busy: rwv_busy.or_else(|| busy(at.private_dir)),
         behind,
+        left: branch_left(at, reftable)?,
+        recorded_elsewhere: recorded_elsewhere(at),
     })
+}
+
+/// The branch named by the newest switch in the checkout's `HEAD` log, as
+/// git's `@{-1}` reads it.
+fn branch_left(at: &Layout, reftable: bool) -> Result<Option<RawRefName>, VcsError> {
+    if reftable {
+        let left = GitVcs::run_trimmed(["rev-parse", "--symbolic-full-name", "@{-1}"], at.dir)
+            .unwrap_or_default();
+        return Ok(left
+            .strip_prefix(super::LOCAL_BRANCH_NAMESPACE)
+            .map(RawRefName::new));
+    }
+    let Ok(log) = std::fs::read_to_string(at.private_dir.join("logs").join("HEAD")) else {
+        return Ok(None);
+    };
+    Ok(log
+        .lines()
+        .rev()
+        .find_map(|line| {
+            line.split_once('\t')?
+                .1
+                .strip_prefix("checkout: moving from ")?
+                .split_once(" to ")
+                .map(|(from, _)| from)
+        })
+        .filter(|from| CommitId::parse(from).is_err())
+        .map(RawRefName::new))
+}
+
+fn recorded_elsewhere(at: &Layout) -> Option<std::path::PathBuf> {
+    let super::GitDirLink::Linked(registration) = super::git_dir_link(at.dir)? else {
+        return None;
+    };
+    let recorded = std::fs::read_to_string(registration.join("gitdir")).ok()?;
+    let recorded = registration
+        .join(super::printed_path(recorded.trim()))
+        .parent()?
+        .to_path_buf();
+    (!super::same_location(&recorded, at.dir)).then_some(recorded)
 }
 
 fn symbolic_head(at: &Layout, reftable: bool) -> Result<Option<RawRefName>, VcsError> {
@@ -740,6 +781,64 @@ mod tests {
         let stopped = view(&dir).stopped.unwrap();
         assert_eq!(stopped.kind, StoppedKind::Search);
         assert_eq!(stopped.moves_when_done.unwrap().as_str(), "main");
+    }
+
+    #[test]
+    fn the_branch_left_is_the_one_the_newest_switch_moved_from() {
+        for format in ["files", "reftable"] {
+            let tmp = crate::tempdir().unwrap();
+            let dir = tmp.path().join("repo");
+            std::fs::create_dir(&dir).unwrap();
+            git(
+                &dir,
+                &[
+                    "init",
+                    "-q",
+                    "--initial-branch=main",
+                    &format!("--ref-format={format}"),
+                ],
+            );
+            git(&dir, &["commit", "-q", "--allow-empty", "-m", "base"]);
+            assert_eq!(view(&dir).left, None, "{format}");
+            git(&dir, &["switch", "-q", "-c", "feature"]);
+            git(&dir, &["commit", "-q", "--allow-empty", "-m", "on feature"]);
+            assert_eq!(view(&dir).left.unwrap().as_str(), "main", "{format}");
+            git(&dir, &["switch", "-q", "--detach"]);
+            git(&dir, &["switch", "-q", "main"]);
+            assert_eq!(
+                view(&dir).left,
+                None,
+                "{format}: a detached head is no branch"
+            );
+        }
+    }
+
+    #[test]
+    fn a_linked_checkout_moved_by_hand_reads_where_its_store_records_it() {
+        let tmp = crate::tempdir().unwrap();
+        let dir = repo(tmp.path());
+        let linked = tmp.path().join("linked");
+        git(
+            &dir,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "side",
+                &linked.to_string_lossy(),
+            ],
+        );
+        assert_eq!(view(&linked).recorded_elsewhere, None);
+        assert_eq!(view(&dir).recorded_elsewhere, None);
+        let moved = tmp.path().join("moved");
+        std::fs::rename(&linked, &moved).unwrap();
+        assert_eq!(
+            view(&moved)
+                .recorded_elsewhere
+                .map(|at| crate::path_spelling::CanonicalPath::of(&at)),
+            Some(crate::path_spelling::CanonicalPath::of(&linked))
+        );
     }
 
     #[test]

@@ -1352,7 +1352,7 @@ fn composed(
             views,
             dir,
             &receiving,
-            home_remote(ours, vcs, dir).as_ref(),
+            home_remote(views, ours, vcs, dir).as_ref(),
         )
         .ok()?
     else {
@@ -1834,7 +1834,7 @@ fn plan_added_member(
     let Some(pin) = sides.our_pin(path) else {
         return Ok(());
     };
-    let home = home_remote(entry, vcs, dir);
+    let home = home_remote(views, entry, vcs, dir);
     if matches!(
         crate::push_branch::newer_of_branch_and_upstream(
             vcs,
@@ -1857,14 +1857,15 @@ fn plan_added_member(
     Ok(())
 }
 
-fn home_remote(entry: &RepoEntry, vcs: &dyn Vcs, dir: &Path) -> Option<crate::vcs::RemoteHandle> {
-    crate::registry::resolve_to_clone_info(&entry.url)
+fn home_remote(
+    views: &crate::views::Views,
+    entry: &RepoEntry,
+    vcs: &dyn Vcs,
+    dir: &Path,
+) -> Option<crate::vcs::RemoteHandle> {
+    crate::url_remote::present(vcs, views, dir, &entry.url)
         .ok()
-        .and_then(|info| vcs.url_remote(dir, &info.url).ok())
-        .and_then(|found| match found {
-            crate::vcs::UrlRemote::Present(remote) => Some(remote),
-            _ => None,
-        })
+        .flatten()
 }
 
 /// A `dependency` or `reference` member is never moved: the lock merge
@@ -1906,7 +1907,7 @@ fn judge_carried_pin(
         views,
         dir,
         &receiving,
-        home_remote(entry, vcs, dir).as_ref(),
+        home_remote(views, entry, vcs, dir).as_ref(),
     )? {
         Newer::Tip(tip) => tip.id().clone(),
         Newer::Nowhere => {
@@ -2151,7 +2152,7 @@ fn judge_member(
         views,
         dir,
         &receiving,
-        home_remote(entry, vcs, dir).as_ref(),
+        home_remote(views, entry, vcs, dir).as_ref(),
     )? {
         Newer::Tip(tip) => (tip.id().clone(), false),
         Newer::Nowhere => match pin.clone().or_else(|| sides.our_pin(path)) {

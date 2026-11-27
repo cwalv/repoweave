@@ -237,6 +237,14 @@ impl StoreOps for GitStore {
         Some(self)
     }
 
+    fn url_remote(
+        &self,
+        seen: &crate::vcs::StoreView,
+        url: &crate::registry::CloneUrl,
+    ) -> crate::vcs::UrlRemote {
+        super::url_remote(seen, url)
+    }
+
     fn add_remote(
         &self,
         absent: &crate::vcs::AbsentRemote,

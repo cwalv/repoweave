@@ -13,7 +13,7 @@ use crate::vcs::{
     TrackedFileKind, UnconfirmedRemote, UrlRemote, Vcs, VcsError, VerifiedRestoreOutcome,
 };
 use crate::vcs::{Attribution, CheckoutRestorePlan, Integrates, OwnStep, RefRestorePlan};
-use crate::vcs::{Checkout, Identity, Registration, Store};
+use crate::vcs::{Checkout, Identity, Store};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Write;
@@ -2590,31 +2590,6 @@ impl Vcs for GitVcs {
         Self::only_remote(dest)
     }
 
-    fn url_remote(&self, repo: &Path, url: &CloneUrl) -> Result<UrlRemote, VcsError> {
-        let recorded = Self::store_view(repo)?.recorded_urls();
-        for r in &recorded {
-            if let RecordedRemote::Url(have) = RecordedRemote::read(r.url.clone()) {
-                if have.names_same_remote(url) {
-                    return Ok(UrlRemote::Present(r.remote.clone()));
-                }
-            }
-        }
-        let name = if recorded.is_empty() {
-            GIT_FIRST_REMOTE_NAME.to_owned()
-        } else {
-            owner_segment(url.as_str()).unwrap_or_else(|| GIT_FIRST_REMOTE_NAME.to_owned())
-        };
-        let remote = RemoteHandle::new(name);
-        Ok(match recorded.iter().find(|r| r.remote == remote) {
-            Some(holder) => UrlRemote::NameTaken(RemoteNameTaken {
-                remote,
-                holds: holder.url.clone(),
-                wanted: url.clone(),
-            }),
-            None => UrlRemote::Absent(AbsentRemote::new(remote, url.clone())),
-        })
-    }
-
     fn has_commit_identity(&self, at: crate::vcs::CommitIn<'_>) -> Result<bool, VcsError> {
         match at {
             crate::vcs::CommitIn::Repo(dir) => Self::has_identity(dir),
@@ -2731,44 +2706,6 @@ impl Vcs for GitVcs {
             }
         };
         Some(Spelling(format!("git -C <checkout> {line}")))
-    }
-
-    fn branch_left(&self, checkout: &Path) -> Result<Option<RawRefName>, VcsError> {
-        let left = Self::run_trimmed(["rev-parse", "--symbolic-full-name", "@{-1}"], checkout)
-            .unwrap_or_default();
-        Ok(left
-            .strip_prefix(LOCAL_BRANCH_NAMESPACE)
-            .map(RawRefName::new))
-    }
-
-    fn registration(
-        &self,
-        store: &Path,
-        checkout: &Path,
-    ) -> Result<Option<Registration>, VcsError> {
-        let Some(registration) = Self::registration_dir(store, checkout)? else {
-            return Ok(None);
-        };
-        let head = std::fs::read_to_string(registration.join("HEAD")).unwrap_or_default();
-        Ok(Some(Registration {
-            branch: head
-                .trim()
-                .strip_prefix("ref: ")
-                .and_then(|full| full.strip_prefix(LOCAL_BRANCH_NAMESPACE))
-                .map(RawRefName::new),
-        }))
-    }
-
-    fn checkout_recorded_elsewhere(&self, checkout: &Path) -> Option<PathBuf> {
-        let GitDirLink::Linked(registration) = git_dir_link(checkout)? else {
-            return None;
-        };
-        let recorded = std::fs::read_to_string(registration.join("gitdir")).ok()?;
-        let recorded = registration
-            .join(printed_path(recorded.trim()))
-            .parent()?
-            .to_path_buf();
-        (!same_location(&recorded, checkout)).then_some(recorded)
     }
 
     // =======================================================================
@@ -7694,9 +7631,10 @@ mod remote_role_tests {
             &["remote", "add", "main-line", "git@github.com:acme/lib.git"],
         );
 
-        let found = GitVcs
-            .url_remote(repo.path(), &url("https://github.com/acme/lib"))
-            .unwrap();
+        let found = super::url_remote(
+            &GitVcs::store_view(repo.path()).unwrap(),
+            &url("https://github.com/acme/lib"),
+        );
 
         assert!(
             matches!(&found, UrlRemote::Present(r) if r.name() == "main-line"),
@@ -7712,9 +7650,10 @@ mod remote_role_tests {
             &["remote", "add", "fork", "https://host.example/me/lib.git"],
         );
 
-        let found = GitVcs
-            .url_remote(repo.path(), &url("https://github.com/acme/lib.git"))
-            .unwrap();
+        let found = super::url_remote(
+            &GitVcs::store_view(repo.path()).unwrap(),
+            &url("https://github.com/acme/lib.git"),
+        );
 
         let UrlRemote::Absent(absent) = found else {
             panic!("expected an absent remote, got {found:?}");
@@ -7737,9 +7676,10 @@ mod remote_role_tests {
     fn the_first_remote_of_a_repo_takes_gits_conventional_name() {
         let repo = repo();
 
-        let found = GitVcs
-            .url_remote(repo.path(), &url("https://github.com/acme/lib.git"))
-            .unwrap();
+        let found = super::url_remote(
+            &GitVcs::store_view(repo.path()).unwrap(),
+            &url("https://github.com/acme/lib.git"),
+        );
 
         assert!(
             matches!(&found, UrlRemote::Absent(a) if a.remote().name() == "origin"),
@@ -7764,9 +7704,10 @@ mod remote_role_tests {
             ],
         );
 
-        let found = GitVcs
-            .url_remote(repo.path(), &url("https://github.com/acme/lib.git"))
-            .unwrap();
+        let found = super::url_remote(
+            &GitVcs::store_view(repo.path()).unwrap(),
+            &url("https://github.com/acme/lib.git"),
+        );
 
         let UrlRemote::NameTaken(taken) = found else {
             panic!("expected a taken name, got {found:?}");
@@ -9336,4 +9277,29 @@ fn yours_and_incoming_stages(git: &GitVcs, checkout: &Path) -> Result<[&'static 
     } else {
         ["2", "3"]
     })
+}
+
+fn url_remote(seen: &crate::vcs::StoreView, url: &CloneUrl) -> UrlRemote {
+    let recorded = seen.recorded_urls();
+    for r in &recorded {
+        if let RecordedRemote::Url(have) = RecordedRemote::read(r.url.clone()) {
+            if have.names_same_remote(url) {
+                return UrlRemote::Present(r.remote.clone());
+            }
+        }
+    }
+    let name = if recorded.is_empty() {
+        GIT_FIRST_REMOTE_NAME.to_owned()
+    } else {
+        owner_segment(url.as_str()).unwrap_or_else(|| GIT_FIRST_REMOTE_NAME.to_owned())
+    };
+    let remote = RemoteHandle::new(name);
+    match recorded.iter().find(|r| r.remote == remote) {
+        Some(holder) => UrlRemote::NameTaken(RemoteNameTaken {
+            remote,
+            holds: holder.url.clone(),
+            wanted: url.clone(),
+        }),
+        None => UrlRemote::Absent(AbsentRemote::new(remote, url.clone())),
+    }
 }

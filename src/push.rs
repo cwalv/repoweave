@@ -642,6 +642,7 @@ fn fetch_all(
             (Some(url), true) => {
                 match crate::url_remote::find(
                     member.vcs.as_ref(),
+                    views,
                     &member.path,
                     "push",
                     &member.dir,
@@ -702,7 +703,7 @@ fn fetch_all(
     }
     for (member, planned) in members.iter().zip(&adds) {
         let remote = planned.as_ref().map(|p| p.remote.clone()).or_else(|| {
-            crate::url_remote::present(member.vcs.as_ref(), &member.dir, &member.entry.url)
+            crate::url_remote::present(member.vcs.as_ref(), views, &member.dir, &member.entry.url)
                 .ok()
                 .flatten()
         });

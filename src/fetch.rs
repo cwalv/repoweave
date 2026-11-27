@@ -310,13 +310,17 @@ fn targets(
 /// The url remote each member target lacks, `None` for the targets that have
 /// theirs; a name held by another url refuses, for every target that has one,
 /// before any remote is added or fetched.
-fn url_remotes_to_add(targets: &[Target]) -> anyhow::Result<Vec<Option<AbsentRemote>>> {
+fn url_remotes_to_add(
+    views: &crate::views::Views,
+    targets: &[Target],
+) -> anyhow::Result<Vec<Option<AbsentRemote>>> {
     let mut report = crate::diagnosis::Report::default();
     let mut adds = Vec::with_capacity(targets.len());
     for target in targets {
         let planned = match (&target.url, target.dir.exists()) {
             (Some(url), true) => crate::url_remote::find(
                 target.vcs.as_ref(),
+                views,
                 &target.path,
                 "fetch",
                 &target.dir,
@@ -407,7 +411,7 @@ pub(crate) fn fetch_repos(
 ) -> anyhow::Result<FetchedRepos> {
     let project = project_of(ctx)?;
     let targets = targets(ctx, &project, selection)?;
-    let adds = url_remotes_to_add(&targets)?;
+    let adds = url_remotes_to_add(views, &targets)?;
 
     let results: Vec<anyhow::Result<Option<Fetched>>> =
         run_in_parallel(&targets, jobs, |idx, target| {

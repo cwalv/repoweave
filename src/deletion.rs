@@ -546,7 +546,7 @@ impl<'a> Rule<'a> {
                 {
                     continue;
                 }
-                let url_remote = crate::url_remote::present(vcs.as_ref(), &dir, &entry.url)?;
+                let url_remote = crate::url_remote::present(vcs.as_ref(), views, &dir, &entry.url)?;
                 repos.push(Repo {
                     operand: RepoOperand::Member(path.clone()),
                     dir,

@@ -551,6 +551,8 @@ fn stopped_in_a_search() -> repoweave::vcs::Now {
         interrupted: None,
         busy: None,
         behind: None,
+        left: None,
+        recorded_elsewhere: None,
     }))
 }
 

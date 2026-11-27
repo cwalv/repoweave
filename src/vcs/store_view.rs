@@ -653,6 +653,15 @@ impl StoreView {
         self.registered(|_| true)
     }
 
+    /// The store's record of the linked checkout at `checkout`, whether or
+    /// not the checkout still stands.
+    pub fn registration(&self, checkout: &Path) -> Option<&Registered> {
+        let at = crate::path_spelling::CanonicalPath::of(checkout);
+        self.checkouts
+            .iter()
+            .find(|reg| !reg.home && crate::path_spelling::CanonicalPath::of(&reg.dir) == at)
+    }
+
     pub fn gone_checkouts(&self) -> Vec<PathBuf> {
         self.registered(|reg| reg.gone)
     }

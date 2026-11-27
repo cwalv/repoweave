@@ -23,6 +23,11 @@ pub struct CheckoutView {
     /// commit and against the one its files were last brought to; or why
     /// they could not be read.
     pub behind: Option<Result<Vec<PathStanding>, String>>,
+    /// The branch the checkout last switched away from.
+    pub left: Option<RawRefName>,
+    /// Where its store records the checkout, when that is not where it
+    /// stands: a checkout whose directory was moved without the VCS.
+    pub recorded_elsewhere: Option<std::path::PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

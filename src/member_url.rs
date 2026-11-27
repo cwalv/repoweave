@@ -135,7 +135,7 @@ pub(crate) fn judge_relink_of(
     let Some(upstream) = view.takes_in_from(branch).cloned() else {
         return Ok(Relinking::Stays);
     };
-    let Some(old_remote) = crate::url_remote::present(vcs, dir, old)? else {
+    let Some(old_remote) = crate::url_remote::present(vcs, views, dir, old)? else {
         return Ok(Relinking::Stays);
     };
     if upstream.remote != old_remote
@@ -151,7 +151,7 @@ pub(crate) fn judge_relink_of(
         url: new.clone(),
     };
     let new_remote: RemoteHandle =
-        match crate::url_remote::find(vcs, member, verb, dir, &clone_url(new)?)? {
+        match crate::url_remote::find(vcs, views, member, verb, dir, &clone_url(new)?)? {
             crate::url_remote::Found::Present(remote) => remote,
             crate::url_remote::Found::Missing(_) => return Ok(unfetched),
             crate::url_remote::Found::Taken(judged) => {
@@ -313,7 +313,7 @@ fn judge_set_url(
         Relinking::Stays
     } else {
         if let crate::url_remote::Found::Taken(judged) =
-            crate::url_remote::find(vcs.as_ref(), member, VERB, dir, &clone_url(new)?)?
+            crate::url_remote::find(vcs.as_ref(), views, member, VERB, dir, &clone_url(new)?)?
         {
             refusals.add(judged);
         }

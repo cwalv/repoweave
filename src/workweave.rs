@@ -3075,8 +3075,9 @@ fn rename_duplicate_claimant(
     let renames = marker.name() != name
         && marker.names_primary(&CanonicalPath::of(primary_root))
         && marker.project() == project
-        && views.handle(vcs.as_ref(), &checkout).is_ok()
-        && vcs.checkout_recorded_elsewhere(&checkout).is_none()
+        && views
+            .checkout(vcs.as_ref(), &checkout)
+            .is_ok_and(|seen| seen.recorded_elsewhere.is_none())
         && workweave_index::read(primary_root, project)?
             .is_none_or(|index| index.entry_at(dir).is_none())
         && crate::check::workweave_claimants(views, primary_root, project, marker.name()).len() > 1;
@@ -4868,9 +4869,10 @@ fn feature_of(
     let checkout = project_dir(workweave_dir, project);
     let primary_project = project_dir(ws_root, project);
     let aligned = if checkout.symlink_metadata().is_err() {
-        match vcs
-            .registration(&primary_project, &checkout)?
-            .and_then(|registration| registration.branch)
+        match views
+            .store(vcs.as_ref(), &primary_project)?
+            .registration(&checkout)
+            .and_then(|registration| registration.holds.clone())
         {
             Some(branch) => branch.as_str().to_owned(),
             None => return Ok(None),

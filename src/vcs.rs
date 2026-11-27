@@ -156,14 +156,6 @@ pub enum RecordKey {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct RecordId(pub u64);
 
-/// A store's record of one linked checkout.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Registration {
-    /// The branch the record has checked out; `None` where it holds a commit
-    /// on no branch.
-    pub branch: Option<RawRefName>,
-}
-
 /// A full commit id: a lowercase-hex object name of the width the
 /// repository's hash function produces (40 for SHA-1, 64 for SHA-256 repos —
 /// `extensions.objectFormat = sha256`).
@@ -1578,7 +1570,7 @@ pub enum UrlRemote {
     NameTaken(RemoteNameTaken),
 }
 
-/// A remote [`Vcs::url_remote`] found missing, and the name it would take.
+/// A remote [`StoreOps::url_remote`] found missing, and the name it would take.
 #[derive(Debug, Clone)]
 pub struct AbsentRemote {
     remote: RemoteHandle,
@@ -3283,16 +3275,6 @@ pub trait Vcs: Send + Sync {
         checkout: CloneCheckout,
     ) -> Result<RemoteHandle, VcsError>;
 
-    /// The remote that has `url`. Nothing is written: an absent remote comes
-    /// back as the one [`StoreOps::add_remote`] would add, so a verb judges
-    /// every repo before it changes one.
-    ///
-    /// Urls are compared as [`CloneUrl::names_same_remote`] compares them. The
-    /// name an absent remote would take is the VCS's (git: the url's owner
-    /// segment, `origin` for a repo with no remote yet), and a name that
-    /// holds another url is [`UrlRemote::NameTaken`].
-    fn url_remote(&self, repo: &Path, url: &CloneUrl) -> Result<UrlRemote, VcsError>;
-
     /// Whether a commit made `at` has an author to record.
     ///
     /// For git: `git var GIT_COMMITTER_IDENT` succeeds there.
@@ -3301,27 +3283,6 @@ pub trait Vcs: Send + Sync {
     /// The line an operator runs in `<checkout>` for `action`; `None` where
     /// the VCS has no command for it.
     fn advice(&self, action: &Action) -> Option<Spelling>;
-
-    /// The branch `checkout` stood on before HEAD last left it, or `None`
-    /// where the VCS does not know of one.
-    ///
-    /// For git: `git rev-parse --symbolic-full-name @{-1}`.
-    fn branch_left(&self, checkout: &Path) -> Result<Option<RawRefName>, VcsError>;
-
-    /// `store`'s record of its linked checkout at `checkout`, found from the
-    /// record's own note of where its checkout is, so it answers whether or
-    /// not the checkout stands or its link still resolves; `None` where
-    /// there is no record.
-    ///
-    /// For git: the checkout's worktree registration, and its `HEAD`.
-    fn registration(&self, store: &Path, checkout: &Path)
-        -> Result<Option<Registration>, VcsError>;
-
-    /// Where the store of the linked checkout at `checkout` records it, when
-    /// that is not where it stands: a checkout whose directory was moved
-    /// without the VCS. `None` for a checkout recorded where it stands, and
-    /// for anything that is no linked checkout.
-    fn checkout_recorded_elsewhere(&self, checkout: &Path) -> Option<PathBuf>;
 
     // =======================================================================
     // The branch model

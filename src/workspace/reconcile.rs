@@ -44,21 +44,14 @@ pub(crate) fn relation_primary(
     let Ok(opened) = vcs.open(&checkout) else {
         return Ok(None);
     };
-    let Some(clone) = opened
-        .store()
-        .view()?
+    let view = opened.store().view()?;
+    let Some(clone) = view
         .home()
         .and_then(|clone| CanonicalPath::existing(clone).ok())
     else {
         return Ok(None);
     };
-    if clone.same_directory(&checkout) {
-        return Ok(None);
-    }
-    if vcs
-        .registration(opened.store().shared_dir(), &checkout)?
-        .is_none()
-    {
+    if clone.same_directory(&checkout) || view.registration(&checkout).is_none() {
         return Ok(None);
     }
     let depth = project_rel_dir(project).components().count();

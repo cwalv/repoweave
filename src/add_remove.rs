@@ -558,7 +558,7 @@ pub fn run_add(
             left.clone = Some(dest.clone());
         }
 
-        let url_remote = present_url_remote(vcs.as_ref(), &dest, &clone_url)?;
+        let url_remote = present_url_remote(vcs.as_ref(), views, &dest, &clone_url)?;
         let Some(remote_default) = views
             .store(vcs.as_ref(), &dest)
             .with_context(|| format!("failed to determine default branch for {}", dest.display()))?
@@ -1309,8 +1309,13 @@ fn untrackable_remote_default(repo_path: &RepoPath, clone: &Path) -> String {
 }
 
 /// The remote of the clone at `dest` that has `url`.
-fn present_url_remote(vcs: &dyn Vcs, dest: &Path, url: &CloneUrl) -> anyhow::Result<RemoteHandle> {
-    match vcs.url_remote(dest, url)? {
+fn present_url_remote(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dest: &Path,
+    url: &CloneUrl,
+) -> anyhow::Result<RemoteHandle> {
+    match crate::url_remote::of(vcs, views, dest, url)? {
         UrlRemote::Present(remote) => Ok(remote),
         UrlRemote::Absent(_) | UrlRemote::NameTaken(_) => Err(refusal(
             RefusalKind::NoRemoteUrl,

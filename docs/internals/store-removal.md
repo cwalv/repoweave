@@ -43,7 +43,7 @@ index to read: a workweave whose directory is gone is judged by the stores its
 store keeps for its record (`NestedCheckouts::kept_for`, git: every repository
 under the `modules` directory of the worktree registration), which go with the
 record. A store whose backend makes no nested checkouts has none to list. `judge_stores_kept_for_gone` runs that judgment, and the retire reads
-the branch the record has checked out through `Vcs::registration` in place
+the branch the record has checked out through `StoreView::registration` in place
 of the workspace state that went with the directory.
 
 A workweave checkout that is itself a standalone store, with no primary-side

@@ -1095,7 +1095,7 @@ fn judge_push_branch(
     entry: &crate::manifest::RepoEntry,
 ) -> Option<crate::diagnosis::Judged> {
     let attached = views.on(vcs, repo_abs).ok()?.attached()?.clone();
-    let url_remote = crate::url_remote::present(vcs, repo_abs, &entry.url).ok()?;
+    let url_remote = crate::url_remote::present(vcs, views, repo_abs, &entry.url).ok()?;
     let (standing, _) = crate::push_branch::standing_of_branch(
         vcs,
         views,

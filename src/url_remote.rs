@@ -39,16 +39,28 @@ impl Found {
 /// The remote of the clone at `dir` that has `url`, judged and not yet added.
 pub(crate) fn find(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     repo: impl fmt::Display,
     verb: &'static str,
     dir: &Path,
     url: &CloneUrl,
 ) -> Result<Found, VcsError> {
-    Ok(match vcs.url_remote(dir, url)? {
+    Ok(match of(vcs, views, dir, url)? {
         UrlRemote::Present(remote) => Found::Present(remote),
         UrlRemote::Absent(absent) => Found::Missing(absent),
         UrlRemote::NameTaken(taken) => Found::Taken(judge_taken(vcs, repo, verb, dir, &taken)),
     })
+}
+
+/// The remote of the clone at `dir` that has `url`, as `views` holds it.
+pub(crate) fn of(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+    url: &CloneUrl,
+) -> Result<UrlRemote, VcsError> {
+    let seen = views.store(vcs, dir)?;
+    Ok(views.store_handle(vcs, dir)?.url_remote(&seen, url))
 }
 
 /// `taken`, judged as a name held by another url.
@@ -82,7 +94,7 @@ pub(crate) fn ensure(
     dir: &Path,
     url: &CloneUrl,
 ) -> anyhow::Result<RemoteHandle> {
-    match find(vcs, repo, verb, dir, url)? {
+    match find(vcs, views, repo, verb, dir, url)? {
         Found::Present(remote) => Ok(remote),
         Found::Missing(absent) => {
             Ok(views.store_write(vcs, dir, |store, _| store.add_remote(&absent))?)
@@ -102,13 +114,14 @@ pub(crate) fn ensure(
 /// branch's push target is found in.
 pub(crate) fn present(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dir: &Path,
     url: &crate::manifest::RepoUrl,
 ) -> Result<Option<RemoteHandle>, VcsError> {
     let Ok(info) = crate::registry::resolve_to_clone_info(url) else {
         return Ok(None);
     };
-    Ok(match vcs.url_remote(dir, &info.url)? {
+    Ok(match of(vcs, views, dir, &info.url)? {
         UrlRemote::Present(remote) => Some(remote),
         UrlRemote::Absent(_) | UrlRemote::NameTaken(_) => None,
     })

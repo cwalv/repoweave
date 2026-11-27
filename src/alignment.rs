@@ -647,7 +647,7 @@ pub(crate) fn find_e(
             [] => Ok(None),
             [only] => Ok(Some(only.clone())),
             several => {
-                let url_remote = crate::url_remote::present(vcs, dir, &entry.url)?;
+                let url_remote = crate::url_remote::present(vcs, views, dir, &entry.url)?;
                 let Some(url_remote) = url_remote else {
                     return Ok(None);
                 };
@@ -836,7 +836,11 @@ pub fn detached_project(
             Ok(Some(_))
         )
     };
-    if let Ok(Some(left)) = vcs.branch_left(project_dir) {
+    if let Some(left) = views
+        .checkout(vcs, project_dir)
+        .ok()
+        .and_then(|seen| seen.left.clone())
+    {
         if still_there(&left) {
             judging = judging.bind("<b>", left.as_str());
         }

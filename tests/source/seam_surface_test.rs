@@ -2,10 +2,8 @@
 //! no more and no fewer, so the seam cannot grow, or shrink, without the
 //! table saying so.
 //!
-//! A method is either one of the seam's designed entry points, or stands for
-//! a reason the table states: an extra the design keeps, or a method still
-//! waiting for its callers to move onto the designed surface, whose entry
-//! goes when it does.
+//! A method is either one of the seam's designed entry points, or an extra
+//! the design keeps for a reason the table states.
 
 use crate::common;
 
@@ -16,16 +14,9 @@ enum Stands {
     Designed,
     /// Kept beside them, for the reason given.
     Extra(&'static str),
-    /// Still here until its callers move onto the designed surface; the
-    /// entry goes with the method.
-    Pending(&'static str),
 }
 
-use Stands::{Designed, Extra, Pending};
-
-const SECOND_READ: Stands = Pending(
-    "a second read of what a checkout or store view holds, until its callers read the view",
-);
+use Stands::{Designed, Extra};
 
 /// One seam trait: its name, its file under `src/`, and its methods.
 type Trait = (
@@ -53,10 +44,6 @@ const SEAM: &[Trait] = &[
                 Extra("the designed init, for a repository with no checkout of its own"),
             ),
             ("clone_repo", Extra("the designed clone, by the name it was built under")),
-            ("url_remote", SECOND_READ),
-            ("registration", SECOND_READ),
-            ("checkout_recorded_elsewhere", SECOND_READ),
-            ("branch_left", SECOND_READ),
             (
                 "has_commit_identity",
                 Extra(
@@ -90,6 +77,10 @@ const SEAM: &[Trait] = &[
             ("take_from", Designed),
             ("push", Designed),
             ("add_remote", Designed),
+            (
+                "url_remote",
+                Extra("the remote a url names, read from the view, named by the VCS when absent"),
+            ),
             (
                 "repoint_remote",
                 Extra("a remote pointed at the url its repository moved to, as a moved weave needs"),
@@ -372,7 +363,7 @@ fn the_seams_error_holds_only_what_a_backend_says() {
 fn every_method_not_designed_says_why_it_stands() {
     for (trait_name, _, table) in SEAM {
         for (method, stands) in *table {
-            if let Extra(why) | Pending(why) = stands {
+            if let Extra(why) = stands {
                 assert!(
                     why.split_whitespace().count() >= 4,
                     "{trait_name}::{method}: {why:?}"

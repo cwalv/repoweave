@@ -757,7 +757,7 @@ fn moving_repos(
         {
             continue;
         }
-        let url_remote = crate::url_remote::present(vcs.as_ref(), &member_dir, &entry.url)?;
+        let url_remote = crate::url_remote::present(vcs.as_ref(), views, &member_dir, &entry.url)?;
         repos.push(Moving {
             label: path.to_string(),
             dir: member_dir,

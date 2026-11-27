@@ -382,6 +382,10 @@ impl crate::vcs::StoreOps for FakeStore {
         unsupported("drop_unclaimed")
     }
 
+    fn url_remote(&self, _seen: &crate::vcs::StoreView, _url: &CloneUrl) -> UrlRemote {
+        unsupported("url_remote")
+    }
+
     fn add_remote(
         &self,
         _absent: &crate::vcs::AbsentRemote,
@@ -643,26 +647,6 @@ impl Vcs for FakeVcs {
 
     fn advice(&self, _action: &crate::vcs::Action) -> Option<crate::vcs::Spelling> {
         None
-    }
-
-    fn branch_left(&self, _checkout: &Path) -> Result<Option<RawRefName>, VcsError> {
-        unsupported("branch_left")
-    }
-
-    fn registration(
-        &self,
-        _store: &Path,
-        _checkout: &Path,
-    ) -> Result<Option<crate::vcs::Registration>, VcsError> {
-        unsupported("registration")
-    }
-
-    fn url_remote(&self, _repo: &Path, _url: &CloneUrl) -> Result<UrlRemote, VcsError> {
-        unsupported("url_remote")
-    }
-
-    fn checkout_recorded_elsewhere(&self, _checkout: &Path) -> Option<PathBuf> {
-        unsupported("checkout_recorded_elsewhere")
     }
 }
 

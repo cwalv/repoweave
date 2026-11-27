@@ -1403,13 +1403,9 @@ fn plan_member(
     let Some(receiving) = receiving else {
         return Ok(Some(member));
     };
-    let home = crate::registry::resolve_to_clone_info(&entry.url)
+    let home = crate::url_remote::present(mvcs, views, &mdir, &entry.url)
         .ok()
-        .and_then(|info| mvcs.url_remote(&mdir, &info.url).ok())
-        .and_then(|found| match found {
-            crate::vcs::UrlRemote::Present(remote) => Some(remote),
-            _ => None,
-        });
+        .flatten();
     let source = match newer(mvcs, views, &mdir, &receiving, home.as_ref())?
         .map(|tip| tip.map(|t| t.id().clone()).unwrap_or_else(|| pin.clone()))
     {
