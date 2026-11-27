@@ -22,6 +22,7 @@ use crate::manifest::{Manifest, ProjectName, WorkweaveName};
 use crate::path_spelling::CanonicalPath;
 use crate::state_file::StatePath;
 use crate::workspace::{discover_projects, is_workspace_root, project_dir, WorkweaveMarker};
+use anyhow::Context;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -122,17 +123,17 @@ fn reattach(primary: &Path, dir: &Path, project: &ProjectName) -> anyhow::Result
     let views = crate::views::Views::new();
     let mut reattached = 0;
     for (checkout, relative, vcs) in checkouts_in(dir, project) {
-        if std::fs::symlink_metadata(checkout.join(".git")).is_err() {
+        let store = primary.join(relative);
+        if !checkout.is_dir() || !store.is_dir() {
             continue;
         }
-        let store = primary.join(relative);
         let outcome = vcs
             .linked_in(&store, |linked| {
                 linked.repair_registrations(crate::vcs::RegistrationRepair::Reattach {
                     checkout: &checkout,
                 })
             })
-            .map_err(|e| anyhow::anyhow!("cannot reattach {}: {e}", checkout.display()))?;
+            .with_context(|| format!("cannot reattach {}", checkout.display()))?;
         views.moved_unseen(&store);
         views.moved_unseen(&checkout);
         match outcome {
