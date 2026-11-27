@@ -28,7 +28,8 @@ fn the_harness_can_read_a_worktree_birth_as_a_ref_origin() {
         };
         use std::path::Path;
         pub fn adopted(vcs: &dyn Vcs, found: &FoundBranch, dest: &Path) -> Result<bool, VcsError> {
-            Ok(create_on(vcs, found, dest, CheckoutFiles::Written, None)? == RefOrigin::Adopted)
+            let views = repoweave::views::Views::new();
+            Ok(create_on(vcs, &views, found, dest, CheckoutFiles::Written, None)? == RefOrigin::Adopted)
         }
         pub fn authored_unpopulated(
             linked: &dyn LinkedCheckouts,
