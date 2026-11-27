@@ -316,7 +316,7 @@ A commit other than the checked-out one that names the old keys is not reported 
 
 **Error. Auto-fixable.** The project's `rwv.toml` holds keys it does not take, at the top level, in a member entry, in an `[integrations]` table (a table no built-in integration is named by counts whole) or in `[workweave]`, and would load without them. Every verb that reads the manifest refuses, listing each key and, where it is nearest to a key a verb writes, that verb filled with the value written under it.
 
-`--fix` keeps the checkout as a backup, then removes the keys from the working file and from HEAD's, committing only that removal; it renames nothing. Run the verb each key's line names to write what was meant.
+`--fix` keeps the checkout as a backup, then removes the keys from the working file and from HEAD's, committing only that removal; it renames nothing. Where the file also holds what an earlier release wrote, the same run rewrites that first, in a commit of its own. Run the verb each key's line names to write what was meant.
 
 #### `malformed`
 

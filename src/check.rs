@@ -11020,17 +11020,17 @@ fn repair_pre_schema_manifests(
         let Ok(text) = std::fs::read_to_string(&manifest_path) else {
             continue;
         };
-        if crate::manifest::pre_schema_keys(&text).is_empty()
-            && !crate::manifest::holds_retired_lock_table(&text)
-        {
-            let _ = remove_unknown_keys(vcs.as_ref(), views, &project, &manifest_path);
-            continue;
+        let earlier_release = !crate::manifest::pre_schema_keys(&text).is_empty()
+            || crate::manifest::holds_retired_lock_table(&text);
+        if earlier_release {
+            match fix_pre_schema_manifest(vcs.as_ref(), views, &manifest_path) {
+                Ok(PreSchemaFix::Rewritten { committed }) => {
+                    announce_pre_schema_rewrite(&project, committed)
+                }
+                _ => continue,
+            }
         }
-        if let Ok(PreSchemaFix::Rewritten { committed }) =
-            fix_pre_schema_manifest(vcs.as_ref(), views, &manifest_path)
-        {
-            announce_pre_schema_rewrite(&project, committed);
-        }
+        let _ = remove_unknown_keys(vcs.as_ref(), views, &project, &manifest_path);
     }
 }
 
@@ -12686,7 +12686,18 @@ fn apply_finding_repairs(
             } => match fix_pre_schema_manifest(world.project_vcs.as_ref(), views, manifest_path) {
                 Ok(PreSchemaFix::Rewritten { committed }) => {
                     announce_pre_schema_rewrite(project, committed);
-                    true
+                    match remove_unknown_keys(
+                        world.project_vcs.as_ref(),
+                        views,
+                        project,
+                        manifest_path,
+                    ) {
+                        Ok(_) => true,
+                        Err(reason) => {
+                            fix_errors.push(format!("{project}: rwv.toml not rewritten: {reason}"));
+                            false
+                        }
+                    }
                 }
                 Ok(PreSchemaFix::Withheld(reason)) => {
                     fix_errors.push(format!("{project}: rwv.toml not rewritten: {reason}"));

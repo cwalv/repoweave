@@ -440,8 +440,9 @@ the manifest refuses, listing each key and, where it is nearest to a key a verb 
 filled with the value written under it.
 
 `--fix` keeps the checkout as a backup, then removes the keys from the working file and from \
-HEAD's, committing only that removal; it renames nothing. Run the verb each key's line names to \
-write what was meant.";
+HEAD's, committing only that removal; it renames nothing. Where the file also holds what an \
+earlier release wrote, the same run rewrites that first, in a commit of its own. Run the verb each \
+key's line names to write what was meant.";
 
 const MALFORMED_ENTRY: &str = "Any other reason the project did not load. The message names which \
 file failed and carries that file's remedy — the manifest is yours to edit, at the line the \

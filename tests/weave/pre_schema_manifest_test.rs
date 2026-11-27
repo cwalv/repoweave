@@ -684,3 +684,37 @@ fn an_uncommitted_unknown_key_is_kept_in_a_backup_before_it_is_removed() {
         NEW_MANIFEST
     );
 }
+
+/// A manifest holding a retired `[lock]` table and a key it does not take
+/// loads after one `rwv doctor --fix`: each repair is its own commit.
+#[test]
+fn one_repair_removes_a_retired_lock_table_and_an_unknown_key_together() {
+    let tmp = common::tempdir().unwrap();
+    let both = format!(
+        "{}\n[lock]\nforgo-tag-names = true\n",
+        NEW_MANIFEST.replace(
+            "branch = \"develop\"\n",
+            "branch = \"develop\"\nbranh = \"dev\"\n"
+        )
+    );
+    let weave = weave_committing(tmp.path(), &both);
+    let before = commits(&weave);
+
+    let fixed = rwv(&weave).args(["doctor", "--fix"]).output().unwrap();
+    let said = String::from_utf8_lossy(&fixed.stdout);
+    assert!(
+        said.contains("rewrote what an earlier release wrote"),
+        "{said}"
+    );
+    assert!(said.contains("rwv.toml does not take"), "{said}");
+    assert!(
+        said.contains("rwv member set-branch github/acme/lib dev"),
+        "{said}"
+    );
+    assert_eq!(commits(&weave), before + 2);
+    assert_eq!(
+        project_git(&weave, &["show", "HEAD:rwv.toml"]),
+        NEW_MANIFEST.trim_end()
+    );
+    Manifest::from_path(&weave.project.join("rwv.toml")).expect("one repair converges");
+}
