@@ -12,6 +12,26 @@
 //!   - sync, land, `--retire` and abort pass over a detached `reference`
 //!     member that holds nothing of its own, and never write into the
 //!     canonical clone's own branch except by landing.
+//!
+//! Each test reddens under a mutation of the code it drives; a `reference`
+//! role skipped in a member loop is the family, as `continue` on
+//! `entry.role == Role::Reference`:
+//!
+//!   - create, a nested create and two workweaves: skipped in the member loop
+//!     of the workweave create (`src/workweave.rs`, the loop over the
+//!     manifest's entries that makes each member's checkout);
+//!   - delete: `remove_linked` (`src/workweave.rs`) also running `git checkout
+//!     -- .` in the canonical clone after it removes the linked checkout;
+//!   - sync: `src/update.rs`'s alignment items filtered with
+//!     `entry.role != Role::Reference`, beside `selection.covers`;
+//!   - land past a reference member: skipped in the loop over the manifest
+//!     that takes each project's savepoint (`src/sync.rs`, `take_project`),
+//!     and in the landing's member walk of `src/op_state.rs`;
+//!   - land refusing a reference member with commits of its own: skipped in
+//!     the member loop of `src/land.rs` that judges each member;
+//!   - land with `--retire`: skipped in the preconditions' member loop of
+//!     `src/sync.rs` that judges what retiring would lose;
+//!   - abort: skipped in the savepoint loop of `take_project`.
 
 use assert_cmd::Command as AssertCommand;
 use std::path::{Path, PathBuf};
