@@ -53,9 +53,35 @@ fn a_parent_rewritten_under_a_seat() {
 
 #[test]
 fn moving_a_weave_directory() {
+    moving_a_weave_directory_on(&[]);
+}
+
+/// The same Today, on a filesystem that clones and links no file: a
+/// transcript holds whatever the sandbox's filesystem supports.
+#[test]
+fn a_transcript_holds_on_a_filesystem_that_shares_no_files() {
+    let ws = common::build_workspace("app", &[(MEMBER, "owned")]);
+    let out = common::rwv()
+        .args(["workweave", "create", "--project", "app", "feat"])
+        .current_dir(&ws.workspace)
+        .env("RWV_TEST_WITHHOLD", "reflink,hard-link")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        said.contains("0 reflinked, 0 hardlinked, 1 written"),
+        "the withheld filesystem shares no file: {said}"
+    );
+    moving_a_weave_directory_on(&[("RWV_TEST_WITHHOLD", "reflink,hard-link")]);
+}
+
+fn moving_a_weave_directory_on(env: &[(&'static str, &'static str)]) {
     let ws = common::build_workspace("app", &[(MEMBER, "owned")]);
     let sandbox = ws._tmp.path().to_path_buf();
     let mut t = Transcript::new(&sandbox);
+    for (key, value) in env {
+        t.with_env(key, value);
+    }
 
     t.rwv(
         &ws.workspace,
@@ -380,5 +406,11 @@ fn a_transcript_does_not_depend_on_how_the_filesystem_places_files() {
     assert_eq!(
         common::scenario_doc::placement_counts_hidden("3 written elsewhere, 1 reflinked"),
         "3 written elsewhere, 1 reflinked"
+    );
+    assert_eq!(
+        common::scenario_doc::placement_fields_hidden(
+            r#"{"reflinked": 3, "hardlinked": 0, "written": 12, "written_by": "x"}"#
+        ),
+        r#"{"reflinked": <n>, "hardlinked": <n>, "written": <n>, "written_by": "x"}"#
     );
 }

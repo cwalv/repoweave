@@ -23,6 +23,7 @@ pub struct Transcript {
     roots: Vec<(PathBuf, &'static str)>,
     text: String,
     path: Option<std::ffi::OsString>,
+    env: Vec<(&'static str, &'static str)>,
 }
 
 impl Transcript {
@@ -42,6 +43,7 @@ impl Transcript {
             roots,
             text: String::new(),
             path: None,
+            env: Vec::new(),
         }
     }
 
@@ -64,6 +66,11 @@ impl Transcript {
         self.path = Some(path);
     }
 
+    /// Run every later `rwv` with `key` set to `value`.
+    pub fn with_env(&mut self, key: &'static str, value: &'static str) {
+        self.env.push((key, value));
+    }
+
     /// Record a line the operator does by hand: a comment in the transcript.
     pub fn note(&mut self, line: &str) {
         self.text.push_str(&format!("# {line}\n"));
@@ -76,6 +83,7 @@ impl Transcript {
         if let Some(path) = &self.path {
             cmd.env("PATH", path);
         }
+        cmd.envs(self.env.iter().copied());
         self.record(format!("rwv {}", shell_words(args)), dir, cmd)
     }
 
@@ -124,7 +132,9 @@ impl Transcript {
         {
             text = text.replace(&form.display().to_string(), "<tmp>");
         }
-        placement_counts_hidden(&ages_hidden(&shas_hidden(&scratch_names_hidden(&text))))
+        placement_fields_hidden(&placement_counts_hidden(&ages_hidden(&shas_hidden(
+            &scratch_names_hidden(&text),
+        ))))
     }
 
     /// Hold the recording equal to the `transcript` blocks of `file`'s Today
@@ -255,6 +265,26 @@ pub fn placement_counts_hidden(text: &str) -> String {
         }
     }
     out
+}
+
+/// `"reflinked": 1` in a `--json` envelope: each placement count reads
+/// `<n>`, for the reason [`placement_counts_hidden`] gives.
+pub fn placement_fields_hidden(text: &str) -> String {
+    let mut text = text.to_owned();
+    for key in ["\"reflinked\": ", "\"hardlinked\": ", "\"written\": "] {
+        let mut out = String::new();
+        let mut rest = text.as_str();
+        while let Some(at) = rest.find(key) {
+            let after = at + key.len();
+            let digits = rest[after..].bytes().take_while(u8::is_ascii_digit).count();
+            out.push_str(&rest[..after]);
+            out.push_str(if digits == 0 { "" } else { "<n>" });
+            rest = &rest[after + digits..];
+        }
+        out.push_str(rest);
+        text = out;
+    }
+    text
 }
 
 /// `started 2s ago`: a duration since a moment, which differs on every run.

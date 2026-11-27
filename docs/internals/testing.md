@@ -640,8 +640,10 @@ run of the deletion rule drops. Every cell passes on the tree.
 does today and a target, and `tests/docs/scenarios_test.rs` holds each Today
 section to the binary: the test drives the commands in a hermetic fixture
 through `tests/common/scenario_doc.rs`, which records each command, its output
-and any non-zero exit, normalizes sandbox paths, commit ids, scratch names, the file-placement counts the filesystem decides, and
-durations, and fails when the recording differs from the section.
+and any non-zero exit, normalizes sandbox paths, commit ids, scratch names, the file-placement counts the filesystem decides (in text and in
+`--json`), and durations, and fails when the recording differs from the section.
+One scenario also runs with `RWV_TEST_WITHHOLD=reflink,hard-link`, as on a
+filesystem that clones and links no file, and holds the same section.
 `RWV_BLESS_SCENARIOS=1` rewrites the section from the recording, to be
 reviewed as a diff. A scenario is the instrument for a change of words or
 behavior in a verb it drives, so its failure is a prompt to read the diff, not

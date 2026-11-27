@@ -66,10 +66,16 @@ pub(crate) struct Filesystem;
 
 impl FilePrimitives for Filesystem {
     fn reflink(&self, from: &Path, to: &Path) -> io::Result<()> {
+        if crate::test_pause::withheld_at("reflink", to) {
+            return Err(io::ErrorKind::Unsupported.into());
+        }
         reflink_copy::reflink(from, to)
     }
 
     fn hardlink(&self, from: &Path, to: &Path) -> io::Result<()> {
+        if crate::test_pause::withheld_at("hard-link", to) {
+            return Err(io::ErrorKind::Unsupported.into());
+        }
         std::fs::hard_link(from, to)
     }
 }
