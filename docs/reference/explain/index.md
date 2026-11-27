@@ -58,6 +58,7 @@ rwv explain <verb> --schema
 - **entry-point** — declare or remove one of the project's named entry points
 - **activate** — set the active project, create symlinks, run integration install hooks
 - **materialize** — settle drift, clean up disabled integrations, repair weave-root symlinks, and run integration install hooks for the presented project, without selecting anything
+- **retire** — reduce a project to a pointer naming where its work went
 
 ### Agents and scripting
 
