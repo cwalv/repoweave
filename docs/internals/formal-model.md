@@ -196,8 +196,15 @@ the stop state after its last commit), so a kill falls between or
   call; removing the registration ends that HEAD, so its commits count only
   while the registration stands. `recover(Resolve)` refuses `Moved` when HEAD
   moved after the kill, and otherwise finishes with the per-path finish rule:
-  a path the operator wrote after the kill is kept in the finish's backup,
-  and create leaves it standing, never repopulating over it.
+  a path unlike the record is kept in the finish's backup and then
+  written, an operator's write after the kill included. With
+  `--placement placed`, create registers without files, places each path
+  from another checkout of the store, writes the paths still missing, then
+  compares each path to the record and writes again each one that differs;
+  under `placed-mismatch` the placer puts another version at a path. A kill
+  between placed paths, or between that compare and the write, is finished
+  by the same rule. A create that unmarks with a placed path unlike the
+  record is `WRONG-WRITE` (`--mut-placed-unverified`).
 - `update.rs`: `rwv update --remote` over up to three repos: each branch
   the remote moved past reset as a ref, then pinned, under the operation's
   record, with rwv killed between any two steps, then `--continue` or

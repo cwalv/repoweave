@@ -29,7 +29,7 @@ const USAGE: &str = "usage:
                   [--mut-no-group-rule] [--mut-undo-by-journal]
                   [--mut-doctor-finishes-keyed] [COMMON]
                   PLAN: align | prune | mixed | retire
-  rwv-model checkouts OPERATION [--concurrent] [--edits N] [--commits N] [--kills N] [--consent]
+  rwv-model checkouts OPERATION [--concurrent] [--edits N] [--commits N] [--kills N] [--consent] [--placement written|placed|placed-mismatch]
                   [--mut-finish-overwrites] [--mut-no-group-rule] [--mut-recover-ignores-moved]
                   [--mut-no-keep-first] [COMMON]
                   OPERATION: create | remove
@@ -240,11 +240,22 @@ fn checkouts_cfg(a: &Args) -> Result<checkouts::Cfg, String> {
         commits: small("--commits", 1)?,
         kills: small("--kills", 2)?,
         consent: a.has("--consent"),
+        placement: match a.value("--placement") {
+            None | Some("written") => checkouts::Placement::Written,
+            Some("placed") => checkouts::Placement::Placed,
+            Some("placed-mismatch") => checkouts::Placement::PlacedMismatch,
+            Some(v) => {
+                return Err(format!(
+                    "--placement takes written, placed or placed-mismatch, not {v}"
+                ))
+            }
+        },
         mutants: checkouts::Mutants {
             finish_overwrites: a.has("--mut-finish-overwrites"),
             no_group_rule: a.has("--mut-no-group-rule"),
             recover_ignores_moved: a.has("--mut-recover-ignores-moved"),
             no_keep_first: a.has("--mut-no-keep-first"),
+            placed_unverified: a.has("--mut-placed-unverified"),
         },
     })
 }
@@ -654,6 +665,9 @@ const RELEASE: &[&str] = &[
     "restore next-commit --resolve --edits 1 --moves 1 --kills 1",
     "integrate replay --kills 4 --hand 3 --moves 2 --max-states 30000000",
     "checkouts create --edits 12 --commits 8 --concurrent --kills 12 --max-states 80000000",
+    "checkouts create --placement placed --edits 12 --commits 8 --concurrent --kills 12 --max-states 80000000",
+    "checkouts create --placement placed-mismatch --edits 12 --commits 8 --concurrent --kills 12 --max-states 80000000",
+    "checkouts create --placement placed-mismatch --edits 3 --commits 2 --concurrent --kills 4 --check-reduction",
     "bracket switch --edits 15 --moves 15 --concurrent --kills 15",
     "bracket rewritten --edits 15 --moves 15 --concurrent --kills 15",
     "restore next-commit --each-init --init1 31 --edits 2 --moves 1 --kills 2 --concurrent",
@@ -778,6 +792,8 @@ const RELEASE: &[&str] = &[
     "integrate replay --kills 1 --hand 0 --mut-relock-write-first --expect WRONG-WRITE",
     "seats --ops 2 --no-compare --expect WRONG-WRITE",
     "checkouts create --mut-finish-overwrites --expect LOSS",
+    "checkouts create --placement placed-mismatch --edits 0 --commits 0 --kills 0 --mut-placed-unverified --expect WRONG-WRITE",
+    "checkouts create --placement placed-mismatch --edits 1 --commits 0 --kills 1 --mut-finish-overwrites --expect LOSS",
     "checkouts remove --consent --mut-finish-overwrites --expect LOSS",
     "checkouts create --mut-recover-ignores-moved --expect WRONG-WRITE",
     "checkouts remove --consent --edits 2 --mut-recover-ignores-moved --expect LOSS",

@@ -54,6 +54,19 @@ pub struct Mutants {
     pub recover_ignores_moved: bool,
     /// The removal backs nothing up before its marker.
     pub no_keep_first: bool,
+    /// A create unmarks without comparing the files it placed to the
+    /// record.
+    pub placed_unverified: bool,
+}
+
+/// How a create fills its files: by writing every one, or by placing what
+/// other checkouts of the store hold first and writing the rest, where a
+/// placed file may not hold the record's bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Placement {
+    Written,
+    Placed,
+    PlacedMismatch,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -64,6 +77,7 @@ pub struct Cfg {
     pub commits: u8,
     pub kills: u8,
     pub consent: bool,
+    pub placement: Placement,
     pub mutants: Mutants,
 }
 
@@ -73,7 +87,9 @@ pub enum Pc {
     Keep,
     Mark,
     Register,
+    Place(u8),
     Files(u8),
+    Verify(u8),
     Deregister,
     Result,
     Unmark,
@@ -87,8 +103,9 @@ pub fn table_step(op: Op, pc: Pc) -> Option<&'static str> {
     match (op, pc) {
         (Op::Remove, Pc::Keep) => Some("K"),
         (_, Pc::Mark) => Some("M"),
-        (Op::Create, Pc::Register | Pc::Files(_)) => Some("W1"),
+        (Op::Create, Pc::Register | Pc::Place(_) | Pc::Files(_) | Pc::Verify(_)) => Some("W1"),
         (Op::Remove, Pc::Files(_) | Pc::Deregister) => Some("W1"),
+        (Op::Remove, Pc::Place(_) | Pc::Verify(_)) => None,
         (_, Pc::Result) => Some("R"),
         (_, Pc::Unmark) => Some("U"),
         (Op::Create, Pc::Keep | Pc::Deregister) | (Op::Remove, Pc::Register) => None,
@@ -182,11 +199,21 @@ fn now(s: &S) -> Start {
     }
 }
 
-fn after_files(op: Op, i: u8) -> Pc {
-    match op {
+fn after_files(cfg: &Cfg, i: u8) -> Pc {
+    match cfg.op {
         _ if (i as usize) + 1 < P => Pc::Files(i + 1),
+        Op::Create if cfg.placement != Placement::Written => Pc::Verify(0),
         Op::Create => Pc::Result,
         Op::Remove => Pc::Deregister,
+    }
+}
+
+/// What the placer puts at path `p`: the record's bytes, or, under
+/// `PlacedMismatch`, another version at path 0.
+fn placed(cfg: &Cfg, p: usize) -> C {
+    match cfg.placement {
+        Placement::PlacedMismatch if p == 0 => content(Commit::N, p),
+        _ => populated(p),
     }
 }
 
@@ -301,8 +328,58 @@ fn step(s: &mut S, cfg: &Cfg) -> String {
             }
             s.reg = true;
             s.dir = Some([C::Abs, C::Abs]);
-            goto(s, Pc::Files(0));
-            "registration and directory".into()
+            goto(
+                s,
+                match cfg.placement {
+                    Placement::Written => Pc::Files(0),
+                    Placement::Placed | Placement::PlacedMismatch => Pc::Place(0),
+                },
+            );
+            "registration and directory, no files".into()
+        }
+        Pc::Place(i) => {
+            let p = i as usize;
+            let mut f = files(s);
+            let l = if f[p] == C::Abs {
+                f[p] = placed(cfg, p);
+                format!("path {p} placed from another checkout")
+            } else {
+                format!("path {p} not empty: left to the fill")
+            };
+            s.dir = Some(f);
+            goto(
+                s,
+                if p + 1 < P {
+                    Pc::Place(i + 1)
+                } else {
+                    Pc::Files(0)
+                },
+            );
+            l
+        }
+        Pc::Verify(i) => {
+            let p = i as usize;
+            let mut f = files(s);
+            let l = if f[p] == populated(p) || cfg.mutants.placed_unverified {
+                format!("path {p} matches the record")
+            } else if f[p] == placed(cfg, p) {
+                f[p] = populated(p);
+                format!("path {p} placed unlike the record: checked out again")
+            } else {
+                f[p] = populated(p);
+                s.window = true;
+                format!("path {p} changed since the compare: checked out again (guard window)")
+            };
+            s.dir = Some(f);
+            goto(
+                s,
+                if p + 1 < P {
+                    Pc::Verify(i + 1)
+                } else {
+                    Pc::Result
+                },
+            );
+            l
         }
         Pc::Files(i) => {
             let p = i as usize;
@@ -314,8 +391,12 @@ fn step(s: &mut S, cfg: &Cfg) -> String {
             if pr.verb == Verb::Recover && op == Op::Create && pr.head != marked_start(s).head {
                 s.wrong_write = true;
             }
+            let fill_only =
+                op == Op::Create && live(pr.verb) && cfg.placement != Placement::Written;
             let l = if f[p] == to {
                 format!("path {p} at its end")
+            } else if fill_only && f[p] != from {
+                format!("path {p} placed: not written")
             } else if f[p] == from {
                 f[p] = to;
                 format!("path {p} written")
@@ -328,13 +409,24 @@ fn step(s: &mut S, cfg: &Cfg) -> String {
                 format!("path {p} changed since the kill: overwritten")
             } else {
                 ids(&f[p], &mut s.kept);
-                if op == Op::Remove {
-                    f[p] = to;
-                }
-                format!("path {p} changed since the kill: kept in the finish's backup")
+                f[p] = to;
+                format!("path {p} unlike the record: kept in the finish's backup, then written")
             };
             s.dir = Some(f);
-            goto(s, after_files(op, i));
+            goto(
+                s,
+                if live(pr.verb) {
+                    after_files(cfg, i)
+                } else {
+                    after_files(
+                        &Cfg {
+                            placement: Placement::Written,
+                            ..*cfg
+                        },
+                        i,
+                    )
+                },
+            );
             l
         }
         Pc::Deregister => {
@@ -714,6 +806,13 @@ impl Model for CheckoutsModel {
                 recovery: None,
             });
         }
+        if label.ends_with(": unmarked") && (0..P).any(|p| files(t)[p] == content(Commit::N, p)) {
+            v.push(Violation {
+                kind: "WRONG-WRITE",
+                key: "a create ended holding a placed file that is not the record's".into(),
+                recovery: None,
+            });
+        }
         if label.contains("(guard window)") {
             v.push(Violation {
                 kind: "PARITY-GUARD-WINDOW",
@@ -858,7 +957,9 @@ pub fn steps_run(op: Op) -> BTreeSet<&'static str> {
         Pc::Keep,
         Pc::Mark,
         Pc::Register,
+        Pc::Place(0),
         Pc::Files(0),
+        Pc::Verify(0),
         Pc::Deregister,
         Pc::Result,
         Pc::Unmark,
