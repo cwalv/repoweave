@@ -306,7 +306,7 @@ The set-mode's carries `branch` and the `record` written:
 https://raw.githubusercontent.com/cwalv/repoweave/v0.26.1/docs/reference/schemas/branch-set-mode.json (`rwv explain branch --schema` prints it in full)
 
 The rename's carries `from`, `to`, the `record` it moved, `retargeted`, the
-branches whose records now land into the new name, and `left`, each `repo` and
+branches whose records now land into the new name, and `left`, each `path` and
 `remote` still holding the old name:
 
 https://raw.githubusercontent.com/cwalv/repoweave/v0.26.1/docs/reference/schemas/branch-rename.json (`rwv explain branch --schema` prints it in full)

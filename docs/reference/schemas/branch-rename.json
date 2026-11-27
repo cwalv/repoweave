@@ -49,15 +49,15 @@
       "description": "A remote still holding a branch under the name a rename left.",
       "type": "object",
       "required": [
-        "remote",
-        "repo"
+        "path",
+        "remote"
       ],
       "properties": {
-        "remote": {
+        "path": {
+          "description": "The repo's workspace-relative path, `projects/<name>` for the project repo.",
           "type": "string"
         },
-        "repo": {
-          "description": "The repo, `projects/<name>` for the project repo.",
+        "remote": {
           "type": "string"
         }
       }

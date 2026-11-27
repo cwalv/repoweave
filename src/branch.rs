@@ -71,8 +71,9 @@ pub struct BranchRenameJsonOutput {
 /// A remote still holding a branch under the name a rename left.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct LeftRemote {
-    /// The repo, `projects/<name>` for the project repo.
-    pub repo: String,
+    /// The repo's workspace-relative path, `projects/<name>` for the project
+    /// repo.
+    pub path: String,
     pub remote: String,
 }
 
@@ -1182,7 +1183,7 @@ pub fn run_rename(
         for copy in &copies {
             eprintln!("left: {} {old}: {} still has it", repo.label, copy.remote);
             left.push(LeftRemote {
-                repo: repo.label.to_string(),
+                path: repo.label.to_string(),
                 remote: copy.remote.to_string(),
             });
         }

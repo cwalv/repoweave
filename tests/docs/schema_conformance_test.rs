@@ -1995,7 +1995,7 @@ fn branch_rename_corpus() -> Vec<(&'static str, Value)> {
                     record,
                     retargeted: vec!["stacked".to_owned()],
                     left: vec![LeftRemote {
-                        repo: "github/o/lib".to_owned(),
+                        path: "github/o/lib".to_owned(),
                         remote: "origin".to_owned(),
                     }],
                 }),

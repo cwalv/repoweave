@@ -323,7 +323,7 @@ Rename the project repo's checked-out branch to `<new>`. A declared-mode project
 
 Refused, before anything changes: a branch with no record that reads (`target` `unrecorded`, `conflict`, `unreadable`); a `<new>` that exists as a local branch of any repo the rename moves, or on a remote as last fetched without `--adopt` (`name` `exists`), or that holds a record of a value other than the one moved (`name` `exists` without `--adopt`; with it, `target` `differs` listing both values); a feature `<new>` that a live weave branch declares for a member (`name` `declared`) or that another project's feature uses for a member both list (`name` `feature`); the records branch's name or a name below it (`name` `reserved`); a branch checked out in another workspace (`checkout`); a record that lands into `<old>` and does not read (`target`); a detached project repo. See [`rwv explain branch`](./explain/branch.md).
 
-`--json` emits the envelope `{"$schema": "...", "from": "...", "to": "...", "record": {...}, "retargeted": [...], "left": [...]}`: the record moved, the branches now landing into the new name, and each `repo` and `remote` still holding the old name. See [JSON envelope convention](#--json-envelope-convention).
+`--json` emits the envelope `{"$schema": "...", "from": "...", "to": "...", "record": {...}, "retargeted": [...], "left": [...]}`: the record moved, the branches now landing into the new name, and each `path` and `remote` still holding the old name. See [JSON envelope convention](#--json-envelope-convention).
 
 ### `rwv branch delete <W> [--target <T>] [--discard-unlanded] [--delete-remote] [--delete-remote-unlanded <repo>]... [--json] [--project <name>]`
 
