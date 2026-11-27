@@ -394,7 +394,7 @@ fn clone_defines_the_lock_merge_driver_a_plain_git_clone_lacks() {
         &[
             "clone",
             "-q",
-            &common::file_url(&weave.project()),
+            &common::file_url(weave.project()),
             &plain.to_string_lossy(),
         ],
     );
