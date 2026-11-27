@@ -215,7 +215,6 @@ fn stub_path() -> (tempfile::TempDir, String) {
 fn run_hook(cwd: &Path, stdin: &str) -> std::process::Output {
     let (_stubs, path) = stub_path();
     let mut hook = Command::new(pre_push_hook());
-    common::unqueued_gate(&mut hook);
     let mut child = hook
         .current_dir(cwd)
         .env("PATH", &path)
@@ -242,7 +241,6 @@ fn cargo_runs_of_one_gate() -> &'static [String] {
         let fixture = fixture_repo();
         let (_stubs, path) = stub_path();
         let mut gate = Command::new(fixture.path().join("scripts/ci-local.sh"));
-        common::unqueued_gate(&mut gate);
         let out = gate
             .current_dir(fixture.path())
             .env("PATH", &path)

@@ -152,7 +152,9 @@ fn run_script(
     // The gate exports its thread count to the suite running this test;
     // inherited, it would stand in for the count the script derives.
     cmd.env_remove("RUST_TEST_THREADS");
-    common::unqueued_gate(&mut cmd);
+    // The caller's own, inherited, would stand in for the niceness a test
+    // names.
+    cmd.env_remove("RWV_GATE_NICE");
     for (k, v) in extra_env {
         cmd.env(k, v);
     }
@@ -1006,7 +1008,6 @@ fn run_recording(
         .env("CI_LOCAL_TEST_TMPDIR_LOG", &log)
         .env("CI_LOCAL_TEST_CARGO_EXIT", cargo_exit)
         .env("GIT_CONFIG_GLOBAL", "/dev/null");
-    common::unqueued_gate(&mut cmd);
     for var in [
         "CI_LOCAL_TEST_DRIFT_FILE",
         "CI_LOCAL_TEST_WINDOWS_TARGET_INSTALLED",
@@ -2012,7 +2013,6 @@ fn the_model_check_stage_refuses_where_systemd_run_is_absent() {
         .current_dir(fixture.path())
         .env_clear()
         .env("PATH", bin.path())
-        .env("RWV_GATE_SLOTS", "off")
         .env("TMPDIR", std::env::temp_dir())
         .output()
         .expect("ci-local.sh runs");
@@ -2094,6 +2094,154 @@ fn a_bound_that_is_not_a_positive_whole_number_is_refused() {
             "{bound:?}: {}",
             stderr_of(&out)
         );
+    }
+}
+
+fn niceness_of(pid: u32) -> i32 {
+    let out = Command::new("ps")
+        .args(["-o", "nice=", "-p", &pid.to_string()])
+        .output()
+        .expect("ps runs");
+    String::from_utf8_lossy(&out.stdout)
+        .trim()
+        .parse()
+        .expect("ps prints a niceness")
+}
+
+/// Runs the gate `raised` nicer than this test runs, with a `cargo` that
+/// records the niceness of each process it runs as.
+fn run_niced_recording(
+    raised: i32,
+    args: &[&str],
+    extra_env: &[(&str, &str)],
+) -> (Output, Vec<i32>) {
+    let stub = stub_bin_dir();
+    let seen = stub.path().join("niceness");
+    common::write_executable(
+        &stub.path().join("cargo"),
+        format!(
+            "#!/bin/sh\nprintf 'STUB_CARGO: %s\\n' \"$*\"\nps -o nice= -p $$ | tr -d ' ' >> '{}'\n",
+            seen.display()
+        ),
+    );
+    let fixture = fixture_repo();
+    let script = ci_local_sh();
+    let mut nice_args = vec![
+        "-n".to_owned(),
+        raised.to_string(),
+        script.display().to_string(),
+    ];
+    nice_args.extend(args.iter().map(|a| (*a).to_owned()));
+    let nice_args: Vec<&str> = nice_args.iter().map(String::as_str).collect();
+    let out = run_script(
+        Path::new("nice"),
+        fixture.path(),
+        stub.path(),
+        &nice_args,
+        extra_env,
+    );
+    let recorded = std::fs::read_to_string(&seen)
+        .unwrap_or_default()
+        .lines()
+        .map(|l| l.parse().expect("a niceness"))
+        .collect();
+    (out, recorded)
+}
+
+/// RWV_GATE_NICE names the niceness every process of the run runs at, not a
+/// step from the niceness the gate started at.
+#[test]
+fn every_process_of_a_run_runs_at_the_niceness_it_names() {
+    let started = (niceness_of(std::process::id()) + 2).min(19);
+    let named = (started + 3).min(19);
+    let (out, recorded) = run_niced_recording(
+        2,
+        &["--stages=fmt,clippy"],
+        &[("RWV_GATE_NICE", &named.to_string())],
+    );
+    assert!(out.status.success(), "{}", stderr_of(&out));
+    assert_eq!(recorded, [named, named, named], "{}", stdout_of(&out));
+}
+
+/// Unset, the run keeps the niceness it was started at.
+#[test]
+fn a_run_with_no_niceness_named_keeps_the_one_it_started_at() {
+    let started = (niceness_of(std::process::id()) + 2).min(19);
+    let (out, recorded) = run_niced_recording(2, &["--stages=fmt"], &[]);
+    assert!(out.status.success(), "{}", stderr_of(&out));
+    assert_eq!(recorded, [started]);
+}
+
+#[test]
+fn a_niceness_below_the_one_the_gate_starts_at_is_refused_before_any_stage() {
+    let started = (niceness_of(std::process::id()) + 1).min(19);
+    let named = started - 1;
+    if named < 0 {
+        return;
+    }
+    let (out, recorded) = run_niced_recording(
+        1,
+        &["--stages=fmt"],
+        &[("RWV_GATE_NICE", &named.to_string())],
+    );
+    assert_eq!(out.status.code(), Some(1), "{}", stdout_of(&out));
+    assert!(
+        stderr_of(&out).contains(&format!(
+            "RWV_GATE_NICE={named} is below the niceness the gate starts at, {started}"
+        )),
+        "{}",
+        stderr_of(&out)
+    );
+    assert!(recorded.is_empty());
+}
+
+#[test]
+fn a_niceness_that_is_not_one_from_0_to_19_is_refused() {
+    let stub = stub_bin_dir();
+    let fixture = fixture_repo();
+    for named in ["20", "-1", "low", "1.5"] {
+        let out = run_ci_local(
+            fixture.path(),
+            stub.path(),
+            &["--stages=fmt"],
+            &[("RWV_GATE_NICE", named)],
+        );
+        assert_eq!(out.status.code(), Some(1), "{named:?}");
+        assert!(
+            stderr_of(&out).contains("RWV_GATE_NICE must be a niceness from 0 to 19"),
+            "{named:?}: {}",
+            stderr_of(&out)
+        );
+        assert!(!stdout_of(&out).contains("STUB_CARGO"), "{named:?}");
+    }
+}
+
+/// The slot queue's knobs are refused rather than ignored: a gate told to
+/// queue that ran unqueued would be a guess at what its caller meant.
+#[test]
+fn a_run_naming_a_slot_queue_knob_is_refused_naming_the_niceness() {
+    let stub = stub_bin_dir();
+    let fixture = fixture_repo();
+    for (knob, value) in [
+        ("RWV_GATE_SLOTS", "off"),
+        ("RWV_GATE_SLOTS", "2"),
+        ("RWV_GATE_LANE", "seat"),
+        ("RWV_GATE_SLOT_DIR", "/tmp/slots"),
+    ] {
+        let out = run_ci_local(
+            fixture.path(),
+            stub.path(),
+            &["--stages=fmt"],
+            &[(knob, value)],
+        );
+        assert_eq!(out.status.code(), Some(1), "{knob}={value}");
+        let err = stderr_of(&out);
+        assert!(
+            err.contains(&format!("{knob} is set, but gates are not queued"))
+                && err.contains("RWV_GATE_NICE=<n>"),
+            "{knob}={value}: {err}"
+        );
+        assert!(!stdout_of(&out).contains("STUB_CARGO"), "{knob}={value}");
     }
 }
 
@@ -2405,134 +2553,6 @@ fn only_test_shards_one_target_and_leaves_the_rest_and_the_doctests() {
     assert!(stderr_of(&out).contains("lists no test target named no_such_target"));
 }
 
-/// A `cargo` that records which gate ran it and does not return while that
-/// gate's hold file stands.
-const HOLDING_CARGO: &str = "#!/bin/sh\n\
-printf '%s\\n' \"$GATE_NAME\" >> \"$GATE_ORDER_FILE\"\n\
-while [ -e \"$GATE_HOLD_DIR/$GATE_NAME\" ]; do sleep 0.1; done\n\
-exit 0\n";
-
-/// A spawned gate that does not outlive the test that spawned it, whichever
-/// way the test ends: it is told to stop, which ends its whole process group.
-struct Gate(std::process::Child);
-
-impl std::ops::Deref for Gate {
-    type Target = std::process::Child;
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl std::ops::DerefMut for Gate {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-
-impl Drop for Gate {
-    fn drop(&mut self) {
-        if self.0.try_wait().ok().flatten().is_none() {
-            let _ = Command::new("kill")
-                .args(["-TERM", &self.0.id().to_string()])
-                .status();
-            let _ = self.0.wait();
-        }
-    }
-}
-
-fn started_gates(order: &Path) -> Vec<String> {
-    std::fs::read_to_string(order)
-        .unwrap_or_default()
-        .lines()
-        .map(str::to_owned)
-        .collect()
-}
-
-fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
-    for _ in 0..600 {
-        if done() {
-            return;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    }
-    panic!("timed out waiting for {what}");
-}
-
-/// With one slot, a second gate waits for the first however long it holds the
-/// slot and says it is queued, and of two waiting gates the one in the
-/// landing lane takes the slot first, though the seat-lane gate asked first.
-#[test]
-fn gates_over_the_slot_limit_queue_and_a_landing_gate_jumps_the_queue() {
-    let fixture = fixture_repo();
-    let stub = stub_bin_dir();
-    common::write_executable(&stub.path().join("cargo"), HOLDING_CARGO);
-    let work = common::tempdir().unwrap();
-    let hold = work.path().join("hold");
-    std::fs::create_dir(&hold).unwrap();
-    let order = work.path().join("order");
-    let slots = work.path().join("slots");
-    let real_path = std::env::var("PATH").unwrap_or_default();
-
-    let start = |name: &str, lane: &str| {
-        std::fs::write(hold.join(name), "").unwrap();
-        let log = std::fs::File::create(work.path().join(format!("{name}.log"))).unwrap();
-        let mut cmd = Command::new(ci_local_sh());
-        cmd.args(["--stages=test"])
-            .current_dir(fixture.path())
-            .env("PATH", format!("{}:{real_path}", stub.path().display()))
-            .env("RWV_GATE_SLOTS", "1")
-            .env("RWV_GATE_SLOT_DIR", &slots)
-            .env("RWV_GATE_LANE", lane)
-            .env("GATE_NAME", name)
-            .env("GATE_ORDER_FILE", &order)
-            .env("GATE_HOLD_DIR", &hold)
-            .env_remove("RWV_GATE_SLOT_HELD")
-            .env_remove("RUST_TEST_THREADS")
-            .stdout(log.try_clone().unwrap())
-            .stderr(log);
-        Gate(cmd.spawn().unwrap())
-    };
-    let log_of = |name: &str| {
-        std::fs::read_to_string(work.path().join(format!("{name}.log"))).unwrap_or_default()
-    };
-
-    let mut first = start("first", "seat");
-    wait_for("the first gate to run its suite", || {
-        started_gates(&order) == ["first"]
-    });
-    let mut seat = start("seat", "seat");
-    wait_for("the seat-lane gate to queue", || {
-        log_of("seat").contains("queued for a gate slot before test")
-    });
-    let mut landing = start("landing", "landing");
-    wait_for("the landing-lane gate to queue", || {
-        log_of("landing").contains("queued for a gate slot before test")
-    });
-    assert_eq!(
-        started_gates(&order),
-        ["first"],
-        "a gate over the limit ran"
-    );
-    assert!(
-        log_of("seat").contains("held by:\n    0: pid "),
-        "{}",
-        log_of("seat")
-    );
-
-    std::fs::remove_file(hold.join("first")).unwrap();
-    wait_for("the next gate to run", || started_gates(&order).len() == 2);
-    assert_eq!(started_gates(&order), ["first", "landing"]);
-    assert_eq!(seat.try_wait().unwrap().map(|s| s.code()), None);
-
-    std::fs::remove_file(hold.join("landing")).unwrap();
-    wait_for("the last gate to run", || started_gates(&order).len() == 3);
-    std::fs::remove_file(hold.join("seat")).unwrap();
-    for gate in [&mut first, &mut landing, &mut seat] {
-        assert!(gate.wait().unwrap().success());
-    }
-    assert_eq!(started_gates(&order), ["first", "landing", "seat"]);
-}
-
 /// A red fmt, clippy, doc or drift is reported before the suite runs: the
 /// lint stages come first, so a red among them ends the gate before any
 /// `cargo test`.
@@ -2552,109 +2572,6 @@ fn a_red_lint_stage_ends_the_gate_before_the_suite_runs() {
         "{stdout}"
     );
     assert!(!stdout.contains("STUB_CARGO: test"), "{stdout}");
-}
-
-/// Time spent waiting for a slot is not time the run has used: a gate bound
-/// shorter than its wait still completes.
-#[test]
-fn queued_time_does_not_count_against_the_gate_bound() {
-    let fixture = fixture_repo();
-    let stub = stub_bin_dir();
-    common::write_executable(&stub.path().join("cargo"), HOLDING_CARGO);
-    let work = common::tempdir().unwrap();
-    let hold = work.path().join("hold");
-    std::fs::create_dir(&hold).unwrap();
-    let order = work.path().join("order");
-    let slots = work.path().join("slots");
-    let real_path = std::env::var("PATH").unwrap_or_default();
-    let start = |name: &str, bound: &str| {
-        std::fs::write(hold.join(name), "").unwrap();
-        let mut cmd = Command::new(ci_local_sh());
-        cmd.args(["--stages=test"])
-            .current_dir(fixture.path())
-            .env("PATH", format!("{}:{real_path}", stub.path().display()))
-            .env("RWV_GATE_SLOTS", "1")
-            .env("RWV_GATE_SLOT_DIR", &slots)
-            .env("RWV_GATE_LANE", "seat")
-            .env("RWV_GATE_TIMEOUT_SECS", bound)
-            .env("GATE_NAME", name)
-            .env("GATE_ORDER_FILE", &order)
-            .env("GATE_HOLD_DIR", &hold)
-            .env_remove("RWV_GATE_SLOT_HELD")
-            .env_remove("RUST_TEST_THREADS")
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
-        Gate(cmd.spawn().unwrap())
-    };
-    let mut holder = start("holder", "600");
-    wait_for("the holder to run", || started_gates(&order) == ["holder"]);
-    let mut waiter = start("waiter", "3");
-    std::thread::sleep(std::time::Duration::from_secs(5));
-    assert_eq!(waiter.try_wait().unwrap().map(|s| s.code()), None);
-    std::fs::remove_file(hold.join("holder")).unwrap();
-    wait_for("the waiter to run", || started_gates(&order).len() == 2);
-    std::fs::remove_file(hold.join("waiter")).unwrap();
-    assert!(holder.wait().unwrap().success());
-    assert_eq!(waiter.wait().unwrap().code(), Some(0));
-}
-
-/// A slot is released when its holder dies however it dies: a gate killed
-/// outright leaves no stale slot for the next to wait on.
-#[test]
-fn a_slot_is_released_when_its_holder_is_killed() {
-    let fixture = fixture_repo();
-    let stub = stub_bin_dir();
-    common::write_executable(&stub.path().join("cargo"), HOLDING_CARGO);
-    let work = common::tempdir().unwrap();
-    let hold = work.path().join("hold");
-    std::fs::create_dir(&hold).unwrap();
-    let order = work.path().join("order");
-    let slots = work.path().join("slots");
-    let real_path = std::env::var("PATH").unwrap_or_default();
-    let start = |name: &str| {
-        std::fs::write(hold.join(name), "").unwrap();
-        let mut cmd = Command::new(ci_local_sh());
-        cmd.args(["--stages=test"])
-            .current_dir(fixture.path())
-            .env("PATH", format!("{}:{real_path}", stub.path().display()))
-            .env("RWV_GATE_SLOTS", "1")
-            .env("RWV_GATE_SLOT_DIR", &slots)
-            .env("RWV_GATE_LANE", "seat")
-            .env("GATE_NAME", name)
-            .env("GATE_ORDER_FILE", &order)
-            .env("GATE_HOLD_DIR", &hold)
-            .env_remove("RWV_GATE_SLOT_HELD")
-            .env_remove("RUST_TEST_THREADS")
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
-        Gate(cmd.spawn().unwrap())
-    };
-    let mut first = start("first");
-    wait_for("the first gate to run", || {
-        started_gates(&order) == ["first"]
-    });
-    let held = std::fs::read_to_string(slots.join("slots/0")).unwrap();
-    let pid = held
-        .split_whitespace()
-        .nth(1)
-        .unwrap()
-        .trim_end_matches(',')
-        .to_owned();
-    let mut second = start("second");
-    std::thread::sleep(std::time::Duration::from_secs(1));
-    assert_eq!(started_gates(&order), ["first"]);
-    assert!(Command::new("kill")
-        .args(["-9", &pid])
-        .status()
-        .unwrap()
-        .success());
-    wait_for("the second gate to take the freed slot", || {
-        started_gates(&order) == ["first", "second"]
-    });
-    std::fs::remove_file(hold.join("first")).unwrap();
-    std::fs::remove_file(hold.join("second")).unwrap();
-    assert!(second.wait().unwrap().success());
-    let _ = first.wait();
 }
 
 /// `--tier=inner` is the lint stages and the suite without the scenario,
@@ -2753,231 +2670,4 @@ fn the_fixup_tier_runs_the_lint_stages_alone_and_names_the_parent_it_reuses() {
             stdout_of(&out)
         );
     }
-}
-
-/// A gate another gate starts never waits for a slot: with every slot held by
-/// an outer gate whose suite starts an inner one, an inner gate that queued
-/// would wait for the slot its own outer holds. The inner run here has its
-/// environment cleared, as a fixture's may be, so nothing but its ancestry
-/// says it is nested.
-#[test]
-fn a_gate_a_gate_starts_does_not_queue_for_a_slot_its_ancestor_holds() {
-    let fixture = fixture_repo();
-    let stub = stub_bin_dir();
-    let script = ci_local_sh();
-    common::write_executable(
-        &stub.path().join("cargo"),
-        format!(
-            "#!/bin/sh\n\
-if [ -n \"$INNER\" ]; then exit 0; fi\n\
-: > \"$GATE_HOLD_DIR/$GATE_NAME\"\n\
-n=0; while [ \"$(ls \"$GATE_HOLD_DIR\" | wc -l)\" -lt 2 ] && [ $n -lt 300 ]; do sleep 0.1; n=$((n+1)); done\n\
-env -i PATH=\"$PATH\" INNER=1 RWV_GATE_SLOTS=2 RWV_GATE_SLOT_DIR=\"$RWV_GATE_SLOT_DIR\" TMPDIR=\"$TMPDIR\" {script} --stages=test >/dev/null 2>&1 || exit 9\n\
-exit 0\n",
-            script = script.display()
-        ),
-    );
-    let work = common::tempdir().unwrap();
-    let hold = work.path().join("hold");
-    std::fs::create_dir(&hold).unwrap();
-    let slots = work.path().join("slots");
-    let real_path = std::env::var("PATH").unwrap_or_default();
-    let start = |name: &str| {
-        let mut cmd = Command::new(ci_local_sh());
-        cmd.args(["--stages=test"])
-            .current_dir(fixture.path())
-            .env("PATH", format!("{}:{real_path}", stub.path().display()))
-            .env("RWV_GATE_SLOTS", "2")
-            .env("RWV_GATE_SLOT_DIR", &slots)
-            .env("RWV_GATE_LANE", "seat")
-            .env("GATE_NAME", name)
-            .env("GATE_HOLD_DIR", &hold)
-            .env_remove("RWV_GATE_SLOT_HELD")
-            .env_remove("RUST_TEST_THREADS")
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
-        Gate(cmd.spawn().unwrap())
-    };
-    let mut outers = [start("one"), start("two")];
-    wait_for("both outer gates to finish, inner gates included", || {
-        outers.iter_mut().all(|g| g.try_wait().unwrap().is_some())
-    });
-    for gate in &mut outers {
-        assert!(gate.wait().unwrap().success());
-    }
-}
-
-/// A gate queued for a slot ends when the process that watches it does: a
-/// watcher killed outright leaves no waiter polling for a slot for ever.
-#[test]
-fn a_queued_gate_ends_when_its_watcher_is_killed() {
-    let fixture = fixture_repo();
-    let stub = stub_bin_dir();
-    common::write_executable(&stub.path().join("cargo"), HOLDING_CARGO);
-    let work = common::tempdir().unwrap();
-    let hold = work.path().join("hold");
-    std::fs::create_dir(&hold).unwrap();
-    let order = work.path().join("order");
-    let slots = work.path().join("slots");
-    let real_path = std::env::var("PATH").unwrap_or_default();
-    let start = |name: &str| {
-        std::fs::write(hold.join(name), "").unwrap();
-        let mut cmd = Command::new(ci_local_sh());
-        cmd.args(["--stages=test"])
-            .current_dir(fixture.path())
-            .env("PATH", format!("{}:{real_path}", stub.path().display()))
-            .env("RWV_GATE_SLOTS", "1")
-            .env("RWV_GATE_SLOT_DIR", &slots)
-            .env("RWV_GATE_LANE", "seat")
-            .env("GATE_NAME", name)
-            .env("GATE_ORDER_FILE", &order)
-            .env("GATE_HOLD_DIR", &hold)
-            .env_remove("RWV_GATE_SLOT_HELD")
-            .env_remove("RUST_TEST_THREADS")
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
-        Gate(cmd.spawn().unwrap())
-    };
-    let _holder = start("holder");
-    wait_for("the holder to run", || started_gates(&order) == ["holder"]);
-    let mut waiter = start("waiter");
-    let waiting = slots.join("waiting");
-    wait_for("the waiter to queue", || {
-        std::fs::read_dir(&waiting).is_ok_and(|mut d| d.next().is_some())
-    });
-    let queued_pid = std::fs::read_dir(&waiting)
-        .unwrap()
-        .next()
-        .unwrap()
-        .map(|entry| {
-            std::fs::read_to_string(entry.path())
-                .unwrap()
-                .trim()
-                .to_owned()
-        })
-        .unwrap();
-    assert!(Command::new("kill")
-        .args(["-9", &waiter.id().to_string()])
-        .status()
-        .unwrap()
-        .success());
-    let _ = waiter.wait();
-    wait_for("the queued gate to end with its watcher", || {
-        !Command::new("kill")
-            .args(["-0", &queued_pid])
-            .stderr(std::process::Stdio::null())
-            .status()
-            .unwrap()
-            .success()
-    });
-}
-
-/// Where `ps -o ppid=` does not work, as in Git Bash, the ancestry walk ends
-/// and the gate carries on as an unrelated gate would: it queues behind a held
-/// slot, it does not fail.
-#[test]
-fn a_ps_that_cannot_print_a_parent_does_not_fail_a_gate() {
-    let fixture = fixture_repo();
-    let stub = stub_bin_dir();
-    common::write_executable(&stub.path().join("cargo"), HOLDING_CARGO);
-    // Not `exit 1`: that exact body is the needle hook_fixture_portability_test
-    // keys its refusing-git-hook corpus on, and this is a failing `ps`, not a
-    // git hook.
-    common::write_executable(&stub.path().join("ps"), "#!/bin/sh\nexit 3\n");
-    let work = common::tempdir().unwrap();
-    let hold = work.path().join("hold");
-    std::fs::create_dir(&hold).unwrap();
-    let order = work.path().join("order");
-    let slots = work.path().join("slots");
-    let real_path = std::env::var("PATH").unwrap_or_default();
-    let start = |name: &str| {
-        std::fs::write(hold.join(name), "").unwrap();
-        let mut cmd = Command::new(ci_local_sh());
-        cmd.args(["--stages=test"])
-            .current_dir(fixture.path())
-            .env("PATH", format!("{}:{real_path}", stub.path().display()))
-            .env("RWV_GATE_SLOTS", "1")
-            .env("RWV_GATE_SLOT_DIR", &slots)
-            .env("RWV_GATE_LANE", "seat")
-            .env("GATE_NAME", name)
-            .env("GATE_ORDER_FILE", &order)
-            .env("GATE_HOLD_DIR", &hold)
-            .env_remove("RWV_GATE_SLOT_HELD")
-            .env_remove("RUST_TEST_THREADS")
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
-        Gate(cmd.spawn().unwrap())
-    };
-    let mut holder = start("holder");
-    wait_for("the holder to run", || started_gates(&order) == ["holder"]);
-    let mut waiter = start("waiter");
-    std::thread::sleep(std::time::Duration::from_secs(3));
-    assert_eq!(waiter.try_wait().unwrap().map(|s| s.code()), None);
-    std::fs::remove_file(hold.join("holder")).unwrap();
-    wait_for("the waiter to run", || started_gates(&order).len() == 2);
-    std::fs::remove_file(hold.join("waiter")).unwrap();
-    assert!(holder.wait().unwrap().success());
-    assert!(waiter.wait().unwrap().success());
-}
-
-const UNQUEUED_ROLE: &str = "RWV_TEST_UNQUEUED_FIXTURE_ROLE";
-
-/// A gate a test spawns never queues for the host's slots: with every slot
-/// the host's environment names held by a running gate, the fixture gate this
-/// test runs as a child, outside any gate, still finishes. The child role is
-/// this test run again with the held slot directory in its environment, as a
-/// run by hand has the host's.
-#[test]
-fn a_fixture_gate_finishes_while_every_host_slot_is_held() {
-    if std::env::var_os(UNQUEUED_ROLE).is_some() {
-        let fixture = fixture_repo();
-        let stub = stub_bin_dir();
-        let out = run_ci_local(fixture.path(), stub.path(), &["--stages=test"], &[]);
-        assert!(out.status.success(), "{}", stderr_of(&out));
-        return;
-    }
-    let fixture = fixture_repo();
-    let stub = stub_bin_dir();
-    common::write_executable(&stub.path().join("cargo"), HOLDING_CARGO);
-    let work = common::tempdir().unwrap();
-    let hold = work.path().join("hold");
-    std::fs::create_dir(&hold).unwrap();
-    std::fs::write(hold.join("holder"), "").unwrap();
-    let order = work.path().join("order");
-    let slots = work.path().join("slots");
-    let real_path = std::env::var("PATH").unwrap_or_default();
-    let mut holder = Command::new(ci_local_sh());
-    holder
-        .args(["--stages=test"])
-        .current_dir(fixture.path())
-        .env("PATH", format!("{}:{real_path}", stub.path().display()))
-        .env("RWV_GATE_SLOTS", "1")
-        .env("RWV_GATE_SLOT_DIR", &slots)
-        .env("RWV_GATE_LANE", "seat")
-        .env("GATE_NAME", "holder")
-        .env("GATE_ORDER_FILE", &order)
-        .env("GATE_HOLD_DIR", &hold)
-        .env_remove("RWV_GATE_SLOT_HELD")
-        .env_remove("RUST_TEST_THREADS")
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
-    let _holder = Gate(holder.spawn().unwrap());
-    wait_for("the holder to hold the slot", || {
-        started_gates(&order) == ["holder"]
-    });
-
-    let mut child = Command::new(std::env::current_exe().unwrap());
-    child
-        .args(common::test_name(a_fixture_gate_finishes_while_every_host_slot_is_held).selector())
-        .env(UNQUEUED_ROLE, "1")
-        .env("RWV_GATE_SLOTS", "1")
-        .env("RWV_GATE_SLOT_DIR", &slots)
-        .env_remove("RWV_GATE_SLOT_HELD")
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
-    let mut child = Gate(child.spawn().unwrap());
-    wait_for("the fixture gate to finish without waiting", || {
-        child.try_wait().unwrap().is_some()
-    });
-    assert!(child.wait().unwrap().success());
 }

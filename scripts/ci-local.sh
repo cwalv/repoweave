@@ -118,6 +118,16 @@
 # is outside the cut. ci-checks.yml's timeout-minutes stays above the bound as
 # the outer net.
 #
+# Gates on one host are not queued: every gate runs at once, and which one the
+# host favours is its niceness. RWV_GATE_NICE=<n> runs the whole run, every
+# stage and every process a stage starts, at niceness n, the value itself and
+# not an increment, so a gate started from an already niced shell lands at n
+# too. Unset, the run keeps the niceness it was started with. A value below the
+# niceness the gate starts at is refused, since raising priority takes a
+# privilege the gate does not assume. A run with RWV_GATE_SLOTS, RWV_GATE_LANE
+# or RWV_GATE_SLOT_DIR set is refused naming RWV_GATE_NICE: there is no queue
+# for them to configure.
+#
 # Exits non-zero on the first failure. The windows and apple stages are the
 # exceptions: ci-checks.yml's windows-check job and its macOS run already own
 # that compile and lint truth authoritatively, so a contributor without the
@@ -152,6 +162,13 @@ while :; do
     gate_tmp_ancestor="$(dirname "$gate_tmp_ancestor")"
 done
 
+for retired in RWV_GATE_SLOTS RWV_GATE_LANE RWV_GATE_SLOT_DIR; do
+    if [ -n "${!retired+set}" ]; then
+        printf '%s is set, but gates are not queued: every gate runs at once and the host favours the less nice. Unset %s, and give a gate that should yield RWV_GATE_NICE=<n> (0 to 19).\n' "$retired" "$retired" >&2
+        exit 1
+    fi
+done
+
 GATE_TIMEOUT_EXIT=124
 GATE_TIMEOUT_DEFAULT_SECS=10800
 GATE_TERM_GRACE_SECS=10
@@ -168,9 +185,30 @@ if [ "${RWV_GATE_WATCHED:-}" != "$PPID" ]; then
             exit 1
             ;;
     esac
+    niced=()
+    if [ -n "${RWV_GATE_NICE:-}" ]; then
+        case "$RWV_GATE_NICE" in
+            [0-9] | 1[0-9]) ;;
+            *)
+                printf 'RWV_GATE_NICE must be a niceness from 0 to 19, not %s\n' "$RWV_GATE_NICE" >&2
+                exit 1
+                ;;
+        esac
+        started_at="$(ps -o nice= -p $$ 2>/dev/null | tr -d ' ' || true)"
+        [[ "$started_at" =~ ^-?[0-9]+$ ]] || started_at="$(nice 2>/dev/null || true)"
+        if ! [[ "$started_at" =~ ^-?[0-9]+$ ]]; then
+            printf 'RWV_GATE_NICE=%s: this host shows no niceness for the gate (neither `ps -o nice=` nor `nice` printed one)\n' "$RWV_GATE_NICE" >&2
+            exit 1
+        fi
+        if [ "$RWV_GATE_NICE" -lt "$started_at" ]; then
+            printf 'RWV_GATE_NICE=%s is below the niceness the gate starts at, %s; a gate does not raise its own priority. Start the gate from a shell at or below %s.\n' "$RWV_GATE_NICE" "$started_at" "$RWV_GATE_NICE" >&2
+            exit 1
+        fi
+        niced=(nice -n "$((RWV_GATE_NICE - started_at))")
+    fi
     stage_file="$(mktemp "${TMPDIR:-/tmp}/rwv-gate-stage.XXXXXX")"
     set -m
-    RWV_GATE_WATCHED=$$ RWV_GATE_STAGE_FILE="$stage_file" "$0" "$@" &
+    RWV_GATE_WATCHED=$$ RWV_GATE_STAGE_FILE="$stage_file" ${niced[@]+"${niced[@]}"} "$0" "$@" &
     gate_child=$!
     set +m
     stop_group() {
@@ -190,14 +228,8 @@ if [ "${RWV_GATE_WATCHED:-}" != "$PPID" ]; then
     }
     trap 'interrupted 130' INT
     trap 'interrupted 143' TERM
-    queued_secs=0
-    last_tick=$SECONDS
     while kill -0 "$gate_child" 2>/dev/null; do
-        case "$(cat "$stage_file" 2>/dev/null || true)" in
-            "queued for a gate slot"*) queued_secs=$((queued_secs + SECONDS - last_tick)) ;;
-        esac
-        last_tick=$SECONDS
-        if [ $((SECONDS - queued_secs)) -ge "$gate_bound" ]; then
+        if [ "$SECONDS" -ge "$gate_bound" ]; then
             running="$(cat "$stage_file" 2>/dev/null || true)"
             printf '\nscripts/ci-local.sh: RWV_GATE_TIMEOUT_SECS=%s reached while running: %s\nstopping the run'"'"'s process group; exit %s\n' "$gate_bound" "${running:-before the first stage}" "$GATE_TIMEOUT_EXIT" >&2
             stop_group
@@ -443,200 +475,6 @@ with_symlinked_tmpdir() {
     return "$status"
 }
 
-# Host-wide gate slots. Every stage that runs the suite (test,
-# test-ambient-autocrlf, no-test-pause, kill-matrix, tool-matrix, git-floor, model-check)
-# takes one of N slots first, so gates started together on one host queue
-# instead of each running a half-the-cores suite at once: N is
-# RWV_GATE_SLOTS, else the cores divided by RUST_TEST_THREADS, and
-# RWV_GATE_SLOTS=off runs unqueued. A slot is a flock on a file under
-# RWV_GATE_SLOT_DIR (default /tmp/rwv-gate-slots-<uid>), held by a helper
-# process that exits when the gate does, however it dies, so no slot outlives
-# its holder. Waiters take a free slot in lane order, then arrival order:
-# landing (the no-argument gate, --tier=landing, which the pre-push hook and a
-# landing run), short (one suite stage), seat, sweep
-# (--tier=release or a named kill-matrix, tool-matrix, git-floor or model-check);
-# RWV_GATE_LANE names one explicitly. Queued time is outside
-# RWV_GATE_TIMEOUT_SECS, and a waiter prints who holds the slots. A host
-# without flock runs unqueued and says so.
-SLOT_STAGES=(test test-inner test-ambient-autocrlf kill-matrix tool-matrix git-floor model-check)
-SLOT_POLL_SECS=2
-SLOT_REPORT_SECS=60
-slot_holder_pid=""
-slot_waiter_file=""
-
-gate_lane() {
-    local lane="${RWV_GATE_LANE:-}" suites=0 s
-    case "$lane" in
-        landing | short | seat | sweep) ;;
-        '')
-            for s in "${requested[@]}"; do
-                is_one_of "$s" "${SLOT_STAGES[@]}" && suites=$((suites + 1))
-            done
-            if [ "$tier" = landing ] || { [ -z "$selector" ] && [ -z "$test_shard" ]; }; then
-                lane=landing
-            elif [ "$tier" = release ] || is_one_of kill-matrix "${requested[@]}" || is_one_of tool-matrix "${requested[@]}" || is_one_of git-floor "${requested[@]}" || is_one_of model-check "${requested[@]}"; then
-                lane=sweep
-            elif [ "$tier" = inner ]; then
-                lane=short
-            elif [ "$tier" = seat ] || [ "$suites" -gt 1 ]; then
-                lane=seat
-            else
-                lane=short
-            fi
-            ;;
-        *)
-            printf 'RWV_GATE_LANE must be landing, short, seat or sweep, not %s\n' "$lane" >&2
-            return 1
-            ;;
-    esac
-    printf '%s' "$lane"
-}
-
-gate_slot_count() {
-    local slots="${RWV_GATE_SLOTS:-}" cores
-    case "$slots" in
-        '')
-            cores="$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc 2>/dev/null || echo 4)"
-            slots=$((cores / RUST_TEST_THREADS))
-            [ "$slots" -ge 1 ] || slots=1
-            ;;
-        off) ;;
-        *[!0-9]* | 0)
-            printf 'RWV_GATE_SLOTS must be a positive whole number or off, not %s\n' "$slots" >&2
-            return 1
-            ;;
-    esac
-    printf '%s' "$slots"
-}
-
-slot_holders() {
-    local f info since
-    for f in "$1"/slots/*; do
-        [ -e "$f" ] || continue
-        flock -n "$f" true 2>/dev/null && continue
-        info="$(cat "$f" 2>/dev/null)"
-        since="${info##* epoch }"
-        case "$since" in
-            '' | *[!0-9]*) printf '    %s: %s\n' "$(basename "$f")" "$info" ;;
-            *) printf '    %s: %s (held %s minutes)\n' "$(basename "$f")" "${info%% epoch *}" "$(( ($(date +%s) - since) / 60 ))" ;;
-        esac
-    done
-}
-
-# Whether a process this one descends from is a gate holding a slot: a gate a
-# gate starts runs under its holder's slot however its environment was
-# scrubbed on the way, since queueing behind the slot its own ancestor holds
-# is a wait that cannot end. Where `ps -o` is not the one that prints a parent
-# pid (Git Bash's), the walk ends at once and only the environment says a gate
-# is nested; it never fails the gate.
-ancestor_holds_slot() {
-    local dir="$1" pid="$$" held f
-    held=" "
-    for f in "$dir"/slots/*; do
-        [ -e "$f" ] || continue
-        flock -n "$f" true 2>/dev/null && continue
-        held="$held$(sed -n 's/^pid \([0-9][0-9]*\),.*/\1/p' "$f" 2>/dev/null || true) "
-    done
-    [ "$held" != " " ] || return 1
-    while [ -n "$pid" ] && [ "$pid" -gt 1 ] 2>/dev/null; do
-        case "$held" in *" $pid "*) return 0 ;; esac
-        pid="$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ' || true)"
-    done
-    return 1
-}
-
-# Starts a helper that locks slot file $1 and holds it until it is stopped or
-# this script is gone; returns once the helper has the lock or has failed.
-take_slot() {
-    local file="$1" ready="$2" gate="$$" lane="$3" stage="$4"
-    rm -f "$ready"
-    (
-        exec 9>>"$file"
-        flock -n 9 || exit 1
-        printf 'pid %s, %s lane, %s, in %s, since %s epoch %s\n' "$gate" "$lane" "$stage" "$(pwd)" "$(date '+%H:%M:%S')" "$(date +%s)" > "$file"
-        : > "$ready"
-        while kill -0 "$gate" 2>/dev/null; do sleep "$SLOT_POLL_SECS" 9>&-; done
-    ) 9>&- &
-    slot_holder_pid=$!
-    while kill -0 "$slot_holder_pid" 2>/dev/null && [ ! -e "$ready" ]; do
-        sleep 0.05
-    done
-    if [ -e "$ready" ]; then
-        rm -f "$ready"
-        return 0
-    fi
-    wait "$slot_holder_pid" 2>/dev/null || true
-    slot_holder_pid=""
-    return 1
-}
-
-gate_slot_acquire() {
-    local stage="$1" slots dir lane key mine waiting_since i first others
-    slots="$(gate_slot_count)" || exit 1
-    [ "$slots" != off ] || return 0
-    [ -z "${RWV_GATE_SLOT_HELD:-}" ] || return 0
-    if ! command -v flock >/dev/null 2>&1; then
-        printf 'gate slots: flock is not on PATH, so this run is not queued behind other gates on this host\n'
-        return 0
-    fi
-    dir="${RWV_GATE_SLOT_DIR:-/tmp/rwv-gate-slots-$(id -u)}"
-    mkdir -p "$dir/slots" "$dir/waiting"
-    if ancestor_holds_slot "$dir"; then
-        export RWV_GATE_SLOT_HELD=1
-        return 0
-    fi
-    lane="$(gate_lane)" || exit 1
-    case "$lane" in landing) key=0 ;; short) key=1 ;; seat) key=2 ;; *) key=3 ;; esac
-    mine="$key-$(date +%s)-$(printf '%08d' "$$")-$stage"
-    slot_waiter_file="$dir/waiting/$mine"
-    printf '%s\n' "$$" > "$dir/.waiting.$$"
-    mv "$dir/.waiting.$$" "$slot_waiter_file"
-    waiting_since=$SECONDS
-    local reported=-$SLOT_REPORT_SECS
-    while :; do
-        kill -0 "${RWV_GATE_WATCHED:-$$}" 2>/dev/null || exit 143
-        mkdir -p "$dir/slots" "$dir/waiting"
-        [ -e "$slot_waiter_file" ] || printf '%s\n' "$$" > "$slot_waiter_file"
-        first=""
-        for others in "$dir"/waiting/*; do
-            [ -e "$others" ] || continue
-            if ! kill -0 "$(cat "$others" 2>/dev/null)" 2>/dev/null; then
-                rm -f "$others"
-                continue
-            fi
-            [ -n "$first" ] || first="$others"
-        done
-        if [ "$first" = "$slot_waiter_file" ]; then
-            i=0
-            while [ "$i" -lt "$slots" ]; do
-                if take_slot "$dir/slots/$i" "$dir/.ready.$$" "$lane" "$stage"; then
-                    rm -f "$slot_waiter_file"
-                    slot_waiter_file=""
-                    export RWV_GATE_SLOT_HELD=1
-                    printf '%s' "$stage" > "$RWV_GATE_STAGE_FILE"
-                    printf 'gate slots: %s took slot %s of %s after %ss in the %s lane\n' "$stage" "$i" "$slots" "$((SECONDS - waiting_since))" "$lane"
-                    return 0
-                fi
-                i=$((i + 1))
-            done
-        fi
-        if [ $((SECONDS - reported)) -ge "$SLOT_REPORT_SECS" ]; then
-            printf 'queued for a gate slot before %s (%s lane, %s slots); held by:\n' "$stage" "$lane" "$slots" > "$RWV_GATE_STAGE_FILE"
-            cat "$RWV_GATE_STAGE_FILE"
-            slot_holders "$dir"
-            reported=$SECONDS
-        fi
-        sleep "$SLOT_POLL_SECS"
-    done
-}
-
-gate_slot_release() {
-    [ -z "$slot_holder_pid" ] || kill "$slot_holder_pid" 2>/dev/null || true
-    [ -z "$slot_holder_pid" ] || wait "$slot_holder_pid" 2>/dev/null || true
-    slot_holder_pid=""
-    unset RWV_GATE_SLOT_HELD
-}
-
 if run_stage fmt; then
     header "cargo fmt --all -- --check"
     cargo fmt --all -- --check
@@ -700,7 +538,6 @@ if run_stage apple; then
 fi
 
 if run_stage test; then
-    gate_slot_acquire test
     # --no-fail-fast: without it cargo stops at the first failing binary and
     # every later one goes unrun rather than green — this is what makes the
     # red list a list.
@@ -711,11 +548,9 @@ if run_stage test; then
         header "cargo test --release --no-fail-fast --features test-pause (shard $test_shard)"
         with_symlinked_tmpdir "$SHARD_SCRIPT" "$test_shard" --release --no-fail-fast --features test-pause
     fi
-    gate_slot_release
 fi
 
 if run_stage test-ambient-autocrlf; then
-    gate_slot_acquire test-ambient-autocrlf
     header "cargo test --release --no-fail-fast --features test-pause (ambient core.autocrlf=true, as Git for Windows installs it)${test_shard:+ (shard $test_shard)}"
     # GIT_CONFIG_SYSTEM, not GIT_CONFIG_GLOBAL: the system tier is where Git
     # for Windows' installer sets it, below anyone's identity rather than in
@@ -731,7 +566,6 @@ if run_stage test-ambient-autocrlf; then
     fi
     rm -f "$ambient_config"
     [ "$ambient_status" -eq 0 ] || exit "$ambient_status"
-    gate_slot_release
 fi
 
 if run_stage no-test-pause; then
@@ -743,7 +577,6 @@ if run_stage no-test-pause; then
 fi
 
 if run_stage test-inner; then
-    gate_slot_acquire test-inner
     if [ -n "$test_shard" ]; then
         printf 'test-inner does not take --test-shard\n' >&2
         exit 1
@@ -756,21 +589,16 @@ if run_stage test-inner; then
     done
     header "cargo test --release --no-fail-fast --features test-pause --lib --bins ${inner_binaries[*]} (inner: without the $(join_by_comma "${INNER_EXCLUDED_BINARIES[@]}") binaries)"
     with_symlinked_tmpdir cargo test --release --no-fail-fast --features test-pause --lib --bins "${inner_binaries[@]}"
-    gate_slot_release
 fi
 
 if run_stage kill-matrix; then
-    gate_slot_acquire kill-matrix
     header "cargo test --release --no-fail-fast --features test-pause --test kill_matrix (every cell)"
     with_symlinked_tmpdir env RWV_KILL_MATRIX=run cargo test --release --no-fail-fast --features test-pause --test kill_matrix
-    gate_slot_release
 fi
 
 if run_stage tool-matrix; then
-    gate_slot_acquire tool-matrix
     header "cargo test --release --no-fail-fast --features test-pause --test tool_matrix (every row)"
     with_symlinked_tmpdir env RWV_TOOL_MATRIX=run cargo test --release --no-fail-fast --features test-pause --test tool_matrix
-    gate_slot_release
 fi
 
 if run_stage windows-wine; then
@@ -779,7 +607,6 @@ if run_stage windows-wine; then
 fi
 
 if run_stage git-floor; then
-    gate_slot_acquire git-floor
     header "cargo test --release --no-fail-fast --features test-pause (against the oldest git rwv runs on)${test_shard:+ (shard $test_shard)}"
     floor_bin="$("$(dirname "$0")/git-floor.sh")"
     floor_release="$("$(dirname "$0")/git-floor.sh" --print-release)"
@@ -794,11 +621,9 @@ if run_stage git-floor; then
     else
         with_symlinked_tmpdir env PATH="$floor_bin:$PATH" "$SHARD_SCRIPT" "$test_shard" --release --no-fail-fast --features test-pause
     fi
-    gate_slot_release
 fi
 
 if run_stage model-check; then
-    gate_slot_acquire model-check
     header "model-check: each line of rwv-model's release set in its own systemd scope capped at MemoryMax=8G, MemorySwapMax=0, MODEL_CHECK_JOBS at a time"
     if ! command -v systemd-run >/dev/null 2>&1; then
         printf 'model-check: systemd-run is not on PATH. The model checker runs only inside a memory-capped systemd scope, so this stage refuses rather than run it uncapped or skip it; run it on a host with systemd.\n' >&2
@@ -846,7 +671,6 @@ if run_stage model-check; then
         exit 1
     fi
     printf 'MODEL-CHECK release: every one of %s configurations met its expectation in %s s\n' "$model_count" "$((SECONDS - model_started))"
-    gate_slot_release
 fi
 
 if run_stage book; then

@@ -412,14 +412,16 @@ Gates, scans, and summaries are tested like the code they guard:
 `scripts/ci-local.sh` with no argument is the full gate, and it is what CI,
 the release gate and the pre-push hook run. Its stages run lint-first: `fmt`,
 `clippy`, `model-build`, `doc`, `drift`, the two cross-target checks, then the
-suite stages, so a lint or drift red is reported before any suite pass. The
-stages that run the suite take a host-wide slot first (`RWV_GATE_SLOTS`, or the
-cores divided by `RUST_TEST_THREADS`; `off` runs unqueued; `RWV_GATE_SLOT_DIR`
-and `RWV_GATE_LANE` are the other knobs), a flock held by a helper process that
-dies with the gate. Waiters take a free slot by lane (landing, short, seat,
-sweep) and then by arrival; a waiter prints who holds the slots, and queued time
-is outside `RWV_GATE_TIMEOUT_SECS`. A host without `flock` runs unqueued and
-says so. Named tiers split the script:
+suite stages, so a lint or drift red is reported before any suite pass. Gates
+on one host are not queued: each starts at once, and the host shares itself out
+by niceness. `RWV_GATE_NICE=<n>` (0 to 19) runs the whole run, every process a
+stage starts included, at niceness `n` itself, not `n` steps above where it
+started; unset, the run keeps the niceness it started with. A gate that should
+yield to others on the host runs at 19, and one whose result others wait on
+runs unset. A value below the niceness the gate starts at is refused, since
+raising priority takes privilege. `RWV_GATE_SLOTS`, `RWV_GATE_LANE` and
+`RWV_GATE_SLOT_DIR` set are refused, naming `RWV_GATE_NICE`. Named tiers split
+the script:
 
 - `scripts/ci-local.sh --tier=inner` runs `fmt`, `clippy`, `model-build`, `doc`,
   `drift` and `test-inner`, the suite without the binaries

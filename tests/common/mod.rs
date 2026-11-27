@@ -1859,19 +1859,6 @@ pub fn placement_counts(envelope: &str, path: &str) -> (usize, usize, usize) {
     (count("reflinked"), count("hardlinked"), count("written"))
 }
 
-/// Makes a gate a test spawns an unqueued one. The gate script queues for the
-/// host's slots, which every seat's gate shares; a fixture gate that joined
-/// that queue would wait behind gates that have held their slots for an hour,
-/// and a test run by hand, outside any gate, has no ancestor holding a slot to
-/// exempt it. A test about the slots themselves sets its own `RWV_GATE_SLOTS`
-/// and `RWV_GATE_SLOT_DIR` after this.
-pub fn unqueued_gate(cmd: &mut Command) -> &mut Command {
-    cmd.env_remove("RWV_GATE_SLOT_HELD")
-        .env_remove("RWV_GATE_SLOT_DIR")
-        .env_remove("RWV_GATE_LANE")
-        .env("RWV_GATE_SLOTS", "off")
-}
-
 /// The mode a verbatim checkout of a read-only member is placed in on the
 /// filesystem under `dir`: the first of reflink, hardlink that the filesystem
 /// accepts, else a write. Hardlinks are only ever offered on Unix.
