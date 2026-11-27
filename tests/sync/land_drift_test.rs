@@ -3467,6 +3467,10 @@ const SWEPT: &[(&str, &[&[&str]])] = &[
     ("member add", &[&["member", "add", "<other>"]]),
     ("member remove", &[&["member", "remove", LIB]]),
     (
+        "member move",
+        &[&["member", "move", LIB, "--to", "<other>"]],
+    ),
+    (
         "integration set-enabled",
         &[&["integration", "set-enabled", "gita", "true"]],
     ),

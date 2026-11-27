@@ -947,6 +947,18 @@ that project's, not this one's leftover.
 `rwv.toml` by hand is finished by `rwv member remove <path>` while its checkout is
 still on disk; this refusal means there is no such checkout here.
 
+### `repo-already-in-project`
+
+**Condition.** `rwv member move` names a repo the destination project already
+lists.
+
+**Why.** Moving is copying the entry as it stands. A destination that lists the
+repo has an entry of its own, which the move would replace or duplicate, and
+neither is a move.
+
+**Exits.** Drop the repo from the source alone with `rwv member remove <repo>`,
+or leave it in both projects. Nothing was written by this refusal.
+
 ### `repo-without-commits`
 
 **Condition.** A repo the create would fork has no resolvable HEAD.

@@ -2592,6 +2592,7 @@ mod tests {
         ("init", &["init", "p", "--history", "linear"], false),
         ("member add", &["member", "add", "u"], true),
         ("member remove", &["member", "remove", "p"], true),
+        ("member move", &["member", "move", "p", "--to", "q"], true),
         (
             "member set-role",
             &["member", "set-role", "p", "owned"],

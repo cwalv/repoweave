@@ -26,4 +26,4 @@ move: `rwv activate <project>` refreshes the links and runs the install hooks.
 A repo the destination already lists is refused, naming `rwv member remove`.
 Tracker and issue migration are not part of the move.
 
-See [`rwv member move`](../reference/cli.md#rwv-member-move-repo--to-project).
+See [`rwv member move`](../reference/cli.md).

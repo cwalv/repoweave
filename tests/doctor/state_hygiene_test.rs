@@ -363,6 +363,7 @@ fn published_op_verbs() -> Vec<String> {
 fn resume_words(verb: &str) -> String {
     match verb {
         "update-remote" => "update --remote".to_owned(),
+        "member-move" => "member move".to_owned(),
         other => other.to_owned(),
     }
 }

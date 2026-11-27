@@ -184,9 +184,7 @@ fn carry_out(
         )
     };
     enter_destination(views, sides, &carried, source_lock.as_ref(), opts, repos).map_err(held)?;
-    crate::test_pause::point("member-move-entered");
     leave_source(views, sides, repos, opts).map_err(held)?;
-    crate::test_pause::point("member-move-left");
 
     op.finish(views, &sides.savepoint_repos());
     eprintln!(
@@ -290,7 +288,7 @@ fn enter_destination(
         &sides.ctx_to,
         &sides.to,
         Some(&manifest),
-        lock.as_ref(),
+        lock.as_ref().map(|lock| (views, lock)),
         &[],
         opts,
     );
@@ -381,7 +379,7 @@ fn leave_source(
         &sides.ctx_from,
         &sides.from,
         Some(&manifest),
-        lock.as_ref(),
+        lock.as_ref().map(|lock| (views, lock)),
         &[],
         opts,
     );

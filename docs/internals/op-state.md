@@ -86,7 +86,7 @@ Declared as `WireOwnerRecord`, the flat shape `OwnerRecord` is written as.
 | `schema` | The record schema, `9`. A record carrying another, or none, is refused as `unreadable-op-record` |
 | `release` | The rwv release that wrote the record |
 | `id` | Unique operation identifier (nanosecond wall-clock string). Shared with savepoint refs and lease files |
-| `verb` | Which top-level verb started this op: `sync`, `land`, `pull`, `update-remote` or `cherry-pick` |
+| `verb` | Which top-level verb started this op: `sync`, `land`, `pull`, `update-remote`, `cherry-pick` or `member-move` |
 | `history` | The `--history` the op was run with for one run (`linear`, `merge`, `ff-only`), or `null`. It governs a repo only where the target records no `history` for it, and `--continue` re-applies it |
 | `project` | The project the op operates on. Both `source` and `target` are resolved under it; neither workspace's `.rwv-active` is consulted, since an operator may retarget a pointer while the op is parked. `rwv abort` reads it to know which manifest to enumerate on each side |
 | `source` | Absolute path of the source workspace |
@@ -126,6 +126,7 @@ is the operator's, and is not stored).
 | `steps` | The journal: each step the op set out to make true, in the order journaled, written before the VCS call that performs it. A `Step`, below |
 | `next_step` | The number the next journaled step takes. A step's number is never reused within its op, journaled again or not |
 | `pick` | For `cherry-pick`: the port, and each member's copies. A `PickRecord`, below. `null` for every other verb |
+| `moving` | For `member-move`: the destination project and the repos it carries. Absent for every other verb |
 | `merged` | The repos the op integrates by a merge commit (first parent the feature's, or the receiving tip's for a landing) rather than a rebase, as the target's `history` setting or a range holding a merge decided at plan time. Every other repo that still needs more than a fast-forward when the op acts, a `--continue` included, is judged again from the repository as it then stands: the setting recorded at the tip taken in, else the run's `--history`; a range now holding a merge is merged; a rebase refuses a declared branch and a dependent it cannot carry along, before anything is rewritten |
 | `carried_from` | For `sync`: the members whose own commits it carries across a branch rewritten under them, each with the base they begin after (the workspace's recorded `took_in`, else the lineage base), so a `--continue` replays the same range. Omitted while empty; absent reads as nothing carried |
 | `abort_begun` | Set by `rwv abort` before it moves anything. `--continue` refuses a record that holds it, so a refused or interrupted abort leaves an op only `rwv abort` takes up |
