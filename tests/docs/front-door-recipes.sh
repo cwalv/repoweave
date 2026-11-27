@@ -279,7 +279,8 @@ recipe_add_an_integration() {
   remote example/some-lib a.txt
   run "$TUTORIAL" 'mkdir ~/work && cd ~/work'
   rwv member add https://github.com/example/some-lib.git --role dependency >/dev/null 2>&1 || fail "add a member"
-  run "$page" 'rwv integration set-enabled pnpm-workspaces true'
+  says "pnpm is refused beside npm, naming the command that turns npm off" "rwv integration set-enabled npm-workspaces false" rwv integration set-enabled pnpm-workspaces true
+  run "$page" 'rwv integration set-enabled npm-workspaces false'
   expect "enabling committed the key and the files it authored" test -z "$(git -C projects/web-app status --short)"
   run "$page" 'rwv materialize       # run install hooks'
   says "a misspelled name is refused naming the accepted ones" "unknown integration" rwv integration set-enabled nosuch true

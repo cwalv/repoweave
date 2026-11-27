@@ -3,8 +3,8 @@
 Enable, configure, or disable an ecosystem integration with `rwv integration`, which writes `projects/<project>/rwv.toml` and commits its own change. Turning an integration on authors the managed files it declares in the same commit; turning one off deletes nothing, and `rwv materialize` cleans up:
 
 ```bash
-rwv integration set-enabled pnpm-workspaces true
 rwv integration set-enabled npm-workspaces false
+rwv integration set-enabled pnpm-workspaces true
 rwv materialize       # run install hooks
 ```
 
