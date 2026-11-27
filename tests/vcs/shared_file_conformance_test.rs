@@ -22,7 +22,7 @@ use repoweave::git::git_vcs;
 use repoweave::manifest::{ProjectName, WorkweaveId, WorkweaveName};
 use repoweave::vcs::{
     ContentIdentity, DerivedContentPolicy, EphemeralRefName, FoundBranch, RawRefName, RefOrigin,
-    ResolvedRevisionId, TrackedFile, TrackingRef, Vcs, WorkspacePopulation,
+    ResolvedRevisionId, TrackedFile, Vcs, WorkspacePopulation,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -204,6 +204,21 @@ enum Update {
     Repair,
 }
 
+/// The checkout at `updater` advanced to `w.after` under `warrant`.
+fn advance(vcs: &dyn Vcs, updater: &Path, w: &Weave, warrant: repoweave::vcs::MoveWarrant) {
+    repoweave::views::Views::new()
+        .bring_to(
+            vcs,
+            updater,
+            repoweave::vcs::BringTo::Advance {
+                to: w.after.id().clone(),
+                warrant,
+            },
+            None,
+        )
+        .unwrap();
+}
+
 impl Update {
     /// A tree-level update moves the workspace from `before` to `after`, as
     /// does a drift refresh, whose branch moves to `after` from outside it. A
@@ -216,16 +231,53 @@ impl Update {
     fn run(self, w: &Weave, vcs: &dyn Vcs, updater: &Path) {
         let paths = vec![SHARED.to_owned()];
         match self {
-            Update::DetachedCheckout => vcs.set_detached_head(updater, &w.after).unwrap(),
+            Update::DetachedCheckout => {
+                let views = repoweave::views::Views::new();
+                let departure =
+                    repoweave::alignment::Departure::of_move(vcs, &views, updater, &w.after)
+                        .unwrap();
+                views
+                    .bring_to(
+                        vcs,
+                        updater,
+                        repoweave::vcs::BringTo::Detach {
+                            at: w.after.id().clone(),
+                            departure,
+                        },
+                        None,
+                    )
+                    .unwrap();
+            }
             Update::BranchCheckout => {
                 common::git_in(&w.store, &["branch", "at-after", w.after.id().as_str()]);
-                let at_after = TrackingRef::parse(RawRefName::new("at-after"))
-                    .unwrap()
-                    .local_counterpart();
-                vcs.attach_head_to(updater, &at_after).unwrap();
+                let views = repoweave::views::Views::new();
+                let departure =
+                    repoweave::alignment::Departure::of_move(vcs, &views, updater, &w.after)
+                        .unwrap();
+                views
+                    .switch_to(
+                        vcs,
+                        updater,
+                        &RawRefName::new("at-after"),
+                        &w.after,
+                        departure,
+                    )
+                    .unwrap();
             }
-            Update::HardReset => vcs.hard_reset(updater, &w.after).unwrap(),
-            Update::FastForward => vcs.advance_if_fast_forward(updater, &w.after).unwrap(),
+            Update::HardReset => {
+                let checkout = vcs.open(updater).unwrap();
+                let seen = checkout.view().unwrap();
+                let tip = seen.on.commit().cloned().unwrap();
+                let source = match seen.on.branch() {
+                    Some(branch) => repoweave::vcs::BackupSource::Branch(branch.clone()),
+                    None => repoweave::vcs::BackupSource::DetachedHead,
+                };
+                let (kept, _) = checkout.store().keep(&source, &tip, None).unwrap();
+                advance(vcs, updater, w, repoweave::vcs::MoveWarrant::Kept(kept));
+            }
+            Update::FastForward => {
+                advance(vcs, updater, w, repoweave::vcs::MoveWarrant::FastForward)
+            }
             Update::RebaseWithNothingToReplay => {
                 let checkout = vcs.open(updater).unwrap();
                 let seen = checkout.view().unwrap();

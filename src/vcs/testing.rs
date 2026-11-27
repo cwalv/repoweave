@@ -643,34 +643,12 @@ impl Vcs for FakeVcs {
         unsupported("commit")
     }
 
-    fn commit_only(
-        &self,
-        _repo: &Path,
-        _paths: &[&str],
-        _message: &str,
-        _annotations: &[Annotation],
-    ) -> Result<bool, VcsError> {
-        unsupported("commit_only")
-    }
-
     fn has_commit_identity(&self, _dir: &Path) -> Result<bool, VcsError> {
         unsupported("has_commit_identity")
     }
 
     fn advice(&self, _action: &crate::vcs::Action) -> Option<crate::vcs::Spelling> {
         None
-    }
-
-    fn advance_if_fast_forward(
-        &self,
-        _repo: &Path,
-        _to: &ResolvedRevisionId,
-    ) -> Result<(), VcsError> {
-        unsupported("advance_if_fast_forward")
-    }
-
-    fn hard_reset(&self, _repo: &Path, _to: &ResolvedRevisionId) -> Result<(), VcsError> {
-        unsupported("hard_reset")
     }
 
     fn show_kept(&self, _checkout: &Path, _base: &CommitId, _kept: &[&BackupName]) -> String {
@@ -784,24 +762,6 @@ impl Vcs for FakeVcs {
         _pin: Option<&RawRevisionId>,
     ) -> Result<MemberBirth, VcsError> {
         unsupported("clone_attached_at")
-    }
-
-    fn set_detached_head(&self, _repo: &Path, _to: &ResolvedRevisionId) -> Result<(), VcsError> {
-        unsupported("set_detached_head")
-    }
-
-    fn create_branch_and_attach(
-        &self,
-        _repo: &Path,
-        _name: &RawRefName,
-        _at: &ResolvedRevisionId,
-        _departure: &crate::alignment::Departure,
-    ) -> Result<(), VcsError> {
-        unsupported("create_branch_and_attach")
-    }
-
-    fn attach_head_to(&self, _repo: &Path, _name: &LocalRefName) -> Result<(), VcsError> {
-        unsupported("attach_head_to")
     }
 
     fn remote_default_branch(

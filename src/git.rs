@@ -1679,56 +1679,6 @@ impl GitVcs {
         })
     }
 
-    fn commit_through_own_index(
-        repo: &Path,
-        index: &str,
-        born: bool,
-        paths: &[&str],
-        message: &str,
-    ) -> Result<bool, VcsError> {
-        let in_index = |args: &[&str], input: &[u8]| {
-            Self::run_bytes_in(args, repo, input, &[("GIT_INDEX_FILE", index)])
-        };
-        if born {
-            in_index(&["read-tree", "HEAD"], &[])?;
-        }
-        let mut listing = vec!["ls-files", "-s", "-z", "--full-name", "--"];
-        listing.extend_from_slice(paths);
-        let staged = Self::run_bytes_in(&listing, repo, &[], &[])?;
-        let prefix = Self::run_trimmed(["rev-parse", "--show-prefix"], repo)?;
-        let present: Vec<String> = staged
-            .split(|byte| *byte == 0)
-            .filter_map(|entry| {
-                let tab = entry.iter().position(|byte| *byte == b'\t')?;
-                let full = String::from_utf8_lossy(&entry[tab + 1..]).into_owned();
-                Some(full.strip_prefix(&prefix).unwrap_or(&full).to_owned())
-            })
-            .collect();
-        if !present.is_empty() {
-            in_index(&["update-index", "-z", "--index-info"], &staged)?;
-        }
-        let absent: Vec<&str> = paths
-            .iter()
-            .copied()
-            .filter(|path| !present.iter().any(|p| p == path))
-            .collect();
-        if !absent.is_empty() {
-            let mut remove = vec!["update-index", "--force-remove", "--"];
-            remove.extend_from_slice(&absent);
-            in_index(&remove, &[])?;
-        }
-        let changed = if born {
-            in_index(&["diff-index", "--cached", "--name-only", "HEAD"], &[])?
-        } else {
-            in_index(&["ls-files"], &[])?
-        };
-        if changed.iter().all(u8::is_ascii_whitespace) {
-            return Ok(false);
-        }
-        in_index(&["commit", "-q", "-m", message], &[])?;
-        Ok(true)
-    }
-
     fn run_trimmed(args: impl Into<Argv>, dir: &Path) -> Result<String, VcsError> {
         Self::run(args, dir).map(|s| s.trim().to_string())
     }
@@ -2269,84 +2219,6 @@ impl GitVcs {
         }
     }
 
-    /// Re-mint a failed `merge --ff-only` as [`VcsError::UntrackedCollision`]
-    /// when untracked files stand where the advance would have written.
-    fn classify_untracked_collision(
-        &self,
-        e: VcsError,
-        repo: &Path,
-        to: &ResolvedRevisionId,
-    ) -> VcsError {
-        if !matches!(e, VcsError::Failed { ran: true, .. }) {
-            return e;
-        }
-        match self.untracked_paths_in_the_way(repo, to) {
-            Some(paths) => VcsError::UntrackedCollision {
-                repo: repo.to_path_buf(),
-                paths,
-            },
-            None => e,
-        }
-    }
-
-    /// The untracked working-tree files an advance to `to` would overwrite:
-    /// the paths it newly writes, intersected with what is untracked on disk.
-    ///
-    /// `None` leaves the caller's raw [`VcsError::Failed`] standing,
-    /// which is the answer for every ff-only failure that is not this
-    /// condition — a tracked file modified, a directory in the way, a
-    /// submodule. Those carry git's own account of themselves; this one
-    /// cannot, because the operator needs the path list to act on.
-    ///
-    /// **The ancestry guard is not redundant with the caller's.** A diverged
-    /// tip refuses for a reason no amount of moving files resolves, and its
-    /// incoming tree still adds paths that may happen to exist untracked
-    /// here. Without the guard those coincidences would be reported as a
-    /// collision, sending the operator to clear files and retry into the same
-    /// refusal.
-    ///
-    /// **`--no-renames`** because git's rename detection reports a renamed
-    /// file as `R` and would omit the destination the advance still writes.
-    fn untracked_paths_in_the_way(
-        &self,
-        repo: &Path,
-        to: &ResolvedRevisionId,
-    ) -> Option<Vec<String>> {
-        let head = self.head_revision(repo).ok()?;
-        if !Self::descends(repo, head.id().as_str(), to.id().as_str()).ok()? {
-            return None;
-        }
-
-        let arriving = Self::run(
-            [
-                "diff",
-                "--name-only",
-                "--diff-filter=A",
-                "--no-renames",
-                "-z",
-                head.id().as_str(),
-                to.id().as_str(),
-            ],
-            repo,
-        )
-        .ok()?;
-        let arriving: Vec<&str> = arriving.split('\0').filter(|p| !p.is_empty()).collect();
-        if arriving.is_empty() {
-            return None;
-        }
-
-        let mut args = vec!["ls-files", "--others", "--exclude-standard", "-z", "--"];
-        args.extend_from_slice(&arriving);
-        let obstructing = Self::run(&args, repo).ok()?;
-
-        let paths: Vec<String> = obstructing
-            .split('\0')
-            .filter(|p| !p.is_empty())
-            .map(str::to_owned)
-            .collect();
-        (!paths.is_empty()).then_some(paths)
-    }
-
     /// Resolve `rev` to the commit id it names in `repo`, through
     /// `git rev-parse --verify <rev>^{commit}`.
     fn rev_parse(repo: &Path, rev: &str) -> Result<CommitId, VcsError> {
@@ -2757,23 +2629,6 @@ impl Vcs for GitVcs {
     fn commit(&self, repo: &Path, message: &str) -> Result<(), VcsError> {
         Self::run(["commit", "-m", message], repo).map(|_| ())
     }
-    fn commit_only(
-        &self,
-        repo: &Path,
-        paths: &[&str],
-        message: &str,
-        annotations: &[Annotation],
-    ) -> Result<bool, VcsError> {
-        let message = with_trailers(message, annotations);
-        let scratch = Scratch::take(repo)?;
-        let born = Self::run_or_absent(
-            ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
-            repo,
-            Absent::Revision,
-        )?
-        .is_some();
-        Self::commit_through_own_index(repo, &scratch.path("commit-index"), born, paths, &message)
-    }
     fn has_commit_identity(&self, dir: &Path) -> Result<bool, VcsError> {
         Self::has_identity(dir)
     }
@@ -2938,40 +2793,6 @@ impl Vcs for GitVcs {
             }
         };
         Some(Spelling(format!("git -C <checkout> {line}")))
-    }
-
-    fn advance_if_fast_forward(
-        &self,
-        repo: &Path,
-        to: &ResolvedRevisionId,
-    ) -> Result<(), VcsError> {
-        let merge_args = ["merge", "--ff-only", to.id().as_str()];
-        let output = git_command()
-            .args(["-c", "advice.diverging=false"])
-            .args(merge_args)
-            .current_dir(repo)
-            .output()
-            .map_err(|e| VcsError::io(format!("failed to spawn git {merge_args:?}"), e))?;
-
-        if output.status.success() {
-            return Ok(());
-        }
-
-        // Report the operation, not the flag: `-c advice.diverging=false`
-        // is how this call silences git's own hint, not something the
-        // operator asked for.
-        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-        let err = VcsError::command_failed(
-            merge_args.iter().map(|a| (*a).to_owned()).collect(),
-            repo,
-            stderr,
-        );
-        Err(self.classify_untracked_collision(err, repo, to))
-    }
-
-    fn hard_reset(&self, repo: &Path, to: &ResolvedRevisionId) -> Result<(), VcsError> {
-        Self::run(["reset", "--hard", to.id().as_str()], repo)?;
-        Ok(())
     }
 
     fn holds_only_what_it_fetched(&self, repo: &Path) -> Result<bool, VcsError> {
@@ -3218,88 +3039,6 @@ impl Vcs for GitVcs {
         Ok(MemberBirth { at, pin: outcome })
     }
 
-    fn set_detached_head(&self, repo: &Path, to: &ResolvedRevisionId) -> Result<(), VcsError> {
-        Self::run(["checkout", "--detach", to.id().as_str()], repo)?;
-        Ok(())
-    }
-
-    fn create_branch_and_attach(
-        &self,
-        repo: &Path,
-        name: &RawRefName,
-        at: &ResolvedRevisionId,
-        departure: &crate::alignment::Departure,
-    ) -> Result<(), VcsError> {
-        let _ = departure;
-        if self.local_branch_tip(repo, name)?.is_some() {
-            return Err(VcsError::command_failed(
-                local_branch_tip_args(name.as_str()),
-                repo,
-                format!("a local branch named '{name}' already exists"),
-            ));
-        }
-        Self::run(
-            [
-                "checkout",
-                "--no-guess",
-                "--no-track",
-                "-b",
-                name.as_str(),
-                at.id().as_str(),
-                "--",
-            ],
-            repo,
-        )?;
-        Ok(())
-    }
-
-    fn attach_head_to(&self, repo: &Path, name: &LocalRefName) -> Result<(), VcsError> {
-        // Classify before acting, the way `add_worktree`
-        // does. Omitting `-b` does NOT make git refuse an absent branch —
-        // measured, all three on git 2.43:
-        //
-        //   * `checkout.guess` (on by default) invents a local branch from
-        //     a remote-tracking one of the same name and reports "Switched
-        //     to a new branch", a branch no caller asked for. It is also the
-        //     ordinary case
-        //     here: a `LocalRefName` is a projection of a *remote* branch
-        //     name, and rwv clones have exactly one remote.
-        //   * a name matching a tag detaches HEAD and exits 0 — the very
-        //     operation this one is separated from, done while holding only
-        //     a ReattachConsent.
-        //   * a name matching a path (`docs`, `src`, `test`) is taken as a
-        //     pathspec: HEAD does not move and the operator's uncommitted
-        //     edits to that path are reverted from the index.
-        //
-        // `--no-guess` closes the first, the `--` terminator closes the
-        // third, and *neither* closes the second. So the existence check is
-        // what makes the refusal real; the flags are defense in depth for
-        // the window between the check and the switch.
-        let branch = RawRefName::new(name.as_str());
-        if self.local_branch_tip(repo, &branch)?.is_none() {
-            // Reported as the query that refused, not as a switch that
-            // failed: no switch is attempted. These are the arguments
-            // `local_branch_tip` ran, verbatim, and the directory it
-            // ran them in, so the operator can reproduce the answer the
-            // refusal rests on. `--quiet` is part of the command, not noise:
-            // without it the same rev-parse exits 128 "Needed a single
-            // revision" instead of the silent exit 1 that the absence branch
-            // reads as "no such ref", so a reported form omitting it would
-            // not reproduce the answer it claims to explain.
-            return Err(VcsError::command_failed(
-                local_branch_tip_args(name.as_str()),
-                Self::work_dir_for_store(repo),
-                format!(
-                    "no local branch named '{name}': attaching to a branch that \
-                     does not exist would create it, and rwv attaches only to a branch \
-                     that exists"
-                ),
-            ));
-        }
-        Self::run(["checkout", "--no-guess", name.as_str(), "--"], repo)?;
-        Ok(())
-    }
-
     fn remote_default_branch(
         &self,
         repo: &Path,
@@ -3392,6 +3131,64 @@ impl Vcs for GitVcs {
 
     fn staged_file(&self, checkout: &Path, path: &str) -> Result<Option<String>, VcsError> {
         Self::staged(checkout, path)
+    }
+}
+
+impl GitVcs {
+    pub(super) fn set_detached_head(
+        &self,
+        repo: &Path,
+        to: &ResolvedRevisionId,
+    ) -> Result<(), VcsError> {
+        Self::run(["checkout", "--detach", to.id().as_str()], repo)?;
+        Ok(())
+    }
+
+    pub(super) fn attach_head_to(&self, repo: &Path, name: &LocalRefName) -> Result<(), VcsError> {
+        // Classify before acting, the way `add_worktree`
+        // does. Omitting `-b` does NOT make git refuse an absent branch —
+        // measured, all three on git 2.43:
+        //
+        //   * `checkout.guess` (on by default) invents a local branch from
+        //     a remote-tracking one of the same name and reports "Switched
+        //     to a new branch", a branch no caller asked for. It is also the
+        //     ordinary case
+        //     here: a `LocalRefName` is a projection of a *remote* branch
+        //     name, and rwv clones have exactly one remote.
+        //   * a name matching a tag detaches HEAD and exits 0 — the very
+        //     operation this one is separated from, done while holding only
+        //     a ReattachConsent.
+        //   * a name matching a path (`docs`, `src`, `test`) is taken as a
+        //     pathspec: HEAD does not move and the operator's uncommitted
+        //     edits to that path are reverted from the index.
+        //
+        // `--no-guess` closes the first, the `--` terminator closes the
+        // third, and *neither* closes the second. So the existence check is
+        // what makes the refusal real; the flags are defense in depth for
+        // the window between the check and the switch.
+        let branch = RawRefName::new(name.as_str());
+        if self.local_branch_tip(repo, &branch)?.is_none() {
+            // Reported as the query that refused, not as a switch that
+            // failed: no switch is attempted. These are the arguments
+            // `local_branch_tip` ran, verbatim, and the directory it
+            // ran them in, so the operator can reproduce the answer the
+            // refusal rests on. `--quiet` is part of the command, not noise:
+            // without it the same rev-parse exits 128 "Needed a single
+            // revision" instead of the silent exit 1 that the absence branch
+            // reads as "no such ref", so a reported form omitting it would
+            // not reproduce the answer it claims to explain.
+            return Err(VcsError::command_failed(
+                local_branch_tip_args(name.as_str()),
+                Self::work_dir_for_store(repo),
+                format!(
+                    "no local branch named '{name}': attaching to a branch that \
+                     does not exist would create it, and rwv attaches only to a branch \
+                     that exists"
+                ),
+            ));
+        }
+        Self::run(["checkout", "--no-guess", name.as_str(), "--"], repo)?;
+        Ok(())
     }
 }
 
@@ -6617,92 +6414,7 @@ mod branch_model_tests {
     // -----------------------------------------------------------------------
 
     #[test]
-    fn detach_head_leaves_the_checkout_on_no_branch() {
-        let p = repo();
-        let target = GitVcs.head_revision(p.path()).unwrap();
-        let HeadAttachment::Attached(w) = GitVcs.head_attachment(p.path()).unwrap() else {
-            panic!("fixture should be attached");
-        };
-
-        GitVcs
-            .detach_head(&w, &target, &crate::alignment::Departure::granted())
-            .unwrap();
-
-        match GitVcs.head_attachment(p.path()).unwrap() {
-            HeadAttachment::Detached(d) => assert_eq!(d.at(), &target),
-            other => panic!("expected Detached, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn detach_head_refuses_a_stale_witness() {
-        let p = repo();
-        let target = GitVcs.head_revision(p.path()).unwrap();
-        let HeadAttachment::Attached(w) = GitVcs.head_attachment(p.path()).unwrap() else {
-            panic!("fixture should be attached");
-        };
-        git(p.path(), &["checkout", "-b", "elsewhere"]);
-
-        let err = GitVcs
-            .detach_head(&w, &target, &crate::alignment::Departure::granted())
-            .unwrap_err();
-        assert_eq!(err.kind(), VcsErrorKind::StaleRefWitness);
-        assert_eq!(
-            GitVcs.head_attachment(p.path()).unwrap().to_string(),
-            "on branch 'elsewhere'",
-            "the refusal left the attachment alone"
-        );
-    }
-
-    #[test]
-    fn reattach_head_moves_the_checkout_onto_an_existing_branch() {
-        let p = repo();
-        let tip = GitVcs.head_revision(p.path()).unwrap();
-        git(p.path(), &["branch", "target"]);
-        git(p.path(), &["checkout", "--detach", tip.id().as_str()]);
-
-        let from = GitVcs.head_attachment(p.path()).unwrap();
-        GitVcs
-            .reattach_head(
-                from,
-                &local("target"),
-                &crate::alignment::Departure::granted(),
-            )
-            .unwrap();
-
-        assert_eq!(
-            GitVcs.head_attachment(p.path()).unwrap().to_string(),
-            "on branch 'target'"
-        );
-    }
-
-    #[test]
-    fn reattach_head_refuses_when_the_planned_state_no_longer_holds() {
-        let p = repo();
-        let tip = GitVcs.head_revision(p.path()).unwrap();
-        git(p.path(), &["branch", "target"]);
-        git(p.path(), &["checkout", "--detach", tip.id().as_str()]);
-
-        let from = GitVcs.head_attachment(p.path()).unwrap();
-        // The operator reattaches by hand first.
-        git(p.path(), &["checkout", "main"]);
-
-        let err = GitVcs
-            .reattach_head(
-                from,
-                &local("target"),
-                &crate::alignment::Departure::granted(),
-            )
-            .unwrap_err();
-        assert_eq!(err.kind(), VcsErrorKind::StaleRefWitness);
-        assert_eq!(
-            GitVcs.head_attachment(p.path()).unwrap().to_string(),
-            "on branch 'main'"
-        );
-    }
-
-    #[test]
-    fn reattach_head_will_not_create_the_branch_it_attaches_to() {
+    fn attach_head_to_will_not_create_the_branch_it_attaches_to() {
         // Attaching to a branch that does not exist would be a birth, which
         // has a different consent shape. A bare repo with no remote, no tag
         // and no colliding path proves nothing here — those are exactly the
@@ -6730,10 +6442,7 @@ mod branch_model_tests {
             "docs",    // a tracked path — checkout takes it as a pathspec
             "nothing", // absent outright
         ] {
-            let from = GitVcs.head_attachment(&work).unwrap();
-            let err = GitVcs
-                .reattach_head(from, &local(name), &crate::alignment::Departure::granted())
-                .unwrap_err();
+            let err = GitVcs.attach_head_to(&work, &local(name)).unwrap_err();
 
             assert_eq!(
                 err.kind(),
@@ -6773,14 +6482,7 @@ mod branch_model_tests {
         // different failure than the one being explained.
         let (_home, work) = clone_of(repo().path());
 
-        let from = GitVcs.head_attachment(&work).unwrap();
-        let err = GitVcs
-            .reattach_head(
-                from,
-                &local("absent"),
-                &crate::alignment::Departure::granted(),
-            )
-            .unwrap_err();
+        let err = GitVcs.attach_head_to(&work, &local("absent")).unwrap_err();
 
         let VcsError::Failed { what, .. } = err else {
             panic!("expected the refusal to report the query that refused");
@@ -6826,7 +6528,7 @@ mod branch_model_tests {
     }
 
     #[test]
-    fn reattach_head_still_attaches_when_a_tag_shares_the_branch_name() {
+    fn attach_head_to_still_attaches_when_a_tag_shares_the_branch_name() {
         // The refusals above must not be bought by refusing everything: an
         // existing branch is still attachable when a tag, a remote-tracking
         // ref and a path all carry the same name.
@@ -6842,15 +6544,8 @@ mod branch_model_tests {
 
         let tip = GitVcs.head_revision(&work).unwrap();
         git(&work, &["checkout", "--detach", tip.id().as_str()]);
-        let from = GitVcs.head_attachment(&work).unwrap();
 
-        GitVcs
-            .reattach_head(
-                from,
-                &local("shared"),
-                &crate::alignment::Departure::granted(),
-            )
-            .unwrap();
+        GitVcs.attach_head_to(&work, &local("shared")).unwrap();
 
         assert_eq!(
             GitVcs.head_attachment(&work).unwrap().to_string(),

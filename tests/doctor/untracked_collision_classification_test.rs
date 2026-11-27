@@ -11,7 +11,7 @@
 //! the repo, so a hand-built error proves only that the arms agree with the
 //! hand-built error.
 
-use repoweave::vcs::{ResolvedRevisionId, VcsError, VcsErrorKind};
+use repoweave::vcs::{BringTo, MoveWarrant, ResolvedRevisionId, VcsError, Why};
 use std::path::Path;
 
 use crate::common;
@@ -39,6 +39,22 @@ fn seed(repo: &Path) -> ResolvedRevisionId {
     tip
 }
 
+/// The checkout at `repo` advanced to `tip` as rwv advances one.
+fn advance(repo: &Path, tip: &ResolvedRevisionId) -> Result<(), VcsError> {
+    let vcs = repoweave::git::git_vcs();
+    repoweave::views::Views::new()
+        .bring_to(
+            &*vcs,
+            repo,
+            BringTo::Advance {
+                to: tip.id().clone(),
+                warrant: MoveWarrant::FastForward,
+            },
+            None,
+        )
+        .map(drop)
+}
+
 fn repo_at(tmp: &Path, name: &str) -> std::path::PathBuf {
     let p = tmp.join(name);
     std::fs::create_dir_all(&p).unwrap();
@@ -53,9 +69,7 @@ fn an_untracked_obstruction_is_named_with_its_paths() {
     let tip = seed(&repo);
     std::fs::write(repo.join("arriving.txt"), "mine, untracked\n").unwrap();
 
-    let err = repoweave::git::git_vcs()
-        .advance_if_fast_forward(&repo, &tip)
-        .expect_err("git refuses to clobber an untracked file");
+    let err = advance(&repo, &tip).expect_err("git refuses to clobber an untracked file");
 
     let VcsError::UntrackedCollision { paths, .. } = &err else {
         panic!("expected untracked-collision, got {}: {err}", err.kind());
@@ -84,29 +98,18 @@ fn a_tracked_modification_is_not_an_untracked_collision() {
     let tip = seed(&repo);
     std::fs::write(repo.join("tracked.txt"), "live edit\n").unwrap();
 
-    let err = repoweave::git::git_vcs()
-        .advance_if_fast_forward(&repo, &tip)
-        .expect_err("git refuses to overwrite a modified tracked file");
+    let err = advance(&repo, &tip).expect_err("git refuses to overwrite a modified tracked file");
 
     if let VcsError::UntrackedCollision { paths, .. } = &err {
-        panic!("a tracked-modification refusal was reported as untracked-collision, with git's own prose as paths: {paths:?}");
+        panic!("a tracked-modification refusal was reported as untracked-collision: {paths:?}");
     }
-    assert_eq!(
-        err.kind(),
-        VcsErrorKind::Failed,
-        "with no kind of its own, this falls back to the raw failure: {err}"
-    );
-    let VcsError::Failed {
-        detail: stderr,
-        ran: true,
-        ..
-    } = &err
-    else {
-        unreachable!("kind() just reported failed");
-    };
     assert!(
-        stderr.contains("Your local changes to the following files"),
-        "the fallback must carry git's own account of the refusal: {stderr:?}"
+        matches!(err.why(), Some(Why::EditsHeld(held)) if held.len() == 1 && held[0].path == "tracked.txt"),
+        "the edited tracked file is held, and nothing else: {err}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(repo.join("tracked.txt")).unwrap(),
+        "live edit\n"
     );
 }
 
@@ -124,9 +127,7 @@ fn an_untracked_obstruction_is_named_when_git_advice_is_off() {
     common::git_in(&repo, &["config", "advice.commitBeforeMerge", "false"]);
     std::fs::write(repo.join("arriving.txt"), "mine, untracked\n").unwrap();
 
-    let err = repoweave::git::git_vcs()
-        .advance_if_fast_forward(&repo, &tip)
-        .expect_err("git refuses to clobber an untracked file");
+    let err = advance(&repo, &tip).expect_err("git refuses to clobber an untracked file");
 
     let VcsError::UntrackedCollision { paths, .. } = &err else {
         panic!("expected untracked-collision, got {}: {err}", err.kind());
@@ -178,16 +179,10 @@ fn a_diverged_tip_is_not_an_untracked_collision() {
          incoming tree adds, else the guard is untested either way"
     );
 
-    let err = vcs
-        .advance_if_fast_forward(&repo, &tip)
-        .expect_err("git refuses to fast-forward a diverged tip");
+    let err = advance(&repo, &tip).expect_err("git refuses to fast-forward a diverged tip");
 
     if let VcsError::UntrackedCollision { paths, .. } = &err {
         panic!("a diverged-tip refusal was reported as untracked-collision: {paths:?}");
     }
-    assert_eq!(
-        err.kind(),
-        VcsErrorKind::Failed,
-        "divergence has no kind of its own here: {err}"
-    );
+    assert_eq!(err.why(), Some(&Why::NotFastForward), "{err}");
 }

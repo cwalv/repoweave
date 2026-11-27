@@ -1377,7 +1377,7 @@ fn prune_of_an_unregistered_path_changes_nothing() {
 }
 
 // ============================================================================
-// Vcs::stage_paths then Vcs::commit_only: a commit of named paths' working
+// A staged add then a commit of the paths: a commit of named paths' working
 // content, as `rwv init` makes one
 // ============================================================================
 
@@ -1409,7 +1409,18 @@ fn commit_ours(p: &Path) -> bool {
         .unwrap()
         .stage(repoweave::vcs::Staging::Add(&["ours.txt"]))
         .unwrap();
-    vcs.commit_only(p, &["ours.txt"], "ours", &[]).unwrap()
+    repoweave::views::Views::new()
+        .commit(
+            &*vcs,
+            p,
+            repoweave::vcs::CommitWhat::Paths(vec!["ours.txt".to_owned()]),
+            "ours",
+            &[],
+            None,
+        )
+        .unwrap()
+        .id
+        .is_some()
 }
 
 #[test]

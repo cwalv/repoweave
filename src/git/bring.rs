@@ -801,6 +801,7 @@ fn move_step(
     t: &CommitId,
     reflog: &str,
 ) -> Result<(), VcsError> {
+    bracket.git(["update-index", "-q", "--refresh"])?;
     let out = bracket.git(["read-tree", "-m", "-u", s.as_str(), t.as_str()])?;
     if !out.status.success() {
         let said = String::from_utf8_lossy(&out.stderr).into_owned();
@@ -3069,14 +3070,20 @@ mod tests {
             .unwrap();
         let refused = c.bring(held, None).unwrap_err();
         assert!(matches!(why(refused), Why::EditsHeld(_)));
-        assert_eq!(std::fs::read_to_string(f.linked.join("a.txt")).unwrap(), "mine\n");
+        assert_eq!(
+            std::fs::read_to_string(f.linked.join("a.txt")).unwrap(),
+            "mine\n"
+        );
         git(&f.linked, &["checkout", "-q", "--", "a.txt"]);
         let plan = c
             .plan_bring(&view(&f.linked), to(crate::vcs::MoveWarrant::Kept(kept)))
             .unwrap();
         let brought = c.bring(plan, None).unwrap();
         assert_eq!(id(&f.linked, "feat"), f.second);
-        assert_eq!(std::fs::read_to_string(f.linked.join("b.txt")).unwrap(), "b1\n");
+        assert_eq!(
+            std::fs::read_to_string(f.linked.join("b.txt")).unwrap(),
+            "b1\n"
+        );
         assert!(brought.view.edits.is_empty(), "{:?}", brought.view.edits);
     }
 

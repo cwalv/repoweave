@@ -25,14 +25,16 @@ fn sites(needle: &str) -> Vec<SourceLine> {
 
 /// A commit outside the record writers could carry a lock change with no
 /// record of the members its verb named: every commit the seam makes for a
-/// caller goes through `src/repin.rs`, and the conclusion of a result core
-/// composed through `src/take_in.rs`, whose callers take their notes from it.
-/// A written commit that holds no lock is outside the rule: a member's
-/// merge into a branch no checkout holds.
+/// caller goes through `src/repin.rs`, or through `src/views.rs`'s commit of a
+/// file core wrote, whose one caller takes its notes from `repin::lock_notes`;
+/// and the conclusion of a result core composed through `src/take_in.rs`,
+/// whose callers take their notes from it.
+/// A written commit that holds no lock is outside the rule: a member's merge
+/// into a branch no checkout holds.
 #[test]
 fn every_commit_of_a_staged_change_goes_through_the_record_writer() {
-    for (needle, writer, holding_no_lock) in [
-        (".commit_only(", "repin.rs", &[][..]),
+    for (needle, writer, audited_elsewhere) in [
+        ("CommitWhat::Paths", "repin.rs", &[("views.rs", 1)][..]),
         (".write_commit(", "repin.rs", &[("project_merge.rs", 1)][..]),
         ("CommitWhat::Composed", "take_in.rs", &[][..]),
     ] {
@@ -44,14 +46,14 @@ fn every_commit_of_a_staged_change_goes_through_the_record_writer() {
         let outside: Vec<String> = found
             .iter()
             .filter(|line| line.file != writer && !in_seam(&line.file))
-            .filter(|line| !holding_no_lock.iter().any(|(file, _)| line.file == *file))
+            .filter(|line| !audited_elsewhere.iter().any(|(file, _)| line.file == *file))
             .map(SourceLine::site)
             .collect();
-        for (file, count) in holding_no_lock {
+        for (file, count) in audited_elsewhere {
             let at = found.iter().filter(|line| line.file == *file).count();
             assert_eq!(
                 at, *count,
-                "{needle} in src/{file}: audit each site that holds no lock"
+                "{needle} in src/{file}: audit each site outside the writer"
             );
         }
         assert!(

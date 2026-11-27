@@ -500,23 +500,21 @@ const ALLOWLIST: &[Allowed] = &[
     Allowed {
         file: "git.rs",
         pattern: "\"checkout\"",
-        count: 5,
+        count: 4,
         callers: &[],
         justification: "The bare `checkout()` that used to head this list is \
             DELETED: fetch and update had already moved to \
             the branch-model primitives below, which classify what HEAD is \
             before writing anything, and with its last \
             caller gone the method went with the rest of the old surface. \
-            What remains is five sites, none of which can reposition a \
+            What remains is four sites, none of which can reposition a \
             checkout without first saying which kind of ref write it is \
             performing. \
             (1) set_detached_head: the branch-model ATTACH/MOVE primitive \
             for a HEAD that names no branch. No -f, so git's own refusal to \
-            overwrite modified paths still applies. Reachable only through \
-            detach_head, which requires a Departure proof alignment mints \
-            and re-verifies the attachment witness first, or through advance_detached_head, which is a MOVE of an \
-            already-detached HEAD and refuses when the repo is mid-op \
-            (including mid-bisect). \
+            overwrite modified paths still applies. Reached only by abort's \
+            switch back of a checkout to the detached savepoint it planned, \
+            after the working copy the move would discard is kept. \
             (2) attach_head_to: reattaches to an EXISTING local branch. \
             Omitting -b does NOT make git refuse an absent branch — it \
             invents one from a remote-tracking ref (checkout.guess), or \
@@ -527,9 +525,9 @@ const ALLOWLIST: &[Allowed] = &[
             error before git runs, with --no-guess and the -- terminator as \
             defense in depth for the window after the check. No -f, so \
             git's own refusal to overwrite modified paths still applies. \
-            Reachable only through reattach_head, which requires a \
-            Departure proof alignment mints and refuses when the observed \
-            HEAD state differs from the one the caller planned against. \
+            Reached only by abort's switch back of a checkout to the branch \
+            its savepoint names, after the working copy the move would \
+            discard is kept. \
             (3) clone_attached_at: the second half of a birth, and it can \
             only ever run against a repo the first half of the same call \
             just created — there is no signature that points it at an \
@@ -541,16 +539,7 @@ const ALLOWLIST: &[Allowed] = &[
             the -- terminator keeps a path-shaped name out of the pathspec \
             list; the clone runs --no-checkout, so no working tree is ever \
             materialized at the remote tip for this to overwrite. \
-            (4) create_branch_and_attach: creates the branch a verb is \
-            about to put a checkout on and attaches HEAD to it in one git \
-            step (`checkout -b <name> <start>`), carrying edits as git's own \
-            branch creation does. It refuses a name already taken before \
-            git runs, and git itself refuses, with nothing created and \
-            nothing moved, a move that would overwrite modified paths; no -f. \
-            It takes the Departure proof, which for the project repo's own \
-            move keeps a detached HEAD's unreachable commits as a backup \
-            first. \
-            (5) follow_recorded_commit: moves a submodule's checkout to the \
+            (4) follow_recorded_commit: moves a submodule's checkout to the \
             commit its member records (`checkout --detach <commit>`, no -f), \
             only where that checkout is on no branch, holds no edits by its \
             own status, and stands on a commit another ref of its store \
@@ -560,22 +549,13 @@ const ALLOWLIST: &[Allowed] = &[
     Allowed {
         file: "git.rs",
         pattern: "\"--hard\"",
-        count: 4,
+        count: 3,
         callers: &[
             ("reset_to_savepoint", 1),
-            ("hard_reset", 1),
             ("discard_edits_kept", 1),
             ("keep_working_copy_before_cancel", 1),
         ],
-        justification: "(1) hard_reset(): the operation's intent is to \
-            discard divergent commits. It has NO caller outside the trait: \
-            its one caller is Vcs::reset_attached_ref_keeping, which takes \
-            an AttachedRef witness (which a detached or unborn HEAD cannot \
-            produce), re-verifies it against the repo, and takes a \
-            BackupWitness of the tip being left, refusing a witness that \
-            backs up another repo or tip, so the rewind is type-gated and \
-            the commits it leaves stay reachable from the backup. \
-            (2) reset_to_savepoint(): its one caller executes a \
+        justification: "(1) reset_to_savepoint(): its one caller executes a \
             planned Reset of a checkout to its savepoint; the executor first \
             checks the checkout still holds the tip the plan judged. In the \
             same function, before the reset, the working copy the move \
@@ -584,12 +564,12 @@ const ALLOWLIST: &[Allowed] = &[
             so the commits it moves the branch off remain reachable. A checkout stopped \
             mid-operation is never reset directly: it is canceled and its \
             tip classified again. \
-            (3) discard_edits_kept(): the reset to HEAD that lets a \
+            (2) discard_edits_kept(): the reset to HEAD that lets a \
             checkout switch back over edits that collide with its saved \
             branch, only in the workspace abort runs in, and only after the \
             edits are kept as a backup in the same function; HEAD does not \
             move, so no commit is touched. \
-            (4) keep_working_copy_before_cancel(): the reset to HEAD that \
+            (3) keep_working_copy_before_cancel(): the reset to HEAD that \
             clears what would make the VCS refuse to cancel a stopped \
             operation (an unstaged edit to a path the operation staged, an \
             untracked path the cancel writes). It runs in the same function \

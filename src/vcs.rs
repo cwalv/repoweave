@@ -3,7 +3,6 @@
 //! repoweave operates on repos and worktrees. The VCS layer abstracts over
 //! the specific tool (git, jj, sl, hg) so core logic doesn't hardcode git.
 
-use crate::alignment::Departure;
 use crate::cli::consent::{DiscardUnlandedConsent, DroppingKeptVersionsConsent, Lease};
 use crate::naming::FlatAddress;
 use crate::op_state::SavepointKey;
@@ -3712,22 +3711,6 @@ pub trait Vcs: Send + Sync {
     /// `git commit -m <message>`.
     fn commit(&self, repo: &Path, message: &str) -> Result<(), VcsError>;
 
-    /// Record what the index holds for `paths`, and nothing else it holds, as
-    /// a new commit with `message` and `annotations`: every other staged
-    /// change stays staged, and the working files are not read. `false` where
-    /// `paths` hold no change, and no commit is made.
-    ///
-    /// For git: a private index read from `HEAD` takes the index's entries
-    /// for `paths`, and `git commit` runs over it, hooks included; each
-    /// annotation is a `<key>: <value>` trailer.
-    fn commit_only(
-        &self,
-        repo: &Path,
-        paths: &[&str],
-        message: &str,
-        annotations: &[Annotation],
-    ) -> Result<bool, VcsError>;
-
     /// Whether a commit made in `dir` has an author to record. `dir` need not
     /// be a repository; outside one the user-level setting answers.
     ///
@@ -3737,36 +3720,6 @@ pub trait Vcs: Send + Sync {
     /// The line an operator runs in `<checkout>` for `action`; `None` where
     /// the VCS has no command for it.
     fn advice(&self, action: &Action) -> Option<Spelling>;
-
-    /// Fast-forward `repo`'s current branch to `to`, refusing rather than
-    /// clobbering if a fast-forward isn't possible.
-    ///
-    /// Safe-by-construction: when `to` is not a descendant of the current
-    /// HEAD, the operation fails with [`VcsError::Failed`] (the VCS
-    /// is asked to do an FF-only advance and refuses). The working tree and
-    /// branch ref are touched only on success. No conflict markers are ever
-    /// left in the working tree.
-    ///
-    /// For git: runs `git merge --ff-only <to>` with `-c
-    /// advice.diverging=false`, so a refusal's stderr carries git's `fatal:`
-    /// cause without git's own hint block recommending `git merge --no-ff`
-    /// or `git rebase` — either of which would bypass whatever op called
-    /// this.
-    /// Safe by construction: no `reset --hard` replacement that could
-    /// discard reachable history.
-    fn advance_if_fast_forward(&self, repo: &Path, to: &ResolvedRevisionId)
-        -> Result<(), VcsError>;
-
-    /// Hard-reset `repo`'s current branch to `to`, discarding any divergent
-    /// commits and overwriting the working tree.
-    ///
-    /// Destructive — discarded commits are not recoverable through this VCS
-    /// call alone. Reached only through
-    /// [`Vcs::reset_attached_ref_keeping`], which requires a backup of the
-    /// tip being left.
-    ///
-    /// For git: runs `git reset --hard <to>`.
-    fn hard_reset(&self, repo: &Path, to: &ResolvedRevisionId) -> Result<(), VcsError>;
 
     /// Whether everything `repo`'s store holds came from its remotes and
     /// nothing was made in it: [`held_by_no_remote`]
@@ -3953,59 +3906,6 @@ pub trait Vcs: Send + Sync {
 
     // ---- MOVE --------------------------------------------------------------
 
-    /// Fast-forward the ref `on` witnesses, refusing rather than clobbering
-    /// when a fast-forward is not possible.
-    ///
-    /// The target repo is derived **from the witness**. There is no
-    /// independent path parameter, so a witness obtained from one repo
-    /// cannot be used to move another — the cross-repo pass is not a check
-    /// that can be forgotten, it is a signature that cannot be written.
-    fn advance_attached_ref(
-        &self,
-        on: &AttachedRef,
-        to: &ResolvedRevisionId,
-    ) -> Result<(), VcsError> {
-        self.verify_attachment(on)?;
-        self.advance_if_fast_forward(on.repo(), to)
-    }
-
-    /// Move an already-detached HEAD to `to`.
-    ///
-    /// This is a MOVE, not an ATTACH: HEAD's symbolic-ness does not change.
-    /// It is subject to the mid-operation precondition — a repo
-    /// stopped mid-bisect or mid-rebase is carrying operator state that a
-    /// silent reposition would destroy, and `Detached` alone cannot tell
-    /// that apart from "rwv detached this at a lock SHA".
-    fn advance_detached_head(
-        &self,
-        was: &DetachedHead,
-        to: &ResolvedRevisionId,
-    ) -> Result<(), VcsError> {
-        let view = self.open(was.repo())?.view()?;
-        if let Some(operation) = view
-            .stopped
-            .as_ref()
-            .and_then(|stopped| stopped.kind.mid_operation())
-        {
-            return Err(VcsError::MidOperation {
-                repo: was.repo().to_path_buf(),
-                operation,
-            });
-        }
-        let observed = view.attachment(was.repo());
-        match &observed {
-            HeadAttachment::Detached(now) if now == was => {}
-            _ => {
-                return Err(VcsError::StaleRefWitness {
-                    repo: was.repo().to_path_buf(),
-                    expected: was.to_string(),
-                    observed: observed.to_string(),
-                })
-            }
-        }
-        self.set_detached_head(was.repo(), to)
-    }
-
     // ---- ATTACH ------------------------------------------------------------
 
     /// Materialize `url` at `dest` with the checkout attached to `name`,
@@ -4033,81 +3933,6 @@ pub trait Vcs: Send + Sync {
         declared: &RemoteRef,
         pin: Option<&RawRevisionId>,
     ) -> Result<MemberBirth, VcsError>;
-
-    /// Leave the checkout `from` witnesses on no branch, at `to`.
-    ///
-    /// Post-birth attachment change: the [`Departure`] is the proof that
-    /// alignment found the checkout may leave the branch it is on, which
-    /// keeps every commit the branch holds.
-    fn detach_head(
-        &self,
-        from: &AttachedRef,
-        to: &ResolvedRevisionId,
-        departure: &Departure,
-    ) -> Result<(), VcsError> {
-        let _ = departure;
-        self.verify_attachment(from)?;
-        self.set_detached_head(from.repo(), to)
-    }
-
-    /// Point the checkout `from` describes at the local branch `to`.
-    ///
-    /// Takes the whole [`HeadAttachment`] rather than a witness: reattach
-    /// is reachable from all three states (including `Unborn`, where the
-    /// operator wants off a branch that never got a commit), and the state
-    /// it planned against must still hold.
-    fn reattach_head(
-        &self,
-        from: HeadAttachment,
-        to: &LocalRefName,
-        departure: &Departure,
-    ) -> Result<(), VcsError> {
-        let _ = departure;
-        let repo = from.repo().to_path_buf();
-        let observed = self.open(&repo)?.view()?.attachment(&repo);
-        if observed != from {
-            return Err(VcsError::StaleRefWitness {
-                repo,
-                expected: from.to_string(),
-                observed: observed.to_string(),
-            });
-        }
-        self.attach_head_to(&repo, to)
-    }
-
-    /// VCS-specific half of the detaching ATTACH: put `repo`'s HEAD on
-    /// `to` directly, naming no branch. Never forced — the VCS's own
-    /// refusal to overwrite modified paths is a precondition, not an
-    /// obstacle.
-    fn set_detached_head(&self, repo: &Path, to: &ResolvedRevisionId) -> Result<(), VcsError>;
-
-    /// Create the local branch `name` at `at` and put `repo`'s HEAD on it in
-    /// one step, carrying uncommitted edits as the VCS's own branch creation
-    /// does. Refuses, with nothing created and nothing moved, a name already
-    /// taken and edits the move to `at` would overwrite.
-    fn create_branch_and_attach(
-        &self,
-        repo: &Path,
-        name: &RawRefName,
-        at: &ResolvedRevisionId,
-        departure: &Departure,
-    ) -> Result<(), VcsError>;
-
-    /// VCS-specific half of [`reattach_head`]: put `repo`'s HEAD on the
-    /// existing local branch `name`.
-    ///
-    /// **The impl must check that the branch exists and refuse when it does
-    /// not.** Creating one would be a birth, which is a different operation
-    /// with a different consent shape — and leaving the refusal to the VCS
-    /// is not enough. Git, asked to switch to a name it cannot find as a
-    /// local branch, will invent the branch from a remote-tracking ref of
-    /// the same name, or detach when the name is a tag's, or read the name
-    /// as a *path* and revert the operator's edits to it. All three exit 0.
-    /// A `LocalRefName` is a projection of a remote branch name, so the
-    /// first of those is the ordinary case, not a corner.
-    ///
-    /// [`reattach_head`]: Vcs::reattach_head
-    fn attach_head_to(&self, repo: &Path, name: &LocalRefName) -> Result<(), VcsError>;
 
     // ---- publish ----------------------------------------------------------
 
@@ -4197,26 +4022,6 @@ pub trait Vcs: Send + Sync {
     /// The staged content of `path` in `checkout`, `None` where nothing is
     /// staged there.
     fn staged_file(&self, checkout: &Path, path: &str) -> Result<Option<String>, VcsError>;
-
-    /// Reset the ref `on` witnesses to `to`, which need not descend from it,
-    /// after `kept` backed the tip being left up.
-    fn reset_attached_ref_keeping(
-        &self,
-        on: &AttachedRef,
-        to: &ResolvedRevisionId,
-        kept: &BackupWitness,
-    ) -> Result<(), VcsError> {
-        let head = self.open(on.repo())?.view()?.head(on.repo())?;
-        if kept.store() != self.open_store(on.repo())?.id() || kept.backup().tip != head {
-            return Err(VcsError::StaleRefWitness {
-                repo: on.repo().to_path_buf(),
-                expected: format!("a backup of {}", head.id().short()),
-                observed: format!("a backup of {}", kept.backup().tip.id().short()),
-            });
-        }
-        self.verify_attachment(on)?;
-        self.hard_reset(on.repo(), to)
-    }
 }
 
 /// Questions that let a workspace's tracked files be written by something
