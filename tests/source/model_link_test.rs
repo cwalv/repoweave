@@ -245,6 +245,7 @@ fn the_code_finishes_exactly_the_keyless_writes_the_recovers_model_does() {
             let caller = Caller {
                 op: None,
                 kind: writing,
+                wrong_verb: false,
             };
             assert_eq!(
                 recovers_keyless(code(interrupted), code(writing)),
