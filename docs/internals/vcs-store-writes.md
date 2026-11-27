@@ -108,7 +108,7 @@ or refused. One fact has one record. The fields are in
   inside a keyed operation carries the record key as an annotation; a replay's
   commits are read from the replay's own pick-by-pick record (see
   [`vcs-checkout-operations.md`](./vcs-checkout-operations.md)); a keyless commit is
-  recognised by the parent, tree and message its marker records. A tip that is
+  recognized by the parent, tree and message its marker records. A tip that is
   neither the marker's start, its intended end, nor so identified is someone else's,
   and `recover` refuses `Moved`.
 - **Housekeeping.** Writes a verb makes before its operation exists (the guard's

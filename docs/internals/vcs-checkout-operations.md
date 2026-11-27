@@ -111,7 +111,7 @@ committing, on a private copy of the index with the paths added) and the message
 `recover` takes a tip whose parent, tree and message are those as the commit's own,
 with or without a key, so `rwv lock --commit` killed after the commit and before the
 marker's removal finishes with no flag. A tip whose parent is the start but whose tree
-differs (a hook changed what was committed) is not recognised: `recover` refuses
+differs (a hook changed what was committed) is not recognized: `recover` refuses
 `Moved`, and `--abandon-interrupted` removes the marker and moves nothing.
 
 ## `integrate` and `resume`: replay, merge, copy
@@ -143,12 +143,12 @@ rewrote in the record under its key.
   line), which keeps the operation's tip and edits first; the way back from a carry is
   `restore_backup(Whole)`. `resume` refuses `Moved` unless the checkout is in the stopped
   state `seen` shows.
-- **Finished or cancelled outside rwv.** The operator may end a stopped replay with the
+- **Finished or canceled outside rwv.** The operator may end a stopped replay with the
   VCS directly. Because the `--exec` lines are in the VCS's own plan, a hand continue or
   skip keeps recording every pick, so the record is complete: core reads `record(key)`,
   reports "finished outside rwv", and relocks as usual. A hand abort leaves the branch
   at the step's start with nothing recorded past it: the step was not done, so
-  `--continue` runs it again ("cancelled outside rwv; replaying again"), and `rwv
+  `--continue` runs it again ("canceled outside rwv; replaying again"), and `rwv
   abort` reads the target as untouched. Both are ordinary outcomes and need no flag.
   Only a result the record cannot account for (`complete: false`) refuses the relock. An
   operator reaches that by editing the plan to add or reorder commits, deleting the

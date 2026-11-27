@@ -150,12 +150,12 @@ stands.
 its content in any store, so an answer is a fact about ids, true wherever it was
 read.
 
-- The backend memoises answers for the life of the `Store` and batches within a
+- The backend memoizes answers for the life of the `Store` and batches within a
   call. No VCS child outlives the call that started it: a reader held open per
   store keeps the store's pack files open, and on Windows that refuses deleting
   the store's directory.
 - An id the store does not hold answers `VcsError::NotInStore`, and the answer is
-  never memoised. Core never infers from a memoised answer that a store holds an
+  never memoized. Core never infers from a memoized answer that a store holds an
   id: presence matters only to writes, and writes ask the VCS.
 - A question about which refs exist ("commits no branch reaches", "unpushed") is
   a `Range` whose `excluding` core fills from the `StoreView`; a question about
@@ -198,7 +198,7 @@ kept from then on.
    may act (a claim, a lease or a hold wait), the verb starts new `Views` before
    it plans.
 9. **History answers are facts about ids**; display names and `resolve` are not
-   history and are never memoised.
+   history and are never memoized.
 
 A write compares only what its outcome depends on: an untracked file appearing
 elsewhere does not refuse it. The compare of each write is stated on its method
