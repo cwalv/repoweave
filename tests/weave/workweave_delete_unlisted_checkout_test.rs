@@ -681,7 +681,9 @@ fn retire_names_a_directory_of_surfaced_links_holding_an_operator_file() {
 
 /// A seat whose project checkout converts line endings holds the tracked
 /// `Cargo.lock` with CRLF: carrying the accepted generation into it leaves
-/// that checkout as it stands, so the seat reads clean and lands.
+/// that checkout as it stands, so the seat reads clean and lands. A managed
+/// file's line endings are its checkout's spelling, as git treats them, so a
+/// change to them alone is not drift.
 #[test]
 fn a_seat_converting_line_endings_holds_the_carried_lock_clean_and_retires() {
     let weave = weave();
