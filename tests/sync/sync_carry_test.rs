@@ -148,3 +148,27 @@ fn an_off_lineage_base_still_refuses_where_the_sync_merges() {
     assert!(said(&out).contains("pin off lineage"), "{}", said(&out));
     assert_eq!(common::git_in(&member, &["rev-parse", "HEAD"]), before);
 }
+
+#[test]
+fn a_carry_stopped_on_a_conflict_continues_once_resolved() {
+    let s = rewritten(|member| std::fs::write(member.join("seat.txt"), "theirs\n").unwrap());
+    let member = s.seat.join(MEMBER);
+    let out = rwv(&s.seat, &["sync", "--history", "linear"]);
+    assert!(!out.status.success(), "{}", said(&out));
+
+    std::fs::write(member.join("seat.txt"), "both\n").unwrap();
+    common::git_in(&member, &["add", "seat.txt"]);
+    let out = ok(&s.seat, &["sync", "--continue"]);
+
+    assert!(!s.seat.join(".rwv-op").exists(), "{out}");
+    assert_eq!(
+        subjects(&member),
+        [
+            "seat: unlocked",
+            "seat: locked",
+            "parent: first, rewritten",
+            "initial"
+        ],
+        "{out}"
+    );
+}
