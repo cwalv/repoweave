@@ -301,6 +301,7 @@ src/set_history.rs	history unset	tests/scenario/scenario_harness_test/scenarios.
 src/set_history.rs	repo-not-in-manifest	tests/weave/branch_set_history_test.rs	1
 src/setup.rs	claude-settings-missing	-	1
 src/stack.rs	(untokened:environment-passthrough)	-	1
+src/stack.rs	(untokened:internal-invariant)	-	1
 src/stack.rs	(untokened:owed)	-	1
 src/stack.rs	op-parked	tests/kill_matrix/kill_matrix_test.rs	2
 src/stack.rs	protected declared	tests/scenario/scenario_harness_test/scenarios.rs	1
