@@ -137,7 +137,7 @@ const SEAM: &[Trait] = &[
             ),
             (
                 "shared_dir",
-                Pending("where the store keeps shared state, which core reads as a path"),
+                Extra("where rwv's own files live beside a store, which is the backend's to know"),
             ),
             (
                 "write_commit",
@@ -188,7 +188,10 @@ const SEAM: &[Trait] = &[
                 "discard_captured",
                 Extra("a working file put back once its bytes are kept elsewhere"),
             ),
-            ("private_dir", Pending("where the checkout keeps its own state, read as a path")),
+            (
+                "private_dir",
+                Extra("where rwv's own files live beside a checkout, which is the backend's to know"),
+            ),
             ("stage", NEXT_COMMIT),
             (
                 "next_commit_version",

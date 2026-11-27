@@ -465,3 +465,96 @@ mod operation_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod model_link {
+    use super::{CommitId, Hold, Operation};
+    use rwv_model::carry::Stop;
+    use rwv_model::tables::Operation as ModelOperation;
+
+    fn model_operation(o: Operation) -> ModelOperation {
+        match o {
+            Operation::BringUp => ModelOperation::BringUp,
+            Operation::Advance => ModelOperation::Advance,
+            Operation::Rewritten => ModelOperation::Rewritten,
+            Operation::Switch => ModelOperation::Switch,
+            Operation::Detach => ModelOperation::Detach,
+            Operation::Carry => ModelOperation::Carry,
+            Operation::SetAside => ModelOperation::SetAside,
+            Operation::Commit => ModelOperation::Commit,
+            Operation::Replay => ModelOperation::Replay,
+            Operation::Merge => ModelOperation::Merge,
+            Operation::Copy => ModelOperation::Copy,
+            Operation::Resume => ModelOperation::Resume,
+            Operation::Restore => ModelOperation::Restore,
+            Operation::RestoreBackup => ModelOperation::RestoreBackup,
+            Operation::CreateCheckout => ModelOperation::CreateCheckout,
+            Operation::RemoveCheckout => ModelOperation::RemoveCheckout,
+        }
+    }
+
+    fn code_operation(o: ModelOperation) -> Operation {
+        match o {
+            ModelOperation::BringUp => Operation::BringUp,
+            ModelOperation::Advance => Operation::Advance,
+            ModelOperation::Rewritten => Operation::Rewritten,
+            ModelOperation::Switch => Operation::Switch,
+            ModelOperation::Detach => Operation::Detach,
+            ModelOperation::Carry => Operation::Carry,
+            ModelOperation::SetAside => Operation::SetAside,
+            ModelOperation::Commit => Operation::Commit,
+            ModelOperation::Replay => Operation::Replay,
+            ModelOperation::Merge => Operation::Merge,
+            ModelOperation::Copy => Operation::Copy,
+            ModelOperation::Resume => Operation::Resume,
+            ModelOperation::Restore => Operation::Restore,
+            ModelOperation::RestoreBackup => Operation::RestoreBackup,
+            ModelOperation::CreateCheckout => Operation::CreateCheckout,
+            ModelOperation::RemoveCheckout => Operation::RemoveCheckout,
+        }
+    }
+
+    /// The model's stop a hold waits in; `Done` waits in none.
+    fn model_stop(h: &Hold) -> Stop {
+        match h {
+            Hold::ConflictsBeforeMovingOn { .. } => Stop::ConflictsBeforeMovingOn,
+            Hold::BranchGone => Stop::BranchGone,
+            Hold::BranchElsewhere(_) => Stop::BranchElsewhere,
+            Hold::SetBack => Stop::SetBack,
+        }
+    }
+
+    fn code_hold(s: Stop) -> Option<Hold> {
+        Some(match s {
+            Stop::Done => return None,
+            Stop::ConflictsBeforeMovingOn => Hold::ConflictsBeforeMovingOn {
+                to: CommitId::parse(&"a".repeat(40)).unwrap(),
+            },
+            Stop::BranchGone => Hold::BranchGone,
+            Stop::BranchElsewhere => Hold::BranchElsewhere(Default::default()),
+            Stop::SetBack => Hold::SetBack,
+        })
+    }
+
+    #[test]
+    fn every_operation_and_hold_maps_one_to_one_onto_the_models() {
+        for o in ModelOperation::ALL {
+            assert_eq!(model_operation(code_operation(o)), o);
+        }
+        for o in Operation::ALL {
+            assert_eq!(code_operation(model_operation(o)), o);
+        }
+        for s in [
+            Stop::Done,
+            Stop::ConflictsBeforeMovingOn,
+            Stop::BranchGone,
+            Stop::BranchElsewhere,
+            Stop::SetBack,
+        ] {
+            assert_eq!(
+                code_hold(s).map(|h| model_stop(&h)),
+                Some(s).filter(|s| *s != Stop::Done)
+            );
+        }
+    }
+}

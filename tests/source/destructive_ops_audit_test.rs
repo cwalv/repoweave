@@ -487,16 +487,12 @@ const ALLOWLIST: &[Allowed] = &[
         pattern: "\"checkout\"",
         count: 4,
         callers: &[],
-        justification: "The bare `checkout()` that used to head this list is \
-            DELETED: fetch and update had already moved to \
-            the branch-model primitives below, which classify what HEAD is \
-            before writing anything, and with its last \
-            caller gone the method went with the rest of the old surface. \
-            What remains is four sites, none of which can reposition a \
+        justification: "Four sites, none of which can reposition a \
             checkout without first saying which kind of ref write it is \
-            performing. \
-            (1) set_detached_head: the branch-model ATTACH/MOVE primitive \
-            for a HEAD that names no branch. No -f, so git's own refusal to \
+            performing; the first two are the git backend's own, reached \
+            only from its restore. \
+            (1) set_detached_head: the ATTACH/MOVE primitive for a HEAD \
+            that names no branch. No -f, so git's own refusal to \
             overwrite modified paths still applies. Reached only by abort's \
             switch back of a checkout to the detached savepoint it planned, \
             after the working copy the move would discard is kept. \
@@ -541,10 +537,7 @@ const ALLOWLIST: &[Allowed] = &[
             branch, only in the workspace abort runs in, and only after the \
             edits are kept as a backup in the same function; HEAD does not \
             move, so no commit is touched. The restore's own resets run in \
-            its bracketed steps in git/restore.rs. The unverified restore_savepoint() that \
-            used to sit beside these — a bare `reset --hard` on the public \
-            trait, gated by nothing — was deleted, so \
-            verified_restore_savepoint is the only way to reach a \
+            its bracketed steps in git/restore.rs, the only way to reach a \
             savepoint-driven rewind.",
     },
     Allowed {

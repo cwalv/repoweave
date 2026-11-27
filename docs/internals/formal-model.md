@@ -360,7 +360,9 @@ Each explorer maps its program counter to its table's step by an exhaustive
 `match` with no wildcard arm, so a step added to the model has to be named.
 The code's own types are bound to the model's the same way: a test module
 beside the code's type (`model_link` in `src/git/carry_plan.rs`, for the
-carry's write-rule standings and rules) matches each code variant to a model
+carry's write-rule standings and rules; `model_link` in `src/git/carry_plan/write.rs`,
+for the carry's phases and stops; `model_link` in `src/vcs/view.rs`, for the
+operations whose markers stand and the holds a stop waits in) matches each code variant to a model
 variant with no wildcard arm, and each model variant back, so a variant
 added on either side fails to compile until it is mapped. The module sits
 beside the type because the code's types are private to the crate, and a
