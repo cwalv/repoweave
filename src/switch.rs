@@ -351,11 +351,14 @@ fn refused_move(
 fn after_project_move(
     views: &crate::views::Views,
     ctx: &WorkspaceContext,
+    project: &ProjectName,
     dir: &Path,
     verb: &'static str,
 ) -> anyhow::Result<()> {
     Manifest::from_path(&dir.join(Manifest::FILE_NAME))?;
-    crate::update::align_after_switch(views, ctx, verb)
+    let aligned = crate::update::align_after_switch(views, ctx, verb);
+    crate::activate::author_what_the_branch_lacks(views, ctx.active_path(), project)?;
+    aligned
 }
 
 /// A failed record computation as the judged line of the state it is: the
@@ -725,7 +728,7 @@ pub fn run_create(
             outln!("{line}");
         }
     }
-    after_project_move(views, ctx, &dir, CREATE)?;
+    after_project_move(views, ctx, &project, &dir, CREATE)?;
     crate::member_branch::apply_entries(
         views,
         ctx,
@@ -1073,7 +1076,7 @@ pub fn run_switch(ctx: &WorkspaceContext, request: Switch) -> anyhow::Result<()>
             .map_err(|e| refused_move(vcs, views, &project, &dir, e))?;
     }
     outln!("switched to {branch}");
-    after_project_move(views, ctx, &dir, SWITCH)
+    after_project_move(views, ctx, &project, &dir, SWITCH)
 }
 
 fn no_branch_here(

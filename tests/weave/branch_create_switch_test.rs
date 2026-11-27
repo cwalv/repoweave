@@ -1079,3 +1079,39 @@ fn set_mode_of_the_checked_out_branch_realigns_this_workspace() {
 
     assert_eq!(head_branch(&ws.join(LIB)).as_deref(), Some("main"));
 }
+
+#[test]
+fn a_switch_onto_a_branch_that_does_not_track_a_generated_file_authors_it_again() {
+    let ws = weave(&[LIB]);
+    let root = ws.workspace.clone();
+    let project = project_dir(&root);
+    succeed(&["doctor", "--fix"], &root);
+    let generated = project.join(format!("{PROJECT}.code-workspace"));
+    assert!(
+        generated.exists(),
+        "fixture check: the integration authored it"
+    );
+    succeed(&["branch", "create", "env-x", "--declared"], &root);
+    git_ok(
+        &project,
+        &["add", "-f", &format!("{PROJECT}.code-workspace")],
+    );
+    git_ok(
+        &project,
+        &["commit", "-qm", "the generated file, committed here"],
+    );
+
+    succeed(&["switch", "main"], &root);
+
+    assert!(
+        generated.exists(),
+        "the switch leaves the generated file missing"
+    );
+    let status = succeed(&["status"], &root);
+    assert!(!status.contains("doctor --fix"), "{status}");
+    let doctor = succeed(&["doctor"], &root);
+    assert!(
+        !doctor.contains("managed-file-missing") && !doctor.contains("surfacing"),
+        "{doctor}"
+    );
+}

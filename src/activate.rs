@@ -1820,6 +1820,43 @@ pub fn activate_workweave_intent(
     workweave_intent(project, workweave_dir, &[]).map_err(ActivationFailure::into_error)
 }
 
+/// Author the files the project's integrations own that the checkout at
+/// `root` now lacks, after a move put it on a branch that does not track
+/// them, and surface them. Every owned file that stood before keeps its bytes,
+/// and no install hook runs: the move changes no membership.
+pub(crate) fn author_what_the_branch_lacks(
+    views: &crate::views::Views,
+    root: &Path,
+    project: &ProjectName,
+) -> anyhow::Result<()> {
+    let dir = project_dir(root, project);
+    let manifest = Manifest::from_path(&dir.join(Manifest::FILE_NAME))?;
+    let at = |path: &String| dir.join(crate::path_spelling::native_relative(path));
+    let owned = owned_paths(root, project, &manifest);
+    if owned.iter().all(|path| at(path).exists()) {
+        return Ok(());
+    }
+    let stood: Vec<(std::path::PathBuf, Vec<u8>)> = owned
+        .iter()
+        .filter_map(|path| std::fs::read(at(path)).ok().map(|bytes| (at(path), bytes)))
+        .collect();
+    activate_in_phases(
+        root,
+        project,
+        Some(HookSkip::Unreported),
+        ActivationMode::Intent,
+        &[],
+    )
+    .map_err(ActivationFailure::into_error)?;
+    for (file, bytes) in stood {
+        if std::fs::read(&file).ok().as_ref() != Some(&bytes) {
+            std::fs::write(&file, bytes)?;
+        }
+    }
+    views.wrote_files(&dir);
+    Ok(())
+}
+
 fn workweave_intent(
     project: &ProjectName,
     workweave_dir: &Path,
