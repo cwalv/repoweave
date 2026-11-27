@@ -135,11 +135,10 @@ pub fn run_pin(
     refusals.into_result()?;
 
     if let Some(witness) = aligns
-        .then(|| vcs.backup_unpreserved_head(dir))
+        .then(|| views.keep_unpreserved_head(vcs.as_ref(), dir))
         .transpose()?
         .flatten()
     {
-        views.moved_unseen(dir);
         eprintln!(
             "rwv member pin: {path}: the commits its checkout holds on no branch are kept as {}",
             witness.backup().name

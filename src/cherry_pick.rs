@@ -153,11 +153,6 @@ pub fn run_cherry_pick(ctx: &WorkspaceContext, run: Run, output: OutputMode) -> 
     result
 }
 
-fn moved<T, E>(views: &crate::views::Views, dir: &Path, written: Result<T, E>) -> Result<T, E> {
-    views.moved_unseen(dir);
-    written
-}
-
 fn say(output: OutputMode, line: &str) {
     if output == OutputMode::Text {
         eprintln!("rwv {VERB}: {line}");
@@ -2004,21 +1999,25 @@ fn copy_members(
 fn set_aside_authored(here: &Here<'_>, ours: &Manifest) -> anyhow::Result<()> {
     let vcs = here.vcs.as_ref();
     let authored = crate::activate::owned_paths(here.ctx.active_path(), &here.project, ours);
-    for path in here
+    let captured: Vec<(String, Vec<u8>)> = here
         .views
         .checkout(vcs, &here.dir)
         .map(|view| view.tracked_paths())?
-    {
-        if !authored.contains(&path) {
-            continue;
-        }
-        let captured = std::fs::read(here.dir.join(&path)).unwrap_or_default();
-        moved(
-            here.views,
-            &here.dir,
-            vcs.discard_captured_change(&here.dir, Path::new(&path), &captured),
-        )?;
+        .into_iter()
+        .filter(|path| authored.contains(path))
+        .map(|path| {
+            let bytes = std::fs::read(here.dir.join(&path)).unwrap_or_default();
+            (path, bytes)
+        })
+        .collect();
+    if captured.is_empty() {
+        return Ok(());
     }
+    let changes: Vec<(&Path, &[u8])> = captured
+        .iter()
+        .map(|(path, bytes)| (Path::new(path), bytes.as_slice()))
+        .collect();
+    here.views.discard_captured(vcs, &here.dir, &changes)?;
     Ok(())
 }
 
@@ -2155,17 +2154,9 @@ fn commit_project(
         conflicted.retain(|p| p != Manifest::FILE_NAME);
         let settled = with_tables(ours, &theirs, &ported.taken);
         let (settled_text, _) = Manifest::edit_text(&ours_text, |m| *m = settled)?;
-        moved(
-            views,
-            dir,
-            crate::durable_file::replace(&manifest_path, settled_text.as_bytes()),
-        )?;
+        crate::durable_file::replace(&manifest_path, settled_text.as_bytes())?;
     } else if applied && differs.is_empty() && conflicted.iter().any(|p| p == Manifest::FILE_NAME) {
-        moved(
-            views,
-            dir,
-            crate::durable_file::replace(&manifest_path, ours_text.as_bytes()),
-        )?;
+        crate::durable_file::replace(&manifest_path, ours_text.as_bytes())?;
     }
 
     let held_lock = lock_at(vcs, views, dir, pre_head);
@@ -2186,13 +2177,13 @@ fn commit_project(
         }
     }
     let lock = crate::lock::with_pins(ours, held_lock.as_ref(), pins.iter().map(|(p, c)| (p, c)));
-    moved(views, dir, crate::lock::write_lock_in(&lock, dir))?;
+    crate::lock::write_lock_in(&lock, dir)?;
     let settled_files: Vec<&str> = if conflicted.iter().any(|p| p == Manifest::FILE_NAME) {
         vec![LockFile::FILE_NAME]
     } else {
         vec![Manifest::FILE_NAME, LockFile::FILE_NAME]
     };
-    moved(views, dir, vcs.stage_paths(dir, &settled_files))?;
+    views.stage(vcs, dir, crate::vcs::Staging::Add(&settled_files))?;
 
     if !conflicted.is_empty() {
         let note = if conflicted.iter().any(|p| p == Manifest::FILE_NAME) {
@@ -2269,22 +2260,14 @@ fn commit_project(
         resolved.history = ours.history;
         resolved.repositories = ours.repositories.clone();
         if resolved.declares_same(ours) {
-            moved(
-                views,
-                dir,
-                crate::durable_file::replace(&manifest_path, ours_text.as_bytes()),
-            )?;
+            crate::durable_file::replace(&manifest_path, ours_text.as_bytes())?;
         } else {
-            moved(
-                views,
-                dir,
-                Manifest::edit_file(&manifest_path, |m| {
-                    m.history = ours.history;
-                    m.repositories = ours.repositories.clone();
-                }),
-            )?;
+            Manifest::edit_file(&manifest_path, |m| {
+                m.history = ours.history;
+                m.repositories = ours.repositories.clone();
+            })?;
         }
-        moved(views, dir, vcs.stage_paths(dir, &[Manifest::FILE_NAME]))?;
+        views.stage(vcs, dir, crate::vcs::Staging::Add(&[Manifest::FILE_NAME]))?;
     }
 
     let paths: Vec<String> = vcs.staged_paths(dir)?;
@@ -2311,10 +2294,10 @@ fn commit_project(
             );
         }
     }
-    moved(
-        views,
+    views.stage(
+        vcs,
         dir,
-        vcs.stage_paths(dir, &[Manifest::FILE_NAME, LockFile::FILE_NAME]),
+        crate::vcs::Staging::Add(&[Manifest::FILE_NAME, LockFile::FILE_NAME]),
     )?;
     let message = vcs.message_without(dir, &commit, &[crate::repin::KEY, PICKED_FROM])?;
     let naming = crate::repin::Naming::by_name(

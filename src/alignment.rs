@@ -52,8 +52,7 @@ impl Departure {
             .history()
             .is_ancestor(head.id(), destination.id())?
         {
-            vcs.backup_unpreserved_head(dir)?;
-            views.moved_unseen(dir);
+            views.keep_unpreserved_head(vcs, dir)?;
         }
         Ok(Self(()))
     }

@@ -728,12 +728,8 @@ impl ProjectMerge<'_> {
             None,
             resolved.iter().map(|(path, pin)| (path, pin)),
         );
-        let written = crate::lock::write_lock_in(&lock, &dir);
-        views.moved_unseen(&dir);
-        written?;
-        let staged = vcs.stage_paths(&dir, &[LockFile::FILE_NAME]);
-        views.moved_unseen(&dir);
-        staged?;
+        crate::lock::write_lock_in(&lock, &dir)?;
+        views.stage(vcs, &dir, crate::vcs::Staging::Add(&[LockFile::FILE_NAME]))?;
 
         self.settle(vcs, views, &dir, &manifest)?;
 
@@ -1059,9 +1055,7 @@ impl ProjectMerge<'_> {
             .filter(|path| authored.contains(*path))
             .collect();
         if !carried.is_empty() {
-            let staged = vcs.stage_paths(dir, &carried);
-            views.moved_unseen(dir);
-            staged?;
+            views.stage(vcs, dir, crate::vcs::Staging::Add(&carried))?;
         }
         Ok(())
     }

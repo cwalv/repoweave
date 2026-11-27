@@ -270,9 +270,9 @@ fn stage_and_commit(
     naming: &Naming,
     extra: Vec<crate::vcs::Annotation>,
 ) -> anyhow::Result<bool> {
-    vcs.stage_paths(project_dir, paths)
+    views
+        .stage(vcs, project_dir, crate::vcs::Staging::Add(paths))
         .context("failed to record the paths for the lock commit")?;
-    views.moved_unseen(project_dir);
     let staged = LockFile::from_state(&LockFile::path_in(project_dir)).ok();
 
     match crate::repin::commit_annotated(
@@ -288,7 +288,7 @@ fn stage_and_commit(
         Ok(committed) => Ok(committed),
         Err(refused) => {
             let refused = refused.context("failed to commit the lock");
-            Err(match vcs.unstage_paths(project_dir, paths) {
+            Err(match views.stage(vcs, project_dir, crate::vcs::Staging::Unstage(paths)) {
                 Ok(()) => refused,
                 Err(e) => refused.context(format!(
                     "{} left marked for commit: taking them back out after the refused commit failed ({e:#})",

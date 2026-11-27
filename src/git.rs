@@ -1579,6 +1579,74 @@ fn read_now(dir: &Path) -> Result<crate::vcs::CheckoutView, VcsError> {
 }
 
 impl GitVcs {
+    fn discard_captured_change(
+        repo: &Path,
+        path: &Path,
+        captured: &[u8],
+    ) -> Result<DiscardOutcome, VcsError> {
+        let arg = GitArg::from_path(path, "path")?;
+        let file = repo.join(path);
+        if std::fs::read(&file).ok().as_deref() != Some(captured) {
+            return Ok(DiscardOutcome::ChangedSinceCapture);
+        }
+        let columns: Vec<(u8, u8)> = Self::porcelain_status(repo, StatusReach::Untracked)?
+            .into_iter()
+            .filter(|entry| {
+                entry.path == arg.as_str() || entry.renamed_from.as_deref() == Some(arg.as_str())
+            })
+            .map(|entry| (entry.staged, entry.worktree))
+            .collect();
+        let delete_working_file = || {
+            std::fs::remove_file(&file)
+                .map_err(|e| VcsError::io(format!("failed to remove {}", file.display()), e))
+        };
+        match columns.as_slice() {
+            [] => {}
+            [(b' ', b'M')] | [(b'M', b' ')] => {
+                Self::run(Argv::from(["reset", "-q", "--"]).path(&arg), repo)?;
+                Self::run(
+                    Argv::from(["checkout-index", "-f", "-u", "--"]).path(&arg),
+                    repo,
+                )?;
+            }
+            [(b'A', b' ')] => {
+                Self::run(Argv::from(["reset", "-q", "--"]).path(&arg), repo)?;
+                delete_working_file()?;
+            }
+            [(b'?', b'?')] => delete_working_file()?,
+            _ => return Ok(DiscardOutcome::HoldsUncapturedChange),
+        }
+        Ok(DiscardOutcome::Discarded)
+    }
+
+    /// Write `staging` to the index of the checkout at `repo`.
+    fn stage_in(repo: &Path, staging: crate::vcs::Staging<'_>) -> Result<(), VcsError> {
+        use crate::vcs::Staging;
+        let listed = |verb: &[&str], paths: &[&str]| {
+            let mut args: Vec<&str> = verb.to_vec();
+            args.push("--");
+            args.extend_from_slice(paths);
+            Self::run(&args, repo).map(|_| ())
+        };
+        match staging {
+            Staging::Add(paths) => listed(&["add"], paths),
+            Staging::Unstage(paths) => listed(&["reset", "-q"], paths),
+            Staging::Untrack(paths) => listed(&["rm", "-q", "--cached"], paths),
+            Staging::Content { path, bytes } => {
+                let path = GitArg::from_path(path, "path")?;
+                let blob = Self::run_with_stdin(["hash-object", "-w", "--stdin"], repo, bytes)?;
+                let entry = format!("100644,{},{}", blob.trim(), path.as_str());
+                Self::run(
+                    ["update-index", "--add", "--cacheinfo", entry.as_str()],
+                    repo,
+                )
+                .map(|_| ())
+            }
+        }
+    }
+}
+
+impl GitVcs {
     /// Run a git command in `dir` and return stdout exactly as git wrote it.
     ///
     /// Untrimmed: a `-z` stream's first record, or a porcelain line's leading
@@ -2722,71 +2790,6 @@ impl Vcs for GitVcs {
              `git -C {at} clean -X -d -f` deletes it",
             at = workspace.display(),
         )
-    }
-    fn stage_paths(&self, repo: &Path, paths: &[&str]) -> Result<(), VcsError> {
-        let mut args: Vec<&str> = vec!["add", "--"];
-        args.extend_from_slice(paths);
-        Self::run(&args, repo).map(|_| ())
-    }
-    fn stage_content(&self, repo: &Path, path: &Path, content: &[u8]) -> Result<(), VcsError> {
-        let path = GitArg::from_path(path, "path")?;
-        let blob = Self::run_with_stdin(["hash-object", "-w", "--stdin"], repo, content)?;
-        let entry = format!("100644,{},{}", blob.trim(), path.as_str());
-        Self::run(
-            ["update-index", "--add", "--cacheinfo", entry.as_str()],
-            repo,
-        )
-        .map(|_| ())
-    }
-    fn unstage_paths(&self, repo: &Path, paths: &[&str]) -> Result<(), VcsError> {
-        let mut args: Vec<&str> = vec!["reset", "-q", "--"];
-        args.extend_from_slice(paths);
-        Self::run(&args, repo).map(|_| ())
-    }
-    fn untrack_paths(&self, repo: &Path, paths: &[&str]) -> Result<(), VcsError> {
-        let mut args: Vec<&str> = vec!["rm", "-q", "--cached", "--"];
-        args.extend_from_slice(paths);
-        Self::run(&args, repo).map(|_| ())
-    }
-    fn discard_captured_change(
-        &self,
-        repo: &Path,
-        path: &Path,
-        captured: &[u8],
-    ) -> Result<DiscardOutcome, VcsError> {
-        let arg = GitArg::from_path(path, "path")?;
-        let file = repo.join(path);
-        if std::fs::read(&file).ok().as_deref() != Some(captured) {
-            return Ok(DiscardOutcome::ChangedSinceCapture);
-        }
-        let columns: Vec<(u8, u8)> = Self::porcelain_status(repo, StatusReach::Untracked)?
-            .into_iter()
-            .filter(|entry| {
-                entry.path == arg.as_str() || entry.renamed_from.as_deref() == Some(arg.as_str())
-            })
-            .map(|entry| (entry.staged, entry.worktree))
-            .collect();
-        let delete_working_file = || {
-            std::fs::remove_file(&file)
-                .map_err(|e| VcsError::io(format!("failed to remove {}", file.display()), e))
-        };
-        match columns.as_slice() {
-            [] => {}
-            [(b' ', b'M')] | [(b'M', b' ')] => {
-                Self::run(Argv::from(["reset", "-q", "--"]).path(&arg), repo)?;
-                Self::run(
-                    Argv::from(["checkout-index", "-f", "-u", "--"]).path(&arg),
-                    repo,
-                )?;
-            }
-            [(b'A', b' ')] => {
-                Self::run(Argv::from(["reset", "-q", "--"]).path(&arg), repo)?;
-                delete_working_file()?;
-            }
-            [(b'?', b'?')] => delete_working_file()?,
-            _ => return Ok(DiscardOutcome::HoldsUncapturedChange),
-        }
-        Ok(DiscardOutcome::Discarded)
     }
     fn staged_paths(&self, repo: &Path) -> Result<Vec<String>, VcsError> {
         Ok(Self::porcelain_status(repo, StatusReach::Tracked)?

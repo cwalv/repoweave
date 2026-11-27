@@ -724,9 +724,7 @@ pub(crate) fn continue_at_stop(
         .as_ref()
         .and_then(|take_in| take_in.manifest_stop.clone());
     let resolved = || -> anyhow::Result<()> {
-        let staged = vcs.stage_paths(&dir, &[Manifest::FILE_NAME]);
-        views.moved_unseen(&dir);
-        staged?;
+        views.stage(vcs, &dir, crate::vcs::Staging::Add(&[Manifest::FILE_NAME]))?;
         crate::op_state::journal_manifest_stop(workspace, None)
     };
     let Some(reading) = reading(vcs, views, &dir, stop.as_ref())? else {

@@ -303,6 +303,33 @@ pub trait CheckoutOps: Send + Sync + std::fmt::Debug {
     /// reads interrupted once this process ends. `false` where it no longer
     /// reads busy by `holder`.
     fn release_unreachable(&self, holder: &crate::vcs::Holder) -> Result<bool, VcsError>;
+
+    /// Put back each of `changes`' paths to what the commit the checkout
+    /// stands on records, where its working file holds exactly the bytes
+    /// given and nothing else uncommitted, and read the checkout after.
+    /// The caller has copied the bytes elsewhere: this never discards one
+    /// the copy does not hold.
+    fn discard_captured(
+        &self,
+        changes: &[(&Path, &[u8])],
+    ) -> Result<(Vec<crate::vcs::DiscardOutcome>, CheckoutView), VcsError>;
+
+    /// Change what the next commit records for some paths, leaving the
+    /// files as they stand, and read the checkout after.
+    fn stage(&self, staging: Staging<'_>) -> Result<CheckoutView, VcsError>;
+}
+
+/// What [`CheckoutOps::stage`] writes to the next commit's versions.
+#[derive(Debug, Clone, Copy)]
+pub enum Staging<'a> {
+    /// The files as they stand.
+    Add(&'a [&'a str]),
+    /// `bytes` as `path`'s next-commit version, the file left as it stands.
+    Content { path: &'a Path, bytes: &'a [u8] },
+    /// The committed versions back.
+    Unstage(&'a [&'a str]),
+    /// No version: the next commit stops tracking them.
+    Untrack(&'a [&'a str]),
 }
 
 pub type Store = Arc<dyn StoreOps>;

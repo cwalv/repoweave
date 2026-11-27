@@ -43,7 +43,7 @@ pub use capability::{
     Birth, Born, CheckoutFiles, Declaration, DeclareIn, LinkedCheckouts, LinkedRecovered,
     MergeDriver, ProjectStore, RegistrationRepair, Removed, Repaired,
 };
-pub use handle::{Checkout, CheckoutOps, Identity, Store, StoreId, StoreOps};
+pub use handle::{Checkout, CheckoutOps, Identity, Staging, Store, StoreId, StoreOps};
 pub use history::{
     Annotation, CommitInfo, ContentAt, History, Range, Relation, Spelled, SpelledBy,
 };
@@ -3446,7 +3446,7 @@ pub struct LockDriverSetup {
     pub definition: LockDriverPart,
 }
 
-/// What [`Vcs::discard_captured_change`] did with one path.
+/// What [`CheckoutOps::discard_captured`] did with one path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiscardOutcome {
     /// The path is back to what the working copy's parent commit records.
@@ -3732,60 +3732,6 @@ pub trait Vcs: Send + Sync {
     /// For git: runs
     /// `git ls-files --error-unmatch <path>`.
     fn is_tracked(&self, repo: &Path, path: &Path) -> Result<bool, VcsError>;
-
-    /// Mark `paths` (relative to `repo`) for inclusion in the next commit.
-    ///
-    /// Every path must exist and be committable; callers derive the list from
-    /// a status read, which reports neither absent nor ignored files.
-    ///
-    /// For git: runs
-    /// `git add -- <paths>`.
-    fn stage_paths(&self, repo: &Path, paths: &[&str]) -> Result<(), VcsError>;
-
-    /// Mark `content` as the next commit's version of `path` (relative to
-    /// `repo`) without reading or writing the file on disk, so the commit
-    /// records `content` while the working copy keeps whatever edits it holds.
-    ///
-    /// For git: writes the blob with `git hash-object -w --stdin` and points
-    /// the index at it with `git update-index --add --cacheinfo`.
-    fn stage_content(&self, repo: &Path, path: &Path, content: &[u8]) -> Result<(), VcsError>;
-
-    /// Return `paths` in the index to their committed state, leaving the work
-    /// tree alone: what undoes [`Vcs::stage_paths`] when the commit it was
-    /// staging for is refused.
-    ///
-    /// For git: runs
-    /// `git reset -q -- <paths>`.
-    fn unstage_paths(&self, repo: &Path, paths: &[&str]) -> Result<(), VcsError>;
-
-    /// Mark `paths` (relative to `repo`) absent from the next commit, leaving
-    /// the working files as they stand: the next commit stops tracking them.
-    ///
-    /// For git: runs
-    /// `git rm -q --cached -- <paths>`.
-    fn untrack_paths(&self, repo: &Path, paths: &[&str]) -> Result<(), VcsError>;
-
-    /// Put `path` (relative to `repo`) back to what the working copy's parent
-    /// commit records — absent, where it records nothing — when `captured`
-    /// is all of the uncommitted change to it: the working file holds exactly
-    /// `captured`, and the VCS holds no other uncommitted version of it.
-    /// Otherwise nothing is touched, and the outcome says which condition
-    /// failed.
-    ///
-    /// The caller has copied `captured` somewhere else; this is the other half
-    /// of the move, and it must never discard a byte the copy does not hold.
-    ///
-    /// For git: a staged version that differs from the working tree is the
-    /// uncommitted version the file does not show, as is any rename, type
-    /// change or conflict. Otherwise runs `git reset -q -- <path>` and
-    /// `git checkout-index -f -u -- <path>` where HEAD records the path, and
-    /// removes it from the index and the working tree where HEAD does not.
-    fn discard_captured_change(
-        &self,
-        repo: &Path,
-        path: &Path,
-        captured: &[u8],
-    ) -> Result<DiscardOutcome, VcsError>;
 
     /// Return every path marked for the next commit.
     ///

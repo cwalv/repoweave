@@ -157,6 +157,30 @@ impl Views {
         crate::vcs::reached_by_no_branch(&store, &view, tip, remote_tracking)
     }
 
+    /// Keep what the checkout at `dir`'s detached HEAD holds as a backup when
+    /// no branch reaches it, from the views held; `None` when HEAD is
+    /// attached or a branch holds its commits.
+    pub fn keep_unpreserved_head(
+        &self,
+        vcs: &dyn Vcs,
+        dir: &Path,
+    ) -> Result<Option<crate::vcs::BackupWitness>, VcsError> {
+        let crate::vcs::On::Detached { at } = self.checkout(vcs, dir)?.on.clone() else {
+            return Ok(None);
+        };
+        if self
+            .reached_by_no_branch(vcs, dir, &at, RemoteTracking::Counted)?
+            .is_empty()
+        {
+            return Ok(None);
+        }
+        self.store_write(vcs, dir, |store, _| {
+            store
+                .keep(&crate::vcs::BackupSource::DetachedHead, &at, None)
+                .map(|(kept, effect)| (Some(kept), effect))
+        })
+    }
+
     /// [`crate::vcs::unpushed_on`] in the store `dir` belongs to.
     pub fn unpushed_on(
         &self,
@@ -271,6 +295,48 @@ impl Views {
         };
         self.applied(vcs, dir, &effect)?;
         Ok(out)
+    }
+
+    /// [`crate::vcs::CheckoutOps::discard_captured`] in the checkout at `dir`,
+    /// taking the view it reads after.
+    pub fn discard_captured(
+        &self,
+        vcs: &dyn Vcs,
+        dir: &Path,
+        changes: &[(&Path, &[u8])],
+    ) -> Result<Vec<crate::vcs::DiscardOutcome>, VcsError> {
+        let handle = self.handle(vcs, dir)?;
+        match handle.discard_captured(changes) {
+            Ok((outcomes, view)) => {
+                self.lock().checkout(vcs, dir)?.seen = Seen::Read(Arc::new(view));
+                Ok(outcomes)
+            }
+            Err(e) => {
+                self.moved_unseen(dir);
+                Err(e)
+            }
+        }
+    }
+
+    /// Write `staging` in the checkout at `dir`, taking the view it reads
+    /// after.
+    pub fn stage(
+        &self,
+        vcs: &dyn Vcs,
+        dir: &Path,
+        staging: crate::vcs::Staging<'_>,
+    ) -> Result<(), VcsError> {
+        let handle = self.handle(vcs, dir)?;
+        match handle.stage(staging) {
+            Ok(view) => {
+                self.lock().checkout(vcs, dir)?.seen = Seen::Read(Arc::new(view));
+                Ok(())
+            }
+            Err(e) => {
+                self.moved_unseen(dir);
+                Err(e)
+            }
+        }
     }
 
     /// The verb waited (a claim, a lease, a hold) and another process may
@@ -785,7 +851,7 @@ impl Written {
         key: Option<&RecordKey>,
     ) -> Result<Committed, VcsError> {
         let handle = views.handle(vcs, &self.dir)?;
-        vcs.stage_paths(&self.dir, &[self.path.as_str()])?;
+        handle.stage(crate::vcs::Staging::Add(&[self.path.as_str()]))?;
         let committed = handle.commit(
             &self.seen,
             CommitWhat::Paths(vec![self.path.clone()]),
@@ -794,7 +860,7 @@ impl Written {
             key,
         );
         if committed.is_err() {
-            let _ = vcs.unstage_paths(&self.dir, &[self.path.as_str()]);
+            let _ = handle.stage(crate::vcs::Staging::Unstage(&[self.path.as_str()]));
         }
         views.forget_record(vcs, &self.dir, key)?;
         let committed = views.took_refusal(vcs, &self.dir, committed)?;

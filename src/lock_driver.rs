@@ -153,9 +153,14 @@ pub(crate) fn migrate(
                 ))
             }
             (Some(declared), None) => {
-                let staged = vcs.stage_content(dir, &declared.file, declared.text.as_bytes());
-                views.moved_unseen(dir);
-                staged?;
+                views.stage(
+                    vcs,
+                    dir,
+                    crate::vcs::Staging::Content {
+                        path: &declared.file,
+                        bytes: declared.text.as_bytes(),
+                    },
+                )?;
                 let file = declared.file.to_string_lossy();
                 migrated.committed = crate::repin::commit(
                     vcs,

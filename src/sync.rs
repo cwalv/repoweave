@@ -7680,8 +7680,7 @@ fn relock_landing(ctx: &OpContext<'_>, manifest: &Manifest) -> anyhow::Result<()
     let named = crate::repin::Naming::by_name("land", named_members);
     if let Some(key) = merge_step {
         crate::lock::write_lock_in(&lock, dir)?;
-        vcs.stage_paths(dir, &[LockFile::FILE_NAME])?;
-        views.moved_unseen(dir);
+        views.stage(vcs, dir, crate::vcs::Staging::Add(&[LockFile::FILE_NAME]))?;
         crate::take_in::conclude(
             vcs,
             views,
@@ -10138,13 +10137,15 @@ fn put_back_uncommitted_relock(
             .keep_edits(vcs, project_dir)?
             .map(|witness| witness.backup().name.to_string());
     }
-    views.moved_unseen(project_dir);
-    vcs.stage_content(
-        project_dir,
-        Path::new(LockFile::FILE_NAME),
-        committed.as_bytes(),
-    )?;
     LockFile::path_in(project_dir).publish(committed.as_bytes())?;
+    views.stage(
+        vcs,
+        project_dir,
+        crate::vcs::Staging::Content {
+            path: Path::new(LockFile::FILE_NAME),
+            bytes: committed.as_bytes(),
+        },
+    )?;
     Ok(kept.or(Some(String::new())).filter(|name| !name.is_empty()))
 }
 

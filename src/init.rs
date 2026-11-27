@@ -328,11 +328,10 @@ fn commit_written(
         return Ok(());
     }
     let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
-    let committed = vcs
-        .stage_paths(project_dir, &refs)
+    let committed = views
+        .stage(vcs, project_dir, crate::vcs::Staging::Add(&refs))
         .map_err(anyhow::Error::from)
         .and_then(|()| {
-            views.moved_unseen(project_dir);
             crate::repin::commit(
                 vcs,
                 views,

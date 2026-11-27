@@ -127,9 +127,16 @@ pub(crate) fn commit(
     let carries_only_this_change = edited.declares_same(&working);
 
     let mut paths: Vec<String> = Vec::new();
-    let staged = vcs.stage_content(dir, manifest_file, edited_text.as_bytes());
-    views.moved_unseen(dir);
-    staged.context("failed to record rwv.toml for the commit")?;
+    views
+        .stage(
+            vcs,
+            dir,
+            crate::vcs::Staging::Content {
+                path: manifest_file,
+                bytes: edited_text.as_bytes(),
+            },
+        )
+        .context("failed to record rwv.toml for the commit")?;
     paths.push(Manifest::FILE_NAME.to_owned());
 
     let mut staged_lock = None;
@@ -138,9 +145,16 @@ pub(crate) fn commit(
             repositories: Default::default(),
         });
         edit_lock(&mut lock);
-        let staged = vcs.stage_content(dir, Path::new(LockFile::FILE_NAME), &lock_bytes(&lock)?);
-        views.moved_unseen(dir);
-        staged.context("failed to record rwv.lock for the commit")?;
+        views
+            .stage(
+                vcs,
+                dir,
+                crate::vcs::Staging::Content {
+                    path: Path::new(LockFile::FILE_NAME),
+                    bytes: &lock_bytes(&lock)?,
+                },
+            )
+            .context("failed to record rwv.lock for the commit")?;
         paths.push(LockFile::FILE_NAME.to_owned());
         staged_lock = Some(lock);
     }
@@ -153,9 +167,9 @@ pub(crate) fn commit(
         let carried = crate::lock::authored_among(dir, &dirty, change.authored, false);
         if !carried.is_empty() {
             let refs: Vec<&str> = carried.iter().map(String::as_str).collect();
-            let staged = vcs.stage_paths(dir, &refs);
-            views.moved_unseen(dir);
-            staged.context("failed to record the regenerated files for the commit")?;
+            views
+                .stage(vcs, dir, crate::vcs::Staging::Add(&refs))
+                .context("failed to record the regenerated files for the commit")?;
             paths.extend(carried);
         }
     }
@@ -173,8 +187,7 @@ pub(crate) fn commit(
         Ok(committed) => committed,
         Err(refused) => {
             let refused = refused.context("failed to commit the change");
-            let unstaged = vcs.unstage_paths(dir, &refs);
-            views.moved_unseen(dir);
+            let unstaged = views.stage(vcs, dir, crate::vcs::Staging::Unstage(&refs));
             return Err(match unstaged {
                 Ok(()) => refused,
                 Err(e) => refused.context(format!(

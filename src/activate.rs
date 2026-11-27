@@ -500,8 +500,9 @@ fn settle_per_weave(
     if tracked.is_empty() {
         return Ok(());
     }
-    project_vcs
-        .untrack_paths(dir, &tracked)
+    let views = crate::views::Views::new();
+    views
+        .stage(project_vcs, dir, crate::vcs::Staging::Untrack(&tracked))
         .context("failed to untrack the files this weave generates for itself")?;
     let message = format!(
         "untrack what each weave generates for itself\n\n{}",
@@ -513,7 +514,7 @@ fn settle_per_weave(
     );
     match crate::repin::commit(
         project_vcs,
-        &crate::views::Views::new(),
+        &views,
         dir,
         &tracked,
         &message,
@@ -529,7 +530,7 @@ fn settle_per_weave(
             }
             Ok(())
         }
-        Err(refused) => Err(match project_vcs.unstage_paths(dir, &tracked) {
+        Err(refused) => Err(match unstage(project_vcs, &views, dir, &tracked) {
             Ok(()) => refused.context("failed to commit the untracking"),
             Err(e) => refused.context(format!(
                 "failed to commit the untracking, and putting {} back failed ({e:#})",
@@ -596,9 +597,9 @@ pub(crate) fn commit_rwv_writes(
             left,
         });
     }
-    let staged = project_vcs.stage_paths(project_dir, &carried);
-    views.moved_unseen(project_dir);
-    staged.context("failed to record rwv's writes for their commit")?;
+    views
+        .stage(project_vcs, project_dir, crate::vcs::Staging::Add(&carried))
+        .context("failed to record rwv's writes for their commit")?;
     let message = format!(
         "{message}\n\n{}",
         carried
@@ -644,9 +645,7 @@ fn unstage(
     dir: &Path,
     paths: &[&str],
 ) -> Result<(), crate::vcs::VcsError> {
-    let unstaged = vcs.unstage_paths(dir, paths);
-    views.moved_unseen(dir);
-    unstaged
+    views.stage(vcs, dir, crate::vcs::Staging::Unstage(paths))
 }
 
 /// Unsurface every weave-root link a disabled integration declares, whether

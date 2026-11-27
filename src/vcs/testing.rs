@@ -635,31 +635,6 @@ impl Vcs for FakeVcs {
         Ok(false)
     }
 
-    fn stage_paths(&self, _repo: &Path, _paths: &[&str]) -> Result<(), VcsError> {
-        unsupported("stage_paths")
-    }
-
-    fn stage_content(&self, _repo: &Path, _path: &Path, _content: &[u8]) -> Result<(), VcsError> {
-        unsupported("stage_content")
-    }
-
-    fn unstage_paths(&self, _repo: &Path, _paths: &[&str]) -> Result<(), VcsError> {
-        unsupported("unstage_paths")
-    }
-
-    fn untrack_paths(&self, _repo: &Path, _paths: &[&str]) -> Result<(), VcsError> {
-        unsupported("untrack_paths")
-    }
-
-    fn discard_captured_change(
-        &self,
-        _repo: &Path,
-        _path: &Path,
-        _captured: &[u8],
-    ) -> Result<DiscardOutcome, VcsError> {
-        unsupported("discard_captured_change")
-    }
-
     fn staged_paths(&self, _repo: &Path) -> Result<Vec<String>, VcsError> {
         unsupported("staged_paths")
     }

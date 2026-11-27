@@ -2633,18 +2633,24 @@ fn set_aside_authored(sync: &Sync<'_>, manifest: &Manifest) -> anyhow::Result<()
     let views = sync.views;
     let vcs = sync.vcs.as_ref();
     let authored = crate::activate::owned_paths(sync.ctx.active_path(), &sync.project, manifest);
-    for path in views
+    let captured: Vec<(String, Vec<u8>)> = views
         .checkout(vcs, &sync.dir)
         .map(|view| view.tracked_paths())?
-    {
-        if !authored.contains(&path) {
-            continue;
-        }
-        let file = sync.dir.join(&path);
-        let captured = std::fs::read(&file).unwrap_or_default();
-        vcs.discard_captured_change(&sync.dir, Path::new(&path), &captured)?;
-        views.moved_unseen(&sync.dir);
+        .into_iter()
+        .filter(|path| authored.contains(path))
+        .map(|path| {
+            let bytes = std::fs::read(sync.dir.join(&path)).unwrap_or_default();
+            (path, bytes)
+        })
+        .collect();
+    if captured.is_empty() {
+        return Ok(());
     }
+    let changes: Vec<(&Path, &[u8])> = captured
+        .iter()
+        .map(|(path, bytes)| (Path::new(path), bytes.as_slice()))
+        .collect();
+    views.discard_captured(vcs, &sync.dir, &changes)?;
     Ok(())
 }
 

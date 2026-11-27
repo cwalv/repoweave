@@ -316,6 +316,22 @@ impl GitCheckout {
 }
 
 impl CheckoutOps for GitCheckout {
+    fn discard_captured(
+        &self,
+        changes: &[(&Path, &[u8])],
+    ) -> Result<(Vec<crate::vcs::DiscardOutcome>, CheckoutView), VcsError> {
+        let outcomes = changes
+            .iter()
+            .map(|(path, captured)| GitVcs::discard_captured_change(&self.dir, path, captured))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok((outcomes, self.view()?))
+    }
+
+    fn stage(&self, staging: crate::vcs::Staging<'_>) -> Result<CheckoutView, VcsError> {
+        GitVcs::stage_in(&self.dir, staging)?;
+        self.view()
+    }
+
     fn dir(&self) -> &Path {
         &self.dir
     }

@@ -4046,7 +4046,15 @@ pub(crate) fn fix_pre_schema_manifest(
                     .to_owned(),
             ));
         }
-        vcs.stage_content(project_dir, file, committed_rewritten.as_bytes())
+        views
+            .stage(
+                vcs,
+                project_dir,
+                crate::vcs::Staging::Content {
+                    path: file,
+                    bytes: committed_rewritten.as_bytes(),
+                },
+            )
             .with_context(|| {
                 format!(
                     "failed to mark {} for the commit in {}",

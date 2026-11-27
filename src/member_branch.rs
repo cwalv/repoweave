@@ -843,8 +843,7 @@ pub(crate) fn apply_entries(
         let aligns = located.aligns
             && !(loaded.in_feature() && matches!(entry.role, Role::Owned | Role::Fork));
         if aligns {
-            vcs.backup_unpreserved_head(&located.dir)?;
-            views.moved_unseen(&located.dir);
+            views.keep_unpreserved_head(vcs.as_ref(), &located.dir)?;
         }
         step.apply(vcs.as_ref(), views, &located.dir, &mut manifest, &mut lock)?;
         if aligns {
@@ -1108,10 +1107,9 @@ pub fn run_set_branch(
     let step = step.expect("an unrefused judgment has a step");
 
     let witness = (located.aligns && !owned_in_feature)
-        .then(|| vcs.backup_unpreserved_head(&dir))
+        .then(|| views.keep_unpreserved_head(vcs, &dir))
         .transpose()?
         .flatten();
-    views.moved_unseen(&dir);
 
     let mut manifest = loaded.manifest.clone();
     step.apply(vcs, views, &dir, &mut manifest, &mut new_lock)?;
