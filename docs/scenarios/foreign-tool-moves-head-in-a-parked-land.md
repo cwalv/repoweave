@@ -69,34 +69,21 @@ rwv explain alignment
 $ rwv land --continue
   (project): rebased; the tip it left, <sha>, is kept in the rebased backup app--feat/rebased-<sha> while the operation runs
   github/acme/lib: rebased; the tip it left, <sha>, is kept in the rebased backup app--feat/rebased-<sha> while the operation runs
-  github/acme/lib: already holds what it would replay: the checkout is 1 commit ahead of the source lock entry, which it contains; the source's own checkout is equal to the source lock entry
-  github/acme/lib: files 0 reflinked, 0 hardlinked, 1 written
-  github/acme/lib: ff-advanced main to <sha>
-  (project): ff-advanced main to <sha>
-  github/acme/lib: files 1 reflinked, 0 hardlinked, 0 written
-rwv land: github/acme/lib: files 0 reflinked, 0 hardlinked, 1 written
 continuing land (op <sha>, mid `replay`)
 rwv land: composing this workspace onto main (<sandbox>/ws)...
-  (project): re-locked after composing onto main
-rwv land: fast-forwarding main and its receiving branches in <sandbox>/ws...
-rwv land: projects/app in <sandbox>/ws: push-branch ahead ('main' holds the landing, and its push branch does not)
-next: publish it: rwv push --branch main
+Error: github/acme/lib: the checkout stands detached at <sha>, not on 'app--feat' at a tip holding <sha>, where the replay this land stopped on would have left it: something other than this land moved it, and composing it would land that in place of 'app--feat'. `rwv abort` puts every repo back as the land found it
 
-rwv explain push-branch
-rwv land: done: main fast-forwarded to this workspace's tip
-workweave feat remains at <sandbox>/.workweaves/app--feat; end it with: rwv workweave delete feat (or land with --retire)
+rwv explain resume-contradicts-record
+[exit 1]
 ```
 
 ## Target
 
-`--continue` checks that each member is still in the replay rwv parked, refuses
-naming what another tool committed or moved when it is not, and never reports
-success with the seat's branch left behind the target.
+Shipped: `--continue` refuses a member whose checkout is no longer where the
+replay it parked would leave it, naming the repo, where the checkout stands
+and the branch it expected, and `rwv abort` puts the branch back. See
+[Recover from a sync conflict](../how-to/recover-from-sync-conflict.md).
 
 ## Gaps
 
-- `continue-checks-the-replay-it-parked`: `rwv land --continue` does not check
-  that the member is still in the replay it parked. Here another tool had
-  abandoned the rebase and committed its own resolution, and the landing
-  reported `done`, fast-forwarding `main` to that commit while the seat's own
-  branch was left behind it.
+None.
