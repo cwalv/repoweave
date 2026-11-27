@@ -2664,6 +2664,7 @@ fn take_project(
         sync.ctx.active_path(),
         &sync.project,
         &src,
+        "sync",
     )?;
     if reset {
         if head != source && !relocked_by(op, vcs, views, dir, head)? {

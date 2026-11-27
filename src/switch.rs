@@ -158,6 +158,15 @@ pub(crate) struct JudgedMove {
 }
 
 impl JudgedMove {
+    /// The files [`JudgedMove::clear`] removes, for a caller that journals
+    /// them first.
+    pub(crate) fn regenerable_paths(&self) -> Vec<String> {
+        self.regenerable
+            .iter()
+            .map(|(path, _)| path.clone())
+            .collect()
+    }
+
     /// Remove the files the move writes back byte for byte, each only while it
     /// still holds the bytes it was judged by; run just before the move. A
     /// file edited since stays, and the move refuses over it.

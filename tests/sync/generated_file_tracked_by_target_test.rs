@@ -163,7 +163,7 @@ fn park_a_landing_over_other_bytes(f: &Fixture) -> (String, String) {
     );
     (
         before,
-        common::git_in(&f.seat.join(LIB), &["rev-parse", "HEAD"]),
+        common::git_in(f.seat.join(LIB), &["rev-parse", "HEAD"]),
     )
 }
 
@@ -180,7 +180,7 @@ fn abort_puts_back_a_landing_parked_on_a_generated_file_held_with_other_bytes() 
         project_before
     );
     assert_eq!(
-        common::git_in(&f.seat.join(LIB), &["rev-parse", "HEAD"]),
+        common::git_in(f.seat.join(LIB), &["rev-parse", "HEAD"]),
         member_before
     );
     assert_eq!(
@@ -243,7 +243,7 @@ fn assert_put_back(f: &Fixture, project_before: &str) {
 fn abort_after_a_landing_killed_between_the_clear_and_the_move_puts_the_file_back() {
     let f = fixture();
     commit_seat_work(&f);
-    let before = common::git_in(&seat_project(&f), &["rev-parse", "HEAD"]);
+    let before = common::git_in(seat_project(&f), &["rev-parse", "HEAD"]);
     killed_after_the_clear(&f, &["land", "--history", "linear"]);
 
     succeed(&["abort"], &f.seat);
@@ -265,7 +265,7 @@ fn a_landing_killed_between_the_clear_and_the_move_continues() {
 #[test]
 fn abort_after_a_sync_killed_between_the_clear_and_the_move_puts_the_file_back() {
     let f = fixture();
-    let before = common::git_in(&seat_project(&f), &["rev-parse", "HEAD"]);
+    let before = common::git_in(seat_project(&f), &["rev-parse", "HEAD"]);
     killed_after_the_clear(&f, &["sync"]);
 
     succeed(&["abort"], &f.seat);

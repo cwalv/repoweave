@@ -6686,6 +6686,10 @@ fn run_replay(ctx: &OpContext<'_>) -> anyhow::Result<()> {
         &ctx.cwd_workspace_dir,
         &ctx.cwd_project_name,
         &snapshot.source_project_tip,
+        match ctx.verb {
+            OpVerb::Land => "land",
+            _ => "sync",
+        },
     )?;
     let phase1_outcome = apply_project_strategy(
         ctx.project_vcs.as_ref(),
@@ -9745,9 +9749,10 @@ fn composed_conflict(op: ConflictOp) -> ConflictOp {
     }
 }
 
-/// Take out of the project move's way each generated file the checkout holds
-/// untracked that `to` tracks byte for byte, journaled first so abort puts it
-/// back.
+/// Take out of the way of the project checkout's move onto `to` each
+/// generated file the destination writes back byte for byte, journaled first
+/// so abort puts it back. The edits the move would meet are the composing
+/// verb's to judge: it carries them or the move refuses over them.
 pub(crate) fn clear_for_project_move(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
@@ -9755,27 +9760,33 @@ pub(crate) fn clear_for_project_move(
     root: &Path,
     project: &ProjectName,
     to: &ResolvedRevisionId,
+    verb: &'static str,
 ) -> anyhow::Result<()> {
-    let found = crate::activate::regenerable_in_the_way(vcs, views, root, project, to.id())?;
-    if found.is_empty() {
-        return Ok(());
-    }
     let dir = project_dir(root, project);
+    let mut edits = crate::diagnosis::Report::default();
+    let judged = crate::switch::ProjectMove {
+        project,
+        root,
+        dir: &dir,
+        detached: false,
+        verb,
+        refused_files: &[],
+        destination: Some(to),
+    }
+    .judge(vcs, views, &mut edits)?;
+    let paths = judged.regenerable_paths();
+    if paths.is_empty() {
+        return judged.clear(views);
+    }
     op_state::journal_clearing(
         owner,
         op_state::Clearing {
-            checkout: dir.clone(),
+            checkout: dir,
             at: to.id().clone(),
-            paths: found.iter().map(|(path, _)| path.clone()).collect(),
+            paths,
         },
     )?;
-    for (path, bytes) in &found {
-        let file = dir.join(crate::path_spelling::native_relative(path));
-        if std::fs::read(&file).ok().as_deref() == Some(bytes.as_slice()) {
-            std::fs::remove_file(&file)?;
-        }
-    }
-    views.wrote_files(&dir);
+    judged.clear(views)?;
     crate::test_pause::point("cleared");
     Ok(())
 }
