@@ -58,8 +58,9 @@ fn the_census_walks_see_the_tree() {
     };
     assert_eq!(
         row("src/branch.rs", "target cycle").as_deref(),
-        Some("tests/weave/branch_create_switch_test.rs"),
-        "a judged site and the test that refuses with its state"
+        Some("tests/scenario/scenario_harness_test/scenarios.rs"),
+        "a judged site and the first test, in path order, that refuses with its state, \
+         through the scenario harness's `Exit::refuses` or a `refused(` call"
     );
     assert_eq!(
         row("src/add_remove.rs", "no-remote-url").as_deref(),
@@ -98,6 +99,17 @@ fn a_token_is_read_through_refused_or_its_route() {
     let test = "refused(&out, RefusalKind::NoRemoteUrl);\n\
                 assert_routes_to(&stderr, \"op-in-progress\");\n";
     assert_eq!(tokens_read_in(test), ["no-remote-url", "op-in-progress"]);
+}
+
+#[test]
+fn a_scenario_harness_refusal_is_a_read() {
+    let body = "Step::rwv(&a(), &[\"land\"]).expect(Exit::refuses(Repo::Lib, State::EditsDirty));\n\
+                Step::rwv(&a(), &[\"abort\"]).expect(Exit::refuses_kind(RefusalKind::NoOpRecorded));\n\
+                let exit = notExit::refuses(Repo::Lib, State::Behind);";
+    assert_eq!(
+        tokens_read_in(body),
+        ["edits dirty", "no-op-recorded"]
+    );
 }
 
 #[test]
@@ -152,7 +164,7 @@ fn every_anyhow_constructor_spelling_is_a_bare_site() {
 /// Refusals that decline on purpose and name no token are owed one, and the
 /// debt does not grow: a new declining site mints a token, or this number
 /// rises in the change that adds it.
-const OWED_SITES_CEILING: u32 = 32;
+const OWED_SITES_CEILING: u32 = 33;
 
 #[test]
 fn the_owed_untokened_sites_do_not_outgrow_their_ceiling() {

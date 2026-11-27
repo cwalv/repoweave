@@ -16,7 +16,8 @@
 //!
 //! **Reads.** A site is read by the first test file, in path order, that
 //! names its token where a refusal is asserted: `State::<variant>` or
-//! `RefusalKind::<variant>` among the arguments of a `refused(` call, or a
+//! `RefusalKind::<variant>` among the arguments of a `refused(` call or of the
+//! scenario harness's `Exit::refuses(` or `Exit::refuses_kind(`, or a
 //! token string as `assert_routes_to(&stderr, "<token>"`. A judged state is
 //! read only through its own state, never through its axis alone.
 //!
@@ -214,17 +215,19 @@ pub fn tokens_read_in(body: &str) -> Vec<String> {
         .join("\n");
     let mut out = Vec::new();
     let calls = without_string_contents(&code);
-    for (at, _) in calls.match_indices("refused(") {
-        if calls[..at].chars().next_back().is_some_and(is_ident) {
-            continue;
-        }
-        let args = call_text(&calls, at + "refused".len());
-        for v in variants_after(args, "State::") {
-            if let Some(state) = State::ALL.into_iter().find(|s| format!("{s:?}") == v) {
-                out.push(judged_token(state));
+    for call in ["refused(", "Exit::refuses(", "Exit::refuses_kind("] {
+        for (at, _) in calls.match_indices(call) {
+            if calls[..at].chars().next_back().is_some_and(is_ident) {
+                continue;
             }
+            let args = call_text(&calls, at + call.len() - 1);
+            for v in variants_after(args, "State::") {
+                if let Some(state) = State::ALL.into_iter().find(|s| format!("{s:?}") == v) {
+                    out.push(judged_token(state));
+                }
+            }
+            out.extend(variants_after(args, "RefusalKind::").into_iter().map(kebab));
         }
-        out.extend(variants_after(args, "RefusalKind::").into_iter().map(kebab));
     }
     let routes = "assert_routes_to(&stderr, \"";
     for (at, _) in code.match_indices(routes) {
