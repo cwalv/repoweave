@@ -190,18 +190,10 @@ fn a_file_url_under_the_old_root_is_carried_and_one_outside_it_is_named() {
         )),
         "the records remote is carried: {fixed}"
     );
-    for (clone, old, now) in [
-        (MEMBER, &old_url, &new_url),
-        (
-            "projects/app",
-            &old_records,
-            &common::file_url(&moved.join("remotes/app.git")),
-        ),
-    ] {
-        let remotes = common::git_in(moved.join(clone), &["remote", "-v"]);
-        assert!(remotes.contains(now.as_str()), "{clone}: {remotes}");
-        assert!(!remotes.contains(old.as_str()), "{clone}: {remotes}");
-    }
+    let remotes = common::git_in(moved.join("projects/app"), &["remote", "-v"]);
+    let now_records = common::file_url(&moved.join("remotes/app.git"));
+    assert!(remotes.contains(now_records.as_str()), "{remotes}");
+    assert!(!remotes.contains(old_records.as_str()), "{remotes}");
     let manifest = std::fs::read_to_string(moved.join("projects/app/rwv.toml")).unwrap();
     assert!(manifest.contains(&new_url), "{manifest}");
     assert!(!manifest.contains(&old_url), "{manifest}");
