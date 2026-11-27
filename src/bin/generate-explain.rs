@@ -95,7 +95,10 @@ use regex::Regex;
 use schemars::schema_for;
 
 use repoweave::backup::BackupJsonOutput;
-use repoweave::branch::{BranchDeleteJsonOutput, BranchListJsonOutput};
+use repoweave::branch::{
+    BranchCreateJsonOutput, BranchDeleteJsonOutput, BranchListJsonOutput, BranchRenameJsonOutput,
+    BranchSetHistoryJsonOutput, BranchSetModeJsonOutput,
+};
 use repoweave::check::DoctorJsonOutput;
 use repoweave::cli::Cli;
 use repoweave::clone::CloneJsonOutput;
@@ -438,6 +441,26 @@ fn schema_branch() -> String {
 fn schema_branch_delete() -> String {
     let schema = schema_for!(BranchDeleteJsonOutput);
     serde_json::to_string_pretty(&schema).expect("branch delete schema serializes")
+}
+
+/// The schemas of the branch verbs that write, beside `list`'s and `delete`'s,
+/// each published under its stem.
+fn branch_writer_schemas() -> [(&'static str, String); 4] {
+    let pretty = |schema: schemars::schema::RootSchema| {
+        serde_json::to_string_pretty(&schema).expect("branch schema serializes")
+    };
+    [
+        ("branch-create", pretty(schema_for!(BranchCreateJsonOutput))),
+        (
+            "branch-set-mode",
+            pretty(schema_for!(BranchSetModeJsonOutput)),
+        ),
+        ("branch-rename", pretty(schema_for!(BranchRenameJsonOutput))),
+        (
+            "branch-set-history",
+            pretty(schema_for!(BranchSetHistoryJsonOutput)),
+        ),
+    ]
 }
 
 fn schema_workweave() -> String {
@@ -1078,6 +1101,14 @@ fn build_msg_registry() -> MsgRegistry {
         "branch_delete_schema",
         schema_reference_line("branch-delete", "branch"),
     );
+    for (key, stem) in [
+        ("branch_create_schema", "branch-create"),
+        ("branch_set_mode_schema", "branch-set-mode"),
+        ("branch_rename_schema", "branch-rename"),
+        ("branch_set_history_schema", "branch-set-history"),
+    ] {
+        m.insert(key, schema_reference_line(stem, "branch"));
+    }
 
     m
 }
@@ -5311,6 +5342,11 @@ fn main() -> anyhow::Result<()> {
         let mut schema = flatten_rustdoc_links(&schema_branch_delete());
         schema.push('\n');
         write_if_changed(&schemas_dir.join("branch-delete.json"), &schema)?;
+        for (stem, schema) in branch_writer_schemas() {
+            let mut schema = flatten_rustdoc_links(&schema);
+            schema.push('\n');
+            write_if_changed(&schemas_dir.join(format!("{stem}.json")), &schema)?;
+        }
     }
 
     // `rwv workweave list` shares the `workweave` page, as `branch delete`
@@ -5383,6 +5419,23 @@ fn main() -> anyhow::Result<()> {
             .ends_with("/docs/reference/schemas/branch-delete.json"),
         "BRANCH_DELETE_SCHEMA_URL no longer points at the committed artifact"
     );
+    for (url, stem) in [
+        (repoweave::branch::BRANCH_CREATE_SCHEMA_URL, "branch-create"),
+        (
+            repoweave::branch::BRANCH_SET_MODE_SCHEMA_URL,
+            "branch-set-mode",
+        ),
+        (repoweave::branch::BRANCH_RENAME_SCHEMA_URL, "branch-rename"),
+        (
+            repoweave::branch::BRANCH_SET_HISTORY_SCHEMA_URL,
+            "branch-set-history",
+        ),
+    ] {
+        assert!(
+            url.ends_with(&format!("/docs/reference/schemas/{stem}.json")),
+            "{url} no longer points at the committed artifact {stem}.json"
+        );
+    }
     assert!(
         repoweave::branch::BRANCH_SCHEMA_URL.ends_with("/docs/reference/schemas/branch.json"),
         "BRANCH_SCHEMA_URL no longer points at the committed artifact"

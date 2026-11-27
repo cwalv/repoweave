@@ -72,6 +72,40 @@ fn take_back_clone(project_dir: &Path, made: &[PathBuf]) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The directory `rwv clone <source> <dir>` makes its weave in: `dir`, read
+/// against `base`, which the clone creates when absent. One holding anything
+/// is refused, a
+/// weave root among them, since a second project cloned into a weave is
+/// spelled with `-C`; `allow_non_empty` waives it for a directory that is no
+/// weave.
+pub fn named_target(
+    base: &Path,
+    dir: &Path,
+    source: &str,
+    allow_non_empty: bool,
+) -> anyhow::Result<PathBuf> {
+    let target = base.join(dir);
+    let occupied = std::fs::read_dir(&target).is_ok_and(|mut entries| entries.next().is_some());
+    if occupied && crate::workspace::is_workspace_root(&target) {
+        crate::refuse!(
+            RefusalKind::OccupiedBootstrapDir,
+            "{} is a weave already; to clone another project into it, run `rwv -C {} clone \
+             {source}`",
+            target.display(),
+            crate::workspace::quoted(&target)
+        );
+    }
+    if occupied && !allow_non_empty {
+        crate::refuse!(
+            RefusalKind::OccupiedBootstrapDir,
+            "{} is not empty; name a new or empty directory, or pass --allow-non-empty-dir to \
+             make the weave there anyway",
+            target.display()
+        );
+    }
+    Ok(target)
+}
+
 /// Resolve `source` to a clone URL.
 ///
 /// Accepts full URLs (returned as-is) or `registry/owner/repo` shorthand
@@ -127,7 +161,7 @@ pub fn run_clone(
     let made: Vec<PathBuf> = crate::workspace::project_dir(workspace_root, &name)
         .ancestors()
         .skip(1)
-        .take_while(|dir| *dir != workspace_root && !dir.exists())
+        .take_while(|dir| !dir.exists())
         .map(Path::to_path_buf)
         .collect();
     std::fs::create_dir_all(&projects_dir).context("failed to create projects/ directory")?;

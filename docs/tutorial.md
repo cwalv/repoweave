@@ -34,7 +34,7 @@ mkdir ~/work && cd ~/work
 rwv clone github/chatly/web-app
 ```
 
-`rwv clone` clones `projects/web-app/` from `https://github.com/chatly/web-app.git`, reads its `rwv.toml` for the member list, clones each member to its canonical path (`github/chatly/server/`, `github/chatly/web/`, `github/chatly/protocol/`) at the commit `rwv.lock` pins, activates `web-app`, and runs the integration install hooks.
+`rwv clone github/chatly/web-app work`, run from `~`, does the same in one step, as git's own clone does with a directory. `rwv clone` clones `projects/web-app/` from `https://github.com/chatly/web-app.git`, reads its `rwv.toml` for the member list, clones each member to its canonical path (`github/chatly/server/`, `github/chatly/web/`, `github/chatly/protocol/`) at the commit `rwv.lock` pins, activates `web-app`, and runs the integration install hooks.
 
 ```
 ~/work/

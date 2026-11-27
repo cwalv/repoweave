@@ -1,0 +1,74 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "BranchSetHistoryJsonOutput",
+  "description": "The envelope `rwv branch set-history --json` prints.",
+  "type": "object",
+  "required": [
+    "$schema",
+    "committed",
+    "key"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "committed": {
+      "description": "Whether a commit recorded the change.",
+      "type": "boolean"
+    },
+    "history": {
+      "description": "What it holds now, `null` for no setting.",
+      "anyOf": [
+        {
+          "$ref": "#/definitions/History"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "key": {
+      "description": "The setting written: `projects/<name>` for the top-level `history`, or a member's workspace-relative path.",
+      "type": "string"
+    },
+    "was": {
+      "description": "What the checked-out commit held before, `null` for no setting.",
+      "anyOf": [
+        {
+          "$ref": "#/definitions/History"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "definitions": {
+    "History": {
+      "description": "How a weave branch accepts landings and takes its target's work in. `rwv.toml` records it at the top level and per member; no value is the default, so an absent one is unset.",
+      "oneOf": [
+        {
+          "description": "Fast-forward, else rebase onto the receiving branch.",
+          "type": "string",
+          "enum": [
+            "linear"
+          ]
+        },
+        {
+          "description": "Fast-forward, else a merge commit.",
+          "type": "string",
+          "enum": [
+            "merge"
+          ]
+        },
+        {
+          "description": "A landing only fast-forwards; taking the target in rebases.",
+          "type": "string",
+          "enum": [
+            "ff-only"
+          ]
+        }
+      ]
+    }
+  }
+}

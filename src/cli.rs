@@ -169,6 +169,8 @@ pub enum Commands {
     Clone {
         /// Project to clone: a URL (`file://` for a local remote) or `<registry>/<owner>/<repo>` shorthand
         source: String,
+        /// The directory to make the weave in, created when absent, as git's own clone takes one; the working directory when omitted. A directory holding anything is refused
+        dir: Option<std::path::PathBuf>,
         /// The repository holds no `rwv.toml`: write the skeleton one and the lock merge driver's attribute line, and commit those as one commit (the first, for an empty repository), then clone as usual. Refused for a repository that has an `rwv.toml`
         #[arg(long)]
         init_manifest: bool,
@@ -963,6 +965,9 @@ pub enum BranchAction {
         /// With `feature`: the branch the feature lands into
         #[arg(long, value_name = "TARGET")]
         target: Option<String>,
+        /// Emit one `{ "$schema": ..., "branch": ..., "record": ... }` JSON envelope. See `rwv explain branch`.
+        #[arg(long)]
+        json: bool,
         /// Operate on this project instead of the active project (does not change `.rwv-active`)
         #[arg(long)]
         project: Option<String>,
@@ -989,6 +994,9 @@ pub enum BranchAction {
         /// The member whose own setting to write, as its workspace-relative path; `projects/<name>` names the top-level setting, as no `--repo` does
         #[arg(long, value_name = "REPO")]
         repo: Option<crate::manifest::RepoOperand>,
+        /// Emit one `{ "$schema": ..., "key": ..., "history": ... }` JSON envelope. See `rwv explain branch`.
+        #[arg(long)]
+        json: bool,
         /// Operate on this project instead of the active project (does not change `.rwv-active`)
         #[arg(long)]
         project: Option<String>,
@@ -1005,6 +1013,9 @@ pub enum BranchAction {
         /// Take up a branch a remote already has under `<new>` (a rename made on the forge, or on another machine): each renamed branch takes in from the remote's `<new>`. Refused where the two have diverged
         #[arg(long)]
         adopt: bool,
+        /// Emit one `{ "$schema": ..., "from": ..., "to": ... }` JSON envelope. See `rwv explain branch`.
+        #[arg(long)]
+        json: bool,
         /// Operate on this project instead of the active project (does not change `.rwv-active`)
         #[arg(long)]
         project: Option<String>,
@@ -1039,6 +1050,9 @@ pub enum BranchAction {
         /// Start the branch at this revision
         #[arg(long, value_name = "REV")]
         at: Option<String>,
+        /// Emit one `{ "$schema": ..., "branch": ..., "record": ..., "at": ... }` JSON envelope. See `rwv explain branch`.
+        #[arg(long)]
+        json: bool,
         /// Operate on this project instead of the active project (does not change `.rwv-active`)
         #[arg(long)]
         project: Option<String>,

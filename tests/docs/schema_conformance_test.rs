@@ -69,8 +69,10 @@ use repoweave::backup::{
     BackupJsonOutput, BackupOutput, HeldCommitOutput, RepoBackupsOutput, BACKUP_SCHEMA_URL,
 };
 use repoweave::branch::{
-    BranchDeleteJsonOutput, BranchListJsonOutput, ListedBranch, RecordOutput, ValueOutput,
-    BRANCH_DELETE_SCHEMA_URL, BRANCH_SCHEMA_URL,
+    BranchCreateJsonOutput, BranchDeleteJsonOutput, BranchListJsonOutput, BranchRenameJsonOutput,
+    BranchSetHistoryJsonOutput, BranchSetModeJsonOutput, LeftRemote, ListedBranch, RecordOutput,
+    ValueOutput, BRANCH_CREATE_SCHEMA_URL, BRANCH_DELETE_SCHEMA_URL, BRANCH_RENAME_SCHEMA_URL,
+    BRANCH_SCHEMA_URL, BRANCH_SET_HISTORY_SCHEMA_URL, BRANCH_SET_MODE_SCHEMA_URL,
 };
 use repoweave::check::{CheckViolation, PlacementConvergence, ProvenanceKind, DOCTOR_SCHEMA_URL};
 use repoweave::clone::{CloneJsonOutput, CLONE_SCHEMA_URL};
@@ -164,6 +166,26 @@ fn cases() -> Vec<VerbCase> {
             verb: "branch-delete",
             schema_url: BRANCH_DELETE_SCHEMA_URL,
             corpus: branch_delete_corpus,
+        },
+        VerbCase {
+            verb: "branch-create",
+            schema_url: BRANCH_CREATE_SCHEMA_URL,
+            corpus: branch_create_corpus,
+        },
+        VerbCase {
+            verb: "branch-set-mode",
+            schema_url: BRANCH_SET_MODE_SCHEMA_URL,
+            corpus: branch_set_mode_corpus,
+        },
+        VerbCase {
+            verb: "branch-rename",
+            schema_url: BRANCH_RENAME_SCHEMA_URL,
+            corpus: branch_rename_corpus,
+        },
+        VerbCase {
+            verb: "branch-set-history",
+            schema_url: BRANCH_SET_HISTORY_SCHEMA_URL,
+            corpus: branch_set_history_corpus,
         },
         VerbCase {
             verb: "doctor",
@@ -1905,6 +1927,112 @@ fn published_of_every_standing() -> Vec<Published> {
     .collect()
 }
 
+/// A written record in each shape: declared, and a feature onto a declared
+/// target and onto a feature.
+fn every_record() -> [(&'static str, ValueOutput); 3] {
+    let feature = |as_mode| ValueOutput {
+        mode: Mode::Feature,
+        target_branch: Some("main".to_owned()),
+        as_mode: Some(as_mode),
+    };
+    [
+        (
+            "declared",
+            ValueOutput {
+                mode: Mode::Declared,
+                target_branch: None,
+                as_mode: None,
+            },
+        ),
+        ("feature-onto-declared", feature(Mode::Declared)),
+        ("feature-onto-feature", feature(Mode::Feature)),
+    ]
+}
+
+fn branch_create_corpus() -> Vec<(&'static str, Value)> {
+    every_record()
+        .into_iter()
+        .map(|(name, record)| {
+            (
+                name,
+                value(BranchCreateJsonOutput {
+                    schema_url: BRANCH_CREATE_SCHEMA_URL.to_owned(),
+                    branch: "feat".to_owned(),
+                    record,
+                    at: "a".repeat(40),
+                }),
+            )
+        })
+        .collect()
+}
+
+fn branch_set_mode_corpus() -> Vec<(&'static str, Value)> {
+    every_record()
+        .into_iter()
+        .map(|(name, record)| {
+            (
+                name,
+                value(BranchSetModeJsonOutput {
+                    schema_url: BRANCH_SET_MODE_SCHEMA_URL.to_owned(),
+                    branch: "feat".to_owned(),
+                    record,
+                }),
+            )
+        })
+        .collect()
+}
+
+fn branch_rename_corpus() -> Vec<(&'static str, Value)> {
+    every_record()
+        .into_iter()
+        .map(|(name, record)| {
+            (
+                name,
+                value(BranchRenameJsonOutput {
+                    schema_url: BRANCH_RENAME_SCHEMA_URL.to_owned(),
+                    from: "feat".to_owned(),
+                    to: "feat2".to_owned(),
+                    record,
+                    retargeted: vec!["stacked".to_owned()],
+                    left: vec![LeftRemote {
+                        repo: "github/o/lib".to_owned(),
+                        remote: "origin".to_owned(),
+                    }],
+                }),
+            )
+        })
+        .collect()
+}
+
+fn branch_set_history_corpus() -> Vec<(&'static str, Value)> {
+    use repoweave::manifest::History;
+    [
+        ("linear", None, Some(History::Linear), true),
+        ("merge", Some(History::Linear), Some(History::Merge), true),
+        (
+            "ff-only",
+            Some(History::Merge),
+            Some(History::FfOnly),
+            false,
+        ),
+        ("unset", Some(History::FfOnly), None, true),
+    ]
+    .into_iter()
+    .map(|(name, was, history, committed)| {
+        (
+            name,
+            value(BranchSetHistoryJsonOutput {
+                schema_url: BRANCH_SET_HISTORY_SCHEMA_URL.to_owned(),
+                key: "projects/proj".to_owned(),
+                was,
+                history,
+                committed,
+            }),
+        )
+    })
+    .collect()
+}
+
 fn branch_delete_corpus() -> Vec<(&'static str, Value)> {
     vec![
         (
@@ -2708,7 +2836,9 @@ fn records_key(verb: &str) -> Option<&'static str> {
         "branch-delete" | "workweave" => "deleted",
         "workweave-list" => "workweaves",
         "cherry-pick" => "members",
-        "abort" | "workweave-create" => return None,
+        "abort" | "workweave-create" | "branch-create" | "branch-set-mode"
+        | "branch-set-history" => return None,
+        "branch-rename" => "left",
         _ => "outcomes",
     })
 }

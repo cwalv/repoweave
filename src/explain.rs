@@ -58,6 +58,22 @@ const EMBEDDED_SCHEMAS: &[(&str, &str)] = &[
         include_str!("../docs/reference/schemas/branch-delete.json"),
     ),
     (
+        "branch-create",
+        include_str!("../docs/reference/schemas/branch-create.json"),
+    ),
+    (
+        "branch-set-mode",
+        include_str!("../docs/reference/schemas/branch-set-mode.json"),
+    ),
+    (
+        "branch-rename",
+        include_str!("../docs/reference/schemas/branch-rename.json"),
+    ),
+    (
+        "branch-set-history",
+        include_str!("../docs/reference/schemas/branch-set-history.json"),
+    ),
+    (
         "cherry-pick",
         include_str!("../docs/reference/schemas/cherry-pick.json"),
     ),

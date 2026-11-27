@@ -108,7 +108,12 @@ fn key_of(
 /// `rwv.toml` takes the change beside whatever else it holds, and one commit
 /// carries HEAD's file with only this change, so a value a hand edit already
 /// wrote is committed by re-running this.
-pub fn run(ctx: &WorkspaceContext, request: SetHistory) -> anyhow::Result<()> {
+pub fn run(
+    ctx: &WorkspaceContext,
+    request: SetHistory,
+    output: crate::parallel::OutputMode,
+) -> anyhow::Result<()> {
+    let diverted = output.is_json().then(crate::stdout::Diverted::begin);
     let loaded = Loaded::open(ctx, VERB)?;
     let key = key_of(&loaded.project, &loaded.manifest, request.repo.as_ref())?;
     let authored =
@@ -159,6 +164,16 @@ pub fn run(ctx: &WorkspaceContext, request: SetHistory) -> anyhow::Result<()> {
         );
     } else {
         eprintln!("{}", change_line(VERB, &key, committed_was, now));
+    }
+    if diverted.is_some() {
+        drop(diverted);
+        crate::branch::print_envelope(&crate::branch::BranchSetHistoryJsonOutput {
+            schema_url: crate::branch::BRANCH_SET_HISTORY_SCHEMA_URL.to_owned(),
+            key: key.to_string(),
+            was: committed_was,
+            history: now,
+            committed,
+        })?;
     }
     Ok(())
 }

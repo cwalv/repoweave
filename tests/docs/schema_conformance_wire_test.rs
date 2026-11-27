@@ -726,3 +726,68 @@ fn land_json_wire_output_conforms_under_two_workers_with_both_advances() {
         common::git_in(weave.project(), &["rev-parse", "HEAD"]).as_str()
     );
 }
+
+/// Validate `doc` against the artifact its `$schema` names, which must be
+/// `stem`'s, for an envelope whose fields are values rather than one array of
+/// records.
+fn assert_object_conforms(stem: &str, doc: &Value) {
+    let url = doc["$schema"].as_str().unwrap_or_default();
+    assert!(url.ends_with(&format!("/{stem}.json")), "{stem}: {doc:#}");
+    let schema = json_schema::committed_schema(stem);
+    let (errors, walk) = json_schema::conform(doc, &schema);
+    assert!(
+        errors.is_empty(),
+        "{stem}: {}\n{doc:#}",
+        errors.join("\n  ")
+    );
+    assert!(walk.properties_checked >= 3, "{stem}: {walk:?}");
+}
+
+/// Every branch verb that writes prints one envelope its own schema
+/// describes, and nothing else, on standard output.
+#[test]
+fn branch_writer_json_wire_output_conforms() {
+    let weave = weave();
+    let at = &weave.primary;
+    let project = at.join("projects").join(PROJECT);
+
+    let doc = emit(at, &["branch", "set-mode", "main", "declared", "--json"]);
+    assert_object_conforms("branch-set-mode", &doc);
+    assert_eq!(
+        (doc["branch"].as_str(), doc["record"]["mode"].as_str()),
+        (Some("main"), Some("declared"))
+    );
+
+    let doc = emit(at, &["branch", "create", "feat", "--json"]);
+    assert_object_conforms("branch-create", &doc);
+    assert_eq!(doc["record"]["target_branch"], "main", "{doc:#}");
+    assert_eq!(
+        doc["at"].as_str(),
+        Some(common::git_in(&project, &["rev-parse", "feat"]).as_str())
+    );
+
+    let doc = emit(at, &["branch", "set-history", "linear", "--json"]);
+    assert_object_conforms("branch-set-history", &doc);
+    assert_eq!(
+        (
+            doc["key"].as_str(),
+            doc["history"].as_str(),
+            doc["committed"].as_bool()
+        ),
+        (
+            Some(format!("projects/{PROJECT}").as_str()),
+            Some("linear"),
+            Some(true)
+        )
+    );
+
+    let doc = emit(at, &["branch", "rename", "feat2", "--json"]);
+    assert_object_conforms("branch-rename", &doc);
+    assert_eq!(
+        (doc["from"].as_str(), doc["to"].as_str()),
+        (Some("feat"), Some("feat2"))
+    );
+
+    let doc = emit_after_failure(at, &["branch", "create", "feat2", "--json"]);
+    assert_eq!(doc["refused"][0]["state"], "exists", "{doc:#}");
+}

@@ -1078,6 +1078,7 @@ pub fn run() -> anyhow::Result<()> {
         }
         Some(Commands::Clone {
             source,
+            dir,
             init_manifest,
             history,
             allow_non_empty_dir,
@@ -1090,12 +1091,16 @@ pub fn run() -> anyhow::Result<()> {
             let output = OutputMode::from_flag(json);
             let selection =
                 MemberSelection::new(crate::selector::RepoFilter::parse(&[], &[])?, no_reference);
-            // The origin dir is the clone target — no invocation-context
-            // resolution yet.
-            crate::workspace::require_workspace_or_empty(origin_dir, allow_non_empty_dir)?;
+            let target = match dir {
+                Some(dir) => clone::named_target(origin_dir, &dir, &source, allow_non_empty_dir)?,
+                None => {
+                    crate::workspace::require_workspace_or_empty(origin_dir, allow_non_empty_dir)?;
+                    origin_dir.to_path_buf()
+                }
+            };
             clone::run_clone(
                 &source,
-                origin_dir,
+                &target,
                 &selection,
                 jobs,
                 output,
@@ -1726,6 +1731,7 @@ pub fn run() -> anyhow::Result<()> {
                 set_new_branch,
                 pin,
                 at,
+                json,
                 project,
             } => {
                 let project_override =
@@ -1739,40 +1745,52 @@ pub fn run() -> anyhow::Result<()> {
                         at,
                         entries: branch_entries(set_branch, set_new_branch, pin)?,
                     },
+                    OutputMode::from_flag(json),
                 )?;
             }
             BranchAction::Rename {
                 new,
                 adopt,
+                json,
                 project,
             } => {
                 let project_override =
                     project.map(crate::manifest::ProjectName::new).transpose()?;
                 let ctx = resolve_project_scoped(origin_dir, project_override, binding)?;
-                crate::branch::run_rename(&ctx, crate::branch::Rename { new, adopt })?;
+                crate::branch::run_rename(
+                    &ctx,
+                    crate::branch::Rename { new, adopt },
+                    OutputMode::from_flag(json),
+                )?;
             }
             BranchAction::SetHistory {
                 history,
                 unset: _,
                 repo,
+                json,
                 project,
             } => {
                 let project_override =
                     project.map(crate::manifest::ProjectName::new).transpose()?;
                 let ctx = resolve_project_scoped(origin_dir, project_override, binding)?;
                 refuse_symlinked_members_here(&ctx)?;
-                crate::set_history::run(&ctx, crate::set_history::SetHistory { history, repo })?;
+                crate::set_history::run(
+                    &ctx,
+                    crate::set_history::SetHistory { history, repo },
+                    OutputMode::from_flag(json),
+                )?;
             }
             BranchAction::SetMode {
                 words,
                 target,
+                json,
                 project,
             } => {
                 let request = set_mode_request(words, target);
                 let project_override =
                     project.map(crate::manifest::ProjectName::new).transpose()?;
                 let ctx = resolve_project_scoped(origin_dir, project_override, binding)?;
-                crate::branch::run_set_mode(&ctx, request)?;
+                crate::branch::run_set_mode(&ctx, request, OutputMode::from_flag(json))?;
             }
         },
         Some(Commands::Switch {

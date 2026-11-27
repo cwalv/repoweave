@@ -175,4 +175,4 @@ being merged.
 - [Landing](./landing.md): the history setting and the lineage rule at `rwv land`.
 - [Sync semantics](./sync-semantics.md): taking a target's work in.
 - [Records and modes](./branch-records.md): the target and `as` the setting applies to.
-- [`rwv branch set-history`](../../reference/cli.md#rwv-branch-set-history-linearmergeff-only--unset---repo-path---project-name) and the `history` and `pin` kinds in [Refusals](../../reference/refusals.md).
+- [`rwv branch set-history`](../../reference/cli.md#rwv-branch-set-history-linearmergeff-only--unset---repo-path---json---project-name) and the `history` and `pin` kinds in [Refusals](../../reference/refusals.md).

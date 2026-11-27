@@ -1,0 +1,112 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "BranchRenameJsonOutput",
+  "description": "The envelope `rwv branch rename --json` prints.",
+  "type": "object",
+  "required": [
+    "$schema",
+    "from",
+    "left",
+    "record",
+    "retargeted",
+    "to"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "from": {
+      "type": "string"
+    },
+    "left": {
+      "description": "Each remote that still has the old name, per repo.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/LeftRemote"
+      }
+    },
+    "record": {
+      "description": "The record, moved to the new name.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/ValueOutput"
+        }
+      ]
+    },
+    "retargeted": {
+      "description": "The branches whose records now land into the new name.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "to": {
+      "type": "string"
+    }
+  },
+  "definitions": {
+    "LeftRemote": {
+      "description": "A remote still holding a branch under the name a rename left.",
+      "type": "object",
+      "required": [
+        "remote",
+        "repo"
+      ],
+      "properties": {
+        "remote": {
+          "type": "string"
+        },
+        "repo": {
+          "description": "The repo, `projects/<name>` for the project repo.",
+          "type": "string"
+        }
+      }
+    },
+    "Mode": {
+      "description": "How a weave branch is used.",
+      "oneOf": [
+        {
+          "description": "Work onto a target branch: its `owned` and `fork` members sit on branches named after it.",
+          "type": "string",
+          "enum": [
+            "feature"
+          ]
+        },
+        {
+          "description": "Members sit on the branches its member entries declare.",
+          "type": "string",
+          "enum": [
+            "declared"
+          ]
+        }
+      ]
+    },
+    "ValueOutput": {
+      "type": "object",
+      "required": [
+        "mode"
+      ],
+      "properties": {
+        "as": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Mode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mode": {
+          "$ref": "#/definitions/Mode"
+        },
+        "target_branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    }
+  }
+}

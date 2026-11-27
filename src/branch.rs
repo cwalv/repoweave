@@ -25,6 +25,78 @@ use crate::workspace::{project_rel_path, WorkspaceContext};
 
 pub const BRANCH_SCHEMA_URL: &str = crate::schema_url::schema_url!("branch");
 pub const BRANCH_DELETE_SCHEMA_URL: &str = crate::schema_url::schema_url!("branch-delete");
+pub const BRANCH_CREATE_SCHEMA_URL: &str = crate::schema_url::schema_url!("branch-create");
+pub const BRANCH_SET_MODE_SCHEMA_URL: &str = crate::schema_url::schema_url!("branch-set-mode");
+pub const BRANCH_RENAME_SCHEMA_URL: &str = crate::schema_url::schema_url!("branch-rename");
+pub const BRANCH_SET_HISTORY_SCHEMA_URL: &str =
+    crate::schema_url::schema_url!("branch-set-history");
+
+/// The envelope `rwv branch create --json` prints.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct BranchCreateJsonOutput {
+    #[serde(rename = "$schema")]
+    pub schema_url: String,
+    pub branch: String,
+    /// The record written for it.
+    pub record: ValueOutput,
+    /// The commit the branch starts at, in full.
+    pub at: String,
+}
+
+/// The envelope `rwv branch set-mode --json` prints.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct BranchSetModeJsonOutput {
+    #[serde(rename = "$schema")]
+    pub schema_url: String,
+    pub branch: String,
+    /// The record written for it.
+    pub record: ValueOutput,
+}
+
+/// The envelope `rwv branch rename --json` prints.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct BranchRenameJsonOutput {
+    #[serde(rename = "$schema")]
+    pub schema_url: String,
+    pub from: String,
+    pub to: String,
+    /// The record, moved to the new name.
+    pub record: ValueOutput,
+    /// The branches whose records now land into the new name.
+    pub retargeted: Vec<String>,
+    /// Each remote that still has the old name, per repo.
+    pub left: Vec<LeftRemote>,
+}
+
+/// A remote still holding a branch under the name a rename left.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct LeftRemote {
+    /// The repo, `projects/<name>` for the project repo.
+    pub repo: String,
+    pub remote: String,
+}
+
+/// The envelope `rwv branch set-history --json` prints.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct BranchSetHistoryJsonOutput {
+    #[serde(rename = "$schema")]
+    pub schema_url: String,
+    /// The setting written: `projects/<name>` for the top-level `history`, or
+    /// a member's workspace-relative path.
+    pub key: String,
+    /// What the checked-out commit held before, `null` for no setting.
+    pub was: Option<crate::manifest::History>,
+    /// What it holds now, `null` for no setting.
+    pub history: Option<crate::manifest::History>,
+    /// Whether a commit recorded the change.
+    pub committed: bool,
+}
+
+/// Print `envelope` as the run's one line of standard output.
+pub(crate) fn print_envelope(envelope: &impl Serialize) -> anyhow::Result<()> {
+    outln!("{}", serde_json::to_string_pretty(envelope)?);
+    Ok(())
+}
 
 /// What `rwv branch set-mode` is asked to record.
 #[derive(Debug, Clone)]
@@ -449,7 +521,12 @@ pub fn record_workweave(
 }
 
 /// `rwv branch set-mode [<W>] <feature|declared> [--target <T>]`.
-pub fn run_set_mode(ctx: &WorkspaceContext, request: SetMode) -> anyhow::Result<()> {
+pub fn run_set_mode(
+    ctx: &WorkspaceContext,
+    request: SetMode,
+    output: OutputMode,
+) -> anyhow::Result<()> {
+    let diverted = output.is_json().then(crate::stdout::Diverted::begin);
     let (project, dir) = find_project(ctx)?;
     let vcs = project_vcs();
     let text = match request.branch {
@@ -538,6 +615,14 @@ pub fn run_set_mode(ctx: &WorkspaceContext, request: SetMode) -> anyhow::Result<
     );
     if checked_out(vcs.as_ref(), &dir)?.as_deref() == Some(branch.as_str()) {
         crate::update::align_after_switch(ctx, "branch set-mode")?;
+    }
+    if diverted.is_some() {
+        drop(diverted);
+        print_envelope(&BranchSetModeJsonOutput {
+            schema_url: BRANCH_SET_MODE_SCHEMA_URL.to_owned(),
+            branch: branch.to_string(),
+            record: value_output(&record),
+        })?;
     }
     Ok(())
 }
@@ -907,7 +992,12 @@ pub(crate) fn refuse_off_branch(
     }
 }
 
-pub fn run_rename(ctx: &WorkspaceContext, request: Rename) -> anyhow::Result<()> {
+pub fn run_rename(
+    ctx: &WorkspaceContext,
+    request: Rename,
+    output: OutputMode,
+) -> anyhow::Result<()> {
+    let diverted = output.is_json().then(crate::stdout::Diverted::begin);
     let (project, dir) = find_project(ctx)?;
     let vcs = project_vcs();
     let Some(old_text) = checked_out(vcs.as_ref(), &dir)? else {
@@ -1058,12 +1148,10 @@ pub fn run_rename(ctx: &WorkspaceContext, request: Rename) -> anyhow::Result<()>
     let written = store
         .rename(&old, &new)
         .map_err(|e| write_refusal(vcs.as_ref(), &store, &project, &dir, &old, e))?;
-    outln!("moved the record of {old} to {new}: {}", {
-        match written.view.lookup(&new) {
-            Lookup::Value(record) => record.to_string(),
-            _ => unreachable!("the record just moved reads as one value"),
-        }
-    });
+    let Lookup::Value(moved) = written.view.lookup(&new) else {
+        unreachable!("the record just moved reads as one value");
+    };
+    outln!("moved the record of {old} to {new}: {moved}");
     for dependent in &dependents {
         outln!(
             "retargeted {dependent}: it now lands into {new}; `rwv push --branch {dependent}` \
@@ -1082,6 +1170,7 @@ pub fn run_rename(ctx: &WorkspaceContext, request: Rename) -> anyhow::Result<()>
         rename_in(project_repo, &old_raw, &new_raw)?;
     }
     crate::alignment::mark_renaming(vcs.as_ref(), &dir, None)?;
+    let mut left = Vec::new();
     for repo in repos.iter().filter(|repo| repo.declared_by.is_empty()) {
         let copies = repo
             .vcs
@@ -1092,11 +1181,26 @@ pub fn run_rename(ctx: &WorkspaceContext, request: Rename) -> anyhow::Result<()>
         }
         for copy in &copies {
             eprintln!("left: {} {old}: {} still has it", repo.label, copy.remote);
+            left.push(LeftRemote {
+                repo: repo.label.to_string(),
+                remote: copy.remote.to_string(),
+            });
         }
         eprintln!(
             "  publish the new name, then delete what is landed:\n    rwv push\n    rwv branch \
              delete {old} --target {new} --delete-remote"
         );
+    }
+    if diverted.is_some() {
+        drop(diverted);
+        print_envelope(&BranchRenameJsonOutput {
+            schema_url: BRANCH_RENAME_SCHEMA_URL.to_owned(),
+            from: old.to_string(),
+            to: new.to_string(),
+            record: value_output(&moved),
+            retargeted: dependents.iter().map(ToString::to_string).collect(),
+            left,
+        })?;
     }
     Ok(())
 }
@@ -1525,7 +1629,7 @@ pub struct BranchListJsonOutput {
     pub branches: Vec<ListedBranch>,
 }
 
-fn value_output(record: &Record) -> ValueOutput {
+pub(crate) fn value_output(record: &Record) -> ValueOutput {
     match record {
         Record::Declared => ValueOutput {
             mode: Mode::Declared,

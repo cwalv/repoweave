@@ -90,11 +90,11 @@ Verbs are listed in workflow order, the order `rwv --help` groups them in: join 
 
 Show current context: weave root, active project, workweave (if any), repos.
 
-### `rwv clone <source> [...]`
+### `rwv clone <source> [<dir>] [...]`
 
 Clone a project and each of its members at the commit its `rwv.lock` pins.
 
-`<source>` is a URL (`https://…`, `git@…`, `file://` for a local remote) or a shorthand naming its registry, `<registry>/<owner>/<repo>` (`github/chatly/web-app`). `clone` clones the project repo from `<source>` into the current directory, defines the lock merge driver in its config (config does not travel with a clone), reads its committed `rwv.lock`, clones every listed member repo to its canonical slot, and activates the project when none is active (`.rwv-active`, weave-root links, install hooks). A plain path, or a two-segment `<owner>/<repo>` that names no registry, refuses with `unresolvable-repo-source`, naming the three-segment shorthand with the built-in registries and the `file://` spelling. It writes no lock.
+`<source>` is a URL (`https://…`, `git@…`, `file://` for a local remote) or a shorthand naming its registry, `<registry>/<owner>/<repo>` (`github/chatly/web-app`). `clone` clones the project repo from `<source>` into the current directory, or with `<dir>` into that directory, created when absent as git's own clone creates one, defines the lock merge driver in its config (config does not travel with a clone), reads its committed `rwv.lock`, clones every listed member repo to its canonical slot, and activates the project when none is active (`.rwv-active`, weave-root links, install hooks). A plain path, or a two-segment `<owner>/<repo>` that names no registry, refuses with `unresolvable-repo-source`, naming the three-segment shorthand with the built-in registries and the `file://` spelling. It writes no lock. A `<dir>` holding anything is refused (`occupied-bootstrap-dir`), naming it; one that is a weave already names `rwv -C <dir> clone <source>`, which clones another project into it. A clone refused before any member is cloned removes the directories it made, `<dir>` included.
 
 Each member is born attached to the local counterpart of the branch its entry declares, at the commit the lock pins. A member the lock cannot place is cloned on that branch at the tip of the remote's branch, listed, and left for the operator to settle; the clone itself completes:
 
@@ -124,7 +124,7 @@ Create a new project repo at `projects/<name>/` with an `rwv.toml` that lists no
 
 When it finishes, `init` prints the next steps for the new project: `rwv member add <url>` and `rwv workweave create <name>`, after `rwv activate <name>` where `--no-activate` left it unselected.
 
-A project that already exists on a remote comes from [`rwv clone <source>`](#rwv-clone-source-), the one verb that takes a project from a remote.
+A project that already exists on a remote comes from [`rwv clone <source>`](#rwv-clone-source-dir-), the one verb that takes a project from a remote.
 
 ### `rwv workweave create <name> [--new-branch <W> | --branch <W> | --detach <rev>] [--target <T> | --declared] [--set-branch <m>=<b>]... [--set-new-branch <m>=<b>]... [--pin <m>=<rev>]... [--at <rev>] [--dir <path> | --basedir <path>] [--json]`
 
@@ -253,7 +253,7 @@ Text output is one `=== <path> ===` section per member followed by `=== (project
 
 Create a weave branch, record how one is used or how it accepts landings, list the weave branches with their records, rename one, or delete one. A weave branch is a branch of the project repo that carries `rwv.toml` and `rwv.lock`. Its **record** is `feature` (work onto a target branch, with `as` the target's own mode when the record was written) or `declared` (members on the branches its `rwv.toml` entries declare). Records are kept on a branch of the project repo of their own, written without a checkout, and every verb that aligns members, locks, lands or publishes (`update`, `pull`, `update --remote`, `lock`, `sync`, `land`, `push`) refuses a checked-out branch that has none, naming `rwv fetch` and `rwv branch set-mode`. `rwv init`, `rwv clone` and `rwv workweave create` record the branch they leave checked out. See [Formats](./formats.md#branch-records).
 
-### `rwv branch create <W> [--target <T> | --declared] [--set-branch <m>=<b>]... [--set-new-branch <m>=<b>]... [--pin <m>=<rev>]... [--at <rev>] [--project <name>]`
+### `rwv branch create <W> [--target <T> | --declared] [--set-branch <m>=<b>]... [--set-new-branch <m>=<b>]... [--pin <m>=<rev>]... [--at <rev>] [--json] [--project <name>]`
 
 Create `<W>`, write its record, and switch the workspace to it, as the VCS's own branch creation switches: uncommitted edits are carried, an uncommitted `rwv.toml` included. A bare create is a `feature` onto the checked-out branch, which must have a record that reads (`target` `unrecorded` otherwise), starting at that branch's tip as `--target` does; a feature's `owned` and `fork` members get branches `<W>` at their pins. A `declared` branch's members keep following the branches its entries declare. Every repo is judged first and nothing is written while any is refused.
 
@@ -269,7 +269,9 @@ Create `<W>`, write its record, and switch the workspace to it, as the VCS's own
 
 From a detached project repo a spelling is required and `<W>` starts at its HEAD. A create that starts at `<T>`'s tip is refused while `<T>` and its upstream have diverged (`push-branch` `diverged`), naming `--at <T>`. Refused with nothing created: a name any repo has, locally or on a remote as last fetched (`name` `exists`); the records branch's name or one below it (`name` `reserved`); a feature name a live weave branch declares for a member (`name` `declared`) or another project's feature uses for a member both list (`name` `feature`); an operation in progress in a repo it would move (`edits`). See [`rwv explain branch`](./explain/branch.md).
 
-### `rwv branch set-mode [<W>] <feature|declared> [--target <T>] [--project <name>]`
+`--json` emits the envelope `{"$schema": "...", "branch": "...", "record": {...}, "at": "..."}`: the record written (`mode`, and for a feature `target_branch` and `as`) and the commit the branch starts at. See [JSON envelope convention](#--json-envelope-convention).
+
+### `rwv branch set-mode [<W>] <feature|declared> [--target <T>] [--json] [--project <name>]`
 
 Write the record of `<W>`, the project repo's checked-out branch when none is named. Where this workspace has `<W>` checked out, its members then re-align to the new record as `rwv update` aligns them; another workspace on `<W>` is not touched. `<W>` must exist locally or on a remote as last fetched (`name` `no-such-branch` otherwise). The mode is always the last word, so a branch named `declared` is still a branch when two words are given.
 
@@ -282,7 +284,9 @@ A `--target` with no record is refused as `target` `unrecorded`, naming `rwv bra
 
 Each workspace keeps the record it last saw for each branch. When the checked-out branch's record differs from it and this workspace did not write the change, because it arrived by fetch or another workspace of this clone wrote it, `status`, `update`, `pull`, `switch`, `push` and `land` report it as `target` `record changed`, with the old and the new value and where it came from, and `rwv sync` refuses on it before anything is fetched or moved. `rwv update` accepts the change, storing the new record; `rwv branch set-mode <W> feature --target <T>`, or `declared`, restores the old value. A record this workspace writes (`branch set-mode`, `branch create`, `branch rename`, `workweave create`) is stored as it is written and never reported to it, and a workspace that has stored no record for the branch stores the one it reads without a report.
 
-### `rwv branch set-history <linear|merge|ff-only|--unset> [--repo <path>] [--project <name>]`
+`--json` emits the envelope `{"$schema": "...", "branch": "...", "record": {...}}`, the record written. See [JSON envelope convention](#--json-envelope-convention).
+
+### `rwv branch set-history <linear|merge|ff-only|--unset> [--repo <path>] [--json] [--project <name>]`
 
 Record how the checked-out weave branch accepts landings: its top-level `history`, or with `--repo` one member's, which overrides the top-level one for that member. `--unset` removes the key; a member whose own key is removed follows the top-level one again. No value is the default and no role implies one, so a project whose `rwv.toml` names none has the setting unset, and no verb writes one but this. A value the file already holds is not rewritten, and is committed when the commit lacks it, so a hand edit is finished by running this.
 
@@ -300,13 +304,15 @@ Record how the checked-out weave branch accepts landings: its top-level `history
 
 The change is committed alone, as `member set-role`'s is: any other uncommitted edit to `rwv.toml` stays uncommitted, and so do uncommitted changes to other tracked files of the project repo, named in one line. Refused before anything is written: a branch with no record that reads (`target`), a detached project repo (`alignment` `project detached`), and an operation in progress. A value other than the three is refused by the argument parser, and in a hand-edited `rwv.toml` by every verb that reads the file. A `history` one project's live weave branches record for a member another project records differently is reported by `rwv doctor` as [`history-disagreement`](./doctor-findings.md#history-disagreement).
 
+`--json` emits the envelope `{"$schema": "...", "key": "...", "was": ..., "history": ..., "committed": ...}`: `key` is `projects/<name>` for the top-level setting or the member's path, and `was` and `history` are `null` for no setting. See [JSON envelope convention](#--json-envelope-convention).
+
 ### `rwv branch list [--json] [--project <name>]`
 
 List each weave branch, local or only on a remote as last fetched, with its record: `declared`, `feature onto <T> (as <mode>)`, `unrecorded`, `conflict`, `unreadable` or `cycle`. `*` marks the checked-out branch; `[unpublished]` marks an entry no remote's records, as last fetched, hold; `[target gone]` a target that exists nowhere; `[remote only]` a branch with no local copy. It reads refs as last fetched and writes nothing: the records of the remotes are merged in memory, not into the local records branch.
 
 `--json` emits the envelope `{"$schema": "...", "branches": [...]}`. Each branch has `name`, `checked_out`, `local`, `record` (an object whose `state` is `declared`, `feature` with `target_branch` and `as`, `unrecorded`, `conflict` with `values`, `unreadable` with `reason`, or `cycle` with `chain`), `published` (absent for an unrecorded branch) and `target_gone`. See [JSON envelope convention](#--json-envelope-convention).
 
-### `rwv branch rename <new> [--adopt] [--project <name>]`
+### `rwv branch rename <new> [--adopt] [--json] [--project <name>]`
 
 Rename the project repo's checked-out branch to `<new>`. A declared-mode project branch is renamed like any other: protection bars only its rewrites. In a feature, the same-named branch of each `owned` and `fork` member that has one is renamed too, except one a live weave branch declares: that branch is not the feature's and stays where it stands, and the member's branch `<new>` starts at its tip, the member's checkout here moving onto it (reported as `branched <repo>: <new> starts at <old>`, naming the declaring branches). A declared-mode branch's members sit on the branches `rwv.toml` declares and are not touched. Each renamed branch stops taking in from the remote branch it did, and each old remote branch is reported on stderr as `left: <repo> <old>: <remote> still has it`, with the `rwv branch delete <old> --target <new> --delete-remote` that deletes it once landed. The record, its stored entries, every record that lands into `<old>` (retargeted to `<new>`, and published with a push of that branch) and the workspace's aligned branch move with it in one commit; nothing is left under the old name. A run that stopped partway is completed by running it again.
 
@@ -316,6 +322,8 @@ Rename the project repo's checked-out branch to `<new>`. A declared-mode project
 | `--project <name>` | Operate on this project instead of the active project |
 
 Refused, before anything changes: a branch with no record that reads (`target` `unrecorded`, `conflict`, `unreadable`); a `<new>` that exists as a local branch of any repo the rename moves, or on a remote as last fetched without `--adopt` (`name` `exists`), or that holds a record of a value other than the one moved (`name` `exists` without `--adopt`; with it, `target` `differs` listing both values); a feature `<new>` that a live weave branch declares for a member (`name` `declared`) or that another project's feature uses for a member both list (`name` `feature`); the records branch's name or a name below it (`name` `reserved`); a branch checked out in another workspace (`checkout`); a record that lands into `<old>` and does not read (`target`); a detached project repo. See [`rwv explain branch`](./explain/branch.md).
+
+`--json` emits the envelope `{"$schema": "...", "from": "...", "to": "...", "record": {...}, "retargeted": [...], "left": [...]}`: the record moved, the branches now landing into the new name, and each `repo` and `remote` still holding the old name. See [JSON envelope convention](#--json-envelope-convention).
 
 ### `rwv branch delete <W> [--target <T>] [--discard-unlanded] [--delete-remote] [--delete-remote-unlanded <repo>]... [--json] [--project <name>]`
 
@@ -941,7 +949,7 @@ Passing both `--regenerate-drifted` and `--adopt-drifted` is refused. The bare r
 | `0` | The verb completed everything it set out to do. |
 | `1` | The verb stopped: a refusal, a failed repo, a conflict parked for `--continue` or `rwv abort`. |
 | `2` | The arguments did not parse. |
-| `3` | The verb completed and left part of the work to you. [`rwv clone`](#rwv-clone-source-) ends so when a member is left with no pin or at a pin no ref reaches; its report and `--json` envelope list each member. [`rwv branch delete`](#rwv-branch-delete-w---target-t---discard-unlanded---delete-remote---delete-remote-unlanded-repo---json---project-name), `rwv workweave delete` and `rwv land --retire` end so when the deletion rule keeps a branch; the output and `--json` `survivors` list each with its reason. |
+| `3` | The verb completed and left part of the work to you. [`rwv clone`](#rwv-clone-source-dir-) ends so when a member is left with no pin or at a pin no ref reaches; its report and `--json` envelope list each member. [`rwv branch delete`](#rwv-branch-delete-w---target-t---discard-unlanded---delete-remote---delete-remote-unlanded-repo---json---project-name), `rwv workweave delete` and `rwv land --retire` end so when the deletion rule keeps a branch; the output and `--json` `survivors` list each with its reason. |
 
 A status of `3` is a finished run, not a failure: everything the verb could do was done, and the output names what remains.
 

@@ -569,7 +569,12 @@ pub(crate) fn write_created_record(
 }
 
 /// `rwv branch create <W> [--target <T> | --declared] [--at <rev>]`.
-pub fn run_create(ctx: &WorkspaceContext, request: Create) -> anyhow::Result<()> {
+pub fn run_create(
+    ctx: &WorkspaceContext,
+    request: Create,
+    output: crate::parallel::OutputMode,
+) -> anyhow::Result<()> {
+    let diverted = output.is_json().then(crate::stdout::Diverted::begin);
     let (project, dir) = find_project(ctx)?;
     crate::diagnosis::settle_project_drift(&project, &dir)?;
     let vcs = project_vcs();
@@ -677,7 +682,17 @@ pub fn run_create(ctx: &WorkspaceContext, request: Create) -> anyhow::Result<()>
         CREATE,
         &steps,
         crate::activate::ActivateOptions::default(),
-    )
+    )?;
+    if diverted.is_some() {
+        drop(diverted);
+        crate::branch::print_envelope(&crate::branch::BranchCreateJsonOutput {
+            schema_url: crate::branch::BRANCH_CREATE_SCHEMA_URL.to_owned(),
+            branch: new.to_string(),
+            record: crate::branch::value_output(&record),
+            at: start.id().as_str().to_owned(),
+        })?;
+    }
+    Ok(())
 }
 
 fn diverged_start(

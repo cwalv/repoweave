@@ -1528,3 +1528,56 @@ fn init_with_no_activate_leaves_the_active_project_and_prints_how_to_select_it()
         "two"
     );
 }
+
+/// `rwv clone <source> <dir>` makes the weave in `<dir>`, as `git clone` does,
+/// creating it; one holding anything is refused, naming it, and a weave is
+/// pointed at `-C`; a clone refused for want of a manifest leaves no `<dir>`.
+#[test]
+fn clone_into_a_named_directory_makes_the_weave_there() {
+    let tmp = common::tempdir().unwrap();
+    let parent = tmp.path().join("parent");
+    std::fs::create_dir_all(&parent).unwrap();
+    let source = common::file_url(make_repo_with_commit(tmp.path(), "proj"));
+
+    rwv()
+        .args(["clone", &source, "made"])
+        .current_dir(&parent)
+        .assert()
+        .success();
+    assert!(parent.join("made/projects/proj/rwv.toml").is_file());
+    assert_eq!(
+        std::fs::read_to_string(parent.join("made/.rwv-active"))
+            .unwrap()
+            .trim(),
+        "proj"
+    );
+
+    let occupied = parent.join("occupied");
+    std::fs::create_dir_all(&occupied).unwrap();
+    std::fs::write(occupied.join("f"), "x\n").unwrap();
+    let out = rwv()
+        .args(["clone", &source, "occupied"])
+        .current_dir(&parent)
+        .output()
+        .unwrap();
+    let stderr = common::cli::refused(&out, repoweave::refusal::RefusalKind::OccupiedBootstrapDir);
+    assert!(stderr.contains("occupied is not empty"), "{stderr}");
+    assert!(!occupied.join("projects").exists());
+
+    let out = rwv()
+        .args(["clone", &source, "made"])
+        .current_dir(&parent)
+        .output()
+        .unwrap();
+    let stderr = common::cli::refused(&out, repoweave::refusal::RefusalKind::OccupiedBootstrapDir);
+    assert!(stderr.contains("rwv -C "), "{stderr}");
+
+    let without = common::file_url(plain_repo(tmp.path(), "plain"));
+    let out = rwv()
+        .args(["clone", &without, "fresh"])
+        .current_dir(&parent)
+        .output()
+        .unwrap();
+    common::cli::refused(&out, repoweave::refusal::RefusalKind::NotAProject);
+    assert!(!parent.join("fresh").exists());
+}
