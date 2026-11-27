@@ -5300,10 +5300,16 @@ fn delete_workweave_inner_at(
     deleter: Deleter,
 ) -> anyhow::Result<WorkweaveDeletion> {
     let project_vcs = project_vcs();
+    if let Some(trash) = crate::trash::beside(workweave_dir) {
+        crate::trash::empty(&trash)
+            .with_context(|| format!("failed to empty {}", trash.display()))?;
+    }
     let manifest = load_manifest(ws_root, project)?;
     let workweave_dir = workweave_dir.to_path_buf();
 
-    refuse_symlinked_members(&workweave_dir, project)?;
+    if project_dir(&workweave_dir, project).exists() {
+        refuse_symlinked_members(&workweave_dir, project)?;
+    }
 
     // Tier-0 topology precondition: refuse when a per-repo checkout inside
     // the workweave is itself a canonical store with foreign dependents.
@@ -5516,6 +5522,12 @@ fn delete_workweave_inner_at(
             repo_store.as_path(),
             &worktree_path,
         )?;
+        views.recover_linked(
+            vcs.as_ref(),
+            repo_store.as_path(),
+            &worktree_path,
+            crate::vcs::RecoverHow::Resolve,
+        )?;
         if worktree_path.exists() {
             require_saved(vcs.as_ref(), views, &worktree_path, step.as_ref())?;
         }
@@ -5606,6 +5618,8 @@ fn delete_workweave_inner_at(
         ));
     }
 
+    let rule = rule.map(|rule| rule.apply(views)).transpose()?;
+
     // Remove the workweave directory itself. A process's working directory
     // is an open handle on Windows, and `land --retire` drives this
     // delete standing inside the workweave — the removal then fails with a
@@ -5631,7 +5645,7 @@ fn delete_workweave_inner_at(
                 let _ = std::env::set_current_dir(parent);
             }
         }
-        remove_tree_outlasting_child_handles(&workweave_dir)?;
+        crate::trash::remove_tree(&workweave_dir)?;
     }
 
     // Retire the registry entry. Best-effort: a delete that removes the
@@ -5650,7 +5664,6 @@ fn delete_workweave_inner_at(
     }
     views.waited();
 
-    let rule = rule.map(|rule| rule.apply(views)).transpose()?;
     Ok(WorkweaveDeletion {
         discarded: discarded_as_kept(&discards, &kept),
         rule,

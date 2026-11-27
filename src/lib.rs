@@ -217,6 +217,7 @@ pub mod sync;
 pub(crate) mod take_in;
 pub(crate) mod test_pause;
 pub(crate) mod tool_program;
+pub mod trash;
 pub mod unmerged;
 pub(crate) mod unrecorded;
 pub mod update;

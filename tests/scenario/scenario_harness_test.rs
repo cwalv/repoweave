@@ -1295,6 +1295,7 @@ macro_rules! every_scenario {
 }
 
 every_scenario!(
+    a_commit_made_after_a_delete_judged_the_clone_keeps_it,
     j01_two_repo_change,
     j02_pick_up_a_colleagues_landing,
     j03_a_landing_stops_on_a_conflict_and_is_finished,
@@ -9805,4 +9806,10 @@ fn a_landing_whose_project_replay_is_killed_in_a_record_line_names_the_interrupt
         scenarios::a_landing_whose_project_replay_is_killed_in_a_record_line_names_the_interrupted_write(),
     )
     .assert_fully_decided_green();
+}
+
+#[test]
+fn a_commit_made_after_a_delete_judged_the_clone_keeps_it() {
+    runner::run(scenarios::a_commit_made_after_a_delete_judged_the_clone_keeps_it())
+        .assert_fully_decided_green();
 }

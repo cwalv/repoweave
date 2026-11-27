@@ -156,6 +156,10 @@ fn seat_w() -> Place {
     ww("w")
 }
 
+fn plain_seat() -> Vec<Step> {
+    vec![create("w")]
+}
+
 fn seat_p() -> Place {
     ww("p")
 }
@@ -540,6 +544,8 @@ const MERGE_EDITED_DRIFT: &[&str] = &["doctor", "--fix", "--merge-edited-drift"]
 const SET_ASIDE_EDITED_DRIFT: &[&str] = &["doctor", "--fix", "--set-aside-edited-drift"];
 const TAKE_FILES_AS_EDITS: &[&str] = &["doctor", "--fix", "--take-files-as-edits"];
 const SWITCH_TO_STABLE: &[&str] = &["switch", "stable"];
+const REMOVE_DOCS_DELETING: &[&str] = &["member", "remove", DOCS, "--delete"];
+const DELETE_SEAT: &[&str] = &["workweave", "delete", "w"];
 const SYNC: &[&str] = &["sync"];
 const SYNC_CONTINUE: &[&str] = &["sync", "--continue"];
 const SYNC_RESET_APP: &[&str] = &["sync", "--reset-to-target", APP];
@@ -1185,6 +1191,40 @@ pub(super) const SHAPES: &[Shape] = &[
         bystander_of: Repo::Proj,
     },
     Shape {
+        id: "member_remove_deleting",
+        setup: nothing,
+        seed: default_seed,
+        start: REMOVE_DOCS_DELETING,
+        resume: REMOVE_DOCS_DELETING,
+        at: primary_a,
+        target: None,
+        stop: None,
+        abort_after: "",
+        abort_meets: nothing,
+        contender: None,
+        refreshes_drift: false,
+        kind: Kind::Repair,
+        interrupted_at: None,
+        bystander_of: Repo::Proj,
+    },
+    Shape {
+        id: "workweave_delete",
+        setup: plain_seat,
+        seed: default_seed,
+        start: DELETE_SEAT,
+        resume: DELETE_SEAT,
+        at: primary_a,
+        target: None,
+        stop: None,
+        abort_after: "",
+        abort_meets: nothing,
+        contender: None,
+        refreshes_drift: false,
+        kind: Kind::Repair,
+        interrupted_at: None,
+        bystander_of: Repo::Proj,
+    },
+    Shape {
         id: "adopt",
         setup: adopt_into_b,
         seed: second_on_main,
@@ -1500,6 +1540,19 @@ fn ends_clean(shape: &Shape, seat_gone: bool) -> Vec<Step> {
             .claim(Claim::OutputLacks("rwv doctor --fix")),
     );
     steps
+}
+
+/// A retiring landing killed with its seat moved into the weave's trash: the
+/// landing is over, and the deletion of the seat it was finishing is ended by
+/// the `rwv workweave delete` `rwv doctor` names for the missing directory,
+/// which empties the trash too.
+fn seat_delete_finished() -> Vec<Step> {
+    vec![
+        Step::rwv(&a(), &["doctor", "--all"])
+            .claim(Claim::OutputContains("abandoned-trash"))
+            .claim(Claim::OutputContains("workweave delete w1 --project proj")),
+        Step::rwv(&a(), &["workweave", "delete", "w1", "--project", "proj"]).expect(Exit::Succeeds),
+    ]
 }
 
 fn savepoints_outlive(shape: &Shape) -> Vec<Step> {
@@ -2003,23 +2056,27 @@ fn unkilled_with(shape: &Shape, with_bystander: bool) -> Vec<Step> {
 /// otherwise: by decision, the single-repo parity of a kill in a verb's last
 /// instant.
 fn already_ended(shape: &Shape, point: &str) -> bool {
-    retires_its_seat(shape) && matches!(point, "ending" | "records-write")
+    retires_its_seat(shape) && matches!(point, "ending" | "records-write" | "tree-trashed")
 }
 
 /// How the end state of a cell killed at `point` differs from an unkilled
 /// run's, as [`line_diff`] prints it. A retiring landing killed as it writes
 /// the records has deleted the seat's branch and not yet dropped its record;
 /// the next run of the deletion rule anywhere drops it
-/// (`a_stale_record_is_dropped_by_the_next_deletion_rule`). Killed there or
-/// at its end, the next `rwv doctor --fix` keeps the seat's two pre-rebase
-/// tips as restore points.
+/// (`a_stale_record_is_dropped_by_the_next_deletion_rule`); a workweave delete
+/// killed there leaves the same. Killed there, at its end, or with its seat
+/// moved into the trash, the next `rwv doctor --fix` keeps the seat's two
+/// pre-rebase tips as restore points.
 fn left_by_the_kill(shape: &Shape, point: &str) -> &'static str {
     if retires_its_seat(shape) && point == "records-write" {
         "  only unkilled: refs/heads/rwv-records [records: drop proj--w1 #3]\n  \
          only continued: refs/heads/rwv-records [records: set proj--w1 feature #2]\n  \
          only continued: refs/rwv/backup/HEAD/<tip> [w1-proj #3]\n  \
          only continued: refs/rwv/backup/HEAD/<tip> [w1-app #2]\n"
-    } else if retires_its_seat(shape) && point == "ending" {
+    } else if shape.id == "workweave_delete" && point == "records-write" {
+        "  only unkilled: refs/heads/rwv-records [records: drop proj--w #3]\n  \
+         only continued: refs/heads/rwv-records [records: set proj--w feature #2]\n"
+    } else if retires_its_seat(shape) && matches!(point, "ending" | "tree-trashed") {
         "  only continued: refs/rwv/backup/HEAD/<tip> [w1-proj #3]\n  \
          only continued: refs/rwv/backup/HEAD/<tip> [w1-app #2]\n"
     } else {
@@ -2102,6 +2159,9 @@ fn steps_of(shape: &Shape, phase: Phase, point: &'static str, ending: Ending) ->
         _ => steps.extend(until_stopped(shape, phase, point)),
     }
     if already_ended(shape, point) {
+        if point == "tree-trashed" {
+            steps.extend(seat_delete_finished());
+        }
         steps.extend(savepoints_outlive(shape));
         return steps;
     }
@@ -2687,14 +2747,14 @@ pub(super) const POINTS: &[Row] = &[
     },
     Row {
         point: "commit-marked",
-        cells: &[("land_linear", Start), ("land_linear_as_refs", Start), ("land_linear_in_place", Start), ("land_linear_in_place_drifted", Start), ("land_linear_retiring", Start), ("sync_linear", Start), ("land_following_a_declared_branch", Start), ("sync_resetting_the_project", Start)],
+        cells: &[("member_remove_deleting", Start), ("land_linear", Start), ("land_linear_as_refs", Start), ("land_linear_in_place", Start), ("land_linear_in_place_drifted", Start), ("land_linear_retiring", Start), ("sync_linear", Start), ("land_following_a_declared_branch", Start), ("sync_resetting_the_project", Start)],
         same_as: &["land_linear_waiting"],
         timing_dependent: false,
         elsewhere: "the relock commit of a landing composed onto its target as a replay, and of a sync's replay; a merge history commits the merge itself, and the other shapes make no commit of their own.",
     },
     Row {
         point: "commit-made",
-        cells: &[("land_linear", Start), ("land_linear_as_refs", Start), ("land_linear_in_place", Start), ("land_linear_in_place_drifted", Start), ("land_linear_retiring", Start), ("sync_linear", Start), ("land_following_a_declared_branch", Start), ("sync_resetting_the_project", Start)],
+        cells: &[("member_remove_deleting", Start), ("land_linear", Start), ("land_linear_as_refs", Start), ("land_linear_in_place", Start), ("land_linear_in_place_drifted", Start), ("land_linear_retiring", Start), ("sync_linear", Start), ("land_following_a_declared_branch", Start), ("sync_resetting_the_project", Start)],
         same_as: &["land_linear_waiting"],
         timing_dependent: false,
         elsewhere: "as commit-marked.",
@@ -3121,7 +3181,7 @@ pub(super) const POINTS: &[Row] = &[
     },
     Row {
         point: "durable-file-created",
-        cells: &[("adopt", Start), ("cherry_pick", Start), ("land_linear", Start), ("land_merge", Start), ("pull_merge_upstream", Start), ("pull_merge_upstream_adding", Start), ("pull_reset_to_upstream", Start), ("sync_linear", Start), ("sync_merge", Start), ("sync_merge_adding", Start), ("update_remote_merge_and_reset_to_upstream", Start), ("update_remote_merge_upstream", Start), ("update_remote_reset_to_upstream", Start), ("doctor_set_aside_edited_drift", Start), ("switch_to_stable", Start), ("doctor_merge_edited_drift", Start), ("land_following_a_declared_branch", Start), ("sync_resetting_a_member", Start), ("sync_resetting_the_project", Start), ("update_from_an_unborn_branch", Start), ("update_remote_merge_upstream_as_refs", Start), ("sync_linear_carrying_its_own", Start)],
+        cells: &[("member_remove_deleting", Start), ("adopt", Start), ("cherry_pick", Start), ("land_linear", Start), ("land_merge", Start), ("pull_merge_upstream", Start), ("pull_merge_upstream_adding", Start), ("pull_reset_to_upstream", Start), ("sync_linear", Start), ("sync_merge", Start), ("sync_merge_adding", Start), ("update_remote_merge_and_reset_to_upstream", Start), ("update_remote_merge_upstream", Start), ("update_remote_reset_to_upstream", Start), ("doctor_set_aside_edited_drift", Start), ("switch_to_stable", Start), ("doctor_merge_edited_drift", Start), ("land_following_a_declared_branch", Start), ("sync_resetting_a_member", Start), ("sync_resetting_the_project", Start), ("update_from_an_unborn_branch", Start), ("update_remote_merge_upstream_as_refs", Start), ("sync_linear_carrying_its_own", Start)],
         same_as: &["adopt_copying", "land_linear_as_refs", "land_linear_carrying", "land_linear_clearing", "land_linear_in_place", "land_linear_in_place_drifted", "land_linear_manifest_stop", "land_linear_own_stop", "land_linear_retiring", "land_linear_waiting", "land_merge_carrying", "land_merge_own_stop", "sync_linear_carrying", "sync_linear_clearing", "sync_linear_following", "sync_linear_manifest_stop", "sync_linear_own_stop", "sync_merge_carrying", "sync_merge_own_stop", "update_remote_reset_to_upstream_as_refs"],
         timing_dependent: false,
         elsewhere: "every verb that records an operation writes it through the durable file; one shape of each verb and history stands for the rest, which differ only in what they go on to do.",
@@ -3135,7 +3195,7 @@ pub(super) const POINTS: &[Row] = &[
     },
     Row {
         point: "durable-file-staged",
-        cells: &[("adopt", Start), ("cherry_pick", Start), ("land_linear", Start), ("land_merge", Start), ("pull_merge_upstream", Start), ("pull_merge_upstream_adding", Start), ("pull_reset_to_upstream", Start), ("sync_linear", Start), ("sync_merge", Start), ("sync_merge_adding", Start), ("update_remote_merge_and_reset_to_upstream", Start), ("update_remote_merge_upstream", Start), ("update_remote_reset_to_upstream", Start), ("doctor_set_aside_edited_drift", Start), ("switch_to_stable", Start), ("doctor_merge_edited_drift", Start), ("land_following_a_declared_branch", Start), ("sync_resetting_a_member", Start), ("sync_resetting_the_project", Start), ("update_from_an_unborn_branch", Start), ("update_remote_merge_upstream_as_refs", Start), ("sync_linear_carrying_its_own", Start)],
+        cells: &[("member_remove_deleting", Start), ("adopt", Start), ("cherry_pick", Start), ("land_linear", Start), ("land_merge", Start), ("pull_merge_upstream", Start), ("pull_merge_upstream_adding", Start), ("pull_reset_to_upstream", Start), ("sync_linear", Start), ("sync_merge", Start), ("sync_merge_adding", Start), ("update_remote_merge_and_reset_to_upstream", Start), ("update_remote_merge_upstream", Start), ("update_remote_reset_to_upstream", Start), ("doctor_set_aside_edited_drift", Start), ("switch_to_stable", Start), ("doctor_merge_edited_drift", Start), ("land_following_a_declared_branch", Start), ("sync_resetting_a_member", Start), ("sync_resetting_the_project", Start), ("update_from_an_unborn_branch", Start), ("update_remote_merge_upstream_as_refs", Start), ("sync_linear_carrying_its_own", Start)],
         same_as: &["adopt_copying", "land_linear_as_refs", "land_linear_carrying", "land_linear_clearing", "land_linear_in_place", "land_linear_in_place_drifted", "land_linear_manifest_stop", "land_linear_own_stop", "land_linear_retiring", "land_linear_waiting", "land_merge_carrying", "land_merge_own_stop", "sync_linear_carrying", "sync_linear_clearing", "sync_linear_following", "sync_linear_manifest_stop", "sync_linear_own_stop", "sync_merge_carrying", "sync_merge_own_stop", "update_remote_reset_to_upstream_as_refs"],
         timing_dependent: false,
         elsewhere: "as durable-file-created.",
@@ -3149,7 +3209,7 @@ pub(super) const POINTS: &[Row] = &[
     },
     Row {
         point: "fetch-under-claim",
-        cells: &[("pull_merge_upstream", Start), ("pull_merge_upstream_adding", Start), ("pull_reset_to_upstream", Start), ("sync_linear", Start), ("sync_merge", Start), ("sync_merge_adding", Start), ("update_remote_merge_and_reset_to_upstream", Start), ("update_remote_merge_upstream", Start), ("update_remote_reset_to_upstream", Start), ("sync_resetting_a_member", Start), ("sync_resetting_the_project", Start), ("update_remote_merge_upstream_as_refs", Start), ("sync_linear_carrying_its_own", Start)],
+        cells: &[("member_remove_deleting", Start), ("pull_merge_upstream", Start), ("pull_merge_upstream_adding", Start), ("pull_reset_to_upstream", Start), ("sync_linear", Start), ("sync_merge", Start), ("sync_merge_adding", Start), ("update_remote_merge_and_reset_to_upstream", Start), ("update_remote_merge_upstream", Start), ("update_remote_reset_to_upstream", Start), ("sync_resetting_a_member", Start), ("sync_resetting_the_project", Start), ("update_remote_merge_upstream_as_refs", Start), ("sync_linear_carrying_its_own", Start)],
         same_as: &["sync_linear_carrying", "sync_linear_clearing", "sync_linear_following", "sync_linear_manifest_stop", "sync_linear_own_stop", "sync_merge_carrying", "sync_merge_own_stop", "update_remote_reset_to_upstream_as_refs"],
         timing_dependent: false,
         elsewhere: "every verb that fetches passes it; one shape of each verb and history stands for the rest.",
@@ -3247,7 +3307,7 @@ pub(super) const POINTS: &[Row] = &[
     },
     Row {
         point: "records-write",
-        cells: &[("land_linear_retiring", Start)],
+        cells: &[("workweave_delete", Start), ("land_linear_retiring", Start)],
         same_as: &[],
         timing_dependent: false,
         elsewhere: "only a landing that retires its workweave deletes the workweave's record.",
@@ -3303,21 +3363,21 @@ pub(super) const POINTS: &[Row] = &[
     },
     Row {
         point: "remove-deleted",
-        cells: &[("land_linear_retiring", Start)],
+        cells: &[("workweave_delete", Start), ("land_linear_retiring", Start)],
         same_as: &[],
         timing_dependent: false,
         elsewhere: "a member checkout is removed inside an operation only by a landing's --retire; outside one a killed removal is finished by `rwv doctor --fix`, held by tests/weave/linked_checkout_kill_test.rs and the model's checkouts explorer.",
     },
     Row {
         point: "remove-kept",
-        cells: &[("land_linear_retiring", Start)],
+        cells: &[("workweave_delete", Start), ("land_linear_retiring", Start)],
         same_as: &[],
         timing_dependent: false,
         elsewhere: "a member checkout is removed inside an operation only by a landing's --retire; outside one a killed removal is finished by `rwv doctor --fix`, held by tests/weave/linked_checkout_kill_test.rs and the model's checkouts explorer.",
     },
     Row {
         point: "remove-marked",
-        cells: &[("land_linear_retiring", Start)],
+        cells: &[("workweave_delete", Start), ("land_linear_retiring", Start)],
         same_as: &[],
         timing_dependent: false,
         elsewhere: "a member checkout is removed inside an operation only by a landing's --retire; outside one a killed removal is finished by `rwv doctor --fix`, held by tests/weave/linked_checkout_kill_test.rs and the model's checkouts explorer.",
@@ -3436,7 +3496,7 @@ pub(super) const POINTS: &[Row] = &[
     },
     Row {
         point: "scratch-taken",
-        cells: &[("land_linear", Start), ("sync_linear", Start), ("doctor_merge_edited_drift", Start), ("doctor_set_aside_edited_drift", Start), ("land_following_a_declared_branch", Start), ("sync_resetting_the_project", Start), ("update_remote_merge_upstream_as_refs", Start), ("sync_linear_carrying_its_own", Start)],
+        cells: &[("member_remove_deleting", Start), ("land_linear", Start), ("sync_linear", Start), ("doctor_merge_edited_drift", Start), ("doctor_set_aside_edited_drift", Start), ("land_following_a_declared_branch", Start), ("sync_resetting_the_project", Start), ("update_remote_merge_upstream_as_refs", Start), ("sync_linear_carrying_its_own", Start)],
         same_as: &["land_linear_as_refs", "land_linear_carrying", "land_linear_in_place", "land_linear_in_place_drifted", "land_linear_manifest_stop", "land_linear_own_stop", "land_linear_retiring", "land_linear_waiting", "sync_linear_carrying", "sync_linear_following", "sync_linear_manifest_stop", "sync_linear_own_stop"],
         timing_dependent: false,
         elsewhere: "every verb that rebases or merges takes a scratch checkout; one shape of each verb and history stands for the rest.",

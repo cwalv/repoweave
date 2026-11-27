@@ -1522,6 +1522,12 @@ pub fn run_remove(
     let views = &crate::views::Views::new();
     let (project, project_dir) = find_project(ctx)?;
     crate::diagnosis::settle_project_drift(views, &project, &project_dir)?;
+    let seen = views.finish_own_in(
+        crate::vcs::project_vcs().as_ref(),
+        &project_dir,
+        crate::vcs::Operation::Commit,
+    )?;
+    crate::vcs::refuse_interrupted(&project_dir, (*seen).clone())?;
     let manifest_path = project_dir.join(Manifest::FILE_NAME);
 
     let repo_path = RepoPath::new(path)?;
@@ -1660,8 +1666,10 @@ fn commit_removal(
 
 /// The backend of the checkout `repo_path` names in this workspace when the
 /// manifest no longer lists it, refusing unless that checkout is this
-/// project's to finish removing: this project's lock still names it, or no
-/// other project lists it.
+/// project's to finish removing: HEAD's manifest still lists it (a removal
+/// cut short before its commit, its checkout gone or not), or the checkout, or
+/// the trash holding what a cut-short removal moved out of it, is there and
+/// this project's lock still names it or no other project lists it.
 fn leftover_checkout_vcs(
     views: &crate::views::Views,
     ctx: &WorkspaceContext,
@@ -1675,6 +1683,14 @@ fn leftover_checkout_vcs(
             format!("path '{}' not found in manifest", repo_path.as_str()),
         )
     };
+    let committed = crate::manifest_commit::committed_manifest(
+        crate::vcs::project_vcs().as_ref(),
+        views,
+        project_dir,
+    )?;
+    if let Some(entry) = committed.as_ref().and_then(|m| m.get_entry(repo_path)) {
+        return Ok(entry.vcs_type);
+    }
     let lock_path = LockFile::path_in(project_dir);
     let locked = if lock_path.exists() {
         LockFile::from_state(&lock_path)
@@ -1695,7 +1711,7 @@ fn leftover_checkout_vcs(
     };
     let checkout = ctx.active_path().join(repo_path.as_path());
     let vcs = vcs_for(vcs_type);
-    if !views.handle(vcs.as_ref(), &checkout).is_ok() {
+    if !views.handle(vcs.as_ref(), &checkout).is_ok() && !crate::trash::holds_from(&checkout) {
         return Err(not_in_manifest());
     }
     Ok(vcs_type)

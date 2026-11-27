@@ -341,8 +341,11 @@ fn a_killed_remove_whose_head_moved_is_left_for_the_operator() {
     );
 }
 
+/// A workweave delete killed while it removed one of the workweave's
+/// checkouts is finished by running it again: the removal it began is its own
+/// row's write, and the rerun takes it up before it removes the rest.
 #[test]
-fn a_delete_refuses_a_removal_no_operation_of_its_own_began_until_doctor_finishes_it() {
+fn a_delete_run_again_finishes_the_removal_a_kill_cut_short() {
     let tmp = common::tempdir().unwrap();
     let ws = weave(tmp.path());
     let created = common::rwv_std()
@@ -361,17 +364,9 @@ fn a_delete_refuses_a_removal_no_operation_of_its_own_began_until_doctor_finishe
 
     let (deleted, said) = run(&ws, &["workweave", "delete", "--project", "web-app", "w"]);
 
-    assert!(!deleted, "{said}");
-    assert!(
-        said.contains("an rwv write there was interrupted"),
-        "{said}"
-    );
-    assert!(!no_marker_stands(&ws), "{said}");
-    assert!(checkout.exists(), "{said}");
-
-    let fixed = doctor_fix(&ws);
-    assert!(no_marker_stands(&ws), "{fixed}");
-    assert!(!checkout.exists(), "{fixed}");
+    assert!(deleted, "{said}");
+    assert!(no_marker_stands(&ws), "{said}");
+    assert!(!checkout.exists(), "{said}");
 }
 
 /// A create killed between two placed paths: a reference member whose

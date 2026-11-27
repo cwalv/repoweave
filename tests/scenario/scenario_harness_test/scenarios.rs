@@ -33427,3 +33427,26 @@ pub fn abort_over_a_half_made_member_checkout() -> Scenario {
     ];
     scenario("abort over a half-made member checkout", steps)
 }
+
+/// A commit made in a clone `rwv member remove --delete` judged, before the
+/// removal reaches it, refuses the removal: the clone and the commit stay.
+pub fn a_commit_made_after_a_delete_judged_the_clone_keeps_it() -> Scenario {
+    scenario(
+        "a commit made after a delete judged the clone keeps it",
+        vec![
+            Step::rwv_paused(
+                &a(),
+                &["member", "remove", DOCS, "--delete"],
+                "commit-made",
+                "held",
+            ),
+            Step::commit(&a(), Repo::Docs, "made-meanwhile"),
+            Step::release("held")
+                .expect(Exit::refuses_kind(RefusalKind::ChangedSinceJudged))
+                .claim(Claim::OutputContains("changed after it was judged")),
+            Step::git(&a(), Repo::Docs, &["log", "--format=%s", "-1"])
+                .expect(Exit::Succeeds)
+                .claim(Claim::OutputLine("made-meanwhile")),
+        ],
+    )
+}

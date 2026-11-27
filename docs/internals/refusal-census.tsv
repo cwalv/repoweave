@@ -348,6 +348,7 @@ src/sync.rs	(untokened:environment-passthrough)	-	9
 src/sync.rs	(untokened:internal-invariant)	-	16
 src/sync.rs	(untokened:tally)	-	3
 src/sync.rs	abort-in-its-workspace	tests/kill_matrix/kill_matrix_test.rs	2
+src/sync.rs	changed-since-judged	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/sync.rs	checkout in a raw linked checkout	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/sync.rs	checkout in another workspace	tests/scenario/scenario_harness_test/scenarios.rs	2
 src/sync.rs	checkout-busy	tests/doctor/checkout_hold_test.rs	3

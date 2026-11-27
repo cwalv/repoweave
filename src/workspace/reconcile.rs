@@ -286,14 +286,20 @@ pub fn reconcile_invocation(
 }
 
 /// Refuse unless the marker, the index entry at `dir` and the worktree
-/// relation agree that `dir` is a workweave of `primary`'s `project`.
+/// relation agree that `dir` is a workweave of `primary`'s `project`. A
+/// workweave whose project checkout is gone, as a delete cut short after
+/// removing its checkouts leaves it, has no relation left to disagree: the
+/// marker and the index decide.
 pub fn require_agreement(
     views: &crate::views::Views,
     primary: &CanonicalPath,
     project: &ProjectName,
     dir: &Path,
 ) -> anyhow::Result<()> {
-    if relation_primary(dir, project)?.as_ref() != Some(primary) {
+    let checkout_gone = crate::workspace::project_dir(dir, project)
+        .symlink_metadata()
+        .is_err();
+    if !checkout_gone && relation_primary(dir, project)?.as_ref() != Some(primary) {
         return Err(crate::refusal::refusal(
             RefusalKind::StaleRegistryEntry,
             format!(

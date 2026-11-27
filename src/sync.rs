@@ -2256,7 +2256,67 @@ impl RemovalCause<'_> {
 /// How a dropped repo's checkout in this workspace comes off disk. Only
 /// [`plan_checkout_removal`] makes one, and only once every guard has passed.
 #[must_use]
-pub(crate) struct CheckoutRemoval(Removal);
+/// A removal judged, and the checkout's path, beside which its trash is.
+pub(crate) struct CheckoutRemoval(Removal, PathBuf);
+
+/// What a judgment of a tree it removes stood on, read again just before the
+/// tree is moved: anything different was not judged.
+#[derive(PartialEq, Eq)]
+pub(crate) struct JudgedTree {
+    head: Option<CommitId>,
+    tips: Vec<(String, CommitId)>,
+    alone: Vec<crate::vcs::HeldAlone>,
+    edits: Vec<String>,
+}
+
+impl JudgedTree {
+    /// `dir` as it stands, read afresh.
+    pub(crate) fn read(vcs: &dyn Vcs, dir: &Path) -> Option<Self> {
+        let views = crate::views::Views::new();
+        let mut tips: Vec<(String, CommitId)> = views
+            .store(vcs, dir)
+            .ok()?
+            .branch_tips()
+            .into_iter()
+            .map(|tip| (tip.label, tip.tip.id().clone()))
+            .collect();
+        tips.sort();
+        let mut alone = views.held_by_no_remote(vcs, dir).unwrap_or_default();
+        alone.sort_by(|a, b| a.name.cmp(&b.name));
+        let mut edits = views
+            .checkout(vcs, dir)
+            .map(|view| view.reported_paths())
+            .unwrap_or_default();
+        edits.sort();
+        Some(Self {
+            head: views.head(vcs, dir).ok().map(|head| head.id().clone()),
+            tips,
+            alone,
+            edits,
+        })
+    }
+}
+
+/// Refuse when `dir` no longer stands as `judged` read it.
+pub(crate) fn refuse_changed_since_judged(
+    vcs: &dyn Vcs,
+    dir: &Path,
+    judged: Option<&JudgedTree>,
+    rerun: &str,
+) -> anyhow::Result<()> {
+    let Some(judged) = judged else {
+        return Ok(());
+    };
+    if JudgedTree::read(vcs, dir).as_ref() == Some(judged) {
+        return Ok(());
+    }
+    crate::refuse!(
+        RefusalKind::ChangedSinceJudged,
+        "{} changed after it was judged and before it was removed (a commit, a branch or an \
+         edit made meanwhile), so nothing of it was removed; {rerun} judges it as it stands",
+        dir.display()
+    );
+}
 
 enum Removal {
     Absent,
@@ -2269,9 +2329,13 @@ enum Removal {
     /// A workspace linked into a store elsewhere; only its working tree goes.
     LinkedWorkspace {
         dest: PathBuf,
+        judged: Option<JudgedTree>,
     },
     /// The canonical store itself.
-    Store(PathBuf),
+    Store {
+        dest: PathBuf,
+        judged: Option<JudgedTree>,
+    },
 }
 
 impl CheckoutRemoval {
@@ -2288,6 +2352,10 @@ impl CheckoutRemoval {
         repo_path: &RepoPath,
         journal_in: Option<&Path>,
     ) -> anyhow::Result<()> {
+        if let Some(trash) = crate::trash::beside(&self.1) {
+            crate::trash::empty(&trash)
+                .with_context(|| format!("failed to empty {}", trash.display()))?;
+        }
         match self.0 {
             Removal::Absent => {}
             Removal::RegisteredWorktree { checkout, releaser } => {
@@ -2318,8 +2386,14 @@ impl CheckoutRemoval {
                     crate::op_state::linked_done(workspace, step)?;
                 }
             }
-            Removal::LinkedWorkspace { dest, .. } | Removal::Store(dest) => {
-                let removed = std::fs::remove_dir_all(&dest)
+            Removal::LinkedWorkspace { dest, judged } | Removal::Store { dest, judged } => {
+                refuse_changed_since_judged(
+                    vcs,
+                    &dest,
+                    judged.as_ref(),
+                    "running the removal again",
+                )?;
+                let removed = crate::trash::remove_tree(&dest)
                     .with_context(|| format!("failed to remove {}", dest.display()));
                 views.deleted(&dest);
                 removed?;
@@ -2342,7 +2416,7 @@ pub(crate) fn plan_checkout_removal(
     let dropped = cause.situation();
     let dest = ctx.active_path().join(repo_path.as_path());
     if !dest.exists() {
-        return Ok(CheckoutRemoval(Removal::Absent));
+        return Ok(CheckoutRemoval(Removal::Absent, dest));
     }
     let mut report = Report::default();
     let dirty = views
@@ -2421,19 +2495,22 @@ pub(crate) fn plan_checkout_removal(
                     name: name.require(dir.as_path(), project)?.clone(),
                 };
                 let store = crate::workweave::store_behind(vcs, views, &canonical);
-                Ok(CheckoutRemoval(Removal::RegisteredWorktree {
-                    checkout: crate::workweave::WorkweaveCheckout::of_live_workweave(
-                        vcs,
-                        views,
-                        ctx.primary_path(),
-                        dir.as_path(),
-                        &workweave,
-                        store,
-                        dest,
-                        &repo_path.as_path(),
-                    ),
-                    releaser: cause.releaser(),
-                }))
+                Ok(CheckoutRemoval(
+                    Removal::RegisteredWorktree {
+                        checkout: crate::workweave::WorkweaveCheckout::of_live_workweave(
+                            vcs,
+                            views,
+                            ctx.primary_path(),
+                            dir.as_path(),
+                            &workweave,
+                            store,
+                            dest,
+                            &repo_path.as_path(),
+                        ),
+                        releaser: cause.releaser(),
+                    },
+                    PathBuf::new(),
+                ))
             } else {
                 // No canonical at the primary-side slot. That is a fact about
                 // the PRIMARY and says nothing about what `dest` is: under
@@ -2474,14 +2551,26 @@ pub(crate) fn plan_checkout_removal(
                 // `dest` is a linked workspace: its refdb and objects live in
                 // `store`, which this delete does not touch. Removing the
                 // directory removes a working tree only.
-                Ok(CheckoutRemoval(Removal::LinkedWorkspace { dest }))
+                Ok(CheckoutRemoval(
+                    Removal::LinkedWorkspace {
+                        judged: JudgedTree::read(vcs, &dest),
+                        dest: dest.clone(),
+                    },
+                    dest,
+                ))
             }
         }
         Checkout::Primary { .. } => {
             // DESTROY-STORE: `dest` in the primary IS the canonical
             // store — the refdb and object database every workweave worktree
             // of this repo is registered in. Its checkouts were judged above.
-            Ok(CheckoutRemoval(Removal::Store(dest)))
+            Ok(CheckoutRemoval(
+                Removal::Store {
+                    judged: JudgedTree::read(vcs, &dest),
+                    dest: dest.clone(),
+                },
+                dest,
+            ))
         }
     }
 }

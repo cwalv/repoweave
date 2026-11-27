@@ -78,6 +78,7 @@ Schema is `docs/reference/schemas/doctor.json`.
 | [`head-unreadable`](#head-unreadable) | Error | Report-only |
 | [`projects-dir-unreadable`](#projects-dir-unreadable) | Error | Report-only |
 | [`projectless-dir`](#projectless-dir) | Warning | Auto-fixable |
+| [`abandoned-trash`](#abandoned-trash) | Warning | Auto-fixable |
 | [`unnameable-project`](#unnameable-project) | Warning | Report-only |
 | [`missing-lock-merge-driver`](#missing-lock-merge-driver) (`attribute-absent`, `attribute-legacy`, `config-absent`, `config-legacy`) | Warning | Auto-fixable |
 | [`lock-merge-driver-unreadable`](#lock-merge-driver-unreadable) | Warning | Report-only |
@@ -485,6 +486,22 @@ not raise this.
 
 **What to do:** the `error` field carries what the filesystem said. Fix the
 permissions (or whatever is blocking the listing) and re-run `rwv doctor`.
+
+### `abandoned-trash`
+
+**Warning. Auto-fixable.** A `.rwv-trash` directory holds trees a removal was
+cut short in. A verb that removes a member clone or a workweave moves the tree
+into a `.rwv-trash` directory beside it (in the same parent, so the move never
+crosses a filesystem) and deletes it there, so a kill during the delete leaves
+the tree gone from its path rather than half there; what is left in the trash
+is already out of the weave, and nothing reads it. Each is reported with the
+paths its trees were moved from.
+
+Where the trash cannot be made (a parent that cannot be written to), the tree
+is deleted where it stands, and the verb says so.
+
+**What to do:** `rwv doctor --fix` deletes what the trash holds. The removal
+run again, and the next removal beside it, delete it too.
 
 ### `projectless-dir`
 

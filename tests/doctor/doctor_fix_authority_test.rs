@@ -1420,6 +1420,7 @@ fn repair_bindings() -> Vec<(&'static str, Binding)> {
             "projectless-dir: removed the empty directory",
             Findings(&["projectless-dir"]),
         ),
+        ("abandoned-trash: deleted", Findings(&["abandoned-trash"])),
         (
             "unrecognized-starting-state-ref for",
             Findings(&["unrecognized-starting-state-ref"]),

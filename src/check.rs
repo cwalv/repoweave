@@ -167,6 +167,10 @@ pub enum CheckViolation {
         first_entries: Vec<String>,
     },
 
+    /// The weave's trash holds trees a removal moved out of their paths and
+    /// was killed before deleting. `--fix` deletes them.
+    AbandonedTrash { trash: PathBuf, trees: Vec<PathBuf> },
+
     /// A directory under `projects/` that holds an `rwv.toml` but whose path
     /// relative to `projects/` is not a name [`ProjectName::new`] accepts.
     /// The manifest is there and no verb can address it, because every verb
@@ -846,7 +850,7 @@ impl CheckViolation {
             | CheckViolation::UnreadableOwnedState { .. }
             | CheckViolation::PhantomMergeDriver { .. } => ReportOnly,
 
-            CheckViolation::ProjectlessDir { .. } => Auto,
+            CheckViolation::ProjectlessDir { .. } | CheckViolation::AbandonedTrash { .. } => Auto,
 
             CheckViolation::DanglingActiveProject { .. }
             | CheckViolation::UnreadableWorkweaveIndex { .. }
@@ -977,6 +981,7 @@ impl CheckViolation {
             | CheckViolation::MissingLockMergeDriver { .. }
             | CheckViolation::LockMergeDriverUnreadable { .. }
             | CheckViolation::ProjectlessDir { .. }
+            | CheckViolation::AbandonedTrash { .. }
             | CheckViolation::UnnameableProject { .. }
             | CheckViolation::LockPinnedByName { .. }
             | CheckViolation::LegacyWorkweaveMarker { .. }
@@ -1052,6 +1057,7 @@ impl CheckViolation {
             CheckViolation::HeadUnreadable { .. } => ViolationKind::HeadUnreadable,
             CheckViolation::ProjectsDirUnreadable { .. } => ViolationKind::ProjectsDirUnreadable,
             CheckViolation::ProjectlessDir { .. } => ViolationKind::ProjectlessDir,
+            CheckViolation::AbandonedTrash { .. } => ViolationKind::AbandonedTrash,
             CheckViolation::UnnameableProject { .. } => ViolationKind::UnnameableProject,
             CheckViolation::LockPinnedByName { .. } => ViolationKind::LockPinnedByName,
             CheckViolation::LegacyManifestFormat { .. } => ViolationKind::LegacyManifestFormat,
@@ -1129,6 +1135,7 @@ pub enum ViolationKind {
     HeadUnreadable,
     ProjectsDirUnreadable,
     ProjectlessDir,
+    AbandonedTrash,
     UnnameableProject,
     LockPinnedByName,
     LegacyManifestFormat,
@@ -1171,7 +1178,7 @@ pub enum ViolationKind {
 }
 
 impl ViolationKind {
-    pub const ALL: [Self; 54] = [
+    pub const ALL: [Self; 55] = [
         Self::OrphanedClone,
         Self::UnknownSegmentClone,
         Self::DanglingReference,
@@ -1187,6 +1194,7 @@ impl ViolationKind {
         Self::HeadUnreadable,
         Self::ProjectsDirUnreadable,
         Self::ProjectlessDir,
+        Self::AbandonedTrash,
         Self::UnnameableProject,
         Self::LockPinnedByName,
         Self::LegacyManifestFormat,
@@ -2838,6 +2846,11 @@ pub enum ViolationOutput {
         /// The first of their names, in order.
         first_entries: Vec<String>,
     },
+    AbandonedTrash {
+        absolute_path: WirePath,
+        /// The trees left in it, each an absolute path.
+        trees: Vec<WirePath>,
+    },
     UnnameableProject {
         absolute_path: WirePath,
         derived: String,
@@ -3403,6 +3416,10 @@ impl ViolationOutput {
                 absolute_path: WirePath::of(&dir),
                 entry_count,
                 first_entries,
+            },
+            CheckViolation::AbandonedTrash { trash, trees } => Self::AbandonedTrash {
+                absolute_path: WirePath::of(&trash),
+                trees: trees.iter().map(|tree| WirePath::of(tree)).collect(),
             },
             CheckViolation::UnnameableProject {
                 dir,
@@ -5309,7 +5326,7 @@ pub fn scan_workweave_tree_integrity(
         };
         for e in entries.flatten() {
             let path = e.path();
-            if !path.is_dir() {
+            if !path.is_dir() || e.file_name() == crate::trash::TRASH_DIR {
                 continue;
             }
             if seen.insert(CanonicalPath::of(&path)) {
@@ -8977,6 +8994,16 @@ impl CheckViolation {
                 "{}: projects directory unreadable ({error}); every project under it \
                      is invisible to this scan",
                 path.display()
+            ),
+            CheckViolation::AbandonedTrash { trash, trees } => format!(
+                "{} holds what a removal moved out of {} and was cut short before deleting; \
+                 `rwv doctor --fix` deletes it",
+                trash.display(),
+                trees
+                    .iter()
+                    .map(|tree| tree.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ),
             CheckViolation::ProjectlessDir {
                 dir,
@@ -12800,6 +12827,26 @@ fn apply_finding_repairs(
                 None => false,
             },
 
+            CheckViolation::AbandonedTrash { trash, .. } => match crate::trash::empty(trash) {
+                Ok(deleted) => {
+                    outln!(
+                        "[fixed] core: abandoned-trash: deleted {deleted} tree(s) in {}",
+                        trash.display()
+                    );
+                    true
+                }
+                Err(e) => {
+                    fix_errors.push(crate::integration::IssueMessage::failed(
+                        format!(
+                            "abandoned-trash --fix failed: {} was not emptied",
+                            trash.display()
+                        ),
+                        &e,
+                    ));
+                    false
+                }
+            },
+
             CheckViolation::ProjectlessDir {
                 dir,
                 entry_count: 0,
@@ -14996,6 +15043,9 @@ fn collect_doctor_violations(
             path: path.clone(),
             error: error.clone(),
         });
+    }
+    for (trash, trees) in crate::trash::abandoned(ctx.primary_path()) {
+        violations.push(CheckViolation::AbandonedTrash { trash, trees });
     }
     for dir in &world.project_scan.projectless {
         let mut names: Vec<String> = std::fs::read_dir(dir)

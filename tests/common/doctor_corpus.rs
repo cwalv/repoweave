@@ -172,6 +172,7 @@ pub fn case_token(v: &CheckViolation) -> String {
         CheckViolation::HeadUnreadable { .. } => "head-unreadable".into(),
         CheckViolation::ProjectsDirUnreadable { .. } => "projects-dir-unreadable".into(),
         CheckViolation::ProjectlessDir { .. } => "projectless-dir".into(),
+        CheckViolation::AbandonedTrash { .. } => "abandoned-trash".into(),
         CheckViolation::UnnameableProject { .. } => "unnameable-project".into(),
         CheckViolation::LockPinnedByName { .. } => "lock-pinned-by-name".into(),
         CheckViolation::LegacyManifestFormat { .. } => "legacy-manifest-format".into(),
@@ -508,6 +509,10 @@ pub fn corpus() -> Vec<CheckViolation> {
         CheckViolation::ProjectsDirUnreadable {
             path: path("/ws/projects"),
             error: "permission denied".into(),
+        },
+        CheckViolation::AbandonedTrash {
+            trash: path("/ws/.rwv-trash"),
+            trees: vec![path("/ws/.rwv-trash/lib-1-2")],
         },
         CheckViolation::ProjectlessDir {
             dir: path("/ws/projects/scaffold"),
