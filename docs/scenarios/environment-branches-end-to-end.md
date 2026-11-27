@@ -62,7 +62,7 @@ next: pin it at a commit you choose on its declared branch: rwv member pin githu
 $ rwv switch main
 switched to main
 rwv switch: done (1 repo(s) ready)
-rwv switch: github/acme/lib: files 0 reflinked, 0 hardlinked, 0 written
+rwv switch: github/acme/lib: files <placed>
 target: project app (.rwv-active)
 $ rwv status
 github/acme/lib  main    <sha>  lock: <sha>  [ok]
@@ -75,7 +75,7 @@ target: project app (.rwv-active)
 $ rwv switch env-x
 switched to env-x
 rwv switch: done (1 repo(s) ready)
-rwv switch: github/acme/lib: files 0 reflinked, 0 hardlinked, 1 written
+rwv switch: github/acme/lib: files <placed>
 target: project app (.rwv-active)
 $ rwv status
 github/acme/lib  env-x   <sha>  lock: <sha>  [ok]
