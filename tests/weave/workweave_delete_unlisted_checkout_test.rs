@@ -664,6 +664,22 @@ fn retire_names_no_directory_rwv_made_only_to_hold_links_it_surfaced() {
 }
 
 #[test]
+fn a_retire_whose_landing_relocks_names_none_of_the_cargo_files_rwv_surfaced() {
+    let weave = weave();
+    let s1 = cargo_config_seat(&weave);
+    let lib = common::under(&s1, LIB);
+    std::fs::write(lib.join("src/lib.rs"), "pub fn landed() {}\n").unwrap();
+    common::git_in(&lib, &["commit", "-qam", "seat work"]);
+
+    let out = run(&s1, &["land", "--retire"]);
+
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    assert!(!stderr.contains("rwv did not create"), "{stderr}");
+    assert!(!s1.exists());
+}
+
+#[test]
 fn retire_names_a_directory_of_surfaced_links_holding_an_operator_file() {
     let weave = weave();
     let s1 = cargo_config_seat(&weave);
