@@ -256,9 +256,10 @@ fn create_over_a_committed_lock_its_manifests_do_not_need_rewrites_it() {
 }
 
 /// Under `core.autocrlf=true`, the setting Git for Windows' installer makes,
-/// the seat checks the committed lock out with CRLF and the cargo hook writes
-/// it back with LF: the same content, which the seat's project repo does not
-/// read as an edit.
+/// the seat checks the committed lock out with CRLF, and the create leaves it
+/// so: the same content as the source's LF copy. A tool the hooks run that
+/// writes it back with LF changes only its line endings, which the seat's
+/// project repo then does not read as an edit.
 #[test]
 fn create_under_autocrlf_leaves_the_seat_clean() {
     if common::skip_without_tool("cargo") {
@@ -267,13 +268,21 @@ fn create_under_autocrlf_leaves_the_seat_clean() {
     let weave = Weave::new("");
     common::git_in(weave.project(), &["config", "core.autocrlf", "true"]);
     let (status, report) = weave.create();
-    let lock = std::fs::read(weave.seat_project().join("Cargo.lock")).unwrap();
+    let lock_path = weave.seat_project().join("Cargo.lock");
+    let lock = std::fs::read(&lock_path).unwrap();
     assert!(
-        !lock.windows(2).any(|pair| pair == b"\r\n"),
-        "fixture: the hook must have rewritten the CRLF checkout with LF"
+        lock.windows(2).any(|pair| pair == b"\r\n"),
+        "the seat keeps the lock as its checkout wrote it:\n{report}"
     );
+    assert_eq!(status, "", "{report}");
+
+    let lf = String::from_utf8(lock).unwrap().replace("\r\n", "\n");
+    std::fs::write(&lock_path, lf).unwrap();
+    let report = weave.rwv(&["-C", &weave.seat_project().to_string_lossy(), "materialize"]);
+
     assert_eq!(
-        status, "",
+        common::git_in(weave.seat_project(), &["status", "--porcelain"]),
+        "",
         "a rewrite that changed only line endings must not read as an edit:\n{report}"
     );
 }
