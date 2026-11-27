@@ -402,9 +402,14 @@ fn take_in_project_branch(
         return Ok(taken);
     }
     if how.resumed.is_none() {
-        let upstream_name = match views.store(&*vcs, &dir)?.takes_in_from(&attached) {
-            Some(named) => format!("{}/{}", named.remote, named.branch),
-            None => format!("the upstream of {attached}"),
+        let store = views.store(&*vcs, &dir)?;
+        let upstream_name = match (
+            store.takes_in_from(&attached),
+            store.takes_in_from_local(&attached),
+        ) {
+            (Some(named), _) => format!("{}/{}", named.remote, named.branch),
+            (None, Some(local)) => local.to_string(),
+            (None, None) => format!("the upstream of {attached}"),
         };
         crate::cherry_pick::branch_tip_manifest(
             vcs.as_ref(),

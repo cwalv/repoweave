@@ -81,6 +81,9 @@ pub enum Named {
 pub struct BranchFacts {
     pub tip: CommitId,
     pub takes_in_from: Option<Upstream>,
+    /// The branch of this store the VCS records the branch takes in from
+    /// (git: `branch.<b>.remote` of `.`).
+    pub takes_in_from_local: Option<RawRefName>,
     /// The remote the VCS was told to publish the branch to, apart from the
     /// one it takes in from (git: `branch.<b>.pushRemote`, else
     /// `remote.pushDefault`, else a `branch.<b>.remote` naming no branch to
@@ -334,6 +337,7 @@ impl StoreView {
                         .or_insert_with(|| BranchFacts {
                             tip: tip.clone(),
                             takes_in_from: None,
+                            takes_in_from_local: None,
                             publishes_to: None,
                         });
                 }
@@ -344,11 +348,13 @@ impl StoreView {
             Effect::Upstream { branch, to } => {
                 if let Some(facts) = self.branches.get_mut(branch) {
                     facts.takes_in_from = to.clone();
+                    facts.takes_in_from_local = None;
                 }
             }
             Effect::Renamed { from, to } => {
                 if let Some(mut facts) = self.branches.remove(from) {
                     facts.takes_in_from = None;
+                    facts.takes_in_from_local = None;
                     self.branches.insert(to.clone(), facts);
                 }
                 for reg in &mut self.checkouts {
@@ -436,10 +442,21 @@ impl StoreView {
         self.remote(remote)?.copies.get(branch)
     }
 
-    /// The tip of the remote branch `branch` takes in from, as last fetched.
+    /// The tip of the branch `branch` takes in from: a remote branch as last
+    /// fetched, or a branch of this store.
     pub fn upstream_tip(&self, branch: &RawRefName) -> Option<&CommitId> {
-        let upstream = self.takes_in_from(branch)?;
-        self.copy(&upstream.remote, &upstream.branch)
+        let facts = self.branches.get(branch)?;
+        match (&facts.takes_in_from, &facts.takes_in_from_local) {
+            (Some(upstream), _) => self.copy(&upstream.remote, &upstream.branch),
+            (None, Some(local)) => self.tip(local),
+            (None, None) => None,
+        }
+    }
+
+    /// The branch of this store `branch` takes in from, where it takes in
+    /// from one.
+    pub fn takes_in_from_local(&self, branch: &RawRefName) -> Option<&RawRefName> {
+        self.branches.get(branch)?.takes_in_from_local.as_ref()
     }
 
     /// Where `branch` publishes: where it was told to, else the remote it
@@ -705,6 +722,7 @@ mod tests {
                     remote: RemoteHandle::new("origin"),
                     branch: name("main"),
                 }),
+                takes_in_from_local: None,
                 publishes_to: None,
             },
         );

@@ -271,6 +271,7 @@ impl crate::vcs::StoreOps for FakeStore {
                     crate::vcs::BranchFacts {
                         tip: tip.id().clone(),
                         takes_in_from: None,
+                        takes_in_from_local: None,
                         publishes_to: None,
                     },
                 );

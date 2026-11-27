@@ -94,6 +94,7 @@ impl GitVcs {
                     BranchFacts {
                         tip,
                         takes_in_from: own.and_then(BranchSettings::upstream),
+                        takes_in_from_local: own.and_then(BranchSettings::local_upstream),
                         publishes_to: own
                             .and_then(|b| b.push_remote.clone())
                             .or_else(|| settings.push_default.clone())
@@ -874,6 +875,15 @@ impl BranchSettings {
             _ => None,
         }
     }
+
+    fn local_upstream(&self) -> Option<RawRefName> {
+        match (&self.remote, &self.merge) {
+            (Some(remote), Some(merge)) if remote == "." => merge
+                .strip_prefix(LOCAL_BRANCH_NAMESPACE)
+                .map(RawRefName::new),
+            _ => None,
+        }
+    }
 }
 
 /// The remote and branch of a remote-tracking ref below `refs/remotes/`. A
@@ -1077,6 +1087,8 @@ mod tests {
         );
         let side = &view.branches[&name("side")];
         assert_eq!(side.takes_in_from, None);
+        assert_eq!(side.takes_in_from_local, Some(name("main")));
+        assert_eq!(view.upstream_tip(&name("side")), view.tip(&name("main")));
         assert_eq!(side.publishes_to, Some(RemoteHandle::new("team/mirror")));
         let origin = view.remote(&RemoteHandle::new("origin")).unwrap();
         assert_eq!(

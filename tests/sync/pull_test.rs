@@ -206,6 +206,26 @@ fn pull_fast_forwards_the_project_branch_then_aligns_the_members_to_its_lock() {
 }
 
 #[test]
+fn pull_takes_in_a_branch_of_the_same_repo_the_project_branch_records_as_its_upstream() {
+    let weave = weave();
+    let new_project = weave.forge_project_commit(None, None);
+    weave.git_project(&["fetch", "--quiet", "origin"]);
+    weave.git_project(&["branch", "incoming", "origin/main"]);
+    weave.git_project(&["config", "branch.main.remote", "."]);
+    weave.git_project(&["config", "branch.main.merge", "refs/heads/incoming"]);
+
+    let out = weave.rwv(&["pull"]);
+
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(weave.git_project(&["rev-parse", "HEAD"]), new_project);
+    assert!(
+        stdout(&out).contains(&format!("projects/{PROJECT}: took 'main'")),
+        "{}",
+        stdout(&out)
+    );
+}
+
+#[test]
 fn pull_json_reports_the_fetch_the_project_branch_and_the_update() {
     let weave = weave();
     let new_member = weave.forge_member_commit("member-work.txt");
