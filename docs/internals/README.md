@@ -87,6 +87,7 @@ backstop unnecessary.
 - [destructive-operations](./destructive-operations.md) — how the destructive-call audit enforces the policy, and the checklist for adding a call site.
 - [vcs-as-seam](./vcs-as-seam.md) — the principle that VCS-specific knowledge lives behind the `Vcs` trait, with four worked
   examples and the residue the gates do not catch.
+- [vcs-checkout-writes](./vcs-checkout-writes.md) — the bracket, the hold and `recover`: how a write of rwv's own to a checkout survives a kill, who finishes an interrupted write, and the rules abort keeps.
 - [vcs-backend-contract](./vcs-backend-contract.md) — what the `Vcs` seam
   requires of a backend, by capability, and what core never does.
 - [casefold-filesystem](./casefold-filesystem.md) — building a loopback ext4
