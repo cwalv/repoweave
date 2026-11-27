@@ -14440,16 +14440,20 @@ fn ff_advance_repo(
     judge_edits_in(vcs, views, &label, target_repo, tracked, None, &mut edits);
     edits.into_result()?;
 
-    // Check that target is an ancestor of cwd_tip (ff precondition).
-    // Bring objects across first via the Vcs trait so merge-base has the
-    // SHAs reachable in target_repo. For sibling worktrees that share an
-    // object store this is a no-op; for independent clones it copies
-    // objects across.
-    vcs.fetch_objects_from(target_repo, cwd_repo);
+    let target_store = views.store_handle(vcs, target_repo)?;
+    views
+        .store_handle(vcs, cwd_repo)
+        .and_then(|source| target_store.take_from(source.as_ref(), &[cwd_tip.id().clone()]))
+        .with_context(|| {
+            format!(
+                "failed to copy {cwd_tip} into the store of the target repo at {}",
+                target_repo.display()
+            )
+        })?;
 
-    let is_ancestor = views
-        .store_handle(vcs, target_repo)
-        .and_then(|store| store.history().is_ancestor(target_tip.id(), cwd_tip.id()))
+    let is_ancestor = target_store
+        .history()
+        .is_ancestor(target_tip.id(), cwd_tip.id())
         .unwrap_or(false);
 
     if !is_ancestor {

@@ -3351,17 +3351,6 @@ pub trait Vcs: Send + Sync {
     fn registration(&self, store: &Path, checkout: &Path)
         -> Result<Option<Registration>, VcsError>;
 
-    /// Fetch objects from `src_repo` into `dst_repo` so SHAs reachable in
-    /// `src_repo` are reachable in `dst_repo`.
-    ///
-    /// For git: runs `git fetch <src_path> HEAD`
-    /// in `dst_repo`. For sibling worktrees that share an object store this
-    /// is a no-op; for independent clones it copies objects across. Errors
-    /// are swallowed — the caller (e.g. `land` step 3) is expected to
-    /// verify reachability by a subsequent operation that will fail loudly
-    /// if the fetch was needed but didn't run.
-    fn fetch_objects_from(&self, dst_repo: &Path, src_repo: &Path);
-
     /// Where the store of the linked checkout at `checkout` records it, when
     /// that is not where it stands: a checkout whose directory was moved
     /// without the VCS. `None` for a checkout recorded where it stands, and

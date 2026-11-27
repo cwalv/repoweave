@@ -440,6 +440,14 @@ impl crate::vcs::StoreOps for FakeStore {
         unsupported("compose_rewrites")
     }
 
+    fn take_from(
+        &self,
+        _from: &dyn crate::vcs::StoreOps,
+        _tips: &[CommitId],
+    ) -> Result<(), VcsError> {
+        unsupported("take_from")
+    }
+
     fn linked(&self) -> Option<&dyn crate::vcs::LinkedCheckouts> {
         Some(self)
     }
@@ -667,10 +675,6 @@ impl Vcs for FakeVcs {
         _checkout: &Path,
     ) -> Result<Option<crate::vcs::Registration>, VcsError> {
         unsupported("registration")
-    }
-
-    fn fetch_objects_from(&self, _dst_repo: &Path, _src_repo: &Path) {
-        unsupported("fetch_objects_from")
     }
 
     fn url_remote(&self, _repo: &Path, _url: &CloneUrl) -> Result<UrlRemote, VcsError> {

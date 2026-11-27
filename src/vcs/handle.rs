@@ -163,6 +163,11 @@ pub trait StoreOps: Send + Sync + std::fmt::Debug {
         superseded: Superseded,
     ) -> Result<(PruningFetch, Effect), VcsError>;
 
+    /// Copy into this store what `from` holds of `tips` and everything they
+    /// reach, so their ids read here. No ref moves, and nothing is copied
+    /// where `from` is this store.
+    fn take_from(&self, from: &dyn StoreOps, tips: &[CommitId]) -> Result<(), VcsError>;
+
     /// Drop a reference in rwv's namespace that no key or backup names, only
     /// while it holds the tip it was read at, keeping that tip first as a
     /// backup where nothing else reaches it.

@@ -166,6 +166,19 @@ impl StoreOps for GitStore {
         GitVcs::fetch_pruning(&self.run_in(), only, superseded)
     }
 
+    fn take_from(&self, from: &dyn StoreOps, tips: &[CommitId]) -> Result<(), VcsError> {
+        if from.id() == &self.id || tips.is_empty() {
+            return Ok(());
+        }
+        let source = super::argv::GitArg::from_path(from.shared_dir(), "source store path")?;
+        let mut argv =
+            super::argv::Argv::from(["fetch", "--no-tags", "--no-write-fetch-head"]).path(&source);
+        for tip in tips {
+            argv = argv.text(tip.as_str());
+        }
+        GitVcs::run(argv, &self.run_in()).map(|_| ())
+    }
+
     fn drop_unclaimed(&self, unclaimed: &crate::vcs::Unclaimed) -> Result<Effect, VcsError> {
         GitVcs::drop_unclaimed(&self.run_in(), unclaimed)
     }

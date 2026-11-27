@@ -2780,24 +2780,6 @@ impl Vcs for GitVcs {
         })
     }
 
-    fn fetch_objects_from(&self, dst_repo: &Path, src_repo: &Path) {
-        // Errors are swallowed by design — for sibling worktrees that
-        // share an object store the fetch may fail (FETCH_HEAD unavailable)
-        // and yet the objects are already reachable. A real problem
-        // surfaces at the subsequent operation (e.g. the ff merge in
-        // land step 3) which inspects the same objects. A source path git
-        // could not name is the same shape of nothing-to-report.
-        let Ok(src_path) = GitArg::from_path(src_repo, "source repo path") else {
-            return;
-        };
-        let _ = git_command()
-            .args(Argv::from(["fetch"]).path(&src_path).text("HEAD"))
-            .current_dir(dst_repo)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
-    }
-
     fn checkout_recorded_elsewhere(&self, checkout: &Path) -> Option<PathBuf> {
         let GitDirLink::Linked(registration) = git_dir_link(checkout)? else {
             return None;

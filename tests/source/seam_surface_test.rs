@@ -78,10 +78,6 @@ const SEAM: &[Trait] = &[
                 Pending("a read of the stores a linked checkout's removal takes, outside its view"),
             ),
             (
-                "fetch_objects_from",
-                Pending("a fetch between two local stores, until it is the store's take_from"),
-            ),
-            (
                 "diff_beyond",
                 Pending("a diff for the operator, until history answers it"),
             ),
@@ -112,6 +108,7 @@ const SEAM: &[Trait] = &[
             ("record", Designed),
             ("release", Designed),
             ("fetch", Designed),
+            ("take_from", Designed),
             ("push", Designed),
             ("add_remote", Designed),
             (
