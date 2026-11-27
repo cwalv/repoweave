@@ -189,9 +189,17 @@ One rule, two cases by key (`Interrupted.key`, `src/vcs/view.rs`).
 
 - **Keyed.** An interrupted write whose key is `RecordKey::Op` belongs to that
   core operation. Only the operation's own `--continue` or `rwv abort` recovers
-  it. `Views::finish_interrupted` (`src/views.rs`) is the finish an operation's
-  next write makes before its own, and it finishes a write under the
-  operation's own key and no other.
+  it. `op_own_writes::finish` (`src/op_own_writes.rs`) is the one finisher: it
+  takes up every cut-short write the operation's steps left, in the checkouts
+  and linked writes its record names (each opened by the backend the record's
+  `backends` names), before anything else the `--continue` or abort does. A
+  `--continue` runs it only once the invoked verb and project match the record,
+  so a wrong verb's `--continue` takes up none of another operation's writes.
+  It goes through `Views::finish_interrupted` (`src/views.rs`), which finishes a
+  write under the operation's own key and no other. A write of the operation's
+  own that `recover` cannot finish (`Moved`, `Busy`) is named: the `--continue`
+  refuses (`interrupted-write-moved`), naming `--abandon-interrupted` and `rwv
+  abort`.
 - **Keyless.** A write no core operation keys is recovered by a verb that makes
   writes of its kind there. `recovers_keyless` (`src/vcs.rs`) names the rows:
   every verb finishes a keyless `BringUp` as housekeeping, and `Advance`,
@@ -220,8 +228,7 @@ seat. `rwv status` and `rwv doctor` without `--fix` report an interruption or a
 busy checkout and name the verb; the doctor finding is
 `CheckoutInterrupted` (`CheckoutInterruptedKind::Keyless` is fixed under
 `--abandon-interrupted`, `InAnOperation` is report-only). `--abandon-interrupted`
-is accepted by `rwv abort`, `rwv doctor --fix` and every verb that calls
-`recover`.
+is accepted by `rwv abort`, every `--continue` and `rwv doctor --fix`.
 
 ## Records
 
@@ -257,12 +264,14 @@ operation that can stop, be cut short, or leave an outcome.
 planning and what it blocks on are in [`op-state.md`](./op-state.md). The rules
 that decide each target's line (`RestoreLine`):
 
-- **The operation's own write is recovered first.** Abort recovers every
-  interrupted target keyed to its own operation before it plans. A target
-  interrupted by anything else, or whose `recover` refuses (`Busy`, `Moved`),
-  gets the line `Interrupted` or `Busy`, which blocks the whole abort
-  (`line_blocks`, `src/sync.rs`): nothing is written, the operation record
-  stays, and the refusal names the choice for that target.
+- **The operation's own write is recovered first.** Abort takes up every
+  cut-short write keyed to its own operation before it plans
+  (`op_own_writes::finish_on_abort`). A target whose write it cannot finish, or
+  that another operation or no operation owns, gets the line
+  `RestoreLine::Interrupted`: abort restores every other target, keeps the
+  operation record, and names the choice for that target, which
+  `--abandon-interrupted` ends. A `Busy` line blocks the whole abort
+  (`line_blocks`, `src/sync.rs`): nothing is written.
 - **A moved branch is put back from the tip the operation wrote.** A target at
   one of `RestoreTarget.wrote` (every tip the operation's journaled intents and
   records name, collected by `op_wrote` in `src/sync.rs` and matched literally) is
