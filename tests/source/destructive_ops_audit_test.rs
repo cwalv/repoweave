@@ -586,17 +586,13 @@ const ALLOWLIST: &[Allowed] = &[
     Allowed {
         file: "git.rs",
         pattern: "\"update-ref\"",
-        count: 2,
+        count: 1,
         callers: &[],
         justification: "(3) create_unpopulated_submodule(): \
             detaches HEAD, with --no-deref, in a submodule repository the \
             same call cloned an instant before and that nothing else has \
             seen; its branches are left as the clone made them; it touches \
-            no user ref. \
-            (7) record_checkout_at_head: a HEAD reflog entry at the HEAD the \
-            refresh read, by a compare-and-swap whose old and new values are \
-            both that commit, so it moves no ref; a branch moved since makes \
-            it fail rather than move back or record the newer tip.",
+            no user ref.",
     },
     Allowed {
         file: "git.rs",
