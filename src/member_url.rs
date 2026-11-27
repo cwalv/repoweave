@@ -382,7 +382,7 @@ impl SetUrl {
             &[],
             opts,
         )?;
-        views.moved_unseen(&dir);
+        views.wrote_files(&dir);
         self.relink.apply(vcs.as_ref(), views, &dir)?;
 
         let authored = crate::manifest_commit::authored_across(

@@ -435,8 +435,9 @@ pub fn run_status(
             }
         };
         if ctx.active_project() == Some(&pname) {
-            unsurfaced |= crate::activate::verify_surfacing(
+            unsurfaced |= crate::activate::verify_surfacing_through(
                 crate::vcs::project_vcs().as_ref(),
+                views,
                 &workspace_dir,
                 &pname,
                 &project.manifest,

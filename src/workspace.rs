@@ -831,7 +831,7 @@ impl ManifestPlacements {
 /// or a `\` inside a Unix name — is left out: no manifest can list it. A
 /// symlink is not descended through at any level: a clone reached only
 /// through a link sits at no path of its own under `root`.
-fn repos_under_segment(root: &Path, segment: &str) -> Vec<RepoPath> {
+fn repos_under_segment(root: &Path, segment: &str, opens: &dyn Fn(&Path) -> bool) -> Vec<RepoPath> {
     let mut repos = Vec::new();
 
     let reg_dir = root.join(segment);
@@ -853,7 +853,7 @@ fn repos_under_segment(root: &Path, segment: &str) -> Vec<RepoPath> {
                 continue;
             }
             let repo_path = repo_entry.path();
-            if !is_checkout(&repo_path) {
+            if !opens(&repo_path) {
                 continue;
             }
             repos.extend(RepoPath::below(root, &repo_path).ok());
@@ -884,16 +884,21 @@ fn is_checkout(dir: &Path) -> bool {
 /// holding a narrower set than the manifests name is the shape that hides
 /// members from every disk-keyed scan at once.
 pub fn scan_repos_on_disk(root: &Path) -> Vec<RepoPath> {
+    scan_repos_opening(root, &is_checkout)
+}
+
+/// [`scan_repos_on_disk`], asking `opens` whether a directory is a checkout.
+fn scan_repos_opening(root: &Path, opens: &dyn Fn(&Path) -> bool) -> Vec<RepoPath> {
     let placements = manifest_placements(root);
     let walked = placements
         .segments
         .iter()
-        .flat_map(|segment| repos_under_segment(root, segment))
+        .flat_map(|segment| repos_under_segment(root, segment, opens))
         .filter(|repo| !placements.inside_a_member(repo));
     let named = placements
         .members
         .iter()
-        .filter(|member| is_checkout(&root.join(member.as_path())))
+        .filter(|member| opens(&root.join(member.as_path())))
         .cloned();
     walked
         .chain(named)
@@ -934,7 +939,7 @@ pub fn scan_unknown_segment_repos(root: &Path) -> Vec<RepoPath> {
     candidate_segments(root)
         .into_iter()
         .filter(|name| !placements.segments.contains(name))
-        .flat_map(|segment| repos_under_segment(root, &segment))
+        .flat_map(|segment| repos_under_segment(root, &segment, &is_checkout))
         .filter(|repo| !placements.inside_a_member(repo))
         .collect()
 }
@@ -946,7 +951,7 @@ pub fn scan_unknown_segment_repos(root: &Path) -> Vec<RepoPath> {
 pub(crate) fn scan_member_depth_repos(root: &Path) -> Vec<RepoPath> {
     candidate_segments(root)
         .into_iter()
-        .flat_map(|segment| repos_under_segment(root, &segment))
+        .flat_map(|segment| repos_under_segment(root, &segment, &is_checkout))
         .collect()
 }
 
@@ -1133,7 +1138,17 @@ impl WorkspaceSession {
     /// Build a `WorkspaceSession` by scanning `root` once for the repos on
     /// disk and once for the projects under `projects/`.
     pub fn new(root: &Path) -> Self {
-        let repos_on_disk = scan_repos_on_disk(root);
+        Self::opening(root, &is_checkout)
+    }
+
+    /// [`WorkspaceSession::new`], asking `views` which directories are
+    /// checkouts: one it already holds is not opened again.
+    pub fn through(root: &Path, views: &crate::views::Views) -> Self {
+        Self::opening(root, &|dir| views.opens(dir))
+    }
+
+    fn opening(root: &Path, opens: &dyn Fn(&Path) -> bool) -> Self {
+        let repos_on_disk = scan_repos_opening(root, opens);
         let project_paths = discover_projects(root);
         let container_kind =
             observe_root(root).map_or(ContainerKind::Primary, |observed| observed.container_kind());

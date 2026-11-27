@@ -59,6 +59,21 @@ impl Views {
         Self::default()
     }
 
+    /// Whether some backend opens `dir`, holding the handle it opened.
+    pub fn opens(&self, dir: &Path) -> bool {
+        if self.lock().checkouts.contains_key(&CanonicalPath::of(dir)) {
+            return true;
+        }
+        let opened: Vec<crate::manifest::VcsType> = crate::manifest::VcsType::ALL
+            .into_iter()
+            .filter(|kind| {
+                self.handle(crate::vcs::vcs_for(*kind).as_ref(), dir)
+                    .is_ok()
+            })
+            .collect();
+        !opened.is_empty()
+    }
+
     /// The checkout at `dir`, opened the first time it is asked for.
     pub fn handle(&self, vcs: &dyn Vcs, dir: &Path) -> Result<Checkout, VcsError> {
         let mut held = self.lock();

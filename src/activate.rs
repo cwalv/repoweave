@@ -304,7 +304,15 @@ fn malformed_settings_at(
     project: &ProjectName,
     manifest: &Manifest,
 ) -> Vec<crate::integration::Issue> {
-    let session = WorkspaceSession::new(root);
+    malformed_settings_at_in(&WorkspaceSession::new(root), root, project, manifest)
+}
+
+fn malformed_settings_at_in(
+    session: &WorkspaceSession,
+    root: &Path,
+    project: &ProjectName,
+    manifest: &Manifest,
+) -> Vec<crate::integration::Issue> {
     let builtin = builtin_integrations();
     let integrations: Vec<&dyn Integration> = builtin.iter().map(|b| b.as_ref()).collect();
     let detection_cache = build_detection_cache(&integrations, root, manifest.iter_entries());
@@ -1844,7 +1852,15 @@ fn compute_owned_set(
     project: &ProjectName,
     manifest: &Manifest,
 ) -> std::collections::BTreeMap<String, SurfacedEntry> {
-    let session = WorkspaceSession::new(root);
+    compute_owned_set_in(&WorkspaceSession::new(root), root, project, manifest)
+}
+
+fn compute_owned_set_in(
+    session: &WorkspaceSession,
+    root: &Path,
+    project: &ProjectName,
+    manifest: &Manifest,
+) -> std::collections::BTreeMap<String, SurfacedEntry> {
     let builtin = builtin_integrations();
     let integrations: Vec<&dyn Integration> = builtin.iter().map(|b| b.as_ref()).collect();
     let detection_cache = build_detection_cache(&integrations, root, manifest.iter_entries());
@@ -2789,14 +2805,32 @@ fn undeclared_project_links(
     manifest: &Manifest,
     declared: &BTreeSet<String>,
 ) -> Vec<UndeclaredLink> {
+    undeclared_project_links_in(
+        &WorkspaceSession::new(root),
+        root,
+        presented,
+        manifest,
+        declared,
+    )
+}
+
+fn undeclared_project_links_in(
+    session: &WorkspaceSession,
+    root: &Path,
+    presented: &ProjectName,
+    manifest: &Manifest,
+    declared: &BTreeSet<String>,
+) -> Vec<UndeclaredLink> {
     // An integration that cannot read its settings declares nothing, so no
     // name is provably undeclared while one cannot; its malformed-settings
     // finding is what gets reported.
-    if !malformed_settings_at(root, presented, manifest).is_empty() {
+    if !malformed_settings_at_in(session, root, presented, manifest).is_empty() {
         return Vec::new();
     }
     let mut exempt = declared.clone();
-    exempt.extend(disabled_integration_declarations(root, presented, manifest));
+    exempt.extend(disabled_integration_declarations_in(
+        session, root, presented, manifest,
+    ));
     let skip = sweep_descent_skip(root);
     let sites = SurfacingSites::of(root);
     let mut found = Vec::new();
@@ -2821,7 +2855,15 @@ fn disabled_integration_declarations(
     project: &ProjectName,
     manifest: &Manifest,
 ) -> BTreeSet<String> {
-    let session = WorkspaceSession::new(root);
+    disabled_integration_declarations_in(&WorkspaceSession::new(root), root, project, manifest)
+}
+
+fn disabled_integration_declarations_in(
+    session: &WorkspaceSession,
+    root: &Path,
+    project: &ProjectName,
+    manifest: &Manifest,
+) -> BTreeSet<String> {
     let builtin = builtin_integrations();
     let integrations: Vec<&dyn Integration> = builtin.iter().map(|b| b.as_ref()).collect();
     let detection_cache = build_detection_cache(&integrations, root, manifest.iter_entries());
@@ -3037,19 +3079,37 @@ pub fn verify_surfacing(
     project: &ProjectName,
     manifest: &Manifest,
 ) -> Vec<crate::integration::Issue> {
+    verify_surfacing_through(
+        project_vcs,
+        &crate::views::Views::new(),
+        root,
+        project,
+        manifest,
+    )
+}
+
+/// [`verify_surfacing`], asking `views` which directories are checkouts.
+pub fn verify_surfacing_through(
+    project_vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    root: &Path,
+    project: &ProjectName,
+    manifest: &Manifest,
+) -> Vec<crate::integration::Issue> {
     use crate::integration::{Issue, IssueKind, IssueSource, Severity};
 
+    let session = WorkspaceSession::through(root, views);
     let sites = SurfacingSites::of(root);
     let presents_project = observe_root(root)
         .as_ref()
         .and_then(RootObservation::presented_project)
         == Some(project);
-    let owned = compute_owned_set(root, project, manifest);
+    let owned = compute_owned_set_in(&session, root, project, manifest);
     let mut issues = Vec::new();
 
     if presents_project {
         let declared: BTreeSet<String> = owned.keys().cloned().collect();
-        for link in undeclared_project_links(root, project, manifest, &declared) {
+        for link in undeclared_project_links_in(&session, root, project, manifest, &declared) {
             issues.push(Issue {
                 source: IssueSource::Core,
                 severity: Severity::Warning,

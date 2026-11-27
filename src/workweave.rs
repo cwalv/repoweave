@@ -792,12 +792,17 @@ impl<'v> CreateRollbackGuard<'v> {
         //     entries prunable (they point to the now-gone directory).
         if self.workweave_dir.exists() {
             let removed = std::fs::remove_dir_all(&self.workweave_dir);
-            for (repo_abs, _) in &self.registered_worktrees {
-                self.views.moved_unseen(repo_abs);
+            let stores = self
+                .registered_worktrees
+                .iter()
+                .map(|(repo_abs, _)| repo_abs)
+                .chain(&self.prune_on_rollback);
+            for repo_abs in stores {
+                let _ =
+                    self.views
+                        .removed_directory(self.vcs.as_ref(), repo_abs, &self.workweave_dir);
             }
-            for repo_abs in &self.prune_on_rollback {
-                self.views.moved_unseen(repo_abs);
-            }
+            self.views.deleted(&self.workweave_dir);
             if let Err(e) = removed {
                 eprintln!(
                     "rwv workweave rollback: warning: could not remove partial workweave dir {}: {e:#}",
@@ -961,12 +966,17 @@ impl Drop for CreateRollbackGuard<'_> {
         //    Must also happen BEFORE prune: removal makes stale entries prunable.
         if self.workweave_dir.exists() {
             let removed = std::fs::remove_dir_all(&self.workweave_dir);
-            for (repo_abs, _) in &self.registered_worktrees {
-                self.views.moved_unseen(repo_abs);
+            let stores = self
+                .registered_worktrees
+                .iter()
+                .map(|(repo_abs, _)| repo_abs)
+                .chain(&self.prune_on_rollback);
+            for repo_abs in stores {
+                let _ =
+                    self.views
+                        .removed_directory(self.vcs.as_ref(), repo_abs, &self.workweave_dir);
             }
-            for repo_abs in &self.prune_on_rollback {
-                self.views.moved_unseen(repo_abs);
-            }
+            self.views.deleted(&self.workweave_dir);
             if let Err(e) = removed {
                 eprintln!(
                     "rwv workweave rollback: warning: could not remove partial workweave dir {}: {e:#}",
