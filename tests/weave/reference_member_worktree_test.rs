@@ -287,6 +287,33 @@ fn deleting_a_workweave_leaves_a_dirty_canonical_clone_untouched() {
     );
 }
 
+/// Creating a workweave again with the spelling that made it returns it: its
+/// reference member stays the linked worktree at its pin and the run changes
+/// nothing, where the retired symlink form was re-pinned on every reuse.
+#[test]
+fn creating_a_workweave_again_leaves_its_reference_worktree_as_it_was() {
+    let tmp = common::tempdir().unwrap();
+    let primary = make_primary(tmp.path());
+    let ww = create_workweave(&primary, "feat");
+    let pin = common::git_in(&ww.ref_checkout, &["rev-parse", "HEAD"]);
+
+    rwv()
+        .args(["workweave", "create", "--project", PROJECT, "feat"])
+        .current_dir(&primary.root)
+        .assert()
+        .success();
+
+    assert_member_worktree(&ww.ref_checkout, &primary.ref_canonical, None);
+    assert_eq!(
+        common::git_in(&ww.ref_checkout, &["rev-parse", "HEAD"]),
+        pin
+    );
+    assert_eq!(
+        common::git_in(&ww.ref_checkout, &["status", "--porcelain"]),
+        ""
+    );
+}
+
 #[test]
 fn two_workweaves_hold_separate_reference_worktrees() {
     let tmp = common::tempdir().unwrap();
