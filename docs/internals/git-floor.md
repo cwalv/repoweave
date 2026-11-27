@@ -19,14 +19,14 @@ raises the floor. A fallback is right only when an older form does the same
 job; one under which promised behavior silently stops is not a fallback.
 
 The floor is one constant, `MINIMUM_RELEASE` in `src/git.rs`. The refusal
-names it through `Vcs::minimum_release`; `scripts/git-floor.sh` reads it from
+names it through the backend's `Identity` (`Vcs::identity`, `minimum_release`); `scripts/git-floor.sh` reads it from
 that line to build the release it names; `git::floor_tests` holds the README,
 the install page and the CLI reference to it.
 
 ## The check
 
 `git version` runs once per process (`git_reading` in `src/git.rs`). The
-dispatcher asks `Vcs::tool_readiness` before any verb that touches a
+dispatcher asks the backend's `Identity` (`readiness`) before any verb that touches a
 repository does anything (`drives_repositories` in `src/cli/dispatch.rs`) and
 refuses with `unsupported-vcs-tool` for a release below the floor or an answer
 naming no release, and with `missing-vcs-tool` where no `git` can be started.

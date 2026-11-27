@@ -37,7 +37,7 @@ lock, land or publish refuse it before they reach the engine
 
 `WorkspaceState` is the one file a workspace keeps for itself
 (`rwv-workspace-state`, `StateFile::WorkspaceState`, in the project checkout's
-private dir by `Vcs::private_dir`): the `aligned` branch (`Aligned::Branch` or
+private dir by `CheckoutOps::private_dir`): the `aligned` branch (`Aligned::Branch` or
 `Aligned::Detached`), the `stored` member entries and mode per branch it
 aligned (`Stored`), the `records` it last saw each branch hold (`SeenRecord`),
 and a `renaming` marker a `branch rename` sets until it finishes. It is written

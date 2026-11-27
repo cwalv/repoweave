@@ -17,7 +17,8 @@ and its callers.
 
 ## What the judgment asks
 
-The one question is `Vcs::held_by_no_remote`: what a store holds whose commits
+The one question is `vcs::reach::held_by_no_remote` (asked through
+`Views::held_by_no_remote`): what a store holds whose commits
 no remote-tracking branch of a remote it has reaches, as a list of
 `HeldAlone` (`HeldKind`: a branch, a tag, a backup, edits set aside, a
 savepoint, a commit a checkout stands on with no branch, or other). Empty means
@@ -42,7 +43,7 @@ index to read: a workweave whose directory is gone is judged by the stores its
 store keeps for its record (`Vcs::stores_kept_for`, git: every repository under
 the `modules` directory of the worktree registration), which go with the
 record. `judge_stores_kept_for_gone` runs that judgment, and the retire reads
-the branch the record has checked out through `Vcs::registered_branch` in place
+the branch the record has checked out through `Vcs::registration` in place
 of the workspace state that went with the directory.
 
 A workweave checkout that is itself a standalone store, with no primary-side
@@ -74,7 +75,7 @@ nothing has established that its objects exist anywhere else.
    `remotes-unconfirmed` (`RefusalKind::RemotesUnconfirmed`), because what it
    holds that no remote has cannot be told. What a remote has is judged against
    the remotes as they answer now, never against a stale fetch.
-3. **Read what is held.** `Vcs::held_by_no_remote` is read for each store; a
+3. **Read what is held.** `vcs::reach::held_by_no_remote` is read for each store; a
    store that cannot be listed or read refuses as
    `dropped-repo-has-unique-commits` (`RefusalKind::DroppedRepoHasUniqueCommits`)
    rather than being assumed empty.

@@ -300,12 +300,13 @@ that decide each target's line (`RestoreLine`):
 
 ## Attachment
 
-A move that rests on what a checkout is attached to takes an observation witness
-(`AttachedRef`, `UnbornRef`, `DetachedHead`) that only `vcs::head_attachment`
-constructs, from a view it reads. `verify_attachment` fails with
-`VcsError::StaleRefWitness` when the world moved. A witness is the proof of an
-observation and never survives as a fact about later state: every consumer
-re-observes before acting. The kinds of move and the proof each takes are in
+What a checkout stands on is the `On` of the view held of it (`Views::on`):
+a branch with its tip, a branch with no commit yet, or a commit with no branch.
+A move that rests on it is a bring (`BringTo::Advance`, `Switch`, `Detach`),
+planned from that view and refused under the checkout's hold, nothing written,
+where the checkout no longer stands where the view read it. An advance takes a
+`MoveWarrant`: a fast-forward, or a move off a tip a `BackupWitness` holds. The
+kinds of move and the proof each takes are in
 [`branch-model.md`](./branch-model.md).
 
 ## The record's schema

@@ -232,7 +232,7 @@ Runs **Phase 1'** (project repo) followed by **Phase 2** (member repos) — the 
 - **Pin re-map**, once Phase 2 is done: each project commit Phase 1'
   replayed is rewritten so its lock pins what the journaled member rebases
   made of the commits it pinned (`remap::remap_rebased_project`, reading
-  each rebase back through `Vcs::replayed`, so a rebase finished by the
+  each rebase back from its integration's record (`remap::recorded`), so a rebase finished by the
   VCS's own continue reads the same); a commit left changing nothing is
   dropped. Where the replayed tip's `rwv.toml` does not parse and the
   operator staged one that does, `project_merge::settle_replayed_manifest`
@@ -432,9 +432,9 @@ the idempotent re-entry rule a `--continue` depends on.
 
 ## retire (--retire only)
 
-Refuse first while replay left a checkout it could not prune
-(`refuse_retiring_unpruned_checkouts`, `RefusalKind::RetireUnprunedCheckout`):
-deleting the workweave would destroy what the prune refused to. Then run the
+A checkout the replay could not prune is not removed by the retire: the
+deletion leaves what it may not remove and lists it, and the op's end names
+every checkout pruning refused (`fail_on_stranded_checkouts`). The retire runs the
 merged-check (member repo tips equal in CWD and target after the preceding
 advance-target) and the dirty-check (no checkout under the workweave has
 uncommitted changes, a manifest member or not), then delete the workweave.
@@ -508,7 +508,7 @@ written by `update-ref` over whatever it held, so the next abort overwrites
 it; both are judged and written at execute time, just before the move, so a
 kill between keep and move leaves the slot holding what the rerun keeps
 again. A repo with no savepoint for the op is `NoSavepoint` and skipped. The
-plan (`Vcs::plan_checkout_restore`) is made for every checkout of both
+plan (`StoreOps::plan_restore`) is made for every checkout of both
 workspaces before anything moves, and the executor re-reads each checkout
 before its write:
 
@@ -663,8 +663,9 @@ contains no VCS-specific spellings.
 
 ### What a rebase records, and the config it holds
 
-`Vcs::rebase` is the one way rwv starts a replay, and `Vcs::rebase_continue`
-the one way it drives one on; both build their argv in `rebase_config_args`
+`CheckoutOps::integrate` (`Integration::Replay`) is the one way rwv starts a
+replay, and `CheckoutOps::resume` the one way it drives one on; both build
+their argv in `rebase_config_args`
 (`src/git.rs`), so a new call cannot leave a setting out.
 
 **Which commit became which** is what the rebase recorded, never a match on
@@ -704,18 +705,19 @@ last, are not documented. The seam tests in
 `tests/vcs/vcs_test.rs` (a dropped commit, a commit left out as already
 upstream, a hand continue, an aborted and redone replay) pin both formats at
 the gate's git; a git upgrade that changes either turns them red.
-`Vcs::replayed` answers `None` where the record
-of a replay of any commit is missing or incomplete, or names a commit the branch from
+The integration's record (`Rewrites` under its `RecordKey`, read back by
+`remap::recorded`) does not describe the replay where the record of a replay
+of any commit is missing or incomplete, or names a commit the branch from
 `onto` no longer holds (a replay of no commit needs no record), and the
 callers that move pins on it refuse `replay-unrecorded`; abort reads `None`
 as "not this op's tip". When the re-map rewrites the replayed project
-commits, `Vcs::record_replayed` keeps a second record naming the copies beside
-the replay's own, written before the branch moves to them, so `Vcs::replayed`
-describes either tip and a kill between the two writes resumes. The refusal
+commits, `StoreOps::compose_rewrites` folds the copies into the replay's
+record, written before the branch moves to them, so the record describes
+either tip and a kill between the two writes resumes. The refusal
 prints `rwv abort`.
 The records live as long as the op record does: the op's end and a clean
-`rwv abort` drop every one in the checkouts of the workspaces it ran in
-(`Vcs::forget_replays`), and the scenario harness reports one left in a
+`rwv abort` release every one in the stores of the workspaces it ran in
+(`StoreOps::release`, through `sync::release_records_in`), and the scenario harness reports one left in a
 place no op holds.
 
 **Config held on every rebase**, start and continue, whatever the operator's
@@ -768,11 +770,10 @@ than a quiet resurrection.
 `pull --merge-upstream` does not run this machine; it runs `src/project_merge.rs`
 under the same op record. Its order is fixed:
 
-1. The merge is computed as a tree where the backend can (`Vcs::tree_merges`,
-   every git rwv runs on), and in the project checkout, stopped before its commit,
-   where it cannot. A conflict outside `rwv.lock` stops here, leaving the
-   conflict staged in the checkout, and prints the conflict stop.
-2. The merged `rwv.toml` is read from the tree (or the index) and its entries
+1. The merge is computed as a tree (`History::merge`). A conflict outside
+   `rwv.lock` stops here, leaving the conflict staged in the checkout, and
+   prints the conflict stop.
+2. The merged `rwv.toml` is read from the tree and its entries
    are the member set.
 3. Each member whose pin both sides changed under one declared branch merges
    the upstream's pin into its branch, in its checkout or, with nothing having

@@ -95,7 +95,7 @@ is what lets the consent tokens in `src/cli/consent.rs` stay
 | `naming` (`src/naming.rs`) | The flat-address grammar — the `--` weave separator and the `+` segment escape — and the name types it constrains: `ProjectName`, `WorkweaveName`, `RefNameError`, `validate_ref_name`, the one-segment renderings `ProjectName::flat` and `WorkweaveId::flat` (typed `FlatProjectName` and `FlatAddress`, which nothing else can construct), and the two seams that recover an identity from what it renders — `workweave_name_in` for a caller holding the project, `resolve_flat_address` for one holding only what an operator typed. **No `use crate::` anywhere in the file**; every consumer reaches down to it. `manifest`, `vcs` and `workspace` re-export the names they used to own, so their public paths are unchanged. |
 | `manifest` (`src/manifest.rs`) | `Manifest`, `LockFile`, `Project`, and the newtypes `RepoPath`, `RepoEntry`, `Role`, `RepoUrl`. `ProjectName` and `WorkweaveName` are re-exports from `naming`. |
 | `lock` (`src/lock.rs`) | Snapshotting member HEADs into `rwv.lock`. |
-| `repin` (`src/repin.rs`) | The `Rwv-Repin` record of a re-pin by name: `Naming`, `Repin`'s one-line format, and `commit` / `commit_merge`, the only callers of the seam's commit operations, which derive each record from the lock change itself. `unmerged` reads it back with `recorded`. [`docs/internals/repin-record.md`](docs/internals/repin-record.md). |
+| `repin` (`src/repin.rs`) | The `Rwv-Repin` record of a re-pin by name: `Naming`, `Repin`'s one-line format, and `commit`, `commit_annotated`, `lock_notes` and `merge_notes`, every route by which the seam commits a lock change, which derive each record from the lock change itself. `unmerged` reads it back with `recorded`. [`docs/internals/repin-record.md`](docs/internals/repin-record.md). |
 | `workweave` (`src/workweave.rs`) | Workweave create / delete / list / log, and member birth (`birth_ephemeral_worktree`, `materialize_member`). |
 | `workweave_index` (`src/workweave_index.rs`) | The workweave index a project clone keeps in the directory its worktrees share: the basedir setting and, per workweave, its path and the workspace it was forked from. Converts an index an earlier release kept at the old path. |
 | `op_state` (`src/op_state.rs`) | The in-flight-operation record: `OpVerb`, `OpPhase`, `OwnerRecord`, `TouchedWorkspaces`, `acquire_op`; and `OpId` and `SavepointKey`, the key a savepoint is filed under (`Op`, `LandTarget`, `LandInPlace`). The record carries a schema number, `OP_RECORD_SCHEMA`, whose wire shape a test pins by digest. [`docs/internals/op-state.md`](docs/internals/op-state.md). |
@@ -142,7 +142,7 @@ machinery with the others through the modules below.
 | `lineage` (`src/lineage.rs`) | The lineage rule: `judge_by_history` returns a `Verdict`, passing when the receiving branch contains the work's base, the newest commit of its first-parent chain a lock in the target's history pinned. `PinHistory` is every pin each member had through every parent. |
 | `lock_merge` (`src/lock_merge.rs`) | `merge_pins`, the pure three-way merge of a project's pins over the base's lock, each parent's lock and the merged `rwv.toml`, which every caller that joins two project histories reads. |
 | `lock_driver` (`src/lock_driver.rs`) | The lock merge driver the VCS runs for `rwv.lock` in a merge rwv does not make, its setup, and the refusals that hold every verb off a project whose setup or lock it leaves unsettled. |
-| `project_merge` (`src/project_merge.rs`) | The project merge: computed as a tree first (`Vcs::tree_merges`), the member set read from it, members merged, dropped checkouts pruned after every member merged, the project commit written last with the relock. |
+| `project_merge` (`src/project_merge.rs`) | The project merge: computed as a tree first (`History::merge`), the member set read from it, members merged, dropped checkouts pruned after every member merged, the project commit written last with the relock. |
 | `stack`, `remap` (`src/stack.rs`, `src/remap.rs`) | Dependents carried along a rewrite of their target's branches, parents first and all composed before any branch moves; and the pins of a rebased project branch mapped through the member rebases. |
 | `landing_claim` (`src/landing_claim.rs`) | The claim a landing holds on its target for the life of its operation, in the project clone's store. |
 | `merge_upstream` (`src/merge_upstream.rs`) | `--merge-upstream` and `--reset-to-upstream` for `pull` and `update --remote`, run under the op record. |
@@ -237,15 +237,15 @@ All durable rwv state is files. There is no database and no cache directory.
 | `rwv.lock` | — | `projects/<name>/` | Committed intent: the revision each member is pinned to. |
 | `.rwv-active` | `ACTIVE_PROJECT_FILE`, `src/workspace.rs` | weave root | Which project the primary root currently presents. Ambient default. Read only by `observe_root`, through the private `read_active_pointer`; a file naming no project refuses where a verb would select by it (`unreadable-active-project`). |
 | `.rwv-workweave` | `WORKWEAVE_MARKER_FILE`, `src/workspace.rs` | each workweave root | A workweave's only identity file: `{primary, project, name, parent}`; the name is the marker's own, so an index rebuild finds every workweave a linked checkout of the project clone sits in. Restored from the index and the worktree relation when missing or disagreeing (`src/workspace/reconcile.rs`). |
-| `rwv-workweave-index` | `StateFile::WorkweaveIndex`, `src/state_file.rs` | the project clone's common dir (`Vcs::store_of`) | The primary's inverse view: the basedir setting and, per workweave, `{path, parent}`, the record of `parent` a marker is restored from. A file of the old name at `projects/<project>/` (`StateFile::OldPathWorkweaveIndex`) is read by nothing as the index: verbs refuse it as `unreadable-workweave-index` and `rwv doctor --fix` rebuilds the index from the markers and removes it. |
+| `rwv-workweave-index` | `StateFile::WorkweaveIndex`, `src/state_file.rs` | the project clone's common dir (`StoreOps::shared_dir`) | The primary's inverse view: the basedir setting and, per workweave, `{path, parent}`, the record of `parent` a marker is restored from. A file of the old name at `projects/<project>/` (`StateFile::OldPathWorkweaveIndex`) is read by nothing as the index: verbs refuse it as `unreadable-workweave-index` and `rwv doctor --fix` rebuilds the index from the markers and removes it. |
 | `rwv-workweave-index.lock` | `StateFile::IndexClaim`, `src/workweave_index.rs` | beside the index | The claim every edit of the index holds (`IndexClaim::hold`). |
-| `.rwv-landing.lock` | `StateFile::LandingClaim`, `src/landing_claim.rs` | `rwv-landings/` in the project clone's store (`Vcs::store_of`) | The claim a landing holds on its target branch from before it reads the target's tips until it releases it; it names the op and the workspace holding the op's record. [`docs/internals/landing.md`](docs/internals/landing.md). |
-| `.rwv-fetch.lock` | `StateFile::FetchClaim`, `src/fetch_claim.rs` | a member's or the project clone's store (`Vcs::store_of`) | The claim every pruning fetch into that store holds (`FetchClaim::hold`). |
+| `.rwv-landing.lock` | `StateFile::LandingClaim`, `src/landing_claim.rs` | `rwv-landings/` in the project clone's store (`StoreOps::shared_dir`) | The claim a landing holds on its target branch from before it reads the target's tips until it releases it; it names the op and the workspace holding the op's record. [`docs/internals/landing.md`](docs/internals/landing.md). |
+| `.rwv-fetch.lock` | `StateFile::FetchClaim`, `src/fetch_claim.rs` | a member's or the project clone's store (`StoreOps::shared_dir`) | The claim every pruning fetch into that store holds (`FetchClaim::hold`). |
 | `.rwv-op` | `OP_STATE_FILE`, `src/op_state.rs` | a weave root | The owner record of an in-flight multi-repo operation. §5. |
 | `.rwv-op-lease` | `OP_LEASE_FILE`, `src/op_state.rs` | every other workspace the operation mutates | A mutex plus a redirect to the owner. Immutable once written. |
 | `.rwv-owned-digests` | `OWNED_DIGESTS_FILE`, `src/owned_state.rs` | beside a generated file | SHA-256 of fully-owned generated content, so drift is detectable. |
 | `.rwv-owned-digests.lock` | `StateFile::OwnedDigestsClaim`, `src/owned_state.rs` | beside the ledger | The claim every edit of the ledger holds. |
-| `rwv-workspace-state` | `StateFile::WorkspaceState`, `src/state_file.rs` | the project checkout's private dir (`Vcs::private_dir`) | `WorkspaceState` (`src/alignment.rs`): the aligned branch, and per branch the member entries and the record (`SeenRecord`) the workspace last aligned by. A change to the checked-out branch's record that this workspace did not write is `target` `record changed` (`record_change_line`); `unseen_record_change` is the refusing gate. Written only when it changes; unparseable reads as absent. |
+| `rwv-workspace-state` | `StateFile::WorkspaceState`, `src/state_file.rs` | the project checkout's private dir (`CheckoutOps::private_dir`) | `WorkspaceState` (`src/alignment.rs`): the aligned branch, and per branch the member entries and the record (`SeenRecord`) the workspace last aligned by. A change to the checked-out branch's record that this workspace did not write is `target` `record changed` (`record_change_line`); `unseen_record_change` is the refusing gate. Written only when it changes; unparseable reads as absent. |
 
 Two ownership rules are structural rather than conventional:
 
@@ -575,35 +575,31 @@ Several witness types deliberately have **no `as_str()`** — `TrackingRef`,
 bare string. `compile_fail` doctests pin this.
 
 A commit carries key/value **annotations** beside its message:
-`commit_only` and `commit_merge` take `&[Annotation]`, and a commit's
+`CheckoutOps::commit` and `StoreOps::write_commit` take `&[Annotation]`, and a commit's
 `CommitInfo` (from `History::commits`) carries them back, read by key
 (git: trailers).
 
-**The capabilities the branching work added to the seam** (relative to
-`477979a2`, as of `8e727620`; the full list is the trait, and
+**The seam's traits** (as of `bc33c6486`; the traits in `src/vcs.rs` and
+`src/vcs/` are the list, and
 [`docs/internals/vcs-backend-contract.md`](docs/internals/vcs-backend-contract.md)
-states what each capability requires of a second backend):
+states what each requires of a second backend):
 
-| Capability | Methods |
+| Trait | What it answers or writes |
 |---|---|
-| Roles of remotes, as opaque handles | `url_remote`, `StoreOps::add_remote`, `ProjectStore::record_url_remote`, `push_branch`, `upstream`, `push_target`; read from the `StoreView`: `project_url_remote`, `home_remote`, `branch_push_targets`, `push_target`, `takes_in_from`, `copies_of`, `recorded_urls` |
-| Facts computed from ancestry | `relation`, `reached_by_remote`, `reached_by_no_branch`, `unpushed_commits`, `unpushed_beyond`, `pushed_range`, `held_by_no_remote`, `History::patch_equivalents`, `History::merge_bases`, `History::relation`, `History::commits` over a `Range`, `stray_commits` |
-| Commits and refs with no working tree | `History::files`, `History::file`, `StoreOps::move_branch`, `ProjectStore::write_records`, `advance_records`, `records_branch`, `records_tip`, `publish_records` |
-| History-changing operations | `rebase`, `replayed`, `record_replayed`, `copy_replayed`, `take_rewritten`, `forget_replays`, `merge_as_refs`, `commit_merge`, `start_merge`, `end_merge`, `copy_commit`, `continue_copy`, `conflict_picks`, `conflict_sides`, `tree_merges` |
-| Operations in progress | `branch_under_rebase`, `rebase_in_flight`, `merge_in_flight`, `copy_in_flight`, `MergeDriver::merging_commits`, `cancel_in_flight_op`, `ending_stopped` |
-| Savepoints and backups per ref | `StoreOps::file_savepoints`, `StoreOps::drop_savepoints`, `plan_ref_restore`, `execute_ref_restore`, `plan_checkout_restore`, `execute_checkout_restore`, `StoreOps::keep`, `StoreOps::drop_backup`, `keep_in_slot`, `backup_edits`, `backup_unpreserved_head`, `show_kept` |
-| Checkouts and stores | `Vcs::open`, `Vcs::open_store`, `CheckoutOps::private_dir`, the `StoreView`'s `checkouts` (`holders`, `home`), `checkout_recorded_elsewhere`, `nested_stores`, `stores_kept_for`, `holds_only_what_it_fetched`; `StoreOps::linked` (`LinkedCheckouts::create_checkout`, `remove_checkout`, `repair_registrations`, `recover`) |
-| Working copy | `carry_edits_onto`, `check_out_branch`, `set_edits_aside`, `set_back`, `snapshot_edits`, `copy_uncommitted`, `uncompared_paths` |
-| Lock driver | `MergeDriver::state`, `install`, `declare`, `merging_commits` |
-| Operator text | `hint`, printed as "VCS action (git: ...)" |
-| Tool readiness | `minimum_release`, `tool_readiness` |
+| `Vcs` | The backend's identity and its tool's readiness (`identity`); opening a checkout or a store (`open`, `open_store`); births of repositories (`init_repo`, `init_bare_repo`, `clone_repo`, `clone_attached_at`); the project store capability (`project_store`) and the population of nested repositories (`population`); and reads core has not yet moved onto a view: `url_remote`, `registration`, `checkout_recorded_elsewhere`, `branch_left`, `nested_stores`, `stores_kept_for`, `holds_only_what_it_fetched`, `conflict_sides`, `conflict_picks`, `staged_file`, `message_without`, `show_kept`, `advice` |
+| `StoreOps` | What a store holds, as a `StoreView` (`view`), its `History`, and every ref write, each returning the `Effect` it made true: `move_branch` (a `BranchMove`: `Tip` with a `MoveWarrant`, or `Gone` with a `DestroyProof`), `set_takes_in_from`, `rename_branch`, `push`, `fetch` (with a `FetchClaim`), `keep` and `drop_backup`, `file_savepoints` and `drop_savepoints`, `plan_restore` and `restore`, the operation records (`record`, `release`, `compose_rewrites`, `write_commit`), and `linked` |
+| `CheckoutOps` | What a checkout holds, as a `CheckoutView` (`view`), and every write to its files, each bracketed by the checkout's hold and marker: `plan_bring` and `bring` (`BringTo`), `commit` (`CommitWhat`), `integrate` and `resume`, `recover`, `keep_edits`, `restore_backup`, `stage`, `place` |
+| `History` | Facts about commit ids, memoised: `relation`, `merge_bases`, `commits` over a `Range`, `file`, `files`, `changed_paths`, `merge` (a tree merge written into no checkout), `patch_equivalents` |
+| `LinkedCheckouts` | Checkouts sharing one store: `create_checkout`, `remove_checkout`, `repair_registrations`, `recover` |
+| `ProjectStore` | The records branch and the project's url remote: `records_branch`, `records_tip`, `write_records`, `advance_records`, `publish_records`, `record_url_remote`, `merge_driver` |
+| `MergeDriver` | The lock merge driver: `state`, `install`, `declare`, `merging_commits` |
 
 `VcsError` carries a `kind()` of stable kebab-case tags and a
 serializable mirror, `VcsErrorOutput`, for `--json`.
 
 **The tool a backend drives, and what it can do.** A backend states the
-oldest release of its tool it runs on (`Vcs::minimum_release`) and whether the
-installed one meets it (`Vcs::tool_readiness`). `cli::dispatch::run` asks
+oldest release of its tool it runs on and whether the installed one meets it,
+in its `Identity` (`Vcs::identity`: `minimum_release`, `readiness`). `cli::dispatch::run` asks
 every backend `vcs_for` can resolve, through `vcs::refuse_unready_tools`, once
 per invocation and before any verb that touches a repository reads anything,
 and refuses with `unsupported-vcs-tool` or `missing-vcs-tool`; `explain`,
@@ -612,8 +608,8 @@ classified when it is added. For git the floor is `MINIMUM_RELEASE`
 (`src/git.rs`), the oldest release every command it runs outside a detected
 capability exists in, and it is read from one `git version` that every
 capability also answers from. A command newer than the floor is a capability
-the trait exposes as an `Option` (`Vcs::tree_merges`), which a caller takes
-its fallback on when it is `None`; the list is in
+the trait exposes as an `Option`, which a caller takes its fallback on when it
+is `None`, or it raises the floor; the list, empty at 2.43, is in
 [`docs/internals/git-floor.md`](docs/internals/git-floor.md).
 
 **What the seam holds by compiler, and what it does not.** No production frame

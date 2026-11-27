@@ -82,6 +82,7 @@ mod surfaced_file_compile_fail_test;
 mod symlink_strategy_test;
 mod sync_request_compile_fail_test;
 mod test_binary_layout_test;
+mod tier_two_names_resolve_test;
 mod token_register_agreement_test;
 mod tool_declaration_compile_fail_test;
 mod tool_spelling_scan_test;

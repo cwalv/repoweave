@@ -126,8 +126,8 @@ consent prints the landing as typed (`landing_as_started`) with each change's
 
 ## Composed before anything moves
 
-The project merge is computed as a tree first (`Vcs::tree_merges`, with the
-checkout fallback where the backend has no tree merge), and the member set is
+The project merge is computed as a tree first (`History::merge`), and the
+member set is
 read from that result: members merge, checkouts the merged `rwv.toml` drops are
 pruned after every member has merged, and the project commit with the relock is
 written last (`src/project_merge.rs`). A landing composes in the source

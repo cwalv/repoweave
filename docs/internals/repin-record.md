@@ -43,8 +43,9 @@ not change gets none.
 
 ## The seam
 
-`Vcs::commit_only` and `Vcs::commit_merge` take `&[Annotation]`, key/value
-pairs the commit records beside its message, and a commit's `CommitInfo`
+`CheckoutOps::commit` (a `CommitWhat`) and `StoreOps::write_commit` (a
+`NewCommit`) take `&[Annotation]`, key/value pairs the commit records beside
+its message, and a commit's `CommitInfo`
 from `History::commits` carries the annotations it records, read by key with
 `CommitInfo::annotation_values`. Git spells an annotation as a trailer
 appended in a paragraph of its own, and reads them back with
@@ -52,9 +53,13 @@ appended in a paragraph of its own, and reads them back with
 
 ## One writer
 
-`src/repin.rs` is the only caller of either commit operation outside the seam
-(`tests/source/repin_writers_test.rs` pins it). `repin::commit` and
-`repin::commit_merge` take the lock being committed and a `Naming`:
+Every commit of a lock change goes through `src/repin.rs`: `repin::commit`
+and `repin::commit_annotated` commit named paths; `src/views.rs`'s commit of a
+file core wrote takes its notes from `repin::lock_notes`; and the conclusion
+of a merge or copy core composed (`CommitWhat::Composed`, through
+`src/take_in.rs`) takes them from `repin::merge_notes`
+(`tests/source/repin_writers_test.rs` pins each route). Each takes the lock
+being committed and a `Naming`:
 
 - `Naming::Unnamed` for every relock, rwv's own merges, first pins, and the
   setters that move no pin;
@@ -68,7 +73,7 @@ Callers reach it through `lock::commit_lock_file_annotated`,
 `lock::commit_project_lock` (a `PendingLockCommit` takes its naming with
 `by_name`), and `manifest_commit::commit` (`MemberCommit.naming`). A verb
 whose by-name re-pin is a step inside its own merge passes its naming to
-`repin::commit_merge`.
+`repin::merge_notes`.
 
 A member that `rwv land` or `rwv sync` rebased is the one record not derived
 from a `Naming`: `remap::rebase_jumps` reads the op's journaled rebases, and
@@ -82,8 +87,8 @@ written: `remap::member_replays` refuses before the commit.
 A project commit a replay copies (`remap::remap_project`, behind a linear
 landing, `rwv sync` under a linear setting and a stack carry) keeps its
 message, and its records are rewritten through the same member images its
-lock's pins go through (`repin::copy_with_lock`, `Vcs::copy_replayed` with
-replacement annotations), so a copied record still names the pins its copy and
+lock's pins go through (`repin::copy_with_lock`, which writes the copy with `StoreOps::write_commit`
+and replacement annotations), so a copied record still names the pins its copy and
 the copy's parent hold. A record the images leave moving nothing is dropped,
 and so is one whose old pin the copy's parent does not hold: where the target
 moved the member under the first replayed commit, the copy's parent pins the

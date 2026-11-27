@@ -376,10 +376,10 @@ consuming them.
 #### Abort is planned whole, then executed
 
 `rwv abort` plans every write it would make, on both sides, before it makes
-any: each checkout's restore (`Vcs::plan_checkout_restore`: a stopped
+any: each checkout's restore (`StoreOps::plan_restore`: a stopped
 operation, the checkout's branch and HEAD against its savepoint, the
 uncommitted edits a move would discard, who holds the branch it switches
-back to), each branch moved as a ref (`Vcs::plan_ref_restore`, held as the
+back to), each branch moved as a ref (the same plan, held as the
 plan leaves the checkouts), each branch moved in place in a workspace since
 gone or in a checkout its operator since moved off it
 (`left_off_its_branch`; the branch goes back as a ref and the checkout
