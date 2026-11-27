@@ -297,6 +297,42 @@ impl Views {
         Ok(out)
     }
 
+    /// Run `write` on the linked checkouts of the store `store` belongs to
+    /// and apply its effect; a failed write leaves nothing held of the store.
+    pub fn linked<T>(
+        &self,
+        vcs: &dyn Vcs,
+        store: &Path,
+        write: impl FnOnce(&dyn crate::vcs::LinkedCheckouts) -> Result<(T, Effect), VcsError>,
+    ) -> Result<T, VcsError> {
+        match vcs.linked_in(store, write) {
+            Ok((out, effect)) => {
+                self.applied(vcs, store, &effect)?;
+                Ok(out)
+            }
+            Err(e) => {
+                self.moved_unseen(store);
+                Err(e)
+            }
+        }
+    }
+
+    /// [`Views::linked`] for a write that makes the checkout at `dest`: a
+    /// failed one leaves nothing held of `dest` either.
+    pub fn linked_creating<T>(
+        &self,
+        vcs: &dyn Vcs,
+        store: &Path,
+        dest: &Path,
+        write: impl FnOnce(&dyn crate::vcs::LinkedCheckouts) -> Result<(T, Effect), VcsError>,
+    ) -> Result<T, VcsError> {
+        let made = self.linked(vcs, store, write);
+        if made.is_err() {
+            self.forget_checkout(dest);
+        }
+        made
+    }
+
     /// Repair the record of one checkout in the store `store` belongs to,
     /// taking the store's checkouts after; a checkout the repair relinked is
     /// opened again when next asked.
@@ -306,15 +342,7 @@ impl Views {
         store: &Path,
         repair: crate::vcs::RegistrationRepair<'_>,
     ) -> Result<crate::vcs::Repaired, VcsError> {
-        let (repaired, effect) =
-            match vcs.linked_in(store, |linked| linked.repair_registrations(repair)) {
-                Ok(done) => done,
-                Err(e) => {
-                    self.moved_unseen(store);
-                    return Err(e);
-                }
-            };
-        self.applied(vcs, store, &effect)?;
+        let repaired = self.linked(vcs, store, |linked| linked.repair_registrations(repair))?;
         if let crate::vcs::RegistrationRepair::Reattach { checkout }
         | crate::vcs::RegistrationRepair::RegisterInPlace { checkout, .. }
         | crate::vcs::RegistrationRepair::RecordMoved { checkout } = repair
@@ -334,17 +362,32 @@ impl Views {
         dir: &Path,
         how: crate::vcs::RecoverHow,
     ) -> Result<crate::vcs::LinkedRecovered, VcsError> {
-        let recovered = vcs.linked_in(store, |linked| linked.recover(dir, how));
+        let recovered = self.linked(vcs, store, |linked| linked.recover(dir, how));
         self.forget_checkout(dir);
-        let (recovered, effect) = match recovered {
-            Ok(done) => done,
-            Err(e) => {
-                self.moved_unseen(store);
-                return Err(e);
+        recovered
+    }
+
+    /// Core deleted the directory `dir`: each checkout the store `store`
+    /// belongs to records at or inside it is gone, and nothing is held of
+    /// any of them.
+    pub fn removed_directory(
+        &self,
+        vcs: &dyn Vcs,
+        store: &Path,
+        dir: &Path,
+    ) -> Result<(), VcsError> {
+        let under = CanonicalPath::of(dir);
+        let mut held = self.lock();
+        held.checkouts.retain(|at, _| !under.contains(at));
+        let seen = &mut held.store(vcs, store)?.seen;
+        let mut checkouts = seen.checkouts.clone();
+        for reg in &mut checkouts {
+            if under.contains(&CanonicalPath::of(&reg.dir)) {
+                reg.gone = true;
             }
-        };
-        self.applied(vcs, store, &effect)?;
-        Ok(recovered)
+        }
+        Arc::make_mut(seen).apply(&Effect::Checkouts(checkouts));
+        Ok(())
     }
 
     /// The checkout at `dir` was removed: nothing stands there to hold.

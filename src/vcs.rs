@@ -3556,21 +3556,11 @@ pub fn create_on(
     files: CheckoutFiles,
     key: Option<&RecordKey>,
 ) -> Result<RefOrigin, VcsError> {
-    let born = vcs.linked_in(found.store(), |linked| {
-        linked.create_checkout(dest, Birth::OnBranch(found), files, key)
-    });
-    let born = match born {
-        Ok(born) => born,
-        Err(e) => {
-            views.moved_unseen(found.store());
-            views.moved_unseen(dest);
-            return Err(e);
-        }
-    };
-    views.applied(vcs, found.store(), &born.effect)?;
-    Ok(born
-        .ref_origin
-        .expect("a checkout born on a branch says whether it authored it"))
+    let authored = views.linked_creating(vcs, found.store(), dest, |linked| {
+        let born = linked.create_checkout(dest, Birth::OnBranch(found), files, key)?;
+        Ok((born.ref_origin, born.effect))
+    })?;
+    Ok(authored.expect("a checkout born on a branch says whether it authored it"))
 }
 
 impl dyn Vcs + '_ {

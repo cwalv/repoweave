@@ -155,18 +155,10 @@ pub(crate) fn create_detached_populated(
     key: Option<&crate::vcs::RecordKey>,
 ) -> anyhow::Result<Option<FilePlacement>> {
     let create = |files| -> Result<(), VcsError> {
-        let born = vcs.linked_in(store, |linked| {
-            linked.create_checkout(dest, Birth::Detached(at), files, key)
-        });
-        let born = match born {
-            Ok(born) => born,
-            Err(e) => {
-                views.moved_unseen(store);
-                views.moved_unseen(dest);
-                return Err(e);
-            }
-        };
-        views.applied(vcs, store, &born.effect)
+        views.linked_creating(vcs, store, dest, |linked| {
+            let born = linked.create_checkout(dest, Birth::Detached(at), files, key)?;
+            Ok(((), born.effect))
+        })
     };
     let Some(population) = vcs.population() else {
         create(CheckoutFiles::Written)?;

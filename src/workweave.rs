@@ -824,12 +824,18 @@ impl<'v> CreateRollbackGuard<'v> {
         // now-gone directory). Repos already handled in step 1 are included here
         // too — prune is idempotent.
         for repo_abs in &self.prune_on_rollback {
-            if let Err(e) = prune_registrations_under(
-                self.vcs.as_ref(),
-                self.views,
-                repo_abs,
-                &self.workweave_dir,
-            ) {
+            let pruned = self
+                .views
+                .removed_directory(self.vcs.as_ref(), repo_abs, &self.workweave_dir)
+                .and_then(|()| {
+                    prune_registrations_under(
+                        self.vcs.as_ref(),
+                        self.views,
+                        repo_abs,
+                        &self.workweave_dir,
+                    )
+                });
+            if let Err(e) = pruned {
                 eprintln!(
                     "rwv workweave rollback: warning: pruning the records of gone checkouts failed in {}: {e:#}",
                     repo_abs.display()
