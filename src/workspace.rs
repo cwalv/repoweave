@@ -3911,7 +3911,7 @@ mod tests {
             "must name the dangling primary: {msg}"
         );
         assert!(
-            msg.contains("Repair `primary:`"),
+            msg.contains("run `rwv doctor --fix` from its new location"),
             "must offer the repair: {msg}"
         );
         assert!(
@@ -4028,7 +4028,7 @@ mod tests {
             "must name the dangling primary: {msg}"
         );
         assert!(
-            msg.contains("Repair `primary:`"),
+            msg.contains("run `rwv doctor --fix` from its new location"),
             "must offer the repair: {msg}"
         );
         assert!(
