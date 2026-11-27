@@ -6,13 +6,16 @@
 //!
 //! **Sites.** Production lines of `src/` (comment lines and `#[cfg(test)]`
 //! items dropped), outside `src/bin/` — other binaries, whose errors never
-//! reach rwv's funnel — and outside `src/refusal.rs`, which defines the
-//! constructors every site calls. A site is: a judged state named as
+//! reach rwv's funnel. A site is: a judged state named as
 //! `State::<variant>`, recorded as `<axis> <state>`; a `RefusalKind` within
-//! three lines of a `refuse!` / `refusal(` / `refusing(`, recorded as its
-//! token; an `untokened!(<Class>, …)`, recorded as `(untokened:<class>)`; or a
+//! three lines of a `refuse!` / `refusal(` / `refusing(`, or a `RefusalKind`
+//! a match arm yields, recorded as its token; an `untokened!(<Class>, …)`, recorded as `(untokened:<class>)`; or a
 //! bare anyhow constructor (`bail!`, `anyhow!`, `ensure!`, `Error::msg(`),
 //! which names no class and is recorded as `(bare)`.
+//!
+//! `src/refusal.rs` defines the constructors every site calls, and maps typed
+//! errors to kinds: each `RefusalKind::<variant>` its production lines name is
+//! a site there, recorded as its token.
 //!
 //! **Reads.** A site is read by the first test file, in path order, that
 //! names its token where a refusal is asserted: `State::<variant>` or
@@ -269,7 +272,11 @@ fn site_on(lines: &[(usize, &str)], idx: usize) -> Option<String> {
         .collect::<Vec<_>>()
         .join(" ");
     if let Some(variant) = refusal_kind_on(text) {
-        if before.contains("refuse!") || before.contains("refusal(") || before.contains("refusing(")
+        if before.contains("refuse!")
+            || before.contains("refusal(")
+            || before.contains("refusing(")
+            || text.contains("=> RefusalKind::")
+            || text.contains("=> Some(RefusalKind::")
         {
             return Some(kebab(&variant));
         }
@@ -294,11 +301,22 @@ pub fn sites(member: &Path) -> Vec<(String, usize, String)> {
     let mut out = Vec::new();
     for file in files {
         let rel = relative(member, &file);
-        if rel.starts_with("src/bin/") || rel == "src/refusal.rs" {
+        if rel.starts_with("src/bin/") {
             continue;
         }
         let body = std::fs::read_to_string(&file).expect("a source file is readable");
         let lines = production_lines(&body);
+        if rel == "src/refusal.rs" {
+            for (line, text) in &lines {
+                for variant in variants_after(text, "RefusalKind::")
+                    .into_iter()
+                    .filter(|v| v.starts_with(|c: char| c.is_ascii_uppercase()))
+                {
+                    out.push((rel.clone(), *line, kebab(variant)));
+                }
+            }
+            continue;
+        }
         for idx in 0..lines.len() {
             if let Some(token) = site_on(&lines, idx) {
                 out.push((rel.clone(), lines[idx].0, token));

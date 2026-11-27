@@ -17,7 +17,8 @@
 use crate::common;
 
 use common::refusal_census::{
-    bare_constructor_on, derive, judged_state_on, sites, tokens_read_in, untokened_class_on, BARE,
+    bare_constructor_on, derive, judged_state_on, kebab, sites, tokens_read_in, untokened_class_on,
+    BARE,
 };
 use repoweave::diagnosis::State;
 use std::path::{Path, PathBuf};
@@ -106,10 +107,7 @@ fn a_scenario_harness_refusal_is_a_read() {
     let body = "Step::rwv(&a(), &[\"land\"]).expect(Exit::refuses(Repo::Lib, State::EditsDirty));\n\
                 Step::rwv(&a(), &[\"abort\"]).expect(Exit::refuses_kind(RefusalKind::NoOpRecorded));\n\
                 let exit = notExit::refuses(Repo::Lib, State::Behind);";
-    assert_eq!(
-        tokens_read_in(body),
-        ["edits dirty", "no-op-recorded"]
-    );
+    assert_eq!(tokens_read_in(body), ["edits dirty", "no-op-recorded"]);
 }
 
 #[test]
@@ -187,4 +185,29 @@ fn the_owed_untokened_sites_do_not_outgrow_their_ceiling() {
         owed <= OWED_SITES_CEILING,
         "{owed} declining sites carry no refusal token; the ceiling is {OWED_SITES_CEILING}"
     );
+}
+
+/// Every refusal kind has a census row: a kind a typed error maps to, in
+/// `src/refusal.rs`, is a site there, so no kind goes unlisted for want of a
+/// `refuse!` of its own.
+#[test]
+fn every_refusal_kind_has_a_census_row() {
+    let source = std::fs::read_to_string(member().join("src/refusal.rs")).unwrap();
+    let enum_body = source
+        .split("pub enum RefusalKind {")
+        .nth(1)
+        .and_then(|rest| rest.split("\n}\n").next())
+        .expect("the kinds are declared in one enum");
+    let census: std::collections::BTreeSet<String> = derive(&member())
+        .into_keys()
+        .map(|(_, token, _)| token)
+        .collect();
+    let unlisted: Vec<String> = enum_body
+        .lines()
+        .filter_map(|line| line.strip_prefix("    "))
+        .filter(|line| line.ends_with(',') && !line.starts_with("//"))
+        .map(|line| kebab(line.trim_end_matches(',')))
+        .filter(|token| !census.contains(token))
+        .collect();
+    assert!(unlisted.is_empty(), "no census row for: {unlisted:?}");
 }
