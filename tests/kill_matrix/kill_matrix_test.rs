@@ -2594,10 +2594,10 @@ pub(super) const POINTS: &[Row] = &[
     },
     Row {
         point: "create-filled",
-        cells: &[("land_linear_manifest_stop", Resumed), ("sync_linear_manifest_stop", Resumed), ("sync_merge_adding", Start)],
+        cells: &[],
         same_as: &[],
         timing_dependent: false,
-        elsewhere: "a member checkout is made only by the alignment of a sync or landing whose merged manifest adds the member; outside an operation a killed create is finished by `rwv doctor --fix`, held by tests/weave/linked_checkout_kill_test.rs and the model's checkouts explorer.",
+        elsewhere: "passed only by a create whose files are placed, which no shape's alignment makes: a workweave's creation or `rwv update` makes one, outside any operation; tests/weave/linked_checkout_kill_test.rs kills a create there and `rwv doctor --fix` finishes it, and the model's checkouts explorer holds a kill at each placement step.",
     },
     Row {
         point: "create-marked",
@@ -2615,10 +2615,10 @@ pub(super) const POINTS: &[Row] = &[
     },
     Row {
         point: "create-verified",
-        cells: &[("land_linear_manifest_stop", Resumed), ("sync_linear_manifest_stop", Resumed), ("sync_merge_adding", Start)],
+        cells: &[],
         same_as: &[],
         timing_dependent: false,
-        elsewhere: "a member checkout is made only by the alignment of a sync or landing whose merged manifest adds the member; outside an operation a killed create is finished by `rwv doctor --fix`, held by tests/weave/linked_checkout_kill_test.rs and the model's checkouts explorer.",
+        elsewhere: "passed only by a create whose files are placed, which no shape's alignment makes: a workweave's creation or `rwv update` makes one, outside any operation; tests/weave/linked_checkout_kill_test.rs kills a create there and `rwv doctor --fix` finishes it, and the model's checkouts explorer holds a kill at each placement step.",
     },
     Row {
         point: "doctor-repairs-begun",

@@ -5134,7 +5134,13 @@ impl WorkspacePopulation for GitVcs {
             &dest,
         )?;
         Self::run(["read-tree", "HEAD"], &dest)?;
-        let placed = Self::populate(&dest, placer, crate::vcs::Placing::IntoEmpty, None, None)?;
+        let placed = Self::populate(
+            &dest,
+            placer,
+            crate::vcs::Placing::IntoEmpty,
+            None,
+            place::Within::Checkout,
+        )?;
         Ok(SubmoduleBirth::Born { source, placed })
     }
 

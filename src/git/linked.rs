@@ -300,7 +300,7 @@ pub(super) fn create(
             &mut **placer,
             crate::vcs::Placing::IntoEmpty,
             None,
-            Some(&super::place::CREATE),
+            super::place::Within::Create,
         ) {
             Ok(placed) => Some(placed),
             Err(e) => {

@@ -418,3 +418,35 @@ fn a_create_killed_between_placed_paths_is_finished_as_its_record() {
         "nothing differed from the record, so nothing is kept: {said}"
     );
 }
+
+/// A create killed once its missing files are written, or once its placed
+/// paths are verified, is finished by `rwv doctor --fix` as its record.
+#[test]
+fn a_create_killed_after_its_files_are_written_is_finished_as_its_record() {
+    for point in ["create-filled", "create-verified"] {
+        let tmp = common::tempdir().unwrap();
+        let ws = weave(tmp.path());
+        killed_at(
+            &ws,
+            tmp.path(),
+            &["workweave", "create", "--project", "web-app", "w"],
+            point,
+        );
+        let checkout = marked_checkout(&ws);
+
+        let said = doctor_fix(&ws);
+
+        assert!(no_marker_stands(&ws), "{point}: {said}");
+        for (file, held) in [("README", "init\n"), ("NOTES", "notes\n")] {
+            assert_eq!(
+                std::fs::read_to_string(checkout.join(file)).unwrap(),
+                held,
+                "{point}: {said}"
+            );
+        }
+        assert!(
+            backed_up(&store_of(&ws, &checkout), "README").is_empty(),
+            "{point}: nothing differed from the record, so nothing is kept: {said}"
+        );
+    }
+}

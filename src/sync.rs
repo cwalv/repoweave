@@ -7468,6 +7468,14 @@ fn read_member_tips(
 fn run_relock(ctx: &OpContext<'_>) -> anyhow::Result<()> {
     let views = &ctx.views;
     crate::test_pause::point("relocking");
+    for rebase in op_state::read_owner(&ctx.owner_workspace_dir)?
+        .map(|owner| owner.keyed_rebases())
+        .unwrap_or_default()
+    {
+        if let RepoKey::Member(member) = &rebase.intent.repo {
+            views.may_have_moved(&ctx.cwd_workspace_dir.join(member.as_path()));
+        }
+    }
     let emit_text = ctx.handler.emit_text();
 
     let pre_op = pre_op_manifest(ctx)?;

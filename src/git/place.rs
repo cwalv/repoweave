@@ -8,18 +8,13 @@ use crate::vcs::{Placed, Placer, Placing, TrackedFile, TrackedFileKind, VcsError
 use std::collections::BTreeSet;
 use std::path::Path;
 
-/// The pause points of a placement run inside a create's bracket.
-pub(super) struct Points {
-    pub(super) placing: &'static str,
-    pub(super) filled: &'static str,
-    pub(super) verified: &'static str,
+/// Whether a placement runs inside a create's bracket, passing its pause
+/// points.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Within {
+    Create,
+    Checkout,
 }
-
-pub(super) const CREATE: Points = Points {
-    placing: "create-placing",
-    filled: "create-filled",
-    verified: "create-verified",
-};
 
 impl GitVcs {
     pub(super) fn tracked_in(workspace: &Path) -> Result<Vec<TrackedFile>, VcsError> {
@@ -112,13 +107,9 @@ impl GitVcs {
         placer: &mut dyn Placer,
         placing: Placing,
         only: Option<&[String]>,
-        points: Option<&Points>,
+        within: Within,
     ) -> Result<Placed, VcsError> {
-        let pause = |point: fn(&Points) -> &'static str| {
-            if let Some(points) = points {
-                crate::test_pause::point(point(points));
-            }
-        };
+        let in_create = within == Within::Create;
         let tracked = Self::tracked_in(dir)?;
         let offered: Vec<&TrackedFile> = match only {
             None => tracked.iter().collect(),
@@ -159,15 +150,17 @@ impl GitVcs {
         for file in &wanted {
             if placer.place(dir, &file.path, placing) {
                 placed.push(file.path.clone());
-                if placed.len() == 1 {
-                    pause(|p| p.placing);
+                if placed.len() == 1 && in_create {
+                    crate::test_pause::point("create-placing");
                 }
             }
         }
         if placing == Placing::IntoEmpty {
             Self::write_missing(dir)?;
         }
-        pause(|p| p.filled);
+        if in_create {
+            crate::test_pause::point("create-filled");
+        }
         let holding: BTreeSet<String> = match placed.is_empty() {
             true => BTreeSet::new(),
             false => Self::holding(dir, &placed)?
@@ -191,7 +184,9 @@ impl GitVcs {
                 Some(backup)
             }
         };
-        pause(|p| p.verified);
+        if in_create {
+            crate::test_pause::point("create-verified");
+        }
         Ok(Placed {
             written: offered.len() - kept.len(),
             kept,

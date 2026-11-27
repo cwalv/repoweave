@@ -362,7 +362,7 @@ impl CheckoutOps for GitCheckout {
             placer,
             crate::vcs::Placing::OverIntact,
             Some(only),
-            None,
+            super::place::Within::Checkout,
         )?;
         Ok((placed, self.view()?))
     }
