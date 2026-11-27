@@ -9,10 +9,8 @@
 //! arguments. It is an instrument: no test holds a command to a count.
 
 use crate::common;
-use crate::common::scenario_steps::{a, ww};
-use crate::common::spawn_count::{
-    project_with_two_workweaves, reported_commands, started_by, table,
-};
+use common::scenario_steps::{a, ww};
+use common::spawn_count::{project_with_two_workweaves, reported_commands, started_by, table};
 
 fn needs_trace() -> bool {
     if cfg!(feature = "test-pause") {
