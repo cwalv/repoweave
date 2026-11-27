@@ -108,7 +108,7 @@ jobs:
       - name: Install the pinned book tools
         run: scripts/build-book.sh --install
       - name: Build the book, failing on any warning
-        run: scripts/build-book.sh
+        run: scripts/ci-local.sh --stages=book
 
   git-floor:
     # The suite against the oldest git rwv runs on (MINIMUM_RELEASE in

@@ -4,7 +4,7 @@
 # and contributors running checks locally. Anything that diverges between local
 # and CI belongs here so it stays in sync.
 #
-# Usage: scripts/ci-local.sh [--tier=fixup|inner|seat|landing|release | --stages=fmt,clippy,model-build,doc,drift,windows,apple,test,test-ambient-autocrlf,no-test-pause,test-inner,kill-matrix,tool-matrix,windows-wine,git-floor,model-check] [--reuses=<sha>] [--test-shard=K/N]
+# Usage: scripts/ci-local.sh [--tier=fixup|inner|seat|landing|release | --stages=fmt,clippy,model-build,doc,drift,windows,apple,test,test-ambient-autocrlf,no-test-pause,test-inner,kill-matrix,tool-matrix,windows-wine,git-floor,model-check,book] [--reuses=<sha>] [--test-shard=K/N]
 #
 # With no argument, runs all stages in the order above but the last four — the
 # full gate, which CI, the release gate and the pre-push hook invoke.
@@ -34,6 +34,11 @@
 # at 8G of memory with no swap and under MODEL_CHECK_TIMEOUT_SECS (default
 # 3600), and refuses where systemd-run is not on PATH: an exhaustive run grows by
 # orders of magnitude per bound, and uncapped it can take the host down with it.
+#
+# book runs only when named, or by --tier=release: it builds the published
+# book with scripts/build-book.sh's pinned mdbook pair and runs the tests of
+# that script, which the test stages leave ignored so the suite needs no
+# mdbook. A missing tool fails the stage. CI's book job runs it.
 #
 # --tier=inner runs fmt, clippy, model-build, doc, drift and test-inner: the
 # suite without the scenario, kill_matrix and tool_matrix binaries, the first
@@ -216,7 +221,7 @@ fi
 export RUST_TEST_THREADS
 
 ALL_STAGES=(fmt clippy model-build doc drift windows apple test test-ambient-autocrlf no-test-pause)
-OPT_IN_STAGES=(test-inner kill-matrix tool-matrix windows-wine git-floor model-check)
+OPT_IN_STAGES=(test-inner kill-matrix tool-matrix windows-wine git-floor model-check book)
 KNOWN_STAGES=("${ALL_STAGES[@]}" "${OPT_IN_STAGES[@]}")
 SEAT_STAGES=(fmt clippy model-build doc drift test no-test-pause)
 TIERS=(fixup inner seat landing release)
@@ -243,7 +248,7 @@ for s in "${ALL_STAGES[@]}"; do
     is_one_of "$s" "${SEAT_STAGES[@]}" || LANDING_STAGES+=("$s")
 done
 
-RELEASE_STAGES=("${ALL_STAGES[@]}" kill-matrix tool-matrix git-floor model-check)
+RELEASE_STAGES=("${ALL_STAGES[@]}" kill-matrix tool-matrix git-floor model-check book)
 
 usage() {
     printf 'Usage: %s [--tier=%s | --stages=%s] [--reuses=<sha>] [--test-shard=K/N]\n' "$0" "$(IFS='|'; echo "${TIERS[*]}")" "$(join_by_comma "${ALL_STAGES[@]}")" >&2
@@ -805,6 +810,11 @@ if run_stage model-check; then
     CARGO_TARGET_DIR="$model_target" "${capped[@]}" cargo test --release --locked --manifest-path model/Cargo.toml
     "${capped[@]}" "$model_target/release/examples/rwv-model" release
     gate_slot_release
+fi
+
+if run_stage book; then
+    header "book: scripts/build-book.sh's tests, the published book's build among them"
+    cargo test --release --no-fail-fast --features test-pause --test source -- book_build_test:: --ignored
 fi
 
 ran_stages=()

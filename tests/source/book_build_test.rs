@@ -4,8 +4,9 @@
 //! does not build cleanly.
 //!
 //! The builds need mdbook and mdbook-mermaid on PATH, at the pinned versions,
-//! and are skipped where they are absent; the CI job is where they always
-//! run.
+//! so the suite leaves them ignored and `scripts/ci-local.sh --stages=book`
+//! runs them, as the release tier and CI's book job do. Run there, a missing
+//! tool fails them.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -24,8 +25,13 @@ fn build_book(book: &Path) -> std::process::Output {
         .unwrap()
 }
 
-fn tools_present() -> bool {
-    !common::skip_without_tool("mdbook") && !common::skip_without_tool("mdbook-mermaid")
+fn require_the_tools() {
+    for tool in ["mdbook", "mdbook-mermaid"] {
+        assert!(
+            which::which(tool).is_ok(),
+            "{tool} is not on PATH; `scripts/build-book.sh --install` installs the pinned pair"
+        );
+    }
 }
 
 /// The pin the script installs and builds with.
@@ -40,10 +46,9 @@ fn script_pin(name: &str) -> String {
 }
 
 #[test]
+#[ignore = "needs mdbook: scripts/ci-local.sh --stages=book runs it"]
 fn the_published_book_builds_with_no_warning() {
-    if !tools_present() {
-        return;
-    }
+    require_the_tools();
     let out = build_book(&root());
     assert!(
         out.status.success(),
@@ -56,10 +61,9 @@ fn the_published_book_builds_with_no_warning() {
 /// mdbook logs an include it cannot read as an error and still exits 0;
 /// the script is what turns that into a failed build.
 #[test]
+#[ignore = "needs mdbook: scripts/ci-local.sh --stages=book runs it"]
 fn a_book_whose_build_logs_an_error_fails() {
-    if !tools_present() {
-        return;
-    }
+    require_the_tools();
     let tmp = common::tempdir().unwrap();
     let book = tmp.path().join("book");
     std::fs::create_dir_all(book.join("docs")).unwrap();
@@ -81,13 +85,16 @@ fn a_book_whose_build_logs_an_error_fails() {
     assert!(stderr.contains("does-not-exist.md"), "{stderr}");
 }
 
-/// CI builds the book with the script, after installing the script's pinned
-/// pair, and the site publishes with the same pair.
+/// CI runs the book stage after installing the script's pinned pair, and the
+/// site publishes with the same pair.
 #[test]
-fn ci_builds_the_book_with_the_pair_the_site_publishes_with() {
+fn ci_runs_the_book_stage_with_the_pair_the_site_publishes_with() {
     let ci = std::fs::read_to_string(root().join(".github/workflows/ci-checks.yml")).unwrap();
     assert!(ci.contains("run: scripts/build-book.sh --install"), "{ci}");
-    assert!(ci.contains("run: scripts/build-book.sh\n"), "{ci}");
+    assert!(
+        ci.contains("run: scripts/ci-local.sh --stages=book\n"),
+        "{ci}"
+    );
 
     let pages = std::fs::read_to_string(root().join(".github/workflows/pages.yml")).unwrap();
     assert!(

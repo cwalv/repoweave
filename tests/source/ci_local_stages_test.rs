@@ -1588,7 +1588,7 @@ fn each_tier_names_itself_and_its_stages_on_the_terminal_line() {
         ),
         (
             "release",
-            "All checks passed (tier: release; stages: fmt,clippy,model-build,doc,drift,windows,apple,test,test-ambient-autocrlf,no-test-pause,kill-matrix,tool-matrix,git-floor,model-check).",
+            "All checks passed (tier: release; stages: fmt,clippy,model-build,doc,drift,windows,apple,test,test-ambient-autocrlf,no-test-pause,kill-matrix,tool-matrix,git-floor,model-check,book).",
         ),
     ] {
         let fixture = fixture_repo();
@@ -1759,6 +1759,48 @@ fn only_the_named_stage_and_the_release_tier_run_the_kill_matrix() {
             stdout_of(&out)
         );
     }
+}
+
+/// The book needs mdbook, which the suite does not, so only the release
+/// tier and the named stage build it, and the stage runs the book tests the
+/// suite leaves ignored.
+#[test]
+fn only_the_named_stage_and_the_release_tier_build_the_book() {
+    let stub = stub_bin_dir();
+    for (args, runs) in [
+        (&[][..], false),
+        (&["--tier=seat"][..], false),
+        (&["--tier=landing"][..], false),
+        (&["--tier=release"][..], true),
+        (&["--stages=book"][..], true),
+    ] {
+        let fixture = fixture_repo();
+        let (_scripts, ci_local) = ci_local_beside_a_stub_floor_script();
+        let out = run_script(
+            &ci_local,
+            fixture.path(),
+            stub.path(),
+            args,
+            &[("CI_LOCAL_TEST_WINDOWS_TARGET_INSTALLED", "1")],
+        );
+        assert!(out.status.success(), "{args:?}: {}", stderr_of(&out));
+        assert_eq!(
+            stdout_of(&out).contains("==> book:"),
+            runs,
+            "{args:?}:\n{}",
+            stdout_of(&out)
+        );
+    }
+    let script = std::fs::read_to_string(ci_local_sh()).unwrap();
+    let stage = script
+        .split("if run_stage book; then")
+        .nth(1)
+        .and_then(|rest| rest.split("\nfi\n").next())
+        .expect("ci-local.sh has a book stage");
+    assert!(
+        stage.contains("--test source -- book_build_test:: --ignored"),
+        "{stage}"
+    );
 }
 
 /// The cells run only where the script says so, in the one stage built for

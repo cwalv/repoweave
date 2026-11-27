@@ -510,8 +510,14 @@ change touches an operation's step table, pause points or recovery.
 `tests/source/model_link_test.rs`, in the `test` stage, holds the model's
 step tables to the pause points the code passes.
 
-`--tier=release` is every default stage, `kill-matrix`, `tool-matrix`, `git-floor` and
-`model-check`, the gate to run before a release. The source test that `POINTS` matches
+Nor is the book. `scripts/ci-local.sh --stages=book` runs the tests of
+`scripts/build-book.sh`, which the test stages leave ignored because they need
+the pinned mdbook pair (`scripts/build-book.sh --install`): the published book
+builds with nothing logged above INFO, and a book whose build logs an error
+fails. A missing tool fails the stage; CI's book job runs it.
+
+`--tier=release` is every default stage, `kill-matrix`, `tool-matrix`, `git-floor`,
+`model-check` and `book`, the gate to run before a release. The source test that `POINTS` matches
 the source, and the test that every point a shape passes has a cell or a
 `same_as` entry, stay in the `test` stage.
 
