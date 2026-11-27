@@ -138,6 +138,18 @@ fn run_script(
     args: &[&str],
     extra_env: &[(&str, &str)],
 ) -> Output {
+    script_command(script, cwd, stub_bin, args, extra_env)
+        .output()
+        .expect("ci-local.sh should run")
+}
+
+fn script_command(
+    script: &Path,
+    cwd: &Path,
+    stub_bin: &Path,
+    args: &[&str],
+    extra_env: &[(&str, &str)],
+) -> Command {
     let real_path = std::env::var("PATH").unwrap_or_default();
     let path = format!("{}:{real_path}", stub_bin.display());
     let mut cmd = Command::new(script);
@@ -158,7 +170,7 @@ fn run_script(
     for (k, v) in extra_env {
         cmd.env(k, v);
     }
-    cmd.output().expect("ci-local.sh should run")
+    cmd
 }
 
 fn stdout_of(out: &Output) -> String {
@@ -2046,6 +2058,11 @@ fn process_is_alive(pid: &str) -> bool {
 /// A stage that never returns is cut off at the bound: the script names the
 /// stage that was running, exits with its own status, and leaves nothing of
 /// the run alive.
+///
+/// The stage is known to have begun, by the pid file its stub writes, before
+/// the run's end is read, and the bound is wide enough that a starved host
+/// reaches the stage inside it: a 2s bound once ran out before the first
+/// stage, which reads as no stage running.
 #[test]
 fn a_hung_stage_is_cut_off_at_the_bound_and_nothing_survives() {
     let stub = common::tempdir().expect("tempdir");
@@ -2059,16 +2076,35 @@ fn a_hung_stage_is_cut_off_at_the_bound_and_nothing_survives() {
     );
     common::write_executable(&stub.path().join("rustup"), STUB_RUSTUP);
     let fixture = fixture_repo();
-    let out = run_ci_local(
+    let mut gate = script_command(
+        &ci_local_sh(),
         fixture.path(),
         stub.path(),
         &["--stages=fmt"],
-        &[("RWV_GATE_TIMEOUT_SECS", "2")],
+        &[("RWV_GATE_TIMEOUT_SECS", "15")],
+    )
+    .stdout(std::process::Stdio::piped())
+    .stderr(std::process::Stdio::piped())
+    .spawn()
+    .expect("ci-local.sh should run");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while !pids.exists() && gate.try_wait().unwrap().is_none() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the hung stage never began and the run never ended"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let out = gate.wait_with_output().unwrap();
+    assert!(
+        pids.exists(),
+        "the run ended before its stage began: {}",
+        stderr_of(&out)
     );
     assert_eq!(out.status.code(), Some(124), "{}", stderr_of(&out));
     let err = stderr_of(&out);
     assert!(
-        err.contains("RWV_GATE_TIMEOUT_SECS=2 reached while running: cargo fmt --all -- --check"),
+        err.contains("RWV_GATE_TIMEOUT_SECS=15 reached while running: cargo fmt --all -- --check"),
         "{err}"
     );
     let recorded = std::fs::read_to_string(&pids).expect("the stub ran");
