@@ -9647,7 +9647,7 @@ pub fn read_drift(
         LeftBehind::At(left) => Some(left.clone()),
         LeftBehind::No | LeftBehind::Rewritten(_) => None,
     };
-    let standings = view.path_standings()?;
+    let standings = view.path_standings(left.is_some())?;
     let differs = standings
         .iter()
         .any(|standing| (standing.index, standing.file) != (Holds::Head, Holds::Head));

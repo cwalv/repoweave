@@ -155,6 +155,7 @@ fn still_to_write(
     if writes.is_empty() {
         return Ok(writes);
     }
+    super::refresh_stat_data(dir);
     let in_files = super::changed_against(dir, target.as_str(), false)?;
     let in_record = super::changed_against(dir, target.as_str(), true)?;
     Ok(writes

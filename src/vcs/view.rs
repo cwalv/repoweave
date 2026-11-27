@@ -322,10 +322,11 @@ impl CheckoutView {
     }
 
     /// Each path that differs from the commit the checkout stands on, with
-    /// what its next-commit version and its file hold: against the commit
-    /// its files were last brought to too, where it stands behind.
-    pub fn path_standings(&self) -> Result<Vec<PathStanding>, VcsError> {
-        match &self.behind {
+    /// what its next-commit version and its file hold; with `behind`, where it
+    /// stands behind, against the commit its files were last brought to too,
+    /// and each path the move under it changed.
+    pub fn path_standings(&self, behind: bool) -> Result<Vec<PathStanding>, VcsError> {
+        match self.behind.as_ref().filter(|_| behind) {
             Some(Ok(behind)) => return Ok(behind.clone()),
             Some(Err(why)) => {
                 return Err(VcsError::io(

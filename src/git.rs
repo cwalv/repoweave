@@ -1344,7 +1344,7 @@ fn nothing_on_disk(repo: &Path, path: &str) -> bool {
 /// Refresh the index's stat data, as `git status` does: no content is
 /// written to the index, and a file whose stat data alone changed stops
 /// reading as changed.
-fn refresh_stat_data(repo: &Path) {
+pub(super) fn refresh_stat_data(repo: &Path) {
     let _ = git_command()
         .args(["update-index", "-q", "--refresh"])
         .current_dir(repo)
