@@ -57,30 +57,10 @@ fn weave_and_seat(parent: &Path, endings: LineEndings) -> (PathBuf, PathBuf, Pat
     (ws, member, seat)
 }
 
-/// The mode a verbatim checkout of a read-only member is placed in on the
-/// filesystem under `dir`: the first of reflink, hardlink that the filesystem
-/// accepts, else a write. Hardlinks are only ever offered on Unix.
-fn verbatim_placement(dir: &Path) -> &'static str {
-    let from = dir.join(".placement-probe-from");
-    std::fs::write(&from, "x").unwrap();
-    let to = dir.join(".placement-probe-to");
-    let mode = if reflink_copy::reflink(&from, &to).is_ok() {
-        "reflinked"
-    } else if cfg!(unix) && std::fs::hard_link(&from, to.with_extension("link")).is_ok() {
-        "hardlinked"
-    } else {
-        "written"
-    };
-    for leftover in [&from, &to, &to.with_extension("link")] {
-        let _ = std::fs::remove_file(leftover);
-    }
-    mode
-}
-
 fn expected_placement(endings: LineEndings, dir: &Path, files: usize) -> String {
     let mode = match endings {
         LineEndings::Converted => "written",
-        LineEndings::Verbatim => verbatim_placement(dir),
+        LineEndings::Verbatim => common::verbatim_placement(dir),
     };
     let count = |name: &str| if name == mode { files } else { 0 };
     format!(

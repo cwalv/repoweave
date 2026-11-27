@@ -1790,3 +1790,23 @@ pub fn unqueued_gate(cmd: &mut Command) -> &mut Command {
         .env_remove("RWV_GATE_LANE")
         .env("RWV_GATE_SLOTS", "off")
 }
+
+/// The mode a verbatim checkout of a read-only member is placed in on the
+/// filesystem under `dir`: the first of reflink, hardlink that the filesystem
+/// accepts, else a write. Hardlinks are only ever offered on Unix.
+pub fn verbatim_placement(dir: &std::path::Path) -> &'static str {
+    let from = dir.join(".placement-probe-from");
+    std::fs::write(&from, "x").unwrap();
+    let to = dir.join(".placement-probe-to");
+    let mode = if reflink_copy::reflink(&from, &to).is_ok() {
+        "reflinked"
+    } else if cfg!(unix) && std::fs::hard_link(&from, to.with_extension("link")).is_ok() {
+        "hardlinked"
+    } else {
+        "written"
+    };
+    for leftover in [&from, &to, &to.with_extension("link")] {
+        let _ = std::fs::remove_file(leftover);
+    }
+    mode
+}

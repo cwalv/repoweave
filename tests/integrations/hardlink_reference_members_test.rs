@@ -105,33 +105,29 @@ fn writable(path: &Path) -> bool {
 }
 
 /// Whether seats here share reference files by link: the backend declares
-/// links on Linux, and a filesystem that clones places a clone first.
+/// links on Linux, and a filesystem that clones places a clone first. Read
+/// from what the filesystem under `dir` accepts, not from its name.
 fn links_expected(dir: &Path) -> bool {
-    if !cfg!(target_os = "linux") {
-        return false;
-    }
-    let out = std::process::Command::new("stat")
-        .args(["-f", "-c", "%T"])
-        .arg(dir)
-        .output()
-        .unwrap();
-    matches!(
-        String::from_utf8_lossy(&out.stdout).trim(),
-        "ext2/ext3" | "tmpfs"
-    )
+    cfg!(target_os = "linux") && common::verbatim_placement(dir) == "hardlinked"
 }
 
 /// Where links are expected, every reference file of the two seats is one
-/// file; a test about what happens to a shared file tests nothing otherwise.
+/// file; a test about what happens to a shared file tests nothing otherwise,
+/// and says so.
 fn assert_shared_when_expected(one: &Path, two: &Path, dir: &Path) {
-    if links_expected(dir) {
-        for file in FILES {
-            assert_eq!(
-                file_of(&one.join(REFERENCE).join(file)),
-                file_of(&two.join(REFERENCE).join(file)),
-                "fixture check: {file} is not shared between the seats"
-            );
-        }
+    if !links_expected(dir) {
+        common::report_skip(
+            "this filesystem does not place reference files by hardlink, so the seats share \
+             nothing and the shared-file checks below are vacuous",
+        );
+        return;
+    }
+    for file in FILES {
+        assert_eq!(
+            file_of(&one.join(REFERENCE).join(file)),
+            file_of(&two.join(REFERENCE).join(file)),
+            "fixture check: {file} is not shared between the seats"
+        );
     }
 }
 
