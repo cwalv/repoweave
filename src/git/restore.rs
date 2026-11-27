@@ -591,13 +591,7 @@ fn steps(
                     recorded_converged_tip: None,
                 });
             }
-            let edited = GitVcs::run(["diff", "--name-only", "-z", "HEAD"], dir)?;
-            let edited: Vec<&str> = edited.split('\0').filter(|p| !p.is_empty()).collect();
-            if !edited.is_empty() {
-                let mut args = vec!["checkout", "-q", "HEAD", "--"];
-                args.extend(edited.iter().copied());
-                GitVcs::run(args, dir)?;
-            }
+            put_back_at_head(dir)?;
             let in_the_way = GitVcs::untracked_in_the_way(dir, savepoint)?;
             if !in_the_way.is_empty() {
                 let now = super::bring::view_of(dir)?;
@@ -750,6 +744,33 @@ fn steps_unbracketed(
         }
         _ => unreachable!("a line that writes nothing"),
     }
+}
+
+/// Every path that differs from HEAD put back as HEAD holds it: a path HEAD
+/// lacks, as a restore killed after its files leaves one, is removed.
+fn put_back_at_head(dir: &Path) -> Result<(), VcsError> {
+    let edited = GitVcs::run(["diff", "--name-only", "-z", "HEAD"], dir)?;
+    let edited: Vec<&str> = edited.split('\0').filter(|p| !p.is_empty()).collect();
+    if edited.is_empty() {
+        return Ok(());
+    }
+    let mut listed = vec!["ls-tree", "-r", "--name-only", "-z", "HEAD", "--"];
+    listed.extend(edited.iter().copied());
+    let held = GitVcs::run(listed, dir)?;
+    let held: Vec<&str> = held.split('\0').filter(|p| !p.is_empty()).collect();
+    let (at_head, absent): (Vec<&str>, Vec<&str>) =
+        edited.into_iter().partition(|path| held.contains(path));
+    if !at_head.is_empty() {
+        let mut args = vec!["checkout", "-q", "HEAD", "--"];
+        args.extend(at_head);
+        GitVcs::run(args, dir)?;
+    }
+    if !absent.is_empty() {
+        let mut args = vec!["rm", "-q", "-f", "--ignore-unmatch", "--"];
+        args.extend(absent);
+        GitVcs::run(args, dir)?;
+    }
+    Ok(())
 }
 
 /// Remove each of `paths`, kept first by the caller.

@@ -342,11 +342,12 @@ src/switch.rs	name reserved	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/switch.rs	push-branch diverged	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/symlink.rs	(untokened:environment-passthrough)	-	1
 src/sync.rs	(untokened:environment-passthrough)	-	9
-src/sync.rs	(untokened:internal-invariant)	-	14
+src/sync.rs	(untokened:internal-invariant)	-	15
 src/sync.rs	(untokened:tally)	-	3
 src/sync.rs	abort-in-its-workspace	tests/kill_matrix/kill_matrix_test.rs	2
 src/sync.rs	checkout in a raw linked checkout	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/sync.rs	checkout in another workspace	tests/scenario/scenario_harness_test/scenarios.rs	2
+src/sync.rs	checkout-busy	tests/doctor/checkout_hold_test.rs	1
 src/sync.rs	clone-topology	tests/doctor/provenance_test.rs	1
 src/sync.rs	dropped-repo-has-unique-commits	tests/doctor/state_hygiene_test.rs	5
 src/sync.rs	edits dirty	tests/scenario/scenario_harness_test/scenarios.rs	2

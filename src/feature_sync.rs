@@ -2579,6 +2579,24 @@ fn integration_now(
     Ok((how, merged))
 }
 
+/// Whether `head` is the relock commit `op` made: a continue after it finds
+/// the reset done and relocked over.
+fn relocked_by(
+    op: &Op,
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+    head: &CommitId,
+) -> anyhow::Result<bool> {
+    let Some(owner) = crate::op_state::read_owner(&op.workspace)? else {
+        return Ok(false);
+    };
+    let Some(relock) = owner.relock() else {
+        return Ok(false);
+    };
+    Ok(crate::take_in::committed(vcs, views, dir, &relock.key)?.as_ref() == Some(head))
+}
+
 fn take_in_tip(op: &Op) -> anyhow::Result<Option<CommitId>> {
     let owner = crate::op_state::read_owner(&op.workspace)?;
     Ok(owner
@@ -2644,7 +2662,7 @@ fn take_project(
     let src = rev(source);
     let here = rev(head);
     if reset {
-        if head != source {
+        if head != source && !relocked_by(op, vcs, views, dir, head)? {
             let kept = views.store_write(vcs, dir, |store, _| {
                 store.keep(&BackupSource::Branch(branch.clone()), here.id(), None)
             })?;
