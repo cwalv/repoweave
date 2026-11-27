@@ -273,6 +273,22 @@ impl Views {
         if let Some(store) = held.stores.get_mut(&id) {
             Arc::make_mut(&mut store.seen).apply(effect);
         }
+        let mut moved = Vec::new();
+        branches_moved(effect, &mut moved);
+        for checkout in held.checkouts.values_mut() {
+            let Seen::Read(view) = &checkout.seen else {
+                continue;
+            };
+            let stale = match &view.on {
+                crate::vcs::On::Branch { name, tip } => moved
+                    .iter()
+                    .any(|(branch, to)| *branch == name && tip.as_ref() != *to),
+                crate::vcs::On::Detached { .. } => false,
+            };
+            if stale && checkout.handle.store().id() == &id {
+                checkout.seen = Seen::Unread;
+            }
+        }
         Ok(())
     }
 
@@ -501,6 +517,13 @@ impl Views {
     /// at `dir`: what is held of it and of its store is read again when next
     /// asked.
     pub fn moved_unseen(&self, dir: &Path) {
+        self.forget(dir);
+    }
+
+    /// A population write placed files and submodule checkouts in the
+    /// checkout at `dir` through no view: what is held of it and of its store
+    /// is read again when next asked.
+    pub fn populated(&self, dir: &Path) {
         self.forget(dir);
     }
 
@@ -987,6 +1010,19 @@ impl Held {
             }
         };
         Ok(self.stores.get_mut(&id).expect("inserted above"))
+    }
+}
+
+/// The branches `effect` moves, each with where it goes.
+fn branches_moved<'a>(effect: &'a Effect, out: &mut Vec<(&'a RawRefName, Option<&'a CommitId>)>) {
+    match effect {
+        Effect::Branch { name, to, .. } => out.push((name, to.as_ref())),
+        Effect::Many(effects) => {
+            for effect in effects {
+                branches_moved(effect, out);
+            }
+        }
+        _ => {}
     }
 }
 

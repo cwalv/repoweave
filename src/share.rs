@@ -132,7 +132,7 @@ pub(crate) fn create_worktree_populated(
         Ok(_) => {
             let sources = sources(vcs, views, dest, found.start());
             let filled = fill(population, dest, role, &sources, fs).map(Some);
-            views.wrote_files(dest);
+            views.populated(dest);
             filled
         }
         Err(_) => Ok(None),
@@ -167,7 +167,7 @@ pub(crate) fn create_detached_populated(
     create(CheckoutFiles::Unwritten)?;
     let sources = sources(vcs, views, dest, at);
     let filled = fill(population, dest, role, &sources, fs).map(Some);
-    views.wrote_files(dest);
+    views.populated(dest);
     filled
 }
 
@@ -249,7 +249,7 @@ pub(crate) fn reshare(
         Placing::OverIntact,
     );
     let repaired = verify_and_repair(population, member, &placed);
-    views.wrote_files(member);
+    views.populated(member);
     let mut placement = repaired?;
     placement.written = rewritten.len() - placement.reflinked - placement.hardlinked;
     Ok(Some(placement))
@@ -540,7 +540,7 @@ pub(crate) fn populate_submodules(
         sources: sources(vcs, views, member, &at),
     };
     populate_level(vcs, views, population, &level, role, fs, &mut done);
-    views.wrote_files(member);
+    views.populated(member);
     done
 }
 
@@ -619,7 +619,7 @@ pub(crate) fn follow_submodules(
             }
         }
     }
-    views.wrote_files(member);
+    views.populated(member);
     done
 }
 
@@ -700,7 +700,7 @@ fn populate_level(
             crate::settle::settle(vcs, &dest, role)?;
             Ok(placement)
         });
-        views.wrote_files(&dest);
+        views.populated(&dest);
         match filled {
             Ok(placement) => {
                 done.populated.push((shown, placement));
@@ -817,7 +817,7 @@ fn fetch_level(
             .check_out_submodule_from_upstream(workspace, submodule)
             .map_err(anyhow::Error::from)
             .and_then(|()| settle_submodule_tree(vcs, views, population, &dest, role));
-        views.wrote_files(&dest);
+        views.populated(&dest);
         match checked_out {
             Ok(()) => done.checked_out.push(shown),
             Err(e) => done.left.push((shown, format!("{e:#}"))),
