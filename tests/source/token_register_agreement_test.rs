@@ -100,6 +100,11 @@ const INTENDED_REUSE: &[(&str, &[&str], &str)] = &[
         "projects record different `history` for one member",
     ),
     (
+        "checkout-busy",
+        &["doctor", "refusal"],
+        "a checkout's last writer is still running, so rwv leaves the checkout as it stands",
+    ),
+    (
         "clone-topology",
         &["doctor", "refusal"],
         "a clone sits in a topology rwv does not maintain",
