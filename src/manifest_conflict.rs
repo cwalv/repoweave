@@ -367,7 +367,8 @@ pub(crate) fn reading(
             text_merge: stop.working.clone(),
         }));
     }
-    let Some([yours, incoming]) = vcs.conflict_picks(dir, Manifest::FILE_NAME, &stop.working)?
+    let Some([yours, incoming]) =
+        manifest_conflict(vcs, views, dir)?.and_then(|conflict| conflict.picks)
     else {
         return Ok(Some(Reading::Unreadable {
             what: "rwv.toml as the stop left it holds no region in conflict the VCS marked"
@@ -1188,8 +1189,8 @@ fn entered(
     }
     if stop.is_none() {
         if let Ok(working) = std::fs::read_to_string(dir.join(Manifest::FILE_NAME)) {
-            let sides = match vcs.conflict_sides(dir, Manifest::FILE_NAME) {
-                Ok(Some(sides)) => StopSides::Read(sides),
+            let sides = match manifest_conflict(vcs, views, dir) {
+                Ok(Some(conflict)) => sides_of(&conflict),
                 Ok(None) => return Ok(None),
                 Err(e) => StopSides::NotText(format!("{e:#}")),
             };
@@ -1203,6 +1204,37 @@ fn entered(
         }
     }
     reading(vcs, views, dir, stop.as_ref())
+}
+
+/// The conflict the checkout at `dir` records at `rwv.toml`.
+fn manifest_conflict(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+) -> Result<Option<crate::vcs::Conflict>, crate::vcs::VcsError> {
+    let seen = views.checkout(vcs, dir)?;
+    Ok(views
+        .handle(vcs, dir)?
+        .conflicts(&seen)?
+        .into_iter()
+        .find(|conflict| conflict.path == Manifest::FILE_NAME))
+}
+
+/// A conflict's sides as text, or that one is not.
+fn sides_of(conflict: &crate::vcs::Conflict) -> StopSides {
+    let text = |side: &Option<Vec<u8>>| side.clone().map(String::from_utf8).transpose();
+    match (
+        text(&conflict.base),
+        text(&conflict.yours),
+        text(&conflict.incoming),
+    ) {
+        (Ok(base), Ok(yours), Ok(incoming)) => StopSides::Read(ConflictSides {
+            base,
+            yours,
+            incoming,
+        }),
+        _ => StopSides::NotText(format!("a side of {} is not text", conflict.path)),
+    }
 }
 
 fn journaled_stop(workspace: &Path) -> anyhow::Result<Option<ManifestStop>> {
@@ -1634,8 +1666,8 @@ mod tests {
         let stop = ManifestStop {
             kind: ManifestStopKind::Conflicted,
             working: String::new(),
-            sides: match vcs.conflict_sides(tmp.path(), Manifest::FILE_NAME) {
-                Ok(Some(sides)) => StopSides::Read(sides),
+            sides: match manifest_conflict(vcs.as_ref(), &crate::views::Views::new(), tmp.path()) {
+                Ok(Some(conflict)) => sides_of(&conflict),
                 Ok(None) => panic!("rwv.toml is not unmerged"),
                 Err(e) => StopSides::NotText(format!("{e:#}")),
             },
@@ -1712,8 +1744,8 @@ mod tests {
         let stop = ManifestStop {
             kind: ManifestStopKind::Conflicted,
             working: std::fs::read_to_string(repo.join(Manifest::FILE_NAME)).unwrap(),
-            sides: StopSides::Read(
-                vcs.conflict_sides(repo, Manifest::FILE_NAME)
+            sides: sides_of(
+                &manifest_conflict(vcs.as_ref(), &crate::views::Views::new(), repo)
                     .unwrap()
                     .unwrap(),
             ),

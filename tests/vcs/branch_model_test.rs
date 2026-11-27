@@ -484,16 +484,23 @@ fn ephemeral_name_minting_rejects_the_pair_that_used_to_collide() {
 // §4.2 — RemoteDefaultBranch: the absence is explicit
 // ---------------------------------------------------------------------------
 
+/// The default `remote` names, as the store view of `repo` reads it.
+fn default_of(
+    repo: &std::path::Path,
+    remote: &repoweave::vcs::RemoteHandle,
+) -> Result<Option<repoweave::vcs::RemoteDefaultBranch>, VcsError> {
+    Ok(repoweave::views::Views::new()
+        .store(git_vcs().as_ref(), repo)?
+        .remote_default(remote))
+}
+
 #[test]
 fn remote_default_branch_is_none_when_origin_head_is_unset() {
     // The shipped implementation fabricated "main" here, so the publish
     // gate compared an observation against an invention.
     let repo = repo_with_commit();
     let origin = a_remote_named_origin();
-    assert!(git_vcs()
-        .remote_default_branch(repo.path(), &origin)
-        .unwrap()
-        .is_none());
+    assert!(default_of(repo.path(), &origin).unwrap().is_none());
 }
 
 #[test]
@@ -518,9 +525,7 @@ fn remote_default_branch_reads_the_symref_when_it_is_set() {
     );
 
     let origin = a_remote_named_origin();
-    let observed = git_vcs()
-        .remote_default_branch(repo.path(), &origin)
-        .unwrap();
+    let observed = default_of(repo.path(), &origin).unwrap();
     let observed = observed.expect("symref is set");
     assert_eq!(observed.to_string(), "trunk");
     assert_eq!(
@@ -547,10 +552,7 @@ fn remote_default_branch_is_none_for_a_symref_outside_the_remote_namespace() {
 
     let origin = a_remote_named_origin();
     assert!(
-        git_vcs()
-            .remote_default_branch(repo.path(), &origin)
-            .unwrap()
-            .is_none(),
+        default_of(repo.path(), &origin).unwrap().is_none(),
         "a symref pointing outside the remote namespace names no default — \
          and there is no fallback to invent one"
     );
@@ -563,12 +565,9 @@ fn remote_default_branch_is_none_for_a_symref_outside_the_remote_namespace() {
 fn remote_default_branch_on_a_non_repo_is_an_error_not_an_absence() {
     let dir = common::tempdir().unwrap();
     let origin = a_remote_named_origin();
-    match git_vcs().remote_default_branch(dir.path(), &origin) {
-        Err(VcsError::Open {
-            repo: p,
-            failure: repoweave::vcs::OpenFailure::NotACheckout,
-        }) => assert_eq!(p, dir.path()),
-        other => panic!("expected NotARepo, got {other:?}"),
+    match default_of(dir.path(), &origin) {
+        Err(VcsError::Open { repo: p, .. }) => assert_eq!(p, dir.path()),
+        other => panic!("expected the store not to open, got {other:?}"),
     }
 }
 

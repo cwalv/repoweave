@@ -89,10 +89,9 @@ fn a_remote_is_not_named_with_text() {
         "E0308",
         "a remote handle comes from the seam; core cannot spell one",
         r#"
-        use repoweave::vcs::{RemoteHandle, Vcs};
-        use std::path::Path;
-        pub fn fetch(vcs: &dyn Vcs, repo: &Path) {
-            let _ = vcs.remote_default_branch(repo, "origin");
+        use repoweave::vcs::{RemoteHandle, StoreView};
+        pub fn default_of(view: &StoreView) {
+            let _ = view.remote_default("origin");
         }
         pub fn keep(_: Option<RemoteHandle>) {}
         "#,

@@ -99,6 +99,9 @@ pub struct RemoteFacts {
     pub urls: Vec<String>,
     /// The remote's branches as last fetched.
     pub copies: BTreeMap<RawRefName, CommitId>,
+    /// The branch the remote names as its default, as last recorded; `None`
+    /// where none is recorded or the record names none of its branches.
+    pub default: Option<super::RemoteDefaultBranch>,
 }
 
 /// A checkout the store has registered.
@@ -492,6 +495,14 @@ impl StoreView {
             .unwrap_or_else(|| url_remote.clone())
     }
 
+    /// The branch `remote` names as its default, as last recorded.
+    pub fn remote_default(&self, remote: &RemoteHandle) -> Option<super::RemoteDefaultBranch> {
+        self.remotes
+            .iter()
+            .find(|facts| &facts.handle == remote)
+            .and_then(|facts| facts.default.clone())
+    }
+
     /// The project repo's url remote: the one recorded for it, else its only
     /// remote, else `None`.
     pub fn project_url_remote(&self) -> Option<RemoteHandle> {
@@ -740,6 +751,7 @@ mod tests {
             handle: RemoteHandle::new("origin"),
             urls: vec![],
             copies: BTreeMap::from([(name("main"), id(1)), (name("old"), id(2))]),
+            default: None,
         });
         view.checkouts.push(Registered {
             dir: PathBuf::from("/w"),

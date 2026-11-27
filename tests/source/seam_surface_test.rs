@@ -57,10 +57,6 @@ const SEAM: &[Trait] = &[
             ("registration", SECOND_READ),
             ("checkout_recorded_elsewhere", SECOND_READ),
             ("branch_left", SECOND_READ),
-            ("conflict_sides", SECOND_READ),
-            ("conflict_picks", SECOND_READ),
-            ("head_backup_source", SECOND_READ),
-            ("remote_default_branch", SECOND_READ),
             (
                 "has_commit_identity",
                 Extra(

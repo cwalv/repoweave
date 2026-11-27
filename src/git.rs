@@ -8,8 +8,8 @@ use crate::vcs::{
     ConflictOp, ContentIdentity, DerivedContentPolicy, DerivedContentResolution, DiscardOutcome,
     Holds, InTheWay, LocalRefName, LockDriverPart, MidOperation, On, PathStanding, PruningFetch,
     RawRefName, RecordedSubmodule, RefOrigin, RefRestoreOutcome, RefSavepoint, RefreshScope,
-    RefreshWrite, RemoteDefaultBranch, RemoteHandle, RemoteNameTaken, ResolvedRevisionId, Spelling,
-    StoppedKind, SubmoduleBirth, SubmoduleCheckout, SubmoduleFollow, ToolReadiness, TrackedFile,
+    RefreshWrite, RemoteHandle, RemoteNameTaken, ResolvedRevisionId, Spelling, StoppedKind,
+    SubmoduleBirth, SubmoduleCheckout, SubmoduleFollow, ToolReadiness, TrackedFile,
     TrackedFileKind, UnconfirmedRemote, UrlRemote, Vcs, VcsError, VerifiedRestoreOutcome,
 };
 use crate::vcs::{Attribution, CheckoutRestorePlan, Integrates, OwnStep, RefRestorePlan};
@@ -2771,64 +2771,41 @@ impl Vcs for GitVcs {
     // =======================================================================
     // The branch model
     // =======================================================================
+}
 
-    fn head_backup_source(&self, repo: &Path) -> Result<crate::vcs::BackupSource, VcsError> {
-        Ok(match read_now(repo)?.on {
-            On::Branch { name, .. } => crate::vcs::BackupSource::Branch(name),
-            On::Detached { .. } => match Self::rebasing(repo)? {
-                Some(branch) => crate::vcs::BackupSource::Branch(branch),
-                None => crate::vcs::BackupSource::DetachedHead,
-            },
+impl GitVcs {
+    /// The conflict at `path` in `checkout`, its sides read from the objects
+    /// `stages` names (base, yours, incoming) and its working file's picks.
+    pub(super) fn conflict_read(
+        &self,
+        checkout: &Path,
+        path: String,
+        kind: crate::vcs::ConflictKind,
+        stages: [Option<String>; 3],
+    ) -> Result<crate::vcs::Conflict, VcsError> {
+        let read = |id: Option<String>| -> Result<Option<Vec<u8>>, VcsError> {
+            id.map(|id| Self::run_bytes_in(&["cat-file", "blob", &id], checkout, &[], &[]))
+                .transpose()
+        };
+        let [base, yours, incoming] = stages;
+        let picks = match std::fs::read(checkout.join(&path)).map(String::from_utf8) {
+            Ok(Ok(text)) => self.picks_in(checkout, &path, &text)?,
+            _ => None,
+        };
+        Ok(crate::vcs::Conflict {
+            base: read(base)?,
+            yours: read(yours)?,
+            incoming: read(incoming)?,
+            picks,
+            path,
+            kind,
         })
     }
 
-    fn remote_default_branch(
-        &self,
-        repo: &Path,
-        remote: &RemoteHandle,
-    ) -> Result<Option<RemoteDefaultBranch>, VcsError> {
-        // A non-repo is an error; an unset symref is an absence. Keeping
-        // those apart is the same move a checkout's view makes reading HEAD, applied to the
-        // other side of the L1 publish gate.
-        handle::open(repo)?;
-        match Self::run_trimmed(["symbolic-ref", &remote_tracking(remote, "HEAD")], repo) {
-            // No fallback: an unset or malformed symref is an absence, not
-            // a guess. A caller that invents a name here trades an honest
-            // refusal for a comparison against a fabrication.
-            Ok(target) => Ok(RemoteDefaultBranch::from_symref_target(
-                &target,
-                &remote_tracking_namespace(remote),
-            )),
-            Err(_) => Ok(None),
-        }
-    }
-
-    fn conflict_sides(
-        &self,
-        checkout: &Path,
-        path: &str,
-    ) -> Result<Option<crate::vcs::ConflictSides>, VcsError> {
-        let [yours_stage, incoming_stage] = yours_and_incoming_stages(self, checkout)?;
-        let mut sides = crate::vcs::ConflictSides {
-            base: None,
-            yours: None,
-            incoming: None,
-        };
-        let mut any = false;
-        for (_, blob, stage) in Self::stage_entries(checkout, path)? {
-            let text = Self::run(["cat-file", "blob", blob.as_str()], checkout)?;
-            any = true;
-            match stage.as_str() {
-                "1" => sides.base = Some(text),
-                stage if stage == yours_stage => sides.yours = Some(text),
-                stage if stage == incoming_stage => sides.incoming = Some(text),
-                _ => {}
-            }
-        }
-        Ok(any.then_some(sides))
-    }
-
-    fn conflict_picks(
+    /// `text`, a working file of `path` left conflicted in `checkout`, with
+    /// every region in conflict taken from yours, then from incoming; `None`
+    /// where it holds no region in conflict, or one that is not well formed.
+    pub(super) fn picks_in(
         &self,
         checkout: &Path,
         path: &str,
@@ -2850,9 +2827,22 @@ impl Vcs for GitVcs {
             _ => [other, head],
         }))
     }
-}
 
-impl GitVcs {
+    /// What a backup of `repo`'s HEAD is a backup of: the branch it stands
+    /// on, or the one a stopped rebase moves.
+    pub(super) fn head_backup_source(
+        &self,
+        repo: &Path,
+    ) -> Result<crate::vcs::BackupSource, VcsError> {
+        Ok(match read_now(repo)?.on {
+            On::Branch { name, .. } => crate::vcs::BackupSource::Branch(name),
+            On::Detached { .. } => match Self::rebasing(repo)? {
+                Some(branch) => crate::vcs::BackupSource::Branch(branch),
+                None => crate::vcs::BackupSource::DetachedHead,
+            },
+        })
+    }
+
     pub(super) fn set_detached_head(
         &self,
         repo: &Path,

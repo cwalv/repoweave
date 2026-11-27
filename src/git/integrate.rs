@@ -686,8 +686,7 @@ fn conflicts_of(dir: &Path, now: &CheckoutView) -> Result<Vec<Conflict>, VcsErro
             stages.entry(path.to_owned()).or_default()[n - 1] = Some(blob.to_owned());
         }
     }
-    Ok(now
-        .edits
+    now.edits
         .iter()
         .filter_map(|e| match &e.kind {
             EditKind::Unresolved(kind) => Some((e.path.clone(), kind.clone())),
@@ -700,15 +699,9 @@ fn conflicts_of(dir: &Path, now: &CheckoutView) -> Result<Vec<Conflict>, VcsErro
             } else {
                 (two, three)
             };
-            Conflict {
-                path,
-                kind,
-                base,
-                yours,
-                incoming,
-            }
+            GitVcs.conflict_read(dir, path, kind, [base, yours, incoming])
         })
-        .collect())
+        .collect()
 }
 
 pub(super) fn resume(at: At<'_>, seen: &CheckoutView) -> Result<Resumed, VcsError> {

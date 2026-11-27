@@ -252,6 +252,7 @@ impl StoreOps for GitStore {
                 handle: absent.remote().clone(),
                 urls: vec![url.to_owned()],
                 copies: std::collections::BTreeMap::new(),
+                default: None,
             }),
         ))
     }
@@ -269,6 +270,7 @@ impl StoreOps for GitStore {
             handle: seen.handle.clone(),
             urls: vec![url.as_str().to_owned()],
             copies: seen.copies.clone(),
+            default: seen.default.clone(),
         }))
     }
 }

@@ -6,7 +6,7 @@ use crate::op_state::SavepointKey;
 use crate::vcs::{
     Attribution, CheckoutRestorePlan, CheckoutView, Effect, Integrates, LineOutcome,
     RefRestoreOutcome, RefRestorePlan, RestoreConsent, RestoreLine, RestorePlan, RestoreStep,
-    RestoreTarget, RestoreWhat, Restored, Vcs, VcsError, VerifiedRestoreOutcome,
+    RestoreTarget, RestoreWhat, Restored, VcsError, VerifiedRestoreOutcome,
 };
 use crate::vcs::{
     BackupMark, BackupSource, BackupWitness, CommitId, Operation, RawRefName, Recovered, StoreId,

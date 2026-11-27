@@ -2241,8 +2241,9 @@ pub enum RefOrigin {
 /// a `RemoteRef` is the projection of a *declared* [`TrackingRef`], a
 /// `RemoteDefaultBranch` is *observed* remote state.
 ///
-/// Its sole producer is [`Vcs::remote_default_branch`], which returns
-/// `None` when the remote's HEAD is unset or malformed. **There is no
+/// Its sole producer is the store view's reading of each remote
+/// ([`StoreView::remote_default`]), which answers `None` when the remote's
+/// HEAD is unset or malformed. **There is no
 /// fallback** — a guessed name here would let a caller compare an
 /// observation against an invention instead of refusing and saying the
 /// remote's HEAD is unset. *Which* ref publishes, and where a non-default
@@ -3331,52 +3332,11 @@ pub trait Vcs: Send + Sync {
 
     // ---- publish ----------------------------------------------------------
 
-    /// `remote`'s declared primary branch, or `None` when it is unset or
-    /// malformed. **No fallback** — see [`RemoteDefaultBranch`].
-    fn remote_default_branch(
-        &self,
-        repo: &Path,
-        remote: &RemoteHandle,
-    ) -> Result<Option<RemoteDefaultBranch>, VcsError>;
-
     // ---- listing ----------------------------------------------------------
 
     // ---- backups ----------------------------------------------------------
 
-    /// What a backup of `repo`'s HEAD is a backup of.
-    fn head_backup_source(&self, repo: &Path) -> Result<BackupSource, VcsError> {
-        Ok(match self.open(repo)?.view()?.on {
-            On::Branch { name, .. } => BackupSource::Branch(name),
-            On::Detached { .. } => BackupSource::DetachedHead,
-        })
-    }
-
     // ---- population -------------------------------------------------------
-
-    /// The three sides a merge recorded for `path`, left conflicted in
-    /// `checkout`; `None` when `path` is not conflicted there.
-    ///
-    /// For git: the index's stages 1, 2 and 3, stages 2 and 3 swapped in a
-    /// rebase, whose stage 2 is the commit replayed onto.
-    fn conflict_sides(
-        &self,
-        checkout: &Path,
-        path: &str,
-    ) -> Result<Option<ConflictSides>, VcsError>;
-
-    /// `text`, a working file of `path` the VCS left conflicted in
-    /// `checkout`, with every region in conflict taken from yours, then from
-    /// incoming; `None` where `text` holds no region in conflict, or one that
-    /// is not well formed.
-    ///
-    /// For git: the halves of its conflict markers, `conflict-marker-size`
-    /// long, any base section dropped; HEAD's half is incoming in a rebase.
-    fn conflict_picks(
-        &self,
-        checkout: &Path,
-        path: &str,
-        text: &str,
-    ) -> Result<Option<[String; 2]>, VcsError>;
 }
 
 /// A repository a workspace records as checked out at `path`, at `commit`.

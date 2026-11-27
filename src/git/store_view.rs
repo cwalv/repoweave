@@ -51,6 +51,7 @@ impl GitVcs {
                 handle: RemoteHandle::new(name.clone()),
                 urls: urls.clone(),
                 copies: BTreeMap::new(),
+                default: None,
             })
             .collect();
         let mut branches = BTreeMap::new();
@@ -60,6 +61,7 @@ impl GitVcs {
         let records_prefix = RwvRef::Records.prefix();
         let rwv_root = format!("{}/", super::rwv_ref::ROOT);
         let mut unclassified: Vec<(String, String)> = Vec::new();
+        let mut defaults: Vec<(String, String)> = Vec::new();
         let listing = Self::run(
             [
                 "for-each-ref",
@@ -75,6 +77,12 @@ impl GitVcs {
                 return Err(unreadable(run_in, line));
             };
             if !symref.is_empty() {
+                if let Some(remote) = refname
+                    .strip_prefix(REMOTE_TRACKING_ROOT)
+                    .and_then(|tracked| tracked.strip_suffix("/HEAD"))
+                {
+                    defaults.push((remote.to_owned(), symref.to_owned()));
+                }
                 continue;
             }
             let classified = refname.starts_with(LOCAL_BRANCH_NAMESPACE)
@@ -119,6 +127,7 @@ impl GitVcs {
                         handle: RemoteHandle::new(remote),
                         urls: Vec::new(),
                         copies: BTreeMap::new(),
+                        default: None,
                     });
                 }
                 if let Some(facts) = remotes.iter_mut().find(|r| r.handle.name() == remote) {
@@ -156,6 +165,14 @@ impl GitVcs {
             }
         }
         Self::commits_only(run_in, &mut kept.unclaimed)?;
+        for (remote, target) in defaults {
+            if let Some(facts) = remotes.iter_mut().find(|r| r.handle.name() == remote) {
+                facts.default = crate::vcs::RemoteDefaultBranch::from_symref_target(
+                    &target,
+                    &super::remote_tracking_namespace(&facts.handle),
+                );
+            }
+        }
         let configured = |name: &Option<String>| {
             name.as_ref()
                 .filter(|name| settings.remotes.contains_key(*name))

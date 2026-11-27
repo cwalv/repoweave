@@ -263,7 +263,7 @@ pub(super) fn conflicts(at: At<'_>, seen: &CheckoutView) -> Result<Vec<Conflict>
     }
     let replaying = at.private_dir.join("rebase-merge").exists()
         || at.private_dir.join("rebase-apply").exists();
-    Ok(stages
+    stages
         .into_iter()
         .map(|(path, [base, two, three])| {
             let (yours, incoming) = if replaying {
@@ -282,15 +282,9 @@ pub(super) fn conflicts(at: At<'_>, seen: &CheckoutView) -> Result<Vec<Conflict>
                 _ => ConflictKind::Content,
             };
             let oid = |s: Option<Blob>| s.map(|(_, o)| o);
-            Conflict {
-                path,
-                kind,
-                base: oid(base),
-                yours: oid(yours),
-                incoming: oid(incoming),
-            }
+            GitVcs.conflict_read(at.dir, path, kind, [oid(base), oid(yours), oid(incoming)])
         })
-        .collect())
+        .collect()
 }
 
 pub(super) fn read_backup(

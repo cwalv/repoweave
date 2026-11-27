@@ -13148,9 +13148,11 @@ fn leave_target(
         }
         let source = match &write.branch {
             Some(branch) => crate::vcs::BackupSource::Branch(branch.clone()),
-            None => vcs
-                .head_backup_source(&write.dir)
-                .unwrap_or(crate::vcs::BackupSource::DetachedHead),
+            None => views
+                .checkout(vcs.as_ref(), &write.dir)
+                .map_or(crate::vcs::BackupSource::DetachedHead, |seen| {
+                    seen.backup_source()
+                }),
         };
         if let Err(e) = keep_unreached(
             vcs.as_ref(),
@@ -13715,9 +13717,11 @@ fn leave_checkout(
         .ok()
         .and_then(|view| view.saved_tip(key));
     if let Some(saved) = &saved {
-        let source = vcs
-            .head_backup_source(abs)
-            .unwrap_or(crate::vcs::BackupSource::DetachedHead);
+        let source = views
+            .checkout(vcs, abs)
+            .map_or(crate::vcs::BackupSource::DetachedHead, |seen| {
+                seen.backup_source()
+            });
         if let Err(e) = keep_unreached(vcs, views, abs, &source, saved.id(), named) {
             eprintln!("  {label}: {e:#}");
             tally.any_failure = true;

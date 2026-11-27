@@ -645,23 +645,6 @@ impl Vcs for FakeVcs {
         None
     }
 
-    fn conflict_sides(
-        &self,
-        _checkout: &Path,
-        _path: &str,
-    ) -> Result<Option<crate::vcs::ConflictSides>, VcsError> {
-        unsupported("conflict_sides")
-    }
-
-    fn conflict_picks(
-        &self,
-        _checkout: &Path,
-        _path: &str,
-        _text: &str,
-    ) -> Result<Option<[String; 2]>, VcsError> {
-        unsupported("conflict_picks")
-    }
-
     fn branch_left(&self, _checkout: &Path) -> Result<Option<RawRefName>, VcsError> {
         unsupported("branch_left")
     }
@@ -680,14 +663,6 @@ impl Vcs for FakeVcs {
 
     fn checkout_recorded_elsewhere(&self, _checkout: &Path) -> Option<PathBuf> {
         unsupported("checkout_recorded_elsewhere")
-    }
-
-    fn remote_default_branch(
-        &self,
-        _repo: &Path,
-        _remote: &RemoteHandle,
-    ) -> Result<Option<RemoteDefaultBranch>, VcsError> {
-        unsupported("remote_default_branch")
     }
 }
 

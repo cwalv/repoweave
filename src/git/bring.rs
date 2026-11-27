@@ -2801,6 +2801,7 @@ fn seam_carried(c: write::Carried) -> Carried {
                 base: None,
                 yours: None,
                 incoming: None,
+                picks: None,
             })
             .collect(),
         kept_in_backup: c

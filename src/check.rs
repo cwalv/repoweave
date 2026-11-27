@@ -5505,7 +5505,7 @@ fn url_on_default_branch(
         .store(&*vcs, &dir)
         .map(|view| view.project_url_remote())
         .ok()??;
-    let default = vcs.remote_default_branch(&dir, &remote).ok()??;
+    let default = views.store(&*vcs, &dir).ok()?.remote_default(&remote)?;
     let branch = crate::vcs::TrackingRef::try_from(&default).ok()?;
     let raw = crate::vcs::RawRefName::new(branch.local_counterpart().as_str());
     let tip = views

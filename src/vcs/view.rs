@@ -310,6 +310,22 @@ impl std::fmt::Display for On {
 }
 
 impl CheckoutView {
+    /// What a backup of where the checkout stands is a backup of: the branch
+    /// it stands on, or the one a stopped operation moves when it ends.
+    pub fn backup_source(&self) -> super::BackupSource {
+        match &self.on {
+            On::Branch { name, .. } => super::BackupSource::Branch(name.clone()),
+            On::Detached { .. } => self
+                .stopped
+                .as_ref()
+                .and_then(|s| s.moves_when_done.clone())
+                .map_or(
+                    super::BackupSource::DetachedHead,
+                    super::BackupSource::Branch,
+                ),
+        }
+    }
+
     /// The commit the checkout stands on, refused on a branch with no commit
     /// yet since nothing can be pinned or moved from there.
     pub fn head(&self, dir: &Path) -> Result<ResolvedRevisionId, VcsError> {

@@ -559,11 +559,10 @@ pub fn run_add(
         }
 
         let url_remote = present_url_remote(vcs.as_ref(), &dest, &clone_url)?;
-        let Some(remote_default) =
-            vcs.remote_default_branch(&dest, &url_remote)
-                .with_context(|| {
-                    format!("failed to determine default branch for {}", dest.display())
-                })?
+        let Some(remote_default) = views
+            .store(vcs.as_ref(), &dest)
+            .with_context(|| format!("failed to determine default branch for {}", dest.display()))?
+            .remote_default(&url_remote)
         else {
             crate::refuse!(
                 RefusalKind::NoRemoteDefaultBranch,
@@ -1409,14 +1408,15 @@ fn run_add_from_local_path(
         return Ok(None);
     }
 
-    let Some(remote_default) = vcs
-        .remote_default_branch(clone_dir, &url_remote)
+    let Some(remote_default) = views
+        .store(vcs, clone_dir)
         .with_context(|| {
             format!(
                 "failed to determine default branch for {}",
                 clone_dir.display()
             )
         })?
+        .remote_default(&url_remote)
     else {
         crate::refuse!(
             RefusalKind::NoRemoteDefaultBranch,

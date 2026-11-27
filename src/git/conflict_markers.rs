@@ -62,7 +62,6 @@ pub(super) fn halves(text: &str, size: usize, based: bool) -> Option<[String; 2]
 mod tests {
     use super::*;
     use crate::git::{git_command_in_test, GitVcs, LineEndings};
-    use crate::vcs::Vcs;
     use std::collections::BTreeMap;
     use std::io::Write;
     use std::path::Path;
@@ -159,7 +158,7 @@ mod tests {
         let text = working(repo);
         assert!(text.contains("<<<<<<<<<<< "), "{text}");
         assert_eq!(
-            GitVcs.conflict_picks(repo, "rwv.toml", &text).unwrap(),
+            GitVcs.picks_in(repo, "rwv.toml", &text).unwrap(),
             Some(["a\nyours\nc\n".to_owned(), "a\nincoming\nc\n".to_owned()])
         );
     }
@@ -339,9 +338,7 @@ mod tests {
             };
             let args: Vec<&str> = how.iter().copied().chain([incoming.as_str()]).collect();
             let stopped = !git(repo, &args).status.success();
-            let picks = GitVcs
-                .conflict_picks(repo, "rwv.toml", &working(repo))
-                .unwrap();
+            let picks = GitVcs.picks_in(repo, "rwv.toml", &working(repo)).unwrap();
             git(repo, &[if replay { "rebase" } else { "merge" }, "--abort"]);
             let expected = stopped.then(|| {
                 conflicts += 1;

@@ -593,14 +593,14 @@ is entered and clears when a continue takes it past. The reading, the stop's
 printed lines and the continue's resolution live in `src/manifest_conflict.rs`.
 
 **A conflict stop** (`conflicted`): the VCS left regions of `rwv.toml` in
-conflict. The stop reads the three sides (`Vcs::conflict_sides`) and the file as
+conflict. The stop reads the three sides (`CheckoutOps::conflicts`) and the file as
 the VCS left it, journals that file as `working`, and prints each entry both
 sides changed differently with each side's value. An entry is a key of a member,
 of an integration's table or of `[workweave]` that every side holds; a table
 some side lacks and every other top-level key are each one whole. What the VCS
 merged outside the regions stands. `--continue --keep yours|incoming`
 (`manifest_conflict::Side`) takes that side in each region
-(`Vcs::conflict_picks`), sets each entry only the other side changed to that
+(the conflict's `picks`), sets each entry only the other side changed to that
 side's value, writes the result and marks it resolved. Where no entry is in
 conflict a bare continue does the same. It first keeps the project repo's
 edits as a backup, and it refuses, writing nothing, where `rwv.toml` differs
