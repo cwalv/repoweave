@@ -23,7 +23,7 @@ const USAGE: &str = "usage:
                   [--mut-finish-overwrites] [--mut-backup-unkeyed] [--mut-warrant-unkept]
                   [--mut-no-group-rule] [--mut-recover-ignores-moved] [COMMON]
                   OPERATION: bring-up | advance | rewritten | switch | detach | set-aside | commit
-  rwv-model linked PLAN [--left nothing|other-op|unkeyed] [--concurrent] [--edits N] [--kills N]
+  rwv-model linked PLAN [--left nothing|other-op|unkeyed] [--placement written|placed|placed-mismatch] [--concurrent] [--edits N] [--kills N]
                   [--mut-unkeyed-recovered] [--mut-abort-abandons] [--mut-delete-despite-failure]
                   [--mut-abort-skips-own] [--mut-create-after-drop] [--mut-abort-leaves-removed]
                   [--mut-no-group-rule] [--mut-undo-by-journal]
@@ -200,6 +200,16 @@ fn linked_cfg(a: &Args) -> Result<linked::Cfg, String> {
         concurrent: a.has("--concurrent"),
         edits: small("--edits", 1)?,
         kills: small("--kills", 1)?,
+        placement: match a.value("--placement") {
+            None | Some("written") => linked::Placement::Written,
+            Some("placed") => linked::Placement::Placed,
+            Some("placed-mismatch") => linked::Placement::PlacedMismatch,
+            Some(v) => {
+                return Err(format!(
+                    "--placement takes written, placed or placed-mismatch, not {v}"
+                ))
+            }
+        },
         mutants: linked::Mutants {
             unkeyed_recovered: a.has("--mut-unkeyed-recovered"),
             abort_abandons: a.has("--mut-abort-abandons"),
@@ -210,6 +220,9 @@ fn linked_cfg(a: &Args) -> Result<linked::Cfg, String> {
             no_group_rule: a.has("--mut-no-group-rule"),
             undo_by_journal: a.has("--mut-undo-by-journal"),
             doctor_finishes_keyed: a.has("--mut-doctor-finishes-keyed"),
+            placed_unverified: a.has("--mut-placed-unverified"),
+            repair_unkept: a.has("--mut-repair-unkept"),
+            finish_unrepaired: a.has("--mut-finish-unrepaired"),
         },
     })
 }
@@ -681,6 +694,11 @@ const RELEASE: &[&str] = &[
     "seats --ops 4",
     "linked align --left other-op --edits 15 --kills 15 --concurrent",
     "linked align --left unkeyed --edits 15 --kills 15 --concurrent",
+    "linked align --placement placed --edits 15 --kills 15 --concurrent",
+    "linked align --placement placed-mismatch --edits 15 --kills 15 --concurrent",
+    "linked align --placement placed-mismatch --left unkeyed --edits 15 --kills 15 --concurrent",
+    "linked mixed --placement placed-mismatch --left unkeyed --edits 15 --kills 15 --concurrent",
+    "linked mixed --placement placed-mismatch --left other-op --edits 15 --kills 15 --concurrent",
     "restore working --edits 0 --mut-writes-not-compared --expect LOSS",
     "integrate replay --kills 1 --hand 1 --mut-fold-missing-as-dropped --expect RECORD-UNTRUTHFUL",
     "integrate replay --kills 2 --hand 0 --mut-recover-writes-brought --expect RECORD-UNTRUTHFUL",
@@ -705,6 +723,9 @@ const RELEASE: &[&str] = &[
     "linked prune --kills 1 --edits 0 --mut-no-group-rule --expect RACE",
     "linked align --left other-op --kills 0 --edits 0 --mut-undo-by-journal --expect WRONG-WRITE",
     "linked prune --kills 1 --edits 0 --mut-doctor-finishes-keyed --expect WRONG-WRITE",
+    "linked align --placement placed-mismatch --kills 0 --edits 0 --mut-placed-unverified --expect WRONG-WRITE",
+    "linked align --placement placed-mismatch --kills 1 --edits 0 --mut-finish-unrepaired --expect WRONG-WRITE",
+    "linked align --placement placed --kills 1 --edits 1 --mut-repair-unkept --expect LOSS",
     "linked mixed --left unkeyed --edits 2 --kills 2 --concurrent --check-reduction",
     "linked retire --left other-op --edits 2 --kills 2 --concurrent --check-reduction",
     "hold --readers 3 --writers 2 --kills 1 --hook-job",

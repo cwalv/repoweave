@@ -87,6 +87,24 @@ pub struct Mutants {
     pub undo_by_journal: bool,
     /// `rwv doctor --fix` finishes a marker an operation's key names.
     pub doctor_finishes_keyed: bool,
+    /// A create unmarks without comparing the files it placed to the
+    /// record.
+    pub placed_unverified: bool,
+    /// A create's recovery checks a file out again over what it holds
+    /// without keeping that first.
+    pub repair_unkept: bool,
+    /// A create's recovery leaves a placed file that is not the record's.
+    pub finish_unrepaired: bool,
+}
+
+/// How a create fills its files: by writing every one, or by placing what
+/// other checkouts of the store hold first, where a placed file may not
+/// match the record.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Placement {
+    Written,
+    Placed,
+    PlacedMismatch,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -96,6 +114,7 @@ pub struct Cfg {
     pub concurrent: bool,
     pub edits: u8,
     pub kills: u8,
+    pub placement: Placement,
     pub mutants: Mutants,
 }
 
@@ -114,6 +133,8 @@ impl Cfg {
 enum F {
     Tgt,
     Torn,
+    /// Placed from another checkout, and not the record's bytes.
+    Off,
     T(u8),
 }
 
@@ -172,7 +193,10 @@ pub enum CallPc {
     Keep,
     Mark,
     Register,
+    Place,
     Files,
+    Verify,
+    Repair,
     Deregister,
     Result,
     Unmark,
@@ -230,11 +254,15 @@ pub fn table_step(act: Act, pc: CallPc) -> Option<&'static str> {
     match (act, pc) {
         (Act::Remove, CallPc::Keep) => Some("K"),
         (_, CallPc::Mark) => Some("M"),
-        (Act::Create, CallPc::Register | CallPc::Files) => Some("W1"),
+        (
+            Act::Create,
+            CallPc::Register | CallPc::Place | CallPc::Files | CallPc::Verify | CallPc::Repair,
+        ) => Some("W1"),
         (Act::Remove, CallPc::Files | CallPc::Deregister) => Some("W1"),
         (_, CallPc::Result) => Some("R"),
         (_, CallPc::Unmark) => Some("U"),
-        (Act::Create, CallPc::Keep | CallPc::Deregister) | (Act::Remove, CallPc::Register) => None,
+        (Act::Create, CallPc::Keep | CallPc::Deregister)
+        | (Act::Remove, CallPc::Register | CallPc::Place | CallPc::Verify | CallPc::Repair) => None,
         (Act::Create | Act::Remove, CallPc::Hold) => None,
     }
 }
@@ -253,7 +281,10 @@ pub fn steps_run() -> BTreeSet<(Operation, &'static str)> {
         CallPc::Keep,
         CallPc::Mark,
         CallPc::Register,
+        CallPc::Place,
         CallPc::Files,
+        CallPc::Verify,
+        CallPc::Repair,
         CallPc::Deregister,
         CallPc::Result,
         CallPc::Unmark,
@@ -289,10 +320,10 @@ fn keep(kept: &mut BTreeSet<u8>, f: Option<F>) {
 }
 
 /// `recover(Resolve)` by the per-path rule: a create's file is written
-/// where it stands absent or part written, and an edit made there since is
-/// left and kept; a removal keeps what the file holds, then takes the file
+/// where it stands absent or part written, and a file that is not the
+/// record's is kept first and checked out again; a removal keeps what the file holds, then takes the file
 /// and the registration.
-fn resolve(s: &mut S, i: usize) {
+fn resolve(cfg: &Cfg, s: &mut S, i: usize) {
     if s.slots[i].child.is_some() {
         s.race = true;
     }
@@ -302,9 +333,14 @@ fn resolve(s: &mut S, i: usize) {
         Act::Create => {
             match slot.file {
                 None | Some(F::Torn) => slot.file = Some(F::Tgt),
+                Some(F::Off) if cfg.mutants.finish_unrepaired => {}
+                Some(F::Off) => slot.file = Some(F::Tgt),
                 Some(F::Tgt) => {}
                 Some(F::T(x)) => {
-                    s.kept.insert(x);
+                    if !cfg.mutants.repair_unkept {
+                        s.kept.insert(x);
+                    }
+                    slot.file = Some(F::Tgt);
                 }
             }
             s.slots[i].reg = true;
@@ -430,14 +466,52 @@ fn call_step(cfg: &Cfg, s: &mut S, i: u8, act: Act, pc: CallPc) -> String {
         }
         CallPc::Register => {
             s.slots[ri].reg = true;
-            next(s, CallPc::Files);
+            next(
+                s,
+                match cfg.placement {
+                    Placement::Written => CallPc::Files,
+                    Placement::Placed | Placement::PlacedMismatch => CallPc::Place,
+                },
+            );
             format!("slot {ri}: registered")
+        }
+        CallPc::Place => {
+            if s.slots[ri].file.is_none() {
+                s.slots[ri].file = Some(F::Torn);
+            }
+            next(s, CallPc::Files);
+            format!("slot {ri}: what other checkouts hold placed, the rest missing")
+        }
+        CallPc::Verify => {
+            let seen = s.slots[ri].file;
+            proc(s).seen = seen;
+            next(s, CallPc::Repair);
+            format!("slot {ri}: each placed file compared to the record")
+        }
+        CallPc::Repair => {
+            if matches!(proc(s).seen, Some(F::Off | F::T(_))) && !cfg.mutants.placed_unverified {
+                overwrite(s, ri);
+                s.slots[ri].file = Some(F::Tgt);
+            }
+            next(s, CallPc::Result);
+            format!("slot {ri}: each placed file that differs checked out again")
         }
         CallPc::Files => match act {
             Act::Create => {
+                let placed =
+                    s.slots[ri].file == Some(F::Torn) && cfg.placement == Placement::PlacedMismatch;
                 write_files(s, ri);
-                next(s, CallPc::Result);
-                format!("slot {ri}: files written")
+                if placed {
+                    s.slots[ri].file = Some(F::Off);
+                }
+                next(
+                    s,
+                    match cfg.placement {
+                        Placement::Written => CallPc::Result,
+                        Placement::Placed | Placement::PlacedMismatch => CallPc::Verify,
+                    },
+                );
+                format!("slot {ri}: missing files written")
             }
             Act::Remove => {
                 overwrite(s, ri);
@@ -511,7 +585,7 @@ fn finish_own(cfg: &Cfg, s: &mut S, i: u8) -> String {
             format!("slot {ri}: abort leaves its own removal as it stood")
         }
     } else {
-        resolve(s, ri);
+        resolve(cfg, s, ri);
         format!(
             "slot {ri}: the operation's own interrupted {:?} finished",
             m.act
@@ -558,7 +632,7 @@ fn step(cfg: &Cfg, s: &mut S) -> String {
                         if keyed {
                             s.wrong = Some("doctor finished a write an operation's own --continue or abort owns");
                         }
-                        resolve(s, ri);
+                        resolve(cfg, s, ri);
                     }
                     s.proc = None;
                     "every interrupted write no operation's key names finished; keyed ones reported"
@@ -568,7 +642,7 @@ fn step(cfg: &Cfg, s: &mut S) -> String {
                     for ri in 0..SLOTS {
                         let busy = s.slots[ri].child.is_some() && !cfg.mutants.no_group_rule;
                         if s.slots[ri].marker.is_some_and(|m| m.key == Key::OtherOp) && !busy {
-                            resolve(s, ri);
+                            resolve(cfg, s, ri);
                         }
                     }
                     s.proc = None;
@@ -1002,6 +1076,16 @@ impl Model for LinkedModel {
             v.push(Violation {
                 kind: "PARITY-GUARD-WINDOW",
                 key: "a live removal deletes a file changed after its keep-first read".into(),
+                recovery: None,
+            });
+        }
+        if t.slots
+            .iter()
+            .any(|x| x.marker.is_none() && x.file == Some(F::Off))
+        {
+            v.push(Violation {
+                kind: "WRONG-WRITE",
+                key: "a create ended holding a placed file that is not the record's".into(),
                 recovery: None,
             });
         }

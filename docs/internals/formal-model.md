@@ -96,7 +96,18 @@ A violation prints the shortest trace from an initial state, and for
   `Interrupted` until its owner finishes it: `rwv doctor --fix` finishes a
   keyless one only, and one an operation's key names is that operation's
   `--continue` or abort's to finish; a live git refuses `Busy`. A retire keeps the workweave when
-  a removal fails. One file per checkout.
+  a removal fails. A create with `--placement placed` registers without
+  files, places what other checkouts of the store hold, writes the missing
+  files, compares each placed file to the record and checks out again each
+  one that differs, all inside its marker; `placed-mismatch` has the placer
+  take a file whose bytes are not the record's. Killed between placed paths
+  or between the compare and the repair, the create's recovery writes the
+  missing files and keeps first, then checks out again, every file that
+  differs from the record, an operator's edit made after the kill
+  included. A create that ends holding a placed file not the record's is
+  `WRONG-WRITE` (mutants `--mut-placed-unverified`,
+  `--mut-finish-unrepaired`); a recovery that checks out again without
+  keeping first is `LOSS` (`--mut-repair-unkept`). One file per checkout.
 - `hold.rs`: one checkout's hold and marker as other processes see them.
   A writer runs a bracketed write whose VCS step is a child it leads (the
   marker names the child's group before the handshake byte lets it run
