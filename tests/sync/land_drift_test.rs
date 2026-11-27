@@ -2455,14 +2455,15 @@ fn a_carry_under_explicit_bare_repository_discovery_runs_and_walks_back() {
 fn a_carried_lock_edited_on_a_moved_line_merges_through_its_driver() {
     let f = fixture();
     let ww_project = f.ww.join("projects").join(PROJECT);
-    let lock = ww_project.join("rwv.lock");
-    let had = std::fs::read_to_string(&lock).unwrap();
+    let carried_lock = ww_project.join("rwv.lock");
+    let had = std::fs::read_to_string(&carried_lock).unwrap();
     let spaced = |pad: &str| {
         let mut lines: Vec<String> = had.lines().map(str::to_owned).collect();
         lines[1].push_str(pad);
         format!("{}\n", lines.join("\n"))
     };
-    std::fs::write(&lock, spaced(" ")).unwrap();
+    // raw lock bytes: a whitespace edit on one line, which the builder writes no other way
+    std::fs::write(&carried_lock, spaced(" ")).unwrap();
     std::fs::create_dir_all(&f.scratch).unwrap();
     let elsewhere = f.scratch.join("project-elsewhere");
     common::git_in(
@@ -2476,6 +2477,7 @@ fn a_carried_lock_edited_on_a_moved_line_merges_through_its_driver() {
             "ww/project",
         ],
     );
+    // raw lock bytes: the moved side's whitespace edit on the same line
     std::fs::write(elsewhere.join("rwv.lock"), spaced("  ")).unwrap();
     common::git_in(&elsewhere, &["commit", "-q", "-am", "moved elsewhere"]);
     let moved = common::git_in(&elsewhere, &["rev-parse", "HEAD"]);
@@ -2493,7 +2495,7 @@ fn a_carried_lock_edited_on_a_moved_line_merges_through_its_driver() {
         "{said}"
     );
     assert!(!said.contains("rwv.lock did not merge"), "{said}");
-    let merged = std::fs::read_to_string(&lock).unwrap();
+    let merged = std::fs::read_to_string(&carried_lock).unwrap();
     assert!(!merged.contains("<<<<<<<"), "{merged}\n{said}");
     repoweave::manifest::LockFile::from_json_str(&merged)
         .unwrap_or_else(|e| panic!("the carried lock does not parse ({e}):\n{merged}"));
