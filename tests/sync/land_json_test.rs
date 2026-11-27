@@ -628,7 +628,7 @@ fn resumed_land_json_run_reports_the_op_not_the_invocation() {
     // point the machine computed from it.
     assert_eq!(
         envelope.resumed,
-        Some(repoweave::op_state::OpPhase::AdvanceTarget),
+        Some(repoweave::op_state::TakeInPhase::AdvanceTarget),
         "resumed must name the phase the interrupted op had reached"
     );
     assert!(

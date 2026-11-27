@@ -90,7 +90,7 @@
       "description": "The phase the interrupted op had reached when `--continue` resumed it; absent on a fresh run. Presence encodes \"this envelope describes a resumed op\".\n\nDecides what `outcomes` below describes. `replay` means replay re-ran in this invocation, so `outcomes` carries every repo (already-converged ones as `no-op`). Any later phase means replay had already completed before the interruption: this invocation re-entered downstream of it, and `outcomes` is empty — not because no repos were synced, but because the syncing happened in the interrupted invocation. A per-repo `step3_advance` performed by such a resume has no outcome to ride on and is not reported; the target's tips remain readable via `rwv status --json` in the target workspace.",
       "anyOf": [
         {
-          "$ref": "#/definitions/OpPhase"
+          "$ref": "#/definitions/TakeInPhase"
         },
         {
           "type": "null"
@@ -1253,39 +1253,6 @@
         "mid-bisect"
       ]
     },
-    "OpPhase": {
-      "description": "Current phase of the in-flight operation.\n\nPhases are listed in execution order.\n\n```text guard → mark → savepoint → replay → relock → advance-target → retire → cleanup (land only)   (--retire only) ```\n\nThe persisted phase is always the phase in progress. Every phase is idempotent and re-runnable from the record alone.",
-      "oneOf": [
-        {
-          "description": "Project repo, then member repos: Phase 1' and Phase 2.",
-          "type": "string",
-          "enum": [
-            "replay"
-          ]
-        },
-        {
-          "description": "Regenerate and commit `rwv.lock` (today's Phase 3), its intent journaled before the commit.",
-          "type": "string",
-          "enum": [
-            "relock"
-          ]
-        },
-        {
-          "description": "FF-advance every target repo to the tip the relock left it at (land only).",
-          "type": "string",
-          "enum": [
-            "advance-target"
-          ]
-        },
-        {
-          "description": "Merged-check then workweave removal (`--retire` only).",
-          "type": "string",
-          "enum": [
-            "retire"
-          ]
-        }
-      ]
-    },
     "PinTakenInOutput": {
       "description": "A member's pin as the upstream a landing took in changed it.",
       "type": "object",
@@ -1772,6 +1739,16 @@
             }
           }
         }
+      ]
+    },
+    "TakeInPhase": {
+      "description": "A phase a take-in operation (`sync`, `land`, `pull`, `update --remote`, `cherry-pick`) can stand in, which is every `OpPhase` but an adoption's.",
+      "type": "string",
+      "enum": [
+        "replay",
+        "relock",
+        "advance-target",
+        "retire"
       ]
     },
     "VcsErrorOutput": {

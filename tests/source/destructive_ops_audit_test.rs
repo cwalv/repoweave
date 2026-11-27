@@ -166,6 +166,29 @@ const ALLOWLIST: &[Allowed] = &[
             the tip it leaves where nothing else reaches it.",
     },
     Allowed {
+        file: "adopt.rs",
+        pattern: "remove_dir_all",
+        count: 2,
+        callers: &[("remove_tree", 4)],
+        justification: "remove_tree, its one caller of remove_dir_all, \
+            tried once and again after making read-only files writable, so a \
+            reference member's tree goes on Windows too. Its callers: \
+            (1) move_whole, where both the old and the new place of a clone \
+            stand: the old one goes only after same_tree reads the two as \
+            holding the same entries, bytes, permissions and link targets, so \
+            the removal loses nothing the other copy lacks; differing ones \
+            refuse. (2) move_whole, a staging copy a killed run left: rwv made \
+            it under its own dot-name beside the destination, and the original \
+            it copies still stands. (3) move_whole, the original once its copy \
+            reads back as the same tree under same_tree and has been renamed \
+            into place. (4) run_adopt, an incoming clone this weave's clone \
+            stands in for, after the operation ends: judge refused before \
+            anything moved unless pool_lacks found nothing the incoming clone \
+            holds that this weave's clone lacks (pin, HEAD, every branch tip \
+            and other ref, no edits, nothing set aside, no backup) and no \
+            workweave links to it.",
+    },
+    Allowed {
         file: "clone.rs",
         pattern: "remove_dir_all",
         count: 1,
@@ -914,7 +937,7 @@ const ALLOWLIST: &[Allowed] = &[
         file: "state_file.rs",
         pattern: "remove_file",
         count: 1,
-        callers: &[("clear_active_project", 4)],
+        callers: &[("clear_active_project", 5)],
         justification: "StatePath::remove, the one unlink of a state file. A \
             StatePath names only a file of the closed StateFile list, and only \
             StateFile::in_dir builds one, so what this removes is rwv-internal \
@@ -952,10 +975,14 @@ const ALLOWLIST: &[Allowed] = &[
             lets a caller skip its own existence probe; it widens nothing, \
             since deleting nothing destroys nothing. \
             (4) rwv adopt, in the weave a project leaves: the pointer names \
-            that project, read just before, and the project's directory is \
-            about to move out of that weave, so the pointer would select \
-            nothing that exists there; the removal discards a selection whose \
-            object is leaving with the same run.",
+            that project, as the operation's record read it before anything \
+            moved, and the project's directory is about to move out of that \
+            weave, so the pointer would select nothing that exists there; the \
+            record keeps the selection, and rwv abort writes it back. \
+            (5) rwv abort of an adoption, in the weave the project came to: \
+            the pointer names the project the adoption selected there, which \
+            the record says no project was selected before, and the project \
+            is about to move back out.",
     },
     Allowed {
         file: "liveness.rs",

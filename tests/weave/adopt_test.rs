@@ -148,7 +148,7 @@ fn a_member_a_staying_project_shares_is_refused_and_both_move_together() {
     assert!(stderr.contains("extra"), "{stderr}");
     assert!(source.join(LIB).exists());
     assert!(source.join("projects/tools").exists());
-    assert!(!dest.join(".rwv-adopt").exists());
+    assert!(!dest.join(".rwv-op").exists());
 
     let out = adopt(
         &dest,
@@ -163,9 +163,36 @@ fn a_member_a_staying_project_shares_is_refused_and_both_move_together() {
 }
 
 /// A member this weave already holds a clone of keeps that clone, and the
-/// incoming clone stays where it was, with what it holds.
+/// incoming clone, which holds nothing that one lacks, goes.
 #[test]
 fn a_member_the_pool_holds_at_the_pin_keeps_the_pools_clone() {
+    let tmp = common::tempdir().unwrap();
+    let url = origin(tmp.path(), "acme/lib");
+    let source = weave(tmp.path(), "src", "tools", &[(LIB, &url)]);
+    let dest = weave(tmp.path(), "dest", "app", &[(LIB, &url)]);
+
+    let out = adopt(&dest, &[&source.join("projects/tools")]);
+    assert!(out.status.success(), "{}", common::cli::describe(&out));
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("holds nothing it lacks, is removed"),
+        "{}",
+        common::cli::describe(&out)
+    );
+    assert!(!source.join(LIB).exists());
+    assert!(dest.join(LIB).join(".git").exists());
+    rwv_ok(&dest, &["status", "--project", "tools"]);
+    let doctor = rwv_out(&source, &["doctor", "--all"]);
+    assert!(
+        doctor.status.success(),
+        "{}",
+        common::cli::describe(&doctor)
+    );
+}
+
+/// An incoming clone holding what the pool's lacks, an edit here, is refused
+/// before anything moves, and keeps it.
+#[test]
+fn an_incoming_clone_holding_what_the_pool_lacks_is_refused() {
     let tmp = common::tempdir().unwrap();
     let url = origin(tmp.path(), "acme/lib");
     let source = weave(tmp.path(), "src", "tools", &[(LIB, &url)]);
@@ -173,15 +200,9 @@ fn a_member_the_pool_holds_at_the_pin_keeps_the_pools_clone() {
     std::fs::write(source.join(LIB).join("draft.txt"), "theirs\n").unwrap();
 
     let out = adopt(&dest, &[&source.join("projects/tools")]);
-    assert!(out.status.success(), "{}", common::cli::describe(&out));
-    assert!(
-        String::from_utf8_lossy(&out.stdout).contains("the incoming clone stays at"),
-        "{}",
-        common::cli::describe(&out)
-    );
+    refused(&out, RefusalKind::AdoptPoolDiffers);
     assert!(source.join(LIB).join("draft.txt").exists());
-    assert!(!dest.join(LIB).join("draft.txt").exists());
-    rwv_ok(&dest, &["status", "--project", "tools"]);
+    assert!(source.join("projects/tools").exists());
 }
 
 #[test]
@@ -195,7 +216,7 @@ fn a_pool_clone_without_the_incoming_pin_is_refused_before_anything_moves() {
     add_member(&source, "tools", LIB, &url);
 
     let out = adopt(&dest, &[&source.join("projects/tools")]);
-    refused(&out, RefusalKind::AdoptPoolLacksPin);
+    refused(&out, RefusalKind::AdoptPoolDiffers);
     assert!(source.join("projects/tools").exists());
     assert!(source.join(LIB).join("only-here.txt").exists());
     assert!(!dest.join("projects/tools").exists());
@@ -267,17 +288,125 @@ fn a_stopped_adoption_is_finished_by_continue() {
     std::fs::remove_file(&blocked).unwrap();
     assert!(!out.status.success(), "{}", common::cli::describe(&out));
     assert!(dest.join(LIB).exists());
-    assert!(dest.join(".rwv-adopt").exists());
+    assert!(dest.join(".rwv-op").exists());
 
     let again = adopt(&dest, &[&source.join("projects/tools")]);
-    refused(&again, RefusalKind::AdoptionInProgress);
+    refused(&again, RefusalKind::OpInProgress);
 
     rwv_ok(&dest, &["adopt", "--continue"]);
     assert!(dest.join("zeta/lib").exists());
     assert!(dest.join("projects/tools").exists());
-    assert!(!dest.join(".rwv-adopt").exists());
+    assert!(!dest.join(".rwv-op").exists());
     rwv_ok(&dest, &["status", "--project", "tools"]);
 
     let none = rwv_out(&dest, &["adopt", "--continue"]);
-    refused(&none, RefusalKind::NoAdoptionToContinue);
+    refused(&none, RefusalKind::NoOpRecorded);
+}
+
+/// A run stopped partway is put back whole by `rwv abort`, typed in the weave
+/// the projects came from: the clones and the project return, the workweave
+/// answers from there again, and that weave presents the project again.
+#[test]
+fn a_stopped_adoption_is_put_back_by_abort() {
+    let tmp = common::tempdir().unwrap();
+    let url = origin(tmp.path(), "acme/lib");
+    let other = origin(tmp.path(), "zeta/lib");
+    let source = weave(
+        tmp.path(),
+        "src",
+        "tools",
+        &[(LIB, &url), ("zeta/lib", &other)],
+    );
+    let dest = weave(tmp.path(), "dest", "app", &[]);
+    rwv_ok(
+        &source,
+        &["workweave", "create", "--project", "tools", "seat"],
+    );
+    let blocked = dest.join("zeta");
+    std::fs::write(&blocked, "in the way\n").unwrap();
+    let out = adopt(&dest, &[&source.join("projects/tools")]);
+    assert!(!out.status.success(), "{}", common::cli::describe(&out));
+    assert!(!source.join(LIB).exists());
+
+    rwv_ok(&source, &["abort"]);
+    std::fs::remove_file(&blocked).unwrap();
+    assert!(source.join(LIB).join(".git").exists());
+    assert!(source.join("zeta/lib").exists());
+    assert!(!dest.join(LIB).exists());
+    assert!(!dest.join(".rwv-op").exists());
+    assert!(!source.join(".rwv-op-lease").exists());
+    assert_eq!(
+        std::fs::read_to_string(source.join(".rwv-active"))
+            .unwrap()
+            .trim(),
+        "tools"
+    );
+    let seat = tmp.path().join(".workweaves/tools--seat");
+    common::git_in(seat.join("projects/tools"), &["status", "--short"]);
+    rwv_ok(&source, &["status"]);
+    let doctor = rwv_out(&source, &["doctor"]);
+    assert!(
+        doctor.status.success(),
+        "{}",
+        common::cli::describe(&doctor)
+    );
+}
+
+/// Where a clone cannot be renamed into this weave, as across filesystems, it
+/// is copied, the copy read back against it, and only then removed: what it
+/// held arrives as a rename would have brought it.
+#[test]
+fn a_clone_that_cannot_be_renamed_across_is_copied_and_verified() {
+    let tmp = common::tempdir().unwrap();
+    let url = origin(tmp.path(), "acme/lib");
+    let source = weave(tmp.path(), "src", "tools", &[(LIB, &url)]);
+    let dest = weave(tmp.path(), "dest", "app", &[]);
+    rwv_ok(
+        &source,
+        &["workweave", "create", "--project", "tools", "seat"],
+    );
+    let clone = source.join(LIB);
+    std::fs::write(clone.join("draft.txt"), "mine\n").unwrap();
+    common::git_in(&clone, &["branch", "only-here"]);
+
+    let out = common::rwv()
+        .args(["adopt"])
+        .arg(source.join("projects/tools"))
+        .current_dir(&dest)
+        .env("RWV_TEST_WITHHOLD", "cross-filesystem-rename")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", common::cli::describe(&out));
+    let moved = dest.join(LIB);
+    assert_eq!(
+        std::fs::read_to_string(moved.join("draft.txt")).unwrap(),
+        "mine\n"
+    );
+    assert!(common::git_in(&moved, &["branch", "--list", "only-here"]).contains("only-here"));
+    assert!(!clone.exists());
+    let seat = tmp.path().join(".workweaves/tools--seat");
+    for checkout in ["projects/tools", LIB] {
+        common::git_in(seat.join(checkout), &["status", "--short"]);
+    }
+    rwv_ok(&dest, &["status", "--project", "tools"]);
+}
+
+/// The incoming clone this weave's clone stands in for goes when the
+/// adoption ends, so one a workweave's checkout links to is refused: the
+/// checkout would be left linking nowhere.
+#[test]
+fn a_pool_member_a_workweave_links_to_is_refused() {
+    let tmp = common::tempdir().unwrap();
+    let url = origin(tmp.path(), "acme/lib");
+    let source = weave(tmp.path(), "src", "tools", &[(LIB, &url)]);
+    let dest = weave(tmp.path(), "dest", "app", &[(LIB, &url)]);
+    rwv_ok(
+        &source,
+        &["workweave", "create", "--project", "tools", "seat"],
+    );
+
+    let out = adopt(&dest, &[&source.join("projects/tools")]);
+    let stderr = refused(&out, RefusalKind::CloneTopology);
+    assert!(stderr.contains("tools--seat"), "{stderr}");
+    assert!(source.join(LIB).exists());
 }

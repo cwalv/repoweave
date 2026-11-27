@@ -6,7 +6,7 @@ use clap::ValueEnum;
 use repoweave::check::KindFilter;
 use repoweave::integration::IssueKind;
 use repoweave::manifest::History;
-use repoweave::op_state::{OpPhase, OpVerb};
+use repoweave::op_state::{OpPhase, OpVerb, TakeInPhase};
 use repoweave::vcs::{ConflictOp, MidOperation};
 use repoweave::workspace::AdvisoryKindOutput;
 use schemars::JsonSchema;
@@ -56,6 +56,7 @@ fn op_verb_displays_as_the_token_it_serializes_to() {
         OpVerb::UpdateRemote,
         OpVerb::CherryPick,
         OpVerb::MemberMove,
+        OpVerb::Adopt,
     ]);
 }
 
@@ -66,6 +67,17 @@ fn op_phase_displays_as_the_token_it_serializes_to() {
         OpPhase::Relock,
         OpPhase::AdvanceTarget,
         OpPhase::Retire,
+        OpPhase::Move,
+    ]);
+}
+
+#[test]
+fn take_in_phase_displays_as_the_token_it_serializes_to() {
+    assert_display_is_the_wire_token(&[
+        TakeInPhase::Replay,
+        TakeInPhase::Relock,
+        TakeInPhase::AdvanceTarget,
+        TakeInPhase::Retire,
     ]);
 }
 

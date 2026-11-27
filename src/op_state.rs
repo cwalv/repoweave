@@ -1,5 +1,5 @@
 //! Op-state files: multi-workspace operation tracking for the verbs that stop
-//! and resume (`sync`, `land`, `pull`, `update --remote`, `cherry-pick`).
+//! and resume (`sync`, `land`, `pull`, `update --remote`, `cherry-pick`, `adopt`).
 //!
 //! # Schema v9 (no back-compat with v8)
 //!
@@ -325,6 +325,9 @@ pub enum OpVerb {
     /// `rwv member move`: members change projects, the add in the destination
     /// and the remove in the source committed as one operation.
     MemberMove,
+    /// `rwv adopt`: move projects of another weave, with their member clones,
+    /// into this one.
+    Adopt,
 }
 
 impl std::fmt::Display for OpVerb {
@@ -361,6 +364,9 @@ pub enum OpPhase {
     AdvanceTarget,
     /// Merged-check then workweave removal (`--retire` only).
     Retire,
+    /// Move the clones and project repos in, relink their checkouts and
+    /// re-point their workweaves (`adopt` only).
+    Move,
 }
 
 impl std::fmt::Display for OpPhase {
@@ -369,7 +375,35 @@ impl std::fmt::Display for OpPhase {
     }
 }
 
+/// A phase a take-in operation (`sync`, `land`, `pull`, `update --remote`,
+/// `cherry-pick`) can stand in, which is every [`OpPhase`] but an adoption's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum TakeInPhase {
+    Replay,
+    Relock,
+    AdvanceTarget,
+    Retire,
+}
+
+impl std::fmt::Display for TakeInPhase {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&wire_token(self))
+    }
+}
+
 impl OpPhase {
+    /// This phase as a take-in operation's, `None` for an adoption's.
+    pub fn take_in(&self) -> Option<TakeInPhase> {
+        match self {
+            Self::Replay => Some(TakeInPhase::Replay),
+            Self::Relock => Some(TakeInPhase::Relock),
+            Self::AdvanceTarget => Some(TakeInPhase::AdvanceTarget),
+            Self::Retire => Some(TakeInPhase::Retire),
+            Self::Move => None,
+        }
+    }
+
     /// What an operation in this phase is doing, as an operator reads it.
     pub fn doing(&self) -> &'static str {
         match self {
@@ -377,6 +411,7 @@ impl OpPhase {
             Self::Relock => "recording the lock",
             Self::AdvanceTarget => "moving the branches it lands on",
             Self::Retire => "retiring the workweave",
+            Self::Move => "moving the projects in",
         }
     }
 }
@@ -412,6 +447,9 @@ pub struct TakeInRecord {
     /// moved.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub relocked: BTreeMap<crate::manifest::RepoPath, CommitId>,
+    /// An adoption's plan, and what the two weaves selected before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adopt: Option<crate::adopt::AdoptPlan>,
     /// The repos `land --allow-member-change` names, spelled as an operand.
     #[serde(default)]
     pub allow_member_change: Vec<String>,
@@ -1593,6 +1631,7 @@ impl OwnerHeader {
             | OpVerb::MemberMove => {
                 vec![SavepointKey::Op(self.id.clone())]
             }
+            OpVerb::Adopt => Vec::new(),
             OpVerb::Land => vec![
                 SavepointKey::Op(self.id.clone()),
                 SavepointKey::LandTarget(self.id.clone()),
@@ -2575,7 +2614,8 @@ impl TouchedWorkspaces {
             | OpVerb::Pull
             | OpVerb::UpdateRemote
             | OpVerb::CherryPick
-            | OpVerb::MemberMove => Vec::new(),
+            | OpVerb::MemberMove
+            | OpVerb::Adopt => Vec::new(),
             OpVerb::Land => dest_workspace_dir
                 .map(Path::to_path_buf)
                 .into_iter()

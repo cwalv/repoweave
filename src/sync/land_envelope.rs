@@ -29,7 +29,7 @@ pub(super) struct LandOutcome {
     coordinates: Option<OpCoordinates>,
     retired: Option<WorkweaveName>,
     survivors: Vec<crate::deletion::Survivor>,
-    resumed: Option<OpPhase>,
+    resumed: Option<crate::op_state::TakeInPhase>,
     placements: Vec<PlacementOutput>,
     members: Vec<MemberOutput>,
     left_behind: Vec<LeftBehindOutput>,
@@ -162,7 +162,7 @@ impl OutputHandler for LandRecorder {
     }
 
     fn record_resumed(&self, phase: OpPhase) {
-        self.with(|o| o.resumed = Some(phase));
+        self.with(|o| o.resumed = phase.take_in());
     }
 
     fn record_complete(&self) {

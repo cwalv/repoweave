@@ -63,9 +63,6 @@ pub enum StateFile {
     /// and removed when that integration ends. It lives in the checkout's own
     /// private directory, beside the VCS's state.
     Integration,
-    /// Created exclusively by an adopt before it moves anything, and removed
-    /// once everything has moved.
-    Adoption,
 }
 
 /// Files in rwv's namespace that rwv reads and rewrites but does not own: an
@@ -77,7 +74,7 @@ pub const OPERATOR_AUTHORED: [&str; 2] = [
 ];
 
 impl StateFile {
-    pub const ALL: [StateFile; 18] = [
+    pub const ALL: [StateFile; 17] = [
         StateFile::OwnedDigests,
         StateFile::ActiveProject,
         StateFile::WorkweaveMarker,
@@ -95,7 +92,6 @@ impl StateFile {
         StateFile::CheckoutMarker,
         StateFile::CheckoutRecord,
         StateFile::Integration,
-        StateFile::Adoption,
     ];
 
     pub fn file_name(self) -> &'static str {
@@ -117,7 +113,6 @@ impl StateFile {
             StateFile::CheckoutMarker => crate::git::MARKER_FILE,
             StateFile::CheckoutRecord => crate::git::RECORD_FILE,
             StateFile::Integration => crate::git::INTEGRATION_FILE,
-            StateFile::Adoption => crate::adopt::ADOPTION_FILE,
         }
     }
 

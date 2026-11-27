@@ -577,7 +577,7 @@ fn verbs() -> Vec<Verb> {
         },
         Verb {
             name: "abort",
-            summary: "roll the operation in progress (sync, land, pull, update --remote, cherry-pick) back to its savepoints, from any workspace it touched",
+            summary: "roll the operation in progress (sync, land, pull, update --remote, cherry-pick, adopt) back, from any workspace it touched",
             schema: Some(schema_abort),
         },
         Verb {

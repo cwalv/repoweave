@@ -722,6 +722,7 @@ fn doctor_corpus_supplement() -> (Vec<CheckViolation>, Vec<Issue>) {
         OpVerb::UpdateRemote,
         OpVerb::CherryPick,
         OpVerb::MemberMove,
+        OpVerb::Adopt,
     ]
     .into_iter()
     .map(|verb| CheckViolation::OpStopped {
@@ -1575,6 +1576,7 @@ fn status_corpus() -> Vec<(&'static str, Value)> {
         ("op-pull-replay", OpVerb::Pull, OpPhase::Replay),
         ("op-cherry-pick-replay", OpVerb::CherryPick, OpPhase::Replay),
         ("op-member-move-replay", OpVerb::MemberMove, OpPhase::Replay),
+        ("op-adopt-move", OpVerb::Adopt, OpPhase::Move),
         (
             "op-update-remote-relock",
             OpVerb::UpdateRemote,
@@ -2296,6 +2298,14 @@ fn abort_corpus() -> Vec<(&'static str, Value)> {
             }),
         ),
         (
+            "adopt",
+            value(AbortJsonOutput {
+                schema_url: ABORT_SCHEMA_URL.to_owned(),
+                how: AbortHow::Restored,
+                operation: Some(operation(OpVerb::Adopt)),
+            }),
+        ),
+        (
             "record-unreadable",
             value(AbortJsonOutput {
                 schema_url: ABORT_SCHEMA_URL.to_owned(),
@@ -2566,7 +2576,7 @@ fn land_corpus() -> Vec<(&'static str, Value)> {
                 survivors: Vec::new(),
                 // Resumed at replay (the common interruption, a step-1
                 // conflict): replay re-ran, so outcomes carries every repo.
-                resumed: Some(OpPhase::Replay),
+                resumed: Some(repoweave::op_state::TakeInPhase::Replay),
                 outcomes: sync_outcomes(false),
                 placements: Vec::new(),
                 members: Vec::new(),
@@ -2592,7 +2602,7 @@ fn land_corpus() -> Vec<(&'static str, Value)> {
                 )),
                 retired: false,
                 survivors: Vec::new(),
-                resumed: Some(OpPhase::Relock),
+                resumed: Some(repoweave::op_state::TakeInPhase::Relock),
                 outcomes: Vec::new(),
                 placements: Vec::new(),
                 members: Vec::new(),
@@ -2614,7 +2624,7 @@ fn land_corpus() -> Vec<(&'static str, Value)> {
                 )),
                 retired: false,
                 survivors: Vec::new(),
-                resumed: Some(OpPhase::AdvanceTarget),
+                resumed: Some(repoweave::op_state::TakeInPhase::AdvanceTarget),
                 outcomes: Vec::new(),
                 placements: placements(),
                 members: members(),
@@ -2636,7 +2646,7 @@ fn land_corpus() -> Vec<(&'static str, Value)> {
                 )),
                 retired: true,
                 survivors: Vec::new(),
-                resumed: Some(OpPhase::Retire),
+                resumed: Some(repoweave::op_state::TakeInPhase::Retire),
                 outcomes: Vec::new(),
                 placements: Vec::new(),
                 members: Vec::new(),

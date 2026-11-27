@@ -29,6 +29,7 @@ const PLUGIN: &str = "<plugin>";
 const RUN: &[&str] = &[
     "",
     "abort",
+    "adopt --continue",
     "backup list",
     "backup show",
     "branch list",
@@ -56,6 +57,7 @@ const RUN: &[&str] = &[
 /// any verb no list names alike; the list is what a new verb is held to.
 const REFUSED: &[&str] = &[
     "activate",
+    "adopt",
     "backup drop",
     "backup prune",
     "backup restore",

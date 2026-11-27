@@ -1,13 +1,15 @@
 //! `rwv adopt`: move projects of another weave, with their member clones, into
 //! this one, and re-point their workweaves at it.
 //!
-//! Every step of [`carry_out`] reads where things stand before it acts, so
-//! running it again over a plan a kill interrupted finishes that plan.
+//! An operation: its plan is the owner record's, its leases hold the other
+//! weave and the projects' workweaves, and every step reads where things stand
+//! before it acts, so `--continue` finishes a stopped run and `rwv abort` walks
+//! the same steps back.
 
-use crate::manifest::{LockFile, Manifest, ProjectName, RepoPath};
+use crate::manifest::{LockFile, Manifest, ProjectName, RepoPath, VcsType};
+use crate::op_state::{OpId, OpPhase, OpVerb, OwnerRecord, TouchedWorkspaces};
 use crate::path_spelling::CanonicalPath;
 use crate::refusal::RefusalKind;
-use crate::state_file::{StateFile, StatePath};
 use crate::workspace::{project_dir, projects_dir, WorkspaceContext, WorkweaveMarker};
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
@@ -16,70 +18,70 @@ use std::path::{Path, PathBuf};
 
 const VERB: &str = "adopt";
 
-pub(crate) const ADOPTION_FILE: &str = ".rwv-adopt";
-
-fn resume_command() -> String {
-    format!("rwv {VERB} --continue")
-}
-
-#[derive(Debug, Serialize, Deserialize)]
+/// What an adoption moves, and what the two weaves selected before it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Plan {
-    source: PathBuf,
-    projects: Vec<ProjectName>,
-    moves: BTreeMap<RepoPath, crate::manifest::VcsType>,
-    left: Vec<RepoPath>,
+pub struct AdoptPlan {
+    pub source: PathBuf,
+    pub projects: Vec<ProjectName>,
+    pub moves: BTreeMap<RepoPath, VcsType>,
+    pub left: Vec<RepoPath>,
+    pub workweaves: Vec<PathBuf>,
+    pub source_selected: Option<ProjectName>,
+    pub dest_selected: Option<ProjectName>,
 }
 
 pub fn run_adopt(origin_dir: &Path, sources: &[PathBuf], resume: bool) -> anyhow::Result<()> {
     let ctx = WorkspaceContext::resolve_unbound(origin_dir)?;
     let dest = ctx.primary_path().to_path_buf();
-    let record = StateFile::Adoption.in_dir(&dest);
     let plan = if resume {
-        read_plan(&record)?
+        let Some(resolved) = crate::op_state::resolve_to_owner(&dest)? else {
+            crate::refuse!(RefusalKind::NoOpRecorded, "no operation in progress");
+        };
+        match resolved.record.take_in.and_then(|t| t.adopt) {
+            Some(plan) if resolved.record.verb == OpVerb::Adopt => plan,
+            _ => crate::refuse!(
+                RefusalKind::OpInProgress,
+                "the operation in progress is not an adoption; run `{}`",
+                crate::op_state::resume_command(resolved.record.verb)
+            ),
+        }
     } else {
-        if record.exists() {
-            crate::refuse!(
-                RefusalKind::AdoptionInProgress,
-                "rwv {VERB}: an adoption into {} has not finished; run `{}` to finish it before \
-                 adopting more",
-                dest.display(),
-                resume_command()
-            );
-        }
         let plan = judge(&dest, sources)?;
-        let bytes = serde_json::to_vec_pretty(&plan).context("failed to render the adoption")?;
-        if record.create(&bytes).is_err() {
-            crate::refuse!(
-                RefusalKind::AdoptionInProgress,
-                "rwv {VERB}: another adoption into {} began meanwhile; run `{}` once it stops",
-                dest.display(),
-                resume_command()
-            );
-        }
+        let record = OwnerRecord {
+            id: OpId::new_now(),
+            verb: OpVerb::Adopt,
+            history: None,
+            project: plan.projects[0].clone(),
+            source: CanonicalPath::of(&plan.source),
+            target: None,
+            retire: false,
+            phase: OpPhase::Move,
+            backends: BTreeMap::new(),
+            started_at: crate::op_state::utc_now_rfc3339(),
+            take_in: Some(crate::op_state::TakeInRecord {
+                adopt: Some(plan.clone()),
+                ..Default::default()
+            }),
+        };
+        let _acquired = crate::op_state::acquire_op(&touched(&dest, &plan), &record)?;
         plan
     };
     carry_out(&dest, &plan)?;
-    record
-        .remove()
-        .with_context(|| format!("failed to remove {record}"))?;
+    touched(&dest, &plan).clear();
+    for path in &plan.left {
+        let incoming = plan.source.join(path.as_path());
+        if incoming.exists() {
+            remove_tree(&incoming)?;
+            prune(&incoming, &plan.source);
+        }
+    }
     Ok(())
 }
 
-fn read_plan(record: &StatePath) -> anyhow::Result<Plan> {
-    let bytes = match record.read() {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => crate::refuse!(
-            RefusalKind::NoAdoptionToContinue,
-            "{}: no adoption into {} is under way",
-            resume_command(),
-            record.dir().display()
-        ),
-        Err(e) => return Err(e).with_context(|| format!("failed to read {record}")),
-    };
-    serde_json::from_slice(&bytes).with_context(|| {
-        format!("{record} does not read as an adoption; remove it once nothing is mid-move")
-    })
+pub(crate) fn touched(dest: &Path, plan: &AdoptPlan) -> TouchedWorkspaces {
+    TouchedWorkspaces::of(OpVerb::Adopt, dest, None)
+        .leasing(std::iter::once(plan.source.clone()).chain(plan.workweaves.iter().cloned()))
 }
 
 /// The project a source argument names, and the weave it is a project of.
@@ -132,7 +134,19 @@ fn manifest_of(dir: &Path) -> anyhow::Result<Manifest> {
     Manifest::from_path(&dir.join(Manifest::FILE_NAME))
 }
 
-fn judge(dest: &Path, args: &[PathBuf]) -> anyhow::Result<Plan> {
+fn selected(root: &Path) -> Option<ProjectName> {
+    match crate::workspace::observe_root(root) {
+        Some(crate::workspace::RootObservation::Primary { pointer, .. }) => pointer
+            .selection()
+            .ok()
+            .flatten()
+            .filter(|active| project_dir(root, active).is_dir())
+            .cloned(),
+        _ => None,
+    }
+}
+
+fn judge(dest: &Path, args: &[PathBuf]) -> anyhow::Result<AdoptPlan> {
     let sources = args
         .iter()
         .map(|arg| source_of(arg))
@@ -195,9 +209,6 @@ fn judge(dest: &Path, args: &[PathBuf]) -> anyhow::Result<Plan> {
             workweaves.push(entry.path.as_path().to_path_buf());
         }
     }
-    let mut held: Vec<&Path> = vec![&source, dest];
-    held.extend(workweaves.iter().map(PathBuf::as_path));
-    crate::op_state::check_no_op_in_progress(&held)?;
 
     let staying: BTreeMap<ProjectName, Manifest> = crate::workspace::discover_projects(&source)
         .into_iter()
@@ -257,96 +268,141 @@ fn judge(dest: &Path, args: &[PathBuf]) -> anyhow::Result<Plan> {
                     at.display()
                 ),
             }
-            if let Some(pin) = lock.as_ref().and_then(|l| l.get_entry(path)) {
-                let vcs = crate::vcs::vcs_for(entry.vcs_type);
-                let views = crate::views::Views::new();
-                let found = views
-                    .handle(vcs.as_ref(), &at)
-                    .and_then(|h| h.resolve(&crate::vcs::Spelled::in_lock(pin.version.as_str())));
-                if !matches!(found, Ok(Some(_))) {
-                    crate::refuse!(
-                        RefusalKind::AdoptPoolLacksPin,
-                        "rwv {VERB}: this weave's clone at {} does not hold {}, which {project}'s \
-                         lock pins for {path}; the incoming clone at {} is where it is. Bring \
-                         that commit into {}, then adopt again",
-                        at.display(),
-                        pin.version.as_str(),
-                        source.join(path.as_path()).display(),
-                        at.display()
-                    );
-                }
+            let pin = lock.as_ref().and_then(|l| l.get_entry(path));
+            let incoming = source.join(path.as_path());
+            let vcs = crate::vcs::vcs_for(entry.vcs_type);
+            let linked: Vec<String> = if incoming.exists() {
+                crate::views::Views::new()
+                    .store(vcs.as_ref(), &incoming)?
+                    .checkouts
+                    .iter()
+                    .filter(|c| !c.home && !c.gone)
+                    .map(|c| format!("`{}`", c.dir.display()))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            if !linked.is_empty() {
+                crate::refuse!(
+                    RefusalKind::CloneTopology,
+                    "rwv {VERB}: this weave's clone at {} is the one {project} will use for \
+                     {path}, and the incoming clone at {} would go with the linked checkouts of \
+                     {}; land and retire each (`rwv land --retire` from it), then adopt again",
+                    at.display(),
+                    incoming.display(),
+                    linked.join(", ")
+                );
+            }
+            if let Some(lacking) = pool_lacks(vcs.as_ref(), &at, &incoming, pin)? {
+                crate::refuse!(
+                    RefusalKind::AdoptPoolDiffers,
+                    "rwv {VERB}: this weave's clone at {} is the one {project} will use for \
+                     {path}, and it lacks {lacking}, which {} holds. Bring that into {} or let \
+                     it go from {}, then adopt again",
+                    at.display(),
+                    incoming.display(),
+                    at.display(),
+                    incoming.display()
+                );
             }
             left.insert(path.clone());
         }
     }
-    let moved_dirs: Vec<PathBuf> = moves
-        .keys()
-        .map(|p| source.join(p.as_path()))
-        .chain(projects.iter().map(|p| project_dir(&source, p)))
-        .collect();
-    for from in &moved_dirs {
-        if !same_filesystem(from, dest) {
-            crate::refuse!(
-                RefusalKind::AdoptAcrossFilesystems,
-                "rwv {VERB}: {} and {} are on different filesystems, and a clone moves by \
-                 rename; put the two weaves on one filesystem",
-                from.display(),
-                dest.display()
-            );
-        }
-    }
-    Ok(Plan {
-        source,
+    let source_selected = selected(&source).filter(|p| projects.contains(p));
+    Ok(AdoptPlan {
+        source: source.clone(),
         projects,
         moves,
         left: left.into_iter().collect(),
+        workweaves,
+        source_selected,
+        dest_selected: selected(dest),
     })
+}
+
+/// What the clone at `incoming` holds that the clone at `pool` does not, if
+/// anything: the commit `pin` names, a commit its HEAD or one of its refs
+/// names, an edit, or something rwv kept there.
+fn pool_lacks(
+    vcs: &dyn crate::vcs::Vcs,
+    pool: &Path,
+    incoming: &Path,
+    pin: Option<&crate::manifest::LockEntry>,
+) -> anyhow::Result<Option<String>> {
+    let views = crate::views::Views::new();
+    let holds = |commit: &str| -> bool {
+        views
+            .handle(vcs, pool)
+            .and_then(|h| h.resolve(&crate::vcs::Spelled::in_lock(commit)))
+            .is_ok_and(|found| found.is_some())
+    };
+    if let Some(pin) = pin {
+        if !holds(pin.version.as_str()) {
+            return Ok(Some(format!(
+                "{}, which the incoming lock pins",
+                pin.version.as_str()
+            )));
+        }
+    }
+    if !incoming.exists() {
+        return Ok(None);
+    }
+    if views.checkout(vcs, incoming)?.reports_edits() {
+        return Ok(Some("uncommitted edits".to_owned()));
+    }
+    let head = views.head(vcs, incoming)?;
+    if !holds(head.id().as_str()) {
+        return Ok(Some(format!("{}, the commit it is on", head.id())));
+    }
+    let store = views.store(vcs, incoming)?;
+    for (branch, facts) in &store.branches {
+        if !holds(facts.tip.as_str()) {
+            return Ok(Some(format!(
+                "{}, the tip of {}",
+                facts.tip,
+                branch.as_str()
+            )));
+        }
+    }
+    for other in store.others.values() {
+        match &other.names {
+            crate::vcs::Named::Commit(commit) if holds(commit.as_str()) => {}
+            _ => return Ok(Some(other.name.clone())),
+        }
+    }
+    let kept = &store.kept;
+    if !kept.backups.is_empty() || !kept.savepoints.is_empty() || !kept.unclaimed.is_empty() {
+        return Ok(Some("backups rwv kept".to_owned()));
+    }
+    Ok(None)
 }
 
 fn registry_url(url: &crate::manifest::RepoUrl) -> anyhow::Result<crate::registry::CloneUrl> {
     Ok(crate::registry::resolve_to_clone_info(url)?.url)
 }
 
-#[cfg(unix)]
-fn same_filesystem(a: &Path, b: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    match (std::fs::metadata(a), std::fs::metadata(b)) {
-        (Ok(a), Ok(b)) => a.dev() == b.dev(),
-        _ => true,
-    }
-}
-
-#[cfg(not(unix))]
-fn same_filesystem(_a: &Path, _b: &Path) -> bool {
-    true
-}
-
-fn carry_out(dest: &Path, plan: &Plan) -> anyhow::Result<()> {
+fn carry_out(dest: &Path, plan: &AdoptPlan) -> anyhow::Result<()> {
     let source = &plan.source;
-    let project_vcs = crate::vcs::project_vcs();
     for project in &plan.projects {
         let from = project_dir(source, project);
         if !from.exists() {
             continue;
         }
-        let manifest = manifest_of(&from)?;
-        crate::activate::unsurface_project(source, project, &manifest)?;
-        let selected = matches!(
-            crate::workspace::observe_root(source),
-            Some(crate::workspace::RootObservation::Primary { pointer, .. })
-                if pointer.selection().ok().flatten() == Some(project)
-        );
-        if selected {
+        crate::activate::unsurface_project(source, project, &manifest_of(&from)?)?;
+        if plan.source_selected.as_ref() == Some(project) {
             crate::workspace::clear_active_project(source)?;
         }
     }
+    crate::test_pause::point("adopt-source-left");
 
     for path in plan.moves.keys() {
         move_whole(
             &source.join(path.as_path()),
             &dest.join(path.as_path()),
             source,
+            || crate::test_pause::point("adopt-copied"),
         )?;
+        crate::test_pause::point("adopt-member-moved");
     }
     std::fs::create_dir_all(projects_dir(dest))
         .with_context(|| format!("failed to create {}", projects_dir(dest).display()))?;
@@ -355,41 +411,18 @@ fn carry_out(dest: &Path, plan: &Plan) -> anyhow::Result<()> {
             &project_dir(source, project),
             &project_dir(dest, project),
             &projects_dir(source),
+            || crate::test_pause::point("adopt-copied"),
         )?;
     }
+    crate::test_pause::point("adopt-project-moved");
 
-    let views = crate::views::Views::new();
-    for (path, vcs_type) in &plan.moves {
-        let vcs = crate::vcs::vcs_for(*vcs_type);
-        let store = dest.join(path.as_path());
-        views
-            .repair_registrations(
-                vcs.as_ref(),
-                &store,
-                crate::vcs::RegistrationRepair::StoreMoved,
-            )
-            .with_context(|| format!("failed to relink the checkouts of {}", store.display()))?;
-    }
+    relink_under(dest, plan)?;
+    crate::test_pause::point("adopt-relinked");
     for project in &plan.projects {
-        views
-            .repair_registrations(
-                project_vcs.as_ref(),
-                &project_dir(dest, project),
-                crate::vcs::RegistrationRepair::StoreMoved,
-            )
-            .with_context(|| format!("failed to relink the checkouts of project {project}"))?;
-        repoint_workweaves(source, dest, project)?;
+        repoint_workweaves(dest, project, source, dest)?;
     }
+    crate::test_pause::point("adopt-repointed");
 
-    let selected = match crate::workspace::observe_root(dest) {
-        Some(crate::workspace::RootObservation::Primary { pointer, .. }) => pointer
-            .selection()
-            .ok()
-            .flatten()
-            .filter(|active| project_dir(dest, active).is_dir())
-            .cloned(),
-        _ => None,
-    };
     for path in plan.moves.keys() {
         outln!(
             "rwv {VERB}: {path}: moved from {}",
@@ -398,7 +431,8 @@ fn carry_out(dest: &Path, plan: &Plan) -> anyhow::Result<()> {
     }
     for path in &plan.left {
         outln!(
-            "rwv {VERB}: {path}: this weave's clone serves it; the incoming clone stays at {}",
+            "rwv {VERB}: {path}: this weave's clone serves it; the incoming clone at {}, which \
+             holds nothing it lacks, is removed",
             source.join(path.as_path()).display()
         );
     }
@@ -408,9 +442,10 @@ fn carry_out(dest: &Path, plan: &Plan) -> anyhow::Result<()> {
             project_dir(source, project).display()
         );
     }
-    let mut first = true;
-    for project in &plan.projects {
-        if selected.is_none() && first {
+    let views = crate::views::Views::new();
+    let project_vcs = crate::vcs::project_vcs();
+    for (n, project) in plan.projects.iter().enumerate() {
+        if plan.dest_selected.is_none() && n == 0 {
             let ctx = WorkspaceContext::resolve_unbound(dest)?;
             crate::activate::activate_with_options(
                 &views,
@@ -420,36 +455,172 @@ fn carry_out(dest: &Path, plan: &Plan) -> anyhow::Result<()> {
             )?;
             outln!("rwv {VERB}: {project} is the active project");
         } else {
-            let manifest = manifest_of(&project_dir(dest, project))?;
             crate::activate::surface_symlinks(
                 project_vcs.as_ref(),
                 dest,
                 project,
-                &manifest,
+                &manifest_of(&project_dir(dest, project))?,
                 crate::activate::SurfacingMode::Repair,
             )?;
         }
-        first = false;
     }
     Ok(())
 }
 
-/// Rename `from` to `to` unless that is done already, creating `to`'s
-/// parents and pruning the directories the move empties below `root`.
-fn move_whole(from: &Path, to: &Path, root: &Path) -> anyhow::Result<()> {
+/// Point every checkout of each store the plan moves at where the store
+/// stands under `root`.
+fn relink_under(root: &Path, plan: &AdoptPlan) -> anyhow::Result<()> {
+    let views = crate::views::Views::new();
+    let stores = plan
+        .moves
+        .iter()
+        .map(|(path, vcs_type)| (root.join(path.as_path()), crate::vcs::vcs_for(*vcs_type)))
+        .chain(
+            plan.projects
+                .iter()
+                .map(|p| (project_dir(root, p), crate::vcs::project_vcs())),
+        );
+    for (store, vcs) in stores {
+        if !store.exists() {
+            continue;
+        }
+        views
+            .repair_registrations(
+                vcs.as_ref(),
+                &store,
+                crate::vcs::RegistrationRepair::StoreMoved,
+            )
+            .with_context(|| format!("failed to relink the checkouts of {}", store.display()))?;
+    }
+    Ok(())
+}
+
+/// Re-point each workweave of `project`, whose clone is under `at`, from the
+/// primary `from` to the primary `to`.
+fn repoint_workweaves(
+    at: &Path,
+    project: &ProjectName,
+    from: &Path,
+    to: &Path,
+) -> anyhow::Result<()> {
+    let old = CanonicalPath::of(from);
+    let new = CanonicalPath::of(to);
+    let Some(index) = crate::workweave_index::read(at, project)? else {
+        return Ok(());
+    };
+    for (name, entry) in &index.workweaves {
+        let dir = entry.path.as_path();
+        let Some(marker) = WorkweaveMarker::read(dir)? else {
+            continue;
+        };
+        let parent = if *marker.parent() == old {
+            to.to_path_buf()
+        } else {
+            marker.parent().as_path().to_path_buf()
+        };
+        WorkweaveMarker::new(to, project.clone(), name.clone(), &parent).write(dir)?;
+    }
+    crate::workweave_index::IndexClaim::hold(at, project, |claim| {
+        let Some(mut index) = crate::workweave_index::read_for_edit(claim)? else {
+            return Ok(());
+        };
+        for entry in index.workweaves.values_mut() {
+            if entry.parent == old {
+                entry.parent = new.clone();
+            }
+        }
+        crate::workweave_index::write(claim, &index)
+    })
+}
+
+/// Put back what an adoption moved, from wherever its steps stand: this
+/// weave's links, the workweaves' pointers, the clones and then the project
+/// repos, as the run moved them in the other order, then the other weave's
+/// selection and links.
+pub(crate) fn abort(dest: &Path, plan: &AdoptPlan) -> anyhow::Result<()> {
+    let source = &plan.source;
+    for project in &plan.projects {
+        let here = project_dir(dest, project);
+        if !here.exists() {
+            continue;
+        }
+        crate::activate::unsurface_project(dest, project, &manifest_of(&here)?)?;
+        if plan.dest_selected.is_none() && selected(dest).as_ref() == Some(project) {
+            crate::workspace::clear_active_project(dest)?;
+        }
+    }
+    for project in &plan.projects {
+        let at = if project_dir(dest, project).exists() {
+            dest
+        } else {
+            source
+        };
+        repoint_workweaves(at, project, dest, source)?;
+    }
+    for path in plan.moves.keys() {
+        move_whole(
+            &dest.join(path.as_path()),
+            &source.join(path.as_path()),
+            dest,
+            || crate::test_pause::point("abort-adopt-copied"),
+        )?;
+    }
+    for project in &plan.projects {
+        move_whole(
+            &project_dir(dest, project),
+            &project_dir(source, project),
+            &projects_dir(dest),
+            || crate::test_pause::point("abort-adopt-copied"),
+        )?;
+    }
+    relink_under(source, plan)?;
+    let views = crate::views::Views::new();
+    let project_vcs = crate::vcs::project_vcs();
+    for project in &plan.projects {
+        if plan.source_selected.as_ref() == Some(project) {
+            let ctx = WorkspaceContext::resolve_unbound(source)?;
+            crate::activate::activate_with_options(
+                &views,
+                project,
+                &ctx,
+                crate::activate::ActivateOptions {
+                    no_materialize: true,
+                    hooks_never_run: true,
+                },
+            )?;
+        } else {
+            crate::activate::surface_symlinks(
+                project_vcs.as_ref(),
+                source,
+                project,
+                &manifest_of(&project_dir(source, project))?,
+                crate::activate::SurfacingMode::Repair,
+            )?;
+        }
+    }
+    outln!(
+        "rwv abort: {} put back in {}",
+        plan.projects
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", "),
+        source.display()
+    );
+    Ok(())
+}
+
+/// Move `from` to `to` unless that is done already: by rename, or where the
+/// two are on different filesystems by a copy that is verified before `from`
+/// goes, calling `copied` between the two. The directories the move
+/// empties below `root` are pruned.
+fn move_whole(from: &Path, to: &Path, root: &Path, copied: fn()) -> anyhow::Result<()> {
+    let staging = staging_for(to);
     match (
         from.symlink_metadata().is_ok(),
         to.symlink_metadata().is_ok(),
     ) {
         (false, true) => return Ok(()),
-        (true, false) => {}
-        (true, true) => crate::refuse!(
-            RefusalKind::AdoptPoolOccupied,
-            "rwv {VERB}: both {} and {} stand; move one aside, then run `{}`",
-            from.display(),
-            to.display(),
-            resume_command()
-        ),
         (false, false) => {
             return Err(crate::untokened!(
                 InternalInvariant,
@@ -458,19 +629,83 @@ fn move_whole(from: &Path, to: &Path, root: &Path) -> anyhow::Result<()> {
                 to.display()
             ))
         }
+        (true, true) => {
+            if !same_tree(from, to)? {
+                crate::refuse!(
+                    RefusalKind::AdoptPoolOccupied,
+                    "rwv {VERB}: both {} and {} stand and differ; move one aside, then run `{}`",
+                    from.display(),
+                    to.display(),
+                    crate::op_state::resume_command(OpVerb::Adopt)
+                );
+            }
+            remove_tree(from)?;
+            prune(from, root);
+            return Ok(());
+        }
+        (true, false) => {}
+    }
+    if staging.symlink_metadata().is_ok() {
+        remove_tree(&staging)?;
     }
     if let Some(parent) = to.parent() {
         std::fs::create_dir_all(parent)
             .with_context(|| format!("failed to create {}", parent.display()))?;
     }
-    std::fs::rename(from, to).map_err(|e| {
-        crate::untokened!(
-            EnvironmentPassthrough,
-            "rwv {VERB}: could not move {} to {}: {e:#}",
-            from.display(),
-            to.display()
-        )
-    })?;
+    let renamed = if crate::test_pause::withheld_at("cross-filesystem-rename", from) {
+        Err(std::io::Error::from(std::io::ErrorKind::CrossesDevices))
+    } else {
+        std::fs::rename(from, to)
+    };
+    match renamed {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
+            copy_tree(from, &staging).with_context(|| {
+                format!(
+                    "rwv {VERB}: could not copy {} to {}; {} is left as it was",
+                    from.display(),
+                    staging.display(),
+                    from.display()
+                )
+            })?;
+            if !same_tree(from, &staging)? {
+                return Err(crate::untokened!(
+                    EnvironmentPassthrough,
+                    "rwv {VERB}: the copy of {} at {} does not read back as it; {} is left as it \
+                     was",
+                    from.display(),
+                    staging.display(),
+                    from.display()
+                ));
+            }
+            std::fs::rename(&staging, to).with_context(|| {
+                format!("failed to move {} to {}", staging.display(), to.display())
+            })?;
+            copied();
+            remove_tree(from)?;
+        }
+        Err(e) => {
+            return Err(crate::untokened!(
+                EnvironmentPassthrough,
+                "rwv {VERB}: could not move {} to {}: {e:#}",
+                from.display(),
+                to.display()
+            ))
+        }
+    }
+    prune(from, root);
+    Ok(())
+}
+
+fn staging_for(to: &Path) -> PathBuf {
+    let leaf = to
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    to.with_file_name(format!(".{leaf}.rwv-adopt-copy"))
+}
+
+fn prune(from: &Path, root: &Path) {
     if let Ok(relative) = from.strip_prefix(root) {
         for parent in relative.ancestors().skip(1) {
             if parent.as_os_str().is_empty() || std::fs::remove_dir(root.join(parent)).is_err() {
@@ -478,36 +713,108 @@ fn move_whole(from: &Path, to: &Path, root: &Path) -> anyhow::Result<()> {
             }
         }
     }
+}
+
+/// Every entry under `root`, keyed by its path relative to `root`, links not
+/// followed.
+fn entries(root: &Path) -> anyhow::Result<BTreeMap<PathBuf, std::fs::Metadata>> {
+    fn walk(
+        root: &Path,
+        dir: &Path,
+        out: &mut BTreeMap<PathBuf, std::fs::Metadata>,
+    ) -> anyhow::Result<()> {
+        for entry in
+            std::fs::read_dir(dir).with_context(|| format!("failed to read {}", dir.display()))?
+        {
+            let path = entry?.path();
+            let meta = path.symlink_metadata()?;
+            if meta.is_dir() {
+                walk(root, &path, out)?;
+            }
+            out.insert(path.strip_prefix(root)?.to_path_buf(), meta);
+        }
+        Ok(())
+    }
+    let mut out = BTreeMap::new();
+    walk(root, root, &mut out)?;
+    Ok(out)
+}
+
+/// Remove the tree at `dir`, read-only files included: a reference member's
+/// files are read-only, which Windows will not unlink.
+fn remove_tree(dir: &Path) -> anyhow::Result<()> {
+    if std::fs::remove_dir_all(dir).is_ok() {
+        return Ok(());
+    }
+    for (rel, meta) in entries(dir)? {
+        let mut perms = meta.permissions();
+        if !meta.is_symlink() && perms.readonly() {
+            #[allow(clippy::permissions_set_readonly_false)]
+            perms.set_readonly(false);
+            let _ = std::fs::set_permissions(dir.join(rel), perms);
+        }
+    }
+    std::fs::remove_dir_all(dir).with_context(|| format!("failed to remove {}", dir.display()))
+}
+
+fn copy_tree(from: &Path, to: &Path) -> anyhow::Result<()> {
+    std::fs::create_dir(to).with_context(|| format!("failed to create {}", to.display()))?;
+    for entry in
+        std::fs::read_dir(from).with_context(|| format!("failed to read {}", from.display()))?
+    {
+        let entry = entry?;
+        let (source, target) = (entry.path(), to.join(entry.file_name()));
+        let kind = entry.file_type()?;
+        if kind.is_symlink() {
+            let points_at = std::fs::read_link(&source)?;
+            let resolved = from.join(&points_at);
+            crate::symlink::create(
+                &points_at,
+                &target,
+                crate::symlink::LinkTarget::on_disk(&resolved),
+            )?;
+        } else if kind.is_dir() {
+            copy_tree(&source, &target)?;
+        } else if reflink_copy::reflink(&source, &target).is_ok() {
+            std::fs::set_permissions(&target, entry.metadata()?.permissions())?;
+        } else {
+            std::fs::copy(&source, &target).with_context(|| {
+                format!(
+                    "failed to copy {} to {}",
+                    source.display(),
+                    target.display()
+                )
+            })?;
+        }
+    }
+    std::fs::set_permissions(to, std::fs::metadata(from)?.permissions())?;
     Ok(())
 }
 
-fn repoint_workweaves(source: &Path, dest: &Path, project: &ProjectName) -> anyhow::Result<()> {
-    let from = CanonicalPath::of(source);
-    let to = CanonicalPath::of(dest);
-    let Some(index) = crate::workweave_index::read(dest, project)? else {
-        return Ok(());
-    };
-    for (name, entry) in &index.workweaves {
-        let dir = entry.path.as_path();
-        let Some(marker) = WorkweaveMarker::read(dir)? else {
-            continue;
-        };
-        let parent = if *marker.parent() == from {
-            dest.to_path_buf()
-        } else {
-            marker.parent().as_path().to_path_buf()
-        };
-        WorkweaveMarker::new(dest, project.clone(), name.clone(), &parent).write(dir)?;
+/// Whether the trees at `a` and `b` hold the same entries: each file with the
+/// same bytes and permissions, each link with the same target.
+fn same_tree(a: &Path, b: &Path) -> anyhow::Result<bool> {
+    let (left, right) = (entries(a)?, entries(b)?);
+    if left.keys().ne(right.keys()) {
+        return Ok(false);
     }
-    crate::workweave_index::IndexClaim::hold(dest, project, |claim| {
-        let Some(mut index) = crate::workweave_index::read_for_edit(claim)? else {
-            return Ok(());
-        };
-        for entry in index.workweaves.values_mut() {
-            if entry.parent == from {
-                entry.parent = to.clone();
-            }
+    for (rel, one) in &left {
+        let other = &right[rel];
+        if one.is_symlink() != other.is_symlink() || one.is_dir() != other.is_dir() {
+            return Ok(false);
         }
-        crate::workweave_index::write(claim, &index)
-    })
+        if one.is_symlink() {
+            if std::fs::read_link(a.join(rel))? != std::fs::read_link(b.join(rel))? {
+                return Ok(false);
+            }
+            continue;
+        }
+        if one.permissions() != other.permissions() {
+            return Ok(false);
+        }
+        if one.is_file() && std::fs::read(a.join(rel))? != std::fs::read(b.join(rel))? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }

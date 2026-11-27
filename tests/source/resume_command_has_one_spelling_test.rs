@@ -67,44 +67,41 @@ fn the_scan_is_pointed_at_a_whole_source_tree() {
     );
 }
 
-/// The files allowed one mint each: `op_state.rs`, which derives the command
-/// from an op's recorded verb, and `adopt.rs`, whose adoption no op record
-/// holds.
-const MINTS: [&str; 2] = ["adopt.rs", "op_state.rs"];
-
 #[test]
 fn the_resume_command_is_spelled_once_and_at_its_mint() {
     let lines = production_lines();
     let found = sites(&lines);
 
-    let mut files: Vec<&str> = found.iter().map(|l| l.file.as_str()).collect();
-    files.sort_unstable();
     assert_eq!(
-        files,
-        MINTS,
-        "the resume command must be written once in each mint's file and nowhere \
-         else. Another site is a caller composing text `op_state::resume_command` \
+        found.len(),
+        1,
+        "the resume command must be written at exactly one production site. A \
+         second one is a caller composing text `op_state::resume_command` \
          already derives, and a caller that names the verb itself has decided \
          it rather than read it off the op. Found: {:?}",
         found.iter().map(|l| l.site()).collect::<Vec<_>>()
     );
 
-    for site in found {
-        assert!(
-            site.text.contains("format!"),
-            "the surviving site is a message rather than the mint, so this file's \
-             one-site count no longer says what it claims: {}",
-            site.text.trim()
-        );
-        assert!(
-            lines
-                .iter()
-                .any(|l| l.file == site.file && l.text.contains(OWNER)),
-            "`resume_command` is gone from {} — the one site above is a mint \
-             nothing calls",
-            site.file
-        );
-    }
+    let site = found[0];
+    assert_eq!(
+        site.file,
+        "op_state.rs",
+        "the one site must be op_state.rs, where the op's verb is; found {}",
+        site.site()
+    );
+    assert!(
+        site.text.contains("format!"),
+        "the surviving site is a message rather than the mint, so this file's \
+         one-site count no longer says what it claims: {}",
+        site.text.trim()
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.file == "op_state.rs" && l.text.contains(OWNER)),
+        "`resume_command` is gone from op_state.rs — the one site above is a \
+         mint nothing calls"
+    );
 }
 
 #[test]

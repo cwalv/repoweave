@@ -81,7 +81,7 @@ pub enum Machine {
 impl Machine {
     pub const ALL: [Machine; 3] = [Machine::A, Machine::B, Machine::C];
 
-    fn dir_name(self) -> &'static str {
+    pub fn dir_name(self) -> &'static str {
         match self {
             Machine::A => "machine-a",
             Machine::B => "machine-b",
@@ -294,6 +294,7 @@ pub struct Sandbox {
     home: PathBuf,
     remotes: Vec<Remote>,
     tracing: std::sync::atomic::AtomicBool,
+    withheld: std::sync::Mutex<Option<&'static str>>,
 }
 
 impl Sandbox {
@@ -321,6 +322,7 @@ impl Sandbox {
             home,
             remotes,
             tracing: std::sync::atomic::AtomicBool::new(false),
+            withheld: std::sync::Mutex::new(None),
         }
     }
 
@@ -350,6 +352,7 @@ impl Sandbox {
             home,
             remotes: Vec::new(),
             tracing: std::sync::atomic::AtomicBool::new(false),
+            withheld: std::sync::Mutex::new(None),
         };
         for member in Repo::MEMBERS {
             sandbox.seed_member(member);
@@ -776,7 +779,14 @@ impl Sandbox {
         if self.tracing.load(std::sync::atomic::Ordering::SeqCst) {
             cmd.env("RWV_TEST_PAUSE_TRACE", self.point_trace());
         }
+        if let Some(capability) = *self.withheld.lock().unwrap() {
+            cmd.env("RWV_TEST_WITHHOLD", capability);
+        }
         cmd
+    }
+
+    pub fn withhold(&self, capability: Option<&'static str>) {
+        *self.withheld.lock().unwrap() = capability;
     }
 
     /// Where the points every rwv spawned while tracing passes are written,

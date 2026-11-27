@@ -238,6 +238,12 @@ pub enum Action {
     /// From here, every rwv spawned writes the points it passes to the
     /// sandbox's point trace, until the step that turns it off.
     TracePoints(bool),
+    /// From here, every rwv spawned is denied the filesystem capability
+    /// named, as `RWV_TEST_WITHHOLD` denies it, until the step that names
+    /// none.
+    Withhold(Option<&'static str>),
+    /// A machine whose weave directory exists and holds nothing yet.
+    EmptyMachine(Machine),
     Unreachable(Remote),
     Reachable(Remote),
     /// Every live place's heads, branch tips, working-tree state and
@@ -1194,6 +1200,22 @@ impl Step {
         )
     }
 
+    pub fn withhold(capability: Option<&'static str>) -> Step {
+        Step::new(
+            format!("withhold {capability:?}"),
+            Action::Withhold(capability),
+            Expect::succeeds(),
+        )
+    }
+
+    pub fn empty_machine(machine: Machine) -> Step {
+        Step::new(
+            format!("an empty weave directory on {machine:?}"),
+            Action::EmptyMachine(machine),
+            Expect::succeeds(),
+        )
+    }
+
     pub fn trace_points(on: bool) -> Step {
         Step::new(
             format!("trace points {on}"),
@@ -1715,27 +1737,7 @@ impl Run<'_> {
                 (true, commit)
             }
             Action::Rwv { at, args, env } => {
-                let expanded: Vec<String> = args
-                    .iter()
-                    .map(|arg| match arg.strip_prefix("url:") {
-                        Some(spec) => {
-                            let (kind, repo) = spec.split_once(':').expect("url:<kind>:<repo>");
-                            let repo = Repo::MEMBERS
-                                .into_iter()
-                                .find(|m| m.name() == repo)
-                                .expect("a member");
-                            let remote = match kind {
-                                "origin" => Remote::origin(repo),
-                                "fork" => Remote::fork(repo),
-                                "mirror-keeping" => Remote::keeping_mirror(repo),
-                                "mirror-pruning" => Remote::pruning_mirror(repo),
-                                other => panic!("no remote kind {other}"),
-                            };
-                            sb.remote_url(remote)
-                        }
-                        None => arg.clone(),
-                    })
-                    .collect();
+                let expanded = expand_args(sb, args);
                 let args: Vec<&str> = expanded.iter().map(String::as_str).collect();
                 let out = sb
                     .rwv_command(&sb.place_root(at), &args)
@@ -2002,7 +2004,8 @@ impl Run<'_> {
                 env,
             } => {
                 assert!(!self.held.contains_key(handle), "{handle} is already held");
-                let args: Vec<&str> = args.iter().map(String::as_str).collect();
+                let expanded = expand_args(sb, args);
+                let args: Vec<&str> = expanded.iter().map(String::as_str).collect();
                 let dir = sb.root.join("pause").join(handle);
                 std::fs::create_dir_all(dir.parent().unwrap()).unwrap();
                 let mut command = sb.rwv_command(&sb.place_root(at), &args);
@@ -2032,6 +2035,14 @@ impl Run<'_> {
             },
             Action::TracePoints(on) => {
                 sb.trace_points(*on);
+                (true, String::new())
+            }
+            Action::Withhold(capability) => {
+                sb.withhold(*capability);
+                (true, String::new())
+            }
+            Action::EmptyMachine(machine) => {
+                sb.prepare_machine(*machine);
                 (true, String::new())
             }
             Action::CaptureHolds(name) => {
@@ -3532,4 +3543,39 @@ pub fn end_state(sb: &Sandbox) -> String {
         text.replace_range(at..at + run, "<id>");
     }
     text
+}
+
+/// `args` as rwv is handed them: `url:<kind>:<repo>` names that remote's url,
+/// and `machine:<a|b|c>:<path>` a path under that machine's weave root.
+fn expand_args(sb: &Sandbox, args: &[String]) -> Vec<String> {
+    args.iter()
+        .map(|arg| match arg.strip_prefix("url:") {
+            None if arg.starts_with("machine:") => {
+                let (machine, rel) = arg["machine:".len()..]
+                    .split_once(':')
+                    .expect("machine:<a|b|c>:<path>");
+                let machine = Machine::ALL
+                    .into_iter()
+                    .find(|m| m.dir_name().ends_with(machine))
+                    .expect("a machine");
+                sb.weave_root(machine).join(rel).display().to_string()
+            }
+            Some(spec) => {
+                let (kind, repo) = spec.split_once(':').expect("url:<kind>:<repo>");
+                let repo = Repo::MEMBERS
+                    .into_iter()
+                    .find(|m| m.name() == repo)
+                    .expect("a member");
+                let remote = match kind {
+                    "origin" => Remote::origin(repo),
+                    "fork" => Remote::fork(repo),
+                    "mirror-keeping" => Remote::keeping_mirror(repo),
+                    "mirror-pruning" => Remote::pruning_mirror(repo),
+                    other => panic!("no remote kind {other}"),
+                };
+                sb.remote_url(remote)
+            }
+            None => arg.clone(),
+        })
+        .collect()
 }

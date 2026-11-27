@@ -652,7 +652,7 @@ pub struct LandJsonOutput {
     /// and is not reported; the target's tips remain readable via
     /// `rwv status --json` in the target workspace.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub resumed: Option<op_state::OpPhase>,
+    pub resumed: Option<op_state::TakeInPhase>,
     /// One record per repo, sorted by repo path whatever `-j` is.
     pub outcomes: Vec<SyncOutcomeOutput>,
     /// How the files of each checkout the op created or moved were placed, in
@@ -3846,7 +3846,8 @@ fn announce_completion(ctx: &OpContext<'_>) {
         | op_state::OpVerb::Pull
         | op_state::OpVerb::UpdateRemote
         | op_state::OpVerb::CherryPick
-        | op_state::OpVerb::MemberMove => {}
+        | op_state::OpVerb::MemberMove
+        | op_state::OpVerb::Adopt => {}
         op_state::OpVerb::Land => {
             eprintln!(
                 "rwv land: done: {} fast-forwarded to this workspace's tip",
@@ -3905,6 +3906,10 @@ fn run_phase(
             run_retire(ctx)?;
             Ok(None)
         }
+        OpPhase::Move => Err(crate::untokened!(
+            InternalInvariant,
+            "an adoption's phase reached the take-in phase runner"
+        )),
     }
 }
 
@@ -3915,7 +3920,8 @@ fn next_after_relock(ctx: &OpContext<'_>) -> Option<op_state::OpPhase> {
         | op_state::OpVerb::Pull
         | op_state::OpVerb::UpdateRemote
         | op_state::OpVerb::CherryPick
-        | op_state::OpVerb::MemberMove => None,
+        | op_state::OpVerb::MemberMove
+        | op_state::OpVerb::Adopt => None,
         op_state::OpVerb::Land => Some(op_state::OpPhase::AdvanceTarget),
     }
 }
@@ -10456,6 +10462,22 @@ fn abort_op(
     let record = &record;
     views.enter_operation(record.id.clone());
     let header = record.header();
+    if let (OpVerb::Adopt, Some(plan)) = (
+        header.verb,
+        record.take_in.as_ref().and_then(|t| t.adopt.as_ref()),
+    ) {
+        crate::adopt::abort(owner_workspace.as_path(), plan)?;
+        crate::adopt::touched(owner_workspace.as_path(), plan).clear();
+        return Ok(Aborted {
+            how: AbortHow::Restored,
+            operation: Some(AbortedOperation {
+                id: header.id.to_string(),
+                verb: header.verb,
+                project: header.project.to_string(),
+                workspace: crate::path_spelling::WirePath::of(owner_workspace.as_path()),
+            }),
+        });
+    }
     let workspace = if header.target.as_ref() == Some(ctx.active_root()) {
         ctx.active_root()
     } else {

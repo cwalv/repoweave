@@ -237,16 +237,15 @@ pub enum Commands {
 
     /// Move a project of another weave, with its clones, into this one
     ///
-    /// Its workweaves are re-pointed at this weave.
-    /// A member this weave already holds a clone of keeps that clone, and the incoming clone stays where it was.
+    /// Its workweaves are re-pointed at this weave. A member this weave already holds a clone of keeps that clone, and the incoming clone, which must hold nothing it lacks, is removed. `rwv abort` puts everything back.
     #[command(arg_required_else_help = true)]
     Adopt {
         /// Each project to adopt, by its directory in the other weave: `<weave>/projects/<name>`. Projects that share a member are adopted in one run
-        #[arg(required_unless_present = "continue_", value_name = "PROJECT_DIR")]
+        #[arg(required_unless_present = "do_continue", value_name = "PROJECT_DIR")]
         dirs: Vec<std::path::PathBuf>,
-        /// Finish an adoption a kill stopped, from the plan it wrote at this weave's root
+        /// Finish the adoption in progress, from the plan its record holds
         #[arg(long = "continue", conflicts_with = "dirs")]
-        continue_: bool,
+        do_continue: bool,
     },
 
     /// Create, delete, or list workweaves

@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 
 use crate::common;
 use crate::common::scenario_runner::{self, Claim, Exit, Scenario, Step};
-use crate::common::scenario_sandbox::{Machine, Place, Remote, Repo, Sandbox, Seed};
+use crate::common::scenario_sandbox::{Machine, Place, Remote, Repo, Sandbox, SecondProject, Seed};
 use common::scenario_steps::{
     a, b, create, feature_onto_stable, main_checked_out_nowhere, main_moves_app, port_me_on_main,
     publish_app_and_project, recurse_moved_back, stable_lines, stack_on_a_seat_under, ww, APP,
@@ -122,6 +122,9 @@ pub(super) struct Shape {
     /// The point `start` is killed at before `resume` recovers it, for a
     /// shape that has [`Phase::Recovered`] cells.
     interrupted_at: Option<&'static str>,
+    /// The project of the weave the operation runs in, which its bystander
+    /// seat is a workweave of.
+    bystander_of: Repo,
 }
 
 fn default_seed() -> Seed {
@@ -456,6 +459,29 @@ fn lib_and_app_moved_upstream() -> Vec<Step> {
     steps
 }
 
+fn second_on_main() -> Seed {
+    Seed::default().second_project(SecondProject {
+        branch: "main",
+        also: &[],
+    })
+}
+
+/// Machine B holds `proj2` alone: adopting `proj` into B moves `app` and
+/// `docs`, and keeps B's `lib`, removing A's once the operation ends.
+fn adopt_into_b() -> Vec<Step> {
+    vec![
+        Step::empty_machine(Machine::B),
+        Step::clone_project(Machine::B, Repo::Proj2),
+    ]
+}
+
+/// [`adopt_into_b`], every clone moving by copy as across filesystems.
+fn adopt_into_b_by_copy() -> Vec<Step> {
+    let mut steps = adopt_into_b();
+    steps.push(Step::withhold(Some("cross-filesystem-rename")));
+    steps
+}
+
 fn port_seat() -> Vec<Step> {
     let mut steps = stable_lines();
     steps.extend(port_me_on_main());
@@ -491,6 +517,8 @@ const UPDATE_BOTH: &[&str] = &[
     LIB,
 ];
 const UPDATE_CONTINUE: &[&str] = &["update", "--remote", "--continue"];
+const ADOPT: &[&str] = &["adopt", "machine:a:projects/proj"];
+const ADOPT_CONTINUE: &[&str] = &["adopt", "--continue"];
 const PICK: &[&str] = &["cherry-pick", "main"];
 const PICK_CONTINUE: &[&str] = &["cherry-pick", "--continue"];
 
@@ -510,6 +538,7 @@ pub(super) const SHAPES: &[Shape] = &[
         refreshes_drift: false,
         kind: Kind::Operation,
         interrupted_at: None,
+        bystander_of: Repo::Proj,
     },
     Shape {
         id: "sync_linear_following",
@@ -526,6 +555,7 @@ pub(super) const SHAPES: &[Shape] = &[
         refreshes_drift: false,
         kind: Kind::Operation,
         interrupted_at: None,
+        bystander_of: Repo::Proj,
     },
     Shape {
         id: "sync_linear_carrying_its_own",
@@ -558,6 +588,7 @@ pub(super) const SHAPES: &[Shape] = &[
         refreshes_drift: false,
         kind: Kind::Operation,
         interrupted_at: None,
+        bystander_of: Repo::Proj,
     },
     Shape {
         id: "sync_linear_carrying",
@@ -574,6 +605,7 @@ pub(super) const SHAPES: &[Shape] = &[
         refreshes_drift: false,
         kind: Kind::Operation,
         interrupted_at: None,
+        bystander_of: Repo::Proj,
     },
     Shape {
         id: "sync_linear_own_stop",
@@ -593,6 +625,7 @@ pub(super) const SHAPES: &[Shape] = &[
         refreshes_drift: false,
         kind: Kind::Operation,
         interrupted_at: None,
+        bystander_of: Repo::Proj,
     },
     Shape {
         id: "sync_linear_manifest_stop",
@@ -612,6 +645,7 @@ pub(super) const SHAPES: &[Shape] = &[
         refreshes_drift: false,
         kind: Kind::Operation,
         interrupted_at: None,
+        bystander_of: Repo::Proj,
     },
     Shape {
         id: "land_linear",
@@ -628,6 +662,7 @@ pub(super) const SHAPES: &[Shape] = &[
         refreshes_drift: false,
         kind: Kind::Operation,
         interrupted_at: None,
+        bystander_of: Repo::Proj,
     },
     Shape {
         id: "land_merge",
@@ -644,6 +679,7 @@ pub(super) const SHAPES: &[Shape] = &[
         refreshes_drift: false,
         kind: Kind::Operation,
         interrupted_at: None,
+        bystander_of: Repo::Proj,
     },
     Shape {
         id: "land_linear_retiring",
@@ -660,6 +696,7 @@ pub(super) const SHAPES: &[Shape] = &[
         refreshes_drift: false,
         kind: Kind::Operation,
         interrupted_at: None,
+        bystander_of: Repo::Proj,
     },
     Shape {
         id: "land_linear_in_place",
@@ -676,6 +713,7 @@ pub(super) const SHAPES: &[Shape] = &[
         refreshes_drift: false,
         kind: Kind::Operation,
         interrupted_at: None,
+        bystander_of: Repo::Proj,
     },
     Shape {
         id: "land_linear_as_refs",
@@ -692,6 +730,7 @@ pub(super) const SHAPES: &[Shape] = &[
         refreshes_drift: false,
         kind: Kind::Operation,
         interrupted_at: None,
+        bystander_of: Repo::Proj,
     },
     Shape {
         id: "land_linear_carrying",
@@ -708,6 +747,7 @@ pub(super) const SHAPES: &[Shape] = &[
         refreshes_drift: false,
         kind: Kind::Operation,
         interrupted_at: None,
+        bystander_of: Repo::Proj,
     },
     Shape {
         id: "land_linear_own_stop",
@@ -727,6 +767,7 @@ pub(super) const SHAPES: &[Shape] = &[
         refreshes_drift: false,
         kind: Kind::Operation,
         interrupted_at: None,
+        bystander_of: Repo::Proj,
     },
     Shape {
         id: "land_linear_manifest_stop",
@@ -746,6 +787,7 @@ pub(super) const SHAPES: &[Shape] = &[
         refreshes_drift: false,
         kind: Kind::Operation,
         interrupted_at: None,
+        bystander_of: Repo::Proj,
     },
     Shape {
         id: "sync_merge_carrying",
@@ -762,6 +804,7 @@ pub(super) const SHAPES: &[Shape] = &[
         refreshes_drift: false,
         kind: Kind::Operation,
         interrupted_at: None,
+        bystander_of: Repo::Proj,
     },
     Shape {
         id: "sync_merge_own_stop",
@@ -781,6 +824,7 @@ pub(super) const SHAPES: &[Shape] = &[
         refreshes_drift: false,
         kind: Kind::Operation,
         interrupted_at: None,
+        bystander_of: Repo::Proj,
     },
     Shape {
         id: "land_merge_carrying",
@@ -797,6 +841,7 @@ pub(super) const SHAPES: &[Shape] = &[
         refreshes_drift: false,
         kind: Kind::Operation,
         interrupted_at: None,
+        bystander_of: Repo::Proj,
     },
     Shape {
         id: "land_merge_own_stop",
@@ -816,6 +861,7 @@ pub(super) const SHAPES: &[Shape] = &[
         refreshes_drift: false,
         kind: Kind::Operation,
         interrupted_at: None,
+        bystander_of: Repo::Proj,
     },
     Shape {
         id: "land_linear_in_place_drifted",
@@ -832,6 +878,7 @@ pub(super) const SHAPES: &[Shape] = &[
         refreshes_drift: true,
         kind: Kind::Operation,
         interrupted_at: Some("bringup-files"),
+        bystander_of: Repo::Proj,
     },
     Shape {
         id: "land_linear_waiting",
@@ -848,6 +895,7 @@ pub(super) const SHAPES: &[Shape] = &[
         refreshes_drift: false,
         kind: Kind::Operation,
         interrupted_at: None,
+        bystander_of: Repo::Proj,
     },
     Shape {
         id: "pull_merge_upstream",
@@ -864,6 +912,7 @@ pub(super) const SHAPES: &[Shape] = &[
         refreshes_drift: false,
         kind: Kind::Operation,
         interrupted_at: None,
+        bystander_of: Repo::Proj,
     },
     Shape {
         id: "sync_merge_adding",
@@ -880,6 +929,7 @@ pub(super) const SHAPES: &[Shape] = &[
         refreshes_drift: false,
         kind: Kind::Operation,
         interrupted_at: None,
+        bystander_of: Repo::Proj,
     },
     Shape {
         id: "pull_merge_upstream_adding",
@@ -896,6 +946,7 @@ pub(super) const SHAPES: &[Shape] = &[
         refreshes_drift: false,
         kind: Kind::Operation,
         interrupted_at: None,
+        bystander_of: Repo::Proj,
     },
     Shape {
         id: "pull_reset_to_upstream",
@@ -912,6 +963,7 @@ pub(super) const SHAPES: &[Shape] = &[
         refreshes_drift: false,
         kind: Kind::Operation,
         interrupted_at: None,
+        bystander_of: Repo::Proj,
     },
     Shape {
         id: "update_remote_merge_upstream",
@@ -928,6 +980,7 @@ pub(super) const SHAPES: &[Shape] = &[
         refreshes_drift: false,
         kind: Kind::Operation,
         interrupted_at: None,
+        bystander_of: Repo::Proj,
     },
     Shape {
         id: "update_remote_reset_to_upstream",
@@ -944,6 +997,7 @@ pub(super) const SHAPES: &[Shape] = &[
         refreshes_drift: false,
         kind: Kind::Operation,
         interrupted_at: None,
+        bystander_of: Repo::Proj,
     },
     Shape {
         id: "update_remote_merge_and_reset_to_upstream",
@@ -960,6 +1014,7 @@ pub(super) const SHAPES: &[Shape] = &[
         refreshes_drift: false,
         kind: Kind::Operation,
         interrupted_at: None,
+        bystander_of: Repo::Proj,
     },
     Shape {
         id: "update_remote_reset_to_upstream_as_refs",
@@ -976,6 +1031,7 @@ pub(super) const SHAPES: &[Shape] = &[
         refreshes_drift: false,
         kind: Kind::Operation,
         interrupted_at: None,
+        bystander_of: Repo::Proj,
     },
     Shape {
         id: "update_remote_merge_upstream_as_refs",
@@ -1008,6 +1064,7 @@ pub(super) const SHAPES: &[Shape] = &[
         refreshes_drift: false,
         kind: Kind::Operation,
         interrupted_at: None,
+        bystander_of: Repo::Proj,
     },
     Shape {
         id: "doctor_merge_edited_drift",
@@ -1024,6 +1081,7 @@ pub(super) const SHAPES: &[Shape] = &[
         refreshes_drift: false,
         kind: Kind::Repair,
         interrupted_at: None,
+        bystander_of: Repo::Proj,
     },
     Shape {
         id: "doctor_set_aside_edited_drift",
@@ -1040,6 +1098,41 @@ pub(super) const SHAPES: &[Shape] = &[
         refreshes_drift: false,
         kind: Kind::Repair,
         interrupted_at: None,
+        bystander_of: Repo::Proj,
+    },
+    Shape {
+        id: "adopt",
+        setup: adopt_into_b,
+        seed: second_on_main,
+        start: ADOPT,
+        resume: ADOPT_CONTINUE,
+        at: machine_b,
+        target: None,
+        stop: None,
+        abort_after: "adopt-relinked",
+        abort_meets: nothing,
+        contender: None,
+        refreshes_drift: false,
+        kind: Kind::Operation,
+        interrupted_at: None,
+        bystander_of: Repo::Proj2,
+    },
+    Shape {
+        id: "adopt_copying",
+        setup: adopt_into_b_by_copy,
+        seed: second_on_main,
+        start: ADOPT,
+        resume: ADOPT_CONTINUE,
+        at: machine_b,
+        target: None,
+        stop: None,
+        abort_after: "adopt-relinked",
+        abort_meets: nothing,
+        contender: None,
+        refreshes_drift: false,
+        kind: Kind::Operation,
+        interrupted_at: None,
+        bystander_of: Repo::Proj2,
     },
     Shape {
         id: "land_following_a_declared_branch",
@@ -1120,6 +1213,7 @@ pub(super) const SHAPES: &[Shape] = &[
         refreshes_drift: false,
         kind: Kind::Repair,
         interrupted_at: None,
+        bystander_of: Repo::Proj,
     },
 ];
 
@@ -1833,7 +1927,10 @@ fn doctors_elsewhere(shape: &Shape) -> Vec<Step> {
         .expect("a shape runs on a machine");
     let mut steps = Vec::new();
     for _ in 0..2 {
-        for at in [weave_of(shape), Place::ww(machine, BYSTANDER)] {
+        for at in [
+            weave_of(shape),
+            Place::Workweave(machine, shape.bystander_of, BYSTANDER.to_owned()),
+        ] {
             steps.push(settled(
                 shape,
                 Step::rwv(&at, &["doctor", "--fix"])
@@ -1853,7 +1950,7 @@ fn bystander(shape: &Shape) -> Step {
             "workweave",
             "create",
             "--project",
-            "proj",
+            shape.bystander_of.name(),
             BYSTANDER,
             "--detach",
             "main",
@@ -2374,6 +2471,55 @@ use Phase::{DuringAbort, Recovered, Resumed, Start};
 
 pub(super) const POINTS: &[Row] = &[
     Row {
+        point: "abort-adopt-copied",
+        cells: &[("adopt_copying", DuringAbort)],
+        same_as: &[],
+        timing_dependent: false,
+        elsewhere: "only the abort of an adoption copies a clone back, and only where a rename cannot move it.",
+    },
+    Row {
+        point: "adopt-copied",
+        cells: &[("adopt_copying", Start)],
+        same_as: &[],
+        timing_dependent: false,
+        elsewhere: "only adopt copies a clone, and only where a rename cannot move it.",
+    },
+    Row {
+        point: "adopt-member-moved",
+        cells: &[("adopt", Start), ("adopt_copying", Start)],
+        same_as: &[],
+        timing_dependent: false,
+        elsewhere: "only adopt moves a project between weaves.",
+    },
+    Row {
+        point: "adopt-project-moved",
+        cells: &[("adopt", Start), ("adopt_copying", Start)],
+        same_as: &[],
+        timing_dependent: false,
+        elsewhere: "only adopt moves a project between weaves.",
+    },
+    Row {
+        point: "adopt-relinked",
+        cells: &[("adopt", Start), ("adopt_copying", Start)],
+        same_as: &[],
+        timing_dependent: false,
+        elsewhere: "only adopt moves a project between weaves.",
+    },
+    Row {
+        point: "adopt-repointed",
+        cells: &[("adopt", Start), ("adopt_copying", Start)],
+        same_as: &[],
+        timing_dependent: false,
+        elsewhere: "only adopt moves a project between weaves.",
+    },
+    Row {
+        point: "adopt-source-left",
+        cells: &[("adopt", Start)],
+        same_as: &["adopt_copying"],
+        timing_dependent: false,
+        elsewhere: "only adopt moves a project between weaves.",
+    },
+    Row {
         point: "advance-marked",
         cells: &[("land_linear", Start), ("land_linear_carrying", Start), ("land_linear_in_place", Start), ("land_linear_in_place_drifted", Start), ("land_linear_manifest_stop", Resumed), ("land_linear_own_stop", Resumed), ("land_linear_retiring", Start), ("land_merge", Start), ("land_merge_carrying", Start), ("land_merge_own_stop", Resumed), ("pull_merge_upstream", Start), ("pull_reset_to_upstream", Start), ("sync_linear_following", Start), ("update_remote_merge_and_reset_to_upstream", Start), ("update_remote_reset_to_upstream", Start), ("land_following_a_declared_branch", Start), ("sync_resetting_a_member", Start), ("sync_resetting_the_project", Start)],
         same_as: &[],
@@ -2837,8 +2983,8 @@ pub(super) const POINTS: &[Row] = &[
     },
     Row {
         point: "durable-file-created",
-        cells: &[("cherry_pick", Start), ("land_linear", Start), ("land_merge", Start), ("pull_merge_upstream", Start), ("pull_merge_upstream_adding", Start), ("pull_reset_to_upstream", Start), ("sync_linear", Start), ("sync_merge", Start), ("sync_merge_adding", Start), ("update_remote_merge_and_reset_to_upstream", Start), ("update_remote_merge_upstream", Start), ("update_remote_reset_to_upstream", Start), ("doctor_set_aside_edited_drift", Start), ("switch_to_stable", Start), ("doctor_merge_edited_drift", Start), ("land_following_a_declared_branch", Start), ("sync_resetting_a_member", Start), ("sync_resetting_the_project", Start), ("update_from_an_unborn_branch", Start), ("update_remote_merge_upstream_as_refs", Start), ("sync_linear_carrying_its_own", Start)],
-        same_as: &["land_linear_as_refs", "land_linear_carrying", "land_linear_in_place", "land_linear_in_place_drifted", "land_linear_manifest_stop", "land_linear_own_stop", "land_linear_retiring", "land_linear_waiting", "land_merge_carrying", "land_merge_own_stop", "sync_linear_carrying", "sync_linear_following", "sync_linear_manifest_stop", "sync_linear_own_stop", "sync_merge_carrying", "sync_merge_own_stop", "update_remote_reset_to_upstream_as_refs"],
+        cells: &[("adopt", Start), ("cherry_pick", Start), ("land_linear", Start), ("land_merge", Start), ("pull_merge_upstream", Start), ("pull_merge_upstream_adding", Start), ("pull_reset_to_upstream", Start), ("sync_linear", Start), ("sync_merge", Start), ("sync_merge_adding", Start), ("update_remote_merge_and_reset_to_upstream", Start), ("update_remote_merge_upstream", Start), ("update_remote_reset_to_upstream", Start), ("doctor_set_aside_edited_drift", Start), ("switch_to_stable", Start), ("doctor_merge_edited_drift", Start), ("land_following_a_declared_branch", Start), ("sync_resetting_a_member", Start), ("sync_resetting_the_project", Start), ("update_from_an_unborn_branch", Start), ("update_remote_merge_upstream_as_refs", Start), ("sync_linear_carrying_its_own", Start)],
+        same_as: &["adopt_copying", "land_linear_as_refs", "land_linear_carrying", "land_linear_in_place", "land_linear_in_place_drifted", "land_linear_manifest_stop", "land_linear_own_stop", "land_linear_retiring", "land_linear_waiting", "land_merge_carrying", "land_merge_own_stop", "sync_linear_carrying", "sync_linear_following", "sync_linear_manifest_stop", "sync_linear_own_stop", "sync_merge_carrying", "sync_merge_own_stop", "update_remote_reset_to_upstream_as_refs"],
         timing_dependent: false,
         elsewhere: "every verb that records an operation writes it through the durable file; one shape of each verb and history stands for the rest, which differ only in what they go on to do.",
     },
@@ -2851,8 +2997,8 @@ pub(super) const POINTS: &[Row] = &[
     },
     Row {
         point: "durable-file-staged",
-        cells: &[("cherry_pick", Start), ("land_linear", Start), ("land_merge", Start), ("pull_merge_upstream", Start), ("pull_merge_upstream_adding", Start), ("pull_reset_to_upstream", Start), ("sync_linear", Start), ("sync_merge", Start), ("sync_merge_adding", Start), ("update_remote_merge_and_reset_to_upstream", Start), ("update_remote_merge_upstream", Start), ("update_remote_reset_to_upstream", Start), ("doctor_set_aside_edited_drift", Start), ("switch_to_stable", Start), ("doctor_merge_edited_drift", Start), ("land_following_a_declared_branch", Start), ("sync_resetting_a_member", Start), ("sync_resetting_the_project", Start), ("update_from_an_unborn_branch", Start), ("update_remote_merge_upstream_as_refs", Start), ("sync_linear_carrying_its_own", Start)],
-        same_as: &["land_linear_as_refs", "land_linear_carrying", "land_linear_in_place", "land_linear_in_place_drifted", "land_linear_manifest_stop", "land_linear_own_stop", "land_linear_retiring", "land_linear_waiting", "land_merge_carrying", "land_merge_own_stop", "sync_linear_carrying", "sync_linear_following", "sync_linear_manifest_stop", "sync_linear_own_stop", "sync_merge_carrying", "sync_merge_own_stop", "update_remote_reset_to_upstream_as_refs"],
+        cells: &[("adopt", Start), ("cherry_pick", Start), ("land_linear", Start), ("land_merge", Start), ("pull_merge_upstream", Start), ("pull_merge_upstream_adding", Start), ("pull_reset_to_upstream", Start), ("sync_linear", Start), ("sync_merge", Start), ("sync_merge_adding", Start), ("update_remote_merge_and_reset_to_upstream", Start), ("update_remote_merge_upstream", Start), ("update_remote_reset_to_upstream", Start), ("doctor_set_aside_edited_drift", Start), ("switch_to_stable", Start), ("doctor_merge_edited_drift", Start), ("land_following_a_declared_branch", Start), ("sync_resetting_a_member", Start), ("sync_resetting_the_project", Start), ("update_from_an_unborn_branch", Start), ("update_remote_merge_upstream_as_refs", Start), ("sync_linear_carrying_its_own", Start)],
+        same_as: &["adopt_copying", "land_linear_as_refs", "land_linear_carrying", "land_linear_in_place", "land_linear_in_place_drifted", "land_linear_manifest_stop", "land_linear_own_stop", "land_linear_retiring", "land_linear_waiting", "land_merge_carrying", "land_merge_own_stop", "sync_linear_carrying", "sync_linear_following", "sync_linear_manifest_stop", "sync_linear_own_stop", "sync_merge_carrying", "sync_merge_own_stop", "update_remote_reset_to_upstream_as_refs"],
         timing_dependent: false,
         elsewhere: "as durable-file-created.",
     },

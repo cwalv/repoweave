@@ -530,31 +530,23 @@ position, so there is nothing to record.
 **Exits.** Name the clone by a path inside the weave: relative to where you
 run `rwv`, or absolute.
 
-### `adopt-across-filesystems`
-
-**Condition.** `rwv adopt` would move a member clone or a project repo that
-sits on another filesystem than this weave.
-
-**Why.** A clone moves into this weave by a rename, which keeps everything it
-holds and leaves it whole in one weave or the other at every instant. A rename
-cannot cross filesystems, and a copy followed by a delete would leave a half
-copy wherever it was stopped.
-
-**Exits.** Put the two weaves on one filesystem, then run `rwv adopt` again.
-
-### `adopt-pool-lacks-pin`
+### `adopt-pool-differs`
 
 **Condition.** A member of the incoming project sits at a path where this weave
-already holds a clone of the same repository, and that clone lacks the commit
-the incoming project's `rwv.lock` pins.
+already holds a clone of the same repository, and the incoming clone holds
+something this weave's clone lacks: the commit the incoming `rwv.lock` pins, a
+commit its HEAD or one of its refs names, an uncommitted edit, edits the VCS
+set aside, or a backup rwv kept.
 
-**Why.** The clone this weave already holds is the one both projects will use,
-so the incoming lock has to name a commit it holds. Re-pinning the incoming
-project to some other commit would rewrite its lock without being asked.
+**Why.** This weave's clone is the one both projects use from then on, and
+the incoming clone, which it stands in for, is removed once the adoption ends.
+Removing a clone that holds something no other place in this weave holds would
+lose it, and re-pinning the incoming project to what this weave's clone holds
+would rewrite its lock without being asked.
 
-**Exits.** Bring the pinned commit into this weave's clone, from the incoming
-clone the refusal names or by publishing it where `rwv update` fetches it,
-then run `rwv adopt` again.
+**Exits.** Bring what the refusal names into this weave's clone (fetch the
+commit or branch from the incoming clone, or publish it where `rwv update`
+fetches it), or let it go from the incoming clone, then run `rwv adopt` again.
 
 ### `adopt-pool-occupied`
 
@@ -604,17 +596,6 @@ not verify would be re-pointed on the strength of a stale entry.
 
 **Exits.** Run the printed `rwv -C <source> doctor --fix`, which prunes or
 repairs the entry, then run `rwv adopt` again.
-
-### `adoption-in-progress`
-
-**Condition.** An adoption into this weave has written its plan and not
-finished.
-
-**Why.** A second adoption would act on a weave that is half-way through the
-first.
-
-**Exits.** Run `rwv adopt --continue`, which finishes the first from where it
-stopped.
 
 ### `ambiguous-explain-token`
 
@@ -1041,16 +1022,6 @@ message names which one was broken.
 
 **Where this sits.** [Formats](./formats.md) lists the characters rwv's own
 naming rules exclude on top of git's.
-
-### `no-adoption-to-continue`
-
-**Condition.** `rwv adopt --continue` runs where no adoption into this weave is
-under way.
-
-**Why.** Nothing is left to finish.
-
-**Exits.** Name the project directories to adopt: `rwv adopt
-<weave>/projects/<name>`.
 
 ### `malformed-provider`
 

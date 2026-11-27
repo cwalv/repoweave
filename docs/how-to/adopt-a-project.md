@@ -27,17 +27,21 @@ is its `.rwv-active` if it named `tools`.
 ## When this weave already has the member
 
 If a project here already has `github/acme/lib` from the same url, this weave
-keeps its own clone and the incoming one stays in the other weave:
+keeps its own clone, and the incoming one is removed once everything else has
+moved:
 
 ```text
-rwv adopt: github/acme/lib: this weave's clone serves it; the incoming clone stays at /home/me/old-weave/github/acme/lib
+rwv adopt: github/acme/lib: this weave's clone serves it; the incoming clone at /home/me/old-weave/github/acme/lib, which holds nothing it lacks, is removed
 ```
 
-This weave's clone must hold the commit that `tools`'s `rwv.lock` pins.
-Otherwise `adopt` refuses before anything moves (`adopt-pool-lacks-pin`) and
-names the incoming clone that holds it. Bring that commit across, or publish
-it where `rwv update` fetches it, then run `rwv adopt` again. A path here that
-holds a different repository refuses as `adopt-pool-occupied`.
+That needs the incoming clone to hold nothing this weave's clone lacks: the
+commit `tools`'s `rwv.lock` pins, every branch, no uncommitted edit, nothing
+set aside. Otherwise `adopt` refuses before anything moves
+(`adopt-pool-differs`) and names what is missing. Bring it across, or let it
+go from the incoming clone, then run `rwv adopt` again. A workweave of `tools`
+that links to the incoming clone refuses too (`clone-topology`): land and
+retire it first. A path here that holds a different repository refuses as
+`adopt-pool-occupied`.
 
 ## Projects that share a member
 
@@ -48,20 +52,30 @@ them, so adopting just one refuses (`adopt-shared-member`). Name both:
 rwv adopt ~/old-weave/projects/tools ~/old-weave/projects/extra
 ```
 
+## Weaves on different filesystems
+
+Each clone moves by a rename where it can. Where the two weaves sit on
+different filesystems, `adopt` copies the clone instead, reads the copy back
+against the original, and removes the original only once the two agree.
+
 ## If it stops partway
 
-`adopt` judges everything before it moves anything, and records its plan in
-`.rwv-adopt` at this weave's root first. If a run stops partway, for example
-because a directory could not be written, fix the cause and finish it:
+`adopt` judges everything before it moves anything, then records itself as an
+operation in progress: this weave holds its record, and the other weave and
+each workweave of the project hold a lease on it. If a run stops partway, for
+example because a directory could not be written, fix the cause and finish it:
 
 ```bash
 rwv adopt --continue
 ```
 
-Every step checks where things stand before it acts, so `--continue` picks up
-wherever the run stopped. A second `rwv adopt` refuses until then
-(`adoption-in-progress`).
+or put everything back where it was:
 
-Both weaves must be on one filesystem, since each clone moves by a rename
-(`adopt-across-filesystems`). Run `rwv doctor --fix` in the other weave first if
-any of its workweaves no longer verifies (`adopt-workweave-unverified`).
+```bash
+rwv abort
+```
+
+Either runs from this weave, the other weave or a workweave of the project.
+Until one of them does, other verbs in those places refuse as
+`op-in-progress`. Run `rwv doctor --fix` in the other weave first if any of its
+workweaves no longer verifies (`adopt-workweave-unverified`).

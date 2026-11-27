@@ -638,6 +638,9 @@ fn continued(command: Option<&Commands>) -> Option<(crate::op_state::OpVerb, Opt
                 do_continue: true, ..
             },
         } => Some((OpVerb::MemberMove, None, false)),
+        Commands::Adopt {
+            do_continue: true, ..
+        } => Some((OpVerb::Adopt, None, false)),
         Commands::Update {
             do_continue: true,
             consent,
@@ -1249,8 +1252,8 @@ pub fn run() -> anyhow::Result<()> {
                 },
             )?;
         }
-        Some(Commands::Adopt { dirs, continue_ }) => {
-            crate::adopt::run_adopt(origin_dir, &dirs, continue_)?;
+        Some(Commands::Adopt { dirs, do_continue }) => {
+            crate::adopt::run_adopt(origin_dir, &dirs, do_continue)?;
         }
         Some(Commands::Init {
             project,

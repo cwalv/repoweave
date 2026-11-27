@@ -8,33 +8,41 @@ clone`; a lone clone from `rwv member add --adopt`. `adopt` is for a project
 that already lives in another weave on this machine, whose local state (edits,
 local branches, what it set aside, backups) is the reason not to clone it again.
 
+`adopt` is an operation: its record is written at this weave's root, and the
+other weave and each of the project's workweaves hold a lease on it, so no
+other verb changes them while it runs. A run that stops partway is finished by
+`rwv adopt --continue` or put back whole by `rwv abort`, from either weave or a
+workweave.
+
 For each project named:
 
-1. **Member clones move.** Each clone is renamed to the same member path in this
-   weave, so everything it holds comes with it, its own records and backups
-   included.
+1. **The other weave lets go.** Its root links into the project are removed, and
+   its `.rwv-active` when it names the project.
+2. **Member clones move.** Each clone moves to the same member path in this
+   weave, so everything it holds comes with it. A rename moves it; where the two
+   weaves are on different filesystems, the clone is copied, the copy is read
+   back against the original, and only then is the original removed.
    - A member this weave already holds a clone of, declared with the same url,
-     keeps this weave's clone. The incoming clone is not moved and stays in the
-     other weave, and `adopt` says so. This weave's clone must hold the commit
-     the incoming `rwv.lock` pins (`adopt-pool-lacks-pin`).
+     keeps this weave's clone. The incoming clone must hold nothing this weave's
+     clone lacks (`adopt-pool-differs`), and no workweave may link to it
+     (`clone-topology`); it is removed once the operation ends.
    - A member that another project of the other weave also lists moves only
      when that project is adopted in the same run (`adopt-shared-member`).
    - A member the other weave never cloned stays missing; `rwv update --project
      <name>` clones it.
-2. **The project repo moves** to `projects/<name>`, carrying its branch records,
+3. **The project repo moves** to `projects/<name>`, carrying its branch records,
    its workweave index and its state, unchanged.
-3. **Workweaves are re-pointed.** Each workweave the project's index lists stays
-   where it is. Its marker and its entry in the workweave index now name this weave, and every
-   checkout in it is relinked to the clone that moved.
-4. **Weave roots.** In the other weave, the root links into the project are
-   removed, and `.rwv-active` is removed when it names the project. In this
-   weave the project is activated when no project is active; otherwise only its
-   per-project names are surfaced.
+4. **Checkouts are relinked.** Every linked checkout of a moved clone, in each
+   workweave, is pointed at the clone where it now stands.
+5. **Workweaves are re-pointed.** Each workweave the project's index lists stays
+   where it is; its marker and its entry in the workweave index now name this
+   weave.
+6. **This weave's root.** The project is activated when no project is active;
+   otherwise only its per-project names are surfaced.
 
-Everything is judged before anything moves. `adopt` writes its plan to
-`.rwv-adopt` at this weave's root first, and removes it once everything has
-moved. A run that stops partway leaves the plan, and `rwv adopt --continue`
-finishes it from wherever things stand.
+`rwv abort` walks the same steps back: this weave's links, the workweaves'
+pointers, the clones, the project repo, then the other weave's selection and
+links.
 
 ## Invocation
 
@@ -46,7 +54,8 @@ rwv adopt --continue
 - `<weave>/projects/<name>` — a project directory in another weave's primary.
   Several may be named, all from one weave; projects that share a member are
   adopted together.
-- `--continue` — finish the adoption whose plan stands at this weave's root.
+- `--continue` — finish the adoption in progress, from the plan its record
+  holds.
 
 The destination is the weave `adopt` runs in: its primary, when run inside a
 workweave.
@@ -61,7 +70,7 @@ project is activated.
 
 - `0` — every project and clone moved, and every workweave was re-pointed.
 - `1` — refused before anything moved (see the tokens below), or stopped
-  partway with the plan kept for `--continue`.
+  partway with the operation recorded for `--continue` or `rwv abort`.
 
 ## Examples
 
@@ -69,6 +78,7 @@ project is activated.
 rwv adopt ~/old-weave/projects/tools
 rwv adopt ~/old-weave/projects/tools ~/old-weave/projects/extra
 rwv adopt --continue
+rwv abort
 ```
 
 ## Common errors
@@ -80,9 +90,10 @@ rwv adopt --continue
   adopt both in one run.
 - `adopt-pool-occupied` — the member's path here holds another repository, or a
   directory no project declares.
-- `adopt-pool-lacks-pin` — this weave's clone lacks the incoming pin.
+- `adopt-pool-differs` — the incoming clone holds something this weave's clone
+  lacks.
+- `clone-topology` — a workweave links to an incoming clone this weave's clone
+  stands in for; land and retire it first.
 - `adopt-workweave-unverified` — a listed workweave does not verify; run `rwv -C
   <other weave> doctor --fix` first.
-- `adopt-across-filesystems` — a clone sits on another filesystem.
-- `adoption-in-progress` / `no-adoption-to-continue` — a plan stands, or none
-  does.
+- `op-in-progress` — an operation holds one of the weaves or workweaves.
