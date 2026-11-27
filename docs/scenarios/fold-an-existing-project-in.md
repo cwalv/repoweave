@@ -11,7 +11,7 @@ becomes part of this weave without re-cloning: the local state is the point.
 # another weave holds a project, its member clone and a workweave of it
 $ rwv workweave create --project hoarding w
 workweave w: <other>/.workweaves/hoarding--w
-rwv workweave create: files of 1 member(s): 1 reflinked, 0 hardlinked, 0 written
+rwv workweave create: files of 1 member(s): <placed>
 [warning: managed-file-missing] vscode-workspace: vscode-workspace managed file missing: <other>/.workweaves/hoarding--w/projects/hoarding/hoarding.code-workspace; run rwv doctor --fix to regenerate
 rwv workweave create: target-recorded: hoarding--w lands into main
 $ rwv adopt <other>/ws/projects/hoarding
