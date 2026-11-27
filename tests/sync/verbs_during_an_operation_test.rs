@@ -33,6 +33,8 @@ fn sample(spelling: &str) -> Option<Vec<&'static str>> {
         "branch set-mode" => vec!["branch", "set-mode", "declared"],
         "cherry-pick" => vec!["cherry-pick", "HEAD"],
         "clone" => vec!["clone", "file:///nowhere/web.git"],
+        "entry-point set" => vec!["entry-point", "set", "check", "--", "git", "--version"],
+        "entry-point remove" => vec!["entry-point", "remove", "check"],
         "fetch" => vec!["fetch"],
         "init" => vec!["init", "other", "--history", "linear"],
         "land" => vec!["land"],
