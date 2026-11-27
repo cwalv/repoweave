@@ -40,11 +40,15 @@ lock, land or publish refuse it before they reach the engine
 private dir by `CheckoutOps::private_dir`): the `aligned` branch (`Aligned::Branch` or
 `Aligned::Detached`), the `stored` member entries and mode per branch it
 aligned (`Stored`), the `records` it last saw each branch hold (`SeenRecord`),
-and a `renaming` marker a `branch rename` sets until it finishes. It is written
+a `renaming` marker a `branch rename` sets until it finishes, and `took_in`:
+per branch, the commit of each member it last took in from the branch it
+lands on, written by `workweave create` and at each sync's end, which bounds
+the member's own commits for a sync's carry. It is written
 only when its bytes change (`store_state`); a file that does not parse reads as
 absent and the reading says so (`StateReading::corrupt`). Losing it loses no
-record: an absent aligned branch is the unaligned case, and absent stored
-entries store silently.
+record: an absent aligned branch is the unaligned case, absent stored
+entries store silently, and an absent `took_in` leaves a carry to the lineage
+base.
 
 `ProjectStanding` is the project repo against the aligned branch: `Aligned`,
 `Moved` (a raw switch: the aligned branch exists and is not checked out),

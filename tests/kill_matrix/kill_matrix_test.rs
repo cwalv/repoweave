@@ -1100,6 +1100,7 @@ fn moved_back(shape: &Shape) -> (&'static [Repo], &'static [Repo], &'static [Rep
         "update_remote_merge_upstream" => (NONE, APP, NONE),
         "sync_linear"
         | "sync_linear_carrying"
+        | "sync_linear_carrying_its_own"
         | "sync_linear_following"
         | "sync_linear_own_stop"
         | "sync_merge"
