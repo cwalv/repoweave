@@ -126,7 +126,9 @@ pub fn init(
         .transpose()?;
     let vcs = project_vcs();
     let views = &crate::views::Views::new();
-    judge_commit_identity(vcs.as_ref(), origin_dir)?;
+    if !adopt_project_repo {
+        judge_commit_identity(vcs.as_ref(), origin_dir)?;
+    }
 
     // Bootstrap here rather than at dispatch — the origin dir may be empty
     // (no workspace to resolve yet), and `bootstrap_workspace_if_empty`
@@ -295,6 +297,7 @@ fn adopt(
             project_dir.display()
         );
     }
+    judge_commit_identity(vcs, project_dir)?;
     make_repo_a_project(
         vcs,
         views,

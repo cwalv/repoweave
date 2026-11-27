@@ -1022,6 +1022,99 @@ fn init_without_a_commit_identity_refuses_before_writing_anything() {
     assert!(!ws.join("projects/nobody").exists());
 }
 
+/// `rwv init` run with no author in the global or system config: `HOME` and
+/// `XDG_CONFIG_HOME` point at an empty directory, the system config is off, and
+/// git does not guess an author from the host.
+fn init_with_no_ambient_identity(ws: &Path, home: &Path, args: &[&str]) -> std::process::Output {
+    std::fs::create_dir_all(home).unwrap();
+    rwv()
+        .args(args)
+        .current_dir(ws)
+        .env("HOME", home)
+        .env("XDG_CONFIG_HOME", home)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env_remove("EMAIL")
+        .envs(common::git_config_env(&[("user.useConfigOnly", "true")]))
+        .output()
+        .unwrap()
+}
+
+/// A repository under `projects/` holding one commit and no `rwv.toml`.
+fn repo_to_adopt(ws: &Path, name: &str) -> std::path::PathBuf {
+    let repo = ws.join("projects").join(name);
+    std::fs::create_dir_all(&repo).unwrap();
+    common::git_in(&repo, &["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join("README.md"), "adopted\n").unwrap();
+    common::git_in(&repo, &["add", "README.md"]);
+    common::git_in(&repo, &["commit", "-q", "-m", "first"]);
+    repo
+}
+
+/// The author the adoption commits as is read where the commit is made: an
+/// identity set only in the adopted repository's own config is enough.
+#[test]
+fn adopting_a_repo_whose_own_config_names_the_author_commits_as_that_author() {
+    let tmp = common::tempdir().unwrap();
+    let ws = make_empty_workspace(tmp.path());
+    let repo = repo_to_adopt(&ws, "adoptee");
+    common::git_in(&repo, &["config", "user.name", "Local Author"]);
+    common::git_in(&repo, &["config", "user.email", "local@example.com"]);
+
+    let out = init_with_no_ambient_identity(
+        &ws,
+        &tmp.path().join("home"),
+        &[
+            "init",
+            "adoptee",
+            "--history",
+            "linear",
+            "--adopt-project-repo",
+        ],
+    );
+
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        common::git_in(&repo, &["log", "-1", "--format=%an <%ae>"]),
+        "Local Author <local@example.com>"
+    );
+    assert!(repo.join("rwv.toml").exists());
+}
+
+/// With no author anywhere, adopting refuses before it writes anything.
+#[test]
+fn adopting_a_repo_with_no_author_anywhere_refuses_before_writing_anything() {
+    let tmp = common::tempdir().unwrap();
+    let ws = make_empty_workspace(tmp.path());
+    let repo = repo_to_adopt(&ws, "adoptee");
+    let head = common::git_in(&repo, &["rev-parse", "HEAD"]);
+
+    let out = init_with_no_ambient_identity(
+        &ws,
+        &tmp.path().join("home"),
+        &[
+            "init",
+            "adoptee",
+            "--history",
+            "linear",
+            "--adopt-project-repo",
+        ],
+    );
+
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("no author is configured"), "{stderr}");
+    assert!(!repo.join("rwv.toml").exists());
+    assert_eq!(common::git_in(&repo, &["rev-parse", "HEAD"]), head);
+    assert_eq!(
+        common::git_in(&repo, &["status", "--porcelain", "--untracked-files=all"]),
+        ""
+    );
+}
+
 #[test]
 fn init_takes_no_adopt_flag() {
     let tmp = common::tempdir().unwrap();
