@@ -3317,7 +3317,9 @@ mod tests {
     /// The record's wire shape at [`OP_RECORD_SCHEMA`], as this file declares
     /// it: a field added, removed, renamed, retyped or given a serde
     /// attribute in any type the record reaches changes the digest, and the
-    /// change ships with a new schema number and the digest it has there.
+    /// change ships with the digest it has there. The schema number moves
+    /// once per release, not per change: a record an earlier build of the
+    /// same release wrote does not read whole, and refuses as such.
     ///
     /// Structural, since no record either release writes tells the two
     /// apart. It reads the declarations reachable from `WireOwnerRecord`,
