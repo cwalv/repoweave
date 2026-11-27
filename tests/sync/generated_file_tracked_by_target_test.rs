@@ -203,3 +203,82 @@ fn a_landing_parked_on_a_generated_file_held_with_other_bytes_continues_once_it_
 
     assert_tracked_and_clean(&f);
 }
+
+fn killed_after_the_clear(f: &Fixture, args: &[&str]) {
+    let mut command = common::rwv_std();
+    command.args(args).current_dir(&f.seat);
+    let held = common::pause::Paused::spawn(command, "cleared", &f._ws._tmp.path().join("pause"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    held.kill();
+    assert!(
+        !seat_project(f).join(&f.generated).exists(),
+        "fixture check: the kill came after the clear"
+    );
+}
+
+fn assert_put_back(f: &Fixture, project_before: &str) {
+    let project = seat_project(f);
+    assert_eq!(
+        common::git_in(&project, &["rev-parse", "HEAD"]),
+        project_before
+    );
+    let primary = f
+        ._ws
+        .workspace
+        .join("projects")
+        .join(PROJECT)
+        .join(&f.generated);
+    assert_eq!(
+        std::fs::read(project.join(&f.generated)).unwrap(),
+        std::fs::read(primary).unwrap(),
+        "abort did not put the cleared file back as it stood"
+    );
+    assert_eq!(
+        common::git_in(&project, &["status", "--porcelain"]),
+        format!("?? {}", f.generated)
+    );
+}
+
+#[test]
+fn abort_after_a_landing_killed_between_the_clear_and_the_move_puts_the_file_back() {
+    let f = fixture();
+    commit_seat_work(&f);
+    let before = common::git_in(&seat_project(&f), &["rev-parse", "HEAD"]);
+    killed_after_the_clear(&f, &["land", "--history", "linear"]);
+
+    succeed(&["abort"], &f.seat);
+
+    assert_put_back(&f, &before);
+}
+
+#[test]
+fn a_landing_killed_between_the_clear_and_the_move_continues() {
+    let f = fixture();
+    commit_seat_work(&f);
+    killed_after_the_clear(&f, &["land", "--history", "linear"]);
+
+    succeed(&["land", "--continue"], &f.seat);
+
+    assert_tracked_and_clean(&f);
+}
+
+#[test]
+fn abort_after_a_sync_killed_between_the_clear_and_the_move_puts_the_file_back() {
+    let f = fixture();
+    let before = common::git_in(&seat_project(&f), &["rev-parse", "HEAD"]);
+    killed_after_the_clear(&f, &["sync"]);
+
+    succeed(&["abort"], &f.seat);
+
+    assert_put_back(&f, &before);
+}
+
+#[test]
+fn a_sync_killed_between_the_clear_and_the_move_continues() {
+    let f = fixture();
+    killed_after_the_clear(&f, &["sync"]);
+
+    succeed(&["sync", "--continue"], &f.seat);
+
+    assert_tracked_and_clean(&f);
+}

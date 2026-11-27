@@ -6679,6 +6679,14 @@ fn run_replay(ctx: &OpContext<'_>) -> anyhow::Result<()> {
         )?,
         Integration::Merge => None,
     };
+    clear_for_project_move(
+        ctx.project_vcs.as_ref(),
+        views,
+        &ctx.owner_workspace_dir,
+        &ctx.cwd_workspace_dir,
+        &ctx.cwd_project_name,
+        &snapshot.source_project_tip,
+    )?;
     let phase1_outcome = apply_project_strategy(
         ctx.project_vcs.as_ref(),
         views,
@@ -9737,6 +9745,75 @@ fn composed_conflict(op: ConflictOp) -> ConflictOp {
     }
 }
 
+/// Take out of the project move's way each generated file the checkout holds
+/// untracked that `to` tracks byte for byte, journaled first so abort puts it
+/// back.
+pub(crate) fn clear_for_project_move(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    owner: &Path,
+    root: &Path,
+    project: &ProjectName,
+    to: &ResolvedRevisionId,
+) -> anyhow::Result<()> {
+    let found = crate::activate::regenerable_in_the_way(vcs, views, root, project, to.id())?;
+    if found.is_empty() {
+        return Ok(());
+    }
+    let dir = project_dir(root, project);
+    op_state::journal_clearing(
+        owner,
+        op_state::Clearing {
+            checkout: dir.clone(),
+            at: to.id().clone(),
+            paths: found.iter().map(|(path, _)| path.clone()).collect(),
+        },
+    )?;
+    for (path, bytes) in &found {
+        let file = dir.join(crate::path_spelling::native_relative(path));
+        if std::fs::read(&file).ok().as_deref() == Some(bytes.as_slice()) {
+            std::fs::remove_file(&file)?;
+        }
+    }
+    views.wrote_files(&dir);
+    crate::test_pause::point("cleared");
+    Ok(())
+}
+
+/// Put back each file a journaled clear took out of a checkout and that is
+/// still absent, from the commit whose bytes it held.
+fn put_back_cleared(
+    views: &crate::views::Views,
+    record: &op_state::OwnerRecord,
+) -> anyhow::Result<()> {
+    let Some(take_in) = &record.take_in else {
+        return Ok(());
+    };
+    let vcs = crate::vcs::project_vcs();
+    for step in take_in.steps() {
+        let op_state::Intent::Clear(clearing) = &step.intent else {
+            continue;
+        };
+        let store = views.store_handle(vcs.as_ref(), &clearing.checkout)?;
+        for path in &clearing.paths {
+            let file = clearing
+                .checkout
+                .join(crate::path_spelling::native_relative(path));
+            if file.symlink_metadata().is_ok() {
+                continue;
+            }
+            if let Some(bytes) = store.history().file((&clearing.at).into(), path)? {
+                if let Some(parent) = file.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                std::fs::write(&file, bytes)?;
+            }
+        }
+        views.wrote_files(&clearing.checkout);
+    }
+    Ok(())
+}
+
 /// Phase 1': compose the source's project branch with `source_tip`, the
 /// target's tip, as `how` says, holding the lock merge driver to the source's
 /// lock; Phase 3 regenerates the lock from the members' tips afterwards.
@@ -10816,6 +10893,7 @@ fn abort_op(
     // repo refused (foreign tip) or errored, retain op-state so the operator
     // can re-run `rwv abort` after manually reconciling the divergence.
     if tally.clean() {
+        put_back_cleared(views, record)?;
         for dir in std::iter::once(&workspace_dir).chain(&other_ws_dir) {
             drop_reached_rebased_backups(views, dir, &op_project_name);
             release_records_in(views, dir, record);
@@ -11732,6 +11810,7 @@ fn op_wrote(
             op_state::Intent::MakeInTarget { .. }
             | op_state::Intent::Linked(_)
             | op_state::Intent::Settle(_)
+            | op_state::Intent::Clear(_)
             | op_state::Intent::Attach { .. } => false,
         };
         if !ours {

@@ -235,6 +235,28 @@ fn unborn_member() -> Vec<Step> {
     )]
 }
 
+fn integration_seed() -> Seed {
+    Seed::default().integration()
+}
+
+/// `w1` holds the generated `proj.code-workspace` untracked with the bytes
+/// `main` then commits it with.
+fn seat_holding_what_main_tracks() -> Vec<Step> {
+    vec![
+        Step::rwv(&a(), &["branch", "set-history", "linear"]).expect(Exit::Succeeds),
+        Step::rwv(&a(), &["doctor", "--fix"]).expect(Exit::Succeeds),
+        create("w1"),
+        Step::commit(&ww("w1"), Repo::App, "w1-app"),
+        Step::rwv(&ww("w1"), &["lock", "--commit"]).expect(Exit::Succeeds),
+        Step::git(&a(), Repo::Proj, &["add", "-f", "proj.code-workspace"]),
+        Step::git(
+            &a(),
+            Repo::Proj,
+            &["commit", "-qm", "the generated file, committed"],
+        ),
+    ]
+}
+
 fn linear_seat() -> Vec<Step> {
     seat_ahead_of_a_moved_main("linear")
 }
@@ -663,6 +685,38 @@ pub(super) const SHAPES: &[Shape] = &[
         kind: Kind::Operation,
         interrupted_at: None,
         bystander_of: Repo::Proj,
+    },
+    Shape {
+        id: "land_linear_clearing",
+        setup: seat_holding_what_main_tracks,
+        seed: integration_seed,
+        start: LAND,
+        resume: LAND_CONTINUE,
+        at: seat_w1,
+        target: Some(primary_a),
+        stop: None,
+        abort_after: "cleared",
+        abort_meets: nothing,
+        contender: None,
+        refreshes_drift: false,
+        kind: Kind::Operation,
+        interrupted_at: None,
+    },
+    Shape {
+        id: "sync_linear_clearing",
+        setup: seat_holding_what_main_tracks,
+        seed: integration_seed,
+        start: SYNC,
+        resume: SYNC_CONTINUE,
+        at: seat_w1,
+        target: None,
+        stop: None,
+        abort_after: "cleared",
+        abort_meets: nothing,
+        contender: None,
+        refreshes_drift: false,
+        kind: Kind::Operation,
+        interrupted_at: None,
     },
     Shape {
         id: "land_linear",
@@ -2949,6 +3003,13 @@ pub(super) const POINTS: &[Row] = &[
         same_as: &[],
         timing_dependent: true,
         elsewhere: "reached only by a process waiting on a state-file, workweave-index, owned-digest or fetch claim another holds, before any operation is recorded; nothing is left to continue or abort. A pull's parallel fetches of members sharing one store meet at that store's fetch claim in one process, so a run may pass it.",
+    },
+    Row {
+        point: "cleared",
+        cells: &[("land_linear_clearing", Start), ("sync_linear_clearing", Start)],
+        same_as: &[],
+        timing_dependent: false,
+        elsewhere: "only a sync or landing whose checkout holds a generated file untracked that the tip it moves onto tracks byte for byte takes one out of its way.",
     },
     Row {
         point: "claimed",

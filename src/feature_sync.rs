@@ -2657,6 +2657,14 @@ fn take_project(
     let branch = attached.clone();
     let src = rev(source);
     let here = rev(head);
+    crate::sync::clear_for_project_move(
+        vcs,
+        views,
+        sync.ctx.active_path(),
+        sync.ctx.active_path(),
+        &sync.project,
+        &src,
+    )?;
     if reset {
         if head != source && !relocked_by(op, vcs, views, dir, head)? {
             let kept = views.store_write(vcs, dir, |store, _| {

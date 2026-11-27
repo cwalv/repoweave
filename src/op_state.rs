@@ -574,6 +574,9 @@ pub enum Intent {
     /// Make or remove the checkout at `dir` linked to `store`, a checkout of
     /// `repo`.
     Linked(LinkedWrite),
+    /// Remove untracked files from a checkout that a move onto `at` writes
+    /// back as they stood.
+    Clear(Clearing),
 }
 
 /// A relock of the project onto `onto`, its checkout's tip as the relock
@@ -804,6 +807,16 @@ pub enum ManifestStopKind {
 pub struct Merging {
     pub repo: RepoKey,
     pub source: CommitId,
+}
+
+/// Untracked `paths` in the checkout at `checkout` whose bytes are those `at`
+/// tracks them with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Clearing {
+    pub checkout: PathBuf,
+    pub at: CommitId,
+    pub paths: Vec<String>,
 }
 
 /// A copy of `commits`, oldest first, onto the branch checked out in `repo`,
@@ -2045,6 +2058,22 @@ pub fn journal_merging(
         }
         take_in.journal(Intent::Merge(merging))
     })
+}
+
+/// Journal `clearing` on the op at `workspace_dir` before any of its files is
+/// removed.
+pub fn journal_clearing(workspace_dir: &Path, clearing: Clearing) -> anyhow::Result<()> {
+    journal_step(workspace_dir, |take_in| {
+        if let Some(step) = take_in
+            .steps
+            .iter()
+            .find(|step| step.intent == Intent::Clear(clearing.clone()))
+        {
+            return step.n;
+        }
+        take_in.journal(Intent::Clear(clearing))
+    })
+    .map(|_| ())
 }
 
 /// Journal `copying` on the op at `workspace_dir` before the copy starts, or
