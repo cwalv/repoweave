@@ -54,16 +54,23 @@ impl Departure {
         Ok(Self(()))
     }
 
-    /// [`Departure::of_move`], except that a detached HEAD at `recorded`, a
-    /// commit the running operation's record keeps, needs no backup.
+    /// [`Departure::of_move`], except that a HEAD the integration recorded
+    /// under `key` names, as its tip or as a commit it wrote, needs no
+    /// backup: that record keeps it.
     pub(crate) fn of_move_off_recorded(
         vcs: &dyn Vcs,
         views: &crate::views::Views,
         dir: &Path,
         destination: &ResolvedRevisionId,
-        recorded: &crate::vcs::CommitId,
+        key: &crate::vcs::RecordKey,
     ) -> anyhow::Result<Self> {
-        if views.head(vcs, dir)?.id() == recorded {
+        let head = views.head(vcs, dir)?;
+        let kept = crate::take_in::integrated(vcs, views, dir, key)?.is_some_and(|done| {
+            &done.tip == head.id()
+                || done.rewrites.written.contains(head.id())
+                || done.rewrites.superseded.contains(head.id())
+        });
+        if kept {
             return Ok(Self(()));
         }
         Self::of_move(vcs, views, dir, destination)

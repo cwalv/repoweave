@@ -53,6 +53,19 @@ struct HeldStore {
     records: HashMap<RecordKey, Option<OpRecord>>,
 }
 
+impl HeldStore {
+    /// Take in a write's effect: a record it wrote is read again when next
+    /// asked.
+    fn apply(&mut self, effect: &Effect) {
+        Arc::make_mut(&mut self.seen).apply(effect);
+        let mut written = Vec::new();
+        records_written(effect, &mut written);
+        for key in written {
+            self.records.remove(key);
+        }
+    }
+}
+
 impl Views {
     pub fn new() -> Self {
         Self::default()
@@ -297,7 +310,7 @@ impl Views {
             }
         };
         if let Some(store) = held.stores.get_mut(&id) {
-            Arc::make_mut(&mut store.seen).apply(effect);
+            store.apply(effect);
         }
         let mut moved = Vec::new();
         branches_moved(effect, &mut moved);
@@ -600,7 +613,7 @@ impl Views {
     ) -> Result<(), VcsError> {
         let mut held = self.lock();
         held.checkout(vcs, dir)?.seen = Seen::Read(Arc::new(view));
-        Arc::make_mut(&mut held.store(vcs, dir)?.seen).apply(effect);
+        held.store(vcs, dir)?.apply(effect);
         Ok(())
     }
 
@@ -627,8 +640,8 @@ impl Views {
         let mut held = self.lock();
         let store = held.store(vcs, dir)?;
         let effect = store.handle.release(key)?;
+        store.apply(&effect);
         store.records.insert(key.clone(), None);
-        Arc::make_mut(&mut store.seen).apply(&effect);
         Ok(())
     }
 
@@ -915,7 +928,7 @@ impl Views {
         for (at, view) in &restored.views {
             held.checkout(vcs, at)?.seen = Seen::Read(Arc::new(view.clone()));
         }
-        Arc::make_mut(&mut held.store(vcs, dir)?.seen).apply(&restored.effect);
+        held.store(vcs, dir)?.apply(&restored.effect);
         Ok(restored)
     }
 
@@ -994,7 +1007,7 @@ impl Views {
                 None => {}
             }
             if let Some(effect) = &refusal.effect {
-                Arc::make_mut(&mut held.store(vcs, dir)?.seen).apply(effect);
+                held.store(vcs, dir)?.apply(effect);
             }
         }
         outcome
@@ -1059,6 +1072,18 @@ impl Held {
 }
 
 /// The branches `effect` moves, each with where it goes.
+fn records_written<'a>(effect: &'a Effect, out: &mut Vec<&'a RecordKey>) {
+    match effect {
+        Effect::Record { key, .. } => out.push(key),
+        Effect::Many(effects) => {
+            for effect in effects {
+                records_written(effect, out);
+            }
+        }
+        _ => {}
+    }
+}
+
 fn branches_moved<'a>(effect: &'a Effect, out: &mut Vec<(&'a RawRefName, Option<&'a CommitId>)>) {
     match effect {
         Effect::Branch { name, to, .. } => out.push((name, to.as_ref())),

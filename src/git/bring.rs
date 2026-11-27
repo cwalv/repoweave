@@ -3027,6 +3027,61 @@ mod tests {
     }
 
     #[test]
+    fn a_move_off_a_commit_only_the_record_under_its_key_keeps_writes_no_backup() {
+        let f = fixture();
+        git(&f.linked, &["checkout", "-q", "--detach"]);
+        std::fs::write(f.linked.join("b.txt"), "replayed\n").unwrap();
+        git(&f.linked, &["commit", "-q", "-am", "replayed"]);
+        let replayed = id(&f.linked, "HEAD");
+        let key = crate::vcs::RecordKey::Op {
+            op: crate::op_state::OpId::new_now(),
+            n: 1,
+        };
+        let to = crate::vcs::ResolvedRevisionId::from(f.first.clone());
+        let backups = || git(&f.home, &["for-each-ref", "refs/rwv/backup/HEAD/"]);
+
+        crate::alignment::Departure::of_move_off_recorded(
+            &GitVcs,
+            &crate::views::Views::new(),
+            &f.linked,
+            &to,
+            &key,
+        )
+        .unwrap();
+        let kept = backups();
+        assert!(kept.contains(replayed.as_str()), "{kept}");
+        for line in kept.lines() {
+            let name = line.split_whitespace().last().unwrap();
+            git(&f.home, &["update-ref", "-d", name]);
+        }
+
+        super::write_record(
+            &f.linked,
+            &key,
+            &crate::vcs::Outcome::Integrated {
+                tip: f.second.clone(),
+                rewrites: crate::vcs::Rewrites {
+                    map: Vec::new(),
+                    written: Vec::new(),
+                    superseded: vec![replayed.clone()],
+                    complete: true,
+                },
+                derived_resolved: Vec::new(),
+            },
+        )
+        .unwrap();
+        crate::alignment::Departure::of_move_off_recorded(
+            &GitVcs,
+            &crate::views::Views::new(),
+            &f.linked,
+            &to,
+            &key,
+        )
+        .unwrap();
+        assert_eq!(backups(), "");
+    }
+
+    #[test]
     fn an_advance_off_a_kept_tip_moves_where_no_fast_forward_reaches_and_refuses_otherwise() {
         let f = fixture();
         std::fs::write(f.linked.join("b.txt"), "feat\n").unwrap();

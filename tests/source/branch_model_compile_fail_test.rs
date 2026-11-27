@@ -480,6 +480,31 @@ fn a_departure_cannot_be_forged_by_tuple_literal() {
 }
 
 #[test]
+fn a_departure_that_skips_the_backup_is_minted_only_inside_the_crate_from_a_record_key() {
+    // The backup-less move off a commit an operation's record keeps reads that
+    // record itself; nothing outside the crate can reach the mint at all.
+    assert_fails_with(
+        "E0624",
+        "only an operation holding a record key can skip the departure's backup",
+        r#"
+        use repoweave::alignment::Departure;
+        use repoweave::vcs::{RecordKey, ResolvedRevisionId, Vcs};
+        use repoweave::views::Views;
+        use std::path::Path;
+        pub fn skip(
+            vcs: &dyn Vcs,
+            views: &Views,
+            dir: &Path,
+            to: &ResolvedRevisionId,
+            key: &RecordKey,
+        ) -> Departure {
+            Departure::of_move_off_recorded(vcs, views, dir, to, key).unwrap()
+        }
+        "#,
+    );
+}
+
+#[test]
 fn a_discard_unlanded_consent_cannot_be_forged_by_tuple_literal() {
     assert_fails_with(
         "E0423",
