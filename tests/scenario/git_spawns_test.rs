@@ -74,8 +74,9 @@ fn a_command_measured_twice_in_one_state_starts_the_same_git() {
         (a(), &["workweave", "list"][..]),
         (ww("w1"), &["doctor"][..]),
     ] {
-        let one = started_by(&sb, &at, args, &sb.root.join("one"));
-        let two = started_by(&sb, &at, args, &sb.root.join("two"));
+        let trace = sb.root.join("trace");
+        let one = started_by(&sb, &at, args, &trace);
+        let two = started_by(&sb, &at, args, &trace);
         assert_eq!(
             one, two,
             "rwv {args:?} started different git on a second run"
