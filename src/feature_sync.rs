@@ -2419,7 +2419,7 @@ fn carry(
 ) -> anyhow::Result<CommitId> {
     let views = sync.views;
     let workspace = &op.workspace;
-    let HeadAttachment::Attached(attached) = views.attachment(vcs, dir)? else {
+    let Some(attached) = views.on(vcs, dir)?.attached().cloned() else {
         return Err(crate::untokened!(
             EnvironmentPassthrough,
             "{path}: left its branch during the sync"
