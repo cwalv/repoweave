@@ -429,7 +429,10 @@ fn writes_project(command: Option<&Commands>) -> bool {
             ..
         }) => matches!(
             action,
-            WorkweaveAction::Create { .. } | WorkweaveAction::Delete { .. }
+            WorkweaveAction::Create { .. }
+                | WorkweaveAction::Delete { .. }
+                | WorkweaveAction::SetLink { .. }
+                | WorkweaveAction::SetCopy { .. }
         ),
         _ => false,
     }
@@ -2488,6 +2491,8 @@ mod tests {
             &["workweave", "set-default-create-basedir", "d"],
             false,
         ),
+        ("workweave set-link", &["workweave", "set-link", "p"], true),
+        ("workweave set-copy", &["workweave", "set-copy", "p"], true),
         ("doctor", &["doctor"], false),
         ("lock", &["lock"], true),
         ("status", &["status"], false),
@@ -2520,8 +2525,13 @@ mod tests {
                 spelling != "branch list" && text.contains("every `rwv branch` verb but `list`")
             }
             "workweave" => {
-                matches!(spelling, "workweave create" | "workweave delete")
-                    && text.contains("`rwv workweave create` and `delete`")
+                matches!(
+                    spelling,
+                    "workweave create"
+                        | "workweave delete"
+                        | "workweave set-link"
+                        | "workweave set-copy"
+                ) && text.contains("`rwv workweave create`, `delete`, `set-link` and `set-copy`")
             }
             "update" => spelling == "update --remote" && text.contains("`rwv update --remote`"),
             _ => text.contains(&format!("`rwv {spelling}`")),

@@ -88,7 +88,9 @@ const REFUSED: &[&str] = &[
     "workweave",
     "workweave create",
     "workweave delete",
+    "workweave set-copy",
     "workweave set-default-create-basedir",
+    "workweave set-link",
 ];
 
 /// Every spelling a list decides, with its decision.

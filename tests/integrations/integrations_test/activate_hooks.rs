@@ -221,16 +221,13 @@ fn cargo_activate_hook_failure_names_exclude_and_members_hints() {
         "activation must fail when the cargo hook does:\n{report}"
     );
     assert!(
-        report.contains("integrations.cargo-workspace.exclude"),
-        "error must name `integrations.cargo-workspace.exclude`:\n{report}"
+        report.contains("rwv integration set cargo-workspace exclude"),
+        "error must name the verb that sets `exclude`:\n{report}"
     );
     assert!(
-        report.contains("integrations.cargo-workspace.members"),
-        "error must name `integrations.cargo-workspace.members`:\n{report}"
-    );
-    assert!(
-        report.contains("include:"),
-        "error must mention the `include:` list syntax:\n{report}"
+        report.contains("rwv integration set cargo-workspace members")
+            && report.contains("include = ["),
+        "error must name the verb that sets `members` with an `include` list:\n{report}"
     );
 }
 

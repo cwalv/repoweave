@@ -3247,6 +3247,14 @@ const SWEPT: &[(&str, &[&[&str]])] = &[
         &[&["workweave", "set-default-create-basedir", "elsewhere"]],
     ),
     (
+        "workweave set-link",
+        &[&["workweave", "set-link", ".env.local"]],
+    ),
+    (
+        "workweave set-copy",
+        &[&["workweave", "set-copy", ".cache/seed"]],
+    ),
+    (
         "doctor",
         &[
             &["doctor"],
