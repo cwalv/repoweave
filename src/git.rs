@@ -1350,7 +1350,7 @@ fn refresh_stat_data(repo: &Path) {
         .status();
 }
 
-/// [`Vcs::refresh_paths_if_left`] for git: a two-way merge from `left` to a
+/// A two-way merge from `left` to a
 /// tree that is `left` with `paths` taken from `head`. Both sides of the
 /// merge agree on every other path, so in an index that exists git keeps its
 /// entry and file as they are, and git itself refuses the merge where one of
@@ -1537,9 +1537,10 @@ fn tree_with_paths_from(
     })
 }
 
-/// [`Vcs::record_checkout_at_head`] for git: a `HEAD` reflog entry at `head`,
+/// A `HEAD` reflog entry at `head`,
 /// by an update whose old and new values are both `head`, so it moves no ref
 /// and fails where HEAD names anything else by now.
+#[cfg(test)]
 fn record_checkout_at_head(repo: &Path, head: &CommitId) -> Result<(), VcsError> {
     GitVcs::run(
         [
@@ -2902,17 +2903,6 @@ impl Vcs for GitVcs {
         path_standings(repo, left)
     }
 
-    fn refresh_paths_if_left(
-        &self,
-        repo: &Path,
-        left: &CommitId,
-        head: &CommitId,
-        paths: &[String],
-        scope: RefreshScope,
-    ) -> Result<RefreshWrite, VcsError> {
-        refresh_paths_if_left(repo, left, head, paths, scope)
-    }
-
     fn rerecord_unchanged(&self, repo: &Path) -> Result<(), VcsError> {
         let unchanged: Vec<String> = listed_fields(&["diff-files", "--name-only", "-z"], repo)?
             .into_iter()
@@ -2942,10 +2932,6 @@ impl Vcs for GitVcs {
 
     fn staged_versions_against_head(&self, repo: &Path) -> Result<Vec<String>, VcsError> {
         carry_edits::staged_against_head(repo, "--ita-invisible-in-index")
-    }
-
-    fn record_checkout_at_head(&self, repo: &Path, head: &CommitId) -> Result<(), VcsError> {
-        record_checkout_at_head(repo, head)
     }
 
     fn checkout_recorded_elsewhere(&self, checkout: &Path) -> Option<PathBuf> {

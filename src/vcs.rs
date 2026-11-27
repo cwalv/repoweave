@@ -3807,24 +3807,6 @@ pub trait Vcs: Send + Sync {
         Ok(())
     }
 
-    /// Give each of `paths` `head`'s content in the index, or with
-    /// [`RefreshScope::FilesOnly`] in the working tree alone, removing those
-    /// `head` lacks; only where each still holds `left`'s content in the index
-    /// and, with files, on disk, each file `left` and `head` both hold is still
-    /// on disk, and nothing on disk is in the way of a file `head` adds. Where
-    /// any does not, the answer is [`RefreshWrite::Declined`] and nothing is
-    /// written. Nothing else in the checkout changes either way.
-    fn refresh_paths_if_left(
-        &self,
-        _repo: &Path,
-        _left: &CommitId,
-        _head: &CommitId,
-        _paths: &[String],
-        _scope: RefreshScope,
-    ) -> Result<RefreshWrite, VcsError> {
-        Ok(RefreshWrite::Written)
-    }
-
     /// The paths whose index entry differs from HEAD's, an entry only
     /// intended for adding included.
     fn staged_against_head(&self, _repo: &Path) -> Result<Vec<String>, VcsError> {
@@ -3840,13 +3822,6 @@ pub trait Vcs: Send + Sync {
     /// The lock a killed VCS process left on `repo`'s index, if any.
     fn index_lock(&self, _repo: &Path) -> Result<Option<std::path::PathBuf>, VcsError> {
         Ok(None)
-    }
-
-    /// Record in the checkout's own history that it stands at `head`, so
-    /// its view's standing reads current until the branch next moves
-    /// under it. Fails, recording nothing, where HEAD no longer names `head`.
-    fn record_checkout_at_head(&self, _repo: &Path, _head: &CommitId) -> Result<(), VcsError> {
-        Ok(())
     }
 
     /// Where the store of the linked checkout at `checkout` records it, when
