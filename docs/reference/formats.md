@@ -114,11 +114,13 @@ files = ["turbo.json", ".eslintrc.json"]
 
 Per-integration config keys vary; see [reference/integrations](./integrations/index.md). `rwv integration set-enabled <name> <true|false>` writes `enabled`, and `rwv integration set <name> <key> <value>` any other key, `--unset` removing one.
 
-The block is as strict as the rest of the file. An `[integrations.<name>]` table whose `<name>` is not a built-in integration, or that holds a key its integration does not read, fails to parse, naming the line, the accepted names and the nearest match:
+The block is as strict as the rest of the file. An `[integrations.<name>]` table whose `<name>` is not a built-in integration, or that holds a key its integration does not read, fails to parse. Where the file would load without such keys, every verb that reads it refuses with [`unparseable-project`](./doctor-findings.md#unparseable-project) `unknown-key`, naming the repair and, where the key is nearest one a verb writes, that verb filled with the value written under it:
 
 ```
-unknown key `hide-dotfile` in `[integrations.vscode-workspace]`, expected one of `enabled`, `hide-dotfiles`; did you mean `hide-dotfiles`?
+rwv.toml takes no `hide-dotfile` in `[integrations.vscode-workspace]`; `rwv doctor --fix` removes it, keeping the checkout as a backup, then `rwv integration set vscode-workspace hide-dotfiles 'false'` writes what was meant
 ```
+
+`rwv doctor --fix` keeps the checkout as a backup (`rwv backup list`), removes the keys and commits only that removal; it never renames a key. The same holds for an unknown top-level key, a member-entry key (`branh = "dev"` names `rwv member set-branch <member> dev`) and a key in `[workweave]`.
 
 So does an `enabled` that is not `true` or `false`, such as `enabled = "false"`, which names the table and the line of the value:
 
@@ -126,7 +128,7 @@ So does an `enabled` that is not `true` or `false`, such as `enabled = "false"`,
 `enabled` in `[integrations.cargo-workspace]`: invalid type: string "false", expected `true` or `false`
 ```
 
-Like any manifest parse error, it stops every verb that loads the manifest: `rwv doctor` reports the project as [`unparseable-project`](./doctor-findings.md#unparseable-project), and `rwv status` and `rwv prime` skip it with a warning. A value of the wrong type for a `cargo-workspace`, `go-work`, `static-files` or `vscode-workspace` key the integration does read, and an unknown key nested deeper (inside `[integrations.cargo-workspace.members."<repo>"]`), are reported by `rwv doctor` as [`malformed-settings`](./doctor-findings.md#malformed-settings) instead.
+Like any manifest parse error, these stop every verb that loads the manifest: `rwv doctor` reports the project as [`unparseable-project`](./doctor-findings.md#unparseable-project), and `rwv status` and `rwv prime` skip it with a warning. A value of the wrong type for a `cargo-workspace`, `go-work`, `static-files` or `vscode-workspace` key the integration does read, and an unknown key nested deeper (inside `[integrations.cargo-workspace.members."<repo>"]`), are reported by `rwv doctor` as [`malformed-settings`](./doctor-findings.md#malformed-settings) instead.
 
 ### `workweave` block
 

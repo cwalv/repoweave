@@ -125,6 +125,7 @@ src/diagnosis.rs	edits set back	tests/sync/land_drift_test.rs	2
 src/diagnosis.rs	edits submodule behind	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/diagnosis.rs	edits unresolved	tests/scenario/scenario_harness_test/scenarios.rs	2
 src/diagnosis.rs	unparseable-project here	tests/scenario/scenario_harness_test/scenarios.rs	1
+src/diagnosis.rs	unparseable-project unknown key	-	1
 src/durable_file.rs	filesystem-without-exclusive-publish	tests/weave/workweave_test.rs	1
 src/explain.rs	ambiguous-explain-token	-	1
 src/explain.rs	no-explain-entry	tests/docs/explain_schema_test.rs	4

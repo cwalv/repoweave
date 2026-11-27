@@ -393,6 +393,7 @@ impl Axis {
                     fix: sub_kind.fix_disposition(),
                     entry: match sub_kind {
                         crate::check::UnparseableProjectKind::PreSchema => PRE_SCHEMA_ENTRY,
+                        crate::check::UnparseableProjectKind::UnknownKey => UNKNOWN_KEY_ENTRY,
                         crate::check::UnparseableProjectKind::Malformed => MALFORMED_ENTRY,
                     },
                 }),
@@ -432,14 +433,24 @@ A commit other than the checked-out one that names the old keys is not reported 
 refused. It declares nothing to the verbs that read it, and its `rwv.lock` is read as any lock \
 is.";
 
+const UNKNOWN_KEY_ENTRY: &str = "The project's `rwv.toml` holds keys it does not take, at the \
+top level, in a member entry, in an `[integrations]` table (a table no built-in integration is \
+named by counts whole) or in `[workweave]`, and would load without them. Every verb that reads \
+the manifest refuses, listing each key and, where it is nearest to a key a verb writes, that verb \
+filled with the value written under it.
+
+`--fix` keeps the checkout as a backup, then removes the keys from the working file and from \
+HEAD's, committing only that removal; it renames nothing. Run the verb each key's line names to \
+write what was meant.";
+
 const MALFORMED_ENTRY: &str = "Any other reason the project did not load. The message names which \
 file failed and carries that file's remedy — the manifest is yours to edit, at the line the \
 parser names; the lock is restored from version control, or written afresh by `rwv lock`, which \
 then pins nothing until `rwv member pin` or `rwv update --remote` gives each member its pin. A \
 repository entry with no \
-`role`, an unknown top-level key, an unknown `[integrations.<name>]` table, an unknown key in \
-one, and an `enabled` that is not `true` or `false` are all parse failures of this kind, each \
-naming the line and what was expected. `rwv sync` and `rwv land` refuse with it when the \
+`role` and an `enabled` that is not `true` or `false` are parse failures of this kind, each \
+naming the line and what was expected; keys the file does not take, where nothing else keeps it \
+from loading, are `unknown-key` instead. `rwv sync` and `rwv land` refuse with it when the \
 project's `rwv.lock` does not load after the project repo is replayed, and `rwv abort` rolls \
 that operation back; an `rwv.toml` the replay or merge produced that does not parse stops as \
 `mid-operation` instead.
@@ -539,6 +550,7 @@ pub enum State {
     PublishRecordsRejected,
     PublishNoPin,
     UnparseableProjectHere,
+    UnparseableProjectUnknownKey,
     UnparseableProjectMalformed,
     UnparseableProjectAt,
     UnparseableProjectMidOperation,
@@ -613,7 +625,7 @@ pub struct StateRow {
 }
 
 impl State {
-    pub const ALL: [State; 92] = [
+    pub const ALL: [State; 93] = [
         Self::EditsDirty,
         Self::EditsDriftLeftInPlace,
         Self::EditsMovedAndEdited,
@@ -663,6 +675,7 @@ impl State {
         Self::PublishRecordsRejected,
         Self::PublishNoPin,
         Self::UnparseableProjectHere,
+        Self::UnparseableProjectUnknownKey,
         Self::UnparseableProjectMalformed,
         Self::UnparseableProjectAt,
         Self::UnparseableProjectMidOperation,
@@ -1250,6 +1263,18 @@ impl State {
                              reports it instead, and `rwv status` and `rwv prime` skip the \
                              project with a warning",
                 offers: &[Form::DoctorFix],
+                verb_offers: &[],
+            },
+            Self::UnparseableProjectUnknownKey => &StateRow {
+                axis: Axis::UnparseableProject,
+                name: "unknown key",
+                means: "the project's `rwv.toml` holds keys it does not take, and would load \
+                        without them; each is listed where it stands, with the verb that writes \
+                        the key it is nearest to, filled with the value written under it",
+                refused_by: "every verb that reads the project's `rwv.toml`; `rwv doctor` \
+                             reports it instead, and `rwv status` and `rwv prime` skip the \
+                             project with a warning",
+                offers: &[Form::RemoveUnknownKeys],
                 verb_offers: &[],
             },
             Self::UnparseableProjectMalformed => &StateRow {
@@ -2091,6 +2116,7 @@ pub enum ChoiceId {
     AnotherDir,
     OpenIt,
     DoctorFix,
+    RemoveUnknownKeys,
     RecordCommitted,
     KeepRecordedHistory,
     MigrateLockDriver,
@@ -2399,6 +2425,11 @@ impl ChoiceId {
                 id: None,
                 phrase: "rewrite the keys an earlier release wrote, committing only that",
                 keeps_work: "commits only the rewrite; other edits stay uncommitted",
+            },
+            Self::RemoveUnknownKeys => &ChoiceRow {
+                id: None,
+                phrase: "remove the keys it does not take, committing only that",
+                keeps_work: "keeps the checkout as a backup first; other edits stay uncommitted",
             },
             Self::RecordCommitted => &ChoiceRow {
                 id: None,
@@ -2823,6 +2854,7 @@ pub enum Form {
     OpenSwitch,
     OpenWorkweave,
     DoctorFix,
+    RemoveUnknownKeys,
     DoctorFixOnBranch,
     LockDirty,
     UpdateRemoteDirty,
@@ -3698,6 +3730,12 @@ impl Form {
             },
             Self::DoctorFix => &FormRow {
                 choice: C::DoctorFix,
+                steps: &[Rwv("rwv doctor --fix")],
+                at: W::Here,
+                shipped: true,
+            },
+            Self::RemoveUnknownKeys => &FormRow {
+                choice: C::RemoveUnknownKeys,
                 steps: &[Rwv("rwv doctor --fix")],
                 at: W::Here,
                 shipped: true,
@@ -5806,13 +5844,27 @@ fn report_at<'a>(link: &'a (dyn std::error::Error + 'static)) -> Option<Cow<'a, 
     if let Some(refused) = link.downcast_ref::<Refused>() {
         return Some(Cow::Borrowed(&refused.0));
     }
-    let pre_schema = link.downcast_ref::<crate::manifest::PreSchemaManifest>()?;
-    let repo = crate::workspace::project_rel_path_of_manifest(pre_schema.path.as_deref()?)?;
+    let (state, path, listing) =
+        if let Some(pre_schema) = link.downcast_ref::<crate::manifest::PreSchemaManifest>() {
+            (
+                State::UnparseableProjectHere,
+                pre_schema.path.as_deref()?,
+                pre_schema.listing(),
+            )
+        } else {
+            let unknown = link.downcast_ref::<crate::manifest::UnknownManifestKeys>()?;
+            (
+                State::UnparseableProjectUnknownKey,
+                unknown.path.as_deref()?,
+                unknown.listing(),
+            )
+        };
+    let repo = crate::workspace::project_rel_path_of_manifest(path)?;
     let mut report = Report::default();
     report.add(
-        State::UnparseableProjectHere
+        state
             .of(repo)
-            .listing(pre_schema.listing())
+            .listing(listing)
             .judge(crate::vcs::vcs_for(crate::manifest::VcsType::Git).as_ref()),
     );
     Some(Cow::Owned(report))

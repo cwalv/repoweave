@@ -1459,6 +1459,10 @@ fn repair_bindings() -> Vec<(&'static str, Binding)> {
         ),
         // --- apply_finding_repairs -------------------------------------
         (
+            "rwv.toml does not take",
+            Findings(&["unparseable-project/unknown-key"]),
+        ),
+        (
             "rewrote what an earlier release wrote in rwv.toml",
             Findings(&["unparseable-project/pre-schema"]),
         ),

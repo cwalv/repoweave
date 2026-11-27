@@ -1204,24 +1204,30 @@ pub enum UnparseableProjectKind {
     /// `rwv.toml` names member-entry keys an earlier release wrote. `--fix`
     /// renames them in place and commits only that rewrite.
     PreSchema,
-    /// Anything else: a file that is not TOML, a key or value the schema does
-    /// not take, or a lock that is not JSON. The file is the operator's to
-    /// edit, or the lock's to regenerate.
+    /// `rwv.toml` holds keys it does not take, and nothing else. `--fix`
+    /// removes them, keeping the checkout as a backup first, and commits only
+    /// that removal.
+    UnknownKey,
+    /// Anything else: a file that is not TOML, a value the schema does not
+    /// take, or a lock that is not JSON. The file is the operator's to edit,
+    /// or the lock's to regenerate.
     Malformed,
 }
 
 impl UnparseableProjectKind {
-    pub const ALL: [Self; 2] = [Self::PreSchema, Self::Malformed];
+    pub const ALL: [Self; 3] = [Self::PreSchema, Self::UnknownKey, Self::Malformed];
 
     pub fn severity(self) -> crate::integration::Severity {
         match self {
-            Self::PreSchema | Self::Malformed => crate::integration::Severity::Error,
+            Self::PreSchema | Self::UnknownKey | Self::Malformed => {
+                crate::integration::Severity::Error
+            }
         }
     }
 
     pub fn fix_disposition(self) -> FixDisposition {
         match self {
-            Self::PreSchema => FixDisposition::Auto,
+            Self::PreSchema | Self::UnknownKey => FixDisposition::Auto,
             Self::Malformed => FixDisposition::ReportOnly,
         }
     }
@@ -1235,7 +1241,7 @@ impl UnparseableProjectKind {
         vcs: &dyn crate::vcs::Vcs,
     ) -> anyhow::Error {
         match Self::of(&failure) {
-            Self::PreSchema => failure,
+            Self::PreSchema | Self::UnknownKey => failure,
             Self::Malformed => {
                 let listing = format!("{failure:#}");
                 crate::diagnosis::State::UnparseableProjectMalformed
@@ -1253,6 +1259,11 @@ impl UnparseableProjectKind {
             .any(|link| link.is::<crate::manifest::PreSchemaManifest>())
         {
             Self::PreSchema
+        } else if failure
+            .chain()
+            .any(|link| link.is::<crate::manifest::UnknownManifestKeys>())
+        {
+            Self::UnknownKey
         } else {
             Self::Malformed
         }
@@ -4003,17 +4014,61 @@ pub(crate) fn fix_pre_schema_manifest(
     views: &crate::views::Views,
     manifest_path: &Path,
 ) -> anyhow::Result<PreSchemaFix> {
+    let rewritten = fix_manifest(
+        vcs,
+        views,
+        manifest_path,
+        &|text| Ok(crate::manifest::rewrite_pre_schema_keys(text)?),
+        &format!(
+            "{} names no key an earlier release wrote",
+            Manifest::FILE_NAME
+        ),
+        "chore: rewrite what an earlier release wrote in rwv.toml (rwv doctor --fix)",
+        false,
+    )?;
+    Ok(match rewritten {
+        ManifestFix::Rewritten { committed, .. } => PreSchemaFix::Rewritten { committed },
+        ManifestFix::Withheld(reason) => PreSchemaFix::Withheld(reason),
+    })
+}
+
+/// What [`fix_manifest`] did.
+enum ManifestFix {
+    /// The working file was rewritten; `committed` is whether HEAD's file was
+    /// too, and `kept` the backup of the checkout taken first, where one was.
+    Rewritten {
+        committed: bool,
+        kept: Option<String>,
+    },
+    Withheld(String),
+}
+
+/// Rewrite the project's `rwv.toml` with `rewrite`, in the working file and
+/// in HEAD's, and commit only HEAD's rewrite under `message`; with `keep`,
+/// keep the checkout as a backup before anything is written.
+///
+/// HEAD's rewrite is staged as content rather than from the working file, so
+/// the commit holds the rewrite and nothing else the working file carries, and
+/// the working file is then rewritten with its other edits in place.
+/// Withheld, with nothing touched, while an operation is in progress in the
+/// project repo or anything but `rwv.toml` is staged: a commit would carry it.
+fn fix_manifest(
+    vcs: &dyn crate::vcs::Vcs,
+    views: &crate::views::Views,
+    manifest_path: &Path,
+    rewrite: &dyn Fn(&str) -> anyhow::Result<Option<String>>,
+    nothing: &str,
+    message: &str,
+    keep: bool,
+) -> anyhow::Result<ManifestFix> {
     let file = Path::new(Manifest::FILE_NAME);
     let project_dir = manifest_path
         .parent()
         .with_context(|| format!("{} has no directory", manifest_path.display()))?;
     let working = std::fs::read_to_string(manifest_path)
         .with_context(|| format!("failed to read {}", manifest_path.display()))?;
-    let Some(working_rewritten) = crate::manifest::rewrite_pre_schema_keys(&working)? else {
-        return Ok(PreSchemaFix::Withheld(format!(
-            "{} names no key an earlier release wrote",
-            Manifest::FILE_NAME
-        )));
+    let Some(working_rewritten) = rewrite(&working)? else {
+        return Ok(ManifestFix::Withheld(nothing.to_owned()));
     };
     let committed = views.head(vcs, project_dir).ok().and_then(|head| {
         views
@@ -4023,12 +4078,12 @@ pub(crate) fn fix_pre_schema_manifest(
             .flatten()
     });
     let committed_rewritten = match committed {
-        Some(text) => crate::manifest::rewrite_pre_schema_keys(&text)?,
+        Some(text) => rewrite(&text)?,
         None => None,
     };
-    if let Some(committed_rewritten) = &committed_rewritten {
+    if committed_rewritten.is_some() {
         if let Some(op) = views.mid_operation(vcs, project_dir) {
-            return Ok(PreSchemaFix::Withheld(format!(
+            return Ok(ManifestFix::Withheld(format!(
                 "a {} is in progress in the project repo; finish or abort it first",
                 op.operation()
             )));
@@ -4040,12 +4095,20 @@ pub(crate) fn fix_pre_schema_manifest(
             )
         })?;
         if staged.iter().any(|path| path != Manifest::FILE_NAME) {
-            return Ok(PreSchemaFix::Withheld(
+            return Ok(ManifestFix::Withheld(
                 "the project repo has changes recorded for the next commit in other files, which the commit would \
                  carry; commit them or take them out of the VCS's record first"
                     .to_owned(),
             ));
         }
+    }
+    let kept = match keep {
+        true => views
+            .keep_edits(vcs, project_dir)?
+            .map(|witness| witness.backup().name.to_string()),
+        false => None,
+    };
+    if let Some(committed_rewritten) = &committed_rewritten {
         views
             .stage(
                 vcs,
@@ -4062,17 +4125,39 @@ pub(crate) fn fix_pre_schema_manifest(
                     project_dir.display()
                 )
             })?;
-        vcs.commit(
-            project_dir,
-            "chore: rewrite what an earlier release wrote in rwv.toml (rwv doctor --fix)",
-        )
-        .with_context(|| format!("failed to commit in {}", project_dir.display()))?;
+        vcs.commit(project_dir, message)
+            .with_context(|| format!("failed to commit in {}", project_dir.display()))?;
     }
     crate::durable_file::replace(manifest_path, working_rewritten.as_bytes())
         .with_context(|| format!("failed to write {}", manifest_path.display()))?;
-    Ok(PreSchemaFix::Rewritten {
+    Ok(ManifestFix::Rewritten {
         committed: committed_rewritten.is_some(),
+        kept,
     })
+}
+
+/// Remove the keys the project's `rwv.toml` does not take, keeping the
+/// checkout as a backup first, as [`fix_manifest`] rewrites; the keys
+/// removed are the second value.
+fn fix_unknown_manifest_keys(
+    vcs: &dyn crate::vcs::Vcs,
+    views: &crate::views::Views,
+    manifest_path: &Path,
+    keys: &[crate::manifest::UnknownKey],
+) -> anyhow::Result<ManifestFix> {
+    let named: Vec<String> = keys.iter().map(|key| key.key.clone()).collect();
+    fix_manifest(
+        vcs,
+        views,
+        manifest_path,
+        &|text| Ok(crate::manifest::drop_unknown_keys(text).map(|(text, _)| text)),
+        &format!("{} holds no key it does not take", Manifest::FILE_NAME),
+        &format!(
+            "chore: remove {} rwv.toml does not take (rwv doctor --fix)",
+            named.join(", ")
+        ),
+        true,
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -10804,6 +10889,7 @@ fn repair_pre_schema_manifests(
         if crate::manifest::pre_schema_keys(&text).is_empty()
             && !crate::manifest::holds_retired_lock_table(&text)
         {
+            let _ = remove_unknown_keys(vcs.as_ref(), views, &project, &manifest_path);
             continue;
         }
         if let Ok(PreSchemaFix::Rewritten { committed }) =
@@ -10811,6 +10897,48 @@ fn repair_pre_schema_manifests(
         {
             announce_pre_schema_rewrite(&project, committed);
         }
+    }
+}
+
+/// Remove the keys `manifest_path` does not take, announcing it and the
+/// backup kept; `Ok(false)` where there were none to remove, `Err` with why
+/// a removal was withheld or failed.
+fn remove_unknown_keys(
+    vcs: &dyn crate::vcs::Vcs,
+    views: &crate::views::Views,
+    project: &ProjectName,
+    manifest_path: &Path,
+) -> Result<bool, String> {
+    let Ok(text) = std::fs::read_to_string(manifest_path) else {
+        return Ok(false);
+    };
+    if Manifest::from_toml_str(&text).is_ok() {
+        return Ok(false);
+    }
+    let Some((_, keys)) = crate::manifest::drop_unknown_keys(&text) else {
+        return Ok(false);
+    };
+    match fix_unknown_manifest_keys(vcs, views, manifest_path, &keys) {
+        Ok(ManifestFix::Rewritten { committed, kept }) => {
+            let named: Vec<String> = keys.iter().map(|key| key.spelled()).collect();
+            let kept = kept
+                .map(|name| format!(", the checkout kept as backup {name}"))
+                .unwrap_or_default();
+            let commit = match committed {
+                true => ", committing only that",
+                false => "",
+            };
+            outln!(
+                "[fixed] core: {project}: removed {} rwv.toml does not take{commit}{kept}",
+                named.join(", ")
+            );
+            for setter in keys.iter().filter_map(|key| key.setter()) {
+                outln!("  write what was meant: {setter}");
+            }
+            Ok(true)
+        }
+        Ok(ManifestFix::Withheld(reason)) => Err(reason),
+        Err(e) => Err(format!("{e:#}")),
     }
 }
 
@@ -12366,6 +12494,23 @@ fn apply_finding_repairs(
                     true
                 }
             },
+
+            CheckViolation::UnparseableProject {
+                project,
+                manifest_path,
+                sub_kind: UnparseableProjectKind::UnknownKey,
+                ..
+            } => {
+                match remove_unknown_keys(world.project_vcs.as_ref(), views, project, manifest_path)
+                {
+                    Ok(true) => true,
+                    Ok(false) => false,
+                    Err(reason) => {
+                        fix_errors.push(format!("{project}: rwv.toml not rewritten: {reason}"));
+                        false
+                    }
+                }
+            }
 
             CheckViolation::UnparseableProject {
                 project,

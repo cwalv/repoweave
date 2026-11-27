@@ -69,6 +69,7 @@ Schema is `docs/reference/schemas/doctor.json`.
 | [`unknown-segment-clone`](#unknown-segment-clone) | Error | Report-only |
 | [`dangling-reference`](#dangling-reference) | Error | Report-only |
 | [`unparseable-project`](#unparseable-project) / `pre-schema` | Error | Auto-fixable |
+| [`unparseable-project`](#unparseable-project) / `unknown-key` | Error | Auto-fixable |
 | [`unparseable-project`](#unparseable-project) / `malformed` | Error | Report-only |
 | [`legacy-manifest-format`](#legacy-manifest-format) | Error | Report-only |
 | [`pin`](#pin) / `none`, `unreachable`, `behind`, `unpinned`, `diverged` | Error | Report-only |
@@ -283,6 +284,7 @@ A project directory exists but does not load: its `rwv.toml` or its `rwv.lock` f
 | State | Means | Refused by |
 |---|---|---|
 | `here` | the project's `rwv.toml` at the checked-out tip names member-entry keys an earlier release wrote, each listed with the key that replaces it | every verb that reads the project's `rwv.toml`; `rwv doctor` reports it instead, and `rwv status` and `rwv prime` skip the project with a warning |
+| `unknown key` | the project's `rwv.toml` holds keys it does not take, and would load without them; each is listed where it stands, with the verb that writes the key it is nearest to, filled with the value written under it | every verb that reads the project's `rwv.toml`; `rwv doctor` reports it instead, and `rwv status` and `rwv prime` skip the project with a warning |
 | `malformed` | the project's `rwv.toml` or `rwv.lock` does not parse, listed with the file that failed and the parser's error | `rwv sync` and `rwv land`, when the project's `rwv.lock` does not load after the project repo is replayed; `rwv doctor` reports it for every project |
 | `at` | the `rwv.toml` at the tip of a live branch the verb acts on, not the checked-out one, names member-entry keys an earlier release wrote or does not parse, with the parser's error. `rwv doctor --fix` is offered for the keys an earlier release wrote; any other cause is fixed by a commit on that branch | the verbs that act on that branch |
 | `mid-operation` | the `rwv.toml` the operation's merge or replay of the project repo produced does not parse, listed with the parser's error: the two sides merged as text without a conflict into a file that is not a manifest, or a conflict in it was resolved into one. Under merge history the merge is in progress and the merged file is in the working tree, marked resolved; continuing commits it in the merge. Under linear history the replay finished and the replayed tip holds the file; continuing makes the resolved file part of that commit, which the replay wrote and nothing has published. A resolved file that parses under a working file that differs and does not parse stops here too, before anything is committed. A copy of a picked commit that stopped on `rwv.toml` commits the resolved file, which must parse | `rwv sync`, `rwv land` and `rwv pull --merge-upstream` when they first read what the merge or replay produced, and their `--continue` while the resolved `rwv.toml` does not parse; `rwv cherry-pick --continue` while the resolved `rwv.toml` does not parse; `rwv abort` runs |
@@ -293,6 +295,7 @@ A project directory exists but does not load: its `rwv.toml` or its `rwv.lock` f
 | State | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|---|
 | `here` | rewrite the keys an earlier release wrote, committing only that | `rwv doctor --fix` | here | commits only the rewrite; other edits stay uncommitted |
+| `unknown key` | remove the keys it does not take, committing only that | `rwv doctor --fix` | here | keeps the checkout as a backup first; other edits stay uncommitted |
 | `at` | rewrite the keys an earlier release wrote, committing only that | `rwv doctor --fix` | where `<b>` is checked out | commits only the rewrite; other edits stay uncommitted |
 | `mid-operation` | edit rwv.toml until it parses, then mark it resolved | VCS action (git: `git -C <checkout> add -- <paths>`) | the checkout | marks the working file resolved as it stands; the operation is still in progress |
 | `mid-operation` | let the operation go on with the resolved rwv.toml | the stopped operation's `--continue` | here | a merge commits it in the merge; a replay makes it part of the replayed tip; it stops again while the resolved file does not parse |
@@ -308,9 +311,15 @@ A project directory exists but does not load: its `rwv.toml` or its `rwv.lock` f
 
 A commit other than the checked-out one that names the old keys is not reported and is not refused. It declares nothing to the verbs that read it, and its `rwv.lock` is read as any lock is.
 
+#### `unknown-key`
+
+**Error. Auto-fixable.** The project's `rwv.toml` holds keys it does not take, at the top level, in a member entry, in an `[integrations]` table (a table no built-in integration is named by counts whole) or in `[workweave]`, and would load without them. Every verb that reads the manifest refuses, listing each key and, where it is nearest to a key a verb writes, that verb filled with the value written under it.
+
+`--fix` keeps the checkout as a backup, then removes the keys from the working file and from HEAD's, committing only that removal; it renames nothing. Run the verb each key's line names to write what was meant.
+
 #### `malformed`
 
-**Error. Report-only.** Any other reason the project did not load. The message names which file failed and carries that file's remedy — the manifest is yours to edit, at the line the parser names; the lock is restored from version control, or written afresh by `rwv lock`, which then pins nothing until `rwv member pin` or `rwv update --remote` gives each member its pin. A repository entry with no `role`, an unknown top-level key, an unknown `[integrations.<name>]` table, an unknown key in one, and an `enabled` that is not `true` or `false` are all parse failures of this kind, each naming the line and what was expected. `rwv sync` and `rwv land` refuse with it when the project's `rwv.lock` does not load after the project repo is replayed, and `rwv abort` rolls that operation back; an `rwv.toml` the replay or merge produced that does not parse stops as `mid-operation` instead.
+**Error. Report-only.** Any other reason the project did not load. The message names which file failed and carries that file's remedy — the manifest is yours to edit, at the line the parser names; the lock is restored from version control, or written afresh by `rwv lock`, which then pins nothing until `rwv member pin` or `rwv update --remote` gives each member its pin. A repository entry with no `role` and an `enabled` that is not `true` or `false` are parse failures of this kind, each naming the line and what was expected; keys the file does not take, where nothing else keeps it from loading, are `unknown-key` instead. `rwv sync` and `rwv land` refuse with it when the project's `rwv.lock` does not load after the project repo is replayed, and `rwv abort` rolls that operation back; an `rwv.toml` the replay or merge produced that does not parse stops as `mid-operation` instead.
 
 `--fix` has no arm for it. Rewriting a manifest rwv could not parse would be guesswork, and choosing the commits a lock pins is a decision about state, not a repair.
 

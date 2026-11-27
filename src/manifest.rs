@@ -981,6 +981,307 @@ impl fmt::Display for PreSchemaRewriteError {
 
 impl std::error::Error for PreSchemaRewriteError {}
 
+/// The keys a member entry takes.
+const MEMBER_KEYS: &[&str] = &[
+    "type",
+    "url",
+    "branch",
+    "role",
+    "recurse-submodules",
+    "history",
+];
+
+/// The keys `[workweave]` takes.
+const WORKWEAVE_KEYS: &[&str] = &["link", "copy"];
+
+/// A key `rwv.toml` does not take, where it stood, and the value written
+/// under it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UnknownKey {
+    pub place: KeyPlace,
+    pub key: String,
+    pub value: toml::Value,
+}
+
+/// The table an unknown key stood in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeyPlace {
+    TopLevel,
+    Member(String),
+    Integration(String),
+    Integrations,
+    Workweave,
+}
+
+impl UnknownKey {
+    /// The key as the table it stood in spells it.
+    pub fn spelled(&self) -> String {
+        match &self.place {
+            KeyPlace::TopLevel | KeyPlace::Integrations => format!("`{}`", self.key),
+            KeyPlace::Member(member) => format!("`{}` in member {member}", self.key),
+            KeyPlace::Integration(name) => format!("`{}` in `[integrations.{name}]`", self.key),
+            KeyPlace::Workweave => format!("`{}` in `[workweave]`", self.key),
+        }
+    }
+
+    /// The key this one is the nearest misspelling of, where one is near.
+    pub fn nearest(&self) -> Option<String> {
+        Some(match &self.place {
+            KeyPlace::TopLevel => nearest_key(&self.key, MANIFEST_TOP_LEVEL_KEYS)?.to_owned(),
+            KeyPlace::Member(_) => nearest_key(&self.key, MEMBER_KEYS)?.to_owned(),
+            KeyPlace::Integration(name) => {
+                nearest_key(&self.key, &integration_keys(name)?)?.to_owned()
+            }
+            KeyPlace::Integrations => {
+                let integrations = crate::integrations::builtin_integrations();
+                let names: Vec<&str> = integrations.iter().map(|i| i.name()).collect();
+                nearest_key(&self.key, &names)?.to_owned()
+            }
+            KeyPlace::Workweave => nearest_key(&self.key, WORKWEAVE_KEYS)?.to_owned(),
+        })
+    }
+
+    /// The verb that writes the key this one is the nearest misspelling of,
+    /// with the value written under it: what the operator meant, kept in the
+    /// advice once the key is removed.
+    pub fn setter(&self) -> Option<String> {
+        let word = |value: &toml::Value| match value {
+            toml::Value::String(text) => crate::workspace::quoted(Path::new(text)),
+            other => other.to_string(),
+        };
+        let value = word(&self.value);
+        match &self.place {
+            KeyPlace::TopLevel => match nearest_key(&self.key, MANIFEST_TOP_LEVEL_KEYS)? {
+                "history" => Some(format!("rwv branch set-history {value}")),
+                _ => None,
+            },
+            KeyPlace::Member(member) => Some(match nearest_key(&self.key, MEMBER_KEYS)? {
+                "url" => format!("rwv member set-url {member} {value}"),
+                "branch" => format!("rwv member set-branch {member} {value}"),
+                "role" => format!("rwv member set-role {member} {value}"),
+                "recurse-submodules" => {
+                    format!("rwv member set-recurse-submodules {member} {value}")
+                }
+                "history" => format!("rwv branch set-history {value} --repo {member}"),
+                _ => return None,
+            }),
+            KeyPlace::Integration(name) => {
+                let keys = integration_keys(name)?;
+                match nearest_key(&self.key, &keys)? {
+                    IntegrationConfig::ENABLED_KEY => {
+                        Some(format!("rwv integration set-enabled {name} {}", self.value))
+                    }
+                    key => Some(format!(
+                        "rwv integration set {name} {key} '{}'",
+                        self.value.to_string().replace('\'', "'\\''")
+                    )),
+                }
+            }
+            KeyPlace::Integrations => None,
+            KeyPlace::Workweave => {
+                let verb = match nearest_key(&self.key, WORKWEAVE_KEYS)? {
+                    "link" => "set-link",
+                    _ => "set-copy",
+                };
+                let paths: Vec<String> = match &self.value {
+                    toml::Value::Array(items) => items.iter().map(word).collect(),
+                    other => vec![word(other)],
+                };
+                Some(
+                    format!("rwv workweave {verb} {}", paths.join(" "))
+                        .trim_end()
+                        .to_owned(),
+                )
+            }
+        }
+    }
+}
+
+/// The keys the built-in integration `name` reads, `enabled` first; `None`
+/// for a name no built-in integration has.
+fn integration_keys(name: &str) -> Option<Vec<&'static str>> {
+    crate::integrations::builtin_integrations()
+        .iter()
+        .find(|integration| integration.name() == name)
+        .map(|integration| {
+            std::iter::once(IntegrationConfig::ENABLED_KEY)
+                .chain(integration.settings_keys().iter().copied())
+                .collect()
+        })
+}
+
+/// `content` with every key `rwv.toml` does not take removed, and the keys
+/// removed: at the top level, in a member entry, in an `[integrations]` table
+/// (a table no built-in integration is named by goes whole), and in
+/// `[workweave]`. `None` unless something was removed and what is left is a
+/// manifest: a file broken some other way is not touched.
+pub fn drop_unknown_keys(content: &str) -> Option<(String, Vec<UnknownKey>)> {
+    use toml_edit::{DocumentMut, Item};
+
+    let mut document: DocumentMut = content.parse().ok()?;
+    let plain: toml::Table = content.parse().ok()?;
+    let mut removed = Vec::new();
+    let mut drop_from = |table: &mut dyn toml_edit::TableLike,
+                         plain: &toml::Table,
+                         place: KeyPlace,
+                         keep: &dyn Fn(&str) -> bool| {
+        let unknown: Vec<String> = table
+            .iter()
+            .map(|(key, _)| key.to_owned())
+            .filter(|key| !keep(key))
+            .collect();
+        for key in unknown {
+            table.remove(&key);
+            removed.push(UnknownKey {
+                place: place.clone(),
+                value: plain
+                    .get(&key)
+                    .cloned()
+                    .unwrap_or(toml::Value::Boolean(true)),
+                key,
+            });
+        }
+    };
+    drop_from(
+        document.as_table_mut(),
+        &plain,
+        KeyPlace::TopLevel,
+        &|key| MANIFEST_TOP_LEVEL_KEYS.contains(&key),
+    );
+    if let (Some(members), Some(toml::Value::Table(plain_members))) = (
+        document
+            .get_mut("repositories")
+            .and_then(Item::as_table_like_mut),
+        plain.get("repositories"),
+    ) {
+        for (member, entry) in members.iter_mut() {
+            let member = member.get().to_owned();
+            if let (Some(entry), Some(toml::Value::Table(plain_entry))) =
+                (entry.as_table_like_mut(), plain_members.get(&member))
+            {
+                drop_from(
+                    entry,
+                    plain_entry,
+                    KeyPlace::Member(member.clone()),
+                    &|key| MEMBER_KEYS.contains(&key),
+                );
+            }
+        }
+    }
+    if let (Some(integrations), Some(toml::Value::Table(plain_integrations))) = (
+        document
+            .get_mut("integrations")
+            .and_then(Item::as_table_like_mut),
+        plain.get("integrations"),
+    ) {
+        drop_from(
+            integrations,
+            plain_integrations,
+            KeyPlace::Integrations,
+            &|name| integration_keys(name).is_some(),
+        );
+        for (name, table) in integrations.iter_mut() {
+            let name = name.get().to_owned();
+            let keys = integration_keys(&name).unwrap_or_default();
+            if let (Some(table), Some(toml::Value::Table(plain_table))) =
+                (table.as_table_like_mut(), plain_integrations.get(&name))
+            {
+                drop_from(
+                    table,
+                    plain_table,
+                    KeyPlace::Integration(name.clone()),
+                    &|key| keys.contains(&key),
+                );
+            }
+        }
+    }
+    if let (Some(workweave), Some(toml::Value::Table(plain_workweave))) = (
+        document
+            .get_mut("workweave")
+            .and_then(Item::as_table_like_mut),
+        plain.get("workweave"),
+    ) {
+        drop_from(workweave, plain_workweave, KeyPlace::Workweave, &|key| {
+            WORKWEAVE_KEYS.contains(&key)
+        });
+    }
+    let text = document.to_string();
+    (!removed.is_empty() && Manifest::from_toml_str(&text).is_ok()).then_some((text, removed))
+}
+
+/// `rwv.toml` holds keys it does not take, and nothing else keeps it from
+/// loading. `rwv doctor --fix` removes them, keeping the checkout as a backup
+/// first; the verb that writes what each was meant to say is named beside it.
+#[derive(Debug)]
+pub struct UnknownManifestKeys {
+    pub keys: Vec<UnknownKey>,
+    /// The file it was read from; none for text that was not read from one.
+    pub path: Option<PathBuf>,
+    cause: toml::de::Error,
+}
+
+impl UnknownManifestKeys {
+    /// One line per key: where it stood, and the verb that writes what it
+    /// meant, where one does.
+    pub fn listing(&self) -> Vec<String> {
+        self.keys
+            .iter()
+            .map(|key| match (key.setter(), key.nearest()) {
+                (Some(setter), _) => format!("{}: once it is removed, `{setter}`", key.spelled()),
+                (None, Some(nearest)) => format!("{}: did you mean `{nearest}`?", key.spelled()),
+                (None, None) => key.spelled(),
+            })
+            .collect()
+    }
+}
+
+impl fmt::Display for UnknownManifestKeys {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(path) = &self.path {
+            write!(
+                f,
+                "failed to parse {} at {}: ",
+                Manifest::FILE_NAME,
+                path.display()
+            )?;
+        }
+        write!(
+            f,
+            "{} takes no {}; `rwv doctor --fix` removes it, keeping the checkout as a backup",
+            Manifest::FILE_NAME,
+            self.keys
+                .iter()
+                .map(|key| match (key.setter(), key.nearest()) {
+                    (None, Some(nearest)) => {
+                        format!("{} (did you mean `{nearest}`?)", key.spelled())
+                    }
+                    _ => key.spelled(),
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        )?;
+        let setters: Vec<String> = self.keys.iter().filter_map(UnknownKey::setter).collect();
+        if !setters.is_empty() {
+            write!(
+                f,
+                ", then {} writes what was meant",
+                setters
+                    .iter()
+                    .map(|s| format!("`{s}`"))
+                    .collect::<Vec<_>>()
+                    .join(" and ")
+            )?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for UnknownManifestKeys {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.cause)
+    }
+}
+
 /// `content` with every pre-schema member-entry key rewritten in place, its
 /// comments and order kept: `version` becomes `branch`, `submodules = "skip"`
 /// becomes `recurse-submodules = false`, and `submodules = "local"`, which is
@@ -2104,11 +2405,17 @@ impl Manifest {
                 path: Some(path.to_path_buf()),
                 ..pre_schema
             }),
-            Err(e) => e.context(format!(
-                "failed to parse {} at {}",
-                Self::FILE_NAME,
-                path.display()
-            )),
+            Err(e) => match e.downcast::<UnknownManifestKeys>() {
+                Ok(unknown) => anyhow::Error::new(UnknownManifestKeys {
+                    path: Some(path.to_path_buf()),
+                    ..unknown
+                }),
+                Err(e) => e.context(format!(
+                    "failed to parse {} at {}",
+                    Self::FILE_NAME,
+                    path.display()
+                )),
+            },
         })
     }
 
@@ -2142,6 +2449,15 @@ impl Manifest {
             let keys = pre_schema_keys(content);
             if !keys.is_empty() {
                 return anyhow::Error::new(PreSchemaManifest {
+                    keys,
+                    path: None,
+                    cause: e,
+                });
+            }
+            if let Some((_, keys)) =
+                drop_unknown_keys(content).filter(|_| !holds_retired_lock_table(content))
+            {
+                return anyhow::Error::new(UnknownManifestKeys {
                     keys,
                     path: None,
                     cause: e,
@@ -4396,8 +4712,9 @@ link = ["target/"]
             "refusal must suggest the nearest accepted spelling, got: {msg}"
         );
         assert!(
-            msg.contains(&Manifest::unparseable_hint()),
-            "refusal must carry the same remedy as any parse failure, got: {msg}"
+            msg.contains("`rwv doctor --fix` removes it")
+                && msg.contains("`rwv integration set vscode-workspace hide-dotfiles 'false'`"),
+            "refusal must name the repair and the setter filled with the value written, got: {msg}"
         );
         assert!(
             !msg.contains("top-level"),

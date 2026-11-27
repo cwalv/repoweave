@@ -1272,7 +1272,14 @@
           ]
         },
         {
-          "description": "Anything else: a file that is not TOML, a key or value the schema does not take, or a lock that is not JSON. The file is the operator's to edit, or the lock's to regenerate.",
+          "description": "`rwv.toml` holds keys it does not take, and nothing else. `--fix` removes them, keeping the checkout as a backup first, and commits only that removal.",
+          "type": "string",
+          "enum": [
+            "unknown-key"
+          ]
+        },
+        {
+          "description": "Anything else: a file that is not TOML, a value the schema does not take, or a lock that is not JSON. The file is the operator's to edit, or the lock's to regenerate.",
           "type": "string",
           "enum": [
             "malformed"
