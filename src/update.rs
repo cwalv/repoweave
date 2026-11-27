@@ -1169,7 +1169,6 @@ fn align_checkouts(
                     before.as_ref(),
                 )
                 .map(|settled| settled.files);
-                views.moved_unseen(dir);
                 settled
             }
             _ => Ok(None),

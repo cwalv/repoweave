@@ -117,10 +117,8 @@ pub fn run_set_role(
     if was == role {
         settle_manifest(ctx, &project, None, &[], opts)?;
         let changed = if checked_out {
-            let changed = crate::settle::settle(vcs.as_ref(), &member, role)
-                .with_context(|| format!("failed to settle the files of '{repo_path}'"));
-            views.moved_unseen(&member);
-            changed?
+            crate::settle::settle(vcs.as_ref(), &member, role)
+                .with_context(|| format!("failed to settle the files of '{repo_path}'"))?
         } else {
             0
         };
@@ -152,7 +150,6 @@ pub fn run_set_role(
     let settled = match on_disk {
         Some(on_disk) if checked_out => {
             let settled = crate::settle::settle(vcs.as_ref(), &member, on_disk);
-            views.moved_unseen(&member);
             settled.map(|_| ()).with_context(|| {
                 format!(
                     "rwv.toml gives '{repo_path}' the role {on_disk}, but its files could \

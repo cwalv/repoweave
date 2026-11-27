@@ -1364,9 +1364,7 @@ pub(crate) fn materialize_member(
             key,
         )
         .with_context(|| format!("cannot materialize {repo_path}"))?;
-        let settled = crate::settle::settle(vcs, &dest, role);
-        views.moved_unseen(&dest);
-        settled?;
+        crate::settle::settle(vcs, &dest, role)?;
         populate_member_submodules(
             vcs,
             views,
@@ -1419,9 +1417,7 @@ pub(crate) fn materialize_member(
             .with_context(|| format!("creating the linked checkout of {repo_path} failed"))?;
         files
     };
-    let settled = crate::settle::settle(vcs, &dest, role);
-    views.moved_unseen(&dest);
-    settled?;
+    crate::settle::settle(vcs, &dest, role)?;
     populate_member_submodules(
         vcs,
         views,
@@ -2457,7 +2453,6 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
         if result.is_ok() {
             rollback.record_worktree(repo_abs, worktree_dest.clone());
             result = crate::settle::settle(vcs.as_ref(), &worktree_dest, entry.role).map(|_| ());
-            views.moved_unseen(&worktree_dest);
         }
         match result {
             Ok(()) => {

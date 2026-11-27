@@ -414,7 +414,6 @@ pub fn run_add(
                 existing.role,
             );
             clone_into(vcs.as_ref(), &declared, &dest)?;
-            views.moved_unseen(&dest);
         }
         crate::workweave::fetch_member_submodules(
             vcs.as_ref(),
@@ -473,7 +472,6 @@ pub fn run_add(
             );
         } else {
             clone_into(vcs.as_ref(), &clone_url, &dest)?;
-            views.moved_unseen(&dest);
             left.clone = Some(dest.clone());
         }
 
@@ -2007,11 +2005,9 @@ pub fn run_add_new(
                         left.make_dir_all(parent)?;
                     }
                     left.made.push(Made::Repo(dest.clone()));
-                    let cloned = vcs.clone_repo(&plan.url, &dest).with_context(|| {
+                    vcs.clone_repo(&plan.url, &dest).with_context(|| {
                         format!("failed to clone '{}' into {}", plan.url, dest.display())
-                    });
-                    views.moved_unseen(&dest);
-                    cloned?;
+                    })?;
                     cloned_from = Some(bare_path);
                 }
             }
@@ -2026,11 +2022,8 @@ pub fn run_add_new(
                         left.make_dir_all(parent)?;
                     }
                     left.made.push(Made::Repo(dest.clone()));
-                    let initialized = vcs
-                        .init_repo(&dest)
-                        .with_context(|| format!("failed to init repo at {}", dest.display()));
-                    views.moved_unseen(&dest);
-                    initialized?;
+                    vcs.init_repo(&dest)
+                        .with_context(|| format!("failed to init repo at {}", dest.display()))?;
                     crate::url_remote::ensure(
                         vcs.as_ref(),
                         dest.display(),
@@ -2039,7 +2032,6 @@ pub fn run_add_new(
                         &plan.url,
                     )
                     .with_context(|| format!("failed to add the remote in {}", dest.display()))?;
-                    views.moved_unseen(&dest);
                 }
             }
         }
