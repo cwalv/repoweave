@@ -294,7 +294,6 @@ pub struct Sandbox {
     home: PathBuf,
     remotes: Vec<Remote>,
     tracing: std::sync::atomic::AtomicBool,
-    withheld: std::sync::Mutex<Option<&'static str>>,
 }
 
 impl Sandbox {
@@ -322,7 +321,6 @@ impl Sandbox {
             home,
             remotes,
             tracing: std::sync::atomic::AtomicBool::new(false),
-            withheld: std::sync::Mutex::new(None),
         }
     }
 
@@ -352,7 +350,6 @@ impl Sandbox {
             home,
             remotes: Vec::new(),
             tracing: std::sync::atomic::AtomicBool::new(false),
-            withheld: std::sync::Mutex::new(None),
         };
         for member in Repo::MEMBERS {
             sandbox.seed_member(member);
@@ -779,14 +776,25 @@ impl Sandbox {
         if self.tracing.load(std::sync::atomic::Ordering::SeqCst) {
             cmd.env("RWV_TEST_PAUSE_TRACE", self.point_trace());
         }
-        if let Some(capability) = *self.withheld.lock().unwrap() {
-            cmd.env("RWV_TEST_WITHHOLD", capability);
+        if let Ok(capability) = std::fs::read_to_string(self.withheld_file()) {
+            cmd.env("RWV_TEST_WITHHOLD", capability.trim());
         }
         cmd
     }
 
+    /// Where the capability every rwv spawned is denied is kept: in the
+    /// sandbox's own tree, so a copy of a built setup carries it.
+    fn withheld_file(&self) -> PathBuf {
+        self.root.join("withheld")
+    }
+
     pub fn withhold(&self, capability: Option<&'static str>) {
-        *self.withheld.lock().unwrap() = capability;
+        match capability {
+            Some(capability) => std::fs::write(self.withheld_file(), capability).unwrap(),
+            None => {
+                let _ = std::fs::remove_file(self.withheld_file());
+            }
+        }
     }
 
     /// Where the points every rwv spawned while tracing passes are written,
