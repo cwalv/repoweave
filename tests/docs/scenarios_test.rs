@@ -407,10 +407,4 @@ fn a_transcript_does_not_depend_on_how_the_filesystem_places_files() {
         common::scenario_doc::placement_counts_hidden("3 written elsewhere, 1 reflinked"),
         "3 written elsewhere, 1 reflinked"
     );
-    assert_eq!(
-        common::scenario_doc::placement_fields_hidden(
-            r#"{"reflinked": 3, "hardlinked": 0, "written": 12, "written_by": "x"}"#
-        ),
-        r#"{"reflinked": <n>, "hardlinked": <n>, "written": <n>, "written_by": "x"}"#
-    );
 }

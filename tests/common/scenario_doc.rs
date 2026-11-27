@@ -132,9 +132,7 @@ impl Transcript {
         {
             text = text.replace(&form.display().to_string(), "<tmp>");
         }
-        placement_fields_hidden(&placement_counts_hidden(&ages_hidden(&shas_hidden(
-            &scratch_names_hidden(&text),
-        ))))
+        placement_counts_hidden(&ages_hidden(&shas_hidden(&scratch_names_hidden(&text))))
     }
 
     /// Hold the recording equal to the `transcript` blocks of `file`'s Today
@@ -265,26 +263,6 @@ pub fn placement_counts_hidden(text: &str) -> String {
         }
     }
     out
-}
-
-/// `"reflinked": 1` in a `--json` envelope: each placement count reads
-/// `<n>`, for the reason [`placement_counts_hidden`] gives.
-pub fn placement_fields_hidden(text: &str) -> String {
-    let mut text = text.to_owned();
-    for key in ["\"reflinked\": ", "\"hardlinked\": ", "\"written\": "] {
-        let mut out = String::new();
-        let mut rest = text.as_str();
-        while let Some(at) = rest.find(key) {
-            let after = at + key.len();
-            let digits = rest[after..].bytes().take_while(u8::is_ascii_digit).count();
-            out.push_str(&rest[..after]);
-            out.push_str(if digits == 0 { "" } else { "<n>" });
-            rest = &rest[after + digits..];
-        }
-        out.push_str(rest);
-        text = out;
-    }
-    text
 }
 
 /// `started 2s ago`: a duration since a moment, which differs on every run.
