@@ -45,8 +45,10 @@ fn scheduled(todo: &str) -> Vec<String> {
 /// What a record's pairs, each replayed commit with the commit HEAD stood
 /// at once its pick was done, say of `olds` replayed onto `onto` as
 /// `written`, given the commits git's todo scheduled; `None` where a pair
-/// names a commit of neither, or where a scheduled commit has no pair: a
-/// replay whose recording did not run for every commit describes nothing.
+/// names a commit of neither, where a scheduled commit has no pair, or where
+/// a commit written is no pick's image: a replay whose recording did not run
+/// for every commit, or that holds a commit it did not make, describes
+/// nothing.
 ///
 /// A pick that wrote nothing leaves HEAD at the image of the commit before
 /// it or at `onto`: a commit noted against `onto` or against an earlier
@@ -81,6 +83,9 @@ fn read_pairs(
             Some(_) | None => return None,
         };
         images.push((old.clone(), image));
+    }
+    if written.iter().any(|commit| !claimed.contains(&commit)) {
+        return None;
     }
     Some(Replayed {
         images,
@@ -371,20 +376,19 @@ mod tests {
     }
 
     #[test]
-    fn a_commit_written_that_the_record_does_not_note_was_added() {
+    fn a_commit_written_that_the_record_does_not_note_makes_the_record_describe_nothing() {
         let olds = [commit(1), commit(2)];
         let written = [commit(11), commit(20)];
-        let replayed = read_pairs(
-            &pairs(&[(1, 9), (2, 11)]),
-            &ids(&olds),
-            &olds,
-            &commit(9),
-            &written,
-        )
-        .unwrap();
-        assert_eq!(replayed.image(&commit(1)), None);
-        assert_eq!(replayed.image(&commit(2)), Some(&commit(11)));
-        assert_eq!(replayed.original(&commit(20)), None);
+        assert_eq!(
+            read_pairs(
+                &pairs(&[(1, 9), (2, 11)]),
+                &ids(&olds),
+                &olds,
+                &commit(9),
+                &written,
+            ),
+            None
+        );
     }
 
     #[test]

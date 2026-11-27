@@ -9562,6 +9562,91 @@ pub fn a_landing_whose_rebase_plan_was_edited_is_taken_as_finished() -> Scenario
     )
 }
 
+/// How a landing whose rebase plan gained a commit by hand ends: taken as
+/// finished, or aborted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GainedCommitEnds {
+    TakenAsFinished,
+    Aborted,
+}
+
+/// A landing stopped on a conflict in `app` whose rebase plan the operator
+/// extends by hand with a commit of their own: the continue finishes the
+/// replay with a commit it did not make, which no record accounts for, so
+/// it refuses; `--take-as-finished` lands the branch as it stands, or
+/// `rwv abort` puts everything back. Either way the commit the rebase left
+/// stays reachable.
+pub fn a_landing_whose_rebase_plan_gained_a_commit_refuses(ends: GainedCommitEnds) -> Scenario {
+    let mut steps = vec![
+        Step::rwv(&a(), &["branch", "set-history", "linear"]).expect(Exit::Succeeds),
+        create("w"),
+        Step::hand_edit(&ww("w"), Repo::App, "README", "app\n", "app in w\n"),
+        Step::git(&ww("w"), Repo::App, &["commit", "-qam", "readme-w"]),
+        Step::rwv(&ww("w"), &["lock", "--commit"]).expect(Exit::Succeeds),
+        Step::hand_edit(&a(), Repo::App, "README", "app\n", "app on main\n"),
+        Step::git(&a(), Repo::App, &["commit", "-qam", "readme-main"]),
+        Step::rwv(&a(), &["lock", "--commit"]).expect(Exit::Succeeds),
+        Step::rwv(&ww("w"), &["land"])
+            .expect(Exit::refuses_kind(RefusalKind::OpParked))
+            .may_rewrite(&[Repo::App])
+            .may_rewind(&[Repo::App]),
+        Step::git(&ww("w"), Repo::App, &["checkout", "--ours", "README"]),
+        Step::hand_edit(
+            &ww("w"),
+            Repo::App,
+            "README",
+            "app on main\n",
+            "resolved by hand\n",
+        ),
+        Step::git(&ww("w"), Repo::App, &["add", "README"]),
+        Step::tamper(
+            "add a commit of the operator's to app's rebase plan",
+            Tamper::AppendToRebasePlan(
+                ww("w"),
+                Repo::App,
+                "exec git commit -q --allow-empty -m by-hand",
+            ),
+        ),
+        Step::rwv(&ww("w"), &["land", "--continue"])
+            .expect(Exit::refuses_kind(RefusalKind::ReplayUnrecorded))
+            .may_rewrite(&[Repo::App])
+            .claim(Claim::OutputContains(
+                "rwv land --continue --take-as-finished",
+            )),
+    ];
+    match ends {
+        GainedCommitEnds::TakenAsFinished => steps.extend([
+            Step::rwv(&ww("w"), &["land", "--continue", "--take-as-finished"])
+                .expect(Exit::Succeeds)
+                .may_rewrite(&[Repo::App]),
+            Step::git(&a(), Repo::App, &["log", "--format=%s", "-1", "main"])
+                .expect(Exit::Succeeds)
+                .claim(Claim::OutputLine("by-hand")),
+        ]),
+        GainedCommitEnds::Aborted => steps.extend([
+            Step::rwv(&ww("w"), &["abort"])
+                .expect(Exit::Succeeds)
+                .may_rewind(&[Repo::App]),
+            Step::git(
+                &ww("w"),
+                Repo::App,
+                &["log", "--format=%s", "-1", "proj--w"],
+            )
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputLine("readme-w")),
+        ]),
+    }
+    scenario(
+        match ends {
+            GainedCommitEnds::TakenAsFinished => {
+                "a landing whose rebase plan gained a commit is taken as finished"
+            }
+            GainedCommitEnds::Aborted => "a landing whose rebase plan gained a commit is aborted",
+        },
+        steps,
+    )
+}
+
 /// How a landing composes the project repo in [`landing_writes_no_relock_of_its_own`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProjectLands {

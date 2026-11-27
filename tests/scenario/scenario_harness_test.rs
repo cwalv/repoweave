@@ -2106,6 +2106,10 @@ every_scenario!(
     a_landing_whose_replay_record_was_deleted_is_taken_as_finished,
     a_landing_killed_in_a_record_line_is_taken_as_finished,
     a_landing_whose_rebase_plan_was_edited_is_taken_as_finished,
+    a_landing_whose_rebase_plan_gained_a_commit_refuses(
+        scenarios::GainedCommitEnds::TakenAsFinished
+    ),
+    a_landing_whose_rebase_plan_gained_a_commit_refuses(scenarios::GainedCommitEnds::Aborted),
     landing_writes_no_relock_of_its_own(scenarios::ProjectLands::FastForward),
     landing_writes_no_relock_of_its_own(scenarios::ProjectLands::Rebase),
     landing_writes_no_relock_of_its_own(scenarios::ProjectLands::Merge),
@@ -6985,6 +6989,17 @@ fn a_landing_killed_in_a_record_line_is_taken_as_finished() {
 fn a_landing_whose_rebase_plan_was_edited_is_taken_as_finished() {
     runner::run(scenarios::a_landing_whose_rebase_plan_was_edited_is_taken_as_finished())
         .assert_fully_decided_green();
+}
+
+#[test]
+fn a_landing_whose_rebase_plan_gained_a_commit_refuses() {
+    for ends in [
+        scenarios::GainedCommitEnds::TakenAsFinished,
+        scenarios::GainedCommitEnds::Aborted,
+    ] {
+        runner::run(scenarios::a_landing_whose_rebase_plan_gained_a_commit_refuses(ends))
+            .assert_fully_decided_green();
+    }
 }
 
 #[test]

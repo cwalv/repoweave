@@ -291,6 +291,9 @@ pub enum Tamper {
     /// Drop every pick still to run from the plan of the rebase stopped in a
     /// repo of a checkout, as `git rebase --edit-todo` does.
     DropPicksFromRebasePlan(Place, Repo),
+    /// Append `line` to the plan of the rebase stopped in a repo of a
+    /// checkout, as `git rebase --edit-todo` does.
+    AppendToRebasePlan(Place, Repo, &'static str),
 }
 
 /// What a claim captured before its step ran.
@@ -2326,6 +2329,19 @@ impl Run<'_> {
                     return Err(format!("{}: no index", index.display()));
                 }
                 std::fs::write(&index, content).map_err(|e| io(&index, e))
+            }
+            Tamper::AppendToRebasePlan(at, repo, line) => {
+                let dir = sb.place_root(at).join(repo.rel_path());
+                let out = std::process::Command::new("git")
+                    .args(["rev-parse", "--git-path", "rebase-merge/git-rebase-todo"])
+                    .current_dir(&dir)
+                    .output()
+                    .map_err(|e| io(&dir, e))?;
+                let todo = dir.join(String::from_utf8_lossy(&out.stdout).trim());
+                let mut plan = std::fs::read_to_string(&todo).map_err(|e| io(&todo, e))?;
+                plan.push_str(line);
+                plan.push('\n');
+                std::fs::write(&todo, plan).map_err(|e| io(&todo, e))
             }
             Tamper::DropPicksFromRebasePlan(at, repo) => {
                 let dir = sb.place_root(at).join(repo.rel_path());

@@ -692,7 +692,9 @@ the editor again on a continue, and the copy from the start stands. A commit
 the todo schedules with no line in the list makes the record describe
 nothing, whatever left it out (a replay aborted and redone by hand, a todo
 edited without its exec lines, `git rebase --quit`), and so does a missing
-todo copy. What becomes of a commit left empty is held on the command line,
+todo copy. So does a commit the result holds that is no pick's image, such
+as one the operator added to the plan or committed during a stop: the
+replay holds a commit it did not make. What becomes of a commit left empty is held on the command line,
 `--empty=drop` (or `--empty=keep` where the derived-content policy keeps
 empty commits; git 2.26).
 
