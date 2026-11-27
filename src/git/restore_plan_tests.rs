@@ -83,8 +83,9 @@ fn planned_then_run(
     let plan = GitVcs
         .plan_checkout_restore(p, &key(), attribution)
         .unwrap();
+    let seen = super::handle::open(p).unwrap().view().unwrap();
     assert_eq!(named(&plan), expect, "the plan: {plan:?}");
-    let outcome = GitVcs.execute_checkout_restore(p, &key(), &plan).unwrap();
+    let outcome = super::restore::restore_one(p, &key(), &plan, &seen).unwrap();
     assert_eq!(shape(&outcome), expect, "the outcome: {outcome:?}");
     outcome
 }
@@ -318,11 +319,10 @@ fn a_plan_the_checkout_moved_under_writes_nothing_and_reports_what_it_holds() {
     let plan = GitVcs
         .plan_checkout_restore(p.path(), &key(), &Attribution::default())
         .unwrap();
+    let seen = super::handle::open(p.path()).unwrap().view().unwrap();
     let moved = commit(p.path(), "meanwhile");
 
-    let outcome = GitVcs
-        .execute_checkout_restore(p.path(), &key(), &plan)
-        .unwrap();
+    let outcome = super::restore::restore_one(p.path(), &key(), &plan, &seen).unwrap();
 
     let VerifiedRestoreOutcome::ForeignTip { observed_tip, .. } = outcome else {
         panic!("expected the moved checkout reported, got {outcome:?}");
@@ -488,7 +488,8 @@ fn a_switch_back_here_keeps_the_ignored_file_it_overwrites() {
     let plan = GitVcs
         .plan_checkout_restore(p, &key(), &attribution)
         .unwrap();
-    let outcome = GitVcs.execute_checkout_restore(p, &key(), &plan).unwrap();
+    let seen = super::handle::open(p).unwrap().view().unwrap();
+    let outcome = super::restore::restore_one(p, &key(), &plan, &seen).unwrap();
     assert_eq!(git(p, &["branch", "--show-current"]), "main", "{outcome:?}");
     assert!(
         !git(
@@ -533,11 +534,10 @@ fn a_leave_stopped_plan_whose_merge_was_given_up_leaves_nothing_to_report() {
     let plan = GitVcs
         .plan_checkout_restore(p.path(), &key(), &Attribution::default())
         .unwrap();
+    let seen = super::handle::open(p.path()).unwrap().view().unwrap();
     assert_eq!(named(&plan), "LeftStopped");
     git(p.path(), &["merge", "--abort"]);
-    let outcome = GitVcs
-        .execute_checkout_restore(p.path(), &key(), &plan)
-        .unwrap();
+    let outcome = super::restore::restore_one(p.path(), &key(), &plan, &seen).unwrap();
     assert_eq!(shape(&outcome), "NoSavepoint", "{outcome:?}");
     assert_eq!(GitVcs.mid_op(p.path()), None);
     assert_ne!(head(p.path()), side);
@@ -550,11 +550,10 @@ fn an_untouched_plan_the_checkout_moved_under_keeps_its_savepoint() {
     let plan = GitVcs
         .plan_checkout_restore(p.path(), &key(), &Attribution::default())
         .unwrap();
+    let seen = super::handle::open(p.path()).unwrap().view().unwrap();
     assert_eq!(named(&plan), "Untouched");
     let moved = commit(p.path(), "meanwhile");
-    let outcome = GitVcs
-        .execute_checkout_restore(p.path(), &key(), &plan)
-        .unwrap();
+    let outcome = super::restore::restore_one(p.path(), &key(), &plan, &seen).unwrap();
     assert_eq!(shape(&outcome), "ForeignTip", "{outcome:?}");
     assert_eq!(head(p.path()), moved);
     assert!(savepoint_survives(p.path()));
@@ -574,11 +573,10 @@ fn a_cancel_plan_whose_merge_was_given_up_cancels_nothing_and_keeps_its_savepoin
     let plan = GitVcs
         .plan_checkout_restore(p.path(), &key(), &attribution)
         .unwrap();
+    let seen = super::handle::open(p.path()).unwrap().view().unwrap();
     assert_eq!(named(&plan), "Canceled(Untouched)");
     git(p.path(), &["merge", "--abort"]);
-    let outcome = GitVcs
-        .execute_checkout_restore(p.path(), &key(), &plan)
-        .unwrap();
+    let outcome = super::restore::restore_one(p.path(), &key(), &plan, &seen).unwrap();
     assert_eq!(shape(&outcome), "ForeignTip", "{outcome:?}");
     assert!(savepoint_survives(p.path()));
 }
@@ -591,11 +589,10 @@ fn a_switch_back_plan_the_checkout_moved_under_switches_nothing() {
     let plan = GitVcs
         .plan_checkout_restore(p.path(), &key(), &Attribution::default())
         .unwrap();
+    let seen = super::handle::open(p.path()).unwrap().view().unwrap();
     assert_eq!(named(&plan), "SwitchedBack(Untouched)");
     git(p.path(), &["switch", "-q", "-c", "third"]);
-    let outcome = GitVcs
-        .execute_checkout_restore(p.path(), &key(), &plan)
-        .unwrap();
+    let outcome = super::restore::restore_one(p.path(), &key(), &plan, &seen).unwrap();
     assert_eq!(shape(&outcome), "ForeignTip", "{outcome:?}");
     assert_eq!(git(p.path(), &["branch", "--show-current"]), "third");
     assert!(savepoint_survives(p.path()));
@@ -770,9 +767,8 @@ fn edits_that_collide_with_the_switch_back_are_kept_and_it_runs() {
     let plan = GitVcs
         .plan_checkout_restore(p.path(), &key(), &Attribution::default())
         .unwrap();
-    let outcome = GitVcs
-        .execute_checkout_restore(p.path(), &key(), &plan)
-        .unwrap();
+    let seen = super::handle::open(p.path()).unwrap().view().unwrap();
+    let outcome = super::restore::restore_one(p.path(), &key(), &plan, &seen).unwrap();
     assert_eq!(git(p.path(), &["branch", "--show-current"]), "main");
     assert!(
         !git(
@@ -799,9 +795,8 @@ fn a_switch_back_from_a_detached_head_keeps_its_commits() {
     let plan = GitVcs
         .plan_checkout_restore(p.path(), &key(), &Attribution::default())
         .unwrap();
-    let outcome = GitVcs
-        .execute_checkout_restore(p.path(), &key(), &plan)
-        .unwrap();
+    let seen = super::handle::open(p.path()).unwrap().view().unwrap();
+    let outcome = super::restore::restore_one(p.path(), &key(), &plan, &seen).unwrap();
     assert_eq!(git(p.path(), &["branch", "--show-current"]), "main");
     let reached = git(
         p.path(),
@@ -848,14 +843,13 @@ fn an_untracked_file_in_a_cancels_way_is_kept_before_it_is_cleared() {
             },
         )
         .unwrap();
+    let seen = super::handle::open(p.path()).unwrap().view().unwrap();
     assert!(
         matches!(&plan, CheckoutRestorePlan::Cancel { clear_first: Some(paths), .. }
             if paths.iter().any(|path| path == "g")),
         "{plan:?}"
     );
-    let outcome = GitVcs
-        .execute_checkout_restore(p.path(), &key(), &plan)
-        .unwrap();
+    let outcome = super::restore::restore_one(p.path(), &key(), &plan, &seen).unwrap();
 
     assert_eq!(GitVcs.mid_op(p.path()), None, "{outcome:?}");
     let VerifiedRestoreOutcome::Kept { kept, .. } = &outcome else {

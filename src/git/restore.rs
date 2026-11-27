@@ -617,15 +617,138 @@ fn steps(
             crate::test_pause::point("restore-head");
             Ok(VerifiedRestoreOutcome::Untouched)
         }
-        CheckoutRestorePlan::SwitchBack { .. } => {
+        CheckoutRestorePlan::SwitchBack {
+            off,
+            from,
+            onto,
+            savepoint,
+            keep_detached,
+            then,
+        } => {
             crate::test_pause::point("restore-files");
-            let done = GitVcs.execute_checkout_restore(dir, key, plan)?;
+            if !GitVcs.holds(dir, from, Some(off))? {
+                return GitVcs.diverged(dir, key);
+            }
+            if *keep_detached {
+                kept.extend(GitVcs.keep_in_slot(
+                    dir,
+                    &BackupSource::DetachedHead,
+                    from,
+                    savepoint,
+                )?);
+            }
+            let lands_on = match onto {
+                Some(branch) => GitVcs.local_branch_tip(dir, branch)?,
+                None => Some(crate::vcs::ResolvedRevisionId::from(savepoint.clone())),
+            };
+            if let Some(ignored) = lands_on
+                .map(|to| GitVcs::hard_move_discards(dir, &to))
+                .transpose()?
+                .flatten()
+            {
+                GitVcs.keep_working_copy(dir, &ignored, kept)?;
+            }
+            let switch_back = || match onto {
+                Some(branch) => {
+                    GitVcs.attach_head_to(dir, &crate::git::LocalRefName::of_branch(branch))
+                }
+                None => GitVcs.set_detached_head(
+                    dir,
+                    &crate::vcs::ResolvedRevisionId::from(savepoint.clone()),
+                ),
+            };
+            if let Err(refused) = switch_back() {
+                if super::read_now(dir)?.edits.is_empty() {
+                    return Err(fail(bracket, format!("{refused:#}")));
+                }
+                GitVcs.discard_edits_kept(dir, kept)?;
+                if let Err(refused) = switch_back() {
+                    return Err(fail(bracket, format!("{refused:#}")));
+                }
+            }
             crate::test_pause::point("restore-head");
-            Ok(done)
+            let then = steps(dir, bracket, key, then, kept)?;
+            Ok(VerifiedRestoreOutcome::SwitchedBack {
+                off: off.clone(),
+                then: Box::new(then),
+            })
         }
+        CheckoutRestorePlan::NoSavepoint => Ok(VerifiedRestoreOutcome::NoSavepoint),
+        CheckoutRestorePlan::Blocked(outcome) => Ok(outcome.clone()),
+        CheckoutRestorePlan::LeaveStopped { stopped } => {
+            if GitVcs.mid_op(dir) != Some(*stopped) {
+                return GitVcs.diverged(dir, key);
+            }
+            Ok(VerifiedRestoreOutcome::LeftStopped { stopped: *stopped })
+        }
+    }
+}
+
+/// One checkout's restore by `plan`, as [`restore`] runs a line planned when
+/// the checkout read `seen`, whose tip the operation wrote: under its
+/// bracket, every step it takes, its savepoints dropped once it is done. A
+/// checkout that moved since reads as foreign, and nothing is written.
+#[cfg(test)]
+pub(super) fn restore_one(
+    dir: &Path,
+    key: &SavepointKey,
+    plan: &CheckoutRestorePlan,
+    seen: &crate::vcs::CheckoutView,
+) -> Result<VerifiedRestoreOutcome, VcsError> {
+    let mut kept = Vec::new();
+    let done = match plan {
         CheckoutRestorePlan::NoSavepoint
         | CheckoutRestorePlan::LeaveStopped { .. }
-        | CheckoutRestorePlan::Blocked(_) => GitVcs.execute_checkout_restore(dir, key, plan),
+        | CheckoutRestorePlan::Blocked(_) => {
+            let done = steps_unbracketed(dir, key, plan)?;
+            handle_restored(dir, key)?;
+            done
+        }
+        _ => {
+            let checkout = super::handle::open(dir)?;
+            let private_dir = checkout.private_dir()?;
+            let read = || checkout.view();
+            let opened = Bracket::open(dir, private_dir, seen, read, |seen, now| {
+                seen.on == now.on
+                    && seen.stopped.as_ref().map(|s| s.kind) == now.stopped.as_ref().map(|s| s.kind)
+            });
+            let (mut bracket, now) = match opened {
+                Err(VcsError::Refused { .. }) => return GitVcs.diverged(dir, key),
+                opened => opened?,
+            };
+            let wrote: Vec<CommitId> = seen.on.commit().cloned().into_iter().collect();
+            let done = run_line(dir, &mut bracket, &now, key, (plan, &wrote), &mut kept)?;
+            handle_restored(dir, key)?;
+            bracket.unmark()?;
+            done
+        }
+    };
+    Ok(match kept.is_empty() {
+        true => done,
+        false => VerifiedRestoreOutcome::Kept {
+            kept,
+            then: Box::new(done),
+        },
+    })
+}
+
+/// The lines that write nothing, as [`steps`] runs them.
+#[cfg(test)]
+fn steps_unbracketed(
+    dir: &Path,
+    key: &SavepointKey,
+    plan: &CheckoutRestorePlan,
+) -> Result<VerifiedRestoreOutcome, VcsError> {
+    match plan {
+        CheckoutRestorePlan::NoSavepoint => Ok(VerifiedRestoreOutcome::NoSavepoint),
+        CheckoutRestorePlan::Blocked(outcome) => Ok(outcome.clone()),
+        CheckoutRestorePlan::LeaveStopped { stopped } => {
+            if GitVcs.mid_op(dir) != Some(*stopped) {
+                return GitVcs.diverged(dir, key);
+            }
+            Ok(VerifiedRestoreOutcome::LeftStopped { stopped: *stopped })
+        }
+        _ => unreachable!("a line that writes nothing"),
     }
 }
 

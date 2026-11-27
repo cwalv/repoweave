@@ -720,9 +720,8 @@ mod tests {
         let plan = GitVcs
             .plan_checkout_restore(p.path(), &key, &Attribution::default())
             .unwrap();
-        let outcome = GitVcs
-            .execute_checkout_restore(p.path(), &key, &plan)
-            .unwrap();
+        let seen = crate::git::handle::open(p.path()).unwrap().view().unwrap();
+        let outcome = crate::git::restore::restore_one(p.path(), &key, &plan, &seen).unwrap();
 
         let VerifiedRestoreOutcome::Kept { kept, .. } = &outcome else {
             panic!("expected the tip to be kept, got {outcome:?}");

@@ -3262,24 +3262,6 @@ impl GitVcs {
         };
         self.plan_from(repo, &on, &savepoint, attribution, held)
     }
-
-    pub(crate) fn execute_checkout_restore(
-        &self,
-        repo: &Path,
-        key: &SavepointKey,
-        plan: &CheckoutRestorePlan,
-    ) -> Result<VerifiedRestoreOutcome, VcsError> {
-        let mut kept = Vec::new();
-        let outcome = self.execute_plan(repo, key, plan, &mut kept)?;
-        Ok(if kept.is_empty() {
-            outcome
-        } else {
-            VerifiedRestoreOutcome::Kept {
-                kept,
-                then: Box::new(outcome),
-            }
-        })
-    }
 }
 
 /// The ref directory every savepoint filed under `key` lives below: the
@@ -3338,28 +3320,6 @@ fn savepoint_ref(key: &SavepointKey) -> String {
 }
 
 impl GitVcs {
-    /// Reset `repo` from `from` to `savepoint`, keeping first what the reset
-    /// discards: the working copy where the move would discard any of it,
-    /// and `from` where it holds a commit nothing else reaches.
-    fn reset_to_savepoint(
-        &self,
-        repo: &Path,
-        key: &SavepointKey,
-        from: &CommitId,
-        savepoint: &CommitId,
-        kept: &mut Vec<BackupWitness>,
-    ) -> Result<VerifiedRestoreOutcome, VcsError> {
-        let to = ResolvedRevisionId::from(savepoint.clone());
-        if let Some(ignored) = Self::hard_move_discards(repo, &to)? {
-            self.keep_working_copy(repo, &ignored, kept)?;
-        }
-        let source = self.head_backup_source(repo)?;
-        kept.extend(self.keep_in_slot(repo, &source, from, savepoint)?);
-        Self::run(["reset", "--hard", savepoint.as_str()], repo)?;
-        GitVcs::drop_savepoints(repo, key, store_view::Dropped::Checkout)?;
-        Ok(VerifiedRestoreOutcome::Restored)
-    }
-
     /// Keep `repo`'s whole state, HEAD and the ignored paths `forced` names
     /// included, in the checkout's one backup slot, once per restore: named
     /// for the branch the checkout is on, or that the rebase stopped there
@@ -3390,71 +3350,6 @@ impl GitVcs {
         )?;
         let store = crate::vcs::StoreId::of(&bring::common_dir_of(repo)?)?;
         kept.push(BackupWitness::written(store, backup));
-        Ok(())
-    }
-
-    /// Before canceling a stopped operation: keep the checkout's working copy
-    /// as a backup, once per restore, the ignored paths the cancel's move
-    /// would discard included. What the operator changed since the stop
-    /// cannot be told from the operation's own conflict state, so the whole
-    /// of it is kept, in whichever workspace abort was typed. Only once it
-    /// is kept are the working copy's edits and the untracked paths `clear`
-    /// names, which would make the VCS refuse the cancel, removed.
-    fn keep_working_copy_before_cancel(
-        &self,
-        repo: &Path,
-        clear: Option<&[String]>,
-        kept: &mut Vec<BackupWitness>,
-    ) -> Result<(), VcsError> {
-        let lands_at = match self.cancel_returns_to(repo)? {
-            Some(to) => to,
-            None => self.head_revision(repo)?,
-        };
-        let discards = Self::hard_move_discards(repo, &lands_at)?;
-        let head = self.head_revision(repo)?;
-        if discards.is_some()
-            || Self::holds_unreached(
-                &Self::work_dir_for_store(repo),
-                head.id(),
-                None,
-                lands_at.id(),
-            )?
-        {
-            self.keep_working_copy(repo, &discards.unwrap_or_default(), kept)?;
-        }
-        if let Some(in_the_way) = clear {
-            Self::run(["reset", "--hard", "HEAD"], repo)?;
-            for path in in_the_way {
-                let path = repo.join(path);
-                let _ = std::fs::remove_dir_all(&path).or_else(|_| std::fs::remove_file(&path));
-            }
-        }
-        Ok(())
-    }
-
-    /// Keep the tip of the branch a rebase stopped in `repo` will move, where
-    /// something other than the rebase moved it since the rebase began: the
-    /// VCS's cancel writes that branch back to where the rebase began.
-    fn keep_branch_moved_under_rebase(
-        &self,
-        repo: &Path,
-        kept: &mut Vec<BackupWitness>,
-    ) -> Result<(), VcsError> {
-        let (Some(branch), Some(began)) = (Self::rebasing(repo)?, self.cancel_returns_to(repo)?)
-        else {
-            return Ok(());
-        };
-        let Some(tip) = self.local_branch_tip(repo, &branch)? else {
-            return Ok(());
-        };
-        if tip.id() != began.id() {
-            kept.extend(self.keep_in_slot(
-                repo,
-                &BackupSource::Branch(branch),
-                tip.id(),
-                began.id(),
-            )?);
-        }
         Ok(())
     }
 
@@ -3974,124 +3869,6 @@ impl GitVcs {
             On::Branch { name, tip: Some(_) } => on.as_ref() == Some(&name),
             On::Detached { .. } | On::Branch { tip: None, .. } => on.is_none(),
         })
-    }
-
-    fn execute_plan(
-        &self,
-        repo: &Path,
-        key: &SavepointKey,
-        plan: &CheckoutRestorePlan,
-        kept: &mut Vec<BackupWitness>,
-    ) -> Result<VerifiedRestoreOutcome, VcsError> {
-        match plan {
-            CheckoutRestorePlan::NoSavepoint => Ok(VerifiedRestoreOutcome::NoSavepoint),
-            CheckoutRestorePlan::Blocked(outcome) => Ok(outcome.clone()),
-            CheckoutRestorePlan::LeaveStopped { stopped } => {
-                if self.mid_op(repo) != Some(*stopped) {
-                    return self.diverged(repo, key);
-                }
-                GitVcs::drop_savepoints(repo, key, store_view::Dropped::Checkout)?;
-                Ok(VerifiedRestoreOutcome::LeftStopped { stopped: *stopped })
-            }
-            CheckoutRestorePlan::Untouched { at } => {
-                if !self.holds(repo, at, None)? {
-                    return self.diverged(repo, key);
-                }
-                GitVcs::drop_savepoints(repo, key, store_view::Dropped::Checkout)?;
-                Ok(VerifiedRestoreOutcome::Untouched)
-            }
-            CheckoutRestorePlan::Reset { from, savepoint } => {
-                if !self.holds(repo, from, None)? {
-                    return self.diverged(repo, key);
-                }
-                self.reset_to_savepoint(repo, key, from, savepoint, kept)
-            }
-            CheckoutRestorePlan::Cancel {
-                stopped,
-                clear_first,
-                then,
-            } => {
-                if self.mid_op(repo) != Some(*stopped) {
-                    return self.diverged(repo, key);
-                }
-                self.keep_working_copy_before_cancel(repo, clear_first.as_deref(), kept)?;
-                if *stopped == ConflictOp::Rebase {
-                    self.keep_branch_moved_under_rebase(repo, kept)?;
-                }
-                if self.mid_op(repo).is_some() {
-                    if let Err(refused) = self.cancel_stopped(repo, *stopped) {
-                        let why = match refused {
-                            VcsError::Failed {
-                                detail: stderr,
-                                ran: true,
-                                ..
-                            } => stderr.trim().to_owned(),
-                            other => other.to_string(),
-                        };
-                        return Ok(VerifiedRestoreOutcome::CancelRefused {
-                            stopped: *stopped,
-                            why,
-                        });
-                    }
-                }
-                let then = self.execute_plan(repo, key, then, kept)?;
-                Ok(VerifiedRestoreOutcome::Canceled {
-                    stopped: *stopped,
-                    then: Box::new(then),
-                })
-            }
-            CheckoutRestorePlan::SwitchBack {
-                off,
-                from,
-                onto,
-                savepoint,
-                keep_detached,
-                then,
-            } => {
-                if !self.holds(repo, from, Some(off))? {
-                    return self.diverged(repo, key);
-                }
-                if *keep_detached {
-                    kept.extend(self.keep_in_slot(
-                        repo,
-                        &BackupSource::DetachedHead,
-                        from,
-                        savepoint,
-                    )?);
-                }
-                let switch_back = |vcs: &Self| match onto {
-                    Some(branch) => vcs.attach_head_to(repo, &LocalRefName::of_branch(branch)),
-                    None => {
-                        vcs.set_detached_head(repo, &ResolvedRevisionId::from(savepoint.clone()))
-                    }
-                };
-                {
-                    let lands_on = match onto {
-                        Some(branch) => self.local_branch_tip(repo, branch)?,
-                        None => Some(ResolvedRevisionId::from(savepoint.clone())),
-                    };
-                    if let Some(ignored) = lands_on
-                        .map(|to| Self::hard_move_discards(repo, &to))
-                        .transpose()?
-                        .flatten()
-                    {
-                        self.keep_working_copy(repo, &ignored, kept)?;
-                    }
-                }
-                if let Err(refused) = switch_back(self) {
-                    if read_now(repo)?.edits.is_empty() {
-                        return Err(refused);
-                    }
-                    self.discard_edits_kept(repo, kept)?;
-                    switch_back(self)?;
-                }
-                let then = self.execute_plan(repo, key, then, kept)?;
-                Ok(VerifiedRestoreOutcome::SwitchedBack {
-                    off: off.clone(),
-                    then: Box::new(then),
-                })
-            }
-        }
     }
 
     /// Every savepoint filed under `key` in `repo`'s store.
