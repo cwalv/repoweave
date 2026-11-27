@@ -1463,28 +1463,20 @@ mod tests {
         assert_checked_out(&dest);
     }
 
-    /// Whether the filesystem under `dir` is declared able to clone; `None`
-    /// where nothing is declared, and the counts are only checked to add up.
-    fn declared_to_clone(dir: &Path) -> Option<bool> {
-        if cfg!(target_os = "macos") {
-            return Some(true);
+    /// Whether the filesystem under `dir` clones a file, read from what it
+    /// accepts, so no filesystem falls outside a name list.
+    fn able_to_clone(dir: &Path) -> bool {
+        let from = dir.join(".clone-probe-from");
+        let to = dir.join(".clone-probe-to");
+        std::fs::write(&from, "x").unwrap();
+        let clones = reflink_copy::reflink(&from, &to).is_ok();
+        for leftover in [&from, &to] {
+            let _ = std::fs::remove_file(leftover);
         }
-        if !cfg!(target_os = "linux") {
-            return None;
-        }
-        let out = std::process::Command::new("stat")
-            .args(["-f", "-c", "%T"])
-            .arg(dir)
-            .output()
-            .ok()?;
-        match String::from_utf8_lossy(&out.stdout).trim() {
-            "ext2/ext3" | "tmpfs" => Some(false),
-            "btrfs" => Some(true),
-            _ => None,
-        }
+        clones
     }
 
-    fn this_filesystem_clones_exactly_where_it_is_declared_to(endings: LineEndings) {
+    fn this_filesystem_clones_exactly_where_it_can(endings: LineEndings) {
         let w = Weave::with(endings, &[("a.txt", "a\n"), ("dir/b.bin", "b\n")]);
         let at = w.head();
 
@@ -1492,18 +1484,18 @@ mod tests {
 
         let tracked = files_in(&dest).len();
         let cloneable = unconverted(endings, &["a.txt", "dir/b.bin"]).len();
-        match declared_to_clone(w.tmp.path()) {
-            Some(true) => assert_eq!(
+        match able_to_clone(w.tmp.path()) {
+            true => assert_eq!(
                 placement,
                 FilePlacement {
                     reflinked: cloneable,
                     hardlinked: 0,
                     written: tracked - cloneable
                 },
-                "declared able to clone, on {}",
+                "the filesystem clones, on {}",
                 std::env::consts::OS
             ),
-            Some(false) => assert_eq!(
+            false => assert_eq!(
                 placement,
                 FilePlacement {
                     reflinked: 0,
@@ -1511,7 +1503,6 @@ mod tests {
                     written: tracked
                 }
             ),
-            None => assert_eq!(placement.reflinked + placement.written, tracked),
         }
         assert_checked_out(&dest);
     }
@@ -1962,7 +1953,7 @@ mod tests {
         #[cfg(unix)]
         an_executable_is_cloned_only_from_a_copy_with_its_executable_bit,
         a_source_recording_another_mode_for_the_same_content_is_not_cloned_from,
-        this_filesystem_clones_exactly_where_it_is_declared_to,
+        this_filesystem_clones_exactly_where_it_can,
         rewritten_files_are_shared_again_and_a_local_change_is_kept,
         nothing_is_replaced_where_nothing_can_be_cloned,
         a_file_whose_clone_fails_is_left_exactly_as_it_was,

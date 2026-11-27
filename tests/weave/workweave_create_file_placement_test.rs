@@ -52,25 +52,10 @@ fn weave(tmp: &Path, endings: LineEndings) -> PathBuf {
     ws
 }
 
-/// Whether the filesystem under `dir` is declared able to clone; `None`
-/// where nothing is declared, and the counts are only checked to add up.
-fn declared_to_clone(dir: &Path) -> Option<bool> {
-    if cfg!(target_os = "macos") {
-        return Some(true);
-    }
-    if !cfg!(target_os = "linux") {
-        return None;
-    }
-    let out = std::process::Command::new("stat")
-        .args(["-f", "-c", "%T"])
-        .arg(dir)
-        .output()
-        .ok()?;
-    match String::from_utf8_lossy(&out.stdout).trim() {
-        "ext2/ext3" | "tmpfs" => Some(false),
-        "btrfs" => Some(true),
-        _ => None,
-    }
+/// Whether the filesystem under `dir` clones a file, read from what it
+/// accepts, so no filesystem falls outside a name list.
+fn able_to_clone(dir: &Path) -> bool {
+    common::verbatim_placement(dir) == "reflinked"
 }
 
 fn create_reports_how_each_members_files_were_placed(endings: LineEndings) {
@@ -108,17 +93,16 @@ fn create_reports_how_each_members_files_were_placed(endings: LineEndings) {
         let (reflinked, hardlinked, written) = common::placement_counts(&stdout, repo);
         total = (total.0 + reflinked, total.1 + hardlinked, total.2 + written);
         assert_eq!(hardlinked, 0);
-        match (endings, declared_to_clone(tmp.path())) {
-            (LineEndings::Converted, _) | (_, Some(false)) => {
+        match (endings, able_to_clone(tmp.path())) {
+            (LineEndings::Converted, _) | (_, false) => {
                 assert_eq!((reflinked, written), (0, tracked), "{repo}, {endings:?}")
             }
-            (LineEndings::Verbatim, Some(true)) => assert_eq!(
+            (LineEndings::Verbatim, true) => assert_eq!(
                 (reflinked, written),
                 (tracked, 0),
-                "{repo}: declared able to clone, on {}",
+                "{repo}: the filesystem clones, on {}",
                 std::env::consts::OS
             ),
-            (LineEndings::Verbatim, None) => assert_eq!(reflinked + written, tracked, "{repo}"),
         }
     }
     let placed: Vec<&str> = stderr

@@ -1271,11 +1271,13 @@ fn land_in_marker_workweave_uses_workweave_own_lock_for_cwd_freshness() {
 /// member to the workweave's tip, which its own committed lock names.
 ///
 /// What this does not pin: whose lock the landing judged the source's
-/// freshness against. Loading the primary's project in place of the
-/// workweave's at `run_preconditions_after_acquire` leaves it green, because
-/// a lock behind the tip is benign here, and `judge_landing_source` is reached
-/// only by a landing with nothing to land into. That read is pinned by the two
-/// tests above and below, which a lock ahead of the tip reddens.
+/// freshness against. A landing reads the source workspace's own lock in
+/// `run_preconditions_after_acquire` (it loads the cwd project there), and a
+/// lock behind the tip is benign for it, since the landing relocks from the
+/// checkouts. Loading the primary's project in that place leaves this test
+/// green and reddens `land_in_marker_workweave_refuses_when_workweave_own_lock_is_stale`
+/// and `land_in_marker_workweave_uses_workweave_own_lock_for_cwd_freshness`,
+/// which are where a lock ahead of the tip is made to refuse.
 #[test]
 fn land_from_a_marker_workweave_advances_primary_to_the_workweaves_lock() {
     let tmp = common::tempdir().unwrap();
