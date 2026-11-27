@@ -1471,6 +1471,10 @@ fn repair_bindings() -> Vec<(&'static str, Binding)> {
             Findings(&["workweave-tree-integrity/dangling-parent"]),
         ),
         (
+            "the weave root moved: re-pointed",
+            Findings(&["workweave-tree-integrity/stale-registry-entry"]),
+        ),
+        (
             "the weave root moved from",
             Findings(&["workweave-tree-integrity/stale-registry-entry"]),
         ),

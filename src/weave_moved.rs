@@ -366,10 +366,7 @@ fn carry_urls(
         let Ok(manifest) = Manifest::from_path(&project_checkout.join(Manifest::FILE_NAME)) else {
             continue;
         };
-        let ctx = crate::workspace::WorkspaceContext::resolve_invocation(
-            primary_root,
-            Some(project.clone()),
-        )?;
+        let ctx = crate::workspace::WorkspaceContext::resolve_for_project(primary_root, &project)?;
         let options = crate::activate::ActivateOptions {
             no_materialize: true,
             ..Default::default()
