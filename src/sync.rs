@@ -9444,35 +9444,41 @@ fn release_records(views: &crate::views::Views, ctx: &OpContext<'_>) {
     }
 }
 
-/// Release the record each step of `record` left in the stores of
-/// `workspace`'s checkouts, once the op that reads them ended. A checkout
-/// gone, as a retired workweave's are, is skipped: its store is reached
-/// through the primary's.
+/// Release every record the op of `record` left in the stores of
+/// `workspace`'s checkouts, once the op that reads them ended: its steps'
+/// records and each checkout's own, whatever wrote them. A checkout gone, as
+/// a retired workweave's are, is skipped: its store is reached through the
+/// primary's.
 pub(crate) fn release_records_in(
     views: &crate::views::Views,
     workspace: &Path,
     record: &op_state::OwnerRecord,
 ) {
-    let Some(take_in) = &record.take_in else {
-        return;
-    };
-    for step in take_in.steps() {
-        let repo = match &step.intent {
-            op_state::Intent::Replay(r) => &r.repo,
-            op_state::Intent::Merge(m) => &m.repo,
-            op_state::Intent::Copy(c) => &c.repo,
-            op_state::Intent::Carry(c) => &c.repo,
-            op_state::Intent::Relock(_) => &RepoKey::Project,
-            _ => continue,
-        };
+    for (repo, vcs_type) in &record.backends {
         let dir = match repo {
             RepoKey::Project => project_dir(workspace, &record.project),
             RepoKey::Member(path) => workspace.join(path.as_path()),
         };
-        let Ok(vcs) = record.backend(repo) else {
+        if !dir.exists() {
+            continue;
+        }
+        let vcs = crate::vcs::vcs_for(*vcs_type);
+        let Ok(store) = views
+            .store_handle(&*vcs, &dir)
+            .and_then(|store| store.view())
+        else {
             continue;
         };
-        let _ = views.release(&*vcs, &dir, &step.key(&record.id));
+        let ours: Vec<crate::vcs::RecordKey> = store
+            .kept
+            .records
+            .iter()
+            .filter(|key| matches!(key, crate::vcs::RecordKey::Op { op, .. } if *op == record.id))
+            .cloned()
+            .collect();
+        for key in ours {
+            let _ = views.release(&*vcs, &dir, &key, crate::vcs::RecordRelease::All);
+        }
     }
 }
 

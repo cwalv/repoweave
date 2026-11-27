@@ -181,7 +181,7 @@ pub trait StoreOps: Send + Sync + std::fmt::Debug {
     fn record(&self, key: &RecordKey) -> Result<Option<OpRecord>, VcsError>;
 
     /// Remove what stands under `key`.
-    fn release(&self, key: &RecordKey) -> Result<Effect, VcsError>;
+    fn release(&self, key: &RecordKey, which: super::RecordRelease) -> Result<Effect, VcsError>;
 
     /// What restoring each target to its savepoint under its key would do,
     /// read without writing: every checkout planned before any branch, so a

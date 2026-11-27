@@ -950,7 +950,12 @@ impl Carrier<'_> {
         }
         for (repo, key) in releasing {
             let dir = self.repos.dir(&repo);
-            views.release(self.repos.vcs(&repo)?.as_ref(), &dir, &key)?;
+            views.release(
+                self.repos.vcs(&repo)?.as_ref(),
+                &dir,
+                &key,
+                crate::vcs::RecordRelease::All,
+            )?;
         }
         crate::op_state::journal_carrying(self.workspace, carrying)
     }
@@ -1175,6 +1180,7 @@ impl Carrier<'_> {
                 self.repos.vcs(&held.carrying.repo)?.as_ref(),
                 &dir,
                 &held.step,
+                crate::vcs::RecordRelease::All,
             )?;
         }
         let dependent = carry.dependent.as_str();

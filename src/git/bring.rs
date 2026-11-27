@@ -2386,18 +2386,73 @@ pub(super) fn record(store: &Path, key: &RecordKey) -> Result<Option<OpRecord>, 
     }))
 }
 
-pub(super) fn release(store: &Path, key: &RecordKey) -> Result<Effect, VcsError> {
+pub(super) fn release(
+    store: &Path,
+    key: &RecordKey,
+    which: crate::vcs::RecordRelease,
+) -> Result<Effect, VcsError> {
     if let RecordKey::Checkout { dir, id } = key {
         super::checkout_record::release(&private_dir_of(dir)?, *id)?;
     }
+    let mut effects = Vec::new();
     if let Some(name) = record_ref(key) {
+        if which == crate::vcs::RecordRelease::KeepUnreached {
+            for held in commits_a_record_holds(store, &name)? {
+                if GitVcs::commits_reached_by_no_branch(
+                    &GitVcs::work_dir_for_store(store),
+                    &held.clone().into(),
+                    crate::vcs::RemoteTracking::Counted,
+                )?
+                .is_empty()
+                {
+                    continue;
+                }
+                let entry = GitVcs::write_backup_ref(
+                    store,
+                    &BackupSource::DetachedHead,
+                    &held.into(),
+                    None,
+                )?;
+                effects.push(Effect::Backup { entry, kept: true });
+            }
+        }
         let _ = GitVcs::run(["update-ref", "-d", &name], store);
         super::integrate::forget_released(store, key)?;
     }
-    Ok(Effect::Record {
+    effects.push(Effect::Record {
         key: key.clone(),
         kept: false,
+    });
+    Ok(match effects.len() {
+        1 => effects.remove(0),
+        _ => Effect::Many(effects),
     })
+}
+
+/// The commits the record at `name` keeps reachable: the first parent of
+/// each version of it, the later versions reaching the earlier as their
+/// second parent.
+fn commits_a_record_holds(store: &Path, name: &str) -> Result<Vec<CommitId>, VcsError> {
+    let mut held = Vec::new();
+    let mut at = GitVcs::run_trimmed(["rev-parse", "--verify", "-q", name], store).ok();
+    while let Some(version) = at {
+        if let Some(first) = GitVcs::run_trimmed(
+            ["rev-parse", "--verify", "-q", &format!("{version}^1")],
+            store,
+        )
+        .ok()
+        .and_then(|id| CommitId::parse(&id).ok())
+        {
+            held.push(first);
+        }
+        at = GitVcs::run_trimmed(
+            ["rev-parse", "--verify", "-q", &format!("{version}^2")],
+            store,
+        )
+        .ok();
+    }
+    held.dedup();
+    Ok(held)
 }
 
 /// The carry's plan: every path it would write, and what it would not write

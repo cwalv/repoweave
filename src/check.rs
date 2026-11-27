@@ -644,6 +644,21 @@ pub enum CheckViolation {
         sub_kind: OrphanedSavepointKind,
     },
 
+    /// The step records an operation filed in a store, where no operation
+    /// record in this workspace tree names the operation: it was killed and
+    /// its record discarded, so nothing will release them. `--fix` keeps each
+    /// commit they hold that no branch reaches as a backup, then releases
+    /// them.
+    OrphanedRecord {
+        /// The workweave the holding repo lives in; `None` for the primary.
+        workweave: Option<WorkweaveId>,
+        /// The holding repo's manifest-relative path.
+        repo: RepoPath,
+        op: crate::op_state::OpId,
+        /// The steps whose records stand, in order.
+        steps: Vec<u32>,
+    },
+
     /// A ref under the savepoint namespace that no op id names. rwv filed
     /// none of it: a hand-made ref, a damaged name, or one written by a
     /// different rwv. `--fix` keeps what it points at as a backup where no
@@ -886,6 +901,7 @@ impl CheckViolation {
             CheckViolation::OrphanedSavepoint { sub_kind, .. } => match sub_kind {
                 OrphanedSavepointKind::Redundant | OrphanedSavepointKind::Live => Auto,
             },
+            CheckViolation::OrphanedRecord { .. } => Auto,
             CheckViolation::UnrecognizedSavepointRef { .. } => Auto,
             CheckViolation::ConfusableSiblings { .. } => ReportOnly,
         }
@@ -940,6 +956,7 @@ impl CheckViolation {
             | CheckViolation::ClaimUnopenable { .. }
             | CheckViolation::CheckoutBusy { .. }
             | CheckViolation::OrphanedSavepoint { .. }
+            | CheckViolation::OrphanedRecord { .. }
             | CheckViolation::UnrecognizedSavepointRef { .. }
             | CheckViolation::ConfusableSiblings { .. }
             | CheckViolation::CargoVersionSkew { .. }
@@ -1033,6 +1050,7 @@ impl CheckViolation {
             CheckViolation::CheckoutBusy { .. } => ViolationKind::CheckoutBusy,
             CheckViolation::CheckoutInterrupted { .. } => ViolationKind::CheckoutInterrupted,
             CheckViolation::OrphanedSavepoint { .. } => ViolationKind::OrphanedSavepoint,
+            CheckViolation::OrphanedRecord { .. } => ViolationKind::OrphanedRecord,
             CheckViolation::UnrecognizedSavepointRef { .. } => {
                 ViolationKind::UnrecognizedSavepointRef
             }
@@ -1094,6 +1112,7 @@ pub enum ViolationKind {
     CheckoutBusy,
     CheckoutInterrupted,
     OrphanedSavepoint,
+    OrphanedRecord,
     UnrecognizedSavepointRef,
     ConfusableSiblings,
     CargoVersionSkew,
@@ -1104,7 +1123,7 @@ pub enum ViolationKind {
 }
 
 impl ViolationKind {
-    pub const ALL: [Self; 50] = [
+    pub const ALL: [Self; 51] = [
         Self::OrphanedClone,
         Self::UnknownSegmentClone,
         Self::DanglingReference,
@@ -1148,6 +1167,7 @@ impl ViolationKind {
         Self::CheckoutBusy,
         Self::CheckoutInterrupted,
         Self::OrphanedSavepoint,
+        Self::OrphanedRecord,
         Self::UnrecognizedSavepointRef,
         Self::ConfusableSiblings,
         Self::CargoVersionSkew,
@@ -2950,6 +2970,15 @@ pub enum ViolationOutput {
         #[serde(rename = "sub_kind")]
         sub_kind: OrphanedSavepointKind,
     },
+    /// See [`CheckViolation::OrphanedRecord`].
+    OrphanedRecord {
+        path: String,
+        absolute_path: WirePath,
+        /// The workweave's identity, `<project>--<name>`; `None` for the primary weave.
+        workweave: Option<WorkweaveId>,
+        op_id: String,
+        steps: Vec<u32>,
+    },
     /// A ref under the savepoint namespace that no op id names. `--fix`
     /// keeps what it points at as a backup and removes the ref.
     UnrecognizedSavepointRef {
@@ -3510,6 +3539,18 @@ impl ViolationOutput {
                 workweave: workweave.clone(),
                 op_id: key.to_string(),
                 sub_kind,
+            },
+            CheckViolation::OrphanedRecord {
+                workweave,
+                repo,
+                op,
+                steps,
+            } => Self::OrphanedRecord {
+                absolute_path: abs_in(&workweave, workspace_dir, workweave_dirs, &repo),
+                path: repo.to_string(),
+                workweave: workweave.clone(),
+                op_id: op.to_string(),
+                steps,
             },
             CheckViolation::UnrecognizedSavepointRef {
                 workweave,
@@ -7141,6 +7182,7 @@ fn scan_state_hygiene(
         std::collections::HashSet::new();
     let mut gone_registrations: Vec<CheckViolation> = Vec::new();
     let mut listed: Vec<(&StateHygieneScanTarget, SavepointKey)> = Vec::new();
+    let mut recorded: Vec<(&StateHygieneScanTarget, crate::op_state::OpId, Vec<u32>)> = Vec::new();
     let mut unrecognized: Vec<(&StateHygieneScanTarget, String)> = Vec::new();
     for repo in repos {
         let vcs = &*backends.at(&repo.abs);
@@ -7252,6 +7294,25 @@ fn scan_state_hygiene(
                 listed.push((repo, key));
             }
         }
+        if let Ok(view) = views.store(vcs, &repo.abs) {
+            let mut steps: std::collections::BTreeMap<String, (crate::op_state::OpId, Vec<u32>)> =
+                std::collections::BTreeMap::new();
+            for key in &view.kept.records {
+                if let crate::vcs::RecordKey::Op { op, n } = key {
+                    steps
+                        .entry(op.to_string())
+                        .or_insert_with(|| (op.clone(), Vec::new()))
+                        .1
+                        .push(*n);
+                }
+            }
+            for (op, mut steps) in steps.into_values() {
+                steps.sort_unstable();
+                if reported_refs.insert((store.clone(), format!("record {op}"))) {
+                    recorded.push((repo, op, steps));
+                }
+            }
+        }
     }
 
     // Phase 3: which operations stand, read after every savepoint was
@@ -7321,6 +7382,23 @@ fn scan_state_hygiene(
             repo: repo.repo.clone(),
             key,
             sub_kind,
+        });
+    }
+    let live_ops: std::collections::HashSet<&crate::op_state::OpId> =
+        live.iter().map(SavepointKey::op).collect();
+    for (repo, op, steps) in recorded {
+        if live_ops.contains(&op) {
+            continue;
+        }
+        if !holders.unknown.is_empty() {
+            withheld = true;
+            continue;
+        }
+        violations.push(CheckViolation::OrphanedRecord {
+            workweave: repo.workweave.clone(),
+            repo: repo.repo.clone(),
+            op,
+            steps,
         });
     }
     for (repo, ref_name) in unrecognized {
@@ -7958,6 +8036,28 @@ pub fn fix_state_hygiene(
                     )
                 })?;
             Ok(outcome == crate::vcs::Repaired::Done)
+        }
+        CheckViolation::OrphanedRecord { op, steps, .. } => {
+            for n in steps {
+                let key = crate::vcs::RecordKey::Op {
+                    op: op.clone(),
+                    n: *n,
+                };
+                views
+                    .release(
+                        vcs,
+                        repo_abs,
+                        &key,
+                        crate::vcs::RecordRelease::KeepUnreached,
+                    )
+                    .with_context(|| {
+                        format!(
+                            "could not keep what the record {op}/{n} holds and release it in {}",
+                            repo_abs.display()
+                        )
+                    })?;
+            }
+            Ok(true)
         }
         CheckViolation::OrphanedSavepoint { key, .. } => {
             views
@@ -9429,6 +9529,23 @@ impl CheckViolation {
                     }
                 };
                 format!("{location}: {detail} op_id={key}")
+            }
+            CheckViolation::OrphanedRecord {
+                workweave,
+                repo,
+                op,
+                steps,
+            } => {
+                let location = match workweave {
+                    Some(ww) => format!("{ww}/{repo}"),
+                    None => format!("{repo}"),
+                };
+                format!(
+                    "{location}: orphaned-record — {} step record(s) of operation {op}, which no \
+                         operation record names; `rwv doctor --fix` keeps what they hold that no \
+                         branch reaches as a backup (`rwv backup list`) and releases them",
+                    steps.len()
+                )
             }
             CheckViolation::UnrecognizedSavepointRef {
                 workweave,
@@ -11271,7 +11388,9 @@ fn settle_held_drift(
                     outln!("[fixed] core: drift in {location}: {said}");
                 }
                 if let Some(key) = record {
-                    if let Err(e) = views.release(vcs, repo_abs, &key) {
+                    if let Err(e) =
+                        views.release(vcs, repo_abs, &key, crate::vcs::RecordRelease::All)
+                    {
                         fix_errors.push(format!("{location}: the carry's report was printed and its record stays: {e:#}"));
                     }
                 }
@@ -11309,7 +11428,7 @@ fn settle_held_drift(
             if let Some(said) = outcome.describe_carry(&repo_name) {
                 outln!("[fixed] core: drift in {location}: {said}");
             }
-            if let Err(e) = views.release(vcs, repo_abs, &key) {
+            if let Err(e) = views.release(vcs, repo_abs, &key, crate::vcs::RecordRelease::All) {
                 fix_errors.push(format!(
                     "{location}: the carry's report was printed and its record stays: {e:#}"
                 ));
@@ -12255,6 +12374,36 @@ fn apply_finding_repairs(
                             };
                             outln!(
                                 "[fixed] core: orphaned-savepoint for {}: {done} op_id={key}",
+                                location_of(workweave, repo)
+                            );
+                            true
+                        }
+                        Ok(false) => false,
+                        Err(e) => {
+                            fix_errors.push(crate::integration::IssueMessage::failed(
+                                "state-hygiene --fix failed",
+                                &e,
+                            ));
+                            true
+                        }
+                    }
+                }
+                None => false,
+            },
+
+            CheckViolation::OrphanedRecord {
+                workweave,
+                repo,
+                op,
+                ..
+            } => match repo_locations.get(&(workweave.clone(), repo.clone())) {
+                Some(repo_abs) => {
+                    match fix_state_hygiene(&*backends.at(repo_abs), views, &v, repo_abs) {
+                        Ok(true) => {
+                            outln!(
+                                "[fixed] core: orphaned-record for {}: what its records held \
+                                 that no branch reaches kept as a backup (`rwv backup list`), \
+                                 and the records released op_id={op}",
                                 location_of(workweave, repo)
                             );
                             true

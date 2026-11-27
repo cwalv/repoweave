@@ -300,6 +300,7 @@ pub fn case_token(v: &CheckViolation) -> String {
             OrphanedSavepointKind::Redundant => "orphaned-savepoint/redundant".into(),
             OrphanedSavepointKind::Live => "orphaned-savepoint/live".into(),
         },
+        CheckViolation::OrphanedRecord { .. } => "orphaned-record".into(),
         CheckViolation::UnrecognizedSavepointRef { .. } => "unrecognized-savepoint-ref".into(),
         CheckViolation::CargoVersionSkew { .. } => "cargo-version-skew".into(),
         CheckViolation::CargoPatchShadowing { .. } => "cargo-patch-shadowing".into(),
@@ -962,6 +963,12 @@ pub fn corpus() -> Vec<CheckViolation> {
             repo: repo(),
             key: SavepointKey::Op("op-1".parse().unwrap()),
             sub_kind: OrphanedSavepointKind::Live,
+        },
+        CheckViolation::OrphanedRecord {
+            workweave: Some(workweave()),
+            repo: repo(),
+            op: "op-1".parse().unwrap(),
+            steps: vec![1, 2],
         },
         CheckViolation::UnrecognizedSavepointRef {
             workweave: Some(workweave()),

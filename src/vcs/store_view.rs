@@ -123,8 +123,9 @@ pub struct Kept {
     /// Refs in rwv's namespace that no key or backup names, spelled as the
     /// backend spells a reference. rwv filed none of them.
     pub unclaimed: Vec<Unclaimed>,
-    /// What each checkout's own record holds under its key: a stop that
-    /// waits, or an outcome no verb has printed yet.
+    /// What each checkout's own record holds under its key, a stop that
+    /// waits or an outcome no verb has printed yet, and each operation step's
+    /// record standing in the store.
     pub records: Vec<super::RecordKey>,
 }
 
@@ -170,6 +171,15 @@ pub enum SavepointDrop {
     All,
     /// All, keeping first as a backup each tip one holds that no branch or
     /// remote-tracking branch reaches.
+    KeepUnreached,
+}
+
+/// What a release of a record takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordRelease {
+    All,
+    /// All, keeping first as a backup each commit the record holds that no
+    /// branch or remote-tracking branch reaches.
     KeepUnreached,
 }
 

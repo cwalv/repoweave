@@ -396,7 +396,11 @@ impl crate::vcs::StoreOps for FakeStore {
         unsupported("record")
     }
 
-    fn release(&self, _key: &crate::vcs::RecordKey) -> Result<crate::vcs::Effect, VcsError> {
+    fn release(
+        &self,
+        _key: &crate::vcs::RecordKey,
+        _which: crate::vcs::RecordRelease,
+    ) -> Result<crate::vcs::Effect, VcsError> {
         unsupported("release")
     }
 

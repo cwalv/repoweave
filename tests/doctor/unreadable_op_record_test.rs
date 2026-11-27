@@ -518,3 +518,76 @@ fn ended_by_the_lines_its_refusal_prints_in_order(
     assert!(!record_path(&parked).exists());
     assert!(!target.join(".rwv-op-lease").exists());
 }
+
+/// A landing stopped in a member, its record then discarded: the step
+/// records it filed stand with no operation to release them. Doctor names
+/// them, and `--fix` releases them, keeping first what they held that no
+/// branch reaches: here the member's tip, which its branch has since left,
+/// with the operation's savepoints and the backup the landing took already
+/// dropped.
+#[test]
+fn a_discarded_operations_step_records_are_named_and_released_by_doctor() {
+    let parked = park();
+    let target = parked.primary.root.clone();
+    let records = |repo: &Path| common::git_in(repo, &["for-each-ref", "refs/rwv/records/"]);
+    assert!(
+        !records(&parked.seat.lib).is_empty(),
+        "fixture check: the stopped landing filed step records"
+    );
+    std::fs::write(record_path(&parked), "{ not json").unwrap();
+    succeed(&target, &["abort", "--discard-unreadable-record"]);
+    common::git_in(&parked.seat.lib, &["rebase", "--abort"]);
+    let held_only_by_the_records = head(&parked.seat.lib);
+    common::git_in(&parked.seat.lib, &["reset", "-q", "--hard", "HEAD~1"]);
+    for savepoint in common::git_in(
+        &parked.seat.lib,
+        &[
+            "for-each-ref",
+            "--format=%(refname)",
+            "refs/rwv/pre-op/",
+            "refs/rwv/backup/",
+        ],
+    )
+    .lines()
+    {
+        common::git_in(&parked.seat.lib, &["update-ref", "-d", savepoint]);
+    }
+
+    let out = rwv(&target, &["doctor", "--json"]);
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|e| panic!("doctor --json: {e}\n{}", transcript(&out)));
+    let orphaned: Vec<&serde_json::Value> = report["violations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|v| v["kind"] == "orphaned-record")
+        .collect();
+    assert!(
+        orphaned.iter().any(|v| v["path"] == LIB),
+        "{}",
+        transcript(&out)
+    );
+
+    let fixed = succeed(&target, &["doctor", "--fix"]);
+    assert!(
+        String::from_utf8_lossy(&fixed.stdout).contains("orphaned-record"),
+        "{}",
+        transcript(&fixed)
+    );
+    assert_eq!(records(&parked.seat.lib), "", "{}", transcript(&fixed));
+    let backups = common::git_in(
+        &parked.seat.lib,
+        &["for-each-ref", "--format=%(objectname)", "refs/rwv/backup/"],
+    );
+    assert!(
+        backups.lines().any(|tip| tip == held_only_by_the_records),
+        "the commit only the records held is kept as a backup:\n{backups}\n{}",
+        transcript(&fixed)
+    );
+    let out = rwv(&target, &["doctor", "--json"]);
+    assert!(
+        !String::from_utf8_lossy(&out.stdout).contains("orphaned-record"),
+        "{}",
+        transcript(&out)
+    );
+}

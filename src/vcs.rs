@@ -62,8 +62,8 @@ pub use restore::{
 };
 pub use store_view::{
     create_branch, destroy, BranchFacts, BranchMove, Effect, Expect, Kept, LinkedWrite,
-    MoveWarrant, Named, OtherKind, OtherRef, Publish, Registered, RemoteFacts, RemoteRoles,
-    SavepointDrop, SavepointEntry, SavepointFiling, StoreView, Unclaimed,
+    MoveWarrant, Named, OtherKind, OtherRef, Publish, RecordRelease, Registered, RemoteFacts,
+    RemoteRoles, SavepointDrop, SavepointEntry, SavepointFiling, StoreView, Unclaimed,
 };
 pub use view::{
     Busy, BusyBy, CheckoutView, ConflictKind, Edit, EditKind, Hold, Holder, Interrupted,

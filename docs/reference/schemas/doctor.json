@@ -2749,6 +2749,49 @@
           }
         },
         {
+          "description": "See `CheckViolation::OrphanedRecord`.",
+          "type": "object",
+          "required": [
+            "absolute_path",
+            "kind",
+            "op_id",
+            "path",
+            "steps"
+          ],
+          "properties": {
+            "absolute_path": {
+              "$ref": "#/definitions/WirePath"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "orphaned-record"
+              ]
+            },
+            "op_id": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "steps": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0.0
+              }
+            },
+            "workweave": {
+              "description": "The workweave's identity, `<project>--<name>`; `None` for the primary weave.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        {
           "description": "A ref under the savepoint namespace that no op id names. `--fix` keeps what it points at as a backup and removes the ref.",
           "type": "object",
           "required": [

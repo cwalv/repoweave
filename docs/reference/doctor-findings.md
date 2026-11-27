@@ -117,6 +117,7 @@ Schema is `docs/reference/schemas/doctor.json`.
 | [`working-tree-drift`](#working-tree-drift) / `live-edits` | Warning | Report-only |
 | [`orphaned-savepoint`](#orphaned-savepoint) / `redundant` | Warning | Auto-fixable |
 | [`orphaned-savepoint`](#orphaned-savepoint) / `live` | Warning | Auto-fixable |
+| [`orphaned-record`](#orphaned-record) | Warning | Auto-fixable |
 | [`unrecognized-savepoint-ref`](#unrecognized-savepoint-ref) | Warning | Auto-fixable |
 | [`op-stopped`](#op-stopped) | Warning | Report-only |
 | [`unreadable-op-record`](#unreadable-op-record) | Warning | Report-only |
@@ -1679,6 +1680,19 @@ A savepoint that belongs to an operation still in flight is never reported as
 orphaned: that covers both of a `land`'s savepoints, the one in the
 workspace it replays in and the one in the workspace it advances, for as long
 as the operation's record exists.
+
+### `orphaned-record`
+
+**Warning. Auto-fixable.** An operation's step records stand in a member's
+store, and no `.rwv-op` file of any workspace of the weave names the
+operation: it stopped, and its record was then discarded, so neither
+`--continue` nor `rwv abort` will release them. The workspaces read are the
+ones `orphaned-savepoint` reads, and while one of them cannot be read no
+record is judged. A step record keeps each commit the step wrote reachable.
+
+**What to do:** `rwv doctor --fix` keeps as a backup each commit the records
+hold that no branch reaches, then releases them: `rwv backup list` shows what
+it kept. No commit is lost.
 
 ### `unrecognized-savepoint-ref`
 

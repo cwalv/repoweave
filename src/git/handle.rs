@@ -177,8 +177,12 @@ impl StoreOps for GitStore {
         super::bring::record(&self.run_in(), key)
     }
 
-    fn release(&self, key: &crate::vcs::RecordKey) -> Result<Effect, VcsError> {
-        super::bring::release(&self.run_in(), key)
+    fn release(
+        &self,
+        key: &crate::vcs::RecordKey,
+        which: crate::vcs::RecordRelease,
+    ) -> Result<Effect, VcsError> {
+        super::bring::release(&self.run_in(), key, which)
     }
 
     fn plan_restore(

@@ -1492,6 +1492,13 @@ mod doctor_json {
             workweave: Option<String>,
             op_id: String,
         },
+        OrphanedRecord {
+            path: String,
+            absolute_path: String,
+            workweave: Option<String>,
+            op_id: String,
+            steps: Vec<u32>,
+        },
         UnrecognizedSavepointRef {
             path: String,
             absolute_path: String,

@@ -661,10 +661,16 @@ impl Views {
     }
 
     /// Release what stands under `key` in the store `dir` belongs to.
-    pub fn release(&self, vcs: &dyn Vcs, dir: &Path, key: &RecordKey) -> Result<(), VcsError> {
+    pub fn release(
+        &self,
+        vcs: &dyn Vcs,
+        dir: &Path,
+        key: &RecordKey,
+        which: crate::vcs::RecordRelease,
+    ) -> Result<(), VcsError> {
         let mut held = self.lock();
         let store = held.store(vcs, dir)?;
-        let effect = store.handle.release(key)?;
+        let effect = store.handle.release(key, which)?;
         store.apply(&effect);
         store.records.insert(key.clone(), None);
         Ok(())

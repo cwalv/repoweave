@@ -126,8 +126,10 @@ impl GitVcs {
                 }
             } else if let Some(below) = refname.strip_prefix(&backup_prefix) {
                 kept.backups.push(Self::backup_named(below, tip));
-            } else if refname.starts_with(&records_prefix) {
-                continue;
+            } else if let Some(below) = refname.strip_prefix(&records_prefix) {
+                if let Some(key) = op_record_key(below) {
+                    kept.records.push(key);
+                }
             } else if let Some(below) = refname.strip_prefix(&savepoint_prefix) {
                 match savepoint_entry(below, tip.clone()) {
                     Some((key, entry)) => kept.savepoints.entry(key).or_default().push(entry),
@@ -900,6 +902,15 @@ pub(super) fn split_remote<'a>(
         })
         .max_by_key(|(remote, _)| remote.len())
         .filter(|(_, branch)| !branch.is_empty())
+}
+
+/// The key of the step record filed at `below`, `<op>/<n>`.
+fn op_record_key(below: &str) -> Option<crate::vcs::RecordKey> {
+    let (op, n) = below.split_once('/')?;
+    Some(crate::vcs::RecordKey::Op {
+        op: op.parse().ok()?,
+        n: n.parse().ok()?,
+    })
 }
 
 fn savepoint_entry(below: &str, tip: CommitId) -> Option<(SavepointKey, SavepointEntry)> {

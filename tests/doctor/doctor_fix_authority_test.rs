@@ -1513,6 +1513,7 @@ fn repair_bindings() -> Vec<(&'static str, Binding)> {
             "orphaned-savepoint for",
             Findings(&["orphaned-savepoint/redundant"]),
         ),
+        ("orphaned-record for", Findings(&["orphaned-record"])),
         (
             "claim-owner-unreachable at",
             Findings(&["claim-owner-unreachable"]),
