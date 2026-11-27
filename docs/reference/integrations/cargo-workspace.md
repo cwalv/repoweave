@@ -117,8 +117,10 @@ Each generated entry is an inline table carrying the `# managed by rwv` marker:
 chatly-core = { path = "github/chatly/core" }
 ```
 
-Setting `patch` back to `"off"` leaves the entries rwv already wrote in place,
-and `rwv doctor` does not report them; remove the marked entries by hand.
+The marked entries follow the settings both ways. Setting `patch` back to
+`"off"` makes the entries `rwv` wrote drift: `rwv doctor` reports them and
+`rwv doctor --fix`, or the next authoring verb, strips them. Entries you wrote
+yourself, without the marker, are never touched.
 
 #### `derived` mode — details
 
@@ -180,7 +182,9 @@ patch-surface = "cargo-config"
 ```
 
 Both surfaces at once is structurally impossible — `patch-surface` is
-an enum, not two booleans.
+an enum, not two booleans. Switching it moves the entries: the marked entries
+left on the other surface are drift, and `rwv doctor --fix` strips them there
+and writes them where `patch-surface` now points.
 
 #### Why the config surface exists — the nesting-immune lens
 
@@ -277,9 +281,10 @@ table in `Cargo.toml`, marked as its own:
 [workspace.package]
 ```
 
-`rwv` writes no keys into the table. An authoring verb (`rwv member add`, `rwv member remove`,
-`rwv member set-role`, `rwv update --remote`) authors it as soon as the knob is set; `rwv doctor --fix`
-authors it only when other drift already makes it regenerate. Disabling the
+`rwv` writes no keys into the table. Setting the knob by hand is drift that `rwv doctor` reports; `rwv doctor --fix`,
+or an authoring verb (`rwv member add`, `rwv member remove`, `rwv member set-role`,
+`rwv update --remote`), writes the table. Turning the knob off makes the
+marked table drift the same way, and the same verbs strip it. Disabling the
 integration and running `rwv materialize` strips the table and its marker.
 One marker covers `[workspace]`, so with the knob set, an unmarked `members`
 or an unmarked `[workspace.package]` leaves the file to you: an authoring verb
@@ -394,7 +399,7 @@ Reported by `rwv doctor`. Verify rows also print as warnings on `rwv activate`, 
 | [`tool-missing`](../doctor-findings.md#tool-missing) | warning | Active Rust work is present, but `cargo` is not on `PATH`. | Install `cargo`. |
 | [`config-rejected`](../doctor-findings.md#config-rejected) | error | An active Rust repo's root `Cargo.toml` declares `[workspace]` and the repo is not in `exclude`. | See [Nested workspaces](#nested-workspaces). |
 | [`managed-file-missing`](../doctor-findings.md#managed-file-missing) | warning | `Cargo.toml` or `Cargo.lock` is absent from the project directory, or `.cargo/config.toml` is absent while rwv has entries to write there. | `rwv doctor --fix` |
-| [`managed-file-drift`](../doctor-findings.md#managed-file-drift), `safe_to_fix: true` | warning | The marked `members` differ from what `rwv.toml` declares, `members` is absent (as beside an unmarked `resolver` that [Deactivation](#deactivation) leaves), or no Rust member remains and the marked region is still there; the marked keys in `.cargo/config.toml` differ from what `rwv.toml` and this host's wrapper detection imply, including a file that holds none of them; `Cargo.lock` is unreadable or not valid TOML. | `rwv doctor --fix` |
+| [`managed-file-drift`](../doctor-findings.md#managed-file-drift), `safe_to_fix: true` | warning | The marked `members` differ from what `rwv.toml` declares, `members` is absent (as beside an unmarked `resolver` that [Deactivation](#deactivation) leaves), or no Rust member remains and the marked region is still there; the marked `[patch.*]` entries in `Cargo.toml` differ from what `patch` and `patch-surface` ask for there, or a marked `[workspace.package]` is not what `workspace-package` asks for; the marked keys in `.cargo/config.toml` differ from what `rwv.toml` and this host's wrapper detection imply, including a file that holds none of them; `Cargo.lock` is unreadable or not valid TOML. | `rwv doctor --fix` |
 | [`managed-file-drift`](../doctor-findings.md#managed-file-drift), `safe_to_fix: false` | warning | `Cargo.lock` parses, but its bytes differ from the last generation `rwv` accepted. Plain `rwv materialize` refuses until you choose. A weave with no recorded generation skips this comparison. | `rwv materialize --adopt-drifted` records the current content as accepted; `rwv materialize --regenerate-drifted` discards it and regenerates; or restore the file. |
 | [`managed-file-user-held`](../doctor-findings.md#managed-file-user-held) | warning | `Cargo.toml` has an unmarked `[workspace].members`, or, with `workspace-package = true`, an unmarked `[workspace.package]`. Authoring verbs, `rwv doctor --fix` and `rwv materialize` write none of rwv's keys into the file. | Add `# managed by rwv` on its own line directly above the key the message names, or delete the unmarked keys and `resolver` from `[workspace]`; then run `rwv doctor --fix`. |
 | [`managed-file-user-held`](../doctor-findings.md#managed-file-user-held) | warning | `.cargo/config.toml` holds an unmarked key rwv would write, and no marked key. Authoring verbs, `rwv doctor --fix` and `rwv materialize` leave that key as it is. | Add `# managed by rwv` on its own line directly above the key and run `rwv doctor --fix`, or delete the key and run an authoring verb, which writes it under the marker. |

@@ -3,6 +3,7 @@ mod common;
 
 mod authoring_verb_lock_order_test;
 mod backslash_in_surfaced_name_test;
+mod cargo_patch_converges_test;
 mod cargo_skew_scan_test;
 mod cargo_user_held_repair_test;
 mod cargo_workspace_package_test;

@@ -747,6 +747,10 @@ impl Integration for CargoWorkspace {
 
         let result: MergeResult = merge_activate::<TomlDoc>(&path, &owned)
             .with_context(|| format!("merge-activate {}", path.display()))?;
+        if !cfg.workspace_package {
+            strip_deactivate::<TomlDoc>(&path, &[keypath(["workspace", "package"])])
+                .with_context(|| format!("strip [workspace.package] {}", path.display()))?;
+        }
 
         // Only decorate `members` with the excluded-repo comment when rwv
         // actually holds the pen on it this activation — a deferred
@@ -787,30 +791,18 @@ impl Integration for CargoWorkspace {
         //   the config's non-canonicalized (symlink-preserving) path per
         //   probes P3/P7. Two surfaces at once is structurally impossible
         //   (`PatchSurface` is an enum).
-        let patch_target = Self::patch_target(cfg.patch_surface, ctx);
-        match cfg.patch {
-            PatchMode::Off => {}
-            PatchMode::CommittedPaths => {
-                let patches = Self::compute_patches(ctx, &members)
-                    .context("computing cross-repo path-dep patches")?;
-                if !patches.is_empty() {
-                    let adjusted =
-                        Self::rewrite_patch_paths(&patches_to_derived(&patches), &patch_target);
-                    Self::merge_patch_entries_multi_registry(&patch_target.file, &adjusted)
-                        .with_context(|| format!("merge-patch {}", patch_target.file.display()))?;
-                }
+        for surface in [PatchSurface::Manifest, PatchSurface::CargoConfig] {
+            let target = Self::patch_target(surface, ctx);
+            let expected = Self::expected_patches(ctx, &cfg, &members, surface)?;
+            if surface == cfg.patch_surface && cfg.patch == PatchMode::Derived {
+                Self::warn_derived_patch_shadowing(ctx, &members, &expected, &target);
             }
-            PatchMode::Derived => {
-                let patches = Self::compute_derived_patches(ctx, &members)
-                    .context("computing derived cross-repo patches")?;
-                Self::warn_derived_patch_shadowing(ctx, &members, &patches, &patch_target);
-                if !patches.is_empty() {
-                    let adjusted = Self::rewrite_patch_paths(&patches, &patch_target);
-                    Self::merge_patch_entries_multi_registry(&patch_target.file, &adjusted)
-                        .with_context(|| format!("merge-patch {}", patch_target.file.display()))?;
-                }
-            }
+            Self::strip_marked_patch_entries_except(&target.file, &expected)
+                .with_context(|| format!("strip-patch {}", target.file.display()))?;
+            Self::merge_patch_entries_multi_registry(&target.file, &expected)
+                .with_context(|| format!("merge-patch {}", target.file.display()))?;
         }
+        Self::prune_empty_cargo_config(ctx.output_dir())?;
 
         Self::apply_rustc_wrapper(ctx, &cfg)?;
 
@@ -1148,16 +1140,7 @@ impl Integration for CargoWorkspace {
 
         let mut issues = self.verify_cargo_toml(ctx, &cfg)?;
         issues.extend(self.verify_cargo_lock(ctx));
-        // The `.cargo/config.toml` is hybrid ONLY when the config-surface
-        // option is selected AND the patch mode is non-off, or when the
-        // rustc-wrapper knob is set — otherwise rwv never writes it and
-        // it's a plain user file. verify skips it in every other
-        // configuration (matching how `managed_files` scopes surfacing).
-        if (cfg.patch_surface.is_cargo_config() && cfg.patch.emits_patches())
-            || cfg.rustc_wrapper.is_some()
-        {
-            issues.extend(self.verify_cargo_config(ctx, &cfg)?);
-        }
+        issues.extend(self.verify_cargo_config(ctx, &cfg)?);
         Ok(issues)
     }
 
@@ -1216,6 +1199,32 @@ impl Integration for CargoWorkspace {
         }
         files
     }
+}
+
+/// `(registry, crate)` keys of `[patch.<registry>].<crate>` entries.
+type PatchKeys = BTreeSet<(String, String)>;
+
+/// The keys under `doc`'s `[patch.*]` tables, rwv-marked and not.
+fn marked_patch_keys(doc: &toml_edit::DocumentMut) -> (PatchKeys, PatchKeys) {
+    let mut marked = BTreeSet::new();
+    let mut unmarked = BTreeSet::new();
+    let Some(patch) = doc.get("patch").and_then(|i| i.as_table()) else {
+        return (marked, unmarked);
+    };
+    for (registry, sub_item) in patch.iter() {
+        let Some(sub) = sub_item.as_table() else {
+            continue;
+        };
+        for (crate_name, _) in sub.iter() {
+            let key = (registry.to_string(), crate_name.to_string());
+            if TomlDoc::key_has_marker(sub, crate_name) {
+                marked.insert(key);
+            } else {
+                unmarked.insert(key);
+            }
+        }
+    }
+    (marked, unmarked)
 }
 
 impl CargoWorkspace {
@@ -1334,17 +1343,75 @@ impl CargoWorkspace {
         // empty — preserves the pre-lift `Option` compare exactly.
         let on_disk = toml_array_strings(&edit_doc, &["workspace", "members"]);
 
-        Ok(drift_issues(
+        let remedy = |drift| Remedy {
+            user_held: &user_held_remedy,
+            drift,
+        };
+        let members_drift = drift_issues(
             self.name(),
             &path,
             Pen::Rwv {
                 on_disk: on_disk.as_deref(),
             },
             &members,
-            Remedy {
-                user_held: &user_held_remedy,
-                drift: "on-disk [workspace] content differs from rwv.toml config.",
+            remedy("on-disk [workspace] content differs from rwv.toml config."),
+        );
+        if !members_drift.is_empty() {
+            return Ok(members_drift);
+        }
+
+        let package: Vec<String> = edit_doc
+            .get("workspace")
+            .and_then(|w| w.as_table())
+            .filter(|w| {
+                w.contains_key("package")
+                    && (cfg.workspace_package || TomlDoc::key_has_marker(w, "package"))
+            })
+            .map(|_| "package".to_owned())
+            .into_iter()
+            .collect();
+        let expected_package: Vec<String> = cfg
+            .workspace_package
+            .then(|| "package".to_owned())
+            .into_iter()
+            .collect();
+        let package_drift = drift_issues(
+            self.name(),
+            &path,
+            Pen::Rwv {
+                on_disk: Some(&package),
             },
+            &expected_package,
+            remedy(
+                "`[workspace.package]` is not what `workspace-package` asks for: \
+                 rwv writes it when the setting is true and strips its own when false.",
+            ),
+        );
+        if !package_drift.is_empty() {
+            return Ok(package_drift);
+        }
+
+        let expected = Self::expected_patches(ctx, cfg, &members, PatchSurface::Manifest)?;
+        let (marked, unmarked) = marked_patch_keys(&edit_doc);
+        let on_disk_patches: Vec<String> =
+            marked.iter().map(|(r, c)| format!("{r}::{c}")).collect();
+        let expected_patches: Vec<String> = expected
+            .iter()
+            .map(|p| (p.registry.clone(), p.crate_name.clone()))
+            .filter(|key| !unmarked.contains(key))
+            .map(|(r, c)| format!("{r}::{c}"))
+            .collect();
+        Ok(drift_issues(
+            self.name(),
+            &path,
+            Pen::Rwv {
+                on_disk: Some(&on_disk_patches),
+            },
+            &expected_patches,
+            remedy(
+                "on-disk rwv-marked `[patch.*]` entries in Cargo.toml differ from the set \
+                 `patch` and `patch-surface` derive.",
+            ),
         ))
     }
 
@@ -1388,16 +1455,7 @@ impl CargoWorkspace {
         if !nested_conflicts.is_empty() {
             return Ok(vec![]);
         }
-        let expected: Vec<DerivedPatch> = match cfg.patch {
-            PatchMode::Off => Vec::new(),
-            PatchMode::CommittedPaths => {
-                let raw = Self::compute_patches(ctx, &members)?;
-                patches_to_derived(&raw)
-            }
-            PatchMode::Derived => Self::compute_derived_patches(ctx, &members)?,
-        };
-        let target = Self::patch_target(cfg.patch_surface, ctx);
-        let expected: Vec<DerivedPatch> = Self::rewrite_patch_paths(&expected, &target);
+        let expected = Self::expected_patches(ctx, cfg, &members, PatchSurface::CargoConfig)?;
 
         // Expected marked-key set: {(registry, crate_name)}.
         let mut expected_keys: BTreeSet<(String, String)> = BTreeSet::new();
@@ -1431,25 +1489,7 @@ impl CargoWorkspace {
             .parse()
             .with_context(|| format!("parsing {} for verify (toml_edit)", path.display()))?;
 
-        // Enumerate on-disk patch entries, split by marker presence.
-        let mut on_disk_marked: BTreeSet<(String, String)> = BTreeSet::new();
-        let mut on_disk_unmarked: BTreeSet<(String, String)> = BTreeSet::new();
-        if let Some(patch) = doc.get("patch").and_then(|i| i.as_table()) {
-            for (registry, sub_item) in patch.iter() {
-                let Some(sub) = sub_item.as_table() else {
-                    continue;
-                };
-                for (crate_name, _) in sub.iter() {
-                    let is_marked = TomlDoc::key_has_marker(sub, crate_name);
-                    let key = (registry.to_string(), crate_name.to_string());
-                    if is_marked {
-                        on_disk_marked.insert(key);
-                    } else {
-                        on_disk_unmarked.insert(key);
-                    }
-                }
-            }
-        }
+        let (mut on_disk_marked, mut on_disk_unmarked) = marked_patch_keys(&doc);
 
         let build_table = doc.get("build").and_then(|i| i.as_table());
         let wrapper_value = build_table
@@ -2294,6 +2334,38 @@ impl CargoWorkspace {
     /// `PatchMode::Derived`, which writes into per-git-URL sub-tables in
     /// addition to `crates-io`.
     fn strip_marked_patch_entries(path: &Path) -> anyhow::Result<()> {
+        Self::strip_marked_patch_entries_except(path, &[])
+    }
+
+    /// The `[patch.<registry>].<crate>` entries `cfg` has rwv write into
+    /// `surface`'s file: none unless `surface` is the one `cfg` names.
+    fn expected_patches(
+        ctx: &IntegrationContext,
+        cfg: &CargoWorkspaceConfig,
+        members: &[String],
+        surface: PatchSurface,
+    ) -> anyhow::Result<Vec<DerivedPatch>> {
+        if surface != cfg.patch_surface {
+            return Ok(Vec::new());
+        }
+        let patches = match cfg.patch {
+            PatchMode::Off => Vec::new(),
+            PatchMode::CommittedPaths => patches_to_derived(
+                &Self::compute_patches(ctx, members)
+                    .context("computing cross-repo path-dep patches")?,
+            ),
+            PatchMode::Derived => Self::compute_derived_patches(ctx, members)
+                .context("computing derived cross-repo patches")?,
+        };
+        Ok(Self::rewrite_patch_paths(
+            &patches,
+            &Self::patch_target(surface, ctx),
+        ))
+    }
+
+    /// [`Self::strip_marked_patch_entries`], keeping the marked entries
+    /// `keep` names by registry and crate.
+    fn strip_marked_patch_entries_except(path: &Path, keep: &[DerivedPatch]) -> anyhow::Result<()> {
         if !path.exists() {
             return Ok(());
         }
@@ -2322,7 +2394,12 @@ impl CargoWorkspace {
                 .and_then(|i| i.as_table())
                 .map(|t| {
                     t.iter()
-                        .filter(|&(name, _)| TomlDoc::key_has_marker(t, name))
+                        .filter(|&(name, _)| {
+                            TomlDoc::key_has_marker(t, name)
+                                && !keep
+                                    .iter()
+                                    .any(|k| k.registry == *registry && k.crate_name == name)
+                        })
                         .map(|(name, _)| name.to_string())
                         .collect()
                 })
