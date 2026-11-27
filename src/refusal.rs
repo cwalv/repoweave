@@ -144,13 +144,6 @@ pub enum RefusalKind {
     /// A directory inside a workspace being removed belongs to another user
     /// and denies this one the access emptying it needs.
     UnremovableEntries,
-    /// The project was retired to a pointer, so no verb acts on it.
-    ProjectRetired,
-    /// A workweave of the project a retire names still stands.
-    ProjectHasWorkweaves,
-    /// Files the VCS ignores sit where a retire would lose them or leave them
-    /// outside any history.
-    IgnoredFilesHeld,
     /// Two paths both claim to be this workweave.
     RegistryPathDisagreement,
 

@@ -85,7 +85,6 @@ const REFUSED: &[&str] = &[
     "member set-url",
     "pull",
     "push",
-    "retire",
     "switch",
     "sync",
     "update",

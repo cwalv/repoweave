@@ -14,7 +14,6 @@ pub mod integrate;
 pub mod linked;
 pub mod recovers;
 pub mod restore;
-pub mod retire;
 pub mod seats;
 pub mod tables;
 pub mod threaded;

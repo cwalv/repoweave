@@ -136,20 +136,6 @@ A violation prints the shortest trace from an initial state, and for
   that leaves the markers at the destination (`--mut-abort-skips-repoint`),
   and a copy that removes its source before the rename
   (`--mut-remove-before-rename`).
-- `retire.rs`: `rwv retire`, a project reduced to a pointer with no
-  operation record: every check judged before anything moves (a member
-  clone holding work no remote has refuses), the retired manifest and the
-  pointer written and committed as one project commit, then each member
-  clone no other project names removed, each removal judging its clone
-  again. rwv is killed anywhere and the operator commits and pushes in the
-  clones at any time; running `rwv retire` again finishes what a kill left,
-  committing a retirement written and not yet committed before removing
-  anything. A clone holding the operator's unpushed work removed is `LOSS`;
-  once no run is live, a clone gone while the committed manifest still
-  names it is `WRONG-WRITE`. Mutants: a rerun that takes the retired
-  manifest on disk as committed (`--mut-rerun-skips-commit`), a removal not
-  judged again (`--mut-remove-unchecked`), and the clones removed before the
-  commit (`--mut-remove-first`).
 - `hold.rs`: one checkout's hold and marker as other processes see them.
   A writer runs a bracketed write whose VCS step is a child it leads (the
   marker names the child's group before the handshake byte lets it run
@@ -467,7 +453,6 @@ The bounds each explorer reaches there:
 | `integrate` | replay over 2 repos at kills 2, hand 1, moves 1; copy and merge over 2 repos at kills 3, hand 2, moves 1; replay over 1 repo at kills 4, hand 3, moves 2; replay and copy concurrent at kills 2, hand 2, moves 1 | copy 12.0M states, 673 MB |
 | `update` | 3 repos, 6 kills | |
 | `adopt` | 2 members and the project across filesystems, 6 kills, 4 edits | 3.1M states, 157 MB, 12 s |
-| `retire` | 3 members, one shared or none, 6 kills, 4 edits | |
 | `checkouts` | create at edits 12, commits 8, kills 12; remove at edits 10, commits 6, kills 10, with and without consent; each concurrent | remove with consent 25.8M states, 1.7 GB, 6 minutes |
 | `recovers` | 4 calls | |
 | `linked` | every plan and leftover marker at 15 edits, 15 kills, concurrent | 293K states, 46 MB |

@@ -278,26 +278,32 @@ fn retiring_a_project_to_a_pointer() {
 
     t.rwv(
         &primary,
-        &["init", "--history", "linear", "--no-activate", "successor"],
-    );
-    t.rwv(
-        &primary,
         &["workweave", "create", "--project", "app", "feat"],
     );
-    t.note("the project's life ends: it goes to `successor`");
-    t.rwv(&primary, &["retire", "app", "--to-project", "successor"]);
+    t.note("the project's life ends: first its workweave");
     t.rwv(
         &primary,
         &["workweave", "delete", "--project", "app", "feat"],
     );
-    t.rwv(&primary, &["retire", "app", "--to-project", "successor"]);
-    t.git(
-        &primary.join("projects/app"),
-        &["show", "-s", "--format=%s"],
+    t.note("then its members and what its integrations authored, one verb each");
+    t.rwv(
+        &primary,
+        &["integration", "set-enabled", "vscode-workspace", "false"],
     );
-    t.rwv(&primary, &["activate", "successor"]);
-    t.rwv(&primary, &["activate", "app"]);
-    t.rwv(&primary, &["doctor", "--all"]);
+    t.rwv(&primary, &["member", "remove", MEMBER]);
+    std::fs::write(
+        primary.join("projects/app/README.md"),
+        "This project moved: its members now live in `successor`.\n",
+    )
+    .unwrap();
+    let project = primary.join("projects/app");
+    t.git(&project, &["add", "README.md"]);
+    t.git(
+        &project,
+        &["commit", "-q", "-m", "a pointer to the successor"],
+    );
+    t.rwv(&primary, &["status"]);
+    t.rwv(&primary, &["doctor"]);
     t.matches_today_of("docs/scenarios/retire-a-project-to-a-pointer.md");
 }
 

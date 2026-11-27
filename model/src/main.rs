@@ -9,8 +9,7 @@
 
 use rwv_model::explore::{explore, Limits, Outcome};
 use rwv_model::{
-    adopt, bracket, carry, checkouts, hold, integrate, linked, restore, retire, seats, threaded,
-    update,
+    adopt, bracket, carry, checkouts, hold, integrate, linked, restore, seats, threaded, update,
 };
 
 const USAGE: &str = "usage:
@@ -54,8 +53,6 @@ const USAGE: &str = "usage:
                   [COMMON]
                   OPERATION: replay | merge | copy
   rwv-model update [--repos N] [--kills N] [--mut-recompute] [--mut-reset-over-relock] [COMMON]
-  rwv-model retire [--members N] [--shared] [--kills N] [--edits N] [--mut-rerun-skips-commit]
-                   [--mut-remove-unchecked] [--mut-remove-first] [COMMON]
   rwv-model adopt [--members N] [--cross-fs] [--kills N] [--edits N] [--mut-both-unchecked]
                   [--mut-staging-trusted] [--mut-abort-skips-repoint] [--mut-remove-before-rename] [COMMON]
   rwv-model seats [--ops N] [--no-compare] [--no-reread]
@@ -447,21 +444,6 @@ fn explore_one(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String
             println!("integrate {cfg:?}");
             explore(&integrate::IntegrateModel::new(cfg), &limits)
         }
-        Some("retire") => {
-            let cfg = retire::Cfg {
-                members: (a.num("--members", 2)? as u8).clamp(1, 3),
-                shared: a.has("--shared"),
-                kills: a.num("--kills", 2)? as u8,
-                edits: a.num("--edits", 1)? as u8,
-                mutants: retire::Mutants {
-                    rerun_skips_commit: a.has("--mut-rerun-skips-commit"),
-                    remove_unchecked: a.has("--mut-remove-unchecked"),
-                    remove_first: a.has("--mut-remove-first"),
-                },
-            };
-            println!("retire {cfg:?}");
-            explore(&retire::RetireModel { cfg }, &limits)
-        }
         Some("adopt") => {
             let cfg = adopt::Cfg {
                 members: a.num("--members", 2)? as u8,
@@ -765,8 +747,6 @@ const RELEASE: &[&str] = &[
     "linked align --left unkeyed --edits 15 --kills 15 --concurrent",
     "adopt --members 2 --cross-fs --kills 6 --edits 4",
     "adopt --members 2 --kills 8 --edits 4",
-    "retire --members 3 --kills 6 --edits 4",
-    "retire --shared --members 3 --kills 6 --edits 4",
     "adopt --cross-fs --kills 2 --edits 2 --check-reduction",
     "linked align --placement placed --edits 15 --kills 15 --concurrent",
     "linked align --placement placed-mismatch --edits 15 --kills 15 --concurrent",
@@ -800,9 +780,6 @@ const RELEASE: &[&str] = &[
     "linked align --left other-op --kills 0 --edits 0 --mut-undo-by-journal --expect WRONG-WRITE",
     "linked prune --kills 1 --edits 0 --mut-doctor-finishes-keyed --expect WRONG-WRITE",
     "adopt --cross-fs --kills 1 --edits 1 --mut-both-unchecked --expect LOSS",
-    "retire --kills 1 --edits 0 --mut-rerun-skips-commit --expect WRONG-WRITE",
-    "retire --kills 0 --edits 1 --mut-remove-unchecked --expect LOSS",
-    "retire --kills 1 --edits 0 --mut-remove-first --expect WRONG-WRITE",
     "adopt --cross-fs --kills 1 --edits 0 --mut-staging-trusted --expect WRONG-WRITE",
     "adopt --kills 1 --edits 0 --mut-abort-skips-repoint --expect RECOVERY-FAILS",
     "adopt --cross-fs --kills 1 --edits 1 --mut-remove-before-rename --expect LOSS",

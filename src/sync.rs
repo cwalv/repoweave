@@ -2150,18 +2150,15 @@ pub(crate) enum RemovalCause<'a> {
     RemoveDelete,
     WorkweaveDelete(&'a crate::manifest::WorkweaveName),
     Retire,
-    /// The words of the `rwv retire` run, which its remedies run again.
-    ProjectRetire(&'a str),
 }
 
 impl RemovalCause<'_> {
     fn releaser(self) -> crate::workweave::Releaser {
         match self {
             Self::DroppedFromLock => crate::workweave::Releaser::Prune,
-            Self::RemoveDelete
-            | Self::WorkweaveDelete(_)
-            | Self::Retire
-            | Self::ProjectRetire(_) => crate::workweave::Releaser::Remove,
+            Self::RemoveDelete | Self::WorkweaveDelete(_) | Self::Retire => {
+                crate::workweave::Releaser::Remove
+            }
         }
     }
 
@@ -2173,7 +2170,6 @@ impl RemovalCause<'_> {
                 format!("a checkout of workweave `{name}`, named for `rwv workweave delete`")
             }
             Self::Retire => "a checkout of the workweave `rwv land --retire` removes".to_owned(),
-            Self::ProjectRetire(run) => format!("a member clone `rwv {run}` removes"),
         }
     }
 
@@ -2195,15 +2191,12 @@ impl RemovalCause<'_> {
                 "`{}` re-runs the retire check",
                 crate::workspace::rwv_line(workspace, "land --continue")
             ),
-            Self::ProjectRetire(run) => {
-                format!("re-run `{}`", crate::workspace::rwv_line(workspace, run))
-            }
         }
     }
 
     fn then_rerun(self, first: &str, workspace: &Path, repo: &str) -> String {
         match self {
-            Self::DroppedFromLock | Self::Retire | Self::ProjectRetire(_) => {
+            Self::DroppedFromLock | Self::Retire => {
                 format!("{first}, then {}", self.rerun(workspace, repo))
             }
             Self::RemoveDelete | Self::WorkweaveDelete(_) => {
@@ -2221,7 +2214,6 @@ impl RemovalCause<'_> {
             }
             Self::WorkweaveDelete(name) => format!("workweave delete {name} --discard-unpublished"),
             Self::Retire => "land --continue --discard-unpublished".to_owned(),
-            Self::ProjectRetire(run) => format!("{run} --discard-unpublished"),
         };
         crate::workspace::rwv_line(workspace, &args)
     }
@@ -2232,10 +2224,7 @@ impl RemovalCause<'_> {
                 "the landing has landed and the workweave was not deleted; `rwv abort` would \
                  roll the landing back whole. "
             }
-            Self::DroppedFromLock
-            | Self::RemoveDelete
-            | Self::WorkweaveDelete(_)
-            | Self::ProjectRetire(_) => "",
+            Self::DroppedFromLock | Self::RemoveDelete | Self::WorkweaveDelete(_) => "",
         }
     }
 
@@ -2252,7 +2241,7 @@ impl RemovalCause<'_> {
                  {repo}`, without `--delete`, removes the member and leaves its clone on disk; \
                  or remove it with what no remote is confirmed to hold: `{discard}`"
             ),
-            Self::WorkweaveDelete(_) | Self::Retire | Self::ProjectRetire(_) => format!(
+            Self::WorkweaveDelete(_) | Self::Retire => format!(
                 "Once the remote answers, {}; or remove it with what no remote is confirmed to \
                  hold: `{discard}`",
                 self.rerun(workspace, repo)

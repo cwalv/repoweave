@@ -56,7 +56,6 @@ rwv explain <verb> --schema
 - **integration** — turn an integration on or off, or set one key of its table in the project's rwv.toml
 - **activate** — set the active project, create symlinks, run integration install hooks
 - **materialize** — settle drift, clean up disabled integrations, repair weave-root symlinks, and run integration install hooks for the presented project, without selecting anything
-- **retire** — reduce a project to a pointer naming where its work went
 
 ### Agents and scripting
 

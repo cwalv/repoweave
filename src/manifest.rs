@@ -2067,40 +2067,6 @@ pub struct Manifest {
     pub integrations: BTreeMap<String, IntegrationConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workweave: Option<WorkweaveConfig>,
-    /// Present once `rwv retire` has reduced the project to a pointer.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub retired: Option<Retired>,
-}
-
-/// The `[retired]` table: where a retired project's work went, and the
-/// members it had, whose clones the retire removes.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct Retired {
-    /// Empty where the retire named no successor.
-    #[serde(default)]
-    pub to: Vec<Successor>,
-    #[serde(default)]
-    pub members: Vec<RepoPath>,
-}
-
-/// Where a retired project's work went, spelled by what it is.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "kebab-case", deny_unknown_fields)]
-pub enum Successor {
-    /// A project in the same weave.
-    Project(String),
-    /// A location elsewhere.
-    Url(String),
-}
-
-impl std::fmt::Display for Successor {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Successor::Project(name) => write!(f, "project `{name}` (projects/{name})"),
-            Successor::Url(url) => write!(f, "{url}"),
-        }
-    }
 }
 
 /// One built-in integration's `[integrations.<name>]` vocabulary.
@@ -2628,7 +2594,6 @@ impl Manifest {
             repositories: BTreeMap::new(),
             integrations: BTreeMap::new(),
             workweave: None,
-            retired: None,
         }
     }
 
@@ -3744,7 +3709,7 @@ role = "primary"
     #[test]
     fn an_unrecognized_table_is_not_called_retired() {
         let err = Manifest::from_toml_str("[lok]\n").unwrap_err();
-        assert!(!format!("{err:#}").contains("was retired"));
+        assert!(!format!("{err:#}").contains("retired"));
     }
 
     /// Serialization is one-way: `Role::Owned` writes as `owned`, never

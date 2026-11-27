@@ -1590,7 +1590,7 @@ impl WorkspaceContext {
     /// that activates it.
     pub fn require_project_to_activate(&self, project: &ProjectName) -> anyhow::Result<()> {
         if project_dir(self.primary_path(), project).is_dir() {
-            return crate::retire::refuse_if_retired(self.primary_path(), project);
+            return Ok(());
         }
         let existing = spelled_project_names(self.primary_path());
         let hint = if existing.is_empty() {
@@ -1845,7 +1845,6 @@ impl WorkspaceContext {
 
         let project_dir = project_dir(self.primary_path(), name);
         if project_dir.is_dir() {
-            crate::retire::refuse_if_retired(self.primary_path(), name)?;
             return Ok(name);
         }
 

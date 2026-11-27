@@ -1043,12 +1043,6 @@ command), and `integration` for a single integration's hook. For example:
 
 The verbs that serve shell scripts and agent harnesses rather than a workflow step.
 
-### `rwv retire <project> (--to-project <name> | --to-url <url>)... | --no-successor [--keep-ignored] [--discard-ignored] [--discard-unpublished]`
-
-Reduce a project to a pointer: one commit of its repo turns `rwv.toml` into a `[retired]` table (no members, every integration off, `to` naming each successor and `members` the members it had) and `README.md` into a note naming where the work went, removing `rwv.lock` and what the integrations authored; then each member clone no other project names is removed. Where the weave root presents the project, its links come down and `.rwv-active` is cleared. Runs in the primary weave only. Each successor is spelled by what it is: `--to-project` for a project of this weave, `--to-url` for a location elsewhere, or `--no-successor`; one is required.
-
-Everything is judged before anything moves: a workweave of the project still recorded refuses (`project-has-workweaves`, printing each `rwv workweave delete`); so do an operation in progress, uncommitted changes or untracked files in the project repo, files its VCS ignores that rwv did not write (`ignored-files-held`, unless `--keep-ignored`, which leaves them on disk), and, in each clone it removes, edits, ignored files (unless `--discard-ignored`) and anything no remote is confirmed to hold, local branches, tags, set-aside edits and rwv's backups included (`dropped-repo-has-unique-commits`, unless `--discard-unpublished`). A run killed after its commit is finished by running `rwv retire <project>` again. Afterwards every verb acting on the project refuses as `project-retired`, naming the successors; a revert of the retire commit undoes it. See [Retire a project](../how-to/retire-a-project.md).
-
 ### `rwv prime [--no-suppress]`
 
 Emit structured workspace context for agent system prompts: active project, repos, roles, the integrations that run, lock state. Suppressed when CWD is not inside a weave or workweave (use `--no-suppress` to always emit).

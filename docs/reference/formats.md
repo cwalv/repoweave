@@ -149,29 +149,6 @@ copy = [".cache/build-seed"]
 
 Both lists default to empty and only apply to gitignored artifacts (secrets, local caches, local overrides). Tracked files inside member repositories do not need to be listed here: `rwv workweave create` provisions every member as a git worktree and automatically shares file storage with the source checkout via copy-on-write reflinks (or hardlinks for read-only `reference` files on Linux) when the filesystem supports them.
 
-### `retired` block
-
-Written by [`rwv retire`](./cli.md), never by hand: present once the project
-has been reduced to a pointer, beside an empty `[repositories]` table and
-every integration off. Every verb that acts on the project refuses while it
-stands (`project-retired`).
-
-```toml
-[retired]
-members = ["github/acme/lib"]
-
-[[retired.to]]
-project = "successor"
-
-[[retired.to]]
-url = "https://example.com/acme/next"
-```
-
-| Field | Description |
-|---|---|
-| `to` | Each successor, spelled `project = "<name>"` for a project of this weave or `url = "<url>"` for a location elsewhere. Empty where the retire named none. |
-| `members` | The members the project had, whose clones the retire removes; a retire run again removes what is left of them. |
-
 ## `rwv.lock` — pinned revisions
 
 Written by `rwv lock`, `rwv member add`, `rwv member pin` and `rwv update --remote`. Same repository table as `rwv.toml` but JSON, with `type`, `url` and a `version` that holds each repo's commit id — never a tag or branch name, even when a tag points at HEAD. A name can be moved or deleted after the lock is written; a commit id cannot.
