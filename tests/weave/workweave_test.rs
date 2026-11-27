@@ -3517,9 +3517,10 @@ fn cleanup_failure_preserves_original_error_with_manual_note() {
     let tmp = common::tempdir().unwrap();
     let ws = tmp.path().join("ws");
 
-    // repo1 will succeed; repo2 is intentionally missing to trigger rollback.
+    // repo1 will succeed; repo2 is a directory holding no repository, to trigger rollback.
     let repo1 = ws.join("github/org/repo1");
     init_repo_with_commit(&repo1);
+    std::fs::create_dir_all(ws.join("github/org/repo2")).unwrap();
 
     let project_dir = ws.join("projects/locked-branch");
     std::fs::create_dir_all(&project_dir).unwrap();

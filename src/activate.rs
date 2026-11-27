@@ -3449,7 +3449,7 @@ mod tests {
         // that yielded no settings means a raw bail captured as a generic hook
         // failure, and the repair that capture advises — regenerate, re-run the
         // hooks — has to read the block it just failed to read. So the outcome
-        // asserted here is the operator-facing one: the run names the edit that
+        // asserted here is the operator-facing one: the run names the verb that
         // fixes it and never names the regeneration that cannot.
         let tmp = make_cargo_settings_workspace("exclude = \"not-a-list\"");
         let err = activate_context_with_hooks(tmp.path()).unwrap_err();
