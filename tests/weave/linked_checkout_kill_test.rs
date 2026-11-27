@@ -26,6 +26,7 @@ fn weave(tmp: &Path) -> PathBuf {
     let ws = tmp.join("ws");
     let repo = ws.join("github/org/repo");
     init_repo(&repo);
+    common::LineEndings::Verbatim.pin(&repo);
     let project = ws.join("projects/web-app");
     init_repo(&project);
     std::fs::write(

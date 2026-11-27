@@ -678,3 +678,36 @@ fn retire_names_a_directory_of_surfaced_links_holding_an_operator_file() {
         "{stderr}"
     );
 }
+
+/// A seat whose project checkout converts line endings holds the tracked
+/// `Cargo.lock` with CRLF: carrying the accepted generation into it leaves
+/// that checkout as it stands, so the seat reads clean and lands.
+#[test]
+fn a_seat_converting_line_endings_holds_the_carried_lock_clean_and_retires() {
+    let weave = weave();
+    common::LineEndings::Converted.pin(&project_dir(&weave.root));
+    let s1 = cargo_config_seat(&weave);
+    let project = s1.join("projects").join(PROJECT);
+    let lock = std::fs::read(project.join("Cargo.lock")).unwrap();
+    assert!(
+        lock.windows(2).any(|pair| pair == b"\r\n"),
+        "fixture check: the seat checks the lock out with CRLF"
+    );
+    assert_eq!(
+        common::git_in(&project, &["status", "--porcelain"]),
+        "",
+        "the seat's project checkout is clean"
+    );
+    let doctor = run(&s1, &["doctor"]);
+    let said = String::from_utf8_lossy(&doctor.stdout);
+    assert!(
+        !said.contains("Cargo.lock"),
+        "the CRLF lock is the accepted generation: {said}"
+    );
+
+    let out = run(&s1, &["land", "--retire"]);
+
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    assert!(!s1.exists());
+}

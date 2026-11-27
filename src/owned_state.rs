@@ -75,11 +75,16 @@ pub enum OwnedDigestCheck {
 }
 
 /// SHA-256 of `content`, in the `"sha256:<hex>"` self-describing form the
-/// state file records.
+/// state file records. Text is hashed with its line endings as LF, so a
+/// checkout under `core.autocrlf=true` holding the generation with CRLF
+/// matches it.
 pub(crate) fn owned_digest(content: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
-    hasher.update(content);
+    match std::str::from_utf8(content) {
+        Ok(text) => hasher.update(text.replace("\r\n", "\n")),
+        Err(_) => hasher.update(content),
+    }
     let digest = hasher.finalize();
     let mut hex = String::with_capacity(7 + digest.len() * 2);
     hex.push_str("sha256:");
@@ -806,6 +811,9 @@ pub fn check_owned_digest(dir: &Path, file_name: &str, content: &[u8]) -> OwnedD
 /// ecosystem tool resolves against a registry that moves — so a copy is the
 /// only way a second checkout can hold the same content.
 ///
+/// A destination file already holding the same content, as a checkout that
+/// converts line endings holds a tracked one, is left as it stands.
+///
 /// Recorded digests are carried verbatim rather than recomputed: a source
 /// sitting on drift it never accepted then reports that same drift on the
 /// copy, instead of the copy presenting it as an accepted generation.
@@ -821,8 +829,15 @@ pub fn carry_attested_owned_files(
             continue;
         };
         let dest = dest_dir.join(crate::path_spelling::native_relative(&name));
-        std::fs::write(&dest, &bytes)
-            .with_context(|| format!("copying attested owned file to {}", dest.display()))?;
+        let held = std::fs::read(&dest).is_ok_and(|on_disk| {
+            std::str::from_utf8(&bytes).is_ok_and(|text| {
+                crate::integrations::merge::holds_text(&on_disk, &text.replace("\r\n", "\n"))
+            }) || on_disk == bytes
+        });
+        if !held {
+            std::fs::write(&dest, &bytes)
+                .with_context(|| format!("copying attested owned file to {}", dest.display()))?;
+        }
         carried.insert(name, entry);
     }
     if carried.is_empty() {
