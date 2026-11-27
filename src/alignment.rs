@@ -43,6 +43,9 @@ impl Departure {
         dir: &Path,
         destination: &ResolvedRevisionId,
     ) -> anyhow::Result<Self> {
+        if let crate::vcs::On::Branch { tip: None, .. } = views.checkout(vcs, dir)?.on {
+            return Ok(Self(()));
+        }
         let head = views.head(vcs, dir)?;
         if !views
             .store_handle(vcs, dir)?

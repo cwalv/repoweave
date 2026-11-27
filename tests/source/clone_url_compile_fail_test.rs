@@ -23,11 +23,13 @@ fn the_harness_can_clone_through_a_resolved_url() {
         r#"
         use repoweave::manifest::RepoUrl;
         use repoweave::registry::resolve_to_clone_info;
-        use repoweave::vcs::Vcs;
+        use repoweave::vcs::{CloneCheckout, Vcs};
         use std::path::Path;
         pub fn clone(vcs: &dyn Vcs, source: &RepoUrl, dest: &Path) -> bool {
             match resolve_to_clone_info(source) {
-                Ok(info) => vcs.clone_repo(&info.url, dest).is_ok(),
+                Ok(info) => vcs
+                    .clone_repo(&info.url, dest, CloneCheckout::RemoteDefault)
+                    .is_ok(),
                 Err(_) => false,
             }
         }
@@ -42,10 +44,10 @@ fn clone_repo_does_not_take_text() {
         "E0308",
         "clone_repo takes a CloneUrl, not a string",
         r#"
-        use repoweave::vcs::Vcs;
+        use repoweave::vcs::{CloneCheckout, Vcs};
         use std::path::Path;
         pub fn clone(vcs: &dyn Vcs, dest: &Path) {
-            let _ = vcs.clone_repo("x", dest);
+            let _ = vcs.clone_repo("x", dest, CloneCheckout::Unborn);
         }
         "#,
     );
@@ -58,31 +60,10 @@ fn clone_repo_does_not_take_a_manifest_url() {
         "a manifest url reaches clone_repo only through resolution",
         r#"
         use repoweave::manifest::RepoUrl;
-        use repoweave::vcs::Vcs;
+        use repoweave::vcs::{CloneCheckout, Vcs};
         use std::path::Path;
         pub fn clone(vcs: &dyn Vcs, source: &RepoUrl, dest: &Path) {
-            let _ = vcs.clone_repo(source, dest);
-        }
-        "#,
-    );
-}
-
-#[test]
-fn clone_attached_at_does_not_take_text() {
-    assert_fails_with(
-        "E0308",
-        "the lock-pinned clone takes a CloneUrl, not a string",
-        r#"
-        use repoweave::vcs::{LocalRefName, RawRevisionId, RemoteRef, Vcs};
-        use std::path::Path;
-        pub fn clone(
-            vcs: &dyn Vcs,
-            dest: &Path,
-            name: &LocalRefName,
-            declared: &RemoteRef,
-            pin: Option<&RawRevisionId>,
-        ) {
-            let _ = vcs.clone_attached_at("x", dest, name, declared, pin);
+            let _ = vcs.clone_repo(source, dest, CloneCheckout::RemoteDefault);
         }
         "#,
     );

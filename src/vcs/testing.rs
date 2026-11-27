@@ -628,7 +628,12 @@ impl Vcs for FakeVcs {
         unsupported("init_bare_repo")
     }
 
-    fn clone_repo(&self, _url: &CloneUrl, _dest: &Path) -> Result<RemoteHandle, VcsError> {
+    fn clone_repo(
+        &self,
+        _url: &CloneUrl,
+        _dest: &Path,
+        _checkout: crate::vcs::CloneCheckout,
+    ) -> Result<RemoteHandle, VcsError> {
         unsupported("clone_repo")
     }
 
@@ -675,17 +680,6 @@ impl Vcs for FakeVcs {
 
     fn checkout_recorded_elsewhere(&self, _checkout: &Path) -> Option<PathBuf> {
         unsupported("checkout_recorded_elsewhere")
-    }
-
-    fn clone_attached_at(
-        &self,
-        _url: &CloneUrl,
-        _dest: &Path,
-        _name: &LocalRefName,
-        _declared: &RemoteRef,
-        _pin: Option<&RawRevisionId>,
-    ) -> Result<MemberBirth, VcsError> {
-        unsupported("clone_attached_at")
     }
 
     fn remote_default_branch(

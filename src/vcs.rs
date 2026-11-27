@@ -2043,12 +2043,16 @@ pub enum PinOutcome {
     Unreachable,
 }
 
-/// A checkout [`Vcs::clone_attached_at`] created: where it sits, and what
-/// became of the pin it was asked to start at.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MemberBirth {
-    pub at: ResolvedRevisionId,
-    pub pin: PinOutcome,
+/// What a new clone's checkout stands on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CloneCheckout {
+    /// The branch the remote names as its default, made from the remote's
+    /// copy, with its files written.
+    RemoteDefault,
+    /// A branch with no commit, and no file: the clone makes no local branch,
+    /// so nothing stands to be moved when core brings the checkout onto the
+    /// branch it belongs on.
+    Unborn,
 }
 
 /// What a pruning fetch did, and what the VCS said while it did it.
@@ -3254,12 +3258,18 @@ pub trait Vcs: Send + Sync {
     /// against the very thing creation was for.
     fn init_bare_repo(&self, dest: &Path) -> Result<(), VcsError>;
 
-    /// Clone `url` into `dest`, and the remote the clone made.
+    /// Clone `url` into `dest`, its checkout standing on what `checkout`
+    /// says, and the remote the clone made.
     ///
     /// The VCS names it as it names the remote of any clone it makes, and no
     /// caller relies on the name: every later use of a remote resolves its
     /// role, the url remote of a member by the url it records.
-    fn clone_repo(&self, url: &CloneUrl, dest: &Path) -> Result<RemoteHandle, VcsError>;
+    fn clone_repo(
+        &self,
+        url: &CloneUrl,
+        dest: &Path,
+        checkout: CloneCheckout,
+    ) -> Result<RemoteHandle, VcsError>;
 
     /// The remote that has `url`. Nothing is written: an absent remote comes
     /// back as the one [`StoreOps::add_remote`] would add, so a verb judges
@@ -3318,32 +3328,6 @@ pub trait Vcs: Send + Sync {
     // ---- MOVE --------------------------------------------------------------
 
     // ---- ATTACH ------------------------------------------------------------
-
-    /// Materialize `url` at `dest` with the checkout attached to `name`,
-    /// positioned at the lock scalar `pin` when the new clone holds it, else at
-    /// the tip of `declared`; the result says which, and where.
-    ///
-    /// The **birth** arm of `rwv clone` and of `rwv update` for a member not
-    /// on disk: no consent token, because there was no prior attachment to
-    /// lose. The birth target is the pin, not the remote tip. Cloning onto the
-    /// tip and then aligning would make bootstrapping a weave from a lock that
-    /// is behind origin a *rewind*, and a rewinding MOVE needs a backup of the
-    /// tip it leaves — so that sequence would back up every repo for nothing. A pin the clone does
-    /// not hold is [`PinOutcome::Unreachable`], and a member with no `pin`
-    /// starts at the tip with [`PinOutcome::None`]; neither is a failure.
-    ///
-    /// One call rather than a clone plus an align so there is no way to
-    /// point the positioning half at a repo this call did not just create:
-    /// a checkout that relocates a branch it does not own is a MOVE, and
-    /// the caller holds no witness for one.
-    fn clone_attached_at(
-        &self,
-        url: &CloneUrl,
-        dest: &Path,
-        name: &LocalRefName,
-        declared: &RemoteRef,
-        pin: Option<&RawRevisionId>,
-    ) -> Result<MemberBirth, VcsError>;
 
     // ---- publish ----------------------------------------------------------
 

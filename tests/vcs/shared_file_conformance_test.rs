@@ -11,7 +11,7 @@
 //! The updates tested are the eight working-tree writers rwv's verbs call, read
 //! off their call sites, not derived: a new writer reddens nothing until it is
 //! added here. Left out on purpose are `cancel_in_flight_op`, the replaying
-//! rebase and `clone_attached_at`, which do not write into a file another
+//! rebase and a member's clone, which do not write into a file another
 //! workspace shares.
 //!
 //! Each update is the `Vcs` method rwv's verbs reach for it, called directly:

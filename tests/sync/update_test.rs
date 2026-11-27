@@ -732,6 +732,70 @@ fn update_clones_a_member_the_lock_lacks_on_its_declared_branch_and_leaves_the_l
 }
 
 #[test]
+fn a_member_born_behind_the_remote_takes_in_from_its_declared_branch_and_keeps_no_backup() {
+    let p = Pair::new(true);
+
+    rwv()
+        .arg("update")
+        .current_dir(&p.workspace)
+        .assert()
+        .success();
+
+    for (dest, branch) in [(p.member(MEMBER_A), "main"), (p.member(MEMBER_B), B_BRANCH)] {
+        assert_eq!(
+            common::git_in(&dest, &["rev-parse", "--abbrev-ref", "@{upstream}"]),
+            format!("origin/{branch}"),
+            "a born member takes in from its declared branch on the remote"
+        );
+        assert_eq!(
+            common::git_in(&dest, &["for-each-ref", "refs/rwv/"]),
+            "",
+            "a birth at a pin behind the remote's tip moves no branch, so it keeps nothing"
+        );
+        assert_eq!(
+            common::git_in(
+                &dest,
+                &["for-each-ref", "--format=%(refname)", "refs/heads/"]
+            ),
+            format!("refs/heads/{branch}"),
+            "the clone leaves no branch but the declared one"
+        );
+    }
+}
+
+#[test]
+fn a_clone_left_with_no_branch_is_brought_onto_its_pin_by_the_next_update() {
+    let p = Pair::new(true);
+    let dest = p.member(MEMBER_A);
+    std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+    common::git_in(
+        dest.parent().unwrap(),
+        &[
+            "clone",
+            "--no-checkout",
+            &common::file_url(&p.bare_a),
+            &dest.to_string_lossy(),
+        ],
+    );
+    common::git_in(&dest, &["update-ref", "-d", "refs/heads/main", &p.second_a]);
+    common::git_in(&dest, &["config", "--remove-section", "branch.main"]);
+
+    rwv()
+        .arg("update")
+        .current_dir(&p.workspace)
+        .assert()
+        .success();
+
+    assert_eq!(current_branch(&dest).as_deref(), Some("main"));
+    assert_eq!(
+        common::git_in(&dest, &["rev-parse", "HEAD"]),
+        p.first_a,
+        "the clone a cut-short birth left is aligned at its pin"
+    );
+    assert_eq!(common::git_in(&dest, &["status", "--porcelain"]), "");
+}
+
+#[test]
 fn update_with_no_lock_clones_every_member_at_its_branch_tip_and_creates_no_lock() {
     let p = Pair::new(false);
     assert_eq!(p.lock_bytes(), None, "precondition: there is no lock");

@@ -68,10 +68,6 @@ const SEAM: &[Trait] = &[
                      where no view can hold them",
                 ),
             ),
-            (
-                "clone_attached_at",
-                Pending("a clone and a move in one, until it is a clone then a bring"),
-            ),
         ],
     ),
     (

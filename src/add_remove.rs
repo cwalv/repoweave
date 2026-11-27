@@ -1325,7 +1325,7 @@ fn clone_into(vcs: &dyn Vcs, clone_url: &CloneUrl, dest: &Path) -> anyhow::Resul
         std::fs::create_dir_all(parent)
             .with_context(|| format!("failed to create directory {}", parent.display()))?;
     }
-    vcs.clone_repo(clone_url, dest)
+    vcs.clone_repo(clone_url, dest, crate::vcs::CloneCheckout::RemoteDefault)
         .with_context(|| format!("failed to clone '{}' into {}", clone_url, dest.display()))?;
     Ok(())
 }
@@ -2096,9 +2096,10 @@ pub fn run_add_new(
                         left.make_dir_all(parent)?;
                     }
                     left.made.push(Made::Repo(dest.clone()));
-                    vcs.clone_repo(&plan.url, &dest).with_context(|| {
-                        format!("failed to clone '{}' into {}", plan.url, dest.display())
-                    })?;
+                    vcs.clone_repo(&plan.url, &dest, crate::vcs::CloneCheckout::RemoteDefault)
+                        .with_context(|| {
+                            format!("failed to clone '{}' into {}", plan.url, dest.display())
+                        })?;
                     cloned_from = Some(bare_path);
                 }
             }

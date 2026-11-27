@@ -485,9 +485,9 @@ const ALLOWLIST: &[Allowed] = &[
     Allowed {
         file: "git.rs",
         pattern: "\"checkout\"",
-        count: 4,
+        count: 3,
         callers: &[],
-        justification: "Four sites, none of which can reposition a \
+        justification: "Three sites, none of which can reposition a \
             checkout without first saying which kind of ref write it is \
             performing; the first two are the git backend's own, reached \
             only from its restore. \
@@ -509,18 +509,7 @@ const ALLOWLIST: &[Allowed] = &[
             Reached only by abort's switch back of a checkout to the branch \
             its savepoint names, after the working copy the move would \
             discard is kept. \
-            (3) clone_attached_at: the second half of a birth, and it can \
-            only ever run against a repo the first half of the same call \
-            just created — there is no signature that points it at an \
-            existing one. `-B` therefore repositions a ref git minted \
-            moments earlier with no working tree hanging off it and no \
-            observer, which is what makes it a birth rather than a MOVE \
-            (`rwv update` for a member not on disk is the other birth site). With an explicit \
-            start point there is no checkout.guess and no tag lookup, and \
-            the -- terminator keeps a path-shaped name out of the pathspec \
-            list; the clone runs --no-checkout, so no working tree is ever \
-            materialized at the remote tip for this to overwrite. \
-            (4) NestedCheckouts::follow: moves a submodule's checkout to the \
+            (3) NestedCheckouts::follow: moves a submodule's checkout to the \
             commit its member records (`checkout --detach <commit>`, no -f), \
             only where that checkout is on no branch, holds no edits by its \
             own status, and stands on a commit another ref of its store \
@@ -543,13 +532,21 @@ const ALLOWLIST: &[Allowed] = &[
     Allowed {
         file: "git.rs",
         pattern: "\"update-ref\"",
-        count: 1,
+        count: 2,
         callers: &[],
-        justification: "(3) create_from_copy(): \
+        justification: "(1) create_from_copy(): \
             detaches HEAD, with --no-deref, in a submodule repository the \
             same call cloned an instant before and that nothing else has \
             seen; its branches are left as the clone made them; it touches \
-            no user ref.",
+            no user ref. \
+            (2) unmake_cloned_branch(): deletes the local branch a \
+            `clone --no-checkout` made of the remote's default, in the \
+            repository the same clone_repo call created an instant before, \
+            compare-and-swap from the tip the clone gave it. No file stands \
+            on it and nothing has read it; its commits are the remote copy's, \
+            which stays. The checkout is left on a branch with no commit, \
+            for a Switch to make the declared branch where it starts, so a \
+            member born at a pin behind the remote never needs a rewind.",
     },
     Allowed {
         file: "git.rs",

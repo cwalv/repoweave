@@ -1328,7 +1328,9 @@ fn bring_one(
             let birth = primary_lock
                 .and_then(|l| l.get_entry(repo_path))
                 .or(lock_entry.as_ref());
-            if let Err(error) = clone_member(verb, vcs, repo_path, entry, &dest, birth, &emit) {
+            if let Err(error) =
+                clone_member(verb, vcs, views, repo_path, entry, &dest, birth, &emit)
+            {
                 return MemberStep::Failed(error);
             }
         }
@@ -1363,6 +1365,7 @@ fn bring_one(
     match clone_member(
         verb,
         vcs,
+        views,
         repo_path,
         entry,
         &dest,
@@ -1377,10 +1380,15 @@ fn bring_one(
 /// Clone the member at `repo_path` into `dest`: born attached to the local
 /// counterpart of the branch the manifest declares, at `birth`'s pin where the
 /// clone holds it, else at that branch's tip on the remote.
+///
+/// The clone makes no local branch and writes no file, and the bring makes the
+/// branch where it starts: a branch made at the remote's tip and then moved
+/// back to an older pin would be a rewind, whose tip must be kept first.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn clone_member(
     verb: &'static str,
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     repo_path: &RepoPath,
     entry: &RepoEntry,
     dest: &Path,
@@ -1408,29 +1416,47 @@ pub(crate) fn clone_member(
         entry.role
     ));
 
-    // A lock-pinned clone is born ATTACHED AT THE PIN — one operation, not a
-    // clone followed by an align. Cloning to the remote tip and then moving
-    // to the pin would leave the member detached, which is not a state a
-    // clone is entitled to put an operator's checkout in.
     let counterpart = entry.branch.local_counterpart();
-    let cloned = vcs
-        .clone_attached_at(
-            &clone_url,
-            dest,
-            &counterpart,
-            &entry.branch.on_remote(),
-            birth.map(|pin| &pin.version),
+    let failed = || {
+        format!(
+            "{}: failed to materialize {} on branch '{}'",
+            repo_path.as_str(),
+            clone_url,
+            entry.branch,
         )
-        .with_context(|| {
-            format!(
-                "{}: failed to materialize {} on branch '{}'",
-                repo_path.as_str(),
-                clone_url,
-                entry.branch,
-            )
-        });
-    let born = cloned?;
-    match (born.pin, birth) {
+    };
+    let remote = vcs
+        .clone_repo(&clone_url, dest, crate::vcs::CloneCheckout::Unborn)
+        .with_context(failed)?;
+    let (start, pin) = birth_point(vcs, views, dest, &remote, entry, birth).with_context(failed)?;
+    let departure =
+        crate::alignment::Departure::of_move(vcs, views, dest, &start).with_context(failed)?;
+    views
+        .bring_to(
+            vcs,
+            dest,
+            crate::vcs::BringTo::Switch {
+                branch: crate::vcs::FoundBranch::new_at(
+                    dest.to_path_buf(),
+                    crate::vcs::RawRefName::new(counterpart.as_str()),
+                    start,
+                ),
+                departure,
+            },
+            None,
+        )
+        .with_context(failed)?;
+    let branch = crate::vcs::RawRefName::new(counterpart.as_str());
+    let upstream = crate::vcs::Upstream {
+        remote,
+        branch: crate::vcs::RawRefName::new(entry.branch.on_remote().branch()),
+    };
+    views
+        .store_write(vcs, dest, |store, _| {
+            Ok(((), store.set_takes_in_from(&branch, None, Some(&upstream))?))
+        })
+        .with_context(failed)?;
+    match (pin, birth) {
         (PinOutcome::Reached, Some(pin)) => emit(&format!(
             "rwv {verb}: cloned {} onto {counterpart} at {}",
             repo_path.as_str(),
@@ -1448,7 +1474,39 @@ pub(crate) fn clone_member(
             repo_path.as_str(),
         )),
     }
-    Ok(born.pin)
+    Ok(pin)
+}
+
+/// Where a member's new clone at `dest` is born: at `birth`'s pin where the
+/// clone holds it, read in the clone alone so a pin the remote has and the
+/// clone lacks is not fetched for, else at `remote`'s copy of the declared
+/// branch.
+fn birth_point(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dest: &Path,
+    remote: &crate::vcs::RemoteHandle,
+    entry: &RepoEntry,
+    birth: Option<&LockEntry>,
+) -> anyhow::Result<(crate::vcs::ResolvedRevisionId, PinOutcome)> {
+    if let Some(birth) = birth {
+        if let Some(at) = views
+            .handle(vcs, dest)?
+            .resolve(&Spelled::in_lock(birth.version.as_str()))?
+        {
+            return Ok((at.into(), PinOutcome::Reached));
+        }
+    }
+    let declared = crate::vcs::RawRefName::new(entry.branch.on_remote().branch());
+    let tip = views
+        .store(vcs, dest)?
+        .on_remote(remote, &declared)
+        .with_context(|| format!("the remote holds no branch {declared}"))?;
+    let outcome = match birth {
+        Some(_) => PinOutcome::Unreachable,
+        None => PinOutcome::None,
+    };
+    Ok((tip, outcome))
 }
 
 /// Make `pin` resolvable in the canonical clone at `store`, fetching from its

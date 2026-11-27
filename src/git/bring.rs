@@ -704,6 +704,14 @@ pub(super) fn bring(
         Operation::BringUp => residue_files(dir, &s, &plan.writes)?,
         _ => Vec::new(),
     };
+    let created = match &intent {
+        Intent::Switch {
+            branch,
+            created: true,
+            ..
+        } if plan.set_back.is_none() => Some(branch.clone()),
+        _ => None,
+    };
     bracket.mark(Marker::new(operation, key.cloned(), start, intent))?;
     match operation {
         Operation::BringUp => {
@@ -749,7 +757,8 @@ pub(super) fn bring(
         wrote: plan.writes.clone(),
         edits: EditsOutcome::None,
     };
-    finish_call(
+    let left = plan.seen.on.branch().cloned();
+    let mut brought = finish_call(
         at,
         bracket,
         recorded_under(operation, key),
@@ -757,7 +766,18 @@ pub(super) fn bring(
         &plan.seen,
         plan.writes,
         &[],
-    )
+    )?;
+    if let Some(name) = created.filter(|name| left.as_ref() != Some(name)) {
+        brought.effect = Effect::Many(vec![
+            Effect::Branch {
+                name,
+                from: None,
+                to: Some(t),
+            },
+            brought.effect,
+        ]);
+    }
+    Ok(brought)
 }
 
 /// The key a finished bring records its outcome under: a rewrite of the tip

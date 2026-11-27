@@ -6,12 +6,11 @@ use crate::registry::{CloneUrl, RecordedRemote};
 use crate::vcs::{
     AbsentRemote, Action, Annotation, Arg, BackupMark, BackupSource, BackupWitness, CommitId,
     ConflictOp, ContentIdentity, DerivedContentPolicy, DerivedContentResolution, DiscardOutcome,
-    Holds, InTheWay, LocalRefName, LockDriverPart, MemberBirth, MidOperation, On, PathStanding,
-    PinOutcome, PruningFetch, RawRefName, RawRevisionId, RecordedSubmodule, RefOrigin,
-    RefRestoreOutcome, RefSavepoint, RefreshScope, RefreshWrite, RemoteDefaultBranch, RemoteHandle,
-    RemoteNameTaken, RemoteRef, ResolvedRevisionId, Spelling, StoppedKind, SubmoduleBirth,
-    SubmoduleCheckout, SubmoduleFollow, ToolReadiness, TrackedFile, TrackedFileKind,
-    UnconfirmedRemote, UrlRemote, Vcs, VcsError, VerifiedRestoreOutcome,
+    Holds, InTheWay, LocalRefName, LockDriverPart, MidOperation, On, PathStanding, PruningFetch,
+    RawRefName, RecordedSubmodule, RefOrigin, RefRestoreOutcome, RefSavepoint, RefreshScope,
+    RefreshWrite, RemoteDefaultBranch, RemoteHandle, RemoteNameTaken, ResolvedRevisionId, Spelling,
+    StoppedKind, SubmoduleBirth, SubmoduleCheckout, SubmoduleFollow, ToolReadiness, TrackedFile,
+    TrackedFileKind, UnconfirmedRemote, UrlRemote, Vcs, VcsError, VerifiedRestoreOutcome,
 };
 use crate::vcs::{Attribution, CheckoutRestorePlan, Integrates, OwnStep, RefRestorePlan};
 use crate::vcs::{Checkout, Identity, Registration, Store};
@@ -1743,6 +1742,30 @@ impl GitVcs {
         Ok(nested)
     }
 
+    /// Undo the local branch a clone made of the remote's default, and its
+    /// settings, from the tip the clone gave it. Git makes one even under
+    /// `--no-checkout` and offers no way to decline it; with no file written
+    /// and nothing yet having read it, removing it leaves the checkout on a
+    /// branch with no commit.
+    fn unmake_cloned_branch(dest: &Path) -> Result<(), VcsError> {
+        let tip = match Self::run_trimmed(["rev-parse", "--verify", "-q", "HEAD"], dest) {
+            Ok(tip) => tip,
+            Err(VcsError::Failed { ran: true, .. }) => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        let branch = Self::run_trimmed(["symbolic-ref", "-q", "HEAD"], dest)?;
+        Self::run(["update-ref", "-d", &branch, &tip], dest)?;
+        let Some(name) = branch.strip_prefix(LOCAL_BRANCH_NAMESPACE) else {
+            return Ok(());
+        };
+        let settings = format!("branch.{name}");
+        // Exits non-zero where the clone recorded no settings for the branch.
+        match Self::run(["config", "--remove-section", &settings], dest) {
+            Ok(_) | Err(VcsError::Failed { ran: true, .. }) => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
+
     fn registration_dir(store: &Path, checkout: &Path) -> Result<Option<PathBuf>, VcsError> {
         let common = Self::run_trimmed(
             ["rev-parse", "--path-format=absolute", "--git-common-dir"],
@@ -2325,19 +2348,6 @@ impl GitVcs {
         }
     }
 
-    /// The commit the ref `name` points at in `repo`, peeled to a commit.
-    fn named_commit(repo: &Path, spelled: &str) -> Result<CommitId, VcsError> {
-        let deref = format!("{spelled}^{{commit}}");
-        let args = ["rev-parse", "--verify", "--quiet", &deref];
-        match Self::run_trimmed_or_absent(args, repo, Absent::Revision)? {
-            Some(printed) => commit_id_printed(&printed, &args, repo),
-            None => Err(VcsError::command_failed(
-                args.iter().map(|a| (*a).to_owned()).collect(),
-                repo,
-                format!("{spelled} names no commit"),
-            )),
-        }
-    }
     /// The directory to run ref-level git commands in for a canonical
     /// store path.
     ///
@@ -2562,12 +2572,21 @@ impl Vcs for GitVcs {
         Ok(())
     }
 
-    fn clone_repo(&self, url: &CloneUrl, dest: &Path) -> Result<RemoteHandle, VcsError> {
+    fn clone_repo(
+        &self,
+        url: &CloneUrl,
+        dest: &Path,
+        checkout: crate::vcs::CloneCheckout,
+    ) -> Result<RemoteHandle, VcsError> {
         let dest_arg = GitArg::from_path(dest, "destination path")?;
-        Self::run(
-            Argv::from(["clone"]).text(url.as_str()).path(&dest_arg),
-            Path::new("."),
-        )?;
+        let clone = match checkout {
+            crate::vcs::CloneCheckout::RemoteDefault => Argv::from(["clone"]),
+            crate::vcs::CloneCheckout::Unborn => Argv::from(["clone", "--no-checkout"]),
+        };
+        Self::run(clone.text(url.as_str()).path(&dest_arg), Path::new("."))?;
+        if checkout == crate::vcs::CloneCheckout::Unborn {
+            Self::unmake_cloned_branch(dest)?;
+        }
         Self::only_remote(dest)
     }
 
@@ -2761,57 +2780,6 @@ impl Vcs for GitVcs {
                 None => crate::vcs::BackupSource::DetachedHead,
             },
         })
-    }
-
-    fn clone_attached_at(
-        &self,
-        url: &CloneUrl,
-        dest: &Path,
-        name: &LocalRefName,
-        declared: &RemoteRef,
-        pin: Option<&RawRevisionId>,
-    ) -> Result<MemberBirth, VcsError> {
-        let dest_arg = GitArg::from_path(dest, "destination path")?;
-        // `--no-checkout`: the working tree is never materialized at the
-        // remote tip. Cloning still writes the remote's default branch as a
-        // local ref — git offers no way to decline that — but no working
-        // tree hangs off it, nothing has observed it, and rwv issues no
-        // MOVE against it. That last part is what matters: bootstrapping
-        // from a lock behind origin must not require a rewind's consent.
-        Self::run(
-            Argv::from(["clone", "--no-checkout"])
-                .text(url.as_str())
-                .path(&dest_arg),
-            Path::new("."),
-        )?;
-        let remote = Self::only_remote(dest)?;
-        // Resolved in the new clone's own object store, so a pin origin has
-        // but this clone does not is a resolution failure rather than a
-        // silent network fetch — the same locality the present-clone arm has.
-        let (at, outcome) = match pin {
-            Some(pin) => match handle::open(dest)?
-                .resolve_spelled(&crate::vcs::Spelled::in_lock(pin.as_str()))?
-            {
-                Some(at) => (at, PinOutcome::Reached),
-                None => (
-                    Self::named_commit(dest, &remote_tracking(&remote, declared.branch()))?.into(),
-                    PinOutcome::Unreachable,
-                ),
-            },
-            None => (
-                Self::named_commit(dest, &remote_tracking(&remote, declared.branch()))?.into(),
-                PinOutcome::None,
-            ),
-        };
-        // `-B` names the ref the clone just minted; with an explicit start
-        // point there is no `checkout.guess` and no tag lookup, and the `--`
-        // terminator keeps a path-shaped `name` from being read as a
-        // pathspec — the three misreads `attach_head_to` documents.
-        Self::run(
-            ["checkout", "-B", name.as_str(), at.id().as_str(), "--"],
-            dest,
-        )?;
-        Ok(MemberBirth { at, pin: outcome })
     }
 
     fn remote_default_branch(
@@ -5871,7 +5839,7 @@ mod branch_model_tests {
     fn clone_ahead_of_its_remote() -> (tempfile::TempDir, PathBuf, ResolvedRevisionId) {
         let (tmp, clone, _bare) = clone_of_bare_origin();
         let remote_tip: ResolvedRevisionId =
-            GitVcs::named_commit(&clone, "refs/remotes/origin/main")
+            CommitId::parse(&git(&clone, &["rev-parse", "refs/remotes/origin/main"]))
                 .unwrap()
                 .into();
         let local_tip = commit(&clone, "local");

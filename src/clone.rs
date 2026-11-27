@@ -196,7 +196,7 @@ pub fn run_clone(
         outln!("rwv clone: cloning project '{name}'");
     }
     let url_remote = project_vcs
-        .clone_repo(&url, &project_dir)
+        .clone_repo(&url, &project_dir, crate::vcs::CloneCheckout::RemoteDefault)
         .with_context(|| format!("failed to clone project source '{url}'"))?;
     project_vcs
         .project(&project_dir)
