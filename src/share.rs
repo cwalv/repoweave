@@ -287,12 +287,16 @@ impl Placer for SharePlacer<'_> {
             let Ok(held) = holding(&source.path, &asked) else {
                 continue;
             };
+            let links_only = !modes.contains(&Mode::Reflink);
             self.modes[at] = modes;
             for offered in held {
                 let Some(want) = uncovered.get(offered.path.as_str()).copied() else {
                     continue;
                 };
                 if offered.kind != want.kind {
+                    continue;
+                }
+                if links_only && !read_only(&source.path.join(&want.path)) {
                     continue;
                 }
                 uncovered.remove(want.path.as_str());
@@ -1809,6 +1813,66 @@ mod tests {
     }
 
     #[cfg(unix)]
+    fn a_read_only_reference_copy_is_linked_from_past_a_writable_one(endings: LineEndings) {
+        let w = Weave::listing(endings, &[("a.bin", "a\n")], Role::Reference);
+        let at = w.head();
+        let other = w.root.join("other");
+        let project = crate::workspace::project_dir(
+            &other,
+            &crate::manifest::ProjectName::new("app").unwrap(),
+        );
+        std::fs::create_dir_all(&project).unwrap();
+        let primary_project = crate::workspace::project_dir(
+            &w.root.join("primary"),
+            &crate::manifest::ProjectName::new("app").unwrap(),
+        );
+        std::fs::copy(
+            primary_project.join(Manifest::FILE_NAME),
+            project.join(Manifest::FILE_NAME),
+        )
+        .unwrap();
+        let copy = other.join(REPO);
+        std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+        git(
+            &w.store,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "copy",
+                copy.to_str().unwrap(),
+                at.id().as_str(),
+            ],
+        );
+        crate::settle::settle(git_vcs().as_ref(), &copy, Role::Reference).unwrap();
+        let fs = FakePrimitives::default();
+        fs.fail_from(&w.store, io::ErrorKind::Unsupported);
+        fs.fail_from(&copy, io::ErrorKind::Unsupported);
+
+        let (dest, placement) = w.populate_as("seat", &at, Role::Reference, &fs);
+
+        let sources: Vec<PathBuf> = fs
+            .links()
+            .into_iter()
+            .filter(|(_, to)| {
+                !to.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with(".rwv-place-probe")
+            })
+            .map(|(from, _)| from)
+            .collect();
+        if declared() {
+            assert_eq!(sources, vec![copy.join("a.bin")]);
+            assert_eq!(placement.hardlinked, 1);
+        } else {
+            assert!(sources.is_empty(), "linked on {}", std::env::consts::OS);
+        }
+        assert_checked_out(&dest);
+    }
+
+    #[cfg(unix)]
     fn a_member_that_is_not_reference_never_shares_a_file(endings: LineEndings) {
         let w = read_only_reference(endings, &[("a.bin", "a\n")]);
         let at = w.head();
@@ -1986,6 +2050,8 @@ mod tests {
         a_reference_file_no_clone_can_place_is_linked_to_a_read_only_reference_copy,
         #[cfg(unix)]
         a_writable_source_file_is_never_linked,
+        #[cfg(unix)]
+        a_read_only_reference_copy_is_linked_from_past_a_writable_one,
         #[cfg(unix)]
         a_member_that_is_not_reference_never_shares_a_file,
         #[cfg(unix)]
