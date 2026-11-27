@@ -57,6 +57,9 @@ pub struct Mutants {
     /// A create unmarks without comparing the files it placed to the
     /// record.
     pub placed_unverified: bool,
+    /// A create's live verify writes a path unlike the record again with
+    /// nothing kept first.
+    pub verify_unkept: bool,
 }
 
 /// How a create fills its files: by writing every one, or by placing what
@@ -89,6 +92,7 @@ pub enum Pc {
     Register,
     Place(u8),
     Files(u8),
+    VerifyKeep,
     Verify(u8),
     Deregister,
     Result,
@@ -103,9 +107,12 @@ pub fn table_step(op: Op, pc: Pc) -> Option<&'static str> {
     match (op, pc) {
         (Op::Remove, Pc::Keep) => Some("K"),
         (_, Pc::Mark) => Some("M"),
-        (Op::Create, Pc::Register | Pc::Place(_) | Pc::Files(_) | Pc::Verify(_)) => Some("W1"),
+        (
+            Op::Create,
+            Pc::Register | Pc::Place(_) | Pc::Files(_) | Pc::VerifyKeep | Pc::Verify(_),
+        ) => Some("W1"),
         (Op::Remove, Pc::Files(_) | Pc::Deregister) => Some("W1"),
-        (Op::Remove, Pc::Place(_) | Pc::Verify(_)) => None,
+        (Op::Remove, Pc::Place(_) | Pc::VerifyKeep | Pc::Verify(_)) => None,
         (_, Pc::Result) => Some("R"),
         (_, Pc::Unmark) => Some("U"),
         (Op::Create, Pc::Keep | Pc::Deregister) | (Op::Remove, Pc::Register) => None,
@@ -202,7 +209,7 @@ fn now(s: &S) -> Start {
 fn after_files(cfg: &Cfg, i: u8) -> Pc {
     match cfg.op {
         _ if (i as usize) + 1 < P => Pc::Files(i + 1),
-        Op::Create if cfg.placement != Placement::Written => Pc::Verify(0),
+        Op::Create if cfg.placement != Placement::Written => Pc::VerifyKeep,
         Op::Create => Pc::Result,
         Op::Remove => Pc::Deregister,
     }
@@ -357,14 +364,36 @@ fn step(s: &mut S, cfg: &Cfg) -> String {
             );
             l
         }
+        Pc::VerifyKeep => {
+            let f = files(s);
+            let unlike = (0..P).any(|p| f[p] != populated(p));
+            let l = if unlike && !cfg.mutants.placed_unverified {
+                if !cfg.mutants.verify_unkept {
+                    for c in &f {
+                        ids(c, &mut s.kept);
+                    }
+                }
+                s.k = Some(now(s));
+                "a path unlike the record: the checkout's state kept first"
+            } else {
+                s.k = Some(now(s));
+                "every path holds the record"
+            };
+            goto(s, Pc::Verify(0));
+            l.into()
+        }
         Pc::Verify(i) => {
             let p = i as usize;
             let mut f = files(s);
+            let seen = s.k.as_ref().map(|k| k.files[p].clone());
+            if p + 1 == P {
+                s.k = None;
+            }
             let l = if f[p] == populated(p) || cfg.mutants.placed_unverified {
                 format!("path {p} matches the record")
-            } else if f[p] == placed(cfg, p) {
+            } else if Some(&f[p]) == seen.as_ref() {
                 f[p] = populated(p);
-                format!("path {p} placed unlike the record: checked out again")
+                format!("path {p} unlike the record, kept: checked out again")
             } else {
                 f[p] = populated(p);
                 s.window = true;
@@ -959,6 +988,7 @@ pub fn steps_run(op: Op) -> BTreeSet<&'static str> {
         Pc::Register,
         Pc::Place(0),
         Pc::Files(0),
+        Pc::VerifyKeep,
         Pc::Verify(0),
         Pc::Deregister,
         Pc::Result,

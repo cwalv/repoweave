@@ -95,6 +95,9 @@ pub struct Mutants {
     pub repair_unkept: bool,
     /// A create's recovery leaves a placed file that is not the record's.
     pub finish_unrepaired: bool,
+    /// A create's live verify writes a file unlike the record again with
+    /// nothing kept first.
+    pub verify_unkept: bool,
 }
 
 /// How a create fills its files: by writing every one, or by placing what
@@ -484,13 +487,19 @@ fn call_step(cfg: &Cfg, s: &mut S, i: u8, act: Act, pc: CallPc) -> String {
         }
         CallPc::Verify => {
             let seen = s.slots[ri].file;
+            if !cfg.mutants.verify_unkept {
+                keep(&mut s.kept, seen);
+            }
             proc(s).seen = seen;
             next(s, CallPc::Repair);
-            format!("slot {ri}: each placed file compared to the record")
+            format!("slot {ri}: each placed file compared to the record, what differs kept first")
         }
         CallPc::Repair => {
-            if matches!(proc(s).seen, Some(F::Off | F::T(_))) && !cfg.mutants.placed_unverified {
-                overwrite(s, ri);
+            let seen = proc(s).seen;
+            if matches!(seen, Some(F::Off | F::T(_))) && !cfg.mutants.placed_unverified {
+                if s.slots[ri].file != seen {
+                    overwrite(s, ri);
+                }
                 s.slots[ri].file = Some(F::Tgt);
             }
             next(s, CallPc::Result);

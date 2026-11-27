@@ -98,8 +98,8 @@ A violation prints the shortest trace from an initial state, and for
   `--continue` or abort's to finish; a live git refuses `Busy`. A retire keeps the workweave when
   a removal fails. A create with `--placement placed` registers without
   files, places what other checkouts of the store hold, writes the missing
-  files, compares each placed file to the record and checks out again each
-  one that differs, all inside its marker; `placed-mismatch` has the placer
+  files, compares each placed file to the record and, keeping first what
+  differs, checks out again each one that differs, all inside its marker; `placed-mismatch` has the placer
   take a file whose bytes are not the record's. Killed between placed paths
   or between the compare and the repair, the create's recovery writes the
   missing files and keeps first, then checks out again, every file that
@@ -206,11 +206,14 @@ the stop state after its last commit), so a kill falls between or
   written, an operator's write after the kill included. With
   `--placement placed`, create registers without files, places each path
   from another checkout of the store, writes the paths still missing, then
-  compares each path to the record and writes again each one that differs;
+  compares each path to the record and, where one differs, keeps the
+  checkout's state in one backup and writes again each one that differs;
   under `placed-mismatch` the placer puts another version at a path. A kill
   between placed paths, or between that compare and the write, is finished
   by the same rule. A create that unmarks with a placed path unlike the
-  record is `WRONG-WRITE` (`--mut-placed-unverified`).
+  record is `WRONG-WRITE` (`--mut-placed-unverified`); a live verify that
+  writes again with nothing kept first is `LOSS` (`--mut-verify-unkept`),
+  in both explorers.
 - `update.rs`: `rwv update --remote` over up to three repos: each branch
   the remote moved past reset as a ref, then pinned, under the operation's
   record, with rwv killed between any two steps, then `--continue` or

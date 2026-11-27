@@ -221,6 +221,7 @@ fn linked_cfg(a: &Args) -> Result<linked::Cfg, String> {
             undo_by_journal: a.has("--mut-undo-by-journal"),
             doctor_finishes_keyed: a.has("--mut-doctor-finishes-keyed"),
             placed_unverified: a.has("--mut-placed-unverified"),
+            verify_unkept: a.has("--mut-verify-unkept"),
             repair_unkept: a.has("--mut-repair-unkept"),
             finish_unrepaired: a.has("--mut-finish-unrepaired"),
         },
@@ -256,6 +257,7 @@ fn checkouts_cfg(a: &Args) -> Result<checkouts::Cfg, String> {
             recover_ignores_moved: a.has("--mut-recover-ignores-moved"),
             no_keep_first: a.has("--mut-no-keep-first"),
             placed_unverified: a.has("--mut-placed-unverified"),
+            verify_unkept: a.has("--mut-verify-unkept"),
         },
     })
 }
@@ -742,6 +744,7 @@ const RELEASE: &[&str] = &[
     "linked align --placement placed-mismatch --kills 0 --edits 0 --mut-placed-unverified --expect WRONG-WRITE",
     "linked align --placement placed-mismatch --kills 1 --edits 0 --mut-finish-unrepaired --expect WRONG-WRITE",
     "linked align --placement placed --kills 1 --edits 1 --mut-repair-unkept --expect LOSS",
+    "linked align --placement placed --concurrent --edits 1 --kills 0 --mut-verify-unkept --expect LOSS",
     "linked mixed --left unkeyed --edits 2 --kills 2 --concurrent --check-reduction",
     "linked retire --left other-op --edits 2 --kills 2 --concurrent --check-reduction",
     "hold --readers 3 --writers 2 --kills 1 --hook-job",
@@ -797,6 +800,7 @@ const RELEASE: &[&str] = &[
     "checkouts create --mut-finish-overwrites --expect LOSS",
     "checkouts create --placement placed-mismatch --edits 0 --commits 0 --kills 0 --mut-placed-unverified --expect WRONG-WRITE",
     "checkouts create --placement placed-mismatch --edits 1 --commits 0 --kills 1 --mut-finish-overwrites --expect LOSS",
+    "checkouts create --placement placed-mismatch --concurrent --edits 1 --commits 0 --kills 0 --mut-verify-unkept --expect LOSS",
     "checkouts remove --consent --mut-finish-overwrites --expect LOSS",
     "checkouts create --mut-recover-ignores-moved --expect WRONG-WRITE",
     "checkouts remove --consent --edits 2 --mut-recover-ignores-moved --expect LOSS",
