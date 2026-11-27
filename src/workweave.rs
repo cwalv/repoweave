@@ -1547,7 +1547,7 @@ pub(crate) fn replace_standalone_member(
             aside.display()
         )
     });
-    views.moved_unseen(&slot);
+    views.deleted(&slot);
     moved_aside?;
 
     // A worktree once registered at the slot is stale now that the slot is
@@ -1583,10 +1583,7 @@ pub(crate) fn replace_standalone_member(
             Ok(born)
         }
         Err(e) if slot.symlink_metadata().is_err() => match std::fs::rename(&aside, &slot) {
-            Ok(()) => {
-                views.moved_unseen(&slot);
-                Err(e)
-            }
+            Ok(()) => Err(e),
             Err(restore) => Err(e.context(format!(
                 "the full clone of {repo_path} is left at {} (moving it back failed: {restore})",
                 aside.display()
@@ -4187,7 +4184,26 @@ pub(crate) fn remove_linked(
         true => Some((views.handle(vcs, path)?, views.checkout(vcs, path)?)),
         false => None,
     };
-    let removed = vcs.linked_in(store, |linked| {
+    let removed = views.linked(vcs, store, |linked| {
+        let removed = remove_through(linked, standing, seen, path, key)?;
+        let effect = removed.effect.clone();
+        Ok((removed, effect))
+    });
+    views.removed_checkout(path);
+    removed
+}
+
+fn remove_through(
+    linked: &dyn crate::vcs::LinkedCheckouts,
+    standing: Option<crate::vcs::Interrupted>,
+    seen: Option<(
+        crate::vcs::Checkout,
+        std::sync::Arc<crate::vcs::CheckoutView>,
+    )>,
+    path: &Path,
+    key: Option<&crate::vcs::RecordKey>,
+) -> Result<crate::vcs::Removed, VcsError> {
+    {
         if let Some(stopped) = standing {
             if !same_op(stopped.key.as_ref(), key) {
                 return Err(VcsError::Refused {
@@ -4219,17 +4235,6 @@ pub(crate) fn remove_linked(
             });
         };
         linked.remove_checkout(checkout, &seen, key)
-    });
-    views.removed_checkout(path);
-    match removed {
-        Ok(removed) => {
-            views.applied(vcs, store, &removed.effect)?;
-            Ok(removed)
-        }
-        Err(e) => {
-            views.moved_unseen(store);
-            Err(e)
-        }
     }
 }
 

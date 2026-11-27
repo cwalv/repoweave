@@ -1427,7 +1427,6 @@ impl Carrier<'_> {
                 &carrying.from,
                 crate::vcs::MoveWarrant::Kept(kept),
             );
-            views.moved_unseen(&dir);
             moved_ref?;
             carried.push(Carried {
                 repo: carrying.repo.clone(),

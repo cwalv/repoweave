@@ -1903,9 +1903,6 @@ fn act(
     }
     let run = crate::update::align_after(views, here.ctx, 1, output, VERB);
     let repos = savepoint_repos(here, &record);
-    for (dir, _) in &repos {
-        views.moved_unseen(dir);
-    }
     let run = run?;
     run.tail?;
     op.finish(views, &repos);

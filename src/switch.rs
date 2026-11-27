@@ -488,7 +488,6 @@ pub(crate) fn judge_creation(
 
     let store = Store::open(vcs, views, dir)?;
     let settled = store.settle();
-    views.moved_unseen(dir);
     let view = settled.map_err(|e| write_refusal(vcs, views, &store, project, dir, &new, e))?;
 
     let record = match &target {
@@ -595,7 +594,6 @@ pub(crate) fn write_created_record(
             }])
         })
         .map_err(|e| write_refusal(vcs, views, &store, project, dir, new, e));
-    views.moved_unseen(dir);
     written?;
     Ok(replaced.map(|old| {
         format!(
@@ -898,7 +896,6 @@ pub(crate) fn judge_opening(
 
     let store = Store::open(vcs, views, dir)?;
     let settled = store.settle();
-    views.moved_unseen(dir);
     let view = settled.map_err(|e| write_refusal(vcs, views, &store, project, dir, &branch, e))?;
     let record = match view.lookup(&branch) {
         Lookup::Value(record) => Some(record),

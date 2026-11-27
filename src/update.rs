@@ -322,7 +322,6 @@ fn follow_member_submodules(
         }
         crate::share::follow_submodules(vcs_for(entry.vcs_type).as_ref(), views, &member)
             .report(&format!("rwv {verb}: "), repo_path);
-        views.moved_unseen(&member);
     }
     Ok(())
 }
@@ -696,7 +695,6 @@ fn materialize_workweave_members(
                 entry.recurse_submodules,
                 &format!("rwv {verb}: "),
             );
-            views.moved_unseen(&slot);
             continue;
         }
         let vcs = vcs_for(entry.vcs_type);
@@ -736,8 +734,6 @@ fn materialize_workweave_members(
             crate::workweave::BranchPolicy::Restore,
             step.as_ref(),
         );
-        views.moved_unseen(&slot);
-        views.moved_unseen(&canonical);
         match materialized {
             Ok(born) => {
                 if let Some(step) = &step {
@@ -939,7 +935,6 @@ pub(crate) fn bring_members(
                 }
                 other => (other, None),
             };
-            views.moved_unseen(&member);
             let moved_or_created =
                 matches!(step, MemberStep::Ok { .. }) && before != views.head(&**vcs, &member).ok();
 
@@ -1333,9 +1328,7 @@ fn bring_one(
             let birth = primary_lock
                 .and_then(|l| l.get_entry(repo_path))
                 .or(lock_entry.as_ref());
-            if let Err(error) =
-                clone_member(verb, vcs, views, repo_path, entry, &dest, birth, &emit)
-            {
+            if let Err(error) = clone_member(verb, vcs, repo_path, entry, &dest, birth, &emit) {
                 return MemberStep::Failed(error);
             }
         }
@@ -1370,7 +1363,6 @@ fn bring_one(
     match clone_member(
         verb,
         vcs,
-        views,
         repo_path,
         entry,
         &dest,
@@ -1389,7 +1381,6 @@ fn bring_one(
 pub(crate) fn clone_member(
     verb: &'static str,
     vcs: &dyn Vcs,
-    views: &crate::views::Views,
     repo_path: &RepoPath,
     entry: &RepoEntry,
     dest: &Path,
@@ -1438,7 +1429,6 @@ pub(crate) fn clone_member(
                 entry.branch,
             )
         });
-    views.moved_unseen(dest);
     let born = cloned?;
     match (born.pin, birth) {
         (PinOutcome::Reached, Some(pin)) => emit(&format!(

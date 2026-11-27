@@ -455,8 +455,14 @@ impl CheckoutOps for GitCheckout {
         super::integrate::resume(self.at()?, seen)
     }
 
-    fn release_unreachable(&self, holder: &crate::vcs::Holder) -> Result<bool, VcsError> {
-        super::bracket::release_unreachable(self.private_dir()?, holder)
+    fn release_unreachable(
+        &self,
+        holder: &crate::vcs::Holder,
+    ) -> Result<Option<CheckoutView>, VcsError> {
+        match super::bracket::release_unreachable(self.private_dir()?, holder)? {
+            true => Ok(Some(self.view()?)),
+            false => Ok(None),
+        }
     }
 }
 

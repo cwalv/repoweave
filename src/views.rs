@@ -289,7 +289,7 @@ impl Views {
         let (out, effect) = match write(&handle, &seen) {
             Ok(written) => written,
             Err(e) => {
-                self.moved_unseen(dir);
+                self.forget(dir);
                 return Err(e);
             }
         };
@@ -311,7 +311,7 @@ impl Views {
                 Ok(out)
             }
             Err(e) => {
-                self.moved_unseen(store);
+                self.forget(store);
                 Err(e)
             }
         }
@@ -390,11 +390,49 @@ impl Views {
         Ok(())
     }
 
+    /// [`crate::vcs::CheckoutOps::release_unreachable`] in the checkout at
+    /// `dir`, taking the view it reads after; whether it released `holder`.
+    pub fn release_unreachable(
+        &self,
+        vcs: &dyn Vcs,
+        dir: &Path,
+        holder: &crate::vcs::Holder,
+    ) -> Result<bool, VcsError> {
+        match self.handle(vcs, dir)?.release_unreachable(holder) {
+            Ok(Some(view)) => {
+                self.lock().checkout(vcs, dir)?.seen = Seen::Read(Arc::new(view));
+                Ok(true)
+            }
+            Ok(None) => Ok(false),
+            Err(e) => {
+                self.forget(dir);
+                Err(e)
+            }
+        }
+    }
+
     /// Core wrote files in the checkout at `dir` itself, not through the
     /// VCS: what is held of the checkout is read again when next asked. The
     /// store is not touched.
     pub fn wrote_files(&self, dir: &Path) {
         self.forget_checkout(dir);
+    }
+
+    /// Core deleted the directory `dir`: nothing is held of a checkout or a
+    /// store at or inside it.
+    pub fn deleted(&self, dir: &Path) {
+        let under = CanonicalPath::of(dir);
+        let mut held = self.lock();
+        held.checkouts.retain(|at, _| !under.contains(at));
+        let gone: Vec<_> = held
+            .stores
+            .iter()
+            .filter(|(_, store)| under.contains(&CanonicalPath::of(store.handle.shared_dir())))
+            .map(|(id, _)| id.clone())
+            .collect();
+        held.stores.retain(|id, _| !gone.contains(id));
+        held.store_of
+            .retain(|at, id| !under.contains(at) && !gone.contains(id));
     }
 
     /// The checkout at `dir` was removed: nothing stands there to hold.
@@ -423,7 +461,7 @@ impl Views {
                 Ok(outcomes)
             }
             Err(e) => {
-                self.moved_unseen(dir);
+                self.forget(dir);
                 Err(e)
             }
         }
@@ -444,7 +482,7 @@ impl Views {
                 Ok(())
             }
             Err(e) => {
-                self.moved_unseen(dir);
+                self.forget(dir);
                 Err(e)
             }
         }
@@ -463,6 +501,17 @@ impl Views {
     /// at `dir`: what is held of it and of its store is read again when next
     /// asked.
     pub fn moved_unseen(&self, dir: &Path) {
+        self.forget(dir);
+    }
+
+    /// Another process may have written the checkout at `dir` since it was
+    /// read: what is held of it and of its store is read again when next
+    /// asked.
+    pub fn may_have_moved(&self, dir: &Path) {
+        self.forget(dir);
+    }
+
+    fn forget(&self, dir: &Path) {
         let mut held = self.lock();
         let key = CanonicalPath::of(dir);
         held.checkouts.remove(&key);
@@ -787,9 +836,9 @@ impl Views {
         let restored = match store.restore(plan, consent) {
             Ok(restored) => restored,
             Err(e) => {
-                self.moved_unseen(dir);
+                self.forget(dir);
                 for at in &touched {
-                    self.moved_unseen(at);
+                    self.forget(at);
                 }
                 return Err(e);
             }
@@ -860,13 +909,13 @@ impl Views {
     ) -> Result<T, VcsError> {
         if let Err(e) = &outcome {
             if !matches!(e, VcsError::Refused { .. }) {
-                self.moved_unseen(dir);
+                self.forget(dir);
                 return outcome;
             }
         }
         if let Err(VcsError::Refused { refusal, .. }) = &outcome {
             if refusal.now.is_none() {
-                self.moved_unseen(dir);
+                self.forget(dir);
             }
             let mut held = self.lock();
             match &refusal.now {

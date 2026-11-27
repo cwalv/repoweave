@@ -131,8 +131,8 @@ pub fn run_place(
         if let Some(parent) = to_dir.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        views.moved_unseen(&from_dir);
-        views.moved_unseen(&to_dir);
+        views.deleted(&from_dir);
+        views.deleted(&to_dir);
         std::fs::rename(&from_dir, &to_dir).map_err(|e| {
             crate::untokened!(
                 EnvironmentPassthrough,
@@ -164,7 +164,7 @@ pub fn run_place(
         &[],
         opts,
     )?;
-    views.moved_unseen(&loaded.project_dir);
+    views.wrote_files(&loaded.project_dir);
 
     let authored = crate::manifest_commit::authored_across(
         views,

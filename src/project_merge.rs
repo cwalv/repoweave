@@ -1043,7 +1043,7 @@ impl ProjectMerge<'_> {
         if whole {
             let settled =
                 crate::add_remove::settle_manifest(self.ctx, self.project, None, &[], self.opts);
-            views.moved_unseen(dir);
+            views.wrote_files(dir);
             settled?;
         }
         let authored = crate::activate::owned_paths(root, self.project, manifest);

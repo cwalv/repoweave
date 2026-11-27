@@ -113,8 +113,6 @@ fn create_worktree_in_workweave(
             canonical_clone.display()
         )
     });
-    views.moved_unseen(canonical_clone);
-    views.moved_unseen(&dest);
     let born = born?;
     if let Some(files) = born.files {
         eprintln!("Created the checkout of '{repo_path}' in this workweave ({files})");
@@ -424,7 +422,6 @@ pub fn run_add(
             existing.recurse_submodules,
             "rwv member add: ",
         );
-        views.moved_unseen(&dest);
         place_member(
             vcs.as_ref(),
             views,
@@ -525,7 +522,6 @@ pub fn run_add(
             recurse_submodules,
             "rwv member add: ",
         );
-        views.moved_unseen(&dest);
 
         // In a workweave, also create a worktree at the workweave so the new
         // repo is materialized there. Before the manifest names it, because the
@@ -1509,9 +1505,7 @@ pub fn run_remove(
     if let Some(plan) = plan {
         let checkout = ctx.active_path().join(repo_path.as_path());
         let deleted = plan.removes_anything();
-        let performed = plan.perform(vcs.as_ref(), views, &repo_path, None);
-        views.moved_unseen(&checkout);
-        performed?;
+        plan.perform(vcs.as_ref(), views, &repo_path, None)?;
         if deleted {
             eprintln!("Deleted '{}'", checkout.display());
         }

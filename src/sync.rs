@@ -2288,8 +2288,10 @@ impl CheckoutRemoval {
                 }
             }
             Removal::LinkedWorkspace { dest, .. } | Removal::Store(dest) => {
-                std::fs::remove_dir_all(&dest)
-                    .with_context(|| format!("failed to remove {}", dest.display()))?;
+                let removed = std::fs::remove_dir_all(&dest)
+                    .with_context(|| format!("failed to remove {}", dest.display()));
+                views.deleted(&dest);
+                removed?;
             }
         }
         Ok(())
@@ -14028,7 +14030,7 @@ fn ff_advance_repo(
         .context("failed to read the commit the target's checkout stands on")?;
 
     if target_tip == *cwd_tip {
-        views.moved_unseen(target_repo);
+        views.may_have_moved(target_repo);
         let now = views
             .head(vcs, target_repo)
             .context("failed to read target HEAD")?;

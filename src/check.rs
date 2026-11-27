@@ -12264,11 +12264,7 @@ fn apply_finding_repairs(
                         reachable: false,
                     };
                     let vcs = &*backends.at(dir);
-                    let released = views
-                        .handle(vcs, dir)
-                        .and_then(|c| c.release_unreachable(&holder));
-                    views.moved_unseen(dir);
-                    match released {
+                    match views.release_unreachable(vcs, dir, &holder) {
                         Ok(true) => {
                             outln!(
                                 "[fixed] core: checkout-busy other-host at {}: released it (process \

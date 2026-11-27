@@ -300,9 +300,12 @@ pub trait CheckoutOps: Send + Sync + std::fmt::Debug {
 
     /// Where the checkout reads busy by `holder`, a holder on a host this
     /// one cannot check, name this process its holder instead, so the write
-    /// reads interrupted once this process ends. `false` where it no longer
-    /// reads busy by `holder`.
-    fn release_unreachable(&self, holder: &crate::vcs::Holder) -> Result<bool, VcsError>;
+    /// reads interrupted once this process ends, and read the checkout
+    /// after. `None` where it no longer reads busy by `holder`.
+    fn release_unreachable(
+        &self,
+        holder: &crate::vcs::Holder,
+    ) -> Result<Option<CheckoutView>, VcsError>;
 
     /// Put back each of `changes`' paths to what the commit the checkout
     /// stands on records, where its working file holds exactly the bytes
