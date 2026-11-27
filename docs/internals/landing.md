@@ -72,7 +72,10 @@ of the target's lock history), or that is an ancestor of such a pin. The rule:
 a landing, a `sync` from the target and `--merge-upstream` on a feature's
 member move a member only when the receiving branch contains the base
 (`Verdict::Passes`); otherwise the verb refuses (`pin` off lineage,
-`Verdict::Off`). Pins this clone lacks do not decide the base; they are kept in
+`Verdict::Off`), except a sync that replays the member: it carries the commits
+beyond the base onto the receiving tip (`Act::Carry`, journaled as a
+`Rebasing` whose `base` is that base, its range recorded in the op's
+`carried_from`). Pins this clone lacks do not decide the base; they are kept in
 `Verdict::Passes::absent` and named, because the verdict is only as good as the
 history this clone holds, and the refusal says whether the verb fetched first
 (`Fetch`).

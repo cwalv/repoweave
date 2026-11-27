@@ -56,6 +56,9 @@ enum Act {
     Follow(CommitId),
     /// The branch's commits are replayed onto the source.
     Rebase(CommitId),
+    /// The branch's own commits, those beyond `base`, are replayed onto the
+    /// source: `base` is off the source's lineage, rewritten there.
+    Carry { onto: CommitId, base: CommitId },
     /// The source is merged in, always as a merge commit.
     Merge(CommitId),
     /// Named by `--reset-to-target`: the branch moves to the source after a
@@ -506,6 +509,11 @@ fn fresh(
         if matches!(member.act, Act::Merge(_)) && !sync.merging() {
             take_in.merged.push(RepoKey::Member(member.path.clone()));
         }
+        if let Act::Carry { base, .. } = &member.act {
+            take_in
+                .carried_from
+                .insert(RepoKey::Member(member.path.clone()), base.clone());
+        }
     }
     let nothing =
         planned.project == Act::Nothing && planned.members.iter().all(|m| m.act == Act::Nothing);
@@ -578,6 +586,7 @@ impl Member {
             Act::FastForward(to)
             | Act::Follow(to)
             | Act::Rebase(to)
+            | Act::Carry { onto: to, .. }
             | Act::Merge(to)
             | Act::Reset(to) => Some(to),
         }
@@ -1029,7 +1038,8 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
             &mut report,
         )?;
     }
-    let carried_along = |act: &Act| matches!(act, Act::Follow(_) | Act::Rebase(_));
+    let carried_along =
+        |act: &Act| matches!(act, Act::Follow(_) | Act::Rebase(_) | Act::Carry { .. });
     let mut moved = Vec::new();
     if carried_along(&project_act) {
         moved.push((RepoKey::Project, views.head(vcs, dir)?.id().clone()));
@@ -1546,6 +1556,12 @@ fn plan_member(
         )?;
         match judged {
             Verdict::Passes { absent, .. } => member.absent = absent,
+            Verdict::Off { base } if matches!(&member.act, Act::Rebase(_)) => {
+                member.act = Act::Carry {
+                    onto: source.clone(),
+                    base,
+                };
+            }
             Verdict::Off { base } => {
                 let mut judging = State::PinOffLineage
                     .of(path)
@@ -1761,9 +1777,12 @@ fn act(
             path,
             &dir,
             vcs.as_ref(),
-            member_source,
-            reset,
-            how,
+            Taking {
+                source: member_source,
+                carried_from: take_in.carried_from.get(&RepoKey::Member(path.clone())),
+                reset,
+                how,
+            },
             output,
             reported,
         )?;
@@ -2066,11 +2085,22 @@ fn rebase_refusal(
 
 /// Replay the checkout at `dir` onto `source` as the step keyed `step`, or
 /// drive on the replay that step stopped.
+/// What a sync takes into one member: the source it takes in, the base its
+/// own commits begin after where they are carried across a rewritten source,
+/// and how.
+struct Taking<'a> {
+    source: &'a CommitId,
+    carried_from: Option<&'a CommitId>,
+    reset: bool,
+    how: Integration,
+}
+
 fn replay(
     dir: &Path,
     vcs: &dyn Vcs,
     views: &crate::views::Views,
     source: &CommitId,
+    from: &CommitId,
     step: crate::vcs::RecordKey,
     derived: DerivedContentPolicy,
 ) -> Result<(), VcsError> {
@@ -2080,7 +2110,7 @@ fn replay(
         dir,
         crate::vcs::Integration::Replay {
             onto: source.clone(),
-            from: source.clone(),
+            from: from.clone(),
             derived,
             key: step,
         },
@@ -2095,12 +2125,16 @@ fn take_member(
     path: &RepoPath,
     dir: &Path,
     vcs: &dyn Vcs,
-    source: &CommitId,
-    reset: bool,
-    how: Integration,
+    taking: Taking<'_>,
     output: OutputMode,
     reported: &mut Reported,
 ) -> anyhow::Result<CommitId> {
+    let Taking {
+        source,
+        carried_from,
+        reset,
+        how,
+    } = taking;
     let views = sync.views;
     let workspace = &op.workspace;
     let seen = views.checkout(vcs, dir)?;
@@ -2112,6 +2146,7 @@ fn take_member(
             vcs,
             views,
             source,
+            carried_from.unwrap_or(source),
             step.clone(),
             DerivedContentPolicy::keep_target_side(),
         )
@@ -2165,6 +2200,9 @@ fn take_member(
     }
     let mut merges = sync.merging() || how == Integration::Merge;
     let mut follows = false;
+    if let Some(base) = carried_from {
+        return carry(sync, op, path, dir, vcs, source, base, output, reported);
+    }
     if !merges
         && !views
             .store_handle(vcs, dir)?
@@ -2319,6 +2357,7 @@ fn take_member(
         vcs,
         views,
         source,
+        source,
         step.clone(),
         DerivedContentPolicy::keep_target_side(),
     )
@@ -2326,6 +2365,87 @@ fn take_member(
     report_dropped_derived(path.as_str(), dir, vcs, views, &step);
     let tip = views.head(vcs, dir)?.id().clone();
     say(output, &format!("{path}: rebased onto {}", source.short()));
+    Ok(tip)
+}
+
+/// Replay the member's own commits, those beyond `base`, onto `source`, as
+/// the journaled step a stop resumes and abort undoes.
+#[allow(clippy::too_many_arguments)]
+fn carry(
+    sync: &Sync<'_>,
+    op: &Op,
+    path: &RepoPath,
+    dir: &Path,
+    vcs: &dyn Vcs,
+    source: &CommitId,
+    base: &CommitId,
+    output: OutputMode,
+    reported: &mut Reported,
+) -> anyhow::Result<CommitId> {
+    let views = sync.views;
+    let workspace = &op.workspace;
+    let HeadAttachment::Attached(attached) = views.attachment(vcs, dir)? else {
+        return Err(crate::untokened!(
+            EnvironmentPassthrough,
+            "{path}: left its branch during the sync"
+        ));
+    };
+    let branch = RawRefName::new(attached.to_string());
+    let head = views.head(vcs, dir)?;
+    let own = views
+        .store_handle(vcs, dir)?
+        .history()
+        .commits(&Range::beyond(head.id(), base))?
+        .len();
+    let step = crate::op_state::journal_rebasing(
+        workspace,
+        crate::op_state::Rebasing {
+            repo: RepoKey::Member(path.clone()),
+            branch: branch.as_str().to_owned(),
+            base: base.clone(),
+            from: head.id().clone(),
+            onto: source.clone(),
+        },
+    )?;
+    let backup = crate::backup::keep_rebased(vcs, views, dir, &branch, &head)?;
+    report_integration(
+        output,
+        workspace,
+        reported,
+        crate::op_state::LandingReport::Rebased {
+            repo: RepoKey::Member(path.clone()),
+            was: head.id().clone(),
+            backup,
+        },
+        None,
+    )?;
+    say(
+        output,
+        &format!(
+            "{path}: its base {} is not on {} ({}), which was rewritten under it; carrying its \
+             {own} own commit(s) beyond that base onto {}",
+            base.short(),
+            sync.source_name(),
+            source.short(),
+            source.short()
+        ),
+    );
+    replay(
+        dir,
+        vcs,
+        views,
+        source,
+        base,
+        step.clone(),
+        DerivedContentPolicy::keep_target_side(),
+    )
+    .map_err(|e| rebase_refusal(sync, path.as_str(), dir, vcs, e))?;
+    report_dropped_derived(path.as_str(), dir, vcs, views, &step);
+    let tip = views.head(vcs, dir)?.id().clone();
+    say(
+        output,
+        &format!("{path}: carried onto {} as {}", source.short(), tip.short()),
+    );
     Ok(tip)
 }
 
@@ -2461,6 +2581,7 @@ fn take_project(
             vcs,
             views,
             source,
+            source,
             step,
             DerivedContentPolicy::rewritten_after(),
         )
@@ -2566,6 +2687,7 @@ fn take_project(
         dir,
         vcs,
         views,
+        source,
         source,
         step,
         DerivedContentPolicy::rewritten_after(),

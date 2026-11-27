@@ -36,6 +36,7 @@ fn a_parent_rewritten_under_a_seat() {
     let seat_member = seat.join(MEMBER);
     commit(&mut t, &seat_member, "seat.txt", "seat: mine");
     t.rwv(&seat, &["lock", "--commit"]);
+    commit(&mut t, &seat_member, "seat2.txt", "seat: unlocked");
 
     t.note("the parent amends its commit");
     t.git(
@@ -45,7 +46,8 @@ fn a_parent_rewritten_under_a_seat() {
     let amended = common::git_in(&parent_member, &["rev-parse", "HEAD"]);
     t.rwv(&parent, &["member", "pin", MEMBER, &amended, "--commit"]);
 
-    t.rwv(&seat, &["sync"]);
+    t.rwv(&seat, &["sync", "--history", "linear"]);
+    t.git(&seat_member, &["log", "--format=%s"]);
     t.matches_today_of("docs/scenarios/parent-rewritten-under-a-seat.md");
 }
 

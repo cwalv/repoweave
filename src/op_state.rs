@@ -437,6 +437,11 @@ pub struct TakeInRecord {
     /// The repos the op integrates by a merge commit rather than a rebase.
     #[serde(default)]
     pub merged: Vec<RepoKey>,
+    /// The repos whose own commits the op carries across a source rewritten
+    /// under them: each with the base they begin after, off the source's
+    /// lineage.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub carried_from: BTreeMap<RepoKey, CommitId>,
     /// `rwv abort` began restoring: written before it moves anything, so a
     /// refused or interrupted abort leaves a record only `rwv abort` takes up.
     #[serde(default)]

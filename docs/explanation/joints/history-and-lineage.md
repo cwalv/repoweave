@@ -116,8 +116,14 @@ lock in the target's history pins (a pin this clone lacks is skipped). A landing
 `sync` from the target, and `--merge-upstream` on a feature's member move the member
 only when the receiving branch contains that base. Otherwise the work was built on a
 line the receiving branch has left, a declared-branch change or a rewritten branch,
-and integrating it would carry that line along. The verb refuses before anything
-moves (`pin` `off lineage`), listing the base and the branch. For work squashed, rebase-merged or built on another lineage the choice is `rwv sync --reset-to-target <m>`, which resets the member to the target's, keeping a backup; for a deliberate change of declared branch it is `rwv member set-branch <m> <b>`, in a workspace with that branch checked out. For `--merge-upstream`, `rwv update --remote --reset-to-upstream <repo>` or `rwv pull --reset-to-upstream` takes the upstream's, keeping yours in a backup, and the commit can be published under a name of your choosing instead. Where commits on the receiving branch carry the same changes as the member's, the
+and integrating it would carry that line along. Where `rwv sync` replays the member,
+the base marks exactly where the member's own work begins: every commit beyond it is
+one no lock of the target's history ever pinned. So the sync carries those commits,
+and only those, onto the receiving branch's tip, as a replay a conflict stops and
+`rwv abort` undoes. It needs no flag: the alternative is a refusal, and the record
+leaves one reading of which commits are the member's own. Elsewhere (a landing, a
+merge, a follow, `--merge-upstream`) the verb refuses before anything moves
+(`pin` `off lineage`), listing the base and the branch. For work squashed, rebase-merged or built on another lineage the choice is `rwv sync --reset-to-target <m>`, which resets the member to the target's, keeping a backup; for a deliberate change of declared branch it is `rwv member set-branch <m> <b>`, in a workspace with that branch checked out. For `--merge-upstream`, `rwv update --remote --reset-to-upstream <repo>` or `rwv pull --reset-to-upstream` takes the upstream's, keeping yours in a backup, and the commit can be published under a name of your choosing instead. Where commits on the receiving branch carry the same changes as the member's, the
 state adds the fact `patch-equivalent`, naming them. The rule reads commits only, so
 every machine computes one answer.
 

@@ -47,6 +47,7 @@ mod push_test;
 mod relock_commit_refusal_test;
 mod repin_record_test;
 mod resume_project_binding_test;
+mod sync_carry_test;
 mod sync_dirt_scan_test;
 mod sync_json_test;
 mod sync_owned_state_test;

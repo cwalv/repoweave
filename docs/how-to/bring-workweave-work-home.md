@@ -98,6 +98,16 @@ rwv land --retire
 
 `rwv.lock` records the commit each member is pinned at on the branch. Across a landing rwv computes it from the member merges and never asks you to resolve it by hand; see [Lock as derived](../explanation/joints/lock-as-derived.md).
 
+## When the parent was rewritten under the workweave
+
+A workweave made inside another workweave lands into its parent. When the parent's own commits are rewritten after the child forked (amended, or rebased by a landing), the child's work no longer sits on the parent's history. Under `linear`, `rwv sync` in the child carries the child's own commits, those after the newest commit the parent's locks ever pinned, locked or not, onto the parent's new tip:
+
+```
+rwv sync --history linear
+```
+
+It prints the base it found and how many commits it carries. It is one operation: a conflict stops it for `rwv sync --continue`, and `rwv abort` puts the child back as it was. Under `merge` the sync refuses as `pin` `off lineage` instead, offering `rwv sync --reset-to-target <m>`.
+
 ## Saying how the target accepts landings
 
 How a landing composes ww2's work onto a target that moved is the target's `history` setting, recorded in its own `rwv.toml`. Record it once, in a workspace on the target:

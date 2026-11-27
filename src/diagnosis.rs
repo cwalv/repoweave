@@ -1670,10 +1670,11 @@ impl State {
                         lacks: its base, the newest commit of its first-parent chain that a \
                         lock in the target's history pins or built on, listed with the \
                         receiving branch",
-                refused_by: "`rwv sync`, for a member it would integrate, or that would follow \
-                             while the branch has dependents; `rwv update --remote \
-                             --merge-upstream` and `rwv pull --merge-upstream`, for a \
-                             feature's member",
+                refused_by: "`rwv sync`, for a member it would merge, or that would follow \
+                             while the branch has dependents (one it would replay has its own \
+                             commits beyond the base carried onto the branch instead); `rwv \
+                             update --remote --merge-upstream` and `rwv pull \
+                             --merge-upstream`, for a feature's member",
                 offers: &[Form::C22, Form::C11SetBranch],
                 verb_offers: &[
                     ("update", Form::C3UpdateRemote),

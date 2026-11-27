@@ -129,7 +129,7 @@ src/diagnosis.rs	unparseable-project unknown key	-	1
 src/durable_file.rs	filesystem-without-exclusive-publish	tests/weave/workweave_test.rs	1
 src/explain.rs	ambiguous-explain-token	-	1
 src/explain.rs	no-explain-entry	tests/docs/explain_schema_test.rs	4
-src/feature_sync.rs	(untokened:environment-passthrough)	-	6
+src/feature_sync.rs	(untokened:environment-passthrough)	-	7
 src/feature_sync.rs	(untokened:owed)	-	1
 src/feature_sync.rs	checkout in another workspace	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/feature_sync.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	3
