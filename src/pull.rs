@@ -203,6 +203,9 @@ pub fn run_pull(
         }
     };
     let views = &crate::views::Views::new();
+    if let Some((op, _, _)) = &resumed {
+        views.enter_operation(op.id.clone());
+    }
     let project_name = match &ctx.checkout {
         Checkout::Primary { .. } => ctx.require_active_project_on_disk()?.clone(),
         Checkout::Workweave { project, .. } => project.clone(),
