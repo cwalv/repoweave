@@ -384,6 +384,12 @@ fn carry_urls(
                     url: was,
                 }),
                 Some(Some(now)) => {
+                    repoint_remotes_under(
+                        &*crate::vcs::vcs_for(entry.vcs_type),
+                        &primary_root.join(path.as_path()),
+                        old_roots,
+                        primary,
+                    )?;
                     crate::member_url::run_set_url(path.as_str(), &now, &ctx, options)?;
                     carried.push(UrlCarried {
                         project: project.clone(),
@@ -414,6 +420,7 @@ fn carry_urls(
                     url: recorded.url,
                 }),
                 Some(Some(now)) => {
+                    repoint_remotes_under(vcs.as_ref(), &project_checkout, old_roots, primary)?;
                     crate::member_url::run_set_url(&repo, &now, &ctx, options)?;
                     carried.push(UrlCarried {
                         project: project.clone(),
@@ -426,4 +433,30 @@ fn carry_urls(
         }
     }
     Ok((carried, left))
+}
+
+fn repoint_remotes_under(
+    vcs: &dyn crate::vcs::Vcs,
+    dir: &Path,
+    old_roots: &[CanonicalPath],
+    primary: &CanonicalPath,
+) -> anyhow::Result<()> {
+    let views = crate::views::Views::new();
+    let Ok(view) = views.store(vcs, dir) else {
+        return Ok(());
+    };
+    for recorded in view.recorded_urls() {
+        let Some(Some(now)) = url_under(&recorded.url, old_roots, primary) else {
+            continue;
+        };
+        let Some(seen) = view.remote(&recorded.remote) else {
+            continue;
+        };
+        let url =
+            crate::registry::resolve_to_clone_info(&now.parse::<crate::manifest::RepoUrl>()?)?.url;
+        views.store_write(vcs, dir, |store, _| {
+            Ok(((), store.repoint_remote(seen, &url)?))
+        })?;
+    }
+    Ok(())
 }

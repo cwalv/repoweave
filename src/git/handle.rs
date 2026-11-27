@@ -242,6 +242,22 @@ impl StoreOps for GitStore {
             }),
         ))
     }
+
+    fn repoint_remote(
+        &self,
+        seen: &crate::vcs::RemoteFacts,
+        url: &crate::registry::CloneUrl,
+    ) -> Result<Effect, VcsError> {
+        GitVcs::run(
+            ["remote", "set-url", seen.handle.name(), url.as_str()],
+            &self.run_in(),
+        )?;
+        Ok(Effect::RemoteAdded(crate::vcs::RemoteFacts {
+            handle: seen.handle.clone(),
+            urls: vec![url.as_str().to_owned()],
+            copies: seen.copies.clone(),
+        }))
+    }
 }
 
 impl crate::vcs::LinkedCheckouts for GitStore {

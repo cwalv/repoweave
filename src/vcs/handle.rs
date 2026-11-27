@@ -176,6 +176,15 @@ pub trait StoreOps: Send + Sync + std::fmt::Debug {
     /// Add the remote [`super::Vcs::url_remote`] found absent.
     fn add_remote(&self, absent: &AbsentRemote) -> Result<(RemoteHandle, Effect), VcsError>;
 
+    /// Point `remote`, as `seen` holds it, at `url`: the copies of its branches
+    /// last fetched stay, as the repository they came from stands at the new
+    /// url.
+    fn repoint_remote(
+        &self,
+        seen: &super::RemoteFacts,
+        url: &crate::registry::CloneUrl,
+    ) -> Result<Effect, VcsError>;
+
     /// What one of this seam's writes left under `key`, `None` where nothing
     /// stands under it: unknown, never "nothing was done".
     fn record(&self, key: &RecordKey) -> Result<Option<OpRecord>, VcsError>;

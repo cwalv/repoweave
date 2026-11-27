@@ -389,6 +389,14 @@ impl crate::vcs::StoreOps for FakeStore {
         unsupported("add_remote")
     }
 
+    fn repoint_remote(
+        &self,
+        _seen: &crate::vcs::RemoteFacts,
+        _url: &crate::registry::CloneUrl,
+    ) -> Result<crate::vcs::Effect, VcsError> {
+        unsupported("repoint_remote")
+    }
+
     fn record(
         &self,
         _key: &crate::vcs::RecordKey,
