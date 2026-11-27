@@ -6653,6 +6653,7 @@ fn run_replay(ctx: &OpContext<'_>) -> anyhow::Result<()> {
             follow_receiving(ctx, vcs.as_ref(), repo_path, &abs, source)?;
             continue;
         }
+        checkout_moved_only_by_this_operation(ctx, vcs.as_ref(), repo_path, &abs)?;
         let target = ResolvedRevisionId::from(source.clone());
         let baseline = ReplayBaseline::SourceLockEntry;
         let containment = match views.head(&*vcs, &abs) {
@@ -7037,6 +7038,68 @@ fn landing_remapped(
         now: moved.now,
     })
     .collect())
+}
+
+/// Refuse to compose `repo` where something other than this operation moved
+/// its checkout while the operation stood: the checkout no longer on the
+/// branch the operation found it on, or, where the operation replayed that
+/// branch and the replay no longer stands stopped, at a tip without what it
+/// replayed onto. Composing there would land that in place of the branch.
+fn checkout_moved_only_by_this_operation(
+    ctx: &OpContext<'_>,
+    vcs: &dyn Vcs,
+    repo_path: &crate::manifest::RepoPath,
+    dir: &Path,
+) -> anyhow::Result<()> {
+    if crate::vcs::mid_op(vcs, dir).is_some() {
+        return Ok(());
+    }
+    let key = RepoKey::Member(repo_path.clone());
+    let replay = ctx.take_in.rebases().find(|r| r.repo == key);
+    let found_on = vcs
+        .store_view(dir)?
+        .saved_branch(&ctx.savepoint_key())
+        .map(|branch| branch.as_str().to_owned())
+        .or_else(|| replay.map(|r| r.branch.clone()));
+    let Some(found_on) = found_on else {
+        return Ok(());
+    };
+    let head = crate::vcs::head_commit(vcs, dir)?;
+    let on = match crate::vcs::head_attachment(vcs, dir)? {
+        HeadAttachment::Attached(attached) => Some(attached.to_string()),
+        HeadAttachment::Unborn(_) | HeadAttachment::Detached(_) => None,
+    };
+    let holds_onto = match replay {
+        Some(replay) => vcs
+            .open_store(dir)?
+            .history()
+            .relation(head.id(), &replay.onto)?
+            .contains_other(),
+        None => true,
+    };
+    if on.as_deref() == Some(found_on.as_str()) && holds_onto {
+        return Ok(());
+    }
+    let stands = match &on {
+        Some(branch) => format!("on '{branch}' at {}", head.id().short()),
+        None => format!("detached at {}", head.id().short()),
+    };
+    let expected = match replay {
+        Some(replay) => format!(
+            "on '{found_on}' at a tip holding {}, where the replay this {verb} stopped on \
+             would have left it",
+            replay.onto.short(),
+            verb = ctx.verb
+        ),
+        None => format!("on '{found_on}', where this {} found it", ctx.verb),
+    };
+    crate::refuse!(
+        RefusalKind::ResumeContradictsRecord,
+        "{repo_path}: the checkout stands {stands}, not {expected}: something other than this \
+         {verb} moved it, and composing it would land that in place of '{found_on}'. `rwv \
+         abort` puts every repo back as the {verb} found it",
+        verb = ctx.verb,
+    );
 }
 
 /// Journal the step that composes the checkout at `dir` onto `onto` by

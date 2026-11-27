@@ -21,6 +21,7 @@ mod fetch_test;
 mod history_unset_feature_target_test;
 mod keyless_recovery_test;
 mod land_abort_abandon_test;
+mod land_continue_moved_test;
 mod land_drift_test;
 mod land_envelope_derivation_test;
 mod land_ff_advance_decline_chain_test;
