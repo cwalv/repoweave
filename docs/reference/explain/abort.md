@@ -182,9 +182,9 @@ them:
   <repo-path>: restored
   <repo-path>: canceled the rebase in progress
   <repo-path>: canceled the rebase in progress and restored
-  <repo-path>: what abort discarded is kept as backup <slot>[, <slot>] (<outcome>); this shows it: <the VCS command that shows the slots>
+  <repo-path>: what abort discarded is kept as backup <slot>[, <slot>] (<outcome>); this shows it: rwv -C <workspace> backup show <repo-path> <slot> [<slot>...]
   <repo-path>: left stopped in a merge, which this operation never starts there
-  <repo-path>: what the operation rebased is kept as backup <branch>/rebased-<id>; this shows it: <the VCS command that shows it>
+  <repo-path>: what the operation rebased is kept as backup <branch>/rebased-<id>; this shows it: rwv -C <workspace> backup show <repo-path> <branch>/rebased-<id>
 ```
 
 The last form names a backup the operation made before it rebased a branch
@@ -271,7 +271,7 @@ slot, and the printed command shows it:
 
 ```
 rwv abort
-# ... github/foo/bar: what abort discarded is kept as backup main/aborted (restored); this shows it: git -C github/foo/bar log -p --diff-merges=first-parent refs/rwv/backup/main/aborted --not <savepoint> --branches --remotes
+# ... github/foo/bar: what abort discarded is kept as backup main/aborted (restored); this shows it: rwv -C <workspace> backup show github/foo/bar main/aborted
 ```
 
 ## Common errors
