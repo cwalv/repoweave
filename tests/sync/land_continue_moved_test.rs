@@ -212,6 +212,19 @@ fn assert_refused_naming_the_move(ww: &Workspace, primary: &Workspace, before: &
     assert!(!ww.root.join(".rwv-op").exists());
 }
 
+/// Abort put the branch back where the land found it and left the checkout
+/// where the other tool put it, so neither side's work is lost.
+fn assert_branch_back_and_checkout_left(ww: &Workspace, branch_tip: &str, foreign: &str) {
+    assert_eq!(
+        common::git_in(&ww.server_dir, &["rev-parse", "ww/project"]),
+        branch_tip
+    );
+    assert_eq!(
+        common::git_in(&ww.server_dir, &["rev-parse", "HEAD"]),
+        foreign
+    );
+}
+
 /// Another tool drops the replay and commits the resolution itself, as jj
 /// does when it imports the replay's checkout and commits its working copy.
 #[test]
@@ -226,12 +239,9 @@ fn a_continue_after_another_tool_dropped_the_replay_and_committed_refuses() {
         &["commit", "-qam", "resolved by another tool"],
     );
 
+    let foreign = common::git_in(&ww.server_dir, &["rev-parse", "HEAD"]);
     assert_refused_naming_the_move(&ww, &primary, &before);
-    assert_eq!(
-        common::git_in(&ww.server_dir, &["rev-parse", "HEAD"]),
-        c_ww,
-        "abort puts the member back"
-    );
+    assert_branch_back_and_checkout_left(&ww, &c_ww, &foreign);
 }
 
 /// Another tool moves the checkout elsewhere while the replay stands.
@@ -243,8 +253,9 @@ fn a_continue_after_another_tool_moved_the_checkout_refuses() {
     git_ok(&ww.server_dir, &["rebase", "--quit"]);
     git_ok(&ww.server_dir, &["checkout", "-qf", "--detach", &before]);
 
+    let foreign = common::git_in(&ww.server_dir, &["rev-parse", "HEAD"]);
     assert_refused_naming_the_move(&ww, &primary, &before);
-    assert_eq!(common::git_in(&ww.server_dir, &["rev-parse", "HEAD"]), c_ww);
+    assert_branch_back_and_checkout_left(&ww, &c_ww, &foreign);
 }
 
 /// A merge stopped the same way: another tool drops it, detaches and commits.
@@ -260,9 +271,10 @@ fn a_continue_after_another_tool_dropped_the_merge_and_committed_detached_refuse
         &ww.server_dir,
         &["commit", "-qam", "resolved by another tool"],
     );
+    let foreign = common::git_in(&ww.server_dir, &["rev-parse", "HEAD"]);
 
     assert_refused_naming_the_move(&ww, &primary, &before);
-    assert_eq!(common::git_in(&ww.server_dir, &["rev-parse", "HEAD"]), c_ww);
+    assert_branch_back_and_checkout_left(&ww, &c_ww, &foreign);
 }
 
 /// No replay starts from a detached checkout: land and sync refuse a member
