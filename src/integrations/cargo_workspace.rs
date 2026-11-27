@@ -860,6 +860,10 @@ impl Integration for CargoWorkspace {
         Ok(Self::has_active_cargo_work(ctx, &cfg))
     }
 
+    fn has_install_hook(&self) -> bool {
+        true
+    }
+
     fn activate_hook(&self, ctx: &IntegrationContext) -> anyhow::Result<HookOutcome> {
         if !self.hook_has_work(ctx)? {
             return Ok(HookOutcome::Done);

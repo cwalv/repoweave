@@ -945,7 +945,7 @@ Turn `<from>` off and its rival `<to>` on, in one commit that carries the files 
 
 Write any other key of the integration's table. `<value>` is a TOML value: quote a string (`'"sccache"'`) and bracket a list (`'["turbo.json"]'`). `enabled` is refused (`inapplicable-flag`), naming `set-enabled`. `--unset` removes the key, whatever it holds, so the integration's default applies; a key the table does not hold is reported and nothing changes.
 
-Every integration takes `install`, a boolean that defaults to `true`. `rwv integration set <name> install false` stops every verb running that integration's install hook, `rwv materialize` included, and each verb that would have run it says so with a `[skipped]` line naming `rwv integration set <name> install true`. A verb other than `rwv materialize` whose hook runs and fails reports the failure the same way and exits 0, naming `install false` as the way to stop the hook running.
+Every integration with an install hook (`npm-workspaces`, `pnpm-workspaces`, `uv-workspace`, `cargo-workspace`) takes `install`, a boolean that defaults to `true`; on any other it is refused as `unknown-integration-setting`. `rwv integration set <name> install false` stops every verb running that integration's install hook, `rwv materialize` included, and each verb that would have run it says so with a `[skipped]` line naming `rwv integration set <name> install true`. A verb other than `rwv materialize` whose hook runs and fails reports the failure the same way and exits 0, naming `install false` as the way to stop the hook running.
 
 | Flag | Effect |
 |---|---|

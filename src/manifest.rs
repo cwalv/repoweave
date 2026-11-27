@@ -1464,8 +1464,14 @@ impl IntegrationConfig {
     pub(crate) const ENABLED_KEY: &'static str = "enabled";
     pub(crate) const INSTALL_KEY: &'static str = "install";
 
-    /// The keys every `[integrations.<name>]` table accepts.
-    pub(crate) const FRAMEWORK_KEYS: [&'static str; 2] = [Self::ENABLED_KEY, Self::INSTALL_KEY];
+    /// The framework's keys an `[integrations.<name>]` table accepts:
+    /// `install` only where the integration has an install hook to switch.
+    pub(crate) fn framework_keys(has_install_hook: bool) -> &'static [&'static str] {
+        match has_install_hook {
+            true => &[Self::ENABLED_KEY, Self::INSTALL_KEY],
+            false => &[Self::ENABLED_KEY],
+        }
+    }
 
     pub(crate) fn enablement(&self) -> Enablement {
         self.enablement
@@ -2088,9 +2094,10 @@ fn deserialize_integrations<'de, D: serde::Deserializer<'de>>(
         .iter()
         .map(|integration| IntegrationKeys {
             name: integration.name().to_string(),
-            keys: IntegrationConfig::FRAMEWORK_KEYS
-                .into_iter()
-                .chain(integration.settings_keys().iter().copied())
+            keys: IntegrationConfig::framework_keys(integration.has_install_hook())
+                .iter()
+                .chain(integration.settings_keys())
+                .copied()
                 .collect(),
         })
         .collect();

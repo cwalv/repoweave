@@ -334,6 +334,10 @@ impl Integration for PnpmWorkspaces {
         Ok(!ctx.detect_repos_with_manifest("package.json").is_empty())
     }
 
+    fn has_install_hook(&self) -> bool {
+        true
+    }
+
     fn activate_hook(&self, ctx: &IntegrationContext) -> anyhow::Result<HookOutcome> {
         if !self.hook_has_work(ctx)? {
             return Ok(HookOutcome::Done);

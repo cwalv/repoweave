@@ -870,7 +870,8 @@ pub trait Integration {
     }
 
     /// The keys this integration reads from its `[integrations.<name>]` table,
-    /// besides the framework's own `enabled`. Parsing `rwv.toml` refuses any
+    /// besides the framework's own `enabled`, and `install` where it has an
+    /// install hook. Parsing `rwv.toml` refuses any
     /// other key in that table, so an integration that reads settings returns
     /// [`settings_struct_keys`] of the type it deserializes them into.
     fn settings_keys(&self) -> &'static [&'static str] {
@@ -930,6 +931,12 @@ pub trait Integration {
     /// and the wrong one for a block nothing can read.
     fn activate_hook(&self, _ctx: &IntegrationContext) -> anyhow::Result<HookOutcome> {
         Ok(HookOutcome::Done)
+    }
+
+    /// Whether [`Integration::activate_hook`] runs an install tool: only an
+    /// integration that has one takes the framework's `install` key.
+    fn has_install_hook(&self) -> bool {
+        false
     }
 
     /// Whether [`Integration::activate_hook`] would run its tool in this

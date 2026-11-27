@@ -210,6 +210,50 @@ fn a_name_or_key_no_integration_takes_refuses_naming_the_accepted_ones() {
 }
 
 #[test]
+fn install_is_refused_on_an_integration_with_no_install_hook_and_taken_on_one_with_one() {
+    let w = weave();
+    let before = commits(&w);
+
+    for hookless in ["gita", "go-work", "vscode-workspace", "static-files"] {
+        let out = run(&w, &["integration", "set", hookless, "install", "false"]);
+        let said = common::cli::refused(
+            &out,
+            repoweave::refusal::RefusalKind::UnknownIntegrationSetting,
+        );
+        assert!(said.contains("`install`"), "{hookless}: {said}");
+    }
+    assert_eq!(commits(&w), before, "nothing was committed");
+
+    succeeded(&run(
+        &w,
+        &["integration", "set", "npm-workspaces", "install", "false"],
+    ));
+    assert!(committed_manifest(&w).contains("install = false"));
+}
+
+#[test]
+fn a_manifest_holding_install_on_a_hookless_integration_is_named_by_doctor_and_fixed() {
+    let w = weave();
+    let manifest = project(&w).join("rwv.toml");
+    let mut held = std::fs::read_to_string(&manifest).unwrap();
+    held.push_str("\n[integrations.gita]\ninstall = false\n");
+    std::fs::write(&manifest, held).unwrap();
+    git_in(project(&w), &["commit", "-qam", "install on gita, by hand"]);
+
+    let doctor = text(&run(&w, &["doctor"]));
+    assert!(doctor.contains("install"), "{doctor}");
+    assert!(doctor.contains("doctor --fix"), "{doctor}");
+
+    succeeded(&run(&w, &["doctor", "--fix"]));
+    assert!(!committed_manifest(&w).contains("install = false"));
+    assert_eq!(
+        git_in(project(&w), &["status", "--porcelain", "rwv.toml"]),
+        ""
+    );
+    succeeded(&run(&w, &["status"]));
+}
+
+#[test]
 fn a_value_rwv_toml_already_holds_changes_nothing() {
     let w = weave();
     succeeded(&run(&w, &["integration", "set-enabled", "gita", "true"]));

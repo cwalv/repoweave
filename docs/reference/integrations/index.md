@@ -83,17 +83,18 @@ enabled = true
 files = ["turbo.json", ".eslintrc.json"]
 ```
 
-Each table accepts `enabled` and `install` (a boolean, default `true`, that `false` stops the integration's install hook) plus the keys its integration reads:
+Each table accepts `enabled` plus the keys its integration reads. An integration with an install hook also accepts `install`, a boolean, default `true`, that `false` stops the hook; on one with no install hook there is nothing for it to stop, and it is an unknown key:
 
-| Integration | Keys besides `enabled` and `install` |
+| Integration | Keys besides `enabled` |
 |---|---|
-| `npm-workspaces`, `pnpm-workspaces`, `uv-workspace`, `gita` | — |
+| `npm-workspaces`, `pnpm-workspaces`, `uv-workspace` | `install`, `locked` |
+| `cargo-workspace` | `install`, `locked`, `exclude`, `members`, `patch`, `patch-surface`, `workspace-package`, `rustc-wrapper` |
 | `go-work` | `go-version` |
-| `cargo-workspace` | `exclude`, `members`, `patch`, `patch-surface`, `workspace-package`, `rustc-wrapper` |
+| `gita` | — |
 | `vscode-workspace` | `hide-dotfiles` |
 | `static-files` | `files` |
 
-An unknown key in one of these tables, a table naming an integration that does not exist, or an `enabled` or `install` that is not `true` or `false`, is refused when `rwv.toml` is parsed: every verb that reads the manifest exits 1 with the TOML line and column and what was expected, which is the accepted names (and, for a key or a table, the nearest one when one is close) and `true` or `false` for `enabled` (`rwv status` and `rwv prime` skip the project with a warning instead, and `rwv each` names the manifest as why it has no repo to run in). A key whose value has the wrong type is reported by `rwv doctor` as `malformed-settings`, for every key above besides `enabled` and `install`, and it also stops every verb that runs install hooks from running them until it is corrected.
+An unknown key in one of these tables, a table naming an integration that does not exist, or an `enabled` or `install` that is not `true` or `false`, is refused when `rwv.toml` is parsed: every verb that reads the manifest exits 1 with the TOML line and column and what was expected, which is the accepted names (and, for a key or a table, the nearest one when one is close) and `true` or `false` for `enabled` (`rwv status` and `rwv prime` skip the project with a warning instead, and `rwv each` names the manifest as why it has no repo to run in). `rwv doctor` reports an unknown key as `unparseable-project` `unknown key`, and `rwv doctor --fix` removes it, committing only that, so a manifest written while every integration took `install` converges with no hand edit. A key whose value has the wrong type is reported by `rwv doctor` as `malformed-settings`, for every key above besides `enabled` and `install`, and it also stops every verb that runs install hooks from running them until it is corrected.
 
 Changing `enabled` takes effect at the next authoring pass or `rwv doctor --fix` for a newly enabled integration, and at `rwv materialize` for a newly disabled one — see [add an integration](../../how-to/add-an-integration.md).
 
