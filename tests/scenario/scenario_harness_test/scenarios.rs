@@ -10053,18 +10053,29 @@ pub fn a_history_pin_this_clone_lacks_is_noted_and_lands(publish: bool) -> Scena
 
 /// [`a_colleagues_pin_b_lacks`] with `a-app` published and B's work carrying
 /// `shared`: `rwv sync`, as the note names it, fetches `a-app` with every
-/// other ref and refuses the work as off lineage, from a seat cut before the
-/// lock commit pinning `a-app` or after `main` moved off it; the landing
-/// then refuses alike.
+/// other ref and finds the work's base, `shared`, off `main`'s lineage. From
+/// a seat cut before the lock commit pinning `a-app`, replaying under
+/// `linear`, it carries `w2`'s own commits beyond that base onto `main` and
+/// leaves `shared` behind, so the landing that follows lands them alone. From
+/// one cut after `main` moved off it, the seat moved its own checkout off the
+/// pin its lock holds, which the sync refuses as `pin` `backwards`, and the
+/// landing refuses the base as off lineage.
 pub fn a_colleagues_history_pin_is_judged_by_sync(cut: Cut) -> Scenario {
     let mut steps = a_colleagues_pin_b_lacks(Colleague::Shared, true, cut);
-    steps.extend([
-        Step::rwv(&b_ww("w2"), &["sync", "--history", "linear"])
-            .may_leave_unresolved(&[Repo::App])
-            .expect(Exit::refuses(Repo::App, State::PinOffLineage))
-            .claim(Claim::OutputLacks("history pin absent")),
-        b_lands(&[]).expect(Exit::refuses(Repo::App, State::PinOffLineage)),
-    ]);
+    let sync = Step::rwv(&b_ww("w2"), &["sync", "--history", "linear"])
+        .may_leave_unresolved(&[Repo::App])
+        .claim(Claim::OutputLacks("history pin absent"));
+    match cut {
+        Cut::Before => steps.extend([
+            sync.expect(Exit::Succeeds)
+                .claim(Claim::OutputContains("own commit(s) beyond that base")),
+            b_lands(&[]).expect(Exit::Succeeds),
+        ]),
+        Cut::After => steps.extend([
+            sync.expect(Exit::refuses(Repo::App, State::PinBackwards)),
+            b_lands(&[]).expect(Exit::refuses(Repo::App, State::PinOffLineage)),
+        ]),
+    }
     scenario("a colleague's history pin is judged by sync", steps)
 }
 
