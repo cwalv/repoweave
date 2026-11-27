@@ -27,18 +27,13 @@ fn sites(needle: &str) -> Vec<SourceLine> {
 /// record of the members its verb named: every commit the seam makes for a
 /// caller goes through `src/repin.rs`, and the conclusion of a result core
 /// composed through `src/take_in.rs`, whose callers take their notes from it.
-/// A written commit that holds no lock is outside the rule: the records
-/// branch's own commits, and a member's merge into a branch no checkout
-/// holds.
+/// A written commit that holds no lock is outside the rule: a member's
+/// merge into a branch no checkout holds.
 #[test]
 fn every_commit_of_a_staged_change_goes_through_the_record_writer() {
     for (needle, writer, holding_no_lock) in [
         (".commit_only(", "repin.rs", &[][..]),
-        (
-            ".write_commit(",
-            "repin.rs",
-            &[("records.rs", 3), ("project_merge.rs", 1)][..],
-        ),
+        (".write_commit(", "repin.rs", &[("project_merge.rs", 1)][..]),
         ("CommitWhat::Composed", "take_in.rs", &[][..]),
     ] {
         let found = sites(needle);
