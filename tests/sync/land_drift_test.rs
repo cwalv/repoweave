@@ -2803,6 +2803,80 @@ fn a_move_outside_the_sparse_set_is_refreshed() {
     assert_eq!(common::git_in(&f.ww_lib, &["show", ":out/b.txt"]), "o2");
 }
 
+/// A carry in a checkout with `core.symlinks=false`, where git writes a
+/// symlink as a plain file holding its target, reads that file as the symlink
+/// it stands for: the carry neither reports nor writes it.
+#[test]
+fn a_carry_with_symlinks_off_leaves_a_symlink_written_as_a_file_alone() {
+    let f = fixture_with_lib_config(&[("core.symlinks", "false")]);
+    std::fs::write(f.ww_lib.join("link"), "README.md").unwrap();
+    let blob = common::git_in(&f.ww_lib, &["hash-object", "-w", "link"]);
+    common::git_in(
+        &f.ww_lib,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("120000,{blob},link"),
+        ],
+    );
+    common::git_in(&f.ww_lib, &["commit", "-q", "-m", "a symlink"]);
+    assert_eq!(
+        common::git_in(&f.ww_lib, &["status", "--porcelain"]),
+        "",
+        "fixture check: git reads the file as the symlink"
+    );
+    edited_against_a_move(&f);
+
+    let out = common::cli::run(&MERGE, &f.ww);
+
+    let said = common::cli::describe(&out);
+    assert!(said.contains("notes.txt did not merge"), "{said}");
+    assert!(!said.contains("link did not merge"), "{said}");
+    assert_eq!(read(&f.ww_lib.join("link")).as_deref(), Some("README.md"));
+    let status = common::git_in(&f.ww_lib, &["status", "--porcelain"]);
+    assert!(
+        !status.lines().any(|line| line.ends_with(" link")),
+        "{status}"
+    );
+}
+
+/// A carry that cannot write a file another process holds open without
+/// sharing, as Windows refuses a write to it, names the file and stops; run
+/// again once the file is let go, it finishes.
+#[cfg(windows)]
+#[test]
+fn a_carry_held_off_a_file_another_process_locks_finishes_once_it_is_let_go() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let f = fixture();
+    edited_against_a_move(&f);
+    f.move_from_elsewhere("ww/project", "spare.txt", "three-spare\n");
+    let locked = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(f.ww_lib.join("spare.txt"))
+        .unwrap();
+
+    let out = common::cli::run(&MERGE, &f.ww);
+
+    let said = common::cli::describe(&out);
+    assert!(!out.status.success(), "{said}");
+    assert!(said.contains("spare.txt"), "{said}");
+    drop(locked);
+    let out = common::cli::run(&MERGE, &f.ww);
+    let said = common::cli::describe(&out);
+    assert_eq!(
+        read(&f.ww_lib.join("spare.txt")).as_deref(),
+        Some("three-spare\n"),
+        "{said}"
+    );
+    let notes = read(&f.ww_lib.join("notes.txt")).unwrap();
+    assert!(
+        notes.contains("mine") && notes.contains("three"),
+        "{notes}\n{said}"
+    );
+}
+
 /// A carry into a sparse checkout: the edit inside the sparse set is carried
 /// onto the moved tip, the path outside it takes the move's version in its
 /// record with no file written and its skip-worktree flag kept, and a path
