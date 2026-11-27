@@ -519,8 +519,12 @@ GB) and kills 2, hand 2 (33.9M states, 1.4 GB).
   while a verb runs.
 - A set-aside taken from a set-back checkout: the carry explorer sets a
   checkout back and sets edits aside, but not the one from the other.
-- `BringTo::TakeFilesAsEdits`, and a set-aside over a checkout whose
-  standing reads `Unknown`: the code's tests cover both.
+- `BringTo::TakeFilesAsEdits` (`rwv doctor --fix --take-files-as-edits`):
+  one compare-and-swap ref write under the checkout's hold after its
+  re-read, writing no file and leaving no marker, so a kill leaves it whole
+  or unwritten and its race is the hold's, which `hold.rs` explores; and a
+  set-aside over a checkout whose standing reads `Unknown`. The code's
+  tests cover both.
 - A rerun of `restore_backup` with other arguments over a `RestoreBackup`
   marker a kill left standing: the restore explorer reruns with the same
   arguments only.
