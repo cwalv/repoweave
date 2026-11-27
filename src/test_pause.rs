@@ -165,6 +165,10 @@ mod tests {
         );
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a test acting as the process that holds the lock another rwv meets"
+    )]
     fn driven(dir: &std::path::Path) -> std::fs::File {
         let driver = std::fs::File::create(dir.join(DRIVER)).unwrap();
         driver.lock().unwrap();

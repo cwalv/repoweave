@@ -6,34 +6,25 @@
 //! platform's own call has no such drop and leaves a held lock in every child
 //! that inherits the descriptor.
 //!
-//! The rule is held by scanning production source for the calls that take or
-//! release a lock on a file: only `liveness.rs`, which defines the type, may
-//! hold one. `vcs/testing.rs` is the one other file that spells `try_lock`, on
-//! a `std::sync::Mutex` of a test double, and is allowed that needle alone.
-//!
-//! Residue: a blocking `File::lock()` and `File::lock_shared()` spell as
-//! `.lock()`, which is also `Mutex::lock`, so only the shared form and the
-//! try-forms are matched by name; a blocking exclusive lock written that way
-//! is not seen. No production line takes one.
+//! Two instruments hold the rule. The standard library's `File` lock methods
+//! (`lock`, `lock_shared`, `try_lock`, `try_lock_shared`, `unlock`) are
+//! `disallowed-methods` in `clippy.toml`, resolved by type, so `Mutex::lock` is
+//! not caught; `liveness.rs` and the test holders that stand in for another
+//! process allow them by name. The platform's own calls, which `File` wraps
+//! and which clippy has no `File` method to resolve, are held by a scan of
+//! production source: only `liveness.rs` may spell them.
 
 use crate::common::src_scan::{production_lines, SourceLine};
 
 const OWNER: &str = "liveness.rs";
 
 const LOCK_CALLS: &[&str] = &[
-    "try_lock_shared",
-    ".lock_shared(",
-    ".try_lock(",
-    ".unlock()",
     "LockFileEx",
     "UnlockFileEx",
     "flock(",
     "F_SETLK",
     "F_SETLKW",
 ];
-
-/// Files that spell a needle for something that is not a file lock.
-const NOT_FILE_LOCKS: &[(&str, &str)] = &[("vcs/testing.rs", ".try_lock(")];
 
 fn strays(lines: &[SourceLine]) -> Vec<String> {
     lines
@@ -43,7 +34,6 @@ fn strays(lines: &[SourceLine]) -> Vec<String> {
             LOCK_CALLS
                 .iter()
                 .filter(|needle| line.text.contains(**needle))
-                .filter(|needle| !NOT_FILE_LOCKS.contains(&(line.file.as_str(), **needle)))
                 .map(|needle| format!("{}: `{needle}` in `{}`", line.site(), line.text.trim()))
                 .collect::<Vec<_>>()
         })
@@ -59,7 +49,7 @@ fn only_liveness_takes_or_releases_a_lock_on_a_file() {
         .filter(|line| LOCK_CALLS.iter().any(|needle| line.text.contains(needle)))
         .count();
     assert!(
-        owned >= 3,
+        owned >= 1,
         "{OWNER} holds {owned} lock call(s); too few means the needles stopped matching and \
          the stray check below would pass over an empty set"
     );
@@ -79,10 +69,12 @@ fn a_raw_lock_outside_liveness_is_what_this_reports() {
         text: text.to_owned(),
     };
     let reported = strays(&[
-        planted("sync.rs", "    file.try_lock_shared().unwrap();"),
-        planted("sync.rs", "    file.unlock().unwrap();"),
-        planted("vcs/testing.rs", "    self.log.try_lock().is_ok()"),
-        planted("liveness.rs", "    file.unlock()"),
+        planted("sync.rs", "    LockFileEx(handle, flags, 0, 1, 0, &mut at)"),
+        planted("sync.rs", "    libc::flock(fd, libc::LOCK_EX)"),
+        planted(
+            "liveness.rs",
+            "    LockFileEx(handle, flags, 0, 1, 0, &mut at)",
+        ),
     ]);
     assert_eq!(reported.len(), 2, "{reported:?}");
     assert!(reported.iter().all(|line| line.starts_with("sync.rs:1")));

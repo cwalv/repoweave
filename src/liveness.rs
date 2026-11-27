@@ -9,6 +9,11 @@
 //! A holder on another host cannot be shown gone from here, so its file
 //! counts as held.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "the one place a lock on a file is taken or let go, through LockedFile"
+)]
+
 use std::fs::File;
 use std::path::Path;
 

@@ -131,6 +131,10 @@ fn run_stampers(ledger: &Path, results: &Path) -> Vec<String> {
         .collect()
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a test acting as the process that holds the lock another rwv meets"
+)]
 #[test]
 fn a_held_claim_refuses_every_stamper_and_leaves_the_ledger_untouched() {
     let (_tmp, ledger, results) = ledger_dirs();

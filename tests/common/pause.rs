@@ -60,6 +60,10 @@ impl Paused {
     /// Spawns `cmd` armed at `point` and returns once it is held there. `dir`
     /// must not exist yet; the handshake lives in it. A process that exits
     /// before it reaches the point is an `Err` describing what it printed.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a test acting as the process that holds the lock another rwv meets"
+    )]
     pub fn spawn(mut cmd: Command, point: &str, dir: &Path) -> Result<Paused, String> {
         std::fs::create_dir(dir).unwrap_or_else(|e| panic!("cannot create {}: {e}", dir.display()));
         let driver = dir.join("driver");

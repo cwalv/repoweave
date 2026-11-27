@@ -173,6 +173,10 @@ fn run_recorders(root: &Path, store: &Path, results: &Path) -> Vec<String> {
         .collect()
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a test acting as the process that holds the lock another rwv meets"
+)]
 #[test]
 fn a_held_claim_refuses_every_recorder_and_leaves_the_index_untouched() {
     let tmp = common::tempdir().expect("tempdir");

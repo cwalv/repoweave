@@ -2,4 +2,9 @@ disallowed-methods = [
     { path = "std::fs::canonicalize", reason = "resolve through path_spelling::resolve, which never yields the Windows verbatim spelling" },
     { path = "std::path::Path::canonicalize", reason = "resolve through path_spelling::resolve, which never yields the Windows verbatim spelling" },
     { path = "std::path::Path::starts_with", reason = "containment of a location is CanonicalPath::contains; a prefix of a relative name is a question about its components" },
+    { path = "std::fs::File::lock", reason = "a lock on a file is taken through liveness::LockedFile, which lets it go before the file closes so no child inherits it" },
+    { path = "std::fs::File::lock_shared", reason = "a lock on a file is taken through liveness::LockedFile, which lets it go before the file closes so no child inherits it" },
+    { path = "std::fs::File::try_lock", reason = "a lock on a file is taken through liveness::LockedFile, which lets it go before the file closes so no child inherits it" },
+    { path = "std::fs::File::try_lock_shared", reason = "a lock on a file is taken through liveness::LockedFile, which lets it go before the file closes so no child inherits it" },
+    { path = "std::fs::File::unlock", reason = "a lock on a file is taken through liveness::LockedFile, which lets it go before the file closes so no child inherits it" },
 ]
