@@ -8,8 +8,16 @@ grows around that project instead of being set up beforehand.
 ## Today
 
 ```transcript
-# a new machine: an empty directory and the project's address
-$ rwv clone file://<sandbox>/project.git
+# the project declares its setup script as an entry point
+$ git add install.sh
+$ git commit -q -m 'install script'
+$ rwv entry-point set install -- sh install.sh
+target: project app (.rwv-active)
+Set the entry point `install` to run `sh install.sh`
+Committed rwv.toml
+$ git push -q origin HEAD:main
+# a new machine: the project's address and a directory to grow the weave in
+$ rwv clone file://<sandbox>/project.git new-machine
 rwv clone: cloning project 'project'
 [github/acme/lib] rwv clone: cloning github/acme/lib from file://<sandbox>/github_acme_lib.git (role: owned)
 [github/acme/lib] rwv clone: cloned github/acme/lib onto main at <sha>
@@ -22,25 +30,20 @@ github/acme/lib  main    <sha>  lock: <sha>  [ok]
 record: project main: declared
 projects/project aligned for main
 target: project project (.rwv-active)
-# the project's own setup script, if it has one, is run by hand
-$ rwv run project install
-Error: unknown verb `run`: no core verb and no `rwv-run` on `$PATH`. Try `rwv --help` for the list of core verbs.
-
-rwv explain unknown-verb
-[exit 1]
+$ rwv run
+install: sh install.sh
+target: project project (.rwv-active)
+$ rwv run install
+installing project in new-machine
+target: project project (.rwv-active)
 ```
 
 ## Target
 
-One command bootstraps the workspace around a project and fetches its members
-at their pins, and a project can declare named entry points that the operator
-runs explicitly, never as a side effect of a fetch.
+Shipped: [Bootstrap a machine around a project](../how-to/bootstrap-a-machine.md)
+teaches `rwv clone <url> <dir>` and a project's entry points under `rwv run`.
+The Today transcript above is the regression record.
 
 ## Gaps
 
-- `bootstrap-around-a-seed-project-and-named-entry-points`: `rwv clone` makes
-  the workspace and fetches the members, but only from a project repository
-  that already holds an `rwv.toml`; nothing folds creating the directory,
-  initializing and fetching into one command around a project the machine
-  already has, and a project cannot declare a named entry point (`rwv run`
-  is not a verb), so its setup script stays a thing the operator remembers.
+None.

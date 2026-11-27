@@ -122,7 +122,10 @@ pub fn project_verb_pointer(name: &str) -> Option<&'static str> {
 /// `docs/reference/cli.md` list the verbs in this order too.
 pub const VERB_GROUPS: &[(&str, &[&str])] = &[
     ("Join a project", &["clone", "init"]),
-    ("Work", &["workweave", "status", "log", "branch", "switch"]),
+    (
+        "Work",
+        &["workweave", "status", "log", "branch", "switch", "run"],
+    ),
     (
         "Take in newer work",
         &["pull", "sync", "fetch", "update", "cherry-pick"],
@@ -133,7 +136,13 @@ pub const VERB_GROUPS: &[(&str, &[&str])] = &[
     ("Check the weave", &["doctor"]),
     (
         "Configure a project",
-        &["member", "integration", "activate", "materialize"],
+        &[
+            "member",
+            "integration",
+            "entry-point",
+            "activate",
+            "materialize",
+        ],
     ),
     (
         "Agents and scripting",
@@ -817,6 +826,33 @@ pub enum Commands {
         action: IntegrationAction,
     },
 
+    /// Declare or remove one of the project's named entry points
+    ///
+    /// An entry point is a command the project names under `[run.<name>]` in its
+    /// `rwv.toml`, which only `rwv run <name>` runs.
+    #[command(name = "entry-point", arg_required_else_help = true)]
+    EntryPoint {
+        #[command(subcommand)]
+        action: EntryPointAction,
+    },
+
+    /// Run one of the project's named entry points
+    ///
+    /// The command the project declares under `[run.<name>]` runs in the project's
+    /// directory, with what follows `--` after it, its exit status rwv's own. With no
+    /// name, lists the entry points. Nothing else runs one: not clone, update, pull,
+    /// sync, activate or materialize.
+    Run {
+        /// The entry point to run
+        name: Option<String>,
+        /// Arguments passed after the entry point's own
+        #[arg(last = true)]
+        args: Vec<OsString>,
+        /// Operate on this project instead of the active project (does not change `.rwv-active`)
+        #[arg(long)]
+        project: Option<String>,
+    },
+
     /// Make a project the active one and run its install hooks
     ///
     /// Switches `.rwv-active`, surfaces weave-root symlinks, then runs integration install
@@ -1128,6 +1164,29 @@ pub enum BranchAction {
         /// Emit one `{ "$schema": ..., "deleted": [...], "survivors": [...] }` JSON envelope. See `rwv explain branch`.
         #[arg(long)]
         json: bool,
+        /// Operate on this project instead of the active project (does not change `.rwv-active`)
+        #[arg(long)]
+        project: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum EntryPointAction {
+    /// Declare `[run.<name>]` in the project's `rwv.toml` as the command after `--`, and commit it
+    Set {
+        /// The entry point's name: lowercase letters and digits in words joined by `-`
+        name: String,
+        /// The program and its arguments, run with no shell
+        #[arg(last = true, required = true)]
+        command: Vec<String>,
+        /// Operate on this project instead of the active project (does not change `.rwv-active`)
+        #[arg(long)]
+        project: Option<String>,
+    },
+    /// Remove `[run.<name>]` from the project's `rwv.toml`, and commit it
+    Remove {
+        /// The entry point's name
+        name: String,
         /// Operate on this project instead of the active project (does not change `.rwv-active`)
         #[arg(long)]
         project: Option<String>,

@@ -39,6 +39,7 @@ Work:
   log          Show each repo's log, or what a weave branch's pins lack
   branch       Create, record, list, rename or delete weave branches
   switch       Put the workspace on a weave branch, or detach it at a revision
+  run          Run one of the project's named entry points
 
 Take in newer work:
   pull         Fetch, fast-forward the project branch, and update the members
@@ -64,6 +65,7 @@ Check the weave:
 Configure a project:
   member       Add, remove, pin or configure a member repo
   integration  Turn an integration on or off, or set one of its keys
+  entry-point  Declare or remove one of the project's named entry points
   activate     Make a project the active one and run its install hooks
   materialize  Settle drift and run install hooks for the presented project
 

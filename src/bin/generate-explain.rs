@@ -596,6 +596,16 @@ fn verbs() -> Vec<Verb> {
             schema: None,
         },
         Verb {
+            name: "run",
+            summary: "run one of the project's named entry points, or list them",
+            schema: None,
+        },
+        Verb {
+            name: "entry-point",
+            summary: "declare or remove one of the project's named entry points",
+            schema: None,
+        },
+        Verb {
             name: "materialize",
             summary: "settle drift, clean up disabled integrations, repair weave-root symlinks, and run integration install hooks for the presented project, without selecting anything",
             schema: None,

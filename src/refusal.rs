@@ -229,6 +229,10 @@ pub enum RefusalKind {
     InapplicableFlag,
     /// No core verb and no `rwv-<verb>` on `$PATH`.
     UnknownVerb,
+    /// `rwv run` named an entry point the project does not declare.
+    UndeclaredEntryPoint,
+    /// An entry point's name is not lowercase words joined by `-`.
+    EntryPointName,
     /// `rwv explain` has no page for the name.
     NoExplainEntry,
     /// `rwv explain` was given a sub-kind that heads an entry under more than

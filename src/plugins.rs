@@ -509,7 +509,7 @@ pub fn dispatch_external(
 /// only because this one is handled. A disposition, unlike a signal mask,
 /// holds for every thread of this process.
 #[cfg(unix)]
-fn leave_interrupts_to_the_plugin() {
+pub(crate) fn leave_interrupts_to_the_plugin() {
     use nix::sys::signal::{sigaction, SaFlags, SigAction, SigHandler, SigSet, Signal};
     extern "C" fn outlive_the_interrupt(_: std::ffi::c_int) {}
     let action = SigAction::new(
@@ -529,7 +529,7 @@ fn leave_interrupts_to_the_plugin() {
 /// routine, unlike ignoring Ctrl-C outright, is not inherited by processes
 /// started later.
 #[cfg(windows)]
-fn leave_interrupts_to_the_plugin() {
+pub(crate) fn leave_interrupts_to_the_plugin() {
     let _ = ctrlc::set_handler(|| {});
 }
 

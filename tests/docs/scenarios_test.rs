@@ -247,24 +247,35 @@ fn environment_branches_end_to_end() {
     t.matches_today_of("docs/scenarios/environment-branches-end-to-end.md");
 }
 
+#[cfg(unix)]
 #[test]
 fn machine_bootstrap_with_a_seed_project() {
     let ws = common::build_workspace("app", &[(MEMBER, "owned")]);
     let sandbox = ws._tmp.path().to_path_buf();
-    common::git_in(
-        ws.workspace.join("projects/app"),
-        &["push", "-q", "origin", "HEAD:main"],
-    );
-    let url = common::file_url(&ws.project_bare);
+    let project = ws.workspace.join("projects/app");
     let mut t = Transcript::new(&sandbox);
 
+    t.note("the project declares its setup script as an entry point");
+    std::fs::write(
+        project.join("install.sh"),
+        "echo \"installing $RWV_PROJECT in $(basename \"$RWV_WORKSPACE\")\"\n",
+    )
+    .unwrap();
+    t.git(&project, &["add", "install.sh"]);
+    t.git(&project, &["commit", "-q", "-m", "install script"]);
+    t.rwv(
+        &ws.workspace,
+        &["entry-point", "set", "install", "--", "sh", "install.sh"],
+    );
+    t.git(&project, &["push", "-q", "origin", "HEAD:main"]);
+    let url = common::file_url(&ws.project_bare);
+
+    t.note("a new machine: the project's address and a directory to grow the weave in");
+    t.rwv(&sandbox, &["clone", &url, "new-machine"]);
     let machine = sandbox.join("new-machine");
-    std::fs::create_dir_all(&machine).unwrap();
-    t.note("a new machine: an empty directory and the project's address");
-    t.rwv(&machine, &["clone", &url]);
     t.rwv(&machine, &["status"]);
-    t.note("the project's own setup script, if it has one, is run by hand");
-    t.rwv(&machine, &["run", "project", "install"]);
+    t.rwv(&machine, &["run"]);
+    t.rwv(&machine, &["run", "install"]);
     t.matches_today_of("docs/scenarios/machine-bootstrap-with-a-seed-project.md");
 }
 
