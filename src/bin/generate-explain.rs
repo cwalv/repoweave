@@ -3436,8 +3436,9 @@ fn check_no_internals_on_operator_surfaces(root: &Path) -> Vec<String> {
 /// The types `src/` declares outside `src/bin/` and its test modules.
 ///
 /// An operator page that quotes one in backticks is describing the
-/// implementation. What this does not hold: a type spelled without
-/// backticks, a function or field named alone, and a type whose name is a
+/// implementation, and so is a snake_case function or struct-field name that
+/// `--json` output and hook payloads do not also spell. What this does not
+/// hold: a type or name spelled without backticks, and a type whose name is a
 /// single word, which reads the same as the operator's own word for the
 /// thing (`Role`, `Repo`).
 fn declared_src_types(root: &Path) -> HashSet<String> {
@@ -3448,6 +3449,8 @@ fn declared_src_types(root: &Path) -> HashSet<String> {
     let src = CanonicalPath::of(&root.join("src"));
     let bin = CanonicalPath::of(&root.join("src/bin"));
     let mut types = HashSet::new();
+    let mut implementation = HashSet::new();
+    let mut wire = HashSet::new();
     for path in src_rs_files(root) {
         let path_here = CanonicalPath::of(&path);
         if !src.contains(&path_here) || bin.contains(&path_here) {
@@ -3456,13 +3459,75 @@ fn declared_src_types(root: &Path) -> HashSet<String> {
         let Ok(content) = fs::read_to_string(&path) else {
             continue;
         };
-        for line in production_of(&path, &content).lines() {
+        let production = production_of(&path, &content);
+        for line in production.lines() {
             if let Some(cap) = declaration.captures(line) {
                 types.insert(cap[1].to_owned());
             }
         }
+        collect_snake_idents(production, &mut implementation, &mut wire);
     }
+    types.extend(implementation.difference(&wire).cloned());
     types
+}
+
+/// The snake_case names `production` declares that no operator reads: its
+/// function names and the fields of its structs, in `implementation`, and in
+/// `wire` every field a `Serialize` or `JsonSchema` item carries, which is a
+/// name an operator reads in `--json` output. A name both declare is the
+/// operator's.
+fn collect_snake_idents(
+    production: &str,
+    implementation: &mut HashSet<String>,
+    wire: &mut HashSet<String>,
+) {
+    let snake = r"[a-z][a-z0-9]*(?:_[a-z0-9]+)+";
+    let function = Regex::new(&format!(r"\bfn\s+({snake})\s*[<(]")).unwrap();
+    let item = Regex::new(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(struct|enum)\s+\w+[^;]*$").unwrap();
+    let field = Regex::new(&format!(r"^\s*(?:pub(?:\([^)]*\))?\s+)?({snake})\s*:[^:]")).unwrap();
+    for cap in function.captures_iter(production) {
+        implementation.insert(cap[1].to_owned());
+    }
+    let lines: Vec<&str> = production.lines().collect();
+    let mut i = 0;
+    while i < lines.len() {
+        let Some(kind) = item.captures(lines[i]).map(|c| c[1].to_owned()) else {
+            i += 1;
+            continue;
+        };
+        let attributes: String = lines[..i]
+            .iter()
+            .rev()
+            .take_while(|l| {
+                let t = l.trim_start();
+                t.starts_with("#[") || t.starts_with("///") || t.is_empty() || t.starts_with("//")
+            })
+            .copied()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let is_wire = ["Serialize", "Deserialize", "JsonSchema"]
+            .iter()
+            .any(|derive| attributes.contains(derive));
+        let (mut depth, mut seen) = (0i32, false);
+        while i < lines.len() {
+            let line = lines[i];
+            if depth == 1 || (kind == "enum" && depth == 2) {
+                if let Some(cap) = field.captures(line) {
+                    if is_wire {
+                        wire.insert(cap[1].to_owned());
+                    } else {
+                        implementation.insert(cap[1].to_owned());
+                    }
+                }
+            }
+            seen |= line.contains('{');
+            depth += line.matches('{').count() as i32 - line.matches('}').count() as i32;
+            i += 1;
+            if seen && depth <= 0 {
+                break;
+            }
+        }
+    }
 }
 
 /// The implementation names `line` quotes in backticks: a `src/` source file
@@ -3473,6 +3538,7 @@ fn implementation_names_in(line: &str, root: &Path, types: &HashSet<String>) -> 
     let source_file = Regex::new(r"^src/[\w/.-]+\.rs$").unwrap();
     let qualified = Regex::new(r"^([A-Z]\w*)::\w+(?:\(\))?$").unwrap();
     let words = Regex::new(r"^(?:[A-Z][a-z0-9]+){2,}$").unwrap();
+    let snake = Regex::new(r"^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$").unwrap();
     let mut found = Vec::new();
     for cap in span.captures_iter(line) {
         let quoted = &cap[1];
@@ -3482,7 +3548,8 @@ fn implementation_names_in(line: &str, root: &Path, types: &HashSet<String>) -> 
         let names_type = qualified
             .captures(quoted)
             .is_some_and(|c| types.contains(&c[1]))
-            || (words.is_match(quoted) && types.contains(quoted));
+            || (words.is_match(quoted) && types.contains(quoted))
+            || (snake.is_match(quoted) && types.contains(quoted));
         if names_source || names_type {
             found.push(quoted.to_owned());
         }
@@ -6403,6 +6470,27 @@ mod tests {
         fs::write(src.join("a.rs"), "#[cfg(test)]\nmod a_tests;\n").unwrap();
         let declared = check_env_input_reads(&src, &HashSet::new());
         assert!(declared.is_empty(), "{declared:?}");
+    }
+
+    /// A snake_case name `src/` declares and no operator reads is an
+    /// implementation name on an operator page; a field `--json` carries, or an
+    /// input a hook payload spells, is not.
+    #[test]
+    fn a_private_snake_case_name_is_an_implementation_name_and_a_wire_field_is_not() {
+        let source = "fn derive_output_dir() {}\n\
+                      struct Private {\n    inner_state: u8,\n}\n\
+                      #[derive(Serialize)]\n\
+                      struct Wire {\n    repo_path: String,\n    inner_state: u8,\n}\n\
+                      #[derive(Deserialize)]\n\
+                      enum Payload {\n    Created {\n        hook_event_name: String,\n    },\n}\n";
+        let (mut implementation, mut wire) = (HashSet::new(), HashSet::new());
+        collect_snake_idents(source, &mut implementation, &mut wire);
+        let names: HashSet<String> = implementation.difference(&wire).cloned().collect();
+        let root = Path::new(".");
+        let flagged = |line: &str| implementation_names_in(line, root, &names);
+        assert_eq!(flagged("calls `derive_output_dir`"), ["derive_output_dir"]);
+        assert!(flagged("reads `repo_path` and `hook_event_name`").is_empty());
+        assert!(flagged("a field both read, `inner_state`").is_empty());
     }
 
     /// An unlisted env read fails the check (seeded-failure proof).
