@@ -628,7 +628,7 @@ with the VCS directly while the stop stood, the continue refuses naming the
 commit that holds the text merge (`concluded_outside`), and only
 `--keep text-merge`, against a commit that holds it, goes on; `rwv abort` is
 the other way. At the replayed tip, `--keep text-merge` journals the tip as
-`tip_settled`, so it is not judged again, and an `rwv.toml` the operator
+a `settle` step, so it is not judged again, and an `rwv.toml` the operator
 edited and marked resolved is taken as before. `--keep yours` and
 `--keep incoming` refuse at a check stop, and `--keep text-merge` and
 `--keep working` refuse at any other. A cherry-pick's check stop takes

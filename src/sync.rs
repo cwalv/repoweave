@@ -7464,7 +7464,7 @@ fn read_member_tips(
 //
 // **Re-entry rule:** regenerating a lock that is already current is a no-op
 // (write_lock + commit_lock_file_annotated both short-circuit when the
-// content hasn't changed). The per-repo HEAD reads that populate
+// content hasn't changed). The per-repo HEAD reads behind
 // `converged_tips` are pure reads.
 //
 // Runs whatever the replay composed, or composed nothing: whatever last moved CWD's manifest repos — an operator's fix
@@ -9817,8 +9817,8 @@ enum AbortSide {
     Replay,
     /// The workspace a `land` advanced, savepointed under
     /// [`SavepointKey::LandTarget`] so that worktree pairs sharing one refdb
-    /// don't collide on savepoint ref names. Its tips land in
-    /// `converged_tips` at relock.
+    /// don't collide on savepoint ref names. Its tips are the relock
+    /// step's `members`.
     LandTarget,
 }
 

@@ -620,3 +620,73 @@ fn the_release_workflow_enforces_the_same_floor_as_the_hook() {
         "plan must wait on the review check, before anything builds"
     );
 }
+
+fn items_repo() -> tempfile::TempDir {
+    let dir = common::tempdir().expect("tempdir");
+    let root = dir.path();
+    common::git_in(root, &["init", "-q", "-b", "main"]);
+    common::git_in(root, &["config", "user.email", "t@example.com"]);
+    common::git_in(root, &["config", "user.name", "T"]);
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::create_dir_all(root.join("docs")).unwrap();
+    std::fs::write(root.join("src/cli.rs"), "// cli\n").unwrap();
+    std::fs::write(root.join("docs/page.md"), "page\n").unwrap();
+    common::git_in(root, &["add", "."]);
+    common::git_in(root, &["commit", "-q", "-m", "first"]);
+    common::git_in(root, &["tag", "v0.1.0"]);
+    std::fs::write(root.join("src/cli.rs"), "// cli\n// a new flag\n").unwrap();
+    std::fs::write(root.join("docs/page.md"), "page\nreworded\n").unwrap();
+    common::git_in(root, &["commit", "-q", "-am", "second"]);
+    dir
+}
+
+fn run_items(repo: &Path, from_tag: &str) -> std::process::Output {
+    Command::new("python3")
+        .arg("-I")
+        .arg(repo_root().join("scripts/release-review.py"))
+        .args(["items", from_tag])
+        .current_dir(repo)
+        .output()
+        .expect("items verb runs")
+}
+
+#[test]
+fn the_items_verb_lists_the_commits_and_each_surface_diff_since_the_tag() {
+    let repo = items_repo();
+
+    let out = run_items(repo.path(), "v0.1.0");
+
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let at = |needle: &str| {
+        text.find(needle)
+            .unwrap_or_else(|| panic!("no `{needle}` in:\n{text}"))
+    };
+    let commits = at("# commits since v0.1.0");
+    let clap = at("# clap surface");
+    let checks = at("# check violations");
+    let strings = at("# user-facing strings");
+    let docs = at("# docs");
+    let allowlist = at("# coverage allowlist");
+    assert!(
+        commits < clap && clap < checks && checks < strings && strings < docs && docs < allowlist
+    );
+    assert!(text[commits..clap].contains("second"), "{text}");
+    assert!(!text[commits..clap].contains("first"), "{text}");
+    assert!(text[clap..checks].contains("+// a new flag"), "{text}");
+    assert!(text[strings..docs].contains("+// a new flag"), "{text}");
+    assert!(text[docs..allowlist].contains("+reworded"), "{text}");
+}
+
+#[test]
+fn the_items_verb_fails_for_a_tag_the_repository_lacks() {
+    let repo = items_repo();
+
+    let out = run_items(repo.path(), "v9.9.9");
+
+    assert!(!out.status.success());
+}

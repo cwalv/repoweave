@@ -6,7 +6,7 @@
 //! each phase from a quiescent state is a no-op-shaped success.
 //!
 //! Mechanism: write an owner record at the target phase (sometimes with
-//! converged_tips pre-populated), then invoke `rwv land --continue` and
+//! the relock step's tips pre-populated), then invoke `rwv land --continue` and
 //! assert success with no spurious mutation.
 
 use assert_cmd::Command as AssertCommand;
@@ -191,7 +191,7 @@ fn replay_reentry_on_already_converged_repos_is_a_noop_success() {
 // Owner record at phase=relock: replay supposedly completed but relock didn't
 // finish. Re-entering relock with a lock that's already current must be a
 // no-op (regenerate_lock_phase3 + commit_lock_file_with_message short-
-// circuit when content unchanged); converged_tips must be populated; and
+// circuit when content unchanged); the relock step's tips must be populated; and
 // the machine must proceed to cleanup.
 // ---------------------------------------------------------------------------
 
@@ -232,7 +232,7 @@ fn relock_reentry_on_current_lock_is_a_noop_success() {
 // Owner record at phase=advance-target with verb=land: the ff-advance
 // must be a no-op when the target is already at the converged tip. We
 // stage this with primary as target and the project repo at the converged
-// tip via a write directly to the owner record's converged_tips map.
+// tip via a relock step journaled in the owner record.
 // ---------------------------------------------------------------------------
 
 fn write_land_owner_record_at_advance_target(workspace: &Path, target: &Path) {
@@ -443,7 +443,7 @@ fn continue_refuses_a_sync_invocation_against_a_land_op() {
 // Pre-fix, lease-side `--continue` runs the engine against the lease's own
 // CWD (cwd_ctx / cwd_workspace_dir resolved from invocation CWD): replay
 // enumerates the target's repos against the target's own lock (silent no-op),
-// record_converged_tips records target tips instead of owner tips, and
+// the relock's tips were recorded from the target instead of the owner, and
 // cleanup deletes savepoints under the target. Post-fix, the engine roots at
 // the owner record's workspace; the literal invocation CWD only locates op-
 // state.
@@ -699,7 +699,7 @@ fn make_retire_workspaces(parent: &Path) -> (Workspace, Workspace, String) {
 
 /// Write a land owner record at phase=retire with retire=true.
 ///
-/// `converged_tips` is journaled as the relock a real op journals: a
+/// `relocked_tips` is journaled as the relock a real op journals: a
 /// phase=retire record has always been through relock, so abort reads the
 /// post-advance-target tips as the op's own.
 fn write_land_retire_record(
@@ -707,13 +707,13 @@ fn write_land_retire_record(
     source: &Path,
     target: &Path,
     id: &str,
-    converged_tips: &[(&str, &str)],
+    relocked_tips: &[(&str, &str)],
 ) {
     let mut plan: repoweave::op_state::TakeInRecord = serde_json::from_str(
         &common::land_plan_json_after_advancing(source, target, "web-app"),
     )
     .unwrap();
-    let tips = converged_tips
+    let tips = relocked_tips
         .iter()
         .map(|(repo, sha)| {
             let key = match *repo {

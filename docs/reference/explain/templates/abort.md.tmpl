@@ -204,7 +204,7 @@ Non-actionable outcomes (`untouched` and `no savepoint`) are demoted to a
 single aggregate summary line printed at the end:
 
 ```
-  summary: N repo(s) skipped (no savepoint), N untouched (tip == savepoint)
+  summary: N repo(s) skipped (no savepoint), N repo(s) needed nothing: each already stood where the operation found it
 ```
 
 The recovery-options block is printed exactly once at the end (to stderr)

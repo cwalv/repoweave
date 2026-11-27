@@ -475,7 +475,7 @@ and `abort` behave identically from either side.
 Per-repo *progress* is not in the record — savepoint refs and the VCS's own
 mid-operation state already are that. What the record holds is the plan the
 VCS cannot: what a `--continue` re-applies, and for a landing the tips it
-composed (`converged_tips`, written at relock) and wrote in its target.
+composed (the relock step's `members`) and wrote in its target.
 
 `abort` does not read the record to decide what to keep. `run_abort`
 (`src/sync.rs`) performs a **verified restore** per repo: it resets to the

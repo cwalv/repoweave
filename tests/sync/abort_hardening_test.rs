@@ -119,10 +119,10 @@ fn make_fixture(parent: &Path, name: &str) -> Fixture {
 }
 
 /// Plant a v2 owner record at the workspace root with the given op-id,
-/// phase, and per-repo converged_tips map (key → SHA). Mirrors the JSON
+/// phase, and per-repo relocked_tips map (key → SHA). Mirrors the JSON
 /// `rwv abort` reads: a sync that takes in the project and the one member.
-fn plant_owner_record(workspace: &Path, op_id: &str, phase: &str, converged_tips: &[(&str, &str)]) {
-    plant_owner_record_journaling(workspace, op_id, phase, converged_tips, Vec::new());
+fn plant_owner_record(workspace: &Path, op_id: &str, phase: &str, relocked_tips: &[(&str, &str)]) {
+    plant_owner_record_journaling(workspace, op_id, phase, relocked_tips, Vec::new());
 }
 
 /// [`plant_owner_record`], with the steps the op journaled.
@@ -130,7 +130,7 @@ fn plant_owner_record_journaling(
     workspace: &Path,
     op_id: &str,
     phase: &str,
-    converged_tips: &[(&str, &str)],
+    relocked_tips: &[(&str, &str)],
     steps: Vec<repoweave::op_state::Intent>,
 ) {
     let json = format!(
@@ -138,7 +138,7 @@ fn plant_owner_record_journaling(
          \"source\": \"{root}\", \"target\": \"{root}\", \"retire\": false, \"phase\": \"{phase}\", \
          \"backends\": {{\"(project)\": \"git\", \"github/chatly/server\": \"git\"}}, \"started_at\": \"2026-05-27T10:00:00Z\", \"schema\": 9, \"release\": \"0.0.0\", \"take_in\": {take_in}}}",
         root = common::json_escaped(workspace),
-        take_in = sync_plan(steps, converged_tips),
+        take_in = sync_plan(steps, relocked_tips),
     );
     std::fs::write(workspace.join(".rwv-op"), &json).unwrap();
 }
@@ -150,7 +150,7 @@ fn attach(checkout: &Path, branch: Option<&str>) -> repoweave::op_state::Intent 
     }
 }
 
-fn sync_plan(steps: Vec<repoweave::op_state::Intent>, converged_tips: &[(&str, &str)]) -> String {
+fn sync_plan(steps: Vec<repoweave::op_state::Intent>, relocked_tips: &[(&str, &str)]) -> String {
     let planned = repoweave::vcs::CommitId::parse(&"0".repeat(40)).unwrap();
     let mut plan = repoweave::op_state::TakeInRecord::default();
     plan.sync_from = Some(repoweave::op_state::SyncFrom::Target("main".to_owned()));
@@ -166,12 +166,12 @@ fn sync_plan(steps: Vec<repoweave::op_state::Intent>, converged_tips: &[(&str, &
         plan.upstream_tips.insert(key, planned.clone());
     }
     let mut plan = serde_json::to_value(&plan).unwrap();
-    if !converged_tips.is_empty() {
-        let onto = converged_tips
+    if !relocked_tips.is_empty() {
+        let onto = relocked_tips
             .iter()
             .find(|(key, _)| *key == "(project)")
             .map_or_else(|| "0".repeat(40), |(_, sha)| (*sha).to_owned());
-        let members: serde_json::Map<String, serde_json::Value> = converged_tips
+        let members: serde_json::Map<String, serde_json::Value> = relocked_tips
             .iter()
             .filter(|(key, _)| *key != "(project)")
             .map(|(key, sha)| ((*key).to_owned(), (*sha).into()))

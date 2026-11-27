@@ -122,7 +122,7 @@ pub struct UnreadableProject {
 /// The in-flight op recorded at this workspace (owner) or the workspace this
 /// one leases to (owner elsewhere), disclosed read-only on `rwv status`.
 ///
-/// The record minus its tip table (`converged_tips`): that is replay
+/// The record minus its plan and journal: that is replay
 /// bookkeeping an operator deciding `--continue` vs `abort`
 /// doesn't need. `verb` and `phase` are the op-state crate's own types, not a
 /// re-encoding of them — a second vocabulary for the same facts is the thing
@@ -1289,7 +1289,7 @@ mod tests {
         assert_eq!(v["op"]["owner"], "/abs/ws/target");
         assert_eq!(v["op"]["source"], "/abs/ws/source");
         assert!(v["op"].get("overrides").is_none());
-        assert!(v["op"].get("converged_tips").is_none());
+        assert!(v["op"].get("take_in").is_none());
 
         let decoded: StatusJsonOutput = serde_json::from_str(&json).expect("deserializes");
         let op = decoded.op.expect("op present after round-trip");

@@ -242,7 +242,7 @@ struct OwnerRecordFixture {
     retire: bool,
     phase: &'static str,
     /// (repo-path-or-"(project)", sha) entries.
-    converged_tips: Vec<(String, String)>,
+    relocked_tips: Vec<(String, String)>,
     /// The target repos a landing journaled as moved. `None` journals what a
     /// landing that reached `phase` journals: each repo with a converged tip
     /// once it is advancing the target, before it moves any.
@@ -269,7 +269,7 @@ fn plant_owner_record(workspace: &Path, rec: &OwnerRecordFixture) {
                 ),
             };
             let tips: std::collections::BTreeMap<_, _> = rec
-                .converged_tips
+                .relocked_tips
                 .iter()
                 .map(|(key, tip)| (key_of(key), repoweave::vcs::CommitId::parse(tip).unwrap()))
                 .collect();
@@ -675,15 +675,15 @@ fn cell_e_relock_quiescent_land_continue_drives_to_clean_end_state() {
 // --- M(relock), quiescent land ---------------------------------------------------
 
 /// Cell `M(relock) / sync / owner-side`: record=relock, the lock has been
-/// regenerated and committed but `record_converged_tips` has not yet run
-/// (`converged_tips: {}` in the record). On `--continue` relock runs again:
-/// the lock regenerate is a no-op (content unchanged), then `converged_tips`
-/// gets populated and cleanup runs.
+/// regenerated and committed but the relock step has not yet been journaled
+/// (no relocked tips in the record). On `--continue` relock runs again:
+/// the lock regenerate is a no-op (content unchanged), then the relock step
+/// is journaled and cleanup runs.
 ///
-/// On abort: the converged tips map is empty, so the attributable-tip table
+/// On abort: no relocked tips are journaled, so the attributable-tip table
 /// reduces to `{savepoint, mid-op}`. The project repo may have the auto-
 /// relock commit — which is one commit *past* the savepoint and NOT in
-/// converged_tips. That tip is **foreign** under the design § 5 rule:
+/// the relocked tips. That tip is **foreign** under the design § 5 rule:
 /// abort refuses for that repo. We assert exactly that.
 #[test]
 fn cell_m_relock_quiescent_land_continue_drives_to_clean_end_state() {
@@ -721,7 +721,7 @@ fn cell_m_relock_quiescent_land_continue_drives_to_clean_end_state() {
 // --- J(relock), quiescent land ---------------------------------------------------
 
 /// Cell `J(relock) / sync / owner-side`: record=relock, lock committed AND
-/// converged_tips populated. `--continue` re-runs relock (no-op), terminates
+/// relocked_tips populated. `--continue` re-runs relock (no-op), terminates
 /// the quiescent land.
 #[test]
 fn cell_j_relock_quiescent_land_continue_drives_to_clean_end_state() {
@@ -740,7 +740,7 @@ fn cell_j_relock_quiescent_land_continue_drives_to_clean_end_state() {
             source: ww.root.display().to_string(),
             target: primary.root.display().to_string(),
             phase: "relock",
-            converged_tips: vec![
+            relocked_tips: vec![
                 (SERVER_PATH.to_owned(), server_tip.clone()),
                 ("(project)".to_owned(), project_tip.clone()),
             ],
@@ -1054,7 +1054,7 @@ fn cell_m_relock_land_owner_continue() {
             source: ww.root.display().to_string(),
             target: primary.root.display().to_string(),
             phase: "relock",
-            // converged_tips empty — modeling "lock written, tips not yet recorded"
+            // relocked tips empty — modeling "lock written, tips not yet recorded"
             ..Default::default()
         },
     );
@@ -1069,7 +1069,7 @@ fn cell_m_relock_land_owner_continue() {
     assert_land_continued_clean(&primary, &ww, &ww_server_tip, "M(relock)/land/owner");
 }
 
-// --- J(relock) ≡ E(advance-target), land: converged_tips populated -------
+// --- J(relock) ≡ E(advance-target), land: relocked_tips populated -------
 
 #[test]
 fn cell_j_relock_land_owner_continue() {
@@ -1085,7 +1085,7 @@ fn cell_j_relock_land_owner_continue() {
             source: ww.root.display().to_string(),
             target: primary.root.display().to_string(),
             phase: "relock",
-            converged_tips: vec![
+            relocked_tips: vec![
                 (SERVER_PATH.to_owned(), ww_server_tip.clone()),
                 ("(project)".to_owned(), ww_project_tip),
             ],
@@ -1107,7 +1107,7 @@ fn cell_j_relock_land_owner_continue() {
 
 /// `E(advance-target)` is observationally identical to `J(relock)` from the
 /// engine's perspective (record value differs but state is the same once
-/// the lock has been committed and `converged_tips` populated). We keep
+/// the lock has been committed and `relocked_tips` populated). We keep
 /// both cells because the record-value difference is what `drive()`'s
 /// crash semantics actually distinguish.
 #[test]
@@ -1124,7 +1124,7 @@ fn cell_e_advance_target_land_owner_continue() {
             source: ww.root.display().to_string(),
             target: primary.root.display().to_string(),
             phase: "advance-target",
-            converged_tips: vec![
+            relocked_tips: vec![
                 (SERVER_PATH.to_owned(), ww_server_tip.clone()),
                 ("(project)".to_owned(), ww_project_tip),
             ],
@@ -1163,7 +1163,7 @@ fn cell_e_advance_target_land_lease_continue() {
             source: ww.root.display().to_string(),
             target: primary.root.display().to_string(),
             phase: "advance-target",
-            converged_tips: vec![
+            relocked_tips: vec![
                 (SERVER_PATH.to_owned(), ww_server_tip.clone()),
                 ("(project)".to_owned(), ww_project_tip),
             ],
@@ -1219,7 +1219,7 @@ fn cell_m_advance_target_land_owner_continue() {
             source: ww.root.display().to_string(),
             target: primary.root.display().to_string(),
             phase: "advance-target",
-            converged_tips: vec![
+            relocked_tips: vec![
                 (SERVER_PATH.to_owned(), ww_server_tip.clone()),
                 ("(project)".to_owned(), ww_project_tip),
             ],
@@ -1289,7 +1289,7 @@ fn cell_j_advance_target_land_owner_continue() {
             source: ww.root.display().to_string(),
             target: primary.root.display().to_string(),
             phase: "advance-target",
-            converged_tips: vec![
+            relocked_tips: vec![
                 (SERVER_PATH.to_owned(), ww_server_tip.clone()),
                 ("(project)".to_owned(), ww_project_tip),
             ],
@@ -1352,7 +1352,7 @@ fn cell_m_advance_target_land_owner_abort() {
             source: ww.root.display().to_string(),
             target: primary.root.display().to_string(),
             phase: "advance-target",
-            converged_tips: vec![
+            relocked_tips: vec![
                 (SERVER_PATH.to_owned(), ww_server_tip),
                 ("(project)".to_owned(), ww_project_tip),
             ],
@@ -1413,7 +1413,7 @@ fn cell_m_advance_target_land_lease_abort() {
             source: ww.root.display().to_string(),
             target: primary.root.display().to_string(),
             phase: "advance-target",
-            converged_tips: vec![
+            relocked_tips: vec![
                 (SERVER_PATH.to_owned(), ww_server_tip),
                 ("(project)".to_owned(), ww_project_tip),
             ],
@@ -1480,7 +1480,7 @@ fn cell_j_advance_target_land_foreign_tip_is_kept_and_restored() {
             source: ww.root.display().to_string(),
             target: primary.root.display().to_string(),
             phase: "advance-target",
-            converged_tips: vec![
+            relocked_tips: vec![
                 (SERVER_PATH.to_owned(), ww_server_tip),
                 ("(project)".to_owned(), ww_project_tip),
             ],
@@ -1794,7 +1794,7 @@ fn cell_j_retire_land_owner_abort_restores_target() {
             target: primary.root.display().to_string(),
             retire: true,
             phase: "retire",
-            converged_tips: vec![(SERVER_PATH.to_owned(), ww_server_post)],
+            relocked_tips: vec![(SERVER_PATH.to_owned(), ww_server_post)],
             ..Default::default()
         },
     );
@@ -1868,7 +1868,7 @@ fn landed_then_moved_again(journaled: bool) -> (Workspace, Workspace, String, te
             source: ww.root.display().to_string(),
             target: primary.root.display().to_string(),
             phase: "advance-target",
-            converged_tips: vec![(SERVER_PATH.to_owned(), landed)],
+            relocked_tips: vec![(SERVER_PATH.to_owned(), landed)],
             moved_in_target: Some(if journaled {
                 vec![repoweave::manifest::RepoKey::Member(
                     repoweave::manifest::RepoPath::new(SERVER_PATH).unwrap(),
@@ -2290,8 +2290,8 @@ fn cell_after_relock_project_at_t2_abort_restores() {
             source: ww.root.display().to_string(),
             target: primary.root.display().to_string(),
             phase: "relock",
-            // converged_tips populated with T2 for the project and current server tip.
-            converged_tips: vec![
+            // relocked_tips populated with T2 for the project and current server tip.
+            relocked_tips: vec![
                 ("(project)".to_owned(), t2.clone()),
                 (
                     SERVER_PATH.to_owned(),

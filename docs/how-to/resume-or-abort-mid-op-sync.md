@@ -55,7 +55,7 @@ The printed command shows what the slots hold that neither the savepoint nor any
 A slot is one deep: the next abort that keeps something in it overwrites it. What it held before stays in the VCS's own history of that slot until that expires, as a branch's earlier tips do after any single-repository reset. This shows each value a slot has held, newest first, with `<name>` the slot's backup name (`<branch>/aborted` or `<branch>/aborted-working-copy`):
 
 ```bash
-git -C <checkout> log -g -p refs/rwv/backup/<name>
+git -C <checkout> log -g -p --diff-merges=first-parent refs/rwv/backup/<name>
 ```
 
 `rwv backup list` shows the slots, and `rwv backup drop <repo> <name>` drops one with its history. `rwv backup prune` takes a slot only once a branch reaches what it holds; until then the slot stays until the next abort overwrites it or you drop it, the slots of a retired workweave's branch included. A tip another branch or remote-tracking branch reaches is reset without a slot, since nothing would be lost.

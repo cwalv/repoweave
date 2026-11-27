@@ -686,3 +686,24 @@ mod claim {
         assert!(!claim_file(&weave).exists());
     }
 }
+
+#[test]
+fn fetch_prunes_a_local_tag_the_remote_lacks_only_where_the_repo_sets_prune_tags() {
+    let w = weave();
+    w.git_member(&["tag", "local-only"]);
+
+    assert!(w.rwv(&["fetch"]).status.success());
+    assert!(
+        w.git_member(&["tag", "--list", "local-only"])
+            .contains("local-only"),
+        "a fetch deletes no local tag by itself"
+    );
+
+    w.git_member(&["config", "fetch.pruneTags", "true"]);
+    assert!(w.rwv(&["fetch"]).status.success());
+    assert_eq!(
+        w.git_member(&["tag", "--list", "local-only"]).trim(),
+        "",
+        "the repo's fetch.pruneTags takes effect in rwv's fetch"
+    );
+}

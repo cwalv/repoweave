@@ -458,7 +458,7 @@ Re-running sync will not prune it. Once nothing in it is needed, remove it with:
 
 ### `rwv fetch [...]`
 
-The pruning fetch of every remote of every repo in the project: the project repo and each member present on disk. It brings branches and tags into each object store, drops the remote-tracking branches a remote no longer has, and reports what moved. It moves no local branch, no checkout and no lock.
+The pruning fetch of every remote of every repo in the project: the project repo and each member present on disk. It brings branches and tags into each object store, drops the remote-tracking branches a remote no longer has, and reports what moved. It moves no local branch, no checkout and no lock. It runs git's `fetch --tags --prune` per remote and sets nothing else, so a repo configured with `fetch.pruneTags = true` also loses every local tag its remote lacks, as it does under a plain `git fetch --prune`.
 
 A member's clone that lacks its url remote (the remote that has the member's `url`) gets one before the fetch, named by the url's owner segment. When that name already holds another url, the run refuses before it adds or fetches anything: `name` `taken`, naming the remote and both urls, with the choice to configure where the repo pushes and pulls.
 
