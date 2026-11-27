@@ -61,6 +61,8 @@ rwv explain <verb> --schema
 
 - **prime** — agent-oriented orientation context for the workspace
 - **explain** — per-verb JIT reflection (this verb)
+- **resolve** — print the root of the workspace this invocation resolves to
+- **setup** — register rwv's hooks with a coding agent for this user
 
 ### Bundled plugins
 
