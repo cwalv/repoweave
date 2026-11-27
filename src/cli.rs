@@ -230,6 +230,9 @@ pub enum Commands {
         /// Create the project without selecting it: `.rwv-active` and the weave-root links stay with the project they present, and `rwv activate <project>` selects the new one later
         #[arg(long)]
         no_activate: bool,
+        /// Make the repository already at `projects/<project>`, which holds no `rwv.toml`, the project: write the skeleton `rwv.toml` and the lock merge driver's attribute line into it and commit those, as `rwv clone --init-manifest` does for a cloned one
+        #[arg(long, conflicts_with = "provider")]
+        adopt_project_repo: bool,
     },
 
     /// Create, delete, or list workweaves

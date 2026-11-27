@@ -322,8 +322,10 @@ severity because nothing in the project loads: without this finding the
 directory would read as having no manifest at all and be passed over in
 silence.
 
-**What to do:** rewrite it as `rwv.toml` by hand and delete the `rwv.yaml`.
-`--fix` has no arm here, for the same reason as
+**What to do:** make the repository the project with `rwv init <project>
+--history <linear|merge|ff-only> --adopt-project-repo`, then declare each
+member the `rwv.yaml` lists with `rwv member add --adopt <path> --role <role>`;
+the `rwv.yaml` is then read by nothing. `--fix` has no arm here, for the same reason as
 `unparseable-project` / `malformed` above and one more: the manifest is hand-authored, and
 the comments and key order you wrote have no mechanical translation between
 the two formats. A conversion that guessed at them would be worse than the

@@ -533,7 +533,7 @@ pub(crate) fn strip_projects_prefix(path: &Path) -> Option<&Path> {
 /// happened to write. Both make the result a property of the host or the
 /// caller rather than of the name, and [`ProjectName::new`] rejects the
 /// backslash and the empty component that each can produce.
-fn slash_separated<'a>(components: impl Iterator<Item = Component<'a>>) -> String {
+pub(crate) fn slash_separated<'a>(components: impl Iterator<Item = Component<'a>>) -> String {
     components
         .map(|c| c.as_os_str().to_string_lossy())
         .collect::<Vec<_>>()

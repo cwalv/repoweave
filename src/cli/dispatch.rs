@@ -1222,6 +1222,7 @@ pub fn run() -> anyhow::Result<()> {
             history,
             provider,
             no_activate,
+            adopt_project_repo,
         }) => {
             // Bootstrap-then-resolve happens inside the handler — see init.rs.
             init::init(
@@ -1229,6 +1230,7 @@ pub fn run() -> anyhow::Result<()> {
                 history,
                 provider.as_deref(),
                 !no_activate,
+                adopt_project_repo,
                 origin_dir,
             )?;
         }

@@ -118,6 +118,7 @@ pub fn init(
     history: crate::manifest::History,
     provider: Option<&str>,
     activate: bool,
+    adopt_project_repo: bool,
     origin_dir: &Path,
 ) -> anyhow::Result<()> {
     let remote_url = provider
@@ -147,12 +148,32 @@ pub fn init(
         );
     }
 
+    if adopt_project_repo {
+        return adopt(
+            vcs.as_ref(),
+            views,
+            &ctx,
+            name,
+            history,
+            activate,
+            &project_dir,
+        );
+    }
     // The collision check IS the creation: asking the filesystem to make the
     // directory is what consults it about its own equivalence. A prior
     // `exists()` test answers the same question one call earlier and then has
     // to guess at the occupant, which is how git ends up naming the spelling
     // that was asked for rather than the one that is there.
     if let MintedDir::Occupied(occupant) = create_identity_dir(&project_dir)? {
+        if holds_a_repo_without_manifest(vcs.as_ref(), &project_dir) {
+            crate::refuse!(
+                RefusalKind::ProjectDirOccupied,
+                "cannot create project '{name}': {}, a repository holding no rwv.toml. To \
+                 make that repository the project, run `rwv init {name} --history {history} \
+                 --adopt-project-repo`; else choose another name.",
+                occupant.describe()
+            );
+        }
         crate::refuse!(
             RefusalKind::ProjectDirOccupied,
             "cannot create project '{name}': {}. Choose another name, or work \
@@ -241,6 +262,66 @@ pub fn init(
     Ok(())
 }
 
+/// Whether `dir` is a repository that holds no `rwv.toml`: one
+/// `--adopt-project-repo` makes a project.
+fn holds_a_repo_without_manifest(vcs: &dyn crate::vcs::Vcs, dir: &Path) -> bool {
+    vcs.open(dir).is_ok() && !dir.join(Manifest::FILE_NAME).exists()
+}
+
+/// `rwv init <name> --adopt-project-repo`: make the repository already at
+/// `project_dir` the project, as `rwv init` makes a new one.
+fn adopt(
+    vcs: &dyn crate::vcs::Vcs,
+    views: &crate::views::Views,
+    ctx: &WorkspaceContext,
+    name: &crate::manifest::ProjectName,
+    history: crate::manifest::History,
+    activate: bool,
+    project_dir: &Path,
+) -> anyhow::Result<()> {
+    if project_dir.join(Manifest::FILE_NAME).exists() {
+        crate::refuse!(
+            RefusalKind::InapplicableFlag,
+            "`--adopt-project-repo` writes the rwv.toml a repository lacks, and {} has one: \
+             it is the project already",
+            project_dir.display()
+        );
+    }
+    if !holds_a_repo_without_manifest(vcs, project_dir) {
+        crate::refuse!(
+            RefusalKind::InapplicableFlag,
+            "`--adopt-project-repo` makes the repository at {} the project, and there is no \
+             repository there; run `rwv init {name} --history {history}` to create one",
+            project_dir.display()
+        );
+    }
+    make_repo_a_project(
+        vcs,
+        views,
+        history,
+        ctx.primary_path(),
+        name,
+        project_dir,
+        &format!("init {name} --adopt-project-repo"),
+    )?;
+    record_trunk(vcs, views, name, project_dir)?;
+    crate::lock_driver::install(vcs, project_dir).with_context(|| {
+        format!(
+            "failed to define the lock merge driver in {}",
+            project_dir.display()
+        )
+    })?;
+    crate::alignment::record(views, ctx.primary_path(), name)?;
+    eprintln!(
+        "Made the repository at {} project '{name}'",
+        project_dir.display()
+    );
+    if activate {
+        crate::activate::activate(views, name, ctx)?;
+    }
+    Ok(())
+}
+
 /// Write the manifest a project starts life with, recording `history`.
 fn write_skeleton(project_dir: &Path, history: crate::manifest::History) -> anyhow::Result<()> {
     let (text, _) = Manifest::edit_text(Manifest::SKELETON, |manifest| {
@@ -267,18 +348,18 @@ pub(crate) fn judge_commit_identity(vcs: &dyn crate::vcs::Vcs, dir: &Path) -> an
     ))
 }
 
-/// Make the cloned repo at `project_dir`, which holds no `rwv.toml`, a project:
+/// Make the repo at `project_dir`, which holds no `rwv.toml`, a project:
 /// write the skeleton `rwv.toml` and the lock driver's attribute line, author
 /// the integration files the empty manifest implies as `rwv init` does, and
 /// commit those and nothing else.
-pub(crate) fn make_cloned_repo_a_project(
+pub(crate) fn make_repo_a_project(
     vcs: &dyn crate::vcs::Vcs,
     views: &crate::views::Views,
     history: crate::manifest::History,
     root: &Path,
     name: &crate::manifest::ProjectName,
     project_dir: &Path,
-    source: &str,
+    message: &str,
 ) -> anyhow::Result<()> {
     write_skeleton(project_dir, history)?;
     let mut written = BTreeSet::from([PathBuf::from(Manifest::FILE_NAME)]);
@@ -298,13 +379,7 @@ pub(crate) fn make_cloned_repo_a_project(
             .map(PathBuf::from),
     );
     views.wrote_files(project_dir);
-    commit_written(
-        vcs,
-        views,
-        project_dir,
-        &written,
-        &format!("clone --init-manifest {source}"),
-    )
+    commit_written(vcs, views, project_dir, &written, message)
 }
 
 /// Commit `written` (relative to `project_dir`) and nothing else, as far as

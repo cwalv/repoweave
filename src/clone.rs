@@ -233,14 +233,14 @@ pub fn run_clone(
             );
         }
         (false, Some(history)) => {
-            crate::init::make_cloned_repo_a_project(
+            crate::init::make_repo_a_project(
                 project_vcs.as_ref(),
                 views,
                 history,
                 workspace_root,
                 &name,
                 &project_dir,
-                source,
+                &format!("clone --init-manifest {source}"),
             )?;
         }
     }

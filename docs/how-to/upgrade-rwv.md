@@ -122,13 +122,20 @@ It writes the name into the marker and records the workweave, changing nothing e
 
 ## Step 2 — a legacy project manifest
 
-A `rwv.yaml` with no `rwv.toml` beside it is refused at error severity, and there is no `--fix` arm for it. `rwv doctor` reports:
+A `rwv.yaml` with no `rwv.toml` beside it is refused at error severity, and there is no `--fix` arm for it: no release converts one. `rwv doctor` reports:
 
 ```text
-[error: legacy-manifest-format] core: <project>: <dir>/rwv.yaml is a YAML manifest; rwv reads rwv.toml. Rewrite it as rwv.toml by hand and delete <dir>/rwv.yaml — rwv will not convert it, because the comments and key order you wrote cannot be carried across formats.
+[error: legacy-manifest-format] core: <project>: <dir>/rwv.yaml is a YAML manifest; rwv reads rwv.toml and converts no other format. Make the repository the project with `rwv init <project> --history <linear|merge|ff-only> --adopt-project-repo`, then declare each member <dir>/rwv.yaml lists with `rwv member add --adopt <path> --role <role>`; <dir>/rwv.yaml is then read by nothing.
 ```
 
-Rewrite the manifest by hand (see [File formats reference — `rwv.toml`](../reference/formats.md#rwvtoml--project-manifest) for the schema) and delete `rwv.yaml`.
+Make the project repository the project, then declare each member the YAML file lists, adopting the clone already at its path:
+
+```bash
+rwv init <project> --history <linear|merge|ff-only> --adopt-project-repo
+rwv member add --adopt <path> --role <role>   # once per member rwv.yaml lists
+```
+
+`rwv.yaml` is then read by nothing; remove it through the VCS when you no longer want it.
 
 ## Step 3 — member-entry keys an earlier release wrote
 

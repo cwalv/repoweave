@@ -109,7 +109,7 @@ src/clone.rs	not-a-project	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/clone.rs	occupied-bootstrap-dir	tests/weave/init_test.rs	2
 src/clone.rs	pin none	tests/doctor/benign_staleness_test.rs	1
 src/clone.rs	pin unreachable	tests/doctor/benign_staleness_test.rs	1
-src/clone.rs	project-dir-occupied	-	1
+src/clone.rs	project-dir-occupied	tests/docs/doc_claims_legacy_manifest_test.rs	1
 src/commit_guard.rs	edits commit mid-operation	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/deletion.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	2
 src/deletion.rs	name no-such-branch	tests/scenario/scenario_harness_test/scenarios.rs	1
@@ -146,11 +146,12 @@ src/feature_sync.rs	unparseable-project at	tests/scenario/scenario_harness_test/
 src/fetch.rs	partial-run-aborted	tests/docs/refusal_arrival_test.rs	1
 src/fetch_claim.rs	state-claim-held	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/init.rs	(untokened:owed)	-	1
+src/init.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	2
 src/init.rs	init-inside-weave	tests/weave/init_test.rs	2
 src/init.rs	malformed-provider	-	1
 src/init.rs	nested-project-name	-	1
 src/init.rs	occupied-bootstrap-dir	tests/weave/init_test.rs	1
-src/init.rs	project-dir-occupied	-	1
+src/init.rs	project-dir-occupied	tests/docs/doc_claims_legacy_manifest_test.rs	2
 src/init.rs	provider-cannot-mint-url	tests/docs/refusal_arrival_test.rs	1
 src/init.rs	unknown-registry	-	1
 src/integration_settings.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	1

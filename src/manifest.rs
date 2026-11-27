@@ -2054,13 +2054,27 @@ impl Manifest {
     ///
     /// Report-only, and no `--fix` arm answers it: the file is hand-authored,
     /// so its comments and key order carry intent that no mechanical
-    /// cross-format rewrite can place. Converting is the operator's, and
-    /// saying so is the remedy rather than a gap.
+    /// cross-format rewrite can place. The way out is the verbs that make a
+    /// project of the repository and declare each member it lists.
     pub fn legacy_format_refusal(legacy_path: &Path) -> String {
+        let project = legacy_path
+            .parent()
+            .and_then(|dir| {
+                let projects = dir.ancestors().find(|a| {
+                    a.file_name()
+                        .is_some_and(|n| n == crate::workspace::PROJECTS_DIR)
+                })?;
+                Some(crate::workspace::slash_separated(
+                    dir.strip_prefix(projects).ok()?.components(),
+                ))
+            })
+            .unwrap_or_else(|| "<project>".to_owned());
         format!(
-            "{legacy} is a YAML manifest; rwv reads {name}. Rewrite it as {name} by \
-             hand and delete {legacy} — rwv will not convert it, because the comments \
-             and key order you wrote cannot be carried across formats.",
+            "{legacy} is a YAML manifest; rwv reads {name} and converts no other format. \
+             Make the repository the project with `rwv init {project} --history \
+             <linear|merge|ff-only> --adopt-project-repo`, then declare each member {legacy} \
+             lists with `rwv member add --adopt <path> --role <role>`; {legacy} is then read \
+             by nothing.",
             legacy = legacy_path.display(),
             name = Self::FILE_NAME
         )

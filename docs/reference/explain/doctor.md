@@ -318,7 +318,9 @@ rwv doctor --fix
   name the manifest had before it became TOML, and no `rwv.toml`. Nothing in
   the project loads. `--fix` has no arm: the manifest is hand-authored, and
   the comments and key order in it do not survive a mechanical cross-format
-  rewrite. Rewrite it as `rwv.toml` by hand and delete the `rwv.yaml`.
+  rewrite. `rwv init <project> --history <h> --adopt-project-repo` makes the
+  repository the project, and `rwv member add --adopt <path> --role <role>`
+  declares each member the `rwv.yaml` lists.
 - *record-drift* with `sub_kind: live-recorded` — what the VCS records for a
   path differs from HEAD for a reason no move under the checkout shows.
   `--fix` leaves it: commit it if it is your change, or set it aside (for git,

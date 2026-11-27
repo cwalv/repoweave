@@ -47,7 +47,7 @@ A verb that changes `rwv.toml` (`rwv member add`, `rwv member remove`, the `rwv 
 
 ### Moving from `rwv.yaml`
 
-A YAML manifest at `projects/<name>/rwv.yaml` is not read. A project directory holding one is reported by `rwv doctor` as `legacy-manifest-format` and does not load; rewrite the file as `rwv.toml` in the shape above, then delete the old one.
+A YAML manifest at `projects/<name>/rwv.yaml` is not read. A project directory holding one is reported by `rwv doctor` as `legacy-manifest-format` and does not load. `rwv init <name> --history <h> --adopt-project-repo` makes the repository the project, and `rwv member add --adopt <path> --role <role>` declares each member the YAML file lists.
 
 There is no `--fix` arm. The manifest is yours — the comments and the key order in it are things you wrote, and neither has a mechanical translation between the two formats. A conversion that guessed at them would hand back a file you would have to audit line by line anyway.
 

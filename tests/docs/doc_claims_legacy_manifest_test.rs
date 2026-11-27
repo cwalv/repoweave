@@ -171,8 +171,8 @@ fn a_verb_refuses_with_the_legacy_manifest_named() {
         "the refusal must name both the file found and the one rwv reads, got:\n{combined}"
     );
     assert!(
-        combined.contains("by hand"),
-        "the refusal must name hand conversion as the remedy, got:\n{combined}"
+        combined.contains("--adopt-project-repo") && !combined.contains("by hand"),
+        "the refusal must name the verbs that migrate it, never a hand edit, got:\n{combined}"
     );
 }
 
@@ -295,4 +295,78 @@ fn a_manifest_that_does_not_load_leaves_no_clone_orphaned_and_its_directory_not_
             "{manifest_name}: {read:?}"
         );
     }
+}
+
+/// A project whose only manifest is an earlier release's `rwv.yaml` reaches a
+/// clean `rwv doctor --all` by the verbs its finding names, with no hand edit:
+/// `rwv init --adopt-project-repo` makes the repository the project, and
+/// `rwv member add --adopt` declares the member the YAML file listed. A bare
+/// `rwv init` over that directory still refuses, naming the flag.
+#[test]
+fn a_yaml_only_project_is_migrated_by_the_verbs_its_finding_names() {
+    let tmp = common::tempdir().unwrap();
+    let bare = common::under(tmp.path(), "origins/acme/lib.git");
+    std::fs::create_dir_all(bare.parent().unwrap()).unwrap();
+    common::init_bare_repo_with_commit(&bare);
+    let yaml = format!(
+        "repositories:\n  local/acme/lib:\n    type: git\n    url: {}\n    version: main\n    role: owned\n",
+        common::file_url(&bare)
+    );
+    let (workspace, _, _) = make_workspace(tmp.path(), "ws", "rwv.yaml", &yaml);
+    let member = workspace.join("local/acme/lib");
+    std::fs::create_dir_all(member.parent().unwrap()).unwrap();
+    common::git_in(
+        member.parent().unwrap(),
+        &["clone", &common::file_url(&bare), "lib"],
+    );
+
+    let finding = output(&workspace, &["doctor", "--all"]);
+    assert!(
+        finding.contains("legacy-manifest-format")
+            && finding
+                .contains("rwv init alpha --history <linear|merge|ff-only> --adopt-project-repo")
+            && finding.contains("rwv member add --adopt <path> --role <role>"),
+        "{finding}"
+    );
+
+    let bare_init = rwv()
+        .args(["init", "alpha", "--history", "linear"])
+        .current_dir(&workspace)
+        .output()
+        .unwrap();
+    let refused = common::cli::refused(
+        &bare_init,
+        repoweave::refusal::RefusalKind::ProjectDirOccupied,
+    );
+    assert!(
+        refused.contains("rwv init alpha --history linear --adopt-project-repo"),
+        "{refused}"
+    );
+
+    rwv()
+        .args([
+            "init",
+            "alpha",
+            "--history",
+            "linear",
+            "--adopt-project-repo",
+        ])
+        .current_dir(&workspace)
+        .assert()
+        .success();
+    rwv()
+        .args([
+            "member",
+            "add",
+            "--adopt",
+            "local/acme/lib",
+            "--role",
+            "owned",
+        ])
+        .current_dir(&workspace)
+        .assert()
+        .success();
+
+    let left = findings(&workspace);
+    assert!(left.is_empty(), "{left:?}");
 }
