@@ -152,14 +152,7 @@ fn run_script(
     // The gate exports its thread count to the suite running this test;
     // inherited, it would stand in for the count the script derives.
     cmd.env_remove("RUST_TEST_THREADS");
-    // A gate running this suite holds a slot, and its environment says so;
-    // inherited, it would exempt every run here from the queue it is under
-    // test for, and the host's slot directory is not this test's.
-    for var in ["RWV_GATE_SLOT_HELD", "RWV_GATE_SLOTS", "RWV_GATE_LANE"] {
-        cmd.env_remove(var);
-    }
-    let slot_dir = common::tempdir().expect("tempdir");
-    cmd.env("RWV_GATE_SLOT_DIR", slot_dir.path());
+    common::unqueued_gate(&mut cmd);
     for (k, v) in extra_env {
         cmd.env(k, v);
     }
@@ -1013,6 +1006,7 @@ fn run_recording(
         .env("CI_LOCAL_TEST_TMPDIR_LOG", &log)
         .env("CI_LOCAL_TEST_CARGO_EXIT", cargo_exit)
         .env("GIT_CONFIG_GLOBAL", "/dev/null");
+    common::unqueued_gate(&mut cmd);
     for var in [
         "CI_LOCAL_TEST_DRIFT_FILE",
         "CI_LOCAL_TEST_WINDOWS_TARGET_INSTALLED",
@@ -1911,6 +1905,7 @@ fn the_model_check_stage_refuses_where_systemd_run_is_absent() {
         .current_dir(fixture.path())
         .env_clear()
         .env("PATH", bin.path())
+        .env("RWV_GATE_SLOTS", "off")
         .env("TMPDIR", std::env::temp_dir())
         .output()
         .expect("ci-local.sh runs");
@@ -2815,4 +2810,66 @@ fn a_ps_that_cannot_print_a_parent_does_not_fail_a_gate() {
     std::fs::remove_file(hold.join("waiter")).unwrap();
     assert!(holder.wait().unwrap().success());
     assert!(waiter.wait().unwrap().success());
+}
+
+const UNQUEUED_ROLE: &str = "RWV_TEST_UNQUEUED_FIXTURE_ROLE";
+
+/// A gate a test spawns never queues for the host's slots: with every slot
+/// the host's environment names held by a running gate, the fixture gate this
+/// test runs as a child, outside any gate, still finishes. The child role is
+/// this test run again with the held slot directory in its environment, as a
+/// run by hand has the host's.
+#[test]
+fn a_fixture_gate_finishes_while_every_host_slot_is_held() {
+    if std::env::var_os(UNQUEUED_ROLE).is_some() {
+        let fixture = fixture_repo();
+        let stub = stub_bin_dir();
+        let out = run_ci_local(fixture.path(), stub.path(), &["--stages=test"], &[]);
+        assert!(out.status.success(), "{}", stderr_of(&out));
+        return;
+    }
+    let fixture = fixture_repo();
+    let stub = stub_bin_dir();
+    common::write_executable(&stub.path().join("cargo"), HOLDING_CARGO);
+    let work = common::tempdir().unwrap();
+    let hold = work.path().join("hold");
+    std::fs::create_dir(&hold).unwrap();
+    std::fs::write(hold.join("holder"), "").unwrap();
+    let order = work.path().join("order");
+    let slots = work.path().join("slots");
+    let real_path = std::env::var("PATH").unwrap_or_default();
+    let mut holder = Command::new(ci_local_sh());
+    holder
+        .args(["--stages=test"])
+        .current_dir(fixture.path())
+        .env("PATH", format!("{}:{real_path}", stub.path().display()))
+        .env("RWV_GATE_SLOTS", "1")
+        .env("RWV_GATE_SLOT_DIR", &slots)
+        .env("RWV_GATE_LANE", "seat")
+        .env("GATE_NAME", "holder")
+        .env("GATE_ORDER_FILE", &order)
+        .env("GATE_HOLD_DIR", &hold)
+        .env_remove("RWV_GATE_SLOT_HELD")
+        .env_remove("RUST_TEST_THREADS")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let _holder = Gate(holder.spawn().unwrap());
+    wait_for("the holder to hold the slot", || {
+        started_gates(&order) == ["holder"]
+    });
+
+    let mut child = Command::new(std::env::current_exe().unwrap());
+    child
+        .args(common::test_name(a_fixture_gate_finishes_while_every_host_slot_is_held).selector())
+        .env(UNQUEUED_ROLE, "1")
+        .env("RWV_GATE_SLOTS", "1")
+        .env("RWV_GATE_SLOT_DIR", &slots)
+        .env_remove("RWV_GATE_SLOT_HELD")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let mut child = Gate(child.spawn().unwrap());
+    wait_for("the fixture gate to finish without waiting", || {
+        child.try_wait().unwrap().is_some()
+    });
+    assert!(child.wait().unwrap().success());
 }
