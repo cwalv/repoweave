@@ -893,6 +893,11 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
     )?;
     let dependents = crate::merge_upstream::dependents_of(views, vcs, dir, &sync.branch)?;
     let mut members = Vec::new();
+    let took_in = crate::alignment::read_state(vcs, views, dir)?
+        .state
+        .took_in
+        .remove(&sync.branch)
+        .unwrap_or_default();
     for (path, entry) in ours.iter_entries() {
         let mdir = sync.ctx.active_path().join(path.as_path());
         let mvcs = vcs_for(entry.vcs_type);
@@ -925,6 +930,7 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
                 history: &history,
                 reset: resets.contains(&RepoOperand::Member(path.clone())),
                 dependents: !dependents.is_empty(),
+                took_in: took_in.get(path.as_str()),
             },
             &mut report,
         )?;
@@ -1124,6 +1130,8 @@ struct PlanInputs<'a> {
     history: &'a PinHistory,
     reset: bool,
     dependents: bool,
+    /// The commit of this member the branch last took in, where recorded.
+    took_in: Option<&'a CommitId>,
 }
 
 /// Where a branch stands against its push branch, when they have diverged.
@@ -1543,7 +1551,20 @@ fn plan_member(
             }
         }
     };
-    if !follows || (inputs.dependents && !contained) {
+    if let (Act::Rebase(_), Some(took_in)) = (&member.act, inputs.took_in) {
+        let history = views.store_handle(mvcs, &mdir)?;
+        let history = history.history();
+        if took_in != &head
+            && history.is_ancestor(took_in, &head)?
+            && !history.is_ancestor(took_in, &source)?
+        {
+            member.act = Act::Carry {
+                onto: source.clone(),
+                base: took_in.clone(),
+            };
+        }
+    }
+    if !matches!(member.act, Act::Carry { .. }) && (!follows || (inputs.dependents && !contained)) {
         let judged = crate::lineage::judge_by_history(
             project_vcs().as_ref(),
             inputs.history,
@@ -1990,6 +2011,20 @@ fn act(
         &backends,
         kept.iter().filter(|k| !k.outlives_op),
     );
+    crate::alignment::record_took_in(
+        sync.vcs.as_ref(),
+        views,
+        &sync.dir,
+        &sync.branch,
+        &take_in
+            .upstream_tips
+            .iter()
+            .filter_map(|(key, tip)| match key {
+                RepoKey::Member(path) => Some((path.as_str().to_owned(), tip.clone())),
+                RepoKey::Project => None,
+            })
+            .collect(),
+    )?;
     align(views, sync, reported, output)?;
     say(output, &format!("took in {}", sync.source_name()));
     Ok(())

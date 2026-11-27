@@ -100,7 +100,7 @@ rwv land --retire
 
 ## When the parent was rewritten under the workweave
 
-A workweave made inside another workweave lands into its parent. When the parent's own commits are rewritten after the child forked (amended, or rebased by a landing), the child's work no longer sits on the parent's history. Under `linear`, `rwv sync` in the child carries the child's own commits, those after the newest commit the parent's locks ever pinned, locked or not, onto the parent's new tip:
+A workweave made inside another workweave lands into its parent. When the parent's own commits are rewritten after the child forked (amended, or rebased by a landing), the child's work no longer sits on the parent's history. Under `linear`, `rwv sync` in the child carries the child's own commits, those after the commit it took in from the parent when it was made or last synced, locked or not, onto the parent's new tip:
 
 ```
 rwv sync --history linear

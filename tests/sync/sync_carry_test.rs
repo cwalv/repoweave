@@ -103,7 +103,7 @@ fn sync_carries_a_seats_own_commits_onto_an_amended_parent() {
         "{out}"
     );
     assert!(!s.seat.join(".rwv-op").exists(), "{out}");
-    let parent_tip = common::git_in(&s.parent.join(MEMBER), &["rev-parse", "HEAD"]);
+    let parent_tip = common::git_in(s.parent.join(MEMBER), &["rev-parse", "HEAD"]);
     common::git_in(
         &member,
         &["merge-base", "--is-ancestor", &parent_tip, "HEAD"],
@@ -167,6 +167,65 @@ fn a_carry_stopped_on_a_conflict_continues_once_resolved() {
             "seat: unlocked",
             "seat: locked",
             "parent: first, rewritten",
+            "initial"
+        ],
+        "{out}"
+    );
+}
+
+/// The shape that bit: the parent's commits, which the seat forked on, are
+/// rewritten onto a moved target with a fix folded in, and its lock history
+/// rewritten with them, so no pin of the target's history marks where the
+/// seat forked and no rewritten commit is patch-identical to the one it
+/// stands on. The sync carries the seat's own commits alone, those beyond
+/// the commit it recorded taking in when it forked.
+#[test]
+fn sync_carries_only_the_seats_own_commits_across_a_parent_rewritten_onto_a_moved_target() {
+    let w = common::build_workspace("app", &[(MEMBER, "owned")]);
+    let sandbox = w._tmp.path().to_path_buf();
+    ok(
+        &w.workspace,
+        &["workweave", "create", "--project", "app", "parent"],
+    );
+    let parent = sandbox.join(".workweaves/app--parent");
+    let parent_member = parent.join(MEMBER);
+    commit(&parent_member, "parent.txt", "one\n", "parent: first");
+    ok(&parent, &["lock", "--commit"]);
+    ok(
+        &parent,
+        &["workweave", "create", "--project", "app", "seat"],
+    );
+    let seat = sandbox.join(".workweaves/app--seat");
+    let seat_member = seat.join(MEMBER);
+    commit(&seat_member, "seat.txt", "mine\n", "seat: locked");
+    ok(&seat, &["lock", "--commit"]);
+    commit(&seat_member, "seat2.txt", "more\n", "seat: unlocked");
+
+    let main_member = w.workspace.join(MEMBER);
+    commit(&main_member, "main.txt", "moved\n", "main: moved");
+    ok(&w.workspace, &["lock", "--commit"]);
+    let moved = common::git_in(&main_member, &["rev-parse", "HEAD"]);
+    common::git_in(&parent_member, &["reset", "-q", "--hard", &moved]);
+    commit(
+        &parent_member,
+        "parent.txt",
+        "one, fixed\n",
+        "parent: first, fixed",
+    );
+    let parent_project = parent.join("projects/app");
+    common::git_in(&parent_project, &["reset", "-q", "--hard", "main"]);
+    ok(&parent, &["lock", "--commit"]);
+
+    let out = ok(&seat, &["sync", "--history", "linear"]);
+
+    assert!(out.contains("carrying its 2 own commit(s)"), "{out}");
+    assert_eq!(
+        subjects(&seat_member),
+        [
+            "seat: unlocked",
+            "seat: locked",
+            "parent: first, fixed",
+            "main: moved",
             "initial"
         ],
         "{out}"

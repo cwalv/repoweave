@@ -101,6 +101,11 @@ pub struct WorkspaceState {
     /// A `branch rename` begun here and not finished.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub renaming: Option<Renaming>,
+    /// For each branch, the commit of each member it last took in from the
+    /// branch it lands on: where it forked, or its last sync. What the branch
+    /// holds beyond it is its own work.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub took_in: BTreeMap<String, BTreeMap<String, crate::vcs::CommitId>>,
 }
 
 /// A branch's record as a workspace stored it.
@@ -282,6 +287,32 @@ pub fn store_state(
     Ok(true)
 }
 
+/// Record `tips` as the commits each member of `branch` last took in from
+/// the branch it lands on, keeping what is recorded for other members. A
+/// state file that reads as absent is left as it is.
+pub fn record_took_in(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    project_dir: &Path,
+    branch: &str,
+    tips: &BTreeMap<String, crate::vcs::CommitId>,
+) -> anyhow::Result<()> {
+    if tips.is_empty() {
+        return Ok(());
+    }
+    let StateReading { mut state, corrupt } = read_state(vcs, views, project_dir)?;
+    if corrupt.is_some() {
+        return Ok(());
+    }
+    state
+        .took_in
+        .entry(branch.to_owned())
+        .or_default()
+        .extend(tips.iter().map(|(path, tip)| (path.clone(), tip.clone())));
+    store_state(vcs, views, project_dir, &state)?;
+    Ok(())
+}
+
 /// Carry what the workspace at `project_dir` holds for the branch `from` to
 /// the branch `to`: the branch it last aligned for, and the member entries it
 /// last aligned that branch by. A state file that reads as absent is left as
@@ -305,6 +336,9 @@ pub fn rename_branch(
     }
     if let Some(record) = state.records.remove(from) {
         state.records.insert(to.to_owned(), record);
+    }
+    if let Some(took_in) = state.took_in.remove(from) {
+        state.took_in.insert(to.to_owned(), took_in);
     }
     for record in state.records.values_mut() {
         if record.target.as_deref() == Some(from) {

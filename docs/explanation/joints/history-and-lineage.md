@@ -118,7 +118,11 @@ only when the receiving branch contains that base. Otherwise the work was built 
 line the receiving branch has left, a declared-branch change or a rewritten branch,
 and integrating it would carry that line along. Where `rwv sync` replays the member,
 the base marks exactly where the member's own work begins: every commit beyond it is
-one no lock of the target's history ever pinned. So the sync carries those commits,
+one no lock of the target's history ever pinned. A workspace also records, per member,
+the commit it last took in from the branch it lands on (where it was made from its
+parent, then at each sync); where that commit is no longer on the branch, it is the
+base, which still bounds the member's own work where the branch's lock history was
+rewritten along with it. So the sync carries those commits,
 and only those, onto the receiving branch's tip, as a replay a conflict stops and
 `rwv abort` undoes. It needs no flag: the alternative is a refusal, and the record
 leaves one reading of which commits are the member's own. Elsewhere (a landing, a
