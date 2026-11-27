@@ -44,7 +44,7 @@ const USAGE: &str = "usage:
                   [--mut-no-group-rule] [--mut-recover-ignores-moved] [COMMON]
                   WHAT: working | next-commit | merge | merge-next-commit | whole | whole-detached
   rwv-model integrate OPERATION [--repos N] [--picks N] [--conflicts MASK] [--kills N]
-                  [--hand N] [--moves N] [--concurrent] [--mut-recover-continues]
+                  [--hand N] [--moves N] [--concurrent] [--carry] [--mut-recover-continues]
                   [--mut-continue-past-cut-short] [--mut-no-group-rule] [--mut-restore-drops-tip]
                   [--mut-cancel-unkept] [--mut-fold-missing-as-dropped] [--mut-relock-incomplete]
                   [--mut-abort-moves-foreign] [--mut-savepoint-unfiled]
@@ -338,6 +338,7 @@ fn integrate_cfg(a: &Args) -> Result<integrate::Cfg, String> {
         hand: small("--hand", 1)?,
         moves: small("--moves", 0)?,
         concurrent: a.has("--concurrent"),
+        carry: a.has("--carry"),
         mutants: integrate::Mutants {
             recover_continues: a.has("--mut-recover-continues"),
             continue_past_cut_short: a.has("--mut-continue-past-cut-short"),
@@ -358,6 +359,7 @@ fn integrate_cfg(a: &Args) -> Result<integrate::Cfg, String> {
             recover_writes_brought: a.has("--mut-recover-writes-brought"),
             rewrite_over_commits: a.has("--mut-rewrite-over-commits"),
             foreign_unchecked: a.has("--mut-foreign-unchecked"),
+            carry_base_unjournaled: a.has("--mut-carry-base-unjournaled"),
         },
     })
 }
@@ -785,6 +787,7 @@ const RELEASE: &[&str] = &[
     "integrate replay --repos 2 --picks 1 --kills 1 --hand 0 --mut-drop-per-line --expect STALE-MARKER",
     "integrate replay --kills 1 --hand 0 --mut-in-place-first --expect STALE-MARKER",
     "integrate replay --kills 0 --hand 1 --mut-foreign-unchecked --expect RECORD-UNTRUTHFUL",
+    "integrate replay --carry --kills 1 --hand 0 --mut-carry-base-unjournaled --expect WRONG-WRITE",
     "integrate merge --kills 0 --hand 1 --mut-foreign-unchecked --expect RECORD-UNTRUTHFUL",
     "update --repos 3 --kills 6",
     "update --repos 2 --kills 1 --mut-recompute --expect RECORD-UNTRUTHFUL",

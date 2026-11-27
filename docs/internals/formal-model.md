@@ -184,7 +184,13 @@ the stop state after its last commit), so a kill falls between or
   file, or a foreign tool ends a stop and commits on its HEAD, which the
   continue must not conclude over (the relock pinning a commit the
   operation did not write is untruthful); with `--moves` moves a branch to
-  a tip of their own. The advised
+  a tip of their own. `--carry` makes the replay a carry: the member's own
+  commits replayed from a base above a commit it took in that the
+  receiving tip dropped. The carry is the same replay; what it adds is that
+  an integrate a continue issues again replays from the base the plan
+  journaled, so a result holding the commit below the base is
+  `WRONG-WRITE` (`--mut-carry-base-unjournaled`, a continue that reads the
+  lineage base again). The advised
   recovery is checked twice from every state no rwv call holds: following
   `--continue` (with `--take-as-finished` and `--abandon-interrupted` where
   a refusal names them) and following `rwv abort`.

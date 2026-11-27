@@ -97,6 +97,9 @@ pub struct Mutants {
     /// The continue takes a repo whose stop a foreign tool ended as
     /// concluded, without checking it stands on what the operation wrote.
     pub foreign_unchecked: bool,
+    /// A carry's integrate issued again by a continue replays from the
+    /// lineage base instead of the base its plan journaled.
+    pub carry_base_unjournaled: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -116,6 +119,9 @@ pub struct Cfg {
     pub moves: u8,
     /// The operator retypes a resolution while rwv runs.
     pub concurrent: bool,
+    /// A replay that carries the member's own commits from a base above a
+    /// commit it took in that the receiving tip dropped.
+    pub carry: bool,
     pub mutants: Mutants,
 }
 
@@ -139,6 +145,9 @@ enum Res {
 enum Pick {
     Img(u8, Res),
     Foreign,
+    /// A commit the member took in that the receiving tip no longer holds:
+    /// below a carry's base.
+    Taken,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
@@ -529,7 +538,7 @@ fn fold(cfg: &Cfg, r: &Repo) -> (bool, bool) {
                 .iter()
                 .filter_map(|p| match p {
                     Pick::Img(k, _) => Some(*k),
-                    Pick::Foreign => None,
+                    Pick::Foreign | Pick::Taken => None,
                 })
                 .collect();
             (got == expect, true)
@@ -554,7 +563,7 @@ fn fold(cfg: &Cfg, r: &Repo) -> (bool, bool) {
                                 claimed.insert(i);
                                 said.push(Some(i));
                             }
-                            Some((_, Pick::Foreign)) => return (false, true),
+                            Some((_, Pick::Foreign | Pick::Taken)) => return (false, true),
                         }
                     }
                 }
@@ -869,6 +878,12 @@ fn call_step(cfg: &Cfg, s: &mut S) -> String {
                             onto: true,
                             picks: Vec::new(),
                         });
+                    }
+                    let again = s.proc.is_some_and(|p| p.verb != Verb::Sync);
+                    if cfg.carry && again && cfg.mutants.carry_base_unjournaled {
+                        if let Some(head) = &mut s.repos[ri].head {
+                            head.picks.push(Pick::Taken);
+                        }
                     }
                     CallPc::Run
                 }
@@ -2175,6 +2190,18 @@ impl Model for IntegrateModel {
 
     fn check(&self, t: &S, label: &str) -> Vec<Violation> {
         let mut v = Vec::new();
+        if t.repos.iter().any(|r| {
+            r.branch.picks.contains(&Pick::Taken)
+                || r.head
+                    .as_ref()
+                    .is_some_and(|h| h.picks.contains(&Pick::Taken))
+        }) {
+            v.push(Violation {
+                kind: "WRONG-WRITE",
+                key: "a carry replayed a commit below its base".into(),
+                recovery: None,
+            });
+        }
         if t.proj_record == ProjRecord::Brought {
             v.push(Violation {
                 kind: "RECORD-UNTRUTHFUL",
@@ -2198,7 +2225,7 @@ impl Model for IntegrateModel {
                 .iter()
                 .filter_map(|p| match p {
                     Pick::Img(k, _) => Some(*k),
-                    Pick::Foreign => None,
+                    Pick::Foreign | Pick::Taken => None,
                 })
                 .collect();
             let n = ks.len();
