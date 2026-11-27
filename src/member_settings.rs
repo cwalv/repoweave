@@ -142,7 +142,11 @@ pub fn run_set_role(
             }),
         _ => Ok(()),
     };
-    let committed = if landed.is_ok() || on_disk == Some(role) {
+    let changed = on_disk == Some(role);
+    if changed {
+        eprintln!("Changed the role of '{repo_path}' from {was} to {role}");
+    }
+    let committed = if landed.is_ok() || changed {
         commit_entry(
             ctx,
             &project,
@@ -158,7 +162,6 @@ pub fn run_set_role(
     landed?;
     settled?;
     committed?;
-    eprintln!("Changed the role of '{repo_path}' from {was} to {role}");
     Ok(())
 }
 
