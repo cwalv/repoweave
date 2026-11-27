@@ -1634,6 +1634,12 @@ fn manifest_repo_failure_message(
         .iter()
         .map(|conflict| {
             let checkout = conflict.checkout.display();
+            if conflict.interrupted {
+                return format!(
+                    "  {checkout}: the VCS was cut short while replaying there, so rwv's write \
+                     is unfinished; nothing there is a conflict to edit\n"
+                );
+            }
             match conflict.op {
                 ConflictOp::Rebase if !conflict.files.is_empty() => format!(
                     "  edit {} in {checkout}, then mark them resolved:\n    {}\n",
@@ -1661,6 +1667,18 @@ fn manifest_repo_failure_message(
     } else {
         ("member repos", "s")
     };
+    if conflicts.iter().all(|conflict| conflict.interrupted) {
+        return format!(
+            "{verb} was interrupted in {many}:\n\
+             {steps}\
+             \n\
+             Resume, which finishes the interrupted write{s} (repos already composed are left as \
+             they are):\n\
+               {resume}\n\
+             \n\
+             If you'd rather roll everything back: `{abort}`."
+        );
+    }
     format!(
         "{verb} hit conflicts in {many} (see per-repo lines above).\n\
          \n\
@@ -1679,6 +1697,9 @@ struct ConflictedRepo<'a> {
     checkout: PathBuf,
     op: ConflictOp,
     files: Vec<String>,
+    /// The repo stopped because a write rwv began there was cut short, not
+    /// on a conflict.
+    interrupted: bool,
 }
 
 /// `hint`, a VCS's resolution steps, with `<files>` replaced by the conflicted
@@ -6792,14 +6813,16 @@ fn run_replay(ctx: &OpContext<'_>) -> anyhow::Result<()> {
         let conflicts: Vec<ConflictedRepo<'_>> = sync_tasks
             .iter()
             .filter_map(|t| {
+                let view = views.checkout(&*t.vcs, &t.abs).ok();
                 Some(ConflictedRepo {
                     vcs: t.vcs.as_ref(),
                     checkout: t.abs.clone(),
                     op: composed_conflict(views.mid_op(&*t.vcs, &t.abs)?),
-                    files: views
-                        .checkout(&*t.vcs, &t.abs)
+                    files: view
+                        .as_ref()
                         .map(|view| view.unresolved_paths())
                         .unwrap_or_default(),
+                    interrupted: view.is_some_and(|view| view.interrupted.is_some()),
                 })
             })
             .collect();
@@ -9703,6 +9726,9 @@ fn apply_project_strategy(
                 Err(conflict(cwd_project_dir, ConflictOp::Merge))
             }
             Ok(_) => Ok(()),
+            Err(e) if is_interrupted_write(&e) => {
+                Err(interrupted_project(verb, owner, cwd_project_dir))
+            }
             Err(e) => Err(crate::untokened!(
                 EnvironmentPassthrough,
                 "project repo merge failed: {e:#}"
@@ -9725,11 +9751,42 @@ fn apply_project_strategy(
     ) {
         Ok(_) => Ok(()),
         Err(crate::cause::Cause::Conflicted { repo, op }) => Err(conflict(&repo, op)),
+        Err(e) if is_interrupted(&e) => Err(interrupted_project(verb, owner, cwd_project_dir)),
         Err(e) => Err(crate::untokened!(
             EnvironmentPassthrough,
             "project repo rebase failed: {e:#}"
         )),
     }
+}
+
+fn is_interrupted(e: &crate::cause::Cause) -> bool {
+    matches!(e, crate::cause::Cause::Vcs(e) if is_interrupted_write(e))
+}
+
+fn is_interrupted_write(e: &VcsError) -> bool {
+    matches!(e, VcsError::Refused { refusal, .. } if refusal.why == crate::vcs::Why::Interrupted)
+}
+
+/// The stop of `verb` whose replay or merge in the project repo at `dir` the
+/// VCS was cut short in: parked, naming the resume that finishes the write.
+fn interrupted_project(verb: OpVerb, owner: &Path, dir: &Path) -> anyhow::Error {
+    crate::refusal::refusal(
+        RefusalKind::OpParked,
+        format!(
+            "{verb} was interrupted in the project repo:\n  \
+             {}: the VCS was cut short while composing there, so rwv's write is unfinished; \
+             nothing there is a conflict to edit\n\
+             \n\
+             Resume, which finishes the interrupted write (repos already composed are left as \
+             they are):\n  \
+             {}\n\
+             \n\
+             If you'd rather roll everything back: `{}`.",
+            dir.display(),
+            op_state::resume_command_at(verb, owner),
+            op_state::abort_command_at(owner)
+        ),
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -16085,6 +16142,7 @@ mod tests {
                 checkout: PathBuf::from("/ws/github/o/lib"),
                 op: ConflictOp::Rebase,
                 files: vec!["a.txt".to_owned(), "b.txt".to_owned()],
+                interrupted: false,
             }],
         );
         assert!(

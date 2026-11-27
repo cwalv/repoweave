@@ -9511,6 +9511,99 @@ pub fn a_landing_killed_in_a_record_line_is_taken_as_finished() -> Scenario {
     )
 }
 
+/// A landing whose replay of `app` git dies mid-pick: the stop names the
+/// interrupted write and the resume that finishes it, never conflicts to
+/// edit, and the resume does.
+pub fn a_landing_whose_member_replay_is_killed_names_the_interrupted_write() -> Scenario {
+    scenario(
+        "a landing whose member replay is killed names the interrupted write",
+        vec![
+            Step::rwv(&a(), &["branch", "set-history", "linear"]).expect(Exit::Succeeds),
+            create("w"),
+            Step::commit(&ww("w"), Repo::App, "w-one"),
+            Step::commit(&ww("w"), Repo::App, "w-two"),
+            Step::rwv(&ww("w"), &["lock", "--commit"]).expect(Exit::Succeeds),
+            Step::commit(&a(), Repo::App, "main-app"),
+            Step::rwv(&a(), &["lock", "--commit"]).expect(Exit::Succeeds),
+            Step::rwv_killing_vcs(&ww("w"), &["land"], "replay:between:2")
+                .expect(Exit::refuses_kind(RefusalKind::OpParked))
+                .may_rewrite(&[Repo::App])
+                .may_rewind(&[Repo::App])
+                .claim(Claim::OutputContains(
+                    "land was interrupted in a member repo",
+                ))
+                .claim(Claim::OutputContains("rwv's write is unfinished"))
+                .claim(Claim::OutputContains("rwv land --continue"))
+                .claim(Claim::OutputContains("rwv abort"))
+                .claim(Claim::OutputLacks("edit conflicted files")),
+            Step::rwv(&ww("w"), &["land", "--continue"])
+                .expect(Exit::Succeeds)
+                .may_rewrite(&[Repo::App]),
+            Step::git(&a(), Repo::App, &["log", "--format=%s", "-1", "main"])
+                .expect(Exit::Succeeds)
+                .claim(Claim::OutputLine("w-two")),
+        ],
+    )
+}
+
+/// A landing whose replay of the project repo git dies mid-pick: the stop
+/// is parked with a token, names the interrupted write and the resume that
+/// finishes it, and the resume does.
+pub fn a_landing_whose_project_replay_is_killed_names_the_interrupted_write() -> Scenario {
+    scenario(
+        "a landing whose project replay is killed names the interrupted write",
+        vec![
+            Step::rwv(&a(), &["branch", "set-history", "linear"]).expect(Exit::Succeeds),
+            create("w"),
+            Step::rwv(&ww("w"), &["workweave", "set-link", "a.txt"]).expect(Exit::Succeeds),
+            Step::rwv(&ww("w"), &["workweave", "set-copy", "b.txt"]).expect(Exit::Succeeds),
+            Step::commit(&a(), Repo::App, "main-app"),
+            Step::rwv(&a(), &["lock", "--commit"]).expect(Exit::Succeeds),
+            Step::rwv_killing_vcs(&ww("w"), &["land"], "replay:between:1")
+                .expect(Exit::refuses_kind(RefusalKind::OpParked))
+                .claim(Claim::OutputContains(
+                    "land was interrupted in the project repo",
+                ))
+                .claim(Claim::OutputContains("rwv's write is unfinished"))
+                .claim(Claim::OutputContains("rwv land --continue"))
+                .claim(Claim::OutputContains("rwv abort")),
+            Step::rwv(&ww("w"), &["land", "--continue"]).expect(Exit::Succeeds),
+        ],
+    )
+}
+
+/// A landing whose replay of the project repo git dies in a pick's
+/// record-line window: the stop names the interrupted write, and the resume
+/// refuses on the unrecorded pick and takes the branch as finished when told.
+pub fn a_landing_whose_project_replay_is_killed_in_a_record_line_names_the_interrupted_write(
+) -> Scenario {
+    scenario(
+        "a landing whose project replay is killed in a record line names the interrupted write",
+        vec![
+            Step::rwv(&a(), &["branch", "set-history", "linear"]).expect(Exit::Succeeds),
+            create("w"),
+            Step::rwv(&ww("w"), &["workweave", "set-link", "a.txt"]).expect(Exit::Succeeds),
+            Step::rwv(&ww("w"), &["workweave", "set-copy", "b.txt"]).expect(Exit::Succeeds),
+            Step::commit(&a(), Repo::App, "main-app"),
+            Step::rwv(&a(), &["lock", "--commit"]).expect(Exit::Succeeds),
+            Step::rwv_killing_vcs(&ww("w"), &["land"], "replay:window:2")
+                .expect(Exit::refuses_kind(RefusalKind::OpParked))
+                .claim(Claim::OutputContains(
+                    "land was interrupted in the project repo",
+                ))
+                .claim(Claim::OutputContains("rwv land --continue"))
+                .claim(Claim::OutputContains("rwv abort")),
+            Step::rwv(&ww("w"), &["land", "--continue"])
+                .expect(Exit::refuses_kind(RefusalKind::ReplayUnrecorded))
+                .claim(Claim::OutputContains(
+                    "rwv land --continue --take-as-finished",
+                )),
+            Step::rwv(&ww("w"), &["land", "--continue", "--take-as-finished"])
+                .expect(Exit::Succeeds),
+        ],
+    )
+}
+
 /// A landing stopped on a conflict in `app` whose rebase plan the operator
 /// edits by hand, dropping the pick still to run: the continue finishes the
 /// replay with a scheduled commit no record accounts for, refuses, and

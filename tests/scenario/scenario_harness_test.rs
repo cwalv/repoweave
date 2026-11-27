@@ -2110,6 +2110,9 @@ every_scenario!(
         scenarios::GainedCommitEnds::TakenAsFinished
     ),
     a_landing_whose_rebase_plan_gained_a_commit_refuses(scenarios::GainedCommitEnds::Aborted),
+    a_landing_whose_member_replay_is_killed_names_the_interrupted_write,
+    a_landing_whose_project_replay_is_killed_names_the_interrupted_write,
+    a_landing_whose_project_replay_is_killed_in_a_record_line_names_the_interrupted_write,
     landing_writes_no_relock_of_its_own(scenarios::ProjectLands::FastForward),
     landing_writes_no_relock_of_its_own(scenarios::ProjectLands::Rebase),
     landing_writes_no_relock_of_its_own(scenarios::ProjectLands::Merge),
@@ -9726,4 +9729,24 @@ fn a_prescribed_subject_matches_its_line_with_trailing_text_but_not_a_longer_wor
 #[test]
 fn abort_over_a_half_made_member_checkout() {
     runner::run(scenarios::abort_over_a_half_made_member_checkout()).assert_fully_decided_green();
+}
+
+#[test]
+fn a_landing_whose_member_replay_is_killed_names_the_interrupted_write() {
+    runner::run(scenarios::a_landing_whose_member_replay_is_killed_names_the_interrupted_write())
+        .assert_fully_decided_green();
+}
+
+#[test]
+fn a_landing_whose_project_replay_is_killed_names_the_interrupted_write() {
+    runner::run(scenarios::a_landing_whose_project_replay_is_killed_names_the_interrupted_write())
+        .assert_fully_decided_green();
+}
+
+#[test]
+fn a_landing_whose_project_replay_is_killed_in_a_record_line_names_the_interrupted_write() {
+    runner::run(
+        scenarios::a_landing_whose_project_replay_is_killed_in_a_record_line_names_the_interrupted_write(),
+    )
+    .assert_fully_decided_green();
 }
