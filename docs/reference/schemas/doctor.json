@@ -2602,6 +2602,35 @@
           "required": [
             "absolute_path",
             "kind",
+            "path"
+          ],
+          "properties": {
+            "absolute_path": {
+              "$ref": "#/definitions/WirePath"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "checkout-unrecorded-clean"
+              ]
+            },
+            "path": {
+              "type": "string"
+            },
+            "workweave": {
+              "description": "A workweave's identity: its project and its name there, as `<project>--<name>`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "absolute_path",
+            "kind",
             "path",
             "sub_kind"
           ],
