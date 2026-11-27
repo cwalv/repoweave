@@ -1225,7 +1225,8 @@ impl AddLeftovers {
                         lines.push(format!("removed {}, which it had created", repo.display()))
                     }
                     Err(e) => lines.push(format!(
-                        "{} was created by it and could not be removed ({e:#}); delete it by hand",
+                        "{} was created by it and could not be removed ({e:#}): once the cause \
+                         is fixed, `{rerun}` reuses it",
                         repo.display()
                     )),
                 },
@@ -2287,6 +2288,37 @@ fn warn_if_shared_clone(
 mod tests {
     use super::*;
     use crate::registry::{CreationPlan, ParamSpec, RepoId};
+
+    #[cfg(unix)]
+    #[test]
+    fn a_created_repo_that_cannot_be_removed_names_the_rerun_that_reuses_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = crate::tempdir().unwrap();
+        let parent = tmp.path().join("owner");
+        let repo = parent.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let writable = std::fs::metadata(&parent).unwrap().permissions().mode();
+        std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(writable & !0o222))
+            .unwrap();
+        let mut left = AddLeftovers::default();
+        left.made.push(Made::Repo(repo.clone()));
+
+        let err = left.refused(
+            anyhow::anyhow!("hooks failed"),
+            &tmp.path().join("rwv.toml"),
+            &RepoPath::new("local/owner/repo").unwrap(),
+            "rwv member add local/owner/repo --new",
+        );
+
+        std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(writable)).unwrap();
+        let said = format!("{err:#}");
+        assert!(
+            said.contains("could not be removed")
+                && said.contains("`rwv member add local/owner/repo --new` reuses it")
+                && !said.contains("by hand"),
+            "{said}"
+        );
+    }
 
     // -----------------------------------------------------------------------
     // missing_creation_param_message (AC3's renderer pin)
