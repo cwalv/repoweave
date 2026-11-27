@@ -139,14 +139,14 @@ A violation prints the shortest trace from an initial state, and for
 - `member_move.rs`: `rwv member move`, members changing projects as one
   operation over two project repos under its record and a savepoint of
   each: the destination's add, then the source's remove, each written to
-  disk, committed under the operation's key, and known to abort as the
-  operation's. rwv is killed between any two steps; `--continue` judges what
+  disk and committed under the operation's key, whose record is how abort
+  knows the commit as the operation's. rwv is killed between any two steps; `--continue` judges what
   is done from each repo's committed manifest, and `rwv abort` moves each
   branch the operation committed on back to its savepoint. The operation
   ends with both sides moved or both back (`WRONG-WRITE` otherwise), and
   both ways out finish from every kill (`RECOVERY-FAILS` otherwise).
   Mutants: a side's commit known to abort only through a tip journaled
-  after it (`--mut-journal-after-commit`), and progress judged from the
+  after it, not its keyed record (`--mut-journal-after-commit`), and progress judged from the
   manifest on disk (`--mut-progress-from-disk`).
 - `hold.rs`: one checkout's hold and marker as other processes see them.
   A writer runs a bracketed write whose VCS step is a child it leads (the

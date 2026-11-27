@@ -1,7 +1,8 @@
 //! `rwv member move`: members change projects as one operation over two
 //! project repos, the destination's add and then the source's remove, each
-//! written to disk, committed and its tip journaled, under the operation's
-//! record and a savepoint of each repo. rwv is killed between any two steps;
+//! written to disk and committed under the operation's key, which is how
+//! abort knows the commit as the operation's, under the operation's record
+//! and a savepoint of each repo. rwv is killed between any two steps;
 //! `--continue` judges what is done from each repo's committed manifest and
 //! goes on, and `rwv abort` moves each branch the operation committed on
 //! back to its savepoint.
@@ -10,9 +11,9 @@ use crate::explore::{Budget, Model, Violation};
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Mutants {
-    /// A side's commit is known to abort only through the tip journaled
-    /// after it, so a kill between the two leaves a commit abort reads as
-    /// foreign.
+    /// A side's commit is known to abort only through its tip journaled
+    /// after it, not through the commit's own keyed record, so a kill
+    /// between the two leaves a commit abort reads as foreign.
     pub journal_after_commit: bool,
     /// The continue judges what is done from the manifest on disk, not the
     /// committed one.
@@ -120,10 +121,12 @@ fn step(cfg: &Cfg, s: &mut S) -> String {
         Pc::Commit(i) => {
             let side = &mut s.sides[i as usize];
             side.committed = true;
-            if !cfg.mutants.journal_after_commit {
+            if cfg.mutants.journal_after_commit {
+                goto(s, Pc::Journal(i));
+            } else {
                 side.known = true;
+                goto(s, next_side(i));
             }
-            goto(s, Pc::Journal(i));
             format!("side {i}: committed under the operation's key")
         }
         Pc::Journal(i) => {
