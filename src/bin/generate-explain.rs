@@ -3647,9 +3647,7 @@ const BANNED_SYNONYMS: &[BannedTerm] = &[
 /// the top-level manifest of a Cargo or uv workspace — rather than a weave's.
 /// `multiple` is Cargo's own error text, which the cargo-workspace page quotes
 /// verbatim: `multiple workspace roots found in the same workspace`.
-const ECOSYSTEM_ROOT_QUALIFIERS: &[&str] = &[
-    "cargo", "uv", "npm", "pnpm", "nested", "virtual", "multiple",
-];
+const ECOSYSTEM_ROOT_QUALIFIERS: &[&str] = &["nested", "virtual", "multiple"];
 
 /// Spellings the American-spelling rule in `CLAUDE.md` replaces, one word
 /// family per entry.
@@ -6501,6 +6499,33 @@ mod tests {
         assert_eq!(flagged("calls `derive_output_dir`"), ["derive_output_dir"]);
         assert!(flagged("reads `repo_path` and `hook_event_name`").is_empty());
         assert!(flagged("a field both read, `inner_state`").is_empty());
+    }
+
+    /// Each qualifier that exempts `workspace root` from the weave-vocabulary
+    /// rule is still used: some page, source file or root document says
+    /// `<qualifier> workspace root`. A qualifier no one writes widens what the
+    /// rule lets through for nothing.
+    #[test]
+    fn every_ecosystem_root_qualifier_is_still_cited() {
+        let root = repo_root();
+        let mut files = collect_md_files(&root.join("docs"), &[]);
+        files.extend(root_level_md_files(&root));
+        files.extend(collect_rs_files(&root.join("src")));
+        files.retain(|path| !path.ends_with("generate-explain.rs"));
+        let text: String = files
+            .iter()
+            .filter_map(|path| fs::read_to_string(path).ok())
+            .collect::<Vec<_>>()
+            .join("\n")
+            .to_ascii_lowercase();
+        for qualifier in ECOSYSTEM_ROOT_QUALIFIERS {
+            let phrase = Regex::new(&format!(r"\b{qualifier}\s+workspace\s+roots?\b")).unwrap();
+            assert!(
+                phrase.is_match(&text),
+                "no page or source says `{qualifier} workspace root`; drop it from \
+                 ECOSYSTEM_ROOT_QUALIFIERS"
+            );
+        }
     }
 
     /// An unlisted env read fails the check (seeded-failure proof).
