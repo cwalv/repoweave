@@ -370,3 +370,59 @@ fn a_move_killed_after_a_commit_is_finished_by_continue() {
         leaves_nothing_of_the_op(&w);
     }
 }
+
+#[test]
+fn a_refused_destination_commit_parks_the_move_with_nothing_written_and_both_ways_on_work() {
+    let w = weave();
+    let app = project_dir(&w.ws, "app");
+    let tools = project_dir(&w.ws, "tools");
+    let heads = || {
+        (
+            common::git_in(&app, &["rev-parse", "HEAD"]),
+            common::git_in(&tools, &["rev-parse", "HEAD"]),
+        )
+    };
+    let before = heads();
+    refuse_commits_in(&tools, &w.ws.parent().unwrap().join("hooks"));
+
+    let parked = cli::run(&["member", "move", &w.member, "--to", "tools"], &w.ws);
+    let said = cli::describe(&parked);
+
+    assert!(!parked.status.success(), "{said}");
+    assert!(
+        said.contains("rwv member move --continue") && said.contains("rwv abort"),
+        "{said}"
+    );
+    assert_eq!(heads(), before, "neither project committed");
+    assert_eq!(
+        common::git_in(&tools, &["status", "--porcelain"]),
+        "",
+        "the destination's files are put back"
+    );
+    assert!(manifest(&w.ws, "app").contains(&w.member));
+    assert!(w.ws.join(".rwv-op").exists());
+
+    cli::succeed(&["abort"], &w.ws);
+    assert_eq!(heads(), before);
+    assert!(!w.ws.join(".rwv-op").exists());
+    leaves_nothing_of_the_op(&w);
+
+    let parked_again = cli::run(&["member", "move", &w.member, "--to", "tools"], &w.ws);
+    assert!(
+        !parked_again.status.success(),
+        "{}",
+        cli::describe(&parked_again)
+    );
+    allow_commits_in(&tools);
+    let resumed = cli::succeed(&["member", "move", "--continue"], &w.ws);
+
+    assert!(
+        cli::describe(&resumed).contains("Moved"),
+        "{}",
+        cli::describe(&resumed)
+    );
+    assert!(manifest(&w.ws, "tools").contains(&w.member));
+    assert!(!manifest(&w.ws, "app").contains(&w.member));
+    assert_eq!(commits(&tools), "2");
+    leaves_nothing_of_the_op(&w);
+}
