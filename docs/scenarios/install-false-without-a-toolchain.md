@@ -20,7 +20,7 @@ $ rwv member add file://<sandbox>/second.git
 target: project app (.rwv-active)
 Added 'local/.tmp<id>/second' to manifest
 gyp ERR! find Python: Python.h is missing
-[warning] npm-workspaces: the install hook failed, and this verb went on without it: activate hook failed: npm install failed (exit exit status: 1); `rwv materialize` retries it once the host is ready, and `rwv integration set npm-workspaces install false` stops it running
+[warning] npm-workspaces: the install hook failed, and this verb went on without it: npm install failed (exit status: 1); `rwv materialize` retries it once the host is ready, and `rwv integration set npm-workspaces install false` stops it running
 Pinned 'local/.tmp<id>/second' at <sha>
 Committed rwv.toml, rwv.lock, app.code-workspace, package.json
 $ rwv integration set npm-workspaces install false

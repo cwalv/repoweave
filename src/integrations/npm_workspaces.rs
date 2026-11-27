@@ -294,7 +294,7 @@ impl Integration for NpmWorkspaces {
         if !status.success() {
             return Err(crate::untokened!(
                 IntegrationChannel,
-                "npm install failed (exit {})",
+                "npm install failed ({})",
                 status
             ));
         }

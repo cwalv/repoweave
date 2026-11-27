@@ -333,7 +333,7 @@ impl Integration for PnpmWorkspaces {
         if !status.success() {
             return Err(crate::untokened!(
                 IntegrationChannel,
-                "pnpm install failed (exit {})",
+                "pnpm install failed ({})",
                 status
             ));
         }

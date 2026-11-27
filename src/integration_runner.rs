@@ -371,9 +371,7 @@ pub fn run_activate_hooks(
             }
             return Ok(Vec::new());
         }
-        let outcome = integration
-            .activate_hook(&ctx)
-            .map_err(|e| e.context("activate hook failed"))?;
+        let outcome = integration.activate_hook(&ctx)?;
         if let HookOutcome::ToolMissing(missing) = outcome {
             skipped.push(SkippedEffect::tool_missing(integration, missing));
         }

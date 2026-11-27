@@ -959,7 +959,7 @@ impl Integration for CargoWorkspace {
         if !status.success() {
             return Err(crate::untokened!(
                 IntegrationChannel,
-                "cargo {subcommand} failed (exit {status}); \
+                "cargo {subcommand} failed ({status}); \
                  if the error names duplicate crate names across workspace members, \
                  resolve by one of: (a) opt a repo out with `rwv integration set \
                  cargo-workspace exclude '[\"<repo>\"]'`, or (b) contribute sub-paths \

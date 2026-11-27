@@ -605,7 +605,7 @@ impl Integration for UvWorkspace {
         if !status.success() {
             return Err(crate::untokened!(
                 IntegrationChannel,
-                "uv sync failed (exit {})",
+                "uv sync failed ({})",
                 status
             ));
         }

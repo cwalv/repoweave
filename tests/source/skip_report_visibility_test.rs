@@ -69,7 +69,7 @@ fn a_tool_that_is_there_is_not_announced() {
 /// and surfaces as that integration's own error on a host where the tool was
 /// declared available. Driving `doctor_workweave_cargo_lock_fix_test` with a
 /// broken-interpreter `cargo` on PATH produces exactly that: `cargo-workspace:
-/// activate hook failed: failed to run cargo`, from a test whose guard had just
+/// failed to run cargo`, from a test whose guard had just
 /// said cargo was there.
 ///
 /// READ THE ASSERTION DIRECTION BEFORE CHANGING ANYTHING. This pins a KNOWN
