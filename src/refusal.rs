@@ -111,6 +111,9 @@ pub enum RefusalKind {
     MarkerBindingDisagreement,
     /// A peer process holds the state-file claim past the wait budget.
     StateClaimHeld,
+    /// A checkout's last writer is still running, on this host or another, so
+    /// rwv leaves the checkout as it stands.
+    CheckoutBusy,
     /// A landing claim, or a takeover guard beside one, holds bytes this rwv
     /// cannot read: a newer release's, or corrupt.
     ClaimUnreadable,

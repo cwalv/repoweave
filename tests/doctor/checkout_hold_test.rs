@@ -522,7 +522,7 @@ fn a_backup_restore_over_a_checkout_whose_git_still_runs_refuses_busy() {
         let out = w.run(&args);
 
         let text = said(&out);
-        assert!(!out.status.success(), "{args:?}: {text}");
+        common::cli::refused(&out, repoweave::refusal::RefusalKind::CheckoutBusy);
         assert!(text.contains("still runs"), "{args:?}: {text}");
         assert!(!text.contains("cut short there"), "{args:?}: {text}");
         assert_eq!(common::git_in(w.project(), &["rev-parse", "HEAD"]), head);

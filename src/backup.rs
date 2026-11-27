@@ -521,9 +521,10 @@ fn restore_refused(
 ) -> anyhow::Error {
     use crate::vcs::Why;
     match why {
-        Why::Busy(by) => {
-            crate::untokened!(Owed, "{operand}: {}", crate::check::busy_by_text(dir, by))
-        }
+        Why::Busy(by) => crate::refusal::refusal(
+            crate::refusal::RefusalKind::CheckoutBusy,
+            format!("{operand}: {}", crate::check::busy_by_text(dir, by)),
+        ),
         Why::EditsHeld(held) => {
             let paths: Vec<&str> = held.iter().map(|h| h.path.as_str()).collect();
             crate::untokened!(
