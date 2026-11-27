@@ -119,7 +119,8 @@ A violation prints the shortest trace from an initial state, and for
   try to write, on a filesystem with locks or under the pid-and-host rule,
   the holder on this host or another. The writer also reads its own
   checkout under its own hold, and another of its threads forks a child that
-  keeps a copy of the hold until it execs, which a release waits out. A
+  keeps a copy of the hold until it execs; a release unlocks the hold's
+  open description before closing it, so that copy holds no lock. A
   reading of `interrupted` while a
   process may still write there, or of `busy` once none exists, is
   WRONG-READ; a write while another may still write is RACE.

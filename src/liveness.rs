@@ -70,9 +70,15 @@ impl LockedFile {
     }
 }
 
+/// The lock is let go on the open description before the file closes, so a
+/// copy of the description a child holds between its fork and its exec,
+/// however it was started, keeps no lock.
 impl Drop for LockedFile {
     fn drop(&mut self) {
         let file = self.0.take();
+        if let Some(file) = &file {
+            let _ = file.unlock();
+        }
         crate::fork_guard::release(|| drop(file));
     }
 }
@@ -449,6 +455,47 @@ fn identity_at(path: &Path) -> std::io::Result<Option<Identity>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A hold let go while a child started outside the fork guard sits
+    /// between its fork and its exec, holding a copy of the hold's open
+    /// description, is free at once.
+    #[cfg(unix)]
+    #[test]
+    fn a_hold_let_go_beside_an_unguarded_child_between_fork_and_exec_is_free() {
+        use std::io::{Read, Write};
+        use std::os::fd::AsRawFd;
+        use std::os::unix::process::CommandExt;
+        let dir = crate::tempdir().unwrap();
+        let path = dir.path().join("hold");
+        let held = LockedFile::new(std::fs::File::create(&path).unwrap());
+        assert!(matches!(try_hold(&held, &path), Hold::Taken));
+        let (mut forked_read, forked_write) = std::io::pipe().unwrap();
+        let (go_read, mut go_write) = std::io::pipe().unwrap();
+        let (forked_fd, go_fd) = (forked_write.as_raw_fd(), go_read.as_raw_fd());
+        let mut command = std::process::Command::new("true");
+        // SAFETY: the hook calls only write and read, both async-signal-safe.
+        unsafe {
+            command.pre_exec(move || {
+                let mut byte = [0u8; 1];
+                nix::libc::write(forked_fd, b"f".as_ptr().cast(), 1);
+                nix::libc::read(go_fd, byte.as_mut_ptr().cast(), 1);
+                Ok(())
+            });
+        }
+        let child = std::thread::spawn(move || command.status().unwrap());
+        let mut byte = [0u8; 1];
+        forked_read.read_exact(&mut byte).unwrap();
+
+        drop(held);
+        let probe = LockedFile::new(std::fs::File::open(&path).unwrap());
+        let read = try_hold(&probe, &path);
+
+        go_write.write_all(b"g").unwrap();
+        drop(probe);
+        child.join().unwrap();
+        drop((forked_write, go_read));
+        assert!(matches!(read, Hold::Taken), "the hold let go is still held");
+    }
 
     #[test]
     fn a_lock_counts_unless_the_name_opens_to_another_file_or_to_none() {
