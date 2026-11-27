@@ -213,7 +213,7 @@ mod tests {
         );
         assert!(
             skip.line()
-                .starts_with("[warning] npm-workspaces: npm is not on PATH"),
+                .starts_with("[warning: tool-missing] npm-workspaces: npm is not on PATH"),
             "got: {}",
             skip.line()
         );
