@@ -3266,7 +3266,6 @@ mod tests {
             )
             .unwrap();
         }
-        super::super::bracket::wait_released(&private(&f.linked));
         let cut = view(&f.linked);
         let interrupted = cut
             .interrupted
@@ -3322,7 +3321,6 @@ mod tests {
                 .unwrap();
         }
         std::fs::write(f.linked.join("a.txt"), "typed after the kill\n").unwrap();
-        super::super::bracket::wait_released(&private(&f.linked));
         let cut = view(&f.linked);
         let recovered = open(&f.linked).recover(&cut, RecoverHow::Resolve).unwrap();
         let Recovered::Finished { kept, .. } = recovered else {
@@ -3410,7 +3408,6 @@ mod tests {
                 .unwrap();
             git(&f.linked, &["commit", "-q", "-m", "made"]);
         }
-        super::super::bracket::wait_released(&private(&f.linked));
         let cut = view(&f.linked);
         let recovered = open(&f.linked).recover(&cut, RecoverHow::Resolve).unwrap();
         assert!(
@@ -3503,7 +3500,6 @@ mod tests {
             std::fs::write(f.linked.join("b.txt"), "b2\n").unwrap();
             git(&f.linked, &["commit", "-q", "-am", "made"]);
         }
-        super::super::bracket::wait_released(&private(&f.linked));
         let cut = view(&f.linked);
         let c = open(&f.linked);
         assert_eq!(
@@ -3544,7 +3540,6 @@ mod tests {
         assert!(during.interrupted.is_none());
         assert!(during.busy.is_none(), "the write's own hold reads busy");
         bracket.unmark().unwrap();
-        super::super::bracket::wait_released(&private(&f.linked));
         assert!(view(&f.linked).busy.is_none());
     }
 

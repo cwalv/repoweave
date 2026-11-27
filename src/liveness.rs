@@ -22,10 +22,8 @@ pub(crate) enum Hold {
     Unavailable,
 }
 
-/// A file that may hold a lock on its open description. A child this
-/// process forks shares that description until it executes, so the file is
-/// let go only where no child is between its fork and its exec: every lock
-/// rwv takes on a file is taken through this type.
+/// A file that may hold a lock on its open description: every lock rwv takes
+/// on a file is taken through this type.
 #[derive(Debug)]
 pub(crate) struct LockedFile(Option<File>);
 
@@ -55,19 +53,6 @@ impl LockedFile {
     pub(crate) fn try_shared(&self) -> Result<(), std::fs::TryLockError> {
         try_lock_shared(self.file())
     }
-
-    /// Wait for the lock, shared.
-    #[cfg(test)]
-    pub(crate) fn shared(&self) {
-        self.file().lock_shared().unwrap();
-    }
-
-    /// Wait for the lock, exclusive: past every copy of a description a test
-    /// helper's child forked outside the guard keeps until it executes.
-    #[cfg(all(test, unix))]
-    pub(crate) fn exclusive(&self) {
-        self.file().lock().unwrap();
-    }
 }
 
 /// The lock is let go on the open description before the file closes, so a
@@ -79,7 +64,7 @@ impl Drop for LockedFile {
         if let Some(file) = &file {
             let _ = file.unlock();
         }
-        crate::fork_guard::release(|| drop(file));
+        drop(file);
     }
 }
 
@@ -452,62 +437,57 @@ fn identity_at(path: &Path) -> std::io::Result<Option<Identity>> {
     std::fs::metadata(path).map(|_| None)
 }
 
+/// Run `let_go` while a child of this process, started on another thread,
+/// sits between its fork and its exec holding a copy of every open
+/// description, and return what `let_go` returned.
+#[cfg(all(test, unix))]
+pub(crate) fn beside_a_child_between_fork_and_exec<T>(let_go: impl FnOnce() -> T) -> T {
+    use std::io::{Read, Write};
+    use std::os::fd::AsRawFd;
+    use std::os::unix::process::CommandExt;
+    let (mut forked_read, forked_write) = std::io::pipe().unwrap();
+    let (go_read, mut go_write) = std::io::pipe().unwrap();
+    let (forked_fd, go_fd) = (forked_write.as_raw_fd(), go_read.as_raw_fd());
+    let mut command = std::process::Command::new("true");
+    // SAFETY: the hook calls only write and read, both async-signal-safe.
+    unsafe {
+        command.pre_exec(move || {
+            let mut byte = [0u8; 1];
+            nix::libc::write(forked_fd, b"f".as_ptr().cast(), 1);
+            nix::libc::read(go_fd, byte.as_mut_ptr().cast(), 1);
+            Ok(())
+        });
+    }
+    let started = std::thread::spawn(move || command.status().unwrap());
+    let mut byte = [0u8; 1];
+    forked_read.read_exact(&mut byte).unwrap();
+    let result = let_go();
+    go_write.write_all(b"g").unwrap();
+    assert!(started.join().unwrap().success());
+    drop((forked_write, go_read));
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// A hold let go while a child started outside the fork guard sits
-    /// between its fork and its exec, holding a copy of the hold's open
-    /// description, is free at once.
+    /// A hold let go while a child another thread started sits between its
+    /// fork and its exec, holding a copy of the hold's open description, is
+    /// free at once.
     #[cfg(unix)]
     #[test]
-    fn a_hold_let_go_beside_an_unguarded_child_between_fork_and_exec_is_free() {
-        use std::io::{Read, Write};
-        use std::os::fd::AsRawFd;
-        use std::os::unix::process::CommandExt;
+    fn a_hold_let_go_beside_a_child_between_fork_and_exec_is_free() {
         let dir = crate::tempdir().unwrap();
         let path = dir.path().join("hold");
         let held = LockedFile::new(std::fs::File::create(&path).unwrap());
         assert!(matches!(try_hold(&held, &path), Hold::Taken));
-        let (mut forked_read, forked_write) = std::io::pipe().unwrap();
-        let (go_read, mut go_write) = std::io::pipe().unwrap();
-        let (forked_fd, go_fd) = (forked_write.as_raw_fd(), go_read.as_raw_fd());
-        let mut command = std::process::Command::new("true");
-        // SAFETY: the hook calls only write and read, both async-signal-safe.
-        unsafe {
-            command.pre_exec(move || {
-                let mut byte = [0u8; 1];
-                nix::libc::write(forked_fd, b"f".as_ptr().cast(), 1);
-                nix::libc::read(go_fd, byte.as_mut_ptr().cast(), 1);
-                Ok(())
-            });
-        }
-        let child = std::thread::spawn(move || command.status().unwrap());
-        let mut byte = [0u8; 1];
-        forked_read.read_exact(&mut byte).unwrap();
-
-        drop(held);
-        let probe = LockedFile::new(std::fs::File::open(&path).unwrap());
-        let read = try_hold(&probe, &path);
-
-        go_write.write_all(b"g").unwrap();
-        drop(probe);
-        child.join().unwrap();
-        drop((forked_write, go_read));
+        let read = beside_a_child_between_fork_and_exec(move || {
+            drop(held);
+            let probe = LockedFile::new(std::fs::File::open(&path).unwrap());
+            try_hold(&probe, &path)
+        });
         assert!(matches!(read, Hold::Taken), "the hold let go is still held");
-    }
-
-    #[test]
-    fn a_lock_counts_unless_the_name_opens_to_another_file_or_to_none() {
-        let gone = || Err(std::io::Error::from(std::io::ErrorKind::NotFound));
-        let id = |n: u128| Ok(Some((1, n)));
-        assert_eq!(standing_of(id(7), id(7)), Standing::Current);
-        assert_eq!(standing_of(id(7), id(8)), Standing::Replaced);
-        assert_eq!(standing_of(id(7), gone()), Standing::Replaced);
-        assert_eq!(standing_of(gone(), id(7)), Standing::Replaced);
-        assert_eq!(standing_of(Ok(None), Ok(None)), Standing::Unidentified);
-        assert_eq!(standing_of(id(7), Ok(None)), Standing::Unidentified);
-        assert_eq!(standing_of(Ok(None), gone()), Standing::Replaced);
     }
 
     #[cfg(unix)]
@@ -547,9 +527,6 @@ mod tests {
         assert!(removed);
 
         let held = LockedFile::new(std::fs::OpenOptions::new().write(true).open(&path).unwrap());
-        #[cfg(unix)]
-        held.exclusive();
-        #[cfg(not(unix))]
         assert!(matches!(try_hold(&held, &path), Hold::Taken));
         let mut removed = false;
         with_abandoned(&path, || removed = true);

@@ -221,15 +221,6 @@ fn hold_at(private_dir: &Path) -> crate::state_file::StatePath {
     StateFile::CheckoutHold.in_dir(private_dir)
 }
 
-/// Wait until no description of the hold file holds it exclusively: the
-/// hold's own handle is gone, and so is every copy a child forked meanwhile
-/// took and keeps until it executes. Shared, as a reader probes, so a copy
-/// of this wait's own handle a child takes makes no reader busy.
-#[cfg(test)]
-pub(super) fn wait_released(private_dir: &Path) {
-    liveness::LockedFile::new(hold_at(private_dir).open_to_hold().unwrap()).shared();
-}
-
 fn io(ctx: impl Into<String>, source: std::io::Error) -> VcsError {
     VcsError::io(ctx.into(), source)
 }
@@ -839,7 +830,7 @@ mod led {
                 Ok(())
             });
         }
-        let mut child = crate::fork_guard::spawn(&mut command)?;
+        let mut child = command.spawn()?;
         drop(read_end);
         if let Err(e) = named(child.id()) {
             drop(write_end);
@@ -937,7 +928,7 @@ mod led {
             })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let mut child = crate::fork_guard::spawn(&mut command)?;
+        let mut child = command.spawn()?;
         let job = match job::Job::around(&child) {
             Ok(job) => job,
             Err(e) => {
@@ -1062,20 +1053,15 @@ mod led {
 mod tests {
     use super::led;
 
-    /// A hold let go while a child another thread forked sits between its
-    /// fork and its exec is let go only once the child has executed, so no
-    /// reader ever reads it busy after the drop returns.
+    /// A hold let go while a child another thread started sits between its
+    /// fork and its exec, holding a copy of the hold's description, is free
+    /// once the drop returns: no reader reads it busy.
     #[test]
-    fn a_hold_let_go_while_a_child_is_between_fork_and_exec_waits_for_its_exec() {
-        if !crate::fork_guard::alone(
-            "git::bracket::tests::a_hold_let_go_while_a_child_is_between_fork_and_exec_waits_for_its_exec",
-        ) {
-            return;
-        }
+    fn a_hold_let_go_while_a_child_is_between_fork_and_exec_is_free() {
         let dir = crate::tempdir().unwrap();
         let private = dir.path().to_path_buf();
         let hold = super::CheckoutHold::take(&private, &private).unwrap();
-        let after_the_drop = crate::fork_guard::beside_a_child_between_fork_and_exec(move || {
+        let after_the_drop = crate::liveness::beside_a_child_between_fork_and_exec(move || {
             drop(hold);
             let probe =
                 crate::liveness::LockedFile::new(super::hold_at(&private).open_to_hold().unwrap());

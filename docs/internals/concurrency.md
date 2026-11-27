@@ -153,7 +153,10 @@ be left, and nothing else changes.
 **One liveness primitive tells a live holder from a dead one.**
 `src/liveness.rs` is the only place that asks whether a process still holds a
 file. A holder takes an advisory lock on the file and keeps it while it runs;
-the kernel drops it when the process dies. A Windows lock is mandatory, so
+the kernel drops it when the process dies. A holder lets go by unlocking the
+file's open description before closing it, so a child another thread
+started, which shares that description from its fork to its exec, keeps no
+lock. A Windows lock is mandatory, so
 there the byte locked lies past the file's content and a reader of the
 holder's pid and host is never refused. A temp's sweep, a short claim's
 waiters and a scratch owner's sweep all ask `try_hold`, which answers `Taken`

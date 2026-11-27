@@ -36,7 +36,7 @@ const USAGE: &str = "usage:
   rwv-model hold [--readers N] [--writers N] [--kills N] [--forks N] [--hook-job] [--unavailable] [--other-host]
                   [--mut-no-group-rule] [--mut-exclusive-probe] [--mut-write-without-hold]
                   [--mut-git-before-handshake] [--mut-other-host-gone] [--mut-group-members-count]
-                  [--mut-own-read-lock-test] [--mut-no-fork-guard]
+                  [--mut-own-read-lock-test] [--mut-close-without-unlock]
                   [COMMON]
   rwv-model restore WHAT [--resolve] [--concurrent] [--edits N] [--moves N] [--kills N]
                   [--init0 I] [--init1 I] [--mut-files-unchecked] [--mut-index-unchecked]
@@ -280,7 +280,7 @@ fn hold_cfg(a: &Args) -> Result<hold::Cfg, String> {
             other_host_gone: a.has("--mut-other-host-gone"),
             group_members_count: a.has("--mut-group-members-count"),
             own_read_lock_test: a.has("--mut-own-read-lock-test"),
-            no_fork_guard: a.has("--mut-no-fork-guard"),
+            close_without_unlock: a.has("--mut-close-without-unlock"),
         },
     })
 }
@@ -760,7 +760,7 @@ const RELEASE: &[&str] = &[
     "hold --hook-job --mut-group-members-count --expect WRONG-READ",
     "hold --mut-own-read-lock-test --expect WRONG-READ",
     "hold --unavailable --mut-own-read-lock-test --expect WRONG-READ",
-    "hold --mut-no-fork-guard --expect WRONG-READ",
+    "hold --mut-close-without-unlock --expect WRONG-READ",
     "seats --ops 4 --check-reduction",
     "seats --ops 4 --no-compare --check-reduction",
     "carry --edits 0 --kills 2 --mut-head-lock-unadvised --expect RECOVERY-FAILS",

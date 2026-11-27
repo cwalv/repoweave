@@ -468,22 +468,22 @@ fn activate_via_go_tool(
 
     // Initialize go.work at workspace_root if needed.
     if !work_tmp.exists() {
-        let status = crate::fork_guard::status(
-            go.command()
-                .args(["work", "init"])
-                .current_dir(workspace_root),
-        )?;
+        let status = go
+            .command()
+            .args(["work", "init"])
+            .current_dir(workspace_root)
+            .status()?;
         if !status.success() {
             return Err(crate::untokened!(IntegrationChannel, "go work init failed"));
         }
     }
 
     if let (Some(ver), true) = (go_version, go_line_absent) {
-        let status = crate::fork_guard::status(
-            go.command()
-                .args(["work", "edit", &format!("-go={ver}")])
-                .current_dir(workspace_root),
-        )?;
+        let status = go
+            .command()
+            .args(["work", "edit", &format!("-go={ver}")])
+            .current_dir(workspace_root)
+            .status()?;
         if !status.success() {
             return Err(crate::untokened!(
                 IntegrationChannel,
@@ -515,11 +515,11 @@ fn activate_via_go_tool(
     // Add all new paths (relative to workspace_root).
     for p in new_paths {
         let use_path = format!("./{}", p.as_ref());
-        let status = crate::fork_guard::status(
-            go.command()
-                .args(["work", "use", &use_path])
-                .current_dir(workspace_root),
-        )?;
+        let status = go
+            .command()
+            .args(["work", "use", &use_path])
+            .current_dir(workspace_root)
+            .status()?;
         if !status.success() {
             // Clean up on failure.
             let _ = std::fs::remove_file(&work_tmp);
@@ -537,11 +537,11 @@ fn activate_via_go_tool(
         .collect();
     for old in current_uses {
         if !new_set.contains(&old) {
-            let status = crate::fork_guard::status(
-                go.command()
-                    .args(["work", "edit", &format!("-dropuse={old}")])
-                    .current_dir(workspace_root),
-            )?;
+            let status = go
+                .command()
+                .args(["work", "edit", &format!("-dropuse={old}")])
+                .current_dir(workspace_root)
+                .status()?;
             if !status.success() {
                 // Non-fatal: entry may already be gone.
                 eprintln!("warning: go work edit -dropuse={old} failed (non-fatal)");

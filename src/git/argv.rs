@@ -170,7 +170,6 @@ fn names_a_gone_work_tree(dir: &Path) -> bool {
 
 pub(super) struct GitCommand {
     on_start: fn(&Command),
-    spawner: fn(&mut Command) -> io::Result<Child>,
     stdin_set: bool,
     stdout_set: bool,
     stderr_set: bool,
@@ -196,21 +195,10 @@ impl GitCommand {
         GitCommand {
             command,
             on_start: |_| {},
-            spawner: Command::spawn,
             stdin_set: false,
             stdout_set: false,
             stderr_set: false,
         }
-    }
-
-    /// Have `spawner` start the child each time, the one door every start
-    /// goes through.
-    pub(super) fn spawned_by(
-        mut self,
-        spawner: fn(&mut Command) -> io::Result<Child>,
-    ) -> GitCommand {
-        self.spawner = spawner;
-        self
     }
 
     /// Have `hook` see the command each time just before it starts.
@@ -285,7 +273,7 @@ impl GitCommand {
 
     pub(super) fn spawn(&mut self) -> io::Result<Child> {
         (self.on_start)(&self.command);
-        (self.spawner)(&mut self.command)
+        self.command.spawn()
     }
 
     /// The command run by `/bin/sh -c script git <args>`, in the same

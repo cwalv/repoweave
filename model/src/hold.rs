@@ -84,7 +84,8 @@ pub struct S {
     /// A child another thread of A forked, holding a copy of every
     /// descriptor A has, the hold's included, until it execs.
     forked: bool,
-    /// A dropped its hold, but the forked child's copy keeps the lock.
+    /// A's hold ended without an unlock, as a kill ends it, and the forked
+    /// child's copy keeps the lock.
     lingering: bool,
     forks_left: u8,
     last: Last,
@@ -101,8 +102,9 @@ pub struct Mutants {
     /// A writer's read of its own checkout under its own hold takes the
     /// lock test, as a reader's does.
     pub own_read_lock_test: bool,
-    /// Releasing the hold does not wait out a fork that has not exec'd.
-    pub no_fork_guard: bool,
+    /// Releasing the hold closes its file without unlocking the open
+    /// description, so a forked child's copy keeps the lock.
+    pub close_without_unlock: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -259,11 +261,8 @@ fn a_steps(s: &S, cfg: &Cfg) -> Vec<(S, String)> {
             t.a = Apc::Unmarked;
         }
         Apc::Unmarked => {
-            if s.forked && cfg.locks() && !cfg.mutants.no_fork_guard {
-                return out;
-            }
             if t.exclusive == 1 {
-                match s.forked && cfg.locks() {
+                match s.forked && cfg.locks() && cfg.mutants.close_without_unlock {
                     true => t.lingering = true,
                     false => t.exclusive = 0,
                 }

@@ -118,16 +118,14 @@ fn major_minor(version: &str) -> Option<(u64, u64)> {
 /// Refuse a pnpm that would ignore `lockfileDir:` and write the lockfile at
 /// the weave root, outside every project.
 fn require_lockfile_dir_support(program: &crate::tool_program::ToolProgram) -> anyhow::Result<()> {
-    let out = crate::fork_guard::spawn(
-        program
-            .command()
-            .arg("--version")
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::inherit()),
-    )
-    .and_then(|child| child.wait_with_output())
-    .with_context(|| format!("failed to run {program} --version"))?;
+    let out = program
+        .command()
+        .arg("--version")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::inherit())
+        .output()
+        .with_context(|| format!("failed to run {program} --version"))?;
     let printed = String::from_utf8_lossy(&out.stdout);
     let (floor_major, floor_minor) = LOCKFILE_DIR_FLOOR;
     match major_minor(&printed) {

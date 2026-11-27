@@ -463,8 +463,9 @@ pub fn dispatch_external(
 
     let mut cmd = build_command(&plugin, args, invocation_dir, resolution);
     leave_interrupts_to_the_plugin();
-    let mut child =
-        crate::fork_guard::spawn(&mut cmd).map_err(|e| exec_failure_error(verb, &plugin, e))?;
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| exec_failure_error(verb, &plugin, e))?;
 
     // Wait; propagate. `wait()` inherits the child's I/O, so stdout/stderr
     // stream directly through this process without buffering.

@@ -1146,28 +1146,22 @@ mod tests {
         assert_eq!(leftover_temps(tmp.path()), Vec::<String>::new());
     }
 
-    /// A claim let go while a child another thread forked sits between its
-    /// fork and its exec is let go only once the child has executed, so the
-    /// next claimant never finds it held after the release returns.
+    /// A claim let go while a child another thread started sits between its
+    /// fork and its exec, holding a copy of the claim's description, is free
+    /// once the release returns: the next claimant never finds it held.
     #[cfg(unix)]
     #[test]
-    fn a_claim_let_go_while_a_child_is_between_fork_and_exec_waits_for_its_exec() {
-        if !crate::fork_guard::alone(
-            "durable_file::tests::a_claim_let_go_while_a_child_is_between_fork_and_exec_waits_for_its_exec",
-        ) {
-            return;
-        }
+    fn a_claim_let_go_while_a_child_is_between_fork_and_exec_is_free() {
         let tmp = crate::tempdir().unwrap();
         let path = tmp.path().join("claim");
         let held = claim(&path).unwrap();
         let probe = crate::liveness::LockedFile::new(
             std::fs::OpenOptions::new().write(true).open(&path).unwrap(),
         );
-        let after_the_release =
-            crate::fork_guard::beside_a_child_between_fork_and_exec(move || {
-                drop(held);
-                crate::liveness::try_hold(&probe, &path)
-            });
+        let after_the_release = crate::liveness::beside_a_child_between_fork_and_exec(move || {
+            drop(held);
+            crate::liveness::try_hold(&probe, &path)
+        });
         assert!(
             matches!(after_the_release, crate::liveness::Hold::Taken),
             "the claim read held after it was let go"
