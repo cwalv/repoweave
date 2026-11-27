@@ -2459,14 +2459,14 @@ pub(super) const POINTS: &[Row] = &[
     },
     Row {
         point: "switch-marked",
-        cells: &[("land_linear_carrying", Start), ("switch_to_stable", Start), ("sync_linear_carrying", Start), ("land_following_a_declared_branch", Start), ("update_from_an_unborn_branch", Start)],
+        cells: &[("land_linear_carrying", Start), ("pull_merge_upstream_adding", Start), ("switch_to_stable", Start), ("sync_linear_carrying", Start), ("land_following_a_declared_branch", Start), ("update_from_an_unborn_branch", Start)],
         same_as: &[],
         timing_dependent: false,
-        elsewhere: "reached by a checkout moved onto another branch: `rwv switch` and `rwv branch create` do it without recording an operation, which switch_to_stable reruns, and a carry puts the checkout it replayed in back on its branch.",
+        elsewhere: "reached by a checkout moved onto another branch: `rwv switch` and `rwv branch create` do it without recording an operation, which switch_to_stable reruns, a carry puts the checkout it replayed in back on its branch, and a member a pull adds is born by a clone with no branch brought onto its own.",
     },
     Row {
         point: "switch-moved",
-        cells: &[("land_linear_carrying", Start), ("switch_to_stable", Start), ("sync_linear_carrying", Start), ("land_following_a_declared_branch", Start), ("update_from_an_unborn_branch", Start)],
+        cells: &[("land_linear_carrying", Start), ("pull_merge_upstream_adding", Start), ("switch_to_stable", Start), ("sync_linear_carrying", Start), ("land_following_a_declared_branch", Start), ("update_from_an_unborn_branch", Start)],
         same_as: &[],
         timing_dependent: false,
         elsewhere: "as switch-marked.",
