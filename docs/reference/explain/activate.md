@@ -34,9 +34,8 @@ one that writes into its project refuses (`cwd-in-inactive-project`) when run
 from inside a different project's `projects/<name>/`, naming `--project`.
 
 `activate` writes `.rwv-active` as its last step, after all symlinks and
-integration hooks have succeeded. If any integration hook fails (severity
-`Error`), `.rwv-active` is not written and the workspace is left in the
-previous state.
+integration hooks have run. An install hook that runs and fails does not stop
+it: the failure is reported as a skipped effect and `.rwv-active` is written.
 
 ### Members shared with the presented project
 
@@ -91,7 +90,10 @@ flow:
 3. **Install hooks:** integration install commands run against the now-in-place
    symlinks. A hook whose tool is not on `PATH` is skipped with a
    `tool-missing` warning and the other hooks still run; a hook that runs and
-   fails is an error. Suppressed by `--no-materialize`, and withheld while a generated
+   fails is a warning naming `rwv materialize` to retry it and `rwv
+   integration set <name> install false` to stop it, and `activate` exits 0.
+   An integration whose `install` is `false` runs no hook and is reported as
+   skipped. Suppressed by `--no-materialize`, and withheld while a generated
    file rwv attests holds content it never accepted — a hook re-runs its
    generator and records what it produces as accepted, which would answer that
    fork on the operator's behalf. Settle it with `rwv materialize
@@ -227,8 +229,5 @@ cat .rwv-active
   Commit or set aside the changes, or rerun with `--update`.
 - *project directory not found* — `projects/<project>/` does not exist or
   has no valid `rwv.toml`. Verify the project name.
-- *integration activate-hook error* — an install command (`npm install`,
-  `uv sync`, etc.) returned non-zero. Fix the integration issue, then rerun.
-  `.rwv-active` is not written when any hook fails at error severity.
 - *manifest parse failure* — `rwv.toml` could not be loaded; verify the file
   is valid TOML.

@@ -176,7 +176,14 @@ fn install_false_on_a_host_missing_a_toolchain() {
         &primary,
         &["integration", "set", "npm-workspaces", "install", "false"],
     );
+    t.rwv(&primary, &["materialize"]);
     t.rwv(&primary, &["status"]);
+    t.note("the host can build it now");
+    common::write_executable(&bin.join("npm"), "#!/bin/sh\nexit 0\n");
+    t.rwv(
+        &primary,
+        &["integration", "set", "npm-workspaces", "install", "true"],
+    );
     t.matches_today_of("docs/scenarios/install-false-without-a-toolchain.md");
 }
 
