@@ -585,7 +585,9 @@ fn add_reports_new_member_incompatible_with_existing_pin() {
 fn add_silent_when_new_member_is_compatible() {
     let tmp = common::tempdir().unwrap();
     let ws = make_doctor_workspace(tmp.path(), "go-add-ok-project", "1.26", "1.21");
-    let remote = new_module_remote(tmp.path(), "module-b", "1.20");
+    // As high as the pin allows: the existing 1.21 member and a floor below
+    // 1.21 would leave the new member out of the answer.
+    let remote = new_module_remote(tmp.path(), "module-b", "1.26");
     let remote_url = common::file_url(&remote);
 
     let output = rwv_without_go()
