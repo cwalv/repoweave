@@ -15061,7 +15061,7 @@ pub fn cherry_pick_two_tables_stop() -> Scenario {
             .expect(Exit::refuses_kind(RefusalKind::OpParked))
             .claim(Claim::OutputContains("does not parse"))
             .claim(Claim::OutputContains("duplicate key `workweave`"))
-            .claim(Claim::OutputLacks("git add <files>"))
+            .claim(Claim::OutputLacks("add -- <files>"))
             .claim(Claim::OutputContains("rwv cherry-pick --continue"))
             .claim(Claim::OutputContains("rwv abort")),
         Step::rwv_printed_exactly(&ww("p"), "rwv cherry-pick --continue")
@@ -15199,7 +15199,7 @@ pub fn cherry_pick_a_manifest_conflict_stops() -> Scenario {
         Step::rwv(&ww("p"), &["cherry-pick", "main"])
             .expect(Exit::refuses_kind(RefusalKind::OpParked))
             .claim(Claim::OutputOnce("add -- rwv.toml"))
-            .claim(Claim::OutputLacks("git add <files>")),
+            .claim(Claim::OutputLacks("add -- <files>")),
         Step::rwv(
             &ww("p"),
             &["cherry-pick", "--continue", "--keep", "working"],
@@ -22827,7 +22827,7 @@ pub fn check_a_text_merge(how: TextMerge) -> Scenario {
                         "or edit rwv.toml into what you mean, then take it as it stands in the \
                          working copy:",
                     ))
-                    .claim(Claim::OutputLacks("git add <files>"))
+                    .claim(Claim::OutputLacks("add -- <files>"))
                     .claim(Claim::OutputContains(
                         "rwv sync: merge stopped for a check in projects/proj (rwv.toml)",
                     ))
@@ -26957,7 +26957,7 @@ pub fn a_stop_marked_resolved_continues(which: StoppedOnApp) -> Scenario {
         .expect("the stop");
     let staging = match which {
         S::LandLinear | S::LandMerge => "then mark them resolved:",
-        _ => "git add <files>",
+        _ => "add -- <files>",
     };
     steps[stop].expect.claims.extend([
         Claim::OutputContains(staging),

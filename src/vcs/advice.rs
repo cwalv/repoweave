@@ -11,7 +11,8 @@ pub type Arg = &'static str;
 pub type Args = &'static [Arg];
 
 /// An action an operator runs by hand in one checkout, `<checkout>` in its
-/// spelling. No action drops a commit or an edit.
+/// spelling. No action drops a commit or an edit, or names a force, a reset
+/// or the checkout's record of its moves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Action {
     MarkResolved(Args),
@@ -72,6 +73,53 @@ pub enum Action {
     /// Make the store's default branch, the one a clone of it checks out,
     /// the branch named, run in the store.
     PointDefaultBranch(Arg),
+    /// Set aside the edits, leaving the checkout's files matching its
+    /// commit, the files `including` names among them.
+    SetAsideEdits(Including),
+    /// Make the paths' next-commit version their commit's again, keeping
+    /// the files.
+    TakeOutOfNextCommit(Args),
+    /// Copy the commits at `ids` onto the branch the checkout stands on, each
+    /// a merge taken against its first parent where `of_merges`; run in
+    /// `into`, else in the checkout.
+    CopyCommits {
+        ids: Arg,
+        of_merges: bool,
+        into: Option<Arg>,
+    },
+    /// Add commits undoing the commits at the ids.
+    UndoCommits(Arg),
+    /// Merge the commit into the branch the checkout stands on, recording a
+    /// merge even where the branch could move to it.
+    MergeRecorded(Arg),
+    /// List the ignored files and directories removing them would delete.
+    ListIgnored,
+    /// Delete the ignored files and directories.
+    RemoveIgnored,
+    /// Take in what the remote holds.
+    TakeInFrom(Arg),
+    /// Record the branch the remote names as its default, as the remote
+    /// says.
+    LearnRemoteDefault(Arg),
+    /// Record `branch` as `remote`'s default branch.
+    RecordRemoteDefault {
+        remote: Arg,
+        branch: Arg,
+    },
+    /// Publish `branch` to `remote` under its own name, and have it take in
+    /// from there.
+    PublishBranch {
+        remote: Arg,
+        branch: Arg,
+    },
+}
+
+/// What [`Action::SetAsideEdits`] takes besides the edits to tracked files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Including {
+    Nothing,
+    Untracked,
+    Ignored,
 }
 
 /// Why the VCS does not compare a tracked file with its working version.
@@ -121,6 +169,25 @@ impl Action {
             Action::NameCurrentCommit => "the id of the commit the checkout stands on",
             Action::UnlockCheckout(_) => "unlock the store's record of the linked checkout",
             Action::PointDefaultBranch(_) => "make the branch the store's default branch",
+            Action::SetAsideEdits(Including::Nothing) => "set aside the edits",
+            Action::SetAsideEdits(Including::Untracked) => {
+                "set aside the edits, the untracked files among them"
+            }
+            Action::SetAsideEdits(Including::Ignored) => {
+                "set aside the edits, the untracked and ignored files among them"
+            }
+            Action::TakeOutOfNextCommit(_) => {
+                "make the paths' next-commit version their commit's again"
+            }
+            Action::CopyCommits { .. } => "copy the commits onto the branch",
+            Action::UndoCommits(_) => "add commits undoing the commits",
+            Action::MergeRecorded(_) => "merge the commit, recording a merge",
+            Action::ListIgnored => "list the ignored files",
+            Action::RemoveIgnored => "delete the ignored files",
+            Action::TakeInFrom(_) => "take in what the remote holds",
+            Action::LearnRemoteDefault(_) => "record the remote's default branch as it names it",
+            Action::RecordRemoteDefault { .. } => "record the branch as the remote's default",
+            Action::PublishBranch { .. } => "publish the branch to the remote",
         }
     }
 }
@@ -129,6 +196,28 @@ impl Action {
 pub fn spelled(vcs: &dyn super::Vcs, action: Action) -> String {
     vcs.advice(&action)
         .map_or_else(|| action.said().to_owned(), |spelling| spelling.0)
+}
+
+/// [`spelled`] with `<checkout>` filled with `dir`.
+pub fn spelled_in(vcs: &dyn super::Vcs, action: Action, dir: &std::path::Path) -> String {
+    spelled(vcs, action).replace("<checkout>", &crate::workspace::quoted(dir))
+}
+
+/// How the operator finishes a stop of `op` in `<checkout>`, the conflicted
+/// paths at `<files>`: a replay ends at marking them resolved, since rwv's
+/// own verb continues it.
+pub fn resolving(vcs: &dyn super::Vcs, op: super::ConflictOp) -> String {
+    let mut lines = vec![
+        "  # edit conflicted files".to_owned(),
+        format!("  {}", spelled(vcs, Action::MarkResolved(&["<files>"]))),
+    ];
+    if op != super::ConflictOp::Rebase {
+        lines.push(format!(
+            "  {}",
+            spelled(vcs, Action::ContinueStopped(op.stopped()))
+        ));
+    }
+    lines.join("\n")
 }
 
 #[cfg(test)]

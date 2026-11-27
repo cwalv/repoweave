@@ -4,23 +4,14 @@ use super::bracket::{Bracket, Intent, Marker, Standpoint};
 use super::GitVcs;
 use crate::op_state::SavepointKey;
 use crate::vcs::{
-    Attribution, CheckoutRestorePlan, CheckoutView, ConflictOp, Effect, Integrates, LineOutcome,
+    Attribution, CheckoutRestorePlan, CheckoutView, Effect, Integrates, LineOutcome,
     RefRestoreOutcome, RefRestorePlan, RestoreConsent, RestoreLine, RestorePlan, RestoreStep,
-    RestoreTarget, RestoreWhat, Restored, StoppedKind, Vcs, VcsError, VerifiedRestoreOutcome,
+    RestoreTarget, RestoreWhat, Restored, Vcs, VcsError, VerifiedRestoreOutcome,
 };
 use crate::vcs::{
     BackupMark, BackupSource, BackupWitness, CommitId, Operation, RawRefName, Recovered, StoreId,
 };
 use std::path::Path;
-
-fn kind(op: ConflictOp) -> StoppedKind {
-    match op {
-        ConflictOp::Rebase => StoppedKind::Replay,
-        ConflictOp::Merge => StoppedKind::Merge,
-        ConflictOp::CherryPick => StoppedKind::Copy,
-        ConflictOp::Revert => StoppedKind::Undo,
-    }
-}
 
 /// The line a checkout's plan reads as; a move back from a tip the
 /// operation did not write is foreign.
@@ -28,7 +19,7 @@ fn line_of(plan: &CheckoutRestorePlan, target: &RestoreTarget) -> RestoreLine {
     match plan {
         CheckoutRestorePlan::NoSavepoint => RestoreLine::NoSavepoint,
         CheckoutRestorePlan::LeaveStopped { stopped } => RestoreLine::LeaveStopped {
-            stopped: kind(*stopped),
+            stopped: stopped.stopped(),
             at: None,
         },
         CheckoutRestorePlan::Untouched { .. } => RestoreLine::Untouched,
@@ -42,7 +33,7 @@ fn line_of(plan: &CheckoutRestorePlan, target: &RestoreTarget) -> RestoreLine {
             at: Some(from.clone()),
         },
         CheckoutRestorePlan::Cancel { stopped, then, .. } => RestoreLine::Cancel {
-            stopped: kind(*stopped),
+            stopped: stopped.stopped(),
             then: Box::new(line_of(then, target)),
         },
         CheckoutRestorePlan::SwitchBack { off, then, .. } => RestoreLine::SwitchBack {

@@ -13976,7 +13976,7 @@ fn collect_doctor_violations(
             Ok(reading) => drift_findings(&reading),
             Err(e) => {
                 let at = |action| {
-                    vcs.hint(action)
+                    crate::vcs::spelled(vcs, action)
                         .replace("<checkout>", &repo_abs.display().to_string())
                 };
                 let marked = crate::diagnosis::marked_to_add(vcs, repo_abs);
@@ -13985,14 +13985,15 @@ fn collect_doctor_violations(
                     false => format!(
                         "`{}`, which leaves each path marked to be added an untracked file, \
                          then ",
-                        at(crate::vcs::VcsAction::Unstage).replace("<paths>", &marked.join(" "))
+                        at(crate::vcs::Action::TakeOutOfNextCommit(&["<paths>"]))
+                            .replace("<paths>", &marked.join(" "))
                     ),
                 };
                 unjudged.push(format!(
                     "{repo_path}: its drift could not be read, so nothing it holds is judged an \
                      edit, and a commit there could record the move's reverse: {e:#}; {unmark}`{}` \
                      keeps every difference and leaves the checkout's files matching what it stands on",
-                    at(crate::vcs::VcsAction::Stash)
+                    at(crate::vcs::Action::SetAsideEdits(crate::vcs::Including::Nothing))
                 ));
                 continue;
             }

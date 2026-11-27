@@ -151,7 +151,7 @@ A **savepoint** is not a backup: it is filed per ref the operation may move
 one operation and serves `abort`; a savepoint that outlives its record is
 reported as `orphaned-savepoint` and converted to a backup by `rwv doctor --fix`
 ([`op-state.md`](./op-state.md)). The abort slots hold what abort discards;
-abort attributes no tip to the operation (`Vcs::keep_in_slot`).
+abort attributes no tip to the operation (`GitVcs::keep_in_slot`).
 
 ## Branch discipline in the doctor
 

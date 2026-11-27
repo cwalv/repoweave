@@ -28,8 +28,7 @@ accident of git. The principle and its worked examples are in
 - Print a VCS action itself: an operator's VCS-specific line is an `Action`
   named in VCS-general words, which the backend spells with `Vcs::advice`,
   printed as "VCS action (git: ...)"; where a backend has no spelling,
-  `Action::said` stands alone. `Vcs::hint(VcsAction)` still spells the
-  advice of the flows not yet moved onto actions.
+  `Action::said` stands alone.
 - Spell a revision: an rwv command shown to the operator names a commit by
   its id, or, where none exists yet, by `Action::NameCurrentCommit` as the
   backend spells it.
@@ -52,7 +51,7 @@ its answer from the others.
 | Ref writes with proof | `advance_attached_ref`, `advance_detached_head`, `StoreOps::move_branch` (compare-and-swap; `BranchMove::Gone` takes a `DestroyProof`), `StoreOps::set_takes_in_from`, `StoreOps::rename_branch`, `StoreOps::push` (`Publish::Tip` with a `Replace`, `Publish::Gone` with a `DestroyProof`); each returns the `Effect` it made true | the kinds in [`branch-model.md`](./branch-model.md); a ref moved without a checkout moves by compare-and-swap against the tip read |
 | Project store (optional: `Vcs::project_store`, required of the project repo's backend) | `ProjectStore::records_branch`, `records_tip`, `write_records`, `advance_records` (returns the `Effect`), `publish_records`, `record_url_remote`, `merge_driver` | build a commit from file contents and parents, and move a ref to it conditionally; the records branch needs nothing else ([`records-branch.md`](./records-branch.md)). A member's backend need not have one; core refuses `VcsError::Unsupported` where a project repo's lacks it |
 | History-changing operations | `rebase`, `replayed`, `take_rewritten`, `merge_as_refs`, `commit_merge`, `copy_commit`, `continue_copy`, `tree_merges` | each reports what it did (which old commit became which, which commits were copied from where, a copy that came out empty) and stops on a conflict as the VCS does; `tree_merges` is optional, the caller takes its fallback on `None` |
-| Operations in progress | `branch_under_rebase`, `conflict_sides`, `cancel_in_flight_op`, `ending_stopped` | observe the operation a checkout is stopped in and cancel it; core never reads the VCS's own markers |
+| Operations in progress | `branch_under_rebase`, `conflict_sides`, `cancel_in_flight_op` | observe the operation a checkout is stopped in and cancel it; core never reads the VCS's own markers |
 | Savepoints and backups | `StoreOps::file_savepoints`, `StoreOps::drop_savepoints`, `StoreView.kept`, `plan_ref_restore`, `execute_ref_restore`, `plan_checkout_restore`, `execute_checkout_restore`, `StoreOps::keep`, `StoreOps::drop_backup`, `keep_in_slot`, `backup_edits` | refs rwv owns, one per ref an operation may move; a slot is a backup with a fixed name whose earlier values stay readable |
 | Checkouts and stores | `Vcs::open`, `Vcs::open_store`, `CheckoutOps::private_dir`, the `StoreView`'s `checkouts` (`holders`, `gone_holders`, `home`), `nested_stores` (gitlinks included), `stores_kept_for`, `holds_only_what_it_fetched` (nested stores only); `StoreOps::linked` (`LinkedCheckouts::create_checkout`, `remove_checkout`, `repair_registrations`, `recover`) | the relation between a workspace and the store whose refs it shares; a per-workspace private directory where workspace state lives; for a checkout that no longer stands, the stores the store keeps for its record and the branch the record has checked out |
 | Working copy | `carry_edits_onto`, `check_out_branch`, `set_edits_aside`, `stage_paths`, `commit_only`, `has_commit_identity` | edits are observed and carried or set aside by the backend |

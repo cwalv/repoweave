@@ -9,11 +9,10 @@ use crate::vcs::{
     DerivedContentResolution, DiffBeyond, DiscardOutcome, HeadAttachment, Holds, InTheWay,
     LocalRefName, LockDriverPart, MemberBirth, MidOperation, On, PathStanding, PinOutcome,
     PruningFetch, RawRefName, RawRevisionId, RecordedSubmodule, RefOrigin, RefRestoreOutcome,
-    RefSavepoint, RefreshScope, RefreshWrite, RemoteBranchCopies, RemoteDefaultBranch,
-    RemoteHandle, RemoteNameTaken, RemoteRef, ResolvedRevisionId, Spelling, StoppedKind,
-    SubmoduleBirth, SubmoduleCheckout, SubmoduleFollow, ToolReadiness, TrackedFile,
-    TrackedFileKind, UnconfirmedRemote, Upstream, UrlRemote, Vcs, VcsAction, VcsError,
-    VerifiedRestoreOutcome, WorkspacePopulation,
+    RefSavepoint, RefreshScope, RefreshWrite, RemoteDefaultBranch, RemoteHandle, RemoteNameTaken,
+    RemoteRef, ResolvedRevisionId, Spelling, StoppedKind, SubmoduleBirth, SubmoduleCheckout,
+    SubmoduleFollow, ToolReadiness, TrackedFile, TrackedFileKind, UnconfirmedRemote, Upstream,
+    UrlRemote, Vcs, VcsError, VerifiedRestoreOutcome, WorkspacePopulation,
 };
 use crate::vcs::{Attribution, CheckoutRestorePlan, Integrates, OwnStep, RefRestorePlan};
 use crate::vcs::{Checkout, Identity, Registration, Store};
@@ -2466,49 +2465,6 @@ impl GitVcs {
     }
 }
 
-/// Git-specific "how do I resume this operation?" text for [`ConflictOp`].
-///
-/// Returned text is a short indented block (no trailing newline) that
-/// [`crate::sync`] splices into its conflict-bail messages. The block
-/// covers git-vocabulary steps only: edit conflicted files, stage them.
-///
-/// ## Seam rule and asymmetry by op
-///
-/// The VCS impl owns git vocabulary (`git add`, `git merge --continue`,
-/// `git cherry-pick --continue`). For [`ConflictOp::Merge`] and
-/// [`ConflictOp::CherryPick`] the git `--continue` command is the right
-/// next step for the operator and is part of this hint.
-///
-/// [`ConflictOp::Rebase`] is different: rwv has a native
-/// `rwv sync --continue` / `rwv land --continue` that covers all
-/// remaining replay steps after staging, so the git-level
-/// `git rebase --continue` must NOT appear in operator-facing text — rwv
-/// core (in `sync.rs`) appends the appropriate `rwv <verb> --continue`
-/// line immediately after this hint. The VCS impl deliberately stops at
-/// staging for Rebase and lets rwv core own the continue command.
-///
-/// Callers (rwv core) append the `rwv <verb> --continue` line for Rebase
-/// conflicts and `rwv abort` as the final rollback option.
-fn git_conflict_resolution_hint(op: ConflictOp) -> String {
-    match op {
-        ConflictOp::Rebase => {
-            // Stop at staging. rwv core appends `rwv sync --continue` /
-            // `rwv land --continue` — the VCS impl must not spell rwv
-            // vocabulary.
-            "  # edit conflicted files\n  git add <files>".to_string()
-        }
-        ConflictOp::Merge => {
-            "  # edit conflicted files\n  git add <files>\n  git merge --continue".to_string()
-        }
-        ConflictOp::CherryPick => {
-            "  # edit conflicted files\n  git add <files>\n  git cherry-pick --continue".to_string()
-        }
-        ConflictOp::Revert => {
-            "  # edit conflicted files\n  git add <files>\n  git revert --continue".to_string()
-        }
-    }
-}
-
 /// The exit status by which a git command answers "nothing there". Any other
 /// non-zero status is a failure.
 #[derive(Clone, Copy)]
@@ -2784,13 +2740,6 @@ impl Vcs for GitVcs {
             .collect())
     }
 
-    fn ignored_removal_hint(&self, workspace: &Path) -> String {
-        format!(
-            "`git -C {at} clean -X -d -n` lists what would go, and \
-             `git -C {at} clean -X -d -f` deletes it",
-            at = workspace.display(),
-        )
-    }
     fn staged_paths(&self, repo: &Path) -> Result<Vec<String>, VcsError> {
         Ok(Self::porcelain_status(repo, StatusReach::Tracked)?
             .into_iter()
@@ -2880,10 +2829,6 @@ impl Vcs for GitVcs {
         })
     }
 
-    fn conflict_resolution_hint(&self, op: ConflictOp) -> String {
-        git_conflict_resolution_hint(op)
-    }
-
     fn advice(&self, action: &Action) -> Option<Spelling> {
         let words = |args: &[Arg]| {
             args.iter()
@@ -2957,22 +2902,42 @@ impl Vcs for GitVcs {
             Action::PointDefaultBranch(branch) => {
                 format!("symbolic-ref HEAD refs/heads/{branch}")
             }
+            Action::SetAsideEdits(including) => match including {
+                crate::vcs::Including::Nothing => "stash push".to_owned(),
+                crate::vcs::Including::Untracked => "stash push --include-untracked".to_owned(),
+                crate::vcs::Including::Ignored => "stash push --all".to_owned(),
+            },
+            Action::TakeOutOfNextCommit(paths) => format!("restore --staged -- {}", words(paths)),
+            Action::CopyCommits {
+                ids,
+                of_merges,
+                into,
+            } => {
+                let pick = match of_merges {
+                    true => format!("cherry-pick -m 1 {}", words(&[ids])),
+                    false => format!("cherry-pick -x {}", words(&[ids])),
+                };
+                if let Some(into) = into {
+                    return Some(Spelling(format!("git -C {} {pick}", words(&[into]))));
+                }
+                pick
+            }
+            Action::UndoCommits(ids) => format!("revert {}", words(&[ids])),
+            Action::MergeRecorded(at) => format!("merge --no-ff {}", words(&[at])),
+            Action::ListIgnored => "clean -X -d -n".to_owned(),
+            Action::RemoveIgnored => "clean -X -d -f".to_owned(),
+            Action::TakeInFrom(remote) => format!("fetch {}", words(&[remote])),
+            Action::LearnRemoteDefault(remote) => {
+                format!("remote set-head {} -a", words(&[remote]))
+            }
+            Action::RecordRemoteDefault { remote, branch } => {
+                format!("remote set-head {}", words(&[remote, branch]))
+            }
+            Action::PublishBranch { remote, branch } => {
+                format!("push -u {}", words(&[remote, branch]))
+            }
         };
         Some(Spelling(format!("git -C <checkout> {line}")))
-    }
-
-    fn hint(&self, action: VcsAction) -> &'static str {
-        match action {
-            VcsAction::Stash => "git -C <checkout> stash push",
-            VcsAction::StashUntracked => "git -C <checkout> stash push --include-untracked",
-            VcsAction::StashIgnored => "git -C <checkout> stash push --all",
-            VcsAction::Unstage => "git -C <checkout> restore --staged -- <paths>",
-            VcsAction::CherryPick => "git -C <checkout> cherry-pick -x <ids>",
-            VcsAction::CherryPickOntoCheckedOut => "git -C <b-checkout> cherry-pick -x <ids>",
-            VcsAction::CherryPickMainline => "git -C <checkout> cherry-pick -m 1 <ids>",
-            VcsAction::Revert => "git -C <checkout> revert <ids>",
-            VcsAction::MergeNoFastForward => "git -C <checkout> merge --no-ff <pin>",
-        }
     }
 
     fn advance_if_fast_forward(
@@ -3011,14 +2976,6 @@ impl Vcs for GitVcs {
 
     fn holds_only_what_it_fetched(&self, repo: &Path) -> Result<bool, VcsError> {
         Self::holds_only_what_it_fetched_at(&Self::work_dir_for_store(repo))
-    }
-
-    fn ending_stopped(&self, repo: &Path, stopped: crate::vcs::MidOperation) -> String {
-        let ending = match stopped {
-            crate::vcs::MidOperation::Bisect => "bisect reset".to_owned(),
-            crate::vcs::MidOperation::Conflict(_) => format!("{} --abort", stopped.operation()),
-        };
-        format!("git -C {} {ending}", crate::workspace::quoted(repo))
     }
 
     fn branch_left(&self, checkout: &Path) -> Result<Option<RawRefName>, VcsError> {
@@ -3362,52 +3319,6 @@ impl Vcs for GitVcs {
             )),
             Err(_) => Ok(None),
         }
-    }
-
-    fn clone_default_branch_repair_hint(
-        &self,
-        clone: &Path,
-        remote: &RemoteHandle,
-        copies: RemoteBranchCopies,
-    ) -> Result<String, VcsError> {
-        let namespace = remote_tracking_namespace(remote);
-        let remote = remote.name();
-        let listing =
-            Self::run_trimmed(["for-each-ref", "--format=%(refname)", &namespace], clone)?;
-        let branches: Vec<String> = listing
-            .lines()
-            .filter_map(|r| r.trim().strip_prefix(namespace.as_str()))
-            .filter(|b| *b != "HEAD")
-            .map(|b| format!("`{b}`"))
-            .collect();
-        if !branches.is_empty() {
-            return Ok(format!(
-                "{remote}/HEAD is unset, and {remote} has {}; check out the one to track \
-                 there and record it (`git checkout <branch> && git remote set-head {remote} \
-                 <branch>`)",
-                branches.join(", ")
-            ));
-        }
-        let branch = match self.head_attachment(clone)? {
-            HeadAttachment::Unborn(u) => u.to_string(),
-            HeadAttachment::Attached(a) => a.to_string(),
-            HeadAttachment::Detached(_) => "<branch>".to_owned(),
-        };
-        let first_push = format!(
-            "commit there, push the branch (`git push -u {remote} {branch}`) and record it \
-             (`git remote set-head {remote} {branch}`)"
-        );
-        Ok(match copies {
-            RemoteBranchCopies::JustCloned => {
-                format!("{remote} has no branch there, so {remote}/HEAD is unset; {first_push}")
-            }
-            RemoteBranchCopies::AsLastFetched => format!(
-                "{remote}/HEAD is unset and no branch of {remote} has been fetched there; run \
-                 `git fetch {remote}` there, then, if {remote} has a branch, record its \
-                 canonical one (`git remote set-head {remote} -a`), and if it has none, \
-                 {first_push}"
-            ),
-        })
     }
 
     fn population(&self) -> Option<&dyn WorkspacePopulation> {

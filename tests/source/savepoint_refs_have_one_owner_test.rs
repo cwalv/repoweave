@@ -4,8 +4,7 @@
 //!
 //! The registry's `RwvRef` mints the names, and
 //! the `Vcs` trait relays them out: a `Backup` carries its operator-spellable
-//! `BackupName`, `savepoint_label` and `savepoint_namespace` do the same for
-//! the savepoint side. Callers hold an opaque op-id and an opaque label. The trait says so in as many words, and
+//! `BackupName`; a savepoint's name never leaves the backend. Callers hold an opaque op-id and an opaque label. The trait says so in as many words, and
 //! the claim was false where it stood — `sync.rs` composed the namespace three
 //! times, once into a runnable `git reset --hard` an operator is invited to
 //! paste. A second backend relaying a different layout would leave that
@@ -80,8 +79,7 @@ fn the_ref_namespace_is_spelled_only_in_its_backend() {
         strays.is_empty(),
         "`{NAMESPACE}` must be spelled only in {OWNER}, which owns the layout. \
          A site elsewhere is a caller composing a name it should have taken \
-         from `Vcs::savepoint_label`, `Vcs::savepoint_namespace` or a returned \
-         `Backup`. Found: {strays:?}"
+         from a returned `Backup`. Found: {strays:?}"
     );
 
     let declarations: Vec<&str> = found

@@ -29,7 +29,7 @@ mod store_view;
 pub(crate) mod testing;
 mod view;
 
-pub use advice::{spelled, Action, Arg, Args, Spelling, Unseen};
+pub use advice::{resolving, spelled, spelled_in, Action, Arg, Args, Including, Spelling, Unseen};
 pub use backup_read::{
     BackupGuard, BackupHeld, BackupPath, BackupRead, BackupReading, BackupRestore, BackupVersion,
     Differs, HeldState, LeftWhy, RestoredBackup,
@@ -552,42 +552,6 @@ pub struct DiffBeyond {
     pub text: String,
 }
 
-/// One action in one repo that a refusal can print as a choice: the backend
-/// spells it, as a line the operator runs by hand.
-///
-/// A spelling may hold `<placeholder>` words, which core fills from what the
-/// refusal judged and leaves standing where the operator chooses the value.
-/// `<checkout>` is the repo's checkout directory, and `<b-checkout>` the
-/// checkout of the same repo that has `<b>` checked out. No action may drop a commit
-/// or an edit, or name a force, reset, delete, reflog or another hint's
-/// commit.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum VcsAction {
-    Stash,
-    StashUntracked,
-    StashIgnored,
-    Unstage,
-    CherryPick,
-    CherryPickOntoCheckedOut,
-    CherryPickMainline,
-    Revert,
-    MergeNoFastForward,
-}
-
-impl VcsAction {
-    pub const ALL: [VcsAction; 9] = [
-        Self::Stash,
-        Self::StashUntracked,
-        Self::StashIgnored,
-        Self::Unstage,
-        Self::CherryPick,
-        Self::CherryPickOntoCheckedOut,
-        Self::CherryPickMainline,
-        Self::Revert,
-        Self::MergeNoFastForward,
-    ];
-}
-
 /// What setting aside the uncommitted state a restore would discard must
 /// take with it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -627,13 +591,10 @@ pub struct ConflictSides {
 pub enum ConflictOp {
     /// Native rebase (`git rebase`).
     ///
-    /// The operator-facing resume path is `rwv sync --continue` /
-    /// `rwv land --continue` — not bare `git rebase --continue`. The VCS
-    /// hint for this variant stops at marking the files resolved (`git add
-    /// <files>`); rwv core
-    /// appends the `rwv <verb> --continue` line. Bare `git rebase --continue`
-    /// resumes without rwv's hold on the lock merge driver, so the clone's
-    /// own definition merges the lock of each remaining pick.
+    /// The operator resumes it with `rwv sync --continue` / `rwv land
+    /// --continue`, never the VCS's own continue, which resumes without rwv's
+    /// hold on the lock merge driver, so the clone's own definition merges
+    /// the lock of each remaining pick.
     Rebase,
     /// Merge (`git merge`) — resumes with `git merge --continue`.
     Merge,
@@ -646,6 +607,16 @@ pub enum ConflictOp {
 
 impl ConflictOp {
     pub const ALL: [Self; 4] = [Self::Rebase, Self::Merge, Self::CherryPick, Self::Revert];
+
+    /// The kind of stop this operation leaves a checkout in.
+    pub fn stopped(self) -> StoppedKind {
+        match self {
+            Self::Rebase => StoppedKind::Replay,
+            Self::Merge => StoppedKind::Merge,
+            Self::CherryPick => StoppedKind::Copy,
+            Self::Revert => StoppedKind::Undo,
+        }
+    }
 }
 
 impl std::fmt::Display for ConflictOp {
@@ -680,6 +651,14 @@ impl MidOperation {
         match self {
             Self::Conflict(op) => Some(op),
             Self::Bisect => None,
+        }
+    }
+
+    /// The kind of stop this is.
+    pub fn stopped(self) -> StoppedKind {
+        match self {
+            Self::Conflict(op) => op.stopped(),
+            Self::Bisect => StoppedKind::Search,
         }
     }
 
@@ -842,9 +821,7 @@ pub enum VcsError {
     ///
     /// The repo is left in the VCS-native in-flight state — for git, that means
     /// mid-rebase with conflict markers in the working tree. Callers pair this
-    /// with [`Vcs::conflict_resolution_hint`] to assemble the user-facing
-    /// "edit conflicted files; `git add <files>`; `git rebase --continue`"
-    /// message. The matching `op` tells the caller which hint to fetch.
+    /// with [`crate::vcs::resolving`] for the steps that finish it.
     RebaseConflict { repo: PathBuf, op: ConflictOp },
     /// A ref witness no longer describes the repo it was taken from.
     ///
@@ -2668,15 +2645,6 @@ impl fmt::Display for PublishRef {
 // "No current branch" is not one state
 // ---------------------------------------------------------------------------
 
-/// How current a clone's copies of its remote's branches are known to be.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RemoteBranchCopies {
-    /// Made by the clone this invocation just ran.
-    JustCloned,
-    /// Whatever the clone last fetched, which may be nothing at all.
-    AsLastFetched,
-}
-
 /// What one of a path's index entry or file holds, against `HEAD` and the
 /// tip the checkout's branch moved from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3691,12 +3659,6 @@ pub trait Vcs: Send + Sync {
     /// which reports a wholly ignored directory once, as `<dir>/`.
     fn ignored_file_names(&self, repo: &Path) -> Result<Vec<String>, VcsError>;
 
-    /// The native commands that preview and then delete every file
-    /// [`Vcs::ignored_file_names`] reports for the workspace at `workspace`,
-    /// for an operator to run once they judge those files regenerable. rwv
-    /// never runs them.
-    fn ignored_removal_hint(&self, workspace: &Path) -> String;
-
     /// Return `true` when the regular file at `path` (relative to `repo`)
     /// holds exactly the bytes the working copy's parent commit records for
     /// it, so the VCS can give back what overwriting it would lose.
@@ -3771,33 +3733,6 @@ pub trait Vcs: Send + Sync {
     ///
     /// For git: `git var GIT_COMMITTER_IDENT` succeeds.
     fn has_commit_identity(&self, dir: &Path) -> Result<bool, VcsError>;
-
-    /// Human-readable hint text for the VCS-level steps to resolve a conflict
-    /// and stage the result. Embedded verbatim in sync's conflict-bail messages.
-    ///
-    /// Returned text is a short multi-line block suitable for splicing into a
-    /// larger message — callers are expected to add surrounding context (which
-    /// repo, the `rwv <verb> --continue` line for Rebase, and `rwv abort` as
-    /// the rollback option).
-    ///
-    /// `op` is the in-flight operation that produced the conflict; the hint text varies per VCS and per op. No
-    /// `repo` param: the hint text for git
-    /// doesn't vary per-repo, and adding a parameter we don't read would be
-    /// noise. Add one if a future VCS needs to inspect on-disk state.
-    ///
-    /// ## Seam rule
-    ///
-    /// The VCS impl owns git vocabulary only. For [`ConflictOp::Merge`] and
-    /// [`ConflictOp::CherryPick`], the hint includes the git `--continue`
-    /// command (those ops have no rwv-native resume path from the sync rebase
-    /// flow). For [`ConflictOp::Rebase`], the hint stops at `git add <files>`;
-    /// the caller (rwv core) appends the appropriate `rwv sync --continue` /
-    /// `rwv land --continue` line — rwv vocabulary must not appear inside
-    /// a VCS impl.
-    fn conflict_resolution_hint(&self, op: ConflictOp) -> String;
-
-    /// The line an operator runs for `action`, with its placeholders unfilled.
-    fn hint(&self, action: VcsAction) -> &'static str;
 
     /// The line an operator runs in `<checkout>` for `action`; `None` where
     /// the VCS has no command for it.
@@ -4016,12 +3951,6 @@ pub trait Vcs: Send + Sync {
         }
     }
 
-    /// The line that ends `stopped`, the operation `repo` is stopped in,
-    /// leaving the checkout where the operation began.
-    ///
-    /// For git: `git -C <repo> <op> --abort`, `git -C <repo> bisect reset`.
-    fn ending_stopped(&self, repo: &Path, stopped: MidOperation) -> String;
-
     // ---- MOVE --------------------------------------------------------------
 
     /// Fast-forward the ref `on` witnesses, refusing rather than clobbering
@@ -4189,23 +4118,6 @@ pub trait Vcs: Send + Sync {
         repo: &Path,
         remote: &RemoteHandle,
     ) -> Result<Option<RemoteDefaultBranch>, VcsError>;
-
-    /// [`remote_default_branch_repair_hint`] for `clone`, read from the
-    /// clone's copies of the remote's branches. Where those copies show
-    /// branches, the remote's default names none of them, and the hint names
-    /// the ones it has. Where they show none, `copies` decides what that
-    /// means: on a fresh clone the remote has no branch yet and the repair is
-    /// a first push; on a clone of unknown age the remote may simply not have
-    /// been fetched, so the hint leads with the fetch and names both repairs.
-    /// The seam rule above holds here too.
-    ///
-    /// [`remote_default_branch_repair_hint`]: Vcs::remote_default_branch_repair_hint
-    fn clone_default_branch_repair_hint(
-        &self,
-        clone: &Path,
-        remote: &RemoteHandle,
-        copies: RemoteBranchCopies,
-    ) -> Result<String, VcsError>;
 
     // ---- listing ----------------------------------------------------------
 

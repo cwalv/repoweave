@@ -597,11 +597,12 @@ impl Member {
         if let (Act::Reset(_), Some(was)) = (&self.act, &self.was) {
             if !self.dropped.is_empty() {
                 let checkout = self.dir.display().to_string();
-                let merge = self
-                    .vcs
-                    .hint(crate::vcs::VcsAction::MergeNoFastForward)
-                    .replace("<checkout>", &checkout)
-                    .replace("<pin>", was.as_str());
+                let merge = crate::vcs::spelled(
+                    self.vcs.as_ref(),
+                    crate::vcs::Action::MergeRecorded("<pin>"),
+                )
+                .replace("<checkout>", &checkout)
+                .replace("<pin>", was.as_str());
                 let mut text = if self.new_work.is_empty() {
                     format!(
                         "{}: the reset leaves in the backup only commits a pin of the target's \
@@ -612,11 +613,16 @@ impl Member {
                 } else {
                     let ids: Vec<&str> =
                         self.new_work.iter().rev().map(|c| c.id.as_str()).collect();
-                    let pick = self
-                        .vcs
-                        .hint(crate::vcs::VcsAction::CherryPick)
-                        .replace("<checkout>", &checkout)
-                        .replace("<ids>", &ids.join(" "));
+                    let pick = crate::vcs::spelled(
+                        self.vcs.as_ref(),
+                        crate::vcs::Action::CopyCommits {
+                            ids: "<ids>",
+                            of_merges: false,
+                            into: None,
+                        },
+                    )
+                    .replace("<checkout>", &checkout)
+                    .replace("<ids>", &ids.join(" "));
                     format!(
                         "{}: new work the reset leaves in the backup: {}\n  copy these commits \
                          onto the branch: {pick}\n  or merge",
@@ -2002,7 +2008,7 @@ fn conflict_refusal(
             sync.source_name(),
             paths.join(", "),
             dir.display(),
-            crate::manifest_conflict::resolution_hint(vcs, op, &paths, &entries),
+            crate::manifest_conflict::resolution_hint(vcs, dir, op, &paths, &entries),
             entries
                 .iter()
                 .map(|line| format!("{line}\n"))

@@ -782,105 +782,43 @@ fn a_branch_the_remote_lacks_has_no_remote_copy() {
 }
 
 // ============================================================================
-// Vcs::conflict_resolution_hint — per-op resume guidance text
+// How the operator finishes a stopped operation
 // ============================================================================
-//
-// The hint text is embedded verbatim in sync's conflict-bail messages and is
-// the user-visible "what do I type next?" for each VCS op. Lock in the
-// per-op `--continue` command name and the canonical "git add <files>" step
-// so a wording drift won't slip past CI.
 
 #[test]
-fn conflict_resolution_hint_rebase_does_not_spell_git_rebase_continue() {
-    // Seam-rule: the VCS impl stops at staging for Rebase; rwv core appends
-    // `rwv sync --continue` / `rwv land --continue`. The hint must NOT
-    // spell `git rebase --continue` in operator-facing text.
+fn each_stop_is_finished_by_marking_resolved_then_its_own_continue_and_a_replay_by_rwv() {
     let vcs = git_vcs();
-    let hint = vcs.conflict_resolution_hint(ConflictOp::Rebase);
-    assert!(
-        !hint.contains("git rebase --continue"),
-        "rebase hint must NOT spell `git rebase --continue` (seam-rule violation); got: {hint:?}"
-    );
-    assert!(
-        hint.contains("git add <files>"),
-        "rebase hint must mention `git add <files>`; got: {hint:?}"
-    );
-    // Sanity: must not leak other ops' continue verbs.
-    assert!(
-        !hint.contains("git merge --continue"),
-        "rebase hint leaked merge vocabulary: {hint:?}"
-    );
-    assert!(
-        !hint.contains("git cherry-pick --continue"),
-        "rebase hint leaked cherry-pick vocabulary: {hint:?}"
-    );
-}
-
-#[test]
-fn conflict_resolution_hint_merge_uses_git_merge_continue() {
-    let vcs = git_vcs();
-    let hint = vcs.conflict_resolution_hint(ConflictOp::Merge);
-    assert!(
-        hint.contains("git merge --continue"),
-        "merge hint must mention `git merge --continue`; got: {hint:?}"
-    );
-    assert!(
-        hint.contains("git add <files>"),
-        "merge hint must mention `git add <files>`; got: {hint:?}"
-    );
-    assert!(
-        !hint.contains("git rebase --continue"),
-        "merge hint leaked rebase vocabulary: {hint:?}"
-    );
-    assert!(
-        !hint.contains("git cherry-pick --continue"),
-        "merge hint leaked cherry-pick vocabulary: {hint:?}"
-    );
-}
-
-#[test]
-fn conflict_resolution_hint_cherry_pick_uses_git_cherry_pick_continue() {
-    let vcs = git_vcs();
-    let hint = vcs.conflict_resolution_hint(ConflictOp::CherryPick);
-    assert!(
-        hint.contains("git cherry-pick --continue"),
-        "cherry-pick hint must mention `git cherry-pick --continue`; got: {hint:?}"
-    );
-    assert!(
-        hint.contains("git add <files>"),
-        "cherry-pick hint must mention `git add <files>`; got: {hint:?}"
-    );
-    assert!(
-        !hint.contains("git rebase --continue"),
-        "cherry-pick hint leaked rebase vocabulary: {hint:?}"
-    );
-    assert!(
-        !hint.contains("git merge --continue"),
-        "cherry-pick hint leaked merge vocabulary: {hint:?}"
-    );
-}
-
-#[test]
-fn conflict_resolution_hint_does_not_mention_rwv_abort() {
-    // The trait method returns only the *resolution* steps; the surrounding
-    // sync.rs framing supplies the `rwv abort` rollback option. Keeping the
-    // VCS-vocabulary text and the rwv-CLI text in their own layers is the
-    // whole point of the trait — verify the separation.
-    let vcs = git_vcs();
-    for op in [
-        ConflictOp::Rebase,
-        ConflictOp::Merge,
-        ConflictOp::CherryPick,
-    ] {
-        let hint = vcs.conflict_resolution_hint(op);
+    let continues = [
+        (ConflictOp::Rebase, None),
+        (
+            ConflictOp::Merge,
+            Some("git -C <checkout> merge --continue"),
+        ),
+        (
+            ConflictOp::CherryPick,
+            Some("git -C <checkout> cherry-pick --continue"),
+        ),
+        (
+            ConflictOp::Revert,
+            Some("git -C <checkout> revert --continue"),
+        ),
+    ];
+    for (op, own) in continues {
+        let hint = repoweave::vcs::resolving(vcs.as_ref(), op);
         assert!(
-            !hint.contains("rwv abort"),
-            "trait hint for {op:?} leaked rwv-CLI vocabulary: {hint:?}"
+            hint.contains("git -C <checkout> add -- <files>"),
+            "{op:?}: {hint:?}"
         );
-        assert!(
-            !hint.contains("rwv sync"),
-            "trait hint for {op:?} leaked rwv-CLI vocabulary: {hint:?}"
+        let continued: Vec<&str> = hint.lines().filter(|l| l.contains("--continue")).collect();
+        assert_eq!(
+            continued,
+            own.map(|line| format!("  {line}"))
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            "{op:?}: a replay is continued by rwv's verb, which the caller names"
         );
+        assert!(!hint.contains("rwv "), "{op:?}: {hint:?}");
     }
 }
 

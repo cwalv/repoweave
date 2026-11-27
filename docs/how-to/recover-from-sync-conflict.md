@@ -28,7 +28,7 @@ When a member-repo rebase or merge hits a textual conflict, `rwv sync` stops wit
 ```text
 Error: rwv sync: the rebase of github/chatly/server onto main stopped on a conflict (src/lib.rs) at <workweave-root>/github/chatly/server.
   # edit conflicted files
-  git add <files>
+  git -C <workweave-root>/github/chatly/server add -- <files>
 then run `rwv sync --continue`, or `rwv abort` to put everything back as it was, keeping first as a backup each edit and commit it would discard
 
 rwv explain op-parked

@@ -481,7 +481,7 @@ composed (`converged_tips`, written at relock) and wrote in its target.
 (`src/sync.rs`) performs a **verified restore** per repo: it resets to the
 savepoint, keeping first, whoever made it, a tip holding a commit nothing
 else reaches in the branch's one slot and a working copy it discards in the
-checkout's one slot (`Vcs::keep_in_slot` for the first); each
+checkout's one slot (`GitVcs::keep_in_slot` for the first); each
 slot's earlier values stay in the VCS's history of the slot ref. The
 record decides only which stopped operation is the op's to cancel and, for a
 landing, whether its target moved since, toward refusing.

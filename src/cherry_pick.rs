@@ -1622,6 +1622,7 @@ fn conflict_stop(
             checkout.display(),
             crate::manifest_conflict::resolution_hint(
                 vcs,
+                checkout,
                 crate::vcs::ConflictOp::Rebase,
                 paths,
                 &[note.to_owned()]

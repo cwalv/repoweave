@@ -498,9 +498,9 @@ plans each checkout and what it keeps.
 Abort puts every checkout back to its savepoint. It does not decide whose a
 tip is, and no decision to keep reads the op record: it keeps whatever the
 move discards. Before a reset, the tip goes in the branch's slot
-(`Vcs::keep_in_slot`, mark `BackupMark::Aborted`) where it holds a commit
+(`GitVcs::keep_in_slot`, mark `BackupMark::Aborted`) where it holds a commit
 that neither the savepoint nor any other branch or remote-tracking branch
-reaches (`Vcs::holds_only_its_own`); the working copy a reset, a switch or a
+reaches; the working copy a reset, a switch or a
 cancel discards goes in the checkout's slot (`GitVcs::keep_working_copy`,
 mark `BackupMark::AbortedWorkingCopy`), named for the branch the checkout is
 on, or that its stopped rebase moves. A slot is a fixed name per branch,

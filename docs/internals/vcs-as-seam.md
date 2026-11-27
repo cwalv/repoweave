@@ -338,14 +338,11 @@ carries git's vocabulary across the seam:
   messages whose subject is something else, which mention a remote in
   passing.
 
-  The hints telling the operator that a remote's `HEAD` is unset belong to
-  the third item in this list rather than this one: they spell git
-  commands such as `git remote set-head <remote> -a`, and respelling the
-  remote name alone would leave the commands standing. They come from
-  the seam's repair-hint operations, one for a remote and one for a clone
-  `rwv member add` just made, each given the
-  handle and carrying the name and the command together because owning one
-  without the other leaves a message half across the seam.
+  The repair `rwv member add` names for a remote with no default branch
+  says it in VCS-general words, the remote's name filled into each
+  `Action` (`RecordRemoteDefault`, `LearnRemoteDefault`, `TakeInFrom`,
+  `PublishBranch`) before the backend's spelling is printed, so name and
+  command never part.
 
   The one remaining site is the doctor finding, whose wire `kind` carries
   the word too — the case below.
@@ -367,8 +364,8 @@ carries git's vocabulary across the seam:
   `.gitmodules`.) The convention belongs in the git backend's module; a caller
   outside it that needs one is in the wrong module.
 - **A user-facing git-vocabulary string.** ("rebase", "cherry-pick",
-  "merge --continue".) Per-VCS phrasing belongs in a trait method like
-  `conflict_resolution_hint`.
+  "merge --continue".) An operator's VCS-specific line is an `Action`, which
+  the backend spells with `Vcs::advice`.
 
 ### A published identifier is not a message
 

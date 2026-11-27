@@ -9,7 +9,7 @@
 use crate::manifest::Manifest;
 use crate::op_state::OpVerb;
 use crate::op_state::{ManifestStop, ManifestStopKind, StopSides};
-use crate::vcs::{CommitId, ConflictSides, Vcs, VcsAction};
+use crate::vcs::{Action, CommitId, ConflictSides, Vcs};
 use anyhow::Context;
 use std::path::Path;
 
@@ -961,8 +961,7 @@ fn settle_tip(
                 "to keep the replayed tip's text merge, withdraw it first:".to_owned(),
                 format!(
                     "  {}",
-                    vcs.hint(VcsAction::Unstage)
-                        .replace("<checkout>", &crate::workspace::quoted(dir))
+                    crate::vcs::spelled_in(vcs, Action::TakeOutOfNextCommit(&["<paths>"]), dir)
                         .replace("<paths>", Manifest::FILE_NAME)
                 ),
             ],
@@ -1079,6 +1078,7 @@ fn in_flight_is_the_operations(
 /// it.
 pub(crate) fn resolution_hint(
     vcs: &dyn Vcs,
+    dir: &Path,
     op: crate::vcs::ConflictOp,
     paths: &[String],
     lines: &[String],
@@ -1086,7 +1086,10 @@ pub(crate) fn resolution_hint(
     if !lines.is_empty() && paths.iter().all(|path| path == Manifest::FILE_NAME) {
         return String::new();
     }
-    format!("{}\n", vcs.conflict_resolution_hint(op))
+    format!(
+        "{}\n",
+        crate::vcs::resolving(vcs, op).replace("<checkout>", &crate::workspace::quoted(dir))
+    )
 }
 
 pub(crate) fn mark_resolved(vcs: &dyn Vcs, dir: &Path) -> String {

@@ -474,6 +474,7 @@ pub(crate) fn conflict_stop(
         conflicted.checkout.display(),
         crate::manifest_conflict::resolution_hint(
             vcs,
+            &conflicted.checkout,
             crate::vcs::ConflictOp::Rebase,
             &conflicted.paths,
             setters

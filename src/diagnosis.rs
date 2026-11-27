@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::vcs::{Action, Unseen, Vcs, VcsAction};
+use crate::vcs::{Action, Including, Unseen, Vcs};
 
 /// The verb whose refusals name `rwv activate <project> --update` where other
 /// refusals name `rwv update`: a line judged for it is one that switching to
@@ -2707,8 +2707,6 @@ enum Scope {
 pub enum Step {
     /// An rwv command, `<placeholder>` words filled from what was judged.
     Rwv(&'static str),
-    /// A VCS action, spelled by the backend.
-    Vcs(VcsAction),
     /// An action, spelled by the backend where it has a spelling.
     Do(Action),
     /// Another form, run after the steps before it.
@@ -2887,7 +2885,6 @@ impl FormRow {
             && self.steps.iter().all(|step| match step {
                 Step::Then(next) => printable(*next),
                 Step::Rwv(_)
-                | Step::Vcs(_)
                 | Step::Do(_)
                 | Step::Rerun(_)
                 | Step::RerunWithout(_)
@@ -3045,8 +3042,7 @@ impl Form {
 
     pub fn row(self) -> &'static FormRow {
         use ChoiceId as C;
-        use Step::{Do, Rerun, RerunWithout, Resume, Rwv, Then, Vcs};
-        use VcsAction as A;
+        use Step::{Do, Rerun, RerunWithout, Resume, Rwv, Then};
         use Where as W;
         match self {
             Self::C1Pull => &FormRow {
@@ -3104,7 +3100,11 @@ impl Form {
             Self::C15ThenReset => &FormRow {
                 choice: C::C15,
                 steps: &[
-                    Vcs(A::CherryPickOntoCheckedOut),
+                    Do(Action::CopyCommits {
+                        ids: "<ids>",
+                        of_merges: false,
+                        into: Some("<b-checkout>"),
+                    }),
                     Then(Self::C5Lock),
                     Then(Self::C3UpdateRemote),
                 ],
@@ -3298,7 +3298,10 @@ impl Form {
             },
             Self::C13 => &FormRow {
                 choice: C::C13,
-                steps: &[Do(Action::CommitEdits), Vcs(A::Stash)],
+                steps: &[
+                    Do(Action::CommitEdits),
+                    Do(Action::SetAsideEdits(Including::Nothing)),
+                ],
                 at: W::Checkout,
                 shipped: true,
             },
@@ -3307,7 +3310,7 @@ impl Form {
                 steps: &[
                     Do(Action::TrackUntracked),
                     Do(Action::CommitEdits),
-                    Vcs(A::StashUntracked),
+                    Do(Action::SetAsideEdits(Including::Untracked)),
                 ],
                 at: W::Checkout,
                 shipped: true,
@@ -3350,19 +3353,40 @@ impl Form {
             },
             Self::C15 => &FormRow {
                 choice: C::C15,
-                steps: &[Vcs(A::CherryPick), Then(Self::C5Lock)],
+                steps: &[
+                    Do(Action::CopyCommits {
+                        ids: "<ids>",
+                        of_merges: false,
+                        into: None,
+                    }),
+                    Then(Self::C5Lock),
+                ],
                 at: W::WhereBranchCheckedOut,
                 shipped: true,
             },
             Self::C15AtCherryPick => &FormRow {
                 choice: C::C15,
-                steps: &[Vcs(A::CherryPickMainline), Then(Self::C40)],
+                steps: &[
+                    Do(Action::CopyCommits {
+                        ids: "<ids>",
+                        of_merges: true,
+                        into: None,
+                    }),
+                    Then(Self::C40),
+                ],
                 at: W::WhereBranchCheckedOut,
                 shipped: true,
             },
             Self::C15OntoCheckedOut => &FormRow {
                 choice: C::C15,
-                steps: &[Vcs(A::CherryPickOntoCheckedOut), Then(Self::C5Lock)],
+                steps: &[
+                    Do(Action::CopyCommits {
+                        ids: "<ids>",
+                        of_merges: false,
+                        into: Some("<b-checkout>"),
+                    }),
+                    Then(Self::C5Lock),
+                ],
                 at: W::WhereBranchCheckedOut,
                 shipped: true,
             },
@@ -3410,7 +3434,7 @@ impl Form {
             },
             Self::SetReferenceEditsAside => &FormRow {
                 choice: C::SetReferenceEditsAside,
-                steps: &[Vcs(A::Stash)],
+                steps: &[Do(Action::SetAsideEdits(Including::Nothing))],
                 at: W::Checkout,
                 shipped: true,
             },
@@ -3523,13 +3547,13 @@ impl Form {
             },
             Self::C26 => &FormRow {
                 choice: C::C26,
-                steps: &[Vcs(A::MergeNoFastForward)],
+                steps: &[Do(Action::MergeRecorded("<pin>"))],
                 at: W::Checkout,
                 shipped: true,
             },
             Self::C26AtCherryPick => &FormRow {
                 choice: C::C26,
-                steps: &[Vcs(A::MergeNoFastForward), Then(Self::C40)],
+                steps: &[Do(Action::MergeRecorded("<pin>")), Then(Self::C40)],
                 at: W::Checkout,
                 shipped: true,
             },
@@ -3638,7 +3662,7 @@ impl Form {
             },
             Self::C39 => &FormRow {
                 choice: C::C39,
-                steps: &[Vcs(A::Revert), Then(Self::C40)],
+                steps: &[Do(Action::UndoCommits("<ids>")), Then(Self::C40)],
                 at: W::WhereBranchCheckedOut,
                 shipped: true,
             },
@@ -3753,7 +3777,7 @@ impl Form {
             Self::UnstageThenMerge => &FormRow {
                 choice: C::UnstageThenMerge,
                 steps: &[
-                    Vcs(A::Unstage),
+                    Do(Action::TakeOutOfNextCommit(&["<paths>"])),
                     Rwv("rwv doctor --fix --merge-edited-drift"),
                 ],
                 at: W::CheckoutsWorkspace,
@@ -3815,13 +3839,16 @@ impl Form {
             },
             Self::StashUnreadDrift => &FormRow {
                 choice: C::StashUnreadDrift,
-                steps: &[Vcs(A::Stash)],
+                steps: &[Do(Action::SetAsideEdits(Including::Nothing))],
                 at: W::Checkout,
                 shipped: true,
             },
             Self::UnmarkThenStashUnreadDrift => &FormRow {
                 choice: C::UnmarkThenStashUnreadDrift,
-                steps: &[Vcs(A::Unstage), Vcs(A::Stash)],
+                steps: &[
+                    Do(Action::TakeOutOfNextCommit(&["<paths>"])),
+                    Do(Action::SetAsideEdits(Including::Nothing)),
+                ],
                 at: W::Checkout,
                 shipped: true,
             },
@@ -4007,8 +4034,7 @@ impl Form {
             .flat_map(|step| match step {
                 Step::Rwv(command) => vec![*command],
                 Step::Then(next) => next.rwv_commands(),
-                Step::Vcs(_)
-                | Step::Do(_)
+                Step::Do(_)
                 | Step::Rerun(_)
                 | Step::RerunWithout(_)
                 | Step::Resume(_)
@@ -4083,7 +4109,6 @@ impl Form {
             .iter()
             .flat_map(|step| match step {
                 Step::Rwv(command) => vec![(*command).to_owned()],
-                Step::Vcs(action) => vec![vcs.hint(*action).to_owned()],
                 Step::Do(action) => vcs.advice(action).into_iter().map(|s| s.0).collect(),
                 Step::Then(next) => next.for_verb(verb).lines(vcs, verb),
                 Step::Rerun(flag) => vec![format!("rerun with {flag}")],
@@ -6072,7 +6097,6 @@ fn spelled(form: Form, vcs: &dyn Vcs, vcs_name: &str) -> String {
     };
     for step in form.row().steps {
         match step {
-            Step::Vcs(action) => actions.push(format!("`{}`", vcs.hint(*action))),
             Step::Do(action) => {
                 if let Some(spelled) = vcs.advice(action) {
                     actions.push(format!("`{spelled}`"));

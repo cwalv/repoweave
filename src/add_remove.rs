@@ -13,9 +13,7 @@ use crate::registry::{
     ParamKind, ParamMap, RecordedRemote, RegistryName, Upstream,
 };
 
-use crate::vcs::{
-    vcs_for, HeadAttachment, RemoteBranchCopies, RemoteHandle, TrackingRef, UrlRemote, Vcs,
-};
+use crate::vcs::{vcs_for, HeadAttachment, RemoteHandle, TrackingRef, UrlRemote, Vcs};
 use crate::workspace::{project_dir, Checkout, WorkspaceContext};
 use anyhow::Context;
 use std::path::{Path, PathBuf};
@@ -311,6 +309,94 @@ impl NewMemberSettings {
     }
 }
 
+/// How current a clone's copies of its remote's branches are known to be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RemoteBranchCopies {
+    /// Made by the clone this invocation just ran.
+    JustCloned,
+    /// Whatever the clone last fetched, which may be nothing at all.
+    AsLastFetched,
+}
+
+/// How the operator gives `remote` a default branch from `clone`. Where the
+/// clone's copies show branches, the remote names none of them as its
+/// default, and the repair names the ones it has. Where they show none,
+/// `copies` decides what that means: on a fresh clone the remote has no
+/// branch yet and the repair is a first publish; on a clone of unknown age
+/// the remote may simply not have been taken in, so the repair leads with
+/// that and names both.
+fn default_branch_repair(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    clone: &Path,
+    remote: &RemoteHandle,
+    copies: RemoteBranchCopies,
+) -> anyhow::Result<String> {
+    use crate::vcs::Action;
+    let name = remote.name();
+    let said = |action: Action, branch: &str| {
+        format!(
+            "`{}`",
+            crate::vcs::spelled_in(vcs, action, clone)
+                .replace("<remote>", name)
+                .replace("<branch>", branch)
+        )
+    };
+    let store = views.store(vcs, clone)?;
+    let branches: Vec<String> = store
+        .remotes
+        .iter()
+        .filter(|facts| facts.handle.name() == name)
+        .flat_map(|facts| facts.copies.keys())
+        .map(|branch| format!("`{branch}`"))
+        .collect();
+    let record = |branch: &str| {
+        said(
+            Action::RecordRemoteDefault {
+                remote: "<remote>",
+                branch: "<branch>",
+            },
+            branch,
+        )
+    };
+    if !branches.is_empty() {
+        return Ok(format!(
+            "{name} names no default branch, and has {}; switch to the one to track there \
+             ({}) and record it as {name}'s default ({})",
+            branches.join(", "),
+            said(Action::SwitchTo("<branch>"), "<branch>"),
+            record("<branch>"),
+        ));
+    }
+    let branch = match &views.checkout(vcs, clone)?.on {
+        crate::vcs::On::Branch { name, .. } => name.to_string(),
+        crate::vcs::On::Detached { .. } => "<branch>".to_owned(),
+    };
+    let first_publish = format!(
+        "commit there, publish the branch ({}) and record it as {name}'s default ({})",
+        said(
+            Action::PublishBranch {
+                remote: "<remote>",
+                branch: "<branch>"
+            },
+            &branch
+        ),
+        record(&branch),
+    );
+    Ok(match copies {
+        RemoteBranchCopies::JustCloned => {
+            format!("{name} has no branch there, so it names no default branch; {first_publish}")
+        }
+        RemoteBranchCopies::AsLastFetched => format!(
+            "{name} names no default branch and none of its branches has been taken in there; \
+             take them in ({}), then, if {name} has a branch, record the one it names as its \
+             default ({}), and if it has none, {first_publish}",
+            said(Action::TakeInFrom("<remote>"), &branch),
+            said(Action::LearnRemoteDefault("<remote>"), &branch),
+        ),
+    })
+}
+
 /// Execute `rwv member add URL [--role=ROLE]`.
 ///
 /// `ctx` is the already-resolved invocation context (with `--project`
@@ -484,7 +570,9 @@ pub fn run_add(
                 "rwv member add: '{}' at {}: {}, then re-run `rwv member add {}`",
                 repo_path.as_str(),
                 dest.display(),
-                vcs.clone_default_branch_repair_hint(
+                default_branch_repair(
+                    vcs.as_ref(),
+                    views,
                     &dest,
                     &url_remote,
                     RemoteBranchCopies::JustCloned
@@ -1328,7 +1416,9 @@ fn run_add_from_local_path(
             "rwv member add: '{}' at {}: {}, then re-run `rwv member add --adopt {}`",
             repo_path.as_str(),
             clone_dir.display(),
-            vcs.clone_default_branch_repair_hint(
+            default_branch_repair(
+                vcs,
+                views,
                 clone_dir,
                 &url_remote,
                 RemoteBranchCopies::AsLastFetched

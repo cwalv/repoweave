@@ -621,10 +621,6 @@ impl Vcs for FakeVcs {
         unsupported("ignored_file_names")
     }
 
-    fn ignored_removal_hint(&self, _workspace: &Path) -> String {
-        unsupported("ignored_removal_hint")
-    }
-
     fn is_tracked(&self, _repo: &Path, _path: &Path) -> Result<bool, VcsError> {
         unsupported("is_tracked")
     }
@@ -661,25 +657,8 @@ impl Vcs for FakeVcs {
         unsupported("has_commit_identity")
     }
 
-    fn conflict_resolution_hint(&self, _op: ConflictOp) -> String {
-        unsupported("conflict_resolution_hint")
-    }
-
     fn advice(&self, _action: &crate::vcs::Action) -> Option<crate::vcs::Spelling> {
         None
-    }
-
-    fn hint(&self, _action: VcsAction) -> &'static str {
-        unsupported("hint")
-    }
-
-    fn clone_default_branch_repair_hint(
-        &self,
-        _clone: &Path,
-        _remote: &RemoteHandle,
-        _copies: super::RemoteBranchCopies,
-    ) -> Result<String, VcsError> {
-        unsupported("clone_default_branch_repair_hint")
     }
 
     fn advance_if_fast_forward(
@@ -730,10 +709,6 @@ impl Vcs for FakeVcs {
 
     fn holds_only_what_it_fetched(&self, _repo: &Path) -> Result<bool, VcsError> {
         unsupported("holds_only_what_it_fetched")
-    }
-
-    fn ending_stopped(&self, _repo: &Path, _stopped: crate::vcs::MidOperation) -> String {
-        unsupported("ending_stopped")
     }
 
     fn branch_left(&self, _checkout: &Path) -> Result<Option<RawRefName>, VcsError> {

@@ -898,7 +898,7 @@ fn add_local_path_refuses_rather_than_fabricate_main_when_origin_head_is_unset()
 
     let stderr = String::from_utf8_lossy(&result.get_output().stderr).to_string();
     assert!(
-        stderr.contains("`git fetch origin`") && stderr.contains("`git remote set-head origin -a`"),
+        stderr.contains(" fetch origin`") && stderr.contains(" remote set-head origin -a`"),
         "refusal must lead with the fetch a never-fetched clone needs, got: {stderr}"
     );
     let adopted = repoweave::path_spelling::resolve(&workspace)
@@ -972,8 +972,8 @@ fn add_adopt_of_a_clone_whose_remote_has_no_branch_names_the_first_push() {
         "the adopt refuses for the clone's unset default:\n{stderr}"
     );
     assert!(
-        stderr.contains(&format!("`git push -u origin {branch}`"))
-            && stderr.contains(&format!("`git remote set-head origin {branch}`")),
+        stderr.contains(&format!(" push -u origin {branch}`"))
+            && stderr.contains(&format!(" remote set-head origin {branch}`")),
         "the refusal names the first push of the clone's branch and records it:\n{stderr}"
     );
 
@@ -1045,8 +1045,8 @@ fn add_url_of_a_remote_with_no_branch_names_the_first_push() {
     let (stderr, clone) = refused_for_its_default(&workspace, &url, repo_path);
     let branch = common::git_in(&clone, &["symbolic-ref", "--short", "HEAD"]);
     assert!(
-        stderr.contains(&format!("`git push -u origin {branch}`"))
-            && stderr.contains(&format!("`git remote set-head origin {branch}`"))
+        stderr.contains(&format!(" push -u origin {branch}`"))
+            && stderr.contains(&format!(" remote set-head origin {branch}`"))
             && !stderr.contains("set-head origin -a"),
         "the refusal names the first push of the clone's branch and records it:\n{stderr}"
     );
@@ -1075,8 +1075,9 @@ fn add_url_of_a_remote_whose_head_names_no_branch_names_the_ones_it_has() {
 
     let (stderr, clone) = refused_for_its_default(&workspace, &url, repo_path);
     assert!(
-        stderr.contains("`git checkout <branch> && git remote set-head origin <branch>`")
-            && stderr.contains("origin has `main`")
+        stderr.contains(" switch <branch>`")
+            && stderr.contains(" remote set-head origin <branch>`")
+            && stderr.contains("origin names no default branch, and has `main`")
             && !stderr.contains("set-head origin -a"),
         "the refusal names the branches the remote has and the set-head that records one:\n{stderr}"
     );

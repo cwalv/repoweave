@@ -636,12 +636,13 @@ fabricated guess would be wrong silently.
 re-run. `rwv member add <url>` names its own, in the clone it keeps: a fresh clone
 records any default the remote names, so the remote has either no branch yet
 or a default that names none of its branches. For the first, commit in the
-clone and push the branch; for the second, check out one of the branches the
-message lists. Either way, record the branch with
-`git remote set-head origin <branch>`. `rwv member add --adopt` reads the same two
-cases from what the clone has fetched; where it has fetched no branch, the
-message leads with `git fetch origin`, then names `set-head -a` if the remote
-has a branch and the first push if it has none.
+clone and publish the branch; for the second, switch to one of the branches the
+message lists. Either way, record the branch as the remote's default (for git,
+`git remote set-head origin <branch>`). `rwv member add --adopt` reads the same two
+cases from what the clone has taken in; where it has taken in no branch, the
+message leads with taking the remote in (for git, `git fetch origin`), then
+names recording the default the remote names (`set-head -a`) if the remote has
+a branch and the first publish if it has none.
 
 ### `no-remote-url`
 

@@ -1689,7 +1689,11 @@ fn refuse_unless_replaceable(
             "it holds ignored files, which no commit records either. Move out any you \
              need; if the rest are regenerable, such as build output or installed \
              dependencies, {}:{}",
-            vcs.ignored_removal_hint(standalone),
+            format!(
+                "`{}` lists what would go, and `{}` deletes it",
+                crate::vcs::spelled_in(vcs, crate::vcs::Action::ListIgnored, standalone),
+                crate::vcs::spelled_in(vcs, crate::vcs::Action::RemoveIgnored, standalone),
+            ),
             listed(&ignored)
         ));
     }

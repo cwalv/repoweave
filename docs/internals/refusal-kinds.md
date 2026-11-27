@@ -82,7 +82,7 @@ the forms it offers, `ChoiceId::row` and `Form::row` for every choice and its
 spellings, each with its Where. The terminal text, every `--json` record that
 carries a judged repo, and the kind's entry on the refusals page are rendered
 from it; the page is generated, so it cannot say something the refusal does not
-print. A VCS action's spelling is the backend's (`Vcs::hint`); core fills its
+print. A VCS action's spelling is the backend's (`Vcs::advice`); core fills its
 placeholders from what the site judged.
 
 **A kind that `rwv doctor` also reports is an axis whose `Axis::finding` names

@@ -1565,9 +1565,7 @@ const BLOCKING_COMMITS_CAP: usize = 5;
 // ---------------------------------------------------------------------------
 //
 // Sync's conflict messages lead with concrete resolution steps and mention
-// `rwv abort` last as the rollback option. The per-VCS step text comes from
-// [`Vcs::conflict_resolution_hint`] so a future non-git impl supplies its
-// own vocabulary.
+// `rwv abort` last as the rollback option.
 
 /// Which lock-phase emitted a top-level failure — for the message tag.
 #[derive(Debug, Clone, Copy)]
@@ -1635,8 +1633,11 @@ fn manifest_repo_failure_message(
                     .replace("<paths>", &conflict.files.join(" ")),
                 ),
                 op => {
-                    let hint =
-                        fill_files(conflict.vcs.conflict_resolution_hint(op), &conflict.files);
+                    let hint = fill_files(
+                        crate::vcs::resolving(conflict.vcs, op)
+                            .replace("<checkout>", &crate::workspace::quoted(&conflict.checkout)),
+                        &conflict.files,
+                    );
                     format!("  cd {checkout}\n{hint}\n")
                 }
             }
@@ -1704,7 +1705,8 @@ fn phase1_or_phase3_failure_message(
     match live_conflict {
         Some(op) => {
             let hint = fill_files(
-                vcs.conflict_resolution_hint(op),
+                crate::vcs::resolving(vcs, op)
+                    .replace("<checkout>", &crate::workspace::quoted(cwd_project_dir)),
                 &views
                     .checkout(vcs, cwd_project_dir)
                     .map(|view| view.unresolved_paths())
@@ -1760,6 +1762,7 @@ fn per_conflict_bail_message(
 ) -> String {
     let hint = crate::manifest_conflict::resolution_hint(
         vcs,
+        repo,
         op,
         &views
             .checkout(vcs, repo)
@@ -10031,7 +10034,11 @@ fn discard_unreadable_record(ctx: &WorkspaceContext) -> anyhow::Result<Aborted> 
                         "  {}: left stopped in a {}; `{}` ends it",
                         repo.display(),
                         stopped.operation(),
-                        vcs.ending_stopped(&repo, stopped)
+                        crate::vcs::spelled_in(
+                            &*vcs,
+                            crate::vcs::Action::CancelStopped(stopped.stopped()),
+                            &repo
+                        )
                     ));
                 }
                 let store = views
@@ -13473,11 +13480,17 @@ fn setting_aside(vcs: &dyn Vcs, in_the_way: InTheWay, dir: &Path, there: bool) -
     let (how, spelled) = match in_the_way {
         InTheWay::Edits => (
             format!("commit or set aside its edits{there}"),
-            vcs.hint(crate::vcs::VcsAction::StashUntracked).to_owned(),
+            crate::vcs::spelled(
+                vcs,
+                crate::vcs::Action::SetAsideEdits(crate::vcs::Including::Untracked),
+            ),
         ),
         InTheWay::Ignored => (
             format!("commit or set aside its edits{there}, its ignored files among them"),
-            vcs.hint(crate::vcs::VcsAction::StashIgnored).to_owned(),
+            crate::vcs::spelled(
+                vcs,
+                crate::vcs::Action::SetAsideEdits(crate::vcs::Including::Ignored),
+            ),
         ),
         InTheWay::Unresolved => (
             format!("finish or abandon what is in progress{there} first"),
@@ -16118,7 +16131,7 @@ mod tests {
             &[],
         );
         assert!(
-            msg.contains("git cherry-pick --continue"),
+            msg.contains(" cherry-pick --continue"),
             "expected cherry-pick hint in: {msg}"
         );
         assert!(
@@ -16156,7 +16169,7 @@ mod tests {
             &[],
         );
         assert!(
-            msg.contains("git merge --continue"),
+            msg.contains(" merge --continue"),
             "expected merge hint in: {msg}"
         );
         assert!(msg.contains("bar.txt"), "expected detail in: {msg}");

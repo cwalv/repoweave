@@ -1968,7 +1968,7 @@ fn check_vcs_seam_bypasses(src_dir: &Path) -> Vec<String> {
                     "vcs-seam: src/{rel}:{line_no} says `{}` in text core prints; say what an \
                      operator of any VCS can follow (\"mark it resolved\", \"set aside\", \
                      \"what the VCS records for the path\"), and let the backend spell its \
-                     own word through `Vcs::hint`",
+                     own word through `Vcs::advice`",
                     word.as_str()
                 ));
             }
@@ -4145,7 +4145,7 @@ fn check_vocabulary_and_spelling(root: &Path, help_pages: &[(String, String)]) -
 /// "(git:" with no sentence end or closing parenthesis between, or inside a
 /// code span opening with `git ` (itself labeled the same way), or a quoted string on one line, that opens with `git `. Elsewhere the text names what the
 /// operator sees in words any VCS shares and leaves the backend's spelling to
-/// `Vcs::hint`.
+/// `Vcs::advice`.
 ///
 /// **Not covered**: a git word the regex does not list (`HEAD`, `detached`,
 /// `rebase`, `ours`, `theirs`), "the index" alone, which the workweave index

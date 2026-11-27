@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::op_state::SavepointKey;
-use crate::vcs::{Attribution, RemoteTracking, Vcs, VerifiedRestoreOutcome};
+use crate::vcs::{Attribution, RemoteTracking, VerifiedRestoreOutcome};
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = git_command()
@@ -439,13 +439,12 @@ fn an_ignored_file_a_switch_would_overwrite_blocks_it() {
 }
 
 fn set_aside_as_hinted(p: &Path, in_the_way: InTheWay) {
-    let action = match in_the_way {
-        InTheWay::Edits => VcsAction::StashUntracked,
-        InTheWay::Ignored => VcsAction::StashIgnored,
+    let including = match in_the_way {
+        InTheWay::Edits => crate::vcs::Including::Untracked,
+        InTheWay::Ignored => crate::vcs::Including::Ignored,
         InTheWay::Unresolved => panic!("no stash sets aside an unresolved index"),
     };
-    let line = GitVcs
-        .hint(action)
+    let line = crate::vcs::spelled(&GitVcs, crate::vcs::Action::SetAsideEdits(including))
         .replace("<checkout>", &p.display().to_string());
     let words: Vec<&str> = line.split_whitespace().skip(1).collect();
     git(p, &words);

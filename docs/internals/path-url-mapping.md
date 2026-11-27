@@ -322,15 +322,16 @@ turning a role-shaped exemption into a hard gate.
 
 **The no-default-branch hint has no registry half left undriven.** When
 `rwv member add` finds no remote default in a member, its hint
-(`Vcs::clone_default_branch_repair_hint`) does not ask which registry the
-member came from. It branches on one fact: whether the clone holds copies of
-any of the remote's branches. With copies, it names those branches and the
-`git remote set-head <remote> <branch>` that records one. With none, it
-names the first push (`git push -u <remote> <branch>`, then the same
-`set-head`). `rwv member add <url>` reads that fact from the clone it has just
-made, so no copies means the remote has no branch. `rwv member add --adopt <path>`
-reads it from a clone that may never have fetched, so with no copies it
-leads with `git fetch <remote>` and names both exits. A domain-registry URL
+(`default_branch_repair` in `src/add_remove.rs`) does not ask which registry
+the member came from. It branches on one fact: whether the clone's store view
+holds copies of any of the remote's branches. With copies, it names those
+branches and the action that records one as the remote's default (git:
+`git remote set-head <remote> <branch>`). With none, it names the first
+publish (git: `git push -u <remote> <branch>`, then the same record).
+`rwv member add <url>` reads that fact from the clone it has just made, so no
+copies means the remote has no branch. `rwv member add --adopt <path>` reads
+it from a clone that may never have fetched, so with no copies it leads with
+taking the remote in (git: `git fetch <remote>`) and names both exits. A domain-registry URL
 whose repository does not exist never reaches the hint: the clone fails
 first, with git's own error. Every arm is driven against `file://` fixtures,
 so none of it needs a network.

@@ -620,6 +620,7 @@ impl Carrier<'_> {
                 dir.display(),
                 crate::manifest_conflict::resolution_hint(
                     vcs,
+                    dir,
                     ConflictOp::Rebase,
                     &views
                         .checkout(vcs, dir)
