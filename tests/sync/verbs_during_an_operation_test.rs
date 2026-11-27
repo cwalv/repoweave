@@ -326,3 +326,31 @@ fn doctors_abort_line_runs_from_where_it_printed_it() {
     );
     assert!(!weave.seat.join(".rwv-op").exists());
 }
+
+/// A workspace a stopped landing leases is mid-operation even though no op
+/// record sits in it, so doctor does not judge its checkouts' alignment
+/// there: a member the landing may have left detached is the landing's to
+/// settle, not a finding of its own.
+#[test]
+fn doctor_judges_no_alignment_in_a_workspace_a_landing_leases() {
+    let weave = weave();
+    let out = run(&["land", "--history", "linear"], &weave.seat);
+    assert!(!out.status.success(), "{}", describe(&out));
+    assert!(weave.primary.join(".rwv-op-lease").exists());
+    assert!(!weave.primary.join(".rwv-op").exists());
+    common::git_in(
+        &common::under(&weave.primary, DOCS),
+        &["switch", "--detach"],
+    );
+
+    let doctor = run(&["doctor", "--json"], &weave.primary);
+    let report: serde_json::Value = serde_json::from_slice(&doctor.stdout)
+        .unwrap_or_else(|e| panic!("{e}: {}", describe(&doctor)));
+    let alignment: Vec<&serde_json::Value> = report["violations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|v| v["kind"] == "alignment")
+        .collect();
+    assert!(alignment.is_empty(), "{alignment:?}");
+}

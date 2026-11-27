@@ -1230,6 +1230,97 @@ fn a_lone_dash_for_the_joblog_or_results_is_refused_and_nothing_runs() {
     }
 }
 
+const LINES_BODY: &str = "RWV_TEST_LINES_BODY";
+
+/// The command [`concurrent_output_lines_never_interleave_mid_line`] runs in
+/// each repo, as this test binary started again: 300 long lines on each
+/// stream, each naming the repo. In an ordinary suite run [`LINES_BODY`] is
+/// unset and it returns at once.
+#[test]
+fn lines_helper() {
+    let Ok(body) = std::env::var(LINES_BODY) else {
+        return;
+    };
+    let repo = std::env::var("RWV_REPO").unwrap();
+    println!();
+    for i in 0..300 {
+        println!("{repo}:{body}:{i}");
+        eprintln!("{repo}:{body}:{i}");
+    }
+}
+
+/// Whether `line` is libtest's own, which the helper's test binary prints
+/// around what the helper prints.
+fn libtest_line(line: &str) -> bool {
+    line.is_empty()
+        || line.starts_with("running ")
+        || line.starts_with("test ")
+        || line.starts_with("successes:")
+        || line == "ok"
+}
+
+#[test]
+fn concurrent_output_lines_never_interleave_mid_line() {
+    let repos: Vec<(String, &str)> = (0..6).map(|i| (format!("r/{i}"), "owned")).collect();
+    let refs: Vec<(&str, &str)> = repos.iter().map(|(p, r)| (p.as_str(), *r)).collect();
+    let w = Weave::new(&refs);
+    let body = "x".repeat(3000);
+    let exe = common::job::helper_exe();
+    let helper = common::test_name(lines_helper);
+    let mut args = vec!["-j", "6", "--", exe.to_str().unwrap()];
+    args.extend(helper.selector());
+    args.push("--nocapture");
+    let out = w.each_cmd(&args).env(LINES_BODY, &body).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    for (stream, text) in [("stdout", stdout(&out)), ("stderr", stderr(&out))] {
+        let mut count = 0;
+        for l in text.lines() {
+            let (prefix, rest) = l.split_once("] ").unwrap_or_else(|| {
+                panic!("{stream} line without a prefix: {}", &l[..l.len().min(80)])
+            });
+            let repo = prefix.trim_start_matches('[');
+            if !rest.starts_with(&format!("{repo}:")) && libtest_line(rest.trim_end()) {
+                continue;
+            }
+            let mut parts = rest.split(':');
+            assert_eq!(
+                parts.next(),
+                Some(repo),
+                "{stream}: a line carries another repo's text"
+            );
+            assert_eq!(parts.next(), Some(body.as_str()), "{stream}: torn line");
+            assert!(parts.next().unwrap().parse::<u32>().is_ok());
+            count += 1;
+        }
+        assert_eq!(count, 6 * 300, "{stream}");
+    }
+}
+
+/// docs/reference/rwv-each.md, Synopsis: everything after the first word
+/// that is not an option "is passed to the command unchanged", including
+/// words `rwv each` itself spells as options. git quotes back the words it
+/// was given, on every platform.
+#[test]
+fn options_after_the_command_word_belong_to_the_command() {
+    let w = Weave::new(&[(APP, "owned")]);
+    let out = w.each(&[
+        "--repo",
+        APP,
+        "git",
+        "rev-parse",
+        "--sq-quote",
+        "-j",
+        "1",
+        "--json",
+        "--group",
+    ]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(
+        stdout(&out),
+        format!("[{APP}]  '-j' '1' '--json' '--group'\n")
+    );
+}
+
 #[cfg(unix)]
 mod unix {
     use super::*;
@@ -1274,38 +1365,6 @@ mod unix {
     }
 
     #[test]
-    fn concurrent_output_lines_never_interleave_mid_line() {
-        let repos: Vec<(String, &str)> = (0..6).map(|i| (format!("r/{i}"), "owned")).collect();
-        let refs: Vec<(&str, &str)> = repos.iter().map(|(p, r)| (p.as_str(), *r)).collect();
-        let w = Weave::new(&refs);
-        let body = "x".repeat(3000);
-        let line = format!(
-            r#"i=0; while [ $i -lt 300 ]; do echo "$RWV_REPO:{body}:$i"; echo "$RWV_REPO:{body}:$i" >&2; i=$((i+1)); done"#
-        );
-        let out = w.each(&["-j", "6", "--shell", &line]);
-        assert_eq!(out.status.code(), Some(0));
-        for (stream, text) in [("stdout", stdout(&out)), ("stderr", stderr(&out))] {
-            let mut count = 0;
-            for l in text.lines() {
-                let (prefix, rest) = l.split_once("] ").unwrap_or_else(|| {
-                    panic!("{stream} line without a prefix: {}", &l[..l.len().min(80)])
-                });
-                let repo = prefix.trim_start_matches('[');
-                let mut parts = rest.split(':');
-                assert_eq!(
-                    parts.next(),
-                    Some(repo),
-                    "{stream}: a line carries another repo's text"
-                );
-                assert_eq!(parts.next(), Some(body.as_str()), "{stream}: torn line");
-                assert!(parts.next().unwrap().parse::<u32>().is_ok());
-                count += 1;
-            }
-            assert_eq!(count, 6 * 300, "{stream}");
-        }
-    }
-
-    #[test]
     fn one_job_hands_the_command_this_process_stdin_and_many_jobs_give_it_none() {
         let w = Weave::new(&[(APP, "owned")]);
         let script = "read line; echo \"got:$line\"";
@@ -1321,28 +1380,6 @@ mod unix {
         };
         assert!(run("1").contains("got:typed"), "{}", run("1"));
         assert!(run("2").contains("got:\n"), "{}", run("2"));
-    }
-
-    /// docs/reference/rwv-each.md, Synopsis: everything after the first word
-    /// that is not an option "is passed to the command unchanged", including
-    /// words `rwv each` itself spells as options.
-    #[test]
-    fn options_after_the_command_word_belong_to_the_command() {
-        let w = Weave::new(&[(APP, "owned")]);
-        let out = w.each(&[
-            "--repo",
-            APP,
-            "sh",
-            "-c",
-            "echo \"$@\"",
-            "_",
-            "-j",
-            "1",
-            "--json",
-            "--group",
-        ]);
-        assert!(out.status.success(), "{}", stderr(&out));
-        assert_eq!(stdout(&out), format!("[{APP}] -j 1 --json --group\n"));
     }
 
     /// docs/reference/rwv-each.md, Output: "Under `-j 1`, `--results` and

@@ -459,3 +459,43 @@ fn verify_reports_a_csv_rwv_would_not_author_as_drift() {
     assert!(issues[0].message.to_string().contains("groups.csv"));
     assert!(issues[0].message.to_string().contains("rwv doctor --fix"));
 }
+
+/// A checkout under `core.autocrlf=true` holds the CSVs with CRLF where rwv
+/// writes LF. That is the same content: no drift, and activating again
+/// leaves the bytes the checkout holds.
+#[test]
+fn a_csv_held_with_crlf_line_endings_is_not_drift() {
+    let tmp = common::tempdir().unwrap();
+    let root = tmp.path();
+    let project_dir = root.join("projects/test-project");
+    project_on_disk(root, "test-project");
+    let manifest = make_manifest(vec![
+        ("github/acme/server", Role::Owned),
+        ("github/acme/web", Role::Fork),
+    ]);
+    let project = ProjectName::new("test-project").unwrap();
+    let config = IntegrationConfig::default();
+    let cache = HashMap::new();
+    let session = WorkspaceSession::new(root);
+    let base = IntegrationContextBase::new(&session, &project, &cache, None);
+    let ctx = base.build_context(&config, &manifest);
+
+    Gita.activate(&ctx).unwrap();
+    let mut held = Vec::new();
+    for csv in ["gita/repos.csv", "gita/groups.csv"] {
+        let path = project_dir.join(csv);
+        let crlf = std::fs::read_to_string(&path)
+            .unwrap()
+            .replace("\r\n", "\n")
+            .replace('\n', "\r\n");
+        std::fs::write(&path, &crlf).unwrap();
+        held.push((path, crlf));
+    }
+
+    let issues = Gita.verify(&ctx).unwrap();
+    assert!(issues.is_empty(), "CRLF is no drift: {issues:?}");
+    Gita.activate(&ctx).unwrap();
+    for (path, crlf) in held {
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), crlf);
+    }
+}
