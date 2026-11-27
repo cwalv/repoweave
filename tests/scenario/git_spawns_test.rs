@@ -11,6 +11,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use crate::common;
 use crate::common::scenario_runner::{self as runner, Scenario, Step};
 use crate::common::scenario_sandbox::{Place, Repo, Sandbox, Seed};
 use crate::common::scenario_steps::{a, create, ww};
@@ -56,7 +57,7 @@ fn two_workweaves() -> Sandbox {
 #[test]
 fn the_trace_holds_each_git_a_command_starts_and_every_rwv_appends_to_it() {
     if !cfg!(feature = "test-pause") {
-        eprintln!("rwv traces the git it starts only in a test-pause build: skipped");
+        common::report_skip("rwv traces the git it starts only in a test-pause build");
         return;
     }
     let sb = two_workweaves();
@@ -98,7 +99,7 @@ fn tally(started: &[String]) -> String {
 #[ignore = "an instrument: prints how many git each command starts"]
 fn git_started_per_command() {
     if !cfg!(feature = "test-pause") {
-        eprintln!("rwv traces the git it starts only in a test-pause build: skipped");
+        common::report_skip("rwv traces the git it starts only in a test-pause build");
         return;
     }
     let sb = two_workweaves();
