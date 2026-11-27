@@ -420,6 +420,7 @@ fn explore_one(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String
                     keyless_any_row: a.has("--mut-keyless-any-row"),
                     moved_dead_end: a.has("--mut-moved-dead-end"),
                     wrong_verb_recovers: a.has("--mut-wrong-verb-recovers"),
+                    adopts_standing_key: a.has("--mut-adopts-standing-key"),
                 },
             };
             println!("recovers {cfg:?}");
@@ -728,6 +729,7 @@ const RELEASE: &[&str] = &[
     "recovers --calls 4",
     "recovers --calls 2 --mut-moved-dead-end --expect RECOVERY-FAILS",
     "recovers --calls 1 --mut-wrong-verb-recovers --expect WRONG-WRITE",
+    "recovers --calls 1 --mut-adopts-standing-key --expect WRONG-WRITE",
     "recovers --calls 3 --check-reduction",
     "recovers --calls 1 --mut-any-key --expect WRONG-WRITE",
     "recovers --calls 1 --mut-op-finishes-keyless --expect WRONG-WRITE",

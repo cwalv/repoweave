@@ -84,6 +84,9 @@ pub struct Mutants {
     /// The `--continue` of another verb recovers the operation's write
     /// before it refuses.
     pub wrong_verb_recovers: bool,
+    /// A verb outside any operation keys its write to an operation whose
+    /// record stands in the workspace, as a walk up for an op record does.
+    pub adopts_standing_key: bool,
 }
 
 /// Whether `caller` finishes the interrupted `kind` of write `owner` keys.
@@ -112,6 +115,8 @@ pub struct S {
     marker: Option<(Kind, Option<Op>)>,
     /// The operator moved the interrupted write's checkout after the kill.
     moved: bool,
+    /// Who made the write: an operation's step, or a verb outside any.
+    made_by: Option<Op>,
     /// The operations whose records stand.
     standing: BTreeSet<Op>,
     wrong: Option<String>,
@@ -183,6 +188,20 @@ impl Model for RecoversModel {
     fn initial(&self) -> Vec<(S, String)> {
         let mut out = Vec::new();
         for kind in Kind::ALL {
+            let mut standing = BTreeSet::new();
+            standing.insert(Op::A);
+            let key = self.cfg.mutants.adopts_standing_key.then_some(Op::A);
+            out.push((
+                S {
+                    marker: Some((kind, key)),
+                    moved: false,
+                    made_by: None,
+                    standing,
+                    wrong: None,
+                    calls: 0,
+                },
+                format!("{kind:?} a verb outside any operation began, A's record standing, keyed {key:?}"),
+            ));
             for owner in [None, Some(Op::A)] {
                 for a_stands in [true, false] {
                     for b_stands in [true, false] {
@@ -197,6 +216,7 @@ impl Model for RecoversModel {
                             S {
                                 marker: Some((kind, owner)),
                                 moved: false,
+                                made_by: owner,
                                 standing,
                                 wrong: None,
                                 calls: 0,
@@ -254,6 +274,11 @@ impl Model for RecoversModel {
                 };
                 if foreign {
                     t.wrong = Some(format!("{caller:?} finished {kind:?} keyed {owner:?}"));
+                }
+                if s.made_by.is_none() && caller.op.is_some() && kind != Kind::BringUp {
+                    t.wrong = Some(format!(
+                        "{caller:?} finished a {kind:?} a verb outside any operation made"
+                    ));
                 }
                 t.marker = None;
                 out.push((t, format!("{caller:?} finishes")));
