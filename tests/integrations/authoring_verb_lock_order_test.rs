@@ -85,6 +85,136 @@ fn member_add_leaves_no_stale_generation() {
     assert_eq!(stale_advisories(&ws), Vec::<serde_json::Value>::new());
 }
 
+/// `rwv member add` over an entry written into `rwv.toml` by hand finishes it:
+/// it clones the crate, gives it its first pin and regenerates. The lock it
+/// regenerates records that pin. Catches the finishing path writing the pin
+/// after the hook, which the plain add does not exercise.
+#[test]
+fn member_add_finishing_a_hand_added_entry_leaves_no_stale_generation() {
+    let tmp = common::tempdir().unwrap();
+    let ws = weave(tmp.path());
+    let url = crate_origin(tmp.path(), "alpha");
+    let manifest = ws.join(format!("projects/{PROJECT}/rwv.toml"));
+    let mut text = std::fs::read_to_string(&manifest).unwrap();
+    text.push_str(&format!(
+        "\n[repositories.\"local/acme/alpha\"]\ntype = \"git\"\nurl = \"{url}\"\nbranch = \"main\"\nrole = \"owned\"\n"
+    ));
+    std::fs::write(&manifest, text).unwrap();
+
+    rwv(&ws, &["member", "add", &url]);
+
+    assert!(ws.join("local/acme/alpha/Cargo.toml").is_file());
+    let lock = std::fs::read_to_string(ws.join(format!("projects/{PROJECT}/rwv.lock"))).unwrap();
+    assert!(lock.contains("local/acme/alpha"), "{lock}");
+    assert_eq!(stale_advisories(&ws), Vec::<serde_json::Value>::new());
+}
+
+/// `rwv member set-url` of a crate to a mirror of its origin: the lock
+/// regenerated records the pin carrying the new url. Catches the url written
+/// into the lock after the hook.
+#[test]
+fn member_set_url_leaves_no_stale_generation() {
+    let tmp = common::tempdir().unwrap();
+    let ws = weave(tmp.path());
+    let url = crate_origin(tmp.path(), "alpha");
+    rwv(&ws, &["member", "add", &url]);
+    let mirror = tmp.path().join("mirrors/acme/alpha.git");
+    std::fs::create_dir_all(mirror.parent().unwrap()).unwrap();
+    common::git_in(
+        tmp.path(),
+        &[
+            "clone",
+            "-q",
+            "--bare",
+            tmp.path().join("origins/acme/alpha.git").to_str().unwrap(),
+            mirror.to_str().unwrap(),
+        ],
+    );
+    let mirror_url = common::file_url(&mirror);
+
+    rwv(&ws, &["member", "set-url", "local/acme/alpha", &mirror_url]);
+
+    let lock = std::fs::read_to_string(ws.join(format!("projects/{PROJECT}/rwv.lock"))).unwrap();
+    assert!(lock.contains("mirrors/acme/alpha.git"), "{lock}");
+    assert_eq!(stale_advisories(&ws), Vec::<serde_json::Value>::new());
+}
+
+/// `rwv member set-branch` of a crate to a branch whose tip is another commit
+/// re-pins it by name: the lock regenerated records the new pin. Catches the
+/// re-pin written into the lock after the hook.
+#[test]
+fn member_set_branch_leaves_no_stale_generation() {
+    let tmp = common::tempdir().unwrap();
+    let ws = weave(tmp.path());
+    let url = crate_origin(tmp.path(), "alpha");
+    let work = tmp.path().join("work-alpha");
+    common::git_in(&work, &["switch", "-q", "-c", "dev"]);
+    std::fs::write(work.join("src/lib.rs"), "pub fn dev() {}\n").unwrap();
+    common::git_in(&work, &["add", "-A"]);
+    common::commit_staged(&work, "dev");
+    common::git_in(
+        &work,
+        &[
+            "push",
+            "-q",
+            tmp.path().join("origins/acme/alpha.git").to_str().unwrap(),
+            "dev",
+        ],
+    );
+    rwv(&ws, &["member", "add", &url]);
+    let before = std::fs::read_to_string(ws.join(format!("projects/{PROJECT}/rwv.lock"))).unwrap();
+
+    rwv(&ws, &["member", "set-branch", "local/acme/alpha", "dev"]);
+
+    let after = std::fs::read_to_string(ws.join(format!("projects/{PROJECT}/rwv.lock"))).unwrap();
+    assert_ne!(before, after, "set-branch moved no pin");
+    assert_eq!(stale_advisories(&ws), Vec::<serde_json::Value>::new());
+}
+
+/// `rwv branch create --declared --set-branch <m>=dev`, whose entry steps
+/// re-pin the crate at `dev`'s tip in the branch's first commit: the lock
+/// regenerated records that pin. Catches the entry steps' pins written after
+/// the hook.
+#[test]
+fn branch_create_with_entries_leaves_no_stale_generation() {
+    let tmp = common::tempdir().unwrap();
+    let ws = weave(tmp.path());
+    let url = crate_origin(tmp.path(), "alpha");
+    let work = tmp.path().join("work-alpha");
+    common::git_in(&work, &["switch", "-q", "-c", "dev"]);
+    std::fs::write(work.join("src/lib.rs"), "pub fn dev() {}\n").unwrap();
+    common::git_in(&work, &["add", "-A"]);
+    common::commit_staged(&work, "dev");
+    common::git_in(
+        &work,
+        &[
+            "push",
+            "-q",
+            tmp.path().join("origins/acme/alpha.git").to_str().unwrap(),
+            "dev",
+        ],
+    );
+    rwv(&ws, &["member", "add", &url]);
+    rwv(&ws, &["fetch"]);
+    let before = std::fs::read_to_string(ws.join(format!("projects/{PROJECT}/rwv.lock"))).unwrap();
+
+    rwv(
+        &ws,
+        &[
+            "branch",
+            "create",
+            "rel",
+            "--declared",
+            "--set-branch",
+            "local/acme/alpha=dev",
+        ],
+    );
+
+    let after = std::fs::read_to_string(ws.join(format!("projects/{PROJECT}/rwv.lock"))).unwrap();
+    assert_ne!(before, after, "the entry steps moved no pin");
+    assert_eq!(stale_advisories(&ws), Vec::<serde_json::Value>::new());
+}
+
 /// `rwv member remove` of one of two crates: the lock regenerated without it
 /// records the lock without its pin. Catches the pin dropped after the hook.
 #[test]

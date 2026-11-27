@@ -324,8 +324,6 @@ impl SetUrl {
         let mut entry = self.was.clone();
         entry.url = new.clone();
         manifest.insert_repo(member.clone(), entry.clone());
-        crate::add_remove::settle_manifest(ctx, &loaded.project, Some(&manifest), &[], opts)?;
-
         let had_pin = loaded
             .old
             .as_ref()
@@ -335,9 +333,14 @@ impl SetUrl {
             set_lock_url(&mut lock, member, &new);
             lock
         });
-        if let Some(lock) = &relocked {
-            crate::lock::write_lock_in(lock, &loaded.project_dir)?;
-        }
+        crate::add_remove::settle_manifest_and_lock(
+            ctx,
+            &loaded.project,
+            Some(&manifest),
+            relocked.as_ref(),
+            &[],
+            opts,
+        )?;
         self.relink.apply(vcs.as_ref(), &dir)?;
 
         let authored = crate::manifest_commit::authored_across(

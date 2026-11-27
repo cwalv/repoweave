@@ -818,11 +818,15 @@ pub(crate) fn apply_entries(
             moved.push((step, located, after));
         }
     }
-    crate::add_remove::settle_manifest(ctx, &loaded.project, Some(&manifest), &[], opts)?;
     let touches_lock = steps.iter().any(|step| step.pin.is_some());
-    if touches_lock {
-        crate::lock::write_lock_in(&lock, &loaded.project_dir)?;
-    }
+    crate::add_remove::settle_manifest_and_lock(
+        ctx,
+        &loaded.project,
+        Some(&manifest),
+        touches_lock.then_some(&lock),
+        &[],
+        opts,
+    )?;
     for (step, located, after) in &moved {
         let vcs = vcs_for(after.vcs_type);
         for note in align_member(
@@ -1077,21 +1081,26 @@ pub fn run_set_branch(
         held.url = new_url.clone();
         manifest.insert_repo(member.clone(), held);
     }
-    crate::add_remove::settle_manifest(ctx, &loaded.project, Some(&manifest), &[], opts)?;
-    if step.pin.is_some() || new_url.is_some() {
-        if let Some(url) = &new_url {
-            if let Some(held) = new_lock.get_entry(&member).cloned() {
-                new_lock.insert_entry(
-                    member.clone(),
-                    crate::manifest::LockEntry {
-                        url: url.clone(),
-                        ..held
-                    },
-                );
-            }
+    let writes_lock = step.pin.is_some() || new_url.is_some();
+    if let Some(url) = new_url.as_ref().filter(|_| writes_lock) {
+        if let Some(held) = new_lock.get_entry(&member).cloned() {
+            new_lock.insert_entry(
+                member.clone(),
+                crate::manifest::LockEntry {
+                    url: url.clone(),
+                    ..held
+                },
+            );
         }
-        crate::lock::write_lock_in(&new_lock, &loaded.project_dir)?;
     }
+    crate::add_remove::settle_manifest_and_lock(
+        ctx,
+        &loaded.project,
+        Some(&manifest),
+        writes_lock.then_some(&new_lock),
+        &[],
+        opts,
+    )?;
 
     let mut notes: Vec<String> = Vec::new();
     if let Some((name, at)) = &step.creates {

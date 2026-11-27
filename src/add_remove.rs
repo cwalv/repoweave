@@ -640,13 +640,14 @@ fn settle_registered(
     vcs: &dyn Vcs,
     opts: ActivateOptions,
 ) -> anyhow::Result<()> {
-    let settled = settle_manifest(ctx, project, None, &[], opts);
     let manifest = Manifest::from_path(&project_dir.join(Manifest::FILE_NAME))?;
     let pinned = crate::lock::read_old_lock(&LockFile::path_in(project_dir), "member add")
         .is_some_and(|lock| lock.contains_repo(repo_path));
     if pinned || !canonical.exists() || manifest.get_entry(repo_path).is_none() {
-        return settled;
+        return settle_manifest(ctx, project, None, &[], opts);
     }
+    let (_, lock) = pinned_lock(project_dir, &manifest, repo_path, canonical, vcs)?;
+    let settled = settle_manifest_and_lock(ctx, project, None, Some(&lock), &[], opts);
     let committed = commit_addition(
         ctx,
         project,
