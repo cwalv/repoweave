@@ -1266,8 +1266,6 @@ impl CargoWorkspace {
             .filter(|(_, key)| toml_doc.key_present(key))
             .map(|(name, _)| *name)
             .collect();
-        let owned_key_present =
-            !held.is_empty() || toml_doc.key_present(&keypath(["workspace", "resolver"]));
         let spell = |names: &[&str]| {
             names
                 .iter()
@@ -1276,14 +1274,13 @@ impl CargoWorkspace {
                 .join(" and ")
         };
         let user_held_remedy = match held.as_slice() {
-            [] => "The next authoring verb, such as `rwv member add` or `rwv member set-role`, writes `members` under \
-                   the `# managed by rwv` marker and keeps `resolver`; or delete `resolver` from \
-                   `[workspace]` and run `rwv doctor --fix`, which writes both"
-                .to_owned(),
-            ["members"] if authored.len() == 1 => "An authoring verb leaves an unmarked `members` as it is. Add `# managed by rwv` \
+            [] => String::new(),
+            ["members"] if authored.len() == 1 => {
+                "An authoring verb leaves an unmarked `members` as it is. Add `# managed by rwv` \
                  on its own line directly above `members`, or delete `members` and `resolver` \
                  from `[workspace]`, then run `rwv doctor --fix`"
-                .to_owned(),
+                    .to_owned()
+            }
             [first, ..] => {
                 let all: Vec<&str> = authored.iter().map(|(name, _)| *name).collect();
                 format!(
@@ -1304,7 +1301,7 @@ impl CargoWorkspace {
         // wins if the user holds the pen). So handle USER-HELD first via the
         // shared helper, then short-circuit on conflicts, then let the helper
         // decide DRIFT vs CLEAN.
-        if !marker_present && owned_key_present {
+        if !marker_present && !held.is_empty() {
             return Ok(drift_issues(
                 self.name(),
                 &path,
@@ -1500,20 +1497,14 @@ impl CargoWorkspace {
                     },
                 ));
             }
-            // No marker, no shadowing. If nothing is expected either, CLEAN.
-            // If entries ARE expected but the file has none, DRIFT (below).
         }
 
         // ── DRIFT / CLEAN ────────────────────────────────────────────
-        let matches = on_disk_marked == expected_keys;
-        // Marker-present predicate for the drift_issues dispatch — the
-        // per-file semantics we get from any marker on any expected leaf.
-        // At this point either on_disk_marked is non-empty (we saw markers)
-        // or expected_keys is non-empty (we're about to write markers).
-        let marker_present = !on_disk_marked.is_empty();
-        // Sort into stable displayable strings so drift_issues can build
-        // its normalized comparison (order is irrelevant; the set already
-        // matched or didn't).
+        // No key of rwv's stands unmarked here, so the pen is rwv's: a file
+        // holding none of its keys is drift `--fix` writes them into.
+        if on_disk_marked == expected_keys {
+            return Ok(vec![]);
+        }
         let on_disk_repr: Vec<String> = on_disk_marked
             .iter()
             .map(|(r, c)| format!("{r}::{c}"))
@@ -1522,29 +1513,15 @@ impl CargoWorkspace {
             .iter()
             .map(|(r, c)| format!("{r}::{c}"))
             .collect();
-        if matches {
-            // CLEAN — includes the case where BOTH sides are empty.
-            return Ok(vec![]);
-        }
-        // The sets differ, so with no marked key on disk the expected set is
-        // non-empty and the file holds none of the keys rwv writes: reported
-        // as unmarked, never overwritten.
-        let pen = if marker_present {
-            Pen::Rwv {
-                on_disk: Some(&on_disk_repr),
-            }
-        } else {
-            Pen::User
-        };
         Ok(drift_issues(
             self.name(),
             &path,
-            pen,
+            Pen::Rwv {
+                on_disk: Some(&on_disk_repr),
+            },
             &expected_repr,
             Remedy {
-                user_held: "The file holds none of the keys rwv writes there; the next authoring \
-                            verb, such as `rwv member add` or `rwv member set-role`, writes them under the \
-                            `# managed by rwv` marker",
+                user_held: "",
                 drift: "on-disk rwv-marked keys in .cargo/config.toml (`[patch.*]` \
                         entries, `[build].rustc-wrapper`) differ from the set derived \
                         from rwv.toml and this host's wrapper detection.",

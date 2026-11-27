@@ -1,11 +1,12 @@
-//! cargo-workspace reports `managed-file-user-held` on `Cargo.toml` in two
-//! states, and an authoring verb treats them oppositely. With `resolver` and
-//! no `members` — what disabling and re-enabling the integration leaves — the
-//! next authoring verb writes `members` under the marker. With an unmarked
-//! `members`, every authoring verb defers to it, so the finding stands until
-//! the operator hands the key over. `.cargo/config.toml` splits the same way:
-//! an unmarked key rwv would write is deferred to, and a file holding none of
-//! rwv's keys is written by the next authoring verb.
+//! Only an unmarked key rwv authors holds the pen on `Cargo.toml`, and doctor
+//! and the authoring verbs agree on it. With `resolver` and no `members` —
+//! what disabling and re-enabling the integration leaves — the pen is rwv's:
+//! doctor reports drift, and `doctor --fix` or the next authoring verb writes
+//! `members` under the marker. With an unmarked `members`, every verb defers
+//! to it, so `managed-file-user-held` stands until the operator hands the key
+//! over. `.cargo/config.toml` splits the same way: an unmarked key rwv would
+//! write is deferred to, and a file holding none of rwv's keys is drift that
+//! `doctor --fix` writes them into.
 //!
 //! The defects pinned: a message naming a remedy that does nothing in the
 //! state it is printed for, and either half of a take-over/defer split moving
@@ -129,6 +130,14 @@ fn findings_on(ws: &Path, path: Option<&OsStr>, file: &str) -> Vec<(String, Stri
         .collect()
 }
 
+fn drift_message(ws: &Path, path: Option<&OsStr>, file: &str, state: &str) -> String {
+    let findings = findings_on(ws, path, file);
+    match findings.as_slice() {
+        [(kind, message)] if kind == "managed-file-drift" => message.clone(),
+        _ => panic!("{state}: expected one managed-file-drift finding, got {findings:?}"),
+    }
+}
+
 fn user_held_message(ws: &Path, path: Option<&OsStr>, file: &str, state: &str) -> String {
     let findings = findings_on(ws, path, file);
     match findings.as_slice() {
@@ -155,7 +164,7 @@ fn assert_members_handed_over(cargo_toml: &Path, remedy: &str) -> String {
 }
 
 #[test]
-fn an_authoring_verb_takes_over_a_resolver_only_cargo_toml_and_defers_to_unmarked_members() {
+fn doctor_fix_takes_over_a_resolver_only_cargo_toml_and_defers_to_unmarked_members() {
     let tmp = common::tempdir().unwrap();
     let ws = weave(tmp.path(), "");
     let cargo_toml = ws.join("projects/app/Cargo.toml");
@@ -171,21 +180,23 @@ fn an_authoring_verb_takes_over_a_resolver_only_cargo_toml_and_defers_to_unmarke
     );
     set_cargo_enabled(&ws, true);
 
-    let held = user_held_message(&ws, None, file, "re-enabled over the seeded resolver");
+    let drift = drift_message(&ws, None, file, "re-enabled over the seeded resolver");
     assert!(
-        held.contains("The next authoring verb") && held.contains("writes `members`"),
-        "a resolver-only file's finding must name the authoring verb that takes it over: {held}"
+        drift.contains("rwv doctor --fix"),
+        "a resolver-only file's finding must name the repair that takes it over: {drift}"
     );
-    for verb in [&["doctor", "--fix"][..], &["materialize"]] {
-        rwv(&ws, None, verb);
-        assert_eq!(
-            read(&cargo_toml),
-            RESOLVER_ONLY,
-            "`rwv {}` must leave a resolver-only file to the authoring verb",
-            verb.join(" ")
-        );
-    }
+    rwv(&ws, None, &["materialize"]);
+    assert_eq!(
+        read(&cargo_toml),
+        RESOLVER_ONLY,
+        "materialize authors nothing, so it leaves the file for the repair it names"
+    );
+    rwv(&ws, None, &["doctor", "--fix"]);
+    let taken = assert_members_handed_over(&cargo_toml, "`rwv doctor --fix`");
+    assert!(taken.contains("resolver = \"2\""), "{taken}");
+    assert_cleared(&ws, None, file, "`rwv doctor --fix`");
 
+    std::fs::write(&cargo_toml, RESOLVER_ONLY).unwrap();
     rwv(
         &ws,
         None,
@@ -371,4 +382,51 @@ fn an_unmarked_key_defers_every_key_rwv_authors_in_cargo_toml() {
             "{state}: an authoring verb must add no key of rwv's beside it"
         );
     }
+}
+
+/// A config holding none of rwv's keys holds no pen of the operator's: doctor
+/// reports the keys rwv owes it as drift, and `doctor --fix` writes them in
+/// beside the operator's own.
+///
+/// Unix only: the `cargo` stand-in is a shebang script a child resolves off
+/// `PATH`, the boundary `common::cargo_stand_in_path` states.
+#[cfg(unix)]
+#[test]
+fn a_config_holding_none_of_rwvs_keys_is_drift_doctor_fix_writes_them_into() {
+    let tmp = common::tempdir().unwrap();
+    let ws = weave(
+        tmp.path(),
+        "patch = \"derived\"\npatch-surface = \"cargo-config\"\n",
+    );
+    let alpha = ws.join("github/acme/alpha");
+    std::fs::write(
+        alpha.join("Cargo.toml"),
+        "[package]\nname = \"alpha\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+         [dependencies]\nbeta = \"0.1\"\n",
+    )
+    .unwrap();
+    common::git_in(&alpha, &["commit", "-qam", "alpha consumes beta"]);
+    let bin = tmp.path().join("bin");
+    let stand_in_path = common::cargo_stand_in_path(&bin);
+    let path = Some(stand_in_path.as_os_str());
+    let config = ws.join("projects/app/.cargo/config.toml");
+    let file = "config.toml";
+
+    rwv(&ws, path, &["doctor", "--fix"]);
+    assert!(read(&config).contains("beta"), "{}", read(&config));
+
+    let operators = "[net]\ngit-fetch-with-cli = true\n";
+    std::fs::write(&config, operators).unwrap();
+    let drift = drift_message(&ws, path, file, "a config holding none of rwv's keys");
+    assert!(drift.contains("rwv doctor --fix"), "{drift}");
+
+    rwv(&ws, path, &["doctor", "--fix"]);
+    let written = read(&config);
+    assert!(
+        written.contains("git-fetch-with-cli = true")
+            && written.contains("# managed by rwv")
+            && written.contains("beta"),
+        "`rwv doctor --fix` writes rwv's keys beside the operator's:\n{written}"
+    );
+    assert_cleared(&ws, path, file, "`rwv doctor --fix`");
 }
