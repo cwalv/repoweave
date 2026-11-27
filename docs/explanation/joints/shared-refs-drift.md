@@ -281,10 +281,16 @@ A checkout whose `HEAD` reflog holds no entry cannot say whether its branch
 moved: git expires the log of a checkout left idle past its default 90 days,
 and `git reflog expire` or `core.logAllRefUpdates=false` leaves none. Where
 such a checkout differs from HEAD, every verb refuses it as `edits` `drift left
-in place`, naming that, with `git stash push` as its one choice and no commit.
-The stash makes git write an entry at HEAD; where `git diff` shows the
-differences are yours, `git stash pop` afterwards brings them back and the
-next verb judges them as ordinary edits. When
+in place`, naming that, with two choices and no commit. Where `git diff` shows
+every difference is yours, `rwv doctor --fix --take-files-as-edits` records
+that the files stand on the branch's tip and writes nothing to them: the next
+verb judges every difference as an ordinary edit. It acts only on checkouts of
+the workspace it runs in, and for another workspace's it prints that
+workspace's `rwv -C` line. Where some difference may be the move's reverse,
+that same record would read it as an edit, so the other choice is `git stash
+push`, which keeps every difference. The stash makes git write an entry at
+HEAD; `git stash pop` afterwards brings them back and the next verb judges
+them as ordinary edits. When
 `core.logAllRefUpdates` is `false` git writes none, the hold says so, and
 `git config core.logAllRefUpdates true` before the stash and pop is the exit.
 A clean checkout is not held. Where a path is marked to be added with no

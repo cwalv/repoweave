@@ -799,6 +799,16 @@ pub enum Commands {
         /// the command that merges them back onto the moved tip.
         #[arg(long, requires = "fix", conflicts_with = "merge_edited_drift")]
         set_aside_edited_drift: bool,
+        /// With `--fix`, in each checkout on a branch that differs from its
+        /// HEAD and whose VCS holds no record of where it last stood, record
+        /// that its files stand on the branch's tip, so every difference
+        /// reads as an edit from then on. Nothing is written to the files.
+        /// Use it where none of the differences is the move of the branch
+        /// under the checkout; otherwise the move's reverse reads as an edit.
+        /// Without this flag, `--fix` writes nothing to such a checkout and
+        /// names it.
+        #[arg(long, requires = "fix")]
+        take_files_as_edits: bool,
         /// With `--fix`, end each write of rwv's own that a kill or a failed
         /// step cut short in a checkout of this workspace and that can no
         /// longer be finished (the checkout or its branch moved since):

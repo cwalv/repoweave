@@ -430,6 +430,21 @@ fn moved_and_edited_seat() -> Vec<Step> {
     ]
 }
 
+fn unrecorded_edited_seat() -> Vec<Step> {
+    let at = ww("w");
+    vec![
+        create("w"),
+        Step::hand_commit(&a(), Repo::Lib, "proj--w", &[("edited.txt", "one\ntwo\n")]),
+        Step::git(&at, Repo::Lib, &["reset", "-q", "--hard"]),
+        Step::hand_edit(&at, Repo::Lib, "edited.txt", "one", "ONE"),
+        Step::git(
+            &at,
+            Repo::Lib,
+            &["reflog", "expire", "--expire=now", "--all"],
+        ),
+    ]
+}
+
 fn lib_moved_upstream() -> Vec<Step> {
     vec![
         Step::new_machine(Machine::B),
@@ -491,6 +506,7 @@ fn port_seat() -> Vec<Step> {
 
 const MERGE_EDITED_DRIFT: &[&str] = &["doctor", "--fix", "--merge-edited-drift"];
 const SET_ASIDE_EDITED_DRIFT: &[&str] = &["doctor", "--fix", "--set-aside-edited-drift"];
+const TAKE_FILES_AS_EDITS: &[&str] = &["doctor", "--fix", "--take-files-as-edits"];
 const SWITCH_TO_STABLE: &[&str] = &["switch", "stable"];
 const SYNC: &[&str] = &["sync"];
 const SYNC_CONTINUE: &[&str] = &["sync", "--continue"];
@@ -1203,6 +1219,22 @@ pub(super) const SHAPES: &[Shape] = &[
         kind: Kind::Repair,
         interrupted_at: None,
         bystander_of: Repo::Proj,
+    },
+    Shape {
+        id: "doctor_take_files_as_edits",
+        setup: unrecorded_edited_seat,
+        seed: default_seed,
+        start: TAKE_FILES_AS_EDITS,
+        resume: TAKE_FILES_AS_EDITS,
+        at: seat_w,
+        target: None,
+        stop: None,
+        abort_after: "",
+        abort_meets: nothing,
+        contender: None,
+        refreshes_drift: false,
+        kind: Kind::Repair,
+        interrupted_at: None,
     },
     Shape {
         id: "switch_to_stable",
@@ -2645,6 +2677,13 @@ pub(super) const POINTS: &[Row] = &[
         elsewhere: "as setaside-backup.",
     },
     Row {
+        point: "take-files-held",
+        cells: &[("doctor_take_files_as_edits", Start)],
+        same_as: &[],
+        timing_dependent: false,
+        elsewhere: "only `rwv doctor --fix --take-files-as-edits` records a checkout's files as standing on its tip, and it records no operation: doctor_take_files_as_edits reruns the verb.",
+    },
+    Row {
         point: "recover-marked",
         cells: &[("land_linear_in_place_drifted", Recovered)],
         same_as: &[],
@@ -2961,14 +3000,14 @@ pub(super) const POINTS: &[Row] = &[
     },
     Row {
         point: "doctor-repairs-begun",
-        cells: &[("doctor_merge_edited_drift", Start), ("doctor_set_aside_edited_drift", Start)],
+        cells: &[("doctor_merge_edited_drift", Start), ("doctor_set_aside_edited_drift", Start), ("doctor_take_files_as_edits", Start)],
         same_as: &[],
         timing_dependent: false,
-        elsewhere: "reached only by `rwv doctor --fix`, which records no operation: doctor_merge_edited_drift and doctor_set_aside_edited_drift rerun the verb. tests/doctor/repair_target_changed_test.rs holds it there while a workweave's marker vanishes.",
+        elsewhere: "reached only by `rwv doctor --fix`, which records no operation: doctor_merge_edited_drift, doctor_set_aside_edited_drift and doctor_take_files_as_edits rerun the verb. tests/doctor/repair_target_changed_test.rs holds it there while a workweave's marker vanishes.",
     },
     Row {
         point: "doctor-savepoints-listed",
-        cells: &[("doctor_merge_edited_drift", Start), ("doctor_set_aside_edited_drift", Start)],
+        cells: &[("doctor_merge_edited_drift", Start), ("doctor_set_aside_edited_drift", Start), ("doctor_take_files_as_edits", Start)],
         same_as: &[],
         timing_dependent: false,
         elsewhere: "reached only by `rwv doctor`, which records no operation: doctor_merge_edited_drift reruns the verb. tests/doctor/stopped_op_savepoints_test.rs holds it there while an operation starts.",

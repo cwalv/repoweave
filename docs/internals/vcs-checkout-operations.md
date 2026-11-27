@@ -85,6 +85,12 @@ One operation for every move of a checkout (`BringTo`, `src/vcs/bring.rs`):
   the files equal the tip, so recording that is true. Inside the call the backend
   checks that no tracked edit stands, else refuses `Moved`. "Clean" excludes a
   `NotCompared` edit: a path the VCS does not compare may hold anything.
+  `rwv doctor --fix --take-files-as-edits` is the one verb that asks for it: for each
+  checkout of the workspace it runs in whose drift read as `CheckoutUnrecorded`, in
+  `record_unrecorded` (`src/check.rs`). It runs before the repairs, so the findings that
+  follow read the checkout as `Current`. The backend holds the checkout, passes
+  `take-files-held` between its checks and the ref write, and refuses `Moved` for
+  any other standing.
 - **`Advance`** moves the branch the checkout stands on as one VCS command where the
   VCS has one (git: a fast-forward-only merge, after the backend's own ancestry
   check).

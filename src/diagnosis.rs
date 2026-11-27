@@ -761,7 +761,9 @@ impl State {
                         stood, its branch moved to a commit that does not contain where it \
                         stood, or part of the move taken in a way its history does not show), \
                         nothing it holds is judged an edit and the one choice sets aside every \
-                        difference. Where the checkout is stopped in a merge or copy, nothing \
+                        difference; where only the record is missing, recording the files as \
+                        standing on the tip is the other, for a checkout where no difference is \
+                        the move reversed. Where the checkout is stopped in a merge or copy, nothing \
                         is refreshed, since concluding it would record the move's reverse, and \
                         the one choice abandons the operation",
                 refused_by: "`rwv land`, for a checkout whose edits it judges, in either \
@@ -772,6 +774,7 @@ impl State {
                     Form::DriftRefreshAgain,
                     Form::StashUnreadDrift,
                     Form::UnmarkThenStashUnreadDrift,
+                    Form::TakeFilesAsEdits,
                     Form::AbortOperation,
                 ],
                 verb_offers: &[],
@@ -2153,6 +2156,7 @@ pub enum ChoiceId {
     RemoveLockThenMerge,
     StashUnreadDrift,
     UnmarkThenStashUnreadDrift,
+    TakeFilesAsEdits,
     FreeBranchThenMerge,
     RecreateBranchThenMerge,
     ClearRefusalThenMerge,
@@ -2646,6 +2650,14 @@ impl ChoiceId {
                 keeps_work: "unmarking leaves each file on disk; what is set aside keeps every \
                              other difference, edits included",
             },
+            Self::TakeFilesAsEdits => &ChoiceRow {
+                id: None,
+                phrase: "record that the checkout's files stand on its branch's tip, so every \
+                         difference reads as an edit, where none of them is the branch's move \
+                         reversed",
+                keeps_work: "nothing is written to the files; a difference that is the move \
+                             reversed is then judged an edit like the rest",
+            },
             Self::RemoveLockThenMerge => &ChoiceRow {
                 id: None,
                 phrase: "once no VCS process is running in the checkout, remove the lock on the VCS's record of the checkout \
@@ -2906,6 +2918,7 @@ pub enum Form {
     RemoveLockThenMerge,
     StashUnreadDrift,
     UnmarkThenStashUnreadDrift,
+    TakeFilesAsEdits,
     FreeBranchThenMerge,
     RecreateBranchThenMerge,
     ClearRefusalThenMerge,
@@ -2942,7 +2955,7 @@ impl FormRow {
 }
 
 impl Form {
-    pub const ALL: [Form; 142] = [
+    pub const ALL: [Form; 143] = [
         Self::C1Pull,
         Self::C1UpdateRemote,
         Self::C1UpdateRemoteCommit,
@@ -3082,6 +3095,7 @@ impl Form {
         Self::WorkInFeature,
         Self::StashUnreadDrift,
         Self::UnmarkThenStashUnreadDrift,
+        Self::TakeFilesAsEdits,
         Self::FreeBranchThenMerge,
         Self::RecreateBranchThenMerge,
         Self::ClearRefusalThenMerge,
@@ -3909,6 +3923,12 @@ impl Form {
                     Do(Action::SetAsideEdits(Including::Nothing)),
                 ],
                 at: W::Checkout,
+                shipped: true,
+            },
+            Self::TakeFilesAsEdits => &FormRow {
+                choice: C::TakeFilesAsEdits,
+                steps: &[Rwv("rwv doctor --fix --take-files-as-edits")],
+                at: W::CheckoutsWorkspace,
                 shipped: true,
             },
             Self::RemoveLockThenMerge => &FormRow {
@@ -5443,14 +5463,19 @@ pub fn drift_unread(
     let judging = State::EditsDriftLeftInPlace
         .of(repo)
         .subject(format!("its drift could not be read: {e:#}"));
+    let take = matches!(e, crate::cause::Cause::Unrecorded { .. });
     let marked = marked_to_add(vcs, views, dir);
     if marked.is_empty() {
-        return judging.only_forms(&[Form::StashUnreadDrift]);
+        return match take {
+            true => judging.only_forms(&[Form::StashUnreadDrift, Form::TakeFilesAsEdits]),
+            false => judging.only_forms(&[Form::StashUnreadDrift]),
+        };
     }
-    judging
-        .listing(&marked)
-        .bind_list("<paths>", &marked)
-        .only_forms(&[Form::UnmarkThenStashUnreadDrift])
+    let judging = judging.listing(&marked).bind_list("<paths>", &marked);
+    match take {
+        true => judging.only_forms(&[Form::UnmarkThenStashUnreadDrift, Form::TakeFilesAsEdits]),
+        false => judging.only_forms(&[Form::UnmarkThenStashUnreadDrift]),
+    }
 }
 
 /// The paths `dir`'s index marks to be added with no content recorded.

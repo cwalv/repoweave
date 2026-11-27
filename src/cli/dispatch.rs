@@ -1769,6 +1769,7 @@ pub fn run() -> anyhow::Result<()> {
             forget_gone_workspace,
             merge_edited_drift,
             set_aside_edited_drift,
+            take_files_as_edits,
             abandon_interrupted,
             kind,
             project,
@@ -1824,6 +1825,9 @@ pub fn run() -> anyhow::Result<()> {
                     claim_releases,
                     consent::DriftConsents {
                         edited: edited_drift,
+                        take_files_as_edits: consent::TakeFilesAsEditsConsent::from_flag(
+                            take_files_as_edits,
+                        ),
                         abandon_interrupted: consent::AbandonInterruptedConsent::from_flag(
                             abandon_interrupted,
                         ),

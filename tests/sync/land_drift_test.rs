@@ -2142,10 +2142,14 @@ fn held_at(f: &Fixture, dir: &Path, args: &[&str], point: &str) -> common::pause
 /// Runs the printed choice line holding `holding`, as printed: a `git -C`
 /// line through git, an `rwv` line through the binary under test.
 fn run_printed(said: &str, holding: &str, dir: &Path) -> std::process::Output {
-    let line = said
-        .lines()
-        .map(str::trim)
-        .find(|l| (l.starts_with("git -C ") || l.starts_with("rwv ")) && l.contains(holding))
+    let lines = || said.lines().map(str::trim);
+    let line = lines()
+        .find(|l| *l == holding)
+        .or_else(|| {
+            lines().find(|l| {
+                (l.starts_with("git -C ") || l.starts_with("rwv ")) && l.contains(holding)
+            })
+        })
         .unwrap_or_else(|| panic!("no printed line holds `{holding}`:\n{said}"));
     let words: Vec<&str> = line.split_whitespace().collect();
     match words[0] {
@@ -4697,9 +4701,13 @@ fn printed_commands(stderr: &str) -> Vec<String> {
         .collect()
 }
 
-/// Run every printed command as printed.
+/// Run every printed command as printed, except the one that records the
+/// files as edits, which no other choice composes with.
 fn run_every_choice(stderr: &str, dir: &Path) {
-    let commands = printed_commands(stderr);
+    let commands: Vec<String> = printed_commands(stderr)
+        .into_iter()
+        .filter(|line| !line.ends_with("--take-files-as-edits"))
+        .collect();
     assert!(!commands.is_empty(), "{stderr}");
     for line in &commands {
         let out = run_printed(stderr, line, dir);
@@ -4788,9 +4796,99 @@ fn an_edit_in_a_checkout_with_no_reflog_entry_is_held_with_the_stash_alone() {
 
     let stderr = common::cli::refused(&out, State::EditsDriftLeftInPlace);
     assert!(stderr.contains("where this checkout of"), "{stderr}");
-    assert_eq!(printed_commands(&stderr).len(), 1, "{stderr}");
+    let printed = printed_commands(&stderr);
+    assert_eq!(printed.len(), 2, "{stderr}");
+    assert!(
+        printed
+            .iter()
+            .any(|line| line.ends_with("rwv doctor --fix --take-files-as-edits")),
+        "{stderr}"
+    );
     run_every_choice(&stderr, &f.ww);
     assert_eq!(common::git_in(&f.ww_lib, &["status", "--porcelain"]), "");
+}
+
+/// `--take-files-as-edits` ends the hold of a checkout with no record of
+/// where it stood without writing a file: the differences read as edits, the
+/// landing no longer refuses them as drift, and the checkout is as it was.
+#[test]
+fn take_files_as_edits_records_an_unrecorded_checkout_and_writes_no_file() {
+    for how in NO_ENTRY {
+        let f = fixture_without_entry(how);
+        std::fs::write(f.ww_lib.join("README.md"), "edited\n").unwrap();
+        let before = common::git_in(&f.ww_lib, &["status", "--porcelain"]);
+        let out = common::cli::run(&["lock"], &f.ww);
+        common::cli::refused(&out, State::EditsDriftLeftInPlace);
+
+        let out = common::cli::run(&["doctor", "--fix", "--take-files-as-edits"], &f.ww);
+
+        let said = common::cli::describe(&out);
+        assert!(
+            said.contains("recorded that its files stand on its branch's tip"),
+            "{how:?}:\n{said}"
+        );
+        assert!(
+            !said.contains("drift could not be read"),
+            "{how:?}:\n{said}"
+        );
+        assert_eq!(
+            common::git_in(&f.ww_lib, &["status", "--porcelain"]),
+            before,
+            "{how:?}: no file was written"
+        );
+        assert_eq!(
+            read(&f.ww_lib.join("README.md")).as_deref(),
+            Some("edited\n")
+        );
+        let out = common::cli::run(&["lock"], &f.ww);
+        common::cli::refused(&out, State::EditsDirty);
+    }
+}
+
+/// Without the flag `--fix` writes nothing to such a checkout and names it.
+#[test]
+fn doctor_fix_without_take_files_as_edits_leaves_an_unrecorded_checkout_held() {
+    let f = fixture_without_entry(NoEntry::ExpiredByHand);
+    std::fs::write(f.ww_lib.join("README.md"), "edited\n").unwrap();
+
+    let out = common::cli::run(&["doctor", "--fix"], &f.ww);
+
+    let said = common::cli::describe(&out);
+    assert!(said.contains("drift could not be read"), "{said}");
+    assert!(said.contains("--take-files-as-edits"), "{said}");
+    let out = common::cli::run(&["lock"], &f.ww);
+    common::cli::refused(&out, State::EditsDriftLeftInPlace);
+}
+
+/// The flag is a consent to `--fix`'s write, so it is refused without it.
+#[test]
+fn take_files_as_edits_is_refused_without_fix() {
+    let f = fixture();
+    let out = common::cli::run(&["doctor", "--take-files-as-edits"], &f.ww);
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("--fix"),
+        "{}",
+        common::cli::describe(&out)
+    );
+}
+
+/// A checkout that holds a record of where it stood has nothing for the flag
+/// to take: its edits are edits already and the run writes nothing.
+#[test]
+fn take_files_as_edits_writes_nothing_to_a_recorded_checkout() {
+    let f = fixture();
+    std::fs::write(f.ww_lib.join("README.md"), "edited\n").unwrap();
+    let log = common::git_in(&f.ww_lib, &["reflog", "show", "HEAD"]);
+
+    let out = common::cli::run(&["doctor", "--fix", "--take-files-as-edits"], &f.ww);
+
+    assert!(
+        !common::cli::describe(&out).contains("recorded that its files stand"),
+        "{}",
+        common::cli::describe(&out)
+    );
+    assert_eq!(common::git_in(&f.ww_lib, &["reflog", "show", "HEAD"]), log);
 }
 
 /// Whether the installed git creates repositories on the reftable ref storage.
@@ -4850,7 +4948,7 @@ fn a_held_checkout_with_a_path_marked_to_be_added_is_offered_unmarking_it_first(
     let out = common::cli::run(&["lock"], &f.ww);
 
     let stderr = common::cli::refused(&out, State::EditsDriftLeftInPlace);
-    assert_eq!(printed_commands(&stderr).len(), 2, "{stderr}");
+    assert_eq!(printed_commands(&stderr).len(), 3, "{stderr}");
     assert!(!common::cli::prose(&stderr).contains("commit"), "{stderr}");
     run_every_choice(&stderr, &f.ww);
     assert_eq!(

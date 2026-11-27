@@ -45,6 +45,7 @@ mod status_relation_token_test;
 mod status_selector_test;
 mod status_wire_path_test;
 mod stopped_op_savepoints_test;
+mod take_files_as_edits_test;
 mod target_line_test;
 mod unknown_segment_clone_test;
 mod unmigrated_workweave_test;

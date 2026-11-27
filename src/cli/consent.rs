@@ -235,6 +235,22 @@ impl SetAsideEditedDriftConsent {
     }
 }
 
+/// Proof that the operator consented to `rwv doctor --fix` recording that a
+/// checkout's files stand on its branch's tip, so each difference from it
+/// reads as an edit. Minted from `--take-files-as-edits`.
+///
+/// `Copy`: see [`DiscardUnlandedConsent`]'s doc comment.
+#[derive(Debug, Clone, Copy)]
+pub struct TakeFilesAsEditsConsent(());
+
+impl TakeFilesAsEditsConsent {
+    /// `pub(in crate::cli)`: see [`DiscardUnlandedConsent::from_flag`]'s doc
+    /// comment.
+    pub(in crate::cli) fn from_flag(take: bool) -> Option<Self> {
+        take.then_some(Self(()))
+    }
+}
+
 /// Proof that the operator consented to ending rwv's own interrupted writes
 /// that can no longer be finished, keeping what they leave as backups.
 /// Minted from `--abandon-interrupted`.
@@ -254,6 +270,7 @@ impl AbandonInterruptedConsent {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct DriftConsents {
     pub edited: Option<EditedDriftConsent>,
+    pub take_files_as_edits: Option<TakeFilesAsEditsConsent>,
     pub abandon_interrupted: Option<AbandonInterruptedConsent>,
 }
 

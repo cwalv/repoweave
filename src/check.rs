@@ -11385,6 +11385,7 @@ fn unreadable_claim_text(seen: &[u8]) -> String {
 /// them, the checkouts it wrote nothing to, and whether any held such a file.
 struct HeldDrift {
     resolving: Option<crate::vcs::EditResolution>,
+    taking: Option<crate::cli::consent::TakeFilesAsEditsConsent>,
     refused: crate::diagnosis::Report,
     abandoning: Option<crate::cli::consent::AbandonInterruptedConsent>,
     merge_found: bool,
@@ -11775,6 +11776,52 @@ fn settle_held_drift(
         held: held_checkouts,
         merged: merged_checkouts,
     }
+}
+
+/// Record that the files of each unrecorded checkout in this workspace stand
+/// on its branch's tip, so every difference reads as an edit, and name the
+/// checkouts recorded.
+fn record_unrecorded(
+    backends: &Backends,
+    views: &crate::views::Views,
+    unrecorded: &[UnrecordedCheckout],
+    homes: &Homes,
+    kind_filter: Option<&KindFilter>,
+    fix_errors: &mut FixErrors,
+) -> std::collections::HashSet<std::path::PathBuf> {
+    let mut recorded = std::collections::HashSet::new();
+    for checkout in unrecorded {
+        let location = match &checkout.workweave {
+            Some(ww) => format!("{ww}/{}", checkout.repo),
+            None => checkout.repo.to_string(),
+        };
+        if homes.elsewhere(&checkout.workweave).is_some() {
+            continue;
+        }
+        if kind_filter.is_some_and(|filter| !filter.admits_issue(&checkout.issue())) {
+            continue;
+        }
+        let vcs = &*backends.at(&checkout.at);
+        match views.bring_to(
+            vcs,
+            &checkout.at,
+            crate::vcs::BringTo::TakeFilesAsEdits,
+            None,
+        ) {
+            Ok(_) => {
+                outln!(
+                    "[fixed] core: {location}: recorded that its files stand on its branch's \
+                     tip; every difference from it reads as an edit"
+                );
+                recorded.insert(checkout.at.clone());
+            }
+            Err(e) => fix_errors.push(crate::integration::IssueMessage::failed(
+                format!("{location}: recording its files as edits failed"),
+                &e,
+            )),
+        }
+    }
+    recorded
 }
 
 /// A carry's outcome its checkout's record holds and no verb has printed:
@@ -13574,6 +13621,9 @@ pub fn run_check(
             .edited
             .filter(|_| repair == Repair::Apply)
             .map(crate::cli::consent::EditedDriftConsent::resolution),
+        taking: drift
+            .take_files_as_edits
+            .filter(|_| repair == Repair::Apply),
         refused: crate::diagnosis::Report::default(),
         abandoning: drift
             .abandon_interrupted
@@ -13694,6 +13744,19 @@ pub fn run_check(
             &pass,
         );
     }
+    let recorded = match (fix, held.taking) {
+        (true, Some(_)) => record_unrecorded(
+            &world.backends,
+            views,
+            &findings.unrecorded,
+            &held.homes,
+            kind_filter,
+            &mut fix_errors,
+        ),
+        _ => std::collections::HashSet::new(),
+    };
+    let findings = findings.reporting_unrecorded(&recorded, &held.homes);
+    let mut findings = findings;
     if fix {
         let (in_scope, out_of_scope): (Vec<_>, Vec<_>) = std::mem::take(&mut findings.violations)
             .into_iter()
@@ -14130,12 +14193,61 @@ enum ScanProgress {
 pub struct DoctorFindings {
     violations: Vec<CheckViolation>,
     issues: Vec<Issue>,
+    /// The checkouts whose drift was unread for want of a record of where
+    /// they stood: reported as issues once `--fix` has had its chance to
+    /// record the files as standing on the tip.
+    unrecorded: Vec<UnrecordedCheckout>,
     filtered: bool,
     workweave_dirs: std::collections::HashMap<WorkweaveId, std::path::PathBuf>,
     repo_locations: std::collections::HashMap<(Option<WorkweaveId>, RepoPath), std::path::PathBuf>,
 }
 
+/// A checkout that differs from its branch's tip and whose VCS holds no
+/// record of where it stood, with the finding that says so.
+struct UnrecordedCheckout {
+    workweave: Option<WorkweaveId>,
+    repo: RepoPath,
+    at: std::path::PathBuf,
+    said: String,
+}
+
+impl UnrecordedCheckout {
+    fn issue(&self) -> Issue {
+        Issue {
+            kind: IssueKind::CoreFinding,
+            source: IssueSource::Core,
+            severity: crate::integration::Severity::Error,
+            message: self.said.clone().into(),
+            safe_to_fix: false,
+        }
+    }
+}
+
 impl DoctorFindings {
+    /// The findings for the unrecorded checkouts `--fix` did not record.
+    fn reporting_unrecorded(
+        mut self,
+        recorded: &std::collections::HashSet<std::path::PathBuf>,
+        homes: &Homes,
+    ) -> Self {
+        let left = std::mem::take(&mut self.unrecorded);
+        self.issues.extend(
+            left.into_iter()
+                .filter(|checkout| !recorded.contains(&checkout.at))
+                .map(|mut checkout| {
+                    if let Some(home) = homes.elsewhere(&checkout.workweave) {
+                        checkout.said.push_str(&format!(
+                            "; the checkout is in another workspace, where `rwv -C {} doctor --fix \
+                             --take-files-as-edits` records its files as edits",
+                            shell_word(&home.display().to_string())
+                        ));
+                    }
+                    checkout.issue()
+                }),
+        );
+        self
+    }
+
     fn with_issues(mut self, issues: Vec<Issue>) -> Self {
         self.issues.extend(issues);
         self
@@ -14277,6 +14389,7 @@ fn collect_doctor_violations(
     violations.extend(leftovers);
     violations.extend(scan_locks_pinned_by_name(&input.projects));
     let mut unjudged: Vec<String> = Vec::new();
+    let mut unrecorded: Vec<UnrecordedCheckout> = Vec::new();
     violations.extend(scan_history_disagreements(
         views,
         ctx,
@@ -14521,12 +14634,21 @@ fn collect_doctor_violations(
                             .replace("<paths>", &marked.join(" "))
                     ),
                 };
-                unjudged.push(format!(
+                let said = format!(
                     "{repo_path}: its drift could not be read, so nothing it holds is judged an \
                      edit, and a commit there could record the move's reverse: {e:#}; {unmark}`{}` \
                      keeps every difference and leaves the checkout's files matching what it stands on",
                     at(crate::vcs::Action::SetAsideEdits(crate::vcs::Including::Nothing))
-                ));
+                );
+                match e {
+                    crate::cause::Cause::Unrecorded { .. } => unrecorded.push(UnrecordedCheckout {
+                        workweave: ww_label.clone(),
+                        repo: repo_path.clone(),
+                        at: repo_abs.to_path_buf(),
+                        said,
+                    }),
+                    _ => unjudged.push(said),
+                }
                 continue;
             }
         };
@@ -14704,6 +14826,7 @@ fn collect_doctor_violations(
         .collect();
 
     DoctorFindings {
+        unrecorded,
         violations,
         issues: unjudged
             .into_iter()
@@ -14743,6 +14866,7 @@ pub fn run_check_json(
     let views = &crate::views::Views::new();
     let world = load_doctor_world(views, ctx, scope)?;
     let findings = collect_doctor_violations(views, ctx, &world, ScanProgress::Silent)
+        .reporting_unrecorded(&std::collections::HashSet::new(), &Homes::default())
         .with_issues(collect_doctor_issues(views, &world, Repair::Report, None))
         .admitting(kind_filter);
     let verdict = doctor_verdict(

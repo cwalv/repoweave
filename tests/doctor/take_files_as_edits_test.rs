@@ -1,0 +1,70 @@
+//! `rwv doctor --fix --take-files-as-edits` acts on the checkouts of the
+//! workspace it runs in and names the command for another workspace's.
+
+use crate::common;
+
+const APP: &str = "github/acme/app";
+
+fn unrecorded_seat() -> (
+    common::PushWorkspace,
+    std::path::PathBuf,
+    std::path::PathBuf,
+) {
+    let w = common::build_workspace("proj", &[(APP, "owned")]);
+    let out = common::rwv()
+        .args(["workweave", "create", "--project", "proj", "seat"])
+        .current_dir(&w.workspace)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", common::cli::describe(&out));
+    let seat = w.workspace.parent().unwrap().join(".workweaves/proj--seat");
+    let app = seat.join(APP);
+    let first = common::git_in(&app, &["ls-files"])
+        .lines()
+        .next()
+        .expect("the member tracks a file")
+        .to_owned();
+    std::fs::write(app.join(first), "changed\n").unwrap();
+    common::git_in(&app, &["reflog", "expire", "--expire=now", "--all"]);
+    (w, seat, app)
+}
+
+fn doctor(args: &[&str], at: &std::path::Path) -> String {
+    let out = common::rwv()
+        .arg("doctor")
+        .args(args)
+        .current_dir(at)
+        .output()
+        .unwrap();
+    common::cli::describe(&out)
+}
+
+#[test]
+fn from_the_primary_a_seats_unrecorded_checkout_is_named_with_the_command_for_the_seat() {
+    let (w, seat, app) = unrecorded_seat();
+    let log = common::git_in(&app, &["reflog", "show", "HEAD"]);
+
+    let said = doctor(&["--fix", "--take-files-as-edits"], &w.workspace);
+
+    assert!(said.contains("drift could not be read"), "{said}");
+    assert!(said.contains("another workspace"), "{said}");
+    assert!(
+        said.contains(&format!("rwv -C {}", seat.display())),
+        "{said}"
+    );
+    assert_eq!(common::git_in(&app, &["reflog", "show", "HEAD"]), log);
+}
+
+#[test]
+fn from_the_seat_its_unrecorded_checkout_is_recorded() {
+    let (_w, seat, app) = unrecorded_seat();
+
+    let said = doctor(&["--fix", "--take-files-as-edits"], &seat);
+
+    assert!(said.contains("recorded that its files stand"), "{said}");
+    assert!(!said.contains("drift could not be read"), "{said}");
+    assert!(
+        !common::git_in(&app, &["reflog", "show", "HEAD"]).is_empty(),
+        "the checkout records where it stands"
+    );
+}

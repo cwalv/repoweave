@@ -1101,6 +1101,7 @@ fn take_files_as_edits(at: At<'_>, plan: BringPlan) -> Result<Brought, VcsError>
         return Err(refused(dir, Why::Moved, Some(now)));
     }
     let t = plan.target.clone().expect("planned on a tip");
+    crate::test_pause::point("take-files-held");
     GitVcs::run(
         [
             "update-ref",

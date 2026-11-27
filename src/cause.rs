@@ -109,9 +109,12 @@ impl fmt::Display for Cause {
             } => write!(
                 f,
                 "the VCS holds no record of where this checkout of {} last stood, so rwv \
-                 cannot tell drift from edits; setting every difference aside makes the VCS \
-                 record where the checkout stands and ends this; where every difference is \
-                 yours, taking back what was set aside brings them back as edits",
+                 cannot tell drift from edits; where none of the differences is the branch's \
+                 move reversed, `rwv doctor --fix --take-files-as-edits` records that the files \
+                 stand on the branch's tip, so every difference reads as an edit; otherwise \
+                 setting every difference aside makes the VCS record where the checkout stands \
+                 and ends this, and where every difference is yours, taking back what was set \
+                 aside brings them back as edits",
                 repo.display()
             ),
             Self::Unrecorded {
@@ -121,8 +124,10 @@ impl fmt::Display for Cause {
                 f,
                 "the VCS is set never to record where this checkout of {} stands, so rwv \
                  cannot tell drift from edits; run the {turn_on} to let it record it, after which \
-                 setting every difference aside ends this, and taking back what was set aside \
-                 brings the differences back as edits",
+                 `rwv doctor --fix --take-files-as-edits` records that the files stand on the \
+                 branch's tip where none of the differences is the branch's move reversed, and \
+                 otherwise setting every difference aside ends this, and taking back what was \
+                 set aside brings the differences back as edits",
                 repo.display()
             ),
             Self::Rewritten {

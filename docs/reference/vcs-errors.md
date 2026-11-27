@@ -88,10 +88,13 @@ HEAD. It judges neither. `recording_off` is `true` when the VCS is set never to
 record it, which is why it holds none. (For git, `core.logAllRefUpdates` is
 `false`.)
 
-**Exits.** Set every difference aside without recording any of it; setting
-them aside makes the VCS record the checkout at the current tip, which ends
-this. Where the differences are all yours, taking them back afterwards brings
-them back and the next verb judges them as edits. With `recording_off`, turn
+**Exits.** Where none of the differences is the branch's move reversed,
+`rwv doctor --fix --take-files-as-edits` records that the files stand on the
+branch's tip and writes nothing to them, so the next verb judges every
+difference as an edit. Otherwise set every difference aside without recording
+any of it; setting them aside makes the VCS record the checkout at the current
+tip, which ends this. Where the differences are all yours, taking them back
+afterwards brings them back and the next verb judges them as edits. With `recording_off`, turn
 recording on first; the message prints the VCS action that does. (For git,
 `git stash push` sets the differences aside, `git stash pop` takes them back,
 and `git config core.logAllRefUpdates true` turns recording on.) Differences
