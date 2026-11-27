@@ -3,8 +3,8 @@
 //!
 //! The property: an update in one workspace changes neither the content nor
 //! the permissions of a file in another. A backend may declare
-//! `WorkspacePopulation::updates_replace_files` on a platform only where the
-//! tests here hold there. Where the property does not hold, a test asserts
+//! `Identity::updates_replace_files` on a platform only where the tests here
+//! hold there. Where the property does not hold, a test asserts
 //! what the platform does instead, so a change in git turns it red rather
 //! than passing unnoticed.
 //!
@@ -16,13 +16,14 @@
 //!
 //! Each update is the `Vcs` method rwv's verbs reach for it, called directly:
 //! the witness-carrying wrappers rwv calls delegate to these with the same
-//! arguments, and a test crate cannot mint their consent tokens.
+//! arguments, and a test crate cannot mint their consent tokens. A repair,
+//! which the backend runs inside a placement, is the git command it runs.
 
 use repoweave::git::git_vcs;
 use repoweave::manifest::{ProjectName, WorkweaveId, WorkweaveName};
 use repoweave::vcs::{
-    ContentIdentity, DerivedContentPolicy, EphemeralRefName, FoundBranch, RawRefName, RefOrigin,
-    ResolvedRevisionId, TrackedFile, Vcs, WorkspacePopulation,
+    ContentIdentity, DerivedContentPolicy, EphemeralRefName, FoundBranch, Holding, Placer, Placing,
+    RawRefName, RefOrigin, ResolvedRevisionId, TrackedFile, Vcs,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -88,9 +89,15 @@ impl Weave {
         dest
     }
 
-    /// A workspace with nothing written, created through the backend on a
-    /// branch of its own.
-    fn unpopulated(&self, vcs: &dyn Vcs, name: &str, at: &ResolvedRevisionId) -> PathBuf {
+    /// A workspace created through the backend on a branch of its own, its
+    /// files placed by `placer` where it places them.
+    fn placed(
+        &self,
+        vcs: &dyn Vcs,
+        name: &str,
+        at: &ResolvedRevisionId,
+        placer: &mut dyn Placer,
+    ) -> (PathBuf, repoweave::vcs::Placed) {
         let project = ProjectName::new("conformance").unwrap();
         let found = FoundBranch::minted(
             self.store.clone(),
@@ -104,17 +111,17 @@ impl Weave {
             at.clone(),
         );
         let dest = self.tmp.path().join(name);
-        let origin = repoweave::vcs::create_on(
+        let (origin, placed) = repoweave::vcs::create_placing_on(
             vcs,
             &repoweave::views::Views::new(),
             &found,
             &dest,
-            repoweave::vcs::CheckoutFiles::Unwritten,
+            repoweave::vcs::CheckoutFiles::Placed(placer),
             None,
         )
         .unwrap();
         assert_eq!(origin, RefOrigin::Authored, "fixture check: the ref is new");
-        dest
+        (dest, placed.expect("git places files"))
     }
 }
 
@@ -127,11 +134,6 @@ fn commit(repo: &Path, files: &[(&str, &[u8])]) -> ResolvedRevisionId {
     repoweave::views::Views::new()
         .head(&*git_vcs(), repo)
         .unwrap()
-}
-
-fn population(vcs: &dyn Vcs) -> &dyn WorkspacePopulation {
-    vcs.population()
-        .expect("the git under test answers the population questions")
 }
 
 fn set_writable(path: &Path, writable: bool) {
@@ -229,7 +231,7 @@ impl Update {
     }
 
     fn run(self, w: &Weave, vcs: &dyn Vcs, updater: &Path) {
-        let paths = vec![SHARED.to_owned()];
+        let paths = [SHARED.to_owned()];
         match self {
             Update::DetachedCheckout => {
                 let views = repoweave::views::Views::new();
@@ -320,7 +322,11 @@ impl Update {
                 .refreshed
                 .expect("the moved branch left the shared file stale");
             }
-            Update::Repair => population(vcs).check_out_paths(updater, &paths).unwrap(),
+            Update::Repair => {
+                let mut argv = vec!["checkout-index", "-f", "-u", "--"];
+                argv.extend(paths.iter().map(String::as_str));
+                common::git_in(updater, &argv);
+            }
         }
     }
 }
@@ -414,7 +420,7 @@ replace_never_rewrite! {
 /// A platform joins by its CI leg passing them and this pin changing with it.
 #[test]
 fn the_declaration_follows_where_the_property_is_observed() {
-    let declared = population(git_vcs().as_ref()).updates_replace_files();
+    let declared = git_vcs().identity().updates_replace_files;
     assert_eq!(
         declared,
         cfg!(target_os = "linux"),
@@ -446,8 +452,6 @@ fn population_leaves_every_placed_file_as_it_was_placed() {
         .unwrap();
     let source = w.checked_out("source", &at);
     set_writable(&source.join("read-only.txt"), false);
-    let target = w.unpopulated(vcs.as_ref(), "target", &at);
-
     let linked = ["linked.txt", "read-only.txt", "run.sh"];
     let copied = ["copied.txt"];
     let mut placed: Vec<String> = linked
@@ -456,42 +460,26 @@ fn population_leaves_every_placed_file_as_it_was_placed() {
         .map(|p| (*p).to_owned())
         .collect();
     placed.sort();
-    let wanted = identities(population(vcs.as_ref()).tracked_files(&target).unwrap());
-    let offered = identities(
-        population(vcs.as_ref())
-            .files_holding_recorded_content(&source, &placed)
-            .unwrap(),
-    );
-    for path in &placed {
-        assert!(
-            wanted[path].is_some() && wanted[path] == offered[path],
-            "fixture check: {path} is not shareable from the source"
-        );
-    }
-    for path in linked {
-        std::fs::hard_link(source.join(path), target.join(path)).unwrap();
-    }
-    for path in copied {
-        std::fs::copy(source.join(path), target.join(path)).unwrap();
-    }
-    let as_placed: Vec<Kept> = placed.iter().map(|p| kept(&target.join(p))).collect();
+    let mut placer = ByHand {
+        source: source.clone(),
+        linked: linked.iter().map(|p| (*p).to_owned()).collect(),
+        placed: placed.clone(),
+        as_placed: BTreeMap::new(),
+    };
+    let (target, outcome) = w.placed(vcs.as_ref(), "target", &at, &mut placer);
 
-    population(vcs.as_ref()).finish_checkout(&target).unwrap();
-
-    let as_finished: Vec<Kept> = placed.iter().map(|p| kept(&target.join(p))).collect();
+    let as_finished: BTreeMap<String, Kept> = placed
+        .iter()
+        .map(|p| (p.clone(), kept(&target.join(p))))
+        .collect();
     assert_eq!(
         as_finished,
-        as_placed,
+        placer.as_placed,
         "finishing touched a placed file, on {}",
         std::env::consts::OS
     );
-    let holding: Vec<String> = population(vcs.as_ref())
-        .files_holding_recorded_content(&target, &placed)
-        .unwrap()
-        .into_iter()
-        .map(|f| f.path)
-        .collect();
-    assert_eq!(holding, placed);
+    assert_eq!(outcome.kept, placed);
+    assert_eq!(outcome.backup, None);
     assert_eq!(
         std::fs::read(target.join("unplaced.txt")).unwrap(),
         b"unplaced\n",
@@ -524,6 +512,42 @@ fn assert_still_shared(source: &Path, target: &Path, linked: &[&str]) {
             b"written through the source\n",
             "{path} no longer shares its source's file"
         );
+    }
+}
+
+/// Places the files of `placed` from `source` by hand, linking those of
+/// `linked` and copying the rest, once the backend offers each as holding the
+/// content it records, and notes each as placed.
+struct ByHand {
+    source: PathBuf,
+    linked: BTreeSet<String>,
+    placed: Vec<String>,
+    as_placed: BTreeMap<String, Kept>,
+}
+
+impl Placer for ByHand {
+    fn plan(&mut self, _dest: &Path, wanted: &[&TrackedFile], _: Placing, holding: &Holding<'_>) {
+        let wanted = identities(wanted.iter().map(|f| (*f).clone()).collect());
+        let offered = identities(holding(&self.source, &self.placed).unwrap());
+        for path in &self.placed {
+            assert!(
+                wanted[path].is_some() && wanted[path] == offered[path],
+                "fixture check: {path} is not shareable from the source"
+            );
+        }
+    }
+
+    fn place(&mut self, dest: &Path, path: &str, _: Placing) -> bool {
+        if !self.placed.iter().any(|p| p == path) {
+            return false;
+        }
+        match self.linked.contains(path) {
+            true => std::fs::hard_link(self.source.join(path), dest.join(path)).unwrap(),
+            false => drop(std::fs::copy(self.source.join(path), dest.join(path)).unwrap()),
+        }
+        self.as_placed
+            .insert(path.to_owned(), kept(&dest.join(path)));
+        true
     }
 }
 
@@ -576,15 +600,16 @@ fn equal_identities_check_out_to_equal_bytes() {
         ("true-a", "true"),
         ("true-b", "true"),
     ] {
-        let workspace = w.unpopulated(vcs.as_ref(), name, &w.after);
+        let workspace = w.checked_out(name, &w.after);
         common::git_in(
             &workspace,
             &["config", "--worktree", "core.autocrlf", autocrlf],
         );
-        let tracked = population(vcs.as_ref()).tracked_files(&workspace).unwrap();
-        population(vcs.as_ref())
-            .finish_checkout(&workspace)
-            .unwrap();
+        let tracked = vcs.open(&workspace).unwrap().tracked().unwrap();
+        for file in &tracked {
+            std::fs::remove_file(workspace.join(&file.path)).unwrap();
+        }
+        common::git_in(&workspace, &["checkout-index", "-a", "-u"]);
         for file in tracked {
             checked_out.push(CheckedOut {
                 workspace: name,

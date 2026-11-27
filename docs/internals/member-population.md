@@ -8,7 +8,7 @@
 > that is a UX gap: file it rather than working around it at the file level.
 
 **Audience:** someone changing how a member's tracked files reach a workspace —
-the `WorkspacePopulation` questions, the sharing engine in `src/share.rs`, the
+the placement seam (`CheckoutFiles::Placed` and `Placer`), the sharing engine in `src/share.rs`, the
 settle chokepoint in `src/settle.rs`, role changes, or the migration from the
 old symlink shape. It describes what is built. Symbol names are checked against
 the tree at time of writing; nothing is cited by line number.
@@ -66,28 +66,48 @@ one file between workspaces safe. Precisely:
 
 Every other member's tracked files are writable by their owner.
 
-## 3. The population questions
+## 3. The placement seam
 
-Population goes through the `Vcs` trait. `Vcs::population()` returns
-`Option<&dyn WorkspacePopulation>`; `None` is a complete answer, and a backend
-that gives it gets plain creation through `LinkedCheckouts::create_checkout`
-with `CheckoutFiles::Written`. A backend
-answers every population question or none, so no caller can half-populate a
-workspace. Git is the first backend, not the definition: each question is one a
-repository can be asked without naming git's mechanism.
+Placement goes through three seam entries:
 
-1. **`LinkedCheckouts::create_checkout` with `CheckoutFiles::Unwritten`**:
-   the same birth and branch handling, writing no tracked file. The new workspace already
-   records what it is a checkout of. Git: `worktree add --no-checkout`, then
-   `read-tree HEAD`, so the index holds the revision before any file exists.
-   The next question reads attributes from that index (`check-attr --cached`),
-   since no `.gitattributes` file is on disk yet.
-2. **`tracked_files`**: every tracked file the workspace records, as
-   `TrackedFile { path, kind }`. `TrackedFileKind` is `File { executable,
-   identity }`, `Symlink` or `NestedRepository`, so only a regular file can
-   carry an identity. A `ContentIdentity` is opaque: two equal identities from
-   workspaces of one repository check out to equal bytes; unequal ones promise
-   nothing. A file without one is never placed from elsewhere.
+- `LinkedCheckouts::create_checkout` with `CheckoutFiles::Placed(&mut dyn
+  Placer)`;
+- `CheckoutOps::tracked`;
+- `CheckoutOps::place`.
+
+There is also one field, `Identity::updates_replace_files`. The backend owns
+the order of the steps and the verification. Core owns the `Placer`, which
+moves files and never reads the VCS. Git is the first backend, not the
+definition: each step is one a repository can be asked without naming git's
+mechanism.
+
+1. **`create_checkout` with `CheckoutFiles::Placed`**: the same birth and branch
+   handling, with the files placed inside the create's bracket, under its
+   marker. The steps, each with its pause point:
+   1. Register the checkout with no file written. Git: `worktree add
+      --no-checkout`, then `read-tree HEAD`, so the index holds the revision
+      before any file exists, and attributes are read from it (`check-attr
+      --cached`) (`create-added`).
+   2. Read every tracked file the checkout records.
+   3. Hand the placer those that carry an identity (`Placer::plan`), then ask
+      it for each path in turn (`Placer::place`) (`create-placing`, after the
+      first placed path).
+   4. Write every missing file and run the hook the VCS's own checkout runs
+      (`create-filled`).
+   5. Verify each placed path byte-exact. Any path that does not hold the
+      record is kept first, in one backup, and then written again
+      (`create-verified`).
+   6. Unmark.
+
+   `Born::placed` reports the paths placed and kept, how many files the
+   backend wrote, and the backup, if any.
+2. **What a checkout writes** (`CheckoutOps::tracked`, the backend's
+   `tracked_in`): every tracked file, as `TrackedFile { path, kind }`.
+   - `TrackedFileKind` is `File { executable, identity }`, `Symlink` or
+     `NestedRepository`, so only a regular file can carry an identity.
+   - A `ContentIdentity` is opaque. Two equal identities from workspaces of one
+     repository check out to equal bytes; unequal ones promise nothing. A file
+     without one is never placed from elsewhere.
 
    Git gives an identity only where its checkout writes the blob's bytes
    unchanged: no `filter` (LFS included), no `ident`, no
@@ -97,42 +117,61 @@ repository can be asked without naming git's mechanism.
    `core.eol` — so two contexts that would write different bytes never share
    an identity. The verbatim test (`checks_out_verbatim` in `src/git.rs`)
    mirrors git's own end-of-line decision and answers `false` for any value it
-   does not recognize; a matrix test runs git's own `checkout-index` over each
-   conversion attribute under every `core.autocrlf` and `core.eol` setting and
-   fails if a file carrying an identity came out changed. Where text checks out
-   with CRLF (Windows with `core.autocrlf=true`), most text files carry no
+   does not recognize. A matrix test runs git's own `checkout-index` over each
+   conversion attribute under every `core.autocrlf` and `core.eol` setting, and
+   fails if a file carrying an identity comes out changed. Where text checks
+   out with CRLF (Windows with `core.autocrlf=true`), most text files carry no
    identity: that costs disk, never correctness.
-3. **`files_holding_recorded_content`**: of a list of paths, the files that
-   hold exactly the bytes and the executable bit a checkout writes, right now.
-   It is byte-exact, and it is the verifier: every placed file is checked with
-   it. Git: hash each candidate with `hash-object --no-filters` and compare the
-   index's blob — exact because an identity exists only where the checkout is
-   the blob's bytes. A checkout view's edits cannot do this job: git
-   compares after normalizing line endings, so a CRLF file placed in a
-   `text=auto` path reads as clean, and after `read-tree` the index records no
-   size, so `update-index --refresh` falls through to that normalizing compare
-   and records the wrong file as clean.
-4. **`finish_checkout`**: write every tracked file the workspace records that is
-   missing, leave every present one alone, and leave the workspace as the
-   backend's own checkout would, hooks included. Git: `checkout-index -u` on
-   exactly the missing paths (`checkout-index -a` exits 1 for any file already
-   present, so its status cannot tell a placed file from a failed write), then
-   `update-index -q --refresh`, then the `post-checkout` hook with the arguments
-   `worktree add` gives it (a null previous HEAD, the new HEAD, `1`), because
-   `--no-checkout` skips that hook. A failing hook is `VcsError::HookRejected`.
-   Running a hook on request needs `git hook run` (git 2.36), below the floor,
-   so the git backend answers every population question.
-5. **`check_out_paths`**: check named paths out again from what the workspace
-   records, replacing what is there. This is the repair. Git:
-   `checkout-index -f -u`, which unlinks and creates rather than writing into
-   the existing file, read-only or not.
-6. **`updates_replace_files`**: whether, on this platform, an update in one
-   workspace changes neither the content nor the permissions of a file in
-   another workspace that shares its storage. It gates the hardlink mode (§6).
+3. **Which files hold the record** (the `Holding` the backend lends a placer,
+   the backend's `holding`): of a list of paths, the files that hold exactly
+   the bytes and the executable bit a checkout writes, right now. It is
+   byte-exact, and it is the verifier: every placed file is checked with it,
+   and a placer uses it to choose its sources.
+   - Git hashes each candidate with `hash-object --no-filters` and compares the
+     index's blob. That is exact because an identity exists only where the
+     checkout is the blob's bytes.
+   - A checkout view's edits cannot do this job. Git compares after normalizing
+     line endings, so a CRLF file placed in a `text=auto` path reads as clean.
+     And after `read-tree` the index records no size, so `update-index
+     --refresh` falls through to that normalizing compare and records the
+     wrong file as clean.
+4. **Writing what is missing**: write every tracked file that is missing, leave
+   every present one alone, and leave the workspace as the backend's own
+   checkout would, hooks included.
+   - Git runs `checkout-index -u` on exactly the missing paths, since
+     `checkout-index -a` exits 1 for any file already present, so its status
+     cannot tell a placed file from a failed write. Then it runs `update-index
+     -q --refresh`, then the `post-checkout` hook with the arguments `worktree
+     add` gives it (a null previous HEAD, the new HEAD, `1`), because
+     `--no-checkout` skips that hook.
+   - A failing hook is `VcsError::HookRejected`. Running a hook on request
+     needs `git hook run` (git 2.36), which is below the floor.
+5. **Writing again**: the repair. Git runs `checkout-index -f -u`, which
+   unlinks and creates rather than writing into the existing file, read-only or
+   not. What the path held is kept first, whoever wrote it: a checkout being
+   created can still be written by something else.
+6. **`CheckoutOps::place`**: re-sharing in an existing checkout. Of the named
+   paths, those that hold the record are offered to the placer to replace
+   whole. The placed ones are verified and repaired as in a create.
+7. **`Identity::updates_replace_files`**: whether, on this platform, an update
+   in one workspace changes neither the content nor the permissions of a file
+   in another workspace that shares its storage. It gates the hardlink mode
+   (§6).
+
+**Recovery.** A create killed anywhere in its bracket leaves its marker.
+`LinkedCheckouts::recover` (by way of `rwv doctor --fix`) finishes it by the
+per-path rule:
+- write every missing file;
+- keep first, in one backup, the checkout's whole state wherever a file differs
+  from the record (an operator's edit made after the kill, or a placed path a
+  kill left unverified);
+- then write each differing path again.
+
+The create ends as its record, and nothing it held is lost.
 
 ## 4. Placing files
 
-`src/share.rs` is VCS-neutral: it asks the questions above and moves files with
+`src/share.rs` is VCS-neutral: its `SharePlacer` is the `Placer` above, and it moves files with
 two filesystem primitives behind `FilePrimitives` (`reflink`, via the
 `reflink-copy` crate's Linux `FICLONE`, macOS `clonefile` and Windows block
 cloning; and `hardlink`), which a test replaces with a fake that can fail on
@@ -140,12 +179,13 @@ demand.
 
 ### Population
 
-`create_worktree_populated` creates the workspace unpopulated, lists what a
-checkout writes, places every file with an identity it can, finishes the
-checkout, checks every placed path with `files_holding_recorded_content`, and
-checks out again with `check_out_paths` every placed path that does not hold
-its content. **The result is self-verifying:** a source that changes between
-the check and the placement yields a repaired file, never a wrong one.
+`create_worktree_populated` and `create_detached_populated` create the
+workspace with `CheckoutFiles::Placed(SharePlacer)`. The backend lists what a
+checkout writes, the placer places every file with an identity it can, and
+the backend writes the rest, verifies every placed path, and writes again
+(keeping first) every placed path that does not hold its content. **The
+result is self-verifying:** a source that changes between the check and the
+placement yields a repaired file, never a wrong one.
 
 ### Sources
 
@@ -153,7 +193,7 @@ Every other workspace of the same repository is a candidate, found through
 the `StoreView`'s `checkouts`: the primary's checkout and every workweave's. They are tried
 in order — workspaces already at the target revision, then the primary, then
 the rest — and the walk stops once every wanted file is covered. A file is
-taken from a source only if `files_holding_recorded_content` reports the
+taken from a source only if the backend's `Holding` reports the
 source's copy as holding its recorded content and the source records the same
 kind for it — identity and executable bit included, so a source whose
 conversion settings would check the file out differently is never used.
@@ -169,7 +209,7 @@ file. Then, per file, in order:
 |---|---|---|
 | reflink | any role | any source holding the file |
 | hardlink | a `reference` member, only where the backend declares `updates_replace_files` | a source that is a `reference` member where it lives (by its workweave's project manifest; in a primary, by every project listing it), and only a file with no write bits |
-| written | everything not placed | the backend, in `finish_checkout` |
+| written | everything not placed | the backend, inside the create |
 
 An `Unsupported`, `CrossesDevices` or `InvalidInput` error says the mode cannot
 work between these two places at all (`cannot_place_between`): that source is
@@ -192,7 +232,7 @@ and need not be, because a cloned file behaves exactly like a copy.
 A VCS writes every file an update replaces as a new, unshared file.
 `settle_moved` (and `settle_workspace_moved`) take the revision a member moved
 from, ask the store's `History::changed_paths` what the move rewrote, and pass those
-paths to `reshare`. A file is replaced only if it still holds its recorded
+paths to `reshare`, which calls `CheckoutOps::place`. A file is replaced only if it still holds its recorded
 content, so a local change is never lost; the replacement is placed under a
 staged name beside the file and renamed over it, then verified and repaired
 like a placement. The revision a member moved from is the caller's:
@@ -233,8 +273,7 @@ through:
   it writable. **Unshare before writable, always.**
 
 A file already in the right state is left alone, so its ctime does not move.
-Settle names files through `tracked_files`, so under a backend that answers no
-population questions it changes nothing.
+Settle names files through `CheckoutOps::tracked`.
 
 On Windows, stable Rust reads no link count, so settle cannot see that a file
 is shared; nothing rwv makes is shared there only because no backend declares
@@ -278,7 +317,7 @@ file's permissions while removing its own name for it.
 tracked file into two worktrees and runs, in one of them, each update rwv runs
 on a member — a detached and a branch checkout, `reset --hard`, a fast-forward,
 a rebase with nothing to replay, the working-tree refresh (a two-way
-`read-tree` merge), and `check_out_paths` — with the shared file writable and without
+`read-tree` merge), and the backend's repair (`checkout-index -f -u`) — with the shared file writable and without
 write bits. It also checks that population leaves every placed file as placed,
 that equal identities check out to equal bytes across workspaces whose
 `core.autocrlf` differs, and that a link or a chmod moves a file's ctime.
@@ -450,7 +489,8 @@ backend's line that moves it. A submodule left behind is judged `edits`
   path, recorded commit, and whether git declines it. A name that could leave
   `modules/` is omitted.
 - `module_data_holds`: whether a store holds the recorded commit.
-- `create_unpopulated_submodule`: the checkout with no tracked file written.
+- `create_submodule`: the checkout, its files placed by a `Placer` as a
+  create's are and the rest written.
 - `connect_submodule_upstream`: the remotes of the copy it was made from.
 - `discard_submodule`: the undo.
 - `follow_recorded_commit`: the move of a made checkout to its recorded

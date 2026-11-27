@@ -76,13 +76,13 @@ fn registered(run_in: &Path, dir: &Path) -> Result<Option<super::WorktreeRecord>
         .find(|record| same_location(&record.path, dir)))
 }
 
-fn head_of(dir: &Path) -> Option<CommitId> {
+pub(super) fn head_of(dir: &Path) -> Option<CommitId> {
     GitVcs::run_trimmed(["rev-parse", "--verify", "-q", "HEAD^{commit}"], dir)
         .ok()
         .and_then(|h| CommitId::parse(&h).ok())
 }
 
-fn branch_of(dir: &Path) -> Option<RawRefName> {
+pub(super) fn branch_of(dir: &Path) -> Option<RawRefName> {
     GitVcs::run_trimmed(["symbolic-ref", "-q", "HEAD"], dir)
         .ok()
         .and_then(|r| r.strip_prefix("refs/heads/").map(RawRefName::new))
@@ -141,7 +141,29 @@ fn changed(run_in: &Path, base: &str, now: &str) -> Result<bool, VcsError> {
     Ok(!out.is_empty())
 }
 
-fn source_of(on: Option<&RawRefName>) -> BackupSource {
+/// The paths both trees hold a file at, held differently.
+fn modified(run_in: &Path, base: &str, now: &str) -> Result<Vec<String>, VcsError> {
+    let out = GitVcs::run(
+        [
+            "diff-tree",
+            "-r",
+            "-z",
+            "--no-renames",
+            "--name-only",
+            "--diff-filter=MT",
+            base,
+            now,
+        ],
+        run_in,
+    )?;
+    Ok(out
+        .split('\0')
+        .filter(|p| !p.is_empty())
+        .map(str::to_owned)
+        .collect())
+}
+
+pub(super) fn source_of(on: Option<&RawRefName>) -> BackupSource {
     match on {
         Some(branch) => BackupSource::Branch(branch.clone()),
         None => BackupSource::DetachedHead,
@@ -207,7 +229,7 @@ pub(super) fn create(
     common_dir: &Path,
     dir: &Path,
     on: Birth<'_>,
-    files: CheckoutFiles,
+    mut files: CheckoutFiles<'_>,
     step: Option<&RecordKey>,
 ) -> Result<Born, VcsError> {
     let key = key_dir(common_dir, dir)?;
@@ -231,7 +253,7 @@ pub(super) fn create(
     crate::test_pause::point("create-marked");
     let worktree_files = match files {
         CheckoutFiles::Written => WorktreeFiles::Written,
-        CheckoutFiles::Unwritten => WorktreeFiles::Unwritten,
+        CheckoutFiles::Placed(_) => WorktreeFiles::Unwritten,
     };
     let added = {
         let mut run = |argv: &Argv, in_dir: &Path| led(&mut bracket, argv, in_dir);
@@ -251,7 +273,7 @@ pub(super) fn create(
                 .map(|()| None),
         }
         .and_then(|ref_origin| {
-            if files == CheckoutFiles::Unwritten {
+            if worktree_files == WorktreeFiles::Unwritten {
                 run(&Argv::from(["read-tree", "HEAD"]), dir)?;
             }
             Ok(ref_origin)
@@ -271,11 +293,32 @@ pub(super) fn create(
         }
     };
     crate::test_pause::point("create-added");
+    let placed = match &mut files {
+        CheckoutFiles::Written => None,
+        CheckoutFiles::Placed(placer) => match GitVcs::populate(
+            dir,
+            &mut **placer,
+            crate::vcs::Placing::IntoEmpty,
+            None,
+            Some(&super::place::CREATE),
+        ) {
+            Ok(placed) => Some(placed),
+            Err(e) => {
+                return Err(match bracket.failed(Vec::new(), format!("{e:#}")) {
+                    VcsError::Refused { refusal, .. } if refusal.why == Why::Interrupted => e,
+                    unrecorded => unrecorded,
+                });
+            }
+        },
+    };
     bracket.unmark()?;
     let mut effects = vec![Effect::Registration {
         reg: registration(dir, branch.clone(), Some(at.clone())),
         present: true,
     }];
+    if let Some(entry) = placed.as_ref().and_then(|p| p.backup.clone()) {
+        effects.push(Effect::Backup { entry, kept: true });
+    }
     if let (Some(crate::vcs::RefOrigin::Authored), Some(name)) = (ref_origin, &branch) {
         effects.push(Effect::Branch {
             name: name.clone(),
@@ -286,6 +329,7 @@ pub(super) fn create(
     Ok(Born {
         ref_origin,
         effect: Effect::Many(effects),
+        placed,
     })
 }
 
@@ -439,7 +483,9 @@ fn finish_create(
         .args(["checkout-index", "-a", "-q"])
         .current_dir(dir)
         .output();
-    let kept = if changed(run_in, &tree, &snapshot.working)? {
+    let kept = if !changed(run_in, &tree, &snapshot.working)? {
+        None
+    } else {
         let (backup, _) = whole_state::keep_whole_state(
             dir,
             &source_of(marker.start.on.as_ref()),
@@ -448,9 +494,8 @@ fn finish_create(
             &snapshot,
             whole_state::Beside::Nothing,
         )?;
+        GitVcs::write_again(dir, &modified(run_in, &tree, &snapshot.working)?)?;
         Some(backup)
-    } else {
-        None
     };
     if record.locked {
         let dir_arg = GitArg::from_path(dir, "worktree path")?;

@@ -1308,9 +1308,22 @@ fn after_the_record(shape: &Shape, point: &str) -> bool {
 /// A kill inside the create of that member's checkout leaves its marker, with
 /// no operation's key: `rwv status` and `rwv doctor --all` report it as
 /// `interrupted-checkout-write` `create`, and `rwv doctor --fix` finishes it.
-const AFTER_THE_RECORD: &[&str] = &["aligning-source", "create-marked", "create-added"];
+const AFTER_THE_RECORD: &[&str] = &[
+    "aligning-source",
+    "create-marked",
+    "create-added",
+    "create-placing",
+    "create-filled",
+    "create-verified",
+];
 
-const IN_A_CREATE: &[&str] = &["create-marked", "create-added"];
+const IN_A_CREATE: &[&str] = &[
+    "create-marked",
+    "create-added",
+    "create-placing",
+    "create-filled",
+    "create-verified",
+];
 
 /// Shapes whose verb, at [`AFTER_THE_RECORD`], has yet to make the checkout
 /// of a member the composed manifest added.
@@ -2580,7 +2593,28 @@ pub(super) const POINTS: &[Row] = &[
         elsewhere: "a member checkout is made only by the alignment of a sync or landing whose merged manifest adds the member; outside an operation a killed create is finished by `rwv doctor --fix`, held by tests/weave/linked_checkout_kill_test.rs and the model's checkouts explorer.",
     },
     Row {
+        point: "create-filled",
+        cells: &[("land_linear_manifest_stop", Resumed), ("sync_linear_manifest_stop", Resumed), ("sync_merge_adding", Start)],
+        same_as: &[],
+        timing_dependent: false,
+        elsewhere: "a member checkout is made only by the alignment of a sync or landing whose merged manifest adds the member; outside an operation a killed create is finished by `rwv doctor --fix`, held by tests/weave/linked_checkout_kill_test.rs and the model's checkouts explorer.",
+    },
+    Row {
         point: "create-marked",
+        cells: &[("land_linear_manifest_stop", Resumed), ("sync_linear_manifest_stop", Resumed), ("sync_merge_adding", Start)],
+        same_as: &[],
+        timing_dependent: false,
+        elsewhere: "a member checkout is made only by the alignment of a sync or landing whose merged manifest adds the member; outside an operation a killed create is finished by `rwv doctor --fix`, held by tests/weave/linked_checkout_kill_test.rs and the model's checkouts explorer.",
+    },
+    Row {
+        point: "create-placing",
+        cells: &[],
+        same_as: &[],
+        timing_dependent: true,
+        elsewhere: "passed only once a file is placed, which takes a filesystem that clones or a reference member whose files may be linked, so whether a shape passes it depends on the filesystem the run stands on; tests/weave/linked_checkout_kill_test.rs kills a create there by linking, and the model's checkouts explorer holds a kill between placed paths.",
+    },
+    Row {
+        point: "create-verified",
         cells: &[("land_linear_manifest_stop", Resumed), ("sync_linear_manifest_stop", Resumed), ("sync_merge_adding", Start)],
         same_as: &[],
         timing_dependent: false,

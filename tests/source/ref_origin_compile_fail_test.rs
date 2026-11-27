@@ -31,12 +31,12 @@ fn the_harness_can_read_a_worktree_birth_as_a_ref_origin() {
             let views = repoweave::views::Views::new();
             Ok(create_on(vcs, &views, found, dest, CheckoutFiles::Written, None)? == RefOrigin::Adopted)
         }
-        pub fn authored_unpopulated(
+        pub fn authored_linked(
             linked: &dyn LinkedCheckouts,
             found: &FoundBranch,
             dest: &Path,
         ) -> Result<bool, VcsError> {
-            let born = linked.create_checkout(dest, Birth::OnBranch(found), CheckoutFiles::Unwritten, None)?;
+            let born = linked.create_checkout(dest, Birth::OnBranch(found), CheckoutFiles::Written, None)?;
             match born.ref_origin {
                 Some(RefOrigin::Authored) => Ok(true),
                 Some(RefOrigin::Adopted) | None => Ok(false),
@@ -76,7 +76,7 @@ fn a_born_checkout_s_origin_is_not_a_bool() {
             dest: &Path,
         ) -> Result<Option<bool>, VcsError> {
             Ok(linked
-                .create_checkout(dest, Birth::OnBranch(found), CheckoutFiles::Unwritten, None)?
+                .create_checkout(dest, Birth::OnBranch(found), CheckoutFiles::Written, None)?
                 .ref_origin)
         }
         "#,

@@ -39,8 +39,8 @@ pub use bring::{
     Recovered, Refusal, Version, Why,
 };
 pub use capability::{
-    Birth, Born, CheckoutFiles, Declaration, DeclareIn, LinkedCheckouts, LinkedRecovered,
-    MergeDriver, ProjectStore, RegistrationRepair, Removed, Repaired,
+    Birth, Born, CheckoutFiles, Declaration, DeclareIn, Holding, LinkedCheckouts, LinkedRecovered,
+    MergeDriver, Placed, Placer, Placing, ProjectStore, RegistrationRepair, Removed, Repaired,
 };
 pub use handle::{Checkout, CheckoutOps, Identity, Staging, Store, StoreId, StoreOps};
 pub use history::{
@@ -763,6 +763,7 @@ fn refuse_unready(vcs: &dyn Vcs) -> anyhow::Result<()> {
         name: tool,
         minimum_release: minimum,
         readiness,
+        ..
     } = vcs.identity();
     match readiness {
         ToolReadiness::Ready => Ok(()),
@@ -855,8 +856,8 @@ pub enum VcsError {
     /// widen the evidence before relying on this variant to mean a hook
     /// specifically.
     ///
-    /// From [`WorkspacePopulation::finish_checkout`] the evidence is direct:
-    /// the hook is run on its own and its exit status is the failure.
+    /// From a placed create, which runs the hook on its own once the files
+    /// are written, the evidence is direct: its exit status is the failure.
     HookRejected { repo: PathBuf, stderr: String },
     /// A fast-forward or checkout would overwrite an untracked file that
     /// collides with a path the incoming tree writes.
@@ -3286,11 +3287,26 @@ pub fn create_on(
     files: CheckoutFiles,
     key: Option<&RecordKey>,
 ) -> Result<RefOrigin, VcsError> {
-    let authored = views.linked_creating(vcs, found.store(), dest, |linked| {
+    create_placing_on(vcs, views, found, dest, files, key).map(|(authored, _)| authored)
+}
+
+/// [`create_on`], with what placing the checkout's files came to.
+pub fn create_placing_on(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    found: &FoundBranch,
+    dest: &Path,
+    files: CheckoutFiles,
+    key: Option<&RecordKey>,
+) -> Result<(RefOrigin, Option<Placed>), VcsError> {
+    let (authored, placed) = views.linked_creating(vcs, found.store(), dest, |linked| {
         let born = linked.create_checkout(dest, Birth::OnBranch(found), files, key)?;
-        Ok((born.ref_origin, born.effect))
+        Ok(((born.ref_origin, born.placed), born.effect))
     })?;
-    Ok(authored.expect("a checkout born on a branch says whether it authored it"))
+    Ok((
+        authored.expect("a checkout born on a branch says whether it authored it"),
+        placed,
+    ))
 }
 
 impl dyn Vcs + '_ {
@@ -3671,64 +3687,10 @@ pub trait Vcs: Send + Sync {
     fn staged_file(&self, checkout: &Path, path: &str) -> Result<Option<String>, VcsError>;
 }
 
-/// Questions that let a workspace's tracked files be written by something
-/// other than the backend's checkout, and then checked.
-///
-/// A caller creates the workspace without its files, learns what a checkout
-/// would write, places what it can, has the backend write the rest, and
-/// checks out again every placed path that does not hold exactly what the
-/// checkout writes. A backend answers all of these or, through
+/// The nested checkouts a workspace records, made, moved and removed from
+/// copies of their repositories. A backend answers all of these or, through
 /// [`Vcs::population`], none.
 pub trait WorkspacePopulation: Send + Sync {
-    /// Every tracked file `workspace` records, with what a checkout writes
-    /// for it. A path mid-merge records no single content and is omitted.
-    ///
-    /// For git: the index's entries. A regular file carries an identity only
-    /// where checkout writes the blob's bytes unchanged, which rules out a
-    /// `filter`, `ident` or `working-tree-encoding` attribute and conversion
-    /// to CRLF. The identity is the blob plus every input to that decision.
-    fn tracked_files(&self, workspace: &Path) -> Result<Vec<TrackedFile>, VcsError>;
-
-    /// Of `paths`, the files in `workspace` holding exactly the bytes and the
-    /// executable bit a checkout writes for them, right now.
-    ///
-    /// Byte-exact, never a change-detection shortcut: this is the question
-    /// that verifies placed files. A path without an identity is never in the
-    /// answer.
-    ///
-    /// For git: hashes each candidate unfiltered and compares the index's
-    /// blob. A checkout view's edits cannot stand in: git compares
-    /// after normalizing line endings, so a placed CRLF file in a `text=auto`
-    /// path reads as unchanged.
-    fn files_holding_recorded_content(
-        &self,
-        workspace: &Path,
-        paths: &[String],
-    ) -> Result<Vec<TrackedFile>, VcsError>;
-
-    /// Write every tracked file `workspace` records that is missing, leave
-    /// every present one as it is, and leave the workspace as the backend's
-    /// own checkout would, hooks included.
-    ///
-    /// Present files are not checked here; that is
-    /// [`WorkspacePopulation::files_holding_recorded_content`].
-    ///
-    /// For git: a `post-checkout` hook that fails is
-    /// [`VcsError::HookRejected`], as it is for `worktree add`.
-    fn finish_checkout(&self, workspace: &Path) -> Result<(), VcsError>;
-
-    /// Check out `paths` in `workspace` again from what it records, replacing
-    /// what is there. Every path must be tracked.
-    fn check_out_paths(&self, workspace: &Path, paths: &[String]) -> Result<(), VcsError>;
-
-    /// Whether, on this platform, an update in one workspace changes neither
-    /// the content nor the permissions of a file in another workspace that
-    /// shares its storage.
-    ///
-    /// `true` only where a conformance test proves it; nothing may be shared
-    /// by hardlink otherwise.
-    fn updates_replace_files(&self) -> bool;
-
     /// The submodules `workspace` records, each with the commit it is
     /// recorded at. One whose name could address a place outside the store
     /// it belongs in is omitted.
@@ -3736,23 +3698,10 @@ pub trait WorkspacePopulation: Send + Sync {
 
     /// Whether `module_data` holds a copy of `submodule`'s repository with
     /// its recorded commit, read without reaching any remote.
-    /// `module_data` is as [`WorkspacePopulation::create_unpopulated_submodule`]
+    /// `module_data` is as [`WorkspacePopulation::create_submodule`]
     /// takes it.
     fn module_data_holds(&self, module_data: &Path, submodule: &RecordedSubmodule) -> bool;
 
-    /// Make `submodule`'s directory in `workspace`, which must be empty, a
-    /// checkout of it at its recorded commit with no tracked file written,
-    /// from the copy of its repository held under `module_data` and from
-    /// nothing else.
-    ///
-    /// `module_data` is the store a checkout of `workspace`'s repository
-    /// keeps its submodules' repositories under: the canonical store for a
-    /// member, and the returned [`SubmoduleBirth::Born`] source for a
-    /// submodule of a submodule.
-    ///
-    /// No remote outside this machine is reachable from the new checkout
-    /// until [`WorkspacePopulation::connect_submodule_upstream`]: content it
-    /// lacks is a failure, never a fetch.
     /// Move `submodule`'s checkout in `workspace` to the commit `workspace`
     /// records for it, as the VCS's own submodule update does for a checkout
     /// on no branch with no edits; content it lacks comes from the copy under
@@ -3771,11 +3720,25 @@ pub trait WorkspacePopulation: Send + Sync {
         module_data: &Path,
     ) -> Result<SubmoduleFollow, VcsError>;
 
-    fn create_unpopulated_submodule(
+    /// Make `submodule`'s directory in `workspace`, which must be empty, a
+    /// checkout of it at its recorded commit, from the copy of its
+    /// repository held under `module_data` and from nothing else, its files
+    /// placed by `placer` where it can and written by the backend otherwise.
+    ///
+    /// `module_data` is the store a checkout of `workspace`'s repository
+    /// keeps its submodules' repositories under: the canonical store for a
+    /// member, and the returned [`SubmoduleBirth::Born`] source for a
+    /// submodule of a submodule.
+    ///
+    /// No remote outside this machine is reachable from the new checkout
+    /// until [`WorkspacePopulation::connect_submodule_upstream`]: content it
+    /// lacks is a failure, never a fetch.
+    fn create_submodule(
         &self,
         workspace: &Path,
         submodule: &RecordedSubmodule,
         module_data: &Path,
+        placer: &mut dyn Placer,
     ) -> Result<SubmoduleBirth, VcsError>;
 
     /// Give the submodule checkout in `workspace` the remotes of `source`,
@@ -3848,11 +3811,12 @@ pub enum SubmoduleFollow {
     Left { why: String, follow: String },
 }
 
-/// What [`WorkspacePopulation::create_unpopulated_submodule`] came to.
+/// What [`WorkspacePopulation::create_submodule`] came to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SubmoduleBirth {
-    /// The checkout exists, created from `source`.
-    Born { source: PathBuf },
+    /// The checkout exists, created from `source`, with what placing its
+    /// files came to.
+    Born { source: PathBuf, placed: Placed },
     /// The module data holds no copy of the repository with the recorded
     /// commit.
     NotLocal,

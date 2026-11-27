@@ -102,8 +102,7 @@ backstop unnecessary.
   grammar, two-sided `local` creation), and the `placement-disagreement`
   doctor finding's role-based exemptions.
 - [member-population](./member-population.md) — how a member's tracked files
-  reach a workspace: the one member shape, the `WorkspacePopulation`
-  questions, reflink and hardlink placement with byte-exact verification,
+  reach a workspace: the one member shape, the placement seam, reflink and hardlink placement with byte-exact verification,
   settle and read-only `reference` members, the per-platform hardlink
   declaration, role changes, and the migration from symlinked members.
 - [git-floor](./git-floor.md) — the oldest git rwv runs on, why it is that

@@ -27,6 +27,11 @@ pub struct Identity {
     /// tool numbers its releases.
     pub minimum_release: String,
     pub readiness: ToolReadiness,
+    /// Whether, on this platform, an update in one checkout changes neither
+    /// the content nor the permissions of a file in another checkout that
+    /// shares its storage: `true` only where a conformance test proves it,
+    /// since nothing may be shared by hardlink otherwise.
+    pub updates_replace_files: bool,
 }
 
 /// The file identity of a store's directory: two spellings of one directory
@@ -330,6 +335,20 @@ pub trait CheckoutOps: Send + Sync + std::fmt::Debug {
     /// Change what the next commit records for some paths, leaving the
     /// files as they stand, and read the checkout after.
     fn stage(&self, staging: Staging<'_>) -> Result<CheckoutView, VcsError>;
+
+    /// Every tracked file the checkout records, with what a checkout writes
+    /// for it. A path mid-merge records no single content and is omitted.
+    fn tracked(&self) -> Result<Vec<crate::vcs::TrackedFile>, VcsError>;
+
+    /// Replace with `placer`'s each of `only` that holds exactly what the
+    /// checkout records, verify each placed path, write again (keeping first
+    /// what it held) each that does not hold the record, and read the
+    /// checkout after.
+    fn place(
+        &self,
+        placer: &mut dyn crate::vcs::Placer,
+        only: &[String],
+    ) -> Result<(crate::vcs::Placed, CheckoutView), VcsError>;
 }
 
 /// What [`CheckoutOps::stage`] writes to the next commit's versions.

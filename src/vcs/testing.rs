@@ -31,7 +31,7 @@ use std::sync::{Arc, Mutex};
 pub(crate) enum VcsCall {
     ReadStore,
     CreateCheckout,
-    CreateUnpopulatedCheckout,
+    CreatePlacedCheckout,
     DeleteBranch,
     HoldsCommittedContent,
 }
@@ -455,7 +455,7 @@ impl crate::vcs::LinkedCheckouts for FakeStore {
         };
         self.state.enter(match files {
             crate::vcs::CheckoutFiles::Written => VcsCall::CreateCheckout,
-            crate::vcs::CheckoutFiles::Unwritten => VcsCall::CreateUnpopulatedCheckout,
+            crate::vcs::CheckoutFiles::Placed(_) => VcsCall::CreatePlacedCheckout,
         })?;
         Ok(crate::vcs::Born {
             ref_origin: Some(self.state.author_or_adopt(
@@ -464,6 +464,7 @@ impl crate::vcs::LinkedCheckouts for FakeStore {
                 found.start(),
             )),
             effect: Effect::none(),
+            placed: None,
         })
     }
 
@@ -571,6 +572,7 @@ impl Vcs for FakeVcs {
             name: "fake",
             minimum_release: "0".to_owned(),
             readiness: crate::vcs::ToolReadiness::Ready,
+            updates_replace_files: false,
         })
     }
 
@@ -750,30 +752,6 @@ impl Vcs for FakeVcs {
 }
 
 impl WorkspacePopulation for FakeVcs {
-    fn tracked_files(&self, _workspace: &Path) -> Result<Vec<TrackedFile>, VcsError> {
-        unsupported("tracked_files")
-    }
-
-    fn files_holding_recorded_content(
-        &self,
-        _workspace: &Path,
-        _paths: &[String],
-    ) -> Result<Vec<TrackedFile>, VcsError> {
-        unsupported("files_holding_recorded_content")
-    }
-
-    fn finish_checkout(&self, _workspace: &Path) -> Result<(), VcsError> {
-        unsupported("finish_checkout")
-    }
-
-    fn check_out_paths(&self, _workspace: &Path, _paths: &[String]) -> Result<(), VcsError> {
-        unsupported("check_out_paths")
-    }
-
-    fn updates_replace_files(&self) -> bool {
-        unsupported("updates_replace_files")
-    }
-
     fn recorded_submodules(&self, _workspace: &Path) -> Result<Vec<RecordedSubmodule>, VcsError> {
         Ok(Vec::new())
     }
@@ -782,13 +760,14 @@ impl WorkspacePopulation for FakeVcs {
         unsupported("module_data_holds")
     }
 
-    fn create_unpopulated_submodule(
+    fn create_submodule(
         &self,
         _workspace: &Path,
         _submodule: &RecordedSubmodule,
         _module_data: &Path,
+        _placer: &mut dyn crate::vcs::Placer,
     ) -> Result<SubmoduleBirth, VcsError> {
-        unsupported("create_unpopulated_submodule")
+        unsupported("create_submodule")
     }
 
     fn follow_recorded_commit(
@@ -1025,7 +1004,7 @@ mod tests {
                         &crate::views::Views::new(),
                         r,
                         dest,
-                        crate::vcs::CheckoutFiles::Unwritten,
+                        crate::vcs::CheckoutFiles::Placed(&mut PlacesNothing),
                         None,
                     )
                 } else {
@@ -1055,7 +1034,7 @@ mod tests {
             );
 
             let served = if unpopulated {
-                VcsCall::CreateUnpopulatedCheckout
+                VcsCall::CreatePlacedCheckout
             } else {
                 VcsCall::CreateCheckout
             };
@@ -1067,7 +1046,7 @@ mod tests {
     fn a_failed_unpopulated_create_authors_nothing() {
         let fake = FakeVcs::answering_population();
         fake.fail_next(
-            VcsCall::CreateUnpopulatedCheckout,
+            VcsCall::CreatePlacedCheckout,
             VcsError::not_a_checkout(PathBuf::from("/store")),
         );
 
@@ -1076,7 +1055,7 @@ mod tests {
             &crate::views::Views::new(),
             &found("p--w", rev('b')),
             Path::new("/one"),
-            crate::vcs::CheckoutFiles::Unwritten,
+            crate::vcs::CheckoutFiles::Placed(&mut PlacesNothing),
             None,
         );
 
@@ -1088,9 +1067,35 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "`tracked_files`")]
+    #[should_panic(expected = "`discard_submodule`")]
     fn an_unmodeled_population_question_names_itself() {
         let fake = FakeVcs::answering_population();
-        let _ = fake.population().unwrap().tracked_files(Path::new("/one"));
+        let submodule = RecordedSubmodule {
+            name: "n".to_owned(),
+            path: "n".to_owned(),
+            commit: rev('b').id().clone(),
+            checkout: crate::vcs::SubmoduleCheckout::Wanted,
+        };
+        let _ = fake
+            .population()
+            .unwrap()
+            .discard_submodule(Path::new("/one"), &submodule);
+    }
+
+    struct PlacesNothing;
+
+    impl crate::vcs::Placer for PlacesNothing {
+        fn plan(
+            &mut self,
+            _dest: &Path,
+            _wanted: &[&TrackedFile],
+            _placing: crate::vcs::Placing,
+            _holding: &crate::vcs::Holding<'_>,
+        ) {
+        }
+
+        fn place(&mut self, _dest: &Path, _path: &str, _placing: crate::vcs::Placing) -> bool {
+            false
+        }
     }
 }

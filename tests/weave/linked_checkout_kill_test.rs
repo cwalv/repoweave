@@ -23,6 +23,10 @@ fn init_repo(path: &Path) {
 }
 
 fn weave(tmp: &Path) -> PathBuf {
+    weave_of(tmp, "owned")
+}
+
+fn weave_of(tmp: &Path, role: &str) -> PathBuf {
     let ws = tmp.join("ws");
     let repo = ws.join("github/org/repo");
     init_repo(&repo);
@@ -33,7 +37,7 @@ fn weave(tmp: &Path) -> PathBuf {
         project.join("rwv.toml"),
         format!(
             "[repositories.\"github/org/repo\"]\ntype = \"git\"\nurl = \"file://{}\"\n\
-             branch = \"main\"\nrole = \"owned\"\n",
+             branch = \"main\"\nrole = \"{role}\"\n",
             common::url_path(&repo)
         ),
     )
@@ -215,7 +219,7 @@ fn a_killed_remove_is_reported_by_doctor_as_a_remove() {
 }
 
 #[test]
-fn an_edit_made_in_a_killed_create_survives_its_recovery() {
+fn an_edit_made_in_a_killed_create_is_kept_and_the_record_written_again() {
     let tmp = common::tempdir().unwrap();
     let ws = weave(tmp.path());
     killed_at(
@@ -233,8 +237,8 @@ fn an_edit_made_in_a_killed_create_survives_its_recovery() {
     assert!(no_marker_stands(&ws), "{said}");
     assert_eq!(
         std::fs::read_to_string(checkout.join("README")).unwrap(),
-        "typed after the kill\n",
-        "{said}"
+        "init\n",
+        "a recovered create ends as its record: {said}"
     );
     assert_eq!(
         std::fs::read_to_string(checkout.join("NOTES")).unwrap(),
@@ -368,4 +372,49 @@ fn a_delete_refuses_a_removal_no_operation_of_its_own_began_until_doctor_finishe
     let fixed = doctor_fix(&ws);
     assert!(no_marker_stands(&ws), "{fixed}");
     assert!(!checkout.exists(), "{fixed}");
+}
+
+/// A create killed between two placed paths: a reference member whose
+/// primary's files are read-only has them linked, one at a time, where the
+/// backend declares an update leaves a linked file alone.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_create_killed_between_placed_paths_is_finished_as_its_record() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = common::tempdir().unwrap();
+    let ws = weave_of(tmp.path(), "reference");
+    for file in ["README", "NOTES"] {
+        let path = ws.join("github/org/repo").join(file);
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444)).unwrap();
+    }
+    killed_at(
+        &ws,
+        tmp.path(),
+        &["workweave", "create", "--project", "web-app", "w"],
+        "create-placing",
+    );
+    let checkout = marked_checkout(&ws);
+    let placed = ["README", "NOTES"]
+        .iter()
+        .filter(|f| checkout.join(f).exists())
+        .count();
+    assert_eq!(placed, 1, "the kill stands between the two placed paths");
+
+    let said = doctor_fix(&ws);
+
+    assert!(no_marker_stands(&ws), "{said}");
+    assert_eq!(
+        std::fs::read_to_string(checkout.join("README")).unwrap(),
+        "init\n",
+        "{said}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(checkout.join("NOTES")).unwrap(),
+        "notes\n",
+        "{said}"
+    );
+    assert!(
+        backed_up(&store_of(&ws, &checkout), "README").is_empty(),
+        "nothing differed from the record, so nothing is kept: {said}"
+    );
 }

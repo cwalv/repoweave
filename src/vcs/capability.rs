@@ -5,7 +5,7 @@
 use super::{
     Backup, Checkout, CheckoutView, CommitId, Effect, FileChange, FoundBranch, LockDriverSetup,
     RawRefName, RecordsAdvance, RecordsPublish, RecordsSite, RecoverHow, RefOrigin,
-    RegistrationPrune, RemoteHandle, ResolvedRevisionId, Store, VcsError,
+    RegistrationPrune, RemoteHandle, ResolvedRevisionId, Store, TrackedFile, VcsError,
 };
 use std::path::{Path, PathBuf};
 
@@ -126,20 +126,59 @@ pub enum Birth<'a> {
     Detached(&'a ResolvedRevisionId),
 }
 
-/// Whether a new checkout's tracked files are written by the backend, or
-/// left for the caller to place ([`super::WorkspacePopulation`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CheckoutFiles {
+/// Whether a new checkout's tracked files are all written by the backend, or
+/// placed by the caller first where it can, the backend writing the rest.
+pub enum CheckoutFiles<'a> {
     Written,
-    Unwritten,
+    Placed(&'a mut dyn Placer),
+}
+
+/// Whether the paths a [`Placer`] places hold nothing yet, or hold what the
+/// checkout records and are replaced whole.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Placing {
+    IntoEmpty,
+    OverIntact,
+}
+
+/// Of `paths`, the files the checkout at the directory holds exactly as its
+/// record writes them: bytes and executable bit, compared without any
+/// conversion. The backend's answer, lent to a [`Placer`].
+pub type Holding<'a> = dyn Fn(&Path, &[String]) -> Result<Vec<TrackedFile>, VcsError> + 'a;
+
+/// Puts a checkout's files in place from somewhere other than the backend:
+/// told every file the checkout records that may be placed, then asked for
+/// each path in turn. The backend verifies every path placed, and writes
+/// again, keeping first what it held, any that does not hold the record.
+pub trait Placer {
+    fn plan(
+        &mut self,
+        dest: &Path,
+        wanted: &[&TrackedFile],
+        placing: Placing,
+        holding: &Holding<'_>,
+    );
+    /// Whether `path` was placed.
+    fn place(&mut self, dest: &Path, path: &str, placing: Placing) -> bool;
+}
+
+/// What placing came to: the placed paths that hold the record, how many
+/// files the backend wrote, and the backup of any placed path it wrote again.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Placed {
+    pub kept: Vec<String>,
+    pub written: usize,
+    pub backup: Option<Backup>,
 }
 
 /// A checkout made: whether its branch was authored or adopted (`None` for a
-/// detached birth), and what the store holds after.
+/// detached birth), what the store holds after, and, for
+/// [`CheckoutFiles::Placed`], what placing came to.
 #[derive(Debug)]
 pub struct Born {
     pub ref_origin: Option<RefOrigin>,
     pub effect: Effect,
+    pub placed: Option<Placed>,
 }
 
 /// A checkout removed, and the backup holding what it held that no branch

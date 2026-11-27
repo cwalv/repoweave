@@ -47,8 +47,9 @@ used to segfault when the "--attr-source" option is used). 2.43 is therefore
 the first release on which the merge runs.
 
 `git hook run` (2.36), which finishing
-a workspace whose files rwv placed itself runs (`WorkspacePopulation::finish_checkout`,
-see [member-population.md](member-population.md)), is below the floor.
+a workspace whose files rwv placed itself runs (a create with
+`CheckoutFiles::Placed`, see [member-population.md](member-population.md)), is
+below the floor.
 
 ## Detected capabilities
 

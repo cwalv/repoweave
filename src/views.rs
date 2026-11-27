@@ -530,6 +530,32 @@ impl Views {
         }
     }
 
+    /// Place, with `placer`, each of `only` in the checkout at `dir` that
+    /// holds what it records: the checkout read after, and a backup of any
+    /// placed path written again taken into the store's view.
+    pub fn place(
+        &self,
+        vcs: &dyn Vcs,
+        dir: &Path,
+        placer: &mut dyn crate::vcs::Placer,
+        only: &[String],
+    ) -> Result<crate::vcs::Placed, VcsError> {
+        let handle = self.handle(vcs, dir)?;
+        match handle.place(placer, only) {
+            Ok((placed, view)) => {
+                self.lock().checkout(vcs, dir)?.seen = Seen::Read(Arc::new(view));
+                if let Some(entry) = placed.backup.clone() {
+                    self.applied(vcs, dir, &Effect::Backup { entry, kept: true })?;
+                }
+                Ok(placed)
+            }
+            Err(e) => {
+                self.forget(dir);
+                Err(e)
+            }
+        }
+    }
+
     /// The verb waited (a claim, a lease, a hold) and another process may
     /// have acted meanwhile: everything is read again when next asked.
     pub fn waited(&self) {

@@ -588,7 +588,7 @@ const ALLOWLIST: &[Allowed] = &[
         pattern: "\"update-ref\"",
         count: 1,
         callers: &[],
-        justification: "(3) create_unpopulated_submodule(): \
+        justification: "(3) create_submodule(): \
             detaches HEAD, with --no-deref, in a submodule repository the \
             same call cloned an instant before and that nothing else has \
             seen; its branches are left as the clone made them; it touches \

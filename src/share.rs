@@ -10,15 +10,14 @@
 
 use crate::manifest::{RepoPath, Role};
 use crate::path_spelling::CanonicalPath;
-use crate::vcs::{Birth, CheckoutFiles};
+use crate::vcs::{Birth, CheckoutFiles, Holding, Placed, Placer, Placing};
 use crate::vcs::{
     CommitId, FoundBranch, RecordedSubmodule, RefOrigin, ResolvedRevisionId, SubmoduleBirth,
     SubmoduleCheckout, SubmoduleFollow, TrackedFile, Vcs, VcsError, WorkspacePopulation,
 };
-use anyhow::Context;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -103,8 +102,7 @@ pub(crate) struct Populated {
     /// Whether the checkout's branch was authored or adopted.
     pub(crate) created: Result<RefOrigin, VcsError>,
     /// How the workspace's files were placed once it existed. `Ok(None)` for a
-    /// backend that answers no population questions, or a creation that
-    /// failed.
+    /// backend that places no files, or a creation that failed.
     pub(crate) filled: anyhow::Result<Option<FilePlacement>>,
 }
 
@@ -120,24 +118,29 @@ pub(crate) fn create_worktree_populated(
     fs: &dyn FilePrimitives,
     key: Option<&crate::vcs::RecordKey>,
 ) -> Populated {
-    let create = |files| crate::vcs::create_on(vcs, views, found, dest, files, key);
-    let Some(population) = vcs.population() else {
-        return Populated {
-            created: create(CheckoutFiles::Written),
+    let mut placer = SharePlacer::new(
+        role,
+        sources(vcs, views, found.store(), dest, found.start()),
+        fs,
+        vcs.identity().updates_replace_files,
+    );
+    match crate::vcs::create_placing_on(
+        vcs,
+        views,
+        found,
+        dest,
+        CheckoutFiles::Placed(&mut placer),
+        key,
+    ) {
+        Ok((authored, placed)) => Populated {
+            created: Ok(authored),
+            filled: Ok(placed.map(|placed| placer.placement(&placed))),
+        },
+        Err(e) => Populated {
+            created: Err(e),
             filled: Ok(None),
-        };
-    };
-    let created = create(CheckoutFiles::Unwritten);
-    let filled = match &created {
-        Ok(_) => {
-            let sources = sources(vcs, views, dest, found.start());
-            let filled = fill(population, dest, role, &sources, fs).map(Some);
-            views.populated(dest);
-            filled
-        }
-        Err(_) => Ok(None),
-    };
-    Populated { created, filled }
+        },
+    }
 }
 
 /// Create a worktree of `store` at `dest`, detached at `at`, with every file
@@ -154,55 +157,28 @@ pub(crate) fn create_detached_populated(
     fs: &dyn FilePrimitives,
     key: Option<&crate::vcs::RecordKey>,
 ) -> anyhow::Result<Option<FilePlacement>> {
-    let create = |files| -> Result<(), VcsError> {
-        views.linked_creating(vcs, store, dest, |linked| {
-            let born = linked.create_checkout(dest, Birth::Detached(at), files, key)?;
-            Ok(((), born.effect))
-        })
-    };
-    let Some(population) = vcs.population() else {
-        create(CheckoutFiles::Written)?;
-        return Ok(None);
-    };
-    create(CheckoutFiles::Unwritten)?;
-    let sources = sources(vcs, views, dest, at);
-    let filled = fill(population, dest, role, &sources, fs).map(Some);
-    views.populated(dest);
-    filled
-}
-
-fn fill(
-    population: &dyn WorkspacePopulation,
-    dest: &Path,
-    role: Role,
-    sources: &[Source],
-    fs: &dyn FilePrimitives,
-) -> anyhow::Result<FilePlacement> {
-    let tracked = population.tracked_files(dest)?;
-    let wanted: Vec<&TrackedFile> = tracked.iter().filter(|f| f.identity().is_some()).collect();
-    let placed = place(
-        population,
-        dest,
+    let mut placer = SharePlacer::new(
         role,
-        sources,
-        &wanted,
+        sources(vcs, views, store, dest, at),
         fs,
-        Placing::IntoEmpty,
+        vcs.identity().updates_replace_files,
     );
-    population
-        .finish_checkout(dest)
-        .with_context(|| format!("failed to finish the checkout at {}", dest.display()))?;
-    let mut placement = verify_and_repair(population, dest, &placed)?;
-    placement.written = tracked.len() - placement.reflinked - placement.hardlinked;
-    Ok(placement)
+    let placed = views.linked_creating(vcs, store, dest, |linked| {
+        let born = linked.create_checkout(
+            dest,
+            Birth::Detached(at),
+            CheckoutFiles::Placed(&mut placer),
+            key,
+        )?;
+        Ok((born.placed, born.effect))
+    })?;
+    Ok(placed.map(|placed| placer.placement(&placed)))
 }
 
 /// After the backend rewrote `changed` in the member of `role` checked out at
 /// `member`, replace each rewritten file with one placed from another
 /// workspace's copy of the same content. A file that no longer holds what the
 /// member records is never replaced, so no local change is lost.
-///
-/// `None` for a backend that answers no population questions.
 pub(crate) fn reshare(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
@@ -211,120 +187,135 @@ pub(crate) fn reshare(
     changed: &[String],
     fs: &dyn FilePrimitives,
 ) -> anyhow::Result<Option<FilePlacement>> {
-    let Some(population) = vcs.population() else {
-        return Ok(None);
-    };
-    let changed: BTreeSet<&str> = changed.iter().map(String::as_str).collect();
-    let rewritten: Vec<TrackedFile> = population
-        .tracked_files(member)?
-        .into_iter()
-        .filter(|f| changed.contains(f.path.as_str()))
-        .collect();
-    let shareable: Vec<String> = rewritten
-        .iter()
-        .filter(|f| f.identity().is_some())
-        .map(|f| f.path.clone())
-        .collect();
-    let intact: BTreeSet<String> = if shareable.is_empty() {
-        BTreeSet::new()
-    } else {
-        population
-            .files_holding_recorded_content(member, &shareable)?
-            .into_iter()
-            .map(|f| f.path)
-            .collect()
-    };
-    let wanted: Vec<&TrackedFile> = rewritten
-        .iter()
-        .filter(|f| intact.contains(&f.path))
-        .collect();
     let at = views.head(vcs, member)?;
-    let placed = place(
-        population,
-        member,
+    let mut placer = SharePlacer::new(
         role,
-        &sources(vcs, views, member, &at),
-        &wanted,
+        sources(vcs, views, member, member, &at),
         fs,
-        Placing::OverIntact,
+        vcs.identity().updates_replace_files,
     );
-    let repaired = verify_and_repair(population, member, &placed);
-    views.populated(member);
-    let mut placement = repaired?;
-    placement.written = rewritten.len() - placement.reflinked - placement.hardlinked;
-    Ok(Some(placement))
+    let placed = views.place(vcs, member, &mut placer, changed)?;
+    Ok(Some(placer.placement(&placed)))
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Placing {
-    /// Nothing is at the path yet.
-    IntoEmpty,
-    /// The path holds what the workspace records; replace it whole.
-    OverIntact,
-}
-
-/// Place each of `wanted` into `dest` from a workspace holding its content,
-/// trying each mode in turn, and return the paths placed with how. A file
-/// nothing can be placed from is left for the backend.
-fn place(
-    population: &dyn WorkspacePopulation,
-    dest: &Path,
+/// Core's [`Placer`]: each file from another workspace holding its content,
+/// by copy-on-write clone, or by hard link for a `reference` member where the
+/// backend promises an update in one workspace leaves the other's file alone.
+struct SharePlacer<'a> {
     role: Role,
-    sources: &[Source],
-    wanted: &[&TrackedFile],
-    fs: &dyn FilePrimitives,
-    placing: Placing,
-) -> Vec<(String, Mode)> {
-    let mut uncovered: BTreeMap<&str, &TrackedFile> =
-        wanted.iter().map(|f| (f.path.as_str(), *f)).collect();
-    let mut placed = Vec::new();
-    let backend_declares = population.updates_replace_files();
-    for Source {
-        path: source,
-        reference: source_is_reference,
-    } in sources
-    {
-        if uncovered.is_empty() {
-            break;
+    sources: Vec<Source>,
+    fs: &'a dyn FilePrimitives,
+    backend_declares: bool,
+    /// For each path, the sources offering its content in order, with the
+    /// modes each may still place in.
+    offers: BTreeMap<String, Vec<usize>>,
+    modes: Vec<Vec<Mode>>,
+    how: BTreeMap<String, Mode>,
+}
+
+impl<'a> SharePlacer<'a> {
+    fn new(
+        role: Role,
+        sources: Vec<Source>,
+        fs: &'a dyn FilePrimitives,
+        backend_declares: bool,
+    ) -> Self {
+        Self {
+            role,
+            sources,
+            fs,
+            backend_declares,
+            offers: BTreeMap::new(),
+            modes: Vec::new(),
+            how: BTreeMap::new(),
         }
-        let mut modes: Vec<Mode> = [Mode::Reflink, Mode::Hardlink]
-            .into_iter()
-            .filter(|mode| {
-                *mode == Mode::Reflink || may_link(role, backend_declares, *source_is_reference)
-            })
-            .filter(|mode| can_place_from(source, dest, uncovered.keys().copied(), fs, *mode))
-            .collect();
-        if modes.is_empty() {
-            continue;
-        }
-        let asked: Vec<String> = uncovered.keys().map(|p| (*p).to_owned()).collect();
-        let Ok(held) = population.files_holding_recorded_content(source, &asked) else {
-            continue;
+    }
+
+    /// How the files `placed` names reached the workspace.
+    fn placement(&self, placed: &Placed) -> FilePlacement {
+        let mut placement = FilePlacement {
+            written: placed.written,
+            ..FilePlacement::default()
         };
-        for offered in held {
-            if modes.is_empty() {
+        for path in &placed.kept {
+            match self.how.get(path) {
+                Some(Mode::Reflink) => placement.reflinked += 1,
+                Some(Mode::Hardlink) => placement.hardlinked += 1,
+                None => {}
+            }
+        }
+        placement
+    }
+}
+
+impl Placer for SharePlacer<'_> {
+    fn plan(
+        &mut self,
+        dest: &Path,
+        wanted: &[&TrackedFile],
+        _placing: Placing,
+        holding: &Holding<'_>,
+    ) {
+        let mut uncovered: BTreeMap<&str, &TrackedFile> =
+            wanted.iter().map(|f| (f.path.as_str(), *f)).collect();
+        self.modes = vec![Vec::new(); self.sources.len()];
+        for (at, source) in self.sources.iter().enumerate() {
+            if uncovered.is_empty() {
                 break;
             }
-            let Some(want) = uncovered.get(offered.path.as_str()).copied() else {
-                continue;
-            };
-            if offered.kind != want.kind {
+            let modes: Vec<Mode> = [Mode::Reflink, Mode::Hardlink]
+                .into_iter()
+                .filter(|mode| {
+                    *mode == Mode::Reflink
+                        || may_link(self.role, self.backend_declares, source.reference)
+                })
+                .filter(|mode| {
+                    can_place_from(
+                        &source.path,
+                        dest,
+                        uncovered.keys().copied(),
+                        self.fs,
+                        *mode,
+                    )
+                })
+                .collect();
+            if modes.is_empty() {
                 continue;
             }
-            for mode in modes.clone() {
-                match place_one(source, dest, &want.path, fs, mode, placing) {
+            let asked: Vec<String> = uncovered.keys().map(|p| (*p).to_owned()).collect();
+            let Ok(held) = holding(&source.path, &asked) else {
+                continue;
+            };
+            self.modes[at] = modes;
+            for offered in held {
+                let Some(want) = uncovered.get(offered.path.as_str()).copied() else {
+                    continue;
+                };
+                if offered.kind != want.kind {
+                    continue;
+                }
+                uncovered.remove(want.path.as_str());
+                self.offers.entry(want.path.clone()).or_default().push(at);
+            }
+        }
+    }
+
+    fn place(&mut self, dest: &Path, path: &str, placing: Placing) -> bool {
+        let offers = self.offers.get(path).cloned().unwrap_or_default();
+        for at in offers {
+            for mode in self.modes[at].clone() {
+                match place_one(&self.sources[at].path, dest, path, self.fs, mode, placing) {
                     Ok(()) => {
-                        uncovered.remove(want.path.as_str());
-                        placed.push((want.path.clone(), mode));
-                        break;
+                        self.how.insert(path.to_owned(), mode);
+                        return true;
                     }
-                    Err(e) if cannot_place_between(&e) => modes.retain(|m| *m != mode),
+                    Err(e) if cannot_place_between(&e) => self.modes[at].retain(|m| *m != mode),
                     Err(_) => {}
                 }
             }
         }
+        false
     }
-    placed
 }
 
 /// A workspace files may be placed from.
@@ -334,11 +325,12 @@ struct Source {
     reference: bool,
 }
 
-/// Every other workspace of the repository `dest` belongs to, those at
-/// `at` first and then the primary's checkout.
+/// Every workspace of the store at `store` but `dest`, those at `at` first
+/// and then the primary's checkout.
 fn sources(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
+    store: &Path,
     dest: &Path,
     at: &ResolvedRevisionId,
 ) -> Vec<Source> {
@@ -347,11 +339,11 @@ fn sources(
         _ => false,
     };
     let primary = views
-        .store(vcs, dest)
+        .store(vcs, store)
         .ok()
         .and_then(|view| view.home().map(Path::to_path_buf));
     let mut found: Vec<(bool, bool, PathBuf)> = views
-        .store(vcs, dest)
+        .store(vcs, store)
         .map(|view| view.checkout_dirs())
         .unwrap_or_default()
         .into_iter()
@@ -454,37 +446,6 @@ fn place_one(
     }
 }
 
-/// Check out again every one of `placed` that does not hold exactly what the
-/// workspace records, and count, by mode, those that did.
-fn verify_and_repair(
-    population: &dyn WorkspacePopulation,
-    workspace: &Path,
-    placed: &[(String, Mode)],
-) -> anyhow::Result<FilePlacement> {
-    let mut placement = FilePlacement::default();
-    if placed.is_empty() {
-        return Ok(placement);
-    }
-    let paths: Vec<String> = placed.iter().map(|(p, _)| p.clone()).collect();
-    let holding: BTreeSet<String> = population
-        .files_holding_recorded_content(workspace, &paths)?
-        .into_iter()
-        .map(|f| f.path)
-        .collect();
-    let mut mismatched = Vec::new();
-    for (path, mode) in placed {
-        match (holding.contains(path), mode) {
-            (false, _) => mismatched.push(path.clone()),
-            (true, Mode::Reflink) => placement.reflinked += 1,
-            (true, Mode::Hardlink) => placement.hardlinked += 1,
-        }
-    }
-    population
-        .check_out_paths(workspace, &mismatched)
-        .with_context(|| format!("failed to repair placed files in {}", workspace.display()))?;
-    Ok(placement)
-}
-
 /// What [`populate_submodules`] did, one line per submodule at any depth,
 /// each named by its path from the member's root.
 #[derive(Debug, Default)]
@@ -537,7 +498,7 @@ pub(crate) fn populate_submodules(
         workspace: member,
         shown_as: String::new(),
         module_data: &store,
-        sources: sources(vcs, views, member, &at),
+        sources: sources(vcs, views, member, member, &at),
     };
     populate_level(vcs, views, population, &level, role, fs, &mut done);
     views.populated(member);
@@ -657,12 +618,19 @@ fn populate_level(
         if submodule.checkout == SubmoduleCheckout::Declined || !is_empty_or_absent(&dest) {
             continue;
         }
-        let source = match population.create_unpopulated_submodule(
+        let mut placer = SharePlacer::new(
+            role,
+            submodule_sources(vcs, views, &level.sources, &submodule),
+            fs,
+            vcs.identity().updates_replace_files,
+        );
+        let (source, placed) = match population.create_submodule(
             level.workspace,
             &submodule,
             level.module_data,
+            &mut placer,
         ) {
-            Ok(SubmoduleBirth::Born { source }) => source,
+            Ok(SubmoduleBirth::Born { source, placed }) => (source, placed),
             Ok(SubmoduleBirth::NotLocal) => {
                 done.left.push((
                     shown,
@@ -695,11 +663,12 @@ fn populate_level(
             module_data: &source,
             sources: submodule_sources(vcs, views, &level.sources, &submodule),
         };
-        let filled = fill(population, &dest, role, &nested.sources, fs).and_then(|placement| {
-            population.connect_submodule_upstream(level.workspace, &submodule, &source)?;
-            crate::settle::settle(vcs, &dest, role)?;
-            Ok(placement)
-        });
+        let placement = placer.placement(&placed);
+        let filled = population
+            .connect_submodule_upstream(level.workspace, &submodule, &source)
+            .map_err(anyhow::Error::from)
+            .and_then(|()| crate::settle::settle(vcs, &dest, role))
+            .map(|_| placement);
         views.populated(&dest);
         match filled {
             Ok(placement) => {
@@ -1031,6 +1000,7 @@ mod tests {
     use crate::git::{git_command_in_test, git_vcs, under_both_line_endings, LineEndings};
     use crate::manifest::Manifest;
     use crate::path_spelling::resolve;
+    use std::collections::BTreeSet;
 
     fn git(dir: &Path, args: &[&str]) -> String {
         let out = git_command_in_test()
@@ -1203,17 +1173,14 @@ mod tests {
 
     /// Every tracked file holds exactly what a checkout writes.
     fn assert_checked_out(dest: &Path) {
-        let population = git_vcs();
-        let population = population.population().unwrap();
-        let tracked = population.tracked_files(dest).unwrap();
+        let vcs = git_vcs();
+        let tracked = vcs.open(dest).unwrap().tracked().unwrap();
         let shareable: Vec<String> = tracked
             .iter()
             .filter(|f| f.identity().is_some())
             .map(|f| f.path.clone())
             .collect();
-        let holding = population
-            .files_holding_recorded_content(dest, &shareable)
-            .unwrap();
+        let holding = crate::git::holding_for_tests(dest, &shareable);
         assert_eq!(
             holding.len(),
             shareable.len(),
@@ -1473,11 +1440,7 @@ mod tests {
             vec![(checked_out, "run.sh".to_owned())],
             "the primary's copy lacks the executable bit the tree records"
         );
-        let tracked = git_vcs()
-            .population()
-            .unwrap()
-            .tracked_files(&dest)
-            .unwrap();
+        let tracked = git_vcs().open(&dest).unwrap().tracked().unwrap();
         assert!(matches!(
             tracked.iter().find(|f| f.path == "run.sh").unwrap().kind,
             TrackedFileKind::File {
@@ -1558,7 +1521,7 @@ mod tests {
     }
 
     #[test]
-    fn a_backend_without_population_creates_the_worktree_itself() {
+    fn a_backend_that_places_no_file_reports_no_placement() {
         let fake = crate::vcs::testing::FakeVcs::new();
         let found = FoundBranch::named(
             PathBuf::from("/store"),
@@ -1581,10 +1544,9 @@ mod tests {
 
         assert_eq!(populated.created.unwrap(), RefOrigin::Authored);
         assert!(populated.filled.unwrap().is_none());
-        assert_eq!(
-            fake.calls(),
-            vec![crate::vcs::testing::VcsCall::CreateCheckout]
-        );
+        assert!(fake
+            .calls()
+            .contains(&crate::vcs::testing::VcsCall::CreatePlacedCheckout));
     }
 
     fn rewritten_files_are_shared_again_and_a_local_change_is_kept(endings: LineEndings) {
@@ -1756,7 +1718,7 @@ mod tests {
     /// Whether this backend links at all on this platform.
     #[cfg(unix)]
     fn declared() -> bool {
-        git_vcs().population().unwrap().updates_replace_files()
+        git_vcs().identity().updates_replace_files
     }
 
     /// A primary whose reference member holds `files`, settled read-only.

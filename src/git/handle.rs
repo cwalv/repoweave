@@ -348,6 +348,25 @@ impl CheckoutOps for GitCheckout {
         self.view()
     }
 
+    fn tracked(&self) -> Result<Vec<crate::vcs::TrackedFile>, VcsError> {
+        GitVcs::tracked_in(&self.dir)
+    }
+
+    fn place(
+        &self,
+        placer: &mut dyn crate::vcs::Placer,
+        only: &[String],
+    ) -> Result<(crate::vcs::Placed, CheckoutView), VcsError> {
+        let placed = GitVcs::populate(
+            &self.dir,
+            placer,
+            crate::vcs::Placing::OverIntact,
+            Some(only),
+            None,
+        )?;
+        Ok((placed, self.view()?))
+    }
+
     fn dir(&self) -> &Path {
         &self.dir
     }

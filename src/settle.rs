@@ -236,13 +236,10 @@ pub fn settle_workspace_moved(
         .collect()
 }
 
-/// A backend that cannot list its tracked files has nothing settle can name.
 fn tracked_regular_files(vcs: &dyn Vcs, member: &Path) -> anyhow::Result<Vec<String>> {
-    let Some(population) = vcs.population() else {
-        return Ok(Vec::new());
-    };
-    Ok(population
-        .tracked_files(member)?
+    Ok(vcs
+        .open(member)?
+        .tracked()?
         .into_iter()
         .filter(|f| matches!(f.kind, TrackedFileKind::File { .. }))
         .map(|f| f.path)

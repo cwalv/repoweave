@@ -39,6 +39,7 @@ pub(crate) use integrate::INTEGRATION_FILE;
 mod linked;
 mod merge;
 mod pick;
+mod place;
 mod project;
 mod records;
 mod replay;
@@ -1549,6 +1550,11 @@ pub fn repo_is_dirty(repo: &Path) -> Option<bool> {
 ///
 /// The backend type itself is private, so a caller that wants git behavior
 /// must accept it as a [`Vcs`] handle and can be handed a different one.
+#[cfg(test)]
+pub(crate) fn holding_for_tests(workspace: &Path, paths: &[String]) -> Vec<TrackedFile> {
+    GitVcs::holding(workspace, paths).unwrap()
+}
+
 pub fn git_vcs() -> Box<dyn crate::vcs::Vcs> {
     Box::new(GitVcs)
 }
@@ -2474,6 +2480,7 @@ impl Vcs for GitVcs {
                 name: "git",
                 minimum_release: format!("{major}.{minor}"),
                 readiness: readiness_of(git_reading()),
+                updates_replace_files: cfg!(target_os = "linux"),
             }
         })
     }
@@ -4950,85 +4957,6 @@ impl GitVcs {
 }
 
 impl WorkspacePopulation for GitVcs {
-    fn tracked_files(&self, workspace: &Path) -> Result<Vec<TrackedFile>, VcsError> {
-        Self::describe(workspace, &Self::index_entries(workspace)?)
-    }
-
-    fn files_holding_recorded_content(
-        &self,
-        workspace: &Path,
-        paths: &[String],
-    ) -> Result<Vec<TrackedFile>, VcsError> {
-        let asked: BTreeSet<&str> = paths.iter().map(String::as_str).collect();
-        let entries: Vec<IndexEntry> = Self::index_entries(workspace)?
-            .into_iter()
-            .filter(|e| asked.contains(e.path.as_str()))
-            .collect();
-        let candidates: Vec<(String, TrackedFile)> = entries
-            .iter()
-            .zip(Self::describe(workspace, &entries)?)
-            .filter(|(_, file)| match &file.kind {
-                TrackedFileKind::File {
-                    executable,
-                    identity: Some(_),
-                } => std::fs::symlink_metadata(workspace.join(&file.path)).is_ok_and(|meta| {
-                    meta.file_type().is_file() && executable_bit_matches(&meta, *executable)
-                }),
-                _ => false,
-            })
-            .map(|(entry, file)| (entry.blob.clone(), file))
-            .collect();
-        if candidates.is_empty() {
-            return Ok(Vec::new());
-        }
-        let paths: Vec<&str> = candidates.iter().map(|(_, f)| f.path.as_str()).collect();
-        let hashes = Self::unfiltered_hashes(workspace, &paths)?;
-        Ok(candidates
-            .into_iter()
-            .zip(hashes)
-            .filter(|((blob, _), hash)| blob == hash)
-            .map(|((_, file), _)| file)
-            .collect())
-    }
-
-    fn finish_checkout(&self, workspace: &Path) -> Result<(), VcsError> {
-        // Only the missing paths are named: `checkout-index -a` exits 1 for
-        // every file already present, so its status cannot tell a placed
-        // file from a failed write.
-        let missing: Vec<String> = Self::index_entries(workspace)?
-            .into_iter()
-            .map(|e| e.path)
-            .filter(|p| std::fs::symlink_metadata(workspace.join(p)).is_err())
-            .collect();
-        if !missing.is_empty() {
-            Self::run_with_stdin(
-                ["checkout-index", "-u", "-z", "--stdin"],
-                workspace,
-                &nul_terminated(missing.iter().map(String::as_str)),
-            )?;
-        }
-        Self::run(["update-index", "-q", "--refresh"], workspace)?;
-        Self::run_post_checkout_hook(workspace)
-    }
-
-    fn check_out_paths(&self, workspace: &Path, paths: &[String]) -> Result<(), VcsError> {
-        if paths.is_empty() {
-            return Ok(());
-        }
-        Self::run_with_stdin(
-            ["checkout-index", "-f", "-u", "-z", "--stdin"],
-            workspace,
-            &nul_terminated(paths.iter().map(String::as_str)),
-        )
-        .map(|_| ())
-    }
-
-    fn updates_replace_files(&self) -> bool {
-        // Declared where tests/vcs/shared_file_conformance_test.rs holds the
-        // property; a platform joins when its CI leg shows it green.
-        cfg!(target_os = "linux")
-    }
-
     fn recorded_submodules(&self, workspace: &Path) -> Result<Vec<RecordedSubmodule>, VcsError> {
         let gitlinks: Vec<IndexEntry> = Self::index_entries(workspace)?
             .into_iter()
@@ -5153,11 +5081,12 @@ impl WorkspacePopulation for GitVcs {
         })
     }
 
-    fn create_unpopulated_submodule(
+    fn create_submodule(
         &self,
         workspace: &Path,
         submodule: &RecordedSubmodule,
         module_data: &Path,
+        placer: &mut dyn crate::vcs::Placer,
     ) -> Result<SubmoduleBirth, VcsError> {
         let repository = Self::submodule_repository(workspace, submodule)?;
         if repository.exists() {
@@ -5205,7 +5134,8 @@ impl WorkspacePopulation for GitVcs {
             &dest,
         )?;
         Self::run(["read-tree", "HEAD"], &dest)?;
-        Ok(SubmoduleBirth::Born { source })
+        let placed = Self::populate(&dest, placer, crate::vcs::Placing::IntoEmpty, None, None)?;
+        Ok(SubmoduleBirth::Born { source, placed })
     }
 
     fn connect_submodule_upstream(
@@ -6884,11 +6814,6 @@ mod population_tests {
 
     static GIT: GitVcs = GitVcs;
 
-    fn population() -> &'static dyn WorkspacePopulation {
-        GIT.population()
-            .expect("the git under test answers population")
-    }
-
     fn git(dir: &Path, args: &[&str]) -> String {
         String::from_utf8(git_bytes(dir, args))
             .unwrap()
@@ -6966,16 +6891,69 @@ mod population_tests {
     /// A workspace of `repo` with nothing written, on a branch of its own.
     fn unpopulated(repo: &Path, name: &str) -> PathBuf {
         let dest = repo.with_file_name(name);
-        crate::vcs::create_on(
-            &GitVcs,
-            &crate::views::Views::new(),
-            &found(repo, name),
-            &dest,
-            crate::vcs::CheckoutFiles::Unwritten,
-            None,
-        )
-        .unwrap();
+        git(
+            repo,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "--no-checkout",
+                "-b",
+                name,
+                dest.to_str().unwrap(),
+            ],
+        );
+        git(&dest, &["read-tree", "HEAD"]);
         dest
+    }
+
+    /// A placer writing the bytes it is given, noting what it was offered
+    /// and what the checkout held when it was.
+    #[derive(Default)]
+    struct Writing {
+        bytes: BTreeMap<String, Vec<u8>>,
+        offered: Vec<String>,
+        held_at_plan: Vec<std::ffi::OsString>,
+    }
+
+    impl crate::vcs::Placer for Writing {
+        fn plan(
+            &mut self,
+            dest: &Path,
+            wanted: &[&TrackedFile],
+            _placing: crate::vcs::Placing,
+            _holding: &crate::vcs::Holding<'_>,
+        ) {
+            self.offered = wanted.iter().map(|f| f.path.clone()).collect();
+            self.held_at_plan = std::fs::read_dir(dest)
+                .unwrap()
+                .map(|e| e.unwrap().file_name())
+                .collect();
+        }
+
+        fn place(&mut self, dest: &Path, path: &str, _placing: crate::vcs::Placing) -> bool {
+            let Some(bytes) = self.bytes.get(path) else {
+                return false;
+            };
+            std::fs::write(dest.join(path), bytes).unwrap();
+            true
+        }
+    }
+
+    fn create_placed(repo: &Path, name: &str, placer: &mut Writing) -> crate::vcs::Born {
+        let dest = repo.with_file_name(name);
+        GitVcs
+            .open_store(repo)
+            .unwrap()
+            .linked()
+            .unwrap()
+            .create_checkout(
+                &dest,
+                crate::vcs::Birth::OnBranch(&found(repo, name)),
+                crate::vcs::CheckoutFiles::Placed(placer),
+                None,
+            )
+            .unwrap()
     }
 
     /// A workspace of `repo` git checked out itself.
@@ -7041,7 +7019,7 @@ mod population_tests {
     #[test]
     fn git_declares_updates_replace_files_only_where_conformance_holds() {
         assert_eq!(
-            population().updates_replace_files(),
+            GIT.identity().updates_replace_files,
             cfg!(target_os = "linux"),
             "on {}",
             std::env::consts::OS
@@ -7049,42 +7027,62 @@ mod population_tests {
     }
 
     #[test]
-    fn an_unpopulated_worktree_records_its_revision_and_writes_no_file() {
+    fn a_placed_create_offers_every_file_before_writing_any_then_writes_the_rest() {
         let (_tmp, repo) = repo_with(
             &[("a.txt", b"a\n"), ("b.txt", b"b\n")],
             "",
             LineEndings::Verbatim,
         );
         let repo = repo.as_path();
-        let dest = repo.with_file_name("w");
+        let mut placer = Writing {
+            bytes: BTreeMap::from([("a.txt".to_owned(), b"a\n".to_vec())]),
+            ..Writing::default()
+        };
 
-        let born = crate::vcs::create_on(
-            &GitVcs,
-            &crate::views::Views::new(),
-            &found(repo, "p--w"),
-            &dest,
-            crate::vcs::CheckoutFiles::Unwritten,
-            None,
-        )
-        .unwrap();
+        let born = create_placed(repo, "p--w", &mut placer);
 
-        assert_eq!(born, RefOrigin::Authored);
-        let on_disk: Vec<_> = std::fs::read_dir(&dest)
-            .unwrap()
-            .map(|e| e.unwrap().file_name())
-            .collect();
-        assert_eq!(on_disk, vec![std::ffi::OsString::from(".git")]);
+        let dest = repo.with_file_name("p--w");
+        assert_eq!(born.ref_origin, Some(RefOrigin::Authored));
+        assert_eq!(placer.held_at_plan, vec![std::ffi::OsString::from(".git")]);
+        assert_eq!(placer.offered, paths(&["a.txt", "b.txt"]));
+        let placed = born.placed.unwrap();
+        assert_eq!(placed.kept, paths(&["a.txt"]));
+        assert_eq!(placed.written, 1);
+        assert_eq!(placed.backup, None);
+        assert_eq!(std::fs::read(dest.join("b.txt")).unwrap(), b"b\n");
         assert_eq!(git(&dest, &["symbolic-ref", "HEAD"]), "refs/heads/p--w");
-        assert_eq!(git(&dest, &["rev-parse", "HEAD"]), head(repo).id().as_str());
+        assert_eq!(git(&dest, &["status", "--porcelain"]), "");
+    }
+
+    #[test]
+    fn a_placed_path_unlike_the_record_is_kept_first_then_written_again() {
+        let (_tmp, repo) = repo_with(&[("a.txt", b"a\n")], "", LineEndings::Verbatim);
+        let repo = repo.as_path();
+        let mut placer = Writing {
+            bytes: BTreeMap::from([("a.txt".to_owned(), b"not the record\n".to_vec())]),
+            ..Writing::default()
+        };
+
+        let placed = create_placed(repo, "p--w", &mut placer).placed.unwrap();
+
+        let dest = repo.with_file_name("p--w");
+        assert_eq!(std::fs::read(dest.join("a.txt")).unwrap(), b"a\n");
+        assert!(placed.kept.is_empty());
+        assert_eq!(placed.written, 1);
+        let backup = placed
+            .backup
+            .expect("what the placed path held is kept first");
         assert_eq!(
-            git(&dest, &["ls-files", "--stage"]),
-            git(repo, &["ls-files", "--stage"]),
-            "the new workspace does not record its revision"
+            git(
+                repo,
+                &["show", &format!("{}:a.txt", backup.tip.id().as_str())]
+            ),
+            "not the record"
         );
     }
 
     #[test]
-    fn an_unpopulated_worktree_adopts_a_branch_that_already_exists() {
+    fn a_placed_create_adopts_a_branch_that_already_exists() {
         let (_tmp, repo) = repo_with(&[("a.txt", b"a\n")], "", LineEndings::Verbatim);
         let repo = repo.as_path();
         let before = git(repo, &["rev-parse", "HEAD"]);
@@ -7092,17 +7090,9 @@ mod population_tests {
         std::fs::write(repo.join("a.txt"), "moved\n").unwrap();
         git(repo, &["commit", "-q", "-am", "moved"]);
 
-        let born = crate::vcs::create_on(
-            &GitVcs,
-            &crate::views::Views::new(),
-            &found(repo, "p--w"),
-            &repo.with_file_name("w"),
-            crate::vcs::CheckoutFiles::Unwritten,
-            None,
-        )
-        .unwrap();
+        let born = create_placed(repo, "p--w", &mut Writing::default());
 
-        assert_eq!(born, RefOrigin::Adopted);
+        assert_eq!(born.ref_origin, Some(RefOrigin::Adopted));
         assert_eq!(git(repo, &["rev-parse", "p--w"]), before);
     }
 
@@ -7124,7 +7114,7 @@ mod population_tests {
         commit_link_and_nested(repo);
         let dest = unpopulated(repo, "w");
 
-        let tracked = by_path(population().tracked_files(&dest).unwrap());
+        let tracked = by_path(GitVcs::tracked_in(&dest).unwrap());
 
         let tree = git(repo, &["ls-tree", "-r", "HEAD"]);
         assert_eq!(tracked.len(), tree.lines().count());
@@ -7176,11 +7166,11 @@ mod population_tests {
         let identity =
             |files: &BTreeMap<String, TrackedFile>, path: &str| files[path].identity().cloned();
 
-        let verbatim = by_path(population().tracked_files(&dest).unwrap());
+        let verbatim = by_path(GitVcs::tracked_in(&dest).unwrap());
         git(repo, &["config", "core.autocrlf", "input"]);
-        let input = by_path(population().tracked_files(&dest).unwrap());
+        let input = by_path(GitVcs::tracked_in(&dest).unwrap());
         git(repo, &["config", "core.autocrlf", "true"]);
-        let crlf_everywhere = by_path(population().tracked_files(&dest).unwrap());
+        let crlf_everywhere = by_path(GitVcs::tracked_in(&dest).unwrap());
 
         assert!(identity(&verbatim, "plain.txt").is_some());
         assert_eq!(
@@ -7274,7 +7264,7 @@ mod population_tests {
                                     let _ = std::fs::remove_file(dest.join(name));
                                 }
                                 git(&dest, &["checkout-index", "-a", "-f"]);
-                                let tracked = by_path(population().tracked_files(&dest).unwrap());
+                                let tracked = by_path(GitVcs::tracked_in(&dest).unwrap());
                                 for (name, _) in files {
                                     let written = std::fs::read(dest.join(name)).unwrap();
                                     let unchanged = written == blob_bytes(repo, name);
@@ -7389,8 +7379,7 @@ mod population_tests {
             "filtered.txt",
             "not-tracked.txt",
         ]);
-        let holding: Vec<String> = population()
-            .files_holding_recorded_content(&w, &asked)
+        let holding: Vec<String> = GitVcs::holding(&w, &asked)
             .unwrap()
             .into_iter()
             .map(|f| f.path)
@@ -7441,8 +7430,7 @@ mod population_tests {
             "new\nline",
             "ends\r",
         ]);
-        let holding: Vec<String> = population()
-            .files_holding_recorded_content(&w, &asked)
+        let holding: Vec<String> = GitVcs::holding(&w, &asked)
             .unwrap()
             .into_iter()
             .map(|f| f.path)
@@ -7473,7 +7461,7 @@ mod population_tests {
         let dest = unpopulated(repo, "w");
         std::fs::hard_link(source.join("a.txt"), dest.join("a.txt")).unwrap();
 
-        population().finish_checkout(&dest).unwrap();
+        GitVcs::write_missing(&dest).unwrap();
 
         assert!(read_now(&dest)
             .map(|view| view.tracked_paths())
@@ -7537,7 +7525,7 @@ mod population_tests {
             1,
             "creating without files ran the hook early"
         );
-        population().finish_checkout(&populated).unwrap();
+        GitVcs::write_missing(&populated).unwrap();
 
         let runs: Vec<String> = std::fs::read_to_string(&log)
             .unwrap()
@@ -7562,7 +7550,7 @@ mod population_tests {
         let dest = unpopulated(repo, "w");
         record_post_checkout_to(repo, 1);
 
-        let err = population().finish_checkout(&dest).unwrap_err();
+        let err = GitVcs::write_missing(&dest).unwrap_err();
 
         match err {
             VcsError::HookRejected { stderr, .. } => assert!(stderr.contains("refused-by-hook")),
@@ -7580,18 +7568,15 @@ mod population_tests {
         let source = checked_out(repo, "source");
         let dest = unpopulated(repo, "w");
         std::fs::hard_link(source.join("a.bin"), dest.join("a.bin")).unwrap();
-        population().finish_checkout(&dest).unwrap();
+        GitVcs::write_missing(&dest).unwrap();
         std::fs::write(source.join("a.bin"), b"changed under the share\n").unwrap();
         std::fs::write(dest.join("c.txt"), b"edited\n").unwrap();
         let b_before = std::fs::read(dest.join("b.bin")).unwrap();
-        assert!(population()
-            .files_holding_recorded_content(&dest, &paths(&["a.bin"]))
+        assert!(GitVcs::holding(&dest, &paths(&["a.bin"]))
             .unwrap()
             .is_empty());
 
-        population()
-            .check_out_paths(&dest, &paths(&["a.bin", "c.txt"]))
-            .unwrap();
+        GitVcs::write_again(&dest, &paths(&["a.bin", "c.txt"])).unwrap();
 
         for name in ["a.bin", "c.txt"] {
             assert_eq!(
@@ -7611,8 +7596,7 @@ mod population_tests {
             LineEndings::Converted => 2,
         };
         assert_eq!(
-            population()
-                .files_holding_recorded_content(&dest, &paths(&["a.bin", "b.bin", "c.txt"]))
+            GitVcs::holding(&dest, &paths(&["a.bin", "b.bin", "c.txt"]))
                 .unwrap()
                 .len(),
             shareable
@@ -7642,9 +7626,7 @@ mod population_tests {
         let (_tmp, repo) = repo_with(&[("a.txt", b"a\n")], "", LineEndings::Verbatim);
         let dest = unpopulated(&repo, "w");
 
-        let refused = population()
-            .check_out_paths(&dest, &paths(&["nope.txt"]))
-            .unwrap_err();
+        let refused = GitVcs::write_again(&dest, &paths(&["nope.txt"])).unwrap_err();
         assert!(
             format!("{refused:#}").contains("nope.txt"),
             "the refusal names the path it could not check out: {refused:#}"
