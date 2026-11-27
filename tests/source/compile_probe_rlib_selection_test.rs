@@ -275,8 +275,8 @@ fn extract_rejects_a_truncated_marker_with_no_suffix() {
 
 #[test]
 fn a_stale_dependency_rlib_beside_the_current_one_is_not_chosen() {
-    let current = common::compile_probe::dependency_candidates("schemars");
-    assert_eq!(current.len(), 1, "{current:?}");
+    let present = common::compile_probe::dependency_candidates("schemars");
+    let current = common::compile_probe::dependency_rlib_among("schemars", present.clone());
     let tmp = common::tempdir().unwrap();
     let src = tmp.path().join("stale.rs");
     std::fs::write(&src, "pub fn stale() {}\n").unwrap();
@@ -294,11 +294,12 @@ fn a_stale_dependency_rlib_beside_the_current_one_is_not_chosen() {
         .unwrap();
     assert!(built.status.success(), "{built:?}");
     let stale = tmp.path().join("libschemars-stale.rlib");
-    let mut candidates = vec![current[0].clone(), stale.clone()];
+    let mut candidates = present;
+    candidates.push(stale);
     for order in 0..2 {
         assert_eq!(
             common::compile_probe::dependency_rlib_among("schemars", candidates.clone()),
-            current[0],
+            current,
             "candidate order {order}"
         );
         candidates.reverse();

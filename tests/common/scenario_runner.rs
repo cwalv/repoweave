@@ -155,6 +155,8 @@ pub enum Action {
     Rwv {
         at: Place,
         args: Vec<String>,
+        /// Variables the process runs with beyond the sandbox's own.
+        env: Vec<(String, String)>,
     },
     /// rwv run with `RWV_TEST_KILL_VCS` set to `spec`, which kills the VCS
     /// process it runs where the spec says.
@@ -225,6 +227,7 @@ pub enum Action {
         args: Vec<String>,
         point: &'static str,
         handle: &'static str,
+        env: Vec<(String, String)>,
     },
     /// The held process lets go of its point and runs to its exit, which is
     /// this step's outcome.
@@ -958,12 +961,24 @@ impl Step {
         )
     }
 
+    /// This rwv step run with `name` set to `value` in its environment.
+    pub fn with_env(mut self, name: &str, value: &str) -> Step {
+        match &mut self.action {
+            Action::Rwv { env, .. } | Action::RwvPaused { env, .. } => {
+                env.push((name.to_owned(), value.to_owned()))
+            }
+            other => panic!("only an rwv step takes an environment: {other:?}"),
+        }
+        self
+    }
+
     pub fn rwv(at: &Place, args: &[&str]) -> Step {
         Step::new(
             format!("rwv {}", args.join(" ")),
             Action::Rwv {
                 at: at.clone(),
                 args: args.iter().map(|a| (*a).to_owned()).collect(),
+                env: Vec::new(),
             },
             Expect::undecided(),
         )
@@ -1138,6 +1153,7 @@ impl Step {
                 args: args.iter().map(|a| (*a).to_owned()).collect(),
                 point,
                 handle,
+                env: Vec::new(),
             },
             Expect::succeeds(),
         )
@@ -1698,7 +1714,7 @@ impl Run<'_> {
                 let commit = sb.hand_commit(&sb.checkout(at, *repo), branch, files);
                 (true, commit)
             }
-            Action::Rwv { at, args } => {
+            Action::Rwv { at, args, env } => {
                 let expanded: Vec<String> = args
                     .iter()
                     .map(|arg| match arg.strip_prefix("url:") {
@@ -1721,7 +1737,11 @@ impl Run<'_> {
                     })
                     .collect();
                 let args: Vec<&str> = expanded.iter().map(String::as_str).collect();
-                let out = sb.rwv(&sb.place_root(at), &args);
+                let out = sb
+                    .rwv_command(&sb.place_root(at), &args)
+                    .envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+                    .output()
+                    .unwrap_or_else(|e| panic!("rwv {args:?} failed to start: {e}"));
                 self.last_code = out.status.code();
                 (out.status.success(), rendered(&out))
             }
@@ -1979,12 +1999,15 @@ impl Run<'_> {
                 args,
                 point,
                 handle,
+                env,
             } => {
                 assert!(!self.held.contains_key(handle), "{handle} is already held");
                 let args: Vec<&str> = args.iter().map(String::as_str).collect();
                 let dir = sb.root.join("pause").join(handle);
                 std::fs::create_dir_all(dir.parent().unwrap()).unwrap();
-                match Paused::spawn(sb.rwv_command(&sb.place_root(at), &args), point, &dir) {
+                let mut command = sb.rwv_command(&sb.place_root(at), &args);
+                command.envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+                match Paused::spawn(command, point, &dir) {
                     Ok(held) => {
                         self.held.insert(handle, held);
                         (true, String::new())
