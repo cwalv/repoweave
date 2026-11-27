@@ -1267,11 +1267,17 @@ fn land_in_marker_workweave_uses_workweave_own_lock_for_cwd_freshness() {
     );
 }
 
-/// Symmetric regression: `rwv land` into primary from a marker-based workweave
-/// as source must read the workweave's lock for `source` freshness — not
-/// primary's lock interpreted as the source's.
+/// `rwv land` from a marker-based workweave into primary advances primary's
+/// member to the workweave's tip, which its own committed lock names.
+///
+/// What this does not pin: whose lock the landing judged the source's
+/// freshness against. Loading the primary's project in place of the
+/// workweave's at `run_preconditions_after_acquire` leaves it green, because
+/// a lock behind the tip is benign here, and `judge_landing_source` is reached
+/// only by a landing with nothing to land into. That read is pinned by the two
+/// tests above and below, which a lock ahead of the tip reddens.
 #[test]
-fn land_from_primary_with_marker_workweave_source_uses_source_own_lock() {
+fn land_from_a_marker_workweave_advances_primary_to_the_workweaves_lock() {
     let tmp = common::tempdir().unwrap();
     let ws = make_marker_workweave(tmp.path(), "feat");
 
@@ -1286,8 +1292,6 @@ fn land_from_primary_with_marker_workweave_source_uses_source_own_lock() {
     common::git_in(&ws.ww_project_dir, &["add", "rwv.lock"]);
     common::git_in(&ws.ww_project_dir, &["commit", "-m", "lock: ww advance"]);
 
-    // Primary syncs from the workweave. Source freshness must be checked
-    // against the workweave's own lock (C2 vs ww-tip C2), not primary's lock.
     rwv()
         .args(["land"])
         .current_dir(&ws.ww_root)
