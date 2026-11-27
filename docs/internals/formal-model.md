@@ -272,6 +272,20 @@ the stop state after its last commit), so a kill falls between or
   relock commit the operation journals and makes on its branch; a continue
   meeting that commit does not reset over it (`--mut-reset-over-relock`, a
   reset that keeps the operation's own commit as foreign, is `WRONG-WRITE`).
+- `birth.rs`: a member's birth in `rwv update`, with no operation record:
+  the member cloned with no branch and no file, a keyless switch making its
+  branch at the lock's pin (or, `--unpinned`, at the remote's tip) inside
+  the switch's marker, the branch set to take in from its declared branch,
+  then the same run aligning the member from the store view it holds. rwv
+  is killed between any two steps; running `rwv update` again finishes a
+  switch a kill cut short from its marker and aligns a clone with no branch
+  at the pin. A run that ends with the member off its pin, on no branch, or
+  taking in from nothing is `WRONG-WRITE`. Mutants: a switch whose effect
+  leaves out the branch it made, so alignment makes it again
+  (`--mut-create-twice`, `VIEW-DRIFT`); a rerun taking a clone with no
+  branch as aligned (`--mut-unborn-unaligned`); and a clone that makes the
+  remote's default branch at its tip for the switch to move back, which a
+  kill after the clone leaves off its pin (`--mut-clone-makes-branch`).
 - `seats.rs`: two seats landing into one checkout beside the operator's own
   git commands, each under the checkout's hold with a re-read and compare
   before the VCS write.
@@ -464,6 +478,7 @@ The bounds each explorer reaches there:
 | `restore` | each target at edits 1, moves 1, kills 1; working, next-commit, merge and whole at edits 2, moves 1, kills 2, concurrent | |
 | `integrate` | replay over 2 repos at kills 2, hand 1, moves 1; copy and merge over 2 repos at kills 3, hand 2, moves 1; replay over 1 repo at kills 4, hand 3, moves 2; replay and copy concurrent at kills 2, hand 2, moves 1 | copy 12.0M states, 673 MB |
 | `update` | 3 repos, 6 kills | |
+| `birth` | 6 kills, pinned and unpinned | |
 | `adopt` | 2 members and the project across filesystems, 6 kills, 4 edits | 3.1M states, 157 MB, 12 s |
 | `member-move` | 8 kills | |
 | `checkouts` | create at edits 12, commits 8, kills 12; remove at edits 10, commits 6, kills 10, with and without consent; each concurrent | remove with consent 25.8M states, 1.7 GB, 6 minutes |

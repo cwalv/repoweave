@@ -9,8 +9,8 @@
 
 use rwv_model::explore::{explore, Limits, Outcome};
 use rwv_model::{
-    adopt, bracket, carry, checkouts, hold, housekeep, integrate, linked, member_move, restore,
-    seats, threaded, update,
+    adopt, birth, bracket, carry, checkouts, hold, housekeep, integrate, linked, member_move,
+    restore, seats, threaded, update,
 };
 
 const USAGE: &str = "usage:
@@ -55,6 +55,8 @@ const USAGE: &str = "usage:
                   OPERATION: replay | merge | copy
   rwv-model update [--repos N] [--kills N] [--mut-recompute] [--mut-reset-over-relock] [COMMON]
   rwv-model member-move [--kills N] [--mut-journal-after-commit] [--mut-progress-from-disk] [COMMON]
+  rwv-model birth [--unpinned] [--kills N] [--mut-create-twice] [--mut-unborn-unaligned]
+                  [--mut-clone-makes-branch] [COMMON]
   rwv-model adopt [--members N] [--cross-fs] [--kills N] [--edits N] [--mut-both-unchecked]
                   [--mut-staging-trusted] [--mut-abort-skips-repoint] [--mut-remove-before-rename] [COMMON]
   rwv-model seats [--ops N] [--no-compare] [--no-reread]
@@ -458,6 +460,19 @@ fn explore_one(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String
             };
             println!("member-move {cfg:?}");
             explore(&member_move::MemberMoveModel { cfg }, &limits)
+        }
+        Some("birth") => {
+            let cfg = birth::Cfg {
+                pinned: !a.has("--unpinned"),
+                kills: a.num("--kills", 2)? as u8,
+                mutants: birth::Mutants {
+                    create_twice: a.has("--mut-create-twice"),
+                    unborn_unaligned: a.has("--mut-unborn-unaligned"),
+                    clone_makes_branch: a.has("--mut-clone-makes-branch"),
+                },
+            };
+            println!("birth {cfg:?}");
+            explore(&birth::BirthModel { cfg }, &limits)
         }
         Some("adopt") => {
             let cfg = adopt::Cfg {
@@ -877,6 +892,11 @@ const RELEASE: &[&str] = &[
     "housekeep --mut-fails-the-verb --expect VERB-FAILED",
     "update --repos 2 --kills 1 --mut-recompute --expect RECORD-UNTRUTHFUL",
     "update --repos 2 --kills 2 --mut-reset-over-relock --expect WRONG-WRITE",
+    "birth --kills 6",
+    "birth --unpinned --kills 6",
+    "birth --kills 0 --mut-create-twice --expect VIEW-DRIFT",
+    "birth --kills 1 --mut-unborn-unaligned --expect RECOVERY-FAILS",
+    "birth --kills 1 --mut-clone-makes-branch --expect RECOVERY-FAILS",
     "linked align --kills 1 --edits 0 --mut-lease-unkeyed --expect STALE-MARKER",
     "integrate replay --kills 1 --hand 0 --mut-relock-no-skip --expect WRONG-WRITE",
     "integrate replay --kills 1 --hand 0 --mut-relock-write-first --expect WRONG-WRITE",
@@ -903,6 +923,7 @@ const SMOKE: &[&str] = &[
     "seats --ops 2",
     "hold --hook-job",
     "threaded --ops 2",
+    "birth --kills 2",
 ];
 
 fn main() {

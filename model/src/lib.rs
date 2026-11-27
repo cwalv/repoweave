@@ -4,6 +4,7 @@
 //! code.
 
 pub mod adopt;
+pub mod birth;
 pub mod bracket;
 pub mod carry;
 pub mod checkouts;
