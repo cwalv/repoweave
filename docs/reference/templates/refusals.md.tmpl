@@ -459,6 +459,22 @@ written.
 
 **Where this sits.** [Weave root](../explanation/joints/weave-root.md).
 
+### `interrupted-write-moved`
+
+**Condition.** A write an operation began in a checkout was cut short, by a
+kill or a failed step, and the checkout has moved since (the operator switched
+or committed there), so the operation's `--continue` cannot finish it; or
+`rwv abort` met such a write, restored every other checkout, and kept the
+operation's record. The message names each checkout.
+
+**Why.** Finishing the write would overwrite what was done there after the
+kill, and putting it back would undo it. rwv does neither on its own.
+
+**Exits.** `--abandon-interrupted`, on the operation's own `--continue` or on
+`rwv abort`, ends the write where the checkout stands, keeps what the write
+held as a backup (`rwv backup list`), and goes on. `rwv abort` without it
+restores everything else and leaves the record for a rerun.
+
 ### `invalid-ref-name`
 
 **Condition.** A name is not usable as a ref-name component.

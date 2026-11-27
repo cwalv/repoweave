@@ -3207,3 +3207,88 @@ fn without_the_stage_the_cells_return_at_once_naming_it() {
         "{stdout}"
     );
 }
+
+/// A landing killed inside its advance, whose checkouts the operator then
+/// switches by hand: the advance cannot be finished, so its `--continue`
+/// refuses naming the two exits, the abort restores every other checkout and
+/// names that one, and `--abandon-interrupted` on either ends the write where
+/// it stands.
+#[test]
+fn a_write_the_operator_moved_after_a_kill_is_named_and_abandoned() {
+    let shape = shape("land_linear");
+    let mut steps = (shape.setup)();
+    steps.push(settled(
+        shape,
+        Step::rwv_paused(&seat_w1(), LAND, "advance-marked", "held"),
+    ));
+    steps.push(Step::kill("held"));
+    for repo in [Repo::App, Repo::Lib, Repo::Docs] {
+        steps.push(Step::git(&a(), repo, &["switch", "-q", "-c", "hotfix"]));
+    }
+    steps.push(
+        Step::rwv(&seat_w1(), &["land", "--continue"])
+            .expect(Exit::refuses_kind(RefusalKind::InterruptedWriteMoved))
+            .claim(Claim::OutputContains(
+                "land --continue --abandon-interrupted",
+            )),
+    );
+    steps.push(settled(
+        shape,
+        Step::rwv(&seat_w1(), &["abort"])
+            .expect(Exit::refuses_kind(RefusalKind::InterruptedWriteMoved))
+            .claim(Claim::OutputContains("rwv abort --abandon-interrupted")),
+    ));
+    steps.push(settled(
+        shape,
+        Step::rwv(&seat_w1(), &["abort", "--abandon-interrupted"])
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputContains("ended the interrupted write")),
+    ));
+    steps.push(
+        Step::rwv(&a(), &["status"])
+            .expect(Exit::Undecided)
+            .claim(Claim::OutputLacks("cut short")),
+    );
+    let report = scenario_runner::run(Scenario {
+        name: "a write the operator moved after a kill is named and abandoned",
+        seed: default_seed(),
+        steps,
+    });
+    let failed = failures(&report);
+    assert!(failed.is_empty(), "{failed}");
+}
+
+/// A landing killed inside its advance, then another verb's `--continue`:
+/// the verb is refused, and the landing's cut-short write is left for its own
+/// `--continue` or abort.
+#[test]
+fn a_wrong_verbs_continue_leaves_the_operations_writes() {
+    let shape = shape("land_linear");
+    let mut steps = (shape.setup)();
+    steps.push(settled(
+        shape,
+        Step::rwv_paused(&seat_w1(), LAND, "advance-marked", "held"),
+    ));
+    steps.push(Step::kill("held"));
+    steps.push(
+        Step::rwv(&seat_w1(), &["pull", "--continue"])
+            .expect(Exit::refuses_kind(RefusalKind::ResumeContradictsRecord))
+            .claim(Claim::OutputLacks("finished the interrupted write")),
+    );
+    steps.push(
+        Step::rwv(&a(), &["status"])
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputContains("a advance write was cut short there")),
+    );
+    steps.push(settled(
+        shape,
+        Step::rwv(&seat_w1(), &["land", "--continue"]).expect(Exit::Succeeds),
+    ));
+    let report = scenario_runner::run(Scenario {
+        name: "a wrong verb's continue leaves the operation's writes",
+        seed: default_seed(),
+        steps,
+    });
+    let failed = failures(&report);
+    assert!(failed.is_empty(), "{failed}");
+}

@@ -136,7 +136,7 @@ pub fn run_update_remote(
 ) -> anyhow::Result<()> {
     let views = &crate::views::Views::new();
     let resumed = match &take {
-        Take::Continue => Some(Op::resume(views, ctx, OpVerb::UpdateRemote)?),
+        Take::Continue => Some(Op::resume(ctx, OpVerb::UpdateRemote)?),
         Take::Fresh(..) => None,
     };
     let record_selection;

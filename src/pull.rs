@@ -185,7 +185,7 @@ pub fn run_pull(
 ) -> anyhow::Result<()> {
     let views = &crate::views::Views::new();
     let resumed = match &take {
-        Take::Continue => Some(Op::resume(views, ctx, OpVerb::Pull)?),
+        Take::Continue => Some(Op::resume(ctx, OpVerb::Pull)?),
         Take::Fresh { .. } => None,
     };
     let fetched = match &resumed {

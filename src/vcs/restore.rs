@@ -122,9 +122,11 @@ pub enum RestoreLine {
         branch: RawRefName,
         held_at: Vec<PathBuf>,
     },
-    /// An rwv write there was cut short: `recover` first.
+    /// An rwv write there was cut short: `recover` first. `key` is the
+    /// operation record it was a step of, if any.
     Interrupted {
         operation: Operation,
+        key: Option<crate::vcs::RecordKey>,
     },
     /// A live call or the VCS holds it: abort refuses this target.
     Busy(BusyBy),

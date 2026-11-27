@@ -10028,15 +10028,14 @@ fn finish_an_interrupted_bring_up(
     repo: &Path,
     reading: &DriftReading,
 ) -> Result<Option<DriftRefresh>, VcsError> {
-    let checkout = views.handle(vcs, repo)?;
-    let now = checkout.view()?;
+    let now = views.checkout(vcs, repo)?;
     let Some(interrupted) = &now.interrupted else {
         return Ok(None);
     };
     if interrupted.key.is_some() || interrupted.operation != crate::vcs::Operation::BringUp {
         return Ok(None);
     }
-    let recovered = match checkout.recover(&now, crate::vcs::RecoverHow::Resolve) {
+    let recovered = match views.recover(vcs, repo, crate::vcs::RecoverHow::Resolve) {
         Ok(recovered) => recovered,
         Err(VcsError::Refused { .. }) => {
             return Ok(Some(DriftRefresh {

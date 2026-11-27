@@ -350,7 +350,7 @@ fn pick(
             fresh(&here, args, output, reported)
         }
         Run::Continue => {
-            let (op, recorded, take_in) = Op::resume(views, ctx, OpVerb::CherryPick)?;
+            let (op, recorded, take_in) = Op::resume(ctx, OpVerb::CherryPick)?;
             if recorded != here.project {
                 return Err(crate::untokened!(
                     Owed,

@@ -9837,6 +9837,12 @@ struct AbortTally {
     noise: AbortNoiseSummary,
     any_foreign: bool,
     any_failure: bool,
+    /// A checkout an rwv write was cut short in: left as it is, while every
+    /// other step goes on.
+    interrupted: bool,
+    /// The operation the abort ends, whose own cut-short writes it names
+    /// apart from another's.
+    op: Option<op_state::OpId>,
     /// The repos abort cannot restore as they stand, each with the choice
     /// that clears it.
     blocked: Vec<(RepoOperand, String)>,
@@ -9846,7 +9852,12 @@ struct AbortTally {
 
 impl AbortTally {
     fn clean(&self) -> bool {
-        !self.any_foreign && !self.any_failure
+        !self.any_foreign && !self.any_failure && !self.interrupted
+    }
+
+    /// Whether a step's result stops the steps after it.
+    fn halted(&self) -> bool {
+        self.any_foreign || self.any_failure
     }
 }
 
@@ -10315,7 +10326,6 @@ fn abort_op(
             )?;
         }
     }
-    crate::op_own_writes::finish(views, record, owner_workspace.as_path())?;
     if record.phase == op_state::OpPhase::Relock && record.take_in.is_some() {
         let sides = std::iter::once(workspace).chain(other_workspace.as_ref());
         for side in sides {
@@ -10506,7 +10516,10 @@ fn abort_op(
     crate::test_pause::point("abort-begun");
     let plan = plan.target_project_first();
     let filed = plan.filed(views);
-    let mut tally = AbortTally::default();
+    let mut tally = AbortTally {
+        op: Some(op_id.clone()),
+        ..AbortTally::default()
+    };
     execute_abort_plan(views, plan, &mut tally);
     crate::test_pause::point("abort-executed");
 
@@ -10543,7 +10556,7 @@ fn abort_op(
     // refused (foreign-tip violation). The per-repo block above shows the
     // evidence (savepoint, tip, blocking commits); this block tells the
     // operator what to do about it.
-    if tally.any_foreign {
+    if tally.any_foreign || tally.interrupted {
         print_abort_recovery_options(&tally, "rwv abort");
     }
 
@@ -10563,7 +10576,7 @@ fn abort_op(
         };
         name_unreached_rebased_backups(views, record, owner_workspace.as_path(), side);
         op_state::clear_owner_of(owner_workspace.as_path(), &op_id);
-    } else if tally.any_foreign {
+    } else if tally.any_foreign || tally.interrupted {
         eprintln!(
             "\nabort could not restore at least one repo; op-state retained at {} so \
              `rwv abort` reruns once each fix above is made.",
@@ -10575,6 +10588,13 @@ fn abort_op(
         crate::refuse!(
             RefusalKind::ForeignTip,
             "abort refused: a repo stands where abort cannot restore it"
+        );
+    }
+    if tally.interrupted && !tally.any_failure {
+        crate::refuse!(
+            RefusalKind::InterruptedWriteMoved,
+            "abort restored everything else: an rwv write cut short in a checkout named above \
+             stands, so that checkout is left as it is and the operation's record is kept"
         );
     }
     if tally.any_failure {
@@ -11239,13 +11259,7 @@ fn plan_checkout(
 ) {
     let planned = (|| -> Result<_, VcsError> {
         let checkout = views.handle(&*at.vcs, &at.dir)?;
-        let mut seen = views.checkout(&*at.vcs, &at.dir)?;
-        if seen.interrupted.as_ref().is_some_and(
-            |i| matches!(&i.key, Some(crate::vcs::RecordKey::Op { op, .. }) if *op == record.id),
-        ) {
-            views.recover(&*at.vcs, &at.dir, crate::vcs::RecoverHow::Resolve)?;
-            seen = views.checkout(&*at.vcs, &at.dir)?;
-        }
+        let seen = views.checkout(&*at.vcs, &at.dir)?;
         let own_stop = cancels_own
             .then(|| {
                 crate::take_in::own_stop(&seen, &record.id)
@@ -11716,10 +11730,7 @@ impl StoreRestore {
 fn line_blocks(line: &crate::vcs::RestoreLine) -> bool {
     use crate::vcs::RestoreLine as L;
     match line {
-        L::Busy(_)
-        | L::Interrupted { .. }
-        | L::CannotSwitchBack { .. }
-        | L::StoppedInTheWay { .. } => true,
+        L::Busy(_) | L::CannotSwitchBack { .. } | L::StoppedInTheWay { .. } => true,
         L::SwitchBack { then, .. } | L::Cancel { then, .. } => line_blocks(then),
         _ => false,
     }
@@ -13094,7 +13105,7 @@ fn execute_abort_plan(views: &crate::views::Views, plan: AbortPlan, tally: &mut 
     let mut steps = plan.steps.into_iter();
     while let Some(step) = steps.next() {
         run_step(views, step, tally, &mut in_place_before, true);
-        if !tally.clean() {
+        if tally.halted() {
             if steps.next().is_some() {
                 eprintln!(
                     "\nabort stopped there: nothing after it was done, and what was restored \
@@ -13766,19 +13777,36 @@ fn report_line(
             ));
             None
         }
-        L::Interrupted { operation } => {
-            tally.any_foreign = true;
-            eprintln!(
-                "  {label}: an rwv write there ({operation:?}) was cut short and is not this \
-                 operation's; it is left as it is"
+        L::Interrupted { operation, key } => {
+            tally.interrupted = true;
+            let own = matches!(
+                (key, &tally.op),
+                (Some(crate::vcs::RecordKey::Op { op, .. }), Some(id)) if op == id
             );
-            tally.blocked.push((
-                named.clone(),
-                format!(
-                    "finish or put back that write first:\n\trwv doctor --fix -C {shown}",
-                    shown = dir.display()
-                ),
-            ));
+            if own {
+                eprintln!(
+                    "  {label}: this operation's own write there ({operation:?}) was cut short, \
+                     and the checkout moved since, so it cannot be finished; it is left as it is"
+                );
+                tally.blocked.push((
+                    named.clone(),
+                    "end that write, leaving the checkout as it stands and keeping what it \
+                     held as a backup, and restore it:\n\trwv abort --abandon-interrupted"
+                        .to_owned(),
+                ));
+            } else {
+                eprintln!(
+                    "  {label}: an rwv write there ({operation:?}) was cut short and is not this \
+                     operation's; it is left as it is"
+                );
+                tally.blocked.push((
+                    named.clone(),
+                    format!(
+                        "finish or put back that write first:\n\trwv doctor --fix -C {shown}",
+                        shown = dir.display()
+                    ),
+                ));
+            }
             None
         }
         L::Busy(by) => {

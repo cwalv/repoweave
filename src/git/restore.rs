@@ -133,6 +133,7 @@ pub(super) fn plan(run_in: &Path, targets: Vec<RestoreTarget>) -> Result<Restore
                     (
                         RestoreLine::Interrupted {
                             operation: i.operation,
+                            key: i.key.clone(),
                         },
                         RestoreStep::Nothing,
                     )
@@ -153,6 +154,7 @@ pub(super) fn plan(run_in: &Path, targets: Vec<RestoreTarget>) -> Result<Restore
                         (
                             RestoreLine::Interrupted {
                                 operation: Operation::BringUp,
+                                key: seen.interrupted.as_ref().and_then(|i| i.key.clone()),
                             },
                             RestoreStep::Nothing,
                         )

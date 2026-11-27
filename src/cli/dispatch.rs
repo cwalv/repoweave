@@ -577,6 +577,55 @@ fn refuse_flags_on_continue(command: Option<&Commands>) -> anyhow::Result<()> {
     );
 }
 
+/// The operation a `--continue` resumes, the project it asserts, and whether
+/// it ends a write of that operation's it cannot finish.
+fn continued(command: Option<&Commands>) -> Option<(crate::op_state::OpVerb, Option<&str>, bool)> {
+    use crate::op_state::OpVerb;
+    match command? {
+        Commands::Sync {
+            do_continue: true,
+            consent,
+            ..
+        } => Some((OpVerb::Sync, None, consent.abandon_interrupted)),
+        Commands::Land {
+            do_continue: true,
+            consent,
+            project,
+            ..
+        } => Some((
+            OpVerb::Land,
+            project.as_deref(),
+            consent.abandon_interrupted,
+        )),
+        Commands::Pull {
+            do_continue: true,
+            consent,
+            project,
+            ..
+        } => Some((
+            OpVerb::Pull,
+            project.as_deref(),
+            consent.abandon_interrupted,
+        )),
+        Commands::CherryPick {
+            do_continue: true,
+            consent,
+            ..
+        } => Some((OpVerb::CherryPick, None, consent.abandon_interrupted)),
+        Commands::Update {
+            do_continue: true,
+            consent,
+            project,
+            ..
+        } => Some((
+            OpVerb::UpdateRemote,
+            project.as_deref(),
+            consent.abandon_interrupted,
+        )),
+        _ => None,
+    }
+}
+
 fn continued_with_consent(
     command: Option<&Commands>,
 ) -> Option<(crate::op_state::OpVerb, &[String])> {
@@ -1054,14 +1103,18 @@ pub fn run() -> anyhow::Result<()> {
         reconcile_policy(cli.command.as_ref(), root)
     })?;
 
+    if let Some((invoked, project, abandon)) = continued(cli.command.as_ref()) {
+        let ctx = WorkspaceContext::resolve_invocation(origin_dir, None)?;
+        crate::op_own_writes::finish_on_continue(
+            views,
+            &ctx,
+            invoked,
+            project,
+            consent::AbandonInterruptedConsent::from_flag(abandon),
+        )?;
+    }
     if let Some((typed, keep)) = continues(cli.command.as_ref()) {
         let ctx = WorkspaceContext::resolve_invocation(origin_dir, None)?;
-        crate::workweave::finish_own_linked_writes(
-            &crate::views::Views::new(),
-            &ctx,
-            &typed.to_string(),
-            crate::workweave::OpEnding::Continue,
-        )?;
         crate::manifest_conflict::continue_at_stop(&ctx, typed, keep)?;
     }
 
@@ -1728,6 +1781,7 @@ pub fn run() -> anyhow::Result<()> {
         Some(Commands::Abort {
             leave_target,
             discard_unreadable_record,
+            abandon_interrupted,
             json,
         }) => {
             let ctx = WorkspaceContext::resolve_unbound(origin_dir)?;
@@ -1735,14 +1789,15 @@ pub fn run() -> anyhow::Result<()> {
             if discard_unreadable_record {
                 sync::run_discard_unreadable_record(&ctx, output)?;
             } else {
-                let removed = crate::workweave::finish_own_linked_writes(
-                    &crate::views::Views::new(),
+                crate::op_own_writes::finish_on_abort(
+                    views,
                     &ctx,
-                    "abort",
-                    crate::workweave::OpEnding::Abort,
+                    consent::AbandonInterruptedConsent::from_flag(abandon_interrupted),
                 )?;
+                let removed = crate::workweave::remake_own_removed(views, &ctx, "abort")?;
                 sync::run_abort(&ctx, leave_target, output)?;
-                crate::workweave::remake_removed(&crate::views::Views::new(), &ctx, &removed)?;
+                views.waited();
+                crate::workweave::remake_removed(views, &ctx, &removed)?;
             }
         }
         Some(Commands::Branch { action }) => match action {
@@ -2032,11 +2087,6 @@ pub fn run() -> anyhow::Result<()> {
             let ctx = resolve_project_scoped(origin_dir, project_override.clone(), binding)?;
             let request = if do_continue {
                 let op = crate::op_state::resume(ctx.active_path())?;
-                crate::op_own_writes::finish(
-                    &crate::views::Views::new(),
-                    &op.record,
-                    op.owner_workspace.as_path(),
-                )?;
                 sync::SyncRequest::Continue {
                     op: Box::new(op),
                     project_override,

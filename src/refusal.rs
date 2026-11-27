@@ -211,6 +211,9 @@ pub enum RefusalKind {
     /// Two integrations that drive the same members with different tools
     /// would both be enabled.
     RivalIntegrationsEnabled,
+    /// A write the operation began was cut short, and the checkout moved
+    /// since, so its `--continue` cannot finish it.
+    InterruptedWriteMoved,
     /// The name would nest a project inside a project.
     NestedProjectName,
     /// A project directory holds the pre-TOML manifest and nothing rwv reads.

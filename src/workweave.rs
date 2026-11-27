@@ -4249,109 +4249,18 @@ fn remove_through(
     }
 }
 
-/// Finish, before the operation stopped at `ctx`'s workspace goes on or
-/// rolls back, each create or remove of a linked checkout a step of it began
-/// and a kill or a failed VCS step cut short, by the per-path rule: what was
-/// written there since is kept first, and the step is recorded done. One
-/// another call began is left, for the step that meets it to refuse and `rwv
-/// doctor` to report. For an abort, each member checkout a done removal of
-/// the operation took is made again on its branch; those the workspace's
-/// manifest does not list until the abort restores it are returned, for
-/// [`remake_removed`] once it has.
-pub(crate) fn finish_own_linked_writes(
+/// Make again each checkout the operation `ctx` runs inside had removed as a
+/// step, for its abort; return those it cannot make yet, which the abort
+/// makes once it has restored what they are made from.
+pub(crate) fn remake_own_removed(
     views: &crate::views::Views,
     ctx: &crate::workspace::WorkspaceContext,
     verb: &str,
-    ending: OpEnding,
 ) -> anyhow::Result<Vec<PathBuf>> {
     let Some(owner) = crate::op_state::resolve_to_owner(ctx.active_path())? else {
         return Ok(Vec::new());
     };
     let owner_workspace = owner.owner_workspace.as_path().to_path_buf();
-    let record = owner.record;
-    let primary = ctx.primary_path();
-    let store_of = |repo: &crate::manifest::RepoKey| match repo {
-        crate::manifest::RepoKey::Member(path) => primary.join(path.as_path()),
-        crate::manifest::RepoKey::Project => {
-            crate::workspace::project_dir(primary, &record.project)
-        }
-    };
-    let mut stores: Vec<(crate::manifest::VcsType, PathBuf)> = Vec::new();
-    let mut add = |vcs_type, store: PathBuf| {
-        if !stores.iter().any(|(_, held)| held == &store) {
-            stores.push((vcs_type, store));
-        }
-    };
-    let type_of = |repo: &crate::manifest::RepoKey| {
-        record
-            .backends
-            .get(repo)
-            .copied()
-            .unwrap_or(crate::manifest::VcsType::Git)
-    };
-    for repo in record.backends.keys() {
-        add(type_of(repo), store_of(repo));
-    }
-    if let Some(take_in) = &record.take_in {
-        for (_, write) in take_in.linked_writes(&record.id) {
-            add(type_of(&write.repo), write.store.clone());
-        }
-        for path in take_in.made_in_target() {
-            let repo = crate::manifest::RepoKey::Member(path.clone());
-            add(type_of(&repo), store_of(&repo));
-        }
-    }
-    let own = crate::vcs::RecordKey::Op {
-        op: record.id.clone(),
-        n: 0,
-    };
-    for (vcs_type, store) in stores {
-        let vcs = crate::vcs::vcs_for(vcs_type);
-        let Ok(view) = views.store(vcs.as_ref(), &store) else {
-            continue;
-        };
-        for write in view.linked_writes.clone() {
-            let Some(stopped) = write.interrupted else {
-                continue;
-            };
-            if !same_op(stopped.key.as_ref(), Some(&own)) {
-                continue;
-            }
-            let finished = views
-                .recover_linked(
-                    vcs.as_ref(),
-                    &store,
-                    &write.dir,
-                    crate::vcs::RecoverHow::Resolve,
-                )
-                .with_context(|| {
-                    format!(
-                        "the interrupted write of the checkout {} this operation began cannot \
-                         be finished; `rwv doctor` reports it",
-                        write.dir.display()
-                    )
-                })?;
-            if let crate::vcs::LinkedRecovered::Finished { kept } = &finished {
-                eprintln!(
-                    "rwv {verb}: finished the interrupted write of the checkout {} this \
-                     operation began",
-                    write.dir.display()
-                );
-                if let Some(kept) = kept {
-                    eprintln!(
-                        "  what was written there since is kept as backup {} (`rwv backup list`)",
-                        kept.name
-                    );
-                }
-                if let Some(key) = &stopped.key {
-                    crate::op_state::linked_done(&owner_workspace, key)?;
-                }
-            }
-        }
-    }
-    if ending == OpEnding::Continue {
-        return Ok(Vec::new());
-    }
     let removed: Vec<PathBuf> = crate::op_state::read_owner(&owner_workspace)?
         .and_then(|record| {
             let id = record.id.clone();
@@ -4455,14 +4364,6 @@ pub(crate) fn remake_removed(
         }
     }
     Ok(())
-}
-
-/// How a stopped operation ends: by `--continue`, or by `rwv abort`, which
-/// leaves a removal it began as the removal left it rather than finishing it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum OpEnding {
-    Continue,
-    Abort,
 }
 
 /// Refuse a removal of the checkout at `dir` as a step `key` of an

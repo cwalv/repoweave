@@ -123,12 +123,10 @@ impl Op {
 
     /// The op a `--continue` resumes: the record kept where it runs.
     pub(crate) fn resume(
-        views: &crate::views::Views,
         ctx: &WorkspaceContext,
         verb: OpVerb,
     ) -> anyhow::Result<(Self, ProjectName, TakeInRecord)> {
         let resolved = op_state::resume(ctx.active_path())?;
-        crate::op_own_writes::finish(views, &resolved.record, resolved.owner_workspace.as_path())?;
         let record = resolved.record;
         if record.verb != verb {
             crate::refuse!(

@@ -58,6 +58,12 @@ pub struct ContinueConsent {
         requires = "do_continue"
     )]
     pub allow_conflict_markers: Vec<String>,
+    /// With `--continue`, end each write this operation began that a kill
+    /// or a failed step cut short and that can no longer be finished (the
+    /// checkout moved since): leave the checkout as it stands, keep what the
+    /// write held as a backup (`rwv backup list`), and go on.
+    #[arg(long, requires = "do_continue")]
+    pub abandon_interrupted: bool,
 }
 
 #[derive(Args)]
@@ -668,6 +674,14 @@ pub enum Commands {
         /// End the operation whose record this rwv cannot read: remove the record, the leases it holds on other workspaces and its landing claims, and move nothing back. Lists the repos it leaves stopped in a VCS operation and the savepoints it leaves for `rwv doctor` to keep or drop. Refused where the record reads, which plain `rwv abort` restores from.
         #[arg(long = "discard-unreadable-record", conflicts_with = "leave_target")]
         discard_unreadable_record: bool,
+        /// End each write this operation began that a kill or a failed step
+        /// cut short and that can no longer be finished (the checkout moved
+        /// since): leave that checkout as it stands, keep what the write held
+        /// as a backup (`rwv backup list`), and restore the rest. Without it,
+        /// abort restores every other checkout, keeps the record, and names
+        /// that one.
+        #[arg(long, conflicts_with = "discard_unreadable_record")]
+        abandon_interrupted: bool,
         /// Emit one JSON envelope naming how the operation ended and which operation it was; the prose goes to standard error. See `rwv explain abort`.
         #[arg(long)]
         json: bool,

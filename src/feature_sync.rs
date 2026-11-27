@@ -290,7 +290,7 @@ fn take(
             )
         }
         Run::Continue => {
-            let (op, recorded, take_in) = Op::resume(views, ctx, OpVerb::Sync)?;
+            let (op, recorded, take_in) = Op::resume(ctx, OpVerb::Sync)?;
             if recorded != project {
                 return Err(crate::untokened!(
                     Owed,
