@@ -629,6 +629,20 @@ savepoints that `rwv doctor` reports as `orphaned-savepoint` and `rwv doctor
 `records-write` also leaves the record of the branch it deleted, which the next
 run of the deletion rule drops. Every cell passes on the tree.
 
+### Scenarios
+
+`docs/scenarios/*.md` pair an operator's intent with a transcript of what rwv
+does today and a target, and `tests/docs/scenarios_test.rs` holds each Today
+section to the binary: the test drives the commands in a hermetic fixture
+through `tests/common/scenario_doc.rs`, which records each command, its output
+and any non-zero exit, normalizes sandbox paths, commit ids, scratch names and
+durations, and fails when the recording differs from the section.
+`RWV_BLESS_SCENARIOS=1` rewrites the section from the recording, to be
+reviewed as a diff. A scenario is the instrument for a change of words or
+behavior in a verb it drives, so its failure is a prompt to read the diff, not
+to bless it. The corpus is outside the published book; its README says how a
+gap's Target moves into a how-to when it ships.
+
 ### What a step declares
 
 A step's `Allowance` is the scenario's statement of what it expects the step
