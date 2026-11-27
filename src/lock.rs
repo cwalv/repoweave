@@ -417,7 +417,7 @@ fn commit_lock_file(
     authored: &BTreeSet<String>,
 ) -> anyhow::Result<()> {
     let project_dir = pending.project_dir.as_path();
-    views.moved_unseen(project_dir);
+    views.wrote_files(project_dir);
     // Files omitted from the dirty set — absent, or ignored by operator
     // policy — are omitted from the commit.
     let dirty = views
@@ -452,7 +452,6 @@ fn commit_lock_file(
     } else {
         eprintln!("Lock unchanged, nothing to commit.");
     }
-    views.moved_unseen(project_dir);
     report_left_edits(vcs, views, &pending.project_name, project_dir, authored)
 }
 

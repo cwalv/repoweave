@@ -177,7 +177,7 @@ pub(crate) fn migrate(
         }
         if migrated.withheld.is_none() {
             let declared = driver.declare(&checkout, DeclareIn::WorkingCopy);
-            views.moved_unseen(dir);
+            views.wrote_files(dir);
             migrated.declared = declared?.is_some();
         }
     }

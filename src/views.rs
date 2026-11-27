@@ -390,6 +390,13 @@ impl Views {
         Ok(())
     }
 
+    /// Core wrote files in the checkout at `dir` itself, not through the
+    /// VCS: what is held of the checkout is read again when next asked. The
+    /// store is not touched.
+    pub fn wrote_files(&self, dir: &Path) {
+        self.forget_checkout(dir);
+    }
+
     /// The checkout at `dir` was removed: nothing stands there to hold.
     pub fn removed_checkout(&self, dir: &Path) {
         self.forget_checkout(dir);

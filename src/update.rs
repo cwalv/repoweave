@@ -1496,8 +1496,7 @@ fn make_pin_local(
         repo_path.as_str()
     ));
     let ensured = registry::resolve_to_clone_info(&entry.url)
-        .and_then(|info| crate::url_remote::ensure(vcs, repo_path, verb, store, &info.url));
-    views.moved_unseen(store);
+        .and_then(|info| crate::url_remote::ensure(vcs, views, repo_path, verb, store, &info.url));
     let url_remote = match ensured {
         Ok(remote) => remote,
         Err(e) => {

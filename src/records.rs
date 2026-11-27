@@ -1083,10 +1083,22 @@ impl<'a> Store<'a> {
                 &commit_message(&parts.join("; ")),
             )?;
             crate::test_pause::point("records-publish");
-            let published = self.project.publish_records(&self.handle, remote, &commit);
-            self.views.moved_unseen(self.repo);
-            match published? {
-                RecordsPublish::Published => return Ok(Published::Sent { dropped }),
+            match self
+                .project
+                .publish_records(&self.handle, remote, &commit)?
+            {
+                RecordsPublish::Published => {
+                    let branch = RawRefName::new(self.project.records_branch());
+                    self.views.applied(
+                        self.vcs,
+                        self.repo,
+                        &crate::vcs::Effect::Copies {
+                            remote: remote.clone(),
+                            copies: [(branch, Some(commit))].into(),
+                        },
+                    )?;
+                    return Ok(Published::Sent { dropped });
+                }
                 RecordsPublish::Rejected(why) => return Ok(Published::Rejected(why)),
                 RecordsPublish::RemoteMoved => refetch()?,
             }

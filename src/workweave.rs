@@ -5406,7 +5406,7 @@ fn delete_workweave_inner_at(
     if workweave_dir.exists() {
         let project_checkout = workweave_dir.join(project_rel_dir(project));
         let stripped = crate::activate::strip_project_regions(&project_checkout, &manifest);
-        views.moved_unseen(&project_checkout);
+        views.wrote_files(&project_checkout);
         for issue in stripped {
             eprintln!(
                 "rwv workweave delete: warning: {}: {}",

@@ -2007,7 +2007,6 @@ fn settle_diverged(
             &message,
             crate::vcs::DerivedContentPolicy::keep_incoming(tip.id().clone()),
         );
-        views.moved_unseen(item.checkout.path());
         match merged {
             Ok(joined) => {
                 if joined.tip().is_some() {
@@ -2070,7 +2069,6 @@ fn settle_diverged(
             &message,
             crate::vcs::DerivedContentPolicy::keep_incoming(e.upstream.id().clone()),
         );
-        views.moved_unseen(dir);
         match merged {
             Ok(_) => eprintln!(
                 "rwv update --remote: {}: merged the upstream {} into '{}'",

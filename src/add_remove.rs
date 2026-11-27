@@ -2026,6 +2026,7 @@ pub fn run_add_new(
                         .with_context(|| format!("failed to init repo at {}", dest.display()))?;
                     crate::url_remote::ensure(
                         vcs.as_ref(),
+                        views,
                         dest.display(),
                         "member add",
                         &dest,

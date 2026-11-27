@@ -76,6 +76,7 @@ pub(crate) fn judge_taken(
 /// a name held by another url refuses.
 pub(crate) fn ensure(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     repo: impl fmt::Display,
     verb: &'static str,
     dir: &Path,
@@ -83,7 +84,9 @@ pub(crate) fn ensure(
 ) -> anyhow::Result<RemoteHandle> {
     match find(vcs, repo, verb, dir, url)? {
         Found::Present(remote) => Ok(remote),
-        Found::Missing(absent) => Ok(vcs.open_store(dir)?.add_remote(&absent)?.0),
+        Found::Missing(absent) => {
+            Ok(views.store_write(vcs, dir, |store, _| store.add_remote(&absent))?)
+        }
         Found::Taken(judged) => {
             let mut report = Report::default();
             report.add(judged);

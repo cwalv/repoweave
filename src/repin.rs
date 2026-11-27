@@ -204,7 +204,7 @@ fn commit_unguarded(
     if !changed {
         return Ok(false);
     }
-    views.moved_unseen(dir);
+    views.wrote_files(dir);
     views.commit(
         vcs,
         dir,

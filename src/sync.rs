@@ -1855,7 +1855,6 @@ fn reload_replayed_project(ctx: &OpContext<'_>) -> anyhow::Result<(Project, Opti
             &ctx.owner_workspace_dir,
             ctx.verb,
         )?;
-        views.moved_unseen(dir);
     }
     let failure = match Project::from_dir(&ctx.cwd_project_dir, ctx.cwd_project_name.clone()) {
         Ok(project) => return Ok((project, fix)),
@@ -6997,7 +6996,6 @@ fn remap_landing(ctx: &OpContext<'_>, fix: Option<&str>) -> anyhow::Result<()> {
         &ctx.owner_workspace_dir,
         fix,
     )?;
-    ctx.views.moved_unseen(&ctx.cwd_project_dir);
     let Some(remapped) = remapped else {
         return Ok(());
     };

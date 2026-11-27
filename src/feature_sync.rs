@@ -1868,9 +1868,7 @@ fn act(
             sync.ctx.active_path(),
             OpVerb::Sync,
         )?;
-        views.moved_unseen(&sync.dir);
         remap(views, sync, op, output, fix.as_deref())?;
-        views.moved_unseen(&sync.dir);
         relock(sync, &pre_head, &source, &moved, resets_project, &resets)?;
     }
     let carries = carrier.carry(views)?;

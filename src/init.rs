@@ -176,7 +176,7 @@ pub fn init(
             .map(|declared| declared.file),
         None => None,
     };
-    views.moved_unseen(&project_dir);
+    views.wrote_files(&project_dir);
     crate::lock_driver::install(vcs.as_ref(), &project_dir).with_context(|| {
         format!(
             "failed to define the lock merge driver in {}",
@@ -185,8 +185,11 @@ pub fn init(
     })?;
 
     if let Some(url) = remote_url {
-        let remote = crate::url_remote::ensure(vcs.as_ref(), name, "init", &project_dir, &url)
-            .with_context(|| format!("failed to add the remote in {}", project_dir.display()))?;
+        let remote =
+            crate::url_remote::ensure(vcs.as_ref(), views, name, "init", &project_dir, &url)
+                .with_context(|| {
+                    format!("failed to add the remote in {}", project_dir.display())
+                })?;
         vcs.project(&project_dir)
             .and_then(|project| project.record_url_remote(&vcs.open_store(&project_dir)?, &remote))
             .with_context(|| {
@@ -215,7 +218,7 @@ pub fn init(
             .collect();
     written.insert(PathBuf::from(Manifest::FILE_NAME));
     written.extend(declaration_file);
-    views.moved_unseen(&project_dir);
+    views.wrote_files(&project_dir);
     commit_written(
         vcs.as_ref(),
         views,
@@ -294,7 +297,7 @@ pub(crate) fn make_cloned_repo_a_project(
             .into_iter()
             .map(PathBuf::from),
     );
-    views.moved_unseen(project_dir);
+    views.wrote_files(project_dir);
     commit_written(
         vcs,
         views,
@@ -342,7 +345,6 @@ fn commit_written(
                 &crate::repin::Naming::Unnamed,
             )
         });
-    views.moved_unseen(project_dir);
     match committed {
         Ok(true) => {
             eprintln!("Committed {}", paths.join(", "));

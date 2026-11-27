@@ -581,7 +581,7 @@ pub(crate) fn commit_rwv_writes(
     dirty_before: &BTreeSet<String>,
     message: &str,
 ) -> anyhow::Result<RwvWrites> {
-    views.moved_unseen(project_dir);
+    views.wrote_files(project_dir);
     let Some(changed) = changed_tracked(project_vcs, views, project_dir)? else {
         return Ok(RwvWrites::default());
     };

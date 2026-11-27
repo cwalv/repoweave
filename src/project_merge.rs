@@ -424,7 +424,6 @@ pub(crate) fn merge_branch_as_refs(
             &at,
             crate::vcs::MoveWarrant::FastForward,
         );
-        views.moved_unseen(dir);
         moved_ref?;
         Ok(())
     };
