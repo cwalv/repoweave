@@ -71,6 +71,8 @@ pub struct Mutants {
     /// A set-aside's S0 takes a new backup on every run, even where one it
     /// took before the kill holds the same state.
     pub backup_unkeyed: bool,
+    /// An advance under a backup warrant whose backup was never kept.
+    pub warrant_unkept: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -82,6 +84,9 @@ pub struct Cfg {
     pub kills: u8,
     /// Reruns of the operation after a kill before its marker.
     pub reruns: u8,
+    /// The branch's tip holds a commit only it reaches, so an advance off
+    /// it is not a fast-forward and moves under a backup warrant.
+    pub warrant: bool,
     pub mutants: Mutants,
 }
 
@@ -200,6 +205,8 @@ pub struct S {
     /// The operation ended: unmarked, or its marker abandoned.
     ended: bool,
     reruns_left: u8,
+    /// A commit only the branch at S reaches, holding a typed version.
+    tip_only: Option<u8>,
 }
 
 fn start_c(p: usize) -> C {
@@ -555,6 +562,9 @@ fn operator(s: &S) -> Vec<(S, String)> {
         let mut t = s.clone();
         t.pointer = Commit::Other;
         t.moves_left -= 1;
+        if let Some(x) = s.tip_only.filter(|_| s.pointer == Commit::O) {
+            t.kept.insert(x);
+        }
         let mut tree = BTreeSet::new();
         ids_of(&s.f, &s.ix, &mut tree);
         t.kept.extend(tree);
@@ -570,6 +580,9 @@ fn operator(s: &S) -> Vec<(S, String)> {
 
 fn present(s: &S) -> BTreeSet<u8> {
     let mut out = s.kept.clone();
+    if let Some(x) = s.tip_only.filter(|_| s.pointer == Commit::O) {
+        out.insert(x);
+    }
     ids_of(&s.f, &s.ix, &mut out);
     if let Some((f, i)) = &s.backup {
         ids_of(f, i, &mut out);
@@ -656,7 +669,18 @@ impl BracketModel {
             backup_twice: false,
             ended: false,
             reruns_left: self.cfg.reruns,
+            tip_only: None,
         };
+        let mut s = s;
+        if self.cfg.warrant && self.cfg.op == Op::Advance {
+            let x = s.next_id;
+            s.next_id += 1;
+            s.tip_only = Some(x);
+            s.obl.insert(x);
+            if !self.cfg.mutants.warrant_unkept {
+                s.kept.insert(x);
+            }
+        }
         (s, name)
     }
 
@@ -766,6 +790,9 @@ impl Model for BracketModel {
         for (_, (mut f, mut ix)) in taken {
             tree(&mut f, &mut ix, &mut r);
             s.backups_taken.insert((f, ix));
+        }
+        if let Some(x) = s.tip_only.as_mut() {
+            r.name(x);
         }
         let mut both: BTreeSet<u8> = s.obl.intersection(&s.kept).copied().collect();
         r.set(&mut both);

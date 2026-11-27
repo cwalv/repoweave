@@ -19,8 +19,8 @@ const USAGE: &str = "usage:
                   [--mut-walkaway-marks-planned] [--mut-finish-overwrites]
                   [--mut-restore-index-unchecked] [--mut-c5-unchecked]
                   [--mut-head-lock-unadvised] [COMMON]
-  rwv-model bracket OPERATION [--concurrent] [--edits N] [--moves N] [--kills N] [--reruns N]
-                  [--mut-finish-overwrites] [--mut-backup-unkeyed]
+  rwv-model bracket OPERATION [--concurrent] [--edits N] [--moves N] [--kills N] [--reruns N] [--warrant]
+                  [--mut-finish-overwrites] [--mut-backup-unkeyed] [--mut-warrant-unkept]
                   [--mut-no-group-rule] [--mut-recover-ignores-moved] [COMMON]
                   OPERATION: bring-up | advance | rewritten | switch | detach | set-aside | commit
   rwv-model linked PLAN [--left nothing|other-op|unkeyed] [--concurrent] [--edits N] [--kills N]
@@ -167,11 +167,13 @@ fn bracket_cfg(a: &Args) -> Result<bracket::Cfg, String> {
         moves: small("--moves", 1)?,
         kills: small("--kills", 2)?,
         reruns: small("--reruns", 1)?,
+        warrant: a.has("--warrant"),
         mutants: bracket::Mutants {
             finish_overwrites: a.has("--mut-finish-overwrites"),
             no_group_rule: a.has("--mut-no-group-rule"),
             recover_ignores_moved: a.has("--mut-recover-ignores-moved"),
             backup_unkeyed: a.has("--mut-backup-unkeyed"),
+            warrant_unkept: a.has("--mut-warrant-unkept"),
         },
     })
 }
@@ -721,6 +723,9 @@ const RELEASE: &[&str] = &[
     "bracket advance --edits 1 --moves 1 --mut-recover-ignores-moved --expect WRONG-WRITE",
     "restore working --edits 0 --concurrent --mut-no-group-rule --check-reduction",
     "bracket set-aside --edits 0 --moves 0 --kills 1 --mut-backup-unkeyed --expect DUPLICATE-BACKUP",
+    "bracket advance --warrant --edits 0 --moves 0 --kills 0 --mut-warrant-unkept --expect LOSS",
+    "bracket advance --warrant --edits 15 --moves 15 --kills 15 --concurrent",
+    "bracket advance --warrant --edits 1 --moves 1 --kills 1 --mut-warrant-unkept --check-reduction",
     "bracket set-aside --edits 1 --moves 1 --kills 1 --concurrent --check-reduction",
     "bracket advance --edits 2 --moves 1 --kills 2 --concurrent --check-reduction",
     "integrate replay --kills 1 --hand 1 --mut-remap-unless-written --check-reduction",
