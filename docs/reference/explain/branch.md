@@ -287,13 +287,13 @@ The list's:
 
 Schema:
 
-https://raw.githubusercontent.com/cwalv/repoweave/main/docs/reference/schemas/branch.json (`rwv explain branch --schema` prints it in full)
+https://raw.githubusercontent.com/cwalv/repoweave/v0.26.1/docs/reference/schemas/branch.json (`rwv explain branch --schema` prints it in full)
 
 The delete's carries `branch`, `landed_on`, `deleted` (`path`, `branch`, `site`,
 `because` and the `backup` kept first, when there was one), `survivors` (`path`,
 `branch`, `reason`, `detail`) and `records_dropped`:
 
-https://raw.githubusercontent.com/cwalv/repoweave/main/docs/reference/schemas/branch-delete.json (`rwv explain branch --schema` prints it in full)
+https://raw.githubusercontent.com/cwalv/repoweave/v0.26.1/docs/reference/schemas/branch-delete.json (`rwv explain branch --schema` prints it in full)
 
 ## Exit codes
 

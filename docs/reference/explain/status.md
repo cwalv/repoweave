@@ -143,7 +143,7 @@ workspace (where `--continue`/`abort` must run), `source`, `target`, and
 
 Schema:
 
-https://raw.githubusercontent.com/cwalv/repoweave/main/docs/reference/schemas/status.json (`rwv explain status --schema` prints it in full)
+https://raw.githubusercontent.com/cwalv/repoweave/v0.26.1/docs/reference/schemas/status.json (`rwv explain status --schema` prints it in full)
 
 ## Exit codes
 

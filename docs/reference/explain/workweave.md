@@ -304,14 +304,14 @@ whose `discarded` object lists `edits`, `detached_commits` and
 
 Schema:
 
-https://raw.githubusercontent.com/cwalv/repoweave/main/docs/reference/schemas/workweave.json (`rwv explain workweave --schema` prints it in full)
+https://raw.githubusercontent.com/cwalv/repoweave/v0.26.1/docs/reference/schemas/workweave.json (`rwv explain workweave --schema` prints it in full)
 
 `list` — one workweave per line to stdout: its name, a tab, and its absolute
 path. With `--json` it emits one envelope whose `workweaves` array carries each
 workweave's `name`, `path` and `branch` (the branch its project repo is on,
 null when that repo is detached or cannot be read):
 
-https://raw.githubusercontent.com/cwalv/repoweave/main/docs/reference/schemas/workweave-list.json (`rwv explain workweave --schema` prints it in full)
+https://raw.githubusercontent.com/cwalv/repoweave/v0.26.1/docs/reference/schemas/workweave-list.json (`rwv explain workweave --schema` prints it in full)
 
 ## Exit codes
 
