@@ -1113,8 +1113,8 @@ fn advance(
 /// attached to anything else refuses, naming `rwv update`. Inside a workweave
 /// a member that follows its declared branch advances the ref the checkout is
 /// on when `target` is a fast-forward, and `rwv sync` is named otherwise. A
-/// detached HEAD moves, under the mid-operation precondition of
-/// [`Vcs::advance_detached_head`]. An unborn branch refuses.
+/// detached HEAD moves by a detaching bring, which refuses a checkout stopped
+/// in an operation. An unborn branch refuses.
 fn advance_checkout(
     views: &crate::views::Views,
     item: &WorkItem,

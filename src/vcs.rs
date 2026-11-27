@@ -391,7 +391,7 @@ impl serde::Serialize for ResolvedRevisionId {
 /// *parsing* (the [`serde::Deserialize`] entry point). It is intentionally
 /// not interchangeable with [`ResolvedRevisionId`]: there is no `PartialEq`
 /// between the two, and `RawRevisionId` cannot be fed to commit-id
-/// operations such as `Vcs::advance_attached_ref`. To turn a raw value into a value
+/// operations such as a bring's advance. To turn a raw value into a value
 /// safe for SHA comparison, run it through
 /// [`crate::manifest::LockFile::resolve_versions`] (which resolves it as a
 /// [`Spelled`] lock revision in the on-disk checkout).
@@ -2479,7 +2479,7 @@ impl fmt::Display for AttachedRef {
 /// semantics on an unborn HEAD are undefined (a fast-forward merge fails
 /// while a reset would stamp the branch into existence), so the model makes
 /// the call unrepresentable rather than picking one — an `UnbornRef` cannot
-/// be passed to [`Vcs::advance_attached_ref`] — the same refusal to collapse
+/// be advanced as an attached one is — the same refusal to collapse
 /// distinct states that splits [`HeadAttachment`], applied one level in.
 ///
 /// Carries the branch name because `git symbolic-ref --short HEAD` succeeds
