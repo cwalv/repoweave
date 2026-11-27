@@ -1537,26 +1537,6 @@ fn tree_with_paths_from(
     })
 }
 
-/// A `HEAD` reflog entry at `head`,
-/// by an update whose old and new values are both `head`, so it moves no ref
-/// and fails where HEAD names anything else by now.
-#[cfg(test)]
-fn record_checkout_at_head(repo: &Path, head: &CommitId) -> Result<(), VcsError> {
-    GitVcs::run(
-        [
-            "update-ref",
-            "--create-reflog",
-            "-m",
-            "rwv: drift refreshed",
-            "HEAD",
-            head.as_str(),
-            head.as_str(),
-        ],
-        repo,
-    )
-    .map(drop)
-}
-
 /// True when the repo has any index or working-tree change against HEAD.
 ///
 /// `None` when the probe itself failed — the caller cannot read that as clean.
@@ -9758,7 +9738,18 @@ mod drift_tests {
     fn a_recorded_refresh_ends_the_move_under_the_checkout() {
         let d = Drift::new();
         let head = d.move_from_outside("a2\n");
-        record_checkout_at_head(&d.worktree, &head).unwrap();
+        git(
+            &d.worktree,
+            &[
+                "update-ref",
+                "--create-reflog",
+                "-m",
+                "rwv: moved",
+                "HEAD",
+                head.as_str(),
+                head.as_str(),
+            ],
+        );
         assert_eq!(standing(&d.worktree), Standing::Current { recorded: true });
         assert_eq!(
             git(&d.store, &["rev-parse", "feat"]),
