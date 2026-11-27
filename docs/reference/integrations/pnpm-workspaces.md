@@ -19,7 +19,15 @@ Disabled by default. `npm-workspaces` drives the same member repos, so swap it f
 rwv integration swap npm-workspaces pnpm-workspaces
 ```
 
-The table takes only `enabled`. The swap strips what `npm-workspaces` authored and authors `pnpm-workspace.yaml` in one commit; `rwv integration set-enabled pnpm-workspaces true` is refused (`rival-integrations-enabled`) while `npm-workspaces` is on — see [add an integration](../../how-to/add-an-integration.md#switch-ecosystems-npm--pnpm).
+The `[integrations.pnpm-workspaces]` table takes:
+
+| Key | Type | Default | Effect |
+|---|---|---|---|
+| `enabled` | bool | `true` | Turns the integration on or off. |
+| `install` | bool | `true` | Whether the install hook runs — see [Install hook](#install-hook). |
+| `locked` | bool | `false` | The install hook runs `pnpm install --frozen-lockfile` and never writes `pnpm-lock.yaml` — see [Install hook](#install-hook). |
+
+The swap strips what `npm-workspaces` authored and authors `pnpm-workspace.yaml` in one commit; `rwv integration set-enabled pnpm-workspaces true` is refused (`rival-integrations-enabled`) while `npm-workspaces` is on — see [add an integration](../../how-to/add-an-integration.md#switch-ecosystems-npm--pnpm).
 
 ## Managed and generated files
 
@@ -66,6 +74,8 @@ Member repos without a `pnpm-workspace.yaml`, or whose `pnpm-workspace.yaml` has
 ## Install hook
 
 Runs `pnpm install` at the weave root to update `node_modules/` and `pnpm-lock.yaml` ([commit policy](./index.md#committed-files-and-committability)). Which verbs run it, and how `--no-materialize` skips it, is the same for every integration: see [Hook points](./index.md#hook-points). With `pnpm` absent from `PATH` the hook is skipped with a `tool-missing` warning and the verb continues; a hook that runs and fails is reported as a warning and does not fail the verb, except `rwv materialize`. A pnpm below 10.6 does not read `lockfileDir:` from `pnpm-workspace.yaml` and would write the lock at the weave root, so the hook fails before installing, naming the version it found. `rwv integration set pnpm-workspaces install false` stops the hook at every verb.
+
+With `locked = true` the hook runs `pnpm install --frozen-lockfile`, which installs only what `pnpm-lock.yaml` records and never writes it. A lock that no longer matches the members fails the hook with the tool's own message and a line naming the setting, and `pnpm-lock.yaml` is left as it was; with no `pnpm-lock.yaml` to install from the hook does not run and says so. `rwv integration set pnpm-workspaces locked false` lets `pnpm` write the lock again.
 
 While `npm-workspaces` is also enabled, the install hooks are not run and the verb is refused (`rival-integrations-enabled`); `rwv integration swap` replaces one by the other.
 

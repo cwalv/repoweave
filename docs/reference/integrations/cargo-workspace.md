@@ -14,7 +14,7 @@ etc.) are user policy and are never written or stripped by `rwv`.
 | Auto-detects | repos with `Cargo.toml` (plus active repos configured under `members`) |
 | Manages | `Cargo.toml` and optional `.cargo/config.toml` (hybrid merge — see below) |
 | Generates | `Cargo.lock`, written by Cargo ([commit policy](./index.md#committed-files-and-committability)) |
-| Install hook | `cargo fetch`, onto a lock seeded from the members' own `Cargo.lock` files when none records a resolve yet; `cargo generate-lockfile` only when no member has one |
+| Install hook | `cargo fetch`, onto a lock seeded from the members' own `Cargo.lock` files when none records a resolve yet; `cargo generate-lockfile` only when no member has one; `cargo fetch --locked` with `locked = true` |
 
 ## Configuration
 
@@ -23,6 +23,8 @@ Enabled by default. The `[integrations.cargo-workspace]` table takes:
 | Key | Type | Default | Effect |
 |---|---|---|---|
 | `enabled` | bool | `true` | Turns the integration on or off. |
+| `install` | bool | `true` | Whether the install hook runs — see [Install hook](#install-hook). |
+| `locked` | bool | `false` | The install hook runs `cargo fetch --locked` and never writes `Cargo.lock` — see [Install hook](#install-hook). |
 | `exclude` | list of repo paths | `[]` | Opts active Rust repos out of `[workspace].members` — see [Nested workspaces](#nested-workspaces). |
 | `members` | table of `"<repo>" = { include, exclude }` | — | Contributes sub-paths of a repo instead of its root — see [Members sub-path config](#members-sub-path-config). |
 | `patch` | `"off"`, `"committed-paths"`, `"derived"` | `"off"` | Which cross-repo `[patch]` entries rwv writes — see [Cross-repo path deps and `[patch]`](#cross-repo-path-deps-and-patch). |
@@ -360,6 +362,13 @@ it, is the same for every integration: see [Hook points](./index.md#hook-points)
   own `Cargo.lock` files pin, so cargo resolves from the versions the members
   build against and adds only what the weave needs besides; the weave builds
   what each member's own CI builds.
+- **`cargo fetch --locked`** with `locked = true`: it installs only what
+  `Cargo.lock` records and never writes it, so neither the seed nor
+  `cargo generate-lockfile` runs. A lock that no longer matches the members
+  fails the hook with Cargo's own message and a line naming the setting, and
+  the lock is left as it was; with no lock that records a resolve the hook
+  does not run and says so. `rwv integration set cargo-workspace locked false`
+  lets Cargo write the lock again.
 - **`cargo generate-lockfile`** only when no member has a `Cargo.lock` either.
   An explicit update — `cargo update` at the weave root — is the step that
   moves versions forward.
@@ -375,8 +384,10 @@ it, is the same for every integration: see [Hook points](./index.md#hook-points)
   naming the missing members and `rwv update`.
 - **Tool trouble** — with `cargo` absent from `PATH` the hook is skipped with
   a `tool-missing` warning and the verb continues. A Cargo run that fails is
-  an error; its message names the two ways out of a duplicate crate name
-  (`exclude`, or `members` sub-path config).
+  reported as a warning and does not fail the verb, except `rwv materialize`;
+  its message names the two ways out of a duplicate crate name (`exclude`, or
+  `members` sub-path config). `rwv integration set cargo-workspace install
+  false` stops the hook at every verb.
 
 The `rustc-wrapper` key is fitted to the host before the hook runs.
 

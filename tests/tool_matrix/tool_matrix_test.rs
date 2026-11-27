@@ -1140,6 +1140,180 @@ polyglot!(
     false
 );
 
+impl Eco {
+    fn integration(self) -> &'static str {
+        match self {
+            Eco::Cargo => "cargo-workspace",
+            Eco::Go => "go-work",
+            Eco::Uv => "uv-workspace",
+            Eco::Npm => "npm-workspaces",
+            Eco::Pnpm => "pnpm-workspaces",
+        }
+    }
+
+    fn lock(self) -> &'static str {
+        match self {
+            Eco::Cargo => "Cargo.lock",
+            Eco::Go => "go.work.sum",
+            Eco::Uv => "uv.lock",
+            Eco::Npm => "package-lock.json",
+            Eco::Pnpm => "pnpm-lock.yaml",
+        }
+    }
+}
+
+fn text_of(out: &std::process::Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+}
+
+/// `locked = true` installs from a lock that matches, leaves the lock as it
+/// is when a new member makes it stale (the membership verb still exits 0 and
+/// names the setting; `rwv materialize` fails), and `locked false` lets the
+/// tool take the new member into the lock.
+fn locked_row(eco: Eco, layout: Layout, name: &str) {
+    if !stage_enabled(name) {
+        return;
+    }
+    require_tools(eco);
+    let host = Host::new();
+    let ws = host.build_weave(eco, true);
+    let integration = eco.integration();
+    host.rwv_ok(&["integration", "set", integration, "locked", "true"], &ws);
+    let root = match layout {
+        Layout::Primary => ws.clone(),
+        Layout::Workweave => {
+            host.rwv_ok(&["workweave", "create", "w"], &ws);
+            host.tmp.path().join(".workweaves").join("demo--w")
+        }
+    };
+    let lock = root.join("projects").join(PROJECT).join(eco.lock());
+    let before = std::fs::read(&lock)
+        .unwrap_or_else(|e| panic!("{name}: {} after building the weave: {e}", lock.display()));
+    let unchanged = |verb: &str| {
+        assert!(
+            std::fs::read(&lock).unwrap() == before,
+            "{name}: `{verb}` rewrote {} under locked = true",
+            eco.lock()
+        );
+    };
+
+    host.rwv_ok(&["materialize"], &root);
+    unchanged("rwv materialize");
+
+    let extra = host.origin("extra", &eco.files("extra", true));
+    let out = host.rwv(&["member", "add", &extra], &root);
+    let text = text_of(&out);
+    assert!(out.status.success(), "{name}: member add failed:\n{text}");
+    let stop = format!("rwv integration set {integration} locked false");
+    if matches!(layout, Layout::Primary) {
+        assert!(
+            text.contains(&format!(
+                "`locked = true` in `[integrations.{integration}]`"
+            )) && text.contains(&stop),
+            "{name}: the stale lock's warning names the setting:\n{text}"
+        );
+    }
+    unchanged("rwv member add");
+
+    let out = host.rwv(&["materialize"], &root);
+    let text = text_of(&out);
+    assert!(
+        !out.status.success() && text.contains(&stop),
+        "{name}: materialize fails on a stale locked install, naming the setting:\n{text}"
+    );
+    unchanged("rwv materialize");
+
+    host.rwv_ok(
+        &["integration", "set", integration, "locked", "false"],
+        &root,
+    );
+    host.rwv_ok(&["materialize"], &root);
+    let after = std::fs::read_to_string(&lock).unwrap();
+    assert!(
+        after.contains("extra"),
+        "{name}: unlocking lets the tool take the new member into {}:\n{after}",
+        eco.lock()
+    );
+    let baseline = Baseline::capture(&root, PROJECT);
+    surfacing_invariants::check(&root, PROJECT, &baseline, Strictness::Strict, &[])
+        .assert_clean(&format!("{name}: after `locked false`"));
+}
+
+/// A locked install with no lock to install from does not run, and the tool
+/// writes no lock.
+fn locked_without_a_lock_row(eco: Eco, name: &str) {
+    if !stage_enabled(name) {
+        return;
+    }
+    require_tools(eco);
+    let host = Host::new();
+    let ws = host.ws();
+    std::fs::create_dir_all(ws.join("projects")).unwrap();
+    host.rwv_ok(&["init", PROJECT, "--history", "linear"], &ws);
+    if matches!(eco, Eco::Pnpm) {
+        host.rwv_ok(
+            &["integration", "set-enabled", "npm-workspaces", "false"],
+            &ws,
+        );
+        host.rwv_ok(
+            &["integration", "set-enabled", "pnpm-workspaces", "true"],
+            &ws,
+        );
+    }
+    let integration = eco.integration();
+    host.rwv_ok(&["integration", "set", integration, "locked", "true"], &ws);
+    let lib = host.origin("lib", &eco.files("lib", false));
+    let out = host.rwv(&["member", "add", &lib], &ws);
+    let text = text_of(&out);
+    assert!(
+        out.status.success()
+            && text.contains(&format!("{} records no resolve", eco.lock()))
+            && text.contains(&format!("rwv integration set {integration} locked false")),
+        "{name}: a locked install with no lock names the setting:\n{text}"
+    );
+    let lock = ws.join("projects").join(PROJECT).join(eco.lock());
+    assert!(
+        !lock.exists(),
+        "{name}: a locked install wrote {}",
+        lock.display()
+    );
+}
+
+macro_rules! locked {
+    ($name:ident, $eco:expr, $layout:expr) => {
+        #[test]
+        fn $name() {
+            locked_row($eco, $layout, stringify!($name));
+        }
+    };
+}
+
+macro_rules! locked_without_a_lock {
+    ($name:ident, $eco:expr) => {
+        #[test]
+        fn $name() {
+            locked_without_a_lock_row($eco, stringify!($name));
+        }
+    };
+}
+
+locked!(cargo_locked_primary, Eco::Cargo, Layout::Primary);
+locked!(cargo_locked_workweave, Eco::Cargo, Layout::Workweave);
+locked!(uv_locked_primary, Eco::Uv, Layout::Primary);
+locked!(uv_locked_workweave, Eco::Uv, Layout::Workweave);
+locked!(npm_locked_primary, Eco::Npm, Layout::Primary);
+locked!(npm_locked_workweave, Eco::Npm, Layout::Workweave);
+locked!(pnpm_locked_primary, Eco::Pnpm, Layout::Primary);
+locked!(pnpm_locked_workweave, Eco::Pnpm, Layout::Workweave);
+locked_without_a_lock!(cargo_locked_without_a_lock, Eco::Cargo);
+locked_without_a_lock!(uv_locked_without_a_lock, Eco::Uv);
+locked_without_a_lock!(npm_locked_without_a_lock, Eco::Npm);
+locked_without_a_lock!(pnpm_locked_without_a_lock, Eco::Pnpm);
+
 /// Returning at once builds nothing: the run is given a temp root that does
 /// not exist, where any weave it began would fail to be made.
 #[test]

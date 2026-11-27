@@ -1721,6 +1721,11 @@ pub struct CargoWorkspaceConfig {
         skip_serializing_if = "Option::is_none"
     )]
     pub rustc_wrapper: Option<String>,
+
+    /// The install hook installs only what `Cargo.lock` records
+    /// (`cargo fetch --locked`) and never writes the lock.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub locked: bool,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -1898,6 +1903,16 @@ pub struct GoWorkConfig {
         skip_serializing_if = "Option::is_none"
     )]
     pub go_version: Option<String>,
+}
+
+/// The settings of an integration whose install hook writes a lockfile and
+/// reads nothing else: npm-workspaces, pnpm-workspaces and uv-workspace.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct LockedInstallConfig {
+    /// The install hook installs only what the lockfile records and never
+    /// writes it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub locked: bool,
 }
 
 // ---------------------------------------------------------------------------

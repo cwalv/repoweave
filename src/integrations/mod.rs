@@ -34,6 +34,44 @@ pub fn builtin_integrations() -> Vec<Box<dyn Integration>> {
     ]
 }
 
+/// Whether `[integrations.<name>]` sets `locked = true`.
+pub(crate) fn installs_locked(
+    ctx: &crate::integration::IntegrationContext,
+) -> anyhow::Result<bool> {
+    Ok(ctx
+        .config()
+        .settings::<crate::manifest::LockedInstallConfig>()?
+        .locked)
+}
+
+/// The refusal of a locked install hook that has no lockfile to install from.
+pub(crate) fn locked_without_a_lock(integration: &str, lock: &str) -> anyhow::Error {
+    crate::untokened!(
+        IntegrationChannel,
+        "{lock} records no resolve, and `locked = true` in `[integrations.{integration}]` \
+         installs only from one, so the install hook did not run; \
+         `rwv integration set {integration} locked false` lets it write {lock}"
+    )
+}
+
+/// The failure of an install hook: `command` exited with `status`.
+pub(crate) fn install_failed(
+    integration: &str,
+    command: &str,
+    status: std::process::ExitStatus,
+    locked_lock: Option<&str>,
+) -> anyhow::Error {
+    match locked_lock {
+        None => crate::untokened!(IntegrationChannel, "{command} failed ({status})"),
+        Some(lock) => crate::untokened!(
+            IntegrationChannel,
+            "{command} failed ({status}); `locked = true` in `[integrations.{integration}]` \
+             installs only what {lock} records, so a lock that does not match the members \
+             fails the hook; `rwv integration set {integration} locked false` lets it update {lock}"
+        ),
+    }
+}
+
 /// The `tool-missing` finding for the tool `integration` declares, when it is
 /// not on `PATH`. `consequence` follows the sentence, for an integration that
 /// carries on without the tool.

@@ -453,6 +453,10 @@ impl Integration for UvWorkspace {
         Some(Self::TOOL)
     }
 
+    fn settings_keys(&self) -> &'static [&'static str] {
+        crate::integration::settings_struct_keys::<crate::manifest::LockedInstallConfig>()
+    }
+
     fn default_enabled(&self) -> bool {
         true
     }
@@ -597,16 +601,25 @@ impl Integration for UvWorkspace {
         // Runs from workspace_root for the same reason as the other ecosystem
         // hooks (activation symlinks are in place there so uv sees the
         // workspace the user sees).
-        let Some(status) = super::run_install_tool(Self::TOOL, &["sync"], ctx.workspace_root())?
-        else {
+        let locked = super::installs_locked(ctx)?;
+        let (args, command): (&[&str], &str) = if locked {
+            if !ctx.output_dir().join("uv.lock").is_file() {
+                return Err(super::locked_without_a_lock(self.name(), "uv.lock"));
+            }
+            (&["sync", "--locked"], "uv sync --locked")
+        } else {
+            (&["sync"], "uv sync")
+        };
+        let Some(status) = super::run_install_tool(Self::TOOL, args, ctx.workspace_root())? else {
             return Ok(HookOutcome::ToolMissing(MissingTool::of::<Self>()));
         };
 
         if !status.success() {
-            return Err(crate::untokened!(
-                IntegrationChannel,
-                "uv sync failed ({})",
-                status
+            return Err(super::install_failed(
+                self.name(),
+                command,
+                status,
+                locked.then_some("uv.lock"),
             ));
         }
 

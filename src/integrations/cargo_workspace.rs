@@ -937,25 +937,38 @@ impl Integration for CargoWorkspace {
         // that is the project's, and where a tool left a real file there, it is
         // that file whose resolve would otherwise be discarded.
         let surfaced = ctx.workspace_root().join("Cargo.lock");
-        let subcommand = if Self::lock_records_a_resolve(&surfaced) {
-            "fetch"
+        let locked = ctx.config().settings::<CargoWorkspaceConfig>()?.locked;
+        let args: &[&str] = if locked {
+            if !Self::lock_records_a_resolve(&surfaced) {
+                return Err(super::locked_without_a_lock(self.name(), "Cargo.lock"));
+            }
+            &["fetch", "--locked"]
+        } else if Self::lock_records_a_resolve(&surfaced) {
+            &["fetch"]
         } else if let Some(seed) = Self::seed_from_member_locks(&managed_text, ctx.workspace_root())
         {
             write_parseable::<TomlDoc>(&lock_path, &seed)
                 .with_context(|| format!("seeding {}", lock_path.display()))?;
-            "fetch"
+            &["fetch"]
         } else {
-            "generate-lockfile"
+            &["generate-lockfile"]
         };
+        let subcommand = args.join(" ");
         // Before the generator runs, not after it returns: an input that moves
         // while cargo is resolving is exactly what the record must not absorb.
         let inputs = ObservedInputs::observe(ctx.output_dir(), ctx.project(), ctx.workspace_root());
-        let Some(status) =
-            super::run_install_tool(Self::TOOL, &[subcommand], ctx.workspace_root())?
-        else {
+        let Some(status) = super::run_install_tool(Self::TOOL, args, ctx.workspace_root())? else {
             return Ok(HookOutcome::ToolMissing(MissingTool::of::<Self>()));
         };
 
+        if !status.success() && locked {
+            return Err(super::install_failed(
+                self.name(),
+                &format!("cargo {subcommand}"),
+                status,
+                Some("Cargo.lock"),
+            ));
+        }
         if !status.success() {
             return Err(crate::untokened!(
                 IntegrationChannel,

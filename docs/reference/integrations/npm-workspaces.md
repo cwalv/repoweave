@@ -13,12 +13,13 @@ Merges a managed `workspaces` region into a project-level `package.json` listing
 
 ## Configuration
 
-Enabled by default. It and `pnpm-workspaces` drive the same member repos, so the two cannot both be enabled: enabling either one while the other is on is refused (`rival-integrations-enabled`). The table takes only `enabled`:
+Enabled by default. It and `pnpm-workspaces` drive the same member repos, so the two cannot both be enabled: enabling either one while the other is on is refused (`rival-integrations-enabled`). The `[integrations.npm-workspaces]` table takes:
 
-```toml
-[integrations.npm-workspaces]
-enabled = false
-```
+| Key | Type | Default | Effect |
+|---|---|---|---|
+| `enabled` | bool | `true` | Turns the integration on or off. |
+| `install` | bool | `true` | Whether the install hook runs — see [Install hook](#install-hook). |
+| `locked` | bool | `false` | The install hook runs `npm ci` and never writes `package-lock.json` — see [Install hook](#install-hook). |
 
 ## Managed and generated files
 
@@ -69,6 +70,8 @@ Member repos whose root `package.json` does **not** declare a `workspaces` key k
 ## Install hook
 
 Runs `npm install` at the weave root to update `node_modules/` and `package-lock.json` ([commit policy](./index.md#committed-files-and-committability)). Which verbs run it, and how `--no-materialize` skips it, is the same for every integration: see [Hook points](./index.md#hook-points). With `npm` absent from `PATH` the hook is skipped with a `tool-missing` warning and the verb continues; a hook that runs and fails is reported as a warning and does not fail the verb, except `rwv materialize`. `rwv integration set npm-workspaces install false` stops the hook at every verb.
+
+With `locked = true` the hook runs `npm ci`, which installs only what `package-lock.json` records and never writes it. A lock that no longer matches the members fails the hook with the tool's own message and a line naming the setting, and `package-lock.json` is left as it was; with no `package-lock.json` to install from the hook does not run and says so. `rwv integration set npm-workspaces locked false` lets `npm` write the lock again.
 
 ## Deactivation
 

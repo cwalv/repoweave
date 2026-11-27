@@ -160,6 +160,10 @@ impl Integration for PnpmWorkspaces {
         Some(Self::TOOL)
     }
 
+    fn settings_keys(&self) -> &'static [&'static str] {
+        crate::integration::settings_struct_keys::<crate::manifest::LockedInstallConfig>()
+    }
+
     fn default_enabled(&self) -> bool {
         false
     }
@@ -325,16 +329,28 @@ impl Integration for PnpmWorkspaces {
         };
         require_lockfile_dir_support(&program)?;
 
-        let Some(status) = super::run_install_tool(Self::TOOL, &["install"], ctx.workspace_root())?
-        else {
+        let locked = super::installs_locked(ctx)?;
+        let (args, command): (&[&str], &str) = if locked {
+            if !ctx.output_dir().join("pnpm-lock.yaml").is_file() {
+                return Err(super::locked_without_a_lock(self.name(), "pnpm-lock.yaml"));
+            }
+            (
+                &["install", "--frozen-lockfile"],
+                "pnpm install --frozen-lockfile",
+            )
+        } else {
+            (&["install"], "pnpm install")
+        };
+        let Some(status) = super::run_install_tool(Self::TOOL, args, ctx.workspace_root())? else {
             return Ok(HookOutcome::ToolMissing(MissingTool::of::<Self>()));
         };
 
         if !status.success() {
-            return Err(crate::untokened!(
-                IntegrationChannel,
-                "pnpm install failed ({})",
-                status
+            return Err(super::install_failed(
+                self.name(),
+                command,
+                status,
+                locked.then_some("pnpm-lock.yaml"),
             ));
         }
 

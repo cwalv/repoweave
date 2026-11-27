@@ -141,6 +141,10 @@ impl Integration for NpmWorkspaces {
         Some(Self::TOOL)
     }
 
+    fn settings_keys(&self) -> &'static [&'static str] {
+        crate::integration::settings_struct_keys::<crate::manifest::LockedInstallConfig>()
+    }
+
     fn default_enabled(&self) -> bool {
         true
     }
@@ -286,16 +290,28 @@ impl Integration for NpmWorkspaces {
         // Run from workspace_root: the symlink at the root points at the
         // canonical package.json in output_dir, and workspace member
         // paths are resolved relative to the symlink location.
-        let Some(status) = super::run_install_tool(Self::TOOL, &["install"], ctx.workspace_root())?
-        else {
+        let locked = super::installs_locked(ctx)?;
+        let (args, command): (&[&str], &str) = if locked {
+            if !ctx.output_dir().join("package-lock.json").is_file() {
+                return Err(super::locked_without_a_lock(
+                    self.name(),
+                    "package-lock.json",
+                ));
+            }
+            (&["ci"], "npm ci")
+        } else {
+            (&["install"], "npm install")
+        };
+        let Some(status) = super::run_install_tool(Self::TOOL, args, ctx.workspace_root())? else {
             return Ok(HookOutcome::ToolMissing(MissingTool::of::<Self>()));
         };
 
         if !status.success() {
-            return Err(crate::untokened!(
-                IntegrationChannel,
-                "npm install failed ({})",
-                status
+            return Err(super::install_failed(
+                self.name(),
+                command,
+                status,
+                locked.then_some("package-lock.json"),
             ));
         }
 

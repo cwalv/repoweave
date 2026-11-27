@@ -12,11 +12,16 @@ Merges `[tool.uv.workspace]` and `[tool.uv.sources]` entries into a project-leve
 
 ## Configuration
 
-Enabled by default. The table takes only `enabled`:
+Enabled by default.
 
-```toml
-[integrations.uv-workspace]
-enabled = false
+| Key | Type | Default | Effect |
+|---|---|---|---|
+| `enabled` | bool | `true` | Turns the integration on or off. |
+| `install` | bool | `true` | Whether the install hook runs — see [Install hook](#install-hook). |
+| `locked` | bool | `false` | The install hook runs `uv sync --locked` and never writes `uv.lock` — see [Install hook](#install-hook). |
+
+```sh
+rwv integration set uv-workspace locked true
 ```
 
 ## Managed and generated files
@@ -53,6 +58,8 @@ uv's `workspace = true` silently overrides version constraints, so version misma
 ## Install hook
 
 Runs `uv sync` at the weave root to update `.venv/` and `uv.lock` ([commit policy](./index.md#committed-files-and-committability)). Which verbs run it, and how `--no-materialize` skips it, is the same for every integration: see [Hook points](./index.md#hook-points). With `uv` absent from `PATH` the hook is skipped with a `tool-missing` warning and the verb continues; a hook that runs and fails is reported as a warning and does not fail the verb, except `rwv materialize`. `rwv integration set uv-workspace install false` stops the hook at every verb.
+
+With `locked = true` the hook runs `uv sync --locked`, which installs only what `uv.lock` records and never writes it. A lock that no longer matches the members fails the hook with the tool's own message and a line naming the setting, and `uv.lock` is left as it was; with no `uv.lock` to install from the hook does not run and says so. `rwv integration set uv-workspace locked false` lets `uv` write the lock again.
 
 ### Polyglot cargo+uv: a compiled extension can go stale
 
