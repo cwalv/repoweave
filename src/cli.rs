@@ -121,7 +121,7 @@ pub fn project_verb_pointer(name: &str) -> Option<&'static str> {
 /// order the introduction walks them. The `rwv explain` index and
 /// `docs/reference/cli.md` list the verbs in this order too.
 pub const VERB_GROUPS: &[(&str, &[&str])] = &[
-    ("Join a project", &["clone", "init"]),
+    ("Join a project", &["clone", "init", "adopt"]),
     ("Work", &["workweave", "status", "log", "branch", "switch"]),
     (
         "Take in newer work",
@@ -233,6 +233,20 @@ pub enum Commands {
         /// Make the repository already at `projects/<project>`, which holds no `rwv.toml`, the project: write the skeleton `rwv.toml` and the lock merge driver's attribute line into it and commit those, as `rwv clone --init-manifest` does for a cloned one
         #[arg(long, conflicts_with = "provider")]
         adopt_project_repo: bool,
+    },
+
+    /// Move a project of another weave, with its clones, into this one
+    ///
+    /// Its workweaves are re-pointed at this weave.
+    /// A member this weave already holds a clone of keeps that clone, and the incoming clone stays where it was.
+    #[command(arg_required_else_help = true)]
+    Adopt {
+        /// Each project to adopt, by its directory in the other weave: `<weave>/projects/<name>`. Projects that share a member are adopted in one run
+        #[arg(required_unless_present = "continue_", value_name = "PROJECT_DIR")]
+        dirs: Vec<std::path::PathBuf>,
+        /// Finish an adoption a kill stopped, from the plan it wrote at this weave's root
+        #[arg(long = "continue", conflicts_with = "dirs")]
+        continue_: bool,
     },
 
     /// Create, delete, or list workweaves

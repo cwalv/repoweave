@@ -1633,6 +1633,26 @@ pub fn unsurface_names(root: &Path, names: &[String]) -> anyhow::Result<()> {
     )
 }
 
+/// Unlink every weave-root symlink surfacing a file out of `project`'s
+/// directory, leaving the names another project surfaces where they are.
+pub fn unsurface_project(
+    root: &Path,
+    project: &ProjectName,
+    manifest: &Manifest,
+) -> anyhow::Result<()> {
+    let sites = SurfacingSites::of(root);
+    let owned: BTreeSet<String> = compute_owned_set(root, project, manifest)
+        .into_keys()
+        .filter(|name| {
+            std::fs::read_link(surfaced_link(root, name)).is_ok_and(|target| {
+                surfacing_owner_dir(&sites, Path::new(name), &target).as_deref()
+                    == Some(project.as_str())
+            })
+        })
+        .collect();
+    remove_activation_symlinks(root, &sites, &owned, &mut Vec::new())
+}
+
 /// True if `target` (the `read_link` output of a symlink at `link_path`,
 /// where `link_path` is a descendant of `root`) names a file owned by the
 /// current activation: the target must have one of the forms

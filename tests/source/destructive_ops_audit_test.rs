@@ -914,7 +914,7 @@ const ALLOWLIST: &[Allowed] = &[
         file: "state_file.rs",
         pattern: "remove_file",
         count: 1,
-        callers: &[("clear_active_project", 3)],
+        callers: &[("clear_active_project", 4)],
         justification: "StatePath::remove, the one unlink of a state file. A \
             StatePath names only a file of the closed StateFile list, and only \
             StateFile::in_dir builds one, so what this removes is rwv-internal \
@@ -927,7 +927,7 @@ const ALLOWLIST: &[Allowed] = &[
             which caller's precondition applies, so each caller establishes \
             its own in FRONT of the call, and the entry an auditor reads is \
             this one regardless of how many callers there are. \
-            Every current caller is a doctor --fix arm. \
+            Three callers are doctor --fix arms and one is rwv adopt. \
             (1) dangling pointer: the named project's directory \
             is gone, so the pointer selects nothing that exists. \
             (3) unreadable pointer: the file is empty, unreadable, or holds \
@@ -950,7 +950,12 @@ const ALLOWLIST: &[Allowed] = &[
             that do NOT exist elsewhere. The marker is never the file deleted. \
             An absent pointer succeeds rather than erroring, which is what \
             lets a caller skip its own existence probe; it widens nothing, \
-            since deleting nothing destroys nothing.",
+            since deleting nothing destroys nothing. \
+            (4) rwv adopt, in the weave a project leaves: the pointer names \
+            that project, read just before, and the project's directory is \
+            about to move out of that weave, so the pointer would select \
+            nothing that exists there; the removal discards a selection whose \
+            object is leaving with the same run.",
     },
     Allowed {
         file: "liveness.rs",

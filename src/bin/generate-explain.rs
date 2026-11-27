@@ -541,6 +541,11 @@ fn verbs() -> Vec<Verb> {
             schema: Some(schema_clone),
         },
         Verb {
+            name: "adopt",
+            summary: "move projects of another weave, with their member clones, into this one, and re-point their workweaves at it",
+            schema: None,
+        },
+        Verb {
             name: "fetch",
             summary: "the pruning fetch of every remote of every repo; moves no branch, checkout or lock",
             schema: Some(schema_fetch),

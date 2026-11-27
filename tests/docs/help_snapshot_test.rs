@@ -32,6 +32,7 @@ Usage: rwv [OPTIONS] [COMMAND]
 Join a project:
   clone        Clone a project and each member at the commit `rwv.lock` pins
   init         Create a new project
+  adopt        Move a project of another weave, with its clones, into this one
 
 Work:
   workweave    Create, delete, or list workweaves

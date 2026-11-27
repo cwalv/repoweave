@@ -342,22 +342,20 @@ fn folding_an_existing_project_in() {
     let mut t = Transcript::new(&sandbox).also(&elsewhere, "<other>");
     let primary = home.workspace.clone();
 
-    t.note("another weave holds a project and its member clone; I move them in by hand");
-    std::fs::rename(
-        other.workspace.join("projects/hoarding"),
-        primary.join("projects/hoarding"),
-    )
-    .unwrap();
-    std::fs::create_dir_all(primary.join("github/acme")).unwrap();
-    std::fs::rename(
-        other.workspace.join("github/acme/hoard"),
-        primary.join("github/acme/hoard"),
-    )
-    .unwrap();
-    t.rwv(&primary, &["doctor", "--all"]);
+    let other_primary = other.workspace.clone();
+    t.note("another weave holds a project, its member clone and a workweave of it");
+    t.rwv(
+        &other_primary,
+        &["workweave", "create", "--project", "hoarding", "w"],
+    );
+    let hoarding = other_primary.join("projects/hoarding");
+    t.rwv(&primary, &["adopt", hoarding.to_str().unwrap()]);
     t.rwv(&primary, &["status", "--project", "hoarding"]);
-    t.rwv(&primary, &["activate", "hoarding"]);
+    t.rwv(&primary, &["workweave", "list", "--project", "hoarding"]);
+    let seat = elsewhere.join(".workweaves/hoarding--w");
+    t.rwv(&seat, &["status"]);
     t.rwv(&primary, &["doctor", "--all"]);
+    t.rwv(&other_primary, &["doctor", "--all"]);
     t.matches_today_of("docs/scenarios/fold-an-existing-project-in.md");
 }
 

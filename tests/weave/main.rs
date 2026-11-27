@@ -4,6 +4,7 @@ mod common;
 mod activate_test;
 mod add_new_argv_shape_test;
 mod add_remove_test;
+mod adopt_test;
 mod adopt_unspellable_directory_name_test;
 mod branch_create_switch_test;
 mod branch_gate_test;

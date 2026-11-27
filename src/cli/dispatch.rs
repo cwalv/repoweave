@@ -947,6 +947,7 @@ fn drives_repositories(command: Option<&Commands>) -> bool {
             | Commands::Resolve
             | Commands::Clone { .. }
             | Commands::Init { .. }
+            | Commands::Adopt { .. }
             | Commands::Member { .. }
             | Commands::Integration { .. }
             | Commands::Branch { .. }
@@ -1247,6 +1248,9 @@ pub fn run() -> anyhow::Result<()> {
                     ..Default::default()
                 },
             )?;
+        }
+        Some(Commands::Adopt { dirs, continue_ }) => {
+            crate::adopt::run_adopt(origin_dir, &dirs, continue_)?;
         }
         Some(Commands::Init {
             project,

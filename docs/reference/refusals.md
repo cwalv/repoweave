@@ -530,6 +530,92 @@ position, so there is nothing to record.
 **Exits.** Name the clone by a path inside the weave: relative to where you
 run `rwv`, or absolute.
 
+### `adopt-across-filesystems`
+
+**Condition.** `rwv adopt` would move a member clone or a project repo that
+sits on another filesystem than this weave.
+
+**Why.** A clone moves into this weave by a rename, which keeps everything it
+holds and leaves it whole in one weave or the other at every instant. A rename
+cannot cross filesystems, and a copy followed by a delete would leave a half
+copy wherever it was stopped.
+
+**Exits.** Put the two weaves on one filesystem, then run `rwv adopt` again.
+
+### `adopt-pool-lacks-pin`
+
+**Condition.** A member of the incoming project sits at a path where this weave
+already holds a clone of the same repository, and that clone lacks the commit
+the incoming project's `rwv.lock` pins.
+
+**Why.** The clone this weave already holds is the one both projects will use,
+so the incoming lock has to name a commit it holds. Re-pinning the incoming
+project to some other commit would rewrite its lock without being asked.
+
+**Exits.** Bring the pinned commit into this weave's clone, from the incoming
+clone the refusal names or by publishing it where `rwv update` fetches it,
+then run `rwv adopt` again.
+
+### `adopt-pool-occupied`
+
+**Condition.** A path where the incoming project puts a member holds something
+else in this weave: a clone another project declares with another url, or a
+directory no project here declares. `rwv adopt --continue` also refuses this way
+when both the old and the new location of something it moves stand.
+
+**Why.** One path holds one clone. rwv does not choose between two repositories
+or decide what a directory it does not track is.
+
+**Exits.** Move the occupant aside, or give one of the two members another
+path, then run `rwv adopt` again.
+
+### `adopt-shared-member`
+
+**Condition.** A member of a project being adopted is also a member of a project
+that stays in the source weave.
+
+**Why.** The clone moves with the project, so it would leave the project that
+stays without its member.
+
+**Exits.** Adopt every project that lists the member in one run, as the
+refusal prints: `rwv adopt <weave>/projects/<a> <weave>/projects/<b>`.
+
+### `adopt-source-not-a-project`
+
+**Condition.** What `rwv adopt` was handed is not a project directory of another
+weave's primary, `<weave>/projects/<name>`: it does not exist, holds no
+`rwv.toml`, is a project of this weave, is a workweave's checkout of a project,
+or the arguments name projects of more than one weave.
+
+**Why.** The project directory is the source, as it is spelled; rwv does not
+search for the weave a path might belong to.
+
+**Exits.** Name the project directory in the other weave's primary. A project on
+a remote comes from `rwv clone`; a lone clone from `rwv member add --adopt`.
+
+### `adopt-workweave-unverified`
+
+**Condition.** A workweave that the incoming project's workweave index lists
+does not verify against its marker: it is gone, names another primary or
+another project, or its marker cannot be read.
+
+**Why.** `rwv adopt` re-points each listed workweave at this weave. One that does
+not verify would be re-pointed on the strength of a stale entry.
+
+**Exits.** Run the printed `rwv -C <source> doctor --fix`, which prunes or
+repairs the entry, then run `rwv adopt` again.
+
+### `adoption-in-progress`
+
+**Condition.** An adoption into this weave has written its plan and not
+finished.
+
+**Why.** A second adoption would act on a weave that is half-way through the
+first.
+
+**Exits.** Run `rwv adopt --continue`, which finishes the first from where it
+stopped.
+
 ### `ambiguous-explain-token`
 
 **Condition.** `rwv explain` was given a sub-kind that is a sub-kind of more
@@ -955,6 +1041,16 @@ message names which one was broken.
 
 **Where this sits.** [Formats](./formats.md) lists the characters rwv's own
 naming rules exclude on top of git's.
+
+### `no-adoption-to-continue`
+
+**Condition.** `rwv adopt --continue` runs where no adoption into this weave is
+under way.
+
+**Why.** Nothing is left to finish.
+
+**Exits.** Name the project directories to adopt: `rwv adopt
+<weave>/projects/<name>`.
 
 ### `malformed-provider`
 

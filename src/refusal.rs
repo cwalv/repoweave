@@ -209,6 +209,27 @@ pub enum RefusalKind {
     UnspellableDirectoryName,
     /// The project directory name is taken.
     ProjectDirOccupied,
+    /// What `rwv adopt` was handed is not a project directory of another
+    /// weave's primary.
+    AdoptSourceNotAProject,
+    /// A member of a project being adopted is a member of a project that
+    /// stays in the source weave.
+    AdoptSharedMember,
+    /// A path a project being adopted puts a member at holds something else
+    /// in this weave.
+    AdoptPoolOccupied,
+    /// This weave's clone of a member lacks the commit the incoming project's
+    /// lock pins.
+    AdoptPoolLacksPin,
+    /// A clone `rwv adopt` would move sits on another filesystem than this
+    /// weave.
+    AdoptAcrossFilesystems,
+    /// A workweave the incoming project's index lists does not verify as it.
+    AdoptWorkweaveUnverified,
+    /// An adoption into this weave has not finished.
+    AdoptionInProgress,
+    /// `rwv adopt --continue` with no adoption under way.
+    NoAdoptionToContinue,
     /// A repository named as a project holds no `rwv.toml`.
     NotAProject,
     /// An integration name, or a key of its table, that no built-in integration

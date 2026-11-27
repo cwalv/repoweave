@@ -32,6 +32,17 @@ src/add_remove.rs	shared-clone-referenced	tests/weave/member_place_test.rs	1
 src/add_remove.rs	unknown-registry	-	1
 src/add_remove.rs	unspellable-directory-name	tests/weave/adopt_unspellable_directory_name_test.rs	1
 src/add_remove.rs	unusable-creation-param	tests/docs/refusal_arrival_test.rs	10
+src/adopt.rs	(untokened:environment-passthrough)	-	1
+src/adopt.rs	(untokened:internal-invariant)	-	1
+src/adopt.rs	adopt-across-filesystems	-	1
+src/adopt.rs	adopt-pool-lacks-pin	tests/weave/adopt_test.rs	1
+src/adopt.rs	adopt-pool-occupied	tests/weave/adopt_test.rs	3
+src/adopt.rs	adopt-shared-member	tests/weave/adopt_test.rs	1
+src/adopt.rs	adopt-source-not-a-project	tests/weave/adopt_test.rs	4
+src/adopt.rs	adopt-workweave-unverified	-	1
+src/adopt.rs	adoption-in-progress	tests/weave/adopt_test.rs	2
+src/adopt.rs	no-adoption-to-continue	tests/weave/adopt_test.rs	1
+src/adopt.rs	project-dir-occupied	tests/weave/adopt_test.rs	1
 src/alignment.rs	(untokened:internal-invariant)	-	3
 src/alignment.rs	alignment detached	tests/doctor/benign_staleness_test.rs	1
 src/alignment.rs	alignment detached with unpushed commits	tests/doctor/benign_staleness_test.rs	1
@@ -47,7 +58,6 @@ src/alignment.rs	push-branch foreign upstream	tests/scenario/scenario_harness_te
 src/alignment.rs	target record changed	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/backup.rs	(untokened:owed)	-	9
 src/backup.rs	checkout-busy	tests/doctor/checkout_hold_test.rs	1
-src/backup.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	1
 src/backup.rs	pin would be unreachable	tests/sync/push_test.rs	1
 src/branch.rs	(untokened:environment-passthrough)	-	1
 src/branch.rs	(untokened:internal-invariant)	-	1
@@ -110,7 +120,7 @@ src/clone.rs	not-a-project	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/clone.rs	occupied-bootstrap-dir	tests/weave/init_test.rs	2
 src/clone.rs	pin none	tests/doctor/benign_staleness_test.rs	1
 src/clone.rs	pin unreachable	tests/doctor/benign_staleness_test.rs	1
-src/clone.rs	project-dir-occupied	tests/docs/doc_claims_legacy_manifest_test.rs	1
+src/clone.rs	project-dir-occupied	tests/weave/adopt_test.rs	1
 src/commit_guard.rs	edits commit mid-operation	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/deletion.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	2
 src/deletion.rs	name no-such-branch	tests/scenario/scenario_harness_test/scenarios.rs	1
@@ -126,11 +136,10 @@ src/diagnosis.rs	edits set back	tests/sync/land_drift_test.rs	2
 src/diagnosis.rs	edits submodule behind	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/diagnosis.rs	edits unresolved	tests/scenario/scenario_harness_test/scenarios.rs	2
 src/diagnosis.rs	unparseable-project here	tests/scenario/scenario_harness_test/scenarios.rs	1
-src/diagnosis.rs	unparseable-project unknown key	-	1
 src/durable_file.rs	filesystem-without-exclusive-publish	tests/weave/workweave_test.rs	1
 src/explain.rs	ambiguous-explain-token	-	1
 src/explain.rs	no-explain-entry	tests/docs/explain_schema_test.rs	4
-src/feature_sync.rs	(untokened:environment-passthrough)	-	7
+src/feature_sync.rs	(untokened:environment-passthrough)	-	6
 src/feature_sync.rs	(untokened:owed)	-	1
 src/feature_sync.rs	checkout in another workspace	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/feature_sync.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	3
@@ -148,25 +157,23 @@ src/feature_sync.rs	unparseable-project at	tests/scenario/scenario_harness_test/
 src/fetch.rs	partial-run-aborted	tests/docs/refusal_arrival_test.rs	1
 src/fetch_claim.rs	state-claim-held	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/init.rs	(untokened:owed)	-	1
-src/init.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	2
 src/init.rs	init-inside-weave	tests/weave/init_test.rs	2
 src/init.rs	malformed-provider	-	1
 src/init.rs	nested-project-name	-	1
 src/init.rs	occupied-bootstrap-dir	tests/weave/init_test.rs	1
-src/init.rs	project-dir-occupied	tests/docs/doc_claims_legacy_manifest_test.rs	2
+src/init.rs	project-dir-occupied	tests/weave/adopt_test.rs	1
 src/init.rs	provider-cannot-mint-url	tests/docs/refusal_arrival_test.rs	1
 src/init.rs	unknown-registry	-	1
 src/integration_settings.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	1
-src/integration_settings.rs	integration-swap-unavailable	tests/integrations/integration_verbs_test.rs	3
 src/integration_settings.rs	rival-integrations-enabled	tests/integrations/integration_verbs_test.rs	1
 src/integration_settings.rs	unknown-integration-setting	tests/integrations/integration_verbs_test.rs	2
 src/integrations/cargo_workspace.rs	(untokened:integration-channel)	-	6
 src/integrations/go_work.rs	(untokened:integration-channel)	-	3
 src/integrations/merge.rs	(untokened:integration-channel)	-	2
-src/integrations/mod.rs	(untokened:integration-channel)	-	3
-src/integrations/pnpm_workspaces.rs	(untokened:integration-channel)	-	2
+src/integrations/npm_workspaces.rs	(untokened:integration-channel)	-	1
+src/integrations/pnpm_workspaces.rs	(untokened:integration-channel)	-	3
 src/integrations/static_files.rs	(untokened:integration-channel)	-	1
-src/integrations/uv_workspace.rs	(untokened:integration-channel)	-	3
+src/integrations/uv_workspace.rs	(untokened:integration-channel)	-	4
 src/land.rs	(untokened:internal-invariant)	-	1
 src/land.rs	alignment unaligned	-	1
 src/land.rs	history not fast-forward	tests/scenario/scenario_harness_test/scenarios.rs	1
@@ -208,10 +215,6 @@ src/member_branch.rs	pin none	tests/doctor/benign_staleness_test.rs	2
 src/member_branch.rs	pin not on declared branch	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/member_branch.rs	push-branch diverged	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/member_branch.rs	repo-not-in-manifest	tests/weave/branch_set_history_test.rs	1
-src/member_move.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	2
-src/member_move.rs	op-parked	tests/kill_matrix/kill_matrix_test.rs	1
-src/member_move.rs	repo-already-in-project	-	1
-src/member_move.rs	repo-not-in-manifest	tests/weave/branch_set_history_test.rs	1
 src/member_pin.rs	(untokened:owed)	-	1
 src/member_pin.rs	alignment detached with unpushed commits	tests/doctor/benign_staleness_test.rs	1
 src/member_pin.rs	name no-such-branch	tests/scenario/scenario_harness_test/scenarios.rs	1
@@ -350,7 +353,7 @@ src/sync.rs	history not fast-forward	tests/scenario/scenario_harness_test/scenar
 src/sync.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	5
 src/sync.rs	interrupted-write-moved	tests/kill_matrix/kill_matrix_test.rs	1
 src/sync.rs	no-op-recorded	tests/docs/refusal_arrival_test.rs	3
-src/sync.rs	op-parked	tests/kill_matrix/kill_matrix_test.rs	8
+src/sync.rs	op-parked	tests/kill_matrix/kill_matrix_test.rs	7
 src/sync.rs	pin backwards	tests/docs/doc_claims_lock_test.rs	1
 src/sync.rs	pin none	tests/doctor/benign_staleness_test.rs	1
 src/sync.rs	pin unmerged	tests/scenario/scenario_harness_test/scenarios.rs	1
@@ -397,7 +400,7 @@ src/workweave.rs	alignment detached with unpushed commits	tests/doctor/benign_st
 src/workweave.rs	edits drift left in place	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/workweave.rs	edits moved and edited	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/workweave.rs	edits set back	tests/sync/land_drift_test.rs	1
-src/workweave.rs	missing-canonical-clone	tests/weave/member_place_test.rs	2
+src/workweave.rs	missing-canonical-clone	tests/weave/member_place_test.rs	1
 src/workweave.rs	name exists	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/workweave.rs	name taken	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/workweave.rs	no-active-project	tests/weave/project_and_source_spelling_test.rs	1

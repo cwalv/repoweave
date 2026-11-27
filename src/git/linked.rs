@@ -629,6 +629,10 @@ pub(super) fn repair(run_in: &Path, repair: RegistrationRepair<'_>) -> Result<Re
             GitVcs::run_awaiting_peers(["worktree", "repair"], checkout)?;
             Ok(Repaired::Done)
         }
+        RegistrationRepair::StoreMoved => {
+            GitVcs::run_awaiting_peers(["worktree", "repair"], run_in)?;
+            Ok(Repaired::Done)
+        }
     }
 }
 

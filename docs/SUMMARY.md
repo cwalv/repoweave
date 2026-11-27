@@ -11,6 +11,7 @@
 - [Bootstrap a machine around a project](./how-to/bootstrap-a-machine.md)
 - [Move a weave](./how-to/move-a-weave.md)
 - [Move members between projects](./how-to/move-members-between-projects.md)
+- [Bring a project in from another weave](./how-to/adopt-a-project.md)
 - [Add a repo](./how-to/add-a-repo.md)
 - [Migrate from submodules](./how-to/migrate-from-submodules.md)
 - [Run a command across repos](./how-to/run-a-command-across-repos.md)

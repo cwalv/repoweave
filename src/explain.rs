@@ -36,6 +36,7 @@ const LOCK_EXPLAIN: &str = include_str!("../docs/reference/explain/lock.md");
 const ACTIVATE_EXPLAIN: &str = include_str!("../docs/reference/explain/activate.md");
 const MATERIALIZE_EXPLAIN: &str = include_str!("../docs/reference/explain/materialize.md");
 const INIT_EXPLAIN: &str = include_str!("../docs/reference/explain/init.md");
+const ADOPT_EXPLAIN: &str = include_str!("../docs/reference/explain/adopt.md");
 const EACH_EXPLAIN: &str = include_str!("../docs/reference/explain/each.md");
 const RESOLVE_EXPLAIN: &str = include_str!("../docs/reference/explain/resolve.md");
 const SETUP_EXPLAIN: &str = include_str!("../docs/reference/explain/setup.md");
@@ -369,6 +370,7 @@ pub fn documented_tokens() -> Vec<&'static str> {
 const VERB_BUNDLES: &[(&str, &str)] = &[
     ("clone", CLONE_EXPLAIN),
     ("init", INIT_EXPLAIN),
+    ("adopt", ADOPT_EXPLAIN),
     ("workweave", WORKWEAVE_EXPLAIN),
     ("status", STATUS_EXPLAIN),
     ("log", LOG_EXPLAIN),

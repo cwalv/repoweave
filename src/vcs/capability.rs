@@ -217,6 +217,9 @@ pub enum RegistrationRepair<'a> {
     /// Record that the checkout at `checkout`, moved without the VCS, stands
     /// there. What the store keeps of it moves with it.
     RecordMoved { checkout: &'a Path },
+    /// Point every checkout of the store, which moved without the VCS while
+    /// they stayed where the store records them, back at it.
+    StoreMoved,
 }
 
 /// What a [`RegistrationRepair`] did.

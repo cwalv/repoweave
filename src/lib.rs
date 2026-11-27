@@ -130,6 +130,7 @@ pub(crate) fn write_executable(path: &std::path::Path, contents: impl AsRef<[u8]
 mod stdout;
 pub mod activate;
 pub mod add_remove;
+pub mod adopt;
 pub mod alignment;
 pub mod backup;
 pub mod branch;
