@@ -1692,6 +1692,41 @@ impl GitVcs {
             }))
     }
 
+    /// The administrative record `checkout`'s own link names, when that
+    /// record is in `store`'s registrations and the directory it notes is
+    /// gone: a checkout that moved along with the store it links to, whose
+    /// link still names the store's old place but whose registration id is
+    /// still the store's.
+    fn registration_named_by_link(
+        store: &Path,
+        checkout: &Path,
+    ) -> Result<Option<PathBuf>, VcsError> {
+        let Ok(link) = std::fs::read_to_string(store_path_in(checkout)) else {
+            return Ok(None);
+        };
+        let Some(named) = link.trim().strip_prefix("gitdir:") else {
+            return Ok(None);
+        };
+        let Some(id) = printed_path(named.trim())
+            .file_name()
+            .map(ToOwned::to_owned)
+        else {
+            return Ok(None);
+        };
+        let common = Self::run_trimmed(
+            ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+            &Self::work_dir_for_store(store),
+        )?;
+        let registration = printed_path(&common).join("worktrees").join(id);
+        let Ok(noted) = std::fs::read_to_string(registration.join("gitdir")) else {
+            return Ok(None);
+        };
+        let stands_at = registration.join(printed_path(noted.trim()));
+        Ok(std::fs::symlink_metadata(&stands_at)
+            .is_err()
+            .then_some(registration))
+    }
+
     /// [`GitVcs::run`] for a command that answers "nothing there" with the
     /// exit status `absent`: `None` for that answer, an error for any other
     /// failure.

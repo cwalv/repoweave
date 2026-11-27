@@ -430,6 +430,21 @@ pub struct UnreachableClaim {
     pub owner: std::path::PathBuf,
 }
 
+/// The claim files in the store of `repo_dir`, one per claimed target.
+pub fn claim_files(vcs: &dyn Vcs, views: &crate::views::Views, repo_dir: &Path) -> Vec<StatePath> {
+    let Ok(dir) = claims_dir(vcs, views, repo_dir) else {
+        return Vec::new();
+    };
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .map(|entry| StateFile::LandingClaim.in_dir(&entry.path()))
+        .filter(StatePath::exists)
+        .collect()
+}
+
 /// Every claim in the store of `repo_dir` whose owner workspace is not here to
 /// read while a directory stands at its path.
 pub fn unreachable_claims(

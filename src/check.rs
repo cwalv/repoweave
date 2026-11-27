@@ -8192,7 +8192,7 @@ impl CollapsedClass {
             Self::StaleRegistryEntry => format!(
                 "{n} stale-registry-entry finding{s} — registered workweave \
                  path{s} that no longer round-trip{verb}; `rwv doctor --fix` \
-                 prunes them",
+                 carries a workweave whose weave root moved and prunes the rest",
                 verb = if n == 1 { "s" } else { "" },
             ),
             Self::StaleCheckoutRegistration => format!(
@@ -8812,7 +8812,8 @@ impl CheckViolation {
                     ),
                     WorkweaveTreeIntegrityKind::ForeignPrimary { marker_primary } => format!(
                         "{}: marker `primary` (`{}`) does not match this workspace; \
-                             this workweave may have been copied from another machine",
+                             this workweave may have been copied from another machine, or \
+                             this weave root moved and `rwv doctor --fix` carries it",
                         workweave_dir.display(),
                         marker_primary.display()
                     ),
@@ -13105,6 +13106,29 @@ pub fn run_check(
     };
     {
         let views = &crate::views::Views::new();
+        if repairs(ViolationKind::WorkweaveTreeIntegrity) {
+            match crate::weave_moved::carry(ctx.primary_path()) {
+                Ok(carried) => {
+                    for c in carried {
+                        outln!(
+                        "[fixed] core: the weave root moved from {}: carried workweave `{}` of \
+                         project `{}` at {} ({} checkout(s) reattached, {} operation record(s) \
+                         rewritten)",
+                        c.old_root.display(),
+                        c.name,
+                        c.project,
+                        c.now.display(),
+                        c.checkouts,
+                        c.records
+                    );
+                    }
+                }
+                Err(e) => fix_errors.push(crate::integration::IssueMessage::failed(
+                    "weave-moved --fix failed",
+                    &e,
+                )),
+            }
+        }
         if repairs(ViolationKind::LegacyWorkweaveMarker) {
             apply_prelude_repairs(views, ctx, &mut fix_errors);
         }

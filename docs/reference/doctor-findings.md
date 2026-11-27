@@ -853,7 +853,15 @@ names another primary or project or a different parent than the entry records.
 This covers both "deleted out of band with the registry left behind" and "the
 marker was lost or edited".
 
-**What to do:** `rwv doctor --fix`. Where the directory is still a worktree of
+**What to do:** `rwv doctor --fix`. Where the weave root moved, so that the
+marker names a root that is gone, `--fix` first carries each workweave the
+entry records: it reattaches the workweave's checkouts to the clones that
+register them, records the directory and root where they now stand, writes the
+marker again, and rewrites the paths an operation record or lease names under
+the old root. The workweave directory is found at the recorded path, or at the
+same place relative to the moved root or to the directory beside it. A root that
+still exists as a weave is another workspace, and its workweaves are left
+alone. Where the directory is still a worktree of
 the project clone, it writes the marker again from the entry and the worktree
 relation (`primary`, `project` and the `parent` the entry keeps). Where nothing
 the entry names is left, it removes the entry. A missing directory the project
@@ -871,7 +879,10 @@ workspace this scan started from nor resolves to any workspace — for example
 a workweave copied to another machine whose marker still holds the origin
 machine's absolute path.
 
-**What to do:** correct `primary:` by hand, or remove the copy.
+**What to do:** if this weave root moved, `rwv doctor --fix` from the new root
+carries the workweave, when the primary's index records it; see
+[`stale-registry-entry`](#stale-registry-entry). A copy on another machine is
+removed, or adopted as a standalone weave by deleting its marker.
 
 #### `foreign-primary-other-workspace`
 

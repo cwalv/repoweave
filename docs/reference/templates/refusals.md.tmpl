@@ -207,9 +207,11 @@ exists.
 the primary gone, every path the marker implies is unresolvable, and rwv
 cannot tell a moved primary from a deleted one.
 
-**Exits.** If the primary moved, re-point the marker at its new location. If
-it was deleted, this workweave is orphaned — retire the directory. `rwv doctor
---fix` does not guess between those two.
+**Exits.** If the weave root moved, run `rwv doctor --fix` from its new
+location: the primary's workweave index still names this workweave, and
+`--fix` reattaches its checkouts to the primary's clones and writes the marker
+anew. If the primary was deleted, this workweave is orphaned: retire the
+directory, or delete the marker to adopt the tree as a standalone weave.
 
 **Where this sits.** [Workweave lifecycle](../explanation/joints/workweave-lifecycle.md).
 

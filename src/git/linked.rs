@@ -555,7 +555,11 @@ pub(super) fn repair(run_in: &Path, repair: RegistrationRepair<'_>) -> Result<Re
             Ok(Repaired::Done)
         }
         RegistrationRepair::Reattach { checkout } => {
-            let Some(registration) = GitVcs::registration_dir(run_in, checkout)? else {
+            let registration = match GitVcs::registration_dir(run_in, checkout)? {
+                Some(registration) => Some(registration),
+                None => GitVcs::registration_named_by_link(run_in, checkout)?,
+            };
+            let Some(registration) = registration else {
                 return Ok(Repaired::NoRecord);
             };
             let link = store_path_in(checkout);

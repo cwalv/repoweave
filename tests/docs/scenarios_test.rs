@@ -71,6 +71,20 @@ fn moving_a_weave_directory() {
     t.rwv(&moved, &["doctor"]);
     t.rwv(&moved, &["doctor", "--fix"]);
     t.rwv(&seat, &["status"]);
+    t.rwv(&moved, &["workweave", "list"]);
+    t.rwv(&moved, &["doctor"]);
+
+    t.note(
+        "the directory holding the weave and its workweaves moves: mv <sandbox> <sandbox>-moved",
+    );
+    let whole = sandbox.join("whole");
+    std::fs::create_dir(&whole).unwrap();
+    let basedir = sandbox.join(".workweaves");
+    std::fs::rename(&moved, whole.join("ws")).unwrap();
+    std::fs::rename(&basedir, whole.join(".workweaves")).unwrap();
+    t.rwv(&whole.join("ws"), &["doctor", "--fix"]);
+    t.rwv(&whole.join(".workweaves/app--feat"), &["status"]);
+    t.rwv(&whole.join("ws"), &["doctor"]);
     t.matches_today_of("docs/scenarios/move-a-weave-directory.md");
 }
 

@@ -8,6 +8,7 @@
 - [Overview](./how-to/index.md)
 - [Create a project](./how-to/create-a-project.md)
 - [Switch projects](./how-to/switch-projects.md)
+- [Move a weave](./how-to/move-a-weave.md)
 - [Add a repo](./how-to/add-a-repo.md)
 - [Migrate from submodules](./how-to/migrate-from-submodules.md)
 - [Run a command across repos](./how-to/run-a-command-across-repos.md)

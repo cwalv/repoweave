@@ -2360,8 +2360,9 @@ impl MarkerDefect<PathBuf> {
         match self {
             MarkerDefect::DanglingPrimary { primary } => format!(
                 "{} names primary: {}, which is not a weave root. \
-                 A copied or rsync'd workweave tree is the usual cause. Repair \
-                 `primary:` to name the workspace this tree belongs to, or delete \
+                 If the weave moved, run `rwv doctor --fix` from its new location; \
+                 the primary's index names this workweave and `--fix` reattaches it. \
+                 A copied or rsync'd workweave tree is the other usual cause: delete \
                  {} to adopt this tree as a standalone weave.",
                 marker_path,
                 primary.display(),

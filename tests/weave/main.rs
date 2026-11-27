@@ -47,6 +47,7 @@ mod selector_test;
 mod setup_test;
 mod submodule_update_test;
 mod symlinked_root_identity_test;
+mod weave_moved_test;
 mod weave_root_identity_test;
 mod weave_root_probes_stay_deleted_test;
 mod workspace_test;

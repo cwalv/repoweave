@@ -36,36 +36,52 @@ Error: <sandbox>/.workweaves/app--feat/.rwv-workweave names primary: <sandbox>/w
 rwv explain dangling-primary
 [exit 1]
 $ rwv doctor
-[warning: workweave-tree-integrity/foreign-primary] core: <sandbox>/.workweaves/app--feat: marker `primary` (`<sandbox>/ws`) does not match this workspace; this workweave may have been copied from another machine
+[warning: workweave-tree-integrity/foreign-primary] core: <sandbox>/.workweaves/app--feat: marker `primary` (`<sandbox>/ws`) does not match this workspace; this workweave may have been copied from another machine, or this weave root moved and `rwv doctor --fix` carries it
 [warning: provenance/placement-disagreement] core: app: github/acme/lib: recorded at `github/acme/lib`, but its URL places at `local/.tmp<id>/github_acme_lib` under the canonical layout (report-only; to converge, run `rwv member place github/acme/lib`, which moves the checkout unless it is already there, re-keys the entry and carries its pin — a `reference` or `fork` role exempts this comparison)
-[warning: workweave-tree-integrity/stale-registry-entry] core: 1 stale-registry-entry finding — registered workweave path that no longer round-trips; `rwv doctor --fix` prunes them; per-item detail: `rwv doctor --json`
+[warning: workweave-tree-integrity/stale-registry-entry] core: 1 stale-registry-entry finding — registered workweave path that no longer round-trips; `rwv doctor --fix` carries a workweave whose weave root moved and prunes the rest; per-item detail: `rwv doctor --json`
 [warning: managed-file-missing] vscode-workspace: vscode-workspace managed file missing: <sandbox>/moved/projects/app/app.code-workspace; run rwv doctor --fix to regenerate
 target: project app (.rwv-active)
 doctor: scanning 2 checkout(s) for drift...
 $ rwv doctor --fix
-[fixed] core: pruned stale registry entry `feat` → <sandbox>/.workweaves/app--feat in project `app`
+[fixed] core: the weave root moved from <sandbox>/ws: carried workweave `feat` of project `app` at <sandbox>/.workweaves/app--feat (2 checkout(s) reattached, 0 operation record(s) rewritten)
 [fixed] core: regenerated integration content for project `app` (drift detected)
-[warning: workweave-tree-integrity/foreign-primary] core: <sandbox>/.workweaves/app--feat: marker `primary` (`<sandbox>/ws`) does not match this workspace; this workweave may have been copied from another machine
-[warning: provenance/placement-disagreement] core: app: github/acme/lib: recorded at `github/acme/lib`, but its URL places at `local/.tmp<id>/github_acme_lib` under the canonical layout (report-only; to converge, run `rwv member place github/acme/lib`, which moves the checkout unless it is already there, re-keys the entry and carries its pin — a `reference` or `fork` role exempts this comparison)
+[warning: provenance/placement-disagreement] core: app: github/acme/lib: recorded at `github/acme/lib`, but its URL places at `local/.tmp<id>/github_acme_lib` under the canonical layout (report-only; to converge, first land and retire each workweave holding a linked checkout of it, which the move would strand (`app--feat`): commit or set aside its edits and run `rwv land --retire` from it; then run `rwv member place github/acme/lib`, which moves the checkout unless it is already there, re-keys the entry and carries its pin — a `reference` or `fork` role exempts this comparison)
 target: project app (.rwv-active)
-doctor: scanning 2 checkout(s) for drift...
+doctor: scanning 4 checkout(s) for drift...
 $ rwv status
-Error: <sandbox>/.workweaves/app--feat/.rwv-workweave names primary: <sandbox>/ws, which is not a weave root. A copied or rsync'd workweave tree is the usual cause. Repair `primary:` to name the workspace this tree belongs to, or delete <sandbox>/.workweaves/app--feat/.rwv-workweave to adopt this tree as a standalone weave.
+github/acme/lib  app--feat  <sha>  lock: <sha>  [ok]
 
-rwv explain dangling-primary
-[exit 1]
+record: app app--feat: feature onto main (as declared)
+projects/app aligned for app--feat
+$ rwv workweave list
+feat	<sandbox>/.workweaves/app--feat
+target: project app (.rwv-active)
+$ rwv doctor
+[warning: provenance/placement-disagreement] core: app: github/acme/lib: recorded at `github/acme/lib`, but its URL places at `local/.tmp<id>/github_acme_lib` under the canonical layout (report-only; to converge, first land and retire each workweave holding a linked checkout of it, which the move would strand (`app--feat`): commit or set aside its edits and run `rwv land --retire` from it; then run `rwv member place github/acme/lib`, which moves the checkout unless it is already there, re-keys the entry and carries its pin — a `reference` or `fork` role exempts this comparison)
+target: project app (.rwv-active)
+doctor: scanning 4 checkout(s) for drift...
+# the directory holding the weave and its workweaves moves: mv <sandbox> <sandbox>-moved
+$ rwv doctor --fix
+[fixed] core: the weave root moved from <sandbox>/moved: carried workweave `feat` of project `app` at <sandbox>/whole/.workweaves/app--feat (2 checkout(s) reattached, 0 operation record(s) rewritten)
+[warning: provenance/placement-disagreement] core: app: github/acme/lib: recorded at `github/acme/lib`, but its URL places at `local/.tmp<id>/github_acme_lib` under the canonical layout (report-only; to converge, first land and retire each workweave holding a linked checkout of it, which the move would strand (`app--feat`): commit or set aside its edits and run `rwv land --retire` from it; then run `rwv member place github/acme/lib`, which moves the checkout unless it is already there, re-keys the entry and carries its pin — a `reference` or `fork` role exempts this comparison)
+target: project app (.rwv-active)
+doctor: scanning 4 checkout(s) for drift...
+$ rwv status
+github/acme/lib  app--feat  <sha>  lock: <sha>  [ok]
+
+record: app app--feat: feature onto main (as declared)
+projects/app aligned for app--feat
+$ rwv doctor
+[warning: provenance/placement-disagreement] core: app: github/acme/lib: recorded at `github/acme/lib`, but its URL places at `local/.tmp<id>/github_acme_lib` under the canonical layout (report-only; to converge, first land and retire each workweave holding a linked checkout of it, which the move would strand (`app--feat`): commit or set aside its edits and run `rwv land --retire` from it; then run `rwv member place github/acme/lib`, which moves the checkout unless it is already there, re-keys the entry and carries its pin — a `reference` or `fork` role exempts this comparison)
+target: project app (.rwv-active)
+doctor: scanning 4 checkout(s) for drift...
 ```
 
 ## Target
 
-Moving the weave root is either invisible, because rwv holds no absolute path
-it could instead derive, or `rwv doctor` reports it once and `rwv doctor --fix`
-converges every recorded path: each workweave's marker, the workweave index,
-git's links in both directions, and the paths of any operation in progress.
+Shipped: [Move a weave](../how-to/move-a-weave.md) teaches it, and the Today
+transcript above is its regression record.
 
 ## Gaps
 
-- `moving-the-primary-root-is-not-repaired`: nothing converges the paths a
-  moved primary weave root leaves behind; doctor repairs one workweave moved
-  within its container and reports a workweave moved out of it, and nothing
-  more.
+None.

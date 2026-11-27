@@ -220,6 +220,7 @@ pub mod update_remote;
 pub mod url_remote;
 pub mod vcs;
 pub mod views;
+pub mod weave_moved;
 mod wire_token;
 pub mod workspace;
 pub mod workweave;
