@@ -118,7 +118,7 @@ fn status_text_and_json_spell_every_mid_operation_alike() {
         let token = format!("mid-{arm}");
         assert_eq!(record["mid_op"], token.as_str(), "{path}: --json mid_op");
         assert!(
-            row.ends_with(&format!("  [{token}]")),
+            row.contains(&format!("]  [{token}]")),
             "{path}: text row {row:?}"
         );
     }
