@@ -11623,6 +11623,27 @@ fn op_wrote(
             wrote.extend(done.rewrites.superseded);
         }
     }
+    if record.verb == op_state::OpVerb::MemberMove {
+        let kept: Vec<crate::vcs::RecordKey> = views
+            .store_handle(vcs, dir)
+            .and_then(|store| store.view())
+            .map(|view| {
+                view.kept
+                    .records
+                    .iter()
+                    .filter(|key| {
+                        matches!(key, crate::vcs::RecordKey::Op { op, .. } if *op == record.id)
+                    })
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        for key in kept {
+            if let Ok(Some(id)) = crate::take_in::committed(vcs, views, dir, &key) {
+                wrote.push(id);
+            }
+        }
+    }
     wrote.sort();
     wrote.dedup();
     wrote

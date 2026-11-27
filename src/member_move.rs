@@ -200,26 +200,6 @@ fn carry_out(
     Ok(())
 }
 
-/// Record the tip a project repo now stands at as one the op wrote, so that
-/// `rwv abort` knows to move it back.
-fn journal_tip(
-    views: &crate::views::Views,
-    sides: &Sides,
-    dir: &std::path::Path,
-) -> anyhow::Result<()> {
-    let vcs = project_vcs();
-    let head = views.head(vcs.as_ref(), dir)?;
-    let branch = crate::branch::checked_out(vcs.as_ref(), views, dir)?.unwrap_or_default();
-    crate::op_state::journal_held_ref_move(
-        sides.ctx_from.active_path(),
-        crate::op_state::RefMove {
-            repo: crate::manifest::RepoKey::Project,
-            branch,
-            to: head.id().clone(),
-        },
-    )
-}
-
 fn committed(views: &crate::views::Views, dir: &std::path::Path) -> anyhow::Result<Manifest> {
     match crate::manifest_commit::committed_manifest(project_vcs().as_ref(), views, dir)? {
         Some(manifest) => Ok(manifest),
@@ -320,7 +300,7 @@ fn enter_destination(
                 l.repositories.insert(repo.clone(), pin.clone());
             }
         };
-        let committed = crate::manifest_commit::commit(
+        crate::manifest_commit::commit(
             views,
             &crate::manifest_commit::MemberCommit {
                 project: &sides.to,
@@ -335,9 +315,6 @@ fn enter_destination(
         .inspect_err(|_| {
             restore.restore();
         })?;
-        if committed {
-            journal_tip(views, sides, &to_dir)?;
-        }
     }
     settled
 }
@@ -403,7 +380,7 @@ fn leave_source(
                 l.repositories.remove(repo);
             }
         };
-        let committed = crate::manifest_commit::commit(
+        crate::manifest_commit::commit(
             views,
             &crate::manifest_commit::MemberCommit {
                 project: &sides.from,
@@ -418,9 +395,6 @@ fn leave_source(
         .inspect_err(|_| {
             restore.restore();
         })?;
-        if committed {
-            journal_tip(views, sides, &from_dir)?;
-        }
     }
     settled
 }
