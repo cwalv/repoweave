@@ -133,3 +133,75 @@ fn a_workweave_forked_from_another_existing_weave_is_not_carried() {
         CanonicalPath::of(&other.workspace)
     );
 }
+
+#[test]
+fn a_file_url_under_the_old_root_is_carried_and_one_outside_it_is_named() {
+    let ws = common::build_workspace("app", &[(MEMBER, "owned"), ("github/acme/util", "owned")]);
+    let sandbox = ws._tmp.path().to_path_buf();
+    let primary = ws.workspace.clone();
+    let inside = primary.join("remotes/lib.git");
+    std::fs::create_dir_all(inside.parent().unwrap()).unwrap();
+    common::git_in(
+        &sandbox,
+        &[
+            "clone",
+            "--bare",
+            "-q",
+            ws.manifest_bares[0].1.to_str().unwrap(),
+            inside.to_str().unwrap(),
+        ],
+    );
+    let old_url = common::file_url(&inside);
+    must(&primary, &["member", "set-url", MEMBER, &old_url]);
+    let records = primary.join("remotes/app.git");
+    common::git_in(
+        &sandbox,
+        &[
+            "clone",
+            "--bare",
+            "-q",
+            ws.project_bare.to_str().unwrap(),
+            records.to_str().unwrap(),
+        ],
+    );
+    let old_records = common::file_url(&records);
+    must(
+        &primary,
+        &["member", "set-url", "projects/app", &old_records],
+    );
+    must(
+        &primary,
+        &["workweave", "create", "--project", "app", "feat"],
+    );
+
+    let moved = sandbox.join("moved");
+    std::fs::rename(&primary, &moved).unwrap();
+
+    let fixed = must(&moved, &["doctor", "--fix"]);
+    let new_url = common::file_url(&moved.join("remotes/lib.git"));
+    assert!(
+        fixed.contains(&format!("from {old_url} to {new_url}")),
+        "{fixed}"
+    );
+    assert!(
+        fixed.contains(&format!(
+            "projects/app of project `app` from {old_records} to {}",
+            common::file_url(&moved.join("remotes/app.git"))
+        )),
+        "the records remote is carried: {fixed}"
+    );
+    let manifest = std::fs::read_to_string(moved.join("projects/app/rwv.toml")).unwrap();
+    assert!(manifest.contains(&new_url), "{manifest}");
+    assert!(!manifest.contains(&old_url), "{manifest}");
+    let lock = std::fs::read_to_string(moved.join("projects/app/rwv.lock")).unwrap();
+    assert!(lock.contains(&new_url), "{lock}");
+    assert!(
+        fixed.contains("github/acme/util")
+            && fixed.contains("outside the weave root that moved, so it stays"),
+        "a url outside the old root is named: {fixed}"
+    );
+    assert!(
+        manifest.contains(&common::file_url(&ws.manifest_bares[1].1)),
+        "{manifest}"
+    );
+}

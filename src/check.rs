@@ -13419,8 +13419,29 @@ pub fn run_check(
         let views = &crate::views::Views::new();
         if repairs(ViolationKind::WorkweaveTreeIntegrity) {
             match crate::weave_moved::carry(ctx.primary_path()) {
-                Ok(carried) => {
-                    for c in carried {
+                Ok(carry) => {
+                    for u in &carry.urls {
+                        outln!(
+                            "[fixed] core: the weave root moved: re-pointed {} of project `{}` \
+                             from {} to {}",
+                            u.repo,
+                            u.project,
+                            u.was,
+                            u.now
+                        );
+                    }
+                    for u in &carry.left {
+                        outln!(
+                            "[warning: provenance] core: {} of project `{}` is at {}, outside \
+                             the weave root that moved, so it stays; `rwv member set-url {} \
+                             <url>` re-points it",
+                            u.repo,
+                            u.project,
+                            u.url,
+                            u.repo
+                        );
+                    }
+                    for c in carry.workweaves {
                         outln!(
                         "[fixed] core: the weave root moved from {}: carried workweave `{}` of \
                          project `{}` at {} ({} checkout(s) reattached, {} operation record(s) \

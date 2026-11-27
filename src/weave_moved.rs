@@ -38,6 +38,32 @@ pub struct Carried {
     pub records: usize,
 }
 
+/// What one run carried: the workweaves, and the `file://` urls re-pointed
+/// from under the old root, and the ones left because they lie outside it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Carry {
+    pub workweaves: Vec<Carried>,
+    pub urls: Vec<UrlCarried>,
+    pub left: Vec<UrlLeft>,
+}
+
+/// A `file://` url re-pointed from under the old root to under the new one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UrlCarried {
+    pub project: ProjectName,
+    pub repo: String,
+    pub was: String,
+    pub now: String,
+}
+
+/// A `file://` url outside the old root, left as it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UrlLeft {
+    pub project: ProjectName,
+    pub repo: String,
+    pub url: String,
+}
+
 struct Located {
     project: ProjectName,
     name: WorkweaveName,
@@ -195,7 +221,7 @@ fn rewrite_paths(
 ///
 /// Idempotent: a workweave whose records already name this root is not
 /// touched, and a second run reports nothing.
-pub fn carry(primary_root: &Path) -> anyhow::Result<Vec<Carried>> {
+pub fn carry(primary_root: &Path) -> anyhow::Result<Carry> {
     let primary = CanonicalPath::of(primary_root);
     let mut located: Vec<Located> = Vec::new();
     for project in discover_projects(primary_root) {
@@ -292,5 +318,112 @@ pub fn carry(primary_root: &Path) -> anyhow::Result<Vec<Carried>> {
             records,
         });
     }
-    Ok(carried)
+    let old_roots: Vec<CanonicalPath> = replacements
+        .iter()
+        .map(|(from, _)| from.clone())
+        .filter(|from| !moved.contains_key(from))
+        .collect();
+    let (urls, left) = carry_urls(primary_root, &primary, &old_roots)?;
+    Ok(Carry {
+        workweaves: carried,
+        urls,
+        left,
+    })
+}
+
+fn url_path(url: &str) -> Option<CanonicalPath> {
+    let rest = url.trim().strip_prefix("file://")?;
+    let decoded = crate::registry::percent_decode(rest);
+    decoded
+        .starts_with('/')
+        .then(|| CanonicalPath::of(Path::new(&decoded)))
+}
+
+fn url_under(
+    url: &str,
+    old_roots: &[CanonicalPath],
+    primary: &CanonicalPath,
+) -> Option<Option<String>> {
+    let path = url_path(url)?;
+    Some(old_roots.iter().find_map(|old| {
+        rebased(&path, old, primary)
+            .map(|now| crate::path_spelling::mint_file_url(&now.as_path().to_string_lossy()))
+    }))
+}
+
+fn carry_urls(
+    primary_root: &Path,
+    primary: &CanonicalPath,
+    old_roots: &[CanonicalPath],
+) -> anyhow::Result<(Vec<UrlCarried>, Vec<UrlLeft>)> {
+    let mut carried = Vec::new();
+    let mut left = Vec::new();
+    if old_roots.is_empty() {
+        return Ok((carried, left));
+    }
+    for project in discover_projects(primary_root) {
+        let project_checkout = project_dir(primary_root, &project);
+        let Ok(manifest) = Manifest::from_path(&project_checkout.join(Manifest::FILE_NAME)) else {
+            continue;
+        };
+        let ctx = crate::workspace::WorkspaceContext::resolve_invocation(
+            primary_root,
+            Some(project.clone()),
+        )?;
+        let options = crate::activate::ActivateOptions {
+            no_materialize: true,
+            ..Default::default()
+        };
+        for (path, entry) in manifest.iter_entries() {
+            let was = entry.url.to_string();
+            match url_under(&was, old_roots, primary) {
+                None => {}
+                Some(None) => left.push(UrlLeft {
+                    project: project.clone(),
+                    repo: path.as_str().to_owned(),
+                    url: was,
+                }),
+                Some(Some(now)) => {
+                    crate::member_url::run_set_url(path.as_str(), &now, &ctx, options)?;
+                    carried.push(UrlCarried {
+                        project: project.clone(),
+                        repo: path.as_str().to_owned(),
+                        was,
+                        now,
+                    });
+                }
+            }
+        }
+        let vcs = crate::vcs::project_vcs();
+        let views = crate::views::Views::new();
+        let Ok(view) = views.store(vcs.as_ref(), &project_checkout) else {
+            continue;
+        };
+        let recorded = view.project_url_remote().and_then(|remote| {
+            view.recorded_urls()
+                .into_iter()
+                .find(|recorded| recorded.remote == remote)
+        });
+        if let Some(recorded) = recorded {
+            let repo = format!("projects/{project}");
+            match url_under(&recorded.url, old_roots, primary) {
+                None => {}
+                Some(None) => left.push(UrlLeft {
+                    project: project.clone(),
+                    repo,
+                    url: recorded.url,
+                }),
+                Some(Some(now)) => {
+                    crate::member_url::run_set_url(&repo, &now, &ctx, options)?;
+                    carried.push(UrlCarried {
+                        project: project.clone(),
+                        repo,
+                        was: recorded.url,
+                        now,
+                    });
+                }
+            }
+        }
+    }
+    Ok((carried, left))
 }
