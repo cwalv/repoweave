@@ -2353,6 +2353,25 @@ fn a_set_back_checkout_with_a_left_index_lock_names_it_and_offers_no_choice_that
     assert!(said.contains("notes.txt did not merge"), "{said}");
 }
 
+/// A set-back checkout whose edit is marked for the next commit: every verb
+/// offers dropping that mark, the file staying as it is, then the merge.
+#[test]
+fn a_set_back_checkout_with_a_marked_edit_offers_dropping_the_mark_first() {
+    let f = fixture();
+    set_back_by_a_walk_away(&f);
+    common::git_in(&f.ww_lib, &["add", "notes.txt"]);
+
+    let out = common::cli::run(&["land"], &f.ww);
+
+    let stderr = common::cli::refused(&out, State::EditsSetBack);
+    assert!(
+        stderr.contains("drop what the VCS records for each listed path"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("notes.txt"), "{stderr}");
+    assert_eq!(read(&f.ww_lib.join("notes.txt")).as_deref(), Some("mine\n"));
+}
+
 /// Edits in a seat: `notes.txt` against a move of it, which conflicts, and
 /// `README.md` beside it, which the move does not touch.
 fn edited_against_a_move(f: &Fixture) {
