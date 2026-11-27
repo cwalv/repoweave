@@ -127,15 +127,15 @@ fn reattach(primary: &Path, dir: &Path, project: &ProjectName) -> anyhow::Result
         if !checkout.is_dir() || !store.is_dir() {
             continue;
         }
-        let outcome = vcs
-            .linked_in(&store, |linked| {
-                linked.repair_registrations(crate::vcs::RegistrationRepair::Reattach {
+        let outcome = views
+            .repair_registrations(
+                &*vcs,
+                &store,
+                crate::vcs::RegistrationRepair::Reattach {
                     checkout: &checkout,
-                })
-            })
+                },
+            )
             .with_context(|| format!("cannot reattach {}", checkout.display()))?;
-        views.moved_unseen(&store);
-        views.moved_unseen(&checkout);
         match outcome {
             crate::vcs::Repaired::Done => reattached += 1,
             crate::vcs::Repaired::NoRecord | crate::vcs::Repaired::Left(_) => {
