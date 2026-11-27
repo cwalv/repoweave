@@ -29,6 +29,16 @@ use std::path::{Path, PathBuf};
 /// by its file and a piece of its text.
 const NOT_A_PROGRAM: &[(&str, &str, &str)] = &[
     (
+        "tests/integrations/read_only_reference_test.rs",
+        "from_mode(dir_mode & !0o222)",
+        "makes a member's directory unwritable so a settle fails to create a file in it",
+    ),
+    (
+        "tests/integrations/read_only_reference_test.rs",
+        "from_mode(dir_mode))",
+        "gives that directory back the mode it had",
+    ),
+    (
         "tests/common/mod.rs",
         "&& chmod 555 \\\"$2\\\"",
         "the helper itself: the copy and its mode are made by a child process",

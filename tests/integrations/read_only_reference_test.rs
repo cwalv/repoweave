@@ -852,11 +852,16 @@ fn a_settle_that_failed_is_retried_by_the_doctor_fix_the_verb_names() {
     make_read_only(&weave.reference);
     let shared = weave.reference.join("REF");
     std::fs::hard_link(&shared, weave.reference.join("REF.second-name")).unwrap();
-    std::fs::set_permissions(&weave.reference, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let dir_mode = mode(&weave.reference);
+    std::fs::set_permissions(
+        &weave.reference,
+        std::fs::Permissions::from_mode(dir_mode & !0o222),
+    )
+    .unwrap();
 
     let out = run(&["member", "set-role", REF_PATH, "owned"], &weave.primary);
     let report = describe(&out);
-    std::fs::set_permissions(&weave.reference, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::set_permissions(&weave.reference, std::fs::Permissions::from_mode(dir_mode)).unwrap();
     assert!(!out.status.success(), "{report}");
     assert!(
         report.contains("could not be settled for it; `rwv doctor --fix` retries"),
