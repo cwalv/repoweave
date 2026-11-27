@@ -67,7 +67,6 @@ const SEAM: &[Trait] = &[
             ("remote_default_branch", SECOND_READ),
             ("staged_paths", NEXT_COMMIT),
             ("unstaged_paths", NEXT_COMMIT),
-            ("staged_file", NEXT_COMMIT),
             ("is_tracked", NEXT_COMMIT),
             ("holds_committed_content", NEXT_COMMIT),
             ("ignored_file_names", NEXT_COMMIT),
@@ -100,14 +99,6 @@ const SEAM: &[Trait] = &[
             (
                 "clone_attached_at",
                 Pending("a clone and a move in one, until it is a clone then a bring"),
-            ),
-            (
-                "show_kept",
-                Pending("a line the operator runs, until it is an action the backend spells"),
-            ),
-            (
-                "message_without",
-                Pending("a commit's message less its annotations, until history answers it"),
             ),
         ],
     ),
@@ -195,6 +186,10 @@ const SEAM: &[Trait] = &[
             ),
             ("private_dir", Pending("where the checkout keeps its own state, read as a path")),
             ("stage", NEXT_COMMIT),
+            (
+                "next_commit_version",
+                Extra("the next-commit version of one path, read as text"),
+            ),
         ],
     ),
     (

@@ -546,9 +546,9 @@ the show command (`name_unreached_rebased_backups`); the journal chooses only
 that line, never what is kept.
 
 **Output.** One line per repo abort keeps something for
-(`sync::kept_line`), naming the slots and the command `Vcs::show_kept`
-spells, which lists each commit they hold that neither the savepoint nor
-any branch or remote-tracking branch reaches, with its changes; a repo restored with nothing kept prints `restored`, and untouched
+(`sync::kept_line`), naming the slots and, for each, the `rwv backup show`
+line that lists the paths it holds and how each differs from the
+checkout; a repo restored with nothing kept prints `restored`, and untouched
 repos are counted in the summary line.
 
 ### Checkouts a landing fast-forwarded in place

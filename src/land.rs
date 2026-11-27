@@ -1559,7 +1559,9 @@ pub fn rejudge_resolved(
         .merge_bases(&head, resumed.target_tip)?
         .into_iter()
         .next();
-    let staged = vcs.staged_file(&dir, Manifest::FILE_NAME)?;
+    let staged = views
+        .handle(vcs, &dir)?
+        .next_commit_version(Manifest::FILE_NAME)?;
     if staged.is_some()
         && staged == crate::project_merge::manifest_text_at(vcs, views, &dir, &head)
         && crate::project_merge::replayed_tip_differs(vcs, views, &dir, source_root)?.is_some()

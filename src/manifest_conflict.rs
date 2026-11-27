@@ -618,7 +618,10 @@ pub(crate) fn check_merge_in_flight(
     {
         return Ok(false);
     }
-    let Some(text_merge) = vcs.staged_file(dir, Manifest::FILE_NAME)? else {
+    let Some(text_merge) = views
+        .handle(vcs, dir)?
+        .next_commit_version(Manifest::FILE_NAME)?
+    else {
         return Ok(false);
     };
     let yours = views.head(vcs, dir)?.id().clone();
@@ -953,7 +956,11 @@ fn settle_tip(
         .text(head.id(), Manifest::FILE_NAME)
         .ok()
         .flatten();
-    if vcs.staged_file(dir, Manifest::FILE_NAME)? != committed {
+    if views
+        .handle(vcs, dir)?
+        .next_commit_version(Manifest::FILE_NAME)?
+        != committed
+    {
         return Err(refused(
             "an rwv.toml other than the replayed tip's is marked resolved",
             vec![

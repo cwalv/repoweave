@@ -3611,12 +3611,6 @@ pub trait Vcs: Send + Sync {
 
     // ---- backups ----------------------------------------------------------
 
-    /// The command an operator runs in `checkout` to see what the backups
-    /// `kept` hold that neither `base` nor any local or remote-tracking
-    /// branch reaches: each commit with its changes, a working copy's edits
-    /// among them.
-    fn show_kept(&self, checkout: &Path, base: &CommitId, kept: &[&BackupName]) -> String;
-
     /// What a backup of `repo`'s HEAD is a backup of.
     fn head_backup_source(&self, repo: &Path) -> Result<BackupSource, VcsError> {
         Ok(match self.open(repo)?.view()?.on {
@@ -3626,17 +3620,6 @@ pub trait Vcs: Send + Sync {
     }
 
     // ---- population -------------------------------------------------------
-
-    /// The message of `commit`, without the annotations it records under
-    /// `keys`.
-    ///
-    /// For git: `git log -1 --format=%B`, less each `<key>:` line.
-    fn message_without(
-        &self,
-        repo: &Path,
-        commit: &CommitId,
-        keys: &[&str],
-    ) -> Result<String, VcsError>;
 
     /// The three sides a merge recorded for `path`, left conflicted in
     /// `checkout`; `None` when `path` is not conflicted there.
@@ -3662,10 +3645,6 @@ pub trait Vcs: Send + Sync {
         path: &str,
         text: &str,
     ) -> Result<Option<[String; 2]>, VcsError>;
-
-    /// The staged content of `path` in `checkout`, `None` where nothing is
-    /// staged there.
-    fn staged_file(&self, checkout: &Path, path: &str) -> Result<Option<String>, VcsError>;
 }
 
 /// A repository a workspace records as checked out at `path`, at `commit`.

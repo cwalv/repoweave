@@ -4,13 +4,13 @@ use crate::op_state::SavepointKey;
 use crate::path_spelling::{printed_path, CanonicalPath};
 use crate::registry::{CloneUrl, RecordedRemote};
 use crate::vcs::{
-    AbsentRemote, Action, Annotation, Arg, BackupMark, BackupName, BackupSource, BackupWitness,
-    CommitId, ConflictOp, ContentIdentity, DerivedContentPolicy, DerivedContentResolution,
-    DiffBeyond, DiscardOutcome, Holds, InTheWay, LocalRefName, LockDriverPart, MemberBirth,
-    MidOperation, On, PathStanding, PinOutcome, PruningFetch, RawRefName, RawRevisionId,
-    RecordedSubmodule, RefOrigin, RefRestoreOutcome, RefSavepoint, RefreshScope, RefreshWrite,
-    RemoteDefaultBranch, RemoteHandle, RemoteNameTaken, RemoteRef, ResolvedRevisionId, Spelling,
-    StoppedKind, SubmoduleBirth, SubmoduleCheckout, SubmoduleFollow, ToolReadiness, TrackedFile,
+    AbsentRemote, Action, Annotation, Arg, BackupMark, BackupSource, BackupWitness, CommitId,
+    ConflictOp, ContentIdentity, DerivedContentPolicy, DerivedContentResolution, DiffBeyond,
+    DiscardOutcome, Holds, InTheWay, LocalRefName, LockDriverPart, MemberBirth, MidOperation, On,
+    PathStanding, PinOutcome, PruningFetch, RawRefName, RawRevisionId, RecordedSubmodule,
+    RefOrigin, RefRestoreOutcome, RefSavepoint, RefreshScope, RefreshWrite, RemoteDefaultBranch,
+    RemoteHandle, RemoteNameTaken, RemoteRef, ResolvedRevisionId, Spelling, StoppedKind,
+    SubmoduleBirth, SubmoduleCheckout, SubmoduleFollow, ToolReadiness, TrackedFile,
     TrackedFileKind, UnconfirmedRemote, UrlRemote, Vcs, VcsError, VerifiedRestoreOutcome,
 };
 use crate::vcs::{Attribution, CheckoutRestorePlan, Integrates, OwnStep, RefRestorePlan};
@@ -2867,10 +2867,6 @@ impl Vcs for GitVcs {
         (!same_location(&recorded, checkout)).then_some(recorded)
     }
 
-    fn show_kept(&self, checkout: &Path, base: &CommitId, kept: &[&BackupName]) -> String {
-        Self::show_kept_command(checkout, base, kept)
-    }
-
     fn diff_beyond(&self, repo: &Path, base: &ResolvedRevisionId) -> Result<DiffBeyond, VcsError> {
         let tip = Self::rev_parse(repo, "HEAD")?;
         let anchor = Self::merge_base(repo, base.id(), &tip)?;
@@ -2967,15 +2963,6 @@ impl Vcs for GitVcs {
         }
     }
 
-    fn message_without(
-        &self,
-        repo: &Path,
-        commit: &CommitId,
-        keys: &[&str],
-    ) -> Result<String, VcsError> {
-        Self::commit_message_without(repo, commit, keys)
-    }
-
     fn conflict_sides(
         &self,
         checkout: &Path,
@@ -3022,10 +3009,6 @@ impl Vcs for GitVcs {
             ["2", _] => [head, other],
             _ => [other, head],
         }))
-    }
-
-    fn staged_file(&self, checkout: &Path, path: &str) -> Result<Option<String>, VcsError> {
-        Self::staged(checkout, path)
     }
 }
 

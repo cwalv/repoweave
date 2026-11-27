@@ -2298,7 +2298,17 @@ fn commit_project(
         dir,
         crate::vcs::Staging::Add(&[Manifest::FILE_NAME, LockFile::FILE_NAME]),
     )?;
-    let message = vcs.message_without(dir, &commit, &[crate::repin::KEY, PICKED_FROM])?;
+    let copied = views
+        .store_handle(vcs, dir)?
+        .history()
+        .commits(&crate::vcs::Range::only(&commit))?
+        .into_iter()
+        .next()
+        .ok_or_else(|| VcsError::NotInStore {
+            repo: dir.to_path_buf(),
+            id: commit.to_string(),
+        })?;
+    let message = copied.message;
     let naming = crate::repin::Naming::by_name(
         VERB,
         record.carried.keys().filter_map(|key| match key {
@@ -2307,8 +2317,20 @@ fn commit_project(
         }),
     );
     let key = crate::op_state::journal_copying(&op.workspace, project_copying(record))?;
-    let mut notes =
-        crate::repin::merge_notes(vcs, views, dir, pre_head, &lock, &naming, Vec::new());
+    let mut notes: Vec<Annotation> = copied
+        .annotations
+        .into_iter()
+        .filter(|a| ![crate::repin::KEY, PICKED_FROM].contains(&a.key.as_ref()))
+        .collect();
+    notes.extend(crate::repin::merge_notes(
+        vcs,
+        views,
+        dir,
+        pre_head,
+        &lock,
+        &naming,
+        Vec::new(),
+    ));
     notes.push(Annotation {
         key: PICKED_FROM.into(),
         value: commit.to_string(),

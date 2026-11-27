@@ -186,6 +186,10 @@ impl GitHistory {
         if range.first_parent {
             args.push("--first-parent");
         }
+        let newest = range.newest.map(|n| format!("--max-count={n}"));
+        if let Some(newest) = &newest {
+            args.push(newest);
+        }
         if !range.touching.is_empty() {
             args.push("--full-history");
         }
@@ -219,7 +223,7 @@ impl GitHistory {
             .map(|parent| self.id(args, parent))
             .collect::<Result<_, _>>()?;
         let summary = next()?.to_owned();
-        let annotations = next()?
+        let annotations: Vec<Annotation> = next()?
             .lines()
             .filter_map(|line| line.split_once(": "))
             .map(|(key, value)| Annotation {
@@ -227,16 +231,29 @@ impl GitHistory {
                 value: value.to_owned(),
             })
             .collect();
-        let copied_from = next()?
+        let body = next()?;
+        let copied_from = body
             .lines()
             .rev()
             .find_map(|line| line.trim().strip_prefix(COPIED_FROM)?.strip_suffix(')'))
             .map(|copied| self.id(args, copied))
             .transpose()?;
+        let message = body
+            .lines()
+            .filter(|line| {
+                !annotations
+                    .iter()
+                    .any(|a| *line == format!("{}: {}", a.key, a.value))
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+            .trim_end()
+            .to_owned();
         Ok(CommitInfo {
             id,
             parents,
             summary,
+            message,
             annotations,
             copied_from,
         })

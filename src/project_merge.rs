@@ -132,7 +132,7 @@ impl Merged {
     ) -> anyhow::Result<Option<String>> {
         match self {
             Self::Tree(tree) => Ok(views.store_handle(vcs, dir)?.history().text(tree, path)?),
-            Self::Index => Ok(vcs.staged_file(dir, path)?),
+            Self::Index => Ok(views.handle(vcs, dir)?.next_commit_version(path)?),
         }
     }
 }
@@ -1244,8 +1244,9 @@ pub(crate) fn settle_replayed_manifest(
         Some(_) => None,
         None => replayed_tip_differs(vcs, views, dir, workspace)?.map(|(_, differs)| differs),
     };
-    let staged = vcs
-        .staged_file(dir, Manifest::FILE_NAME)?
+    let staged = views
+        .handle(vcs, dir)?
+        .next_commit_version(Manifest::FILE_NAME)?
         .filter(|staged| Some(staged) != at_head.as_ref());
     let rebase = project_rebase(workspace)?;
     let settled = matches!(rebase, Some((_, true)));

@@ -47,7 +47,7 @@ A branch the landing moved without a checkout is put back once every checkout is
 `rwv abort` never discards a commit or an edit without keeping it first, from whichever workspace you run it in, and it does not ask whose it is: a commit you made at a stop, whether or not `--continue` ran after it, a conflict resolution you staged or `--continue` committed, and the operation's own replayed commits are kept alike. It keeps them in slots: one per branch, `<branch>/aborted`, for the tip it reset the branch from, and one per checkout, `<branch>/aborted-working-copy`, for the working copy it discarded there. Each repository it keeps something for is one line, naming the slots and the command that shows what they hold:
 
 ```
-  local/remotes/app: what abort discarded is kept as backup feat/aborted-working-copy, feat/aborted (canceled the rebase in progress and restored); this shows it: git -C <checkout> log -p --diff-merges=first-parent refs/rwv/backup/feat/aborted-working-copy refs/rwv/backup/feat/aborted --not <savepoint> --branches --remotes
+  local/remotes/app: what abort discarded is kept as backup feat/aborted-working-copy, feat/aborted (canceled the rebase in progress and restored); this shows it: rwv -C <workspace> backup show local/remotes/app feat/aborted-working-copy, rwv -C <workspace> backup show local/remotes/app feat/aborted
 ```
 
 The printed command shows what the slots hold that neither the savepoint nor any branch or remote-tracking branch reaches.

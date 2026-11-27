@@ -343,6 +343,10 @@ pub trait CheckoutOps: Send + Sync + std::fmt::Debug {
     /// for it. A path mid-merge records no single content and is omitted.
     fn tracked(&self) -> Result<Vec<crate::vcs::TrackedFile>, VcsError>;
 
+    /// The next-commit version of `path`, as text; `None` where the checkout
+    /// records none for it.
+    fn next_commit_version(&self, path: &str) -> Result<Option<String>, VcsError>;
+
     /// Replace with `placer`'s each of `only` that holds exactly what the
     /// checkout records, verify each placed path, write again (keeping first
     /// what it held) each that does not hold the record, and read the

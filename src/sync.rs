@@ -1847,7 +1847,10 @@ fn reload_replayed_project(ctx: &OpContext<'_>) -> anyhow::Result<(Project, Opti
                 error,
             )
         };
-        let Some(staged) = vcs.staged_file(dir, Manifest::FILE_NAME)? else {
+        let Some(staged) = views
+            .handle(vcs, dir)?
+            .next_commit_version(Manifest::FILE_NAME)?
+        else {
             return Err(stop(&crate::project_merge::NO_MANIFEST_STAGED));
         };
         if let Err(error) = Manifest::from_toml_str(&staged) {
@@ -10227,8 +10230,9 @@ fn put_back_uncommitted_relock(
     let file = LockFile::path_in(project_dir)
         .read_to_string()
         .unwrap_or_default();
-    let staged = vcs
-        .staged_file(project_dir, LockFile::FILE_NAME)?
+    let staged = views
+        .handle(vcs, project_dir)?
+        .next_commit_version(LockFile::FILE_NAME)?
         .unwrap_or_default();
     let mut kept = None;
     if file != staged || LockFile::from_json_str(&file).is_err() {
@@ -10672,35 +10676,37 @@ fn name_unreached_rebased_backups(
         else {
             continue;
         };
-        let Some(unreached) = listed
+        if !listed
             .iter()
-            .find(|l| l.backup.name.as_str() == made.name && !l.held.is_empty())
-        else {
+            .any(|l| l.backup.name.as_str() == made.name && !l.held.is_empty())
+        {
             continue;
-        };
-        let Ok(head) = views.head(&*vcs, &dir) else {
-            continue;
-        };
+        }
+        let repo = RepoOperand::of(&made.repo, &record.project);
         outln!(
-            "  {side}{}: what the operation rebased is kept as backup {}; this shows it: {}",
-            RepoOperand::of(&made.repo, &record.project),
+            "  {side}{repo}: what the operation rebased is kept as backup {}; this shows it: {}",
             made.name,
-            vcs.show_kept(&dir, head.id(), &[&unreached.backup.name])
+            backup_show(&repo, &dir, &made.name)
         );
     }
 }
 
-/// The line saying what abort did to the checkout at `dir`, and, where it
+/// The command that shows backup `name` of the repo `named` names, checked
+/// out at `dir`, from the workspace that holds it.
+fn backup_show(named: &RepoOperand, dir: &Path, name: &dyn std::fmt::Display) -> String {
+    let depth = Path::new(&named.to_string()).components().count();
+    let workspace = dir.ancestors().nth(depth).unwrap_or(dir);
+    format!(
+        "rwv -C {} backup show {named} {name}",
+        crate::workspace::quoted(workspace)
+    )
+}
+
+/// The line saying what abort did to the checkout `at` names, and, where it
 /// kept what that discarded, the backups holding it and the command that
-/// shows what they hold beyond `base`.
-fn kept_line(
-    vcs: &dyn Vcs,
-    label: &str,
-    what: &str,
-    dir: &Path,
-    kept: &[&crate::vcs::BackupName],
-    base: &CommitId,
-) -> String {
+/// shows each.
+fn kept_line(at: &RepoAt, what: &str, kept: &[&crate::vcs::BackupName]) -> String {
+    let label = &at.label;
     if kept.is_empty() {
         return format!("  {label}: {what}");
     }
@@ -10713,7 +10719,11 @@ fn kept_line(
     format!(
         "  {label}: what abort discarded is kept as backup {}{said}; this shows it: {}",
         names.join(", "),
-        vcs.show_kept(dir, base, kept)
+        names
+            .iter()
+            .map(|name| backup_show(&at.named, &at.dir, name))
+            .collect::<Vec<_>>()
+            .join(", ")
     )
 }
 
@@ -13546,7 +13556,7 @@ fn report_restore(
     tally: &mut AbortTally,
 ) {
     let at = &line_at.at;
-    let (vcs, label, named, dir) = (at.vcs.as_ref(), &at.label, &at.named, &at.dir);
+    let (label, named) = (&at.label, &at.named);
     let line = match outcome {
         None => planned,
         Some(crate::vcs::LineOutcome::Done(line)) => line,
@@ -13589,20 +13599,7 @@ fn report_restore(
         return;
     }
     let names: Vec<&crate::vcs::BackupName> = kept.iter().map(|kept| &kept.backup().name).collect();
-    let base = match &line_at.saved {
-        Some(saved) => Ok(saved.clone()),
-        None => views.head(vcs, dir).map(|head| head.id().clone()),
-    };
-    match base {
-        Ok(base) => outln!(
-            "{}",
-            kept_line(vcs, label, &what.unwrap_or_default(), dir, &names, &base)
-        ),
-        Err(e) => {
-            eprintln!("  {label}: {e:#}");
-            tally.any_failure = true;
-        }
-    }
+    outln!("{}", kept_line(at, &what.unwrap_or_default(), &names));
 }
 
 /// Report the line of `branch`, moved as a ref, as carried out, or as it

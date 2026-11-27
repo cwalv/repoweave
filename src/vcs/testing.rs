@@ -641,19 +641,6 @@ impl Vcs for FakeVcs {
         None
     }
 
-    fn show_kept(&self, _checkout: &Path, _base: &CommitId, _kept: &[&BackupName]) -> String {
-        String::new()
-    }
-
-    fn message_without(
-        &self,
-        _repo: &Path,
-        _commit: &CommitId,
-        _keys: &[&str],
-    ) -> Result<String, VcsError> {
-        unsupported("message_without")
-    }
-
     fn conflict_sides(
         &self,
         _checkout: &Path,
@@ -669,10 +656,6 @@ impl Vcs for FakeVcs {
         _text: &str,
     ) -> Result<Option<[String; 2]>, VcsError> {
         unsupported("conflict_picks")
-    }
-
-    fn staged_file(&self, _checkout: &Path, _path: &str) -> Result<Option<String>, VcsError> {
-        unsupported("staged_file")
     }
 
     fn holds_only_what_it_fetched(&self, _repo: &Path) -> Result<bool, VcsError> {

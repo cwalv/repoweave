@@ -131,9 +131,20 @@ pub struct Range {
     pub excluding: Vec<CommitId>,
     pub first_parent: bool,
     pub touching: Vec<String>,
+    /// At most this many, the newest.
+    pub newest: Option<usize>,
 }
 
 impl Range {
+    /// `commit` alone.
+    pub fn only(commit: &CommitId) -> Self {
+        Range {
+            to: vec![commit.clone()],
+            newest: Some(1),
+            ..Range::default()
+        }
+    }
+
     /// The commits `tip` reaches that `base` does not.
     pub fn beyond(tip: &CommitId, base: &CommitId) -> Self {
         Range {
@@ -160,6 +171,8 @@ pub struct CommitInfo {
     pub parents: Vec<CommitId>,
     /// The first line of its message.
     pub summary: String,
+    /// Its message, less every annotation it records.
+    pub message: String,
     pub annotations: Vec<Annotation>,
     /// The commit the backend records this one was copied from.
     pub copied_from: Option<CommitId>,

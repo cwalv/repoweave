@@ -19,24 +19,6 @@ impl GitVcs {
         commit_id(&String::from_utf8_lossy(&output.stdout), &args, checkout).map(Some)
     }
 
-    pub(super) fn commit_message_without(
-        repo: &Path,
-        commit: &CommitId,
-        keys: &[&str],
-    ) -> Result<String, VcsError> {
-        let message = Self::run(["log", "-1", "--format=%B", commit.as_str(), "--"], repo)?;
-        let kept: Vec<&str> = message
-            .lines()
-            .filter(|line| {
-                !keys.iter().any(|key| {
-                    line.strip_prefix(key)
-                        .is_some_and(|rest| rest.starts_with(':'))
-                })
-            })
-            .collect();
-        Ok(kept.join("\n").trim_end().to_owned())
-    }
-
     pub(super) fn index_matches_head(checkout: &Path) -> Result<bool, VcsError> {
         let args = ["diff-index", "--cached", "--quiet", "HEAD", "--"];
         let output = git_command()

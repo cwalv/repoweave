@@ -356,6 +356,10 @@ impl CheckoutOps for GitCheckout {
         GitVcs::tracked_in(&self.dir)
     }
 
+    fn next_commit_version(&self, path: &str) -> Result<Option<String>, VcsError> {
+        GitVcs::staged(&self.dir, path)
+    }
+
     fn place(
         &self,
         placer: &mut dyn crate::vcs::Placer,
