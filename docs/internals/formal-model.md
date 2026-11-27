@@ -149,6 +149,18 @@ A violation prints the shortest trace from an initial state, and for
   Mutants: a side's commit known to abort only through a tip journaled
   after it, not its keyed record (`--mut-journal-after-commit`), and progress judged from the
   manifest on disk (`--mut-progress-from-disk`).
+- `clear.rs`: a move of the project repo inside an operation (a sync's
+  or a landing's bring or integrate) onto a tip that tracks, byte for byte,
+  a generated file the checkout holds untracked: the clear journaled under
+  the operation's record, the file's bytes judged again just before it is
+  removed, then the move, which writes the file back as the destination
+  holds it. rwv is killed between any two steps and the operator edits the
+  file at any time; `--continue` judges again and moves, and `rwv abort`
+  puts back the file the operation cleared. An edit gone is `LOSS`; abort
+  ending with the file gone from the pre-op tip is `WRONG-WRITE`. Mutants:
+  a clear that removes without judging the bytes again
+  (`--mut-clear-unchecked`), and one not journaled
+  (`--mut-clear-unrecorded`).
 - `hold.rs`: one checkout's hold and marker as other processes see them.
   A writer runs a bracketed write whose VCS step is a child it leads (the
   marker names the child's group before the handshake byte lets it run
@@ -482,6 +494,7 @@ The bounds each explorer reaches there:
 | `birth` | 6 kills, pinned and unpinned | |
 | `adopt` | 2 members and the project across filesystems, 6 kills, 4 edits | 3.1M states, 157 MB, 12 s |
 | `member-move` | 8 kills | |
+| `clear` | 8 kills, 4 edits | |
 | `checkouts` | create at edits 12, commits 8, kills 12; remove at edits 10, commits 6, kills 10, with and without consent; each concurrent | remove with consent 25.8M states, 1.7 GB, 6 minutes |
 | `recovers` | 4 calls | |
 | `linked` | every plan and leftover marker at 15 edits, 15 kills, concurrent | 293K states, 46 MB |

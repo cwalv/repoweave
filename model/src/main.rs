@@ -9,8 +9,8 @@
 
 use rwv_model::explore::{explore, Limits, Outcome};
 use rwv_model::{
-    adopt, birth, bracket, carry, checkouts, hold, housekeep, integrate, linked, member_move,
-    restore, seats, threaded, update,
+    adopt, birth, bracket, carry, checkouts, clear, hold, housekeep, integrate, linked,
+    member_move, restore, seats, threaded, update,
 };
 
 const USAGE: &str = "usage:
@@ -57,6 +57,7 @@ const USAGE: &str = "usage:
   rwv-model member-move [--kills N] [--mut-journal-after-commit] [--mut-progress-from-disk] [COMMON]
   rwv-model birth [--unpinned] [--kills N] [--mut-create-twice] [--mut-unborn-unaligned]
                   [--mut-clone-makes-branch] [COMMON]
+  rwv-model clear [--kills N] [--edits N] [--mut-clear-unchecked] [--mut-clear-unrecorded] [COMMON]
   rwv-model adopt [--members N] [--cross-fs] [--kills N] [--edits N] [--mut-both-unchecked]
                   [--mut-staging-trusted] [--mut-abort-skips-repoint] [--mut-remove-before-rename] [COMMON]
   rwv-model seats [--ops N] [--no-compare] [--no-reread]
@@ -475,6 +476,18 @@ fn explore_one(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String
             println!("birth {cfg:?}");
             explore(&birth::BirthModel { cfg }, &limits)
         }
+        Some("clear") => {
+            let cfg = clear::Cfg {
+                kills: a.num("--kills", 2)? as u8,
+                edits: a.num("--edits", 1)? as u8,
+                mutants: clear::Mutants {
+                    clear_unchecked: a.has("--mut-clear-unchecked"),
+                    clear_unrecorded: a.has("--mut-clear-unrecorded"),
+                },
+            };
+            println!("clear {cfg:?}");
+            explore(&clear::ClearModel { cfg }, &limits)
+        }
         Some("adopt") => {
             let cfg = adopt::Cfg {
                 members: a.num("--members", 2)? as u8,
@@ -792,6 +805,7 @@ const RELEASE: &[&str] = &[
     "adopt --members 2 --cross-fs --kills 6 --edits 4",
     "adopt --members 2 --kills 8 --edits 4",
     "member-move --kills 8",
+    "clear --kills 8 --edits 4",
     "adopt --cross-fs --kills 2 --edits 2 --check-reduction",
     "linked align --placement placed --edits 15 --kills 15 --concurrent",
     "linked align --placement placed-mismatch --edits 15 --kills 15 --concurrent",
@@ -827,6 +841,8 @@ const RELEASE: &[&str] = &[
     "adopt --cross-fs --kills 1 --edits 1 --mut-both-unchecked --expect LOSS",
     "member-move --kills 1 --mut-journal-after-commit --expect RECOVERY-FAILS",
     "member-move --kills 1 --mut-progress-from-disk --expect WRONG-WRITE",
+    "clear --kills 0 --edits 1 --mut-clear-unchecked --expect LOSS",
+    "clear --kills 1 --edits 0 --mut-clear-unrecorded --expect WRONG-WRITE",
     "adopt --cross-fs --kills 1 --edits 0 --mut-staging-trusted --expect WRONG-WRITE",
     "adopt --kills 1 --edits 0 --mut-abort-skips-repoint --expect RECOVERY-FAILS",
     "adopt --cross-fs --kills 1 --edits 1 --mut-remove-before-rename --expect LOSS",
