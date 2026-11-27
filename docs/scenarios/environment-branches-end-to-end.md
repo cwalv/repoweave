@@ -69,9 +69,11 @@ github/acme/lib  main    <sha>  lock: <sha>  [ok]
 
 record: app main: declared
 projects/app aligned for main
-
-next: put back the weave-root links the project declares: rwv doctor --fix
 target: project app (.rwv-active)
+$ rwv doctor
+[warning: provenance/placement-disagreement] core: app: github/acme/lib: recorded at `github/acme/lib`, but its URL places at `local/.tmp<id>/github_acme_lib` under the canonical layout (report-only; to converge, run `rwv member place github/acme/lib`, which moves the checkout unless it is already there, re-keys the entry and carries its pin — a `reference` or `fork` role exempts this comparison)
+target: project app (.rwv-active)
+doctor: scanning 2 checkout(s) for drift...
 $ rwv switch env-x
 switched to env-x
 rwv switch: done (1 repo(s) ready)
@@ -92,7 +94,4 @@ teaches it, and the Today transcript above is its regression record.
 
 ## Gaps
 
-- `switch-restores-managed-files`: `app.code-workspace`, which the minting
-  commit carries on `env-x` and `main` never committed, is deleted by the
-  switch to `main` and not regenerated, so `rwv status` there names `rwv doctor
-  --fix` for the weave-root link to it.
+None.

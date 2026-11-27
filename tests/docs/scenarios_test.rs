@@ -242,6 +242,7 @@ fn environment_branches_end_to_end() {
     t.note("the default configuration does not carry it");
     t.rwv(&primary, &["switch", "main"]);
     t.rwv(&primary, &["status"]);
+    t.rwv(&primary, &["doctor"]);
     t.rwv(&primary, &["switch", "env-x"]);
     t.rwv(&primary, &["status"]);
     t.matches_today_of("docs/scenarios/environment-branches-end-to-end.md");

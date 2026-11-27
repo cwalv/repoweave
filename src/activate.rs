@@ -1820,6 +1820,39 @@ pub fn activate_workweave_intent(
     workweave_intent(project, workweave_dir, &[]).map_err(ActivationFailure::into_error)
 }
 
+/// The files the project's integrations own that the checkout at `dir` holds
+/// untracked where `destination` tracks them byte for byte: a move there would
+/// write each as it stands, so taking it out of the move's way loses nothing.
+pub(crate) fn regenerable_in_the_way(
+    vcs: &dyn crate::vcs::Vcs,
+    views: &crate::views::Views,
+    root: &Path,
+    project: &ProjectName,
+    destination: &crate::vcs::CommitId,
+) -> anyhow::Result<Vec<String>> {
+    let dir = project_dir(root, project);
+    let manifest = Manifest::from_path(&dir.join(Manifest::FILE_NAME))?;
+    let Ok(head) = views.head(vcs, &dir) else {
+        return Ok(Vec::new());
+    };
+    let store = views.store_handle(vcs, &dir)?;
+    let history = store.history();
+    let mut found = Vec::new();
+    for path in owned_paths(root, project, &manifest) {
+        let Ok(bytes) = std::fs::read(dir.join(crate::path_spelling::native_relative(&path)))
+        else {
+            continue;
+        };
+        if history.file(head.id().into(), &path)?.is_some() {
+            continue;
+        }
+        if history.file(destination.into(), &path)?.as_deref() == Some(bytes.as_slice()) {
+            found.push(path);
+        }
+    }
+    Ok(found)
+}
+
 /// Author the files the project's integrations own that the checkout at
 /// `root` now lacks, after a move put it on a branch that does not track
 /// them, and surface them. Every owned file that stood before keeps its bytes,

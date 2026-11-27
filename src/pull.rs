@@ -471,6 +471,7 @@ fn take_in_project_branch(
         verb: "pull",
         refused_files: &[Manifest::FILE_NAME, LockFile::FILE_NAME],
         destination: Some(&upstream),
+        regenerable: &[],
     }
     .judge(vcs.as_ref(), views, &mut report)?;
     report.into_result()?;

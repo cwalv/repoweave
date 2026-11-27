@@ -1081,7 +1081,7 @@ fn set_mode_of_the_checked_out_branch_realigns_this_workspace() {
 }
 
 #[test]
-fn a_switch_onto_a_branch_that_does_not_track_a_generated_file_authors_it_again() {
+fn a_switch_onto_a_branch_that_does_not_track_a_generated_file_authors_it_and_back_takes_it_up() {
     let ws = weave(&[LIB]);
     let root = ws.workspace.clone();
     let project = project_dir(&root);
@@ -1114,4 +1114,34 @@ fn a_switch_onto_a_branch_that_does_not_track_a_generated_file_authors_it_again(
         !doctor.contains("managed-file-missing") && !doctor.contains("surfacing"),
         "{doctor}"
     );
+
+    succeed(&["switch", "env-x"], &root);
+    assert_eq!(head_branch(&project).as_deref(), Some("env-x"));
+    assert_eq!(common::git_in(&project, &["status", "--porcelain"]), "");
+}
+
+#[test]
+fn a_switch_away_from_a_branch_whose_set_branch_committed_the_generated_file_authors_it_again() {
+    let ws = weave(&[LIB]);
+    let root = ws.workspace.clone();
+    let project = project_dir(&root);
+    succeed(&["doctor", "--fix"], &root);
+    let generated = project.join(format!("{PROJECT}.code-workspace"));
+    succeed(&["branch", "create", "env-x", "--declared"], &root);
+    succeed(&["member", "set-branch", LIB, "env-lib", "--new"], &root);
+    assert!(
+        common::git_in(&project, &["ls-files"]).contains(&format!("{PROJECT}.code-workspace")),
+        "fixture check: the set-branch commit carries the generated file"
+    );
+
+    succeed(&["switch", "main"], &root);
+
+    assert!(
+        generated.exists(),
+        "the switch leaves the generated file missing"
+    );
+    let status = succeed(&["status"], &root);
+    assert!(!status.contains("doctor --fix"), "{status}");
+    succeed(&["switch", "env-x"], &root);
+    assert_eq!(common::git_in(&project, &["status", "--porcelain"]), "");
 }
