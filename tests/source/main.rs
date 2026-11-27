@@ -71,6 +71,7 @@ mod rwv_each_program_seal_test;
 mod rwv_generated_marker_single_mint_test;
 mod savepoint_key_compile_fail_test;
 mod savepoint_refs_have_one_owner_test;
+mod seam_surface_test;
 mod segment_escape_one_owner_test;
 mod selection_witness_seal_test;
 mod skip_report_visibility_test;
