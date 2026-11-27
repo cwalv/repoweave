@@ -869,7 +869,7 @@ const PANIC_ON_LOOKUP: &[(&str, &str, usize, LookupKind, &str)] = &[
     ),
     (
         "tests/integrations/integrations_test.rs",
-        "activate_with_tool_shim",
+        "activate_with_versioned_tool_shim",
         1,
         LookupKind::HostTool,
         "links the real `git` into a shim `PATH` that holds nothing else, because activation shells out to it",
