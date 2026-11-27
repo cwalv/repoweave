@@ -192,10 +192,13 @@ impl SkippedEffect {
                      `[integrations.{source}]`); `{remedy}` turns it back on"
                 );
             }
-            SkipReason::HookFailed { error, stop } => {
+            SkipReason::HookFailed {
+                error: failure,
+                stop,
+            } => {
                 return format!(
                     "[warning] {}: the install hook failed, and this verb went on without it: \
-                     {error}; `{remedy}` retries it once the host is ready, and `{stop}` \
+                     {failure}; `{remedy}` retries it once the host is ready, and `{stop}` \
                      stops it running",
                     self.source()
                 );

@@ -422,7 +422,8 @@ fn pnpm_workspaces_activate_hook_runs_pnpm_install() {
 }
 
 /// A pnpm that ignores `lockfileDir:` would write the lockfile at the weave
-/// root, outside every project, so the hook refuses it before installing.
+/// root, outside every project, so the hook refuses it before installing; the
+/// activation goes on without it and names the version and the way out.
 #[cfg(unix)]
 #[test]
 fn pnpm_workspaces_activate_hook_refuses_a_pnpm_that_ignores_lockfile_dir() {
@@ -438,7 +439,11 @@ fn pnpm_workspaces_activate_hook_refuses_a_pnpm_that_ignores_lockfile_dir() {
         0,
         &[],
     );
-    assert!(!ok, "a pnpm below the floor fails the hook:\n{said}");
+    assert!(ok, "a failed hook does not fail the activation:\n{said}");
+    assert!(
+        said.contains("pnpm-workspaces: the install hook failed"),
+        "{said}"
+    );
     assert_eq!(ran.trim(), "", "nothing was installed: {ran:?}");
     assert!(
         said.contains("pnpm 10.5.9 does not read lockfileDir")
