@@ -836,7 +836,6 @@ row!(
 );
 
 row!(
-    #[ignore = "pnpm refuses to write a symlinked pnpm-lock.yaml; the pnpm rows pin the fix"]
     pnpm_install_primary,
     Eco::Pnpm,
     Layout::Primary,
@@ -846,7 +845,6 @@ row!(
     &[]
 );
 row!(
-    #[ignore = "pnpm refuses to write a symlinked pnpm-lock.yaml; the pnpm rows pin the fix"]
     pnpm_install_workweave,
     Eco::Pnpm,
     Layout::Workweave,
@@ -856,7 +854,6 @@ row!(
     &[]
 );
 row!(
-    #[ignore = "pnpm refuses to write a symlinked pnpm-lock.yaml; the pnpm rows pin the fix"]
     pnpm_install_after_dependency_change_primary,
     Eco::Pnpm,
     Layout::Primary,
@@ -866,7 +863,6 @@ row!(
     &[]
 );
 row!(
-    #[ignore = "pnpm refuses to write a symlinked pnpm-lock.yaml; the pnpm rows pin the fix"]
     pnpm_install_after_dependency_change_workweave,
     Eco::Pnpm,
     Layout::Workweave,
