@@ -61,6 +61,9 @@ pub struct Mutants {
     pub cancel_unkept: bool,
     /// The fold reads a pick with no recorded pair as dropped.
     pub fold_missing_as_dropped: bool,
+    /// The fold reads a commit the result holds that no pick made as added,
+    /// and the record as complete.
+    pub fold_added_as_complete: bool,
     /// Core relocks a result whose record is not complete, without
     /// `--take-as-finished`.
     pub relock_incomplete: bool,
@@ -530,6 +533,19 @@ fn rwv_result(cfg: &Cfg, t: &Tip) -> bool {
 /// What the record's fold makes of a finished operation's branch: whether
 /// it accounts for every commit, and whether what it says is true.
 fn fold(cfg: &Cfg, r: &Repo) -> (bool, bool) {
+    if cfg.mutants.fold_added_as_complete && r.branch.picks.contains(&Pick::Foreign) {
+        let mut made = r.clone();
+        made.branch.picks.retain(|p| *p != Pick::Foreign);
+        let honest = Cfg {
+            mutants: Mutants {
+                fold_added_as_complete: false,
+                ..cfg.mutants
+            },
+            ..*cfg
+        };
+        let (complete, _) = fold(&honest, &made);
+        return (complete, !complete);
+    }
     let tip = &r.branch;
     let n = cfg.n();
     if tip.picks.contains(&Pick::Foreign) || tip.onto != (cfg.op == Op::Replay) {
