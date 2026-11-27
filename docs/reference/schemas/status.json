@@ -752,6 +752,13 @@
           "enum": [
             "retire"
           ]
+        },
+        {
+          "description": "Move the clones and project repos in, relink their checkouts and re-point their workweaves (`adopt` only).",
+          "type": "string",
+          "enum": [
+            "move"
+          ]
         }
       ]
     },
@@ -846,6 +853,13 @@
           "type": "string",
           "enum": [
             "member-move"
+          ]
+        },
+        {
+          "description": "`rwv adopt`: move projects of another weave, with their member clones, into this one.",
+          "type": "string",
+          "enum": [
+            "adopt"
           ]
         }
       ]
