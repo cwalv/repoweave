@@ -32,3 +32,8 @@ that does not exist.
 - [Switch a JavaScript project from npm to pnpm](npm-and-pnpm-rivals.md)
 - [Keep working on a host that cannot run an integration's install](install-false-without-a-toolchain.md)
 - [Another tool moves HEAD while a landing is parked](foreign-tool-moves-head-in-a-parked-land.md)
+- [Environment branches, end to end](environment-branches-end-to-end.md)
+- [Machine bootstrap with a seed project](machine-bootstrap-with-a-seed-project.md)
+- [Fold an existing project in](fold-an-existing-project-in.md)
+- [Retire a project to a pointer](retire-a-project-to-a-pointer.md)
+- [Split a project in two](split-a-project.md)

@@ -203,3 +203,150 @@ fn a_foreign_tool_moves_head_during_a_parked_land() {
     t.rwv(&seat, &["land", "--continue"]);
     t.matches_today_of("docs/scenarios/foreign-tool-moves-head-in-a-parked-land.md");
 }
+
+#[test]
+fn environment_branches_end_to_end() {
+    let ws = common::build_workspace("app", &[(MEMBER, "owned")]);
+    let sandbox = ws._tmp.path().to_path_buf();
+    let primary = ws.workspace.clone();
+    let member = primary.join(MEMBER);
+    let mut t = Transcript::new(&sandbox);
+
+    t.note("a machine class gets a configuration of its own, kept as a standing branch");
+    t.rwv(&primary, &["branch", "create", "env-x"]);
+    t.rwv(&primary, &["branch", "set-mode", "env-x", "declared"]);
+    t.note("work on the member for this class");
+    commit(
+        &mut t,
+        &member,
+        "env.txt",
+        "env: a change for this machine class",
+    );
+    t.rwv(&primary, &["status"]);
+    t.rwv(&primary, &["lock"]);
+    t.rwv(&primary, &["lock", "--commit"]);
+    t.rwv(&primary, &["push"]);
+    t.rwv(&primary, &["switch", "main"]);
+    t.rwv(&primary, &["status"]);
+    t.matches_today_of("docs/scenarios/environment-branches-end-to-end.md");
+}
+
+#[test]
+fn machine_bootstrap_with_a_seed_project() {
+    let ws = common::build_workspace("app", &[(MEMBER, "owned")]);
+    let sandbox = ws._tmp.path().to_path_buf();
+    common::git_in(
+        &ws.workspace.join("projects/app"),
+        &["push", "-q", "origin", "HEAD:main"],
+    );
+    let url = common::file_url(&ws.project_bare);
+    let mut t = Transcript::new(&sandbox);
+
+    let machine = sandbox.join("new-machine");
+    std::fs::create_dir_all(&machine).unwrap();
+    t.note("a new machine: an empty directory and the project's address");
+    t.rwv(&machine, &["clone", &url]);
+    t.rwv(&machine, &["status"]);
+    t.note("the project's own setup script, if it has one, is run by hand");
+    t.rwv(&machine, &["run", "project", "install"]);
+    t.matches_today_of("docs/scenarios/machine-bootstrap-with-a-seed-project.md");
+}
+
+#[test]
+fn retiring_a_project_to_a_pointer() {
+    let ws = common::build_workspace("app", &[(MEMBER, "owned")]);
+    let sandbox = ws._tmp.path().to_path_buf();
+    let primary = ws.workspace.clone();
+    let mut t = Transcript::new(&sandbox);
+
+    t.rwv(
+        &primary,
+        &["workweave", "create", "--project", "app", "feat"],
+    );
+    t.note("the project's life ends: first its workweave");
+    t.rwv(
+        &primary,
+        &["workweave", "delete", "--project", "app", "feat"],
+    );
+    t.note("then its members and what its integrations authored, one verb each");
+    t.rwv(
+        &primary,
+        &["integration", "set-enabled", "vscode-workspace", "false"],
+    );
+    t.rwv(&primary, &["member", "remove", MEMBER]);
+    std::fs::write(
+        primary.join("projects/app/README.md"),
+        "This project moved: its members now live in `successor`.\n",
+    )
+    .unwrap();
+    let project = primary.join("projects/app");
+    t.git(&project, &["add", "README.md"]);
+    t.git(
+        &project,
+        &["commit", "-q", "-m", "a pointer to the successor"],
+    );
+    t.rwv(&primary, &["status"]);
+    t.rwv(&primary, &["doctor"]);
+    t.matches_today_of("docs/scenarios/retire-a-project-to-a-pointer.md");
+}
+
+#[test]
+fn folding_an_existing_project_in() {
+    let home = common::build_workspace("app", &[(MEMBER, "owned")]);
+    let other = common::build_workspace("hoarding", &[("github/acme/hoard", "owned")]);
+    let sandbox = home._tmp.path().to_path_buf();
+    let elsewhere = other._tmp.path().to_path_buf();
+    let mut t = Transcript::new(&sandbox).also(&elsewhere, "<other>");
+    let primary = home.workspace.clone();
+
+    t.note("another weave holds a project and its member clone; I move them in by hand");
+    std::fs::rename(
+        other.workspace.join("projects/hoarding"),
+        primary.join("projects/hoarding"),
+    )
+    .unwrap();
+    std::fs::create_dir_all(primary.join("github/acme")).unwrap();
+    std::fs::rename(
+        other.workspace.join("github/acme/hoard"),
+        primary.join("github/acme/hoard"),
+    )
+    .unwrap();
+    t.rwv(&primary, &["doctor", "--all"]);
+    t.rwv(&primary, &["status", "--project", "hoarding"]);
+    t.rwv(&primary, &["activate", "hoarding"]);
+    t.rwv(&primary, &["doctor", "--all"]);
+    t.matches_today_of("docs/scenarios/fold-an-existing-project-in.md");
+}
+
+#[test]
+fn splitting_a_project() {
+    let ws = common::build_workspace("app", &[(MEMBER, "owned"), ("github/acme/util", "fork")]);
+    let sandbox = ws._tmp.path().to_path_buf();
+    let primary = ws.workspace.clone();
+    let mut t = Transcript::new(&sandbox);
+
+    t.note("a second project to take the fork");
+    t.rwv(&primary, &["init", "tools", "--history", "linear"]);
+    t.note("the move is a remove from one project and an add to the other");
+    t.rwv(
+        &primary,
+        &["member", "remove", "github/acme/util", "--project", "app"],
+    );
+    t.rwv(
+        &primary,
+        &[
+            "member",
+            "add",
+            "--adopt",
+            "github/acme/util",
+            "--role",
+            "fork",
+            "--project",
+            "tools",
+        ],
+    );
+    t.rwv(&primary, &["status", "--project", "app"]);
+    t.rwv(&primary, &["status", "--project", "tools"]);
+    t.rwv(&primary, &["doctor", "--all"]);
+    t.matches_today_of("docs/scenarios/split-a-project.md");
+}
