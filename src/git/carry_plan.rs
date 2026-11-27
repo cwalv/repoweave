@@ -69,7 +69,12 @@ pub(super) enum ConflictKind {
     DeletedByIncoming,
     NextCommitOnly,
     Nested,
-    Other(String),
+    Binary,
+    DeletedBoth,
+    AddedByYou,
+    AddedByIncoming,
+    Renamed,
+    KindChanged,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -1119,7 +1124,7 @@ fn conflict_kind(stages: &[Staged], types: &[String]) -> ConflictKind {
     let has = |n: u8| stages.iter().any(|s| s.stage == n);
     let typed = |t: &str| types.iter().any(|k| k == t);
     if typed("CONFLICT (binary)") {
-        return ConflictKind::Other("binary".to_owned());
+        return ConflictKind::Binary;
     }
     if typed("CONFLICT (modify/delete)") {
         match (has(1), has(2), has(3)) {
@@ -1138,12 +1143,20 @@ fn conflict_kind(stages: &[Staged], types: &[String]) -> ConflictKind {
             _ => {}
         }
     }
-    let word = types.first().map_or("conflict", |t| {
+    let word = types.first().map_or("", |t| {
         t.strip_prefix("CONFLICT (")
             .and_then(|t| t.strip_suffix(')'))
             .unwrap_or(t)
     });
-    ConflictKind::Other(word.to_owned())
+    match word {
+        "add/add" => ConflictKind::AddedBoth,
+        _ if word.starts_with("rename") => ConflictKind::Renamed,
+        "file/directory" | "directory/file" | "distinct types" | "distinct modes" => {
+            ConflictKind::KindChanged
+        }
+        _ if word.starts_with("submodule") => ConflictKind::Nested,
+        _ => ConflictKind::Content,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1499,7 +1512,6 @@ fn path_line(planned: &PlannedPath) -> String {
     };
     let kind = match &planned.conflict {
         None => "-".to_owned(),
-        Some(ConflictKind::Other(word)) => format!("Other:{}", quoted(word)),
         Some(kind) => format!("{kind:?}"),
     };
     let kept = if planned.kept_only_in_backup.is_empty() {
@@ -1554,9 +1566,13 @@ fn parse_path_line(line: &str) -> Option<PlannedPath> {
         "DeletedByIncoming" => Some(ConflictKind::DeletedByIncoming),
         "NextCommitOnly" => Some(ConflictKind::NextCommitOnly),
         "Nested" => Some(ConflictKind::Nested),
-        other => Some(ConflictKind::Other(unquoted(
-            other.strip_prefix("Other:")?,
-        )?)),
+        "Binary" => Some(ConflictKind::Binary),
+        "DeletedBoth" => Some(ConflictKind::DeletedBoth),
+        "AddedByYou" => Some(ConflictKind::AddedByYou),
+        "AddedByIncoming" => Some(ConflictKind::AddedByIncoming),
+        "Renamed" => Some(ConflictKind::Renamed),
+        "KindChanged" => Some(ConflictKind::KindChanged),
+        _ => return None,
     };
     let kept_only_in_backup = match kept {
         "-" => Vec::new(),
@@ -1657,6 +1673,47 @@ mod tests {
 
     use super::*;
     use std::path::{Path, PathBuf};
+
+    #[test]
+    fn every_conflict_type_reads_as_a_kind_of_its_own_and_an_unknown_one_as_content() {
+        let both = [2u8, 3].map(|stage| Staged {
+            stage,
+            entry: Entry {
+                mode: "100644".to_owned(),
+                oid: "a".repeat(40),
+            },
+        });
+        let kind = |word: &str| conflict_kind(&both, &[format!("CONFLICT ({word})")]);
+        assert_eq!(kind("binary"), ConflictKind::Binary);
+        assert_eq!(kind("add/add"), ConflictKind::AddedBoth);
+        assert_eq!(kind("rename/delete"), ConflictKind::Renamed);
+        assert_eq!(kind("rename/rename"), ConflictKind::Renamed);
+        assert_eq!(kind("file/directory"), ConflictKind::KindChanged);
+        assert_eq!(kind("distinct modes"), ConflictKind::KindChanged);
+        assert_eq!(kind("a kind git has yet to name"), ConflictKind::Content);
+    }
+
+    #[test]
+    fn a_planned_conflict_reads_back_as_the_kind_written() {
+        for kind in [
+            ConflictKind::Binary,
+            ConflictKind::DeletedBoth,
+            ConflictKind::AddedByYou,
+            ConflictKind::AddedByIncoming,
+            ConflictKind::Renamed,
+            ConflictKind::KindChanged,
+        ] {
+            let planned = PlannedPath {
+                conflict: Some(kind.clone()),
+                ..parse_path_line(&format!("file\t-\t-\t-\t-\t{}", quoted("p")))
+                    .expect("a line with no conflict")
+            };
+            assert_eq!(
+                parse_path_line(&path_line(&planned)).map(|p| p.conflict),
+                Some(Some(kind))
+            );
+        }
+    }
 
     fn git_env(dir: &Path, args: &[&str], env: &[(&str, &str)], input: Option<&[u8]>) -> String {
         let out = run_status(dir, args, env, input).expect("run git");

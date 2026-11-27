@@ -2765,7 +2765,12 @@ fn seam_conflict_kind(k: super::carry_plan::ConflictKind) -> ConflictKind {
         K::DeletedByIncoming => ConflictKind::DeletedByIncoming,
         K::NextCommitOnly => ConflictKind::NextCommitOnly,
         K::Nested => ConflictKind::Nested,
-        K::Other(word) => ConflictKind::Other(word),
+        K::Binary => ConflictKind::Binary,
+        K::DeletedBoth => ConflictKind::DeletedBoth,
+        K::AddedByYou => ConflictKind::AddedByYou,
+        K::AddedByIncoming => ConflictKind::AddedByIncoming,
+        K::Renamed => ConflictKind::Renamed,
+        K::KindChanged => ConflictKind::KindChanged,
     }
 }
 

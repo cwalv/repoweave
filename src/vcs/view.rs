@@ -116,8 +116,22 @@ pub enum ConflictKind {
     /// A nested repository's pointer both sides moved.
     Nested,
     ChangedAfterStop,
-    /// The backend's own word for any other kind, for display only.
-    Other(String),
+    /// The path's content does not merge line by line.
+    Binary,
+    /// Both sides removed the path, one of them by renaming it.
+    DeletedBoth,
+    /// The checkout's side added the path where the incoming side renamed
+    /// or removed what stood there.
+    AddedByYou,
+    /// The incoming side added the path where the checkout's side renamed
+    /// or removed what stood there.
+    AddedByIncoming,
+    /// One side renamed the path and the other changed, renamed or removed
+    /// it.
+    Renamed,
+    /// The two sides hold different kinds of thing at the path: a file, a
+    /// directory, a link.
+    KindChanged,
 }
 
 /// An operation stopped for the operator.

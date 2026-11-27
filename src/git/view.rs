@@ -260,15 +260,19 @@ fn conflict(xy: [u8; 2], nested: bool, replaying: bool) -> ConflictKind {
         false => (ConflictKind::DeletedByYou, ConflictKind::DeletedByIncoming),
         true => (ConflictKind::DeletedByIncoming, ConflictKind::DeletedByYou),
     };
+    let (added_by_head_side, added_by_other_side) = match replaying {
+        false => (ConflictKind::AddedByYou, ConflictKind::AddedByIncoming),
+        true => (ConflictKind::AddedByIncoming, ConflictKind::AddedByYou),
+    };
     match &xy {
         b"UU" => ConflictKind::Content,
         b"AA" => ConflictKind::AddedBoth,
         b"DU" => deleted_by_head_side,
         b"UD" => deleted_by_other_side,
-        b"DD" => ConflictKind::Other("both deleted".to_owned()),
-        b"AU" => ConflictKind::Other("added by us".to_owned()),
-        b"UA" => ConflictKind::Other("added by them".to_owned()),
-        other => ConflictKind::Other(String::from_utf8_lossy(other).into_owned()),
+        b"DD" => ConflictKind::DeletedBoth,
+        b"AU" => added_by_head_side,
+        b"UA" => added_by_other_side,
+        _ => ConflictKind::Content,
     }
 }
 

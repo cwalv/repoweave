@@ -10343,7 +10343,26 @@ impl EditedDriftMerge {
                             .map(|k2| format!(" (and in backup {})", k2.as_str()))
                             .unwrap_or_default()
                     ),
-                    crate::vcs::ConflictKind::Other(t) => format!("{p}: {t} conflict"),
+                    crate::vcs::ConflictKind::Binary => {
+                        format!("{p}: both sides changed it, and its content does not merge line by line")
+                    }
+                    crate::vcs::ConflictKind::DeletedBoth => {
+                        format!("{p}: both sides removed it, one of them by renaming it")
+                    }
+                    crate::vcs::ConflictKind::AddedByYou => format!(
+                        "{p}: this side added it where the incoming side renamed or removed what \
+                         stood there"
+                    ),
+                    crate::vcs::ConflictKind::AddedByIncoming => format!(
+                        "{p}: the incoming side added it where this side renamed or removed what \
+                         stood there"
+                    ),
+                    crate::vcs::ConflictKind::Renamed => format!(
+                        "{p}: one side renamed it and the other changed, renamed or removed it"
+                    ),
+                    crate::vcs::ConflictKind::KindChanged => {
+                        format!("{p}: the two sides hold different kinds of thing there")
+                    }
                     crate::vcs::ConflictKind::Content | crate::vcs::ConflictKind::AddedBoth => {
                         format!("{p} did not merge")
                     }
