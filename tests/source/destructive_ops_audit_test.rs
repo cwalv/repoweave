@@ -288,6 +288,19 @@ const ALLOWLIST: &[Allowed] = &[
             needed: a link holds no work.",
     },
     Allowed {
+        file: "switch.rs",
+        pattern: "remove_file",
+        count: 1,
+        callers: &[],
+        justification: "take_out_of_the_way: removes, just before the \
+            switch's move, a file the project's integrations own that the \
+            checkout holds untracked and the destination tracks byte for \
+            byte (activate::regenerable_in_the_way reads both), so the move \
+            writes it back as it stood. A kill between the removal and the \
+            move leaves the generated file missing, which doctor names and \
+            the switch run again settles.",
+    },
+    Allowed {
         file: "symlink.rs",
         pattern: "remove_file",
         count: 1,
