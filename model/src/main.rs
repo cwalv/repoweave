@@ -390,6 +390,8 @@ fn explore_one(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String
                     keyless_move_refused: a.has("--mut-keyless-move-refused"),
                     keyless_commit_refused: a.has("--mut-keyless-commit-refused"),
                     keyless_any_row: a.has("--mut-keyless-any-row"),
+                    moved_dead_end: a.has("--mut-moved-dead-end"),
+                    wrong_verb_recovers: a.has("--mut-wrong-verb-recovers"),
                 },
             };
             println!("recovers {cfg:?}");
@@ -426,6 +428,7 @@ fn explore_one(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String
                 apply: !a.has("--no-apply"),
                 reread_after_wait: !a.has("--no-reread"),
                 ops: a.num("--ops", 2)? as u8,
+                failed_unapplied: a.has("--mut-failed-unapplied"),
             };
             println!("threaded {cfg:?}");
             explore(&threaded::ThreadedModel { cfg }, &limits)
@@ -662,6 +665,7 @@ const RELEASE: &[&str] = &[
     "threaded --ops 8",
     "threaded --ops 2 --no-compare --expect WRONG-WRITE",
     "threaded --ops 0 --no-apply --expect VIEW-DRIFT",
+    "threaded --ops 0 --mut-failed-unapplied --expect VIEW-DRIFT",
     "threaded --ops 1 --no-reread --expect SPURIOUS-REFUSAL",
     "carry --edits 1 --concurrent --mut-c5-unchecked --expect LOSS",
     "carry --edits 2 --concurrent --init0 0 --init1 0 --mut-k2-before-c6 --expect LOSS",
@@ -684,6 +688,9 @@ const RELEASE: &[&str] = &[
     "integrate copy --kills 1 --hand 0 --mut-cancel-unkept --expect LOSS",
     "restore working --edits 0 --mut-no-keep-first --expect LOSS",
     "recovers --calls 4",
+    "recovers --calls 2 --mut-moved-dead-end --expect RECOVERY-FAILS",
+    "recovers --calls 1 --mut-wrong-verb-recovers --expect WRONG-WRITE",
+    "recovers --calls 3 --check-reduction",
     "recovers --calls 1 --mut-any-key --expect WRONG-WRITE",
     "recovers --calls 1 --mut-op-finishes-keyless --expect WRONG-WRITE",
     "recovers --calls 1 --mut-keyless-any-row --expect WRONG-WRITE",

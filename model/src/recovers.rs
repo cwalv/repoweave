@@ -61,6 +61,8 @@ pub enum Op {
 pub struct Caller {
     pub op: Option<Op>,
     pub kind: Kind,
+    /// The `--continue` of another verb than the one whose record stands.
+    pub wrong_verb: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -75,10 +77,20 @@ pub struct Mutants {
     pub keyless_any_row: bool,
     /// `rwv lock --commit` leaves a keyless commit.
     pub keyless_commit_refused: bool,
+    /// An operation whose own write's checkout the operator moved after the
+    /// kill has no line that ends it: its continue and abort refuse
+    /// `Moved` and name nothing else.
+    pub moved_dead_end: bool,
+    /// The `--continue` of another verb recovers the operation's write
+    /// before it refuses.
+    pub wrong_verb_recovers: bool,
 }
 
 /// Whether `caller` finishes the interrupted `kind` of write `owner` keys.
 pub fn finishes(owner: Option<Op>, kind: Kind, caller: Caller, m: &Mutants) -> bool {
+    if caller.wrong_verb && !m.wrong_verb_recovers {
+        return false;
+    }
     if m.any_key {
         return true;
     }
@@ -98,6 +110,8 @@ pub fn finishes(owner: Option<Op>, kind: Kind, caller: Caller, m: &Mutants) -> b
 pub struct S {
     /// The interrupted write: its kind and the operation that keys it.
     marker: Option<(Kind, Option<Op>)>,
+    /// The operator moved the interrupted write's checkout after the kill.
+    moved: bool,
     /// The operations whose records stand.
     standing: BTreeSet<Op>,
     wrong: Option<String>,
@@ -122,12 +136,19 @@ impl RecoversModel {
     fn callers(s: &S) -> Vec<Caller> {
         let mut out = Vec::new();
         for kind in Kind::ALL {
-            out.push(Caller { op: None, kind });
+            out.push(Caller {
+                op: None,
+                kind,
+                wrong_verb: false,
+            });
             for op in &s.standing {
-                out.push(Caller {
-                    op: Some(*op),
-                    kind,
-                });
+                for wrong_verb in [false, true] {
+                    out.push(Caller {
+                        op: Some(*op),
+                        kind,
+                        wrong_verb,
+                    });
+                }
             }
         }
         out
@@ -138,7 +159,11 @@ impl RecoversModel {
     fn advised(s: &S) -> Option<Caller> {
         let (kind, owner) = s.marker?;
         match owner {
-            Some(op) if s.standing.contains(&op) => Some(Caller { op: Some(op), kind }),
+            Some(op) if s.standing.contains(&op) => Some(Caller {
+                op: Some(op),
+                kind,
+                wrong_verb: false,
+            }),
             Some(_) => None,
             None => Some(Caller {
                 op: None,
@@ -146,6 +171,7 @@ impl RecoversModel {
                     Kind::Detach => Kind::Switch,
                     other => other,
                 },
+                wrong_verb: false,
             }),
         }
     }
@@ -170,6 +196,7 @@ impl Model for RecoversModel {
                         out.push((
                             S {
                                 marker: Some((kind, owner)),
+                                moved: false,
                                 standing,
                                 wrong: None,
                                 calls: 0,
@@ -190,12 +217,36 @@ impl Model for RecoversModel {
         let Some((kind, owner)) = s.marker else {
             return out;
         };
+        if !s.moved {
+            let mut t = s.clone();
+            t.moved = true;
+            t.calls += 1;
+            out.push((t, "operator moves the interrupted write's checkout".into()));
+        }
+        if let Some(op) = owner.filter(|op| s.moved && s.standing.contains(op)) {
+            if !self.cfg.mutants.moved_dead_end {
+                let mut t = s.clone();
+                t.marker = None;
+                t.calls += 1;
+                out.push((
+                    t,
+                    format!("{op:?}'s abort takes the interrupted line, or its --continue --abandon-interrupted: kept first, the marker dropped"),
+                ));
+            }
+        }
         for caller in Self::callers(s) {
             let mut t = s.clone();
             t.calls += 1;
+            let owners = owner.is_some_and(|op| caller.op == Some(op) && !caller.wrong_verb);
+            if s.moved && owners {
+                out.push((t, format!("{caller:?} refuses Moved")));
+                continue;
+            }
             if finishes(owner, kind, caller, &self.cfg.mutants) {
                 let foreign = match owner {
-                    Some(op) => caller.op != Some(op) && s.standing.contains(&op),
+                    Some(op) => {
+                        (caller.op != Some(op) || caller.wrong_verb) && s.standing.contains(&op)
+                    }
                     None => {
                         kind != Kind::BringUp
                             && (caller.op.is_some() || caller.kind.row() != kind.row())
@@ -239,6 +290,18 @@ impl Model for RecoversModel {
         let Some(caller) = Self::advised(t) else {
             return Some(Ok(1));
         };
+        if t.moved && caller.op.is_some() {
+            return Some(match self.cfg.mutants.moved_dead_end {
+                false => Ok(1),
+                true => Err(Violation {
+                    kind: "RECOVERY-FAILS",
+                    key: format!(
+                        "{kind:?} keyed {owner:?}, its checkout moved: the operation's continue and abort refuse Moved and name no line that ends it"
+                    ),
+                    recovery: Some(vec![format!("{caller:?} refuses Moved")]),
+                }),
+            });
+        }
         Some(match finishes(owner, kind, caller, &self.cfg.mutants) {
             true => Ok(1),
             false => Err(Violation {
@@ -256,6 +319,11 @@ impl Model for RecoversModel {
     }
 
     fn show(&self, s: &S) -> String {
-        format!("{:?} standing {:?}", s.marker, s.standing)
+        format!(
+            "{:?}{} standing {:?}",
+            s.marker,
+            if s.moved { " moved" } else { "" },
+            s.standing
+        )
     }
 }

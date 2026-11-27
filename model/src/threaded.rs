@@ -91,6 +91,8 @@ pub struct Cfg {
     pub apply: bool,
     pub reread_after_wait: bool,
     pub ops: u8,
+    /// A failed step's effect is not applied to the verb's views.
+    pub failed_unapplied: bool,
 }
 
 fn ancestor(s: &S, a: u8, mut b: u8) -> bool {
@@ -269,6 +271,32 @@ fn verb_step(s: &S, cfg: &Cfg) -> Option<(S, String)> {
     Some((t, label))
 }
 
+/// The first advance's VCS step fails after it moved `main` and before it
+/// wrote A's files, reporting what it wrote. The verb goes on to its next
+/// write from its views with that effect applied and A's view read again.
+fn failed_advance(s: &S, cfg: &Cfg) -> Option<(S, String)> {
+    if s.pc != Pc::Advance {
+        return None;
+    }
+    let store = s.store.expect("read");
+    let checkout = s.checkout.expect("A's view is held");
+    if !a_matches(s, store, checkout) || !ancestor(s, head_tip(s), store.main) {
+        return None;
+    }
+    let mut t = s.clone();
+    let to = new_commit(&mut t, store.main);
+    t.main = to;
+    if !cfg.failed_unapplied {
+        t.store = Some(StoreSeen { main: to, ..store });
+        t.checkout = Some(checkout_now(&t));
+    }
+    t.pc = Pc::MoveB;
+    Some((
+        t,
+        "verb Advance: the step fails after moving main, before A's files; it reports what it wrote".into(),
+    ))
+}
+
 fn operator(s: &S) -> Vec<(S, String)> {
     let mut out = Vec::new();
     if s.ops_left == 0 {
@@ -358,7 +386,10 @@ impl Model for ThreadedModel {
         let mut base = s.clone();
         base.last = Last::Fine;
         let before = reachable(&base);
-        let mut out: Vec<(S, String)> = verb_step(&base, &self.cfg).into_iter().collect();
+        let mut out: Vec<(S, String)> = verb_step(&base, &self.cfg)
+            .into_iter()
+            .chain(failed_advance(&base, &self.cfg))
+            .collect();
         for (t, _) in out.iter_mut() {
             if t.last == Last::Fine && before.iter().any(|c| !reachable(t).contains(c)) {
                 t.last = Last::Loss;

@@ -125,8 +125,13 @@ A violation prints the shortest trace from an initial state, and for
   one by a verb outside any operation that makes writes of its row
   (bring-ups by every such verb, advances, switches and detaches by the
   moving verbs, commits by `rwv lock --commit`). Every interrupted write a
-  checkout can hold, met by every caller, with operations' records
-  discarded between calls: no call finishes a write of another operation
+  checkout can hold, met by every caller (an operation's step, its abort,
+  the `--continue` of another verb than the one whose record stands, a verb
+  outside any operation), with operations' records discarded and the
+  write's checkout moved by the operator between calls. A write whose
+  checkout moved refuses `Moved` to its own operation, which ends it by
+  abort's interrupted line or `--continue --abandon-interrupted`, keeping
+  first. No call finishes a write of another operation
   still standing, of none from inside one, or of another row
   (`WRONG-WRITE`), and every interrupted write whose operation stands or
   that had none has a verb that finishes it with no flag
@@ -196,7 +201,10 @@ the stop state after its last commit), so a kill falls between or
   effect and view-after applied to what the verb holds; the file write takes
   the checkout's view until the commit hands one back. The operator commits,
   edits, detaches and moves the other branch during the wait and between
-  steps. `--no-compare`, `--no-apply` and `--no-reread` are its mutants.
+  steps. The first advance's VCS step may fail after it moved the branch
+  and before it wrote the checkout's files, reporting what it wrote: the
+  verb applies that to its views and goes on. `--no-compare`, `--no-apply`,
+  `--no-reread` and `--mut-failed-unapplied` are its mutants.
 - `explore.rs`: the explorer. States are kept as 64-bit fingerprints: two
   states that hash alike merge, so a run can miss a state but never reports
   one that does not exist (at 10^8 states the chance of any merge is about
