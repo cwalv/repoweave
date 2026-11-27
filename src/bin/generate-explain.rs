@@ -4000,6 +4000,45 @@ fn vocabulary_and_spelling_texts(
     (texts, population)
 }
 
+/// The least each surface class of this repository's vocabulary-and-spelling
+/// scan may read, about half of what it read when these were measured: a
+/// class that shrinks past that has stopped being read, or been emptied, and
+/// the gate stays green over what is left. A fixture tree is not held to them.
+const VOCABULARY_POPULATION_FLOORS: &[(&str, usize)] = &[
+    ("README.md and ARCHITECTURE.md", 2),
+    ("summary-listed pages", 30),
+    ("explain pages and templates", 25),
+    ("prime overview and template", 2),
+    ("generated schemas", 10),
+    ("--help pages", 25),
+    ("src message text", 80),
+    ("other prose, spelling only", 300),
+];
+
+fn vocabulary_floor_findings(population: &[(&'static str, usize)]) -> Vec<String> {
+    let mut findings: Vec<String> = VOCABULARY_POPULATION_FLOORS
+        .iter()
+        .filter_map(|(class, floor)| {
+            let count = population.iter().find(|(c, _)| c == class)?.1;
+            (count < *floor).then(|| {
+                format!(
+                    "vocabulary-and-spelling scan: {class} yielded {count} texts, under the \
+                     floor of {floor} — the scan has stopped reading them"
+                )
+            })
+        })
+        .collect();
+    for (class, _) in population {
+        if !VOCABULARY_POPULATION_FLOORS.iter().any(|(c, _)| c == class) {
+            findings.push(format!(
+                "vocabulary-and-spelling scan: {class} has no floor in \
+                 VOCABULARY_POPULATION_FLOORS"
+            ));
+        }
+    }
+    findings
+}
+
 /// Scan for the canonical-vocabulary and American-spelling rules in
 /// `CLAUDE.md`: `BANNED_SYNONYMS` on operator surfaces and in message text,
 /// `BRITISH_SPELLINGS` in all prose. `vocabulary_and_spelling_texts` defines
@@ -5651,7 +5690,11 @@ fn main() -> anyhow::Result<()> {
     // Operator surfaces and message text use the canonical vocabulary, and
     // all prose uses American spelling. --help is rendered from the clap
     // tree, so every verb's help is read the way an operator sees it.
-    let prose_errors = check_vocabulary_and_spelling(&root, &rendered_help_pages(&Cli::command()));
+    let help_pages = rendered_help_pages(&Cli::command());
+    let mut prose_errors = check_vocabulary_and_spelling(&root, &help_pages);
+    prose_errors.extend(vocabulary_floor_findings(
+        &vocabulary_and_spelling_texts(&root, &help_pages).1,
+    ));
     if !prose_errors.is_empty() {
         let msg = prose_errors.join("\n");
         anyhow::bail!(
@@ -6526,6 +6569,25 @@ mod tests {
                  ECOSYSTEM_ROOT_QUALIFIERS"
             );
         }
+    }
+
+    /// A surface class read under its floor is a finding, and a class with no
+    /// floor is one too.
+    #[test]
+    fn a_shrunken_or_unfloored_vocabulary_class_is_a_finding() {
+        let full: Vec<(&'static str, usize)> = VOCABULARY_POPULATION_FLOORS
+            .iter()
+            .map(|(class, floor)| (*class, *floor))
+            .collect();
+        assert!(vocabulary_floor_findings(&full).is_empty());
+        let mut shrunk = full.clone();
+        shrunk[1].1 -= 1;
+        let found = vocabulary_floor_findings(&shrunk);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].contains("summary-listed pages"), "{found:?}");
+        let mut extra = full;
+        extra.push(("a new class", 9));
+        assert!(vocabulary_floor_findings(&extra)[0].contains("no floor"));
     }
 
     /// An unlisted env read fails the check (seeded-failure proof).
