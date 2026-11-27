@@ -701,9 +701,11 @@ impl Carrier<'_> {
                 .history()
                 .is_ancestor(&carrying.onto, &head)?
             {
-                self.composed(views, carrying, key, head, &owner.keyed_rebases())?;
+                let tip = self.composed(views, carrying, key, head, &owner.keyed_rebases())?;
+                self.back_on(views, carrying, Some(&tip))?;
+            } else {
+                self.back_on(views, carrying, None)?;
             }
-            self.back_on(views, carrying)?;
         }
         Ok(())
     }
@@ -738,7 +740,12 @@ impl Carrier<'_> {
         }
     }
 
-    fn back_on(&self, views: &crate::views::Views, carrying: &Carrying) -> anyhow::Result<()> {
+    fn back_on(
+        &self,
+        views: &crate::views::Views,
+        carrying: &Carrying,
+        recorded: Option<&CommitId>,
+    ) -> anyhow::Result<()> {
         let dir = self.repos.dir(&carrying.repo);
         let vcs = self.repos.vcs(&carrying.repo)?;
         let branch = carrying.checkout_on.clone();
@@ -758,7 +765,16 @@ impl Carrier<'_> {
                     dir.display()
                 )
             })?;
-        let departure = crate::alignment::Departure::of_move(vcs.as_ref(), views, &dir, &tip)?;
+        let departure = match recorded {
+            Some(recorded) => crate::alignment::Departure::of_move_off_recorded(
+                vcs.as_ref(),
+                views,
+                &dir,
+                &tip,
+                recorded,
+            )?,
+            None => crate::alignment::Departure::of_move(vcs.as_ref(), views, &dir, &tip)?,
+        };
         views.switch_to(vcs.as_ref(), &dir, &raw, &tip, departure)?;
         Ok(())
     }
@@ -769,8 +785,18 @@ impl Carrier<'_> {
         vcs: &dyn Vcs,
         dir: &Path,
         at: &CommitId,
+        recorded: Option<&CommitId>,
     ) -> anyhow::Result<()> {
-        let departure = crate::alignment::Departure::of_move(vcs, views, dir, &rev(at))?;
+        let departure = match recorded {
+            Some(recorded) => crate::alignment::Departure::of_move_off_recorded(
+                vcs,
+                views,
+                dir,
+                &rev(at),
+                recorded,
+            )?,
+            None => crate::alignment::Departure::of_move(vcs, views, dir, &rev(at))?,
+        };
         views.bring_to(
             vcs,
             dir,
@@ -799,7 +825,7 @@ impl Carrier<'_> {
         if let Some(done) = crate::take_in::integrated(vcs.as_ref(), views, &dir, key)?
             .filter(|done| done.tip != head && !done.rewrites.written.contains(&head))
         {
-            Self::detach(views, vcs.as_ref(), &dir, &done.tip)?;
+            Self::detach(views, vcs.as_ref(), &dir, &done.tip, Some(&head))?;
             return Ok(done.tip);
         }
         let replayed = crate::remap::recorded(
@@ -834,7 +860,7 @@ impl Carrier<'_> {
             Ok(((), store.compose_rewrites(key, &became, &rewritten)?))
         })?;
         crate::test_pause::point("carry-recorded");
-        Self::detach(views, vcs.as_ref(), &dir, &rewritten)?;
+        Self::detach(views, vcs.as_ref(), &dir, &rewritten, Some(&head))?;
         crate::test_pause::point("carry-journaled");
         Ok(rewritten)
     }
@@ -1236,16 +1262,16 @@ impl Carrier<'_> {
         };
         let step = self.journal(views, carrying.clone())?;
         crate::op_state::journal_attach(self.workspace, &dir, None)?;
-        Self::detach(views, vcs.as_ref(), &dir, from)?;
+        Self::detach(views, vcs.as_ref(), &dir, from, None)?;
         if let Err(e) = self.replay(views, &carrying, step.clone()) {
             if views.checkout(vcs.as_ref(), &dir)?.stopped.is_none() {
-                self.back_on(views, &carrying)?;
+                self.back_on(views, &carrying, None)?;
             }
             return Err(e);
         }
         let head = views.head(vcs.as_ref(), &dir)?.id().clone();
         let tip = self.composed(views, &carrying, &step, head, rebases)?;
-        self.back_on(views, &carrying)?;
+        self.back_on(views, &carrying, Some(&tip))?;
         Ok(tip)
     }
 

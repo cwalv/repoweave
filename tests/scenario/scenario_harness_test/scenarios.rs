@@ -25102,6 +25102,20 @@ pub fn stack_carried() -> Scenario {
             &["merge-base", "--is-ancestor", "proj--w1", "w2"],
         )
         .expect(Exit::Succeeds),
+        Step::git(
+            &ww("w1"),
+            Repo::App,
+            &["for-each-ref", "refs/rwv/backup/HEAD/"],
+        )
+        .expect(Exit::Succeeds)
+        .claim(Claim::OutputLacks("refs/rwv/backup/HEAD/")),
+        Step::git(
+            &ww("w1"),
+            Repo::Proj,
+            &["for-each-ref", "refs/rwv/backup/HEAD/"],
+        )
+        .expect(Exit::Succeeds)
+        .claim(Claim::OutputLacks("refs/rwv/backup/HEAD/")),
         Step::rwv(
             &a(),
             &[

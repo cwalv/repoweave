@@ -1286,14 +1286,14 @@ fn recorded(shape: &Shape, point: &str) -> bool {
     !BEFORE_THE_RECORD.contains(&point) && !after_the_record(shape, point)
 }
 
-/// Shapes whose verb passes these points once its record is gone: `rwv
-/// pull` aligns the members after it ends, as `rwv update` does, a move
-/// outside any operation that the verb run again finishes.
+/// Shapes whose verb passes these points first once its record is gone:
+/// `rwv pull` aligns the members after it ends, as `rwv update` does, a move
+/// outside any operation that the verb run again finishes. A pull that
+/// resets its branch to the upstream advances the checkout inside its record
+/// first.
 const AFTER_THE_RECORD_IN: &[(&str, &str)] = &[
     ("pull_merge_upstream", "advance-marked"),
     ("pull_merge_upstream", "advance-moved"),
-    ("pull_reset_to_upstream", "advance-marked"),
-    ("pull_reset_to_upstream", "advance-moved"),
 ];
 
 fn after_the_record(shape: &Shape, point: &str) -> bool {

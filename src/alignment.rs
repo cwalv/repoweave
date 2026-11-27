@@ -56,6 +56,21 @@ impl Departure {
         }
         Ok(Self(()))
     }
+
+    /// [`Departure::of_move`], except that a detached HEAD at `recorded`, a
+    /// commit the running operation's record keeps, needs no backup.
+    pub(crate) fn of_move_off_recorded(
+        vcs: &dyn Vcs,
+        views: &crate::views::Views,
+        dir: &Path,
+        destination: &ResolvedRevisionId,
+        recorded: &crate::vcs::CommitId,
+    ) -> anyhow::Result<Self> {
+        if views.head(vcs, dir)?.id() == recorded {
+            return Ok(Self(()));
+        }
+        Self::of_move(vcs, views, dir, destination)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
