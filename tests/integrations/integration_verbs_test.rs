@@ -509,3 +509,31 @@ fn pnpm_install_state_in_the_project_directory_stays_out_of_the_project_repo() {
     );
     assert_eq!(left, "", "{said}");
 }
+
+/// A checkout that converts line endings holds the tracked `gita/groups.csv`
+/// with CRLF: the same content rwv generates, so a workweave made there
+/// reads no drift.
+#[test]
+fn gita_groups_csv_checked_out_with_crlf_is_not_drift() {
+    let w = weave();
+    succeeded(&run(&w, &["integration", "set-enabled", "gita", "true"]));
+    git_in(project(&w), &["config", "core.autocrlf", "true"]);
+
+    let said = succeeded(&run(
+        &w,
+        &["workweave", "create", "--project", "proj", "seat"],
+    ));
+
+    assert!(!said.contains("drift"), "{said}");
+    let seat = w.workspace.parent().unwrap().join(".workweaves/proj--seat");
+    let groups = std::fs::read(
+        seat.join("projects")
+            .join(&w.project_name)
+            .join("gita/groups.csv"),
+    )
+    .unwrap();
+    assert!(
+        groups.windows(2).any(|pair| pair == b"\r\n"),
+        "fixture check: the checkout converts line endings: {groups:?}"
+    );
+}

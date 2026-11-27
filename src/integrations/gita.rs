@@ -171,7 +171,7 @@ impl Integration for Gita {
                     &path,
                     &format!("read failed: {e:#}"),
                 )),
-                Ok(on_disk) if !holds(&on_disk, &body) => {
+                Ok(on_disk) if !super::merge::holds_text(&on_disk, &body) => {
                     issues.push(fully_owned_drift_issue(
                         self.name(),
                         &path,
@@ -208,7 +208,7 @@ impl Integration for Gita {
                     ctx.output_dir()
                         .join(crate::path_spelling::native_relative(name)),
                 )
-                .is_ok_and(|on_disk| holds(&on_disk, body))
+                .is_ok_and(|on_disk| super::merge::holds_text(&on_disk, body))
             })
             .map(|(name, _)| OwnedPath::WholeFile(name.to_string()))
             .collect()
@@ -242,11 +242,4 @@ impl Integration for Gita {
             SurfacedFile::written_at_source("gita/groups.csv"),
         ]
     }
-}
-
-/// Whether `on_disk` is `body` in some line-ending spelling: a checkout under
-/// `core.autocrlf=true` holds the CSVs with CRLF where rwv writes LF.
-fn holds(on_disk: &[u8], body: &str) -> bool {
-    std::str::from_utf8(on_disk)
-        .is_ok_and(|held| held.replace("\r\n", "\n") == body.replace("\r\n", "\n"))
 }
