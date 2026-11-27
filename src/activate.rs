@@ -496,19 +496,16 @@ fn settle_per_weave(
     for name in &names {
         crate::workweave_index::ensure_ignored_in_dir(dir, &format!("/{name}"))?;
     }
+    let views = crate::views::Views::new();
+    let held = views.tracked(project_vcs, dir).ok();
     let tracked: Vec<&str> = names
         .iter()
-        .filter(|name| {
-            project_vcs
-                .is_tracked(dir, Path::new(name))
-                .unwrap_or(false)
-        })
+        .filter(|name| held.as_ref().is_some_and(|held| held.holds(name)))
         .map(String::as_str)
         .collect();
     if tracked.is_empty() {
         return Ok(());
     }
-    let views = crate::views::Views::new();
     views
         .stage(project_vcs, dir, crate::vcs::Staging::Untrack(&tracked))
         .context("failed to untrack the files this weave generates for itself")?;
@@ -1244,7 +1241,10 @@ fn run_hooks(
         };
         window.close()?;
         skipped.extend(outcome?);
-        if let Err(e) = project_vcs.rerecord_unchanged(ctx_base.output_dir()) {
+        let rerecorded = project_vcs
+            .open(ctx_base.output_dir())
+            .and_then(|checkout| checkout.stage(crate::vcs::Staging::Unchanged));
+        if let Err(e) = rerecorded {
             eprintln!(
                 "[warning] core: {}: files the install hooks rewrote without changing may \
                  read as edited: {e:#}",
@@ -4848,8 +4848,11 @@ mod tests {
         write_root_lock(root, "# the tool's\n");
         let vcs = crate::vcs::testing::FakeVcs::new();
         vcs.fail_next(
-            crate::vcs::testing::VcsCall::HoldsCommittedContent,
-            crate::vcs::VcsError::not_a_checkout(root.join("projects/web-app")),
+            crate::vcs::testing::VcsCall::Open,
+            crate::vcs::VcsError::io(
+                "the project repo could not be read",
+                std::io::Error::other("unreadable"),
+            ),
         );
 
         let issues = verify_surfacing(&vcs, root, &project, &load_manifest(root, &project));

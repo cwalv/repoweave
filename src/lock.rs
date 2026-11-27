@@ -386,16 +386,16 @@ pub(crate) fn report_left_edits(
     if left.is_empty() {
         return Ok(());
     }
-    let staged = vcs
-        .staged_paths(project_dir)
-        .context("failed to read project repo status")?;
-    let edited = vcs
-        .unstaged_paths(project_dir)
+    let seen = views
+        .checkout(vcs, project_dir)
         .context("failed to read project repo status")?;
     let named: Vec<String> = left
         .iter()
         .map(|path| {
-            let how = match (staged.contains(path), edited.contains(path)) {
+            let edit = seen.edits.iter().filter(|edit| &edit.path == path);
+            let staged = edit.clone().any(|edit| edit.next_commit);
+            let edited = edit.clone().any(|edit| edit.file);
+            let how = match (staged, edited) {
                 (true, true) => "marked for commit and edited",
                 (true, false) => "marked for commit",
                 _ => "edited",

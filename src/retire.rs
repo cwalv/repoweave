@@ -294,7 +294,8 @@ fn judge_ignored(
     removed: bool,
 ) -> anyhow::Result<()> {
     let ignored: Vec<String> = vcs
-        .ignored_file_names(dir)?
+        .open(dir)?
+        .ignored()?
         .into_iter()
         .filter(|name| !name.starts_with(".rwv"))
         .collect();

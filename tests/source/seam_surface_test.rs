@@ -26,10 +26,6 @@ use Stands::{Designed, Extra, Pending};
 const SECOND_READ: Stands = Pending(
     "a second read of what a checkout or store view holds, until its callers read the view",
 );
-const NEXT_COMMIT: Stands = Pending(
-    "a read or write of the next-commit record or the working files outside the checkout's \
-     view and writes, until its callers move onto them",
-);
 
 /// One seam trait: its name, its file under `src/`, and its methods.
 type Trait = (
@@ -65,13 +61,6 @@ const SEAM: &[Trait] = &[
             ("conflict_picks", SECOND_READ),
             ("head_backup_source", SECOND_READ),
             ("remote_default_branch", SECOND_READ),
-            ("staged_paths", NEXT_COMMIT),
-            ("unstaged_paths", NEXT_COMMIT),
-            ("is_tracked", NEXT_COMMIT),
-            ("holds_committed_content", NEXT_COMMIT),
-            ("ignored_file_names", NEXT_COMMIT),
-            ("rerecord_unchanged", NEXT_COMMIT),
-            ("commit", NEXT_COMMIT),
             (
                 "has_commit_identity",
                 Pending("a read of the VCS's configuration outside the views"),
@@ -164,6 +153,13 @@ const SEAM: &[Trait] = &[
             ("integrate", Designed),
             ("resume", Designed),
             ("conflicts", Designed),
+            (
+                "ignored",
+                Extra(
+                    "the files the VCS's ignore rules hide, which a view does not list, since \
+                     listing them would cost every view's read a walk of ignored directories",
+                ),
+            ),
             ("keep_edits", Designed),
             ("recover", Designed),
             ("read_backup", Designed),
@@ -192,7 +188,15 @@ const SEAM: &[Trait] = &[
                 "private_dir",
                 Extra("where rwv's own files live beside a checkout, which is the backend's to know"),
             ),
-            ("stage", NEXT_COMMIT),
+            (
+                "stage",
+                Extra(
+                    "the next-commit record written apart from a commit: a commit of paths takes \
+                     their next-commit versions, so a version that is not the file's, a composed \
+                     result's resolutions, a file untracked but kept, and a rewrite that changed \
+                     no content are each recorded here first",
+                ),
+            ),
             (
                 "next_commit_version",
                 Extra("the next-commit version of one path, read as text"),

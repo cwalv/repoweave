@@ -1173,13 +1173,14 @@ fn refuse_untracked_in_the_way(
     let Some(base) = base else {
         return Ok(());
     };
+    let tracked = views.tracked(vcs, dir)?;
     let mut in_the_way = Vec::new();
     for path in views
         .store_handle(vcs, dir)?
         .history()
         .changed_paths(base, incoming)?
     {
-        if dir.join(&path).exists() && !vcs.is_tracked(dir, Path::new(&path))? {
+        if dir.join(&path).exists() && !tracked.holds(&path) {
             in_the_way.push(path);
         }
     }

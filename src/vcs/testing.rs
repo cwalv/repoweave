@@ -33,7 +33,7 @@ pub(crate) enum VcsCall {
     CreateCheckout,
     CreatePlacedCheckout,
     DeleteBranch,
-    HoldsCommittedContent,
+    Open,
 }
 
 type Hook = Box<dyn FnOnce(&FakeState) + Send>;
@@ -587,6 +587,7 @@ impl Vcs for FakeVcs {
     /// in a map keyed by the path a caller hands it, not in a store two paths
     /// could share, which is what keeps a branch keyed to the path under test.
     fn open(&self, dir: &Path) -> Result<crate::vcs::Checkout, VcsError> {
+        self.enter(VcsCall::Open)?;
         Err(VcsError::not_a_checkout(dir.to_path_buf()))
     }
 
@@ -617,32 +618,6 @@ impl Vcs for FakeVcs {
 
     fn clone_repo(&self, _url: &CloneUrl, _dest: &Path) -> Result<RemoteHandle, VcsError> {
         unsupported("clone_repo")
-    }
-
-    fn ignored_file_names(&self, _repo: &Path) -> Result<Vec<String>, VcsError> {
-        unsupported("ignored_file_names")
-    }
-
-    fn is_tracked(&self, _repo: &Path, _path: &Path) -> Result<bool, VcsError> {
-        unsupported("is_tracked")
-    }
-
-    /// The double keeps no file content, so it holds none.
-    fn holds_committed_content(&self, _repo: &Path, _path: &Path) -> Result<bool, VcsError> {
-        self.enter(VcsCall::HoldsCommittedContent)?;
-        Ok(false)
-    }
-
-    fn staged_paths(&self, _repo: &Path) -> Result<Vec<String>, VcsError> {
-        unsupported("staged_paths")
-    }
-
-    fn unstaged_paths(&self, _repo: &Path) -> Result<Vec<String>, VcsError> {
-        unsupported("unstaged_paths")
-    }
-
-    fn commit(&self, _repo: &Path, _message: &str) -> Result<(), VcsError> {
-        unsupported("commit")
     }
 
     fn has_commit_identity(&self, _dir: &Path) -> Result<bool, VcsError> {
@@ -831,9 +806,9 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "`ignored_file_names`")]
+    #[should_panic(expected = "`init_repo`")]
     fn an_unmodeled_method_names_itself() {
-        let _ = FakeVcs::new().ignored_file_names(Path::new("/store"));
+        let _ = FakeVcs::new().init_repo(Path::new("/store"));
     }
 
     /// The re-entrant call is what the hazard is about; the assertion before it

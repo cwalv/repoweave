@@ -5700,13 +5700,12 @@ pub fn set_back(
             ));
         }
     }
-    let mut edits: Vec<String> = vcs.staged_paths(dir).unwrap_or_default();
-    for path in vcs.unstaged_paths(dir).unwrap_or_default() {
-        if !edits.contains(&path) {
-            edits.push(path);
-        }
-    }
+    let mut edits: Vec<String> = views
+        .checkout(vcs, dir)
+        .map(|view| view.tracked_paths())
+        .unwrap_or_default();
     edits.sort();
+    edits.dedup();
     let staged = views
         .checkout(vcs, dir)
         .map(|view| view.marked_for_next_commit())

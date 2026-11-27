@@ -1713,7 +1713,7 @@ fn refuse_unless_replaceable(
         ));
     }
 
-    let ignored = vcs.ignored_file_names(standalone)?;
+    let ignored = views.handle(vcs, standalone)?.ignored()?;
     if !ignored.is_empty() {
         reasons.push(format!(
             "it holds ignored files, which no commit records either. Move out any you \
@@ -1946,6 +1946,9 @@ fn carry_untracked_managed_files(
     source_project_dir: &Path,
     dest_project_dir: &Path,
 ) -> anyhow::Result<()> {
+    let dest_tracked = crate::views::Views::new()
+        .tracked(vcs, dest_project_dir)
+        .ok();
     for name in crate::activate::own_copy_owned_paths(source_root, project, manifest) {
         let dest_file = dest_project_dir.join(crate::path_spelling::native_relative(&name));
         refuse_symlinked_component(dest_project_dir, Path::new(&name))?;
@@ -1959,9 +1962,9 @@ fn carry_untracked_managed_files(
         if !source_meta.file_type().is_file() {
             continue;
         }
-        if vcs
-            .is_tracked(dest_project_dir, Path::new(&name))
-            .unwrap_or(true)
+        if dest_tracked
+            .as_ref()
+            .is_none_or(|tracked| tracked.holds(&name))
         {
             continue;
         }

@@ -290,6 +290,12 @@ pub trait CheckoutOps: Send + Sync + std::fmt::Debug {
         paths: &[String],
     ) -> Result<crate::vcs::UncomparedPaths, VcsError>;
 
+    /// The files the VCS's ignore rules hide from the view's edits: files no
+    /// commit records that the view does not list. Together the two are
+    /// everything deleting the checkout would lose that its history would
+    /// not give back.
+    fn ignored(&self) -> Result<Vec<String>, VcsError>;
+
     /// The conflicts the checkout records, each with its sides.
     fn conflicts(&self, seen: &CheckoutView) -> Result<Vec<Conflict>, VcsError>;
 
@@ -379,6 +385,12 @@ pub enum Staging<'a> {
     /// No version: the next commit stops tracking them, and one already
     /// untracked stays so.
     Untrack(&'a [&'a str]),
+    /// Each tracked file's version re-recorded where its content, stored as
+    /// the VCS stores it, is what the record already holds: a rewrite that
+    /// changed only how the file sits on disk, its line endings under an
+    /// end-of-line conversion included, stops reading as an edit. No recorded
+    /// content changes.
+    Unchanged,
 }
 
 pub type Store = Arc<dyn StoreOps>;

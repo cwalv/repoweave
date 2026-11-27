@@ -1,5 +1,5 @@
-//! `git status --porcelain` is a fixed-column grammar, and the seam's three
-//! readers share one parse of it.
+//! `git status --porcelain` is a fixed-column grammar, and a checkout's view
+//! reads its edits' next-commit and file sides from it.
 //!
 //! Porcelain v1 writes `XY<space>path`, where `X` is the index column and `Y`
 //! the working-tree column, and a *leading space* is meaningful: `" M foo"` is
@@ -41,7 +41,10 @@ fn an_unstaged_modification_is_not_reported_as_staged() {
 
     let vcs = repoweave::git::git_vcs();
     assert_eq!(
-        vcs.staged_paths(repo).expect("read staged paths"),
+        repoweave::views::Views::new()
+            .checkout(&*vcs, repo)
+            .map(|view| view.marked_for_next_commit())
+            .expect("read staged paths"),
         Vec::<String>::new(),
         "an edit that was never `git add`ed is not staged"
     );
@@ -68,7 +71,7 @@ fn an_unstaged_modification_is_not_reported_as_staged() {
 }
 
 /// A staged modification is reported, so the test above is not passing
-/// because `staged_paths` returns nothing at all.
+/// because the view marks nothing for the next commit at all.
 #[test]
 fn a_staged_modification_is_reported_as_staged() {
     let tmp = common::tempdir().expect("tempdir");
@@ -77,8 +80,9 @@ fn a_staged_modification_is_reported_as_staged() {
     common::git_in(repo, &["add", "tracked.txt"]);
 
     assert_eq!(
-        repoweave::git::git_vcs()
-            .staged_paths(repo)
+        repoweave::views::Views::new()
+            .checkout(&*repoweave::git::git_vcs(), repo)
+            .map(|view| view.marked_for_next_commit())
             .expect("read staged paths"),
         vec!["tracked.txt".to_owned()],
         "a staged edit is staged"
@@ -97,7 +101,10 @@ fn an_untracked_file_is_dirty_but_not_staged() {
 
     let vcs = repoweave::git::git_vcs();
     assert_eq!(
-        vcs.staged_paths(repo).expect("read staged paths"),
+        repoweave::views::Views::new()
+            .checkout(&*vcs, repo)
+            .map(|view| view.marked_for_next_commit())
+            .expect("read staged paths"),
         Vec::<String>::new(),
         "an untracked file has never been staged"
     );
@@ -130,7 +137,10 @@ fn a_staged_rename_reads_differently_to_each_listing() {
 
     let vcs = repoweave::git::git_vcs();
     for listing in [
-        vcs.staged_paths(repo).expect("read staged paths"),
+        repoweave::views::Views::new()
+            .checkout(&*vcs, repo)
+            .map(|view| view.marked_for_next_commit())
+            .expect("read staged paths"),
         repoweave::views::Views::new()
             .checkout(&*vcs, repo)
             .map(|view| view.reported_paths())

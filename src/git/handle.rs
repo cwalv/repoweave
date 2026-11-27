@@ -476,6 +476,10 @@ impl CheckoutOps for GitCheckout {
         super::carry_edits::uncompared(&self.dir, paths)
     }
 
+    fn ignored(&self) -> Result<Vec<String>, VcsError> {
+        GitVcs::ignored_in(&self.dir)
+    }
+
     fn conflicts(&self, seen: &CheckoutView) -> Result<Vec<crate::vcs::Conflict>, VcsError> {
         super::restore_backup::conflicts(self.at()?, seen)
     }

@@ -77,15 +77,39 @@ impl RootWrite {
             None => true,
             Some(copy) if *copy == self.bytes => true,
             Some(copy) if self.recorded.as_deref() == Some(owned_digest(copy).as_str()) => true,
-            Some(_) => {
-                vcs.holds_committed_content(&project_dir(root, &self.owner), Path::new(&self.name))?
-            }
+            Some(copy) => self.committed(vcs, root)?.as_deref() == Some(copy.as_slice()),
         };
         Ok(if replaceable {
             Verdict::Adopt
         } else {
             Verdict::Conflict
         })
+    }
+
+    /// The bytes the commit the project's checkout stands on records for
+    /// this file; `None` where the project copy is no regular file, or the
+    /// project is no checkout, has no commit, or records no file there.
+    fn committed(&self, vcs: &dyn Vcs, root: &Path) -> Result<Option<Vec<u8>>, VcsError> {
+        let dir = project_dir(root, &self.owner);
+        let in_project = dir.join(crate::path_spelling::native_relative(&self.name));
+        if !std::fs::symlink_metadata(in_project).is_ok_and(|meta| meta.file_type().is_file()) {
+            return Ok(None);
+        }
+        let checkout = match vcs.open(&dir) {
+            Ok(checkout) => checkout,
+            Err(VcsError::Open {
+                failure: crate::vcs::OpenFailure::NotACheckout,
+                ..
+            }) => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        let Some(head) = checkout.view()?.on.commit().cloned() else {
+            return Ok(None);
+        };
+        checkout
+            .store()
+            .history()
+            .file(crate::vcs::ContentAt::Commit(&head), &self.name)
     }
 
     /// The file changes that take this root file into its project: the

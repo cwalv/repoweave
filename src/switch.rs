@@ -125,8 +125,9 @@ pub(crate) fn uncommitted_names(
     dir: &Path,
 ) -> anyhow::Result<Vec<String>> {
     let mut names = views.checkout(vcs, dir).map(|view| view.tracked_paths())?;
+    let tracked = views.tracked(vcs, dir)?;
     for name in [Manifest::FILE_NAME, LockFile::FILE_NAME] {
-        if dir.join(name).exists() && !vcs.is_tracked(dir, Path::new(name))? {
+        if dir.join(name).exists() && !tracked.holds(name) {
             names.push(name.to_owned());
         }
     }

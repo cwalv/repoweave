@@ -278,31 +278,44 @@ fn doctor_fix_commits_only_the_rewrite_and_leaves_the_other_edits_in_place() {
 }
 
 #[test]
-fn doctor_fix_withholds_while_another_file_is_staged() {
+fn doctor_fix_commits_only_the_manifest_while_another_file_is_staged() {
     let tmp = common::tempdir().unwrap();
     let weave = weave_committing(tmp.path(), OLD_MANIFEST);
     let before = commits(&weave);
     std::fs::write(weave.project.join("notes.txt"), "staged\n").unwrap();
     project_git(&weave, &["add", "notes.txt"]);
 
-    let assert = rwv(&weave).args(["doctor", "--fix"]).assert().failure();
+    rwv(&weave)
+        .args(["doctor", "--fix"])
+        .assert()
+        .stdout(predicates::str::contains(
+            "rewrote what an earlier release wrote",
+        ));
 
-    let output = String::from_utf8_lossy(&assert.get_output().stdout).into_owned()
-        + &String::from_utf8_lossy(&assert.get_output().stderr);
-    assert!(
-        output.contains("rwv.toml not rewritten")
-            && output.contains("changes recorded for the next commit"),
-        "{output}"
-    );
-    assert_eq!(commits(&weave), before, "nothing was committed");
+    assert_eq!(commits(&weave), before + 1, "the repair is one commit");
     assert_eq!(
-        std::fs::read_to_string(weave.project.join("rwv.toml")).unwrap(),
-        OLD_MANIFEST,
-        "nothing was rewritten, so a re-run converges once the staged file is dealt with"
+        project_git(&weave, &["show", "--name-only", "--format=", "HEAD"]),
+        "rwv.toml",
+        "the commit takes the manifest and not the staged file"
+    );
+    assert_eq!(
+        project_git(&weave, &["show", "HEAD:notes.txt"]),
+        "kept",
+        "the staged file's committed version is the one before"
     );
     assert_eq!(
         project_git(&weave, &["diff", "--cached", "--name-only"]),
-        "notes.txt"
+        "notes.txt",
+        "the staged file is still staged"
+    );
+    assert_eq!(
+        project_git(&weave, &["show", ":notes.txt"]),
+        "staged",
+        "with the version staged before the repair"
+    );
+    assert_eq!(
+        std::fs::read_to_string(weave.project.join("notes.txt")).unwrap(),
+        "staged\n"
     );
 }
 

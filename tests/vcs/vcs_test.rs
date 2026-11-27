@@ -307,7 +307,7 @@ fn has_uncommitted_changes_staged_deletion() {
 }
 
 // ============================================================================
-// dirty_file_names / tracked_dirty_file_names / is_tracked
+// dirty_file_names / tracked_dirty_file_names / tracked
 // ============================================================================
 
 #[test]
@@ -359,22 +359,59 @@ fn dirty_file_names_empty_on_clean_repo() {
 }
 
 #[test]
-fn is_tracked_distinguishes_committed_from_untracked() {
+fn tracked_holds_committed_files_and_their_directories_and_not_untracked_ones() {
     let dir = init_repo();
     let p = dir.path();
+    fs::create_dir(p.join("sub")).unwrap();
+    fs::write(p.join("sub/kept.txt"), "kept").unwrap();
+    common::git_in(p, &["add", "sub/kept.txt"]);
+    common::git_in(p, &["commit", "-qm", "sub"]);
     fs::write(p.join("scratch.txt"), "new").unwrap();
 
-    assert!(git_vcs().is_tracked(p, Path::new("README.md")).unwrap());
-    assert!(!git_vcs().is_tracked(p, Path::new("scratch.txt")).unwrap());
+    let tracked = repoweave::views::Views::new()
+        .tracked(&*git_vcs(), p)
+        .unwrap();
+    assert!(tracked.holds("README.md"));
+    assert!(tracked.holds("sub/kept.txt"));
+    assert!(tracked.holds("sub"), "a directory holding a tracked file");
+    assert!(!tracked.holds("su"), "a prefix that is no directory of one");
+    assert!(!tracked.holds("scratch.txt"));
 }
 
 #[test]
-fn is_tracked_is_false_rather_than_err_outside_a_repo() {
+fn tracked_holds_a_path_a_stopped_merge_left_unresolved() {
+    let dir = init_repo();
+    let p = dir.path();
+    common::git_in(p, &["checkout", "-qb", "other"]);
+    fs::write(p.join("both.txt"), "other").unwrap();
+    common::git_in(p, &["add", "both.txt"]);
+    common::git_in(p, &["commit", "-qm", "other"]);
+    common::git_in(p, &["checkout", "-q", "-"]);
+    fs::write(p.join("both.txt"), "here").unwrap();
+    common::git_in(p, &["add", "both.txt"]);
+    common::git_in(p, &["commit", "-qm", "here"]);
+    let merged = common::git()
+        .args(["merge", "-q", "other"])
+        .current_dir(p)
+        .output()
+        .unwrap();
+    assert!(!merged.status.success(), "the merge must stop on both.txt");
+
+    let tracked = repoweave::views::Views::new()
+        .tracked(&*git_vcs(), p)
+        .unwrap();
+    assert!(tracked.holds("both.txt"));
+}
+
+#[test]
+fn tracked_is_an_error_outside_a_repo() {
     let dir = common::tempdir().unwrap();
     let p = dir.path();
     fs::write(p.join("loose.txt"), "loose").unwrap();
 
-    assert!(!git_vcs().is_tracked(p, Path::new("loose.txt")).unwrap());
+    assert!(repoweave::views::Views::new()
+        .tracked(&*git_vcs(), p)
+        .is_err());
 }
 
 // ============================================================================

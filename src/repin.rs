@@ -194,12 +194,15 @@ fn commit_unguarded(
     recorded.extend(annotations);
     let key = views.step_key(dir);
     views.finish_interrupted(vcs, dir, key.as_ref())?;
-    let staged = vcs.staged_paths(dir)?;
-    let changed = paths.iter().any(|p| staged.iter().any(|s| s == p));
+    views.wrote_files(dir);
+    let changed = views
+        .checkout(vcs, dir)?
+        .edits
+        .iter()
+        .any(|edit| edit.next_commit && paths.contains(&edit.path.as_str()));
     if !changed {
         return Ok(false);
     }
-    views.wrote_files(dir);
     views.commit(
         vcs,
         dir,

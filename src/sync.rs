@@ -12144,7 +12144,7 @@ fn made_holds(
 ) -> Result<Option<InTheWay>, VcsError> {
     Ok(if views.mid_op(vcs, dir).is_some() {
         Some(InTheWay::Unresolved)
-    } else if !vcs.ignored_file_names(dir)?.is_empty() {
+    } else if !views.handle(vcs, dir)?.ignored()?.is_empty() {
         Some(InTheWay::Ignored)
     } else if views.checkout(vcs, dir).map(|view| view.reports_edits())? {
         Some(InTheWay::Edits)

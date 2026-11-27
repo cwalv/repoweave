@@ -1084,9 +1084,10 @@ fn plan(here: &Here<'_>, args: &Args) -> anyhow::Result<Plan> {
                 .changed_paths(parent, &commit)?,
             None => Vec::new(),
         };
+        let tracked = views.tracked(vcs, dir)?;
         let mut in_the_way = Vec::new();
         for path in added {
-            if dir.join(&path).exists() && !vcs.is_tracked(dir, Path::new(&path))? {
+            if dir.join(&path).exists() && !tracked.holds(&path) {
                 in_the_way.push(path);
             }
         }
@@ -2269,7 +2270,13 @@ fn commit_project(
         views.stage(vcs, dir, crate::vcs::Staging::Add(&[Manifest::FILE_NAME]))?;
     }
 
-    let paths: Vec<String> = vcs.staged_paths(dir)?;
+    let paths: Vec<String> = views
+        .checkout(vcs, dir)?
+        .edits
+        .iter()
+        .filter(|edit| edit.next_commit)
+        .map(|edit| edit.path.clone())
+        .collect();
     if let Some(parent) = &parent {
         let copied = views
             .store_handle(vcs, dir)?

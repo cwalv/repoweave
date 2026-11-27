@@ -464,6 +464,7 @@ fn refuse_in_the_way(
             let dir = repos.dir(repo);
             let vcs = repos.vcs(repo)?;
             let head = views.head(vcs.as_ref(), &dir)?;
+            let tracked = views.tracked(vcs.as_ref(), &dir)?;
             for changed in views
                 .store_handle(vcs.as_ref(), &dir)?
                 .history()
@@ -478,7 +479,7 @@ fn refuse_in_the_way(
                         Err(_) => false,
                     });
                 if let Some(path) = standing {
-                    if !vcs.is_tracked(&dir, path)? {
+                    if !tracked.holds(&path.to_string_lossy()) {
                         in_the_way.push(format!(
                             "{}: {} ('{}' tracks it)",
                             repos.label(repo),

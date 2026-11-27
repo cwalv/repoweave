@@ -4088,11 +4088,12 @@ enum ManifestFix {
 /// in HEAD's, and commit only HEAD's rewrite under `message`; with `keep`,
 /// keep the checkout as a backup before anything is written.
 ///
-/// HEAD's rewrite is staged as content rather than from the working file, so
-/// the commit holds the rewrite and nothing else the working file carries, and
-/// the working file is then rewritten with its other edits in place.
+/// HEAD's rewrite is recorded for the next commit as content rather than from
+/// the working file, and the commit takes `rwv.toml` alone, so it holds the
+/// rewrite and nothing else the working file or the next-commit record
+/// carries; the working file is then rewritten with its other edits in place.
 /// Withheld, with nothing touched, while an operation is in progress in the
-/// project repo or anything but `rwv.toml` is staged: a commit would carry it.
+/// project repo.
 fn fix_manifest(
     vcs: &dyn crate::vcs::Vcs,
     views: &crate::views::Views,
@@ -4129,19 +4130,6 @@ fn fix_manifest(
                 op.operation()
             )));
         }
-        let staged = vcs.staged_paths(project_dir).with_context(|| {
-            format!(
-                "failed to read the paths marked for commit in {}",
-                project_dir.display()
-            )
-        })?;
-        if staged.iter().any(|path| path != Manifest::FILE_NAME) {
-            return Ok(ManifestFix::Withheld(
-                "the project repo has changes recorded for the next commit in other files, which the commit would \
-                 carry; commit them or take them out of the VCS's record first"
-                    .to_owned(),
-            ));
-        }
     }
     let kept = match keep {
         true => views
@@ -4166,8 +4154,16 @@ fn fix_manifest(
                     project_dir.display()
                 )
             })?;
-        vcs.commit(project_dir, message)
-            .with_context(|| format!("failed to commit in {}", project_dir.display()))?;
+        crate::repin::commit(
+            vcs,
+            views,
+            project_dir,
+            &[Manifest::FILE_NAME],
+            message,
+            None,
+            &crate::repin::Naming::Unnamed,
+        )
+        .with_context(|| format!("failed to commit in {}", project_dir.display()))?;
     }
     crate::durable_file::replace(manifest_path, working_rewritten.as_bytes())
         .with_context(|| format!("failed to write {}", manifest_path.display()))?;
@@ -10759,12 +10755,7 @@ pub fn carry_set_back(
     match resolution {
         crate::vcs::EditResolution::Merge => carry_drift(vcs, views, repo),
         crate::vcs::EditResolution::SetAside => {
-            let mut edits = views.checkout(vcs, repo)?.marked_for_next_commit();
-            for path in vcs.unstaged_paths(repo)? {
-                if !edits.contains(&path) {
-                    edits.push(path);
-                }
-            }
+            let edits = views.checkout(vcs, repo)?.tracked_paths();
             set_aside_drift(vcs, views, repo, &back.at, &edits)
         }
     }
@@ -11516,8 +11507,10 @@ fn settle_held_drift(
             }
         };
         merged_any |= held.resolving.is_some();
-        let mut edits = vcs.staged_paths(repo_abs).unwrap_or_default();
-        edits.extend(vcs.unstaged_paths(repo_abs).unwrap_or_default());
+        let edits = views
+            .checkout(vcs, repo_abs)
+            .map(|view| view.tracked_paths())
+            .unwrap_or_default();
         let carries = !crate::diagnosis::carried_over(vcs, views, repo_abs, &back, &edits)
             .is_ok_and(|uncompared| uncompared.is_empty());
         let Some(resolution) = held.resolving.filter(|_| elsewhere.is_none() && !carries) else {

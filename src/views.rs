@@ -552,6 +552,19 @@ impl Views {
         }
     }
 
+    /// What the checkout at `dir` tracks: each file it records, and each
+    /// path an operation left unresolved there.
+    pub fn tracked(&self, vcs: &dyn Vcs, dir: &Path) -> Result<Tracked, VcsError> {
+        let mut paths: std::collections::BTreeSet<String> = self
+            .handle(vcs, dir)?
+            .tracked()?
+            .into_iter()
+            .map(|file| file.path)
+            .collect();
+        paths.extend(self.checkout(vcs, dir)?.unresolved_paths());
+        Ok(Tracked(paths))
+    }
+
     /// Write `staging` in the checkout at `dir`, taking the view it reads
     /// after.
     pub fn stage(
@@ -1106,6 +1119,23 @@ fn branches_moved<'a>(effect: &'a Effect, out: &mut Vec<(&'a RawRefName, Option<
             }
         }
         _ => {}
+    }
+}
+
+/// The paths a checkout tracks, as [`Views::tracked`] reads them.
+pub struct Tracked(std::collections::BTreeSet<String>);
+
+impl Tracked {
+    /// Whether `path`, relative to the checkout and `/`-separated, is a
+    /// tracked file or a directory holding one.
+    pub fn holds(&self, path: &str) -> bool {
+        let dir = format!("{}/", path.trim_end_matches('/'));
+        self.0.contains(path)
+            || self
+                .0
+                .range(dir.clone()..)
+                .next()
+                .is_some_and(|first| first.starts_with(&dir))
     }
 }
 

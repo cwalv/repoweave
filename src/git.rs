@@ -1605,6 +1605,33 @@ impl GitVcs {
         Ok(DiscardOutcome::Discarded)
     }
 
+    pub(super) fn ignored_in(repo: &Path) -> Result<Vec<String>, VcsError> {
+        Ok(Self::porcelain_status(repo, StatusReach::Ignored)?
+            .into_iter()
+            .filter(|entry| entry.staged == b'!')
+            .map(|entry| entry.path)
+            .collect())
+    }
+
+    fn rerecord_unchanged(repo: &Path) -> Result<(), VcsError> {
+        let unchanged: Vec<String> = listed_fields(&["diff-files", "--name-only", "-z"], repo)?
+            .into_iter()
+            .filter_map(|path| String::from_utf8(path).ok())
+            .filter(|path| {
+                let stored = Self::run(["hash-object", "--path", path, "--", path], repo);
+                let recorded = Self::run(["rev-parse", &format!(":{path}")], repo);
+                matches!((stored, recorded), (Ok(stored), Ok(recorded)) if stored == recorded)
+            })
+            .collect();
+        if unchanged.is_empty() {
+            return Ok(());
+        }
+        let mut args = vec!["update-index", "--"];
+        args.extend(unchanged.iter().map(String::as_str));
+        Self::run(args, repo)?;
+        Ok(())
+    }
+
     /// Write `staging` to the index of the checkout at `repo`.
     fn stage_in(repo: &Path, staging: crate::vcs::Staging<'_>) -> Result<(), VcsError> {
         use crate::vcs::Staging;
@@ -1618,6 +1645,7 @@ impl GitVcs {
             Staging::Add(paths) => listed(&["add"], paths),
             Staging::Unstage(paths) => listed(&["reset", "-q"], paths),
             Staging::Untrack(paths) => listed(&["rm", "-q", "--cached", "--ignore-unmatch"], paths),
+            Staging::Unchanged => Self::rerecord_unchanged(repo),
             Staging::Content { path, bytes } => {
                 let path = GitArg::from_path(path, "path")?;
                 let blob = Self::run_with_stdin(["hash-object", "-w", "--stdin"], repo, bytes)?;
@@ -2420,10 +2448,6 @@ impl GitVcs {
         }
     }
 
-    fn on(&self, repo: &Path) -> Result<On, VcsError> {
-        read_now(repo).map(|view| view.on)
-    }
-
     fn mid_op(&self, repo: &Path) -> Option<ConflictOp> {
         Self::mid_op_state(repo).and_then(MidOperation::conflict)
     }
@@ -2560,84 +2584,8 @@ impl Vcs for GitVcs {
         })
     }
 
-    fn ignored_file_names(&self, repo: &Path) -> Result<Vec<String>, VcsError> {
-        Ok(Self::porcelain_status(repo, StatusReach::Ignored)?
-            .into_iter()
-            .filter(|entry| entry.staged == b'!')
-            .map(|entry| entry.path)
-            .collect())
-    }
-
-    fn staged_paths(&self, repo: &Path) -> Result<Vec<String>, VcsError> {
-        Ok(Self::porcelain_status(repo, StatusReach::Tracked)?
-            .into_iter()
-            .filter(|entry| entry.staged != b' ' && entry.staged != b'?')
-            .flat_map(|entry| std::iter::once(entry.path).chain(entry.renamed_from))
-            .collect())
-    }
-    fn unstaged_paths(&self, repo: &Path) -> Result<Vec<String>, VcsError> {
-        Ok(Self::porcelain_status(repo, StatusReach::Tracked)?
-            .into_iter()
-            .filter(|entry| entry.worktree != b' ' && entry.worktree != b'?')
-            .map(|entry| entry.path)
-            .collect())
-    }
-    fn commit(&self, repo: &Path, message: &str) -> Result<(), VcsError> {
-        Self::run(["commit", "-m", message], repo).map(|_| ())
-    }
     fn has_commit_identity(&self, dir: &Path) -> Result<bool, VcsError> {
         Self::has_identity(dir)
-    }
-    fn is_tracked(&self, repo: &Path, path: &Path) -> Result<bool, VcsError> {
-        let path = GitArg::from_path(path, "path")?;
-        match Self::run(
-            Argv::from(["ls-files", "--error-unmatch"]).path(&path),
-            repo,
-        ) {
-            Ok(_) => Ok(true),
-            // `--error-unmatch` exits non-zero for every "no" this question
-            // has: untracked, ignored, outside the repo, not a repo at all.
-            Err(VcsError::Failed { ran: true, .. }) => Ok(false),
-            Err(e) => Err(e),
-        }
-    }
-
-    fn holds_committed_content(&self, repo: &Path, path: &Path) -> Result<bool, VcsError> {
-        let is_file =
-            std::fs::symlink_metadata(repo.join(path)).is_ok_and(|meta| meta.file_type().is_file());
-        if !is_file
-            || match handle::open(repo) {
-                Ok(_) => false,
-                Err(VcsError::Open {
-                    failure: crate::vcs::OpenFailure::NotACheckout,
-                    ..
-                }) => true,
-                Err(e) => return Err(e),
-            }
-            || matches!(self.on(repo)?, On::Branch { tip: None, .. })
-        {
-            return Ok(false);
-        }
-        let path = GitArg::from_path(path, "path")?;
-        let listing = Self::run(
-            Argv::from(["--literal-pathspecs", "ls-tree", "-z", "HEAD", "--"]).path(&path),
-            repo,
-        )?;
-        let committed_blob = listing.split('\0').find_map(|record| {
-            let (meta, name) = record.split_once('\t')?;
-            let mut fields = meta.split(' ');
-            let (mode, kind, oid) = (fields.next()?, fields.next()?, fields.next()?);
-            (name == path.as_str()
-                && kind == "blob"
-                && FileMode::parse(mode).is_some_and(FileMode::is_regular_file))
-            .then_some(oid)
-        });
-        Ok(match committed_blob {
-            Some(blob) => Self::unfiltered_hashes(repo, &[path.as_str()])?
-                .first()
-                .is_some_and(|hash| hash == blob),
-            None => false,
-        })
     }
 
     fn advice(&self, action: &Action) -> Option<Spelling> {
@@ -2848,25 +2796,6 @@ impl Vcs for GitVcs {
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .status();
-    }
-
-    fn rerecord_unchanged(&self, repo: &Path) -> Result<(), VcsError> {
-        let unchanged: Vec<String> = listed_fields(&["diff-files", "--name-only", "-z"], repo)?
-            .into_iter()
-            .filter_map(|path| String::from_utf8(path).ok())
-            .filter(|path| {
-                let stored = Self::run(["hash-object", "--path", path, "--", path], repo);
-                let recorded = Self::run(["rev-parse", &format!(":{path}")], repo);
-                matches!((stored, recorded), (Ok(stored), Ok(recorded)) if stored == recorded)
-            })
-            .collect();
-        if unchanged.is_empty() {
-            return Ok(());
-        }
-        let mut args = vec!["update-index", "--"];
-        args.extend(unchanged.iter().map(String::as_str));
-        Self::run(args, repo)?;
-        Ok(())
     }
 
     fn checkout_recorded_elsewhere(&self, checkout: &Path) -> Option<PathBuf> {
@@ -4054,7 +3983,6 @@ fn same_location(registered: &Path, asked: &Path) -> bool {
 /// How far past tracked files a `git status` read looks.
 #[derive(Clone, Copy)]
 enum StatusReach {
-    Tracked,
     Untracked,
     Ignored,
 }
@@ -4082,7 +4010,6 @@ impl GitVcs {
     fn porcelain_status(repo: &Path, reach: StatusReach) -> Result<Vec<PorcelainEntry>, VcsError> {
         let mut args = vec!["status", "--porcelain", "-z"];
         match reach {
-            StatusReach::Tracked => args.push("--untracked-files=no"),
             StatusReach::Untracked => {}
             StatusReach::Ignored => args.push("--ignored"),
         }
@@ -5421,7 +5348,7 @@ mod branch_model_tests {
 
         assert_eq!(origin, RefOrigin::Authored);
         // Which ref is this checkout on?
-        assert_eq!(GitVcs.on(&dest).unwrap().to_string(), "on branch 'p--ww'");
+        assert_eq!(read_now(&dest).unwrap().on.to_string(), "on branch 'p--ww'");
     }
 
     #[test]
@@ -5448,7 +5375,7 @@ mod branch_model_tests {
         .unwrap();
 
         assert_eq!(origin, RefOrigin::Adopted);
-        assert_eq!(GitVcs.on(&dest).unwrap().to_string(), "on branch 'p--ww'");
+        assert_eq!(read_now(&dest).unwrap().on.to_string(), "on branch 'p--ww'");
         assert_eq!(
             GitVcs.head_revision(&dest).unwrap(),
             unique,
@@ -5477,7 +5404,7 @@ mod branch_model_tests {
         )
         .unwrap();
 
-        assert_eq!(GitVcs.on(&dest).unwrap().to_string(), "on branch 'p--ww'");
+        assert_eq!(read_now(&dest).unwrap().on.to_string(), "on branch 'p--ww'");
         assert_eq!(GitVcs.head_revision(&dest).unwrap(), unique);
     }
 
@@ -6079,7 +6006,7 @@ mod branch_model_tests {
                 "{name}: the refusal must not have created the branch"
             );
             assert!(
-                matches!(GitVcs.on(&work).unwrap(), On::Detached { .. }),
+                matches!(read_now(&work).unwrap().on, On::Detached { .. }),
                 "{name}: the refusal must leave HEAD where it was"
             );
             assert_eq!(
@@ -6167,7 +6094,7 @@ mod branch_model_tests {
         GitVcs.attach_head_to(&work, &local("shared")).unwrap();
 
         assert_eq!(
-            GitVcs.on(&work).unwrap().to_string(),
+            read_now(&work).unwrap().on.to_string(),
             "on branch 'shared'",
             "the branch wins over the tag, the remote ref and the path"
         );
@@ -6279,7 +6206,7 @@ mod branch_model_tests {
         let tmp = crate::tempdir().unwrap();
         git(tmp.path(), &["init", "-b", "main"]);
 
-        let observed = GitVcs.on(tmp.path()).unwrap();
+        let observed = read_now(tmp.path()).unwrap().on;
         assert!(
             matches!(observed, On::Branch { tip: None, .. }),
             "expected an unborn branch, got {observed:?}"
@@ -6354,7 +6281,7 @@ mod branch_model_tests {
 
     /// The `PublishRef` for whatever branch `repo` is attached to.
     fn publish_ref_of(repo: &Path) -> PublishRef {
-        let name = GitVcs.on(repo).unwrap().attached().unwrap().clone();
+        let name = read_now(repo).unwrap().on.attached().unwrap().clone();
         let tip = GitVcs.local_branch_tip(repo, &name).unwrap().unwrap();
         PublishRef::judged(&LocalRefName::of_branch(&name), tip)
     }
@@ -7854,7 +7781,7 @@ mod remote_role_tests {
     }
 
     fn attached(dir: &Path) -> RawRefName {
-        GitVcs.on(dir).unwrap().attached().unwrap().clone()
+        read_now(dir).unwrap().on.attached().unwrap().clone()
     }
 
     fn store(dir: &Path) -> crate::vcs::StoreView {

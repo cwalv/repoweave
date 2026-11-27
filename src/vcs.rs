@@ -3287,68 +3287,6 @@ pub trait Vcs: Send + Sync {
     /// holds another url is [`UrlRemote::NameTaken`].
     fn url_remote(&self, repo: &Path, url: &CloneUrl) -> Result<UrlRemote, VcsError>;
 
-    /// The paths the VCS's ignore rules hide from a checkout view's edits:
-    /// files no commit records that status does not report. Together the two
-    /// are everything deleting the workspace would lose that its history would
-    /// not give back.
-    ///
-    /// For git: the `!!` records of `git status --porcelain -z --ignored`,
-    /// which reports a wholly ignored directory once, as `<dir>/`.
-    fn ignored_file_names(&self, repo: &Path) -> Result<Vec<String>, VcsError>;
-
-    /// Return `true` when the regular file at `path` (relative to `repo`)
-    /// holds exactly the bytes the working copy's parent commit records for
-    /// it, so the VCS can give back what overwriting it would lose.
-    ///
-    /// Read from the file itself: no index state, status flag or staged
-    /// rename bears on the answer. `false` when either side has no regular
-    /// file at `path`, including before the first commit, and when `repo` is
-    /// not a repository at all. `Err` is a failure of the VCS inside one.
-    ///
-    /// For git: compares `git hash-object --no-filters` of the file against
-    /// the blob `git ls-tree HEAD` records at `path`.
-    fn holds_committed_content(&self, repo: &Path, path: &Path) -> Result<bool, VcsError>;
-
-    /// Return `true` when `path` is under version control in `repo`. A
-    /// relative `path` is resolved against `repo`.
-    ///
-    /// A path the VCS does not know — untracked, ignored, or outside the repo
-    /// entirely — is `Ok(false)`. `Err` is reserved for the VCS itself being
-    /// unreachable, so a caller that wants the historical
-    /// never-fabricate-a-finding behavior writes `.unwrap_or(false)` and says
-    /// so at its own site.
-    ///
-    /// For git: runs
-    /// `git ls-files --error-unmatch <path>`.
-    fn is_tracked(&self, repo: &Path, path: &Path) -> Result<bool, VcsError>;
-
-    /// Return every path marked for the next commit.
-    ///
-    /// A caller that must refuse to bundle unrelated work compares this
-    /// against the paths it means to commit. Paths never staged — untracked
-    /// files among them — are absent.
-    ///
-    /// For git: parses
-    /// `git status --porcelain --untracked-files=no`, keeping entries whose
-    /// index column is set; a rename names both its source and its
-    /// destination.
-    fn staged_paths(&self, repo: &Path) -> Result<Vec<String>, VcsError>;
-
-    /// The tracked paths whose working file differs from what the index
-    /// holds: edits not staged.
-    ///
-    /// For git: the worktree column of
-    /// `git status --porcelain --untracked-files=no`.
-    fn unstaged_paths(&self, repo: &Path) -> Result<Vec<String>, VcsError>;
-
-    /// Record everything staged as a new commit with `message`.
-    ///
-    /// Fails when nothing is staged.
-    ///
-    /// For git: runs
-    /// `git commit -m <message>`.
-    fn commit(&self, repo: &Path, message: &str) -> Result<(), VcsError>;
-
     /// Whether a commit made in `dir` has an author to record. `dir` need not
     /// be a repository; outside one the user-level setting answers.
     ///
@@ -3423,15 +3361,6 @@ pub trait Vcs: Send + Sync {
     /// verify reachability by a subsequent operation that will fail loudly
     /// if the fetch was needed but didn't run.
     fn fetch_objects_from(&self, dst_repo: &Path, src_repo: &Path);
-
-    /// Re-record each tracked file of the checkout at `repo` whose content,
-    /// stored as the VCS stores it, is what its record already holds: a
-    /// rewrite that changed only how the file sits on disk, its line endings
-    /// under an end-of-line conversion included, stops reading as an edit. No
-    /// recorded content changes.
-    fn rerecord_unchanged(&self, _repo: &Path) -> Result<(), VcsError> {
-        Ok(())
-    }
 
     /// Where the store of the linked checkout at `checkout` records it, when
     /// that is not where it stands: a checkout whose directory was moved
