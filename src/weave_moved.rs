@@ -257,8 +257,13 @@ pub fn carry(primary_root: &Path) -> anyhow::Result<Carry> {
         .map(|l| (l.was.clone(), l.now.clone()))
         .collect();
     let mut replacements: Vec<(CanonicalPath, CanonicalPath)> = Vec::new();
-    for l in &located {
-        let pair = (l.old_root.clone(), primary.clone());
+    let remembered = remembered_roots(primary_root, &primary);
+    for old_root in located
+        .iter()
+        .map(|l| l.old_root.clone())
+        .chain(remembered.iter().cloned())
+    {
+        let pair = (old_root, primary.clone());
         if !replacements.contains(&pair) {
             replacements.push(pair);
         }
@@ -292,15 +297,7 @@ pub fn carry(primary_root: &Path) -> anyhow::Result<Carry> {
         )
         .write(l.now.as_path())?;
         let mut records = 0;
-        let project_clone = project_dir(primary.as_path(), &l.project);
-        for file in crate::landing_claim::claim_files(
-            &*crate::vcs::project_vcs(),
-            &crate::views::Views::new(),
-            &project_clone,
-        ) {
-            records += usize::from(rewrite_paths(&file, &replacements)?);
-        }
-        for dir in [primary.as_path(), l.now.as_path()] {
+        for dir in [l.now.as_path()] {
             for file in [
                 crate::op_state::OwnerRecord::path_in(dir),
                 crate::op_state::LeaseRecord::path_in(dir),
@@ -318,12 +315,31 @@ pub fn carry(primary_root: &Path) -> anyhow::Result<Carry> {
             records,
         });
     }
+    if !replacements.is_empty() {
+        for project in discover_projects(primary_root) {
+            let project_clone = project_dir(primary_root, &project);
+            for file in crate::landing_claim::claim_files(
+                &*crate::vcs::project_vcs(),
+                &crate::views::Views::new(),
+                &project_clone,
+            ) {
+                rewrite_paths(&file, &replacements)?;
+            }
+        }
+        for file in [
+            crate::op_state::OwnerRecord::path_in(primary.as_path()),
+            crate::op_state::LeaseRecord::path_in(primary.as_path()),
+        ] {
+            rewrite_paths(&file, &replacements)?;
+        }
+    }
     let old_roots: Vec<CanonicalPath> = replacements
         .iter()
         .map(|(from, _)| from.clone())
         .filter(|from| !moved.contains_key(from))
         .collect();
     let (urls, left) = carry_urls(primary_root, &primary, &old_roots)?;
+    note_root(primary_root);
     Ok(Carry {
         workweaves: carried,
         urls,
@@ -456,4 +472,39 @@ fn repoint_remotes_under(
         })?;
     }
     Ok(())
+}
+
+/// The roots the projects' workspace state remembers this weave at, where
+/// that is not here and no weave stands there.
+fn remembered_roots(primary_root: &Path, primary: &CanonicalPath) -> Vec<CanonicalPath> {
+    let vcs = crate::vcs::project_vcs();
+    let views = crate::views::Views::new();
+    let mut roots = Vec::new();
+    for project in discover_projects(primary_root) {
+        let Ok(reading) =
+            crate::alignment::read_state(&*vcs, &views, &project_dir(primary_root, &project))
+        else {
+            continue;
+        };
+        if let Some(root) = reading.state.root {
+            if &root != primary && !is_workspace_root(root.as_path()) && !roots.contains(&root) {
+                roots.push(root);
+            }
+        }
+    }
+    roots
+}
+
+/// Record this root in each project's workspace state, where it names another.
+fn note_root(primary_root: &Path) {
+    let vcs = crate::vcs::project_vcs();
+    let views = crate::views::Views::new();
+    for project in discover_projects(primary_root) {
+        let dir = project_dir(primary_root, &project);
+        if let Ok(reading) = crate::alignment::read_state(&*vcs, &views, &dir) {
+            if reading.corrupt.is_none() {
+                let _ = crate::alignment::store_state(&*vcs, &views, &dir, &reading.state);
+            }
+        }
+    }
 }

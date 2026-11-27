@@ -106,6 +106,10 @@ pub struct WorkspaceState {
     /// holds beyond it is its own work.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub took_in: BTreeMap<String, BTreeMap<String, crate::vcs::CommitId>>,
+    /// The weave root this state was last written at: after the root moves,
+    /// the state moves with it and names where the weave was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root: Option<crate::path_spelling::CanonicalPath>,
 }
 
 /// A branch's record as a workspace stored it.
@@ -279,7 +283,12 @@ pub fn store_state(
     let Some(path) = state_path(vcs, views, project_dir)? else {
         return Ok(false);
     };
-    let bytes = serde_json::to_vec_pretty(next).context("failed to render the workspace state")?;
+    let mut next = next.clone();
+    next.root = project_dir
+        .ancestors()
+        .find(|dir| crate::workspace::is_workspace_root(dir))
+        .map(crate::path_spelling::CanonicalPath::of);
+    let bytes = serde_json::to_vec_pretty(&next).context("failed to render the workspace state")?;
     if path.read().is_ok_and(|held| held == bytes) {
         return Ok(false);
     }

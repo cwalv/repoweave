@@ -209,3 +209,37 @@ fn a_file_url_under_the_old_root_is_carried_and_one_outside_it_is_named() {
         "{manifest}"
     );
 }
+
+#[test]
+fn a_weave_with_no_workweave_carries_its_urls_by_the_root_it_remembers() {
+    let ws = common::build_workspace("app", &[(MEMBER, "owned")]);
+    let sandbox = ws._tmp.path().to_path_buf();
+    let primary = ws.workspace.clone();
+    let inside = primary.join("remotes/lib.git");
+    std::fs::create_dir_all(inside.parent().unwrap()).unwrap();
+    common::git_in(
+        &sandbox,
+        &[
+            "clone",
+            "--bare",
+            "-q",
+            ws.manifest_bares[0].1.to_str().unwrap(),
+            inside.to_str().unwrap(),
+        ],
+    );
+    let old_url = common::file_url(&inside);
+    must(&primary, &["member", "set-url", MEMBER, &old_url]);
+    must(&primary, &["update"]);
+
+    let moved = sandbox.join("moved");
+    std::fs::rename(&primary, &moved).unwrap();
+
+    let fixed = must(&moved, &["doctor", "--fix"]);
+    let new_url = common::file_url(moved.join("remotes/lib.git"));
+    assert!(
+        fixed.contains(&format!("from {old_url} to {new_url}")),
+        "{fixed}"
+    );
+    let again = must(&moved, &["doctor", "--fix"]);
+    assert!(!again.contains("re-pointed"), "{again}");
+}
