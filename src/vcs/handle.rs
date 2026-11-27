@@ -304,6 +304,11 @@ pub trait CheckoutOps: Send + Sync + std::fmt::Debug {
     /// The conflicts the checkout records, each with its sides.
     fn conflicts(&self, seen: &CheckoutView) -> Result<Vec<Conflict>, VcsError>;
 
+    /// `text`, a version of `path` the VCS left conflicted here, with every
+    /// region in conflict taken from yours, then from incoming, as the VCS
+    /// marks its regions; `None` where it holds none, or one not well formed.
+    fn picks(&self, path: &str, text: &str) -> Result<Option<[String; 2]>, VcsError>;
+
     /// The paths backup `name` holds and how each differs from what stands,
     /// or one version as this checkout would write it. Writes nothing.
     fn read_backup(

@@ -141,6 +141,10 @@ const SEAM: &[Trait] = &[
             ("read_backup", Designed),
             ("restore_backup", Designed),
             (
+                "picks",
+                Extra("a version of a conflicted path read region by region as the VCS marks them"),
+            ),
+            (
                 "uncompared",
                 Extra("the paths the VCS does not compare, asked of any path, which a view does not list"),
             ),

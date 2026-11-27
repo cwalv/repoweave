@@ -367,8 +367,9 @@ pub(crate) fn reading(
             text_merge: stop.working.clone(),
         }));
     }
-    let Some([yours, incoming]) =
-        manifest_conflict(vcs, views, dir)?.and_then(|conflict| conflict.picks)
+    let Some([yours, incoming]) = views
+        .handle(vcs, dir)?
+        .picks(Manifest::FILE_NAME, &stop.working)?
     else {
         return Ok(Some(Reading::Unreadable {
             what: "rwv.toml as the stop left it holds no region in conflict the VCS marked"

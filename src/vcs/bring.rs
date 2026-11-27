@@ -213,9 +213,6 @@ pub struct Conflict {
     pub base: Option<Vec<u8>>,
     pub yours: Option<Vec<u8>>,
     pub incoming: Option<Vec<u8>>,
-    /// The working file with every region in conflict taken from yours, then
-    /// from incoming, where it is text holding well-formed regions.
-    pub picks: Option<[String; 2]>,
 }
 
 /// What one of this seam's writes left under a [`RecordKey`].

@@ -2775,7 +2775,7 @@ impl Vcs for GitVcs {
 
 impl GitVcs {
     /// The conflict at `path` in `checkout`, its sides read from the objects
-    /// `stages` names (base, yours, incoming) and its working file's picks.
+    /// `stages` names (base, yours, incoming).
     pub(super) fn conflict_read(
         &self,
         checkout: &Path,
@@ -2788,15 +2788,10 @@ impl GitVcs {
                 .transpose()
         };
         let [base, yours, incoming] = stages;
-        let picks = match std::fs::read(checkout.join(&path)).map(String::from_utf8) {
-            Ok(Ok(text)) => self.picks_in(checkout, &path, &text)?,
-            _ => None,
-        };
         Ok(crate::vcs::Conflict {
             base: read(base)?,
             yours: read(yours)?,
             incoming: read(incoming)?,
-            picks,
             path,
             kind,
         })

@@ -499,6 +499,10 @@ impl CheckoutOps for GitCheckout {
         super::restore_backup::conflicts(self.at()?, seen)
     }
 
+    fn picks(&self, path: &str, text: &str) -> Result<Option<[String; 2]>, VcsError> {
+        GitVcs.picks_in(&self.dir, path, text)
+    }
+
     fn read_backup(
         &self,
         seen: &CheckoutView,

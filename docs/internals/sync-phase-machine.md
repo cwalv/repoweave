@@ -600,7 +600,7 @@ of an integration's table or of `[workweave]` that every side holds; a table
 some side lacks and every other top-level key are each one whole. What the VCS
 merged outside the regions stands. `--continue --keep yours|incoming`
 (`manifest_conflict::Side`) takes that side in each region
-(the conflict's `picks`), sets each entry only the other side changed to that
+(`CheckoutOps::picks`), sets each entry only the other side changed to that
 side's value, writes the result and marks it resolved. Where no entry is in
 conflict a bare continue does the same. It first keeps the project repo's
 edits as a backup, and it refuses, writing nothing, where `rwv.toml` differs
