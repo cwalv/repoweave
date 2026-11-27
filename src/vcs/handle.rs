@@ -376,7 +376,8 @@ pub enum Staging<'a> {
     Content { path: &'a Path, bytes: &'a [u8] },
     /// The committed versions back.
     Unstage(&'a [&'a str]),
-    /// No version: the next commit stops tracking them.
+    /// No version: the next commit stops tracking them, and one already
+    /// untracked stays so.
     Untrack(&'a [&'a str]),
 }
 

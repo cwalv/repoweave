@@ -116,7 +116,10 @@ pub fn run_retire(cwd: &Path, retirement: Retirement) -> anyhow::Result<()> {
     let views = crate::views::Views::new();
     let words = retirement.run_words();
     let cause = crate::sync::RemovalCause::ProjectRetire(&words);
-    match manifest.retired.clone() {
+    let vcs = project_vcs();
+    crate::op_state::check_no_op_in_progress(&[primary.as_path()])?;
+    views.finish_own_in(vcs.as_ref(), &dir, crate::vcs::Operation::Commit)?;
+    let retired = match manifest.retired.clone() {
         Some(retired) => {
             if let Some(asked) = &retirement.successors {
                 if *asked != retired.to {
@@ -128,9 +131,24 @@ pub fn run_retire(cwd: &Path, retirement: Retirement) -> anyhow::Result<()> {
                     );
                 }
             }
-            let removals = plan_clone_removals(&views, &ctx, &retirement, &retired.members, cause)?;
-            remove_clones(&views, removals)?;
-            eprintln!("rwv retire: project `{project}` is retired");
+            let uncommitted = views
+                .checkout(vcs.as_ref(), &dir)
+                .map(|view| view.tracked_paths())
+                .with_context(|| format!("failed to read the status of projects/{project}"))?;
+            if uncommitted.iter().any(|path| path == Manifest::FILE_NAME) {
+                plan_clone_removals(&views, &ctx, &retirement, &retired.members, cause)?;
+                commit_retirement(
+                    vcs.as_ref(),
+                    &views,
+                    &primary,
+                    project,
+                    &dir,
+                    &retired,
+                    &uncommitted,
+                )?;
+                crate::test_pause::point("retire-committed");
+            }
+            retired
         }
         None => {
             let Some(successors) = retirement.successors.clone() else {
@@ -141,9 +159,7 @@ pub fn run_retire(cwd: &Path, retirement: Retirement) -> anyhow::Result<()> {
                 );
             };
             judge_successors(&primary, project, &successors)?;
-            crate::op_state::check_no_op_in_progress(&[primary.as_path()])?;
             judge_no_workweaves(&primary, project)?;
-            let vcs = project_vcs();
             judge_project_edits(vcs.as_ref(), &views, project, &dir)?;
             if !retirement.keep_ignored {
                 judge_ignored(
@@ -154,27 +170,27 @@ pub fn run_retire(cwd: &Path, retirement: Retirement) -> anyhow::Result<()> {
                     false,
                 )?;
             }
-            let members: Vec<RepoPath> = manifest.iter_repo_paths().cloned().collect();
-            let removals = plan_clone_removals(&views, &ctx, &retirement, &members, cause)?;
-            commit_retirement(
-                vcs.as_ref(),
-                &views,
-                &primary,
-                project,
-                &dir,
-                &Retired {
-                    to: successors.clone(),
-                    members,
-                },
-            )?;
+            let retired = Retired {
+                to: successors,
+                members: manifest.iter_repo_paths().cloned().collect(),
+            };
+            plan_clone_removals(&views, &ctx, &retirement, &retired.members, cause)?;
+            commit_retirement(vcs.as_ref(), &views, &primary, project, &dir, &retired, &[])?;
             crate::test_pause::point("retire-committed");
-            remove_clones(&views, removals)?;
-            eprintln!(
-                "rwv retire: project `{project}` is retired; {}",
-                successors_phrase(&successors)
-            );
+            retired
         }
+    };
+    for member in &retired.members {
+        let now = crate::views::Views::new();
+        let removal =
+            plan_clone_removals(&now, &ctx, &retirement, std::slice::from_ref(member), cause)?;
+        remove_clones(&now, removal)?;
+        crate::test_pause::point("retire-clone-removed");
     }
+    eprintln!(
+        "rwv retire: project `{project}` is retired; {}",
+        successors_phrase(&retired.to)
+    );
     Ok(())
 }
 
@@ -393,6 +409,7 @@ fn commit_retirement(
     project: &ProjectName,
     dir: &Path,
     retired: &Retired,
+    left_uncommitted: &[String],
 ) -> anyhow::Result<()> {
     let presented = matches!(
         crate::workspace::observe_root(primary),
@@ -419,6 +436,11 @@ fn commit_retirement(
     let (tracked, removed): (Vec<String>, Vec<String>) =
         changed.into_iter().partition(|p| dir.join(p).exists());
     gone.extend(removed);
+    for path in left_uncommitted {
+        if !dir.join(path).exists() && !gone.contains(path) {
+            gone.push(path.clone());
+        }
+    }
     let add: Vec<&str> = tracked.iter().map(String::as_str).collect();
     let untrack: Vec<&str> = gone.iter().map(String::as_str).collect();
     views.stage(vcs, dir, crate::vcs::Staging::Add(&add))?;
@@ -427,6 +449,7 @@ fn commit_retirement(
     }
     let mut paths = add.clone();
     paths.extend(untrack.iter().copied());
+    crate::test_pause::point("retire-written");
     crate::repin::commit(
         vcs,
         views,

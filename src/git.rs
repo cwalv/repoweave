@@ -1617,7 +1617,7 @@ impl GitVcs {
         match staging {
             Staging::Add(paths) => listed(&["add"], paths),
             Staging::Unstage(paths) => listed(&["reset", "-q"], paths),
-            Staging::Untrack(paths) => listed(&["rm", "-q", "--cached"], paths),
+            Staging::Untrack(paths) => listed(&["rm", "-q", "--cached", "--ignore-unmatch"], paths),
             Staging::Content { path, bytes } => {
                 let path = GitArg::from_path(path, "path")?;
                 let blob = Self::run_with_stdin(["hash-object", "-w", "--stdin"], repo, bytes)?;
