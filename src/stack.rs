@@ -824,6 +824,7 @@ impl Carrier<'_> {
             crate::remap::HeldBy {
                 workspace: self.workspace,
             },
+            None,
         )?;
         if carrying.repo != RepoKey::Project {
             crate::test_pause::point("carry-journaled");

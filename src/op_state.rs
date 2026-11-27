@@ -82,7 +82,7 @@ use std::str::FromStr;
 pub type Backends = BTreeMap<RepoKey, crate::manifest::VcsType>;
 
 /// The schema every record this release writes carries.
-pub(crate) const OP_RECORD_SCHEMA: u32 = 9;
+pub(crate) const OP_RECORD_SCHEMA: u32 = 10;
 
 /// Name of the owner op-state file at the initiating workspace.
 pub(crate) const OP_STATE_FILE: &str = ".rwv-op";
@@ -450,6 +450,14 @@ pub struct TakeInRecord {
     /// entered and cleared once a continue takes it past.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub manifest_stop: Option<ManifestStop>,
+    /// The continue running now was typed with `--take-as-finished`:
+    /// journaled as it starts, so every continue states its own consent.
+    #[serde(default)]
+    pub take_as_finished_consent: bool,
+    /// Each repo whose replay result its record could not account for, with
+    /// the tip a `--take-as-finished` continue took as the result.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub taken_as_finished: BTreeMap<RepoKey, CommitId>,
 }
 
 /// One step of an op: what it sets out to make true, journaled before the
@@ -2948,6 +2956,23 @@ pub fn fix_dead_lease(workspace_dir: &Path) {
 /// Follows a lease pointer if the workspace holds a lease.
 ///
 /// Returns an error if no op-state is present.
+/// Journal whether the continue starting in `workspace_dir` was typed with
+/// `--take-as-finished`, in the record of the operation it resumes.
+pub fn journal_take_as_finished(workspace_dir: &Path, take: bool) -> anyhow::Result<()> {
+    let Some(resolved) = resolve_to_owner(workspace_dir)? else {
+        return Ok(());
+    };
+    let mut record = resolved.record;
+    let Some(take_in) = record.take_in.as_mut() else {
+        return Ok(());
+    };
+    if take_in.take_as_finished_consent == take {
+        return Ok(());
+    }
+    take_in.take_as_finished_consent = take;
+    write_owner(resolved.owner_workspace.as_path(), &record)
+}
+
 pub fn resume(workspace_dir: &Path) -> anyhow::Result<ResolvedOwner> {
     match resolve_to_owner(workspace_dir)? {
         Some(resolved)
@@ -3739,7 +3764,7 @@ mod tests {
         let (source, target) = (place("src"), place("tgt"));
         let record = format!(
             r#"{{
-  "schema": 9,
+  "schema": 10,
   "release": "{release}",
   "id": "1779769917405921588",
   "verb": "land",
@@ -3930,7 +3955,7 @@ mod tests {
   "target": "/cwd/ws",
   "retire": false,
   "phase": "replay",
-  "backends": {"(project)": "git"}, "started_at": "2026-06-01T00:00:00Z", "schema": 9, "release": "0.0.0", "take_in": null
+  "backends": {"(project)": "git"}, "started_at": "2026-06-01T00:00:00Z", "schema": 10, "release": "0.0.0", "take_in": null
 }
 "#;
         std::fs::write(dir.join(OP_STATE_FILE), json).unwrap();
@@ -3958,7 +3983,7 @@ mod tests {
   "target": "/cwd/ws",
   "retire": false,
   "phase": "replay",
-  "backends": {"(project)": "git"}, "started_at": "2026-06-01T00:00:00Z", "schema": 9, "release": "0.0.0", "take_in": null
+  "backends": {"(project)": "git"}, "started_at": "2026-06-01T00:00:00Z", "schema": 10, "release": "0.0.0", "take_in": null
 }
 "#;
         std::fs::write(dir.join(OP_STATE_FILE), json).unwrap();
@@ -3980,7 +4005,7 @@ mod tests {
   "target": "/cwd/ws",
   "retire": false,
   "phase": "replay",
-  "backends": {{"(project)": "git"}}, "started_at": "2026-06-01T00:00:00Z", "schema": 9, "release": "0.0.0", "take_in": null
+  "backends": {{"(project)": "git"}}, "started_at": "2026-06-01T00:00:00Z", "schema": 10, "release": "0.0.0", "take_in": null
 }}
 "#
         )

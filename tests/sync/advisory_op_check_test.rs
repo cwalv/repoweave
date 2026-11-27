@@ -116,7 +116,7 @@ fn owner_record_json(ws: &Path) -> String {
         "{{\"id\": \"planted-op-1234\", \"verb\": \"land\", \"history\": null, \
          \"project\": \"app\", \"source\": \"{ws}\", \"target\": \"{ws}\", \"retire\": false, \
          \"phase\": \"replay\", \
-         \"backends\": {{\"(project)\": \"git\"}}, \"started_at\": \"2026-05-27T10:00:00Z\", \"schema\": 9, \"release\": \"0.0.0\", \"take_in\": null}}",
+         \"backends\": {{\"(project)\": \"git\"}}, \"started_at\": \"2026-05-27T10:00:00Z\", \"schema\": 10, \"release\": \"0.0.0\", \"take_in\": null}}",
         ws = common::json_escaped(ws),
     )
 }

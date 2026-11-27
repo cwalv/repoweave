@@ -710,7 +710,14 @@ The integration's record (`Rewrites` under its `RecordKey`, read back by
 of any commit is missing or incomplete, or names a commit the branch from
 `onto` no longer holds (a replay of no commit needs no record), and the
 callers that move pins on it refuse `replay-unrecorded`; abort reads `None`
-as "not this op's tip". When the re-map rewrites the replayed project
+as "not this op's tip". For a rebase's result (a member's or the project's,
+not a carry's), `--continue --take-as-finished` journals
+`TakeInRecord::take_as_finished_consent` as the continue starts, and
+`remap::recorded` then journals the repo and its tip in
+`TakeInRecord::taken_as_finished` and reads the result as written beyond
+`onto` with no images, so no pin is re-mapped; the project's re-map is
+skipped. `backup::made_by` keeps that repo's rebased backup past the op.
+When the re-map rewrites the replayed project
 commits, `StoreOps::compose_rewrites` folds the copies into the replay's
 record, written before the branch moves to them, so the record describes
 either tip and a kill between the two writes resumes. The refusal

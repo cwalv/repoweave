@@ -54,7 +54,10 @@ impl MemberReplay {
 /// What the integration keyed `key` recorded of each commit it took in,
 /// read against `tip`; refused where its record is missing, cannot account
 /// for every commit, or names another tip, since which commit became which
-/// is then unknown.
+/// is then unknown. A rebase's result, `Rebased` with its repo and the
+/// commit it replayed onto, is instead taken as it stands where a
+/// `--take-as-finished` continue took `tip` as that repo's result.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn recorded(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
@@ -63,22 +66,49 @@ pub(crate) fn recorded(
     key: &RecordKey,
     tip: &CommitId,
     held_by: HeldBy<'_>,
+    rebased: Option<Rebased<'_>>,
 ) -> anyhow::Result<Replayed> {
-    match crate::take_in::integrated(vcs, views, dir, key)? {
-        Some(done) if done.rewrites.complete && done.tip == *tip => Ok(Replayed {
+    if let Some(done) = crate::take_in::integrated(vcs, views, dir, key)?
+        .filter(|done| done.rewrites.complete && done.tip == *tip)
+    {
+        return Ok(Replayed {
             images: done.rewrites.map,
             written: done.rewrites.written,
-        }),
-        _ => Err(crate::refusal::refusal(
-            crate::refusal::RefusalKind::ReplayUnrecorded,
-            format!(
-                "{label}: no complete record of its replay describes the tip {}, so which \
-                 commit became which is unknown and no pin is moved by a guess; {}",
-                tip.short(),
-                held_by.abort_choice()
-            ),
-        )),
+        });
     }
+    if let Some(Rebased { repo, onto }) = rebased {
+        if held_by.takes_as_finished(repo, tip)? {
+            let mut written: Vec<CommitId> = views
+                .store_handle(vcs, dir)?
+                .history()
+                .commits(&crate::vcs::Range::beyond(tip, onto))?
+                .into_iter()
+                .map(|c| c.id)
+                .collect();
+            written.reverse();
+            return Ok(Replayed {
+                images: Vec::new(),
+                written,
+            });
+        }
+    }
+    Err(crate::refusal::refusal(
+        crate::refusal::RefusalKind::ReplayUnrecorded,
+        format!(
+            "{label}: no complete record of its replay describes the tip {}, so which \
+             commit became which is unknown and no pin is moved by a guess; {}",
+            tip.short(),
+            held_by.choices(rebased.is_some())
+        ),
+    ))
+}
+
+/// A rebase of `repo` onto `onto`, whose result a `--take-as-finished`
+/// continue may take as it stands.
+#[derive(Clone, Copy)]
+pub(crate) struct Rebased<'a> {
+    pub(crate) repo: &'a RepoKey,
+    pub(crate) onto: &'a CommitId,
 }
 
 /// The repo whose tip a refusal names, in the workspace holding the record
@@ -89,12 +119,44 @@ pub(crate) struct HeldBy<'a> {
 }
 
 impl HeldBy<'_> {
-    fn abort_choice(&self) -> String {
+    fn choices(&self, takeable: bool) -> String {
+        let resume = crate::op_state::read_owner_header(self.workspace)
+            .ok()
+            .flatten()
+            .filter(|_| takeable)
+            .map(|header| crate::op_state::resume_command(header.verb));
+        let take = resume.map_or_else(String::new, |resume| {
+            format!(
+                "`{resume} --take-as-finished` takes the branch as it stands as the \
+                 integration's result and moves no pin by a guess, or "
+            )
+        });
         format!(
-            "this puts back what this operation moved, keeping as a backup first any tip it \
-             did not write:\n\t{}",
+            "{take}this puts back what this operation moved, keeping as a backup first any \
+             tip it did not write:\n\t{}",
             crate::op_state::abort_command_at(self.workspace)
         )
+    }
+
+    /// Whether a `--take-as-finished` continue took `tip` as `repo`'s
+    /// result: journaled earlier, or consented to by the continue running
+    /// now, which journals it.
+    pub(crate) fn takes_as_finished(&self, repo: &RepoKey, tip: &CommitId) -> anyhow::Result<bool> {
+        let Some(mut record) = crate::op_state::read_owner(self.workspace)? else {
+            return Ok(false);
+        };
+        let Some(take_in) = record.take_in.as_mut() else {
+            return Ok(false);
+        };
+        if take_in.taken_as_finished.get(repo) == Some(tip) {
+            return Ok(true);
+        }
+        if !take_in.take_as_finished_consent {
+            return Ok(false);
+        }
+        take_in.taken_as_finished.insert(repo.clone(), tip.clone());
+        crate::op_state::write_owner(self.workspace, &record)?;
+        Ok(true)
     }
 }
 
@@ -134,6 +196,7 @@ pub(crate) fn member_replays(
             key,
             composed,
             HeldBy { workspace },
+            None,
         )?;
         replays.entry(path.clone()).or_default().push(MemberReplay {
             replayed,
@@ -192,6 +255,10 @@ pub(crate) fn member_replays(
                 key,
                 &at,
                 HeldBy { workspace },
+                Some(Rebased {
+                    repo: &rebase.repo,
+                    onto: &rebase.onto,
+                }),
             )?
         };
         replays.entry(path.clone()).or_default().push(MemberReplay {
@@ -667,6 +734,11 @@ pub(crate) fn remap_rebased_project(
             return Ok(Some(RemappedProject::default()));
         }
     }
+    let described = crate::take_in::integrated(project_vcs, views, project_dir, key)?
+        .is_some_and(|done| done.rewrites.complete && done.tip == tip);
+    if !described && (HeldBy { workspace }).takes_as_finished(&RepoKey::Project, &tip)? {
+        return Ok(Some(RemappedProject::default()));
+    }
     let replayed = recorded(
         project_vcs,
         views,
@@ -675,6 +747,10 @@ pub(crate) fn remap_rebased_project(
         key,
         &tip,
         HeldBy { workspace },
+        Some(Rebased {
+            repo: &RepoKey::Project,
+            onto: &project.onto,
+        }),
     )?;
     let manifest = match tip_manifest {
         Some(text) => Manifest::from_toml_str(text)?,

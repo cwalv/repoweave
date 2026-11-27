@@ -277,6 +277,9 @@ pub enum Tamper {
     /// project checkout, `container` for `basedir`, bare paths, an empty
     /// `receipts`, and the container somewhere the current default is not.
     MoveIndexToOldPath(Machine),
+    /// Delete the files git's replays in a repo of a checkout record their
+    /// picks in, as an operator clearing the git dir by hand does.
+    DeleteReplayRecords(Place, Repo),
 }
 
 /// What a claim captured before its step ran.
@@ -2284,6 +2287,30 @@ impl Run<'_> {
                     return Err(format!("{}: no index", index.display()));
                 }
                 std::fs::write(&index, content).map_err(|e| io(&index, e))
+            }
+            Tamper::DeleteReplayRecords(at, repo) => {
+                let dir = sb.place_root(at).join(repo.rel_path());
+                let out = std::process::Command::new("git")
+                    .args(["rev-parse", "--absolute-git-dir"])
+                    .current_dir(&dir)
+                    .output()
+                    .map_err(|e| io(&dir, e))?;
+                let git_dir = std::path::PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+                let mut deleted = 0;
+                for entry in std::fs::read_dir(&git_dir).map_err(|e| io(&git_dir, e))? {
+                    let path = entry.map_err(|e| io(&git_dir, e))?.path();
+                    let named = path
+                        .file_name()
+                        .is_some_and(|n| n.to_string_lossy().starts_with("rwv-replayed-"));
+                    if named {
+                        std::fs::remove_file(&path).map_err(|e| io(&path, e))?;
+                        deleted += 1;
+                    }
+                }
+                if deleted == 0 {
+                    return Err(format!("{}: no replay record", git_dir.display()));
+                }
+                Ok(())
             }
             Tamper::DeleteIndex(machine) => {
                 let index = sb.index_file(*machine);

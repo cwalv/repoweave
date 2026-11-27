@@ -130,6 +130,8 @@ is the operator's, and is not stored).
 | `abort_begun` | Set by `rwv abort` before it moves anything. `--continue` refuses a record that holds it, so a refused or interrupted abort leaves an op only `rwv abort` takes up |
 | `retire_stopped` | The retire was judged and refused and the process that ran it ended, which lets `rwv abort` typed in the target's workspace take up a landing that released it there. A retire killed leaves it unset |
 | `manifest_stop` | The stop the op is at with `rwv.toml` unmerged or its text merge checked. A `ManifestStop`, below. Omitted while none |
+| `take_as_finished_consent` | Whether the continue running now was typed with `--take-as-finished`, journaled as each continue of a landing or a sync starts |
+| `taken_as_finished` | Each repo whose rebase result no record accounts for, keyed by repo, with the tip a `--take-as-finished` continue took as its result. Omitted while empty |
 
 #### `Step`
 

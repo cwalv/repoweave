@@ -414,6 +414,9 @@ pub enum Commands {
         /// With `--continue`, how to settle the `rwv.toml` the stop left, marking it resolved; refused where it was edited since
         #[arg(long, value_name = "SIDE", value_enum, requires = "do_continue")]
         keep: Option<crate::manifest_conflict::Side>,
+        /// With `--continue`, take the branch of each repo whose replay result its record cannot account for (a plan edited by hand, a record file deleted, commits the replay did not make) as the integration's result, as it stands: the relock pins it, and no pin is moved by a guess at which commit became which. Journaled per repo with the tip it took
+        #[arg(long, requires = "do_continue")]
+        take_as_finished: bool,
         /// Resume a sync a conflict stopped, after resolving it; every parameter comes from the op record
         #[arg(long = "continue")]
         do_continue: bool,
@@ -588,6 +591,9 @@ pub enum Commands {
         /// --discard-unpublished` does
         #[arg(long)]
         discard_unpublished: bool,
+        /// With `--continue`, take the branch of each repo whose replay result its record cannot account for (a plan edited by hand, a record file deleted, commits the replay did not make) as the integration's result, as it stands: the relock pins it, and no pin is moved by a guess at which commit became which. Journaled per repo with the tip it took
+        #[arg(long, requires = "do_continue")]
+        take_as_finished: bool,
         /// Resume a landing a conflict stopped, after resolving it; every parameter comes
         /// from the op record. `--project` asserts the recorded project and refuses another
         #[arg(long = "continue")]

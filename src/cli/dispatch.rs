@@ -580,6 +580,24 @@ fn refuse_flags_on_continue(command: Option<&Commands>) -> anyhow::Result<()> {
     );
 }
 
+/// Whether a `--continue` of a landing or a sync was typed with
+/// `--take-as-finished`; `None` for every other command.
+fn takes_as_finished(command: Option<&Commands>) -> Option<bool> {
+    match command? {
+        Commands::Sync {
+            do_continue: true,
+            take_as_finished,
+            ..
+        }
+        | Commands::Land {
+            do_continue: true,
+            take_as_finished,
+            ..
+        } => Some(*take_as_finished),
+        _ => None,
+    }
+}
+
 /// The operation a `--continue` resumes, the project it asserts, and whether
 /// it ends a write of that operation's it cannot finish.
 fn continued(command: Option<&Commands>) -> Option<(crate::op_state::OpVerb, Option<&str>, bool)> {
@@ -1115,6 +1133,10 @@ pub fn run() -> anyhow::Result<()> {
             project,
             consent::AbandonInterruptedConsent::from_flag(abandon),
         )?;
+    }
+    if let Some(take) = takes_as_finished(cli.command.as_ref()) {
+        let ctx = WorkspaceContext::resolve_invocation(origin_dir, None)?;
+        crate::op_state::journal_take_as_finished(ctx.active_path(), take)?;
     }
     if let Some((typed, keep)) = continues(cli.command.as_ref()) {
         let ctx = WorkspaceContext::resolve_invocation(origin_dir, None)?;
@@ -2057,6 +2079,7 @@ pub fn run() -> anyhow::Result<()> {
             project,
             do_continue,
             consent: _,
+            take_as_finished: _,
         }) => {
             let project_override = project.map(crate::manifest::ProjectName::new).transpose()?;
             let ctx = resolve_project_scoped(origin_dir, project_override, binding)?;
@@ -2107,6 +2130,7 @@ pub fn run() -> anyhow::Result<()> {
             discard_unpublished,
             do_continue,
             consent: _,
+            take_as_finished: _,
         }) => {
             if discard_unpublished && !do_continue {
                 crate::refuse!(

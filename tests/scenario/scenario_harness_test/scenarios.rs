@@ -9376,6 +9376,104 @@ pub fn a_landing_stops_before_its_project_commit_where_no_record_describes_a_mem
     )
 }
 
+/// The landing of [`a_landing_stops_before_its_project_commit_where_no_record_describes_a_member_rebase`],
+/// continued: without a flag it refuses naming `--take-as-finished`, and
+/// with it the hand-rewritten member commit is the landing's result, which
+/// `main`'s lock pins.
+pub fn a_landing_takes_a_hand_rewritten_member_rebase_as_finished() -> Scenario {
+    let app = Repo::App.rel_path();
+    scenario(
+        "a landing takes a hand-rewritten member rebase as finished",
+        vec![
+            Step::rwv(&a(), &["branch", "set-history", "merge"]).expect(Exit::Succeeds),
+            Step::rwv(&a(), &["branch", "set-history", "linear", "--repo", &app])
+                .expect(Exit::Succeeds),
+            create("w"),
+            Step::commit(&ww("w"), Repo::App, "w-app"),
+            Step::rwv(&ww("w"), &["lock", "--commit"]).expect(Exit::Succeeds),
+            Step::commit(&a(), Repo::App, "main-app"),
+            Step::rwv(&a(), &["lock", "--commit"]).expect(Exit::Succeeds),
+            Step::rwv_paused(&ww("w"), &["land"], "relocking", "relocking"),
+            Step::git(
+                &ww("w"),
+                Repo::App,
+                &["commit", "--amend", "-q", "-m", "w-app by hand"],
+            )
+            .may_strand(&[Repo::App])
+            .may_leave_unresolved(&[Repo::App]),
+            Step::release("relocking")
+                .expect(Exit::refuses_kind(RefusalKind::OpParked))
+                .may_rewrite(&[Repo::App]),
+            Step::rwv(&ww("w"), &["land", "--continue"])
+                .expect(Exit::refuses_kind(RefusalKind::OpParked))
+                .claim(Claim::OutputContains(
+                    "rwv land --continue --take-as-finished",
+                ))
+                .claim(Claim::LocalStateUnchanged(ww("w"))),
+            Step::rwv(&ww("w"), &["land", "--continue", "--take-as-finished"])
+                .expect(Exit::Succeeds)
+                .may_rewrite(&[Repo::App]),
+            Step::git(&a(), Repo::App, &["log", "--format=%s", "-1", "main"])
+                .expect(Exit::Succeeds)
+                .claim(Claim::OutputLine("w-app by hand")),
+        ],
+    )
+}
+
+/// A landing stopped on a conflict in `app` whose replay records the
+/// operator deletes while resolving it: the continue refuses, since no
+/// record says which commit became which, and `--take-as-finished` takes
+/// the resolved branch as the landing's result.
+pub fn a_landing_whose_replay_record_was_deleted_is_taken_as_finished() -> Scenario {
+    let verb = "land";
+    let (landed, offered, name) = (
+        Step::git(&a(), Repo::App, &["show", "main:README"]),
+        "rwv land --continue --take-as-finished",
+        "a landing whose replay record was deleted is taken as finished",
+    );
+    scenario(
+        name,
+        vec![
+            Step::rwv(&a(), &["branch", "set-history", "linear"]).expect(Exit::Succeeds),
+            create("w"),
+            Step::hand_edit(&ww("w"), Repo::App, "README", "app\n", "app in w\n"),
+            Step::git(&ww("w"), Repo::App, &["commit", "-qam", "readme-w"]),
+            Step::rwv(&ww("w"), &["lock", "--commit"]).expect(Exit::Succeeds),
+            Step::hand_edit(&a(), Repo::App, "README", "app\n", "app on main\n"),
+            Step::git(&a(), Repo::App, &["commit", "-qam", "readme-main"]),
+            Step::rwv(&a(), &["lock", "--commit"]).expect(Exit::Succeeds),
+            Step::rwv(&ww("w"), &[verb])
+                .expect(Exit::refuses_kind(RefusalKind::OpParked))
+                .may_rewrite(&[Repo::App])
+                .may_rewind(&[Repo::App]),
+            Step::git(&ww("w"), Repo::App, &["checkout", "--ours", "README"]),
+            Step::hand_edit(
+                &ww("w"),
+                Repo::App,
+                "README",
+                "app on main\n",
+                "resolved by hand\n",
+            ),
+            Step::git(&ww("w"), Repo::App, &["add", "README"]),
+            Step::tamper(
+                "delete app's replay records",
+                Tamper::DeleteReplayRecords(ww("w"), Repo::App),
+            ),
+            Step::rwv(&ww("w"), &[verb, "--continue"])
+                .expect(Exit::refuses_kind(RefusalKind::ReplayUnrecorded))
+                .may_rewrite(&[Repo::App])
+                .claim(Claim::OutputContains("no complete record of its replay"))
+                .claim(Claim::OutputContains(offered)),
+            Step::rwv(&ww("w"), &[verb, "--continue", "--take-as-finished"])
+                .expect(Exit::Succeeds)
+                .may_rewrite(&[Repo::App]),
+            landed
+                .expect(Exit::Succeeds)
+                .claim(Claim::OutputLine("resolved by hand")),
+        ],
+    )
+}
+
 /// How a landing composes the project repo in [`landing_writes_no_relock_of_its_own`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProjectLands {
@@ -27812,6 +27910,7 @@ pub fn a_carry_left_by_a_quit_is_unrecorded() -> Scenario {
         Step::git(&ww("w1"), Repo::App, &["rebase", "--quit"]),
         Step::rwv(&ww("w1"), &["sync", "--continue"])
             .expect(Exit::refuses_kind(RefusalKind::ReplayUnrecorded))
+            .claim(Claim::OutputLacks("--take-as-finished"))
             .claim(Claim::LocalStateUnchanged(ww("w1"))),
         Step::rwv(&ww("w1"), &["abort"])
             .expect(Exit::Succeeds)

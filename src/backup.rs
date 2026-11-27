@@ -877,7 +877,8 @@ pub(crate) fn replays_reported(
 /// The `rebased` backups `record`'s op kept, one of each branch a step of
 /// it replays or carries at the tip the step replays from, read from the
 /// stores of `root`'s checkouts. One outlives the op where its branch is
-/// published, or where its carry composed fewer commits than it held.
+/// published, where its carry composed fewer commits than it held, or where
+/// a `--take-as-finished` continue took a result no record accounts for.
 pub(crate) fn made_by(
     views: &crate::views::Views,
     record: &crate::op_state::OwnerRecord,
@@ -934,7 +935,9 @@ pub(crate) fn made_by(
         made.push(crate::op_state::KeptBackup {
             repo: repo.clone(),
             name,
-            outlives_op: dropped_a_commit || published(vcs.as_ref(), views, &dir, &branch),
+            outlives_op: dropped_a_commit
+                || take_in.taken_as_finished.contains_key(repo)
+                || published(vcs.as_ref(), views, &dir, &branch),
         });
     }
     made

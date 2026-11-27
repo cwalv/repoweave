@@ -472,7 +472,7 @@ fn abort_restores_a_reference_member_like_any_other() {
         "{{\"id\": \"{op_id}\", \"verb\": \"land\", \"history\": null, \"project\": \"{PROJECT}\", \
          \"source\": \"{root}\", \"target\": \"{target}\", \"retire\": false, \"phase\": \"replay\", \
          \
-         \"backends\": {{\"(project)\": \"git\", \"github/org/owned\": \"git\", \"github/org/reference\": \"git\"}}, \"started_at\": \"2026-05-27T10:00:00Z\", \"schema\": 9, \"release\": \"0.0.0\", \
+         \"backends\": {{\"(project)\": \"git\", \"github/org/owned\": \"git\", \"github/org/reference\": \"git\"}}, \"started_at\": \"2026-05-27T10:00:00Z\", \"schema\": 10, \"release\": \"0.0.0\", \
          \"take_in\": {{\"merge_upstream\": false, \"reset_to_upstream\": [], \"roles\": [], \
          \"repos\": [], \"dirty\": false, \"commit\": false, \"message\": null, \
          \"no_materialize\": false, \"upstream_tips\": {{}}, \

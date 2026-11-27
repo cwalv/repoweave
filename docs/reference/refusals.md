@@ -1351,8 +1351,14 @@ amend or a reset, in a way the rebase's record does not cover.
 commits by author, date or subject would guess, and a wrong guess pins a
 commit the branch never held or moves a pin onto the wrong one, without a word.
 
-**Exits.** The refusal prints the one that works. `rwv abort` puts back what
-the operation moved, keeping first, in the branch's slot, any tip it resets
+**Exits.** The refusal prints the ones that work. Where the branch is a
+rebase's result, as `rwv land` and `rwv sync` rebase a member or the project,
+`--continue --take-as-finished` takes the branch as it stands as the
+integration's result: the relock pins it, no pin elsewhere is moved by a guess
+at which commit became which, the operation records the tip it took for that
+repo, and the rebased backup of the tip the rebase left is kept after the
+operation ends. A carry's result is not taken this way. `rwv abort` puts back
+what the operation moved, keeping first, in the branch's slot, any tip it resets
 that holds a commit nothing else reaches, such as an amended one. Then rerun the
 verb. Nothing was moved by this refusal.
 
