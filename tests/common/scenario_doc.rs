@@ -86,7 +86,13 @@ impl Transcript {
         self.record(format!("git {}", shell_words(args)), dir, cmd)
     }
 
+    /// Every command a transcript records runs with line endings pinned
+    /// verbatim, so the config of the host running it cannot change what it
+    /// prints.
     fn record(&mut self, shown: String, _dir: &Path, mut cmd: Command) -> std::process::Output {
+        cmd.envs(crate::common::git_config_env(
+            crate::common::LineEndings::Verbatim.settings(),
+        ));
         let out = cmd.output().expect("the command runs");
         let shown = self.normalized(&shown);
         self.text.push_str(&format!("$ {shown}\n"));
