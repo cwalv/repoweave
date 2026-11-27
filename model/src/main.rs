@@ -9,7 +9,8 @@
 
 use rwv_model::explore::{explore, Limits, Outcome};
 use rwv_model::{
-    adopt, bracket, carry, checkouts, hold, integrate, linked, restore, seats, threaded, update,
+    adopt, bracket, carry, checkouts, hold, integrate, linked, member_move, restore, seats,
+    threaded, update,
 };
 
 const USAGE: &str = "usage:
@@ -53,6 +54,7 @@ const USAGE: &str = "usage:
                   [COMMON]
                   OPERATION: replay | merge | copy
   rwv-model update [--repos N] [--kills N] [--mut-recompute] [--mut-reset-over-relock] [COMMON]
+  rwv-model member-move [--kills N] [--mut-journal-after-commit] [--mut-progress-from-disk] [COMMON]
   rwv-model adopt [--members N] [--cross-fs] [--kills N] [--edits N] [--mut-both-unchecked]
                   [--mut-staging-trusted] [--mut-abort-skips-repoint] [--mut-remove-before-rename] [COMMON]
   rwv-model seats [--ops N] [--no-compare] [--no-reread]
@@ -444,6 +446,17 @@ fn explore_one(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String
             println!("integrate {cfg:?}");
             explore(&integrate::IntegrateModel::new(cfg), &limits)
         }
+        Some("member-move") => {
+            let cfg = member_move::Cfg {
+                kills: a.num("--kills", 2)? as u8,
+                mutants: member_move::Mutants {
+                    journal_after_commit: a.has("--mut-journal-after-commit"),
+                    progress_from_disk: a.has("--mut-progress-from-disk"),
+                },
+            };
+            println!("member-move {cfg:?}");
+            explore(&member_move::MemberMoveModel { cfg }, &limits)
+        }
         Some("adopt") => {
             let cfg = adopt::Cfg {
                 members: a.num("--members", 2)? as u8,
@@ -747,6 +760,7 @@ const RELEASE: &[&str] = &[
     "linked align --left unkeyed --edits 15 --kills 15 --concurrent",
     "adopt --members 2 --cross-fs --kills 6 --edits 4",
     "adopt --members 2 --kills 8 --edits 4",
+    "member-move --kills 8",
     "adopt --cross-fs --kills 2 --edits 2 --check-reduction",
     "linked align --placement placed --edits 15 --kills 15 --concurrent",
     "linked align --placement placed-mismatch --edits 15 --kills 15 --concurrent",
@@ -780,6 +794,8 @@ const RELEASE: &[&str] = &[
     "linked align --left other-op --kills 0 --edits 0 --mut-undo-by-journal --expect WRONG-WRITE",
     "linked prune --kills 1 --edits 0 --mut-doctor-finishes-keyed --expect WRONG-WRITE",
     "adopt --cross-fs --kills 1 --edits 1 --mut-both-unchecked --expect LOSS",
+    "member-move --kills 1 --mut-journal-after-commit --expect RECOVERY-FAILS",
+    "member-move --kills 1 --mut-progress-from-disk --expect WRONG-WRITE",
     "adopt --cross-fs --kills 1 --edits 0 --mut-staging-trusted --expect WRONG-WRITE",
     "adopt --kills 1 --edits 0 --mut-abort-skips-repoint --expect RECOVERY-FAILS",
     "adopt --cross-fs --kills 1 --edits 1 --mut-remove-before-rename --expect LOSS",

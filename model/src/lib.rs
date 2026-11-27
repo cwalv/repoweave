@@ -12,6 +12,7 @@ pub mod explore;
 pub mod hold;
 pub mod integrate;
 pub mod linked;
+pub mod member_move;
 pub mod recovers;
 pub mod restore;
 pub mod seats;

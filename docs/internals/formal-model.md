@@ -136,6 +136,18 @@ A violation prints the shortest trace from an initial state, and for
   that leaves the markers at the destination (`--mut-abort-skips-repoint`),
   and a copy that removes its source before the rename
   (`--mut-remove-before-rename`).
+- `member_move.rs`: `rwv member move`, members changing projects as one
+  operation over two project repos under its record and a savepoint of
+  each: the destination's add, then the source's remove, each written to
+  disk, committed under the operation's key, and known to abort as the
+  operation's. rwv is killed between any two steps; `--continue` judges what
+  is done from each repo's committed manifest, and `rwv abort` moves each
+  branch the operation committed on back to its savepoint. The operation
+  ends with both sides moved or both back (`WRONG-WRITE` otherwise), and
+  both ways out finish from every kill (`RECOVERY-FAILS` otherwise).
+  Mutants: a side's commit known to abort only through a tip journaled
+  after it (`--mut-journal-after-commit`), and progress judged from the
+  manifest on disk (`--mut-progress-from-disk`).
 - `hold.rs`: one checkout's hold and marker as other processes see them.
   A writer runs a bracketed write whose VCS step is a child it leads (the
   marker names the child's group before the handshake byte lets it run
@@ -453,6 +465,7 @@ The bounds each explorer reaches there:
 | `integrate` | replay over 2 repos at kills 2, hand 1, moves 1; copy and merge over 2 repos at kills 3, hand 2, moves 1; replay over 1 repo at kills 4, hand 3, moves 2; replay and copy concurrent at kills 2, hand 2, moves 1 | copy 12.0M states, 673 MB |
 | `update` | 3 repos, 6 kills | |
 | `adopt` | 2 members and the project across filesystems, 6 kills, 4 edits | 3.1M states, 157 MB, 12 s |
+| `member-move` | 8 kills | |
 | `checkouts` | create at edits 12, commits 8, kills 12; remove at edits 10, commits 6, kills 10, with and without consent; each concurrent | remove with consent 25.8M states, 1.7 GB, 6 minutes |
 | `recovers` | 4 calls | |
 | `linked` | every plan and leftover marker at 15 edits, 15 kills, concurrent | 293K states, 46 MB |
