@@ -595,22 +595,22 @@ pub(crate) fn text_merge_differs(sides: &ConflictSides, text_merge: &str) -> any
     Ok(differing(sides, text_merge)?.is_some())
 }
 
-/// Check the merge in flight in `dir`, where it left `rwv.toml` merged,
-/// against the merge of the values of its sides. Where they differ, journal
+/// Check the merge of `incoming` stopped in `dir`, where it left `rwv.toml`
+/// merged, against the merge of the values of its sides. Where they differ, journal
 /// the check's stop on the op at `workspace`, the working file left as the
 /// VCS merged it; return whether it did.
 pub(crate) fn check_merge_in_flight(
     vcs: &dyn Vcs,
     dir: &Path,
+    incoming: &CommitId,
     workspace: &Path,
 ) -> anyhow::Result<bool> {
-    let Some(incoming) = vcs.merge_in_flight(dir)? else {
-        return Ok(false);
-    };
-    if crate::vcs::read_view(vcs, dir)
-        .map(|view| view.unresolved_paths())?
-        .iter()
-        .any(|path| path == Manifest::FILE_NAME)
+    let seen = crate::vcs::read_view(vcs, dir)?;
+    if !crate::take_in::stopped_in(&seen, crate::vcs::StoppedKind::Merge)
+        || seen
+            .unresolved_paths()
+            .iter()
+            .any(|path| path == Manifest::FILE_NAME)
     {
         return Ok(false);
     }
@@ -618,7 +618,7 @@ pub(crate) fn check_merge_in_flight(
         return Ok(false);
     };
     let yours = crate::vcs::head_commit(vcs, dir)?.id().clone();
-    let Some(sides) = sides_to_check(vcs, dir, &yours, &incoming)? else {
+    let Some(sides) = sides_to_check(vcs, dir, &yours, incoming)? else {
         return Ok(false);
     };
     if differing(&sides, &text_merge)?.is_none() {
@@ -978,9 +978,7 @@ fn edited_text_merge(
 
 /// Whether no merge, replay or copy is in progress in `dir`.
 fn nothing_in_flight(vcs: &dyn Vcs, dir: &Path) -> anyhow::Result<bool> {
-    Ok(vcs.merge_in_flight(dir)?.is_none()
-        && vcs.rebase_in_flight(dir)?.is_none()
-        && vcs.copy_in_flight(dir)?.is_none())
+    Ok(crate::vcs::read_view(vcs, dir)?.stopped.is_none())
 }
 
 /// A check's stop that still stands where what it stopped was concluded
@@ -1049,32 +1047,15 @@ fn concluded_outside(
     ))
 }
 
-/// Whether the merge or replay in flight in `dir` takes in a commit the
-/// operation `record` journaled taking in there.
+/// Whether the merge or replay stopped in `dir`, if one is, is a step of
+/// the operation `record`.
 fn in_flight_is_the_operations(
     vcs: &dyn Vcs,
     dir: &Path,
     record: &crate::op_state::OwnerRecord,
 ) -> anyhow::Result<bool> {
-    let incoming = match vcs.merge_in_flight(dir)? {
-        Some(merging) => merging,
-        None => match vcs.rebase_in_flight(dir)? {
-            Some(onto) => onto,
-            None => return Ok(true),
-        },
-    };
-    let project = crate::manifest::RepoKey::Project;
-    Ok(record.take_in.as_ref().is_some_and(|take_in| {
-        take_in
-            .merges()
-            .any(|m| m.repo == project && m.source == incoming)
-            || take_in
-                .rebases()
-                .any(|r| r.repo == project && r.onto == incoming)
-            || take_in
-                .carries()
-                .any(|c| c.repo == project && c.onto == incoming)
-    }))
+    let seen = crate::vcs::read_view(vcs, dir)?;
+    Ok(seen.stopped.is_none() || crate::take_in::own_stop(&seen, &record.id).is_some())
 }
 
 /// The VCS's own steps for resolving `paths`, a line each, left out where
@@ -1143,13 +1124,10 @@ pub(crate) fn enter_stop(vcs: &dyn Vcs, dir: &Path, workspace: &Path, resume: &s
 /// The project branch a carry of the op at `workspace` is replaying, while
 /// one is: the last carry journaled whose replay has not ended.
 fn carried_branch(workspace: &Path) -> Option<String> {
-    crate::op_state::read_owner(workspace)
-        .ok()??
-        .take_in?
-        .carries()
-        .filter(|c| c.repo == crate::manifest::RepoKey::Project && c.composed.is_none())
-        .last()
-        .map(|c| c.branch.clone())
+    let owner = crate::op_state::read_owner(workspace).ok()??;
+    crate::take_in::uncomposed_project_carries(&owner, workspace)
+        .pop()
+        .map(|c| c.branch)
 }
 
 fn unmerged(vcs: &dyn Vcs, dir: &Path) -> anyhow::Result<bool> {

@@ -15,7 +15,6 @@ use crate::refusal::RefusalKind;
 use crate::vcs::ReadStore;
 use crate::vcs::{
     AttachedRef, BackupSource, CommitId, RawRefName, ResolvedRevisionId, SavepointDrop, Vcs,
-    VcsError,
 };
 use crate::workspace::WorkspaceContext;
 use anyhow::Context;
@@ -141,6 +140,7 @@ impl Op {
                 resume = op_state::resume_command(record.verb),
             );
         }
+        crate::take_in::recover_interrupted(&record, resolved.owner_workspace.as_path())?;
         let take_in = record
             .take_in
             .context("the op record holds no take-in to resume")?;
@@ -154,6 +154,38 @@ impl Op {
         ))
     }
 
+    /// File a savepoint under the op's key in each of `repos` that holds
+    /// none. [`Op::begin`] files every one before the op moves any repo, so
+    /// one it holds none in is one a kill stopped it filing, and unmoved.
+    pub(crate) fn refile(&self, repos: &[(PathBuf, Box<dyn Vcs>)]) -> anyhow::Result<()> {
+        let key = SavepointKey::Op(self.id.clone());
+        for (dir, vcs) in repos {
+            if vcs
+                .store_view(dir)
+                .ok()
+                .and_then(|view| view.saved_tip(&key))
+                .is_some()
+            {
+                continue;
+            }
+            let filing = [crate::vcs::SavepointFiling::Checkout {
+                dir: dir.to_path_buf(),
+            }];
+            if let Err(e) = vcs
+                .open_store(dir)
+                .and_then(|store| store.file_savepoints(&key, &filing))
+            {
+                crate::refuse!(
+                    RefusalKind::SavepointUnfiled,
+                    "could not file the savepoint of {} the operation began filing, so it does \
+                     not go on: {e:#}",
+                    dir.display()
+                );
+            }
+        }
+        Ok(())
+    }
+
     /// The op a resumed run goes on under.
     pub(crate) fn adopt(op: &Op) -> Op {
         Op {
@@ -164,12 +196,14 @@ impl Op {
 
     /// The op is done: clear its record and drop its savepoints.
     pub(crate) fn finish(&self, repos: &[(PathBuf, Box<dyn Vcs>)]) {
+        if let Ok(Some(owner)) = op_state::read_owner(&self.workspace) {
+            crate::sync::release_records_in(&self.workspace, &owner);
+        }
         for (dir, vcs) in repos {
             let key = SavepointKey::Op(self.id.clone());
             let _ = vcs
                 .open_store(dir)
                 .and_then(|store| store.drop_savepoints(&key, SavepointDrop::All));
-            let _ = vcs.forget_replays(dir);
         }
         op_state::clear_all_at(&self.workspace);
     }
@@ -285,310 +319,28 @@ pub(crate) fn reset_to_upstream(
         .map(|(kept, _)| kept)?;
     match on {
         Some(on) => {
-            vcs.reset_attached_ref_keeping(on, upstream, &kept)?;
-        }
-        None => {
-            op_state::journal_ref_move(
+            op_state::journal_held_ref_move(
                 workspace,
                 RefMove {
                     repo: key,
                     branch: branch.as_str().to_owned(),
-                    from: tip.id().clone(),
                     to: upstream.id().clone(),
                 },
             )?;
-            vcs.open_store(dir)?
-                .move_branch(crate::vcs::BranchMove::Tip {
-                    branch: branch.clone(),
-                    expect: crate::vcs::Expect::Tip(tip.id().clone()),
-                    to: upstream.id().clone(),
-                    warrant: crate::vcs::MoveWarrant::Kept(kept.clone()),
-                })?;
+            vcs.reset_attached_ref_keeping(on, upstream, &kept)?;
         }
+        None => op_state::move_ref(
+            workspace,
+            &vcs.open_store(dir)?,
+            RefMove {
+                repo: key,
+                branch: branch.as_str().to_owned(),
+                to: upstream.id().clone(),
+            },
+            tip.id(),
+            crate::vcs::MoveWarrant::Kept(kept.clone()),
+        )?,
     }
     crate::test_pause::point("reset-to-upstream");
     Ok(kept.backup().name.to_string())
-}
-
-/// A branch an op moved as a ref that abort did not simply put back.
-#[derive(Debug)]
-pub(crate) enum RefMoveLeft {
-    /// Left where it is: something other than the op moved it, or a checkout
-    /// holds it, or it is gone.
-    Foreign {
-        repo: RepoKey,
-        branch: String,
-        dir: PathBuf,
-        now: Option<CommitId>,
-        held_at: Vec<PathBuf>,
-        error: Option<VcsError>,
-    },
-    /// Put back over a tip holding a commit nothing else reaches, kept first
-    /// in the branch's backup slot.
-    Kept {
-        repo: RepoKey,
-        branch: String,
-        dir: PathBuf,
-        to: CommitId,
-        backup: String,
-    },
-}
-
-/// Put back the branches an op moved as refs, each from whatever tip it sits
-/// at now, that tip kept first in the branch's backup slot where it holds a
-/// commit nothing else reaches; a branch moved more than once is kept from
-/// its last tip only. A branch a checkout holds is left, as one that is gone
-/// is.
-pub(crate) fn restore_ref_moves(
-    workspace: &Path,
-    project_dir: Option<&Path>,
-    moves: &[RefMove],
-    backends: &crate::op_state::Backends,
-) -> Vec<RefMoveLeft> {
-    walk_ref_moves(workspace, project_dir, moves, backends, true)
-}
-
-/// What [`restore_ref_moves`] would leave, each as it would report it,
-/// writing nothing.
-pub(crate) fn judge_ref_moves(
-    workspace: &Path,
-    project_dir: Option<&Path>,
-    moves: &[RefMove],
-    backends: &crate::op_state::Backends,
-) -> Vec<RefMoveLeft> {
-    walk_ref_moves(workspace, project_dir, moves, backends, false)
-}
-
-fn walk_ref_moves(
-    workspace: &Path,
-    project_dir: Option<&Path>,
-    moves: &[RefMove],
-    backends: &crate::op_state::Backends,
-    write: bool,
-) -> Vec<RefMoveLeft> {
-    let mut left = Vec::new();
-    let mut put_back: std::collections::BTreeMap<(PathBuf, String), CommitId> =
-        std::collections::BTreeMap::new();
-    let mut slotted: std::collections::BTreeSet<(PathBuf, String)> =
-        std::collections::BTreeSet::new();
-    for (at, moved) in moves.iter().enumerate().rev() {
-        let dir = match (&moved.repo, project_dir) {
-            (RepoKey::Member(path), _) => workspace.join(path.as_path()),
-            (RepoKey::Project, Some(dir)) => dir.to_path_buf(),
-            (RepoKey::Project, None) => continue,
-        };
-        let branch = RawRefName::new(moved.branch.clone());
-        let Some(vcs) = backends.get(&moved.repo).map(|t| crate::vcs::vcs_for(*t)) else {
-            left.push(RefMoveLeft::Foreign {
-                repo: moved.repo.clone(),
-                branch: moved.branch.clone(),
-                dir,
-                now: None,
-                held_at: Vec::new(),
-                error: Some(VcsError::not_a_checkout(
-                    workspace.join(moved.repo.to_string()),
-                )),
-            });
-            continue;
-        };
-        let key = (dir.clone(), moved.branch.clone());
-        let now = match put_back.get(&key) {
-            Some(tip) => Some(tip.clone()),
-            None => vcs
-                .store_view(&dir)
-                .map(|view| view.resolved_tip(&branch))
-                .ok()
-                .flatten()
-                .map(|now| now.id().clone()),
-        };
-        let back_before = moves[..=at]
-            .iter()
-            .filter(|m| m.repo == moved.repo && m.branch == moved.branch)
-            .any(|m| now.as_ref() == Some(&m.from));
-        if back_before {
-            continue;
-        }
-        let held_at = vcs
-            .store_view(&dir)
-            .map(|view| view.holders(&branch))
-            .unwrap_or_default();
-        if now.is_some() && !held_at.is_empty() {
-            left.push(RefMoveLeft::Foreign {
-                repo: moved.repo.clone(),
-                branch: moved.branch.clone(),
-                dir,
-                now,
-                held_at,
-                error: None,
-            });
-            continue;
-        }
-        if !write {
-            if now.is_some() {
-                put_back.insert(key, moved.from.clone());
-            } else {
-                left.push(RefMoveLeft::Foreign {
-                    repo: moved.repo.clone(),
-                    branch: moved.branch.clone(),
-                    dir,
-                    now,
-                    held_at,
-                    error: None,
-                });
-            }
-            continue;
-        }
-        let restored = match &now {
-            Some(now) => (|| {
-                let kept = if slotted.insert(key.clone()) {
-                    vcs.keep_in_slot(
-                        &dir,
-                        &BackupSource::Branch(branch.clone()),
-                        now,
-                        &moved.from,
-                    )?
-                } else {
-                    None
-                };
-                vcs.restore_branch_ref(&dir, &branch, now, &moved.from)?;
-                if let Some(kept) = kept {
-                    left.push(RefMoveLeft::Kept {
-                        repo: moved.repo.clone(),
-                        branch: moved.branch.clone(),
-                        dir: dir.clone(),
-                        to: moved.from.clone(),
-                        backup: kept.backup().name.to_string(),
-                    });
-                }
-                Ok(())
-            })(),
-            None => vcs.restore_branch_ref(&dir, &branch, &moved.to, &moved.from),
-        };
-        if let Err(error) = restored {
-            left.push(RefMoveLeft::Foreign {
-                repo: moved.repo.clone(),
-                branch: moved.branch.clone(),
-                dir,
-                now,
-                held_at,
-                error: Some(error),
-            });
-        }
-    }
-    left
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::process::Command;
-
-    fn git(dir: &Path, args: &[&str]) -> String {
-        let out = Command::new("git")
-            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-            .args(args)
-            .current_dir(dir)
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{args:?}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        String::from_utf8(out.stdout).unwrap().trim().to_owned()
-    }
-
-    fn commit(dir: &Path, text: &str) -> CommitId {
-        std::fs::write(dir.join("f"), text).unwrap();
-        git(dir, &["add", "f"]);
-        git(dir, &["commit", "-qm", text]);
-        CommitId::parse(&git(dir, &["rev-parse", "HEAD"])).unwrap()
-    }
-
-    fn member_with_a_moved_branch() -> (tempfile::TempDir, RefMove, PathBuf) {
-        let tmp = crate::tempdir().unwrap();
-        let dir = tmp.path().join("m");
-        std::fs::create_dir(&dir).unwrap();
-        git(&dir, &["init", "-q", "-b", "main"]);
-        let from = commit(&dir, "one");
-        let to = commit(&dir, "two");
-        git(&dir, &["checkout", "-q", "--detach"]);
-        let moved = RefMove {
-            repo: RepoKey::Member(crate::manifest::RepoPath::new("m").unwrap()),
-            branch: "main".to_owned(),
-            from,
-            to,
-        };
-        (tmp, moved, dir)
-    }
-
-    fn backends() -> crate::op_state::Backends {
-        crate::op_state::Backends::from([
-            (RepoKey::Project, crate::manifest::VcsType::Git),
-            (
-                RepoKey::Member(crate::manifest::RepoPath::new("m").unwrap()),
-                crate::manifest::VcsType::Git,
-            ),
-        ])
-    }
-
-    fn slot_tip(dir: &Path) -> Option<CommitId> {
-        crate::git::git_vcs()
-            .listed_backups(dir, crate::vcs::RemoteTracking::Counted)
-            .unwrap()
-            .into_iter()
-            .find(|listed| listed.backup.name.as_str() == "main/aborted")
-            .map(|listed| listed.backup.tip.id().clone())
-    }
-
-    #[test]
-    fn a_branch_the_op_moved_as_a_ref_is_put_back_its_tip_kept_in_the_branch_slot() {
-        let (tmp, moved, dir) = member_with_a_moved_branch();
-        let left = restore_ref_moves(tmp.path(), None, std::slice::from_ref(&moved), &backends());
-        assert!(matches!(&left[..], [RefMoveLeft::Kept { .. }]), "{left:?}");
-        assert_eq!(slot_tip(&dir).as_ref(), Some(&moved.to));
-        assert_eq!(git(&dir, &["rev-parse", "main"]), moved.from.as_str());
-    }
-
-    #[test]
-    fn a_branch_whose_tip_another_branch_reaches_is_put_back_keeping_nothing() {
-        let (tmp, moved, dir) = member_with_a_moved_branch();
-        git(&dir, &["branch", "other", moved.to.as_str()]);
-        let left = restore_ref_moves(tmp.path(), None, std::slice::from_ref(&moved), &backends());
-        assert!(left.is_empty(), "{left:?}");
-        assert_eq!(slot_tip(&dir), None);
-        assert_eq!(git(&dir, &["rev-parse", "main"]), moved.from.as_str());
-    }
-
-    #[test]
-    fn a_branch_that_moved_since_the_op_wrote_it_is_put_back_its_tip_kept() {
-        let (tmp, moved, dir) = member_with_a_moved_branch();
-        git(&dir, &["checkout", "-q", "main"]);
-        let later = commit(&dir, "three");
-        git(&dir, &["checkout", "-q", "--detach"]);
-        let left = restore_ref_moves(tmp.path(), None, std::slice::from_ref(&moved), &backends());
-        assert!(matches!(&left[..], [RefMoveLeft::Kept { .. }]), "{left:?}");
-        assert_eq!(slot_tip(&dir), Some(later));
-        assert_eq!(git(&dir, &["rev-parse", "main"]), moved.from.as_str());
-    }
-
-    #[test]
-    fn a_branch_the_op_moved_twice_is_judged_as_its_restore_walks_it() {
-        let (tmp, first, dir) = member_with_a_moved_branch();
-        git(&dir, &["checkout", "-q", "main"]);
-        let later = commit(&dir, "three");
-        git(&dir, &["checkout", "-q", "--detach"]);
-        let second = RefMove {
-            from: first.to.clone(),
-            to: later,
-            ..first.clone()
-        };
-        let moves = [first.clone(), second];
-        assert!(judge_ref_moves(tmp.path(), None, &moves, &backends()).is_empty());
-        let left = restore_ref_moves(tmp.path(), None, &moves, &backends());
-        assert!(matches!(&left[..], [RefMoveLeft::Kept { .. }]), "{left:?}");
-        assert_eq!(slot_tip(&dir).as_ref(), Some(&moves[1].to));
-        assert_eq!(git(&dir, &["rev-parse", "main"]), first.from.as_str());
-        assert!(judge_ref_moves(tmp.path(), None, &moves, &backends()).is_empty());
-    }
 }

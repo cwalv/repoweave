@@ -1505,7 +1505,12 @@ pub fn rejudge_resolved(resumed: &Resumed<'_>, source_root: &Path) -> anyhow::Re
     let ours = match staged {
         Some(staged) => match Manifest::from_toml_str(&staged) {
             Ok(ours) => ours,
-            Err(error) if vcs.merge_in_flight(&dir)?.is_some() => {
+            Err(error)
+                if crate::take_in::stopped_in(
+                    &crate::vcs::read_view(vcs, &dir)?,
+                    crate::vcs::StoppedKind::Merge,
+                ) =>
+            {
                 return Err(crate::project_merge::unparseable_result(
                     vcs,
                     &label,
@@ -2531,12 +2536,6 @@ fn judge_receiving_checkout(
     Ok(Moves::InCheckout)
 }
 
-/// Delete each branch an op created that still sits where it was created, or
-/// where the op moved it (put back first), and that another branch reaches,
-/// newest first. `dir_of` names a checkout of the member's store. Returns
-/// those left, each with why. Without `write` nothing is deleted or moved,
-/// and the checkouts in `freed`, which the caller switches off first, do not
-/// hold a branch.
 /// What an abort's restore leaves of the branches around a branch it
 /// deletes: the checkouts it moves, the branches it moves as refs, and the
 /// tips it moves both to.
@@ -2555,11 +2554,15 @@ pub(crate) enum Undo<'a> {
     Delete,
 }
 
-/// Delete each branch in `created`, or judge each as `how` says.
+/// Delete each branch in `created` that sits where it was created, abort's
+/// restore having put back one the op moved, and that another branch reaches,
+/// newest first; or judge each as `how` says, a branch the restore puts back
+/// judged as it will stand. `dir_of` names a checkout of the member's store,
+/// and the checkouts in `freed`, which the caller switches off first, do not
+/// hold a branch. Returns those left, each with why.
 pub(crate) fn undo_created(
     dir_of: impl Fn(&RepoPath) -> Option<(PathBuf, Box<dyn Vcs>)>,
     created: &[CreatedRef],
-    wrote: Option<&BTreeMap<RepoKey, CommitId>>,
     freed: &[PathBuf],
     how: Undo<'_>,
 ) -> Vec<(RepoKey, String, String)> {
@@ -2570,15 +2573,7 @@ pub(crate) fn undo_created(
         };
         let branch = RawRefName::new(made.branch.clone());
         let undone = match dir_of(path) {
-            Some((dir, vcs)) => undo_one(
-                vcs.as_ref(),
-                &dir,
-                &branch,
-                &made.at,
-                wrote.and_then(|w| w.get(&made.repo)),
-                freed,
-                how,
-            ),
+            Some((dir, vcs)) => undo_one(vcs.as_ref(), &dir, &branch, &made.at, freed, how),
             None => Err("no checkout of its repo is left to reach it from".to_owned()),
         };
         if let Err(why) = undone {
@@ -2593,7 +2588,6 @@ fn undo_one(
     dir: &Path,
     branch: &RawRefName,
     at: &CommitId,
-    wrote: Option<&CommitId>,
     freed: &[PathBuf],
     how: Undo<'_>,
 ) -> Result<(), String> {
@@ -2624,12 +2618,9 @@ fn undo_one(
                     .join(", ")
             ))
         }
-        Some(tip) if Some(tip.id()) == wrote && tip.id() != at => {
-            if matches!(how, Undo::Delete) {
-                vcs.restore_branch_ref(dir, branch, tip.id(), at)
-                    .map_err(|e| format!("{e:#}"))?;
-            }
-        }
+        Some(tip)
+            if tip.id() != at
+                && matches!(how, Undo::Judge(restored) if restored.branches.contains(branch)) => {}
         Some(tip) if tip.id() != at => {
             return Err(format!(
                 "it moved to {} since the op created it at {}",
@@ -2837,7 +2828,6 @@ mod undo_created_tests {
             undo_created(
                 |_| Some((dir.to_path_buf(), crate::git::git_vcs())),
                 &created,
-                None,
                 &[],
                 Undo::Judge(restored),
             )

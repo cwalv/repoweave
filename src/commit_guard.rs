@@ -3,14 +3,9 @@
 //! what that commit carries.
 
 use crate::diagnosis::{ChoiceId, State};
-use crate::vcs::{CommitId, ConflictOp, MidOperation, Vcs};
+use crate::vcs::{MidOperation, Vcs};
 use std::fmt;
 use std::path::Path;
-
-/// The one in-flight operation a commit may conclude: rwv's own copy of
-/// `.0`, all of whose paths are merged.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct ConcludingCopy<'a>(pub(crate) &'a CommitId);
 
 /// Refuse while the project repo at `dir` is in the middle of a merge,
 /// rebase, cherry-pick or revert, or holds a conflicted path. `workspace` is
@@ -22,17 +17,7 @@ pub(crate) fn refuse_commit_mid_operation(
     dir: &Path,
     workspace: Option<&Path>,
 ) -> anyhow::Result<()> {
-    judge(vcs, repo, dir, workspace, None)
-}
-
-/// [`refuse_commit_mid_operation`] for the commit that concludes `copy`.
-pub(crate) fn refuse_commit_mid_operation_but(
-    vcs: &dyn Vcs,
-    repo: impl fmt::Display,
-    dir: &Path,
-    copy: ConcludingCopy<'_>,
-) -> anyhow::Result<()> {
-    judge(vcs, repo, dir, None, Some(copy))
+    judge(vcs, repo, dir, workspace)
 }
 
 fn judge(
@@ -40,7 +25,6 @@ fn judge(
     repo: impl fmt::Display,
     dir: &Path,
     workspace: Option<&Path>,
-    concluding: Option<ConcludingCopy<'_>>,
 ) -> anyhow::Result<()> {
     if !vcs.open(dir).is_ok() {
         return Ok(());
@@ -49,13 +33,6 @@ fn judge(
     let unmerged = crate::vcs::read_view(vcs, dir).map(|view| view.unresolved_paths())?;
     if op.is_none() && unmerged.is_empty() {
         return Ok(());
-    }
-    if let (Some(ConflictOp::CherryPick), Some(ConcludingCopy(copied)), true) =
-        (op, concluding, unmerged.is_empty())
-    {
-        if vcs.copy_in_flight(dir)?.as_ref() == Some(copied) {
-            return Ok(());
-        }
     }
     let subject = match op {
         Some(op) => format!("a {op} in progress"),

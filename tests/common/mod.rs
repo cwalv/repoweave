@@ -1743,6 +1743,30 @@ pub fn land_plan_json_after_advancing(
     serde_json::to_string(&plan).unwrap()
 }
 
+/// Journal on `plan` the relock that left each repo at its tip in `tips`,
+/// the project's being the commit the relock stood on; nothing where `tips`
+/// names no project tip.
+pub fn journal_relocked(
+    plan: &mut repoweave::op_state::TakeInRecord,
+    tips: &std::collections::BTreeMap<repoweave::manifest::RepoKey, repoweave::vcs::CommitId>,
+) {
+    let Some(onto) = tips.get(&repoweave::manifest::RepoKey::Project) else {
+        return;
+    };
+    plan.journal(repoweave::op_state::Intent::Relock(
+        repoweave::op_state::Relocking {
+            onto: onto.clone(),
+            members: tips
+                .iter()
+                .filter_map(|(key, tip)| match key {
+                    repoweave::manifest::RepoKey::Member(path) => Some((path.clone(), tip.clone())),
+                    repoweave::manifest::RepoKey::Project => None,
+                })
+                .collect(),
+        },
+    ));
+}
+
 /// Journal each of `repos` as a checkout of the target's workspace the
 /// landing advanced, to its tip in `tips`, else to its receiving branch's
 /// tip as the plan read it.

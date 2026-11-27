@@ -35,6 +35,15 @@ pub(super) struct GitHistory {
 }
 
 impl GitHistory {
+    /// Where git runs: the checkout the store was opened through, while it
+    /// stands, which attributes are read from; else the store itself.
+    fn run_in(&self) -> &Path {
+        match self.run_in.exists() {
+            true => &self.run_in,
+            false => &self.common_dir,
+        }
+    }
+
     pub(super) fn new(run_in: &Path, common_dir: &Path) -> Self {
         Self {
             run_in: run_in.to_path_buf(),
@@ -64,7 +73,7 @@ impl GitHistory {
     }
 
     fn output(&self, args: &[&str], input: &[u8]) -> Result<Output, VcsError> {
-        output_in(&self.run_in, args, input)
+        output_in(self.run_in(), args, input)
     }
 
     /// `args`' output, or, where git fails, `NotInStore` for the first of
@@ -77,7 +86,7 @@ impl GitHistory {
         self.absent(ids)?;
         Err(failed(
             args,
-            &self.run_in,
+            self.run_in(),
             String::from_utf8_lossy(&output.stderr).into_owned(),
         ))
     }
@@ -99,7 +108,7 @@ impl GitHistory {
             .find(|(_, line)| line.ends_with(" missing"))
         {
             Some((id, _)) => Err(VcsError::NotInStore {
-                repo: self.run_in.clone(),
+                repo: self.run_in().to_path_buf(),
                 id: id.to_string(),
             }),
             None => Ok(()),
@@ -108,11 +117,11 @@ impl GitHistory {
 
     fn text(&self, args: &[&str], bytes: Vec<u8>) -> Result<String, VcsError> {
         String::from_utf8(bytes)
-            .map_err(|_| failed(args, &self.run_in, "git output not valid UTF-8".to_owned()))
+            .map_err(|_| failed(args, self.run_in(), "git output not valid UTF-8".to_owned()))
     }
 
     fn id(&self, args: &[&str], printed: &str) -> Result<CommitId, VcsError> {
-        CommitId::parse(printed.trim()).map_err(|e| failed(args, &self.run_in, format!("{e:#}")))
+        CommitId::parse(printed.trim()).map_err(|e| failed(args, self.run_in(), format!("{e:#}")))
     }
 
     fn read_relation(&self, a: &CommitId, b: &CommitId) -> Result<Relation, VcsError> {
@@ -124,9 +133,9 @@ impl GitHistory {
             .split_whitespace()
             .map(str::parse)
             .collect::<Result<_, _>>()
-            .map_err(|_| failed(&args, &self.run_in, format!("unreadable: {out}")))?;
+            .map_err(|_| failed(&args, self.run_in(), format!("unreadable: {out}")))?;
         let [ahead, behind] = counts[..] else {
-            return Err(failed(&args, &self.run_in, format!("unreadable: {out}")));
+            return Err(failed(&args, self.run_in(), format!("unreadable: {out}")));
         };
         Ok(match (ahead, behind) {
             (0, 0) => Relation::Same,
@@ -149,7 +158,7 @@ impl GitHistory {
             }
             return Err(failed(
                 &args,
-                &self.run_in,
+                self.run_in(),
                 String::from_utf8_lossy(&output.stderr).into_owned(),
             ));
         }
@@ -202,7 +211,7 @@ impl GitHistory {
         let mut next = || {
             fields
                 .next()
-                .ok_or_else(|| failed(args, &self.run_in, format!("unreadable: {record:?}")))
+                .ok_or_else(|| failed(args, self.run_in(), format!("unreadable: {record:?}")))
         };
         let id = self.id(args, next()?)?;
         let parents = next()?
@@ -242,13 +251,13 @@ impl GitHistory {
         let asked = format!("{name}^{{{kind}}}\n{name}:{path}\n");
         let out = self.run(&args, &ids, asked.as_bytes())?;
         let mut objects = Objects::new(&out);
-        if objects.next(&args, &self.run_in)?.is_none() {
+        if objects.next(&args, self.run_in())?.is_none() {
             return Err(VcsError::NotInStore {
-                repo: self.run_in.clone(),
+                repo: self.run_in().to_path_buf(),
                 id: name.to_owned(),
             });
         }
-        match objects.next(&args, &self.run_in)? {
+        match objects.next(&args, self.run_in())? {
             Some((header, body)) => {
                 Ok((header.split(' ').nth(1) == Some("blob")).then(|| body.to_vec()))
             }
@@ -272,7 +281,7 @@ impl GitHistory {
             return Ok(());
         }
         Err(VcsError::NotInStore {
-            repo: self.run_in.clone(),
+            repo: self.run_in().to_path_buf(),
             id: String::from_utf8_lossy(&output.stdout).trim().to_owned(),
         })
     }
@@ -285,12 +294,16 @@ impl GitHistory {
             let record = std::str::from_utf8(record).map_err(|_| {
                 failed(
                     &listing_args,
-                    &self.run_in,
+                    self.run_in(),
                     "a path is not UTF-8".to_owned(),
                 )
             })?;
             let (meta, path) = record.split_once('\t').ok_or_else(|| {
-                failed(&listing_args, &self.run_in, format!("unreadable: {record}"))
+                failed(
+                    &listing_args,
+                    self.run_in(),
+                    format!("unreadable: {record}"),
+                )
             })?;
             let mut fields = meta.split(' ');
             if let (Some("blob"), Some(oid)) = (fields.nth(1), fields.next()) {
@@ -306,13 +319,13 @@ impl GitHistory {
         let mut objects = Objects::new(&blobs);
         entries
             .into_iter()
-            .map(|(path, oid)| match objects.next(&args, &self.run_in)? {
+            .map(|(path, oid)| match objects.next(&args, self.run_in())? {
                 Some((_, body)) => Ok(CommittedFile {
                     path,
                     content: body.to_vec(),
                 }),
                 None => Err(VcsError::NotInStore {
-                    repo: self.run_in.clone(),
+                    repo: self.run_in().to_path_buf(),
                     id: oid,
                 }),
             })
@@ -556,8 +569,8 @@ impl History for GitHistory {
         theirs: &CommitId,
         derived: &DerivedContentPolicy,
     ) -> Result<crate::vcs::Merged, VcsError> {
-        let kept = super::merge_keeps(&self.run_in, derived, ours, theirs)?;
-        super::GitVcs::merge_tree_resolving(&self.run_in, ours, theirs, kept)
+        let kept = super::merge_keeps(self.run_in(), derived, ours, theirs)?;
+        super::GitVcs::merge_tree_resolving(self.run_in(), ours, theirs, kept)
     }
 
     fn changed_paths(&self, from: &CommitId, to: &CommitId) -> Result<Vec<String>, VcsError> {

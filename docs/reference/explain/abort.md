@@ -46,9 +46,8 @@ working copy abort last discarded there (named for the branch the checkout
 is on). The next abort that keeps something there overwrites it: a slot is
 one deep, like the VCS's own record of the last tip a reset moved off. What
 an earlier abort kept and a later one overwrote stays in the VCS's own
-history of that slot until that expires (git: `git -C <checkout> log -g -p
-refs/rwv/backup/<branch>/aborted`, and the same for
-`<branch>/aborted-working-copy`). `rwv backup list` shows the slots with the
+history of that slot until that expires, which `rwv backup show <repo>
+<name>` shows for `<branch>/aborted` and `<branch>/aborted-working-copy`. `rwv backup list` shows the slots with the
 other backups, `rwv backup drop` drops one with its history, and
 `rwv backup prune` takes one only once a branch reaches what it holds, as it
 takes any backup that holds nothing a branch does not.

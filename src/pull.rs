@@ -625,7 +625,10 @@ fn reset_project(
     report.into_result()?;
     let repos = savepoint_repos(ctx, project);
     let op = match &how.resumed {
-        Some((op, _)) => Op::adopt(op),
+        Some((op, _)) => {
+            op.refile(&repos)?;
+            Op::adopt(op)
+        }
         None => Op::begin(
             ctx.active_path(),
             project,

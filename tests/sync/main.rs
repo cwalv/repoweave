@@ -26,6 +26,7 @@ mod land_envelope_derivation_test;
 mod land_ff_advance_decline_chain_test;
 mod land_json_test;
 mod land_memberless_project_test;
+mod land_reports_resume_test;
 mod land_test;
 mod late_added_member_test;
 mod lock_by_name_test;

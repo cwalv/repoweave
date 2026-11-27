@@ -167,23 +167,6 @@ pub(crate) fn commit_annotated(
     commit_unguarded(vcs, dir, paths, message, lock, naming, annotations)
 }
 
-/// [`commit_annotated`] for the commit that concludes `copy`, the one
-/// operation in flight that commit may conclude.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn commit_concluding_copy(
-    vcs: &dyn Vcs,
-    dir: &Path,
-    paths: &[&str],
-    message: &str,
-    lock: Option<&LockFile>,
-    naming: &Naming,
-    annotations: Vec<Annotation>,
-    copy: crate::commit_guard::ConcludingCopy<'_>,
-) -> anyhow::Result<bool> {
-    crate::commit_guard::refuse_commit_mid_operation_but(vcs, dir.display(), dir, copy)?;
-    commit_unguarded(vcs, dir, paths, message, lock, naming, annotations)
-}
-
 fn commit_unguarded(
     vcs: &dyn Vcs,
     dir: &Path,
@@ -225,42 +208,77 @@ fn commit_unguarded(
     Ok(true)
 }
 
-/// Commit the merge staged in `dir`, whose `rwv.lock` stages `lock`,
-/// recording each pin of a member `naming` names that moves from the one
-/// `first`'s lock holds.
-pub(crate) fn commit_merge(
+/// The re-pins `naming` names from the pins `dir`'s HEAD holds to `lock`'s,
+/// then `annotations`.
+pub(crate) fn lock_notes(
     vcs: &dyn Vcs,
     dir: &Path,
-    parents: (&CommitId, &CommitId),
-    message: &str,
     lock: Option<&LockFile>,
     naming: &Naming,
-) -> Result<CommitId, VcsError> {
-    commit_merge_annotated(vcs, dir, parents, message, lock, naming, Vec::new())
-}
-
-/// [`commit_merge`], recording `extra` too, after the re-pins.
-pub(crate) fn commit_merge_annotated(
-    vcs: &dyn Vcs,
-    dir: &Path,
-    (first, second): (&CommitId, &CommitId),
-    message: &str,
-    lock: Option<&LockFile>,
-    naming: &Naming,
-    extra: Vec<Annotation>,
-) -> Result<CommitId, VcsError> {
-    let mut annotations = match lock {
+    annotations: Vec<Annotation>,
+) -> Vec<Annotation> {
+    let mut recorded = match lock {
         Some(lock) => repins(
             vcs,
             dir,
-            Some(ResolvedRevisionId::from(first.clone())),
+            crate::vcs::head_commit(vcs, dir).ok(),
             lock,
             naming,
         ),
         None => Vec::new(),
     };
+    recorded.extend(annotations);
+    recorded
+}
+
+/// A commit of the next-commit versions of `paths` with `notes` as an
+/// operation's step keyed `key`, the commit made named in the record under
+/// it; `false`, writing nothing, where none of `paths` is staged.
+pub(crate) fn commit_keyed(
+    vcs: &dyn Vcs,
+    dir: &Path,
+    paths: &[&str],
+    message: &str,
+    notes: &[Annotation],
+    key: &crate::vcs::RecordKey,
+) -> anyhow::Result<bool> {
+    crate::commit_guard::refuse_commit_mid_operation(vcs, dir.display(), dir, None)?;
+    let checkout = vcs.open(dir)?;
+    let seen = checkout.view()?;
+    let staged = vcs.staged_paths(dir)?;
+    if !paths.iter().any(|p| staged.iter().any(|s| s == p)) {
+        return Ok(false);
+    }
+    checkout.commit(
+        &seen,
+        crate::vcs::CommitWhat::Paths(paths.iter().map(|p| (*p).to_owned()).collect()),
+        message,
+        notes,
+        Some(key),
+    )?;
+    Ok(true)
+}
+
+/// The notes of a merge whose first parent is `first` and whose `rwv.lock`
+/// is `lock`: each pin of a member `naming` names that moves from the one
+/// `first`'s lock holds, then `extra`.
+pub(crate) fn merge_notes(
+    vcs: &dyn Vcs,
+    dir: &Path,
+    first: &CommitId,
+    lock: &LockFile,
+    naming: &Naming,
+    extra: Vec<Annotation>,
+) -> Vec<Annotation> {
+    let mut annotations = repins(
+        vcs,
+        dir,
+        Some(ResolvedRevisionId::from(first.clone())),
+        lock,
+        naming,
+    );
     annotations.extend(extra);
-    vcs.commit_merge(dir, first, second, message, &annotations)
+    annotations
 }
 
 /// The re-pins `commit` records; a value that does not read as one is left
@@ -339,13 +357,19 @@ pub(crate) fn copy_with_lock(
         content: Some(content),
     }))
     .collect();
-    vcs.copy_replayed(
-        dir,
-        commit,
-        parent,
-        &changes,
-        had_records.then_some((KEY, mapped.as_slice())),
-    )
+    vcs.open_store(dir)?.write_commit(crate::vcs::NewCommit {
+        tree: crate::vcs::TreeFrom::Changed {
+            of: commit.clone(),
+            changes: &changes,
+        },
+        parents: vec![parent.clone()],
+        message: crate::vcs::MessageFrom::Like {
+            of: commit.clone(),
+            key: KEY,
+            notes: &mapped,
+        },
+        authorship: crate::vcs::Authorship::Of(commit.clone()),
+    })
 }
 
 #[cfg(test)]

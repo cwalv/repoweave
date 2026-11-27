@@ -36,6 +36,8 @@ pub(super) struct State {
     pub(super) order: Option<MergeOrder>,
     pub(super) message: Option<String>,
     pub(super) cut_short: bool,
+    /// The commit the checkout stood on when the integration last stopped.
+    pub(super) stood: Option<CommitId>,
 }
 
 pub(super) fn read_state(private_dir: &Path) -> Result<Option<State>, VcsError> {
@@ -71,6 +73,31 @@ fn remove_state(dir: &Path, private_dir: &Path) -> Result<(), VcsError> {
         Err(source) => return Err(VcsError::io(format!("failed to remove {path}"), source)),
     }
     GitVcs::remove_replay_records(dir)
+}
+
+/// End what an integration stopped in `dir` left in the checkout's private
+/// state, once its VCS operation was canceled.
+pub(super) fn forget_canceled(dir: &Path) -> Result<(), VcsError> {
+    remove_state(dir, &super::bring::private_dir_of(dir)?)
+}
+
+/// End the state an integration keyed `key` left in a checkout of the
+/// store at `store` once its record is released, leaving one still stopped
+/// there.
+pub(super) fn forget_released(store: &Path, key: &RecordKey) -> Result<(), VcsError> {
+    for dir in GitVcs::store_view(store)?.checkout_dirs() {
+        let Ok(private_dir) = super::bring::private_dir_of(&dir) else {
+            continue;
+        };
+        let ours = read_state(&private_dir)
+            .ok()
+            .flatten()
+            .is_some_and(|state| &state.key == key);
+        if ours && GitVcs.mid_op(&dir).is_none() {
+            remove_state(&dir, &private_dir)?;
+        }
+    }
+    Ok(())
 }
 
 fn refused(dir: &Path, why: Why, now: Option<CheckoutView>) -> VcsError {
@@ -171,6 +198,7 @@ pub(super) fn integrate(
         order: None,
         message: None,
         cut_short: false,
+        stood: None,
     };
     let intent = match &how {
         Integration::Replay {
@@ -373,7 +401,8 @@ fn conclude_step(
     let now = at.view()?;
     if let Some(stopped) = &now.stopped {
         let conflicts = conflicts_of(dir, &now)?;
-        if conflicts.is_empty()
+        if ok
+            && conflicts.is_empty()
             && state.conclude == Conclude::ByCore
             && stopped.kind != StoppedKind::Replay
         {
@@ -404,6 +433,7 @@ fn conclude_step(
             return done(at, bracket, before, &state, id);
         }
         state.cut_short = false;
+        state.stood = now.on.commit().cloned();
         write_state(at.private_dir, &state)?;
         super::bring::write_stop(dir, &state.key, stopped.kind, false, &state.start, false)?;
         crate::test_pause::point("integrate-recorded");
@@ -511,11 +541,13 @@ fn finished_outcome(dir: &Path, state: &State, tip: &CommitId) -> Result<Outcome
                 Some(r) => Rewrites {
                     map: r.images,
                     written: r.written,
+                    superseded: Vec::new(),
                     complete: true,
                 },
                 None => Rewrites {
                     map: Vec::new(),
                     written: commits_between(dir, &onto, tip)?,
+                    superseded: Vec::new(),
                     complete: false,
                 },
             };
@@ -542,6 +574,7 @@ fn finished_outcome(dir: &Path, state: &State, tip: &CommitId) -> Result<Outcome
                 Rewrites {
                     map: Vec::new(),
                     written: vec![tip.clone()],
+                    superseded: Vec::new(),
                     complete: parents == expected,
                 },
                 Vec::new(),
@@ -564,6 +597,7 @@ fn finished_outcome(dir: &Path, state: &State, tip: &CommitId) -> Result<Outcome
                 Rewrites {
                     map,
                     written,
+                    superseded: Vec::new(),
                     complete,
                 },
                 Vec::new(),
@@ -809,6 +843,7 @@ pub(super) fn conclude(
             rewrites: Rewrites {
                 map: state.sources.iter().map(|s| (s.clone(), None)).collect(),
                 written: Vec::new(),
+                superseded: Vec::new(),
                 complete: true,
             },
             derived_resolved: Vec::new(),
@@ -952,10 +987,18 @@ pub(super) fn resolve(
         Some(s) => s,
         None => state_from(marker, &key),
     };
+    let concluded = marker.operation == Operation::Resume
+        && (state.conclude == Conclude::ByCore || state.operation == Operation::Merge)
+        && tip_of(dir, branch.as_ref())?.is_some_and(|tip| tip != start);
+    if concluded {
+        GitVcs::run(["merge", "--quit"], dir).ok();
+        GitVcs::run(["cherry-pick", "--quit"], dir).ok();
+    }
     let now = at.view()?;
     if let Some(stopped) = &now.stopped {
         let cut = conflicts_of(dir, &now)?.is_empty() && state.conclude == Conclude::ByVcs;
         state.cut_short = cut;
+        state.stood = now.on.commit().cloned();
         write_state(at.private_dir, &state)?;
         super::bring::write_stop(dir, &key, stopped.kind, cut, &start, false)?;
         bracket.unmark()?;
@@ -1013,6 +1056,7 @@ fn state_from(marker: &Marker, key: &RecordKey) -> State {
         order: None,
         message: None,
         cut_short: false,
+        stood: None,
     };
     match &marker.intent {
         Intent::Replay {
@@ -1183,6 +1227,9 @@ pub(super) fn compose_rewrites(
                 .any(|(_, image)| image.as_ref() == Some(was));
         if !named {
             return Err(refused(run_in, Why::Moved, None));
+        }
+        if held.written.contains(was) {
+            held.superseded.push(was.clone());
         }
         match now {
             Some(now) => {
@@ -1552,6 +1599,66 @@ mod tests {
     }
 
     #[test]
+    fn a_conclusion_killed_after_its_commit_recovers_as_finished_not_as_its_stop() {
+        let (t, _) = fixture(false);
+        let d = t.path();
+        let c = open(d);
+        let k = key(5);
+        let start = id(d, "topic");
+        let with = id(d, "main");
+        let seen = c.view().unwrap();
+        c.integrate(
+            &seen,
+            merge(with.clone(), MergeOrder::HeadFirst, Conclude::ByCore, &k),
+        )
+        .unwrap();
+        let state = read_state(&super::super::bring::private_dir_of(d).unwrap())
+            .unwrap()
+            .unwrap();
+        let marker = Marker::new(
+            Operation::Resume,
+            Some(k.clone()),
+            Standpoint::of(&c.view().unwrap()),
+            Intent::Resume {
+                branch: state.branch.clone(),
+                start: state.start.clone(),
+                kind: state.operation,
+            },
+        );
+        let private = super::super::bring::private_dir_of(d).unwrap();
+        std::fs::write(
+            private.join("rwv-marker"),
+            serde_json::to_vec(&marker).unwrap(),
+        )
+        .unwrap();
+        let tree = git(d, &["write-tree"]);
+        let made = git(
+            d,
+            &[
+                "commit-tree",
+                &tree,
+                "-p",
+                start.as_str(),
+                "-p",
+                with.as_str(),
+                "-m",
+                "merged",
+            ],
+        );
+        git(
+            d,
+            &["update-ref", "refs/heads/topic", &made, start.as_str()],
+        );
+        let view = c.view().unwrap();
+        assert!(view.interrupted.is_some() && view.stopped.is_some());
+        let r = c.recover(&view, RecoverHow::Resolve).unwrap();
+        assert!(matches!(r, Recovered::Finished { .. }), "{r:?}");
+        let after = c.view().unwrap();
+        assert!(after.stopped.is_none(), "{:?}", after.stopped);
+        assert_eq!(integrated(&c, &k).0.as_str(), made);
+    }
+
+    #[test]
     fn a_copy_maps_each_commit_to_its_copy_and_reads_an_empty_one_as_dropped() {
         let (t, base) = fixture(false);
         let d = t.path();
@@ -1723,7 +1830,7 @@ mod tests {
     }
 
     #[test]
-    fn abort_cancelling_a_cut_short_replay_keeps_the_resolution_it_had_committed() {
+    fn abort_canceling_a_cut_short_replay_keeps_the_resolution_it_had_committed() {
         let t = crate::tempdir().unwrap();
         let d = t.path();
         git(d, &["init", "-q", "-b", "main"]);
@@ -2747,6 +2854,72 @@ mod tests {
         assert_eq!(std::fs::read_to_string(d.join("t2")).unwrap(), "repinned\n");
         assert!(brought.view.edits.is_empty(), "{:?}", brought.view.edits);
         assert_eq!(integrated(&c, &k).0, rewrite, "the bring keeps the record");
+    }
+
+    #[test]
+    fn a_rewritten_bring_killed_after_its_move_recovers_keeping_the_integrations_record() {
+        let (t, base) = fixture(false);
+        let d = t.path();
+        let k = key(10);
+        let c = replayed(d, &base, &k);
+        let (tip, _) = integrated(&c, &k);
+        let changes = [crate::vcs::FileChange {
+            path: "t2".to_owned(),
+            content: Some(b"repinned\n".to_vec()),
+        }];
+        let rewrite = c
+            .store()
+            .write_commit(crate::vcs::NewCommit {
+                tree: crate::vcs::TreeFrom::Changed {
+                    of: tip.clone(),
+                    changes: &changes,
+                },
+                parents: vec![id(d, "topic~1")],
+                message: crate::vcs::MessageFrom::New("t2".to_owned()),
+                authorship: crate::vcs::Authorship::Of(tip.clone()),
+            })
+            .unwrap();
+        c.store()
+            .compose_rewrites(&k, &[(tip.clone(), Some(rewrite.clone()))], &rewrite)
+            .unwrap();
+        let marker = Marker::new(
+            Operation::Rewritten,
+            Some(k.clone()),
+            Standpoint::of(&c.view().unwrap()),
+            Intent::Advance {
+                branch: crate::vcs::RawRefName::new("topic"),
+                from: tip.clone(),
+                to: rewrite.clone(),
+            },
+        );
+        let private = super::super::bring::private_dir_of(d).unwrap();
+        std::fs::write(
+            private.join("rwv-marker"),
+            serde_json::to_vec(&marker).unwrap(),
+        )
+        .unwrap();
+        git(
+            d,
+            &["read-tree", "-m", "-u", tip.as_str(), rewrite.as_str()],
+        );
+        git(
+            d,
+            &[
+                "update-ref",
+                "refs/heads/topic",
+                rewrite.as_str(),
+                tip.as_str(),
+            ],
+        );
+        let view = c.view().unwrap();
+        assert!(view.interrupted.is_some());
+        let r = c.recover(&view, RecoverHow::Resolve).unwrap();
+        assert!(matches!(r, Recovered::Finished { .. }), "{r:?}");
+        assert_eq!(
+            integrated(&c, &k).0,
+            rewrite,
+            "the recover keeps the record"
+        );
     }
 
     /// A replayed `topic` and a rewrite of its tip whose `t2` reads

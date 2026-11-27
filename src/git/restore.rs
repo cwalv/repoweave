@@ -9,8 +9,7 @@ use crate::vcs::{
     RestoreTarget, RestoreWhat, Restored, StoppedKind, Vcs, VcsError, VerifiedRestoreOutcome,
 };
 use crate::vcs::{
-    BackupMark, BackupSource, BackupWitness, CommitId, Operation, RawRefName, Recovered,
-    SavepointDrop, StoreId,
+    BackupMark, BackupSource, BackupWitness, CommitId, Operation, RawRefName, Recovered, StoreId,
 };
 use std::path::Path;
 
@@ -30,6 +29,7 @@ fn line_of(plan: &CheckoutRestorePlan, target: &RestoreTarget) -> RestoreLine {
         CheckoutRestorePlan::NoSavepoint => RestoreLine::NoSavepoint,
         CheckoutRestorePlan::LeaveStopped { stopped } => RestoreLine::LeaveStopped {
             stopped: kind(*stopped),
+            at: None,
         },
         CheckoutRestorePlan::Untouched { .. } => RestoreLine::Untouched,
         CheckoutRestorePlan::Reset { from, savepoint } if target.wrote.contains(from) => {
@@ -61,6 +61,31 @@ fn line_of(plan: &CheckoutRestorePlan, target: &RestoreTarget) -> RestoreLine {
     }
 }
 
+/// `plan`, its cancel landing on a tip the operation did not write left
+/// standing there rather than moved back.
+fn leaving_foreign_landing(
+    plan: CheckoutRestorePlan,
+    target: &RestoreTarget,
+) -> CheckoutRestorePlan {
+    match plan {
+        CheckoutRestorePlan::Cancel {
+            stopped,
+            clear_first,
+            then,
+        } => CheckoutRestorePlan::Cancel {
+            stopped,
+            clear_first,
+            then: Box::new(match *then {
+                CheckoutRestorePlan::Reset { from, .. } if !target.wrote.contains(&from) => {
+                    CheckoutRestorePlan::Untouched { at: from }
+                }
+                then => then,
+            }),
+        },
+        plan => plan,
+    }
+}
+
 /// Whether a line writes nothing.
 fn leaves(line: &RestoreLine) -> bool {
     match line {
@@ -85,12 +110,7 @@ fn own_stop(
     dir: &Path,
 ) -> bool {
     let named = consent.is_some_and(|c| c.cancel_stopped.iter().any(|d| d == dir));
-    named
-        || seen
-            .stopped
-            .as_ref()
-            .and_then(|s| s.record.as_ref())
-            .is_some_and(|k| target.own_stop.as_ref() == Some(k))
+    named || (seen.stopped.is_some() && target.own_stop.is_some())
 }
 
 pub(super) fn plan(run_in: &Path, targets: Vec<RestoreTarget>) -> Result<RestorePlan, VcsError> {
@@ -114,13 +134,38 @@ pub(super) fn plan(run_in: &Path, targets: Vec<RestoreTarget>) -> Result<Restore
                     (RestoreLine::CheckoutGone, RestoreStep::Nothing)
                 } else if let Some(busy) = &seen.busy {
                     (RestoreLine::Busy(busy.by.clone()), RestoreStep::Nothing)
-                } else if let Some(i) = &seen.interrupted {
+                } else if let Some(i) = seen
+                    .interrupted
+                    .as_ref()
+                    .filter(|i| !(i.key.is_none() && i.operation == Operation::BringUp))
+                {
                     (
                         RestoreLine::Interrupted {
                             operation: i.operation,
                         },
                         RestoreStep::Nothing,
                     )
+                } else if seen.interrupted.is_some() {
+                    let saved = GitVcs.checkout_savepoint(dir, key)?.map(|(_, tip)| tip);
+                    let tip = seen.on.commit();
+                    let attached = attached_as_left(dir, key, seen, left.as_ref())?;
+                    if saved.is_none() {
+                        (RestoreLine::NoSavepoint, RestoreStep::Nothing)
+                    } else if tip == saved.as_ref() && attached {
+                        (RestoreLine::Untouched, RestoreStep::Nothing)
+                    } else if !tip.is_some_and(|tip| target.wrote.contains(tip)) {
+                        (
+                            RestoreLine::Foreign { at: tip.cloned() },
+                            RestoreStep::Nothing,
+                        )
+                    } else {
+                        (
+                            RestoreLine::Interrupted {
+                                operation: Operation::BringUp,
+                            },
+                            RestoreStep::Nothing,
+                        )
+                    }
                 } else if let Some(stopped) = seen
                     .stopped
                     .as_ref()
@@ -137,6 +182,7 @@ pub(super) fn plan(run_in: &Path, targets: Vec<RestoreTarget>) -> Result<Restore
                     } else {
                         RestoreLine::LeaveStopped {
                             stopped: stopped.kind,
+                            at: seen.on.commit().cloned(),
                         }
                     };
                     (line, RestoreStep::Nothing)
@@ -156,6 +202,7 @@ pub(super) fn plan(run_in: &Path, targets: Vec<RestoreTarget>) -> Result<Restore
                     };
                     let p = GitVcs.plan_checkout_restore(dir, key, &attribution)?;
                     let line = line_of(&p, &target);
+                    let p = leaving_foreign_landing(p, &target);
                     let step = if leaves(&line) {
                         RestoreStep::Nothing
                     } else {
@@ -346,7 +393,7 @@ pub(super) fn restore(
 }
 
 fn handle_restored(dir: &Path, key: &SavepointKey) -> Result<(), VcsError> {
-    super::handle::open_store(dir)?.drop_savepoints(key, SavepointDrop::Checkout)?;
+    GitVcs::drop_savepoints(dir, key, super::store_view::Dropped::Checkout)?;
     Ok(())
 }
 
@@ -478,7 +525,7 @@ fn steps(
             clear_first,
             then,
         } => {
-            let lands_at = GitVcs.cancel_returns_to(dir)?.map(|r| r.id().clone());
+            let lands_at = GitVcs.cancel_lands_at(dir)?;
             let now = super::bring::view_of(dir)?;
             let cleared = clear_first.as_deref().unwrap_or_default();
             keep_whole(dir, &now, lands_at.as_ref(), cleared, kept)?;

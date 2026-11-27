@@ -320,10 +320,12 @@ fn shown_backups(out: &Output) -> String {
     shown
 }
 
-/// A commit the operator makes at a stop is not the operation's: abort puts
-/// the branch back to its savepoint all the same, keeping that commit as a
-/// backup first and naming it, from either workspace.
-fn a_commit_made_at_the_stop_is_kept_as_a_backup(from: Invoked) {
+/// A commit the operator makes in the project repo while the landing stands
+/// stopped in the member: no stop of the landing's stands in the project
+/// repo, whose replay it had finished, so the commit is not the operation's
+/// and abort leaves it where it stands, from either workspace, while it
+/// cancels the member's stop, keeping its files as a backup.
+fn a_commit_beside_the_stop_is_left_where_it_stands(from: Invoked) {
     let parked = park(false);
     let pre = pre_op(&parked);
     run_land_into_park(&parked);
@@ -331,33 +333,55 @@ fn a_commit_made_at_the_stop_is_kept_as_a_backup(from: Invoked) {
         &parked.seat.project,
         "hand.txt",
         "hand\n",
-        "HAND commit at the stop",
+        "HAND commit beside the stop",
     );
+    let hand = head(&parked.seat.project);
 
     let out = parked.abort(from);
     assert!(out.status.success(), "{from:?}:\n{}", transcript(&out));
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        stdout.contains("kept as backup"),
-        "{from:?}: abort names the backup and the command that shows it:\n{}",
-        transcript(&out)
-    );
-    assert_restored(&parked, &pre, &out);
-    assert!(
-        shown_backups(&out).contains("HAND commit at the stop"),
-        "{from:?}: the printed show line returns the commit\n{}",
-        transcript(&out)
-    );
+    let seat_label = match from {
+        Invoked::Target => "[source] ",
+        Invoked::Workweave => "",
+    };
+    for (line, said) in [
+        (
+            format!("  {seat_label}projects/{PROJECT}: left at "),
+            "which this operation did not write",
+        ),
+        (
+            format!("  {seat_label}{LIB}: what abort discarded is kept as backup"),
+            "canceled the rebase in progress",
+        ),
+    ] {
+        assert!(
+            stdout
+                .lines()
+                .any(|l| l.starts_with(&line) && l.contains(said)),
+            "{from:?}: expected the line {line:?}\n{}",
+            transcript(&out)
+        );
+    }
+    assert_eq!(head(&parked.seat.project), hand, "{}", transcript(&out));
+    for (repo, expected) in [
+        (&parked.primary.lib, &pre.primary_lib),
+        (&parked.primary.project, &pre.primary_project),
+        (&parked.seat.lib, &pre.seat_lib),
+    ] {
+        assert_eq!(&head(repo), expected, "{}", transcript(&out));
+    }
+    assert!(!parked.seat.root.join(".rwv-op").exists());
+    assert!(!parked.primary.root.join(".rwv-op-lease").exists());
 }
 
 #[test]
-fn from_the_workweave_a_commit_made_at_the_stop_is_kept_as_a_backup() {
-    a_commit_made_at_the_stop_is_kept_as_a_backup(Invoked::Workweave);
+fn from_the_workweave_a_commit_beside_the_stop_is_left_where_it_stands() {
+    a_commit_beside_the_stop_is_left_where_it_stands(Invoked::Workweave);
 }
 
 #[test]
-fn from_the_target_a_commit_made_at_the_stop_is_kept_as_a_backup() {
-    a_commit_made_at_the_stop_is_kept_as_a_backup(Invoked::Target);
+fn from_the_target_a_commit_beside_the_stop_is_left_where_it_stands() {
+    a_commit_beside_the_stop_is_left_where_it_stands(Invoked::Target);
 }
 
 /// A conflict resolution the operator staged at the stop is kept as a backup

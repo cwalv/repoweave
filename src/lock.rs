@@ -218,26 +218,37 @@ pub fn write_lock_in<L: serde::Serialize>(lock: &L, project_dir: &Path) -> anyho
         .with_context(|| format!("failed to write {path}"))
 }
 
-/// Stage `rwv.lock` and commit from `project_dir`.
-///
 /// Stage and commit `rwv.lock` in `project_dir` with `message`, recording
-/// each re-pin `naming` names, then `extra`. `Ok(false)` where the lock is
-/// unchanged.
-pub(crate) fn commit_lock_file_annotated(
+/// each re-pin `naming` names, then `extra`, as an operation's step keyed
+/// `key`; a refused commit leaves it unstaged again.
+/// `Ok(false)` where the lock is unchanged.
+pub(crate) fn commit_lock_file_keyed(
     vcs: &dyn Vcs,
     project_dir: &Path,
     message: &str,
     naming: &Naming,
     extra: Vec<crate::vcs::Annotation>,
+    key: &crate::vcs::RecordKey,
 ) -> anyhow::Result<bool> {
-    stage_and_commit(
-        vcs,
-        project_dir,
-        &[LockFile::FILE_NAME],
-        message,
-        naming,
-        extra,
-    )
+    let paths = [LockFile::FILE_NAME];
+    vcs.stage_paths(project_dir, &paths)
+        .context("failed to record the paths for the lock commit")?;
+    let lock = LockFile::from_state(&LockFile::path_in(project_dir)).ok();
+    let notes = crate::repin::lock_notes(vcs, project_dir, lock.as_ref(), naming, extra);
+    match crate::repin::commit_keyed(vcs, project_dir, &paths, message, &notes, key) {
+        Ok(committed) => Ok(committed),
+        Err(refused) => {
+            let refused = refused.context("failed to commit the lock");
+            Err(match vcs.unstage_paths(project_dir, &paths) {
+                Ok(()) => refused,
+                Err(e) => refused.context(format!(
+                    "{} left marked for commit: taking it back out after the refused commit \
+                     failed ({e:#})",
+                    paths.join(", ")
+                )),
+            })
+        }
+    }
 }
 
 /// Stage `paths` (relative to `project_dir`) and commit from `project_dir`.

@@ -158,6 +158,7 @@ fn plant_land_owner_record(
             repoweave::vcs::CommitId::parse(landed_project).unwrap(),
         ),
     ]);
+    common::journal_relocked(&mut plan, &tips);
     common::journal_advanced(
         &mut plan,
         vec![server, repoweave::manifest::RepoKey::Project],
@@ -167,7 +168,6 @@ fn plant_land_owner_record(
         "{{\"id\": \"{op_id}\", \"verb\": \"land\", \"history\": null, \"project\": \"web-app\", \
          \"source\": \"{src}\", \"target\": \"{tgt}\", \"retire\": false, \
          \"phase\": \"advance-target\", \
-         \"converged_tips\": {{\"{SERVER_PATH}\": \"{landed_server}\", \"(project)\": \"{landed_project}\"}}, \
          \"backends\": {{\"(project)\": \"git\", \"github/example/server\": \"git\"}}, \"started_at\": \"2026-06-10T00:00:00Z\", \"schema\": 9, \"release\": \"0.0.0\", \"take_in\": {plan}}}",
         src = common::json_escaped(owner),
         tgt = common::json_escaped(target),
@@ -209,14 +209,6 @@ fn refs_under(repo: &Path, prefix: &str) -> Vec<(String, String)> {
         .filter_map(|l| l.split_once(' '))
         .map(|(r, o)| (r.to_owned(), o.to_owned()))
         .collect()
-}
-
-/// The backup under `branch` holding `tip`, if one is there.
-fn backup_of(repo: &Path, branch: &str, tip: &str) -> Option<String> {
-    refs_under(repo, &format!("{BACKUP}{branch}/"))
-        .into_iter()
-        .find(|(_, sha)| sha == tip)
-        .map(|(name, _)| name)
 }
 
 /// Plant the state of a land stopped after it fast-forwarded the target:
@@ -269,16 +261,16 @@ fn plant_crashed_land(primary: &Workspace, ww: &Workspace, op_id: &str) -> (Stri
 
 /// Tips the landing did not write on BOTH copies of one repo: the target's
 /// branch moved since the landing left it, so the whole abort refuses as
-/// `foreign-tip` and neither copy moves; `--leave-target` then restores the
-/// owner's copy, its foreign tip kept as a backup named for the owner's own
-/// branch `ww/main`, and leaves the target's copy where it stands.
+/// `foreign-tip` and neither copy moves; `--leave-target` then ends the
+/// landing, leaving each copy where it stands: no stop of the landing's
+/// stands in the owner's copy, so its tip is not the landing's to move.
 #[test]
-fn a_target_moved_since_refuses_the_abort_and_leave_target_restores_the_owner_side() {
+fn a_target_moved_since_refuses_the_abort_and_leave_target_leaves_both_copies() {
     let tmp = common::tempdir().unwrap();
     let (primary, ww) = make_shared_workspaces(tmp.path());
     let op_id = "land-abandon-both";
 
-    let (ww_server_sp, _primary_server_sp) = plant_crashed_land(&primary, &ww, op_id);
+    plant_crashed_land(&primary, &ww, op_id);
     let src_foreign = make_commit(&ww.server_dir, "src.txt", "src\n", "foreign: on owner");
     let tgt_foreign = make_commit(
         &primary.server_dir,
@@ -318,23 +310,29 @@ fn a_target_moved_since_refuses_the_abort_and_leave_target_restores_the_owner_si
         "a refused abort keeps the op"
     );
 
-    rwv()
+    let left = rwv()
         .args(["abort", "--leave-target"])
         .current_dir(&ww.root)
         .assert()
-        .success();
+        .success()
+        .get_output()
+        .clone();
+    let stdout = String::from_utf8_lossy(&left.stdout);
+    assert!(
+        stdout.contains("which this operation did not write"),
+        "{stdout}"
+    );
     assert_eq!(
         common::git_in(&ww.server_dir, &["rev-parse", "HEAD"]),
-        ww_server_sp,
-        "owner-side branch must be restored to the owner-side savepoint"
+        src_foreign,
+        "the owner's copy is left as it stands"
     );
     assert_eq!(
         common::git_in(&primary.server_dir, &["rev-parse", "HEAD"]),
         tgt_foreign,
         "the target is left as it stands"
     );
-    backup_of(&ww.server_dir, "ww/main", &src_foreign)
-        .expect("the owner-side tip is kept under the owner's branch");
+    assert_eq!(refs_under(&ww.server_dir, BACKUP), vec![]);
     assert_eq!(refs_under(&primary.server_dir, PRE_ABORT), vec![]);
     assert!(
         !ww.root.join(".rwv-op").exists(),

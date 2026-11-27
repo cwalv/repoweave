@@ -7349,41 +7349,88 @@ pub fn a_branchs_dependent_is_no_rebind_candidate() -> Scenario {
 }
 
 /// A linear sync stops at `rwv.toml`; the operator resolves it and lets git
-/// go on by hand, and the next pick leaves `rwv.lock` conflicted. The refusal
-/// at that stop prints how to settle the lock and go on, and each printed
-/// line runs as printed.
+/// go on by hand, and the next pick stops with `rwv.lock` conflicted, its
+/// markers in the working tree.
+fn sync_stopped_at_a_conflicted_lock() -> Vec<Step> {
+    vec![
+        create("w"),
+        Step::rwv(&ww("w"), &["member", "set-role", LIB, "fork"]).expect(Exit::Succeeds),
+        Step::commit(&ww("w"), Repo::App, "w-app"),
+        Step::rwv(&ww("w"), &["lock", "--commit"]).expect(Exit::Succeeds),
+        Step::rwv(&a(), &["member", "set-role", LIB, "reference"]).expect(Exit::Succeeds),
+        Step::commit(&a(), Repo::App, "main-app"),
+        Step::rwv(&a(), &["lock", "--commit"]).expect(Exit::Succeeds),
+        Step::capture("before the sync"),
+        Step::rwv(&ww("w"), &["sync", "--history", "linear"])
+            .expect(Exit::refuses_kind(RefusalKind::OpParked)),
+        Step::git(&ww("w"), Repo::Proj, &["checkout", "--ours", "rwv.toml"]),
+        Step::git(&ww("w"), Repo::Proj, &["add", "rwv.toml"]),
+        Step::git(
+            &ww("w"),
+            Repo::Proj,
+            &["-c", "core.editor=true", "rebase", "--continue"],
+        )
+        .expect(Exit::Code(1)),
+        Step::git(
+            &ww("w"),
+            Repo::Proj,
+            &["diff", "--name-only", "--diff-filter=U"],
+        )
+        .claim(Claim::OutputLine("rwv.lock")),
+        Step::git(
+            &ww("w"),
+            Repo::Proj,
+            &["grep", "-c", "<<<<<<<", "--", "rwv.lock"],
+        )
+        .expect(Exit::Succeeds),
+    ]
+}
+
+/// [`sync_stopped_at_a_conflicted_lock`]: the refusal at that stop prints how
+/// to settle the lock and go on, and each printed line runs as printed.
 pub fn a_stopped_sync_with_an_unresolved_lock_prints_the_way_on() -> Scenario {
+    let mut steps = sync_stopped_at_a_conflicted_lock();
+    steps.extend([
+        Step::rwv(&ww("w"), &["sync", "--continue"])
+            .expect(Exit::refuses(Repo::Proj, State::EditsLockUnresolved))
+            .claim(Claim::OutputContains("rwv abort"))
+            .claim(Claim::OutputLacks("finish or abandon")),
+        Step::git(&ww("w"), Repo::Proj, &["checkout", "--ours", "rwv.lock"]),
+        Step::rwv_printed_holding(&ww("w"), "git -C", "add -- rwv.lock").expect(Exit::Succeeds),
+        Step::rwv_printed_exactly(&ww("w"), "rwv sync --continue")
+            .expect(Exit::Succeeds)
+            .may_strand(&[Repo::Proj]),
+    ]);
     scenario(
         "a stopped sync with an unresolved lock prints the way on",
-        vec![
-            create("w"),
-            Step::rwv(&ww("w"), &["member", "set-role", LIB, "fork"]).expect(Exit::Succeeds),
-            Step::commit(&ww("w"), Repo::App, "w-app"),
-            Step::rwv(&ww("w"), &["lock", "--commit"]).expect(Exit::Succeeds),
-            Step::rwv(&a(), &["member", "set-role", LIB, "reference"]).expect(Exit::Succeeds),
-            Step::commit(&a(), Repo::App, "main-app"),
-            Step::rwv(&a(), &["lock", "--commit"]).expect(Exit::Succeeds),
-            Step::rwv(&ww("w"), &["sync", "--history", "linear"])
-                .expect(Exit::refuses_kind(RefusalKind::OpParked)),
-            Step::git(&ww("w"), Repo::Proj, &["checkout", "--ours", "rwv.toml"]),
-            Step::git(&ww("w"), Repo::Proj, &["add", "rwv.toml"]),
-            Step::git(
-                &ww("w"),
-                Repo::Proj,
-                &["-c", "core.editor=true", "rebase", "--continue"],
-            )
-            .expect(Exit::Code(1)),
-            Step::rwv(&ww("w"), &["sync", "--continue"])
-                .expect(Exit::refuses(Repo::Proj, State::EditsLockUnresolved))
-                .claim(Claim::OutputContains("rwv abort"))
-                .claim(Claim::OutputLacks("finish or abandon")),
-            Step::git(&ww("w"), Repo::Proj, &["checkout", "--ours", "rwv.lock"]),
-            Step::rwv_printed_holding(&ww("w"), "git -C", "add -- rwv.lock").expect(Exit::Succeeds),
-            Step::rwv_printed_exactly(&ww("w"), "rwv sync --continue")
-                .expect(Exit::Succeeds)
-                .may_strand(&[Repo::Proj]),
-        ],
+        steps,
     )
+}
+
+/// [`sync_stopped_at_a_conflicted_lock`], aborted with the markers still in
+/// `rwv.lock`: abort reads past them, cancels the project's rebase keeping
+/// its files first, and leaves every repo at its tip before the sync, the
+/// project's working tree clean.
+pub fn abort_at_a_stop_with_a_conflicted_lock() -> Scenario {
+    let mut steps = sync_stopped_at_a_conflicted_lock();
+    steps.extend([
+        Step::rwv(&ww("w"), &["abort"])
+            .expect(Exit::Succeeds)
+            .may_strand(&[Repo::Proj])
+            .may_restore(&[Repo::App, Repo::Proj])
+            .claim(Claim::OutputContains(
+                "projects/proj: what abort discarded is kept as backup",
+            ))
+            .claim(Claim::OutputContains("canceled the rebase in progress"))
+            .claim(Claim::TipsAsCaptured("before the sync")),
+        Step::git(&ww("w"), Repo::Proj, &["status", "--porcelain"])
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputLacks(" ")),
+        Step::rwv(&ww("w"), &["status"])
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputLacks("in progress")),
+    ]);
+    scenario("abort at a stop with a conflicted lock", steps)
 }
 
 /// `land --retire` from the primary, whose checkout is the feature: nothing is
@@ -9321,7 +9368,9 @@ pub fn a_landing_stops_before_its_project_commit_where_no_record_describes_a_mem
             Step::release("relocking")
                 .expect(Exit::refuses_kind(RefusalKind::OpParked))
                 .may_rewrite(&[Repo::App])
-                .claim(Claim::OutputContains("no record of the rebase"))
+                .claim(Claim::OutputContains(
+                    "no complete record of its replay describes the tip",
+                ))
                 .claim(Claim::OutputLacks("re-locked in the merge")),
         ],
     )
@@ -12226,10 +12275,7 @@ pub fn abort_restores_as_a_ref_a_branch_its_in_place_checkout_left() -> Scenario
             .expect(Exit::Succeeds)
             .may_rewind(&[Repo::Docs, Repo::Proj])
             .may_restore(&[Repo::Docs, Repo::Proj])
-            .claim(Claim::OutputContains("restored to "))
-            .claim(Claim::OutputContains(
-                "as a ref, its checkout left on another branch",
-            ))
+            .claim(Claim::OutputContains("docs: 'main' restored to "))
             .claim(Claim::OnBranch {
                 at: a(),
                 repo: Repo::Docs,
@@ -15217,7 +15263,10 @@ pub fn cherry_pick_abort_leaves_an_untouched_members_merge() -> Scenario {
         Step::rwv(&ww("p"), &["abort"])
             .expect(Exit::Succeeds)
             .may_strand(&[Repo::App])
-            .claim(Claim::OutputContains("left stopped in a merge"))
+            .claim(Claim::OutputContains("local/remotes/docs: left at "))
+            .claim(Claim::OutputContains(
+                "stopped in a merge, which this operation did not write",
+            ))
             .claim(Claim::OnBranch {
                 at: ww("p"),
                 repo: Repo::Docs,
@@ -15275,6 +15324,15 @@ fn kept_backup_shown(at: &Place, holding: &'static str, shows: &'static str) -> 
     Step::rwv_printed_within(at, "git -C ", holding)
         .expect(Exit::Succeeds)
         .claim(Claim::OutputContains(shows))
+}
+
+/// `abort` claiming it left the checkout `left_at` names (its label and
+/// ": left at ") where it stands: a tip the operation did not write, with no
+/// stop of the operation's own standing there.
+fn left_where_it_stands(abort: Step, left_at: &'static str) -> Step {
+    abort
+        .claim(Claim::OutputContains(left_at))
+        .claim(Claim::OutputContains("which this operation did not write"))
 }
 
 /// `rwv abort` over the merge [`own_merge_on_a_commit`] started in `repo`,
@@ -15387,15 +15445,15 @@ pub fn pull_abort_keeps_a_merge_begun_on_the_operators_commit() -> Scenario {
 
 /// `cherry-pick` copied onto `app`, then stopped on its conflict in `lib`;
 /// the operator commits on the copy in `app` and starts a merge of their
-/// own there: abort cancels it and puts `app` back, keeping their commit.
+/// own there. That merge stands on a commit the pick did not write, so abort
+/// leaves `app` as it stands, copy and all, and restores `lib`.
 pub fn cherry_pick_abort_keeps_a_merge_begun_on_the_operators_commit() -> Scenario {
     let mut steps = conflicting_port();
     steps.extend(own_merge_on_a_commit(&ww("p"), Repo::App));
-    steps.extend(abort_keeps_the_operators_merge_and_commit(
+    steps.extend(abort_leaves_the_operators_merge_on_their_commit(
         &ww("p"),
         Repo::App,
-        "remotes/app log ",
-        &[Repo::App],
+        "local/remotes/app: left at ",
     ));
     scenario(
         "cherry-pick abort keeps a merge begun on the operator's commit",
@@ -15403,18 +15461,35 @@ pub fn cherry_pick_abort_keeps_a_merge_begun_on_the_operators_commit() -> Scenar
     )
 }
 
+/// `rwv abort` over the merge [`own_merge_on_a_commit`] started in `repo`, a
+/// merge the op never began: it stands on a commit the op did not write, so
+/// abort leaves it as it stands, says so, restores the rest, and ends the op.
+fn abort_leaves_the_operators_merge_on_their_commit(
+    at: &Place,
+    repo: Repo,
+    left_at: &'static str,
+) -> Vec<Step> {
+    vec![
+        left_where_it_stands(Step::rwv(at, &["abort"]).expect(Exit::Succeeds), left_at)
+            .claim(Claim::OutputContains("stopped in a merge"))
+            .claim(Claim::OutputLacks("abort stopped there")),
+        Step::git(at, repo, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]),
+        Step::git(at, repo, &["log", "-1", "--format=%s"]).claim(Claim::OutputContains("own-x")),
+        Step::rwv(at, &["abort"]).expect(Exit::refuses_kind(RefusalKind::NoOpRecorded)),
+    ]
+}
+
 /// `pull --merge-upstream` stopped on its conflict in `app`; in `docs`,
 /// which the pull never merges, the operator commits and starts a merge of
-/// their own on a commit the pull never wrote: abort cancels it, keeping the
-/// merge's edits and the commit as backups, and restores the rest.
+/// their own on a commit the pull never wrote: abort leaves that merge where
+/// it stands and restores the rest.
 pub fn pull_abort_keeps_a_merge_in_a_member_it_never_merges() -> Scenario {
     let mut steps = both_sides_move_app_conflictingly();
     steps.extend(own_merge_on_a_commit(&b(), Repo::Docs));
-    steps.extend(abort_keeps_the_operators_merge_and_commit(
+    steps.extend(abort_leaves_the_operators_merge_on_their_commit(
         &b(),
         Repo::Docs,
-        "remotes/docs log ",
-        &[],
+        "local/remotes/docs: left at ",
     ));
     steps.push(
         Step::git(
@@ -15528,8 +15603,9 @@ pub fn update_remote_reset_killed_after_the_move(detached: bool) -> Scenario {
 /// `update --remote --merge-upstream --reset-to-upstream lib` resets
 /// `lib`'s `main` to its upstream as a ref, `lib` being detached on machine
 /// A, and stops on its conflict in `app`; someone then commits onto `lib`'s
-/// `main`. Abort puts that branch back, keeping the new tip as a backup whose
-/// printed show line returns the commit.
+/// `main`. The operation had finished with `lib`, so that tip is foreign:
+/// abort leaves the branch where it stands, says so, and the tip the reset
+/// left stays in the reset's backup.
 pub fn update_remote_abort_over_a_ref_moved_since() -> Scenario {
     scenario(
         "update --remote abort over a ref moved since",
@@ -15564,11 +15640,12 @@ pub fn update_remote_abort_over_a_ref_moved_since() -> Scenario {
             Step::hand_commit(&a(), Repo::Lib, "main", &[("raced.txt", "raced\n")]),
             Step::rwv(&a(), &["abort"])
                 .expect(Exit::Succeeds)
-                .may_restore(&[Repo::Lib])
-                .claim(Claim::OutputContains("kept as backup")),
-            kept_backup_shown(&a(), "remotes/lib log ", "hand commit"),
+                .claim(Claim::OutputContains("'main' at "))
+                .claim(Claim::OutputContains("is left where it is")),
             Step::git(&a(), Repo::Lib, &["log", "--format=%s", "main"])
-                .claim(Claim::OutputLacks("beta-lib"))
+                .claim(Claim::OutputContains("hand commit"))
+                .claim(Claim::OutputContains("beta-lib")),
+            Step::git(&a(), Repo::Lib, &["log", "--all", "--format=%s"])
                 .claim(Claim::OutputContains("alpha-lib")),
         ],
     )
@@ -15589,16 +15666,15 @@ pub fn update_remote_abort_leaves_a_merge_in_a_member_it_never_merges() -> Scena
 
 /// `update --remote --merge-upstream` stopped on its conflict in `app`; in
 /// `docs`, which it never merges, the operator commits and starts a merge
-/// of their own: abort cancels it, keeping the merge's edits and the commit
-/// as backups.
+/// of their own: abort leaves that merge where it stands and restores the
+/// rest.
 pub fn update_remote_abort_keeps_a_merge_in_a_member_it_never_merges() -> Scenario {
     let mut steps = update_remote_stopped_on_a_conflict();
     steps.extend(own_merge_on_a_commit(&a(), Repo::Docs));
-    steps.extend(abort_keeps_the_operators_merge_and_commit(
+    steps.extend(abort_leaves_the_operators_merge_on_their_commit(
         &a(),
         Repo::Docs,
-        "remotes/docs log ",
-        &[],
+        "local/remotes/docs: left at ",
     ));
     steps.push(
         Step::git(
@@ -15763,14 +15839,18 @@ pub fn abort_from_the_source_keeps_a_merge_in_a_target_repo_the_landing_moved(
     steps.extend(own_merge_at_the_savepoint(&a(), Repo::App));
     steps.extend([
         Step::rwv(&ww("w"), &["abort"])
+            .expect(Exit::refuses_kind(RefusalKind::ForeignTip))
+            .claim(Claim::OutputContains(
+                "stopped in a merge this operation did not start, on a tip it wrote",
+            ))
+            .claim(Claim::LocalStateUnchanged(a()))
+            .claim(Claim::LocalStateUnchanged(ww("w"))),
+        Step::git(&a(), Repo::App, &["merge", "--abort"]),
+        Step::rwv(&ww("w"), &["abort"])
             .expect(Exit::Succeeds)
             .may_strand(&[Repo::Proj])
             .may_rewind(&[Repo::App])
-            .may_restore(&[Repo::App, Repo::Proj])
-            .claim(Claim::OutputContains(
-                "[target] local/remotes/app: what abort discarded is kept as backup",
-            )),
-        kept_backup_shown(&ww("w"), "remotes/app log ", "own-side.txt"),
+            .may_restore(&[Repo::App, Repo::Proj]),
         Step::git(
             &a(),
             Repo::App,
@@ -15782,54 +15862,43 @@ pub fn abort_from_the_source_keeps_a_merge_in_a_target_repo_the_landing_moved(
         .expect(Exit::Succeeds)
         .claim(Claim::WorkweaveGone(ww("w")))]);
     scenario(
-        "abort from the source keeps a merge in a target repo the landing moved",
+        "abort from the source refuses whole over a merge it did not start in a target repo it \
+         moved",
         steps,
     )
 }
 
 /// `cherry-pick` copied onto `app`, then stopped on its conflict in `lib`;
-/// the operator detaches `app` and deletes the branch the copy went onto.
-/// Abort cannot switch `app` back, so it refuses before anything moves,
-/// `lib`'s stopped copy included, and prints the command that puts the
-/// branch back at the savepoint; `--continue` is still open, and refuses the
-/// detached checkout on its own terms; the printed fix lets the rerun
-/// restore.
-pub fn cherry_pick_abort_names_how_to_put_back_a_deleted_branch() -> Scenario {
+/// the operator detaches `app` at the copy and deletes the branch the copy
+/// went onto. That detach is the operator's, so abort leaves `app` where it
+/// stands and says why; the branch is one the copy moved, so abort puts it
+/// back at its savepoint, which loses nothing, and completes.
+pub fn cherry_pick_abort_leaves_a_detached_checkout_and_restores_its_deleted_branch() -> Scenario {
     let mut steps = conflicting_port();
     steps.extend([
         Step::git(&ww("p"), Repo::App, &["switch", "-q", "--detach"]),
         Step::git(&ww("p"), Repo::App, &["branch", "-D", "proj--p"]),
         Step::rwv(&ww("p"), &["abort"])
-            .expect(Exit::refuses_kind(RefusalKind::ForeignTip))
-            .claim(Claim::OutputLacks("abort stopped there"))
-            .claim(Claim::OutputContains(
-                "local/remotes/app: is off 'proj--p', where its savepoint was taken",
-            ))
-            .claim(Claim::LocalStateUnchanged(ww("p"))),
-        Step::rwv(&ww("p"), &["cherry-pick", "--continue"])
-            .expect(Exit::refuses_kind(RefusalKind::HeadNotOnBranch))
-            .claim(Claim::LocalStateUnchanged(ww("p"))),
-        abort_refused_whole(
-            Step::rwv(&ww("p"), &["abort"]).expect(Exit::refuses_kind(RefusalKind::ForeignTip)),
-            false,
-            &[ww("p")],
-        ),
-        Step::rwv_printed(&ww("p"), "git -C ").expect(Exit::Succeeds),
-        Step::rwv(&ww("p"), &["abort"])
             .expect(Exit::Succeeds)
             .may_strand(&[Repo::App])
-            .claim(Claim::OnBranch {
-                at: ww("p"),
-                repo: Repo::App,
-                branch: "proj--p",
-            })
-            .claim(Claim::AtPin {
-                at: ww("p"),
-                repo: Repo::App,
-            }),
+            .may_restore(&[Repo::App, Repo::Lib, Repo::Proj])
+            .claim(Claim::OutputContains("local/remotes/app: left at "))
+            .claim(Claim::OutputContains(
+                "on no branch: it was detached there after the stop, so abort does not move it",
+            ))
+            .claim(Claim::OutputContains(
+                "local/remotes/app: 'proj--p' restored to ",
+            ))
+            .claim(Claim::OutputLacks("abort stopped there")),
+        Step::git(&ww("p"), Repo::App, &["symbolic-ref", "-q", "HEAD"]).expect(Exit::Code(1)),
+        Step::git(&ww("p"), Repo::App, &["log", "-1", "--format=%s"])
+            .claim(Claim::OutputLine("main-app")),
+        Step::git(&ww("p"), Repo::App, &["log", "--format=%s", "proj--p"])
+            .claim(Claim::OutputLacks("main-app")),
+        Step::rwv(&ww("p"), &["abort"]).expect(Exit::refuses_kind(RefusalKind::NoOpRecorded)),
     ]);
     scenario(
-        "cherry-pick abort names how to put back a deleted branch",
+        "cherry-pick abort leaves a detached checkout and restores its deleted branch",
         steps,
     )
 }
@@ -16773,12 +16842,13 @@ pub enum BuiltOn {
     OtherMember,
 }
 
-/// A landing stopped in its retire; the operator commits in its workweave,
+/// A landing killed in its retire; the operator commits in its workweave,
 /// and a second landing then builds on the target. Abort refuses before
 /// anything of either side moves, printing `--leave-target`; run as printed,
-/// it ends the landing: the source back at its savepoint, the commit kept as
-/// a backup the printed show line returns, the target left as the second
-/// landing left it, and a later landing lands.
+/// it ends the landing: the source's project back at its savepoint, `app`,
+/// whose tip holds the commit and where no stop of the landing's stands,
+/// left where it stands, the target left as the second landing left it, and
+/// a later landing lands.
 pub fn abort_over_a_target_built_on_with_a_commit_in_the_source() -> Scenario {
     scenario(
         "abort over a target built on, with a commit in the source",
@@ -16804,15 +16874,16 @@ pub fn abort_over_a_target_built_on_with_a_commit_in_the_source() -> Scenario {
                 .claim(Claim::OutputLacks("abort stopped there"))
                 .claim(Claim::LocalStateUnchanged(a()))
                 .claim(Claim::LocalStateUnchanged(ww("w1"))),
-            Step::rwv_printed_exactly(&ww("w1"), "rwv abort --leave-target")
-                .expect(Exit::Succeeds)
-                .may_strand(&[Repo::App, Repo::Proj])
-                .may_rewind(&[Repo::App, Repo::Proj])
-                .may_restore(&[Repo::App, Repo::Proj])
-                .claim(Claim::OutputContains(
-                    "local/remotes/app: what abort discarded is kept as backup",
-                )),
-            kept_backup_shown(&ww("w1"), "remotes/app log ", "w1-after-the-stop"),
+            left_where_it_stands(
+                Step::rwv_printed_exactly(&ww("w1"), "rwv abort --leave-target")
+                    .expect(Exit::Succeeds)
+                    .may_strand(&[Repo::App, Repo::Proj])
+                    .may_rewind(&[Repo::App, Repo::Proj])
+                    .may_restore(&[Repo::App, Repo::Proj]),
+                "local/remotes/app: left at ",
+            ),
+            Step::git(&ww("w1"), Repo::App, &["log", "-1", "--format=%s"])
+                .claim(Claim::OutputLine("w1-after-the-stop")),
             Step::rwv(&ww("w1"), &["status"])
                 .expect(Exit::Succeeds)
                 .claim(Claim::OutputLacks("in progress")),
@@ -16827,8 +16898,9 @@ pub fn abort_over_a_target_built_on_with_a_commit_in_the_source() -> Scenario {
 }
 
 /// A landing stopped in its retire; in the target, `app` is switched onto a
-/// new branch and committed on. Abort switches the checkout back onto `main`,
-/// leaving the new branch where it stands, and puts the target back.
+/// new branch and committed on. That switch is the operator's own: abort
+/// leaves the checkout on the new branch at their commit, says so, and still
+/// puts back `main`, the branch the landing moved, as a ref.
 pub fn abort_over_a_target_checkout_switched_off_its_branch() -> Scenario {
     scenario(
         "abort over a target checkout switched off its branch",
@@ -16849,14 +16921,18 @@ pub fn abort_over_a_target_checkout_switched_off_its_branch() -> Scenario {
                 .may_strand(&[Repo::App, Repo::Proj])
                 .may_rewind(&[Repo::App, Repo::Proj])
                 .may_restore(&[Repo::App, Repo::Proj])
+                .claim(Claim::OutputContains("[target] local/remotes/app: left at"))
+                .claim(Claim::OutputContains("which this operation did not write"))
                 .claim(Claim::OutputContains(
-                    "[target] local/remotes/app: switched back off 'hotfix'",
+                    "[target] local/remotes/app: 'main' restored to",
                 ))
                 .claim(Claim::OnBranch {
                     at: a(),
                     repo: Repo::App,
-                    branch: "main",
+                    branch: "hotfix",
                 }),
+            Step::git(&a(), Repo::App, &["log", "-1", "--format=%s", "HEAD"])
+                .claim(Claim::OutputLine("hotfix-app")),
             Step::git(&a(), Repo::App, &["log", "--format=%s", "main"])
                 .claim(Claim::OutputLacks("w-app")),
             Step::git(&a(), Repo::App, &["log", "--format=%s", "hotfix"])
@@ -17038,10 +17114,10 @@ pub fn abort_past_a_target_whose_rwv_toml_does_not_parse(from: AbortFrom) -> Sce
 }
 
 /// A landing stopped in its retire, a commit on the target's project
-/// branch, and `rwv abort --leave-target` that begins and then finds the source's `app`
-/// moved under its write: it stops there and gives up nothing of the
-/// target, so the command it prints, run as printed, still leaves the
-/// target and ends the landing.
+/// branch, and `rwv abort --leave-target` that begins and then finds a
+/// commit on the source's `app`, which it only has to leave: it leaves `app`
+/// on that commit, restores the source's project, and only then gives up the
+/// target, leaving it as it stands, and ends the landing.
 pub fn leave_target_gives_up_the_target_only_after_the_source_is_restored() -> Scenario {
     scenario(
         "leave-target gives up the target only after the source is restored",
@@ -17064,15 +17140,20 @@ pub fn leave_target_gives_up_the_target_only_after_the_source_is_restored() -> S
             ),
             Step::commit(&ww("w1"), Repo::App, "w1-late"),
             Step::release("aborting")
-                .expect(Exit::refuses_kind(RefusalKind::ForeignTip))
-                .claim(Claim::LocalStateUnchanged(a())),
-            Step::rwv_printed_holding(&ww("w1"), "rwv abort --leave-target", "")
                 .expect(Exit::Succeeds)
                 .may_strand(&[Repo::App, Repo::Proj])
                 .may_rewind(&[Repo::App, Repo::Proj])
-                .may_restore(&[Repo::App, Repo::Proj]),
+                .may_restore(&[Repo::App, Repo::Proj])
+                .claim(Claim::OutputContains("projects/proj: restored"))
+                .claim(Claim::OutputContains(
+                    "[target] projects/proj: 'main' is left as it stands",
+                )),
+            Step::git(&ww("w1"), Repo::App, &["log", "--format=%s", "-1"])
+                .claim(Claim::OutputLine("w1-late")),
             Step::git(&a(), Repo::App, &["log", "--format=%s", "main"])
                 .claim(Claim::OutputContains("w1-app")),
+            Step::git(&a(), Repo::Proj, &["log", "--format=%s", "-1", "main"])
+                .claim(Claim::OutputLine("moved-the-target")),
             Step::rwv(&ww("w1"), &["status"])
                 .expect(Exit::Succeeds)
                 .claim(Claim::OutputLacks("in progress")),
@@ -20816,9 +20897,10 @@ fn sync_linear_stopped_on_lib() -> Vec<Step> {
     ]
 }
 
-/// [`abort_keeps_a_tip_amended_during_a_stop`]'s stop, continued instead:
-/// the re-map refuses naming the tip it read, and each choice it prints, run
-/// as printed, ends the state.
+/// [`abort_leaves_a_tip_amended_during_another_repos_stop`]'s stop,
+/// continued instead: the re-map refuses naming the tip it read, and the
+/// printed `rwv abort` ends the state, leaving the amended tip where it
+/// stands.
 pub fn sync_continue_refuses_a_tip_amended_during_a_stop() -> Scenario {
     let mut steps = sync_linear_stopped_on_lib();
     steps.extend([
@@ -20833,23 +20915,25 @@ pub fn sync_continue_refuses_a_tip_amended_during_a_stop() -> Scenario {
         Step::rwv(&ww("w"), &["sync", "--continue"])
             .expect(Exit::refuses_kind(RefusalKind::ReplayUnrecorded))
             .may_rewind(&[Repo::App, Repo::Lib]),
-        Step::rwv_printed_exactly(&ww("w"), "rwv abort")
-            .expect(Exit::Succeeds)
-            .may_rewind(&[Repo::App, Repo::Lib])
-            .may_restore(&[Repo::App, Repo::Proj])
-            .claim(Claim::OutputContains(
-                "local/remotes/app: what abort discarded is kept as backup",
-            )),
-        kept_backup_shown(&ww("w"), "remotes/app log ", "README"),
+        left_where_it_stands(
+            Step::rwv_printed_exactly(&ww("w"), "rwv abort")
+                .expect(Exit::Succeeds)
+                .may_rewind(&[Repo::App, Repo::Lib])
+                .may_restore(&[Repo::App, Repo::Proj]),
+            "local/remotes/app: left at ",
+        ),
+        amended_tip_stands(),
     ]);
     scenario("sync continue refuses a tip amended during a stop", steps)
 }
 
 /// A sync rebases `app` and stops on a conflict in `lib`; while stopped, the
-/// operator amends `app`'s rebased tip, which keeps its author date. Abort
-/// puts `app` back, keeping the amended tip as a backup whose printed show
-/// line returns it.
-pub fn abort_keeps_a_tip_amended_during_a_stop() -> Scenario {
+/// operator amends `app`'s rebased tip, which keeps its author date. No stop
+/// of the sync's stands in `app`, which it had finished with: abort leaves
+/// the amended tip where it stands, as single-repo git leaves a commit
+/// amended after its rebase ended, and cancels `lib`'s stop, keeping its
+/// files as a backup.
+pub fn abort_leaves_a_tip_amended_during_another_repos_stop() -> Scenario {
     let mut steps = sync_linear_stopped_on_lib();
     steps.extend([
         Step::hand_edit(&ww("w"), Repo::App, "README", "app", "app amended"),
@@ -20858,21 +20942,102 @@ pub fn abort_keeps_a_tip_amended_during_a_stop() -> Scenario {
             Repo::App,
             &["commit", "-qa", "--amend", "--no-edit"],
         ),
+        left_where_it_stands(
+            Step::rwv(&ww("w"), &["abort"])
+                .expect(Exit::Succeeds)
+                .may_rewind(&[Repo::App, Repo::Lib])
+                .may_restore(&[Repo::App, Repo::Proj]),
+            "local/remotes/app: left at ",
+        )
+        .claim(Claim::OutputContains(
+            "local/remotes/lib: what abort discarded is kept as backup",
+        ))
+        .claim(Claim::OutputContains("canceled the rebase in progress")),
+        amended_tip_stands(),
+    ]);
+    scenario(
+        "abort leaves a tip amended during another repo's stop",
+        steps,
+    )
+}
+
+/// A sync rebases `app` and stops on a conflict in `lib`; while stopped, the
+/// operator commits on `app`'s rebased tip. No stop of the sync's stands in
+/// `app`, which it had finished with: abort leaves the commit where it
+/// stands and cancels `lib`'s stop, keeping its files as a backup.
+pub fn abort_leaves_a_commit_on_a_rebased_repo_beside_the_stop() -> Scenario {
+    let mut steps = sync_linear_stopped_on_lib();
+    steps.extend([
+        Step::commit(&ww("w"), Repo::App, "w-app-at-the-stop"),
+        left_where_it_stands(
+            Step::rwv(&ww("w"), &["abort"])
+                .expect(Exit::Succeeds)
+                .may_rewind(&[Repo::App, Repo::Lib])
+                .may_restore(&[Repo::App, Repo::Proj]),
+            "local/remotes/app: left at ",
+        )
+        .claim(Claim::OutputContains(
+            "local/remotes/lib: what abort discarded is kept as backup",
+        ))
+        .claim(Claim::OutputContains("canceled the rebase in progress")),
+        Step::git(&ww("w"), Repo::App, &["log", "-2", "--format=%s"])
+            .claim(Claim::OutputLine("w-app-at-the-stop"))
+            .claim(Claim::OutputLine("w-app")),
+    ]);
+    scenario(
+        "abort leaves a commit on a rebased repo beside the stop",
+        steps,
+    )
+}
+
+/// A landing under `linear` rebases the seat's project commit onto `main`'s
+/// and stops on `app`'s conflict. Abort puts the project repo back, keeping
+/// the tip its rebase made as a backup whose printed show line returns it,
+/// and cancels `app`'s stop, keeping its files.
+pub fn abort_keeps_the_project_tip_a_stopped_landing_rebased() -> Scenario {
+    let steps = vec![
+        Step::rwv(&a(), &["branch", "set-history", "linear"]).expect(Exit::Succeeds),
+        create("w"),
+        Step::commit(&ww("w"), Repo::Proj, "w-proj"),
+        Step::hand_edit(&ww("w"), Repo::App, "README", "app", "beta"),
+        Step::git(&ww("w"), Repo::App, &["commit", "-qam", "w-app"]),
+        Step::commit(&a(), Repo::Proj, "main-proj"),
+        Step::hand_edit(&a(), Repo::App, "README", "app", "alpha"),
+        Step::git(&a(), Repo::App, &["commit", "-qam", "main-app"]),
+        Step::rwv(&a(), &["lock", "--commit"]).expect(Exit::Succeeds),
+        Step::rwv(&ww("w"), &["land"])
+            .expect(Exit::refuses_kind(RefusalKind::OpParked))
+            .may_strand(&[Repo::App, Repo::Proj])
+            .may_rewind(&[Repo::App]),
+        Step::git(&ww("w"), Repo::Proj, &["log", "-4", "--format=%s"])
+            .claim(Claim::OutputLine("main-proj")),
         Step::rwv(&ww("w"), &["abort"])
             .expect(Exit::Succeeds)
-            .may_rewind(&[Repo::App, Repo::Lib])
+            .may_strand(&[Repo::App, Repo::Proj])
+            .may_rewind(&[Repo::App])
             .may_restore(&[Repo::App, Repo::Proj])
+            .claim(Claim::OutputContains(
+                "projects/proj: what abort discarded is kept as backup",
+            ))
             .claim(Claim::OutputContains(
                 "local/remotes/app: what abort discarded is kept as backup",
             )),
-        Step::rwv_printed_within(&ww("w"), "git -C ", "remotes/app log ")
-            .expect(Exit::Succeeds)
-            .claim(Claim::OutputContains("w-app")),
-    ]);
+        kept_backup_shown(&ww("w"), "projects/proj log ", "w-proj"),
+        Step::git(&ww("w"), Repo::Proj, &["log", "-4", "--format=%s"])
+            .claim(Claim::OutputLine("w-proj"))
+            .claim(Claim::OutputLacks("main-proj")),
+    ];
     scenario(
-        "abort keeps a tip the operator amended during a stop",
+        "abort keeps the project tip a stopped landing rebased",
         steps,
     )
+}
+
+/// `app`'s branch still holds the tip amended during the stop.
+fn amended_tip_stands() -> Step {
+    Step::git(&ww("w"), Repo::App, &["show", "proj--w:README"])
+        .expect(Exit::Succeeds)
+        .claim(Claim::OutputContains("app amended"))
 }
 
 /// `sync --continue` under `linear` judges the dependents of a rebase the
@@ -21338,6 +21503,14 @@ pub fn abort_after_a_sync_merge_stops() -> Scenario {
             .expect(Exit::Succeeds)
             .claim(Claim::OutputLine("readme-w")),
     ]);
+    steps.extend([Repo::Proj, Repo::App, Repo::Lib].map(|repo| {
+        Step::git(
+            &ww("w"),
+            repo,
+            &["for-each-ref", "--format=%(refname)", "refs/rwv/pre-op/"],
+        )
+        .claim(Claim::OutputLacks("pre-op"))
+    }));
     scenario("abort after a sync's merge stops", steps)
 }
 
@@ -24425,10 +24598,14 @@ pub enum LandStopCommit {
 
 /// A landing under `history` stops on `app`, the operator types a commit in
 /// the project repo as `typed` says, `rwv land --continue` stops on `app`
-/// again, and `rwv abort` puts the project repo back, keeping that commit as
-/// a backup it names, whose printed show line returns it. Where only the
-/// resolution was made, abort restores the project repo's tip as the
-/// operation's own, keeping no tip.
+/// again, and `rwv abort` runs. After a project stop, the continue took the
+/// commit in and wrote over it: abort puts the project repo back, keeping
+/// that commit as a backup it names, whose printed show line returns it.
+/// Where only the resolution was made, abort restores the project repo's tip
+/// as the operation's own, keeping no tip. Typed at `app`'s stop, with no
+/// stop of the landing's standing in the project repo and nothing written
+/// over it, the commit is not the operation's: abort leaves it where it
+/// stands, and cancels `app`'s stop keeping its files as a backup.
 pub fn a_commit_typed_at_a_land_stop_is_not_the_operations_own(
     history: &'static str,
     typed: LandStopCommit,
@@ -24510,15 +24687,25 @@ pub fn a_commit_typed_at_a_land_stop_is_not_the_operations_own(
         ]);
         return scenario("a land stop resolved and continued, aborted", steps);
     }
-    steps.extend([
-        Step::rwv(&ww("w"), &["abort"])
-            .expect(Exit::Succeeds)
-            .may_strand(&[Repo::App, Repo::Proj])
-            .may_rewind(&[Repo::App])
-            .may_restore(&[Repo::App, Repo::Proj])
-            .claim(Claim::OutputContains(
-                "projects/proj: what abort discarded is kept as backup",
+    let abort = Step::rwv(&ww("w"), &["abort"])
+        .expect(Exit::Succeeds)
+        .may_strand(&[Repo::App, Repo::Proj])
+        .may_rewind(&[Repo::App])
+        .may_restore(&[Repo::App, Repo::Proj]);
+    if let LandStopCommit::AtMemberStop = typed {
+        steps.extend([
+            left_where_it_stands(abort, "projects/proj: left at ").claim(Claim::OutputContains(
+                "local/remotes/app: what abort discarded is kept as backup",
             )),
+            Step::git(&ww("w"), Repo::Proj, &["log", "-1", "--format=%s"])
+                .claim(Claim::OutputLine("operator-own")),
+        ]);
+        return scenario("a commit typed at a member's land stop, aborted", steps);
+    }
+    steps.extend([
+        abort.claim(Claim::OutputContains(
+            "projects/proj: what abort discarded is kept as backup",
+        )),
         kept_backup_shown(&ww("w"), "projects/proj log ", "operator-own"),
     ]);
     scenario(
@@ -24530,8 +24717,11 @@ pub fn a_commit_typed_at_a_land_stop_is_not_the_operations_own(
 /// `verb` (`sync` or `land`) under `history` stops on `app`'s conflict
 /// before it reaches `lib`; the operator resolves `app` and commits a fix in
 /// `lib`, and the `--continue` takes `lib` in, fix included, and stops again
-/// on the project repo. `rwv abort` puts `lib` back, keeping the tip that
-/// held the fix as a backup it names, whose printed show line returns it.
+/// on the project repo. A sync's continue replays `lib` on the seat's
+/// branch: `rwv abort` puts `lib` back, keeping the tip that held the fix as
+/// a backup it names, whose printed show line returns it. A landing's
+/// continue writes nothing to `lib` there, so the fix is a tip the landing
+/// did not write: abort leaves `lib` on it and says so.
 pub fn a_commit_at_a_stop_the_continue_runs_past_is_kept_by_abort(
     verb: &'static str,
     history: &'static str,
@@ -24564,15 +24754,22 @@ pub fn a_commit_at_a_stop_the_continue_runs_past_is_kept_by_abort(
             .expect(Exit::refuses_kind(RefusalKind::OpParked))
             .may_strand(&[Repo::App, Repo::Lib, Repo::Proj])
             .may_rewind(&[Repo::App, Repo::Lib]),
-        Step::rwv(&at, &["abort"])
-            .expect(Exit::Succeeds)
-            .may_strand(&[Repo::App, Repo::Lib, Repo::Proj])
-            .may_rewind(&[Repo::App, Repo::Lib])
-            .may_restore(&[Repo::App, Repo::Lib, Repo::Proj])
-            .claim(Claim::OutputContains("local/remotes/lib: "))
-            .claim(Claim::OutputContains("kept as backup")),
-        kept_backup_shown(&at, "remotes/lib log ", "hand-fix"),
     ];
+    let abort = Step::rwv(&at, &["abort"])
+        .expect(Exit::Succeeds)
+        .may_strand(&[Repo::App, Repo::Lib, Repo::Proj])
+        .may_rewind(&[Repo::App, Repo::Lib])
+        .may_restore(&[Repo::App, Repo::Lib, Repo::Proj]);
+    if verb == "sync" {
+        steps.extend([
+            abort
+                .claim(Claim::OutputContains("local/remotes/lib: "))
+                .claim(Claim::OutputContains("kept as backup")),
+            kept_backup_shown(&at, "remotes/lib log ", "hand-fix"),
+        ]);
+    } else {
+        steps.push(left_where_it_stands(abort, "local/remotes/lib: left at "));
+    }
     if verb == "sync" && history == "linear" {
         steps.push(
             Step::rwv_printed_within(&at, "git -C ", "/rebased-")
@@ -24595,7 +24792,9 @@ pub fn a_commit_at_a_stop_the_continue_runs_past_is_kept_by_abort(
         Step::rwv(&at, &["backup", "list"])
             .expect(Exit::Succeeds)
             .claim(Claim::OutputContains("proj--w/aborted")),
-        Step::git(&at, Repo::Lib, &["log", "--format=%s", "-1"]).claim(Claim::OutputLine("w-lib")),
+        Step::git(&at, Repo::Lib, &["log", "--format=%s", "-1"]).claim(Claim::OutputLine(
+            if verb == "sync" { "w-lib" } else { "hand-fix" },
+        )),
     ]);
     scenario(
         "a commit at a stop the continue runs past is kept by abort",
@@ -24605,9 +24804,11 @@ pub fn a_commit_at_a_stop_the_continue_runs_past_is_kept_by_abort(
 
 /// A sync under `history` stops on `app`'s conflict; the operator resolves
 /// it by hand and commits in `lib`, and aborts. The same sync stops again,
-/// the operator commits again in `lib`, and aborts again. Each slot then
-/// holds what the second abort kept, and what the first kept is in the
-/// slot's history, read by the command the how-to names.
+/// the operator commits again in `lib`, and aborts again. Each abort cancels
+/// `app`'s stop keeping its files: the slot holds what the second abort
+/// kept, and what the first kept is in the slot's history, read by the
+/// command the how-to names. No stop of the sync's stands in `lib`, so each
+/// abort leaves its commits where they stand.
 pub fn a_second_abort_leaves_the_first_ones_keep_in_each_slots_history(
     history: &'static str,
 ) -> Scenario {
@@ -24627,6 +24828,8 @@ pub fn a_second_abort_leaves_the_first_ones_keep_in_each_slots_history(
             .claim(Claim::OutputContains(
                 "local/remotes/app: what abort discarded is kept as backup",
             ))
+            .claim(Claim::OutputContains("local/remotes/lib: left at "))
+            .claim(Claim::OutputContains("which this operation did not write"))
     };
     let history_of = |repo: Repo, slot: &'static str, shows: &'static str| {
         Step::git(
@@ -24655,7 +24858,9 @@ pub fn a_second_abort_leaves_the_first_ones_keep_in_each_slots_history(
         stopped(),
         Step::commit(&at, Repo::Lib, "second-hand"),
         aborted(),
-        kept_backup_shown(&at, "remotes/lib log ", "second-hand"),
+        Step::git(&at, Repo::Lib, &["log", "-2", "--format=%s"])
+            .claim(Claim::OutputLine("second-hand"))
+            .claim(Claim::OutputLine("first-hand")),
         Step::rwv_printed_within(&at, "git -C ", "remotes/app log ")
             .expect(Exit::Succeeds)
             .claim(Claim::OutputLacks("resolved-by-hand"))
@@ -24665,7 +24870,6 @@ pub fn a_second_abort_leaves_the_first_ones_keep_in_each_slots_history(
             "refs/rwv/backup/proj--w/aborted-working-copy",
             "+resolved-by-hand",
         ),
-        history_of(Repo::Lib, "refs/rwv/backup/proj--w/aborted", "first-hand"),
     ];
     scenario(
         "a second abort leaves the first one's keep in each slot's history",
@@ -25933,6 +26137,44 @@ pub fn a_verb_killed_after_its_relock_commit_is_aborted(
     scenario("a verb killed after its relock commit, aborted", steps)
 }
 
+/// A sync killed after its op began filing savepoints, before it filed
+/// `app`'s: `--continue` files it before integrating, so the stop it reaches
+/// is put back by `rwv abort`.
+pub fn a_sync_killed_before_a_savepoint_is_filed_is_aborted_after_continue() -> Scenario {
+    let steps = vec![
+        Step::rwv(&a(), &["branch", "set-history", "linear"]).expect(Exit::Succeeds),
+        create("w"),
+        Step::hand_edit(&ww("w"), Repo::App, "README", "app\n", "app in w\n"),
+        Step::git(&ww("w"), Repo::App, &["commit", "-qam", "readme-w"]),
+        Step::rwv(&ww("w"), &["lock", "--commit"]).expect(Exit::Succeeds),
+        Step::hand_edit(&a(), Repo::App, "README", "app\n", "app on main\n"),
+        Step::git(&a(), Repo::App, &["commit", "-qam", "readme-main"]),
+        Step::rwv(&a(), &["lock", "--commit"]).expect(Exit::Succeeds),
+        Step::rwv_paused(&ww("w"), &["sync"], "op-savepoint-taken", "syncing"),
+        Step::kill("syncing"),
+        Step::rwv(&ww("w"), &["sync", "--continue"])
+            .expect(Exit::refuses_kind(RefusalKind::OpParked)),
+        Step::rwv(&ww("w"), &["abort"])
+            .expect(Exit::Succeeds)
+            .may_restore(&[Repo::App, Repo::Proj]),
+        Step::git(
+            &ww("w"),
+            Repo::App,
+            &["rev-parse", "-q", "--verify", "REBASE_HEAD"],
+        )
+        .expect(Exit::Code(1)),
+        Step::git(&ww("w"), Repo::App, &["log", "-1", "--format=%s"])
+            .claim(Claim::OutputLine("readme-w")),
+        Step::rwv(&ww("w"), &["status"])
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputLacks("in progress")),
+    ];
+    scenario(
+        "a sync killed before a savepoint is filed, continued to a stop, aborted",
+        steps,
+    )
+}
+
 /// A sync run with `--history` for one run, killed as its op starts, before
 /// anything moved: `--continue` resumes it under the history it was run with.
 pub fn a_sync_killed_as_its_op_starts_continues_under_its_history() -> Scenario {
@@ -26220,17 +26462,17 @@ pub fn a_dependent_carried_onto_a_merged_project_pins_what_it_inherits() -> Scen
 /// How a carried stack someone built on is ended.
 #[derive(Debug, Clone, Copy)]
 pub enum BuiltOnChoice {
-    /// `rwv abort`: everything put back, the commit built on `w2` kept as a
-    /// backup.
+    /// `rwv abort`: everything else put back, `w2` left where it stands
+    /// with the commit built on it.
     Abort,
     /// `rwv land --continue`: the landing finished, `w2` keeping the commit.
     Continue,
 }
 
 /// `stack-carried-by-a-landing` killed after its carry moved `w2`, then a
-/// commit on `w2`: `rwv abort` puts `w2` back, keeping that commit as a
-/// backup the printed show line returns, or `rwv land --continue` finishes
-/// with `w2` keeping it.
+/// commit on `w2`: the operation had finished with `w2`, so `rwv abort`
+/// leaves it where it stands, the commit on it, and puts back the rest; or
+/// `rwv land --continue` finishes with `w2` keeping it.
 pub fn abort_a_carried_stack_built_on(choice: BuiltOnChoice) -> Scenario {
     let mut steps = stack_on_a_seat();
     steps.extend(main_moves_app("main-app"));
@@ -26245,16 +26487,16 @@ pub fn abort_a_carried_stack_built_on(choice: BuiltOnChoice) -> Scenario {
                 .expect(Exit::Succeeds)
                 .may_rewind(&[Repo::App])
                 .may_restore(&[Repo::App, Repo::Proj])
-                .claim(Claim::OutputContains("kept as backup"))
+                .claim(Claim::OutputContains("'w2' at "))
+                .claim(Claim::OutputContains("is left where it is"))
                 .claim(Claim::OnBranch {
                     at: ww("w1"),
                     repo: Repo::App,
                     branch: "proj--w1",
                 }),
-            kept_backup_shown(&ww("w1"), "remotes/app log ", "hand commit"),
             Step::git(&ww("w1"), Repo::App, &["log", "--format=%s", "-1", "w2"])
                 .expect(Exit::Succeeds)
-                .claim(Claim::OutputLine("w2-app")),
+                .claim(Claim::OutputLine("hand commit")),
             Step::git(&ww("w1"), Repo::App, &["log", "--format=%s", "proj--w1"])
                 .expect(Exit::Succeeds)
                 .claim(Claim::OutputLacks("main-app")),
@@ -26327,7 +26569,7 @@ pub fn abort_a_carried_stack_blocked(blocked: CarriedBlocked) -> Scenario {
         CarriedBlocked::Gone => (
             Step::git(&ww("w1"), Repo::App, &["branch", "-q", "-D", "w2"])
                 .may_leave_unresolved(&[Repo::App]),
-            "put 'w2' back where this operation carried it",
+            "put 'w2' back where this operation found it",
             Step::rwv_printed_holding(&ww("w1"), "git -C ", "branch w2 ").expect(Exit::Succeeds),
         ),
     };
@@ -26367,16 +26609,14 @@ fn another_seat_commits(from: &Place, repo: Repo, branch: &str) -> Step {
 }
 
 /// After `stopped`, another seat commits from `from` on `branch` of the
-/// stopped `repo` at `at`; `rwv abort` ends the operation keeping that
-/// commit in the branch's `slot`, as it keeps the tip of every branch it
-/// resets.
+/// stopped `repo` at `at`: that commit is not the operation's, so `rwv abort`
+/// ends the operation leaving `branch` on it, says so, and restores the rest.
 fn abort_keeps_another_seats_commit(
     stopped: Vec<Step>,
     from: Place,
     at: Place,
     repo: Repo,
     branch: &'static str,
-    slot: &'static str,
 ) -> Vec<Step> {
     let mut steps = stopped;
     steps.extend([
@@ -26385,11 +26625,11 @@ fn abort_keeps_another_seats_commit(
             .expect(Exit::Succeeds)
             .may_rewind(&[Repo::App, Repo::Lib, Repo::Proj])
             .may_restore(&[Repo::App, Repo::Lib, Repo::Proj])
-            .claim(Claim::OutputContains("/aborted")),
+            .claim(Claim::OutputContains("which this operation did not write")),
         Step::git(
             &at,
             repo,
-            &["log", "--format=%s", slot, "--", "other-seat.txt"],
+            &["log", "--format=%s", branch, "--", "other-seat.txt"],
         )
         .expect(Exit::Succeeds)
         .claim(Claim::OutputLine("hand commit")),
@@ -26846,8 +27086,8 @@ pub enum StoppedMidMerge {
 /// An operation stopped in a merge or copy; during the stop another seat
 /// commits on the stopped repo's branch. Concluding the merge or copy would
 /// record that commit's reverse, so the continue refuses, naming abandoning
-/// the operation, and changes nothing; that choice, run as printed, keeps
-/// the commit in the branch's slot.
+/// the operation, and changes nothing; that choice, run as printed, leaves
+/// the branch on that commit, which the operation did not write.
 pub fn continue_refuses_a_stopped_repo_moved(which: StoppedMidMerge) -> Scenario {
     use StoppedMidMerge as S;
     let (mut steps, from, at, repo, branch, resume): (
@@ -26944,7 +27184,6 @@ pub fn continue_refuses_a_stopped_repo_moved(which: StoppedMidMerge) -> Scenario
             )
         }
     };
-    let slot = format!("refs/rwv/backup/{branch}/aborted");
     steps.push(another_seat_commits(&from, repo, branch));
     if matches!(
         which,
@@ -26964,11 +27203,12 @@ pub fn continue_refuses_a_stopped_repo_moved(which: StoppedMidMerge) -> Scenario
         Step::rwv_printed_exactly(&at, "rwv abort")
             .expect(Exit::Succeeds)
             .may_rewind(&[Repo::App, Repo::Lib, Repo::Proj])
-            .may_restore(&[Repo::App, Repo::Lib, Repo::Proj]),
+            .may_restore(&[Repo::App, Repo::Lib, Repo::Proj])
+            .claim(Claim::OutputContains("which this operation did not write")),
         Step::git(
             &at,
             repo,
-            &["log", "--format=%s", &slot, "--", "other-seat.txt"],
+            &["log", "--format=%s", branch, "--", "other-seat.txt"],
         )
         .expect(Exit::Succeeds)
         .claim(Claim::OutputLine("hand commit")),
@@ -27006,7 +27246,6 @@ pub fn sync_abort_keeps_another_seats_commit() -> Scenario {
             ww("w"),
             Repo::Lib,
             "proj--w",
-            "refs/rwv/backup/proj--w/aborted",
         ),
     )
 }
@@ -27048,7 +27287,6 @@ pub fn sync_abort_keeps_another_seats_project_commit() -> Scenario {
             ww("w"),
             Repo::Proj,
             "proj--w",
-            "refs/rwv/backup/proj--w/aborted",
         ),
     )
 }
@@ -27064,7 +27302,6 @@ pub fn land_abort_keeps_another_seats_commit() -> Scenario {
             ww("w"),
             Repo::App,
             "proj--w",
-            "refs/rwv/backup/proj--w/aborted",
         ),
     )
 }
@@ -27080,7 +27317,6 @@ pub fn pull_abort_keeps_another_seats_commit() -> Scenario {
             b(),
             Repo::App,
             "main",
-            "refs/rwv/backup/main/aborted",
         ),
     )
 }
@@ -27096,21 +27332,20 @@ pub fn cherry_pick_abort_keeps_another_seats_commit() -> Scenario {
             ww("p"),
             Repo::App,
             "proj--p",
-            "refs/rwv/backup/proj--p/aborted",
         ),
     )
 }
 
 /// `stack-carried-by-a-landing` killed after its carry moved `w2`, then an
-/// abort killed once it has put `w2` back: the rerun finds nothing in the
-/// way and ends the operation.
-pub fn abort_a_carried_stack_killed_after_putting_it_back() -> Scenario {
+/// abort killed as it puts `w2` back, its tip kept and the branch not yet
+/// moved: the rerun finds nothing in the way and ends the operation.
+pub fn abort_a_carried_stack_killed_putting_it_back() -> Scenario {
     let mut steps = stack_on_a_seat();
     steps.extend(main_moves_app("main-app"));
     steps.extend([
         Step::rwv_paused(&ww("w1"), &["land"], "composed", "landing"),
         Step::kill("landing"),
-        Step::rwv_paused(&ww("w1"), &["abort"], "abort-carried", "aborting")
+        Step::rwv_paused(&ww("w1"), &["abort"], "restore-branch", "aborting")
             .may_rewind(&[Repo::App])
             .may_restore(&[Repo::App, Repo::Proj]),
         Step::kill("aborting"),
@@ -27129,7 +27364,7 @@ pub fn abort_a_carried_stack_killed_after_putting_it_back() -> Scenario {
         Step::rwv(&ww("w1"), &["status"]).expect(Exit::Succeeds),
     ]);
     scenario(
-        "stack: an abort killed after it put a carried stack back is rerun",
+        "stack: an abort killed putting a carried branch back is rerun",
         steps,
     )
 }
@@ -29982,8 +30217,9 @@ pub enum OffTheReplayedTip {
 /// the same state, naming what stands in the way, and moves nothing. A
 /// commit made on top is the operator's, which `rwv abort` refuses to
 /// discard: moved off by hand, the `--continue` finishes with the fix in the
-/// replayed tip. Otherwise the printed `rwv abort` puts the workweave back
-/// with no `--abandon-foreign-tip`, keeping the fix as a backup.
+/// replayed tip. Otherwise the checkout was attached elsewhere by hand, so
+/// the printed `rwv abort` leaves it where it stands, says so, and puts the
+/// branch the replay wrote back at its savepoint.
 pub fn a_fix_is_not_carried_off_the_replayed_tip(
     taking_in: TakingIn,
     moved: OffTheReplayedTip,
@@ -30029,18 +30265,23 @@ pub fn a_fix_is_not_carried_off_the_replayed_tip(
         steps.extend(the_fix_is_in_the_tip(taking_in));
         return scenario("a fix is not carried off the replayed tip", steps);
     }
+    let left = match moved {
+        OffTheReplayedTip::AnotherBranch => "on 'side': it was attached there after the stop",
+        _ => "on no branch: it was detached there after the stop",
+    };
     steps.extend([
         Step::rwv_printed(&ww("w"), "rwv abort")
             .expect(Exit::Succeeds)
             .may_restore(&[Repo::Proj, Repo::Lib])
             .may_rewind(&[Repo::Lib])
+            .claim(Claim::OutputContains(left))
             .claim(Claim::OutputContains(
-                "what abort discarded is kept as backup",
+                "projects/proj: 'proj--w' restored to ",
             ))
             .claim(Claim::Lacks {
                 at: ww("w"),
                 repo: Repo::Proj,
-                rev: "HEAD",
+                rev: "proj--w",
                 mark: "a-proj",
             })
             .claim(Claim::Lacks {
@@ -30049,7 +30290,7 @@ pub fn a_fix_is_not_carried_off_the_replayed_tip(
                 rev: "main",
                 mark: "w-proj",
             }),
-        Step::git(&ww("w"), Repo::Proj, &["show", "HEAD:rwv.toml"])
+        Step::git(&ww("w"), Repo::Proj, &["show", "proj--w:rwv.toml"])
             .claim(Claim::OutputContains("w.txt"))
             .claim(Claim::OutputLacks("a.txt")),
     ]);

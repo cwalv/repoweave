@@ -259,7 +259,7 @@ fn a_record_that_does_not_read_whole_is_refused_by_abort_whatever_failed_in_it()
         }),
         ("a wrong type", |r| r["take_in"]["merges"] = 7.into()),
         ("a tag for a tip", |r| {
-            r["converged_tips"]["(project)"] = "v1.0".into()
+            r["take_in"]["upstream_tips"]["(project)"] = "v1.0".into()
         }),
     ];
     for (what, edit) in edits {

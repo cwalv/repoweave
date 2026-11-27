@@ -256,7 +256,8 @@ Runs **Phase 1'** (project repo) followed by **Phase 2** (member repos) — the 
   which the verb reports with the dependent's move, on a rerun too; the
   checkout returns to the branch it was on. Only
   then does each dependent's branch move, by compare-and-swap after a
-  `rebased` backup, the move journaled in `ref_moves` for `rwv abort`. A
+  `rebased` backup, the move journaled in `ref_moves` and its tip filed as a
+  branch savepoint under the op's id, which `rwv abort` restores it from. A
   stop on a carry is finished by `Carrier::finish_stopped` before anything
   reads the checkouts on `--continue`; `sync --continue` takes the branch a
   stop left the project checkout detached from out of the record (the

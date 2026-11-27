@@ -2,9 +2,9 @@
 //! each replayed project commit pins what the commits it pinned became.
 
 use crate::manifest::{LockEntry, LockFile, Manifest, RepoKey, RepoPath};
-use crate::op_state::Rebasing;
+use crate::op_state::{Keyed, Rebasing};
 use crate::vcs::ReadStore;
-use crate::vcs::{vcs_for, CommitId, RawRefName, RawRevisionId, Replayed, Vcs};
+use crate::vcs::{vcs_for, CommitId, RawRefName, RawRevisionId, RecordKey, Replayed, Vcs};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -52,34 +52,33 @@ impl MemberReplay {
     }
 }
 
-/// What the replay of `from` onto `onto` recorded of each commit of
-/// `base..from`, read against `tip`; refused where no record describes
-/// `tip`, since which commit became which is then unknown.
-#[allow(clippy::too_many_arguments)]
+/// What the integration keyed `key` recorded of each commit it took in,
+/// read against `tip`; refused where its record is missing, cannot account
+/// for every commit, or names another tip, since which commit became which
+/// is then unknown.
 pub(crate) fn recorded(
     vcs: &dyn Vcs,
     dir: &Path,
     label: &str,
-    base: &CommitId,
-    from: &CommitId,
-    onto: &CommitId,
+    key: &RecordKey,
     tip: &CommitId,
     held_by: HeldBy<'_>,
 ) -> anyhow::Result<Replayed> {
-    let Some(replayed) = vcs.replayed(dir, base, from, onto, tip)? else {
-        return Err(crate::refusal::refusal(
+    match crate::take_in::integrated(vcs, dir, key)? {
+        Some(done) if done.rewrites.complete && done.tip == *tip => Ok(Replayed {
+            images: done.rewrites.map,
+            written: done.rewrites.written,
+        }),
+        _ => Err(crate::refusal::refusal(
             crate::refusal::RefusalKind::ReplayUnrecorded,
             format!(
-                "{label}: no record of the rebase of {} onto {} describes the tip {}, so \
-                 which commit became which is unknown and no pin is moved by a guess; {}",
-                from.short(),
-                onto.short(),
+                "{label}: no complete record of its replay describes the tip {}, so which \
+                 commit became which is unknown and no pin is moved by a guess; {}",
                 tip.short(),
                 held_by.abort_choice()
             ),
-        ));
-    };
-    Ok(replayed)
+        )),
+    }
 }
 
 /// The repo whose tip a refusal names, in the workspace holding the record
@@ -100,21 +99,27 @@ impl HeldBy<'_> {
 }
 
 /// The member rebases of `rebases`, each read back from its branch's tip in
-/// its checkout under `root`, one whose branch is gone or still holds the
+/// its checkout under `root`, or from the tip its record names where the
+/// branch has been built on since, one whose branch is gone or still holds the
 /// commits the rebase started from (integrated by a merge instead) left out,
-/// and the
-/// member carries of `carries` that composed, each read back from the tip
-/// it composed.
+/// and the member carries of `carries` that composed, each read back from the
+/// tip it composed.
 pub(crate) fn member_replays(
     root: &Path,
     manifest: &Manifest,
-    rebases: &[Rebasing],
-    carries: &[crate::op_state::Carrying],
+    rebases: &[Keyed<Rebasing>],
+    carries: &[crate::take_in::Composed],
     workspace: &Path,
 ) -> anyhow::Result<BTreeMap<RepoPath, Vec<MemberReplay>>> {
     let mut replays: BTreeMap<RepoPath, Vec<MemberReplay>> = BTreeMap::new();
-    for carry in carries {
-        let (RepoKey::Member(path), Some(composed)) = (&carry.repo, &carry.composed) else {
+    for crate::take_in::Composed {
+        carrying: carry,
+        record: key,
+        tip: composed,
+        ..
+    } in carries
+    {
+        let RepoKey::Member(path) = &carry.repo else {
             continue;
         };
         let Some(entry) = manifest.get_entry(path) else {
@@ -124,9 +129,7 @@ pub(crate) fn member_replays(
             vcs_for(entry.vcs_type).as_ref(),
             &root.join(path.as_path()),
             path.as_str(),
-            &carry.base,
-            &carry.from,
-            &carry.onto,
+            key,
             composed,
             HeldBy { workspace },
         )?;
@@ -135,7 +138,11 @@ pub(crate) fn member_replays(
             onto: carry.onto.clone(),
         });
     }
-    for rebase in rebases {
+    for Keyed {
+        intent: rebase,
+        key,
+    } in rebases
+    {
         let RepoKey::Member(path) = &rebase.repo else {
             continue;
         };
@@ -157,16 +164,33 @@ pub(crate) fn member_replays(
         {
             continue;
         }
-        let replayed = recorded(
-            vcs.as_ref(),
-            &dir,
-            path.as_str(),
-            &rebase.base,
-            &rebase.from,
-            &rebase.onto,
-            tip.id(),
-            HeldBy { workspace },
-        )?;
+        let replayed = if rebase.base == rebase.from {
+            Replayed {
+                images: Vec::new(),
+                written: Vec::new(),
+            }
+        } else {
+            let at = match crate::take_in::integrated(vcs.as_ref(), &dir, key)? {
+                Some(done)
+                    if done.tip != *tip.id()
+                        && vcs
+                            .open_store(&dir)?
+                            .history()
+                            .is_ancestor(&done.tip, tip.id())? =>
+                {
+                    done.tip
+                }
+                _ => tip.id().clone(),
+            };
+            recorded(
+                vcs.as_ref(),
+                &dir,
+                path.as_str(),
+                key,
+                &at,
+                HeldBy { workspace },
+            )?
+        };
         replays.entry(path.clone()).or_default().push(MemberReplay {
             replayed,
             onto: rebase.onto.clone(),
@@ -185,14 +209,14 @@ pub(crate) const REBASE_VERB: &str = "rebase";
 pub(crate) fn rebase_jumps(
     root: &Path,
     manifest: &Manifest,
-    rebases: &[Rebasing],
+    rebases: &[Keyed<Rebasing>],
     from: &BTreeMap<RepoPath, CommitId>,
     to: &BTreeMap<RepoPath, CommitId>,
     workspace: &Path,
 ) -> anyhow::Result<Vec<crate::repin::Repin>> {
-    let rebases: Vec<Rebasing> = rebases
+    let rebases: Vec<Keyed<Rebasing>> = rebases
         .iter()
-        .filter(|rebase| matches!(rebase.repo, RepoKey::Member(_)))
+        .filter(|rebase| matches!(rebase.intent.repo, RepoKey::Member(_)))
         .cloned()
         .collect();
     if rebases.is_empty() {
@@ -259,35 +283,93 @@ pub(crate) struct Remapped {
     pub(crate) now: CommitId,
 }
 
+fn image_in(
+    member: &RepoPath,
+    commit: &CommitId,
+    replays: &BTreeMap<RepoPath, Vec<MemberReplay>>,
+) -> Option<Image> {
+    replays
+        .get(member)
+        .into_iter()
+        .flatten()
+        .find_map(|replay| replay.image(commit))
+}
+
 fn map_pin(
     member: &RepoPath,
     pin: &RawRevisionId,
     replays: &BTreeMap<RepoPath, Vec<MemberReplay>>,
-    remapped: &mut Vec<Remapped>,
 ) -> RawRevisionId {
     let Some(commit) = pin.as_commit_id() else {
         return pin.clone();
     };
-    let found = replays
-        .get(member)
-        .into_iter()
-        .flatten()
-        .find_map(|replay| replay.image(&commit));
-    match found {
+    match image_in(member, &commit, replays) {
         None => pin.clone(),
-        Some(Image::Replayed(now)) => RawRevisionId::new(now.as_str()),
-        Some(Image::Dropped(now)) => {
+        Some(Image::Replayed(now) | Image::Dropped(now)) => RawRevisionId::new(now.as_str()),
+    }
+}
+
+/// Each pin the re-map of a project replay moved off a commit a member
+/// replay dropped, read from what each replayed project commit became:
+/// `images`, the replay's record once the re-map composed into it. A pin
+/// counts once the commit it became pins the dropped commit's image; where
+/// the re-map dropped the commit as changing nothing, once the commit
+/// changed that pin from its parent's.
+pub(crate) fn remapped(
+    vcs: &dyn Vcs,
+    dir: &Path,
+    images: &[(CommitId, Option<CommitId>)],
+    replays: &BTreeMap<RepoPath, Vec<MemberReplay>>,
+) -> Vec<Remapped> {
+    let pin = |lock: &LockFile, member: &RepoPath| {
+        lock.get_entry(member)
+            .and_then(|entry| entry.version.as_commit_id())
+    };
+    let mut remapped: Vec<Remapped> = Vec::new();
+    for (original, now) in images {
+        let Some(was_lock) = lock_at(vcs, dir, original) else {
+            continue;
+        };
+        let now_lock = now.as_ref().and_then(|now| lock_at(vcs, dir, now));
+        let parent_lock = match now {
+            Some(_) => None,
+            None => vcs
+                .open_store(dir)
+                .ok()
+                .and_then(|store| store.history().commit(original).ok().flatten())
+                .and_then(|info| info.parents.first().cloned())
+                .and_then(|parent| lock_at(vcs, dir, &parent)),
+        };
+        let members: Vec<RepoPath> = match now.as_ref().and_then(|now| manifest_at(vcs, dir, now)) {
+            Some(manifest) => manifest.iter_entries().map(|(p, _)| p.clone()).collect(),
+            None => was_lock.iter_entries().map(|(p, _)| p.clone()).collect(),
+        };
+        for member in members {
+            let Some(was) = pin(&was_lock, &member) else {
+                continue;
+            };
+            let Some(Image::Dropped(image)) = image_in(&member, &was, replays) else {
+                continue;
+            };
+            let moved = match (&now_lock, &parent_lock) {
+                (Some(now_lock), _) => pin(now_lock, &member) == Some(image.clone()),
+                (None, Some(parent_lock)) => pin(parent_lock, &member) != Some(was.clone()),
+                (None, None) => now.is_none(),
+            };
+            if !moved {
+                continue;
+            }
             let entry = Remapped {
-                member: member.clone(),
-                was: commit,
-                now: now.clone(),
+                member,
+                was,
+                now: image,
             };
             if !remapped.contains(&entry) {
                 remapped.push(entry);
             }
-            RawRevisionId::new(now.as_str())
         }
     }
+    remapped
 }
 
 fn lock_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Option<LockFile> {
@@ -307,7 +389,6 @@ fn replayed_lock(
     original: Option<&LockFile>,
     original_parent: Option<&LockFile>,
     replays: &BTreeMap<RepoPath, Vec<MemberReplay>>,
-    remapped: &mut Vec<Remapped>,
 ) -> LockFile {
     let mut repositories = BTreeMap::new();
     for member in members {
@@ -317,7 +398,7 @@ fn replayed_lock(
         let held = before.and_then(|lock| lock.get_entry(member));
         let entry: Option<LockEntry> = match (changed, held, ours) {
             (true, _, Some(ours)) | (false, None, Some(ours)) => Some(LockEntry {
-                version: map_pin(member, &ours.version, replays, remapped),
+                version: map_pin(member, &ours.version, replays),
                 ..ours.clone()
             }),
             (_, Some(held), _) => Some(held.clone()),
@@ -365,14 +446,17 @@ fn changes_nothing_but_the_lock(
         }))
 }
 
-/// A project branch's re-map: each pin a dropped commit's re-map moved,
-/// where any commit changed, the rewritten tip with what the replay's
-/// commits became once rewritten, and the replayed tip where the `rwv.toml`
+/// A rewritten tip, with what each commit the replay wrote became, `None` for
+/// one dropped.
+pub(crate) type Rewritten = (CommitId, Vec<(CommitId, Option<CommitId>)>);
+
+/// A project branch's re-map: where any commit changed, the rewritten tip with what each commit the
+/// replay wrote became, `None` for one dropped, and the replayed tip where
+/// the `rwv.toml`
 /// given for it left it changing nothing, so it was dropped.
 #[derive(Debug, Default)]
 pub(crate) struct ProjectRemap {
-    pub(crate) remapped: Vec<Remapped>,
-    pub(crate) rewritten: Option<(CommitId, Replayed)>,
+    pub(crate) rewritten: Option<Rewritten>,
     pub(crate) emptied: Option<CommitId>,
 }
 
@@ -393,7 +477,6 @@ pub(crate) fn remap_project(
     tip_manifest: Option<&str>,
 ) -> anyhow::Result<ProjectRemap> {
     let mut became: Vec<(CommitId, CommitId)> = Vec::new();
-    let mut remapped = Vec::new();
     let mut parent = onto.clone();
     let mut before = lock_at(vcs, dir, onto);
     let mut rewritten = false;
@@ -429,7 +512,6 @@ pub(crate) fn remap_project(
             original_lock.as_ref(),
             original_parent_lock.as_ref(),
             replays,
-            &mut remapped,
         );
         let rendered = crate::lock::render(&lock)?;
         let current = crate::vcs::text_at(vcs, dir, written, LockFile::FILE_NAME);
@@ -458,40 +540,29 @@ pub(crate) fn remap_project(
                 rendered.into_bytes(),
                 carried.map(|text| text.as_bytes().to_vec()),
                 &mut |member, pin| {
-                    map_pin(
-                        member,
-                        &RawRevisionId::new(pin.as_str()),
-                        replays,
-                        &mut Vec::new(),
-                    )
-                    .as_commit_id()
-                    .unwrap_or_else(|| pin.clone())
+                    map_pin(member, &RawRevisionId::new(pin.as_str()), replays)
+                        .as_commit_id()
+                        .unwrap_or_else(|| pin.clone())
                 },
             )?
         };
         became.push((written.clone(), parent.clone()));
         before = Some(lock);
     }
-    let now = |image: &CommitId| {
-        became
-            .iter()
-            .find(|(written, _)| written == image)
-            .map(|(_, now)| now.clone())
-    };
     Ok(ProjectRemap {
-        remapped,
         rewritten: rewritten.then(|| {
-            (
-                parent,
-                Replayed {
-                    images: replayed
-                        .images
+            let rewrites = replayed
+                .written
+                .iter()
+                .map(|written| {
+                    let now = became
                         .iter()
-                        .map(|(old, image)| (old.clone(), image.as_ref().and_then(now)))
-                        .collect(),
-                    written: became.iter().map(|(_, now)| now.clone()).collect(),
-                },
-            )
+                        .find(|(was, _)| was == written)
+                        .map(|(_, now)| now.clone());
+                    (written.clone(), now)
+                })
+                .collect();
+            (parent, rewrites)
         }),
         emptied,
     })
@@ -502,7 +573,6 @@ pub(crate) fn remap_project(
 /// once its `rwv.toml` was the one given, the line that says so.
 #[derive(Debug, Default)]
 pub(crate) struct RemappedProject {
-    pub(crate) remapped: Vec<Remapped>,
     pub(crate) emptied: Option<String>,
 }
 
@@ -514,16 +584,20 @@ pub(crate) fn remap_rebased_project(
     project_vcs: &dyn Vcs,
     project_dir: &Path,
     root: &Path,
-    rebases: &[Rebasing],
+    rebases: &[Keyed<Rebasing>],
     workspace: &Path,
     tip_manifest: Option<&str>,
 ) -> anyhow::Result<Option<RemappedProject>> {
-    let Some(project) = rebases.iter().find(|r| r.repo == RepoKey::Project) else {
+    let Some(Keyed {
+        intent: project,
+        key,
+    }) = rebases.iter().find(|r| r.intent.repo == RepoKey::Project)
+    else {
         return Ok(None);
     };
-    let crate::vcs::HeadAttachment::Attached(on) =
-        crate::vcs::head_attachment(project_vcs, project_dir)?
-    else {
+    let checkout = project_vcs.open(project_dir)?;
+    let seen = checkout.view()?;
+    let crate::vcs::On::Branch { tip: Some(tip), .. } = &seen.on else {
         return Err(crate::untokened!(
             EnvironmentPassthrough,
             "{}: left its branch '{}' after its rebase",
@@ -531,16 +605,36 @@ pub(crate) fn remap_rebased_project(
             project.branch
         ));
     };
-    let tip = crate::vcs::head_commit(project_vcs, project_dir)?
-        .id()
-        .clone();
+    let tip = tip.clone();
+    if let Some(done) = crate::take_in::integrated(project_vcs, project_dir, key)?
+        .filter(|done| done.tip != tip && done.rewrites.superseded.contains(&tip))
+    {
+        let plan = checkout.plan_bring(
+            &seen,
+            crate::vcs::BringTo::Rewritten {
+                to: done.tip,
+                key: key.clone(),
+            },
+        )?;
+        checkout.bring(plan, Some(key))?;
+        crate::test_pause::point("remap-moved");
+        return Ok(Some(RemappedProject::default()));
+    }
+    if let Some(done) = crate::take_in::integrated(project_vcs, project_dir, key)? {
+        let built_on = done.tip != tip
+            && project_vcs
+                .open_store(project_dir)?
+                .history()
+                .is_ancestor(&done.tip, &tip)?;
+        if built_on {
+            return Ok(Some(RemappedProject::default()));
+        }
+    }
     let replayed = recorded(
         project_vcs,
         project_dir,
         &project_dir.display().to_string(),
-        &project.base,
-        &project.from,
-        &project.onto,
+        key,
         &tip,
         HeldBy { workspace },
     )?;
@@ -558,13 +652,19 @@ pub(crate) fn remap_rebased_project(
         tip_manifest,
     )?;
     if let Some((rewritten, became)) = &remap.rewritten {
-        project_vcs.record_replayed(project_dir, &project.from, &project.onto, became)?;
+        checkout.store().compose_rewrites(key, became, rewritten)?;
         crate::test_pause::point("remap-recorded");
-        project_vcs.take_rewritten(&on, &tip, rewritten)?;
+        let plan = checkout.plan_bring(
+            &seen,
+            crate::vcs::BringTo::Rewritten {
+                to: rewritten.clone(),
+                key: key.clone(),
+            },
+        )?;
+        checkout.bring(plan, Some(key))?;
         crate::test_pause::point("remap-moved");
     }
     Ok(Some(RemappedProject {
-        remapped: remap.remapped,
         emptied: remap.emptied.map(|tip| {
             format!(
                 "the replayed tip {} is dropped: with the resolved rwv.toml it changes nothing",
@@ -572,6 +672,33 @@ pub(crate) fn remap_rebased_project(
             )
         }),
     }))
+}
+
+/// Each pin the re-map of the project replay among `rebases` moved off a
+/// commit a member replay of them dropped, read back from the project
+/// replay's record; empty where the project was not replayed or its record is
+/// gone.
+pub(crate) fn remapped_by_project_replay(
+    project_vcs: &dyn Vcs,
+    project_dir: &Path,
+    root: &Path,
+    manifest: &Manifest,
+    rebases: &[Keyed<Rebasing>],
+    workspace: &Path,
+) -> anyhow::Result<Vec<Remapped>> {
+    let Some(Keyed { key, .. }) = rebases.iter().find(|r| r.intent.repo == RepoKey::Project) else {
+        return Ok(Vec::new());
+    };
+    let Some(done) = crate::take_in::integrated(project_vcs, project_dir, key)? else {
+        return Ok(Vec::new());
+    };
+    let replays = member_replays(root, manifest, rebases, &[], workspace)?;
+    Ok(remapped(
+        project_vcs,
+        project_dir,
+        &done.rewrites.map,
+        &replays,
+    ))
 }
 
 #[cfg(test)]
@@ -694,6 +821,5 @@ mod tests {
         .unwrap();
 
         assert!(remap.rewritten.is_none());
-        assert!(remap.remapped.is_empty());
     }
 }

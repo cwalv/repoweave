@@ -711,79 +711,6 @@ impl Vcs for FakeVcs {
         unsupported("clone_default_branch_repair_hint")
     }
 
-    fn rebase(
-        &self,
-        _repo: &Path,
-        _onto: &ResolvedRevisionId,
-        _upstream: &ResolvedRevisionId,
-        _derived: DerivedContentPolicy,
-    ) -> Result<(), VcsError> {
-        unsupported("rebase")
-    }
-
-    fn replayed(
-        &self,
-        _repo: &Path,
-        _from: &CommitId,
-        _old: &CommitId,
-        _onto: &CommitId,
-        _new: &CommitId,
-    ) -> Result<Option<super::Replayed>, VcsError> {
-        unsupported("replayed")
-    }
-
-    fn record_replayed(
-        &self,
-        _repo: &Path,
-        _old: &CommitId,
-        _onto: &CommitId,
-        _replayed: &super::Replayed,
-    ) -> Result<(), VcsError> {
-        unsupported("record_replayed")
-    }
-
-    fn forget_replays(&self, _repo: &Path) -> Result<(), VcsError> {
-        Ok(())
-    }
-
-    fn copy_replayed(
-        &self,
-        _repo: &Path,
-        _commit: &CommitId,
-        _parent: &CommitId,
-        _changes: &[super::FileChange],
-        _annotations: Option<(&str, &[super::Annotation])>,
-    ) -> Result<CommitId, VcsError> {
-        unsupported("copy_replayed")
-    }
-
-    fn take_rewritten(
-        &self,
-        _on: &super::AttachedRef,
-        _from: &CommitId,
-        _to: &CommitId,
-    ) -> Result<(), VcsError> {
-        unsupported("take_rewritten")
-    }
-
-    fn rebase_continue(
-        &self,
-        _repo: &Path,
-        _derived: DerivedContentPolicy,
-    ) -> Result<(), VcsError> {
-        unsupported("rebase_continue")
-    }
-
-    fn derived_content_dropped_by_replay(
-        &self,
-        _repo: &Path,
-        _base: &ResolvedRevisionId,
-        _source: &ResolvedRevisionId,
-        _landed: &ResolvedRevisionId,
-    ) -> Result<Vec<String>, VcsError> {
-        unsupported("derived_content_dropped_by_replay")
-    }
-
     fn advance_if_fast_forward(
         &self,
         _repo: &Path,
@@ -796,53 +723,12 @@ impl Vcs for FakeVcs {
         unsupported("hard_reset")
     }
 
-    fn plan_ref_restore(
-        &self,
-        _repo: &Path,
-        _saved: &RefSavepoint,
-        _freed: &[PathBuf],
-    ) -> Result<crate::vcs::RefRestorePlan, VcsError> {
-        unsupported("plan_ref_restore")
-    }
-
-    fn execute_ref_restore(
-        &self,
-        _repo: &Path,
-        _key: &SavepointKey,
-        _saved: &RefSavepoint,
-        _plan: &crate::vcs::RefRestorePlan,
-    ) -> Result<RefRestoreOutcome, VcsError> {
-        unsupported("execute_ref_restore")
-    }
-
     fn savepoint_label(&self, _key: &SavepointKey) -> String {
         unsupported("savepoint_label")
     }
 
     fn savepoint_namespace(&self) -> String {
         unsupported("savepoint_namespace")
-    }
-
-    fn plan_checkout_restore(
-        &self,
-        _repo: &Path,
-        _key: &SavepointKey,
-        _attribution: &crate::vcs::Attribution<'_>,
-    ) -> Result<crate::vcs::CheckoutRestorePlan, VcsError> {
-        unsupported("plan_checkout_restore")
-    }
-
-    fn execute_checkout_restore(
-        &self,
-        _repo: &Path,
-        _key: &SavepointKey,
-        _plan: &crate::vcs::CheckoutRestorePlan,
-    ) -> Result<VerifiedRestoreOutcome, VcsError> {
-        unsupported("execute_checkout_restore")
-    }
-
-    fn cancel_returns_to(&self, _repo: &Path) -> Result<Option<ResolvedRevisionId>, VcsError> {
-        unsupported("cancel_returns_to")
     }
 
     fn holds_only_its_own(
@@ -857,57 +743,6 @@ impl Vcs for FakeVcs {
 
     fn show_kept(&self, _checkout: &Path, _base: &CommitId, _kept: &[&BackupName]) -> String {
         String::new()
-    }
-
-    fn start_merge(
-        &self,
-        _checkout: &Path,
-        _other: &CommitId,
-        _derived: DerivedContentPolicy,
-    ) -> Result<Vec<String>, VcsError> {
-        unsupported("start_merge")
-    }
-
-    fn merge_in_flight(&self, _checkout: &Path) -> Result<Option<CommitId>, VcsError> {
-        unsupported("merge_in_flight")
-    }
-
-    fn rebase_in_flight(&self, _checkout: &Path) -> Result<Option<CommitId>, VcsError> {
-        unsupported("rebase_in_flight")
-    }
-
-    fn branch_under_rebase(&self, _checkout: &Path) -> Result<Option<RawRefName>, VcsError> {
-        unsupported("branch_under_rebase")
-    }
-
-    fn end_merge(&self, _checkout: &Path) -> Result<(), VcsError> {
-        unsupported("end_merge")
-    }
-
-    fn copy_commit(
-        &self,
-        _checkout: &Path,
-        _commit: &CommitId,
-        _mainline: Option<usize>,
-    ) -> Result<crate::vcs::Copied, VcsError> {
-        unsupported("copy_replayed")
-    }
-
-    fn continue_copy(&self, _checkout: &Path) -> Result<crate::vcs::Copied, VcsError> {
-        unsupported("continue_copy")
-    }
-
-    fn copy_uncommitted(
-        &self,
-        _checkout: &Path,
-        _commit: &CommitId,
-        _mainline: Option<usize>,
-    ) -> Result<Vec<String>, VcsError> {
-        unsupported("copy_uncommitted")
-    }
-
-    fn copy_in_flight(&self, _checkout: &Path) -> Result<Option<CommitId>, VcsError> {
-        unsupported("copy_in_flight")
     }
 
     fn message_without(
@@ -938,42 +773,6 @@ impl Vcs for FakeVcs {
 
     fn staged_file(&self, _checkout: &Path, _path: &str) -> Result<Option<String>, VcsError> {
         unsupported("staged_file")
-    }
-
-    fn commit_merge(
-        &self,
-        _checkout: &Path,
-        _first: &CommitId,
-        _second: &CommitId,
-        _message: &str,
-        _annotations: &[Annotation],
-    ) -> Result<CommitId, VcsError> {
-        unsupported("commit_merge")
-    }
-
-    fn merge_as_refs(
-        &self,
-        _repo: &Path,
-        _first: &CommitId,
-        _second: &CommitId,
-        _message: &str,
-        _derived: crate::vcs::DerivedContentPolicy,
-    ) -> Result<crate::vcs::RefMerge, VcsError> {
-        unsupported("merge_as_refs")
-    }
-
-    fn restore_branch_ref(
-        &self,
-        _repo: &Path,
-        _branch: &crate::vcs::RawRefName,
-        _moved_to: &CommitId,
-        _original: &CommitId,
-    ) -> Result<(), VcsError> {
-        unsupported("restore_branch_ref")
-    }
-
-    fn cancel_in_flight_op(&self, _repo: &Path) {
-        unsupported("cancel_in_flight_op")
     }
 
     fn holds_only_what_it_fetched(&self, _repo: &Path) -> Result<bool, VcsError> {
@@ -1038,10 +837,6 @@ impl Vcs for FakeVcs {
 
     fn checkout_recorded_elsewhere(&self, _checkout: &Path) -> Option<PathBuf> {
         unsupported("checkout_recorded_elsewhere")
-    }
-
-    fn rebase_stopped_commit_detail(&self, _repo: &Path) -> String {
-        unsupported("rebase_stopped_commit_detail")
     }
 
     fn diff_beyond(

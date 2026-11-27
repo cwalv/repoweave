@@ -27,7 +27,7 @@ fn the_harness_can_file_a_savepoint_under_a_key() {
     let (compiled, stderr) = compile(
         r#"
         use repoweave::op_state::{OpId, SavepointKey};
-        use repoweave::vcs::{Attribution, ReadStore, SavepointDrop, Store, Vcs};
+        use repoweave::vcs::{ReadStore, SavepointDrop, Store, Vcs};
         use std::path::Path;
         pub fn file(vcs: &dyn Vcs, store: &Store, repo: &Path, op: &OpId) {
             let key = SavepointKey::LandTarget(op.clone());
@@ -35,7 +35,7 @@ fn the_harness_can_file_a_savepoint_under_a_key() {
             let _ = vcs.savepoint_label(&key);
             let _ = vcs.store_view(repo).ok().and_then(|view| view.saved_tip(&key));
             let _ = store.drop_savepoints(&key, SavepointDrop::All);
-            let _ = vcs.verified_restore_savepoint(repo, &key, &Attribution::default());
+            let _ = store.plan_restore(Vec::new());
         }
         "#,
     );
@@ -46,17 +46,16 @@ fn the_harness_can_file_a_savepoint_under_a_key() {
 fn no_savepoint_method_takes_text() {
     assert_fails_n_times(
         "E0308",
-        5,
+        4,
         "each savepoint method takes a SavepointKey, not a string",
         r#"
-        use repoweave::vcs::{Attribution, ReadStore, SavepointDrop, Store, Vcs};
+        use repoweave::vcs::{ReadStore, SavepointDrop, Store, Vcs};
         use std::path::Path;
         pub fn file(vcs: &dyn Vcs, store: &Store, repo: &Path) {
             let _ = store.file_savepoints("x", &[]);
             let _ = vcs.savepoint_label("x");
             let _ = vcs.store_view(repo).ok().and_then(|view| view.saved_tip("x"));
             let _ = store.drop_savepoints("x", SavepointDrop::All);
-            let _ = vcs.verified_restore_savepoint(repo, "x", &Attribution::default());
         }
         "#,
     );

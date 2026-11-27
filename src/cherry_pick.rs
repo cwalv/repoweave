@@ -22,7 +22,7 @@ use crate::records::Record;
 use crate::refusal::RefusalKind;
 use crate::vcs::ReadStore;
 use crate::vcs::{
-    project_vcs, vcs_for, Annotation, CommitId, CommitInfo, Copied, HeadAttachment, Range,
+    project_vcs, vcs_for, Annotation, CommitId, CommitInfo, HeadAttachment, Range,
     ResolvedRevisionId, Spelled, Vcs, VcsError,
 };
 use crate::workspace::{project_dir, project_rel_path, WorkspaceContext};
@@ -584,7 +584,7 @@ fn fresh(
     if nothing {
         report_not_ported(reported);
         for member in &plan.record.members {
-            reported.members.push(member_output(member));
+            reported.members.push(member_output(member, None));
         }
         say(
             output,
@@ -796,7 +796,6 @@ fn plan(here: &Here<'_>, args: &Args) -> anyhow::Result<Plan> {
         carried: BTreeMap::new(),
         excepted: BTreeMap::new(),
         head: head.clone(),
-        project_started: false,
     };
     let mut notes = Vec::new();
     let mut base_not_held = Vec::new();
@@ -1064,12 +1063,9 @@ impl PlannedCopies {
             repo: self.repo,
             commits: self.commits,
             mainline: self.mainline,
-            copied: Vec::new(),
-            dropped: Vec::new(),
             left_out: self.left_out,
             branch: self.branch,
             start: self.start,
-            copying: false,
         }
     }
 }
@@ -1412,22 +1408,109 @@ fn with_tables(ours: &Manifest, theirs: &Manifest, taken: &[&str]) -> Manifest {
     merged
 }
 
-fn member_output(pick: &MemberPick) -> MemberPickOutput {
+fn member_output(pick: &MemberPick, rewrites: Option<&crate::vcs::Rewrites>) -> MemberPickOutput {
+    let map = rewrites.map(|r| r.map.as_slice()).unwrap_or_default();
     MemberPickOutput {
         path: match &pick.repo {
             RepoKey::Member(path) => path.to_string(),
             RepoKey::Project => String::new(),
         },
-        copied: pick
-            .copied
+        copied: map
             .iter()
-            .map(|(from, to)| CopiedOutput {
-                from: from.to_string(),
-                to: to.to_string(),
+            .filter_map(|(from, to)| {
+                Some(CopiedOutput {
+                    from: from.to_string(),
+                    to: to.as_ref()?.to_string(),
+                })
             })
             .collect(),
-        dropped: pick.dropped.iter().map(ToString::to_string).collect(),
+        dropped: map
+            .iter()
+            .filter(|(_, to)| to.is_none())
+            .map(|(from, _)| from.to_string())
+            .collect(),
         left_out: pick.left_out.iter().map(ToString::to_string).collect(),
+    }
+}
+
+/// The copies `pick` made in the checkout at `dir`, read from its step's
+/// record; `None` until the step is done.
+fn copies(
+    vcs: &dyn Vcs,
+    dir: &Path,
+    op: &Op,
+    pick: &MemberPick,
+) -> anyhow::Result<Option<crate::vcs::Rewrites>> {
+    let Some(key) = copy_step(op, pick)? else {
+        return Ok(None);
+    };
+    Ok(crate::take_in::rewrites(vcs, dir, &key)?)
+}
+
+/// Each member's copies, as [`copies`] reads them.
+fn member_copies(
+    here: &Here<'_>,
+    op: &Op,
+    ours: &Manifest,
+    record: &PickRecord,
+) -> anyhow::Result<Vec<Option<crate::vcs::Rewrites>>> {
+    record
+        .members
+        .iter()
+        .map(|pick| {
+            let RepoKey::Member(path) = &pick.repo else {
+                return Ok(None);
+            };
+            let Some(entry) = ours.get_entry(path) else {
+                return Ok(None);
+            };
+            copies(
+                vcs_for(entry.vcs_type).as_ref(),
+                &here.member_dir(path),
+                op,
+                pick,
+            )
+        })
+        .collect()
+}
+
+/// The key of the step that copies `pick`'s commits, where it is journaled.
+fn copy_step(op: &Op, pick: &MemberPick) -> anyhow::Result<Option<crate::vcs::RecordKey>> {
+    step_of(op, copying(pick))
+}
+
+/// The key of the step that makes `copying`, where it is journaled.
+fn step_of(
+    op: &Op,
+    copying: crate::op_state::Copying,
+) -> anyhow::Result<Option<crate::vcs::RecordKey>> {
+    let Some(owner) = crate::op_state::read_owner(&op.workspace)? else {
+        return Ok(None);
+    };
+    Ok(owner.take_in.and_then(|take_in| {
+        take_in
+            .steps()
+            .iter()
+            .find(|step| step.intent == crate::op_state::Intent::Copy(copying.clone()))
+            .map(|step| step.key(&owner.id))
+    }))
+}
+
+/// The project commit's copy, the one commit a port copies onto the
+/// project branch.
+fn project_copying(record: &PickRecord) -> crate::op_state::Copying {
+    crate::op_state::Copying {
+        repo: RepoKey::Project,
+        commits: vec![record.rev.clone()],
+        mainline: record.mainline,
+    }
+}
+
+fn copying(pick: &MemberPick) -> crate::op_state::Copying {
+    crate::op_state::Copying {
+        repo: pick.repo.clone(),
+        commits: pick.commits.clone(),
+        mainline: pick.mainline,
     }
 }
 
@@ -1504,65 +1587,17 @@ fn off_branch(
     )
 }
 
-/// The copy the port started, made and not yet recorded: the commit on
-/// `head`'s first-parent chain right after the tip the port left, whatever its
-/// message and whatever was committed on it since.
-fn started_copy(
-    vcs: &dyn Vcs,
-    dir: &Path,
-    pick: &MemberPick,
-    head: &CommitId,
-) -> anyhow::Result<Option<CommitId>> {
-    if !pick.copying || pick.remaining().is_empty() {
-        return Ok(None);
-    }
-    let chain: Vec<CommitId> = vcs
-        .open_store(dir)?
-        .history()
-        .commits(&Range {
-            to: vec![head.clone()],
-            first_parent: true,
-            ..Range::default()
-        })?
-        .into_iter()
-        .map(|commit| commit.id)
-        .collect();
-    let Some(after) = chain
-        .iter()
-        .position(|commit| commit == pick.expected())
-        .and_then(|at| at.checked_sub(1))
-    else {
-        return Ok(None);
-    };
-    let copy = &chain[after];
-    Ok((info_of(vcs, dir, copy)?.parents == [pick.expected().clone()]).then(|| copy.clone()))
-}
-
-/// The project repo holds the project commit the port started, made and
-/// not yet recorded.
-fn holds_project_commit(
-    vcs: &dyn Vcs,
-    dir: &Path,
-    record: &PickRecord,
-    head: &CommitId,
-) -> anyhow::Result<bool> {
-    if !record.project_started {
-        return Ok(false);
-    }
-    let head = info_of(vcs, dir, head)?;
-    let rev = record.rev.to_string();
-    Ok(head.parents == [record.head.clone()]
-        && head
-            .annotation_values(PICKED_FROM)
-            .any(|value| value == rev))
-}
-
 /// What `--continue` finds before it moves anything: each repo the port
 /// moves on the branch it planned against, and no operation in progress the
 /// port did not start; each excepted member judged again at its tip. A
 /// commit made on a branch at the stop is taken in: the port goes on from
 /// it, as every `--continue` does.
-fn recheck(here: &Here<'_>, ours: &Manifest, record: &mut PickRecord) -> anyhow::Result<()> {
+fn recheck(
+    here: &Here<'_>,
+    op: &Op,
+    ours: &Manifest,
+    record: &mut PickRecord,
+) -> anyhow::Result<()> {
     for pick in &record.members {
         let RepoKey::Member(path) = &pick.repo else {
             continue;
@@ -1587,28 +1622,16 @@ fn recheck(here: &Here<'_>, ours: &Manifest, record: &mut PickRecord) -> anyhow:
             ));
         }
         crate::sync::hold_on_drift(vcs, path, &dir, Judging::member, OpVerb::CherryPick)?;
-        let head = crate::vcs::head_commit(vcs, &dir)?.id().clone();
-        let next = pick.remaining().first();
-        if let Some(stopped) = crate::vcs::mid_operation(vcs, &dir) {
-            let copying_next =
-                pick.copying && next.is_some() && vcs.copy_in_flight(&dir)?.as_ref() == next;
-            if copying_next && head != *pick.expected() {
-                return Err(crate::sync::moved_under_stop(
-                    vcs,
-                    path,
-                    &dir,
-                    &stopped,
-                    pick.expected(),
-                    Judging::member,
-                )?);
-            }
-            if !copying_next {
-                if let Some(busy) = crate::diagnosis::judge_edits(vcs, path, &dir, Vec::new(), None)
-                {
-                    return Err(busy.refused());
-                }
-            }
+        let seen = crate::vcs::read_view(vcs, &dir)?;
+        if seen.stopped.is_none() {
             continue;
+        }
+        let own =
+            copy_step(op, pick)?.is_some_and(|key| crate::take_in::stopped_under(&seen, &key));
+        if !own {
+            if let Some(busy) = crate::diagnosis::judge_edits(vcs, path, &dir, Vec::new(), None) {
+                return Err(busy.refused());
+            }
         }
     }
     crate::sync::hold_on_drift(
@@ -1618,7 +1641,7 @@ fn recheck(here: &Here<'_>, ours: &Manifest, record: &mut PickRecord) -> anyhow:
         Judging::project_repo,
         OpVerb::CherryPick,
     )?;
-    if !record.project_started {
+    if step_of(op, project_copying(record))?.is_none() {
         let vcs = here.vcs.as_ref();
         if let Some(busy) =
             crate::diagnosis::judge_edits(vcs, here.label(), &here.dir, Vec::new(), None)
@@ -1739,12 +1762,18 @@ fn act(
     let ours = manifest_at(here.vcs.as_ref(), &here.label(), &here.dir, &pre_head)?
         .context("the project had no rwv.toml when the port began")?;
     if resumed {
-        recheck(here, &ours, &mut record)?;
+        recheck(here, op, &ours, &mut record)?;
         save(op, &record)?;
     }
     ensure_savepoints(here, op, &ours, &record)?;
-    let result = copy_members(here, op, &ours, &mut record, output);
-    reported.members = record.members.iter().map(member_output).collect();
+    let result = copy_members(here, op, &ours, &record, output);
+    let copied = member_copies(here, op, &ours, &record)?;
+    reported.members = record
+        .members
+        .iter()
+        .zip(&copied)
+        .map(|(pick, rewrites)| member_output(pick, rewrites.as_ref()))
+        .collect();
     reported.excepted = record
         .excepted
         .iter()
@@ -1800,82 +1829,58 @@ fn copy_members(
     here: &Here<'_>,
     op: &Op,
     ours: &Manifest,
-    record: &mut PickRecord,
+    record: &PickRecord,
     output: OutputMode,
 ) -> anyhow::Result<()> {
-    for i in 0..record.members.len() {
-        let RepoKey::Member(path) = record.members[i].repo.clone() else {
+    for pick in &record.members {
+        let RepoKey::Member(path) = &pick.repo else {
             continue;
         };
-        if record.members[i].remaining().is_empty() {
+        if pick.commits.is_empty() {
             continue;
         }
         let entry = ours
-            .get_entry(&path)
+            .get_entry(path)
             .with_context(|| format!("{path} is no member of the project"))?;
-        let dir = here.member_dir(&path);
+        let dir = here.member_dir(path);
         let vcs = vcs_for(entry.vcs_type);
         let vcs = vcs.as_ref();
-        while let Some(next) = record.members[i].remaining().first().cloned() {
-            let pick = &record.members[i];
-            let expected = pick.expected().clone();
-            let head = crate::vcs::head_commit(vcs, &dir)?.id().clone();
-            let in_flight = vcs.copy_in_flight(&dir)?;
-            let finished = match in_flight {
-                None if head != expected => started_copy(vcs, &dir, pick, &head)?,
-                _ => None,
-            };
-            let copied = if pick.copying && head == expected && in_flight.as_ref() == Some(&next) {
-                vcs.continue_copy(&dir)
-                    .map_err(|e| held(path.as_str(), next.short(), &e))?
-            } else if let Some(copy) = finished {
-                Copied::Commit(copy)
-            } else if crate::vcs::mid_operation(vcs, &dir).is_none() {
-                record.members[i].copying = true;
-                save(op, record)?;
-                let copied = vcs
-                    .copy_commit(&dir, &next, record.members[i].mainline)
-                    .map_err(|e| held(path.as_str(), next.short(), &e))?;
-                crate::test_pause::point("cherry-pick-member-copied");
-                copied
-            } else {
-                let busy = crate::diagnosis::judge_edits(vcs, &path, &dir, Vec::new(), None)
-                    .context("a checkout in an operation is judged busy")?;
-                return Err(busy.refused());
-            };
-            match copied {
-                Copied::Commit(to) => {
-                    say(
-                        output,
-                        &format!("{path}: copied {} as {}", next.short(), to.short()),
-                    );
-                    record.members[i].copied.push((next, to));
-                    record.members[i].copying = false;
-                    save(op, record)?;
-                }
-                Copied::Empty => {
-                    say(
-                        output,
-                        &format!(
-                            "{path}: dropped {}; its change is already here",
-                            next.short()
-                        ),
-                    );
-                    record.members[i].dropped.push(next);
-                    record.members[i].copying = false;
-                    save(op, record)?;
-                }
-                Copied::Conflicted(paths) => {
-                    return Err(conflict_stop(
-                        path.as_str(),
-                        &dir,
-                        &paths,
-                        next.short(),
-                        "",
-                        vcs,
-                    ));
-                }
-            }
+        if copies(vcs, &dir, op, pick)?.is_some() {
+            continue;
+        }
+        let what = match pick.commits.as_slice() {
+            [only] => only.short().to_string(),
+            [first, .., last] => format!("{}..{}", first.short(), last.short()),
+            [] => continue,
+        };
+        let key = crate::op_state::journal_copying(&op.workspace, copying(pick))?;
+        let taken = crate::take_in::integrate(
+            vcs,
+            &dir,
+            crate::vcs::Integration::Copy {
+                commits: pick.commits.clone(),
+                mainline: pick.mainline,
+                conclude: crate::vcs::Conclude::ByVcs,
+                key: key.clone(),
+            },
+        )
+        .map_err(|e| held(path.as_str(), &what, &e))?;
+        crate::test_pause::point("cherry-pick-member-copied");
+        if let crate::take_in::Taken::Stopped(paths) = taken {
+            return Err(conflict_stop(path.as_str(), &dir, &paths, &what, "", vcs));
+        }
+        let rewrites = crate::take_in::rewrites(vcs, &dir, &key)?.unwrap_or_default();
+        for (from, to) in &rewrites.map {
+            say(
+                output,
+                &match to {
+                    Some(to) => format!("{path}: copied {} as {}", from.short(), to.short()),
+                    None => format!(
+                        "{path}: dropped {}; its change is already here",
+                        from.short()
+                    ),
+                },
+            );
         }
     }
     Ok(())
@@ -1909,50 +1914,53 @@ fn start_project_copy(
     here: &Here<'_>,
     op: &Op,
     ours: &Manifest,
-    record: &mut PickRecord,
+    record: &PickRecord,
 ) -> anyhow::Result<ProjectCopy> {
     let vcs = here.vcs.as_ref();
     let dir = &here.dir;
     let label = here.label();
     let commit = record.rev.clone();
-    if record.project_started {
-        let head = crate::vcs::head_commit(vcs, dir)?.id().clone();
-        match vcs.copy_in_flight(dir)? {
-            Some(copying) if copying == commit && head == record.head => {
-                return Ok(ProjectCopy::Conflicted(
-                    crate::vcs::read_view(vcs, dir).map(|view| view.unresolved_paths())?,
-                ));
-            }
-            Some(_) => {
-                let busy = crate::diagnosis::judge_edits(vcs, &label, dir, Vec::new(), None)
-                    .context("a checkout in an operation is judged busy")?;
-                return Err(busy.refused());
-            }
-            None if head != record.head && holds_project_commit(vcs, dir, record, &head)? => {
-                return Ok(ProjectCopy::Made(head));
-            }
-            None => {
-                let authored =
-                    crate::activate::owned_paths(here.ctx.active_path(), &here.project, ours);
-                let dirty: Vec<String> = crate::vcs::read_view(vcs, dir)
-                    .map(|view| view.tracked_paths())?
-                    .into_iter()
-                    .filter(|path| !authored.contains(path))
-                    .collect();
-                if let Some(busy) = crate::diagnosis::judge_edits(vcs, &label, dir, dirty, None) {
-                    return Err(busy.refused());
-                }
-            }
+    if let Some(key) = step_of(op, project_copying(record))? {
+        if let Some(done) = crate::take_in::integrated(vcs, dir, &key)? {
+            return Ok(ProjectCopy::Made(done.tip));
+        }
+        let seen = crate::vcs::read_view(vcs, dir)?;
+        if crate::take_in::stopped_under(&seen, &key) {
+            return Ok(ProjectCopy::Conflicted(seen.unresolved_paths()));
+        }
+        if seen.stopped.is_some() {
+            let busy = crate::diagnosis::judge_edits(vcs, &label, dir, Vec::new(), None)
+                .context("a checkout in an operation is judged busy")?;
+            return Err(busy.refused());
+        }
+        let authored = crate::activate::owned_paths(here.ctx.active_path(), &here.project, ours);
+        let dirty: Vec<String> = seen
+            .tracked_paths()
+            .into_iter()
+            .filter(|path| !authored.contains(path))
+            .collect();
+        if let Some(busy) = crate::diagnosis::judge_edits(vcs, &label, dir, dirty, None) {
+            return Err(busy.refused());
         }
     }
     set_aside_authored(here, ours)?;
-    record.project_started = true;
-    save(op, record)?;
+    let key = crate::op_state::journal_copying(&op.workspace, project_copying(record))?;
     crate::test_pause::point("cherry-pick-project-copy");
-    let conflicted = vcs
-        .copy_uncommitted(dir, &commit, record.mainline)
-        .map_err(|e| held(&label, commit.short(), &e))?;
-    Ok(ProjectCopy::Applied(conflicted))
+    let taken = crate::take_in::integrate(
+        vcs,
+        dir,
+        crate::vcs::Integration::Copy {
+            commits: vec![commit.clone()],
+            mainline: record.mainline,
+            conclude: crate::vcs::Conclude::ByCore,
+            key,
+        },
+    )
+    .map_err(|e| held(&label, commit.short(), &e))?;
+    Ok(ProjectCopy::Applied(match taken {
+        crate::take_in::Taken::Stopped(paths) => paths,
+        crate::take_in::Taken::Done(_) | crate::take_in::Taken::Composed(_) => Vec::new(),
+    }))
 }
 
 /// The project commit: `<rev>`'s project files, the ported tables of
@@ -2030,9 +2038,14 @@ fn commit_project(
 
     let held_lock = lock_at(vcs, dir, pre_head);
     let mut pins: Vec<(RepoPath, ResolvedRevisionId)> = Vec::new();
-    for member in &record.members {
-        if let (RepoKey::Member(path), Some((_, to))) = (&member.repo, member.copied.last()) {
-            pins.push((path.clone(), rev(to)));
+    for (member, copied) in record
+        .members
+        .iter()
+        .zip(member_copies(here, op, ours, record)?)
+    {
+        let last = copied.and_then(|c| c.map.into_iter().rev().find_map(|(_, to)| to));
+        if let (RepoKey::Member(path), Some(to)) = (&member.repo, last) {
+            pins.push((path.clone(), rev(&to)));
         }
     }
     for (key, to) in record.carried.iter().chain(record.excepted.iter()) {
@@ -2134,7 +2147,7 @@ fn commit_project(
         vcs.stage_paths(dir, &[Manifest::FILE_NAME])?;
     }
 
-    let mut paths: Vec<String> = vcs.staged_paths(dir)?;
+    let paths: Vec<String> = vcs.staged_paths(dir)?;
     if let Some(parent) = &parent {
         let copied = vcs
             .open_store(dir)?
@@ -2158,12 +2171,7 @@ fn commit_project(
             );
         }
     }
-    for file in [Manifest::FILE_NAME, LockFile::FILE_NAME] {
-        if !paths.iter().any(|p| p == file) {
-            paths.push(file.to_owned());
-        }
-    }
-    let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
+    vcs.stage_paths(dir, &[Manifest::FILE_NAME, LockFile::FILE_NAME])?;
     let message = vcs.message_without(dir, &commit, &[crate::repin::KEY, PICKED_FROM])?;
     let naming = crate::repin::Naming::by_name(
         VERB,
@@ -2172,25 +2180,16 @@ fn commit_project(
             RepoKey::Project => None,
         }),
     );
-    let made = crate::repin::commit_concluding_copy(
-        vcs,
-        dir,
-        &paths,
-        &message,
-        Some(&lock),
-        &naming,
-        vec![Annotation {
-            key: PICKED_FROM.into(),
-            value: commit.to_string(),
-        }],
-        crate::commit_guard::ConcludingCopy(&commit),
-    )?;
-    if !made {
-        vcs.cancel_in_flight_op(dir);
+    let key = crate::op_state::journal_copying(&op.workspace, project_copying(record))?;
+    let mut notes = crate::repin::merge_notes(vcs, dir, pre_head, &lock, &naming, Vec::new());
+    notes.push(Annotation {
+        key: PICKED_FROM.into(),
+        value: commit.to_string(),
+    });
+    let Some(tip) = crate::take_in::conclude(vcs, dir, &key, &message, &notes)? else {
         return Ok(None);
-    }
+    };
     crate::test_pause::point("cherry-pick-project-committed");
-    let tip = crate::vcs::head_commit(vcs, dir)?.id().clone();
     let before = pins_of(held_lock.as_ref());
     for (key, to) in &record.carried {
         let RepoKey::Member(path) = key else {

@@ -163,9 +163,6 @@ pub enum SavepointDrop {
     /// All, keeping first as a backup each tip one holds that no branch or
     /// remote-tracking branch reaches.
     KeepUnreached,
-    /// The checkout's, leaving the branches' filed beside it.
-    Checkout,
-    Branch(RawRefName),
 }
 
 /// A compare-and-swap of one local branch.

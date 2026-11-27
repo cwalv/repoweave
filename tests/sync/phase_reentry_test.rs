@@ -135,7 +135,7 @@ fn write_owner_record(workspace: &Path, source: &Path, target: &Path, phase: &st
     let body = format!(
         "{{\"id\": \"reentry-test-{phase}\", \"verb\": \"land\", \"history\": null, \"project\": \"web-app\", \
          \"source\": \"{src}\", \"target\": \"{tgt}\", \"retire\": false, \"phase\": \"{phase}\", \
-         \"converged_tips\": {{}}, \
+         \
          \"backends\": {{\"(project)\": \"git\", \"github/example/server\": \"git\"}}, \"started_at\": \"2026-06-10T00:00:00Z\", \"schema\": 9, \"release\": \"0.0.0\", \"take_in\": {plan}}}",
         src = common::json_escaped(source),
         tgt = common::json_escaped(target),
@@ -239,7 +239,7 @@ fn write_land_owner_record_at_advance_target(workspace: &Path, target: &Path) {
     let body = format!(
         "{{\"id\": \"reentry-test-advance\", \"verb\": \"land\", \"history\": null, \"project\": \"web-app\", \
          \"source\": \"{src}\", \"target\": \"{tgt}\", \"retire\": false, \
-         \"phase\": \"advance-target\", \"converged_tips\": {{}}, \
+         \"phase\": \"advance-target\", \
          \"backends\": {{\"(project)\": \"git\", \"github/example/server\": \"git\"}}, \"started_at\": \"2026-06-10T00:00:00Z\", \"schema\": 9, \"release\": \"0.0.0\", \"take_in\": {plan}}}",
         src = common::json_escaped(workspace),
         tgt = common::json_escaped(target),
@@ -459,7 +459,7 @@ fn write_land_owner_record_at_phase(
     let body = format!(
         "{{\"id\": \"{id}\", \"verb\": \"land\", \"history\": null, \"project\": \"web-app\", \
          \"source\": \"{src}\", \"target\": \"{tgt}\", \"retire\": false, \"phase\": \"{phase}\", \
-         \"converged_tips\": {{}}, \
+         \
          \"backends\": {{\"(project)\": \"git\", \"github/example/server\": \"git\"}}, \"started_at\": \"2026-06-10T00:00:00Z\", \"schema\": 9, \"release\": \"0.0.0\", \"take_in\": {plan}}}",
         src = common::json_escaped(source),
         tgt = common::json_escaped(target),
@@ -699,9 +699,9 @@ fn make_retire_workspaces(parent: &Path) -> (Workspace, Workspace, String) {
 
 /// Write a land owner record at phase=retire with retire=true.
 ///
-/// `converged_tips` mirrors what relock records on a real op: a phase=retire
-/// record has always been through relock, so abort's HEAD-verified restore
-/// classifies post-advance-target tips via these entries.
+/// `converged_tips` is journaled as the relock a real op journals: a
+/// phase=retire record has always been through relock, so abort reads the
+/// post-advance-target tips as the op's own.
 fn write_land_retire_record(
     owner: &Path,
     source: &Path,
@@ -709,19 +709,30 @@ fn write_land_retire_record(
     id: &str,
     converged_tips: &[(&str, &str)],
 ) {
-    let tips_json = converged_tips
+    let mut plan: repoweave::op_state::TakeInRecord = serde_json::from_str(
+        &common::land_plan_json_after_advancing(source, target, "web-app"),
+    )
+    .unwrap();
+    let tips = converged_tips
         .iter()
-        .map(|(repo, sha)| format!("\"{repo}\": \"{sha}\""))
-        .collect::<Vec<_>>()
-        .join(", ");
+        .map(|(repo, sha)| {
+            let key = match *repo {
+                "(project)" => repoweave::manifest::RepoKey::Project,
+                path => repoweave::manifest::RepoKey::Member(
+                    repoweave::manifest::RepoPath::new(path).unwrap(),
+                ),
+            };
+            (key, repoweave::vcs::CommitId::parse(sha).unwrap())
+        })
+        .collect();
+    common::journal_relocked(&mut plan, &tips);
     let body = format!(
         "{{\"id\": \"{id}\", \"verb\": \"land\", \"history\": null, \"project\": \"web-app\", \
          \"source\": \"{src}\", \"target\": \"{tgt}\", \"retire\": true, \"phase\": \"retire\", \
-         \"converged_tips\": {{{tips_json}}}, \
          \"backends\": {{\"(project)\": \"git\", \"github/example/server\": \"git\"}}, \"started_at\": \"2026-06-10T00:00:00Z\", \"schema\": 9, \"release\": \"0.0.0\", \"take_in\": {plan}}}",
         src = common::json_escaped(source),
         tgt = common::json_escaped(target),
-        plan = common::land_plan_json_after_advancing(source, target, "web-app"),
+        plan = serde_json::to_string(&plan).unwrap(),
     );
     std::fs::write(owner.join(".rwv-op"), body).unwrap();
 }
@@ -1070,7 +1081,7 @@ fn write_land_record_with_history(owner: &Path, target: &Path, history: &str, id
     let body = format!(
         "{{\"id\": \"{id}\", \"verb\": \"land\", \"history\": {history}, \"project\": \"web-app\", \
          \"source\": \"{src}\", \"target\": \"{tgt}\", \"retire\": false, \
-         \"phase\": \"advance-target\", \"converged_tips\": {{}}, \
+         \"phase\": \"advance-target\", \
          \"backends\": {{\"(project)\": \"git\", \"github/example/server\": \"git\"}}, \"started_at\": \"2026-06-10T00:00:00Z\", \"schema\": 9, \"release\": \"0.0.0\", \"take_in\": {plan}}}",
         src = common::json_escaped(owner),
         tgt = common::json_escaped(target),

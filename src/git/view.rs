@@ -330,14 +330,6 @@ fn stopped(at: &Layout, reftable: bool) -> Result<Option<Stopped>, VcsError> {
         }
         StoppedKind::Carry | StoppedKind::Other => return Ok(None),
     };
-    let ours = super::integrate::read_state(at.private_dir)?.filter(|s| {
-        matches!(
-            (s.operation, kind),
-            (Operation::Replay, StoppedKind::Replay)
-                | (Operation::Merge, StoppedKind::Merge)
-                | (Operation::Copy, StoppedKind::Copy)
-        )
-    });
     let stopped_at = match kind {
         StoppedKind::Replay => "rebase-merge/stopped-sha",
         StoppedKind::Merge => "MERGE_HEAD",
@@ -349,6 +341,24 @@ fn stopped(at: &Layout, reftable: bool) -> Result<Option<Stopped>, VcsError> {
         .then(|| std::fs::read_to_string(private(stopped_at)).ok())
         .flatten()
         .and_then(|text| CommitId::parse(text.trim()).ok());
+    let onto = std::fs::read_to_string(private("rebase-merge/onto"))
+        .ok()
+        .and_then(|text| CommitId::parse(text.trim()).ok());
+    let sequence_began = std::fs::read_to_string(private("sequencer/head"))
+        .ok()
+        .and_then(|text| CommitId::parse(text.trim()).ok());
+    let ours =
+        super::integrate::read_state(at.private_dir)?.filter(|s| match (s.operation, kind) {
+            (Operation::Replay, StoppedKind::Replay) => onto.is_some() && s.onto == onto,
+            (Operation::Merge, StoppedKind::Merge) => {
+                at_commit.as_ref().is_some_and(|at| s.sources.contains(at))
+            }
+            (Operation::Copy, StoppedKind::Copy) => {
+                at_commit.as_ref().is_some_and(|at| s.sources.contains(at))
+                    || sequence_began.as_ref() == Some(&s.start)
+            }
+            _ => false,
+        });
     Ok(Some(Stopped {
         kind,
         label: label.to_owned(),
@@ -434,7 +444,16 @@ fn standing(
         None if merging => std::fs::read_to_string(at.private_dir.join("ORIG_HEAD"))
             .ok()
             .and_then(|id| CommitId::parse(id.trim()).ok()),
-        None => None,
+        None => stopped
+            .as_ref()
+            .and_then(|s| s.record.as_ref())
+            .and_then(|key| {
+                super::integrate::read_state(at.private_dir)
+                    .ok()
+                    .flatten()
+                    .filter(|state| &state.key == key)
+            })
+            .and_then(|state| state.stood),
     };
     match recorded {
         Some(files_at) if files_at == *head => Ok(Standing::Current { recorded: true }),

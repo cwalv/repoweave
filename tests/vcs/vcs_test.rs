@@ -1,8 +1,8 @@
 use repoweave::git::git_vcs;
 use repoweave::vcs::ReadStore;
 use repoweave::vcs::{
-    ConflictOp, DerivedContentPolicy, DiscardOutcome, LockDriverPart, LockDriverSetup,
-    MidOperation, RawRefName, RegistrationPrune, ResolvedRevisionId, VcsError,
+    ConflictOp, DiscardOutcome, LockDriverPart, LockDriverSetup, RawRefName, RegistrationPrune,
+    ResolvedRevisionId, VcsError,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -1004,6 +1004,13 @@ fn a_linked_worktree_shares_its_clones_definition() {
     assert_eq!(setup(&linked).definition, LockDriverPart::Current);
 }
 
+fn write_lock_marker(repo: &Path, body: &str) {
+    // raw lock bytes: an arbitrary marker, because the path is the subject and
+    // nothing on this route parses one. A real lock would make the surviving
+    // side unreadable in the failure output.
+    fs::write(repo.join("rwv.lock"), body).unwrap();
+}
+
 /// A repo whose lock both `main` and `feat` changed from their base, with a
 /// lock merge driver that records each run in `driver-ran` and conflicts.
 fn diverged_lock_with_a_recording_driver() -> (TempDir, repoweave::vcs::CommitId) {
@@ -1047,14 +1054,29 @@ fn rwvs_own_merges_settle_the_lock_without_running_the_driver() {
         )
         .unwrap();
     assert!(merged.conflicts.is_empty(), "{merged:?}");
-    let conflicted = git_vcs()
-        .start_merge(
-            p,
-            &feat,
-            repoweave::vcs::DerivedContentPolicy::vcs_default(),
+    let opened = git_vcs().open(p).unwrap();
+    let seen = opened.view().unwrap();
+    let integrated = opened
+        .integrate(
+            &seen,
+            repoweave::vcs::Integration::Merge {
+                with: feat.clone(),
+                order: repoweave::vcs::MergeOrder::HeadFirst,
+                message: "merge".to_owned(),
+                notes: Vec::new(),
+                derived: repoweave::vcs::DerivedContentPolicy::vcs_default(),
+                conclude: repoweave::vcs::Conclude::ByVcs,
+                key: repoweave::vcs::RecordKey::Op {
+                    op: repoweave::op_state::OpId::new_now(),
+                    n: 0,
+                },
+            },
         )
         .unwrap();
-    assert!(conflicted.is_empty(), "{conflicted:?}");
+    assert!(
+        matches!(integrated, repoweave::vcs::Integrated::Done { .. }),
+        "{integrated:?}"
+    );
     assert!(
         !p.join("driver-ran").exists(),
         "rwv writes the lock of a merge it makes; the driver must not run"
@@ -1096,6 +1118,47 @@ fn diverged_in_a_bare_repo_declaring_a_derived_path(
     (dir, bare, [parse(main), parse(feat)])
 }
 
+/// Merge `with` into a fresh clone of `work` on `main`, by the seam's merge,
+/// under `derived`.
+fn merge_in_a_checkout(
+    work: &std::path::Path,
+    n: usize,
+    with: &repoweave::vcs::CommitId,
+    derived: repoweave::vcs::DerivedContentPolicy,
+) -> Result<std::path::PathBuf, repoweave::vcs::VcsError> {
+    let checkout = work.with_file_name(format!("work-{n}"));
+    common::git_in(
+        work.parent().unwrap(),
+        &[
+            "clone",
+            "-q",
+            "-b",
+            "main",
+            "work",
+            checkout.to_str().unwrap(),
+        ],
+    );
+    common::git_in(&checkout, &["fetch", "-q", "origin", with.as_str()]);
+    let opened = git_vcs().open(&checkout).unwrap();
+    let seen = opened.view().unwrap();
+    opened.integrate(
+        &seen,
+        repoweave::vcs::Integration::Merge {
+            with: with.clone(),
+            order: repoweave::vcs::MergeOrder::HeadFirst,
+            message: "merge".to_owned(),
+            notes: Vec::new(),
+            derived,
+            conclude: repoweave::vcs::Conclude::ByVcs,
+            key: repoweave::vcs::RecordKey::Op {
+                op: repoweave::op_state::OpId::new_now(),
+                n: 0,
+            },
+        },
+    )?;
+    Ok(checkout)
+}
+
 #[test]
 fn a_declared_derived_path_both_sides_changed_merges_the_same_with_and_without_a_checkout() {
     use repoweave::vcs::DerivedContentPolicy;
@@ -1103,25 +1166,26 @@ fn a_declared_derived_path_both_sides_changed_merges_the_same_with_and_without_a
     let work = dir.path().join("work");
     let base =
         repoweave::vcs::CommitId::parse(&common::git_in(&work, &["rev-parse", "main~1"])).unwrap();
-    for (policy, want) in [
+    for (n, (policy, want)) in [
         (DerivedContentPolicy::keep_incoming(feat.clone()), "feat\n"),
         (DerivedContentPolicy::keep_incoming(main.clone()), "main\n"),
         (DerivedContentPolicy::keep_target_side(), "main\n"),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let store = git_vcs().open_store(&bare).unwrap();
         let merged = store.history().merge(&main, &feat, &policy).unwrap();
         assert_eq!(merged.conflicts, Vec::<String>::new(), "{policy:?}");
         let without = store.history().text(&merged.tree, "DERIVED").unwrap();
-        let conflicted = git_vcs().start_merge(&work, &feat, policy.clone()).unwrap();
-        assert_eq!(conflicted, Vec::<String>::new(), "{policy:?}");
-        let with = git_vcs().staged_file(&work, "DERIVED").unwrap();
-        common::git_in(&work, &["merge", "--abort"]);
+        let checkout = merge_in_a_checkout(&work, n, &feat, policy.clone()).unwrap();
+        let with = common::git_in(&checkout, &["show", "HEAD:DERIVED"]);
         assert_eq!(
             without.as_deref(),
             Some(want),
             "{policy:?} without a checkout"
         );
-        assert_eq!(with.as_deref(), Some(want), "{policy:?} in a checkout");
+        assert_eq!(format!("{with}\n"), want, "{policy:?} in a checkout");
     }
     let neither = DerivedContentPolicy::keep_incoming(base);
     let store = git_vcs().open_store(&bare).unwrap();
@@ -1130,188 +1194,9 @@ fn a_declared_derived_path_both_sides_changed_merges_the_same_with_and_without_a
         Err(repoweave::vcs::VcsError::Refused { .. })
     ));
     assert!(matches!(
-        git_vcs().start_merge(&work, &feat, neither),
+        merge_in_a_checkout(&work, 9, &feat, neither),
         Err(repoweave::vcs::VcsError::Refused { .. })
     ));
-}
-
-#[test]
-fn a_merge_as_refs_resolves_a_declared_derived_path_to_the_incoming_side() {
-    let (_dir, bare, [main, feat]) = diverged_in_a_bare_repo_declaring_a_derived_path();
-    for (first, second, incoming, want) in [
-        (&main, &feat, &feat, "feat\n"),
-        (&main, &feat, &main, "main\n"),
-        (&feat, &main, &feat, "feat\n"),
-        (&feat, &main, &main, "main\n"),
-    ] {
-        let merged = git_vcs()
-            .merge_as_refs(
-                &bare,
-                first,
-                second,
-                "merge",
-                repoweave::vcs::DerivedContentPolicy::keep_incoming(incoming.clone()),
-            )
-            .unwrap();
-        let repoweave::vcs::RefMerge::Merged(commit) = merged else {
-            panic!("a declared derived path conflicts: {merged:?}");
-        };
-        assert_eq!(
-            common::git_in(&bare, &["show", &format!("{}:DERIVED", commit.as_str())]),
-            want.trim_end()
-        );
-        for only in ["FEAT_ONLY", "MAIN_ONLY"] {
-            common::git_in(
-                &bare,
-                &["cat-file", "-e", &format!("{}:{only}", commit.as_str())],
-            );
-        }
-    }
-}
-
-#[test]
-fn a_merge_as_refs_under_the_default_policy_still_conflicts_on_a_derived_path() {
-    let (_dir, bare, [main, feat]) = diverged_in_a_bare_repo_declaring_a_derived_path();
-    let merged = git_vcs()
-        .merge_as_refs(
-            &bare,
-            &main,
-            &feat,
-            "merge",
-            repoweave::vcs::DerivedContentPolicy::vcs_default(),
-        )
-        .unwrap();
-    assert!(
-        matches!(merged, repoweave::vcs::RefMerge::Conflicted { .. }),
-        "{merged:?}"
-    );
-}
-
-#[test]
-fn a_merge_as_refs_still_conflicts_on_an_undeclared_path_and_writes_no_ref() {
-    let (dir, bare, _) = diverged_in_a_bare_repo_declaring_a_derived_path();
-    let p = dir.path().join("work");
-    fs::write(p.join("OTHER"), "main-other\n").unwrap();
-    common::git_in(&p, &["commit", "-qam", "other on main"]);
-    common::git_in(&p, &["checkout", "-q", "feat"]);
-    fs::write(p.join("OTHER"), "feat-other\n").unwrap();
-    common::git_in(&p, &["commit", "-qam", "other on feat"]);
-    common::git_in(
-        &bare,
-        &[
-            "fetch",
-            "-q",
-            p.to_str().unwrap(),
-            "main:main",
-            "+feat:feat",
-        ],
-    );
-    let refs = common::git_in(&bare, &["for-each-ref"]);
-    let tip = |name: &str| {
-        repoweave::vcs::CommitId::parse(&common::git_in(&bare, &["rev-parse", name])).unwrap()
-    };
-    let (main, feat) = (tip("main"), tip("feat"));
-    let merged = git_vcs()
-        .merge_as_refs(
-            &bare,
-            &main,
-            &feat,
-            "merge",
-            repoweave::vcs::DerivedContentPolicy::keep_incoming(feat.clone()),
-        )
-        .unwrap();
-    assert_eq!(
-        merged,
-        repoweave::vcs::RefMerge::Conflicted {
-            paths: vec!["OTHER".to_owned()]
-        }
-    );
-    assert_eq!(common::git_in(&bare, &["for-each-ref"]), refs);
-}
-
-fn mktree(repo: &Path, listing: &str) -> String {
-    use std::io::Write as _;
-    let mut child = common::git()
-        .arg("mktree")
-        .current_dir(repo)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(listing.as_bytes())
-        .unwrap();
-    let out = child.wait_with_output().unwrap();
-    assert!(out.status.success());
-    String::from_utf8(out.stdout).unwrap().trim().to_owned()
-}
-
-#[test]
-fn a_merge_as_refs_reads_attributes_from_the_kept_commit_even_when_it_holds_none() {
-    let (_dir, bare, [main, feat]) = diverged_in_a_bare_repo_declaring_a_derived_path();
-    let listing: String = common::git_in(&bare, &["ls-tree", main.as_str()])
-        .lines()
-        .filter(|line| !line.ends_with("\t.gitattributes"))
-        .map(|line| format!("{line}\n"))
-        .collect();
-    let tree = mktree(&bare, &listing);
-    let held = repoweave::vcs::CommitId::parse(&common::git_in(
-        &bare,
-        &[
-            "commit-tree",
-            &tree,
-            "-p",
-            main.as_str(),
-            "-m",
-            "undeclared",
-        ],
-    ))
-    .unwrap();
-    let merged = git_vcs()
-        .merge_as_refs(
-            &bare,
-            &held,
-            &feat,
-            "merge",
-            repoweave::vcs::DerivedContentPolicy::keep_incoming(feat.clone()),
-        )
-        .unwrap();
-    assert_eq!(
-        merged,
-        repoweave::vcs::RefMerge::Conflicted {
-            paths: vec!["DERIVED".to_owned()]
-        }
-    );
-}
-
-#[test]
-fn a_merge_as_refs_in_a_checkout_reads_attributes_from_the_kept_commit_not_its_files() {
-    let (dir, _bare, [_, feat]) = diverged_in_a_bare_repo_declaring_a_derived_path();
-    let work = dir.path().join("work");
-    let declared = fs::read_to_string(work.join(".gitattributes")).unwrap();
-    common::git_in(&work, &["rm", "-q", ".gitattributes"]);
-    common::git_in(&work, &["commit", "-qm", "undeclared"]);
-    fs::write(work.join(".gitattributes"), declared).unwrap();
-    let held =
-        repoweave::vcs::CommitId::parse(&common::git_in(&work, &["rev-parse", "HEAD"])).unwrap();
-    let merged = git_vcs()
-        .merge_as_refs(
-            &work,
-            &held,
-            &feat,
-            "merge",
-            repoweave::vcs::DerivedContentPolicy::keep_incoming(feat.clone()),
-        )
-        .unwrap();
-    assert_eq!(
-        merged,
-        repoweave::vcs::RefMerge::Conflicted {
-            paths: vec!["DERIVED".to_owned()]
-        }
-    );
 }
 
 #[test]
@@ -1336,786 +1221,13 @@ fn reading_the_setup_outside_a_repo_is_an_error_not_an_absence() {
 // and an rwv.lock collision is silently auto-resolved when replay-exclusion
 // is configured.
 
-/// Build a repo with `main` at C1 and a `feat` branch diverged on a
-/// non-conflicting path. Returns (tempdir, c1_sha).
-fn diverged_repo() -> (TempDir, ResolvedRevisionId) {
-    let dir = init_repo();
-    let p = dir.path();
-    let c1 = common::git_in(p, &["rev-parse", "HEAD"]);
-
-    // main: advance with a new file `main.txt`.
-    fs::write(p.join("main.txt"), "main\n").unwrap();
-    common::git_in(p, &["add", "main.txt"]);
-    common::git_in(p, &["commit", "-m", "main: advance"]);
-
-    // feat branch from C1 with a new file `feat.txt`.
-    common::git_in(p, &["checkout", "-b", "feat", &c1]);
-    fs::write(p.join("feat.txt"), "feat\n").unwrap();
-    common::git_in(p, &["add", "feat.txt"]);
-    common::git_in(p, &["commit", "-m", "feat: advance"]);
-
-    let c1 =
-        ResolvedRevisionId::from_canonical(repoweave::vcs::CommitId::parse(&c1).unwrap(), None);
-    (dir, c1)
-}
-
-#[test]
-fn rebase_clean_advances_head_onto_target() {
-    let (dir, _c1) = diverged_repo();
-    let p = dir.path();
-    let main_tip = ResolvedRevisionId::from_canonical(
-        repoweave::vcs::CommitId::parse(&common::git_in(p, &["rev-parse", "main"])).unwrap(),
-        None,
-    );
-
-    // feat is checked out — rebase it onto main.
-    git_vcs()
-        .rebase(
-            p,
-            &main_tip,
-            &main_tip,
-            DerivedContentPolicy::keep_target_side(),
-        )
-        .unwrap();
-
-    // feat's tip is now descended from main; both files exist.
-    assert!(p.join("main.txt").exists());
-    assert!(p.join("feat.txt").exists());
-    let is_descendant = common::git()
-        .args([
-            "merge-base",
-            "--is-ancestor",
-            main_tip.id().as_str(),
-            "HEAD",
-        ])
-        .current_dir(p)
-        .status()
-        .unwrap()
-        .success();
-    assert!(
-        is_descendant,
-        "feat's HEAD should be a descendant of main after rebase"
-    );
-}
-
-fn commit_file(p: &Path, file: &str, content: &str, subject: &str, date: Option<&str>) -> String {
-    fs::write(p.join(file), content).unwrap();
-    common::git_in(p, &["add", file]);
-    match date {
-        Some(date) => common::git_in(p, &["commit", "-q", "-m", subject, "--date", date]),
-        None => common::git_in(p, &["commit", "-q", "-m", subject]),
-    };
-    common::git_in(p, &["rev-parse", "HEAD"])
-}
-
-fn commit(id: &str) -> repoweave::vcs::CommitId {
-    repoweave::vcs::CommitId::parse(id.trim()).unwrap()
-}
-
-fn resolved(id: &str) -> ResolvedRevisionId {
-    ResolvedRevisionId::from_canonical(commit(id), None)
-}
-
-#[test]
-fn a_rebase_moves_no_branch_but_head_s_under_the_operator_s_update_refs() {
-    let (dir, c1) = diverged_repo();
-    let p = dir.path();
-    common::git_in(p, &["config", "rebase.updateRefs", "true"]);
-    let feat = common::git_in(p, &["rev-parse", "feat"]);
-    common::git_in(p, &["branch", "dep", "feat"]);
-    let main_tip = resolved(&common::git_in(p, &["rev-parse", "main"]));
-    git_vcs()
-        .rebase(p, &main_tip, &c1, DerivedContentPolicy::keep_target_side())
-        .unwrap();
-    assert_ne!(common::git_in(p, &["rev-parse", "feat"]), feat);
-    assert_eq!(common::git_in(p, &["rev-parse", "dep"]), feat);
-}
-
-#[test]
-fn a_rebase_over_uncommitted_edits_is_refused_under_the_operator_s_auto_stash() {
-    let (dir, c1) = diverged_repo();
-    let p = dir.path();
-    common::git_in(p, &["config", "rebase.autoStash", "true"]);
-    fs::write(p.join("feat.txt"), "edited\n").unwrap();
-    let feat = common::git_in(p, &["rev-parse", "feat"]);
-    let main_tip = resolved(&common::git_in(p, &["rev-parse", "main"]));
-    let rebased = git_vcs().rebase(p, &main_tip, &c1, DerivedContentPolicy::keep_target_side());
-    assert!(rebased.is_err());
-    assert_eq!(common::git_in(p, &["rev-parse", "feat"]), feat);
-    assert_eq!(fs::read_to_string(p.join("feat.txt")).unwrap(), "edited\n");
-}
-
-#[test]
-fn a_rebase_flattens_a_merge_in_its_range_under_the_operator_s_rebase_merges() {
-    let (dir, c1) = diverged_repo();
-    let p = dir.path();
-    common::git_in(p, &["config", "rebase.rebaseMerges", "true"]);
-    common::git_in(p, &["checkout", "-q", "-b", "side", &c1.to_string()]);
-    commit_file(p, "side.txt", "side\n", "side: advance", None);
-    common::git_in(p, &["checkout", "-q", "feat"]);
-    common::git_in(p, &["merge", "-q", "--no-ff", "-m", "merge side", "side"]);
-    let main_tip = resolved(&common::git_in(p, &["rev-parse", "main"]));
-    git_vcs()
-        .rebase(p, &main_tip, &c1, DerivedContentPolicy::keep_target_side())
-        .unwrap();
-    assert_eq!(
-        common::git_in(p, &["rev-list", "--merges", "main..HEAD"]),
-        ""
-    );
-}
-
-#[test]
-fn a_rebase_maps_what_it_recorded_where_two_commits_share_authorship_and_the_first_is_dropped() {
-    let dir = init_repo();
-    let p = dir.path();
-    let base = common::git_in(p, &["rev-parse", "HEAD"]);
-    common::git_in(p, &["checkout", "-q", "-b", "feat"]);
-    let date = "1700000000 +0000";
-    let first = commit_file(p, "one", "1\n", "wip", Some(date));
-    let second = commit_file(p, "two", "2\n", "wip", Some(date));
-    let old = common::git_in(p, &["rev-parse", "HEAD"]);
-    common::git_in(p, &["checkout", "-q", "main"]);
-    common::git_in(p, &["cherry-pick", &first]);
-    let onto = common::git_in(p, &["rev-parse", "HEAD"]);
-    common::git_in(p, &["checkout", "-q", "feat"]);
-    git_vcs()
-        .rebase(
-            p,
-            &resolved(&onto),
-            &resolved(&base),
-            DerivedContentPolicy::keep_target_side(),
-        )
-        .unwrap();
-    let new = common::git_in(p, &["rev-parse", "HEAD"]);
-    let replayed = git_vcs()
-        .replayed(
-            p,
-            &commit(&base),
-            &commit(&old),
-            &commit(&onto),
-            &commit(&new),
-        )
-        .unwrap()
-        .expect("the rebase recorded what it replayed");
-    assert_eq!(replayed.image(&commit(&first)), None);
-    assert_eq!(replayed.image(&commit(&second)), Some(&commit(&new)));
-}
-
-#[test]
-fn a_rebase_finished_by_hand_maps_as_recorded_and_an_amended_tip_has_no_map() {
-    let dir = init_repo();
-    let p = dir.path();
-    let base = commit_file(p, "shared", "v0\n", "add shared", None);
-    common::git_in(p, &["checkout", "-q", "-b", "feat"]);
-    let mine = commit_file(p, "mine", "m\n", "mine", None);
-    let clash = commit_file(p, "shared", "feat\n", "clash", None);
-    let old = common::git_in(p, &["rev-parse", "HEAD"]);
-    common::git_in(p, &["checkout", "-q", "main"]);
-    let onto = commit_file(p, "shared", "main\n", "main", None);
-    common::git_in(p, &["checkout", "-q", "feat"]);
-    let stopped = git_vcs().rebase(
-        p,
-        &resolved(&onto),
-        &resolved(&base),
-        DerivedContentPolicy::keep_target_side(),
-    );
-    assert!(matches!(stopped, Err(VcsError::RebaseConflict { .. })));
-    fs::write(p.join("shared"), "resolved\n").unwrap();
-    common::git_in(p, &["add", "shared"]);
-    common::git_in_configured(p, &[("core.editor", "true")], &["rebase", "--continue"]);
-    let new = common::git_in(p, &["rev-parse", "HEAD"]);
-    let replayed = git_vcs()
-        .replayed(
-            p,
-            &commit(&base),
-            &commit(&old),
-            &commit(&onto),
-            &commit(&new),
-        )
-        .unwrap()
-        .expect("a continue by hand records what it replayed");
-    assert_eq!(replayed.image(&commit(&clash)), Some(&commit(&new)));
-    assert!(replayed.image(&commit(&mine)).is_some());
-    fs::write(p.join("mine"), "typo fixed\n").unwrap();
-    common::git_in(p, &["commit", "-q", "-a", "--amend", "--no-edit"]);
-    let amended = common::git_in(p, &["rev-parse", "HEAD"]);
-    assert_eq!(
-        git_vcs()
-            .replayed(
-                p,
-                &commit(&base),
-                &commit(&old),
-                &commit(&onto),
-                &commit(&amended)
-            )
-            .unwrap(),
-        None
-    );
-}
-
-#[test]
-fn a_rebase_whose_todo_the_operator_edited_with_an_exec_ahead_maps_as_recorded() {
-    let dir = init_repo();
-    let p = dir.path();
-    let base = commit_file(p, "shared", "v0\n", "add shared", None);
-    common::git_in(p, &["checkout", "-q", "-b", "feat"]);
-    let clash = commit_file(p, "shared", "feat\n", "clash", None);
-    let mine = commit_file(p, "mine", "m\n", "mine", None);
-    let old = common::git_in(p, &["rev-parse", "HEAD"]);
-    common::git_in(p, &["checkout", "-q", "main"]);
-    let onto = commit_file(p, "shared", "main\n", "main", None);
-    common::git_in(p, &["checkout", "-q", "feat"]);
-    let stopped = git_vcs().rebase(
-        p,
-        &resolved(&onto),
-        &resolved(&base),
-        DerivedContentPolicy::keep_target_side(),
-    );
-    assert!(matches!(stopped, Err(VcsError::RebaseConflict { .. })));
-    fs::write(p.join("shared"), "resolved\n").unwrap();
-    common::git_in(p, &["add", "shared"]);
-    let edited = common::git()
-        .args(["rebase", "--edit-todo"])
-        .env(
-            "GIT_SEQUENCE_EDITOR",
-            "f() { { echo 'exec true'; cat \"$1\"; } > \"$1.new\" && mv \"$1.new\" \"$1\"; }; f",
-        )
-        .current_dir(p)
-        .output()
-        .unwrap();
-    assert!(edited.status.success(), "{edited:?}");
-    let todo = common::git_in(
-        p,
-        &[
-            "rev-parse",
-            "--path-format=absolute",
-            "--git-path",
-            "rebase-merge/git-rebase-todo",
-        ],
-    );
-    assert!(fs::read_to_string(todo).unwrap().starts_with("exec true\n"));
-    common::git_in_configured(p, &[("core.editor", "true")], &["rebase", "--continue"]);
-    let new = common::git_in(p, &["rev-parse", "HEAD"]);
-    let replayed = git_vcs()
-        .replayed(
-            p,
-            &commit(&base),
-            &commit(&old),
-            &commit(&onto),
-            &commit(&new),
-        )
-        .unwrap()
-        .expect("an exec of the operator's ahead of the record's is no gap in it");
-    assert_eq!(replayed.image(&commit(&mine)), Some(&commit(&new)));
-    assert!(replayed.image(&commit(&clash)).is_some());
-}
-
-#[test]
-fn a_replay_aborted_and_redone_by_hand_has_no_map() {
-    let dir = init_repo();
-    let p = dir.path();
-    let base = commit_file(p, "shared", "v0\n", "add shared", None);
-    common::git_in(p, &["checkout", "-q", "-b", "feat"]);
-    commit_file(p, "shared", "feat\n", "clash", None);
-    commit_file(p, "mine", "m\n", "mine", None);
-    let old = common::git_in(p, &["rev-parse", "HEAD"]);
-    common::git_in(p, &["checkout", "-q", "main"]);
-    let onto = commit_file(p, "shared", "main\n", "main", None);
-    common::git_in(p, &["checkout", "-q", "feat"]);
-    let stopped = git_vcs().rebase(
-        p,
-        &resolved(&onto),
-        &resolved(&base),
-        DerivedContentPolicy::keep_target_side(),
-    );
-    assert!(matches!(stopped, Err(VcsError::RebaseConflict { .. })));
-    common::git_in(p, &["rebase", "--abort"]);
-    common::git_in(p, &["rebase", "-q", "-X", "theirs", "main"]);
-    let new = common::git_in(p, &["rev-parse", "HEAD"]);
-    assert_eq!(
-        git_vcs()
-            .replayed(
-                p,
-                &commit(&base),
-                &commit(&old),
-                &commit(&onto),
-                &commit(&new)
-            )
-            .unwrap(),
-        None
-    );
-}
-
-#[test]
-fn a_commit_git_leaves_out_of_the_replay_as_already_upstream_is_recorded_as_dropped() {
-    let dir = init_repo();
-    let p = dir.path();
-    common::git_in(p, &["checkout", "-q", "-b", "feat"]);
-    let first = commit_file(p, "one", "1\n", "one", None);
-    let second = commit_file(p, "two", "2\n", "two", None);
-    let old = common::git_in(p, &["rev-parse", "HEAD"]);
-    common::git_in(p, &["checkout", "-q", "main"]);
-    common::git_in(p, &["cherry-pick", "-x", &first]);
-    let onto = common::git_in(p, &["rev-parse", "HEAD"]);
-    common::git_in(p, &["checkout", "-q", "feat"]);
-    git_vcs()
-        .rebase(
-            p,
-            &resolved(&onto),
-            &resolved(&onto),
-            DerivedContentPolicy::keep_target_side(),
-        )
-        .unwrap();
-    let new = common::git_in(p, &["rev-parse", "HEAD"]);
-    let replayed = git_vcs()
-        .replayed(
-            p,
-            &commit(&onto),
-            &commit(&old),
-            &commit(&onto),
-            &commit(&new),
-        )
-        .unwrap()
-        .expect("git's own todo records the commit it left out");
-    assert_eq!(replayed.image(&commit(&first)), None);
-    assert_eq!(replayed.image(&commit(&second)), Some(&commit(&new)));
-}
-
-#[test]
-fn a_replay_rwv_did_not_start_has_no_map() {
-    let (dir, c1) = diverged_repo();
-    let p = dir.path();
-    let old = common::git_in(p, &["rev-parse", "feat"]);
-    let onto = common::git_in(p, &["rev-parse", "main"]);
-    common::git_in(p, &["rebase", "-q", "main"]);
-    let new = common::git_in(p, &["rev-parse", "HEAD"]);
-    assert_eq!(
-        git_vcs()
-            .replayed(p, c1.id(), &commit(&old), &commit(&onto), &commit(&new))
-            .unwrap(),
-        None
-    );
-}
-
-#[test]
-fn rebase_conflict_on_non_lock_file_returns_rebase_conflict_and_leaves_mid_op() {
-    // Build a repo where main and feat both modify the same line of `shared`.
-    let dir = init_repo();
-    let p = dir.path();
-    fs::write(p.join("shared"), "v0\n").unwrap();
-    common::git_in(p, &["add", "shared"]);
-    common::git_in(p, &["commit", "-m", "add shared"]);
-    let c1 = common::git_in(p, &["rev-parse", "HEAD"]);
-
-    fs::write(p.join("shared"), "main version\n").unwrap();
-    common::git_in(p, &["add", "shared"]);
-    common::git_in(p, &["commit", "-m", "main: change shared"]);
-
-    common::git_in(p, &["checkout", "-b", "feat", &c1]);
-    fs::write(p.join("shared"), "feat version\n").unwrap();
-    common::git_in(p, &["add", "shared"]);
-    common::git_in(p, &["commit", "-m", "feat: change shared"]);
-
-    let main_tip = ResolvedRevisionId::from_canonical(
-        repoweave::vcs::CommitId::parse(&common::git_in(p, &["rev-parse", "main"])).unwrap(),
-        None,
-    );
-
-    let result = git_vcs().rebase(
-        p,
-        &main_tip,
-        &main_tip,
-        DerivedContentPolicy::keep_target_side(),
-    );
-
-    let err = result.expect_err("rebase with conflicting paths must surface an error");
-    assert!(
-        matches!(err, VcsError::RebaseConflict { ref op, .. } if *op == ConflictOp::Rebase),
-        "expected RebaseConflict, got {err:?}"
-    );
-    // Repo is left mid-rebase so `git rebase --continue` works.
-    let mid_op = repoweave::vcs::mid_operation(&*repoweave::git::git_vcs(), p);
-    assert_eq!(
-        mid_op,
-        Some(MidOperation::Conflict(ConflictOp::Rebase)),
-        "repo should be left mid-rebase for the operator to resolve and continue"
-    );
-}
-
-/// Put a per-branch distinguishable body at the path a replay exclusion is
-/// configured for.
-///
-/// What the rebase tests below drive is git's resolution of the `rwv.lock`
-/// path, not the lock's content: the body only has to differ per side so the
-/// side that survives is legible.
-fn write_lock_marker(repo: &Path, body: &str) {
-    // raw lock bytes: an arbitrary marker, because the path is the subject and
-    // nothing on this route parses one. A real lock would make the surviving
-    // side unreadable in the failure output.
-    fs::write(repo.join("rwv.lock"), body).unwrap();
-}
-
-#[test]
-fn rebase_auto_resolves_lock_collision_when_replay_exclusion_set() {
-    // Both sides modify the same `rwv.lock` content; with replay-exclusion
-    // configured, the rebase should keep main's version with no conflict.
-    let dir = init_repo();
-    let p = dir.path();
-    write_lock_marker(p, "v0\n");
-    common::git_in(p, &["add", "rwv.lock"]);
-    // The driver is declared BEFORE the commits that mutate the lock.
-    fs::write(p.join(".gitattributes"), common::LOCK_DRIVER_ATTRIBUTE).unwrap();
-    common::git_in(p, &["add", ".gitattributes"]);
-    common::git_in(p, &["commit", "-m", "lock + .gitattributes"]);
-    let c1 = common::git_in(p, &["rev-parse", "HEAD"]);
-
-    write_lock_marker(p, "main version\n");
-    common::git_in(p, &["add", "rwv.lock"]);
-    common::git_in(p, &["commit", "-m", "main: change lock"]);
-    let main_lock_content = fs::read_to_string(p.join("rwv.lock")).unwrap();
-
-    common::git_in(p, &["checkout", "-b", "feat", &c1]);
-    write_lock_marker(p, "feat version\n");
-    common::git_in(p, &["add", "rwv.lock"]);
-    common::git_in(p, &["commit", "-m", "feat: change lock"]);
-
-    let main_tip = ResolvedRevisionId::from_canonical(
-        repoweave::vcs::CommitId::parse(&common::git_in(p, &["rev-parse", "main"])).unwrap(),
-        None,
-    );
-
-    git_vcs()
-        .rebase(
-            p,
-            &main_tip,
-            &main_tip,
-            DerivedContentPolicy::keep_target_side(),
-        )
-        .expect("rebase should succeed thanks to replay-exclusion auto-resolve");
-
-    // Working tree should hold MAIN's lock content — replay-exclusion keeps
-    // the rebase target's version through every replayed commit.
-    let final_lock = common::read_normalized(p.join("rwv.lock"));
-    assert_eq!(
-        final_lock, main_lock_content,
-        "replay-exclusion should keep main's lock content after rebase; \
-         got {final_lock:?}, expected {main_lock_content:?}"
-    );
-    // And the repo should not be left in a mid-op state.
-    assert!(
-        repoweave::vcs::mid_operation(&*repoweave::git::git_vcs(), p).is_none(),
-        "successful rebase must leave repo in a clean state"
-    );
-}
-
 // ============================================================================
 // rebase_stopped_commit_detail
 // ============================================================================
 
-/// When a rebase is stopped mid-way by a conflict, `rebase_stopped_commit_detail`
-/// returns a string containing the short SHA and subject of the stopped commit.
-#[test]
-fn rebase_stopped_commit_detail_returns_sha_and_subject() {
-    // Set up a repo where feature and main conflict on shared.txt.
-    let dir = init_repo();
-    let p = dir.path();
-    fs::write(p.join("shared.txt"), "base\n").unwrap();
-    common::git_in(p, &["add", "shared.txt"]);
-    common::git_in(p, &["commit", "-m", "add shared"]);
-    let c1 = common::git_in(p, &["rev-parse", "HEAD"]);
-
-    // main advances with a conflicting change.
-    fs::write(p.join("shared.txt"), "main side\n").unwrap();
-    common::git_in(p, &["add", "shared.txt"]);
-    common::git_in(p, &["commit", "-m", "main: conflicting change"]);
-    let main_tip = ResolvedRevisionId::from_canonical(
-        repoweave::vcs::CommitId::parse(&common::git_in(p, &["rev-parse", "main"])).unwrap(),
-        None,
-    );
-
-    // feature branches off c1 and commits with a known subject.
-    common::git_in(p, &["checkout", "-b", "feature", &c1]);
-    fs::write(p.join("shared.txt"), "feature side\n").unwrap();
-    common::git_in(p, &["add", "shared.txt"]);
-    common::git_in(
-        p,
-        &[
-            "commit",
-            "-m",
-            "lock: refresh — post-OOB drift in gc-formulas",
-        ],
-    );
-    let feature_sha = common::git_in(p, &["rev-parse", "HEAD"]);
-
-    // Rebase feature onto main — will conflict on shared.txt.
-    let result = git_vcs().rebase(
-        p,
-        &main_tip,
-        &main_tip,
-        DerivedContentPolicy::keep_target_side(),
-    );
-    assert!(result.is_err(), "expected conflict on rebase");
-    assert_eq!(
-        repoweave::vcs::mid_operation(&*git_vcs(), p),
-        Some(MidOperation::Conflict(ConflictOp::Rebase)),
-        "repo must be mid-rebase after conflicting rebase"
-    );
-
-    // rebase_stopped_commit_detail must include the short SHA and subject.
-    let detail = git_vcs().rebase_stopped_commit_detail(p);
-    let short = &feature_sha[..7];
-    assert!(
-        detail.contains(short),
-        "expected short SHA '{short}' in detail: {detail}"
-    );
-    assert!(
-        detail.contains("lock: refresh"),
-        "expected commit subject in detail: {detail}"
-    );
-    assert!(
-        detail.contains("post-OOB drift"),
-        "expected subject continuation in detail: {detail}"
-    );
-}
-
-/// When the repo is NOT mid-rebase, `rebase_stopped_commit_detail` returns a
-/// non-empty fallback string (no panic, no empty string).
-#[test]
-fn rebase_stopped_commit_detail_falls_back_when_no_rebase_in_progress() {
-    let dir = init_repo();
-    let p = dir.path();
-
-    // Repo is clean (init_repo leaves it in a normal state).
-    assert!(
-        repoweave::vcs::mid_operation(&*git_vcs(), p).is_none(),
-        "repo should not be mid-rebase after init"
-    );
-
-    let detail = git_vcs().rebase_stopped_commit_detail(p);
-    assert!(
-        !detail.is_empty(),
-        "fallback must be non-empty; got: {detail}"
-    );
-    // Fallback must not start with "commit " since there is no stopped commit.
-    assert!(
-        !detail.starts_with("commit "),
-        "unexpected SHA prefix in fallback: {detail}"
-    );
-}
-
 // ============================================================================
 // rebase_continue
 // ============================================================================
-
-/// Calling `rebase_continue` on a repo that is NOT mid-rebase must fail with
-/// an error rather than silently no-op. Silent no-op would hide a caller bug:
-/// the replay re-entry code routes between `Vcs::rebase` and
-/// `Vcs::rebase_continue` by inspecting `mid_op`, so reaching this method on
-/// a clean repo means the invariant was violated somewhere upstream.
-#[test]
-fn rebase_continue_on_clean_repo_returns_error_not_silent_noop() {
-    let dir = init_repo();
-    let p = dir.path();
-
-    assert!(
-        repoweave::vcs::mid_operation(&*git_vcs(), p).is_none(),
-        "fixture precondition: repo must not be mid-rebase"
-    );
-
-    let err = git_vcs()
-        .rebase_continue(p, DerivedContentPolicy::keep_target_side())
-        .expect_err("rebase_continue on a clean repo must return an error");
-
-    // The exact variant matters: it must be a structured error the sync layer
-    // can distinguish from `RebaseConflict` (which is the operator-loop case
-    // where more resolution is needed). We surface `CommandFailed` as the
-    // generic "wrong state" class, consistent with `rebase`'s own fall-through
-    // when the underlying command failed for a reason not further classified.
-    assert!(
-        matches!(err, VcsError::Failed { ran: true, .. }),
-        "expected CommandFailed, got {err:?}"
-    );
-
-    // The HEAD must not have moved — the wrong-state error must be diagnostic,
-    // not destructive.
-    let head_after = common::git_in(p, &["rev-parse", "HEAD"]);
-    assert_eq!(
-        head_after,
-        common::git_in(p, &["rev-parse", "HEAD"]),
-        "HEAD must be stable across a wrong-state rebase_continue call"
-    );
-}
-
-/// When the operator's resolution left conflict markers unstaged (or a
-/// further pick brought its own conflict), `rebase_continue` must surface
-/// `RebaseConflict` and leave the repo mid-rebase for another resolve-and-
-/// continue cycle. Losing the mid-rebase state here would strand the
-/// operator: `git rebase --continue` outside rwv would then bail with
-/// "no rebase in progress" and abort would be the only escape.
-#[test]
-fn rebase_continue_with_unstaged_conflicts_bails_and_leaves_mid_rebase() {
-    // Build a repo where main and feat both modify `shared`.
-    let dir = init_repo();
-    let p = dir.path();
-    fs::write(p.join("shared"), "v0\n").unwrap();
-    common::git_in(p, &["add", "shared"]);
-    common::git_in(p, &["commit", "-m", "add shared"]);
-    let c1 = common::git_in(p, &["rev-parse", "HEAD"]);
-
-    fs::write(p.join("shared"), "main version\n").unwrap();
-    common::git_in(p, &["add", "shared"]);
-    common::git_in(p, &["commit", "-m", "main: change shared"]);
-
-    common::git_in(p, &["checkout", "-b", "feat", &c1]);
-    fs::write(p.join("shared"), "feat version\n").unwrap();
-    common::git_in(p, &["add", "shared"]);
-    common::git_in(p, &["commit", "-m", "feat: change shared"]);
-
-    let main_tip = ResolvedRevisionId::from_canonical(
-        repoweave::vcs::CommitId::parse(&common::git_in(p, &["rev-parse", "main"])).unwrap(),
-        None,
-    );
-
-    // First rebase stops on the conflict.
-    let first = git_vcs().rebase(
-        p,
-        &main_tip,
-        &main_tip,
-        DerivedContentPolicy::keep_target_side(),
-    );
-    assert!(
-        matches!(first, Err(VcsError::RebaseConflict { .. })),
-        "first rebase must conflict; got {first:?}"
-    );
-    assert_eq!(
-        repoweave::vcs::mid_operation(&*git_vcs(), p),
-        Some(MidOperation::Conflict(ConflictOp::Rebase)),
-        "fixture precondition: repo must be mid-rebase"
-    );
-
-    // Operator "resolves" by writing merged content but forgets to stage —
-    // the working tree still shows the conflicted path as needing merge.
-    // git refuses to continue in this state.
-    fs::write(p.join("shared"), "merged\n").unwrap();
-    // Deliberately no `git add`.
-
-    let cont = git_vcs().rebase_continue(p, DerivedContentPolicy::keep_target_side());
-
-    assert!(
-        matches!(cont, Err(VcsError::RebaseConflict { ref op, .. }) if *op == ConflictOp::Rebase),
-        "expected RebaseConflict, got {cont:?}"
-    );
-    assert_eq!(
-        repoweave::vcs::mid_operation(&*git_vcs(), p),
-        Some(MidOperation::Conflict(ConflictOp::Rebase)),
-        "repo must still be mid-rebase after a failed continue so the \
-         operator can stage-and-retry"
-    );
-}
-
-/// Golden path at the Vcs level: after staging the operator's resolution,
-/// `rebase_continue` drives the rebase to completion, leaves the repo clean,
-/// and re-supplies the held lock merge driver inline so any remaining
-/// lock-only pick is resolved to the target's version (no conflict on
-/// `rwv.lock`) even when the durable driver config is unset. This is what
-/// makes `rebase_continue` the equivalent of `rwv sync`'s fresh
-/// `Vcs::rebase` invocation for resume purposes.
-#[test]
-fn rebase_continue_after_staging_completes_and_resolves_lock_pick_via_inline_flags() {
-    let dir = init_repo();
-    let p = dir.path();
-
-    // Base commit: rwv.lock + shared exist, and `.gitattributes` assigns the
-    // lock merge driver to `rwv.lock` (so committed trees carry it).
-    write_lock_marker(p, "v0\n");
-    fs::write(p.join("shared"), "v0\n").unwrap();
-    common::git_in(p, &["add", "rwv.lock", "shared"]);
-    fs::write(p.join(".gitattributes"), common::LOCK_DRIVER_ATTRIBUTE).unwrap();
-    common::git_in(p, &["add", ".gitattributes"]);
-    common::git_in(p, &["commit", "-m", "base + attrs"]);
-    let c1 = common::git_in(p, &["rev-parse", "HEAD"]);
-
-    // main: bump shared AND lock in one commit (both will conflict with feat).
-    fs::write(p.join("shared"), "main version\n").unwrap();
-    write_lock_marker(p, "main lock\n");
-    common::git_in(p, &["add", "shared", "rwv.lock"]);
-    common::git_in(p, &["commit", "-m", "main: bump shared + lock"]);
-    let main_lock = fs::read_to_string(p.join("rwv.lock")).unwrap();
-
-    // feat: F1 = shared conflict, then F2 = lock-only bump.
-    common::git_in(p, &["checkout", "-b", "feat", &c1]);
-    fs::write(p.join("shared"), "feat version\n").unwrap();
-    common::git_in(p, &["add", "shared"]);
-    common::git_in(p, &["commit", "-m", "F1: change shared"]);
-    write_lock_marker(p, "feat lock\n");
-    common::git_in(p, &["add", "rwv.lock"]);
-    common::git_in(p, &["commit", "-m", "F2: bump lock only"]);
-
-    let main_tip = ResolvedRevisionId::from_canonical(
-        repoweave::vcs::CommitId::parse(&common::git_in(p, &["rev-parse", "main"])).unwrap(),
-        None,
-    );
-
-    // Sanity: the durable merge-driver config MUST be unset, so the test
-    // proves `rebase_continue` re-supplies the flag inline: the resume rung
-    // must not silently depend on the plant any more than the initial
-    // `Vcs::rebase` does.
-    let pre = common::git()
-        .args(["config", "--local", "--get", "merge.rwv-ours.driver"])
-        .current_dir(p)
-        .output()
-        .expect("git config failed to spawn");
-    assert!(
-        !pre.status.success(),
-        "fixture precondition: merge.rwv-ours.driver must be unset"
-    );
-
-    // Step 1: `Vcs::rebase` stops on F1's shared conflict.
-    let first = git_vcs().rebase(
-        p,
-        &main_tip,
-        &main_tip,
-        DerivedContentPolicy::keep_target_side(),
-    );
-    assert!(
-        matches!(first, Err(VcsError::RebaseConflict { .. })),
-        "expected first rebase to conflict on shared; got {first:?}"
-    );
-    assert_eq!(
-        repoweave::vcs::mid_operation(&*git_vcs(), p),
-        Some(MidOperation::Conflict(ConflictOp::Rebase)),
-        "repo must be mid-rebase after F1 conflict"
-    );
-
-    // Operator resolves and stages.
-    fs::write(p.join("shared"), "merged version\n").unwrap();
-    common::git_in(p, &["add", "shared"]);
-
-    // Step 2: `rebase_continue` must apply the resolved F1 pick, then also
-    // apply F2 (the lock-only pick) via the inline merge-driver flag — no
-    // second conflict on rwv.lock.
-    git_vcs()
-        .rebase_continue(p, DerivedContentPolicy::keep_target_side())
-        .expect("rebase_continue must complete after staging");
-
-    // Repo is no longer mid-rebase.
-    assert!(
-        repoweave::vcs::mid_operation(&*git_vcs(), p).is_none(),
-        "rebase must be complete after successful continue"
-    );
-
-    // Lock ended up as MAIN's version — the F2 lock-only pick merged to
-    // "ours" via the inline driver flag (never touched the durable config).
-    let final_lock = common::read_normalized(p.join("rwv.lock"));
-    assert_eq!(
-        final_lock, main_lock,
-        "rwv.lock must be main's version after continue (inline rwv-ours flag)"
-    );
-
-    // And the resolved non-lock content survived.
-    let final_shared = fs::read_to_string(p.join("shared")).unwrap();
-    assert_eq!(final_shared, "merged version\n");
-}
 
 // ============================================================================
 // discard_captured_change
@@ -2371,178 +1483,6 @@ fn a_named_path_commit_before_the_first_commit_leaves_other_staged_work_staged()
 
 #[cfg(unix)]
 #[test]
-fn a_replayed_commit_copied_under_commit_gpgsign_is_signed() {
-    let dir = init_repo();
-    let p = dir.path();
-    let signer = p.join(".git").join("fake-gpg");
-    common::write_executable(
-        &signer,
-        "#!/bin/sh\ncat >/dev/null\necho '[GNUPG:] SIG_CREATED D 1 8 00 1700000000 A' >&2\n\
-         printf -- '-----BEGIN PGP SIGNATURE-----\\n\\nZmFrZQ==\\n-----END PGP SIGNATURE-----\\n'\n",
-    );
-    let base = common::git_in(p, &["rev-parse", "HEAD"]).trim().to_owned();
-    fs::write(p.join("more.txt"), "more").unwrap();
-    common::git_in(p, &["add", "."]);
-    common::git_in(p, &["commit", "-m", "replayed"]);
-    let replayed = common::git_in(p, &["rev-parse", "HEAD"]).trim().to_owned();
-    common::git_in(p, &["config", "commit.gpgsign", "true"]);
-    common::git_in(p, &["config", "gpg.program", signer.to_str().unwrap()]);
-
-    let copy = git_vcs()
-        .copy_replayed(
-            p,
-            &repoweave::vcs::CommitId::parse(&replayed).unwrap(),
-            &repoweave::vcs::CommitId::parse(&base).unwrap(),
-            &[repoweave::vcs::FileChange {
-                path: "rwv.lock".to_owned(),
-                content: Some(b"{}".to_vec()),
-            }],
-            None,
-        )
-        .unwrap();
-
-    let raw = common::git_in(p, &["cat-file", "commit", copy.as_str()]);
-    assert!(raw.contains("\ngpgsig "), "{raw}");
-}
-
-#[test]
-fn a_replayed_commit_copied_under_a_non_utf8_commit_encoding_keeps_its_message_and_encoding() {
-    let dir = init_repo();
-    let p = dir.path();
-    let base = common::git_in(p, &["rev-parse", "HEAD"]).trim().to_owned();
-    common::git_in(p, &["config", "i18n.commitEncoding", "ISO-8859-1"]);
-    fs::write(p.join("more.txt"), "more").unwrap();
-    common::git_in(p, &["add", "."]);
-    common::git_in(p, &["commit", "-m", "caf\u{e9}"]);
-    let replayed = common::git_in(p, &["rev-parse", "HEAD"]).trim().to_owned();
-
-    let copy = git_vcs()
-        .copy_replayed(
-            p,
-            &repoweave::vcs::CommitId::parse(&replayed).unwrap(),
-            &repoweave::vcs::CommitId::parse(&base).unwrap(),
-            &[repoweave::vcs::FileChange {
-                path: "rwv.lock".to_owned(),
-                content: Some(b"{}".to_vec()),
-            }],
-            None,
-        )
-        .unwrap();
-
-    let raw_of = |commit: &str| {
-        let out = common::git()
-            .args(["cat-file", "commit", commit])
-            .current_dir(p)
-            .output()
-            .unwrap();
-        out.stdout
-    };
-    let (was, now) = (raw_of(&replayed), raw_of(copy.as_str()));
-    let message = |raw: &[u8]| raw.rsplit(|b| *b == b'\n').nth(1).map(<[u8]>::to_vec);
-    assert_eq!(message(&was), message(&now));
-    assert!(String::from_utf8_lossy(&now).contains("\nencoding ISO-8859-1\n"));
-}
-
-#[test]
-fn a_re_pin_record_replaced_in_a_non_utf8_message_keeps_every_other_byte() {
-    let dir = init_repo();
-    let p = dir.path();
-    let base = common::git_in(p, &["rev-parse", "HEAD"]).trim().to_owned();
-    common::git_in(p, &["config", "i18n.commitEncoding", "ISO-8859-1"]);
-    fs::write(p.join("more.txt"), "more").unwrap();
-    common::git_in(p, &["add", "."]);
-    let (old, new) = ("a".repeat(40), "b".repeat(40));
-    let mut latin1 = b"caf\xe9\n\nRwv-Repin: ".to_vec();
-    latin1.extend_from_slice(format!("\"m\" {old} {old} member pin\n").as_bytes());
-    fs::write(p.join(".git").join("message"), &latin1).unwrap();
-    assert!(common::git()
-        .args(["commit", "-q", "-F", ".git/message"])
-        .current_dir(p)
-        .status()
-        .unwrap()
-        .success());
-    let replayed = common::git_in(p, &["rev-parse", "HEAD"]).trim().to_owned();
-    let value = format!("\"m\" {old} {new} member pin");
-
-    let copy = git_vcs()
-        .copy_replayed(
-            p,
-            &repoweave::vcs::CommitId::parse(&replayed).unwrap(),
-            &repoweave::vcs::CommitId::parse(&base).unwrap(),
-            &[repoweave::vcs::FileChange {
-                path: "rwv.lock".to_owned(),
-                content: Some(b"{}".to_vec()),
-            }],
-            Some((
-                "Rwv-Repin",
-                &[repoweave::vcs::Annotation {
-                    key: "Rwv-Repin".into(),
-                    value: value.clone(),
-                }],
-            )),
-        )
-        .unwrap();
-
-    let raw = common::git()
-        .args(["cat-file", "commit", copy.as_str()])
-        .current_dir(p)
-        .output()
-        .unwrap()
-        .stdout;
-    let message = &raw[raw.windows(2).position(|pair| pair == b"\n\n").unwrap() + 2..];
-    let mut expected = b"caf\xe9\n\nRwv-Repin: ".to_vec();
-    expected.extend_from_slice(value.as_bytes());
-    expected.push(b'\n');
-    assert_eq!(message, expected.as_slice());
-    assert!(String::from_utf8_lossy(&raw).contains("\nencoding ISO-8859-1\n"));
-    assert_eq!(
-        git_vcs()
-            .open_store(p)
-            .unwrap()
-            .history()
-            .commits(&repoweave::vcs::Range {
-                to: vec![copy.clone()],
-                first_parent: true,
-                ..Default::default()
-            })
-            .unwrap()[0]
-            .annotation_values("Rwv-Repin")
-            .map(str::to_owned)
-            .collect::<Vec<_>>(),
-        vec![value]
-    );
-}
-
-#[test]
-fn a_utf8_replayed_commit_copied_under_a_non_utf8_commit_encoding_stays_utf8() {
-    let dir = init_repo();
-    let p = dir.path();
-    let base = common::git_in(p, &["rev-parse", "HEAD"]).trim().to_owned();
-    fs::write(p.join("more.txt"), "more").unwrap();
-    common::git_in(p, &["add", "."]);
-    common::git_in(p, &["commit", "-m", "caf\u{e9}"]);
-    let replayed = common::git_in(p, &["rev-parse", "HEAD"]).trim().to_owned();
-    common::git_in(p, &["config", "i18n.commitEncoding", "ISO-8859-1"]);
-
-    let copy = git_vcs()
-        .copy_replayed(
-            p,
-            &repoweave::vcs::CommitId::parse(&replayed).unwrap(),
-            &repoweave::vcs::CommitId::parse(&base).unwrap(),
-            &[repoweave::vcs::FileChange {
-                path: "rwv.lock".to_owned(),
-                content: Some(b"{}".to_vec()),
-            }],
-            None,
-        )
-        .unwrap();
-
-    let raw = common::git_in(p, &["cat-file", "commit", copy.as_str()]);
-    assert!(!raw.contains("encoding "), "{raw}");
-    assert!(raw.ends_with("caf\u{e9}"), "{raw}");
-}
-
-#[test]
 fn edits_dirty_for_an_untracked_file_prints_choices_that_clear_it() {
     let repo = init_repo();
     let dir = repo.path();
@@ -2687,6 +1627,26 @@ fn a_history_merge_still_conflicts_on_an_undeclared_path_and_writes_no_ref() {
         ["OTHER"]
     );
     assert_eq!(common::git_in(&bare, &["for-each-ref"]), refs);
+}
+
+fn mktree(repo: &Path, listing: &str) -> String {
+    use std::io::Write as _;
+    let mut child = common::git()
+        .arg("mktree")
+        .current_dir(repo)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(listing.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
 }
 
 #[test]

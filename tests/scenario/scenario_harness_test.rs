@@ -1417,7 +1417,7 @@ every_scenario!(
     abort_a_carried_stack_blocked(scenarios::CarriedBlocked::CheckedOut),
     abort_a_carried_stack_blocked(scenarios::CarriedBlocked::Gone),
     abort_a_carried_stack_blocked(scenarios::CarriedBlocked::CheckedOutInTheTarget),
-    abort_a_carried_stack_killed_after_putting_it_back,
+    abort_a_carried_stack_killed_putting_it_back,
     abort_over_a_carry_left_by_a_quit,
     a_dependent_moved_as_its_carry_moves(scenarios::MovedAsCarried::CarryAgain),
     a_dependent_moved_as_its_carry_moves(scenarios::MovedAsCarried::AbortThenSync),
@@ -1461,13 +1461,15 @@ every_scenario!(
     a_sync_resumed_after_its_carry_moved_reports_the_carry,
     a_rebase_that_stops_without_a_conflict_is_not_reported_as_one,
     a_verb_killed_after_its_relock_commit_is_aborted("land", "linear", "relock-committed"),
+    a_verb_killed_after_its_relock_commit_is_aborted("sync", "linear", "sync-relock-committed"),
+    a_sync_killed_before_a_savepoint_is_filed_is_aborted_after_continue,
     a_sync_killed_as_its_op_starts_continues_under_its_history,
     a_verb_killed_after_its_relock_commit_then_stopped("land", "relock-committed"),
     a_verb_killed_after_its_relock_commit_then_stopped("sync", "sync-relock-committed"),
     a_sync_killed_between_recording_a_remap_and_moving_the_branch_continues,
     a_sync_killed_between_recording_a_carry_remap_and_moving_to_it_continues,
     a_landing_whose_carry_stopped_in_the_project_continues,
-    abort_keeps_a_tip_amended_during_a_stop,
+    abort_leaves_a_tip_amended_during_another_repos_stop,
     sync_continue_refuses_a_tip_amended_during_a_stop,
     vcs_continue_mid_rebase(
         scenarios::MidRebase::Member,
@@ -1869,7 +1871,7 @@ every_scenario!(
     abort_in_the_target_keeps_colliding_edits(scenarios::LandedStop::Landed),
     abort_in_the_target_keeps_colliding_edits(scenarios::LandedStop::Retire),
     cherry_pick_abort_keeps_edits_made_after_the_stop,
-    cherry_pick_abort_names_how_to_put_back_a_deleted_branch,
+    cherry_pick_abort_leaves_a_detached_checkout_and_restores_its_deleted_branch,
     abort_after_the_landing_released_its_target,
     abort_after_another_landing_built_on_the_target(
         scenarios::BuiltOn::OtherMember,
@@ -2411,6 +2413,9 @@ every_scenario!(
     a_landings_unpinned_target_member_offers_only_what_runs,
     squashed_pin_off_remote_offers_the_reset,
     landed_pin_diverged_offers_the_reset,
+    abort_at_a_stop_with_a_conflicted_lock,
+    abort_keeps_the_project_tip_a_stopped_landing_rebased,
+    abort_leaves_a_commit_on_a_rebased_repo_beside_the_stop,
 );
 
 /// The `pub fn` constructors of `scenarios.rs`, read from its source, less
@@ -4594,17 +4599,38 @@ fn update_remote_abort_keeps_a_merge_in_a_member_it_never_merges() {
 }
 
 #[test]
-fn cherry_pick_abort_names_how_to_put_back_a_deleted_branch() {
-    runner::run(scenarios::cherry_pick_abort_names_how_to_put_back_a_deleted_branch())
+fn cherry_pick_abort_leaves_a_detached_checkout_and_restores_its_deleted_branch() {
+    runner::run(
+        scenarios::cherry_pick_abort_leaves_a_detached_checkout_and_restores_its_deleted_branch(),
+    )
+    .assert_fully_decided_green();
+}
+
+/// A branch `update --remote` reset as a ref, moved again after the
+/// operation finished with it, is left by abort where it stands.
+#[test]
+fn update_remote_abort_over_a_ref_moved_since_leaves_the_new_tip() {
+    runner::run(scenarios::update_remote_abort_over_a_ref_moved_since())
         .assert_fully_decided_green();
 }
 
-/// A branch `update --remote` merged as a ref, moved again before abort, is
-/// put back by abort, its new tip kept as a backup.
+/// A sync killed before it filed every savepoint files the rest on
+/// `--continue`, so `rwv abort` puts its stop back.
 #[test]
-fn update_remote_abort_over_a_ref_moved_since_keeps_the_new_tip() {
-    runner::run(scenarios::update_remote_abort_over_a_ref_moved_since())
+fn a_sync_killed_before_a_savepoint_is_filed_is_aborted_after_continue() {
+    runner::run(scenarios::a_sync_killed_before_a_savepoint_is_filed_is_aborted_after_continue())
         .assert_fully_decided_green();
+}
+
+/// The sync shape of a relock commit killed before anything read it.
+#[test]
+fn a_sync_killed_after_its_relock_commit_is_aborted() {
+    runner::run(scenarios::a_verb_killed_after_its_relock_commit_is_aborted(
+        "sync",
+        "linear",
+        "sync-relock-committed",
+    ))
+    .assert_fully_decided_green();
 }
 
 /// A sync killed as its op starts resumes under the `--history` it was run
@@ -6495,6 +6521,11 @@ fn a_stopped_syncs_unresolved_lock_prints_the_way_on() {
 }
 
 #[test]
+fn abort_at_a_stop_with_a_conflicted_lock() {
+    runner::run(scenarios::abort_at_a_stop_with_a_conflicted_lock()).assert_fully_decided_green();
+}
+
+#[test]
 fn a_replayed_recorded_resolution_stops_the_sync_with_its_way_on() {
     runner::run(scenarios::a_replayed_recorded_resolution_stops_the_sync_as_a_conflict())
         .assert_fully_decided_green();
@@ -7492,7 +7523,7 @@ fn a_dependent_carried_onto_a_merged_project_pins_what_it_inherits() {
 }
 
 #[test]
-fn an_abort_of_a_carried_stack_built_on_keeps_the_commit_as_a_backup() {
+fn an_abort_of_a_carried_stack_built_on_leaves_the_dependent_where_it_stands() {
     runner::run(scenarios::abort_a_carried_stack_built_on(
         scenarios::BuiltOnChoice::Abort,
     ))
@@ -7537,8 +7568,8 @@ fn an_abort_over_a_carry_left_by_a_quit_keeps_its_edits() {
 }
 
 #[test]
-fn an_abort_killed_after_putting_a_carried_stack_back_is_rerun() {
-    runner::run(scenarios::abort_a_carried_stack_killed_after_putting_it_back())
+fn an_abort_killed_putting_a_carried_branch_back_is_rerun() {
+    runner::run(scenarios::abort_a_carried_stack_killed_putting_it_back())
         .assert_fully_decided_green();
 }
 
@@ -7855,8 +7886,21 @@ fn a_stopped_carry_under_update_refs_moves_no_dependent_and_aborts_clean() {
 }
 
 #[test]
-fn abort_keeps_a_tip_amended_during_a_stop_as_a_backup() {
-    runner::run(scenarios::abort_keeps_a_tip_amended_during_a_stop()).assert_fully_decided_green();
+fn abort_leaves_a_commit_on_a_rebased_repo_beside_the_stop() {
+    runner::run(scenarios::abort_leaves_a_commit_on_a_rebased_repo_beside_the_stop())
+        .assert_fully_decided_green();
+}
+
+#[test]
+fn abort_keeps_the_project_tip_a_stopped_landing_rebased() {
+    runner::run(scenarios::abort_keeps_the_project_tip_a_stopped_landing_rebased())
+        .assert_fully_decided_green();
+}
+
+#[test]
+fn abort_leaves_a_tip_amended_during_another_repos_stop() {
+    runner::run(scenarios::abort_leaves_a_tip_amended_during_another_repos_stop())
+        .assert_fully_decided_green();
 }
 
 #[test]
@@ -8998,7 +9042,7 @@ fn replayed_tip_keep_yours() {
 }
 
 #[test]
-fn a_land_stop_linear_at_a_member_stop_aborts_keeping_what_the_operation_did_not_make() {
+fn a_land_stop_linear_at_a_member_stop_aborts_leaving_a_project_commit_where_it_stands() {
     runner::run(
         scenarios::a_commit_typed_at_a_land_stop_is_not_the_operations_own(
             "linear",
@@ -9032,7 +9076,7 @@ fn a_land_stop_linear_resolution_only_aborts_keeping_what_the_operation_did_not_
 }
 
 #[test]
-fn a_land_stop_merge_at_a_member_stop_aborts_keeping_what_the_operation_did_not_make() {
+fn a_land_stop_merge_at_a_member_stop_aborts_leaving_a_project_commit_where_it_stands() {
     runner::run(
         scenarios::a_commit_typed_at_a_land_stop_is_not_the_operations_own(
             "merge",

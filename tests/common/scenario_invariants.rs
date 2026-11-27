@@ -441,6 +441,10 @@ impl Snapshot {
     }
 }
 
+/// An operation's records are rwv's bookkeeping, not a home for a version:
+/// a commit only a record reaches counts as reached by nothing.
+const RECORDS_EXCLUDED: &str = "--exclude=refs/rwv/records/*";
+
 fn tips(sandbox: &Sandbox, dir: &Path, prefix: &str) -> BTreeMap<String, String> {
     sandbox
         .git_ok(
@@ -460,7 +464,7 @@ pub fn snapshot(sandbox: &Sandbox) -> Snapshot {
         for store in sandbox.stores(repo) {
             let dir = sandbox.store_dir(repo, store);
             let listed: BTreeSet<String> = sandbox
-                .git_ok(&dir, &["rev-list", "--all"])
+                .git_ok(&dir, &["rev-list", RECORDS_EXCLUDED, "--all"])
                 .lines()
                 .map(str::to_owned)
                 .collect();
@@ -1198,7 +1202,10 @@ fn patch_ids<'a>(
 fn reachable_patch_ids(sandbox: &Sandbox, repo: Repo) -> BTreeSet<String> {
     let mut ids = BTreeSet::new();
     for store in sandbox.ref_stores(repo) {
-        let listed = sandbox.git_ok(&store, &["rev-list", "--all", "--no-merges"]);
+        let listed = sandbox.git_ok(
+            &store,
+            &["rev-list", RECORDS_EXCLUDED, "--all", "--no-merges"],
+        );
         ids.extend(patch_ids(sandbox, &store, listed.lines()).into_values());
     }
     ids

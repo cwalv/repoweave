@@ -31,6 +31,15 @@ struct Settings {
     url_remote: Option<String>,
 }
 
+/// Which of a key's savepoints a drop takes: every one, as the seam asks, or,
+/// inside the backend's own restore, the one entry it has just put back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Dropped {
+    Every(SavepointDrop),
+    Checkout,
+    Branch(RawRefName),
+}
+
 impl GitVcs {
     pub(super) fn store_view(run_in: &Path) -> Result<StoreView, VcsError> {
         let settings = Self::settings(run_in)?;
@@ -537,6 +546,15 @@ impl GitVcs {
             )
         };
         let mut transaction = String::new();
+        let mut verified: BTreeMap<String, String> = BTreeMap::new();
+        let mut verify = |branch: &RawRefName, tip: String| -> Result<(), VcsError> {
+            match verified.insert(local_branch(branch.as_str()), tip.clone()) {
+                Some(before) if before != tip => Err(refused(format!(
+                    "'{branch}' is filed at {before} and at {tip} in one filing"
+                ))),
+                _ => Ok(()),
+            }
+        };
         for filing in filing {
             match filing {
                 SavepointFiling::Checkout { dir } => {
@@ -550,8 +568,7 @@ impl GitVcs {
                     let head = view.head(dir)?;
                     let saved = match view.on {
                         On::Branch { name, tip: Some(_) } => {
-                            transaction +=
-                                &format!("verify {} {}\n", local_branch(name.as_str()), head.id());
+                            verify(&name, head.id().to_string())?;
                             SavedCheckout::On(name)
                         }
                         On::Detached { .. } | On::Branch { tip: None, .. } => {
@@ -587,10 +604,13 @@ impl GitVcs {
                         .iter()
                         .any(|f| matches!(&f.saved, Saved::Ref(filed) if filed == name)) => {}
                 SavepointFiling::Branch { name, tip } => {
-                    transaction += &format!("verify {} {tip}\n", local_branch(name.as_str()));
+                    verify(name, tip.to_string())?;
                     transaction += &format!("update {} {tip}\n", ref_savepoint_ref(key, name));
                 }
             }
+        }
+        for (branch, tip) in verified {
+            transaction += &format!("verify {branch} {tip}\n");
         }
         if !transaction.is_empty() {
             Self::run_with_stdin(["update-ref", "--stdin"], run_in, transaction.as_bytes())?;
@@ -604,20 +624,20 @@ impl GitVcs {
     pub(super) fn drop_savepoints(
         run_in: &Path,
         key: &SavepointKey,
-        which: SavepointDrop,
+        which: Dropped,
     ) -> Result<Effect, VcsError> {
         let filed = Self::savepoints_under(run_in, key)?;
         let dropping: Vec<&FiledSavepoint> = filed
             .iter()
             .filter(|f| match (&which, &f.saved) {
-                (SavepointDrop::All | SavepointDrop::KeepUnreached, _) => true,
-                (SavepointDrop::Checkout, Saved::Checkout(_)) => true,
-                (SavepointDrop::Branch(branch), Saved::Ref(name)) => branch == name,
+                (Dropped::Every(_), _) => true,
+                (Dropped::Checkout, Saved::Checkout(_)) => true,
+                (Dropped::Branch(branch), Saved::Ref(name)) => branch == name,
                 _ => false,
             })
             .collect();
         let mut effects = Vec::new();
-        if which == SavepointDrop::KeepUnreached {
+        if which == Dropped::Every(SavepointDrop::KeepUnreached) {
             for f in &dropping {
                 let tip = f.at.clone().into();
                 if Self::commits_reached_by_no_branch(
@@ -1723,9 +1743,7 @@ mod tests {
             )
             .unwrap();
         let mut view = GitVcs::store_view(&main).unwrap();
-        let dropped = store(&main)
-            .drop_savepoints(&key, SavepointDrop::Branch(name("side")))
-            .unwrap();
+        let dropped = GitVcs::drop_savepoints(&main, &key, Dropped::Branch(name("side"))).unwrap();
         view.apply(&dropped);
         assert_eq!(view, GitVcs::store_view(&main).unwrap());
         assert_eq!(view.kept.savepoints[&key].len(), 1);

@@ -716,8 +716,21 @@ pub(super) fn bring(
         wrote: plan.writes.clone(),
         edits: EditsOutcome::None,
     };
-    let key = key.filter(|_| operation != Operation::Rewritten);
-    finish_call(at, bracket, key, outcome, &plan.seen, plan.writes)
+    finish_call(
+        at,
+        bracket,
+        recorded_under(operation, key),
+        outcome,
+        &plan.seen,
+        plan.writes,
+    )
+}
+
+/// The key a finished bring records its outcome under: a rewrite of the tip
+/// is a step of the integration keyed the same, whose record it leaves as
+/// the integration's.
+fn recorded_under(operation: Operation, key: Option<&RecordKey>) -> Option<&RecordKey> {
+    key.filter(|_| operation != Operation::Rewritten)
 }
 
 /// Remove a set-back checkout's record once the bring that attaches it has.
@@ -1613,7 +1626,7 @@ fn finished(
     outcome: Outcome,
     kept: Vec<BackupWitness>,
 ) -> Result<Recovered, VcsError> {
-    if let Some(key) = &marker.key {
+    if let Some(key) = recorded_under(marker.operation, marker.key.as_ref()) {
         write_record(at.dir, key, &outcome)?;
     }
     bracket.unmark()?;
@@ -2058,6 +2071,7 @@ enum StoredOutcome {
         tip: CommitId,
         map: Vec<(CommitId, Option<CommitId>)>,
         written: Vec<CommitId>,
+        superseded: Vec<CommitId>,
         complete: bool,
         derived_resolved: Vec<String>,
     },
@@ -2111,6 +2125,7 @@ pub(super) fn write_record(dir: &Path, key: &RecordKey, outcome: &Outcome) -> Re
                 tip: tip.clone(),
                 map: rewrites.map.clone(),
                 written: rewrites.written.clone(),
+                superseded: rewrites.superseded.clone(),
                 complete: rewrites.complete,
                 derived_resolved: derived_resolved.clone(),
             },
@@ -2281,6 +2296,7 @@ pub(super) fn record(store: &Path, key: &RecordKey) -> Result<Option<OpRecord>, 
             tip,
             map,
             written,
+            superseded,
             complete,
             derived_resolved,
         } => Outcome::Integrated {
@@ -2288,6 +2304,7 @@ pub(super) fn record(store: &Path, key: &RecordKey) -> Result<Option<OpRecord>, 
             rewrites: crate::vcs::Rewrites {
                 map,
                 written,
+                superseded,
                 complete,
             },
             derived_resolved,
@@ -2328,6 +2345,7 @@ pub(super) fn release(store: &Path, key: &RecordKey) -> Result<Effect, VcsError>
     }
     if let Some(name) = record_ref(key) {
         let _ = GitVcs::run(["update-ref", "-d", &name], store);
+        super::integrate::forget_released(store, key)?;
     }
     Ok(Effect::Record {
         key: key.clone(),

@@ -112,29 +112,6 @@ fn rwv() -> AssertCommand {
     common::rwv()
 }
 
-/// A linked worktree's `.git` is a pointer file, not a directory, so
-/// mid-rebase state never lives at `<repo>/.git/rebase-merge` there — only
-/// `git rev-parse --git-path` resolves the real location.
-fn mid_rebase(repo: &Path) -> bool {
-    repo.join(".git/rebase-merge").exists()
-        || repo.join(".git/rebase-apply").exists()
-        || git_path_exists(repo, "rebase-merge")
-        || git_path_exists(repo, "rebase-apply")
-}
-
-fn git_path_exists(repo: &Path, name: &str) -> bool {
-    let out = common::git()
-        .args(["rev-parse", "--git-path", name])
-        .current_dir(repo)
-        .output()
-        .expect("git rev-parse failed");
-    if !out.status.success() {
-        return false;
-    }
-    let p = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-    repo.join(&p).exists() || Path::new(&p).exists()
-}
-
 // ---------------------------------------------------------------------------
 // Workspace setup — mirrors phase_reentry_test / e2e_quiescent_land_abort_test style
 // ---------------------------------------------------------------------------
@@ -274,20 +251,11 @@ struct OwnerRecordFixture {
     rebases: Vec<repoweave::op_state::Rebasing>,
 }
 
-fn tip_map_json(tips: &[(String, String)]) -> String {
-    tips.iter()
-        .map(|(k, v)| format!("\"{k}\": \"{v}\""))
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
 fn plant_owner_record(workspace: &Path, rec: &OwnerRecordFixture) {
-    let converged_json = tip_map_json(&rec.converged_tips);
     let body = format!(
         "{{\"id\": \"{id}\", \"verb\": \"{verb}\", \"history\": null, \"project\": \"web-app\", \
          \"source\": \"{src}\", \"target\": \"{tgt}\", \"retire\": {retire}, \
          \"phase\": \"{phase}\", \
-         \"converged_tips\": {{{converged_json}}}, \
          \"backends\": {{\"(project)\": \"git\", \"github/example/server\": \"git\"}}, \"started_at\": \"2026-06-10T00:00:00Z\", \"schema\": 9, \"release\": \"0.0.0\", \"take_in\": {take_in}}}",
         take_in = if rec.verb_str == "land" {
             let mut plan: repoweave::op_state::TakeInRecord = serde_json::from_str(
@@ -312,6 +280,7 @@ fn plant_owner_record(workspace: &Path, rec: &OwnerRecordFixture) {
                     Vec::new()
                 }
             });
+            common::journal_relocked(&mut plan, &tips);
             common::journal_advanced(&mut plan, advanced, &tips);
             for rebasing in &rec.rebases {
                 plan.journal(repoweave::op_state::Intent::Replay(rebasing.clone()));
@@ -621,81 +590,6 @@ fn cell_e_replay_quiescent_land_abort_restores_to_pre_op() {
 }
 
 // --- M(replay), quiescent land ---------------------------------------------------
-
-/// Cell `M(replay) / sync / owner-side`: record=replay; mid-mutation is
-/// modeled by a VCS-native rebase wreckage in one of the manifest repos.
-/// `--continue` must abort the wreckage and re-run replay to convergence.
-///
-/// We use the discard-local-commits override path implicitly avoided here
-/// (no override planted) — a rebase-strategy replay with already-
-/// converged tips is what we want to verify.
-#[test]
-fn cell_m_replay_quiescent_land_abort_cancels_mid_rebase_and_restores() {
-    let tmp = common::tempdir().unwrap();
-    let (primary, ww, _) = make_shared_workspaces(tmp.path());
-
-    let op_id = "crash-matrix-m-replay-sync-abort";
-
-    // Manufacture a mid-rebase wreckage on the server repo (conflicting line),
-    // started from the savepoint as the op's own rebase is.
-    // The ww workspace's server worktree is on branch `ww/main` (see
-    // `make_shared_workspaces`); we cannot `checkout main` because the
-    // primary's worktree holds that branch.
-    let pre_tip = common::git_in(&ww.server_dir, &["rev-parse", "HEAD"]);
-    advance_one(&ww.server_dir, "conflict.txt", "main\n", "main: c-base");
-    let sha = common::git_in(&ww.server_dir, &["rev-parse", "HEAD"]);
-    plant_savepoint(&ww.project_dir, op_id);
-    plant_savepoint(&ww.server_dir, op_id);
-    common::git_in(&ww.server_dir, &["checkout", "-b", "diverge", &pre_tip]);
-    advance_one(&ww.server_dir, "conflict.txt", "diverge\n", "div: c");
-    let onto = common::git_in(&ww.server_dir, &["rev-parse", "HEAD"]);
-    common::git_in(&ww.server_dir, &["checkout", "ww/main"]);
-    let _ = std::process::Command::new("git")
-        .args(["rebase", "diverge"])
-        .current_dir(&ww.server_dir)
-        .env("GIT_AUTHOR_NAME", "Test")
-        .env("GIT_AUTHOR_EMAIL", "t@example.com")
-        .env("GIT_COMMITTER_NAME", "Test")
-        .env("GIT_COMMITTER_EMAIL", "t@example.com")
-        .output();
-    assert!(
-        mid_rebase(&ww.server_dir),
-        "fixture must leave ww's server mid-rebase"
-    );
-
-    plant_owner_record(
-        &ww.root,
-        &OwnerRecordFixture {
-            id: op_id.to_owned(),
-            verb_str: PlantedVerb::Land.wire(),
-            source: ww.root.display().to_string(),
-            target: primary.root.display().to_string(),
-            phase: "replay",
-            rebases: vec![repoweave::op_state::Rebasing {
-                repo: repoweave::manifest::RepoKey::Member(
-                    repoweave::manifest::RepoPath::new(SERVER_PATH).unwrap(),
-                ),
-                branch: "ww/main".to_owned(),
-                base: repoweave::vcs::CommitId::parse(&pre_tip).unwrap(),
-                from: repoweave::vcs::CommitId::parse(&sha).unwrap(),
-                onto: repoweave::vcs::CommitId::parse(&onto).unwrap(),
-            }],
-            ..Default::default()
-        },
-    );
-
-    run_abort_ok(&ww.root, "M(replay)/land-quiescent/owner/abort");
-    // Server must be back at the savepoint (mid-op classification + reset).
-    assert!(
-        !mid_rebase(&ww.server_dir),
-        "abort must cancel the mid-rebase"
-    );
-    assert_eq!(
-        common::git_in(&ww.server_dir, &["rev-parse", "HEAD"]),
-        sha,
-        "abort must restore ww's server to the pre-op savepoint"
-    );
-}
 
 // --- J(replay), quiescent land — observational equivalent of E(relock) ----------
 
@@ -2368,68 +2262,6 @@ fn cell_replay_mid_fanout_server_advanced_abort_restores_it() {
     );
 }
 
-/// A kill after the project's rebase, the project at the tip it made: abort
-/// keeps that tip in the branch's slot and puts the project back.
-#[test]
-fn cell_replay_project_at_its_rebased_tip_is_kept() {
-    let tmp = common::tempdir().unwrap();
-    let (primary, ww, _ww_server_tip, _ww_project_tip) = make_ww_ahead_land(tmp.path());
-
-    let ww_project_pre = common::git_in(&ww.project_dir, &["rev-parse", "HEAD"]);
-
-    let op_id = "crash-matrix-cell4-rebased";
-    let t1_after_record = || {
-        advance_one(
-            &ww.project_dir,
-            "rebased-one-write-window.txt",
-            "T1 — rebase landed here\n",
-            "phase1prime: rebased (one-write-window crash)",
-        )
-    };
-    plant_owner_record(
-        &ww.root,
-        &OwnerRecordFixture {
-            id: op_id.to_owned(),
-            verb_str: PlantedVerb::Land.wire(),
-            source: ww.root.display().to_string(),
-            target: primary.root.display().to_string(),
-            phase: "replay",
-            ..Default::default()
-        },
-    );
-    // Savepoints record PRE-op tips.
-    plant_savepoint_at(
-        &ww.server_dir,
-        op_id,
-        &common::git_in(&ww.server_dir, &["rev-parse", "HEAD"]),
-    );
-    plant_savepoint_at(&ww.project_dir, op_id, &ww_project_pre);
-    // Phase 1' completes after the record holds the tip it started from.
-    let t1 = t1_after_record();
-
-    let out = rwv()
-        .args(["abort"])
-        .current_dir(&ww.root)
-        .output()
-        .expect("rwv abort failed to spawn");
-    let said = format!(
-        "{}\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert!(out.status.success(), "[cell4] {said}");
-    assert_eq!(
-        common::git_in(&ww.project_dir, &["rev-parse", "HEAD"]),
-        ww_project_pre
-    );
-    let kept = common::git_in(
-        &ww.project_dir,
-        &["for-each-ref", "--format=%(objectname)", "refs/rwv/backup/"],
-    );
-    assert_eq!(kept, t1, "[cell4] {said}");
-    assert!(!ww.root.join(".rwv-op").exists(), "[cell4] {said}");
-}
-
 /// A kill after relock, the project at the relock commit: abort puts every
 /// repo back.
 #[test]
@@ -2489,93 +2321,6 @@ fn cell_after_relock_project_at_t2_abort_restores() {
         !ww.root.join(".rwv-op").exists(),
         "[cell5] owner record must be cleared"
     );
-}
-
-/// A kill mid-replay, then an operator commit on the server: the server's
-/// tip is kept in its slot and both repos are put back, the record cleared.
-#[test]
-fn cell_replay_operator_commit_on_the_server_is_kept_and_both_restored() {
-    let tmp = common::tempdir().unwrap();
-    let (primary, ww, primary_server_tip, _ww_project_tip) = make_primary_ahead_sync(tmp.path());
-
-    let ww_server_pre = common::git_in(&ww.server_dir, &["rev-parse", "HEAD"]);
-    let ww_project_pre = common::git_in(&ww.project_dir, &["rev-parse", "HEAD"]);
-
-    // Advance ww's project to simulate it was ff'd or rebased by the op.
-    // (In the incident scenario, the project was the op-advanced repo that
-    // should auto-restore; the server is the one with a foreign operator commit.)
-    advance_one(
-        &ww.project_dir,
-        "op-project-advance.txt",
-        "op advanced project\n",
-        "op: project advance",
-    );
-
-    // Advance ww's server to the ff target (primary_server_tip), then add an
-    // operator commit on top — making the server genuinely foreign.
-    // primary_server_tip is already accessible in the shared object store;
-    // use reset --hard directly to move ww's server branch to that SHA.
-    common::git_in(&ww.server_dir, &["reset", "--hard", &primary_server_tip]);
-    assert_eq!(
-        common::git_in(&ww.server_dir, &["rev-parse", "HEAD"]),
-        primary_server_tip,
-        "fixture must reach ff target before adding foreign commit"
-    );
-    let foreign_server_tip = advance_one(
-        &ww.server_dir,
-        "operator-commit.txt",
-        "operator built on the advanced tip\n",
-        "foreign: operator commit post-crash",
-    );
-
-    let op_id = "crash-matrix-cell6-mixed";
-    plant_owner_record(
-        &ww.root,
-        &OwnerRecordFixture {
-            id: op_id.to_owned(),
-            verb_str: PlantedVerb::Land.wire(),
-            source: ww.root.display().to_string(),
-            target: primary.root.display().to_string(),
-            phase: "replay",
-            ..Default::default()
-        },
-    );
-    plant_savepoint_at(&ww.server_dir, op_id, &ww_server_pre);
-    plant_savepoint_at(&ww.project_dir, op_id, &ww_project_pre);
-
-    // The server's tip holds a commit the op did not write: it is kept as a
-    // backup, and both repos are put back.
-    let out = rwv()
-        .args(["abort"])
-        .current_dir(&ww.root)
-        .output()
-        .expect("rwv abort failed to spawn");
-    let said = format!(
-        "{}\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert!(out.status.success(), "[cell6] {said}");
-    assert!(
-        said.contains(&format!(
-            "{SERVER_PATH}: what abort discarded is kept as backup"
-        )),
-        "[cell6] the server's tip is named as kept: {said}"
-    );
-    assert_eq!(
-        common::git_in(&ww.server_dir, &["rev-parse", "HEAD"]),
-        ww_server_pre
-    );
-    assert_eq!(
-        common::git_in(&ww.project_dir, &["rev-parse", "HEAD"]),
-        ww_project_pre
-    );
-    let kept = common::git_in(
-        &ww.server_dir,
-        &["for-each-ref", "--format=%(objectname)", "refs/rwv/backup/"],
-    );
-    assert_eq!(kept, foreign_server_tip, "[cell6] {said}");
-    assert!(!ww.root.join(".rwv-op").exists(), "[cell6] {said}");
 }
 
 fn cell7_record(primary: &Workspace, ww: &Workspace, op_id: &str) -> String {

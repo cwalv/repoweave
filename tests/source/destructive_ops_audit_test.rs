@@ -753,31 +753,16 @@ const ALLOWLIST: &[Allowed] = &[
             that expires.",
     },
     Allowed {
-        file: "git/pick.rs",
+        file: "git/merge.rs",
         pattern: "\"update-ref\"",
         count: 1,
         callers: &[],
-        justification: "copy_without_commit: writes CHERRY_PICK_HEAD, the \
-            pseudo-ref naming the commit a copy in progress copies, after \
-            `cherry-pick --no-commit` applied it to the index. It moves no \
-            branch and no HEAD: it marks the checkout as stopped in a \
-            cherry-pick, which `cherry-pick --abort` undoes and the next \
-            commit ends.",
-    },
-    Allowed {
-        file: "git/merge.rs",
-        pattern: "\"update-ref\"",
-        count: 2,
-        callers: &[],
-        justification: "(1) commit_staged_merge: moves HEAD (the branch it \
-            names, or a detached HEAD) onto the merge commit just written \
-            from the index, a descendant of the tip HEAD held. (2) \
-            update_branch_ref: moves a local branch from the tip the caller \
+        justification: "update_branch_ref: moves a local branch from the tip the caller \
             read to a new one by a compare-and-swap naming the expected old \
             value, so a branch another verb moved meanwhile is never \
-            overwritten. Its caller is restore_branch_ref (puts back, for \
-            abort, a branch only where it still sits at the tip the \
-            operation wrote).",
+            overwritten. Its caller is execute_ref_restore (puts back, for \
+            abort's branch line, a branch filed as a savepoint only where it \
+            still sits at the tip the plan read, that tip kept first).",
     },
     Allowed {
         file: "git/store_view.rs",
@@ -841,22 +826,6 @@ const ALLOWLIST: &[Allowed] = &[
             The records branch holds no weave state a checkout reads; its \
             only callers are the records store's writers, which merge the \
             current tips into what they write.",
-    },
-    Allowed {
-        file: "git/replay.rs",
-        pattern: "\"checkout\"",
-        count: 1,
-        callers: &[("checkout_rewritten", 1)],
-        justification: "checkout_rewritten, the branch move of a re-map: \
-            `checkout -B <branch> <to>` on the branch an AttachedRef witness \
-            names, re-verified first, and only after HEAD was read to be \
-            `from`, the tip the replay's record describes. `to` is a copy of \
-            that replay the record names before the move, differing only in \
-            the lock and in a staged rwv.toml the checkout already holds as \
-            `to` does. The move is git's two-way merge, so other staged and \
-            unstaged edits are kept as they are and one in a path the move \
-            changes refuses it; no -f. The commits it leaves were never \
-            published.",
     },
     Allowed {
         file: "git/replay.rs",

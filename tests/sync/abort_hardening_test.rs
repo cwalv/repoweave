@@ -122,39 +122,40 @@ fn make_fixture(parent: &Path, name: &str) -> Fixture {
 /// phase, and per-repo converged_tips map (key → SHA). Mirrors the JSON
 /// `rwv abort` reads: a sync that takes in the project and the one member.
 fn plant_owner_record(workspace: &Path, op_id: &str, phase: &str, converged_tips: &[(&str, &str)]) {
-    plant_owner_record_rebasing(workspace, op_id, phase, converged_tips, Vec::new());
+    plant_owner_record_journaling(workspace, op_id, phase, converged_tips, Vec::new());
 }
 
-/// [`plant_owner_record`], with the rebases the op journaled starting.
-fn plant_owner_record_rebasing(
+/// [`plant_owner_record`], with the steps the op journaled.
+fn plant_owner_record_journaling(
     workspace: &Path,
     op_id: &str,
     phase: &str,
     converged_tips: &[(&str, &str)],
-    rebases: Vec<repoweave::op_state::Rebasing>,
+    steps: Vec<repoweave::op_state::Intent>,
 ) {
-    let tips_json = converged_tips
-        .iter()
-        .map(|(key, sha)| format!("\"{key}\": \"{sha}\""))
-        .collect::<Vec<_>>()
-        .join(", ");
     let json = format!(
         "{{\"id\": \"{op_id}\", \"verb\": \"sync\", \"history\": null, \"project\": \"web-app\", \
          \"source\": \"{root}\", \"target\": \"{root}\", \"retire\": false, \"phase\": \"{phase}\", \
-         \"converged_tips\": {{{tips_json}}}, \
          \"backends\": {{\"(project)\": \"git\", \"github/chatly/server\": \"git\"}}, \"started_at\": \"2026-05-27T10:00:00Z\", \"schema\": 9, \"release\": \"0.0.0\", \"take_in\": {take_in}}}",
         root = common::json_escaped(workspace),
-        take_in = sync_plan(rebases),
+        take_in = sync_plan(steps, converged_tips),
     );
     std::fs::write(workspace.join(".rwv-op"), &json).unwrap();
 }
 
-fn sync_plan(rebases: Vec<repoweave::op_state::Rebasing>) -> String {
+fn attach(checkout: &Path, branch: Option<&str>) -> repoweave::op_state::Intent {
+    repoweave::op_state::Intent::Attach {
+        checkout: checkout.to_path_buf(),
+        branch: branch.map(str::to_owned),
+    }
+}
+
+fn sync_plan(steps: Vec<repoweave::op_state::Intent>, converged_tips: &[(&str, &str)]) -> String {
     let planned = repoweave::vcs::CommitId::parse(&"0".repeat(40)).unwrap();
     let mut plan = repoweave::op_state::TakeInRecord::default();
     plan.sync_from = Some(repoweave::op_state::SyncFrom::Target("main".to_owned()));
-    for rebasing in rebases {
-        plan.journal(repoweave::op_state::Intent::Replay(rebasing));
+    for intent in steps {
+        plan.journal(intent);
     }
     for key in [
         repoweave::manifest::RepoKey::Project,
@@ -164,7 +165,28 @@ fn sync_plan(rebases: Vec<repoweave::op_state::Rebasing>) -> String {
     ] {
         plan.upstream_tips.insert(key, planned.clone());
     }
-    serde_json::to_string(&plan).unwrap()
+    let mut plan = serde_json::to_value(&plan).unwrap();
+    if !converged_tips.is_empty() {
+        let onto = converged_tips
+            .iter()
+            .find(|(key, _)| *key == "(project)")
+            .map_or_else(|| "0".repeat(40), |(_, sha)| (*sha).to_owned());
+        let members: serde_json::Map<String, serde_json::Value> = converged_tips
+            .iter()
+            .filter(|(key, _)| *key != "(project)")
+            .map(|(key, sha)| ((*key).to_owned(), (*sha).into()))
+            .collect();
+        let n = plan["next_step"].as_u64().unwrap();
+        plan["steps"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({
+                "n": n,
+                "intent": {"relock": {"onto": onto, "members": members}},
+            }));
+        plan["next_step"] = (n + 1).into();
+    }
+    plan.to_string()
 }
 
 /// Create a `refs/rwv/pre-op/<op-id>` savepoint pointing at `sha` in `repo`.
@@ -254,7 +276,13 @@ fn abort_switches_back_to_a_detached_savepoint_leaving_the_branch() {
         &server_pre,
     );
     plant_savepoint(&ws.project_dir, op_id, &project_pre);
-    plant_owner_record(&ws.root, op_id, "replay", &[]);
+    plant_owner_record_journaling(
+        &ws.root,
+        op_id,
+        "replay",
+        &[],
+        vec![attach(&ws.server_dir, Some("main"))],
+    );
 
     rwv()
         .arg("abort")
@@ -296,7 +324,13 @@ fn abort_switches_back_to_the_branch_its_savepoint_names() {
         &server_pre,
     );
     plant_savepoint(&ws.project_dir, op_id, &project_pre);
-    plant_owner_record(&ws.root, op_id, "replay", &[]);
+    plant_owner_record_journaling(
+        &ws.root,
+        op_id,
+        "replay",
+        &[],
+        vec![attach(&ws.server_dir, Some("topic"))],
+    );
     common::git_in(&ws.server_dir, &["switch", "-q", "-c", "topic"]);
     let theirs = make_commit(&ws.server_dir, "theirs.txt", "theirs\n", "theirs");
 
@@ -517,19 +551,18 @@ fn abort_keeps_an_untracked_directory_where_the_savepoint_has_a_file() {
 // Case 3: Mid-op — repo is in a VCS-native rebase
 // ---------------------------------------------------------------------------
 
-/// When the repo is mid-rebase (VCS-native wreckage), abort cancels the
-/// rebase + resets to the savepoint. A rebase in flight is the op's own
-/// wreckage, so nothing is kept for it.
+/// A record that journals a replay in a repo stopped in a rebase which
+/// carries no key of that step, as a release before keyed stops left it:
+/// abort cannot tell the stop for the op's own, so it refuses before
+/// anything moves, naming the checkout and that the rebase there must be
+/// finished or canceled first.
 #[test]
-fn abort_mid_op_cancels_and_resets_to_savepoint() {
+fn abort_refuses_a_journaled_replay_whose_stop_carries_no_key() {
     let tmp = common::tempdir().unwrap();
     let ws = make_fixture(tmp.path(), "primary");
 
     let op_id = "20991231T000003Z";
 
-    // Two diverging commits that touch the same line so the rebase stalls;
-    // the savepoint is the tip the rebase starts from, as the op's own
-    // rebase starts from the tip it savepointed.
     let base = common::git_in(&ws.server_dir, &["rev-parse", "HEAD"]);
     make_commit(
         &ws.server_dir,
@@ -556,55 +589,69 @@ fn abort_mid_op_cancels_and_resets_to_savepoint() {
         .env("GIT_COMMITTER_NAME", "Test")
         .env("GIT_COMMITTER_EMAIL", "test@test.com")
         .output();
+    let rebasing = ws.server_dir.join(".git/rebase-merge");
     assert!(
-        ws.server_dir.join(".git/rebase-merge").exists()
-            || ws.server_dir.join(".git/rebase-apply").exists(),
+        rebasing.exists(),
         "expected mid-rebase state on the server repo"
     );
+    let stopped_at = common::git_in(&ws.server_dir, &["rev-parse", "HEAD"]);
 
-    // Project repo: untouched.
     let project_savepoint = common::git_in(&ws.project_dir, &["rev-parse", "HEAD"]);
     plant_savepoint(&ws.project_dir, op_id, &project_savepoint);
 
     let id = |sha: &str| repoweave::vcs::CommitId::parse(sha).unwrap();
-    plant_owner_record_rebasing(
+    plant_owner_record_journaling(
         &ws.root,
         op_id,
         "replay",
         &[],
-        vec![repoweave::op_state::Rebasing {
-            repo: repoweave::manifest::RepoKey::Member(
-                repoweave::manifest::RepoPath::new(SERVER_PATH).unwrap(),
-            ),
-            branch: "main".to_owned(),
-            base: id(&base),
-            from: id(&server_savepoint),
-            onto: id(&onto),
-        }],
+        vec![repoweave::op_state::Intent::Replay(
+            repoweave::op_state::Rebasing {
+                repo: repoweave::manifest::RepoKey::Member(
+                    repoweave::manifest::RepoPath::new(SERVER_PATH).unwrap(),
+                ),
+                branch: "main".to_owned(),
+                base: id(&base),
+                from: id(&server_savepoint),
+                onto: id(&onto),
+            },
+        )],
     );
 
-    rwv().arg("abort").current_dir(&ws.root).assert().success();
-
-    // Rebase state gone.
-    assert!(!ws.server_dir.join(".git/rebase-merge").exists());
-    assert!(!ws.server_dir.join(".git/rebase-apply").exists());
-    // Server back at the savepoint, the stopped rebase's working copy kept.
+    let out = rwv().arg("abort").current_dir(&ws.root).output().unwrap();
+    let stderr = common::cli::refused(&out, RefusalKind::ForeignTip);
+    assert!(
+        stderr.contains(&format!(
+            "{SERVER_PATH}: finish or cancel the rebase in progress at {}",
+            ws.server_dir.display()
+        )),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("nothing is restored: abort restores every repo of the operation or none"),
+        "{stderr}"
+    );
+    assert!(rebasing.exists(), "the stop is left as it stands");
     assert_eq!(
         common::git_in(&ws.server_dir, &["rev-parse", "HEAD"]),
-        server_savepoint
+        stopped_at
     );
-    assert_eq!(refs_under(&ws.server_dir, "refs/rwv/backup/").len(), 1);
+    assert!(refs_under(&ws.server_dir, "refs/rwv/backup/").is_empty());
+    assert!(
+        ws.root.join(".rwv-op").exists(),
+        "a refused abort keeps the op"
+    );
 }
 
 // ---------------------------------------------------------------------------
 // Case 4: a tip the op did not write
 // ---------------------------------------------------------------------------
 
-/// A repo's tip that is neither the savepoint nor one the op recorded, and
-/// holds a commit the savepoint does not reach, is kept as a backup before
-/// abort puts the repo back at its savepoint, and the abort ends the op.
+/// A repo's tip that is neither the savepoint nor one the op recorded, with
+/// no stop of the op's standing there, is not the op's to move: abort leaves
+/// it where it stands, keeps nothing, and ends the op.
 #[test]
-fn abort_keeps_a_tip_the_op_did_not_write_and_restores() {
+fn abort_leaves_a_tip_the_op_did_not_write_where_it_stands() {
     let tmp = common::tempdir().unwrap();
     let ws = make_fixture(tmp.path(), "primary");
 
@@ -634,15 +681,16 @@ fn abort_keeps_a_tip_the_op_did_not_write_and_restores() {
         .current_dir(&ws.root)
         .assert()
         .success()
-        .stdout(predicate::str::contains("kept as backup"));
+        .stdout(predicate::str::contains(format!(
+            "{SERVER_PATH}: left at {}, which this operation did not write",
+            &foreign_tip[..12]
+        )));
 
     assert_eq!(
         common::git_in(&ws.server_dir, &["rev-parse", "HEAD"]),
-        server_savepoint
+        foreign_tip
     );
-    let kept = refs_under(&ws.server_dir, "refs/rwv/backup/");
-    assert_eq!(kept.len(), 1, "{kept:?}");
-    assert_eq!(kept[0].1, foreign_tip);
+    assert!(refs_under(&ws.server_dir, "refs/rwv/backup/").is_empty());
     assert!(!ws.root.join(".rwv-op").exists());
 }
 
@@ -713,24 +761,17 @@ fn abort_never_resolves_a_tag_name_in_an_owner_records_tip_slot() {
 }
 
 // ---------------------------------------------------------------------------
-// Case: partial restore failure — exit 1, "abort completed with failures",
-// op-state retained, retry succeeds once the obstruction is gone
+// Case: a checkout held by another process — abort refuses before anything
+// moves, op-state retained, retry succeeds once the hold is gone
 // ---------------------------------------------------------------------------
 
-/// cli.md:347 / the Exit codes section: a partial restore failure prints
-/// "abort completed with failures", exits 1, and op-state is retained so
-/// `rwv abort` can be retried. Forces the server repo's `git reset --hard`
-/// to fail by holding its `.git/index.lock`; the project repo is already at
-/// its savepoint (untouched, no reset attempted) so it restores regardless.
-///
-/// Revert to watch it go red: in `run_abort` (src/sync.rs), change
-/// `if tally.clean() { op_state::clear_all_at(&workspace_dir); } else if
-/// tally.any_foreign { ... }` to an unconditional
-/// `op_state::clear_all_at(&workspace_dir);` — op-state then clears even on
-/// a failed abort, and the "op-state must be retained" assertion below goes
-/// red.
+/// A checkout held by another process (its `.git/index.lock` stands) is read
+/// as busy when abort plans: abort restores every repo of the operation or
+/// none, so it refuses before anything moves, naming the held checkout and
+/// the wait that clears it, and keeps the op and its savepoints for the
+/// rerun, which ends the op once the hold is gone.
 #[test]
-fn abort_partial_failure_exits_with_message_and_retains_op_state_for_retry() {
+fn abort_refuses_a_held_checkout_before_anything_moves_and_retries() {
     let tmp = common::tempdir().unwrap();
     let ws = make_fixture(tmp.path(), "primary");
 
@@ -754,66 +795,49 @@ fn abort_partial_failure_exits_with_message_and_retains_op_state_for_retry() {
         &[(SERVER_PATH, &server_converged)],
     );
 
-    // Hold the server repo's index lock so its `git reset --hard` fails.
     let index_lock = ws.server_dir.join(".git/index.lock");
     std::fs::write(&index_lock, b"").unwrap();
+    let project_before = common::git_in(&ws.project_dir, &["rev-parse", "HEAD"]);
 
     let output = rwv()
         .arg("abort")
         .current_dir(&ws.root)
         .output()
         .expect("rwv abort");
-    assert_eq!(
-        output.status.code(),
-        Some(1),
-        "a partial restore failure must exit 1; stdout: {}\nstderr: {}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let combined = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+    let stderr = common::cli::refused(&output, RefusalKind::ForeignTip);
+    assert!(
+        stderr.contains(&format!("{SERVER_PATH}: is held by")),
+        "{stderr}"
     );
     assert!(
-        combined.contains("abort completed with failures"),
-        "expected the partial-failure message; got:\n{combined}"
+        stderr.contains("nothing is restored: abort restores every repo of the operation or none"),
+        "{stderr}"
     );
+    assert!(stderr.contains("then rerun `rwv abort`"), "{stderr}");
 
-    // The server repo's reset never completed — still at the converged tip.
     assert_eq!(
         common::git_in(&ws.server_dir, &["rev-parse", "HEAD"]),
         server_converged,
-        "the failed repo must be left exactly where it was"
+        "the held repo is left exactly where it was"
     );
-    // Op-state is retained so the operator can retry.
+    assert_eq!(
+        common::git_in(&ws.project_dir, &["rev-parse", "HEAD"]),
+        project_before
+    );
+    assert!(refs_under(&ws.server_dir, "refs/rwv/backup/").is_empty());
     assert!(
         ws.root.join(".rwv-op").exists(),
-        "op-state must be retained after a partial restore failure"
+        "a refused abort keeps the op"
     );
-    // The savepoint survives the failed attempt too.
     assert_eq!(
         savepoint_sha(&ws.server_dir, op_id).as_deref(),
         Some(server_savepoint.as_str()),
-        "a failed reset must not drop the savepoint it never reached"
     );
 
-    // Clear the obstruction and retry: this time it goes through cleanly.
     std::fs::remove_file(&index_lock).unwrap();
-    rwv()
-        .arg("abort")
-        .current_dir(&ws.root)
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("restored"));
-
-    assert_eq!(
-        common::git_in(&ws.server_dir, &["rev-parse", "HEAD"]),
-        server_savepoint,
-        "the retry must finish the restore the lock blocked"
-    );
+    rwv().arg("abort").current_dir(&ws.root).assert().success();
     assert!(
         !ws.root.join(".rwv-op").exists(),
-        "op-state must clear once the retry succeeds"
+        "the rerun ends the op once the hold is gone"
     );
 }

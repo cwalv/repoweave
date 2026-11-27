@@ -1542,6 +1542,42 @@ fn judge_conflicting_as_refs(
 /// Refuse, all together and before anything moves, each member that has
 /// diverged and no flag takes in; then reset and merge the ones a flag names,
 /// under the op record.
+/// Each member branch checked out nowhere that the resumed op journaled a
+/// move of, with the tip its savepoint holds: a continue finds it already
+/// at its upstream, so no divergence names it, yet its pin and detached
+/// checkout follow it as they would have in the run the kill cut short.
+fn moved_before_the_kill(
+    items: &[WorkItem],
+    op: &Op,
+    take_in: &TakeInRecord,
+) -> Vec<(usize, Option<ResolvedRevisionId>)> {
+    let key = crate::op_state::SavepointKey::Op(op.id.clone());
+    take_in
+        .ref_moves()
+        .filter_map(|moved| {
+            let RepoKey::Member(path) = &moved.repo else {
+                return None;
+            };
+            let idx = items.iter().position(|item| item.repo_path == *path)?;
+            let item = &items[idx];
+            let Some((Site::Refs(branch), _)) = site_of(item) else {
+                return None;
+            };
+            if branch.as_str() != moved.branch {
+                return None;
+            }
+            let saved = item
+                .vcs
+                .store_view(item.checkout.path())
+                .ok()?
+                .ref_savepoints(&key)
+                .into_iter()
+                .find(|saved| saved.branch == branch)?;
+            Some((idx, Some(ResolvedRevisionId::from(saved.at))))
+        })
+        .collect()
+}
+
 fn settle_diverged(
     ctx: &WorkspaceContext,
     project: &ProjectName,
@@ -1565,6 +1601,11 @@ fn settle_diverged(
             .cloned()
             .collect(),
     };
+    if let Some((op, take_in)) = &state.resumed {
+        settled
+            .as_refs
+            .extend(moved_before_the_kill(items, op, take_in));
+    }
     let mut found = divergences(items, fetched);
     found.retain(|d| {
         let item = &items[d.idx];
@@ -1686,7 +1727,9 @@ fn settle_diverged(
                 }
             }
             let merging_its_tip = state.resumed.is_some()
-                && vcs.merge_in_flight(dir).ok().flatten().as_ref() == Some(tip.id());
+                && crate::vcs::read_view(vcs, dir).is_ok_and(|seen| {
+                    crate::take_in::stopped_in(&seen, crate::vcs::StoppedKind::Merge)
+                });
             match &d.site {
                 Site::Checkout(_) if merging_its_tip => {}
                 Site::Checkout(_) => {
@@ -1702,13 +1745,16 @@ fn settle_diverged(
                     ));
                 }
                 Site::Refs(_) => {
-                    if let crate::vcs::RefMerge::Conflicted { paths } = vcs.merge_as_refs(
-                        dir,
-                        tip.id(),
-                        d.local.id(),
-                        "probe",
-                        crate::vcs::DerivedContentPolicy::keep_incoming(tip.id().clone()),
-                    )? {
+                    let paths = vcs
+                        .open_store(dir)?
+                        .history()
+                        .merge(
+                            tip.id(),
+                            d.local.id(),
+                            &crate::vcs::DerivedContentPolicy::keep_incoming(tip.id().clone()),
+                        )?
+                        .conflicts;
+                    if !paths.is_empty() {
                         report.note(format!(
                             "{}: '{}' is checked out nowhere and its merge conflicts in {}; a \
                              conflict needs a workspace to stop in, so run it where the branch \
@@ -1767,17 +1813,21 @@ fn settle_diverged(
                     .judge(vcs),
             );
             continue;
-        } else if let crate::vcs::RefMerge::Conflicted { paths } = vcs.merge_as_refs(
-            dir,
-            e.upstream.id(),
-            e.local.id(),
-            "probe",
-            crate::vcs::DerivedContentPolicy::keep_incoming(e.upstream.id().clone()),
-        )? {
+        } else if let paths @ [_, ..] = vcs
+            .open_store(dir)?
+            .history()
+            .merge(
+                e.upstream.id(),
+                e.local.id(),
+                &crate::vcs::DerivedContentPolicy::keep_incoming(e.upstream.id().clone()),
+            )?
+            .conflicts
+            .as_slice()
+        {
             report.add(judge_conflicting_as_refs(
                 item,
                 e,
-                &paths,
+                paths,
                 &elsewhere.range_locks,
                 project,
             )?);
@@ -1820,7 +1870,10 @@ fn settle_diverged(
         }
     }
     let op = match &state.resumed {
-        Some((op, _)) => Op::adopt(op),
+        Some((op, _)) => {
+            op.refile(&repos)?;
+            Op::adopt(op)
+        }
         None => {
             let mut record = state.flags.to_record();
             record.roles = state.wire.roles.clone();

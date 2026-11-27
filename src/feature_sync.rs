@@ -157,8 +157,10 @@ struct Reported {
     reports: Vec<crate::op_state::LandingReport>,
 }
 
-/// Journal `report` in the op record and keep it for the run's report; the
-/// text line is said only the first time the record takes it.
+/// Keep `report` for the run's report, once, saying `line` with it: a fact
+/// is journaled in the op record, so a resumed run reports it again from
+/// there; a move a resumed run already reported from its step is not
+/// reported twice.
 fn report_integration(
     output: OutputMode,
     workspace: &Path,
@@ -166,7 +168,11 @@ fn report_integration(
     report: crate::op_state::LandingReport,
     line: Option<String>,
 ) -> anyhow::Result<()> {
-    if crate::op_state::journal_report(workspace, &report)? {
+    let new = match report.is_move() {
+        true => !reported.reports.contains(&report),
+        false => crate::op_state::journal_planned(workspace, &report)?,
+    };
+    if new {
         if let Some(line) = line {
             say(output, &line);
         }
@@ -175,9 +181,20 @@ fn report_integration(
     Ok(())
 }
 
-fn replay_reports(output: OutputMode, reported: &mut Reported, take_in: &TakeInRecord) {
-    for report in &take_in.reports {
-        let line = match report {
+/// Report again what an earlier run of the resumed op found, and each move
+/// its replays already made, read from their steps.
+fn replay_reports(
+    output: OutputMode,
+    reported: &mut Reported,
+    owner: &crate::op_state::OwnerRecord,
+    root: &Path,
+) {
+    let planned = owner
+        .take_in
+        .iter()
+        .flat_map(|take_in| take_in.planned_reports.iter().cloned());
+    for report in planned.chain(crate::backup::replays_reported(owner, root)) {
+        let line = match &report {
             crate::op_state::LandingReport::Merged { repo, merge } => {
                 crate::set_history::merged_line(repo, merge)
             }
@@ -194,7 +211,7 @@ fn replay_reports(output: OutputMode, reported: &mut Reported, take_in: &TakeInR
             _ => continue,
         };
         say(output, &line);
-        reported.reports.push(report.clone());
+        reported.reports.push(report);
     }
 }
 
@@ -277,6 +294,7 @@ fn take(
                 .ok()
                 .and_then(|view| view.saved_tip(&SavepointKey::Op(op.id.clone())))
                 .context("the op's savepoint of the project repo is gone")?;
+            op.refile(&savepoint_repos_in(ctx.active_path(), &dir))?;
             let pre_manifest = manifest_at(vcs.as_ref(), &dir, pre_head.id())
                 .context("the project's rwv.toml did not parse when the sync began")?;
             crate::workweave::refuse_symlinked_members_named(
@@ -302,7 +320,7 @@ fn take(
                 history: owner.history,
                 jobs: 1,
             };
-            replay_reports(output, reported, &take_in);
+            replay_reports(output, reported, &owner, ctx.active_path());
             act(&sync, &op, &take_in, output, reported)
         }
     }
@@ -312,14 +330,16 @@ fn take(
 /// replay that stopped there ends: a carry's, or the sync's own rebase of
 /// it, each begun on that branch and left detached by the stop.
 fn branch_left_by_a_stop(workspace: &Path) -> anyhow::Result<Option<String>> {
-    let Some(take_in) = crate::op_state::read_owner(workspace)?.and_then(|owner| owner.take_in)
-    else {
+    let Some(owner) = crate::op_state::read_owner(workspace)? else {
         return Ok(None);
     };
-    let left = take_in
-        .carries()
-        .find(|c| c.repo == RepoKey::Project && c.composed.is_none())
-        .map(|c| c.checkout_on.clone())
+    let Some(take_in) = &owner.take_in else {
+        return Ok(None);
+    };
+    let left = crate::take_in::uncomposed_project_carries(&owner, workspace)
+        .into_iter()
+        .next()
+        .map(|c| c.checkout_on)
         .or_else(|| {
             take_in
                 .rebases()
@@ -610,10 +630,14 @@ fn say(output: OutputMode, line: &str) {
 }
 
 fn savepoint_repos(sync: &Sync<'_>) -> Vec<(PathBuf, Box<dyn Vcs>)> {
-    let mut repos: Vec<(PathBuf, Box<dyn Vcs>)> = vec![(sync.dir.clone(), project_vcs())];
-    if let Ok(manifest) = Manifest::from_path(&sync.dir.join(Manifest::FILE_NAME)) {
+    savepoint_repos_in(sync.ctx.active_path(), &sync.dir)
+}
+
+fn savepoint_repos_in(workspace: &Path, dir: &Path) -> Vec<(PathBuf, Box<dyn Vcs>)> {
+    let mut repos: Vec<(PathBuf, Box<dyn Vcs>)> = vec![(dir.to_path_buf(), project_vcs())];
+    if let Ok(manifest) = Manifest::from_path(&dir.join(Manifest::FILE_NAME)) {
         for (path, entry) in manifest.iter_entries() {
-            let member = sync.ctx.active_path().join(path.as_path());
+            let member = workspace.join(path.as_path());
             if member.exists() {
                 repos.push((member, vcs_for(entry.vcs_type)));
             }
@@ -1718,7 +1742,10 @@ fn act(
             .open_store(&sync.dir)?
             .history()
             .is_ancestor(&source, &head)?
-            || vcs.merge_in_flight(&sync.dir)?.is_some()
+            || crate::take_in::stopped_in(
+                &crate::vcs::read_view(vcs, &sync.dir)?,
+                crate::vcs::StoppedKind::Merge,
+            )
         {
             let (commit, pruning) = ProjectMerge {
                 ctx: sync.ctx,
@@ -1756,7 +1783,7 @@ fn act(
         }
     } else {
         set_aside_authored(sync, &pre_manifest)?;
-        take_project(sync, &head, &source, resets_project, output, reported)?;
+        take_project(sync, op, &head, &source, resets_project, output, reported)?;
         let fix = crate::project_merge::settle_replayed_manifest(
             vcs,
             sync.label(),
@@ -1843,8 +1870,8 @@ fn act(
         .map(|owner| owner.backends.clone())
         .unwrap_or_default();
     let kept = owner
-        .and_then(|owner| owner.take_in)
-        .map(|take_in| take_in.backups)
+        .as_ref()
+        .map(|owner| crate::backup::made_by(owner, sync.ctx.active_path()))
         .unwrap_or_default();
     crate::landing_claim::LandingClaim::release_held_by(sync.vcs.as_ref(), &sync.dir, &op.id)?;
     op.finish(&repos);
@@ -1910,10 +1937,10 @@ fn rebase_refusal(
     if matches!(error, VcsError::RebaseConflict { .. }) {
         return conflict_refusal(sync, repo, dir, vcs, ConflictOp::Rebase);
     }
-    let gone = vcs
-        .branch_under_rebase(dir)
+    let gone = crate::vcs::read_view(vcs, dir)
         .ok()
-        .flatten()
+        .and_then(|seen| seen.stopped)
+        .and_then(|stopped| stopped.moves_when_done)
         .filter(|branch| {
             matches!(
                 vcs.store_view(dir).map(|view| view.resolved_tip(branch)),
@@ -1944,6 +1971,28 @@ fn rebase_refusal(
     )
 }
 
+/// Replay the checkout at `dir` onto `source` as the step keyed `step`, or
+/// drive on the replay that step stopped.
+fn replay(
+    dir: &Path,
+    vcs: &dyn Vcs,
+    source: &CommitId,
+    step: crate::vcs::RecordKey,
+    derived: DerivedContentPolicy,
+) -> Result<(), VcsError> {
+    crate::take_in::integrate_or_conflict(
+        vcs,
+        dir,
+        crate::vcs::Integration::Replay {
+            onto: source.clone(),
+            from: source.clone(),
+            derived,
+            key: step,
+        },
+    )
+    .map(drop)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn take_member(
     sync: &Sync<'_>,
@@ -1958,16 +2007,19 @@ fn take_member(
     reported: &mut Reported,
 ) -> anyhow::Result<CommitId> {
     let workspace = &op.workspace;
-    if matches!(crate::vcs::mid_op(vcs, dir), Some(ConflictOp::Rebase)) {
-        vcs.rebase_continue(dir, DerivedContentPolicy::keep_target_side())
-            .map_err(|e| rebase_refusal(sync, path.as_str(), dir, vcs, e))?;
-        if let Some(replayed) = vcs
-            .store_view(dir)
-            .ok()
-            .and_then(|view| view.saved_tip(&SavepointKey::Op(op.id.clone())))
-        {
-            report_dropped_derived(path.as_str(), dir, vcs, &rev(source), &replayed);
-        }
+    let seen = crate::vcs::read_view(vcs, dir)?;
+    if let Some(step) = crate::take_in::own_stop(&seen, &op.id)
+        .filter(|_| crate::take_in::stopped_in(&seen, crate::vcs::StoppedKind::Replay))
+    {
+        replay(
+            dir,
+            vcs,
+            source,
+            step.clone(),
+            DerivedContentPolicy::keep_target_side(),
+        )
+        .map_err(|e| rebase_refusal(sync, path.as_str(), dir, vcs, e))?;
+        report_dropped_derived(path.as_str(), dir, vcs, &step);
     }
     let attached = match crate::vcs::head_attachment(vcs, dir)? {
         HeadAttachment::Attached(attached) => attached,
@@ -2126,7 +2178,7 @@ fn take_member(
         );
         return Ok(source.clone());
     }
-    crate::op_state::journal_rebasing(
+    let step = crate::op_state::journal_rebasing(
         workspace,
         crate::op_state::Rebasing {
             repo: RepoKey::Member(path.clone()),
@@ -2136,14 +2188,7 @@ fn take_member(
             onto: source.clone(),
         },
     )?;
-    let backup = crate::backup::keep_rebased(
-        vcs,
-        dir,
-        &branch,
-        &head,
-        workspace,
-        RepoKey::Member(path.clone()),
-    )?;
+    let backup = crate::backup::keep_rebased(vcs, dir, &branch, &head)?;
     report_integration(
         output,
         workspace,
@@ -2155,33 +2200,32 @@ fn take_member(
         },
         None,
     )?;
-    vcs.rebase(dir, &src, &src, DerivedContentPolicy::keep_target_side())
-        .map_err(|e| rebase_refusal(sync, path.as_str(), dir, vcs, e))?;
-    report_dropped_derived(path.as_str(), dir, vcs, &src, &head);
+    replay(
+        dir,
+        vcs,
+        source,
+        step.clone(),
+        DerivedContentPolicy::keep_target_side(),
+    )
+    .map_err(|e| rebase_refusal(sync, path.as_str(), dir, vcs, e))?;
+    report_dropped_derived(path.as_str(), dir, vcs, &step);
     let tip = crate::vcs::head_commit(vcs, dir)?.id().clone();
     say(output, &format!("{path}: rebased onto {}", source.short()));
     Ok(tip)
 }
 
-/// Name the declared derived paths a rebase onto `onto` resolved to its
-/// side, so what `replayed` carried there is not what landed.
-fn report_dropped_derived(
-    repo: &str,
-    dir: &Path,
-    vcs: &dyn Vcs,
-    onto: &ResolvedRevisionId,
-    replayed: &ResolvedRevisionId,
-) {
-    let dropped = crate::vcs::head_commit(vcs, dir)
-        .and_then(|landed| vcs.derived_content_dropped_by_replay(dir, onto, replayed, &landed));
-    match dropped {
-        Ok(dropped) if dropped.is_empty() => {}
-        Ok(dropped) => eprintln!(
+/// Name the declared derived paths the replay keyed `step` resolved to the
+/// target's side, so what it replayed there is not what landed.
+fn report_dropped_derived(repo: &str, dir: &Path, vcs: &dyn Vcs, step: &crate::vcs::RecordKey) {
+    match crate::take_in::integrated(vcs, dir, step) {
+        Ok(None) => {}
+        Ok(Some(done)) if done.derived_resolved.is_empty() => {}
+        Ok(Some(done)) => eprintln!(
             "rwv sync: {repo}: the rebase kept the target's version of these declared derived \
              paths, so what was replayed is not what landed:\n    {}\n  regenerate them from \
              their source of record in {repo} and commit; until then the tree is stale at those \
              paths",
-            dropped.join("\n    ")
+            done.derived_resolved.join("\n    ")
         ),
         Err(e) => eprintln!(
             "rwv sync: {repo}: could not read which declared derived paths the rebase resolved: \
@@ -2273,6 +2317,7 @@ fn sync_entry(sync: &Sync<'_>, path: &RepoPath) -> anyhow::Result<RepoEntry> {
 
 fn take_project(
     sync: &Sync<'_>,
+    op: &Op,
     head: &CommitId,
     source: &CommitId,
     reset: bool,
@@ -2282,9 +2327,18 @@ fn take_project(
     let vcs = sync.vcs.as_ref();
     let dir = &sync.dir;
     let label = sync.label();
-    if matches!(crate::vcs::mid_op(vcs, dir), Some(ConflictOp::Rebase)) {
-        vcs.rebase_continue(dir, DerivedContentPolicy::rewritten_after())
-            .map_err(|e| rebase_refusal(sync, &label, dir, vcs, e))?;
+    let seen = crate::vcs::read_view(vcs, dir)?;
+    if let Some(step) = crate::take_in::own_stop(&seen, &op.id)
+        .filter(|_| crate::take_in::stopped_in(&seen, crate::vcs::StoppedKind::Replay))
+    {
+        replay(
+            dir,
+            vcs,
+            source,
+            step,
+            DerivedContentPolicy::rewritten_after(),
+        )
+        .map_err(|e| rebase_refusal(sync, &label, dir, vcs, e))?;
         return Ok(());
     }
     let attached = match crate::vcs::head_attachment(vcs, dir)? {
@@ -2353,7 +2407,7 @@ fn take_project(
         );
         return Ok(());
     }
-    crate::op_state::journal_rebasing(
+    let step = crate::op_state::journal_rebasing(
         sync.ctx.active_path(),
         crate::op_state::Rebasing {
             repo: RepoKey::Project,
@@ -2363,14 +2417,7 @@ fn take_project(
             onto: source.clone(),
         },
     )?;
-    let backup = crate::backup::keep_rebased(
-        vcs,
-        dir,
-        &branch,
-        &here,
-        sync.ctx.active_path(),
-        RepoKey::Project,
-    )?;
+    let backup = crate::backup::keep_rebased(vcs, dir, &branch, &here)?;
     report_integration(
         output,
         sync.ctx.active_path(),
@@ -2382,8 +2429,14 @@ fn take_project(
         },
         None,
     )?;
-    vcs.rebase(dir, &src, &src, DerivedContentPolicy::rewritten_after())
-        .map_err(|e| rebase_refusal(sync, &label, dir, vcs, e))?;
+    replay(
+        dir,
+        vcs,
+        source,
+        step,
+        DerivedContentPolicy::rewritten_after(),
+    )
+    .map_err(|e| rebase_refusal(sync, &label, dir, vcs, e))?;
     say(output, &format!("{label}: rebased onto {}", source.short()));
     Ok(())
 }
@@ -2392,10 +2445,9 @@ fn take_project(
 /// commits it pinned.
 fn remap(sync: &Sync<'_>, op: &Op, output: OutputMode, fix: Option<&str>) -> anyhow::Result<()> {
     let rebases = crate::op_state::read_owner(&op.workspace)?
-        .and_then(|owner| owner.take_in)
-        .map(|take_in| take_in.rebases().cloned().collect::<Vec<_>>())
+        .map(|owner| owner.keyed_rebases())
         .unwrap_or_default();
-    let remapped = crate::remap::remap_rebased_project(
+    let Some(remapped) = crate::remap::remap_rebased_project(
         sync.vcs.as_ref(),
         &sync.dir,
         sync.ctx.active_path(),
@@ -2403,11 +2455,24 @@ fn remap(sync: &Sync<'_>, op: &Op, output: OutputMode, fix: Option<&str>) -> any
         &op.workspace,
         fix,
     )?
-    .unwrap_or_default();
+    else {
+        return Ok(());
+    };
     if let Some(dropped) = &remapped.emptied {
         say(output, &format!("{}: {}", sync.label(), dropped));
     }
-    for moved in remapped.remapped {
+    let manifest = match fix {
+        Some(text) => Manifest::from_toml_str(text)?,
+        None => Manifest::from_path(&sync.dir.join(Manifest::FILE_NAME))?,
+    };
+    for moved in crate::remap::remapped_by_project_replay(
+        sync.vcs.as_ref(),
+        &sync.dir,
+        sync.ctx.active_path(),
+        &manifest,
+        &rebases,
+        &op.workspace,
+    )? {
         say(
             output,
             &format!(
@@ -2465,10 +2530,11 @@ fn set_aside_authored(sync: &Sync<'_>, manifest: &Manifest) -> anyhow::Result<()
 
 /// The members `--reset-to-target` names: the lock commit re-pins them by
 /// name.
-fn journaled_rebases(sync: &Sync<'_>) -> anyhow::Result<Vec<crate::op_state::Rebasing>> {
+fn journaled_rebases(
+    sync: &Sync<'_>,
+) -> anyhow::Result<Vec<crate::op_state::Keyed<crate::op_state::Rebasing>>> {
     Ok(crate::op_state::read_owner(sync.ctx.active_path())?
-        .and_then(|owner| owner.take_in)
-        .map(|take_in| take_in.rebases().cloned().collect::<Vec<_>>())
+        .map(|owner| owner.keyed_rebases())
         .unwrap_or_default())
 }
 
@@ -2557,12 +2623,20 @@ fn relock(
         })
         .map(|jump| jump.annotation())
         .collect();
-    let committed = crate::lock::commit_lock_file_annotated(
+    let key = crate::sync::journal_relock(
+        sync.ctx.active_path(),
+        sync.ctx.active_path(),
+        &manifest,
+        vcs,
+        dir,
+    )?;
+    let committed = crate::lock::commit_lock_file_keyed(
         vcs,
         dir,
         &format!("lock: relock after sync from {}", sync.source_name()),
         &named,
         jumps,
+        &key,
     )?;
     if committed {
         crate::test_pause::point("sync-relock-committed");

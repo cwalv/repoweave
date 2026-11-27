@@ -150,7 +150,11 @@ impl StoreOps for GitStore {
         key: &SavepointKey,
         which: SavepointDrop,
     ) -> Result<Effect, VcsError> {
-        GitVcs::drop_savepoints(&self.run_in(), key, which)
+        GitVcs::drop_savepoints(
+            &self.run_in(),
+            key,
+            super::store_view::Dropped::Every(which),
+        )
     }
 
     fn fetch(
@@ -572,6 +576,17 @@ mod tests {
             ],
         );
         (main, linked)
+    }
+
+    #[test]
+    fn a_store_reads_its_history_after_the_checkout_it_was_opened_through_is_gone() {
+        let tmp = crate::tempdir().unwrap();
+        let (main, linked) = clone_with_linked(tmp.path());
+        let store = open_store(&linked).unwrap();
+        git(&main, &["worktree", "remove", linked.to_str().unwrap()]);
+        let tip = store.view().unwrap().resolved_tip(&RawRefName::new("side"));
+        let tip = tip.expect("side stands").id().clone();
+        assert!(store.history().commit(&tip).unwrap().is_some());
     }
 
     #[test]

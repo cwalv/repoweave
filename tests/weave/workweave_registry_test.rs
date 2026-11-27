@@ -1066,7 +1066,6 @@ fn the_naming_verb_follows_the_lines_that_end_an_operation_holding_the_primary()
             "retire": false,
             "phase": "replay",
             "advanced_tips": {},
-            "converged_tips": {},
             "overrides": [],
             "started_at": "2026-11-15T19:23:01Z",
         }))

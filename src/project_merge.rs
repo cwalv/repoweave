@@ -1,9 +1,8 @@
 //! The project merge: the merge of two project histories, with the member
 //! merges and the relock it needs.
 //!
-//! The merge is computed as a tree first where the backend can
-//! ([`crate::vcs::History::merge`]), and in the checkout, stopped before its
-//! commit, where it cannot. Either way the merged `rwv.toml` is read before
+//! The merge is computed as a tree first through the store's history, and in
+//! the checkout, stopped before its commit, where that tree conflicts. Either way the merged `rwv.toml` is read before
 //! anything moves, the member set is taken from it, the members merge, the
 //! checkouts the result drops are pruned once every member has merged, and the
 //! project commit is written last, carrying the relock.
@@ -15,9 +14,7 @@ use crate::op_state::{self, RefMove};
 use crate::refusal::RefusalKind;
 use crate::vcs::DerivedContentPolicy;
 use crate::vcs::ReadStore;
-use crate::vcs::{
-    project_vcs, vcs_for, CommitId, RawRefName, RefMerge, ResolvedRevisionId, Vcs, VcsError,
-};
+use crate::vcs::{project_vcs, vcs_for, CommitId, RawRefName, ResolvedRevisionId, Vcs, VcsError};
 use crate::workspace::{project_dir, WorkspaceContext};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -204,32 +201,29 @@ pub(crate) fn merge_member(
     derived: DerivedContentPolicy,
 ) -> Result<Joined, MemberStop> {
     let vcs = vcs_for(entry.vcs_type);
-    if let Some(in_flight) = vcs.merge_in_flight(dir)? {
-        if in_flight == *source {
-            let paths = crate::vcs::read_view(&*vcs, dir).map(|view| view.unresolved_paths())?;
-            if !paths.is_empty() {
-                return Err(MemberStop::Conflict(Conflicted {
-                    repo: repo.to_string(),
-                    checkout: dir.to_path_buf(),
-                    paths,
-                    for_check: false,
-                }));
-            }
-            let head = crate::vcs::head_commit(&*vcs, dir)?.id().clone();
-            let (first, second) = parents(order, &head, source);
-            let tip = crate::repin::commit_merge(
-                vcs.as_ref(),
-                dir,
-                (&first, &second),
-                message,
-                None,
-                &crate::repin::Naming::Unnamed,
-            )?;
-            return Ok(Joined::Merged(tip));
-        }
+    let member = crate::manifest::RepoKey::Member(repo.clone());
+    let seen = crate::vcs::read_view(&*vcs, dir)?;
+    if let Some(key) = crate::take_in::own_stop(&seen, &op_id(workspace)?)
+        .filter(|_| crate::take_in::stopped_in(&seen, crate::vcs::StoppedKind::Merge))
+    {
+        return merge_in_checkout(
+            vcs.as_ref(),
+            repo,
+            dir,
+            source,
+            order,
+            message,
+            derived,
+            key,
+        );
     }
-    let attached = match crate::vcs::head_attachment(&*vcs, dir)? {
-        crate::vcs::HeadAttachment::Attached(attached) if !as_refs => Some(attached),
+    let attached = match &seen.on {
+        crate::vcs::On::Branch { tip: Some(_), .. } if !as_refs => {
+            match crate::vcs::head_attachment(&*vcs, dir)? {
+                crate::vcs::HeadAttachment::Attached(attached) => Some(attached),
+                _ => None,
+            }
+        }
         _ => None,
     };
     let Some(_) = attached else {
@@ -272,13 +266,59 @@ pub(crate) fn merge_member(
             report.into_result().expect_err("a judged edit refuses"),
         ));
     }
-    op_state::journal_merging(
-        workspace,
-        crate::manifest::RepoKey::Member(repo.clone()),
+    let key = op_state::journal_merging(workspace, member, source)?;
+    merge_in_checkout(
+        vcs.as_ref(),
+        repo,
+        dir,
         source,
+        order,
+        message,
+        derived,
+        key,
+    )
+}
+
+/// The op whose record is at `workspace`.
+fn op_id(workspace: &Path) -> anyhow::Result<op_state::OpId> {
+    Ok(op_state::read_owner(workspace)?
+        .ok_or_else(|| {
+            crate::untokened!(
+                InternalInvariant,
+                "no op record at {} for a merge to run under",
+                workspace.display()
+            )
+        })?
+        .id)
+}
+
+/// Merge `source` into the branch the checkout at `dir` is on as the step
+/// keyed `key`, or drive on the merge that step stopped.
+#[allow(clippy::too_many_arguments)]
+fn merge_in_checkout(
+    vcs: &dyn Vcs,
+    repo: &RepoPath,
+    dir: &Path,
+    source: &CommitId,
+    order: Order,
+    message: &str,
+    derived: DerivedContentPolicy,
+    key: crate::vcs::RecordKey,
+) -> Result<Joined, MemberStop> {
+    let taken = crate::take_in::integrate(
+        vcs,
+        dir,
+        crate::vcs::Integration::Merge {
+            with: source.clone(),
+            order: merge_order(order),
+            message: message.to_owned(),
+            notes: Vec::new(),
+            derived,
+            conclude: crate::vcs::Conclude::ByVcs,
+            key: key.clone(),
+        },
     )?;
-    let paths = vcs.start_merge(dir, source, derived)?;
-    if !paths.is_empty() {
+    if let crate::take_in::Taken::Stopped(paths) = taken {
         return Err(MemberStop::Conflict(Conflicted {
             repo: repo.to_string(),
             checkout: dir.to_path_buf(),
@@ -286,16 +326,23 @@ pub(crate) fn merge_member(
             for_check: false,
         }));
     }
-    let (first, second) = parents(order, head.id(), source);
-    let tip = crate::repin::commit_merge(
-        vcs.as_ref(),
-        dir,
-        (&first, &second),
-        message,
-        None,
-        &crate::repin::Naming::Unnamed,
-    )?;
+    let tip = crate::take_in::integrated(vcs, dir, &key)?
+        .map(|done| done.tip)
+        .ok_or_else(|| {
+            crate::untokened!(
+                InternalInvariant,
+                "{repo}: the merge of {} left no record of its commit",
+                source.short()
+            )
+        })?;
     Ok(Joined::Merged(tip))
+}
+
+fn merge_order(order: Order) -> crate::vcs::MergeOrder {
+    match order {
+        Order::SourceFirst => crate::vcs::MergeOrder::IncomingFirst,
+        Order::HeadFirst | Order::HeadFirstAlwaysMerge => crate::vcs::MergeOrder::HeadFirst,
+    }
 }
 
 fn parents(order: Order, head: &CommitId, source: &CommitId) -> (CommitId, CommitId) {
@@ -343,47 +390,40 @@ pub(crate) fn merge_branch_as_refs(
     }
     let at = tip.id().clone();
     let moved = |to: &CommitId| -> Result<(), MemberStop> {
-        op_state::journal_ref_move(
+        op_state::move_ref(
             workspace,
+            &store,
             RefMove {
                 repo: crate::manifest::RepoKey::Member(repo.clone()),
                 branch: branch.as_str().to_owned(),
-                from: at.clone(),
                 to: to.clone(),
             },
+            &at,
+            crate::vcs::MoveWarrant::FastForward,
         )?;
         Ok(())
     };
     if !matches!(order, Order::HeadFirstAlwaysMerge) && history.is_ancestor(tip.id(), source)? {
         moved(source)?;
-        vcs.open_store(dir)?
-            .move_branch(crate::vcs::BranchMove::Tip {
-                branch: branch.clone(),
-                expect: crate::vcs::Expect::Tip(at.clone()),
-                to: source.clone(),
-                warrant: crate::vcs::MoveWarrant::FastForward,
-            })?;
         return Ok(Joined::Moved(source.clone()));
     }
     let (first, second) = parents(order, &at, source);
-    match vcs.merge_as_refs(dir, &first, &second, message, derived)? {
-        RefMerge::Merged(commit) => {
-            moved(&commit)?;
-            vcs.open_store(dir)?
-                .move_branch(crate::vcs::BranchMove::Tip {
-                    branch: branch.clone(),
-                    expect: crate::vcs::Expect::Tip(at.clone()),
-                    to: commit.clone(),
-                    warrant: crate::vcs::MoveWarrant::FastForward,
-                })?;
-            Ok(Joined::Merged(commit))
-        }
-        RefMerge::Conflicted { paths } => Err(refuse(format!(
+    let merged = store.history().merge(&first, &second, &derived)?;
+    if !merged.conflicts.is_empty() {
+        return Err(refuse(format!(
             "'{branch}' is checked out nowhere and the merge conflicts in {}; a conflict needs a \
              workspace to stop in, so run it where '{branch}' is checked out",
-            paths.join(", ")
-        ))),
+            merged.conflicts.join(", ")
+        )));
     }
+    let commit = store.write_commit(crate::vcs::NewCommit {
+        tree: crate::vcs::TreeFrom::Tree(merged.tree),
+        parents: vec![first, second],
+        message: crate::vcs::MessageFrom::New(message.to_owned()),
+        authorship: crate::vcs::Authorship::Now,
+    })?;
+    moved(&commit)?;
+    Ok(Joined::Merged(commit))
 }
 
 /// The refusal that stops an operation on a conflict: what conflicted where,
@@ -474,7 +514,7 @@ pub(crate) struct ProjectMerge<'a> {
     pub(crate) members: MemberMerging,
     /// The member rebases this operation made: the merge records each one's
     /// move of the pin the checkout's side held, by name.
-    pub(crate) rebases: Vec<op_state::Rebasing>,
+    pub(crate) rebases: Vec<op_state::Keyed<op_state::Rebasing>>,
 }
 
 /// How a project merge settles its members.
@@ -538,16 +578,7 @@ impl ProjectMerge<'_> {
                         (base.as_ref(), sides.incoming(self.head)),
                         &self.resume,
                     )?;
-                    op_state::journal_merging(
-                        self.ctx.active_path(),
-                        crate::manifest::RepoKey::Project,
-                        sides.incoming(self.head),
-                    )?;
-                    vcs.start_merge(
-                        &dir,
-                        sides.incoming(self.head),
-                        DerivedContentPolicy::keep_incoming(sides.incoming(self.head).clone()),
-                    )?;
+                    self.start(vcs, &dir, sides)?;
                 }
                 return Err(unparseable_result(
                     vcs,
@@ -623,16 +654,7 @@ impl ProjectMerge<'_> {
         }
 
         if matches!(merged, Merged::Tree(_)) {
-            op_state::journal_merging(
-                self.ctx.active_path(),
-                crate::manifest::RepoKey::Project,
-                sides.incoming(self.head),
-            )?;
-            let paths = vcs.start_merge(
-                &dir,
-                sides.incoming(self.head),
-                DerivedContentPolicy::keep_incoming(sides.incoming(self.head).clone()),
-            )?;
+            let paths = self.start(vcs, &dir, sides)?.unwrap_or_default();
             if !paths.iter().all(|path| path == LockFile::FILE_NAME) {
                 return Err(crate::untokened!(
                     InternalInvariant,
@@ -684,16 +706,66 @@ impl ProjectMerge<'_> {
             &pins.pins,
             self.ctx.active_path(),
         )?;
-        let commit = crate::repin::commit_merge_annotated(
+        let commit = crate::take_in::conclude(
             vcs,
             &dir,
-            (&sides.first, &sides.second),
+            &op_state::journal_merging(
+                self.ctx.active_path(),
+                crate::manifest::RepoKey::Project,
+                sides.incoming(self.head),
+            )?,
             &self.message,
-            Some(&lock),
-            &crate::repin::Naming::Unnamed,
-            jumps.iter().map(crate::repin::Repin::annotation).collect(),
+            &jumps
+                .iter()
+                .map(crate::repin::Repin::annotation)
+                .collect::<Vec<_>>(),
         )?;
+        let commit = commit.ok_or_else(|| {
+            crate::untokened!(
+                InternalInvariant,
+                "{repo}: the merge concluded with no commit"
+            )
+        })?;
         Ok((commit, pruning))
+    }
+
+    /// Merge the incoming side into the project checkout as this merge's
+    /// step, left for core to conclude, and the paths it left conflicted;
+    /// `None` where the VCS stopped with every path merged, as it does when
+    /// it replays a recorded resolution.
+    fn start(
+        &self,
+        vcs: &dyn Vcs,
+        dir: &Path,
+        sides: &Sides,
+    ) -> anyhow::Result<Option<Vec<String>>> {
+        let incoming = sides.incoming(self.head);
+        let key = op_state::journal_merging(
+            self.ctx.active_path(),
+            crate::manifest::RepoKey::Project,
+            incoming,
+        )?;
+        let taken = crate::take_in::integrate(
+            vcs,
+            dir,
+            crate::vcs::Integration::Merge {
+                with: incoming.clone(),
+                order: match self.head {
+                    Parent::First => crate::vcs::MergeOrder::HeadFirst,
+                    Parent::Second => crate::vcs::MergeOrder::IncomingFirst,
+                },
+                message: self.message.clone(),
+                notes: Vec::new(),
+                derived: DerivedContentPolicy::keep_incoming(incoming.clone()),
+                conclude: crate::vcs::Conclude::ByCore,
+                key,
+            },
+        )?;
+        Ok(match taken {
+            crate::take_in::Taken::Stopped(paths) if paths.is_empty() => None,
+            crate::take_in::Taken::Stopped(paths) => Some(paths),
+            crate::take_in::Taken::Done(_) | crate::take_in::Taken::Composed(_) => Some(Vec::new()),
+        })
     }
 
     fn read_merged(
@@ -724,9 +796,15 @@ impl ProjectMerge<'_> {
                 &setters,
             )
         };
-        if vcs.merge_in_flight(dir)? == Some(sides.incoming(self.head).clone()) {
-            let unmerged: Vec<String> = crate::vcs::read_view(vcs, dir)
-                .map(|view| view.unresolved_paths())?
+        let key = op_state::journal_merging(
+            self.ctx.active_path(),
+            crate::manifest::RepoKey::Project,
+            sides.incoming(self.head),
+        )?;
+        let seen = crate::vcs::read_view(vcs, dir)?;
+        if crate::take_in::stopped_under(&seen, &key) {
+            let unmerged: Vec<String> = seen
+                .unresolved_paths()
                 .into_iter()
                 .filter(|path| path != LockFile::FILE_NAME)
                 .collect();
@@ -766,23 +844,19 @@ impl ProjectMerge<'_> {
                 return Ok(merged);
             }
         }
-        op_state::journal_merging(
-            self.ctx.active_path(),
-            crate::manifest::RepoKey::Project,
-            sides.incoming(self.head),
-        )?;
-        let mut paths: Vec<String> = vcs
-            .start_merge(
-                dir,
-                sides.incoming(self.head),
-                DerivedContentPolicy::keep_incoming(sides.incoming(self.head).clone()),
-            )?
+        let mut paths: Vec<String> = self
+            .start(vcs, dir, sides)?
+            .unwrap_or(tree.conflicts)
             .into_iter()
             .filter(|path| path != LockFile::FILE_NAME)
             .collect();
         let mut for_check = false;
-        if crate::manifest_conflict::check_merge_in_flight(vcs, dir, self.ctx.active_path())?
-            && !paths.iter().any(|path| path == Manifest::FILE_NAME)
+        if crate::manifest_conflict::check_merge_in_flight(
+            vcs,
+            dir,
+            sides.incoming(self.head),
+            self.ctx.active_path(),
+        )? && !paths.iter().any(|path| path == Manifest::FILE_NAME)
         {
             paths.push(Manifest::FILE_NAME.to_owned());
             for_check = true;
@@ -1115,6 +1189,11 @@ pub(crate) fn settle_replayed_manifest(
     if unparsed.is_none() && differs.is_none() && !(staged.is_some() && settled) {
         return Ok(None);
     }
+    if let Some((rebase, true)) = &rebase {
+        if settled_copy_recorded(vcs, dir, &rebase.key, head.id())? {
+            return Ok(None);
+        }
+    }
     let Some((rebase, _)) = rebase else {
         return Err(crate::untokened!(
             InternalInvariant,
@@ -1123,7 +1202,19 @@ pub(crate) fn settle_replayed_manifest(
             head.id().short()
         ));
     };
-    let replayed = vcs.replayed(dir, &rebase.base, &rebase.from, &rebase.onto, head.id())?;
+    let history = vcs.open_store(dir)?;
+    let replayed = crate::take_in::integrated(vcs, dir, &rebase.key)?
+        .filter(|done| {
+            done.tip == *head.id()
+                || history
+                    .history()
+                    .is_ancestor(&done.tip, head.id())
+                    .unwrap_or(false)
+        })
+        .map(|done| crate::vcs::Replayed {
+            images: done.rewrites.map,
+            written: done.rewrites.written,
+        });
     let replayed_tip = replayed.as_ref().and_then(|replayed| {
         replayed
             .images
@@ -1169,16 +1260,16 @@ pub(crate) fn settle_replayed_manifest(
     };
     refuse_unparseable_working_manifest(vcs, &repo, dir, &resume, &fix)?;
     let in_the_way = match crate::vcs::head_attachment(vcs, dir)? {
-        crate::vcs::HeadAttachment::Attached(on) if on.to_string() != rebase.branch => {
+        crate::vcs::HeadAttachment::Attached(on) if on.to_string() != rebase.intent.branch => {
             Some(format!(
                 "'{on}' is checked out, not '{}', the branch the replay wrote",
-                rebase.branch
+                rebase.intent.branch
             ))
         }
         crate::vcs::HeadAttachment::Attached(_) => None,
         _ => Some(format!(
             "the checkout is on no branch, not on '{}', the branch the replay wrote",
-            rebase.branch
+            rebase.intent.branch
         )),
     }
     .or_else(|| match &replayed_tip {
@@ -1210,7 +1301,7 @@ pub(crate) fn settle_replayed_manifest(
         lines.insert(0, line);
         return Err(stop(&cause, &lines));
     }
-    op_state::journal_tip_settled(workspace, rebase)?;
+    op_state::journal_tip_settled(workspace, rebase.intent)?;
     Ok(Some(fix))
 }
 
@@ -1231,28 +1322,51 @@ pub(crate) fn replayed_tip_differs(
     let Some(tip) = manifest_text_at(vcs, dir, crate::vcs::head_commit(vcs, dir)?.id()) else {
         return Ok(None);
     };
-    let Some(sides) =
-        crate::manifest_conflict::sides_to_check(vcs, dir, &rebase.from, &rebase.onto)?
+    let Some(sides) = crate::manifest_conflict::sides_to_check(
+        vcs,
+        dir,
+        &rebase.intent.from,
+        &rebase.intent.onto,
+    )?
     else {
         return Ok(None);
     };
-    Ok(crate::manifest_conflict::check_tip(&sides, &tip)?.map(|lines| (rebase, lines)))
+    Ok(crate::manifest_conflict::check_tip(&sides, &tip)?.map(|lines| (rebase.intent, lines)))
+}
+
+/// Whether the record of the settled project replay `key` names, in place
+/// of `head`, its copy taking the resolved `rwv.toml`: the re-map recorded it
+/// and was cut short before it moved the branch there.
+fn settled_copy_recorded(
+    vcs: &dyn Vcs,
+    dir: &Path,
+    key: &crate::vcs::RecordKey,
+    head: &CommitId,
+) -> anyhow::Result<bool> {
+    Ok(crate::take_in::integrated(vcs, dir, key)?
+        .is_some_and(|done| done.tip != *head && done.rewrites.superseded.contains(head)))
 }
 
 /// The project rebase the operation journaled in `workspace`, and whether
 /// the operator settled its tip.
-fn project_rebase(workspace: &Path) -> anyhow::Result<Option<(op_state::Rebasing, bool)>> {
-    let Some(take_in) = op_state::read_owner(workspace)?.and_then(|owner| owner.take_in) else {
+fn project_rebase(
+    workspace: &Path,
+) -> anyhow::Result<Option<(op_state::Keyed<op_state::Rebasing>, bool)>> {
+    let Some(owner) = op_state::read_owner(workspace)? else {
         return Ok(None);
     };
-    let found = take_in
-        .rebases()
-        .find(|rebase| rebase.repo == crate::manifest::RepoKey::Project)
+    let settled = owner
+        .take_in
+        .as_ref()
+        .and_then(|take_in| take_in.tip_settled().cloned());
+    Ok(owner
+        .keyed_rebases()
+        .into_iter()
+        .find(|rebase| rebase.intent.repo == crate::manifest::RepoKey::Project)
         .map(|rebase| {
-            let settled = take_in.tip_settled.as_ref() == Some(rebase);
-            (rebase.clone(), settled)
-        });
-    Ok(found)
+            let is_settled = settled.as_ref() == Some(&rebase.intent);
+            (rebase, is_settled)
+        }))
 }
 
 pub(crate) fn manifest_text_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Option<String> {

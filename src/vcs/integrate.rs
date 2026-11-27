@@ -116,6 +116,9 @@ pub struct Rewrites {
     /// Every commit the integration wrote, oldest first, images and the
     /// commits no commit became alike.
     pub written: Vec<CommitId>,
+    /// Commits the integration wrote that a later rewrite of its result
+    /// replaced, so `written` no longer names them.
+    pub superseded: Vec<CommitId>,
     pub complete: bool,
 }
 

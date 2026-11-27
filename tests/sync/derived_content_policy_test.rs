@@ -14,8 +14,10 @@
 //! keeps the two from being read as one test of the same thing.
 
 use repoweave::git::{git_vcs, DERIVED_CONTENT_DRIVER_NAME};
+use repoweave::op_state::OpId;
 use repoweave::vcs::{
-    ConflictOp, DerivedContentPolicy, MidOperation, ResolvedRevisionId, VcsError,
+    DerivedContentPolicy, Integrated, Integration, RecordKey, ResolvedRevisionId, Resumed,
+    StoppedKind,
 };
 use std::fs;
 use std::path::Path;
@@ -107,6 +109,43 @@ fn diverge_on(p: &Path, path: &str) -> ResolvedRevisionId {
 }
 
 // ============================================================================
+/// Replay the checkout at `p` onto `onto` under `derived`, as one keyed step.
+fn replay(p: &Path, onto: &ResolvedRevisionId, derived: DerivedContentPolicy) -> Integrated {
+    let checkout = git_vcs().open(p).unwrap();
+    let seen = checkout.view().unwrap();
+    checkout
+        .integrate(
+            &seen,
+            Integration::Replay {
+                onto: onto.id().clone(),
+                from: onto.id().clone(),
+                derived,
+                key: RecordKey::Op {
+                    op: OpId::new_now(),
+                    n: 0,
+                },
+            },
+        )
+        .unwrap()
+}
+
+/// Resume the replay stopped at `p`.
+fn resume(p: &Path) -> Integrated {
+    let checkout = git_vcs().open(p).unwrap();
+    let seen = checkout.view().unwrap();
+    match checkout.resume(&seen).unwrap() {
+        Resumed::Integration(integrated) => integrated,
+        Resumed::Carry(_) => panic!("a replay resumed as a carry"),
+    }
+}
+
+fn stopped_replay(p: &Path) -> bool {
+    repoweave::vcs::read_view(&*git_vcs(), p)
+        .unwrap()
+        .stopped
+        .is_some_and(|stopped| stopped.kind == StoppedKind::Replay)
+}
+
 // The policy is what resolves a declared path
 // ============================================================================
 
@@ -116,14 +155,11 @@ fn keeping_the_target_side_resolves_a_declared_path_without_stopping() {
     let p = dir.path();
     let main_tip = diverge_on(p, DERIVED);
 
-    git_vcs()
-        .rebase(
-            p,
-            &main_tip,
-            &main_tip,
-            DerivedContentPolicy::keep_target_side(),
-        )
-        .expect("a declared derived path must not stop a replay under this policy");
+    let done = replay(p, &main_tip, DerivedContentPolicy::keep_target_side());
+    assert!(
+        matches!(done, Integrated::Done { .. }),
+        "a declared derived path must not stop a replay under this policy; got {done:?}"
+    );
 
     assert_eq!(
         read(p, DERIVED),
@@ -131,7 +167,7 @@ fn keeping_the_target_side_resolves_a_declared_path_without_stopping() {
         "the target side's version must be the one left standing"
     );
     assert!(
-        repoweave::vcs::mid_operation(&*git_vcs(), p).is_none(),
+        !stopped_replay(p),
         "nothing may be left in flight: the resolution is mechanical, not something to finish"
     );
     // The replayed commit had nothing left to record once its only change
@@ -152,20 +188,16 @@ fn the_same_replay_without_the_policy_stops_on_the_same_path() {
     // Same fixture, same declaration, same operation — only the policy
     // differs. This is what makes the parameter load-bearing rather than
     // decorative: the declaration on its own resolves nothing.
-    let err = git_vcs()
-        .rebase(p, &main_tip, &main_tip, DerivedContentPolicy::vcs_default())
-        .expect_err("with no resolver supplied, a declared path conflicts like any other");
+    let stopped = replay(p, &main_tip, DerivedContentPolicy::vcs_default());
 
     assert!(
-        matches!(err, VcsError::RebaseConflict { ref op, .. } if *op == ConflictOp::Rebase),
-        "expected the ordinary textual-merge conflict, got {err:?}"
+        matches!(stopped, Integrated::Stopped { .. }),
+        "with no resolver supplied, a declared path conflicts like any other; got {stopped:?}"
     );
-    assert_eq!(
-        repoweave::vcs::mid_operation(&*git_vcs(), p),
-        Some(MidOperation::Conflict(ConflictOp::Rebase)),
+    assert!(
+        stopped_replay(p),
         "an unresolved conflict must leave the repo where the operator can act on it"
     );
-    git_vcs().cancel_in_flight_op(p);
 }
 
 #[test]
@@ -176,24 +208,16 @@ fn no_policy_resolves_a_path_the_repo_never_declared() {
 
     // The resolution applies to what the repo declared and nothing else.
     // A policy that swallowed authored conflicts would be losing work.
-    let err = git_vcs()
-        .rebase(
-            p,
-            &main_tip,
-            &main_tip,
-            DerivedContentPolicy::keep_target_side(),
-        )
-        .expect_err("an authored conflict must survive any derived-content policy");
+    let stopped = replay(p, &main_tip, DerivedContentPolicy::keep_target_side());
 
     assert!(
-        matches!(err, VcsError::RebaseConflict { ref op, .. } if *op == ConflictOp::Rebase),
-        "expected RebaseConflict on the authored path, got {err:?}"
+        matches!(stopped, Integrated::Stopped { .. }),
+        "an authored conflict must survive any derived-content policy; got {stopped:?}"
     );
-    git_vcs().cancel_in_flight_op(p);
 }
 
 // ============================================================================
-// The resumed replay carries its own policy
+// The resumed replay keeps the policy the replay began with
 // ============================================================================
 
 /// Diverge with an authored conflict *first* and a declared-path conflict
@@ -223,17 +247,10 @@ fn diverge_with_a_conflict_ahead_of_the_declared_one(p: &Path) -> ResolvedRevisi
 /// Stop the replay on the authored conflict and resolve it the way an
 /// operator would, leaving the declared-path pick still to come.
 fn replay_until_the_authored_conflict(p: &Path, main_tip: &ResolvedRevisionId) {
-    let err = git_vcs()
-        .rebase(
-            p,
-            main_tip,
-            main_tip,
-            DerivedContentPolicy::keep_target_side(),
-        )
-        .expect_err("the authored conflict must stop the replay");
+    let stopped = replay(p, main_tip, DerivedContentPolicy::keep_target_side());
     assert!(
-        matches!(err, VcsError::RebaseConflict { .. }),
-        "expected the replay to stop on the authored path, got {err:?}"
+        matches!(stopped, Integrated::Stopped { .. }),
+        "the authored conflict must stop the replay; got {stopped:?}"
     );
 
     write(p, AUTHORED, "resolved prose\n");
@@ -247,9 +264,11 @@ fn a_resumed_replay_resolves_the_declared_path_it_reaches() {
     let main_tip = diverge_with_a_conflict_ahead_of_the_declared_one(p);
     replay_until_the_authored_conflict(p, &main_tip);
 
-    git_vcs()
-        .rebase_continue(p, DerivedContentPolicy::keep_target_side())
-        .expect("the pick behind the resolved conflict must not stop the replay in turn");
+    let done = resume(p);
+    assert!(
+        matches!(done, Integrated::Done { .. }),
+        "the pick behind the resolved conflict must not stop the replay in turn; got {done:?}"
+    );
 
     assert_eq!(
         read(p, DERIVED),
@@ -261,34 +280,5 @@ fn a_resumed_replay_resolves_the_declared_path_it_reaches() {
         "resolved prose\n",
         "the operator's own resolution must be what lands"
     );
-    assert!(
-        repoweave::vcs::mid_operation(&*git_vcs(), p).is_none(),
-        "the replay must have run to completion"
-    );
-}
-
-#[test]
-fn a_resumed_replay_without_the_policy_stops_on_the_declared_path() {
-    let dir = repo_declaring_derived_content();
-    let p = dir.path();
-    let main_tip = diverge_with_a_conflict_ahead_of_the_declared_one(p);
-    replay_until_the_authored_conflict(p, &main_tip);
-
-    // The resume is a fresh operation and states its own policy. Supplying
-    // none leaves the picks it reaches to resolve textually — including the
-    // declared one the interrupted replay never got to.
-    let err = git_vcs()
-        .rebase_continue(p, DerivedContentPolicy::vcs_default())
-        .expect_err("with no resolver supplied, the declared path conflicts in its turn");
-
-    assert!(
-        matches!(err, VcsError::RebaseConflict { ref op, .. } if *op == ConflictOp::Rebase),
-        "expected RebaseConflict on the declared path, got {err:?}"
-    );
-    let conflicted = common::git_in(p, &["diff", "--name-only", "--diff-filter=U"]);
-    assert!(
-        conflicted.contains(DERIVED),
-        "the declared path must be the one left conflicted; got {conflicted:?}"
-    );
-    git_vcs().cancel_in_flight_op(p);
+    assert!(!stopped_replay(p), "the replay must have run to completion");
 }

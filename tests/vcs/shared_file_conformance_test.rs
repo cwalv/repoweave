@@ -223,15 +223,25 @@ impl Update {
             }
             Update::HardReset => vcs.hard_reset(updater, &w.after).unwrap(),
             Update::FastForward => vcs.advance_if_fast_forward(updater, &w.after).unwrap(),
-            Update::RebaseWithNothingToReplay => vcs
-                .rebase(
-                    updater,
-                    &w.after,
-                    &w.before,
-                    DerivedContentPolicy::vcs_default(),
-                )
-                .map(drop)
-                .unwrap(),
+            Update::RebaseWithNothingToReplay => {
+                let checkout = vcs.open(updater).unwrap();
+                let seen = checkout.view().unwrap();
+                checkout
+                    .integrate(
+                        &seen,
+                        repoweave::vcs::Integration::Replay {
+                            onto: w.after.id().clone(),
+                            from: w.before.id().clone(),
+                            derived: DerivedContentPolicy::vcs_default(),
+                            key: repoweave::vcs::RecordKey::Op {
+                                op: repoweave::op_state::OpId::new_now(),
+                                n: 0,
+                            },
+                        },
+                    )
+                    .map(drop)
+                    .unwrap()
+            }
             Update::WorkingTreeRefresh => {
                 let branch = updater.file_name().unwrap().to_str().unwrap();
                 common::git_in(

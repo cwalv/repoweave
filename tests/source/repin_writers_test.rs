@@ -23,25 +23,45 @@ fn sites(needle: &str) -> Vec<SourceLine> {
         .collect()
 }
 
-/// A commit outside `src/repin.rs` could carry a lock change with no record
-/// of the members its verb named: every commit the seam makes for a caller
-/// goes through it.
+/// A commit outside the record writers could carry a lock change with no
+/// record of the members its verb named: every commit the seam makes for a
+/// caller goes through `src/repin.rs`, and the conclusion of a result core
+/// composed through `src/take_in.rs`, whose callers take their notes from it.
+/// A written commit that holds no lock is outside the rule: the records
+/// branch's own commits, and a member's merge into a branch no checkout
+/// holds.
 #[test]
 fn every_commit_of_a_staged_change_goes_through_the_record_writer() {
-    for needle in ["checkout.commit(", ".commit_merge(", ".copy_replayed("] {
+    for (needle, writer, holding_no_lock) in [
+        (".commit_only(", "repin.rs", &[][..]),
+        (
+            ".write_commit(",
+            "repin.rs",
+            &[("records.rs", 3), ("project_merge.rs", 1)][..],
+        ),
+        ("CommitWhat::Composed", "take_in.rs", &[][..]),
+    ] {
         let found = sites(needle);
         assert!(
-            found.iter().any(|line| line.file == "repin.rs"),
-            "the scan no longer sees src/repin.rs call {needle}"
+            found.iter().any(|line| line.file == writer),
+            "the scan no longer sees src/{writer} use {needle}"
         );
         let outside: Vec<String> = found
             .iter()
-            .filter(|line| line.file != "repin.rs" && !in_seam(&line.file))
+            .filter(|line| line.file != writer && !in_seam(&line.file))
+            .filter(|line| !holding_no_lock.iter().any(|(file, _)| line.file == *file))
             .map(SourceLine::site)
             .collect();
+        for (file, count) in holding_no_lock {
+            let at = found.iter().filter(|line| line.file == *file).count();
+            assert_eq!(
+                at, *count,
+                "{needle} in src/{file}: audit each site that holds no lock"
+            );
+        }
         assert!(
             outside.is_empty(),
-            "{needle} called outside src/repin.rs: {outside:?}"
+            "{needle} used outside src/{writer}: {outside:?}"
         );
     }
 }

@@ -715,8 +715,11 @@ mod tests {
     fn a_tip_holding_a_commit_nothing_else_reaches_is_kept_in_the_branch_slot_before_the_reset() {
         let (p, key, savepoint, foreign) = foreign_tip_fixture();
 
+        let plan = GitVcs
+            .plan_checkout_restore(p.path(), &key, &Attribution::default())
+            .unwrap();
         let outcome = GitVcs
-            .verified_restore_savepoint(p.path(), &key, &Attribution::default())
+            .execute_checkout_restore(p.path(), &key, &plan)
             .unwrap();
 
         let VerifiedRestoreOutcome::Kept { kept, .. } = &outcome else {

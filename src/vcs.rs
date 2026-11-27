@@ -1526,7 +1526,7 @@ pub struct Attribution<'a> {
     pub own_steps: &'a [OwnStep],
 }
 
-/// Outcome of a [`Vcs::verified_restore_savepoint`] call.
+/// How a restore of one checkout to its savepoint went.
 ///
 /// Encodes the classification of the repo's current tip *before* any
 /// restore happened, plus what (if anything) was restored. A foreign tip is
@@ -1600,7 +1600,7 @@ pub struct RefSavepoint {
     pub at: CommitId,
 }
 
-/// What [`Vcs::execute_ref_restore`] did with one branch.
+/// What a backend's restore of one branch filed as a savepoint did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RefRestoreOutcome {
     /// The branch was still at its savepoint.
@@ -4012,186 +4012,6 @@ pub trait Vcs: Send + Sync {
     /// the VCS has no command for it.
     fn advice(&self, action: &Action) -> Option<Spelling>;
 
-    /// Rebase commits in the range `upstream..` of `repo`'s current branch
-    /// onto `onto`, resolving declared derived content per `derived`.
-    ///
-    /// For git: runs `git rebase --onto <onto>
-    /// <upstream>`. On conflict, leaves the repo in the VCS-native in-flight
-    /// state (for git: mid-rebase, with conflict markers in the working tree
-    /// and `.git/rebase-merge/`) and returns
-    /// [`VcsError::RebaseConflict { repo, op: ConflictOp::Rebase }`] so the
-    /// caller can pair with [`Vcs::conflict_resolution_hint`] to assemble the
-    /// user-facing resolution text.
-    ///
-    /// # Derived content
-    ///
-    /// WHICH paths are derived is the repo's own declaration, the lock merge
-    /// driver's, carried in tracked metadata (for git: `merge=rwv-lock` in
-    /// `.gitattributes`). HOW they resolve is `derived`,
-    /// stated per call: [`DerivedContentPolicy::keep_target_side`] resolves a
-    /// declared path to the version at `onto` without stopping the replay,
-    /// and [`DerivedContentPolicy::vcs_default`] lets it conflict like any
-    /// other content. A repo that declares nothing derived is unaffected by
-    /// either value.
-    ///
-    /// The parameter is not a convenience: it is what makes the resolution a
-    /// caller's stated choice rather than a property of whichever impl runs.
-    /// For git it becomes the inline merge-driver
-    /// definition (`-c merge.<name>.driver=…`) for that single invocation, so
-    /// it is in force for exactly this operation and leaves no configuration
-    /// behind; the trait hides that spelling so other VCS impls can use their
-    /// own mechanism.
-    ///
-    /// The replay records which commit each replayed commit became, in a
-    /// record that outlives a stop and a continue finished by hand, read
-    /// back by [`Vcs::replayed`]. The operator's own configuration never
-    /// changes which refs it moves, which commits it replays, or where it
-    /// stops.
-    fn rebase(
-        &self,
-        repo: &Path,
-        onto: &ResolvedRevisionId,
-        upstream: &ResolvedRevisionId,
-        derived: DerivedContentPolicy,
-    ) -> Result<(), VcsError>;
-
-    /// Which commit each commit of `from..old` became, where a replay of
-    /// `old` onto `onto` by [`Vcs::rebase`] wrote `onto..new`, as that
-    /// replay recorded it, or as [`Vcs::record_replayed`] recorded a rewrite
-    /// of what it wrote. A written commit no commit became is one added
-    /// during the replay. `None` where `from..old` holds a commit and no
-    /// record of that replay describes `new`: one rwv did not start, or a
-    /// branch changed since in a way the record does not cover.
-    fn replayed(
-        &self,
-        repo: &Path,
-        from: &CommitId,
-        old: &CommitId,
-        onto: &CommitId,
-        new: &CommitId,
-    ) -> Result<Option<Replayed>, VcsError>;
-
-    /// Record `replayed` as what the replay of `old` onto `onto` made, once
-    /// rwv has rewritten the commits that replay wrote.
-    fn record_replayed(
-        &self,
-        repo: &Path,
-        old: &CommitId,
-        onto: &CommitId,
-        replayed: &Replayed,
-    ) -> Result<(), VcsError>;
-
-    /// Drop every record a replay in the checkout at `repo` kept, once no
-    /// operation reads it.
-    fn forget_replays(&self, repo: &Path) -> Result<(), VcsError>;
-
-    /// A copy of `commit` whose parent is `parent`, its message and
-    /// authorship kept and its tree `commit`'s with `changes` applied,
-    /// referenced by nothing. Where `annotations` is `Some((key, values))`,
-    /// the copy records `values` under `key` in place of what `commit`
-    /// recorded under it.
-    fn copy_replayed(
-        &self,
-        repo: &Path,
-        commit: &CommitId,
-        parent: &CommitId,
-        changes: &[FileChange],
-        annotations: Option<(&str, &[Annotation])>,
-    ) -> Result<CommitId, VcsError>;
-
-    /// Move the branch `on` witnesses from `from`, where a replay left it, to
-    /// `to`, a copy of that replay whose commits differ from it only in
-    /// paths the checkout holds unchanged or already stages as `to` holds
-    /// them. Refuses a branch not at `from` and an uncommitted change the
-    /// move would overwrite. What the checkout stages in paths the move
-    /// leaves alone stays staged.
-    ///
-    /// For git: `git checkout -B <branch> <to>`, a two-way merge from `from`.
-    fn take_rewritten(
-        &self,
-        on: &AttachedRef,
-        from: &CommitId,
-        to: &CommitId,
-    ) -> Result<(), VcsError>;
-
-    /// Resume an in-flight rebase in `repo` after the operator has resolved
-    /// (and staged) the conflicting paths that stopped the previous
-    /// [`rebase`] or [`rebase_continue`] call, resolving declared derived
-    /// content per `derived`.
-    ///
-    /// Contract:
-    /// - Caller MUST ensure `repo` is mid-rebase before calling. The mid-op
-    ///   check lives at the caller (which already inspects [`mid_op`] to
-    ///   decide between [`rebase`] and this method), so a call on a repo
-    ///   that is NOT mid-rebase is a caller bug, not an in-band condition —
-    ///   returns [`VcsError::Failed`] rather than silently no-op'ing.
-    /// - When the resumed rebase completes (all remaining picks apply
-    ///   cleanly, or drop as empty via `--empty=drop` set by [`rebase`]):
-    ///   `Ok(())`.
-    /// - When the resumed rebase stops again on a further genuine
-    ///   conflict, or when the operator's resolution was incomplete
-    ///   (unstaged conflict markers): repo is left in the same mid-rebase
-    ///   state git leaves it, and returns
-    ///   [`VcsError::RebaseConflict { repo, op: ConflictOp::Rebase }`] so
-    ///   the operator loop stays: resolve → `git add` → `rwv sync
-    ///   --continue`, iterating per conflicted pick.
-    ///
-    /// A resumed replay reaches picks the interrupted one never got to, so
-    /// `derived` is the policy that governs them. Handing this method a
-    /// different policy than the [`rebase`] call it resumes is legal and
-    /// means what it says — the remaining picks resolve differently from the
-    /// ones already replayed — which is a decision a caller has to make
-    /// deliberately, not a detail it can leave to whichever value happened to
-    /// be in scope.
-    ///
-    /// For git: runs `git rebase --continue`,
-    /// spelling `derived` the same way [`rebase`] does, so a replay that
-    /// stopped on a conflict and the resume that finishes it cannot disagree
-    /// about how a declared path resolves. The invocation runs
-    /// non-interactively — git's editor spawn for the stopped commit's
-    /// message is suppressed so a `--continue` never hangs waiting for
-    /// `$EDITOR` in an automated pipeline.
-    ///
-    /// [`rebase`]: Vcs::rebase
-    /// [`rebase_continue`]: Vcs::rebase_continue
-    /// [`mid_op`]: crate::vcs::mid_op
-    fn rebase_continue(&self, repo: &Path, derived: DerivedContentPolicy) -> Result<(), VcsError>;
-
-    /// Declared derived paths the range `base..source` changed whose
-    /// `source`-side content the tree at `landed` does not carry.
-    ///
-    /// The observable half of [`DerivedContentPolicy::keep_target_side`].
-    /// That resolution leaves no conflict, no marker and no entry in the
-    /// landed commit's diff, so comparing what went into a replay against
-    /// what came out is the only thing that can name what it dropped.
-    ///
-    /// Restricting to paths the range changed is what separates a drop from
-    /// an ordinary difference: a declared path `source` never touched differs
-    /// from `landed` whenever the target moved it, and a caller reporting
-    /// that would be reporting someone else's work.
-    ///
-    /// The question is about the landed tree, not about resolver
-    /// invocations: a path an intermediate step resolved away and a later one
-    /// put back lost nothing, and is not in the result.
-    ///
-    /// `Ok(vec![])` is the normal outcome and carries no suspicion — it is
-    /// what a replay with nothing to resolve returns.
-    ///
-    /// For git: intersects
-    /// `git diff --name-only <base>...<source>` with `git diff --name-only`
-    /// \<landed\> `<source>`, then
-    /// asks `git check-attr merge` which survivors carry the rwv resolution.
-    /// Delegating the pattern evaluation to git is what keeps a `!merge`
-    /// carve-out inside a declared subtree honored here without a second
-    /// matcher to keep in step with git's own.
-    fn derived_content_dropped_by_replay(
-        &self,
-        repo: &Path,
-        base: &ResolvedRevisionId,
-        source: &ResolvedRevisionId,
-        landed: &ResolvedRevisionId,
-    ) -> Result<Vec<String>, VcsError>;
-
     /// Fast-forward `repo`'s current branch to `to`, refusing rather than
     /// clobbering if a fast-forward isn't possible.
     ///
@@ -4222,27 +4042,6 @@ pub trait Vcs: Send + Sync {
     /// For git: runs `git reset --hard <to>`.
     fn hard_reset(&self, repo: &Path, to: &ResolvedRevisionId) -> Result<(), VcsError>;
 
-    /// What putting `saved.branch` back at `saved.at` would do, writing
-    /// nothing: a branch at its savepoint is left; one gone or checked out
-    /// anywhere is never moved. A checkout in `freed` is one the caller
-    /// switches off the branch first, so it does not hold it.
-    fn plan_ref_restore(
-        &self,
-        repo: &Path,
-        saved: &RefSavepoint,
-        freed: &[PathBuf],
-    ) -> Result<RefRestorePlan, VcsError>;
-
-    /// Carry out `plan`, writing nothing where the branch is no longer
-    /// where the plan found it or a checkout now holds it.
-    fn execute_ref_restore(
-        &self,
-        repo: &Path,
-        key: &SavepointKey,
-        saved: &RefSavepoint,
-        plan: &RefRestorePlan,
-    ) -> Result<RefRestoreOutcome, VcsError>;
-
     /// The operator-spellable, VCS-native name of the savepoint reference
     /// filed under `key`, for recovery hints that must name a resolvable
     /// reference.
@@ -4255,78 +4054,6 @@ pub trait Vcs: Send + Sync {
     ///
     /// For git: `refs/rwv/pre-op`.
     fn savepoint_namespace(&self) -> String;
-
-    /// Restore the checkout to its savepoint, keeping first whatever the
-    /// restore discards:
-    /// - no savepoint exists for `key` → [`VerifiedRestoreOutcome::NoSavepoint`],
-    ///   or [`VerifiedRestoreOutcome::LeftStopped`] where it is stopped in an
-    ///   operation, which the op cannot have started where it saved nothing.
-    /// - stopped in an operation the op never starts here, begun at the
-    ///   savepoint → left ([`VerifiedRestoreOutcome::LeftStopped`]). Any other
-    ///   stopped operation is canceled once the working copy is kept, whichever
-    ///   workspace abort runs in; the tip it returns to is classified in turn
-    ///   ([`VerifiedRestoreOutcome::Canceled`]).
-    /// - on another branch than the savepoint names, or detached where it was
-    ///   attached or the reverse → put back where the savepoint was taken
-    ///   without moving the branch it leaves
-    ///   ([`VerifiedRestoreOutcome::SwitchedBack`]).
-    /// - `tip == savepoint` → [`VerifiedRestoreOutcome::Untouched`].
-    /// - any other tip is reset to the savepoint, kept first where it holds a
-    ///   commit nothing else reaches, whoever made it.
-    ///
-    /// What is kept goes in one slot per branch and one per checkout
-    /// ([`BackupMark::Aborted`], [`BackupMark::AbortedWorkingCopy`]), which
-    /// the next restore that keeps something there overwrites
-    /// ([`VerifiedRestoreOutcome::Kept`]).
-    fn verified_restore_savepoint(
-        &self,
-        repo: &Path,
-        key: &SavepointKey,
-        attribution: &Attribution<'_>,
-    ) -> Result<VerifiedRestoreOutcome, VcsError> {
-        let checkout = self.open(repo)?;
-        let seen = checkout.view()?;
-        finish_interrupted(&checkout, seen, op_key_for(repo).as_ref())?;
-        let plan = self.plan_checkout_restore(repo, key, attribution)?;
-        self.execute_checkout_restore(repo, key, &plan)
-    }
-
-    /// What [`Vcs::verified_restore_savepoint`] would do, writing nothing:
-    /// each step it would take, judged against the state the steps before
-    /// it leave.
-    fn plan_checkout_restore(
-        &self,
-        repo: &Path,
-        key: &SavepointKey,
-        attribution: &Attribution<'_>,
-    ) -> Result<CheckoutRestorePlan, VcsError>;
-
-    /// Carry out `plan` up to the first step it blocks at. A step whose
-    /// checkout no longer holds the state the plan expects writes nothing
-    /// and ends the restore of that checkout as a
-    /// [`VerifiedRestoreOutcome::ForeignTip`] at the tip it holds.
-    fn execute_checkout_restore(
-        &self,
-        repo: &Path,
-        key: &SavepointKey,
-        plan: &CheckoutRestorePlan,
-    ) -> Result<VerifiedRestoreOutcome, VcsError>;
-
-    /// Where canceling the operation `repo` is stopped in would leave HEAD;
-    /// `None` when none is in progress.
-    fn cancel_returns_to(&self, repo: &Path) -> Result<Option<ResolvedRevisionId>, VcsError>;
-
-    /// Cancel any in-flight VCS operation in `repo` that has a resume path.
-    /// No-op when the repo is in a clean state.
-    ///
-    /// For git: runs that operation's own `--abort`, by what [`mid_op`]
-    /// reports. Errors from the underlying
-    /// abort command are swallowed — the call is a best-effort cleanup
-    /// before the surrounding flow (e.g. `rwv abort`) does its own
-    /// recovery.
-    ///
-    /// [`mid_op`]: crate::vcs::mid_op
-    fn cancel_in_flight_op(&self, repo: &Path);
 
     /// Whether everything `repo`'s store holds came from its remotes and
     /// nothing was made in it: [`held_by_no_remote`]
@@ -4461,20 +4188,6 @@ pub trait Vcs: Send + Sync {
     /// without the VCS. `None` for a checkout recorded where it stands, and
     /// for anything that is no linked checkout.
     fn checkout_recorded_elsewhere(&self, checkout: &Path) -> Option<PathBuf>;
-
-    /// Return a human-readable detail string identifying the commit that
-    /// stopped an in-flight rebase in `repo`, for use in conflict-bail messages.
-    ///
-    /// During a rebase conflict the stopped commit's SHA is written to a
-    /// VCS-specific path (for git: `.git/rebase-merge/stopped-sha`). This
-    /// method reads that file, resolves the short SHA, and fetches the commit
-    /// subject. If any step fails it returns a generic fallback so the
-    /// caller's conflict message still renders.
-    ///
-    /// The returned string is suitable as the `detail` arg to
-    /// `per_conflict_bail_message` in sync, e.g.:
-    /// `"commit 0123456789ab (lock: refresh — post-OOB drift in gc-formulas)"`
-    fn rebase_stopped_commit_detail(&self, repo: &Path) -> String;
 
     /// Produce the unified diff of what `repo`'s HEAD adds beyond `base`,
     /// anchored at the COMMON ANCESTOR of HEAD and `base`.
@@ -4819,74 +4532,6 @@ pub trait Vcs: Send + Sync {
         None
     }
 
-    /// Merge `other` into the checkout, leaving the result staged and
-    /// uncommitted, and list the paths left conflicted (none: a clean merge,
-    /// ready for [`Vcs::commit_merge`]). A merge already in flight refuses.
-    fn start_merge(
-        &self,
-        checkout: &Path,
-        other: &CommitId,
-        derived: DerivedContentPolicy,
-    ) -> Result<Vec<String>, VcsError>;
-
-    /// The commit a merge in flight in `checkout` is merging in.
-    fn merge_in_flight(&self, checkout: &Path) -> Result<Option<CommitId>, VcsError>;
-
-    /// The commit a rebase stopped in `checkout` replays onto, if one is.
-    fn rebase_in_flight(&self, checkout: &Path) -> Result<Option<CommitId>, VcsError>;
-
-    /// The branch a rebase stopped in `checkout` moves when it finishes, if
-    /// one is stopped there.
-    fn branch_under_rebase(&self, checkout: &Path) -> Result<Option<RawRefName>, VcsError>;
-
-    /// Forget a merge in flight in `checkout`, leaving its HEAD, index and
-    /// working tree as they are.
-    ///
-    /// For git: `git merge --quit`.
-    fn end_merge(&self, checkout: &Path) -> Result<(), VcsError>;
-
-    /// Apply what `commit` introduced, against its parent number `mainline`
-    /// (from 1; a merge commit needs one), as a new commit on the checkout,
-    /// recording which commit it copies. A copy holding no change is dropped;
-    /// a conflict stops in the VCS's own copy in progress, as a merge does.
-    ///
-    /// For git: `git cherry-pick -x [-m <n>] <commit>`, and `--skip` for a
-    /// copy that comes out empty.
-    fn copy_commit(
-        &self,
-        checkout: &Path,
-        commit: &CommitId,
-        mainline: Option<usize>,
-    ) -> Result<Copied, VcsError>;
-
-    /// Finish the copy a conflict stopped in `checkout`, once the operator
-    /// staged the resolution; a resolution holding no change drops it.
-    ///
-    /// For git: `git cherry-pick --continue`, or `--skip` for an empty one.
-    fn continue_copy(&self, checkout: &Path) -> Result<Copied, VcsError>;
-
-    /// Apply what `commit` introduced, against `mainline` as in
-    /// [`Vcs::copy_commit`], to the checkout's index and files and stop
-    /// before the commit, leaving the copy in progress: the next commit made
-    /// there ends it, as the copy's, and canceling the operation in flight
-    /// undoes it. The lock is held as it is in a merge rwv makes. Returns the
-    /// paths left conflicted.
-    ///
-    /// For git: `git cherry-pick --no-commit [-m <n>] <commit>`, with
-    /// `CHERRY_PICK_HEAD` written.
-    fn copy_uncommitted(
-        &self,
-        checkout: &Path,
-        commit: &CommitId,
-        mainline: Option<usize>,
-    ) -> Result<Vec<String>, VcsError>;
-
-    /// The commit a copy in progress in `checkout` is copying, `None` where
-    /// no copy is in progress.
-    ///
-    /// For git: `CHERRY_PICK_HEAD`.
-    fn copy_in_flight(&self, checkout: &Path) -> Result<Option<CommitId>, VcsError>;
-
     /// The message of `commit`, without the annotations it records under
     /// `keys`.
     ///
@@ -4936,42 +4581,6 @@ pub trait Vcs: Send + Sync {
     /// The staged content of `path` in `checkout`, `None` where nothing is
     /// staged there.
     fn staged_file(&self, checkout: &Path, path: &str) -> Result<Option<String>, VcsError>;
-
-    /// Commit what is staged in `checkout` with `first` then `second` as
-    /// parents, `message` and `annotations`, moving the checkout's branch (or
-    /// detached HEAD) to it and ending any merge in flight.
-    fn commit_merge(
-        &self,
-        checkout: &Path,
-        first: &CommitId,
-        second: &CommitId,
-        message: &str,
-        annotations: &[Annotation],
-    ) -> Result<CommitId, VcsError>;
-
-    /// The merge of `second` into `first` as a commit, with no checkout and no
-    /// ref moved. `derived` resolves a declared path both sides changed as it
-    /// does in [`Vcs::start_merge`] in a checkout of the side it does not
-    /// name as incoming: the same content resolves the same way whether or
-    /// not a checkout holds the branch.
-    fn merge_as_refs(
-        &self,
-        repo: &Path,
-        first: &CommitId,
-        second: &CommitId,
-        message: &str,
-        derived: DerivedContentPolicy,
-    ) -> Result<RefMerge, VcsError>;
-
-    /// Put the local branch `branch` back at `original`, where an operation
-    /// moved it to `moved_to`, refusing where it has moved since.
-    fn restore_branch_ref(
-        &self,
-        repo: &Path,
-        branch: &RawRefName,
-        moved_to: &CommitId,
-        original: &CommitId,
-    ) -> Result<(), VcsError>;
 
     /// Reset the ref `on` witnesses to `to`, which need not descend from it,
     /// after `kept` backed the tip being left up.

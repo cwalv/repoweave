@@ -5,18 +5,18 @@ use crate::path_spelling::{printed_path, CanonicalPath};
 use crate::registry::{CloneUrl, RecordedRemote};
 use crate::vcs::{
     AbsentRemote, Action, Annotation, Arg, AttachedRef, BackupMark, BackupName, BackupSource,
-    BackupWitness, BranchChange, CommitId, ConflictOp, ContentIdentity, Copied,
-    DerivedContentPolicy, DerivedContentResolution, DiffBeyond, DiscardOutcome, FileChange,
-    HeadAttachment, Holds, InTheWay, LocalRefName, LockDriverPart, MemberBirth, MidOperation, On,
-    PathStanding, PinOutcome, PruningFetch, RawRefName, RawRevisionId, RecordedSubmodule, RefMerge,
-    RefOrigin, RefRestoreOutcome, RefSavepoint, RefreshScope, RefreshWrite, RemoteBranchCopies,
-    RemoteBranchMove, RemoteDefaultBranch, RemoteHandle, RemoteNameTaken, RemoteRef, Replayed,
-    ResolvedRevisionId, Spelling, StoppedKind, SubmoduleBirth, SubmoduleCheckout, SubmoduleFollow,
-    ToolReadiness, TrackedFile, TrackedFileKind, UnconfirmedRemote, Upstream, UrlRemote, Vcs,
-    VcsAction, VcsError, VerifiedRestoreOutcome, WorkspacePopulation,
+    BackupWitness, BranchChange, CommitId, ConflictOp, ContentIdentity, DerivedContentPolicy,
+    DerivedContentResolution, DiffBeyond, DiscardOutcome, HeadAttachment, Holds, InTheWay,
+    LocalRefName, LockDriverPart, MemberBirth, MidOperation, On, PathStanding, PinOutcome,
+    PruningFetch, RawRefName, RawRevisionId, RecordedSubmodule, RefOrigin, RefRestoreOutcome,
+    RefSavepoint, RefreshScope, RefreshWrite, RemoteBranchCopies, RemoteBranchMove,
+    RemoteDefaultBranch, RemoteHandle, RemoteNameTaken, RemoteRef, ResolvedRevisionId, Spelling,
+    StoppedKind, SubmoduleBirth, SubmoduleCheckout, SubmoduleFollow, ToolReadiness, TrackedFile,
+    TrackedFileKind, UnconfirmedRemote, Upstream, UrlRemote, Vcs, VcsAction, VcsError,
+    VerifiedRestoreOutcome, WorkspacePopulation,
 };
 use crate::vcs::{Attribution, CheckoutRestorePlan, Integrates, OwnStep, RefRestorePlan};
-use crate::vcs::{Checkout, Identity, Registration, SavepointDrop, Store};
+use crate::vcs::{Checkout, Identity, Registration, Store};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Write;
@@ -2410,59 +2410,6 @@ impl GitVcs {
         };
         view::marker(&git_dir).and_then(crate::vcs::StoppedKind::mid_operation)
     }
-
-    /// Return a human-readable detail string identifying the commit that
-    /// stopped a rebase, for use in conflict-bail messages.
-    ///
-    /// During a `git rebase` conflict the stopped commit's SHA is written to
-    /// `.git/rebase-merge/stopped-sha`. This helper reads that file, resolves
-    /// the short SHA via `git rev-parse --short`, and fetches the subject line
-    /// via `git log -1 --format=%s`. If any step fails (e.g. the file is
-    /// absent or the object is unreachable) it returns a generic fallback so
-    /// the caller's conflict message still renders.
-    ///
-    /// The returned string is suitable as the `detail` arg to
-    /// `per_conflict_bail_message` in sync, e.g.:
-    /// `"commit 0123456789ab (lock: refresh — post-OOB drift in gc-formulas)"`
-    fn rebase_stopped_commit_detail_impl(repo: &Path) -> String {
-        let fallback = "see in-flight rebase state for conflicting paths".to_owned();
-
-        // Resolve the .git directory so we can locate rebase-merge/stopped-sha.
-        let git_dir = match Self::run_trimmed(["rev-parse", "--git-dir"], repo) {
-            Ok(s) => {
-                let p = printed_path(s.trim());
-                if p.is_absolute() {
-                    p
-                } else {
-                    repo.join(p)
-                }
-            }
-            Err(_) => return fallback,
-        };
-
-        // git may write the stopped commit abbreviated; resolving it yields
-        // the id whatever width git chose.
-        let stopped_sha_path = git_dir.join("rebase-merge").join("stopped-sha");
-        let stopped = match std::fs::read_to_string(&stopped_sha_path)
-            .ok()
-            .and_then(|s| Self::rev_parse(repo, s.trim()).ok())
-        {
-            Some(id) => id,
-            None => return fallback,
-        };
-        let short_sha = stopped.short();
-
-        let subject = match Self::run_trimmed(["log", "-1", "--format=%s", stopped.as_str()], repo)
-        {
-            Ok(s) => s.trim().to_owned(),
-            Err(_) => return format!("commit {short_sha}"),
-        };
-        if subject.is_empty() {
-            return format!("commit {short_sha}");
-        }
-
-        format!("commit {short_sha} ({subject})")
-    }
 }
 
 /// Git-specific "how do I resume this operation?" text for [`ConflictOp`].
@@ -3039,219 +2986,6 @@ impl Vcs for GitVcs {
         }
     }
 
-    fn rebase(
-        &self,
-        repo: &Path,
-        onto: &ResolvedRevisionId,
-        upstream: &ResolvedRevisionId,
-        derived: DerivedContentPolicy,
-    ) -> Result<(), VcsError> {
-        let old = Self::head_commit(repo)?;
-        // `--empty=drop`: drop commits that become empty after rebase. This
-        // is what turns a derived-content-only commit into a silent no-op
-        // when the policy resolved its paths to the target side, leaving
-        // nothing for the commit to record.
-        //
-        // `--no-keep-empty`: also drop commits that were originally empty
-        // (e.g. `git commit --allow-empty`), so regeneration noise does not
-        // survive a replay.
-        //
-        // `--force-rebase`: force a replay even when `upstream` is already an
-        // ancestor of HEAD. Without it, git short-circuits to "up to date" —
-        // and the commits that should have been dropped survive.
-        let empty = match derived.resolution() {
-            DerivedContentResolution::KeepTargetSideKeepingEmpty => "--empty=keep",
-            _ => "--empty=drop",
-        };
-        let (record, todo) = Self::start_replay_record(repo, &old, onto.id())?;
-        let rebase_args = [
-            "rebase",
-            "--interactive",
-            "--force-rebase",
-            "--no-keep-empty",
-            empty,
-            "--onto",
-            onto.id().as_str(),
-            upstream.id().as_str(),
-        ];
-        let mut args = rebase_config_args(replay_keeps(repo, &derived)?);
-        args.extend(rebase_args[..5].iter().map(|a| (*a).to_owned()));
-        args.extend(["--exec".to_owned(), record]);
-        args.extend(rebase_args[5..].iter().map(|a| (*a).to_owned()));
-
-        let output = git_command()
-            .args(&args)
-            .env("GIT_SEQUENCE_EDITOR", &todo)
-            .current_dir(repo)
-            .output()
-            .map_err(|e| {
-                VcsError::io(
-                    format!(
-                        "failed to spawn git rebase --onto {} {}",
-                        onto.id().as_str(),
-                        upstream.id().as_str()
-                    ),
-                    e,
-                )
-            })?;
-
-        if output.status.success() {
-            return Ok(());
-        }
-
-        // Non-zero exit. If the repo is in mid-rebase, this is a conflict;
-        // otherwise it's some other rebase error (bad refs, etc.).
-        if Self::mid_op_state(repo) == Some(MidOperation::Conflict(ConflictOp::Rebase))
-            && !Self::unmerged(repo)?.is_empty()
-        {
-            return Err(VcsError::RebaseConflict {
-                repo: repo.to_path_buf(),
-                op: ConflictOp::Rebase,
-            });
-        }
-
-        // Report the operation, not the policy: the `-c` pairs are how the
-        // policy is spelled to git, not something the operator asked for.
-        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-        Err(VcsError::command_failed(
-            rebase_args.iter().map(|a| (*a).to_owned()).collect(),
-            repo,
-            stderr,
-        ))
-    }
-
-    fn replayed(
-        &self,
-        repo: &Path,
-        from: &CommitId,
-        old: &CommitId,
-        onto: &CommitId,
-        new: &CommitId,
-    ) -> Result<Option<Replayed>, VcsError> {
-        Self::recorded_replay(repo, from, old, onto, new)
-    }
-
-    fn record_replayed(
-        &self,
-        repo: &Path,
-        old: &CommitId,
-        onto: &CommitId,
-        replayed: &Replayed,
-    ) -> Result<(), VcsError> {
-        Self::write_replay_record(repo, old, onto, replayed)
-    }
-
-    fn forget_replays(&self, repo: &Path) -> Result<(), VcsError> {
-        Self::remove_replay_records(repo)
-    }
-
-    fn copy_replayed(
-        &self,
-        repo: &Path,
-        commit: &CommitId,
-        parent: &CommitId,
-        changes: &[FileChange],
-        annotations: Option<(&str, &[Annotation])>,
-    ) -> Result<CommitId, VcsError> {
-        Self::copy_with_changes(repo, commit, parent, changes, annotations)
-    }
-
-    fn take_rewritten(
-        &self,
-        on: &AttachedRef,
-        from: &CommitId,
-        to: &CommitId,
-    ) -> Result<(), VcsError> {
-        self.verify_attachment(on)?;
-        Self::checkout_rewritten(on, from, to)
-    }
-
-    fn rebase_continue(&self, repo: &Path, derived: DerivedContentPolicy) -> Result<(), VcsError> {
-        // Caller contract: `repo` must be mid-rebase. Enforce it here — the
-        // call site already inspects `mid_op` to route between a fresh
-        // rebase and this method, so reaching this function on a clean repo
-        // is a bug, not an in-band condition.
-        if Self::mid_op_state(repo) != Some(MidOperation::Conflict(ConflictOp::Rebase)) {
-            return Err(VcsError::command_failed(
-                vec!["rebase".to_owned(), "--continue".to_owned()],
-                repo,
-                format!(
-                    "rebase_continue called on {} which is not {}",
-                    repo.display(),
-                    MidOperation::Conflict(ConflictOp::Rebase)
-                ),
-            ));
-        }
-
-        let mut args = rebase_config_args(replay_keeps(repo, &derived)?);
-        args.push("rebase".to_owned());
-        args.push("--continue".to_owned());
-
-        // `git rebase --continue` invokes `$EDITOR` on the stopped commit's
-        // message before recording it. rwv is non-interactive, so pin both
-        // editor hooks to the `true` command. Env is scoped to this single
-        // subprocess; the operator's own `git rebase --continue` outside rwv
-        // is unaffected.
-        let output = git_command()
-            .args(&args)
-            .env("GIT_EDITOR", "true")
-            .env("GIT_SEQUENCE_EDITOR", "true")
-            .current_dir(repo)
-            .output()
-            .map_err(|e| {
-                VcsError::io(
-                    format!(
-                        "failed to spawn git rebase --continue in {}",
-                        repo.display()
-                    ),
-                    e,
-                )
-            })?;
-
-        if output.status.success() {
-            return Ok(());
-        }
-
-        // Non-zero exit. If the repo is STILL mid-rebase, git either stopped
-        // on a further genuine conflict OR the operator's resolution left
-        // conflict markers unstaged. Both surface as the same operator
-        // signal: resolve → stage → resume.
-        if Self::mid_op_state(repo) == Some(MidOperation::Conflict(ConflictOp::Rebase))
-            && !Self::unmerged(repo)?.is_empty()
-        {
-            return Err(VcsError::RebaseConflict {
-                repo: repo.to_path_buf(),
-                op: ConflictOp::Rebase,
-            });
-        }
-
-        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-        Err(VcsError::command_failed(
-            vec!["rebase".to_owned(), "--continue".to_owned()],
-            repo,
-            stderr,
-        ))
-    }
-
-    fn derived_content_dropped_by_replay(
-        &self,
-        repo: &Path,
-        base: &ResolvedRevisionId,
-        source: &ResolvedRevisionId,
-        landed: &ResolvedRevisionId,
-    ) -> Result<Vec<String>, VcsError> {
-        let fork = Self::run_trimmed(
-            ["merge-base", base.id().as_str(), source.id().as_str()],
-            repo,
-        )
-        .ok()
-        .and_then(|id| CommitId::parse(&id).ok());
-        match fork {
-            Some(fork) => Self::dropped_derived(repo, &fork, source.id(), landed.id()),
-            None => Ok(Vec::new()),
-        }
-    }
-
     fn advance_if_fast_forward(
         &self,
         repo: &Path,
@@ -3286,190 +3020,12 @@ impl Vcs for GitVcs {
         Ok(())
     }
 
-    fn plan_ref_restore(
-        &self,
-        repo: &Path,
-        saved: &RefSavepoint,
-        freed: &[PathBuf],
-    ) -> Result<RefRestorePlan, VcsError> {
-        let now = self
-            .local_branch_tip(repo, &saved.branch)?
-            .map(|tip| tip.id().clone());
-        let Some(now) = now else {
-            return Ok(RefRestorePlan::Blocked {
-                observed: None,
-                held_at: Vec::new(),
-            });
-        };
-        if now == saved.at {
-            return Ok(RefRestorePlan::Untouched);
-        }
-        let held: Vec<PathBuf> = Self::holders(repo, &saved.branch)?
-            .into_iter()
-            .filter(|held| !freed.iter().any(|freed| same_location(held, freed)))
-            .collect();
-        if !held.is_empty() {
-            return Ok(RefRestorePlan::Blocked {
-                observed: Some(now),
-                held_at: held,
-            });
-        }
-        Ok(RefRestorePlan::Restore { from: now })
-    }
-
-    fn execute_ref_restore(
-        &self,
-        repo: &Path,
-        key: &SavepointKey,
-        saved: &RefSavepoint,
-        plan: &RefRestorePlan,
-    ) -> Result<RefRestoreOutcome, VcsError> {
-        let now = self
-            .local_branch_tip(repo, &saved.branch)?
-            .map(|tip| tip.id().clone());
-        let moved = |now: Option<CommitId>| RefRestoreOutcome::Foreign {
-            observed: now,
-            why: "it moved after abort judged it".to_owned(),
-        };
-        match plan {
-            RefRestorePlan::Blocked { observed, held_at } => Ok(RefRestoreOutcome::Foreign {
-                observed: observed.clone(),
-                why: if held_at.is_empty() {
-                    "it is gone".to_owned()
-                } else {
-                    checked_out_at(held_at)
-                },
-            }),
-            RefRestorePlan::Untouched => {
-                if now.as_ref() != Some(&saved.at) {
-                    return Ok(moved(now));
-                }
-                handle::open_store(repo)?
-                    .drop_savepoints(key, SavepointDrop::Branch(saved.branch.clone()))?;
-                Ok(RefRestoreOutcome::Untouched)
-            }
-            RefRestorePlan::Restore { from } => {
-                if now.as_ref() != Some(from) {
-                    return Ok(moved(now));
-                }
-                let held = Self::holders(repo, &saved.branch)?;
-                if !held.is_empty() {
-                    return Ok(RefRestoreOutcome::Foreign {
-                        observed: now,
-                        why: checked_out_at(&held),
-                    });
-                }
-                let backup = self.keep_in_slot(
-                    repo,
-                    &BackupSource::Branch(saved.branch.clone()),
-                    from,
-                    &saved.at,
-                )?;
-                Self::update_branch_ref(repo, &saved.branch, from, &saved.at)?;
-                handle::open_store(repo)?
-                    .drop_savepoints(key, SavepointDrop::Branch(saved.branch.clone()))?;
-                Ok(match backup {
-                    Some(backup) => RefRestoreOutcome::Kept {
-                        tip: from.clone(),
-                        backup,
-                    },
-                    None => RefRestoreOutcome::Restored,
-                })
-            }
-        }
-    }
-
     fn savepoint_label(&self, key: &SavepointKey) -> String {
         savepoint_ref(key)
     }
 
     fn savepoint_namespace(&self) -> String {
         RwvRef::PreOp.namespace().to_owned()
-    }
-
-    fn plan_checkout_restore(
-        &self,
-        repo: &Path,
-        key: &SavepointKey,
-        attribution: &Attribution<'_>,
-    ) -> Result<CheckoutRestorePlan, VcsError> {
-        let Some((on, savepoint)) = self.checkout_savepoint(repo, key)? else {
-            return Ok(match self.mid_op(repo) {
-                Some(stopped) => CheckoutRestorePlan::LeaveStopped { stopped },
-                None => CheckoutRestorePlan::NoSavepoint,
-            });
-        };
-        let held = CheckoutHolds {
-            stopped: self.mid_op(repo),
-            on: match crate::vcs::read_view(self, repo)?.on {
-                On::Branch { name, tip: Some(_) } => Some(name),
-                On::Detached { .. } | On::Branch { tip: None, .. } => None,
-            },
-            head: self.head_revision(repo)?.id().clone(),
-            edits_cleared: false,
-        };
-        self.plan_from(repo, &on, &savepoint, attribution, held)
-    }
-
-    fn execute_checkout_restore(
-        &self,
-        repo: &Path,
-        key: &SavepointKey,
-        plan: &CheckoutRestorePlan,
-    ) -> Result<VerifiedRestoreOutcome, VcsError> {
-        let mut kept = Vec::new();
-        let outcome = self.execute_plan(repo, key, plan, &mut kept)?;
-        Ok(if kept.is_empty() {
-            outcome
-        } else {
-            VerifiedRestoreOutcome::Kept {
-                kept,
-                then: Box::new(outcome),
-            }
-        })
-    }
-
-    fn cancel_returns_to(&self, repo: &Path) -> Result<Option<ResolvedRevisionId>, VcsError> {
-        let started_at = |state_file: &str| -> Result<Option<ResolvedRevisionId>, VcsError> {
-            let path = Self::run_trimmed(
-                [
-                    "rev-parse",
-                    "--path-format=absolute",
-                    "--git-path",
-                    state_file,
-                ],
-                repo,
-            )?;
-            match std::fs::read_to_string(path) {
-                Ok(id) => Self::ref_tip(repo, id.trim()),
-                Err(_) => Ok(None),
-            }
-        };
-        Ok(match self.mid_op(repo) {
-            None => None,
-            Some(ConflictOp::Rebase) => match started_at("rebase-merge/orig-head")? {
-                Some(tip) => Some(tip),
-                None => started_at("rebase-apply/orig-head")?,
-            },
-            Some(ConflictOp::CherryPick | ConflictOp::Revert) => {
-                match started_at("sequencer/head")? {
-                    Some(tip) => Some(tip),
-                    None => Some(self.head_revision(repo)?),
-                }
-            }
-            Some(ConflictOp::Merge) => Some(self.head_revision(repo)?),
-        })
-    }
-
-    fn cancel_in_flight_op(&self, repo: &Path) {
-        let abort_args: &[&str] = match self.mid_op(repo) {
-            Some(ConflictOp::Rebase) => &["rebase", "--abort"],
-            Some(ConflictOp::Merge) => &["merge", "--abort"],
-            Some(ConflictOp::CherryPick) => &["cherry-pick", "--abort"],
-            Some(ConflictOp::Revert) => &["revert", "--abort"],
-            None => return,
-        };
-        let _ = Self::run(abort_args, repo);
     }
 
     fn holds_only_what_it_fetched(&self, repo: &Path) -> Result<bool, VcsError> {
@@ -3657,10 +3213,6 @@ impl Vcs for GitVcs {
 
     fn show_kept(&self, checkout: &Path, base: &CommitId, kept: &[&BackupName]) -> String {
         Self::show_kept_command(checkout, base, kept)
-    }
-
-    fn rebase_stopped_commit_detail(&self, repo: &Path) -> String {
-        GitVcs::rebase_stopped_commit_detail_impl(repo)
     }
 
     fn diff_beyond(&self, repo: &Path, base: &ResolvedRevisionId) -> Result<DiffBeyond, VcsError> {
@@ -3899,66 +3451,6 @@ impl Vcs for GitVcs {
         Some(self)
     }
 
-    fn start_merge(
-        &self,
-        checkout: &Path,
-        other: &CommitId,
-        derived: DerivedContentPolicy,
-    ) -> Result<Vec<String>, VcsError> {
-        Self::begin_checkout_merge(checkout, other, derived)
-    }
-
-    fn merge_in_flight(&self, checkout: &Path) -> Result<Option<CommitId>, VcsError> {
-        Self::merge_head(checkout)
-    }
-
-    fn branch_under_rebase(&self, checkout: &Path) -> Result<Option<RawRefName>, VcsError> {
-        Self::rebasing(checkout)
-    }
-
-    fn rebase_in_flight(&self, checkout: &Path) -> Result<Option<CommitId>, VcsError> {
-        for state in ["rebase-merge/onto", "rebase-apply/onto"] {
-            let path = Self::run_trimmed(
-                ["rev-parse", "--path-format=absolute", "--git-path", state],
-                checkout,
-            )?;
-            if let Ok(id) = std::fs::read_to_string(path) {
-                return Ok(Self::ref_tip(checkout, id.trim())?.map(|tip| tip.id().clone()));
-            }
-        }
-        Ok(None)
-    }
-
-    fn end_merge(&self, checkout: &Path) -> Result<(), VcsError> {
-        Self::run(["merge", "--quit"], checkout).map(|_| ())
-    }
-
-    fn copy_commit(
-        &self,
-        checkout: &Path,
-        commit: &CommitId,
-        mainline: Option<usize>,
-    ) -> Result<Copied, VcsError> {
-        Self::copy_commit_onto(checkout, commit, mainline)
-    }
-
-    fn continue_copy(&self, checkout: &Path) -> Result<Copied, VcsError> {
-        Self::continue_copy_in(checkout)
-    }
-
-    fn copy_uncommitted(
-        &self,
-        checkout: &Path,
-        commit: &CommitId,
-        mainline: Option<usize>,
-    ) -> Result<Vec<String>, VcsError> {
-        Self::copy_without_commit(checkout, commit, mainline)
-    }
-
-    fn copy_in_flight(&self, checkout: &Path) -> Result<Option<CommitId>, VcsError> {
-        Self::cherry_pick_head(checkout)
-    }
-
     fn message_without(
         &self,
         repo: &Path,
@@ -4027,42 +3519,207 @@ impl Vcs for GitVcs {
     fn staged_file(&self, checkout: &Path, path: &str) -> Result<Option<String>, VcsError> {
         Self::staged(checkout, path)
     }
+}
 
-    fn commit_merge(
-        &self,
-        checkout: &Path,
-        first: &CommitId,
-        second: &CommitId,
-        message: &str,
-        annotations: &[Annotation],
-    ) -> Result<CommitId, VcsError> {
-        Self::commit_staged_merge(
-            checkout,
-            first,
-            second,
-            &with_trailers(message, annotations),
-        )
-    }
-
-    fn merge_as_refs(
+impl GitVcs {
+    pub(crate) fn plan_ref_restore(
         &self,
         repo: &Path,
-        first: &CommitId,
-        second: &CommitId,
-        message: &str,
-        derived: DerivedContentPolicy,
-    ) -> Result<RefMerge, VcsError> {
-        self.merge_commit_as_refs(repo, first, second, message, derived)
+        saved: &RefSavepoint,
+        freed: &[PathBuf],
+    ) -> Result<RefRestorePlan, VcsError> {
+        let now = self
+            .local_branch_tip(repo, &saved.branch)?
+            .map(|tip| tip.id().clone());
+        let Some(now) = now else {
+            return Ok(RefRestorePlan::Blocked {
+                observed: None,
+                held_at: Vec::new(),
+            });
+        };
+        if now == saved.at {
+            return Ok(RefRestorePlan::Untouched);
+        }
+        let held: Vec<PathBuf> = Self::holders(repo, &saved.branch)?
+            .into_iter()
+            .filter(|held| !freed.iter().any(|freed| same_location(held, freed)))
+            .collect();
+        if !held.is_empty() {
+            return Ok(RefRestorePlan::Blocked {
+                observed: Some(now),
+                held_at: held,
+            });
+        }
+        Ok(RefRestorePlan::Restore { from: now })
     }
 
-    fn restore_branch_ref(
+    pub(crate) fn execute_ref_restore(
         &self,
         repo: &Path,
-        branch: &RawRefName,
-        moved_to: &CommitId,
-        original: &CommitId,
-    ) -> Result<(), VcsError> {
-        Self::update_branch_ref(repo, branch, moved_to, original)
+        key: &SavepointKey,
+        saved: &RefSavepoint,
+        plan: &RefRestorePlan,
+    ) -> Result<RefRestoreOutcome, VcsError> {
+        let now = self
+            .local_branch_tip(repo, &saved.branch)?
+            .map(|tip| tip.id().clone());
+        let moved = |now: Option<CommitId>| RefRestoreOutcome::Foreign {
+            observed: now,
+            why: "it moved after abort judged it".to_owned(),
+        };
+        match plan {
+            RefRestorePlan::Blocked { observed, held_at } => Ok(RefRestoreOutcome::Foreign {
+                observed: observed.clone(),
+                why: if held_at.is_empty() {
+                    "it is gone".to_owned()
+                } else {
+                    checked_out_at(held_at)
+                },
+            }),
+            RefRestorePlan::Untouched => {
+                if now.as_ref() != Some(&saved.at) {
+                    return Ok(moved(now));
+                }
+                GitVcs::drop_savepoints(
+                    repo,
+                    key,
+                    store_view::Dropped::Branch(saved.branch.clone()),
+                )?;
+                Ok(RefRestoreOutcome::Untouched)
+            }
+            RefRestorePlan::Restore { from } => {
+                if now.as_ref() != Some(from) {
+                    return Ok(moved(now));
+                }
+                let held = Self::holders(repo, &saved.branch)?;
+                if !held.is_empty() {
+                    return Ok(RefRestoreOutcome::Foreign {
+                        observed: now,
+                        why: checked_out_at(&held),
+                    });
+                }
+                let backup = self.keep_in_slot(
+                    repo,
+                    &BackupSource::Branch(saved.branch.clone()),
+                    from,
+                    &saved.at,
+                )?;
+                crate::test_pause::point("restore-branch");
+                Self::update_branch_ref(repo, &saved.branch, from, &saved.at)?;
+                GitVcs::drop_savepoints(
+                    repo,
+                    key,
+                    store_view::Dropped::Branch(saved.branch.clone()),
+                )?;
+                Ok(match backup {
+                    Some(backup) => RefRestoreOutcome::Kept {
+                        tip: from.clone(),
+                        backup,
+                    },
+                    None => RefRestoreOutcome::Restored,
+                })
+            }
+        }
+    }
+}
+
+impl GitVcs {
+    pub(crate) fn merge_in_flight(&self, checkout: &Path) -> Result<Option<CommitId>, VcsError> {
+        Self::merge_head(checkout)
+    }
+
+    pub(crate) fn rebase_in_flight(&self, checkout: &Path) -> Result<Option<CommitId>, VcsError> {
+        for state in ["rebase-merge/onto", "rebase-apply/onto"] {
+            let path = Self::run_trimmed(
+                ["rev-parse", "--path-format=absolute", "--git-path", state],
+                checkout,
+            )?;
+            if let Ok(id) = std::fs::read_to_string(path) {
+                return Ok(Self::ref_tip(checkout, id.trim())?.map(|tip| tip.id().clone()));
+            }
+        }
+        Ok(None)
+    }
+
+    pub(crate) fn copy_in_flight(&self, checkout: &Path) -> Result<Option<CommitId>, VcsError> {
+        Self::cherry_pick_head(checkout)
+    }
+
+    pub(crate) fn cancel_returns_to(
+        &self,
+        repo: &Path,
+    ) -> Result<Option<ResolvedRevisionId>, VcsError> {
+        let started_at = |state_file: &str| -> Result<Option<ResolvedRevisionId>, VcsError> {
+            let path = Self::run_trimmed(
+                [
+                    "rev-parse",
+                    "--path-format=absolute",
+                    "--git-path",
+                    state_file,
+                ],
+                repo,
+            )?;
+            match std::fs::read_to_string(path) {
+                Ok(id) => Self::ref_tip(repo, id.trim()),
+                Err(_) => Ok(None),
+            }
+        };
+        Ok(match self.mid_op(repo) {
+            None => None,
+            Some(ConflictOp::Rebase) => match started_at("rebase-merge/orig-head")? {
+                Some(tip) => Some(tip),
+                None => started_at("rebase-apply/orig-head")?,
+            },
+            Some(ConflictOp::CherryPick | ConflictOp::Revert) => {
+                match started_at("sequencer/head")? {
+                    Some(tip) => Some(tip),
+                    None => Some(self.head_revision(repo)?),
+                }
+            }
+            Some(ConflictOp::Merge) => Some(self.head_revision(repo)?),
+        })
+    }
+
+    pub(crate) fn plan_checkout_restore(
+        &self,
+        repo: &Path,
+        key: &SavepointKey,
+        attribution: &Attribution<'_>,
+    ) -> Result<CheckoutRestorePlan, VcsError> {
+        let Some((on, savepoint)) = self.checkout_savepoint(repo, key)? else {
+            return Ok(match self.mid_op(repo) {
+                Some(stopped) => CheckoutRestorePlan::LeaveStopped { stopped },
+                None => CheckoutRestorePlan::NoSavepoint,
+            });
+        };
+        let held = CheckoutHolds {
+            stopped: self.mid_op(repo),
+            on: match crate::vcs::read_view(self, repo)?.on {
+                On::Branch { name, tip: Some(_) } => Some(name),
+                On::Detached { .. } | On::Branch { tip: None, .. } => None,
+            },
+            head: self.head_revision(repo)?.id().clone(),
+            edits_cleared: false,
+        };
+        self.plan_from(repo, &on, &savepoint, attribution, held)
+    }
+
+    pub(crate) fn execute_checkout_restore(
+        &self,
+        repo: &Path,
+        key: &SavepointKey,
+        plan: &CheckoutRestorePlan,
+    ) -> Result<VerifiedRestoreOutcome, VcsError> {
+        let mut kept = Vec::new();
+        let outcome = self.execute_plan(repo, key, plan, &mut kept)?;
+        Ok(if kept.is_empty() {
+            outcome
+        } else {
+            VerifiedRestoreOutcome::Kept {
+                kept,
+                then: Box::new(outcome),
+            }
+        })
     }
 }
 
@@ -4115,7 +3772,7 @@ impl GitVcs {
         let source = self.head_backup_source(repo)?;
         kept.extend(self.keep_in_slot(repo, &source, from, savepoint)?);
         Self::run(["reset", "--hard", savepoint.as_str()], repo)?;
-        handle::open_store(repo)?.drop_savepoints(key, SavepointDrop::Checkout)?;
+        GitVcs::drop_savepoints(repo, key, store_view::Dropped::Checkout)?;
         Ok(VerifiedRestoreOutcome::Restored)
     }
 
@@ -4210,6 +3867,24 @@ impl GitVcs {
         Ok(())
     }
 
+    /// Where a cancel of the operation stopped in `repo` leaves its
+    /// checkout: the tip the operation began at, or, for a rebase whose
+    /// branch moved since it began, that branch's tip, which the cancel
+    /// leaves standing.
+    pub(crate) fn cancel_lands_at(&self, repo: &Path) -> Result<Option<CommitId>, VcsError> {
+        let began = self.cancel_returns_to(repo)?.map(|r| r.id().clone());
+        if self.mid_op(repo) != Some(ConflictOp::Rebase) {
+            return Ok(began);
+        }
+        let Some(branch) = Self::rebasing(repo)? else {
+            return Ok(began);
+        };
+        Ok(match self.local_branch_tip(repo, &branch)? {
+            Some(tip) => Some(tip.id().clone()),
+            None => began,
+        })
+    }
+
     /// Cancel the operation `stopped` in `repo` as its own abort does,
     /// handing back the VCS's refusal where it refuses.
     fn cancel_stopped(&self, repo: &Path, stopped: ConflictOp) -> Result<(), VcsError> {
@@ -4227,7 +3902,7 @@ impl GitVcs {
                 format!("the {stopped} in progress is still in progress"),
             ));
         }
-        Ok(())
+        integrate::forget_canceled(repo)
     }
 
     /// Whether the operation `stopped` in `repo` takes in what one of the
@@ -4420,7 +4095,10 @@ impl GitVcs {
             if !own && attribution.integrates == Integrates::No && at_savepoint {
                 return Ok(CheckoutRestorePlan::LeaveStopped { stopped });
             }
-            let lands_at = returns_to.unwrap_or_else(|| held.head.clone());
+            let lands_at = match self.cancel_lands_at(repo)? {
+                Some(tip) => tip,
+                None => held.head.clone(),
+            };
             let in_the_way = Self::untracked_in_the_way(repo, &lands_at)?;
             let clear_first =
                 !in_the_way.is_empty() || Self::cancel_refuses(repo, stopped)?.is_some();
@@ -4721,14 +4399,14 @@ impl GitVcs {
                 if self.mid_op(repo) != Some(*stopped) {
                     return self.diverged(repo, key);
                 }
-                handle::open_store(repo)?.drop_savepoints(key, SavepointDrop::Checkout)?;
+                GitVcs::drop_savepoints(repo, key, store_view::Dropped::Checkout)?;
                 Ok(VerifiedRestoreOutcome::LeftStopped { stopped: *stopped })
             }
             CheckoutRestorePlan::Untouched { at } => {
                 if !self.holds(repo, at, None)? {
                     return self.diverged(repo, key);
                 }
-                handle::open_store(repo)?.drop_savepoints(key, SavepointDrop::Checkout)?;
+                GitVcs::drop_savepoints(repo, key, store_view::Dropped::Checkout)?;
                 Ok(VerifiedRestoreOutcome::Untouched)
             }
             CheckoutRestorePlan::Reset { from, savepoint } => {
@@ -7316,7 +6994,7 @@ mod branch_model_tests {
 
         handle::open_store(p.path())
             .unwrap()
-            .drop_savepoints(&owner, SavepointDrop::All)
+            .drop_savepoints(&owner, crate::vcs::SavepointDrop::All)
             .unwrap();
         assert_eq!(
             GitVcs::store_view(p.path())
@@ -10035,18 +9713,6 @@ mod name_reading_tests {
 
     fn tip(repo: &Path, rev: &str) -> CommitId {
         CommitId::parse(&GitVcs::run_trimmed(["rev-parse", rev], repo).unwrap()).unwrap()
-    }
-
-    #[test]
-    fn a_conflicted_awkward_path_is_named_as_it_is() {
-        let (_tmp, repo) = diverged();
-        let other = tip(&repo, "other");
-
-        let unmerged =
-            GitVcs::begin_checkout_merge(&repo, &other, DerivedContentPolicy::vcs_default())
-                .unwrap();
-
-        assert_eq!(unmerged, vec![AWKWARD.to_owned()]);
     }
 
     #[test]

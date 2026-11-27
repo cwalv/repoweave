@@ -416,12 +416,18 @@ fn abort_restores_a_reference_member_like_any_other() {
     let op_id = "1700000000000000000";
     let start = common::git_in(&ww.ref_checkout, &["rev-parse", "HEAD"]);
     common::savepoint::plant_at(&ww.ref_checkout, op_id, &start);
-    commit_file(&ww.ref_checkout, "R", "r\n", "op: advance");
+    let advanced = commit_file(&ww.ref_checkout, "R", "r\n", "op: advance");
+    let branch = common::git_in(&ww.ref_checkout, &["branch", "--show-current"]);
     let record = format!(
         "{{\"id\": \"{op_id}\", \"verb\": \"land\", \"history\": null, \"project\": \"{PROJECT}\", \
          \"source\": \"{root}\", \"target\": \"{target}\", \"retire\": false, \"phase\": \"replay\", \
-         \"converged_tips\": {{}}, \
-         \"backends\": {{\"(project)\": \"git\", \"github/org/owned\": \"git\", \"github/org/reference\": \"git\"}}, \"started_at\": \"2026-05-27T10:00:00Z\", \"schema\": 9, \"release\": \"0.0.0\", \"take_in\": null}}",
+         \
+         \"backends\": {{\"(project)\": \"git\", \"github/org/owned\": \"git\", \"github/org/reference\": \"git\"}}, \"started_at\": \"2026-05-27T10:00:00Z\", \"schema\": 9, \"release\": \"0.0.0\", \
+         \"take_in\": {{\"merge_upstream\": false, \"reset_to_upstream\": [], \"roles\": [], \
+         \"repos\": [], \"dirty\": false, \"commit\": false, \"message\": null, \
+         \"no_materialize\": false, \"upstream_tips\": {{}}, \
+         \"steps\": [{{\"n\": 0, \"intent\": {{\"move-ref\": {{\"repo\": \"github/org/reference\", \
+         \"branch\": \"{branch}\", \"to\": \"{advanced}\"}}}}}}], \"next_step\": 1}}}}",
         root = common::json_escaped(&ww.root),
         target = common::json_escaped(&primary.root),
     );

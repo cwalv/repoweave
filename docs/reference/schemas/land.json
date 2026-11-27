@@ -1264,14 +1264,14 @@
           ]
         },
         {
-          "description": "Regenerate and commit `rwv.lock` (today's Phase 3). On completion, converged tips are written into the owner record.",
+          "description": "Regenerate and commit `rwv.lock` (today's Phase 3), its intent journaled before the commit.",
           "type": "string",
           "enum": [
             "relock"
           ]
         },
         {
-          "description": "FF-advance every target repo to its converged tip (land only).",
+          "description": "FF-advance every target repo to the tip the relock left it at (land only).",
           "type": "string",
           "enum": [
             "advance-target"

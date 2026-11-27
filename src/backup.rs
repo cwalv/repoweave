@@ -743,34 +743,167 @@ pub(crate) fn published(
 }
 
 /// Keep `head`, the tip of `branch` a rebase is about to rewrite, as a
-/// `rebased` backup, journaled on the op at `workspace`. One of an
-/// unpublished branch goes when the op completes; one of a published branch
-/// stays until the republish replaces its push branch. Either goes with an
-/// abort, which puts the branch back at the tip it holds.
+/// `rebased` backup. One of an unpublished branch goes when the op
+/// completes; one of a published branch stays until the republish replaces
+/// its push branch. Either goes with an abort, which puts the branch back at
+/// the tip it holds.
 pub(crate) fn keep_rebased(
     vcs: &dyn Vcs,
     dir: &std::path::Path,
     branch: &crate::vcs::RawRefName,
     head: &crate::vcs::ResolvedRevisionId,
-    workspace: &std::path::Path,
-    repo: crate::manifest::RepoKey,
 ) -> anyhow::Result<String> {
-    let published = published(vcs, dir, branch);
     let (kept, _) = vcs.open_store(dir)?.keep(
         &crate::vcs::BackupSource::Branch(branch.clone()),
         head.id(),
         Some(BackupMark::Rebased),
     )?;
-    let name = kept.backup().name.as_str().to_owned();
-    crate::op_state::journal_backup(
-        workspace,
-        crate::op_state::KeptBackup {
-            repo,
-            name: name.clone(),
-            outlives_op: published,
-        },
-    )?;
-    Ok(name)
+    Ok(kept.backup().name.as_str().to_owned())
+}
+
+/// The checkout of `repo` under `root` that `record`'s op works in, and its
+/// backend; `None` for a member whose backend the op did not journal.
+fn op_checkout(
+    record: &crate::op_state::OwnerRecord,
+    root: &std::path::Path,
+    repo: &crate::manifest::RepoKey,
+) -> Option<(std::path::PathBuf, Box<dyn crate::vcs::Vcs>)> {
+    match repo {
+        crate::manifest::RepoKey::Project => Some((
+            project_dir(root, &record.project),
+            crate::vcs::project_vcs(),
+        )),
+        crate::manifest::RepoKey::Member(path) => {
+            Some((root.join(path.as_path()), record.backend(repo).ok()?))
+        }
+    }
+}
+
+/// The backup of `branch`'s tip `tip` marked `mark` that `dir`'s store holds.
+fn kept_at(
+    vcs: &dyn crate::vcs::Vcs,
+    dir: &std::path::Path,
+    branch: &str,
+    tip: &crate::vcs::CommitId,
+    mark: Option<BackupMark>,
+) -> Option<String> {
+    let source = crate::vcs::BackupSource::Branch(crate::vcs::RawRefName::new(branch));
+    vcs.store_view(dir).ok().and_then(|view| {
+        view.kept
+            .backups
+            .iter()
+            .find(|b| b.mark == mark && b.source == source && b.tip.id() == tip)
+            .map(|b| b.name.as_str().to_owned())
+    })
+}
+
+/// What each replay `record`'s op journaled moved, as reported, in the order
+/// journaled: a branch rebased, its tip kept in a `rebased` backup, or one
+/// that followed its receiving branch, its tip kept in a backup of its own.
+/// A replay whose backup the store does not hold has moved nothing yet.
+pub(crate) fn replays_reported(
+    record: &crate::op_state::OwnerRecord,
+    root: &std::path::Path,
+) -> Vec<crate::op_state::LandingReport> {
+    use crate::op_state::{Intent, LandingReport};
+    let Some(take_in) = &record.take_in else {
+        return Vec::new();
+    };
+    let mut reported: Vec<LandingReport> = Vec::new();
+    for step in take_in.steps() {
+        let Intent::Replay(r) = &step.intent else {
+            continue;
+        };
+        let Some((dir, vcs)) = op_checkout(record, root, &r.repo) else {
+            continue;
+        };
+        let follows = r.base == r.from && r.from != r.onto;
+        let mark = (!follows).then_some(BackupMark::Rebased);
+        let Some(backup) = kept_at(vcs.as_ref(), &dir, &r.branch, &r.from, mark) else {
+            continue;
+        };
+        let report = match follows {
+            true => LandingReport::Followed {
+                repo: r.repo.clone(),
+                to: r.onto.clone(),
+                was: r.from.clone(),
+                backup,
+            },
+            false => LandingReport::Rebased {
+                repo: r.repo.clone(),
+                was: r.from.clone(),
+                backup,
+            },
+        };
+        if !reported.contains(&report) {
+            reported.push(report);
+        }
+    }
+    reported
+}
+
+/// The `rebased` backups `record`'s op kept, one of each branch a step of
+/// it replays or carries at the tip the step replays from, read from the
+/// stores of `root`'s checkouts. One outlives the op where its branch is
+/// published, or where its carry composed fewer commits than it held.
+pub(crate) fn made_by(
+    record: &crate::op_state::OwnerRecord,
+    root: &std::path::Path,
+) -> Vec<crate::op_state::KeptBackup> {
+    use crate::op_state::Intent;
+    let Some(take_in) = &record.take_in else {
+        return Vec::new();
+    };
+    let mut made: Vec<crate::op_state::KeptBackup> = Vec::new();
+    let composed = crate::take_in::composed_carries(record, root);
+    for step in take_in.steps() {
+        let (repo, branch, from, carry) = match &step.intent {
+            Intent::Replay(r) => (&r.repo, &r.branch, &r.from, None),
+            Intent::Carry(c) => (&c.repo, &c.branch, &c.from, Some(c)),
+            _ => continue,
+        };
+        let Some((dir, vcs)) = op_checkout(record, root, repo) else {
+            continue;
+        };
+        let branch = crate::vcs::RawRefName::new(branch.clone());
+        let Some(name) = kept_at(
+            vcs.as_ref(),
+            &dir,
+            branch.as_str(),
+            from,
+            Some(BackupMark::Rebased),
+        ) else {
+            continue;
+        };
+        if made.iter().any(|m| &m.repo == repo && m.name == name) {
+            continue;
+        }
+        let dropped_a_commit = carry.is_some_and(|c| {
+            composed
+                .iter()
+                .find(|composed| composed.step == step.key(&record.id))
+                .and_then(|composed| {
+                    let store = vcs.open_store(&dir).ok()?;
+                    let history = store.history();
+                    let now = history
+                        .commits(&crate::vcs::Range::beyond(&composed.tip, &c.onto))
+                        .ok()?
+                        .len();
+                    let was = history
+                        .commits(&crate::vcs::Range::beyond(&c.from, &c.base))
+                        .ok()?
+                        .len();
+                    Some(now < was)
+                })
+                .unwrap_or(false)
+        });
+        made.push(crate::op_state::KeptBackup {
+            repo: repo.clone(),
+            name,
+            outlives_op: dropped_a_commit || published(vcs.as_ref(), &dir, &branch),
+        });
+    }
+    made
 }
 
 /// Drop `rebased` backups an op journaled, once nothing needs them: its

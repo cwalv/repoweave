@@ -101,9 +101,10 @@ pub enum RestoreLine {
         then: Box<RestoreLine>,
     },
     /// A stop that is not the operation's, where the checkout needs no
-    /// move: left as it is.
+    /// move: left as it is, standing at `at`.
     LeaveStopped {
         stopped: StoppedKind,
+        at: Option<CommitId>,
     },
     /// A stop that is not the operation's, standing on a tip the operation
     /// wrote: the checkout cannot be moved back while it stands, so abort
