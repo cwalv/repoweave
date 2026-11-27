@@ -133,8 +133,10 @@
 # results without failing its build, so a run takes an exclusive lock on
 # `.rwv-gate-run` in the target directory `cargo metadata` names, held for the
 # whole run, and a run that finds it held refuses, naming the holder. The lock
-# is the kernel's (flock(1), or perl's flock where flock(1) is missing), so a
-# killed run releases it with no file to clean up.
+# is the kernel's (flock(1), or perl's flock where flock(1) is missing), held
+# by the watcher and the run it starts alike, so it goes once both have exited,
+# with no file to clean up. A daemon a stage starts, the compiler cache server
+# and wineserver, and the watcher's sleeps do not inherit it.
 #
 # Exits non-zero on the first failure. The windows and apple stages are the
 # exceptions: ci-checks.yml's windows-check job and its macOS run already own
@@ -236,20 +238,31 @@ if [ "${RWV_GATE_WATCHED:-}" != "$PPID" ]; then
     fi
     if ! lock_held; then
         holder="$(cat "$run_lock" 2>/dev/null || true)"
-        printf 'scripts/ci-local.sh: another run holds %s (%s); a second build there replaces the binaries that run is executing and voids its results. Wait for it to finish, or stop it with kill -TERM on its pid.\n' "$target_dir" "${holder:-its pid not yet written}" >&2
+        holder_pid="${holder#pid }"
+        holder_pid="${holder_pid%%,*}"
+        holder_group="${holder#*run group }"
+        holder_group="${holder_group%%,*}"
+        if [[ "$holder_pid" =~ ^[0-9]+$ ]] && kill -0 "$holder_pid" 2>/dev/null; then
+            stop="wait for it to finish, or stop it with kill -TERM $holder_pid"
+        elif [[ "$holder_group" =~ ^[0-9]+$ ]]; then
+            stop="its watcher has exited and its run group $holder_group still holds it; stop that with kill -TERM -- -$holder_group"
+        else
+            stop="find what holds $run_lock with fuser -v or lsof, and stop it"
+        fi
+        printf 'scripts/ci-local.sh: another run holds %s (%s); a second build there replaces the binaries that run is executing and voids its results: %s.\n' "$target_dir" "${holder:-not yet named}" "$stop" >&2
         exit 1
     fi
-    printf 'pid %s, started %s, running %s %s' "$$" "$(date '+%Y-%m-%d %H:%M:%S')" "$0" "$*" > "$run_lock"
     stage_file="$(mktemp "${TMPDIR:-/tmp}/rwv-gate-stage.XXXXXX")"
     set -m
-    RWV_GATE_WATCHED=$$ RWV_GATE_STAGE_FILE="$stage_file" ${niced[@]+"${niced[@]}"} "$0" "$@" 9>&- &
+    RWV_GATE_WATCHED=$$ RWV_GATE_STAGE_FILE="$stage_file" ${niced[@]+"${niced[@]}"} "$0" "$@" &
     gate_child=$!
     set +m
+    printf 'pid %s, run group %s, started %s, running %s %s' "$$" "$gate_child" "$(date '+%Y-%m-%d %H:%M:%S')" "$0" "$*" > "$run_lock"
     stop_group() {
         kill -TERM -- "-$gate_child" 2>/dev/null || true
         local waited=0
         while kill -0 -- "-$gate_child" 2>/dev/null && [ "$waited" -lt "$GATE_TERM_GRACE_SECS" ]; do
-            sleep 1
+            sleep 1 9>&-
             waited=$((waited + 1))
         done
         kill -KILL -- "-$gate_child" 2>/dev/null || true
@@ -461,6 +474,7 @@ write_cache_wrapper() {
     cat >"$1" <<'WRAPPER'
 #!/bin/sh
 (
+    exec 9>&-
     cd / || exit 0
     export TMPDIR="$RWV_CACHE_TMPDIR" SCCACHE_IDLE_TIMEOUT=14400
     if command -v setsid >/dev/null 2>&1; then
@@ -637,7 +651,7 @@ fi
 
 if run_stage windows-wine; then
     header "test suite under Wine as x86_64-pc-windows-gnu binaries"
-    "$(dirname "$0")/windows-wine.sh"
+    "$(dirname "$0")/windows-wine.sh" 9>&-
 fi
 
 if run_stage git-floor; then

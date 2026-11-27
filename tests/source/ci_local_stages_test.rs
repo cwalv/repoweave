@@ -2814,10 +2814,11 @@ fn a_second_run_on_a_held_target_directory_refuses_naming_the_first() {
     assert!(third.status.success(), "{}", stderr_of(&third));
 }
 
-/// A run killed outright leaves no lock behind: the next run on its target
-/// directory goes ahead.
+/// A watcher killed outright leaves its run holding the target directory: a
+/// second run refuses while that run lives, naming its group, and goes ahead
+/// once it is gone.
 #[test]
-fn a_run_killed_outright_releases_its_target_directory() {
+fn a_run_whose_watcher_is_killed_holds_its_target_directory_until_it_ends() {
     let fixture = fixture_repo();
     let stubs = stub_bin_dir();
     let scratch = common::tempdir().unwrap();
@@ -2826,7 +2827,36 @@ fn a_run_killed_outright_releases_its_target_directory() {
 
     first.kill().unwrap();
     first.wait().unwrap();
-    let next = run_ci_local(fixture.path(), stubs.path(), &["--stages=fmt"], &[]);
+    let second = run_ci_local(fixture.path(), stubs.path(), &["--stages=fmt"], &[]);
 
+    assert_eq!(second.status.code(), Some(1), "{}", stderr_of(&second));
+    let said = stderr_of(&second);
+    let group = said
+        .split("its run group ")
+        .nth(1)
+        .and_then(|rest| rest.split_whitespace().next())
+        .unwrap_or_else(|| panic!("the refusal names no run group: {said}"))
+        .to_owned();
+    assert!(said.contains(&format!("kill -TERM -- -{group}")), "{said}");
+    let killed = Command::new("kill")
+        .args(["-KILL", "--", &format!("-{group}")])
+        .status()
+        .unwrap();
+    assert!(killed.success());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while Command::new("kill")
+        .args(["-0", "--", &format!("-{group}")])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .unwrap()
+        .success()
+    {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "run group {group} outlived SIGKILL"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let next = run_ci_local(fixture.path(), stubs.path(), &["--stages=fmt"], &[]);
     assert!(next.status.success(), "{}", stderr_of(&next));
 }
