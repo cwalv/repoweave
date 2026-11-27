@@ -29,9 +29,12 @@ impl Transcript {
     /// A recording in which `root` reads `<sandbox>`.
     pub fn new(root: &Path) -> Self {
         let mut roots = Vec::new();
-        for form in [std::fs::canonicalize(root).ok(), Some(root.to_path_buf())]
-            .into_iter()
-            .flatten()
+        for form in [
+            repoweave::path_spelling::resolve(root).ok(),
+            Some(root.to_path_buf()),
+        ]
+        .into_iter()
+        .flatten()
         {
             roots.push((form, "<sandbox>"));
         }
@@ -44,9 +47,12 @@ impl Transcript {
 
     /// Also read `root` as `name` (a second fixture directory).
     pub fn also(mut self, root: &Path, name: &'static str) -> Self {
-        for form in [std::fs::canonicalize(root).ok(), Some(root.to_path_buf())]
-            .into_iter()
-            .flatten()
+        for form in [
+            repoweave::path_spelling::resolve(root).ok(),
+            Some(root.to_path_buf()),
+        ]
+        .into_iter()
+        .flatten()
         {
             self.roots.push((form, name));
         }
@@ -106,7 +112,7 @@ impl Transcript {
             text = text.replace(&root.display().to_string(), name);
         }
         let tmp = std::env::temp_dir();
-        for form in [std::fs::canonicalize(&tmp).ok(), Some(tmp)]
+        for form in [repoweave::path_spelling::resolve(&tmp).ok(), Some(tmp)]
             .into_iter()
             .flatten()
         {

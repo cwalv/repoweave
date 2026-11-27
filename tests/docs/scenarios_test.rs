@@ -129,7 +129,6 @@ fn npm_and_pnpm_rivals() {
 #[cfg(unix)]
 #[test]
 fn install_false_on_a_host_missing_a_toolchain() {
-    use std::os::unix::fs::PermissionsExt;
     let ws = common::build_workspace("app", &[(MEMBER, "owned")]);
     let sandbox = ws._tmp.path().to_path_buf();
     let primary = ws.workspace.clone();
@@ -147,16 +146,13 @@ fn install_false_on_a_host_missing_a_toolchain() {
 
     let bin = sandbox.join("host-bin");
     std::fs::create_dir_all(&bin).unwrap();
-    std::os::unix::fs::symlink(which::which("git").unwrap(), bin.join("git")).unwrap();
-    let npm = bin.join("npm");
-    std::fs::write(
-        &npm,
+    common::write_executable(
+        &bin.join("npm"),
         "#!/bin/sh\necho 'gyp ERR! find Python: Python.h is missing' >&2\nexit 1\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&npm, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
+    let git = common::tool_only_bin_under(&sandbox, "git");
     t.note("this host has npm but cannot build a native dependency");
-    t.with_path(std::env::join_paths([&bin]).unwrap());
+    t.with_path(std::env::join_paths([&bin, &git]).unwrap());
 
     let second = sandbox.join("second.git");
     common::init_bare_repo_with_commit(&second);
