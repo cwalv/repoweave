@@ -1296,6 +1296,7 @@ mod tests {
         let t = crate::tempdir().unwrap();
         let d = t.path();
         git(d, &["init", "-q", "-b", "main"]);
+        crate::git::LineEndings::Verbatim.pin(d);
         git(d, &["config", "user.name", "t"]);
         git(d, &["config", "user.email", "t@t"]);
         commit_file(d, "f", "base\n", "base");
