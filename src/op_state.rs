@@ -3558,8 +3558,8 @@ mod tests {
         assert_eq!(
             (OP_RECORD_SCHEMA, shape_digest().as_str()),
             PINNED_SHAPE,
-            "the op record's shape and its schema number move together: a shape change \
-             bumps OP_RECORD_SCHEMA and pins the new digest beside it"
+            "the op record's shape is pinned: a shape change pins its new digest here, and \
+             OP_RECORD_SCHEMA moves once per release"
         );
     }
 
