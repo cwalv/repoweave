@@ -494,7 +494,7 @@ fn the_materialize_a_failed_create_hook_names_finishes_the_seat_once_the_cause_i
         &weave.ws,
         &["workweave", "create", "--project", "app", "seat"],
     );
-    assert!(!ok, "{stderr}");
+    assert!(ok, "a failed hook does not fail the creation:\n{stderr}");
     let advised = common::advised_command(&stderr, "rwv materialize");
     let seat = weave.tmp.path().join(".workweaves/app--seat");
     weave.npm(0);
