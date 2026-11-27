@@ -69,6 +69,7 @@ const REFUSED: &[&str] = &[
     "init",
     "integration set",
     "integration set-enabled",
+    "integration swap",
     "land",
     "lock",
     "materialize",

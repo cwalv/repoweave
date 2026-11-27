@@ -3214,6 +3214,10 @@ const SWEPT: &[(&str, &[&[&str]])] = &[
         &[&["integration", "set-enabled", "gita", "true"]],
     ),
     (
+        "integration swap",
+        &[&["integration", "swap", "npm-workspaces", "pnpm-workspaces"]],
+    ),
+    (
         "integration set",
         &[&["integration", "set", "static-files", "files", "[]"]],
     ),

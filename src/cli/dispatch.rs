@@ -2477,6 +2477,7 @@ mod tests {
             &["integration", "set-enabled", "i", "true"],
             true,
         ),
+        ("integration swap", &["integration", "swap", "i", "j"], true),
         (
             "integration set",
             &["integration", "set", "i", "k", "v"],
