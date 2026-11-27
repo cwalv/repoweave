@@ -1088,6 +1088,67 @@ fn add_url_of_a_remote_whose_head_names_no_branch_names_the_ones_it_has() {
     assert_added_tracking(&workspace, &url, repo_path, &clone, "main");
 }
 
+/// A remote that renamed its default branch after the clone was made leaves
+/// the clone's record of that default naming a branch it fetched away: the
+/// adopt reads no default rather than the old name, and its refusal names the
+/// branch the remote has now and the set-head that records it.
+#[test]
+fn adopt_of_a_clone_whose_remote_renamed_its_default_names_the_new_one() {
+    let tmp = common::tempdir().unwrap();
+    let bare = tmp.path().join("acme/renamed.git");
+    init_bare_repo_with_commit(&bare);
+    let (workspace, _project_dir) = setup_workspace_with_project(&tmp, &[]);
+    let repo_path = "local/acme/renamed";
+    let clone = workspace.join(repo_path);
+    common::git_in(
+        &workspace,
+        &["clone", "-q", &bare.to_string_lossy(), repo_path],
+    );
+
+    common::git_in(&bare, &["branch", "-m", "main", "trunk"]);
+    common::git_in(&clone, &["fetch", "-q", "--prune", "origin"]);
+    assert!(
+        common::git_in(&clone, &["symbolic-ref", "refs/remotes/origin/HEAD"])
+            .contains("refs/remotes/origin/main"),
+        "fixture: the clone's record of the default still names the renamed branch"
+    );
+
+    let out = rwv()
+        .args(["member", "add", "--adopt", repo_path])
+        .current_dir(&workspace)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success()
+            && stderr.contains("rwv explain no-remote-default-branch")
+            && stderr.contains("origin names no default branch, and has `trunk`")
+            && stderr.contains(" remote set-head origin <branch>`"),
+        "the refusal names the branch the remote has now and the set-head that records it:\n{stderr}"
+    );
+    let manifest =
+        std::fs::read_to_string(workspace.join("projects/test-project/rwv.toml")).unwrap();
+    assert!(
+        !manifest.contains(repo_path),
+        "a renamed-away default is never recorded as the branch to track:\n{manifest}"
+    );
+
+    common::git_in(&clone, &["checkout", "-q", "trunk"]);
+    common::git_in(&clone, &["remote", "set-head", "origin", "trunk"]);
+    rwv()
+        .args(["member", "add", "--adopt", repo_path])
+        .current_dir(&workspace)
+        .assert()
+        .success();
+    let manifest = Manifest::from_path(&workspace.join("projects/test-project/rwv.toml")).unwrap();
+    assert_eq!(
+        manifest
+            .get_entry(&RepoPath::new(repo_path).unwrap())
+            .map(|entry| entry.branch.to_string()),
+        Some("trunk".to_owned())
+    );
+}
+
 /// A bare upstream at `bare` whose HEAD names `v2.0`, a branch name that
 /// reads as a release tag. With `born`, the branch has a commit.
 fn upstream_on_a_tag_shaped_branch(bare: &Path, born: bool) -> String {
