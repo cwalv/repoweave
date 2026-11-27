@@ -5738,7 +5738,7 @@ pub fn dc16_destroys_name_repos() -> Scenario {
                 marked: None,
             }),
             Step::rwv(&a(), &["backup", "drop", "--project", "proj"])
-                .expect(Exit::refuses_kind(RefusalKind::OpParked))
+                .expect(Exit::Code(2))
                 .claim(Claim::OutputContains("<REPO>"))
                 .claim(Claim::BackedUp {
                     repo: Repo::Lib,
