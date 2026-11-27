@@ -63,7 +63,10 @@ const SEAM: &[Trait] = &[
             ("remote_default_branch", SECOND_READ),
             (
                 "has_commit_identity",
-                Pending("a read of the VCS's configuration outside the views"),
+                Extra(
+                    "the VCS's settings, read before the repository a verb commits in exists, \
+                     where no view can hold them",
+                ),
             ),
             (
                 "clone_attached_at",
