@@ -44,6 +44,7 @@ target: project app (.rwv-active)
 doctor: scanning 2 checkout(s) for drift...
 $ rwv doctor --fix
 [fixed] core: the weave root moved from <sandbox>/ws: carried workweave `feat` of project `app` at <sandbox>/.workweaves/app--feat (2 checkout(s) reattached, 0 operation record(s) rewritten)
+[warning: provenance] core: github/acme/lib of project `app` is at file://<sandbox>/github_acme_lib.git, outside the weave root that moved, so it stays; `rwv member set-url github/acme/lib <url>` re-points it
 [fixed] core: regenerated integration content for project `app` (drift detected)
 [warning: provenance/placement-disagreement] core: app: github/acme/lib: recorded at `github/acme/lib`, but its URL places at `local/.tmp<id>/github_acme_lib` under the canonical layout (report-only; to converge, first land and retire each workweave holding a linked checkout of it, which the move would strand (`app--feat`): commit or set aside its edits and run `rwv land --retire` from it; then run `rwv member place github/acme/lib`, which moves the checkout unless it is already there, re-keys the entry and carries its pin — a `reference` or `fork` role exempts this comparison)
 target: project app (.rwv-active)
@@ -63,6 +64,7 @@ doctor: scanning 4 checkout(s) for drift...
 # the directory holding the weave and its workweaves moves: mv <sandbox> <sandbox>-moved
 $ rwv doctor --fix
 [fixed] core: the weave root moved from <sandbox>/moved: carried workweave `feat` of project `app` at <sandbox>/whole/.workweaves/app--feat (2 checkout(s) reattached, 0 operation record(s) rewritten)
+[warning: provenance] core: github/acme/lib of project `app` is at file://<sandbox>/github_acme_lib.git, outside the weave root that moved, so it stays; `rwv member set-url github/acme/lib <url>` re-points it
 [warning: provenance/placement-disagreement] core: app: github/acme/lib: recorded at `github/acme/lib`, but its URL places at `local/.tmp<id>/github_acme_lib` under the canonical layout (report-only; to converge, first land and retire each workweave holding a linked checkout of it, which the move would strand (`app--feat`): commit or set aside its edits and run `rwv land --retire` from it; then run `rwv member place github/acme/lib`, which moves the checkout unless it is already there, re-keys the entry and carries its pin — a `reference` or `fork` role exempts this comparison)
 target: project app (.rwv-active)
 doctor: scanning 4 checkout(s) for drift...

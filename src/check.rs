@@ -13420,6 +13420,19 @@ pub fn run_check(
         if repairs(ViolationKind::WorkweaveTreeIntegrity) {
             match crate::weave_moved::carry(ctx.primary_path()) {
                 Ok(carry) => {
+                    for c in carry.workweaves {
+                        outln!(
+                        "[fixed] core: the weave root moved from {}: carried workweave `{}` of \
+                         project `{}` at {} ({} checkout(s) reattached, {} operation record(s) \
+                         rewritten)",
+                        c.old_root.display(),
+                        c.name,
+                        c.project,
+                        c.now.display(),
+                        c.checkouts,
+                        c.records
+                    );
+                    }
                     for u in &carry.urls {
                         outln!(
                             "[fixed] core: the weave root moved: re-pointed {} of project `{}` \
@@ -13440,19 +13453,6 @@ pub fn run_check(
                             u.url,
                             u.repo
                         );
-                    }
-                    for c in carry.workweaves {
-                        outln!(
-                        "[fixed] core: the weave root moved from {}: carried workweave `{}` of \
-                         project `{}` at {} ({} checkout(s) reattached, {} operation record(s) \
-                         rewritten)",
-                        c.old_root.display(),
-                        c.name,
-                        c.project,
-                        c.now.display(),
-                        c.checkouts,
-                        c.records
-                    );
                     }
                 }
                 Err(e) => fix_errors.push(crate::integration::IssueMessage::failed(

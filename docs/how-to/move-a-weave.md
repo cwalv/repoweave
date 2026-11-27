@@ -20,6 +20,8 @@ A root that still exists as a weave is another workspace. A workweave whose mark
 
 A workweave moved by itself, away from the container its weave scans, is reported by `rwv doctor` and found again with `rwv doctor --fix` run inside it.
 
-## What it does not touch
+## Remote urls
 
-The `file://` address of a member's remote is the remote's own, so it stays as it is. A member whose remote lived under the moved directory is re-pointed with `rwv member set-url`.
+A `file://` address that lies under the old root, such as a member whose remote is a sibling clone or the project's own records remote, moves with the weave: the repair re-points the remote in the clone's configuration and sets the url in `rwv.toml` and `rwv.lock` as `rwv member set-url` does, and prints a `[fixed]` line for each. A `file://` address outside the old root names a place the move did not touch, so it stays; the repair names it, and `rwv member set-url <repo> <url>` re-points it if that place moved too.
+
+The old root is learned from the workweaves the repair carries, so a weave with no workweave has nothing to learn it from; its remote urls are re-pointed with `rwv member set-url`.

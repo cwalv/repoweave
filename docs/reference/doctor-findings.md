@@ -871,7 +871,9 @@ entry records: it reattaches the workweave's checkouts to the clones that
 register them, records the directory and root where they now stand, writes the
 marker again, and rewrites the paths an operation record or lease names under
 the old root. The workweave directory is found at the recorded path, or at the
-same place relative to the moved root or to the directory beside it. A root that
+same place relative to the moved root or to the directory beside it. The `file://` urls of members and of the project's records remote that lie
+under the old root are re-pointed to the new one, and one outside it is named
+and left. A root that
 still exists as a weave is another workspace, and its workweaves are left
 alone. Where the directory is still a worktree of
 the project clone, it writes the marker again from the entry and the worktree
