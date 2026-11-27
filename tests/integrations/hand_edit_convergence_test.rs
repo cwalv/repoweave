@@ -961,18 +961,17 @@ fn a_failed_install_hook_leaves_the_add_standing_and_says_so() {
     let stderr = stderr_of(&out);
 
     assert!(
-        !out.status.success(),
-        "the hook failure must surface; {stderr}"
+        out.status.success(),
+        "a failed install hook does not fail the add; {stderr}"
     );
     assert!(
         stderr.contains("stand-in cargo: failing"),
         "fixture: the failure is the install hook's; {stderr}"
     );
     assert!(
-        stderr.contains(
-            "rwv.toml was updated and the integration files were regenerated from it; \
-             only the install hooks did not complete"
-        ),
+        stderr.contains("cargo-workspace: the install hook failed")
+            && stderr.contains("`rwv materialize`")
+            && stderr.contains("`rwv integration set cargo-workspace install false`"),
         "{stderr}"
     );
     assert!(
@@ -1012,11 +1011,8 @@ fn a_failed_install_hook_after_add_new_keeps_what_it_created() {
         .unwrap();
     let stderr = stderr_of(&out);
 
-    assert!(!out.status.success(), "{stderr}");
-    assert!(
-        stderr.contains("only the install hooks did not complete"),
-        "{stderr}"
-    );
+    assert!(out.status.success(), "{stderr}");
+    assert!(stderr.contains("the install hook failed"), "{stderr}");
     assert!(
         root.join("acme/fresh").is_dir() && weave.ws.join("local/acme/fresh/.git").is_dir(),
         "the manifest lists the member, so nothing it created is taken back; {stderr}"

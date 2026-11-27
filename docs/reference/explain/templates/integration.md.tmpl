@@ -28,6 +28,13 @@ rwv integration set <name> <key> <value|--unset> [--project <name>] [--no-materi
   refused (`unknown-integration-setting`); the refusal for a key lists the keys
   the integration takes. `enabled` is refused, naming `set-enabled`. `--unset`
   removes the key, whatever it holds, so the integration's default applies.
+- Every integration takes `install`, a boolean that defaults to `true`.
+  `rwv integration set <name> install false` stops every verb running that
+  integration's install hook, `rwv materialize` included; each verb that would
+  have run it prints a `[skipped]` line naming `rwv integration set <name>
+  install true`. A hook that runs and fails is reported at every verb but
+  `rwv materialize` with `install false` as the way to stop it, and the verb
+  exits `0`.
 - A value `rwv.toml` already holds is not rewritten, but the generated files
   are regenerated, so a hand edit of the key is finished by re-running the
   verb.
@@ -50,6 +57,13 @@ Name the files static-files surfaces at the weave root:
 
 ```
 rwv integration set static-files files '["turbo.json", ".eslintrc.json"]'
+```
+
+Stop an integration's install hook running, for a host that cannot build what
+it installs:
+
+```
+rwv integration set uv-workspace install false
 ```
 
 Turn an integration off, then strip what it authored:

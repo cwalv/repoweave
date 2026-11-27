@@ -872,6 +872,274 @@ row!(
     &[]
 );
 
+#[derive(Clone, Copy, Debug)]
+enum Second {
+    Npm,
+    Uv,
+}
+
+impl Second {
+    fn tools(self) -> &'static [&'static str] {
+        match self {
+            Second::Npm => &["npm", "node"],
+            Second::Uv => &["uv"],
+        }
+    }
+
+    fn files(self) -> Vec<(&'static str, String)> {
+        match self {
+            Second::Npm => vec![(
+                "package.json",
+                format!(
+                    "{{\"name\":\"hook\",\"version\":\"1.0.0\",\"scripts\":{{\"install\":\"{}\"}}}}\n",
+                    probed_cargo("cd ../../.. && cargo update")
+                ),
+            )],
+            Second::Uv => vec![
+                (
+                    "pyproject.toml",
+                    "[project]\nname = \"hook\"\nversion = \"1.0.0\"\nrequires-python = \">=3.9\"\n\n\
+                     [build-system]\nrequires = []\nbuild-backend = \"backend\"\nbackend-path = [\".\"]\n\n\
+                     [tool.uv]\ncache-keys = [{ file = \"pyproject.toml\" }, { file = \"../app/Cargo.toml\" }]\n"
+                        .to_string(),
+                ),
+                ("backend.py", UV_BACKEND.to_string()),
+            ],
+        }
+    }
+}
+
+/// The lock's checksum before and after `command`, written under
+/// `$HOOK_PROBE`, so a row can show the hook's own write changed the bytes.
+fn probed_cargo(command: &str) -> String {
+    format!(
+        "cd ../../.. && cksum Cargo.lock > $HOOK_PROBE/before && {} && cksum Cargo.lock > $HOOK_PROBE/after",
+        command.trim_start_matches("cd ../../.. && ")
+    )
+}
+
+const UV_BACKEND: &str = r#"import base64, hashlib, os, subprocess, zipfile
+
+NAME = "hook-1.0.0"
+
+
+def _cksum(path):
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def _cargo_at_root():
+    root = os.path.abspath(os.path.join(os.getcwd(), "..", "..", ".."))
+    probe = os.environ["HOOK_PROBE"]
+    lock = os.path.join(root, "Cargo.lock")
+    with open(os.path.join(probe, "before"), "w") as f:
+        f.write(_cksum(lock))
+    subprocess.run(["cargo", "build"], cwd=root, check=True)
+    with open(os.path.join(probe, "after"), "w") as f:
+        f.write(_cksum(lock))
+
+
+def _metadata():
+    return "Metadata-Version: 2.1\nName: hook\nVersion: 1.0.0\n"
+
+
+def _wheel(directory, editable):
+    name = NAME + "-py3-none-any.whl"
+    entries = {
+        NAME + ".dist-info/METADATA": _metadata(),
+        NAME + ".dist-info/WHEEL": "Wheel-Version: 1.0\nGenerator: backend\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+    }
+    if editable:
+        entries["hook.pth"] = os.getcwd() + "\n"
+    records = []
+    for path, text in entries.items():
+        digest = base64.urlsafe_b64encode(hashlib.sha256(text.encode()).digest()).rstrip(b"=").decode()
+        records.append("%s,sha256=%s,%d" % (path, digest, len(text.encode())))
+    records.append(NAME + ".dist-info/RECORD,,")
+    entries[NAME + ".dist-info/RECORD"] = "\n".join(records) + "\n"
+    with zipfile.ZipFile(os.path.join(directory, name), "w") as z:
+        for path, text in entries.items():
+            z.writestr(path, text)
+    return name
+
+
+def _dist_info(directory):
+    info = os.path.join(directory, NAME + ".dist-info")
+    os.makedirs(info, exist_ok=True)
+    with open(os.path.join(info, "METADATA"), "w") as f:
+        f.write(_metadata())
+    return NAME + ".dist-info"
+
+
+def get_requires_for_build_wheel(config_settings=None):
+    return []
+
+
+def get_requires_for_build_editable(config_settings=None):
+    return []
+
+
+def prepare_metadata_for_build_wheel(metadata_directory, config_settings=None):
+    return _dist_info(metadata_directory)
+
+
+def prepare_metadata_for_build_editable(metadata_directory, config_settings=None):
+    return _dist_info(metadata_directory)
+
+
+def build_wheel(wheel_directory, config_settings=None, metadata_directory=None):
+    _cargo_at_root()
+    return _wheel(wheel_directory, False)
+
+
+def build_editable(wheel_directory, config_settings=None, metadata_directory=None):
+    _cargo_at_root()
+    return _wheel(wheel_directory, True)
+"#;
+
+fn polyglot_row(second: Second, layout: Layout, cargo_installs: bool, name: &str) {
+    if !stage_enabled(name) {
+        return;
+    }
+    require_tools(Eco::Cargo);
+    for tool in second.tools() {
+        assert!(which::which(tool).is_ok(), "`{tool}` is not on PATH");
+    }
+    let mut host = Host::new();
+    let probe = host.tmp.path().join("hook-probe");
+    std::fs::create_dir_all(&probe).unwrap();
+    host.envs.push((
+        "HOOK_PROBE".to_string(),
+        probe.to_string_lossy().into_owned(),
+    ));
+
+    let ws = host.ws();
+    std::fs::create_dir_all(ws.join("projects")).unwrap();
+    host.rwv_ok(&["init", PROJECT, "--history", "linear"], &ws);
+    let lib = host.origin("lib", &Eco::Cargo.files("lib", false));
+    let hook = host.origin("hook", &second.files());
+    let app = host.origin("app", &Eco::Cargo.files("app", true));
+    host.rwv_ok(&["member", "add", &lib], &ws);
+    host.rwv_ok(&["member", "add", &hook], &ws);
+    let root = match layout {
+        Layout::Primary => ws.clone(),
+        Layout::Workweave => {
+            host.rwv_ok(&["workweave", "create", "w"], &ws);
+            let root = host.tmp.path().join(".workweaves").join("demo--w");
+            assert!(root.is_dir(), "{} was not created", root.display());
+            root
+        }
+    };
+    let baseline = Baseline::capture(&root, PROJECT);
+    surfacing_invariants::check(&root, PROJECT, &baseline, Strictness::Strict, &[])
+        .assert_clean(&format!("{name}: after building the weave"));
+    if !cargo_installs {
+        host.rwv_ok(
+            &["integration", "set", "cargo-workspace", "install", "false"],
+            &root,
+        );
+    }
+    let lock = root.join("Cargo.lock");
+    let before_member_add = std::fs::read(&lock).unwrap();
+
+    let mut hook_changed_lock = false;
+    let mut measure = |verb: &str| {
+        use std::io::Write;
+        let probed = |file: &str| std::fs::read_to_string(probe.join(file)).unwrap_or_default();
+        let (hook_before, hook_after) = (probed("before"), probed("after"));
+        for file in ["before", "after"] {
+            let _ = std::fs::remove_file(probe.join(file));
+        }
+        hook_changed_lock |= !hook_before.is_empty() && hook_before != hook_after;
+        let line = format!(
+            "MEASURED {name} [{second:?} {layout:?} {verb}]: hook saw lock {:?} -> {:?}, lock bytes differ from before the verb: {}, {}\n",
+            hook_before.trim(),
+            hook_after.trim(),
+            before_member_add != std::fs::read(&lock).unwrap(),
+            baseline
+                .names()
+                .map(|n| format!("{n}={}", describe(&root, n)))
+                .collect::<Vec<_>>()
+                .join(" ")
+        );
+        let _ = std::io::stderr().write_all(line.as_bytes());
+    };
+
+    host.rwv_ok(&["member", "add", &app], &root);
+    measure("member add");
+    if matches!(layout, Layout::Primary) {
+        surfacing_invariants::check(&root, PROJECT, &baseline, Strictness::Strict, &[])
+            .assert_clean(&format!("{name}: after `rwv member add`"));
+    }
+
+    host.rwv_ok(&["materialize"], &root);
+    measure("materialize");
+    surfacing_invariants::check(&root, PROJECT, &baseline, Strictness::Strict, &[])
+        .assert_clean(&format!("{name}: after `rwv materialize`"));
+    assert!(
+        hook_changed_lock,
+        "{name}: the second ecosystem's hook never changed Cargo.lock"
+    );
+}
+
+macro_rules! polyglot {
+    ($name:ident, $second:expr, $layout:expr, $cargo_installs:expr) => {
+        #[test]
+        fn $name() {
+            polyglot_row($second, $layout, $cargo_installs, stringify!($name));
+        }
+    };
+}
+
+polyglot!(
+    cargo_with_npm_hook_primary,
+    Second::Npm,
+    Layout::Primary,
+    true
+);
+polyglot!(
+    cargo_with_npm_hook_workweave,
+    Second::Npm,
+    Layout::Workweave,
+    true
+);
+polyglot!(
+    cargo_with_uv_hook_primary,
+    Second::Uv,
+    Layout::Primary,
+    true
+);
+polyglot!(
+    cargo_with_uv_hook_workweave,
+    Second::Uv,
+    Layout::Workweave,
+    true
+);
+polyglot!(
+    cargo_install_off_with_npm_hook_primary,
+    Second::Npm,
+    Layout::Primary,
+    false
+);
+polyglot!(
+    cargo_install_off_with_npm_hook_workweave,
+    Second::Npm,
+    Layout::Workweave,
+    false
+);
+polyglot!(
+    cargo_install_off_with_uv_hook_primary,
+    Second::Uv,
+    Layout::Primary,
+    false
+);
+polyglot!(
+    cargo_install_off_with_uv_hook_workweave,
+    Second::Uv,
+    Layout::Workweave,
+    false
+);
+
 /// Returning at once builds nothing: the run is given a temp root that does
 /// not exist, where any weave it began would fail to be made.
 #[test]

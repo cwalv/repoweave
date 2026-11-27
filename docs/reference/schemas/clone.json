@@ -577,6 +577,38 @@
           "additionalProperties": false
         },
         {
+          "description": "The integration's table says `install = false`.",
+          "type": "string",
+          "enum": [
+            "install-disabled"
+          ]
+        },
+        {
+          "description": "The integration's hook ran and failed, and the verb went on because running hooks is not its job. `stop` is the command that stops the hook running.",
+          "type": "object",
+          "required": [
+            "hook-failed"
+          ],
+          "properties": {
+            "hook-failed": {
+              "type": "object",
+              "required": [
+                "error",
+                "stop"
+              ],
+              "properties": {
+                "error": {
+                  "type": "string"
+                },
+                "stop": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        {
           "description": "The verb acted on a project the weave root does not present.",
           "type": "object",
           "required": [

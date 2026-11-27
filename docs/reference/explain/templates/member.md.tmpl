@@ -249,8 +249,9 @@ The manifest edit and the regeneration it drives land together or not at all.
 When activation refuses before the install hooks run — an integration rejects
 the new member, or a surfacing path is occupied — `rwv.toml` and every
 regenerated file are put back as they were, and the error says so. The
-install hooks run after that point and have no undo, so when one fails the
-error says `rwv.toml` was updated; re-running the add re-runs them. A failed
+install hooks run after that point and have no undo, so a hook that fails is
+reported as a skipped effect, naming `rwv materialize` to retry it and `rwv
+integration set <name> install false` to stop it, and the add exits 0. A failed
 hook is not a refused add: the member stands.
 
 A refused add accounts for what it had created by then. A clone it fetched,
@@ -459,7 +460,7 @@ The manifest edit and the regeneration it drives land together or not at all.
 When activation refuses before the install hooks run, `rwv.toml` and every
 regenerated file are put back as they were, the error says so, and `--delete`
 deletes nothing. The install hooks run after that point and have no undo, so
-when one fails the error says `rwv.toml` was updated.
+one that fails is reported as a skipped effect and the removal stands.
 
 ### Examples
 
@@ -564,7 +565,7 @@ The manifest edit and the regeneration land together or not at all: when
 activation refuses before the install hooks run, `rwv.toml` and every
 regenerated file are put back as they were, and the repo's files keep the
 permissions of the role they had. The install hooks run after that point and
-have no undo, so when one fails the error says `rwv.toml` was updated, and the
+have no undo, so one that fails is reported as a skipped effect, and the
 repo is settled for its new role regardless.
 
 ### Examples

@@ -196,7 +196,7 @@ pub fn run_set(
     let manifest_path = project_dir.join(Manifest::FILE_NAME);
     let mut manifest = Manifest::from_path(&manifest_path)
         .with_context(|| format!("failed to load manifest at {}", manifest_path.display()))?;
-    let held = manifest.integration_setting(name, key).cloned();
+    let held = manifest.integration_setting(name, key);
     let before = manifest.clone();
     crate::manifest_commit::judge(views, &project_dir)?;
     let (name_for_edit, key_for_edit, value_for_edit) =

@@ -68,7 +68,7 @@ Member repos whose root `package.json` does **not** declare a `workspaces` key k
 
 ## Install hook
 
-Runs `npm install` at the weave root to update `node_modules/` and `package-lock.json` ([commit policy](./index.md#committed-files-and-committability)). Which verbs run it, and how `--no-materialize` skips it, is the same for every integration: see [Hook points](./index.md#hook-points). With `npm` absent from `PATH` the hook is skipped with a `tool-missing` warning and the verb continues; an `npm install` that runs and fails is an error.
+Runs `npm install` at the weave root to update `node_modules/` and `package-lock.json` ([commit policy](./index.md#committed-files-and-committability)). Which verbs run it, and how `--no-materialize` skips it, is the same for every integration: see [Hook points](./index.md#hook-points). With `npm` absent from `PATH` the hook is skipped with a `tool-missing` warning and the verb continues; a hook that runs and fails is reported as a warning and does not fail the verb, except `rwv materialize`. `rwv integration set npm-workspaces install false` stops the hook at every verb.
 
 ## Deactivation
 

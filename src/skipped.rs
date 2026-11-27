@@ -51,6 +51,12 @@ pub enum SkipReason {
     InsideWorkweave,
     /// The CLI the integration's hook drives is not on `PATH`.
     ToolMissing { tool: String },
+    /// The integration's table says `install = false`.
+    InstallDisabled,
+    /// The integration's hook ran and failed, and the verb went on because
+    /// running hooks is not its job. `stop` is the command that
+    /// stops the hook running.
+    HookFailed { error: String, stop: String },
     /// The verb acted on a project the weave root does not present.
     NotPresented { project: ProjectName },
     /// `rwv update --remote` was narrowed by `--role` or `--repo`.
@@ -81,6 +87,29 @@ impl SkippedEffect {
             integration: Some(integration.name().to_string()),
             reason: SkipReason::ToolMissing {
                 tool: missing.tool().name().to_string(),
+            },
+            remedy: "rwv materialize".to_string(),
+        }
+    }
+
+    /// `integration`'s hook, skipped because its table says `install = false`.
+    pub fn install_disabled(integration: &dyn Integration) -> Self {
+        Self {
+            effect: Effect::InstallHooks,
+            integration: Some(integration.name().to_string()),
+            reason: SkipReason::InstallDisabled,
+            remedy: format!("rwv integration set {} install true", integration.name()),
+        }
+    }
+
+    /// `integration`'s hook, which failed with `error` at a verb that goes on.
+    pub fn hook_failed(integration: &str, error: String) -> Self {
+        Self {
+            effect: Effect::InstallHooks,
+            integration: Some(integration.to_string()),
+            reason: SkipReason::HookFailed {
+                error,
+                stop: format!("rwv integration set {integration} install false"),
             },
             remedy: "rwv materialize".to_string(),
         }
@@ -156,6 +185,21 @@ impl SkippedEffect {
                     self.source()
                 )
             }
+            SkipReason::InstallDisabled => {
+                let source = self.source();
+                return format!(
+                    "[skipped] {source}: the install hook did not run (`install = false` in \
+                     `[integrations.{source}]`); `{remedy}` turns it back on"
+                );
+            }
+            SkipReason::HookFailed { error, stop } => {
+                return format!(
+                    "[warning] {}: the install hook failed, and this verb went on without it: \
+                     {error}; `{remedy}` retries it once the host is ready, and `{stop}` \
+                     stops it running",
+                    self.source()
+                );
+            }
             SkipReason::ProjectAlreadyActive { project } if self.effect == Effect::Activation => {
                 return format!(
                     "rwv clone: skipping auto-activate (project '{project}' already active); \
@@ -216,6 +260,21 @@ mod tests {
                 .starts_with("[warning: tool-missing] npm-workspaces: npm is not on PATH"),
             "got: {}",
             skip.line()
+        );
+    }
+
+    #[test]
+    fn a_failed_hook_names_both_ways_out() {
+        let line = SkippedEffect::hook_failed("uv-workspace", "no Python.h".to_string()).line();
+        assert!(
+            line.contains("uv-workspace: the install hook failed"),
+            "got: {line}"
+        );
+        assert!(line.contains("no Python.h"), "got: {line}");
+        assert!(line.contains("`rwv materialize`"), "got: {line}");
+        assert!(
+            line.contains("`rwv integration set uv-workspace install false`"),
+            "got: {line}"
         );
     }
 

@@ -713,6 +713,8 @@ fn every_skip() -> Vec<SkippedEffect> {
         SkippedEffect::install_hooks(SkipReason::NoMaterialize),
         SkippedEffect::install_hooks(SkipReason::InsideWorkweave),
         SkippedEffect::tool_missing(&NpmWorkspaces, MissingTool::of::<NpmWorkspaces>()),
+        SkippedEffect::install_disabled(&NpmWorkspaces),
+        SkippedEffect::hook_failed("npm-workspaces", "npm install failed".to_string()),
         SkippedEffect::activation_while_active(
             &repoweave::manifest::ProjectName::new("other").unwrap(),
             &repoweave::manifest::ProjectName::new("app").unwrap(),

@@ -408,6 +408,7 @@ pub fn stamp_owned_generation(
 ///
 /// The window before the first reading is not covered and does not need to be —
 /// what precedes the observation is what the generation ran on.
+#[derive(Clone)]
 pub struct ObservedInputs {
     project_dir: std::path::PathBuf,
     project: crate::manifest::ProjectName,
@@ -770,6 +771,58 @@ pub fn reset_unreadable_ledger(dir: &Path) -> anyhow::Result<Option<String>> {
         }
         Ok(fault_under_claim)
     })
+}
+
+/// The attested files of a project directory as rwv's install hooks found
+/// them, so that what the hooks write to one is recorded as the generation it
+/// is: an install hook is rwv running an ecosystem tool over derived state rwv
+/// owns, whichever integration's hook it was.
+pub struct HookWindow {
+    dir: std::path::PathBuf,
+    before: BTreeMap<String, Option<String>>,
+    inputs: ObservedInputs,
+}
+
+impl HookWindow {
+    pub fn open(
+        project_dir: &Path,
+        project: &crate::manifest::ProjectName,
+        workspace_root: &Path,
+    ) -> Self {
+        let before = attested_owned_files(project_dir)
+            .into_iter()
+            .map(|name| {
+                let digest = std::fs::read(project_dir.join(&name))
+                    .ok()
+                    .map(|content| owned_digest(&content));
+                (name, digest)
+            })
+            .collect();
+        Self {
+            dir: project_dir.to_path_buf(),
+            before,
+            inputs: ObservedInputs::observe(project_dir, project, workspace_root),
+        }
+    }
+
+    /// Record each attested file the hooks rewrote, and that no hook recorded
+    /// itself, as a generation from the inputs as they stood when the hooks
+    /// began. A file the hooks did not touch keeps its record.
+    pub fn close(self) -> anyhow::Result<()> {
+        for (name, before) in &self.before {
+            let Ok(content) = std::fs::read(self.dir.join(name)) else {
+                continue;
+            };
+            let now = owned_digest(&content);
+            if before.as_deref() == Some(now.as_str())
+                || recorded_digest(&self.dir, name).as_deref() == Some(now.as_str())
+            {
+                continue;
+            }
+            stamp_owned_generation(&self.dir, name, &content, self.inputs.clone())?;
+        }
+        Ok(())
+    }
 }
 
 /// The files `dir`'s ledger attests, in ledger order.

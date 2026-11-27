@@ -365,6 +365,12 @@ pub fn run_activate_hooks(
     let mut skipped = Vec::new();
     let issues = for_each_enabled(integrations, manifest, |integration, config| {
         let ctx = ctx_base.build_context(config, manifest);
+        if !config.installs() {
+            if integration.hook_has_work(&ctx).unwrap_or(true) {
+                skipped.push(SkippedEffect::install_disabled(integration));
+            }
+            return Ok(Vec::new());
+        }
         let outcome = integration
             .activate_hook(&ctx)
             .map_err(|e| e.context("activate hook failed"))?;
@@ -386,9 +392,10 @@ pub fn any_hook_has_work(
     let default_config = IntegrationConfig::default();
     let has_work = enabled_integrations(integrations, manifest, &default_config).any(
         |(integration, config)| {
-            integration
-                .hook_has_work(&ctx_base.build_context(config, manifest))
-                .unwrap_or(true)
+            config.installs()
+                && integration
+                    .hook_has_work(&ctx_base.build_context(config, manifest))
+                    .unwrap_or(true)
         },
     );
     has_work

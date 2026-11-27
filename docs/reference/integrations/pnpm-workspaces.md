@@ -66,7 +66,7 @@ Member repos without a `pnpm-workspace.yaml`, or whose `pnpm-workspace.yaml` has
 
 ## Install hook
 
-Runs `pnpm install` at the weave root to update `node_modules/` and `pnpm-lock.yaml` ([commit policy](./index.md#committed-files-and-committability)). Which verbs run it, and how `--no-materialize` skips it, is the same for every integration: see [Hook points](./index.md#hook-points). With `pnpm` absent from `PATH` the hook is skipped with a `tool-missing` warning and the verb continues; a `pnpm install` that runs and fails is an error. A pnpm below 10.6 does not read `lockfileDir:` from `pnpm-workspace.yaml` and would write the lock at the weave root, so the hook fails before installing, naming the version it found.
+Runs `pnpm install` at the weave root to update `node_modules/` and `pnpm-lock.yaml` ([commit policy](./index.md#committed-files-and-committability)). Which verbs run it, and how `--no-materialize` skips it, is the same for every integration: see [Hook points](./index.md#hook-points). With `pnpm` absent from `PATH` the hook is skipped with a `tool-missing` warning and the verb continues; a hook that runs and fails is reported as a warning and does not fail the verb, except `rwv materialize`. A pnpm below 10.6 does not read `lockfileDir:` from `pnpm-workspace.yaml` and would write the lock at the weave root, so the hook fails before installing, naming the version it found. `rwv integration set pnpm-workspaces install false` stops the hook at every verb.
 
 While `npm-workspaces` is also enabled, the install hooks are not run and the verb is refused (`rival-integrations-enabled`); turn one of the two off.
 

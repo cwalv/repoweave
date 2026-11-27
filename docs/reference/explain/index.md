@@ -68,6 +68,6 @@ rwv explain <verb> --schema
 
 - **each** — run one command in each repo of the checkout (bundled plugin) (`--json` available)
 
-`resolve`, `completions` and `setup` have no bundle; `rwv <verb> --help` describes them.
+`completions` has no bundle; `rwv completions --help` describes it.
 
 `rwv explain <token>` serves the entry for a refusal token, a `rwv doctor` finding kind, or a VCS error kind. `rwv explain <kind>/<sub-kind>` serves the entry for a finding's sub-kind.

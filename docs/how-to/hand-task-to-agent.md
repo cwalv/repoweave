@@ -62,7 +62,7 @@ When creating a workweave for an agent (`rwv workweave create agent-task-99`), t
 - isolated tool state (`node_modules/`, `.venv/`, `target/`), installed by the integration install hooks `create` runs, and its own `rwv.lock`
 - a `.rwv-workweave` marker pointing back to the parent workspace
 
-A workweave created by `claude --worktree`, through the `WorktreeCreate` hook `rwv setup claude` registers, is handed over even when an install hook fails: the failure is a warning on stderr naming `rwv materialize`, and the agent's tool state is incomplete until someone runs `rwv materialize` inside the workweave. A manual `rwv workweave create` exits 1 in the same case, and keeps the workweave.
+A workweave created by `claude --worktree`, through the `WorktreeCreate` hook `rwv setup claude` registers, is handed over even when an install hook fails: the failure is a warning on stderr naming `rwv materialize`, and the agent's tool state is incomplete until someone runs `rwv materialize` inside the workweave. A manual `rwv workweave create` keeps the workweave and exits 0 in the same case, with the same warning.
 
 When the agent finishes committing across member repos, `rwv land --retire` relocks the workweave, composes the work onto its target's tip, fast-forwards the target where it is checked out, and deletes the workweave. If a conflict occurs, the workweave is preserved so the agent or operator can resolve it and run `rwv land --continue`.
 

@@ -142,7 +142,7 @@ Re-running an identical spelling on a clean workweave whose marker matches retur
 2. **Project worktree & marker** — creates the project worktree at `projects/<project>/` on the workweave's branch (or detached) and writes `.rwv-workweave` at the workweave root.
 3. **Activation** — surfaces workweave-root symlinks, fits host settings such as the cargo `rustc-wrapper` key, runs the integration install hooks (`npm install`, `uv sync`, `cargo fetch`, …) in the new workweave, then verifies the integration files in `projects/<project>/`: a missing or drifted one is reported as a warning naming `rwv doctor --fix`, and `create` authors none. `--no-materialize` skips the hooks; `rwv materialize` inside the workweave runs them later.
 
-On success `create` ends with `workweave <name>: <absolute path>` on stdout (under `--hook-mode` and `--claude-hook`, the path alone). A failure before the install hooks rolls the workweave back. An install hook that fails after the workweave is created and registered does not: the workweave is kept, and `create` exits 1 with `workweave created at <path>; only its install hooks did not complete. Fix the cause, then run rwv materialize inside it`. Under `--hook-mode` and `--claude-hook` the same failure is a warning on stderr and `create` exits 0, so the agent runtime that asked for the workweave still gets its path. A missing tool is a `tool-missing` warning in every mode.
+On success `create` ends with `workweave <name>: <absolute path>` on stdout (under `--hook-mode` and `--claude-hook`, the path alone). A failure before the install hooks rolls the workweave back. An install hook that fails after the workweave is created and registered does not roll it back: the workweave is kept, the failure is reported as a skipped effect naming `rwv materialize` and `rwv integration set <integration> install false`, and `create` exits 0. A missing tool is a `tool-missing` warning in every mode.
 
 | Flag | Effect |
 |---|---|
@@ -908,6 +908,8 @@ Write `enabled` for the integration. Turning it on authors the managed files it 
 
 Write any other key of the integration's table. `<value>` is a TOML value: quote a string (`'"sccache"'`) and bracket a list (`'["turbo.json"]'`). `enabled` is refused (`inapplicable-flag`), naming `set-enabled`. `--unset` removes the key, whatever it holds, so the integration's default applies; a key the table does not hold is reported and nothing changes.
 
+Every integration takes `install`, a boolean that defaults to `true`. `rwv integration set <name> install false` stops every verb running that integration's install hook, `rwv materialize` included, and each verb that would have run it says so with a `[skipped]` line naming `rwv integration set <name> install true`. A verb other than `rwv materialize` whose hook runs and fails reports the failure the same way and exits 0, naming `install false` as the way to stop the hook running.
+
 | Flag | Effect |
 |---|---|
 | `--unset` | Remove the key instead of writing a value |
@@ -925,7 +927,7 @@ Switch the active project in the primary weave. `rwv activate <project>` is proj
 
 `rwv activate` moves no checkout. A member the project and the project the weave root presents both list has one checkout, and the incoming project's install hooks run against it, so `rwv activate` refuses, before changing anything, while such a member holds uncommitted changes or an operation in progress (`edits`) or is not where the incoming project's checked-out branch puts it (`alignment`). The `edits` refusal offers committing the changes or setting them aside; the `alignment` refusal offers `rwv activate <project> --update`. A project already presented is never refused over its own members.
 
-An install hook whose tool is not on `PATH` does not fail the verb: it prints ``[warning: tool-missing] <integration>: <tool> is not on PATH, so this integration's install hook did not run; install <tool>, then run `rwv materialize` `` (finding kind `tool-missing`) and the other hooks still run. This holds for every verb that runs install hooks. Every line a verb prints for a side effect it skipped is listed under [Skipped side effects](#skipped-side-effects). A hook whose tool runs and fails is an error: the verb exits 1, and `activate` leaves `.rwv-active` unwritten.
+An install hook whose tool is not on `PATH` does not fail the verb: it prints ``[warning: tool-missing] <integration>: <tool> is not on PATH, so this integration's install hook did not run; install <tool>, then run `rwv materialize` `` (finding kind `tool-missing`) and the other hooks still run. This holds for every verb that runs install hooks. Every line a verb prints for a side effect it skipped is listed under [Skipped side effects](#skipped-side-effects). A hook whose tool runs and fails does not fail `activate`: the failure is reported as a skipped effect and `activate` exits 0.
 
 `.rwv-active` is the single source of truth for the active project; CWD does not override.
 
@@ -946,7 +948,7 @@ Reconcile integration-managed workspace files, weave-root symlinks, and install 
 | 3. Surfacing repair | Re-creates missing or broken weave-root symlinks for the project |
 | 4. Drift check | If an attested generated file's bytes differ from the accepted generation, refuses (`unaccepted-generated-content`) unless `--regenerate-drifted` or `--adopt-drifted` is passed |
 | 5. Host settings | Fits host-dependent settings, such as the cargo `rustc-wrapper` key, to this machine |
-| 6. Install hooks | Runs each enabled integration's non-advancing install command (`npm install`, `pnpm install`, `uv sync`, `cargo fetch`) without moving existing dependency pins. A generated lock file whose inputs changed (`derived-state-stale`) is re-derived here, by the tool that writes it |
+| 6. Install hooks | Runs each enabled integration's non-advancing install command (`npm install`, `pnpm install`, `uv sync`, `cargo fetch`) without moving existing dependency pins, except for an integration whose `install` is `false`, which is reported as skipped. A hook that fails fails the verb, which is the only verb it does. A generated lock file whose inputs changed (`derived-state-stale`) is re-derived here, by the tool that writes it |
 
 `rwv materialize` does not rewrite integration workspace files to pick up `rwv.toml` changes: after the install hooks it reports a missing or drifted `package.json`, `go.work` or `Cargo.toml` region as a warning naming `rwv doctor --fix`, which regenerates it.
 
@@ -988,13 +990,16 @@ nothing.
 | `update --remote` with `--role` or `--repo`, which regenerates nothing and runs no hooks | ``[skipped] core: the integration files were not regenerated (the update was narrowed by --role or --repo); `rwv doctor --fix` regenerates them`` and ``[skipped] core: the install hooks did not run (the update was narrowed by --role or --repo); `rwv materialize` runs them`` |
 | `clone <source>` while another project is active (on stdout in text mode, stderr under `--json`) | ``rwv clone: skipping auto-activate (project '<active>' already active); `rwv activate <cloned>` selects it and runs its install hooks`` |
 | `update`, its project already active, when it cloned a missing member or realigned one to its pin | ``[skipped] core: the install hooks did not run (project `<project>` is the one presented here, and aligning its members runs none); `rwv materialize` runs them`` (with `--project` naming a project the root does not present, the `rwv activate <project>` form above) |
+| An integration whose `install` is `false`, on every verb that would run its hook, `rwv materialize` included | ``[skipped] <integration>: the install hook did not run (`install = false` in `[integrations.<integration>]`); `rwv integration set <integration> install true` turns it back on`` |
+| An install hook that runs and fails, on every verb that runs hooks except `rwv materialize`, which fails instead | ``[warning] <integration>: the install hook failed, and this verb went on without it: <error>; `rwv materialize` retries it once the host is ready, and `rwv integration set <integration> install false` stops it running`` |
 | An install hook whose tool is not on `PATH`, on every verb that runs hooks | ``[warning: tool-missing] <integration>: <tool> is not on PATH, so this integration's install hook did not run; install <tool>, then run `rwv materialize` `` |
 
 Under `--json`, at every `-j`, the `rwv clone`, `rwv update` and
 `rwv update --remote` envelopes, and `rwv pull`'s, carry a `skipped` array, present and empty when nothing was
 skipped. Each record has `effect` (`install-hooks`, `integration-files`,
 `weave-root-links` or `activation`), `reason` (`no-materialize`,
-`inside-workweave`, `narrowed`, or an object: `tool-missing` with the tool,
+`inside-workweave`, `narrowed`, `install-disabled`, or an object: `tool-missing` with the tool,
+`hook-failed` with the `error` and `stop`, the command that stops the hook,
 `not-presented` or `project-already-active` with the project), `remedy` (the
 command), and `integration` for a single integration's hook. For example:
 

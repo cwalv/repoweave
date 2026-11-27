@@ -30,7 +30,7 @@ Integration work is split across authoring, surfacing, install hooks, and inspec
   - Run by `rwv doctor --fix` only when it regenerates.
   - Inside a workweave the authoring verbs run no hooks; run `rwv materialize` there.
   - `--no-materialize` skips them on every verb that runs them except `rwv materialize` and `rwv doctor --fix`, where running them is the point.
-  - A hook whose tool is not on `PATH` is skipped with a `tool-missing` warning naming `rwv materialize`, and the other hooks still run. A tool that runs and fails is an error: the verb exits 1.
+  - A hook whose tool is not on `PATH` is skipped with a `tool-missing` warning naming `rwv materialize`, and the other hooks still run. A tool that runs and fails fails `rwv materialize`; any other verb prints a `[warning]` naming the integration and the tool's error, with `rwv materialize` to retry and `rwv integration set <name> install false` to stop the hook, and exits 0. An integration whose `install` is `false` runs no hook at any verb, `rwv materialize` included, and each verb that would have run it prints a `[skipped]` line naming `rwv integration set <name> install true`.
 - **Check & verify** — read-only inspection. Per-integration checks cover tool availability, settings, and member compatibility; verify covers content drift in the files the integration manages. `rwv doctor` runs both. `rwv activate`, `rwv materialize`, `rwv workweave create`, and the activation a `rwv clone` or `rwv update` performs run both after their install hooks, printing each finding as a `[warning: <kind>]` line headed by the kind `rwv explain` and `rwv doctor --kind` take; a `rwv clone` or `rwv update` that activates nothing does not. Surfacing-link integrity at the weave root is checked by `rwv doctor` for every integration alike.
 
 | Lifecycle event | Trigger | Weave-root symlinks | Project-dir config | Ecosystem lockfiles |
@@ -83,9 +83,9 @@ enabled = true
 files = ["turbo.json", ".eslintrc.json"]
 ```
 
-Each table accepts `enabled` plus the keys its integration reads:
+Each table accepts `enabled` and `install` (a boolean, default `true`, that `false` stops the integration's install hook) plus the keys its integration reads:
 
-| Integration | Keys besides `enabled` |
+| Integration | Keys besides `enabled` and `install` |
 |---|---|
 | `npm-workspaces`, `pnpm-workspaces`, `uv-workspace`, `gita` | — |
 | `go-work` | `go-version` |
@@ -93,7 +93,7 @@ Each table accepts `enabled` plus the keys its integration reads:
 | `vscode-workspace` | `hide-dotfiles` |
 | `static-files` | `files` |
 
-An unknown key in one of these tables, a table naming an integration that does not exist, or an `enabled` that is not `true` or `false`, is refused when `rwv.toml` is parsed: every verb that reads the manifest exits 1 with the TOML line and column and what was expected, which is the accepted names (and, for a key or a table, the nearest one when one is close) and `true` or `false` for `enabled` (`rwv status` and `rwv prime` skip the project with a warning instead, and `rwv each` names the manifest as why it has no repo to run in). A key whose value has the wrong type is reported by `rwv doctor` as `malformed-settings`, for every key above besides `enabled`, and it also stops every verb that runs install hooks from running them until it is corrected.
+An unknown key in one of these tables, a table naming an integration that does not exist, or an `enabled` or `install` that is not `true` or `false`, is refused when `rwv.toml` is parsed: every verb that reads the manifest exits 1 with the TOML line and column and what was expected, which is the accepted names (and, for a key or a table, the nearest one when one is close) and `true` or `false` for `enabled` (`rwv status` and `rwv prime` skip the project with a warning instead, and `rwv each` names the manifest as why it has no repo to run in). A key whose value has the wrong type is reported by `rwv doctor` as `malformed-settings`, for every key above besides `enabled` and `install`, and it also stops every verb that runs install hooks from running them until it is corrected.
 
 Changing `enabled` takes effect at the next authoring pass or `rwv doctor --fix` for a newly enabled integration, and at `rwv materialize` for a newly disabled one — see [add an integration](../../how-to/add-an-integration.md).
 

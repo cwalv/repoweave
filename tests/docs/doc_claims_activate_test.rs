@@ -659,7 +659,7 @@ fn activate_runs_the_install_hook_and_no_materialize_withholds_it() {
 /// would read the same as one that skipped for its tool.
 #[cfg(unix)]
 #[test]
-fn activate_warns_when_the_install_command_is_missing_and_fails_when_it_fails() {
+fn activate_warns_when_the_install_command_is_missing_or_fails() {
     let tmp = common::tempdir().unwrap();
     let ws_root = tmp.path().join("ws");
     make_npm_workspace(&ws_root, "frontend");
@@ -708,15 +708,18 @@ fn activate_warns_when_the_install_command_is_missing_and_fails_when_it_fails() 
         .unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        !output.status.success(),
-        "a failed install hook is an activate failure, not a warning"
+        output.status.success(),
+        "a failed install hook is reported, not an activate failure; got:\n{stderr}"
     );
     assert!(
-        stderr.contains("activate hook failed"),
-        "the refusal names the stage that failed; got:\n{stderr}"
+        stderr.contains("npm-workspaces: the install hook failed")
+            && stderr.contains("`rwv materialize`"),
+        "the report names the integration and the verb that retries; got:\n{stderr}"
     );
-    assert!(
-        !ws_root.join(".rwv-active").exists(),
-        ".rwv-active must not be written when an install hook fails"
+    assert_eq!(
+        std::fs::read_to_string(ws_root.join(".rwv-active"))
+            .unwrap_or_default()
+            .trim(),
+        "npm-proj"
     );
 }

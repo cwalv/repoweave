@@ -301,13 +301,12 @@ fn a_hook_that_fails_at_create_keeps_the_seat_and_names_materialize() {
         &["workweave", "create", "--project", "app", "seat"],
     );
     assert!(
-        !ok,
-        "a failed install hook still fails the verb:\n{stdout}\n{stderr}"
+        ok,
+        "a failed install hook does not fail a create:\n{stdout}\n{stderr}"
     );
     assert!(
-        stderr.contains("only its install hooks did not complete")
-            && stderr.contains("rwv materialize"),
-        "the failure must say the seat exists and name the verb that finishes it:\n{stderr}"
+        stderr.contains("the install hook failed") && stderr.contains("`rwv materialize`"),
+        "the failure must name the verb that finishes the seat:\n{stderr}"
     );
     let seat = weave.tmp.path().join(".workweaves/app--seat");
     assert!(
@@ -323,8 +322,8 @@ fn a_hook_that_fails_at_create_keeps_the_seat_and_names_materialize() {
 }
 
 /// Under `--hook-mode` an agent runtime is waiting for the seat's path, and a
-/// seat whose hooks failed is still a seat: the create exits 0, prints the
-/// path as usual, and the failure is a warning naming `rwv materialize`.
+/// seat whose hooks failed is still a seat: the create prints the path as
+/// usual, and the failure is a warning naming `rwv materialize`.
 #[test]
 fn hook_mode_create_hands_over_a_seat_whose_hooks_failed() {
     let weave = Weave::new();
@@ -385,8 +384,8 @@ fn assert_hook_failure_handed_over(weave: &Weave, name: &str, stdout: &str, stde
     );
     assert!(
         stderr.contains("warning")
-            && stderr.contains("only its install hooks did not complete")
-            && stderr.contains("rwv materialize"),
+            && stderr.contains("the install hook failed")
+            && stderr.contains("`rwv materialize`"),
         "the failure must be warned about, naming the verb that finishes it:\n{stderr}"
     );
     assert!(

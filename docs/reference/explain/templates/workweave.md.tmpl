@@ -136,11 +136,12 @@ listing what differs, and changes nothing.
    authors none.
    A hook whose tool is not on `PATH` is skipped with a `tool-missing`
    warning. A hook that fails leaves the workweave created and registered,
-   and the command exits non-zero naming `rwv materialize`, which finishes it
-   once the cause is fixed. Under `--hook-mode`, and for the `WorktreeCreate`
-   request `--claude-hook` handles, the agent runtime is waiting for the
-   workweave: the create exits `0`, prints the path as usual, and the failure
-   is a warning on stderr naming `rwv materialize`.
+   reports the failure as a skipped effect naming `rwv materialize`, which
+   finishes it once the cause is fixed, and `rwv integration set <name>
+   install false`, which stops the hook running, and the create exits `0`.
+   Under `--hook-mode`, and for the `WorktreeCreate` request `--claude-hook`
+   handles, the agent runtime is waiting for the workweave: the create prints
+   the path as usual.
 6. An entry in the project clone's workweave index recording the workweave's
    absolute path and the workspace it was forked from. The index is kept in the
    directory the clone shares with its worktrees, outside the working tree, so
@@ -329,8 +330,7 @@ null when that repo is detached or cannot be read):
 - `3` — `delete` removed the workweave and the deletion rule kept at least one
   branch; the output lists each and why.
 - non-zero — operation failed; see stderr for details. For `create`, a failed
-  install hook is non-zero too, though the workweave was created and is kept —
-  except under `--hook-mode` or `--claude-hook`, where it is a warning and the
+  install hook is not a failure: the workweave is created and kept, and the
   create exits `0`.
 
 ## Examples
@@ -402,6 +402,7 @@ rwv workweave list --project foundations
 - *name taken* — the workweave exists and is not what this spelling would
   make: uncommitted changes in it, another parent or branch, or no marker. The
   line lists what differs; nothing changed.
-- *workweave created at …; only its install hooks did not complete* — an
-  install hook failed in the new workweave. The workweave is usable; fix the
-  cause the hook reported, then run `rwv materialize` inside it.
+- *workweave created at …; only its install hooks did not complete* — the
+  install hooks could not be run at all, for example over a malformed
+  `[integrations.<name>]` setting. The workweave is usable; fix the cause the
+  error names, then run `rwv materialize` inside it.

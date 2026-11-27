@@ -38,7 +38,10 @@ fn npm_workspaces_activate_hook_runs_npm_install() {
         1,
         &[],
     );
-    assert!(!ok, "activation must fail when the hook's tool does");
+    assert!(
+        ok,
+        "activation goes on, reporting the failure, when the hook's tool fails"
+    );
     assert_eq!(
         ran.trim(),
         "install",
@@ -103,7 +106,10 @@ fn cargo_workspace_activate_hook_reaches_cargo_and_follows_its_exit() {
         1,
         &["projects/app/Cargo.lock"],
     );
-    assert!(!ok, "activation must fail when the hook's tool does");
+    assert!(
+        ok,
+        "activation goes on, reporting the failure, when the hook's tool fails"
+    );
     assert!(
         !ran.trim().is_empty(),
         "a failing cargo is still a cargo the hook reached; got: {ran:?}"
@@ -217,8 +223,8 @@ fn cargo_activate_hook_failure_names_exclude_and_members_hints() {
     );
 
     assert!(
-        !out.status.success(),
-        "activation must fail when the cargo hook does:\n{report}"
+        out.status.success() && report.contains("cargo-workspace: the install hook failed"),
+        "activation goes on, reporting the failure, when the cargo hook fails:\n{report}"
     );
     assert!(
         report.contains("rwv integration set cargo-workspace exclude"),
@@ -336,7 +342,10 @@ fn uv_workspace_activate_hook_runs_uv_sync() {
         1,
         &[],
     );
-    assert!(!ok, "activation must fail when the hook's tool does");
+    assert!(
+        ok,
+        "activation goes on, reporting the failure, when the hook's tool fails"
+    );
     assert_eq!(
         ran.trim(),
         "sync",
@@ -401,7 +410,10 @@ fn pnpm_workspaces_activate_hook_runs_pnpm_install() {
         1,
         &[],
     );
-    assert!(!ok, "activation must fail when the hook's tool does");
+    assert!(
+        ok,
+        "activation goes on, reporting the failure, when the hook's tool fails"
+    );
     assert_eq!(
         ran.trim(),
         "install",

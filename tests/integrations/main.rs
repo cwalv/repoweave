@@ -28,6 +28,7 @@ mod hook_pin_survival_test;
 mod hook_rejection_hint_test;
 mod hook_tool_missing_test;
 mod hook_withhold_scope_test;
+mod install_opt_out_test;
 mod install_tool_relative_path_test;
 mod integration_enablement_test;
 mod integration_framework_test;

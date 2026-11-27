@@ -3325,7 +3325,7 @@ mod tests {
     /// file, then `vcs.rs`, then `manifest.rs`; a type declared in another
     /// module is read by its name alone, and a hand-written serde impl is not
     /// read at all, so a change inside one is not seen here.
-    const PINNED_SHAPE: (u32, &str) = (9, "f6d05148644c529a");
+    const PINNED_SHAPE: (u32, &str) = (9, "3694121d3c72b6c0");
 
     fn declaration_of<'a>(source: &'a [&'a str], name: &str) -> Option<Vec<&'a str>> {
         let start = source.iter().position(|line| {

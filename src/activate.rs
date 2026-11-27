@@ -1226,10 +1226,24 @@ fn run_hooks(
         Some(_) => None,
     };
     if let Some(permit) = permit {
+        let window = crate::owned_state::HookWindow::open(
+            ctx_base.output_dir(),
+            ctx_base.project(),
+            ctx_base.workspace_root(),
+        );
         let hooks = run_activate_hooks(permit, integrations, manifest, ctx_base);
         hooks.skipped.iter().for_each(SkippedEffect::report);
         skipped.extend(hooks.skipped);
-        report_and_check_activate_hook_issues(&hooks.issues)?;
+        let outcome = match mode {
+            ActivationMode::Materialize(_) => {
+                report_and_check_activate_hook_issues(&hooks.issues).map(|()| Vec::new())
+            }
+            ActivationMode::Intent | ActivationMode::Context => {
+                Ok(converge_over_failed_hooks(&hooks.issues))
+            }
+        };
+        window.close()?;
+        skipped.extend(outcome?);
         if let Err(e) = project_vcs.rerecord_unchanged(ctx_base.output_dir()) {
             eprintln!(
                 "[warning] core: {}: files the install hooks rewrote without changing may \
@@ -1494,6 +1508,25 @@ fn report_and_check_activate_hook_issues(
         (Some(kind), None) => Err(crate::refusal::refusing(kind, tally)),
         _ => Err(tally),
     }
+}
+
+/// Report the hooks' findings for a verb whose job is not running hooks: a
+/// failed hook is reported as a skipped effect and the verb goes on, since the
+/// change it made is already committed.
+fn converge_over_failed_hooks(issues: &[crate::integration::Issue]) -> Vec<SkippedEffect> {
+    let mut failed = Vec::new();
+    for issue in issues {
+        match issue.severity {
+            Severity::Warning => eprintln!("[warning] {}: {}", issue.source, issue.message),
+            Severity::Error => {
+                let skip =
+                    SkippedEffect::hook_failed(issue.source.name(), issue.message.to_string());
+                skip.report();
+                failed.push(skip);
+            }
+        }
+    }
+    failed
 }
 
 /// Remove activation symlinks at the workspace root (recursively), restricted

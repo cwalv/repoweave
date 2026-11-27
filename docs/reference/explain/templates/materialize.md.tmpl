@@ -53,7 +53,9 @@ materializing. One word names the operation on both sides.
 5. **Install hooks.** Each enabled integration's hook runs against the
    now-in-place symlinks. A hook whose tool is not on `PATH` is skipped with a
    `tool-missing` warning and the others still run; a hook that runs and
-   fails is an error.
+   fails fails this verb, which is the only verb a failed hook fails. An
+   integration whose `install` is `false` runs no hook and is reported as
+   skipped.
 6. **Report.** The integrations' checks and verification run against what
    the steps above left, and print as `[warning: <kind>]`
    lines — the same pass, worded the same way, as `rwv activate` and

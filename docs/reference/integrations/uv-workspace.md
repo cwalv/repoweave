@@ -52,7 +52,7 @@ uv's `workspace = true` silently overrides version constraints, so version misma
 
 ## Install hook
 
-Runs `uv sync` at the weave root to update `.venv/` and `uv.lock` ([commit policy](./index.md#committed-files-and-committability)). Which verbs run it, and how `--no-materialize` skips it, is the same for every integration: see [Hook points](./index.md#hook-points). With `uv` absent from `PATH` the hook is skipped with a `tool-missing` warning and the verb continues; a `uv sync` that runs and fails is an error.
+Runs `uv sync` at the weave root to update `.venv/` and `uv.lock` ([commit policy](./index.md#committed-files-and-committability)). Which verbs run it, and how `--no-materialize` skips it, is the same for every integration: see [Hook points](./index.md#hook-points). With `uv` absent from `PATH` the hook is skipped with a `tool-missing` warning and the verb continues; a hook that runs and fails is reported as a warning and does not fail the verb, except `rwv materialize`. `rwv integration set uv-workspace install false` stops the hook at every verb.
 
 ### Polyglot cargo+uv: a compiled extension can go stale
 

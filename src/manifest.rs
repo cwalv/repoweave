@@ -1406,12 +1406,14 @@ impl Enablement {
 
 /// Per-integration configuration from the `[integrations]` table.
 ///
-/// The framework reads one key, `enabled`, into an `Enablement`. Every other
-/// key stays a raw TOML table so each integration can define its own typed
-/// settings struct without polluting a shared flat struct.
+/// The framework reads two keys, `enabled` into an `Enablement` and `install`
+/// into whether the integration's install hook runs. Every other key stays a
+/// raw TOML table so each integration can define its own typed settings struct
+/// without polluting a shared flat struct.
 #[derive(Debug, Clone, Default)]
 pub struct IntegrationConfig {
     enablement: Enablement,
+    install: Option<bool>,
     settings: toml::Table,
 }
 
@@ -1426,6 +1428,9 @@ impl Serialize for IntegrationConfig {
         if let Some(on) = stated {
             table.insert(Self::ENABLED_KEY.to_string(), toml::Value::Boolean(on));
         }
+        if let Some(install) = self.install {
+            table.insert(Self::INSTALL_KEY.to_string(), toml::Value::Boolean(install));
+        }
         table.serialize(serializer)
     }
 }
@@ -1437,19 +1442,39 @@ impl<'de> Deserialize<'de> for IntegrationConfig {
             None => Enablement::Default,
             Some(value) => Enablement::deserialize(value).map_err(serde::de::Error::custom)?,
         };
+        let install = match settings.remove(Self::INSTALL_KEY) {
+            None => None,
+            Some(toml::Value::Boolean(install)) => Some(install),
+            Some(other) => {
+                return Err(serde::de::Error::custom(format!(
+                    "`{}` must be `true` or `false`, not `{other}`",
+                    Self::INSTALL_KEY
+                )))
+            }
+        };
         Ok(Self {
             enablement,
+            install,
             settings,
         })
     }
 }
 
 impl IntegrationConfig {
-    /// The one key every `[integrations.<name>]` table accepts.
     pub(crate) const ENABLED_KEY: &'static str = "enabled";
+    pub(crate) const INSTALL_KEY: &'static str = "install";
+
+    /// The keys every `[integrations.<name>]` table accepts.
+    pub(crate) const FRAMEWORK_KEYS: [&'static str; 2] = [Self::ENABLED_KEY, Self::INSTALL_KEY];
 
     pub(crate) fn enablement(&self) -> Enablement {
         self.enablement
+    }
+
+    /// Whether the integration's install hook may run; true unless the table
+    /// says `install = false`.
+    pub(crate) fn installs(&self) -> bool {
+        self.install.unwrap_or(true)
     }
 
     /// Parse integration-specific settings into a typed struct.
@@ -2048,7 +2073,8 @@ fn deserialize_integrations<'de, D: serde::Deserializer<'de>>(
         .iter()
         .map(|integration| IntegrationKeys {
             name: integration.name().to_string(),
-            keys: std::iter::once(IntegrationConfig::ENABLED_KEY)
+            keys: IntegrationConfig::FRAMEWORK_KEYS
+                .into_iter()
                 .chain(integration.settings_keys().iter().copied())
                 .collect(),
         })
@@ -2140,6 +2166,8 @@ impl<'de, 'a> serde::de::Visitor<'de> for IntegrationTableSeed<'a> {
         while let Some(key) = map.next_key_seed(SettingsKeySeed(self.0))? {
             if key == IntegrationConfig::ENABLED_KEY {
                 config.enablement = map.next_value_seed(EnablementSeed(&self.0.name))?;
+            } else if key == IntegrationConfig::INSTALL_KEY {
+                config.install = Some(map.next_value_seed(InstallSeed(&self.0.name))?);
             } else {
                 let value: toml::Value = map.next_value()?;
                 config.settings.insert(key, value);
@@ -2164,6 +2192,25 @@ impl<'de, 'a> serde::de::DeserializeSeed<'de> for EnablementSeed<'a> {
             serde::de::Error::custom(format!(
                 "`{}` in `[integrations.{}]`: {e:#}",
                 IntegrationConfig::ENABLED_KEY,
+                self.0
+            ))
+        })
+    }
+}
+
+struct InstallSeed<'a>(&'a str);
+
+impl<'de, 'a> serde::de::DeserializeSeed<'de> for InstallSeed<'a> {
+    type Value = bool;
+
+    fn deserialize<D: serde::Deserializer<'de>>(
+        self,
+        deserializer: D,
+    ) -> Result<Self::Value, D::Error> {
+        bool::deserialize(deserializer).map_err(|e| {
+            serde::de::Error::custom(format!(
+                "`{}` in `[integrations.{}]`: {e:#}",
+                IntegrationConfig::INSTALL_KEY,
                 self.0
             ))
         })
@@ -2285,7 +2332,6 @@ impl Manifest {
             .map_or(Enablement::Default, IntegrationConfig::enablement)
     }
 
-    /// Set the key `key` of the integration `name`'s table to `value`.
     /// Write `key` of the integration `name`'s table, or with `None` remove it.
     pub(crate) fn set_integration_setting(
         &mut self,
@@ -2293,15 +2339,26 @@ impl Manifest {
         key: &str,
         value: Option<toml::Value>,
     ) {
-        match value {
-            Some(value) => {
+        match (key, value) {
+            (IntegrationConfig::INSTALL_KEY, Some(toml::Value::Boolean(install))) => {
+                self.integrations
+                    .entry(name.to_owned())
+                    .or_default()
+                    .install = Some(install);
+            }
+            (IntegrationConfig::INSTALL_KEY, None) => {
+                if let Some(config) = self.integrations.get_mut(name) {
+                    config.install = None;
+                }
+            }
+            (_, Some(value)) => {
                 self.integrations
                     .entry(name.to_owned())
                     .or_default()
                     .settings
                     .insert(key.to_owned(), value);
             }
-            None => {
+            (_, None) => {
                 if let Some(config) = self.integrations.get_mut(name) {
                     config.settings.remove(key);
                 }
@@ -2310,8 +2367,12 @@ impl Manifest {
     }
 
     /// The value the integration `name`'s table holds at `key`, if any.
-    pub(crate) fn integration_setting(&self, name: &str, key: &str) -> Option<&toml::Value> {
-        self.integrations.get(name)?.settings.get(key)
+    pub(crate) fn integration_setting(&self, name: &str, key: &str) -> Option<toml::Value> {
+        let config = self.integrations.get(name)?;
+        match key {
+            IntegrationConfig::INSTALL_KEY => config.install.map(toml::Value::Boolean),
+            _ => config.settings.get(key).cloned(),
+        }
     }
 
     /// Return `true` if the manifest contains no repositories.
@@ -4764,14 +4825,14 @@ link = ["target/"]
         );
     }
 
-    /// An integration that reads no settings accepts only `enabled`.
+    /// An integration that reads no settings accepts only the framework keys.
     #[test]
-    fn an_integration_without_settings_refuses_any_key_but_enabled() {
+    fn an_integration_without_settings_refuses_any_key_but_the_framework_keys() {
         let text = "[repositories]\n\n[integrations.gita]\nenabled = true\ngroups = \"role\"\n";
         let err = Manifest::from_toml_str(text).unwrap_err();
         let msg = format!("{err:#}");
         assert!(
-            msg.contains("unknown key `groups` in `[integrations.gita]`, expected `enabled`"),
+            msg.contains("unknown key `groups` in `[integrations.gita]`, expected one of `enabled`, `install`"),
             "got: {msg}"
         );
     }
