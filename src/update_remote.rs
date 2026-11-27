@@ -138,6 +138,9 @@ pub fn run_update_remote(
         Take::Continue => Some(Op::resume(ctx, OpVerb::UpdateRemote)?),
         Take::Fresh(..) => None,
     };
+    if let Some((op, _, _)) = &resumed {
+        views.enter_operation(op.id.clone());
+    }
     let record_selection;
     let (dirty, commit, selection, opts, state) = match (take, resumed) {
         (Take::Fresh(flags, wire), None) => (

@@ -128,7 +128,6 @@ impl Op {
         verb: OpVerb,
     ) -> anyhow::Result<(Self, ProjectName, TakeInRecord)> {
         let resolved = op_state::resume(ctx.active_path())?;
-        views.enter_operation(resolved.record.id.clone());
         let record = resolved.record;
         if record.verb != verb {
             crate::refuse!(

@@ -290,6 +290,7 @@ fn take(
         }
         Run::Continue => {
             let (op, recorded, take_in) = Op::resume(ctx, OpVerb::Sync)?;
+            views.enter_operation(op.id.clone());
             if recorded != project {
                 return Err(crate::untokened!(
                     Owed,

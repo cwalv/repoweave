@@ -351,6 +351,7 @@ fn pick(
         }
         Run::Continue => {
             let (op, recorded, take_in) = Op::resume(ctx, OpVerb::CherryPick)?;
+            views.enter_operation(op.id.clone());
             if recorded != here.project {
                 return Err(crate::untokened!(
                     Owed,
