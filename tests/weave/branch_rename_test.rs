@@ -163,8 +163,11 @@ fn a_feature_rename_moves_the_branches_the_record_the_dependents_and_the_aligned
     assert!(record_of(&w.workspace, "stacked")
         .unwrap()
         .contains("target = \"feat-x\""));
-    let state = workspace_state(&project_dir(&ww));
-    assert!(state.contains("feat-x") && !state.contains(&old), "{state}");
+    let state: serde_json::Value =
+        serde_json::from_str(&workspace_state(&project_dir(&ww))).unwrap();
+    assert_eq!(state["aligned"]["branch"], "feat-x", "{state}");
+    assert!(state["stored"].get("feat-x").is_some(), "{state}");
+    assert!(state["stored"].get(&old).is_none(), "{state}");
     assert_eq!(
         common::git_in(project_dir(&ww), &["branch", "--show-current"]),
         "feat-x"
