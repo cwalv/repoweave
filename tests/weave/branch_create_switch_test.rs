@@ -1219,3 +1219,38 @@ fn a_detached_switch_authors_a_generated_file_its_commit_lacks_and_takes_one_it_
     assert!(generated.exists());
     assert_eq!(common::git_in(&project, &["status", "--porcelain"]), "");
 }
+
+#[test]
+fn an_edit_made_after_a_switch_judged_a_generated_file_regenerable_survives_and_the_switch_refuses()
+{
+    let ws = weave(&[LIB]);
+    let root = ws.workspace.clone();
+    let project = project_dir(&root);
+    succeed(&["doctor", "--fix"], &root);
+    let generated = project.join(format!("{PROJECT}.code-workspace"));
+    succeed(&["branch", "create", "env-x", "--declared"], &root);
+    git_ok(
+        &project,
+        &["add", "-f", &format!("{PROJECT}.code-workspace")],
+    );
+    git_ok(
+        &project,
+        &["commit", "-qm", "the generated file, committed here"],
+    );
+    succeed(&["switch", "main"], &root);
+    let mut command = common::rwv_std();
+    command.args(["switch", "env-x"]).current_dir(&root);
+    let held =
+        common::pause::Paused::spawn(command, "move-clearing", &ws._tmp.path().join("pause"))
+            .unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(&generated, "{ \"the operator's\": \"edit\" }\n").unwrap();
+
+    let out = held.release();
+
+    assert!(!out.status.success(), "{}", describe(&out));
+    assert_eq!(
+        std::fs::read_to_string(&generated).unwrap(),
+        "{ \"the operator's\": \"edit\" }\n"
+    );
+    assert_eq!(head_branch(&project).as_deref(), Some("main"));
+}

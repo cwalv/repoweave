@@ -1821,15 +1821,16 @@ pub fn activate_workweave_intent(
 }
 
 /// The files the project's integrations own that the checkout at `dir` holds
-/// untracked where `destination` tracks them byte for byte: a move there would
-/// write each as it stands, so taking it out of the move's way loses nothing.
+/// untracked where `destination` tracks them byte for byte, with those bytes:
+/// a move there would write each as it stands, so taking it out of the move's
+/// way loses nothing while it still holds them.
 pub(crate) fn regenerable_in_the_way(
     vcs: &dyn crate::vcs::Vcs,
     views: &crate::views::Views,
     root: &Path,
     project: &ProjectName,
     destination: &crate::vcs::CommitId,
-) -> anyhow::Result<Vec<String>> {
+) -> anyhow::Result<Vec<(String, Vec<u8>)>> {
     let dir = project_dir(root, project);
     let manifest = Manifest::from_path(&dir.join(Manifest::FILE_NAME))?;
     let Ok(head) = views.head(vcs, &dir) else {
@@ -1847,7 +1848,7 @@ pub(crate) fn regenerable_in_the_way(
             continue;
         }
         if history.file(destination.into(), &path)?.as_deref() == Some(bytes.as_slice()) {
-            found.push(path);
+            found.push((path, bytes));
         }
     }
     Ok(found)

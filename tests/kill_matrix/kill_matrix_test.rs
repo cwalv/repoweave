@@ -2923,6 +2923,13 @@ pub(super) const POINTS: &[Row] = &[
         elsewhere: "only a landing takes the lease on a primary whose checkouts it fast-forwards in place.",
     },
     Row {
+        point: "move-clearing",
+        cells: &[],
+        same_as: &[],
+        timing_dependent: false,
+        elsewhere: "passed only where a move of the project repo finds a generated file the checkout holds untracked and the destination tracks byte for byte, which no shape here sets up; tests/weave/branch_create_switch_test.rs holds a switch there and edits the file, and kills a switch just after it.",
+    },
+    Row {
         point: "op-savepoint-taken",
         cells: &[("cherry_pick", Start), ("pull_merge_upstream", Start), ("pull_merge_upstream_adding", Start), ("pull_reset_to_upstream", Start), ("sync_linear", Start), ("sync_linear_carrying", Start), ("sync_linear_following", Start), ("sync_linear_manifest_stop", Start), ("sync_linear_own_stop", Start), ("sync_merge", Start), ("sync_merge_adding", Start), ("sync_merge_carrying", Start), ("sync_merge_own_stop", Start), ("update_remote_merge_and_reset_to_upstream", Start), ("update_remote_merge_upstream", Start), ("update_remote_reset_to_upstream", Start), ("update_remote_reset_to_upstream_as_refs", Start), ("sync_resetting_a_member", Start), ("sync_resetting_the_project", Start), ("update_remote_merge_upstream_as_refs", Start), ("sync_linear_carrying_its_own", Start)],
         same_as: &[],

@@ -154,15 +154,22 @@ pub(crate) struct ProjectMove<'a> {
 #[must_use = "a judged move takes those files out of its way just before it runs"]
 pub(crate) struct JudgedMove {
     dir: PathBuf,
-    regenerable: Vec<String>,
+    regenerable: Vec<(String, Vec<u8>)>,
 }
 
 impl JudgedMove {
-    /// Remove the files the move writes back byte for byte; run just before
-    /// the move.
+    /// Remove the files the move writes back byte for byte, each only while it
+    /// still holds the bytes it was judged by; run just before the move. A
+    /// file edited since stays, and the move refuses over it.
     pub(crate) fn clear(self, views: &crate::views::Views) -> anyhow::Result<()> {
-        for path in &self.regenerable {
-            std::fs::remove_file(self.dir.join(crate::path_spelling::native_relative(path)))?;
+        if !self.regenerable.is_empty() {
+            crate::test_pause::point("move-clearing");
+        }
+        for (path, judged) in &self.regenerable {
+            let file = self.dir.join(crate::path_spelling::native_relative(path));
+            if std::fs::read(&file).ok().as_ref() == Some(judged) {
+                std::fs::remove_file(&file)?;
+            }
         }
         if !self.regenerable.is_empty() {
             views.wrote_files(&self.dir);
@@ -206,7 +213,8 @@ impl ProjectMove<'_> {
                 .store_handle(vcs, self.dir)?
                 .history()
                 .changed_paths(from.id(), to.id())?;
-            dirty.retain(|name| changed.contains(name) && !regenerable.contains(name));
+            let regenerable_path = |name: &String| regenerable.iter().any(|(p, _)| p == name);
+            dirty.retain(|name| changed.contains(name) && !regenerable_path(name));
             let tracked = views
                 .checkout(vcs, self.dir)
                 .map(|view| view.tracked_paths())?;
@@ -223,7 +231,7 @@ impl ProjectMove<'_> {
                 if overwritten
                     && !dirty.contains(path)
                     && !files.contains(path)
-                    && !regenerable.contains(path)
+                    && !regenerable_path(path)
                 {
                     dirty.push(path.clone());
                 }
@@ -1280,4 +1288,32 @@ fn switch_detached(
     let aligned = crate::update::align_after_switch(views, ctx, SWITCH);
     crate::activate::author_what_the_branch_lacks(views, ctx.active_path(), project)?;
     aligned
+}
+
+#[cfg(test)]
+mod tests {
+    use super::JudgedMove;
+
+    #[test]
+    fn a_judged_move_removes_only_the_files_still_holding_the_bytes_it_was_judged_by() {
+        let tmp = crate::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
+        std::fs::write(dir.join("as-judged"), "generated\n").unwrap();
+        std::fs::write(dir.join("edited-since"), "the operator's edit\n").unwrap();
+        let judged = JudgedMove {
+            dir: dir.clone(),
+            regenerable: vec![
+                ("as-judged".to_owned(), b"generated\n".to_vec()),
+                ("edited-since".to_owned(), b"generated\n".to_vec()),
+            ],
+        };
+
+        judged.clear(&crate::views::Views::new()).unwrap();
+
+        assert!(!dir.join("as-judged").exists());
+        assert_eq!(
+            std::fs::read_to_string(dir.join("edited-since")).unwrap(),
+            "the operator's edit\n"
+        );
+    }
 }
