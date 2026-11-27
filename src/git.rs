@@ -12,7 +12,6 @@ use crate::vcs::{
     RemoteDefaultBranch, RemoteHandle, RemoteNameTaken, RemoteRef, ResolvedRevisionId, Spelling,
     StoppedKind, SubmoduleBirth, SubmoduleCheckout, SubmoduleFollow, ToolReadiness, TrackedFile,
     TrackedFileKind, UnconfirmedRemote, UrlRemote, Vcs, VcsError, VerifiedRestoreOutcome,
-    WorkspacePopulation,
 };
 use crate::vcs::{Attribution, CheckoutRestorePlan, Integrates, OwnStep, RefRestorePlan};
 use crate::vcs::{Checkout, Identity, Registration, Store};
@@ -2968,10 +2967,6 @@ impl Vcs for GitVcs {
         }
     }
 
-    fn population(&self) -> Option<&dyn WorkspacePopulation> {
-        Some(self)
-    }
-
     fn message_without(
         &self,
         repo: &Path,
@@ -4956,8 +4951,8 @@ impl GitVcs {
     }
 }
 
-impl WorkspacePopulation for GitVcs {
-    fn recorded_submodules(&self, workspace: &Path) -> Result<Vec<RecordedSubmodule>, VcsError> {
+impl crate::vcs::NestedCheckouts for GitVcs {
+    fn recorded(&self, workspace: &Path) -> Result<Vec<RecordedSubmodule>, VcsError> {
         let gitlinks: Vec<IndexEntry> = Self::index_entries(workspace)?
             .into_iter()
             .filter(|e| e.mode == FileMode::Gitlink)
@@ -4996,7 +4991,7 @@ impl WorkspacePopulation for GitVcs {
             .collect()
     }
 
-    fn module_data_holds(&self, module_data: &Path, submodule: &RecordedSubmodule) -> bool {
+    fn holds(&self, module_data: &Path, submodule: &RecordedSubmodule) -> bool {
         let source = module_repository(module_data, submodule);
         let commit = format!("{}^{{commit}}", submodule.commit);
         // A partial clone fetches a missing object from its promisor remote
@@ -5009,7 +5004,7 @@ impl WorkspacePopulation for GitVcs {
             .is_ok()
     }
 
-    fn follow_recorded_commit(
+    fn follow(
         &self,
         workspace: &Path,
         submodule: &RecordedSubmodule,
@@ -5029,7 +5024,7 @@ impl WorkspacePopulation for GitVcs {
             &dest,
         )
         .is_ok()
-            || self.module_data_holds(module_data, submodule) && {
+            || crate::vcs::NestedCheckouts::holds(self, module_data, submodule) && {
                 let source = module_repository(module_data, submodule);
                 let source = GitArg::from_path(&source, "module data")?;
                 Self::run(
@@ -5081,7 +5076,84 @@ impl WorkspacePopulation for GitVcs {
         })
     }
 
-    fn create_submodule(
+    fn discard(&self, workspace: &Path, submodule: &RecordedSubmodule) -> Result<(), VcsError> {
+        let repository = Self::submodule_repository(workspace, submodule)?;
+        let dest = workspace.join(&submodule.path);
+        let io = |what: &Path| {
+            let what = what.to_path_buf();
+            move |e| VcsError::io(format!("failed to remove {}", what.display()), e)
+        };
+        crate::workweave::remove_tree_outlasting_child_handles(&dest).map_err(io(&dest))?;
+        std::fs::create_dir_all(&dest).map_err(io(&dest))?;
+        if repository.exists() {
+            crate::workweave::remove_tree_outlasting_child_handles(&repository)
+                .map_err(io(&repository))?;
+        }
+        Ok(())
+    }
+
+    fn fetch(&self, module_data: &Path, submodule: &RecordedSubmodule) -> Result<(), VcsError> {
+        let source = module_repository(module_data, submodule);
+        Self::run(["fetch", "--quiet"], &source)?;
+        if crate::vcs::NestedCheckouts::holds(self, module_data, submodule) {
+            return Ok(());
+        }
+        // A commit no branch or tag of the remote reaches is fetched by name,
+        // as `git submodule update` does, from whichever remote has it.
+        let mut last = None;
+        for remote in Self::remote_names(&source)? {
+            match Self::run(
+                [
+                    "fetch",
+                    "--quiet",
+                    remote.as_str(),
+                    submodule.commit.as_str(),
+                ],
+                &source,
+            ) {
+                Ok(_) => return Ok(()),
+                Err(e) => last = Some(e),
+            }
+        }
+        Err(last.unwrap_or(VcsError::command_failed(
+            vec!["fetch".into(), submodule.commit.as_str().to_owned()],
+            source,
+            "the submodule's repository has no remote to fetch from",
+        )))
+    }
+
+    fn create(
+        &self,
+        workspace: &Path,
+        nested: &RecordedSubmodule,
+        from: crate::vcs::NestedFrom<'_>,
+    ) -> Result<SubmoduleBirth, VcsError> {
+        match from {
+            crate::vcs::NestedFrom::Local {
+                module_data,
+                placer,
+            } => {
+                let born = self.create_from_copy(workspace, nested, module_data, placer)?;
+                if let SubmoduleBirth::Born { source, .. } = &born {
+                    self.connect_upstream(workspace, nested, source)?;
+                }
+                Ok(born)
+            }
+            crate::vcs::NestedFrom::Upstream => {
+                Self::create_from_upstream(workspace, nested)?;
+                Ok(SubmoduleBirth::Born {
+                    source: Self::submodule_repository(workspace, nested)?,
+                    placed: None,
+                })
+            }
+        }
+    }
+}
+
+impl GitVcs {
+    /// A nested checkout made from the copy under `module_data`, its files
+    /// placed by `placer`.
+    fn create_from_copy(
         &self,
         workspace: &Path,
         submodule: &RecordedSubmodule,
@@ -5094,7 +5166,7 @@ impl WorkspacePopulation for GitVcs {
                 existing: repository,
             });
         }
-        if !self.module_data_holds(module_data, submodule) {
+        if !crate::vcs::NestedCheckouts::holds(self, module_data, submodule) {
             return Ok(SubmoduleBirth::NotLocal);
         }
         let source = module_repository(module_data, submodule);
@@ -5141,10 +5213,15 @@ impl WorkspacePopulation for GitVcs {
             None,
             place::Within::Checkout,
         )?;
-        Ok(SubmoduleBirth::Born { source, placed })
+        Ok(SubmoduleBirth::Born {
+            source,
+            placed: Some(placed),
+        })
     }
 
-    fn connect_submodule_upstream(
+    /// The remotes of `source`, the repository a nested checkout was made
+    /// from, given to it.
+    fn connect_upstream(
         &self,
         workspace: &Path,
         submodule: &RecordedSubmodule,
@@ -5175,28 +5252,9 @@ impl WorkspacePopulation for GitVcs {
         Ok(())
     }
 
-    fn discard_submodule(
-        &self,
-        workspace: &Path,
-        submodule: &RecordedSubmodule,
-    ) -> Result<(), VcsError> {
-        let repository = Self::submodule_repository(workspace, submodule)?;
-        let dest = workspace.join(&submodule.path);
-        let io = |what: &Path| {
-            let what = what.to_path_buf();
-            move |e| VcsError::io(format!("failed to remove {}", what.display()), e)
-        };
-        crate::workweave::remove_tree_outlasting_child_handles(&dest).map_err(io(&dest))?;
-        std::fs::create_dir_all(&dest).map_err(io(&dest))?;
-        if repository.exists() {
-            crate::workweave::remove_tree_outlasting_child_handles(&repository)
-                .map_err(io(&repository))?;
-        }
-        Ok(())
-    }
-
-    fn check_out_submodule_from_upstream(
-        &self,
+    /// A nested checkout made from its upstream remote, with every one
+    /// nested in it.
+    fn create_from_upstream(
         workspace: &Path,
         submodule: &RecordedSubmodule,
     ) -> Result<(), VcsError> {
@@ -5213,40 +5271,6 @@ impl WorkspacePopulation for GitVcs {
             workspace,
         )
         .map(|_| ())
-    }
-
-    fn fetch_into_module_data(
-        &self,
-        module_data: &Path,
-        submodule: &RecordedSubmodule,
-    ) -> Result<(), VcsError> {
-        let source = module_repository(module_data, submodule);
-        Self::run(["fetch", "--quiet"], &source)?;
-        if self.module_data_holds(module_data, submodule) {
-            return Ok(());
-        }
-        // A commit no branch or tag of the remote reaches is fetched by name,
-        // as `git submodule update` does, from whichever remote has it.
-        let mut last = None;
-        for remote in Self::remote_names(&source)? {
-            match Self::run(
-                [
-                    "fetch",
-                    "--quiet",
-                    remote.as_str(),
-                    submodule.commit.as_str(),
-                ],
-                &source,
-            ) {
-                Ok(_) => return Ok(()),
-                Err(e) => last = Some(e),
-            }
-        }
-        Err(last.unwrap_or(VcsError::command_failed(
-            vec!["fetch".into(), submodule.commit.as_str().to_owned()],
-            source,
-            "the submodule's repository has no remote to fetch from",
-        )))
     }
 }
 
@@ -7015,11 +7039,6 @@ mod population_tests {
             ],
         );
         git(repo, &["commit", "-q", "-m", "link and nested"]);
-    }
-
-    #[test]
-    fn this_git_answers_population() {
-        assert!(GIT.population().is_some());
     }
 
     #[test]

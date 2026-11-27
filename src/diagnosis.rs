@@ -5265,11 +5265,14 @@ pub fn dirty(
 /// The paths of `dir`'s submodules whose checkout stands at a commit other
 /// than the one `dir` records and holds no edits of its own.
 fn submodules_behind(vcs: &dyn Vcs, views: &crate::views::Views, dir: &Path) -> Vec<String> {
-    let Some(population) = vcs.population() else {
+    let Ok(store) = views.store_handle(vcs, dir) else {
         return Vec::new();
     };
-    population
-        .recorded_submodules(dir)
+    let Some(nested) = store.nested() else {
+        return Vec::new();
+    };
+    nested
+        .recorded(dir)
         .unwrap_or_default()
         .into_iter()
         .filter(|submodule| {

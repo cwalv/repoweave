@@ -169,6 +169,9 @@ pub trait StoreOps: Send + Sync + std::fmt::Debug {
     fn drop_unclaimed(&self, unclaimed: &Unclaimed) -> Result<Effect, VcsError>;
     /// Checkouts linked to this store, where the backend makes them.
     fn linked(&self) -> Option<&dyn super::LinkedCheckouts>;
+    /// Checkouts of other repositories nested in this store's checkouts,
+    /// where the backend makes them.
+    fn nested(&self) -> Option<&dyn super::NestedCheckouts>;
 
     /// Add the remote [`super::Vcs::url_remote`] found absent.
     fn add_remote(&self, absent: &AbsentRemote) -> Result<(RemoteHandle, Effect), VcsError>;

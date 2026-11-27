@@ -59,7 +59,6 @@ pub(crate) struct FakeState {
 #[derive(Default)]
 pub(crate) struct FakeVcs {
     state: Arc<FakeState>,
-    answers_population: bool,
 }
 
 impl std::ops::Deref for FakeVcs {
@@ -73,15 +72,6 @@ impl std::ops::Deref for FakeVcs {
 impl FakeVcs {
     pub(crate) fn new() -> Self {
         Self::default()
-    }
-
-    /// A double that answers [`Vcs::population`]. Of those questions only
-    /// the unpopulated create is modeled, in the same ref store a populated
-    /// one uses.
-    pub(crate) fn answering_population() -> Self {
-        let mut fake = Self::default();
-        fake.answers_population = true;
-        fake
     }
 }
 
@@ -441,6 +431,10 @@ impl crate::vcs::StoreOps for FakeStore {
     fn linked(&self) -> Option<&dyn crate::vcs::LinkedCheckouts> {
         Some(self)
     }
+
+    fn nested(&self) -> Option<&dyn crate::vcs::NestedCheckouts> {
+        None
+    }
 }
 
 impl crate::vcs::LinkedCheckouts for FakeStore {
@@ -601,13 +595,6 @@ impl Vcs for FakeVcs {
         None
     }
 
-    /// `None` unless built by [`FakeVcs::answering_population`]: a backend
-    /// that answers none of the population questions.
-    fn population(&self) -> Option<&dyn WorkspacePopulation> {
-        self.answers_population
-            .then_some(self as &dyn WorkspacePopulation)
-    }
-
     fn init_repo(&self, _dest: &Path) -> Result<(), VcsError> {
         unsupported("init_repo")
     }
@@ -749,68 +736,6 @@ impl Vcs for FakeVcs {
         _remote: &RemoteHandle,
     ) -> Result<Option<RemoteDefaultBranch>, VcsError> {
         unsupported("remote_default_branch")
-    }
-}
-
-impl WorkspacePopulation for FakeVcs {
-    fn recorded_submodules(&self, _workspace: &Path) -> Result<Vec<RecordedSubmodule>, VcsError> {
-        Ok(Vec::new())
-    }
-
-    fn module_data_holds(&self, _module_data: &Path, _submodule: &RecordedSubmodule) -> bool {
-        unsupported("module_data_holds")
-    }
-
-    fn create_submodule(
-        &self,
-        _workspace: &Path,
-        _submodule: &RecordedSubmodule,
-        _module_data: &Path,
-        _placer: &mut dyn crate::vcs::Placer,
-    ) -> Result<SubmoduleBirth, VcsError> {
-        unsupported("create_submodule")
-    }
-
-    fn follow_recorded_commit(
-        &self,
-        _workspace: &Path,
-        _submodule: &RecordedSubmodule,
-        _module_data: &Path,
-    ) -> Result<crate::vcs::SubmoduleFollow, VcsError> {
-        unsupported("follow_recorded_commit")
-    }
-
-    fn connect_submodule_upstream(
-        &self,
-        _workspace: &Path,
-        _submodule: &RecordedSubmodule,
-        _source: &Path,
-    ) -> Result<(), VcsError> {
-        unsupported("connect_submodule_upstream")
-    }
-
-    fn discard_submodule(
-        &self,
-        _workspace: &Path,
-        _submodule: &RecordedSubmodule,
-    ) -> Result<(), VcsError> {
-        unsupported("discard_submodule")
-    }
-
-    fn check_out_submodule_from_upstream(
-        &self,
-        _workspace: &Path,
-        _submodule: &RecordedSubmodule,
-    ) -> Result<(), VcsError> {
-        unsupported("check_out_submodule_from_upstream")
-    }
-
-    fn fetch_into_module_data(
-        &self,
-        _module_data: &Path,
-        _submodule: &RecordedSubmodule,
-    ) -> Result<(), VcsError> {
-        unsupported("fetch_into_module_data")
     }
 }
 
@@ -979,7 +904,7 @@ mod tests {
     fn the_seam_and_the_double_both_cross_threads() {
         fn require<T: Send + Sync + ?Sized>() {}
         require::<dyn Vcs>();
-        require::<dyn WorkspacePopulation>();
+        require::<dyn crate::vcs::NestedCheckouts>();
         require::<FakeVcs>();
     }
 
@@ -988,15 +913,9 @@ mod tests {
     }
 
     #[test]
-    fn a_double_answers_population_only_when_built_to() {
-        assert!(FakeVcs::new().population().is_none());
-        assert!(FakeVcs::answering_population().population().is_some());
-    }
-
-    #[test]
     fn an_unpopulated_create_authors_and_adopts_as_a_populated_one_does() {
         for unpopulated in [false, true] {
-            let fake = FakeVcs::answering_population();
+            let fake = FakeVcs::new();
             let create = |r: &FoundBranch, dest: &str| {
                 let dest = Path::new(dest);
                 if unpopulated {
@@ -1045,7 +964,7 @@ mod tests {
 
     #[test]
     fn a_failed_unpopulated_create_authors_nothing() {
-        let fake = FakeVcs::answering_population();
+        let fake = FakeVcs::new();
         fake.fail_next(
             VcsCall::CreatePlacedCheckout,
             VcsError::not_a_checkout(PathBuf::from("/store")),
@@ -1065,22 +984,6 @@ mod tests {
             fake.branch_tip(Path::new("/store"), &RawRefName::new("p--w")),
             None
         );
-    }
-
-    #[test]
-    #[should_panic(expected = "`discard_submodule`")]
-    fn an_unmodeled_population_question_names_itself() {
-        let fake = FakeVcs::answering_population();
-        let submodule = RecordedSubmodule {
-            name: "n".to_owned(),
-            path: "n".to_owned(),
-            commit: rev('b').id().clone(),
-            checkout: crate::vcs::SubmoduleCheckout::Wanted,
-        };
-        let _ = fake
-            .population()
-            .unwrap()
-            .discard_submodule(Path::new("/one"), &submodule);
     }
 
     struct PlacesNothing;

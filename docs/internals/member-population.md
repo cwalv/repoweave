@@ -442,14 +442,14 @@ workweave and from a workweave for itself. Nothing in this path fetches.
 every member they clone or find present, unless its entry says
 `recurse-submodules = false`. At each level, an empty submodule directory of the
 canonical clone's own is checked out from upstream with everything nested in it
-(`check_out_submodule_from_upstream`; git: `submodule update --init
+(`NestedCheckouts::create` with `NestedFrom::Upstream`; git: `submodule update --init
 --recursive`) and settled for the member's role; then every commit the
 canonical clone or any of its worktrees records that the store's copy lacks
-is fetched into that copy (`fetch_into_module_data`; git: `fetch`, then
+is fetched into that copy (`NestedCheckouts::fetch`; git: `fetch`, then
 `fetch origin <commit>`), which moves no checkout. Nested levels walk the
 canonical clone's own checked-out submodules.
 
-**git's own opt-out holds everywhere.** `recorded_submodules` reports, per
+**git's own opt-out holds everywhere.** `NestedCheckouts::recorded` reports, per
 submodule, whether the repository's config or `.gitmodules` says
 `submodule.<name>.update = none` (`SubmoduleCheckout::Declined`). A declined
 submodule is not fetched, not populated and not reported.
@@ -475,7 +475,7 @@ the canonical checkout writes `core.worktree` back into the shared config.
 **A made checkout follows its member.** The alignment `update_members_for`
 runs (`rwv update`, and the alignment of `sync`, `land` and `pull` once their
 record is gone) calls `follow_submodules` in `src/share.rs` for each member
-checkout of the workspace that recurses: `follow_recorded_commit` moves a
+checkout of the workspace that recurses: `NestedCheckouts::follow` moves a
 populated submodule, on no branch and clean by its own status, standing on a
 commit another ref of its store holds, to the commit its member records,
 fetched only from the copy under the canonical store, and walks its own
@@ -483,20 +483,23 @@ submodules after. Anything else is left with a line naming why and the
 backend's line that moves it. A submodule left behind is judged `edits`
 `submodule behind` by `diagnosis::dirty`.
 
-**The questions.** `WorkspacePopulation` adds eight:
+**The capability.** `StoreOps::nested()` hands out `NestedCheckouts`, `None`
+for a backend that makes no nested checkouts. Its six methods:
 
-- `recorded_submodules`: every submodule a workspace records, with its name,
-  path, recorded commit, and whether git declines it. A name that could leave
+- `recorded`: every submodule a workspace records, with its name, path,
+  recorded commit, and whether git declines it. A name that could leave
   `modules/` is omitted.
-- `module_data_holds`: whether a store holds the recorded commit.
-- `create_submodule`: the checkout, its files placed by a `Placer` as a
-  create's are and the rest written.
-- `connect_submodule_upstream`: the remotes of the copy it was made from.
-- `discard_submodule`: the undo.
-- `follow_recorded_commit`: the move of a made checkout to its recorded
-  commit, or why it is left.
-- `check_out_submodule_from_upstream` and `fetch_into_module_data`: the two
-  that reach the network, used only by `fetch_submodules`.
+- `holds`: whether a store holds the recorded commit, the one read doctor
+  needs as well.
+- `create`: the checkout made either from the local copy
+  (`NestedFrom::Local`), its files placed by a `Placer` as a create's are and
+  the rest written, then given the remotes of the copy it was made from, or
+  from upstream (`NestedFrom::Upstream`) with everything nested in it.
+- `discard`: the undo.
+- `follow`: the move of a made checkout to its recorded commit, or why it is
+  left.
+- `fetch`: a recorded commit into the copy. It and an upstream `create` are
+  the two that reach the network, used only by `fetch_submodules`.
 
 Git:
 
@@ -508,12 +511,12 @@ Git:
 **Why nothing can fetch.** These two hold it, and a test turns red if either
 is removed:
 
-- `module_data_holds` reads under `protocol.allow=never`. A partial clone
+- `holds` reads under `protocol.allow=never`. A partial clone
   otherwise fetches an object it lacks from its promisor remote on the read.
 - The new repository's only remote, while its files are placed, is the local
   path it was cloned from, and it is not a promisor. The canonical copy's
   upstream remotes, including a partial clone's promisor settings, are written
-  by `connect_submodule_upstream` only once population has finished. A file
+  by a local `create` only once its files are placed. A file
   the copy lacks is therefore a failed checkout, never a fetch.
 
 A failure at any step discards the checkout and its repository and leaves the

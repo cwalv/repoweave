@@ -6203,13 +6203,13 @@ fn partition_uninitialized(
     worktree: &Path,
     empty_paths: Vec<String>,
 ) -> (Vec<String>, Vec<String>) {
-    let recorded = vcs
-        .population()
-        .and_then(|population| population.recorded_submodules(worktree).ok())
+    let handle = views.store_handle(vcs, worktree).ok();
+    let nested = handle.as_ref().and_then(|handle| handle.nested());
+    let recorded = nested
+        .and_then(|nested| nested.recorded(worktree).ok())
         .unwrap_or_default();
-    let store = views
-        .store_handle(vcs, worktree)
-        .ok()
+    let store = handle
+        .as_ref()
         .map(|store| store.shared_dir().to_path_buf());
     let mut fetched = Vec::new();
     let mut unfetched = Vec::new();
@@ -6218,10 +6218,8 @@ fn partition_uninitialized(
         if submodule.is_some_and(|s| s.checkout == crate::vcs::SubmoduleCheckout::Declined) {
             continue;
         }
-        let held = match (vcs.population(), &store, submodule) {
-            (Some(population), Some(store), Some(submodule)) => {
-                population.module_data_holds(store, submodule)
-            }
+        let held = match (nested, &store, submodule) {
+            (Some(nested), Some(store), Some(submodule)) => nested.holds(store, submodule),
             _ => false,
         };
         if held {

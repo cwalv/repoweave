@@ -12,8 +12,9 @@ use crate::manifest::{RepoPath, Role};
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{Birth, CheckoutFiles, Holding, Placed, Placer, Placing};
 use crate::vcs::{
-    CommitId, FoundBranch, RecordedSubmodule, RefOrigin, ResolvedRevisionId, SubmoduleBirth,
-    SubmoduleCheckout, SubmoduleFollow, TrackedFile, Vcs, VcsError, WorkspacePopulation,
+    CommitId, FoundBranch, NestedCheckouts, NestedFrom, RecordedSubmodule, RefOrigin,
+    ResolvedRevisionId, SubmoduleBirth, SubmoduleCheckout, SubmoduleFollow, TrackedFile, Vcs,
+    VcsError,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -482,25 +483,20 @@ pub(crate) fn populate_submodules(
     fs: &dyn FilePrimitives,
 ) -> SubmodulePopulation {
     let mut done = SubmodulePopulation::default();
-    let Some(population) = vcs.population() else {
+    let (Ok(handle), Ok(at)) = (views.store_handle(vcs, member), views.head(vcs, member)) else {
         return done;
     };
-    let (Some(store), Ok(at)) = (
-        views
-            .store_handle(vcs, member)
-            .ok()
-            .map(|store| store.shared_dir().to_path_buf()),
-        views.head(vcs, member),
-    ) else {
+    let Some(nested) = handle.nested() else {
         return done;
     };
+    let store = handle.shared_dir().to_path_buf();
     let level = Level {
         workspace: member,
         shown_as: String::new(),
         module_data: &store,
         sources: sources(vcs, views, member, member, &at),
     };
-    populate_level(vcs, views, population, &level, role, fs, &mut done);
+    populate_level(vcs, views, nested, &level, role, fs, &mut done);
     views.populated(member);
     done
 }
@@ -546,18 +542,16 @@ pub(crate) fn follow_submodules(
     member: &Path,
 ) -> SubmoduleFollowing {
     let mut done = SubmoduleFollowing::default();
-    let (Some(population), Some(store)) = (
-        vcs.population(),
-        views
-            .store_handle(vcs, member)
-            .ok()
-            .map(|store| store.shared_dir().to_path_buf()),
-    ) else {
+    let Ok(handle) = views.store_handle(vcs, member) else {
         return done;
     };
+    let Some(nested) = handle.nested() else {
+        return done;
+    };
+    let store = handle.shared_dir().to_path_buf();
     let mut pending = vec![(member.to_path_buf(), String::new(), store)];
     while let Some((workspace, shown_as, module_data)) = pending.pop() {
-        let Ok(submodules) = population.recorded_submodules(&workspace) else {
+        let Ok(submodules) = nested.recorded(&workspace) else {
             continue;
         };
         for submodule in submodules {
@@ -565,7 +559,7 @@ pub(crate) fn follow_submodules(
                 continue;
             }
             let shown = format!("{shown_as}{}", submodule.path);
-            match population.follow_recorded_commit(&workspace, &submodule, &module_data) {
+            match nested.follow(&workspace, &submodule, &module_data) {
                 Ok(SubmoduleFollow::Standing) => {}
                 Ok(SubmoduleFollow::Moved { module_data }) => {
                     done.moved.push((shown.clone(), submodule.commit.clone()));
@@ -597,13 +591,13 @@ struct Level<'a> {
 fn populate_level(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
-    population: &dyn WorkspacePopulation,
+    nested: &dyn NestedCheckouts,
     level: &Level<'_>,
     role: Role,
     fs: &dyn FilePrimitives,
     done: &mut SubmodulePopulation,
 ) {
-    let submodules = match population.recorded_submodules(level.workspace) {
+    let submodules = match nested.recorded(level.workspace) {
         Ok(submodules) => submodules,
         Err(e) => {
             let shown = level.shown_as.trim_end_matches('/');
@@ -624,11 +618,13 @@ fn populate_level(
             fs,
             vcs.identity().updates_replace_files,
         );
-        let (source, placed) = match population.create_submodule(
+        let (source, placed) = match nested.create(
             level.workspace,
             &submodule,
-            level.module_data,
-            &mut placer,
+            NestedFrom::Local {
+                module_data: level.module_data,
+                placer: &mut placer,
+            },
         ) {
             Ok(SubmoduleBirth::Born { source, placed }) => (source, placed),
             Ok(SubmoduleBirth::NotLocal) => {
@@ -652,31 +648,30 @@ fn populate_level(
                 continue;
             }
             Err(e) => {
-                let _ = population.discard_submodule(level.workspace, &submodule);
+                let _ = nested.discard(level.workspace, &submodule);
                 done.left.push((shown, format!("{e:#}")));
                 continue;
             }
         };
-        let nested = Level {
+        let inner = Level {
             workspace: &dest,
             shown_as: format!("{shown}/"),
             module_data: &source,
             sources: submodule_sources(vcs, views, &level.sources, &submodule),
         };
-        let placement = placer.placement(&placed);
-        let filled = population
-            .connect_submodule_upstream(level.workspace, &submodule, &source)
-            .map_err(anyhow::Error::from)
-            .and_then(|()| crate::settle::settle(vcs, &dest, role))
-            .map(|_| placement);
+        let placement = placed
+            .as_ref()
+            .map(|placed| placer.placement(placed))
+            .unwrap_or_default();
+        let filled = crate::settle::settle(vcs, &dest, role).map(|_| placement);
         views.populated(&dest);
         match filled {
             Ok(placement) => {
                 done.populated.push((shown, placement));
-                populate_level(vcs, views, population, &nested, role, fs, done);
+                populate_level(vcs, views, nested, &inner, role, fs, done);
             }
             Err(e) => {
-                let _ = population.discard_submodule(level.workspace, &submodule);
+                let _ = nested.discard(level.workspace, &submodule);
                 done.left.push((shown, format!("{e:#}")));
             }
         }
@@ -723,7 +718,10 @@ pub(crate) fn fetch_submodules(
     role: Role,
 ) -> SubmoduleFetch {
     let mut done = SubmoduleFetch::default();
-    let Some(population) = vcs.population() else {
+    let Ok(handle) = views.store_handle(vcs, canonical) else {
+        return done;
+    };
+    let Some(nested) = handle.nested() else {
         return done;
     };
     let mut recorders = vec![canonical.to_path_buf()];
@@ -738,7 +736,7 @@ pub(crate) fn fetch_submodules(
         return done;
     }
     fetch_level(
-        vcs, views, population, canonical, "", &recorders, role, &mut done,
+        vcs, views, nested, canonical, "", &recorders, role, &mut done,
     );
     done
 }
@@ -747,7 +745,7 @@ pub(crate) fn fetch_submodules(
 fn fetch_level(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
-    population: &dyn WorkspacePopulation,
+    nested: &dyn NestedCheckouts,
     workspace: &Path,
     shown_as: &str,
     recorders: &[PathBuf],
@@ -762,7 +760,7 @@ fn fetch_level(
         return;
     };
     let own = if records_submodules(workspace) {
-        population.recorded_submodules(workspace)
+        nested.recorded(workspace)
     } else {
         Ok(Vec::new())
     };
@@ -782,10 +780,10 @@ fn fetch_level(
             continue;
         }
         let shown = format!("{shown_as}{}", submodule.path);
-        let checked_out = population
-            .check_out_submodule_from_upstream(workspace, submodule)
+        let checked_out = nested
+            .create(workspace, submodule, NestedFrom::Upstream)
             .map_err(anyhow::Error::from)
-            .and_then(|()| settle_submodule_tree(vcs, views, population, &dest, role));
+            .and_then(|_| settle_submodule_tree(vcs, views, nested, &dest, role));
         views.populated(&dest);
         match checked_out {
             Ok(()) => done.checked_out.push(shown),
@@ -794,20 +792,18 @@ fn fetch_level(
     }
     let mut recorded: Vec<RecordedSubmodule> = recorders
         .iter()
-        .flat_map(|r| population.recorded_submodules(r).unwrap_or_default())
+        .flat_map(|r| nested.recorded(r).unwrap_or_default())
         .filter(|s| wanted(s))
         .collect();
     recorded.sort_by(|a, b| (&a.name, &a.commit).cmp(&(&b.name, &b.commit)));
     recorded.dedup_by(|a, b| a.name == b.name && a.commit == b.commit);
     for submodule in recorded {
-        if population.module_data_holds(&module_data, &submodule) {
+        if nested.holds(&module_data, &submodule) {
             continue;
         }
         let shown = format!("{shown_as}{}", submodule.path);
-        match population.fetch_into_module_data(&module_data, &submodule) {
-            Ok(()) if population.module_data_holds(&module_data, &submodule) => {
-                done.fetched.push(shown)
-            }
+        match nested.fetch(&module_data, &submodule) {
+            Ok(()) if nested.holds(&module_data, &submodule) => done.fetched.push(shown),
             Ok(()) => done.left.push((
                 shown,
                 format!(
@@ -824,7 +820,7 @@ fn fetch_level(
             fetch_level(
                 vcs,
                 views,
-                population,
+                nested,
                 &dest,
                 &format!("{shown_as}{}/", submodule.path),
                 std::slice::from_ref(&dest),
@@ -844,15 +840,15 @@ fn records_submodules(checkout: &Path) -> bool {
 fn settle_submodule_tree(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
-    population: &dyn WorkspacePopulation,
+    nested: &dyn NestedCheckouts,
     checkout: &Path,
     role: Role,
 ) -> anyhow::Result<()> {
     crate::settle::settle(vcs, checkout, role)?;
-    for nested in population.recorded_submodules(checkout)? {
-        let dest = checkout.join(&nested.path);
+    for inner in nested.recorded(checkout)? {
+        let dest = checkout.join(&inner.path);
         if views.handle(vcs, &dest).is_ok() {
-            settle_submodule_tree(vcs, views, population, &dest, role)?;
+            settle_submodule_tree(vcs, views, nested, &dest, role)?;
         }
     }
     Ok(())

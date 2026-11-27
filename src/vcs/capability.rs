@@ -1,11 +1,13 @@
 //! What a backend may lack, each reached through an `Option`: a project
-//! store's records and merge driver ([`super::Vcs::project_store`]), and
-//! checkouts linked to one store ([`super::StoreOps::linked`]).
+//! store's records and merge driver ([`super::Vcs::project_store`]),
+//! checkouts linked to one store ([`super::StoreOps::linked`]), and the
+//! checkouts nested in one ([`super::StoreOps::nested`]).
 
 use super::{
     Backup, Checkout, CheckoutView, CommitId, Effect, FileChange, FoundBranch, LockDriverSetup,
-    RawRefName, RecordsAdvance, RecordsPublish, RecordsSite, RecoverHow, RefOrigin,
-    RegistrationPrune, RemoteHandle, ResolvedRevisionId, Store, TrackedFile, VcsError,
+    RawRefName, RecordedSubmodule, RecordsAdvance, RecordsPublish, RecordsSite, RecoverHow,
+    RefOrigin, RegistrationPrune, RemoteHandle, ResolvedRevisionId, Store, SubmoduleBirth,
+    SubmoduleFollow, TrackedFile, VcsError,
 };
 use std::path::{Path, PathBuf};
 
@@ -289,4 +291,75 @@ pub trait LinkedCheckouts: Send + Sync {
     /// still runs. The effect holds the store's checkouts after, and the
     /// backup a finish kept.
     fn recover(&self, dir: &Path, how: RecoverHow) -> Result<(LinkedRecovered, Effect), VcsError>;
+}
+
+/// Where a nested checkout's repository comes from.
+pub enum NestedFrom<'a> {
+    /// The copy of its repository held under `module_data`, and nothing
+    /// else: its files placed by `placer` where it can and written by the
+    /// backend otherwise, then the remotes of the copy given to it, so a
+    /// later fetch there reaches what one in the copy would.
+    ///
+    /// `module_data` is the store a checkout of the workspace's repository
+    /// keeps its nested repositories under: the canonical store for a
+    /// member, and the returned [`SubmoduleBirth::Born`] source for one
+    /// nested in a nested checkout.
+    Local {
+        module_data: &'a Path,
+        placer: &'a mut dyn Placer,
+    },
+    /// Its upstream remote, with every checkout nested in it, each
+    /// repository kept in the store where a checkout of the workspace's
+    /// repository looks for it. The one way of making one that reaches the
+    /// network.
+    Upstream,
+}
+
+/// The checkouts of other repositories a workspace records nested in it
+/// (git: submodules), each at a commit.
+pub trait NestedCheckouts: Send + Sync {
+    /// The nested checkouts `workspace` records, each with the commit it is
+    /// recorded at. One whose name could address a place outside the store
+    /// it belongs in is omitted.
+    fn recorded(&self, workspace: &Path) -> Result<Vec<RecordedSubmodule>, VcsError>;
+
+    /// Whether `module_data` holds a copy of `nested`'s repository with its
+    /// recorded commit, read without reaching any remote.
+    fn holds(&self, module_data: &Path, nested: &RecordedSubmodule) -> bool;
+
+    /// Make `nested`'s directory in `workspace`, which must be empty, a
+    /// checkout of it at its recorded commit, from `from`.
+    fn create(
+        &self,
+        workspace: &Path,
+        nested: &RecordedSubmodule,
+        from: NestedFrom<'_>,
+    ) -> Result<SubmoduleBirth, VcsError>;
+
+    /// Move `nested`'s checkout in `workspace` to the commit `workspace`
+    /// records for it, as the VCS's own update does for a checkout on no
+    /// branch with no edits; content it lacks comes from the copy under
+    /// `module_data` and from nothing else. A checkout on a branch, holding
+    /// edits, standing on a commit nothing else holds, or whose recorded
+    /// commit is held nowhere here is left, with why.
+    ///
+    /// For git: `checkout --detach` in the submodule, after a fetch of the
+    /// commit from its copy under `module_data`'s `modules` where its own
+    /// store lacks it, which runs before anything is judged, so the line a
+    /// checkout left is given runs where it stands.
+    fn follow(
+        &self,
+        workspace: &Path,
+        nested: &RecordedSubmodule,
+        module_data: &Path,
+    ) -> Result<SubmoduleFollow, VcsError>;
+
+    /// Undo a [`SubmoduleBirth::Born`]: the directory left empty and the
+    /// repository made for it removed.
+    fn discard(&self, workspace: &Path, nested: &RecordedSubmodule) -> Result<(), VcsError>;
+
+    /// Fetch `nested`'s recorded commit from its upstream remote into the
+    /// copy of its repository held under `module_data`, leaving every
+    /// checkout as it is.
+    fn fetch(&self, module_data: &Path, nested: &RecordedSubmodule) -> Result<(), VcsError>;
 }

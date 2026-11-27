@@ -40,7 +40,8 @@ pub use bring::{
 };
 pub use capability::{
     Birth, Born, CheckoutFiles, Declaration, DeclareIn, Holding, LinkedCheckouts, LinkedRecovered,
-    MergeDriver, Placed, Placer, Placing, ProjectStore, RegistrationRepair, Removed, Repaired,
+    MergeDriver, NestedCheckouts, NestedFrom, Placed, Placer, Placing, ProjectStore,
+    RegistrationRepair, Removed, Repaired,
 };
 pub use handle::{Checkout, CheckoutOps, Identity, Staging, Store, StoreId, StoreOps};
 pub use history::{
@@ -3626,15 +3627,6 @@ pub trait Vcs: Send + Sync {
 
     // ---- population -------------------------------------------------------
 
-    /// The population questions, when this backend answers them.
-    ///
-    /// `None` is a complete answer, not a degraded one: every workspace is
-    /// still created by [`LinkedCheckouts::create_checkout`], which writes
-    /// its own files.
-    fn population(&self) -> Option<&dyn WorkspacePopulation> {
-        None
-    }
-
     /// The message of `commit`, without the annotations it records under
     /// `keys`.
     ///
@@ -3676,99 +3668,6 @@ pub trait Vcs: Send + Sync {
     fn staged_file(&self, checkout: &Path, path: &str) -> Result<Option<String>, VcsError>;
 }
 
-/// The nested checkouts a workspace records, made, moved and removed from
-/// copies of their repositories. A backend answers all of these or, through
-/// [`Vcs::population`], none.
-pub trait WorkspacePopulation: Send + Sync {
-    /// The submodules `workspace` records, each with the commit it is
-    /// recorded at. One whose name could address a place outside the store
-    /// it belongs in is omitted.
-    fn recorded_submodules(&self, workspace: &Path) -> Result<Vec<RecordedSubmodule>, VcsError>;
-
-    /// Whether `module_data` holds a copy of `submodule`'s repository with
-    /// its recorded commit, read without reaching any remote.
-    /// `module_data` is as [`WorkspacePopulation::create_submodule`]
-    /// takes it.
-    fn module_data_holds(&self, module_data: &Path, submodule: &RecordedSubmodule) -> bool;
-
-    /// Move `submodule`'s checkout in `workspace` to the commit `workspace`
-    /// records for it, as the VCS's own submodule update does for a checkout
-    /// on no branch with no edits; content it lacks comes from the copy under
-    /// `module_data` and from nothing else. A checkout on a branch, holding
-    /// edits, standing on a commit nothing else holds, or whose recorded
-    /// commit is held nowhere here is left, with why.
-    ///
-    /// For git: `checkout --detach` in the submodule, after a fetch of the
-    /// commit from its copy under `module_data`'s `modules` where its own
-    /// store lacks it, which runs before anything is judged, so the line a
-    /// checkout left is given runs where it stands.
-    fn follow_recorded_commit(
-        &self,
-        workspace: &Path,
-        submodule: &RecordedSubmodule,
-        module_data: &Path,
-    ) -> Result<SubmoduleFollow, VcsError>;
-
-    /// Make `submodule`'s directory in `workspace`, which must be empty, a
-    /// checkout of it at its recorded commit, from the copy of its
-    /// repository held under `module_data` and from nothing else, its files
-    /// placed by `placer` where it can and written by the backend otherwise.
-    ///
-    /// `module_data` is the store a checkout of `workspace`'s repository
-    /// keeps its submodules' repositories under: the canonical store for a
-    /// member, and the returned [`SubmoduleBirth::Born`] source for a
-    /// submodule of a submodule.
-    ///
-    /// No remote outside this machine is reachable from the new checkout
-    /// until [`WorkspacePopulation::connect_submodule_upstream`]: content it
-    /// lacks is a failure, never a fetch.
-    fn create_submodule(
-        &self,
-        workspace: &Path,
-        submodule: &RecordedSubmodule,
-        module_data: &Path,
-        placer: &mut dyn Placer,
-    ) -> Result<SubmoduleBirth, VcsError>;
-
-    /// Give the submodule checkout in `workspace` the remotes of `source`,
-    /// the repository it was created from, so a later fetch there reaches
-    /// what one in `source` would.
-    fn connect_submodule_upstream(
-        &self,
-        workspace: &Path,
-        submodule: &RecordedSubmodule,
-        source: &Path,
-    ) -> Result<(), VcsError>;
-
-    /// Undo a [`SubmoduleBirth::Born`]: the directory left empty and the
-    /// repository created for it removed.
-    fn discard_submodule(
-        &self,
-        workspace: &Path,
-        submodule: &RecordedSubmodule,
-    ) -> Result<(), VcsError>;
-
-    /// Check out `submodule`, whose directory in `workspace` is empty, and
-    /// every submodule nested in it, from their upstream remotes, keeping
-    /// each repository in the store where a checkout of `workspace`'s
-    /// repository looks for it. The one population question that reaches
-    /// the network.
-    fn check_out_submodule_from_upstream(
-        &self,
-        workspace: &Path,
-        submodule: &RecordedSubmodule,
-    ) -> Result<(), VcsError>;
-
-    /// Fetch `submodule`'s recorded commit from its upstream remote into the
-    /// copy of its repository held under `module_data`, leaving every
-    /// checkout as it is.
-    fn fetch_into_module_data(
-        &self,
-        module_data: &Path,
-        submodule: &RecordedSubmodule,
-    ) -> Result<(), VcsError>;
-}
-
 /// A repository a workspace records as checked out at `path`, at `commit`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordedSubmodule {
@@ -3787,7 +3686,7 @@ pub enum SubmoduleCheckout {
     Declined,
 }
 
-/// What [`WorkspacePopulation::follow_recorded_commit`] came to.
+/// What [`NestedCheckouts::follow`] came to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SubmoduleFollow {
     /// Its checkout stands at the recorded commit, or it has none.
@@ -3800,12 +3699,15 @@ pub enum SubmoduleFollow {
     Left { why: String, follow: String },
 }
 
-/// What [`WorkspacePopulation::create_submodule`] came to.
+/// What [`NestedCheckouts::create`] came to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SubmoduleBirth {
-    /// The checkout exists, created from `source`, with what placing its
-    /// files came to.
-    Born { source: PathBuf, placed: Placed },
+    /// The checkout exists, its repository at `source`, with what placing
+    /// its files came to where they were placed.
+    Born {
+        source: PathBuf,
+        placed: Option<Placed>,
+    },
     /// The module data holds no copy of the repository with the recorded
     /// commit.
     NotLocal,

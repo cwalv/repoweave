@@ -539,7 +539,7 @@ const ALLOWLIST: &[Allowed] = &[
             the -- terminator keeps a path-shaped name out of the pathspec \
             list; the clone runs --no-checkout, so no working tree is ever \
             materialized at the remote tip for this to overwrite. \
-            (4) follow_recorded_commit: moves a submodule's checkout to the \
+            (4) NestedCheckouts::follow: moves a submodule's checkout to the \
             commit its member records (`checkout --detach <commit>`, no -f), \
             only where that checkout is on no branch, holds no edits by its \
             own status, and stands on a commit another ref of its store \
@@ -588,7 +588,7 @@ const ALLOWLIST: &[Allowed] = &[
         pattern: "\"update-ref\"",
         count: 1,
         callers: &[],
-        justification: "(3) create_submodule(): \
+        justification: "(3) create_from_copy(): \
             detaches HEAD, with --no-deref, in a submodule repository the \
             same call cloned an instant before and that nothing else has \
             seen; its branches are left as the clone made them; it touches \

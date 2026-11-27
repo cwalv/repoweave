@@ -216,6 +216,10 @@ impl StoreOps for GitStore {
         Some(self)
     }
 
+    fn nested(&self) -> Option<&dyn crate::vcs::NestedCheckouts> {
+        Some(&GitVcs)
+    }
+
     fn add_remote(
         &self,
         absent: &crate::vcs::AbsentRemote,
