@@ -810,7 +810,7 @@ fn lock_records_the_commit_id_when_head_is_tagged() {
 }
 
 #[test]
-fn lock_records_sha_when_head_is_not_tagged() {
+fn lock_records_the_head_sha_of_a_single_member() {
     let tmp = common::tempdir().unwrap();
     let root = make_workspace(tmp.path(), "ws");
 
