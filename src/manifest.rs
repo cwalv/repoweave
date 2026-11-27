@@ -1974,12 +1974,27 @@ impl Manifest {
     }
 
     /// Set the key `key` of the integration `name`'s table to `value`.
-    pub(crate) fn set_integration_setting(&mut self, name: &str, key: &str, value: toml::Value) {
-        self.integrations
-            .entry(name.to_owned())
-            .or_default()
-            .settings
-            .insert(key.to_owned(), value);
+    /// Write `key` of the integration `name`'s table, or with `None` remove it.
+    pub(crate) fn set_integration_setting(
+        &mut self,
+        name: &str,
+        key: &str,
+        value: Option<toml::Value>,
+    ) {
+        match value {
+            Some(value) => {
+                self.integrations
+                    .entry(name.to_owned())
+                    .or_default()
+                    .settings
+                    .insert(key.to_owned(), value);
+            }
+            None => {
+                if let Some(config) = self.integrations.get_mut(name) {
+                    config.settings.remove(key);
+                }
+            }
+        }
     }
 
     /// The value the integration `name`'s table holds at `key`, if any.

@@ -158,7 +158,7 @@ fn refuse_beside_an_enabled_rival(name: &str, manifest: &Manifest) -> anyhow::Re
 pub fn run_set(
     name: &str,
     key: &str,
-    value: &str,
+    value: Option<&str>,
     ctx: &WorkspaceContext,
     opts: ActivateOptions,
 ) -> anyhow::Result<()> {
@@ -168,19 +168,28 @@ pub fn run_set(
             "`enabled` is set by `rwv integration set-enabled {name} <true|false>`"
         );
     }
-    let parsed: toml::Table = match toml::from_str(&format!("v = {value}")) {
-        Ok(table) => table,
-        Err(_) => crate::refuse!(
-            RefusalKind::UnknownIntegrationSetting,
-            "`{value}` is not a TOML value; quote a string, as in '\"sccache\"', and write a \
-             list as '[\"a\", \"b\"]'"
-        ),
+    let value = match value {
+        Some(text) => {
+            let parsed: toml::Table = match toml::from_str(&format!("v = {text}")) {
+                Ok(table) => table,
+                Err(_) => crate::refuse!(
+                    RefusalKind::UnknownIntegrationSetting,
+                    "`{text}` is not a TOML value; quote a string, as in '\"sccache\"', and \
+                     write a list as '[\"a\", \"b\"]'"
+                ),
+            };
+            let value = parsed
+                .get("v")
+                .cloned()
+                .expect("the value was just spelled");
+            judge_setting(name, key, &value)?;
+            Some(value)
+        }
+        None => None,
     };
-    let value = parsed
-        .get("v")
-        .cloned()
-        .expect("the value was just spelled");
-    judge_setting(name, key, &value)?;
+    let spelled = value
+        .as_ref()
+        .map_or_else(|| "unset".to_owned(), |value| format!("= {value}"));
     let (project, project_dir) = find_project(ctx)?;
     let views = &crate::views::Views::new();
     crate::diagnosis::settle_project_drift(views, &project, &project_dir)?;
@@ -195,11 +204,16 @@ pub fn run_set(
     let apply = move |m: &mut Manifest| {
         m.set_integration_setting(&name_for_edit, &key_for_edit, value_for_edit.clone())
     };
-    let message = format!("integration set {name} {key}\n\n  - {name}: {key} = {value}");
-    if held.as_ref() == Some(&value) {
+    let message = format!("integration set {name} {key}\n\n  - {name}: {key} {spelled}");
+    if held == value {
         settle_manifest(ctx, &project, None, &[], opts)?;
         commit_change(views, ctx, &project, &project_dir, &before, apply, message)?;
-        eprintln!("[integrations.{name}] already has {key} = {value}; nothing to change");
+        match &value {
+            Some(value) => {
+                eprintln!("[integrations.{name}] already has {key} = {value}; nothing to change")
+            }
+            None => eprintln!("[integrations.{name}] holds no {key}; nothing to change"),
+        }
         return Ok(());
     }
     manifest.set_integration_setting(name, key, value.clone());
@@ -211,6 +225,9 @@ pub fn run_set(
     };
     landed?;
     committed?;
-    eprintln!("Set {key} = {value} for the integration {name}");
+    match &value {
+        Some(value) => eprintln!("Set {key} = {value} for the integration {name}"),
+        None => eprintln!("Removed {key} from the integration {name}, whose default now applies"),
+    }
     Ok(())
 }

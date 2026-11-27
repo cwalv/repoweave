@@ -43,6 +43,7 @@ mod integrations_no_container_kind_probe_test;
 mod issue_source_compile_fail_test;
 mod legacy_workweave_marker_one_reader_test;
 mod lock_write_route_census_test;
+mod manifest_edit_advice_test;
 mod manifest_file_name_single_mint_test;
 mod member_cargo_lock_drift_test;
 mod mid_operation_single_mint_test;

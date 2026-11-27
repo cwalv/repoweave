@@ -223,4 +223,5 @@ pub mod views;
 mod wire_token;
 pub mod workspace;
 pub mod workweave;
+pub mod workweave_carry;
 pub mod workweave_index;

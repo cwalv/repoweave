@@ -969,10 +969,10 @@ impl Integration for CargoWorkspace {
                 IntegrationChannel,
                 "cargo {subcommand} failed (exit {status}); \
                  if the error names duplicate crate names across workspace members, \
-                 resolve by one of: (a) opt a repo out via \
-                 `integrations.cargo-workspace.exclude` in rwv.toml, or (b) use \
-                 `integrations.cargo-workspace.members.<repo>` with an `include:` \
-                 list to contribute sub-paths instead of the repo root"
+                 resolve by one of: (a) opt a repo out with `rwv integration set \
+                 cargo-workspace exclude '[\"<repo>\"]'`, or (b) contribute sub-paths \
+                 instead of the repo root with `rwv integration set cargo-workspace \
+                 members '{{ \"<repo>\" = {{ include = [\"<path>\"] }} }}'`"
             ));
         }
 

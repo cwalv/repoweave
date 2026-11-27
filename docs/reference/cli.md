@@ -162,6 +162,10 @@ Workweaves live at `<basedir>/<project>--<name>/` where `<basedir>` is recorded 
 
 Record the default basedir for the project: the directory `rwv workweave create` places new workweaves under. Writes the `basedir` of the project's workweave index. Absolute paths are used as-is; relative paths resolve against the invocation directory. Existing registry entries are preserved. `--dir` and `--basedir` on `create` are unaffected. An explicit, recorded, audit-visible act, not ambient process state. `--project <name>` records it for that project.
 
+### `rwv workweave set-link [<path>...]` and `rwv workweave set-copy [<path>...]`
+
+Write the `[workweave]` `link` or `copy` list of the project's `rwv.toml`: the gitignored paths, relative to the weave root, that `rwv workweave create` links or copies from the workspace a new workweave is made from. The list becomes exactly the paths named, and naming none clears it; a `[workweave]` table left with neither list is removed. Commits only this change, leaving every other edit to `rwv.toml` uncommitted where it is, so a list a hand edit wrote is committed by running the verb with the same paths. `--project <name>` writes that project's.
+
 ### `rwv workweave delete <name> [--discard-uncommitted] [--discard-unlanded] [--discard-unpublished] [--delete-remote] [--delete-remote-unlanded <repo>]... [--json]`
 
 `<name>` is spelled bare, or as the `-w` address `<project>--<name>` of the project the verb resolves to, as `create` takes it; another project's address refuses (`unrenderable-name`). Delete a workweave, and apply the deletion rule (see `rwv branch delete`) to its aligned branch when that is a feature. Refuses, before it changes anything, if any checkout under it is dirty (`edits`), if a detached HEAD holds commits no branch reaches (`alignment` `detached with unpushed commits`), or if other branches' records land into its branch (`target` `dependents`). It also refuses, restoring nothing, when the workweave's marker, the project clone's index and its project checkout's link to that clone disagree: the refusal names `rwv doctor --fix`, which restores the marker or the entry. `--discard-uncommitted` waives the first refusal and `--discard-unlanded` the second; `--discard-unlanded` also deletes a branch of the workweave that has not landed. The `edits` refusal prints `rwv workweave delete <name> --discard-uncommitted` among its choices. `--project <name>` selects the project whose workweave it deletes.
@@ -898,12 +902,13 @@ Write `enabled` for the integration. Turning it on authors the managed files it 
 | `--no-materialize` | Skip the install hooks; regeneration still runs, and `rwv materialize` runs the hooks later |
 | `--project <name>` | Operate on this project instead of the active project (does not change `.rwv-active`) |
 
-### `rwv integration set <name> <key> <value>`
+### `rwv integration set <name> <key> <value|--unset>`
 
-Write any other key of the integration's table. `<value>` is a TOML value: quote a string (`'"sccache"'`) and bracket a list (`'["turbo.json"]'`). `enabled` is refused (`inapplicable-flag`), naming `set-enabled`.
+Write any other key of the integration's table. `<value>` is a TOML value: quote a string (`'"sccache"'`) and bracket a list (`'["turbo.json"]'`). `enabled` is refused (`inapplicable-flag`), naming `set-enabled`. `--unset` removes the key, whatever it holds, so the integration's default applies; a key the table does not hold is reported and nothing changes.
 
 | Flag | Effect |
 |---|---|
+| `--unset` | Remove the key instead of writing a value |
 | `--no-materialize` | Skip the install hooks; regeneration still runs, and `rwv materialize` runs the hooks later |
 | `--project <name>` | Operate on this project instead of the active project (does not change `.rwv-active`) |
 

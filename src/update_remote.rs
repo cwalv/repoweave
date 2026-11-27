@@ -804,9 +804,10 @@ fn fetch_and_resolve(
     let Some(planned) = planned else {
         return Err(format!(
             "{}: its url '{}' resolves to no remote, so there is no remote to advance \
-             from; respell the entry's `url` in rwv.toml",
+             from; give it a url that does with `rwv member set-url {} <url>`",
             repo_path.as_str(),
             entry.url,
+            repo_path.as_str(),
         ));
     };
 

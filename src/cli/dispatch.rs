@@ -1255,7 +1255,9 @@ pub fn run() -> anyhow::Result<()> {
                 }
                 IntegrationAction::Set {
                     name, key, value, ..
-                } => crate::integration_settings::run_set(&name, &key, &value, &ctx, opts)?,
+                } => {
+                    crate::integration_settings::run_set(&name, &key, value.as_deref(), &ctx, opts)?
+                }
             }
         }
         Some(Commands::Member { action }) => match action {
@@ -1634,6 +1636,23 @@ pub fn run() -> anyhow::Result<()> {
                             project.as_str(),
                             recorded.as_path().display()
                         );
+                    }
+                    WorkweaveAction::SetLink { paths, project } => {
+                        let project_override =
+                            project.map(crate::manifest::ProjectName::new).transpose()?;
+                        let ctx = resolve_project_scoped(origin_dir, project_override, binding)?;
+                        crate::workweave_carry::run(
+                            &ctx,
+                            crate::workweave_carry::Carried::Link,
+                            paths,
+                        )?;
+                    }
+                    WorkweaveAction::SetCopy { paths, project } => {
+                        let carried = crate::workweave_carry::Carried::Copy;
+                        let project_override =
+                            project.map(crate::manifest::ProjectName::new).transpose()?;
+                        let ctx = resolve_project_scoped(origin_dir, project_override, binding)?;
+                        crate::workweave_carry::run(&ctx, carried, paths)?;
                     }
                 }
             }

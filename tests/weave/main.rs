@@ -23,6 +23,7 @@ mod invocation_relative_paths_test;
 mod linked_checkout_kill_test;
 mod manifest_named_member_scan_test;
 mod manifest_test;
+mod manifest_verbs_test;
 mod member_and_workweave_surface_test;
 mod member_incompatibility_test;
 mod member_place_test;

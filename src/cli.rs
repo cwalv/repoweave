@@ -1137,14 +1137,19 @@ pub enum IntegrationAction {
         #[arg(long)]
         no_materialize: bool,
     },
-    /// Set one key of an integration's table, other than `enabled`
+    /// Set one key of an integration's table, other than `enabled`, or with `--unset` remove it, so the integration's default applies
+    #[command(override_usage = "rwv integration set [OPTIONS] <NAME> <KEY> <VALUE|--unset>")]
     Set {
         /// The integration, as `[integrations.<name>]` names it
         name: String,
         /// The key, as the integration's reference page names it
         key: String,
         /// The value, a TOML value: quote a string (`'"sccache"'`) and bracket a list (`'["a.json"]'`)
-        value: String,
+        #[arg(required_unless_present = "unset", conflicts_with = "unset")]
+        value: Option<String>,
+        /// Remove the key instead, whatever it holds
+        #[arg(long)]
+        unset: bool,
         /// Operate on this project instead of the active project (does not change `.rwv-active`)
         #[arg(long)]
         project: Option<String>,
@@ -1463,6 +1468,22 @@ pub enum WorkweaveAction {
         /// Path to record. Relative paths resolve against the invocation
         /// directory.
         path: Operand,
+        /// Operate on this project instead of the active project (does not change `.rwv-active`)
+        #[arg(long)]
+        project: Option<String>,
+    },
+    /// Write the `[workweave]` `link` list: the gitignored paths, relative to the weave root, a new workweave links to the workspace it is made from. The list becomes exactly the paths named; none clears it. Commits only this change
+    SetLink {
+        /// The paths, relative to the weave root
+        paths: Vec<String>,
+        /// Operate on this project instead of the active project (does not change `.rwv-active`)
+        #[arg(long)]
+        project: Option<String>,
+    },
+    /// Write the `[workweave]` `copy` list: the gitignored paths, relative to the weave root, a new workweave copies from the workspace it is made from. The list becomes exactly the paths named; none clears it. Commits only this change
+    SetCopy {
+        /// The paths, relative to the weave root
+        paths: Vec<String>,
         /// Operate on this project instead of the active project (does not change `.rwv-active`)
         #[arg(long)]
         project: Option<String>,

@@ -146,6 +146,14 @@ listing what differs, and changes nothing.
    directory the clone shares with its worktrees, outside the working tree, so
    nothing is added to the project repo's ignore surface.
 
+### `rwv workweave set-link [<path>...]` and `set-copy [<path>...]`
+
+Write the `[workweave]` `link` or `copy` list of the project's `rwv.toml`: the
+gitignored paths, relative to the weave root, that `create` links or copies
+from the workspace a new workweave is made from. The list becomes exactly the
+paths named; naming none clears it. Commits only this change. Takes
+`--project <name>`.
+
 ### `rwv workweave set-default-create-basedir <path>`
 
 Record the default basedir for the project — the directory `create` places
@@ -262,6 +270,8 @@ rwv workweave create <name> [--new-branch <W> | --branch <W> | --detach <rev>] [
 rwv workweave delete <name> [--discard-uncommitted] [--discard-unlanded] [--delete-remote] [--delete-remote-unlanded <repo>]... [--json] [--project <name>]
 rwv workweave list [--json] [--project <name>]
 rwv workweave set-default-create-basedir <path> [--project <name>]
+rwv workweave set-link [<path>...] [--project <name>]
+rwv workweave set-copy [<path>...] [--project <name>]
 rwv workweave --hook-mode create <name> [...]
 rwv workweave --claude-hook
 ```

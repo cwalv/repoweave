@@ -4,7 +4,7 @@ Reference for the on-disk files repoweave reads and writes.
 
 ## `rwv.toml` — project manifest
 
-The source of truth for which repos belong to a project. Committed in the project repo at `projects/<name>/rwv.toml`. Every change to it has a verb (`rwv member …`, `rwv branch set-history`, `rwv lock --commit`), and the file stays plain enough to read and edit: a hand edit is recoverable, and the next verb converges whatever it left. rwv writes the rest.
+The source of truth for which repos belong to a project. Committed in the project repo at `projects/<name>/rwv.toml`. Every change to it has a verb (`rwv member …`, `rwv integration …`, `rwv workweave set-link` and `set-copy`, `rwv branch set-history`, `rwv lock --commit`), and the file stays plain enough to read and edit: a hand edit is recoverable, and the next verb converges whatever it left. rwv writes the rest.
 
 ```toml
 history = "linear"
@@ -112,7 +112,7 @@ enabled = true
 files = ["turbo.json", ".eslintrc.json"]
 ```
 
-Per-integration config keys vary; see [reference/integrations](./integrations/index.md).
+Per-integration config keys vary; see [reference/integrations](./integrations/index.md). `rwv integration set-enabled <name> <true|false>` writes `enabled`, and `rwv integration set <name> <key> <value>` any other key, `--unset` removing one.
 
 The block is as strict as the rest of the file. An `[integrations.<name>]` table whose `<name>` is not a built-in integration, or that holds a key its integration does not read, fails to parse, naming the line, the accepted names and the nearest match:
 
@@ -142,6 +142,8 @@ copy = [".cache/build-seed"]
 |---|---|---|
 | `link` | no | Gitignored paths to symlink from the source workspace into the new workweave. |
 | `copy` | no | Gitignored paths to deep-copy from the source workspace into the new workweave. |
+
+`rwv workweave set-link [<path>...]` and `rwv workweave set-copy [<path>...]` write each list, naming none to clear it.
 
 Both lists default to empty and only apply to gitignored artifacts (secrets, local caches, local overrides). Tracked files inside member repositories do not need to be listed here: `rwv workweave create` provisions every member as a git worktree and automatically shares file storage with the source checkout via copy-on-write reflinks (or hardlinks for read-only `reference` files on Linux) when the filesystem supports them.
 

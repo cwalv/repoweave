@@ -1452,7 +1452,8 @@ fn refuse_over_malformed_settings(
         Tally,
         "{refused}. {} `[integrations.<name>]` block(s) in rwv.toml yielded no \
          settings, and {because}:{listed}\n\
-         Edit rwv.toml at the field each line names, then re-run.",
+         Write each key each line names with `rwv integration set <name> <key> <value>`, or \
+         remove it with `rwv integration set <name> <key> --unset`, then re-run.",
         malformed.len()
     ))
 }
@@ -3463,10 +3464,9 @@ mod tests {
              operator must not be sent to one; got: {msg}"
         );
         assert!(
-            msg.contains("Edit rwv.toml"),
-            "the remedy is an edit to the manifest, and the operator has to be \
-             told to make it — a mention of the filename inside a finding is not \
-             an instruction; got: {msg}"
+            msg.contains("rwv integration set <name> <key> <value>") && msg.contains("--unset"),
+            "the remedy is a change to the manifest, and the operator has to be \
+             told the verb that makes it; got: {msg}"
         );
         assert!(
             msg.contains("install hooks were not run"),

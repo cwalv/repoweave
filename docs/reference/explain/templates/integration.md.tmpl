@@ -11,7 +11,7 @@ holds uncommitted, as the `rwv member` setters do.
 
 ```
 rwv integration set-enabled <name> <true|false> [--project <name>] [--no-materialize]
-rwv integration set <name> <key> <value> [--project <name>] [--no-materialize]
+rwv integration set <name> <key> <value|--unset> [--project <name>] [--no-materialize]
 ```
 
 - `<name>` is an integration as `[integrations.<name>]` names it: `npm-workspaces`,
@@ -26,7 +26,8 @@ rwv integration set <name> <key> <value> [--project <name>] [--no-materialize]
   string is quoted and a list is bracketed (`'"sccache"'`, `'["turbo.json"]'`).
   A key the integration does not read, and a value that is not TOML, are
   refused (`unknown-integration-setting`); the refusal for a key lists the keys
-  the integration takes. `enabled` is refused, naming `set-enabled`.
+  the integration takes. `enabled` is refused, naming `set-enabled`. `--unset`
+  removes the key, whatever it holds, so the integration's default applies.
 - A value `rwv.toml` already holds is not rewritten, but the generated files
   are regenerated, so a hand edit of the key is finished by re-running the
   verb.

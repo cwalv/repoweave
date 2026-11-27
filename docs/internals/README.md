@@ -44,6 +44,8 @@ backstop unnecessary.
 - [testing](./testing.md) — what a test must evidence to enter the suite, when
   a structural pin is licensed, the mutation-evidence standard, and when
   deletion is the correct outcome.
+- [manifest-verbs](./manifest-verbs.md) — the rule that every `rwv.toml` change
+  has a verb, the verb for each, and where advice may still name an edit.
 - [state](./state.md) — every piece of state rwv keeps: files, refs, trailers,
   and what it leaves in the VCS's own structures, with each one's owner,
   lifetime and what a kill leaves.
