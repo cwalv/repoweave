@@ -1427,21 +1427,6 @@ it there.
 
 **Where this sits.** [Symlinks as structure](../explanation/joints/symlinks-as-structure.md).
 
-### `checkout-busy`
-
-**Condition.** The process that last wrote a checkout is still running there,
-or its host is not this one, so the checkout is neither finished nor
-interrupted: it is in use.
-
-**Why.** A write that is still under way owns the checkout until it ends.
-Restoring, switching or finishing the write under it would race it, and a
-checkout read as interrupted while its git still runs would be finished twice.
-
-**Exits.** Wait for the named process and re-run. Where its host is another
-machine, run the verb there, or once the process has ended; `rwv doctor` names
-the process and host as a `checkout-busy` finding and says which of these
-applies.
-
 ### `state-claim-held`
 
 **Condition.** A peer process holds the state-file claim past the wait budget.
