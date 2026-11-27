@@ -790,4 +790,17 @@ fn branch_writer_json_wire_output_conforms() {
 
     let doc = emit_after_failure(at, &["branch", "create", "feat2", "--json"]);
     assert_eq!(doc["refused"][0]["state"], "exists", "{doc:#}");
+
+    let switched = common::rwv()
+        .args(["switch", "main"])
+        .current_dir(at)
+        .output()
+        .unwrap();
+    assert!(
+        switched.status.success(),
+        "{}",
+        String::from_utf8_lossy(&switched.stderr)
+    );
+    let doc = emit(at, &["branch", "delete", "feat2", "--json"]);
+    assert_conforms("branch-delete", &doc, "deleted");
 }
