@@ -2290,17 +2290,28 @@ mod tests {
 
     #[test]
     fn parse_creation_address_two_segments_is_malformed() {
-        assert!(parse_creation_address("owner/repo").is_err());
+        assert_eq!(
+            crate::refusal::kind_of(&parse_creation_address("owner/repo").unwrap_err()),
+            Some(RefusalKind::MalformedRepoPath)
+        );
     }
 
     #[test]
     fn parse_creation_address_four_segments_is_malformed() {
-        assert!(parse_creation_address("github/owner/repo/extra").is_err());
+        assert_eq!(
+            crate::refusal::kind_of(
+                &parse_creation_address("github/owner/repo/extra").unwrap_err()
+            ),
+            Some(RefusalKind::MalformedRepoPath)
+        );
     }
 
     #[test]
     fn parse_creation_address_empty_is_malformed() {
-        assert!(parse_creation_address("").is_err());
+        assert_eq!(
+            crate::refusal::kind_of(&parse_creation_address("").unwrap_err()),
+            Some(RefusalKind::MalformedRepoPath)
+        );
     }
 
     // -----------------------------------------------------------------------
@@ -2354,12 +2365,22 @@ mod tests {
 
     #[test]
     fn build_creation_params_non_object_json_refuses() {
-        assert!(build_creation_params(None, &[], Some("[1,2,3]")).is_err());
+        assert_eq!(
+            crate::refusal::kind_of(
+                &build_creation_params(None, &[], Some("[1,2,3]")).unwrap_err()
+            ),
+            Some(RefusalKind::UnusableCreationParam)
+        );
     }
 
     #[test]
     fn build_creation_params_malformed_param_flag_refuses() {
-        assert!(build_creation_params(None, &["no-equals-sign".to_string()], None).is_err());
+        assert_eq!(
+            crate::refusal::kind_of(
+                &build_creation_params(None, &["no-equals-sign".to_string()], None).unwrap_err()
+            ),
+            Some(RefusalKind::UnusableCreationParam)
+        );
     }
 
     #[test]
@@ -2390,6 +2411,9 @@ mod tests {
             all.len(),
             "a flag pair parses with no Removal of its own"
         );
-        assert!(Removal::from_flags(false, true).is_err());
+        assert!(Removal::from_flags(false, true)
+            .unwrap_err()
+            .to_string()
+            .contains("`--delete-shared-clone` requires `--delete`"));
     }
 }
