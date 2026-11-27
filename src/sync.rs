@@ -4154,7 +4154,9 @@ fn spell_choices_for_target(dest: Option<&Path>, primary: &Path, project: &Proje
 
 /// Refuse where another process is writing a checkout of the workspace at
 /// `workspace`: what that checkout holds is the write's half-done state, not
-/// edits to judge or a tip to land on.
+/// edits to judge or a tip to land on. The VCS's in-use mark on a checkout
+/// a carry set back is left to the judgment of that set-back, which names
+/// the mark with the rest of what stands there.
 fn refuse_busy_checkouts(
     views: &crate::views::Views,
     project_dir: &Path,
@@ -4173,11 +4175,18 @@ fn refuse_busy_checkouts(
         if !dir.exists() {
             continue;
         }
-        if let Some(busy) = views
-            .checkout(vcs.as_ref(), &dir)
-            .ok()
-            .and_then(|v| v.busy.clone())
-        {
+        let Ok(view) = views.checkout(vcs.as_ref(), &dir) else {
+            continue;
+        };
+        let set_back = view
+            .stopped
+            .as_ref()
+            .is_some_and(|stopped| stopped.kind == crate::vcs::StoppedKind::Carry);
+        let busy = view
+            .busy
+            .clone()
+            .filter(|busy| !(set_back && busy.by == crate::vcs::BusyBy::VcsMark));
+        if let Some(busy) = busy {
             return Err(crate::refusal::refusal(
                 RefusalKind::CheckoutBusy,
                 crate::check::busy_by_text(&dir, &busy.by),

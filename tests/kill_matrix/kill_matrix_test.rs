@@ -3974,6 +3974,40 @@ fn a_landing_beside_a_held_checkout_on_a_filesystem_without_locks_refuses_it_as_
     a_landing_beside_a_held_checkout(true);
 }
 
+/// A landing into a workspace whose checkout the VCS marks in use, as a
+/// `git` running there marks it: the landing refuses naming the mark before
+/// it writes anything, where it once composed the source and stopped at the
+/// target's advance.
+#[test]
+fn a_landing_into_a_checkout_the_vcs_marks_in_use_refuses_before_it_writes() {
+    let shape = shape("land_linear");
+    let sandbox = Sandbox::new(default_seed());
+    let set_up = scenario_runner::run_in(&sandbox, scenario_of(shape, "setup", (shape.setup)()));
+    assert!(failures(&set_up).is_empty(), "{}", failures(&set_up));
+    let lock = sandbox
+        .place_root(&a())
+        .join(APP)
+        .join(".git")
+        .join("index.lock");
+    std::fs::write(&lock, "").unwrap();
+    let report = scenario_runner::check_in(
+        &sandbox,
+        "a landing into a checkout the VCS marks in use",
+        vec![
+            Step::capture("held"),
+            settled(
+                shape,
+                Step::rwv(&seat_w1(), LAND)
+                    .expect(Exit::refuses_kind(RefusalKind::CheckoutBusy))
+                    .claim(Claim::OutputContains("the VCS's in-use mark stands"))
+                    .claim(Claim::TipsAsCaptured("held")),
+            ),
+        ],
+    );
+    let failed = failures(&report);
+    assert!(failed.is_empty(), "{failed}");
+}
+
 /// A landing killed inside its advance, then another verb's `--continue`:
 /// the verb is refused, and the landing's cut-short write is left for its own
 /// `--continue` or abort.
