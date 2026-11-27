@@ -18,6 +18,7 @@ const SHAPES: &[&str] = &[
     r"(?i)\brespell\b",
     r"(?i)`?rwv\.toml`? by hand",
     r#"(?i)\b(via|opt[a-z ]*|set|add|remove|delete|change|declare)\b[^\n"]{0,50}\b(in|to|from) `?rwv\.toml"#,
+    r"(?i)\brewrite it as\b",
 ];
 
 /// `(file, phrase)`: where advice may name a hand edit, and why.
