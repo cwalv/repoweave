@@ -44,6 +44,7 @@ fn ci_local_sh() -> PathBuf {
 }
 
 const STUB_CARGO: &str = "#!/bin/sh\n\
+[ -n \"${CI_LOCAL_TEST_HOLD_FILE:-}\" ] && { : > \"$CI_LOCAL_TEST_HOLD_FILE.started\"; while [ -e \"$CI_LOCAL_TEST_HOLD_FILE\" ]; do sleep 0.05; done; }\n\
 printf 'STUB_CARGO: %s\\n' \"$*\"\n\
 case \" $* \" in *\" --example generate-explain \"*) [ -n \"${CI_LOCAL_TEST_DRIFT_FILE:-}\" ] && printf 'drift\\n' >> \"$CI_LOCAL_TEST_DRIFT_FILE\";; esac\n\
 exit 0\n";
@@ -75,17 +76,32 @@ const STUB_SYSTEMD_RUN: &str = "#!/bin/sh\n\
 printf 'STUB_SYSTEMD_RUN: %s\\n' \"$*\"\n\
 exit \"${CI_LOCAL_TEST_MODEL_EXIT:-0}\"\n";
 
+/// The answer every stub `cargo` gives the `cargo metadata` query the script
+/// makes for the target directory it holds for the run.
+const ANSWERS_METADATA: &str = "if [ \"$1\" = metadata ]; then \
+printf '{\"target_directory\":\"%s/target\"}\\n' \"$PWD\"; exit 0; fi\n";
+
+/// Writes `body`, a `#!` script, as the stub `cargo` in `dir`, answering
+/// `cargo metadata` before anything in `body` runs.
+fn write_cargo_stub(dir: &Path, body: impl AsRef<str>) {
+    let (shebang, rest) = body
+        .as_ref()
+        .split_once('\n')
+        .expect("a stub starts with its #! line");
+    common::write_executable(
+        &dir.join("cargo"),
+        &format!("{shebang}\n{ANSWERS_METADATA}{rest}"),
+    );
+}
+
 /// A directory holding stub `cargo`, `rustup` and `systemd-run` binaries
 /// that log their argv. Prepend it to `PATH` so `scripts/ci-local.sh` never
 /// reaches a real build or model run, or depends on this host's installed
 /// targets.
 fn stub_bin_dir() -> tempfile::TempDir {
     let dir = common::tempdir().expect("tempdir");
-    for (name, body) in [
-        ("cargo", STUB_CARGO),
-        ("rustup", STUB_RUSTUP),
-        ("systemd-run", STUB_SYSTEMD_RUN),
-    ] {
+    write_cargo_stub(dir.path(), STUB_CARGO);
+    for (name, body) in [("rustup", STUB_RUSTUP), ("systemd-run", STUB_SYSTEMD_RUN)] {
         let path = dir.path().join(name);
         common::write_executable(&path, body);
     }
@@ -119,6 +135,7 @@ fn fixture_repo() -> tempfile::TempDir {
         "generated\n",
     )
     .unwrap();
+    std::fs::write(root.join(".gitignore"), "/target/\n").unwrap();
     common::git_in(root, &["init", "-q", "--initial-branch=main"]);
     common::git_in(root, &["config", "user.email", "test@test.com"]);
     common::git_in(root, &["config", "user.name", "Test"]);
@@ -847,7 +864,7 @@ fn run_recording_git_config(
     cargo_exit: &str,
 ) -> (Vec<SeenGitConfig>, Output) {
     let stub = stub_bin_dir();
-    common::write_executable(&stub.path().join("cargo"), STUB_CARGO_RECORDING_GIT_CONFIG);
+    write_cargo_stub(stub.path(), STUB_CARGO_RECORDING_GIT_CONFIG);
     let log_dir = common::tempdir().expect("tempdir");
     let log = log_dir.path().join("seen");
     let out = run_ci_local(
@@ -1006,7 +1023,7 @@ fn run_recording(
     extra_stub: &[(&str, &str)],
 ) -> (Vec<SeenTmpdir>, Output) {
     let stub = stub_bin_dir();
-    common::write_executable(&stub.path().join("cargo"), STUB_CARGO_RECORDING_TMPDIR);
+    write_cargo_stub(stub.path(), STUB_CARGO_RECORDING_TMPDIR);
     for (name, body) in extra_stub {
         common::write_executable(&stub.path().join(name), body);
     }
@@ -1300,10 +1317,7 @@ fn every_compile_of_a_run_first_ensures_the_cache_server_under_the_outer_tmpdir(
     let log_dir = common::tempdir().expect("tempdir");
     let log = log_dir.path().join("server");
     let stub = stub_bin_dir();
-    common::write_executable(
-        &stub.path().join("cargo"),
-        "#!/bin/sh\n\"$RUSTC_WRAPPER\" rustc -V\n",
-    );
+    write_cargo_stub(stub.path(), "#!/bin/sh\n\"$RUSTC_WRAPPER\" rustc -V\n");
     common::write_executable(
         &stub.path().join("sccache"),
         "#!/bin/sh\nprintf '%s | %s\\n' \"$*\" \"$TMPDIR\" >> \"$CI_LOCAL_TEST_SERVER_LOG\"\n",
@@ -1687,7 +1701,7 @@ exit 0\n";
 fn test_threads_handed(cores: &str, caller: Option<&str>) -> Vec<String> {
     let fixture = common::tempdir().expect("tempdir");
     let stub = stub_bin_dir();
-    common::write_executable(&stub.path().join("cargo"), STUB_CARGO_RECORDING_THREADS);
+    write_cargo_stub(stub.path(), STUB_CARGO_RECORDING_THREADS);
     common::write_executable(
         &stub.path().join("getconf"),
         format!("#!/bin/sh\necho {cores}\n"),
@@ -2005,7 +2019,18 @@ fn the_model_check_stage_refuses_where_systemd_run_is_absent() {
     let fixture = fixture_repo();
     let stub = stub_bin_dir();
     let bin = common::tempdir().expect("tempdir");
-    for tool in ["bash", "mktemp", "sleep", "cat", "rm", "getconf", "dirname"] {
+    let lock_tool = ["flock", "perl"]
+        .into_iter()
+        .find(|tool| {
+            Command::new("sh")
+                .args(["-c", "command -v \"$1\"", "sh", tool])
+                .output()
+                .is_ok_and(|found| found.status.success())
+        })
+        .expect("flock or perl is on PATH");
+    for tool in [
+        "bash", "mktemp", "sleep", "cat", "rm", "getconf", "dirname", "mkdir", "date", lock_tool,
+    ] {
         let found = Command::new("sh")
             .args(["-c", "command -v \"$1\"", "sh", tool])
             .output()
@@ -2067,8 +2092,8 @@ fn process_is_alive(pid: &str) -> bool {
 fn a_hung_stage_is_cut_off_at_the_bound_and_nothing_survives() {
     let stub = common::tempdir().expect("tempdir");
     let pids = stub.path().join("pids");
-    common::write_executable(
-        &stub.path().join("cargo"),
+    write_cargo_stub(
+        stub.path(),
         format!(
             "#!/bin/sh\nsleep 600 &\nprintf '%s %s\\n' \"$$\" \"$!\" > '{}'\nwait\n",
             pids.display()
@@ -2153,8 +2178,8 @@ fn run_niced_recording(
 ) -> (Output, Vec<i32>) {
     let stub = stub_bin_dir();
     let seen = stub.path().join("niceness");
-    common::write_executable(
-        &stub.path().join("cargo"),
+    write_cargo_stub(
+        stub.path(),
         format!(
             "#!/bin/sh\nprintf 'STUB_CARGO: %s\\n' \"$*\"\nps -o nice= -p $$ | tr -d ' ' >> '{}'\n",
             seen.display()
@@ -2351,8 +2376,8 @@ fn sharded_suite() -> ShardedSuite {
         "src/a.rs - a (line 1): test\nsrc/b.rs - b (line 9): test\n",
     )
     .unwrap();
-    common::write_executable(
-        &root.join("bin/cargo"),
+    write_cargo_stub(
+        &root.join("bin"),
         format!(
             "#!/bin/sh\n\
              printf 'STUB_CARGO: %s\\n' \"$*\" >> '{0}/calls'\n\
@@ -2596,8 +2621,8 @@ fn only_test_shards_one_target_and_leaves_the_rest_and_the_doctests() {
 fn a_red_lint_stage_ends_the_gate_before_the_suite_runs() {
     let fixture = fixture_repo();
     let stub = stub_bin_dir();
-    common::write_executable(
-        &stub.path().join("cargo"),
+    write_cargo_stub(
+        stub.path(),
         "#!/bin/sh\nprintf 'STUB_CARGO: %s\\n' \"$*\"\ncase \"$1\" in fmt) exit 1;; esac\nexit 0\n",
     );
     let out = run_ci_local(fixture.path(), stub.path(), &[], &[]);
@@ -2706,4 +2731,102 @@ fn the_fixup_tier_runs_the_lint_stages_alone_and_names_the_parent_it_reuses() {
             stdout_of(&out)
         );
     }
+}
+
+/// A file whose presence holds the stub `cargo` before it runs anything; the
+/// stub marks `<file>.started` when it begins to wait. Dropping the guard lets
+/// every held run go, so a failing test leaves no run behind.
+struct Hold(PathBuf);
+
+impl Hold {
+    fn new(dir: &Path) -> Self {
+        let path = dir.join("hold");
+        std::fs::write(&path, "").unwrap();
+        Hold(path)
+    }
+
+    fn wait_until_held(&self) {
+        let started = self.0.with_extension("started");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while !started.exists() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the first run never reached its stub cargo"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+}
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn start_held_run(fixture: &Path, stubs: &Path, hold: &Hold) -> std::process::Child {
+    let child = script_command(
+        &ci_local_sh(),
+        fixture,
+        stubs,
+        &["--stages=fmt"],
+        &[("CI_LOCAL_TEST_HOLD_FILE", hold.0.to_str().unwrap())],
+    )
+    .stdout(std::process::Stdio::piped())
+    .stderr(std::process::Stdio::piped())
+    .spawn()
+    .expect("ci-local.sh should start");
+    hold.wait_until_held();
+    child
+}
+
+/// Two runs on one target directory: the second refuses while the first holds
+/// it, naming the first's pid and running nothing, and runs once the first
+/// has finished.
+#[test]
+fn a_second_run_on_a_held_target_directory_refuses_naming_the_first() {
+    let fixture = fixture_repo();
+    let stubs = stub_bin_dir();
+    let scratch = common::tempdir().unwrap();
+    let hold = Hold::new(scratch.path());
+    let first = start_held_run(fixture.path(), stubs.path(), &hold);
+
+    let second = run_ci_local(fixture.path(), stubs.path(), &["--stages=fmt"], &[]);
+
+    assert_eq!(second.status.code(), Some(1), "{}", stderr_of(&second));
+    let said = stderr_of(&second);
+    assert!(
+        said.contains(&format!(
+            "another run holds {}",
+            fixture.path().join("target").display()
+        )) && said.contains(&format!("pid {}", first.id())),
+        "{said}"
+    );
+    assert!(
+        !stdout_of(&second).contains("STUB_CARGO"),
+        "{}",
+        stdout_of(&second)
+    );
+    drop(hold);
+    let first = first.wait_with_output().unwrap();
+    assert!(first.status.success(), "{}", stderr_of(&first));
+    let third = run_ci_local(fixture.path(), stubs.path(), &["--stages=fmt"], &[]);
+    assert!(third.status.success(), "{}", stderr_of(&third));
+}
+
+/// A run killed outright leaves no lock behind: the next run on its target
+/// directory goes ahead.
+#[test]
+fn a_run_killed_outright_releases_its_target_directory() {
+    let fixture = fixture_repo();
+    let stubs = stub_bin_dir();
+    let scratch = common::tempdir().unwrap();
+    let hold = Hold::new(scratch.path());
+    let mut first = start_held_run(fixture.path(), stubs.path(), &hold);
+
+    first.kill().unwrap();
+    first.wait().unwrap();
+    let next = run_ci_local(fixture.path(), stubs.path(), &["--stages=fmt"], &[]);
+
+    assert!(next.status.success(), "{}", stderr_of(&next));
 }

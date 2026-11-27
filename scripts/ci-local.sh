@@ -128,6 +128,14 @@
 # or RWV_GATE_SLOT_DIR set is refused naming RWV_GATE_NICE: there is no queue
 # for them to configure.
 #
+# One target directory holds one run at a time. A build in a second run
+# replaces the binaries the first is running, which voids the first run's
+# results without failing its build, so a run takes an exclusive lock on
+# `.rwv-gate-run` in the target directory `cargo metadata` names, held for the
+# whole run, and a run that finds it held refuses, naming the holder. The lock
+# is the kernel's (flock(1), or perl's flock where flock(1) is missing), so a
+# killed run releases it with no file to clean up.
+#
 # Exits non-zero on the first failure. The windows and apple stages are the
 # exceptions: ci-checks.yml's windows-check job and its macOS run already own
 # that compile and lint truth authoritatively, so a contributor without the
@@ -206,9 +214,35 @@ if [ "${RWV_GATE_WATCHED:-}" != "$PPID" ]; then
         fi
         niced=(nice -n "$((RWV_GATE_NICE - started_at))")
     fi
+    cargo_metadata="$(cargo metadata --format-version 1 --no-deps --offline)" || cargo_metadata=""
+    target_dir=""
+    if [[ "$cargo_metadata" =~ \"target_directory\":\"([^\"]*)\" ]]; then
+        target_dir="${BASH_REMATCH[1]//\\\\/\\}"
+    fi
+    if [ -z "$target_dir" ]; then
+        printf 'scripts/ci-local.sh: `cargo metadata` named no target directory from %s, so the run cannot hold one\n' "$(pwd)" >&2
+        exit 1
+    fi
+    mkdir -p "$target_dir"
+    run_lock="$target_dir/.rwv-gate-run"
+    exec 9>>"$run_lock"
+    if command -v flock >/dev/null 2>&1; then
+        lock_held() { flock -n 9; }
+    elif command -v perl >/dev/null 2>&1; then
+        lock_held() { perl -MFcntl=:flock -e 'open(my $fd, ">&=", 9) or exit 2; flock($fd, LOCK_EX | LOCK_NB) or exit 1'; }
+    else
+        printf 'scripts/ci-local.sh: neither flock nor perl is on PATH, and one is needed to hold %s for the run\n' "$target_dir" >&2
+        exit 1
+    fi
+    if ! lock_held; then
+        holder="$(cat "$run_lock" 2>/dev/null || true)"
+        printf 'scripts/ci-local.sh: another run holds %s (%s); a second build there replaces the binaries that run is executing and voids its results. Wait for it to finish, or stop it with kill -TERM on its pid.\n' "$target_dir" "${holder:-its pid not yet written}" >&2
+        exit 1
+    fi
+    printf 'pid %s, started %s, running %s %s' "$$" "$(date '+%Y-%m-%d %H:%M:%S')" "$0" "$*" > "$run_lock"
     stage_file="$(mktemp "${TMPDIR:-/tmp}/rwv-gate-stage.XXXXXX")"
     set -m
-    RWV_GATE_WATCHED=$$ RWV_GATE_STAGE_FILE="$stage_file" ${niced[@]+"${niced[@]}"} "$0" "$@" &
+    RWV_GATE_WATCHED=$$ RWV_GATE_STAGE_FILE="$stage_file" ${niced[@]+"${niced[@]}"} "$0" "$@" 9>&- &
     gate_child=$!
     set +m
     stop_group() {
@@ -237,7 +271,7 @@ if [ "${RWV_GATE_WATCHED:-}" != "$PPID" ]; then
             rm -f "$stage_file"
             exit "$GATE_TIMEOUT_EXIT"
         fi
-        sleep 0.1
+        sleep 0.1 9>&-
     done
     gate_status=0
     wait "$gate_child" || gate_status=$?

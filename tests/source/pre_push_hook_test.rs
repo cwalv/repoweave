@@ -122,7 +122,9 @@ fn the_cargo_command_predicate_separates_invocations_from_mentions() {
     }
 }
 
-const STUB_CARGO: &str = "#!/bin/sh\nprintf 'STUB_CARGO: %s\\n' \"$*\"\nexit 0\n";
+const STUB_CARGO: &str = "#!/bin/sh\n\
+if [ \"$1\" = metadata ]; then printf '{\"target_directory\":\"%s/target\"}\\n' \"$PWD\"; exit 0; fi\n\
+printf 'STUB_CARGO: %s\\n' \"$*\"\nexit 0\n";
 
 // Always reports the target installed, so the delegated gate's windows stage
 // runs the check (via the stub cargo above) rather than skipping — these tests
