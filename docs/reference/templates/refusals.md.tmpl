@@ -1277,29 +1277,6 @@ manifest did not ask for.
 **Exits.** Use one of the values in [Roles](./roles.md). Legacy spellings are
 recognized well enough to be rejected by name rather than silently accepted.
 
-### `undeclared-entry-point`
-
-**Condition.** `rwv run <name>` named an entry point the project's `rwv.toml`
-does not declare under `[run.<name>]`.
-
-**Why.** An entry point runs a command the project chose; running anything
-else under that name would run a command no one declared.
-
-**Exits.** The refusal lists the names the project declares, and `rwv run`
-with no name lists them with their commands. `rwv entry-point set <name> --
-<command>...` declares one.
-
-### `entry-point-name`
-
-**Condition.** `rwv entry-point set` or `remove` was given a name that is not
-lowercase ASCII letters and digits in words joined by `-`, starting with a
-letter.
-
-**Why.** The name is a TOML table key and a word typed after `rwv run`; one
-spelling for both keeps it typeable and unquoted.
-
-**Exits.** Choose a name in that form, as in `install` or `build-docs`.
-
 ### `unknown-verb`
 
 **Condition.** The name is neither a core verb nor an `rwv-<verb>` executable

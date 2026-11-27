@@ -149,21 +149,6 @@ copy = [".cache/build-seed"]
 
 Both lists default to empty and only apply to gitignored artifacts (secrets, local caches, local overrides). Tracked files inside member repositories do not need to be listed here: `rwv workweave create` provisions every member as a git worktree and automatically shares file storage with the source checkout via copy-on-write reflinks (or hardlinks for read-only `reference` files on Linux) when the filesystem supports them.
 
-### `run` block
-
-Optional. Names the project's entry points: commands an operator runs by name with `rwv run <name>`, and nothing else runs.
-
-```toml
-[run.install]
-command = ["sh", "scripts/install.sh"]
-```
-
-| Field | Required | Description |
-|---|---|---|
-| `command` | yes | The program and its arguments, run with no shell, in the project's directory. A program named by a relative path with a directory in it is found from the project's directory. |
-
-A name is lowercase letters and digits in words joined by `-`, starting with a letter. `rwv entry-point set <name> -- <command>...` writes an entry and `rwv entry-point remove <name>` removes it, each committing `rwv.toml`.
-
 ### `retired` block
 
 Written by [`rwv retire`](./cli.md), never by hand: present once the project

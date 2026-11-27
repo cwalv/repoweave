@@ -596,16 +596,6 @@ fn verbs() -> Vec<Verb> {
             schema: None,
         },
         Verb {
-            name: "run",
-            summary: "run one of the project's named entry points, or list them",
-            schema: None,
-        },
-        Verb {
-            name: "entry-point",
-            summary: "declare or remove one of the project's named entry points",
-            schema: None,
-        },
-        Verb {
             name: "materialize",
             summary: "settle drift, clean up disabled integrations, repair weave-root symlinks, and run integration install hooks for the presented project, without selecting anything",
             schema: None,
@@ -4282,7 +4272,7 @@ const NON_TOKEN_WORDS: &[(&str, &str)] = &[
 ];
 
 /// Verbs an operator page names to say rwv does not have them.
-const ABSENT_VERBS: &[&str] = &["commit", "exec", "publish"];
+const ABSENT_VERBS: &[&str] = &["commit", "exec", "publish", "run"];
 
 /// What a backticked token on an operator page may name.
 ///

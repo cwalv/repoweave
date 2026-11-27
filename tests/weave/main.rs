@@ -15,7 +15,6 @@ mod clone_json_test;
 mod clone_test;
 mod context_display_test;
 mod cwd_flag_test;
-mod entry_point_test;
 mod flat_address_encoding_test;
 mod happy_path_output_test;
 mod init_test;

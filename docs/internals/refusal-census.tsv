@@ -128,9 +128,6 @@ src/diagnosis.rs	edits unresolved	tests/scenario/scenario_harness_test/scenarios
 src/diagnosis.rs	unparseable-project here	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/diagnosis.rs	unparseable-project unknown key	-	1
 src/durable_file.rs	filesystem-without-exclusive-publish	tests/weave/workweave_test.rs	1
-src/entry_point.rs	entry-point-name	tests/weave/entry_point_test.rs	1
-src/entry_point.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	1
-src/entry_point.rs	undeclared-entry-point	tests/weave/entry_point_test.rs	1
 src/explain.rs	ambiguous-explain-token	-	1
 src/explain.rs	no-explain-entry	tests/docs/explain_schema_test.rs	4
 src/feature_sync.rs	(untokened:environment-passthrough)	-	7

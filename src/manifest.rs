@@ -2067,9 +2067,6 @@ pub struct Manifest {
     pub integrations: BTreeMap<String, IntegrationConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workweave: Option<WorkweaveConfig>,
-    /// The project's named entry points, run only by `rwv run <name>`.
-    #[serde(default, deserialize_with = "deserialize_entry_points")]
-    pub run: BTreeMap<String, EntryPoint>,
     /// Present once `rwv retire` has reduced the project to a pointer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retired: Option<Retired>,
@@ -2104,47 +2101,6 @@ impl std::fmt::Display for Successor {
             Successor::Url(url) => write!(f, "{url}"),
         }
     }
-}
-
-/// A command a project names, which rwv runs only when an operator asks for
-/// it by name: an argument list, run with no shell.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct EntryPoint {
-    pub command: Vec<String>,
-}
-
-/// Whether `name` spells an entry point: lowercase ASCII letters and digits
-/// in words joined by `-`, starting with a letter.
-pub fn is_entry_point_name(name: &str) -> bool {
-    name.starts_with(|c: char| c.is_ascii_lowercase())
-        && !name.ends_with('-')
-        && !name.contains("--")
-        && name
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-}
-
-fn deserialize_entry_points<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<BTreeMap<String, EntryPoint>, D::Error> {
-    use serde::de::Error;
-    let points = BTreeMap::<String, EntryPoint>::deserialize(deserializer)?;
-    for (name, point) in &points {
-        if !is_entry_point_name(name) {
-            return Err(D::Error::custom(format!(
-                "`[run.{name}]`: an entry point's name is lowercase letters and digits in words \
-                 joined by `-`"
-            )));
-        }
-        if point.command.is_empty() {
-            return Err(D::Error::custom(format!(
-                "`[run.{name}]`: `command` names no program; it is the program and its \
-                 arguments, as in `command = [\"sh\", \"scripts/install.sh\"]`"
-            )));
-        }
-    }
-    Ok(points)
 }
 
 /// One built-in integration's `[integrations.<name>]` vocabulary.
@@ -2672,7 +2628,6 @@ impl Manifest {
             repositories: BTreeMap::new(),
             integrations: BTreeMap::new(),
             workweave: None,
-            run: BTreeMap::new(),
             retired: None,
         }
     }

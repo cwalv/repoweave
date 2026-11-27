@@ -2,9 +2,7 @@
 //! edit of only the entries and keys it changes, every other byte left as it
 //! stands.
 
-use super::{
-    EntryPoint, History, IntegrationConfig, Manifest, RepoEntry, RepoPath, WorkweaveConfig,
-};
+use super::{History, IntegrationConfig, Manifest, RepoEntry, RepoPath, WorkweaveConfig};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
 use toml_edit::{DocumentMut, InlineTable, Item, Key, Table, Value};
@@ -17,8 +15,6 @@ struct Fields<'a> {
     integrations: &'a BTreeMap<String, IntegrationConfig>,
     #[serde(skip_serializing_if = "is_unset")]
     workweave: &'a Option<WorkweaveConfig>,
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    run: &'a BTreeMap<String, EntryPoint>,
 }
 
 fn is_unset<T>(field: &&Option<T>) -> bool {
@@ -32,7 +28,6 @@ impl<'a> Fields<'a> {
             repositories: &manifest.repositories,
             integrations: &manifest.integrations,
             workweave: &manifest.workweave,
-            run: &manifest.run,
         }
     }
 }

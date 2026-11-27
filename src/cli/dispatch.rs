@@ -17,8 +17,8 @@ use crate::activate;
 use crate::add_remove;
 use crate::check;
 use crate::cli::{
-    consent, BackupAction, BranchAction, Cli, Commands, EntryPointAction, IntegrationAction,
-    MemberAction, SetupAction, WorkweaveAction,
+    consent, BackupAction, BranchAction, Cli, Commands, IntegrationAction, MemberAction,
+    SetupAction, WorkweaveAction,
 };
 use crate::clone;
 use crate::explain;
@@ -417,7 +417,6 @@ fn writes_project(command: Option<&Commands>) -> bool {
     match command {
         Some(Commands::Member { .. })
         | Some(Commands::Integration { .. })
-        | Some(Commands::EntryPoint { .. })
         | Some(Commands::Lock { .. })
         | Some(Commands::Sync { .. })
         | Some(Commands::Land { .. })
@@ -944,8 +943,6 @@ fn drives_repositories(command: Option<&Commands>) -> bool {
         None
         | Some(
             Commands::Activate { .. }
-            | Commands::Run { .. }
-            | Commands::EntryPoint { .. }
             | Commands::Materialize { .. }
             | Commands::Prime { .. }
             | Commands::Resolve
@@ -1301,36 +1298,6 @@ pub fn run() -> anyhow::Result<()> {
                 origin_dir,
             )?;
         }
-        Some(Commands::Run {
-            name,
-            args,
-            project,
-        }) => {
-            let project_override = project.map(crate::manifest::ProjectName::new).transpose()?;
-            let ctx = resolve_project_scoped(origin_dir, project_override, binding)?;
-            match name {
-                None => crate::entry_point::list(&ctx)?,
-                Some(name) => match crate::entry_point::run(&ctx, &name, &args)? {},
-            }
-        }
-        Some(Commands::EntryPoint { action }) => match action {
-            EntryPointAction::Set {
-                name,
-                command,
-                project,
-            } => {
-                let project_override =
-                    project.map(crate::manifest::ProjectName::new).transpose()?;
-                let ctx = resolve_project_scoped(origin_dir, project_override, binding)?;
-                crate::entry_point::set(&ctx, &name, command)?;
-            }
-            EntryPointAction::Remove { name, project } => {
-                let project_override =
-                    project.map(crate::manifest::ProjectName::new).transpose()?;
-                let ctx = resolve_project_scoped(origin_dir, project_override, binding)?;
-                crate::entry_point::remove(&ctx, &name)?;
-            }
-        },
         Some(Commands::Integration { action }) => {
             let (project, no_materialize) = match &action {
                 IntegrationAction::SetEnabled {
@@ -2573,17 +2540,6 @@ mod tests {
     /// project repo; `update --remote` is the one flag that decides.
     const VERBS: &[(&str, &[&str], bool)] = &[
         ("activate", &["activate", "p"], false),
-        ("run", &["run", "install"], false),
-        (
-            "entry-point set",
-            &["entry-point", "set", "install", "--", "sh", "install.sh"],
-            true,
-        ),
-        (
-            "entry-point remove",
-            &["entry-point", "remove", "install"],
-            true,
-        ),
         ("materialize", &["materialize"], false),
         ("retire", &["retire", "p", "--no-successor"], true),
         ("prime", &["prime"], false),
@@ -2669,9 +2625,8 @@ mod tests {
     fn mentions(spelling: &str, text: &str) -> bool {
         let group = spelling.split(' ').next().unwrap();
         match group {
-            "member" => text.contains("the `rwv member`,"),
-            "integration" => text.contains("`rwv integration` and"),
-            "entry-point" => text.contains("`rwv entry-point` verbs"),
+            "member" => text.contains("the `rwv member` and"),
+            "integration" => text.contains("`rwv integration` verbs"),
             "branch" => {
                 spelling != "branch list" && text.contains("every `rwv branch` verb but `list`")
             }

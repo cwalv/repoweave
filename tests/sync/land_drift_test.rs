@@ -3453,12 +3453,6 @@ const SWEPT: &[(&str, &[&[&str]])] = &[
         &[&["activate", PROJECT], &["activate", PROJECT, "--update"]],
     ),
     ("materialize", &[&["materialize"]]),
-    ("run", &[&["run"]]),
-    (
-        "entry-point set",
-        &[&["entry-point", "set", "check", "--", "git", "--version"]],
-    ),
-    ("entry-point remove", &[&["entry-point", "remove", "check"]]),
     ("retire", &[&["retire", PROJECT, "--no-successor"]]),
     ("prime", &[&["prime"]]),
     ("resolve", &[&["resolve"]]),

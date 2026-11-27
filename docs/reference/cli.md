@@ -361,14 +361,6 @@ Put the project repo on `<W>` and align the members to it, or detach the workspa
 
 The project repo moves as the VCS moves it, carrying edits the move does not overwrite. Every repo it would move is judged before anything moves: refused are a branch checked out in another workspace (`checkout`), an operation in progress or edits the move would overwrite (`edits`), an uncommitted `rwv.toml` or `rwv.lock` (`edits`, naming `rwv lock --commit`), and a member that cannot move (`alignment`). From a detached project repo, what its HEAD holds that no branch reaches is kept as a backup first. A branch whose `rwv.toml` an earlier release wrote is switched onto and the run stops before the members (`unparseable-project` `here`). See [`rwv explain switch`](./explain/switch.md).
 
-### `rwv run [<name>] [-- <args>...]`
-
-Run the project's entry point `<name>`: the command its `rwv.toml` declares under `[run.<name>]`, with `<args>` after it, in the project's directory of the workspace it was run in. It runs with no shell, with `RWV_VERSION`, `RWV_WORKSPACE`, `RWV_PROJECT` and `RWV_WORKWEAVE` set as for a plugin, and `rwv run` exits with its status. A name the project does not declare is refused (`undeclared-entry-point`), listing the ones it does. With no name, it lists each entry point and its command. No other verb runs an entry point. See [Bootstrap a machine around a project](../how-to/bootstrap-a-machine.md).
-
-| Flag | Effect |
-|---|---|
-| `--project <name>` | Operate on this project instead of the active project (does not change `.rwv-active`) |
-
 ### `rwv pull [...]`
 
 Fetch, fast-forward the project branch to its upstream, then update the members to the lock it holds. Three steps, in order:
@@ -952,18 +944,6 @@ Every integration takes `install`, a boolean that defaults to `true`. `rwv integ
 | `--unset` | Remove the key instead of writing a value |
 | `--no-materialize` | Skip the install hooks; regeneration still runs, and `rwv materialize` runs the hooks later |
 | `--project <name>` | Operate on this project instead of the active project (does not change `.rwv-active`) |
-
-### `rwv entry-point`
-
-Declare or remove the project's named entry points: commands under `[run.<name>]` in `rwv.toml` that only `rwv run <name>` runs. See [File formats](./formats.md#run-block).
-
-### `rwv entry-point set <name> -- <command>...`
-
-Write `[run.<name>]` with `command` the program and its arguments after `--`, and commit `rwv.toml`. A name that is not lowercase letters and digits in words joined by `-`, starting with a letter, is refused (`entry-point-name`); one already running that command is reported and nothing changes.
-
-### `rwv entry-point remove <name>`
-
-Remove `[run.<name>]` and commit `rwv.toml`; a name the project does not declare is reported and nothing changes.
 
 ### `rwv activate <project>`
 

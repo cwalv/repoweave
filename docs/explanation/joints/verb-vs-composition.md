@@ -242,7 +242,7 @@ non-trivial coordination logic.
 
 ### "Run this command across repos"
 
-Recurring proposal in some form (`rwv each`, `rwv exec`).
+Recurring proposal in some form (`rwv each`, `rwv run`, `rwv exec`).
 Intent: take a shell command, run it in every member repo,
 collect output.
 

@@ -144,7 +144,6 @@ pub mod declarations;
 pub mod deletion;
 pub mod diagnosis;
 pub mod durable_file;
-pub mod entry_point;
 pub mod entry_report;
 pub mod exit_status;
 pub mod explain;

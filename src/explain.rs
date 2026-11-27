@@ -35,8 +35,6 @@ const INTEGRATION_EXPLAIN: &str = include_str!("../docs/reference/explain/integr
 const LOCK_EXPLAIN: &str = include_str!("../docs/reference/explain/lock.md");
 const ACTIVATE_EXPLAIN: &str = include_str!("../docs/reference/explain/activate.md");
 const MATERIALIZE_EXPLAIN: &str = include_str!("../docs/reference/explain/materialize.md");
-const RUN_EXPLAIN: &str = include_str!("../docs/reference/explain/run.md");
-const ENTRY_POINT_EXPLAIN: &str = include_str!("../docs/reference/explain/entry-point.md");
 const INIT_EXPLAIN: &str = include_str!("../docs/reference/explain/init.md");
 const RETIRE_EXPLAIN: &str = include_str!("../docs/reference/explain/retire.md");
 const EACH_EXPLAIN: &str = include_str!("../docs/reference/explain/each.md");
@@ -365,7 +363,6 @@ const VERB_BUNDLES: &[(&str, &str)] = &[
     ("log", LOG_EXPLAIN),
     ("branch", BRANCH_EXPLAIN),
     ("switch", SWITCH_EXPLAIN),
-    ("run", RUN_EXPLAIN),
     ("pull", PULL_EXPLAIN),
     ("sync", SYNC_EXPLAIN),
     ("fetch", FETCH_EXPLAIN),
@@ -379,7 +376,6 @@ const VERB_BUNDLES: &[(&str, &str)] = &[
     ("doctor", DOCTOR_EXPLAIN),
     ("member", MEMBER_EXPLAIN),
     ("integration", INTEGRATION_EXPLAIN),
-    ("entry-point", ENTRY_POINT_EXPLAIN),
     ("activate", ACTIVATE_EXPLAIN),
     ("materialize", MATERIALIZE_EXPLAIN),
     ("retire", RETIRE_EXPLAIN),

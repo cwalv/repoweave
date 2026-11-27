@@ -8,16 +8,8 @@ grows around that project instead of being set up beforehand.
 ## Today
 
 ```transcript
-# the project declares its setup script as an entry point
-$ git add install.sh
-$ git commit -q -m 'install script'
-$ rwv entry-point set install -- sh install.sh
-target: project app (.rwv-active)
-Set the entry point `install` to run `sh install.sh`
-Committed rwv.toml
-$ git push -q origin HEAD:main
-# a new machine: the project's address and a directory to grow the weave in
-$ rwv clone file://<sandbox>/project.git new-machine
+# a new machine: an empty directory and the project's address
+$ rwv clone file://<sandbox>/project.git
 rwv clone: cloning project 'project'
 [github/acme/lib] rwv clone: cloning github/acme/lib from file://<sandbox>/github_acme_lib.git (role: owned)
 [github/acme/lib] rwv clone: cloned github/acme/lib onto main at <sha>
@@ -30,20 +22,26 @@ github/acme/lib  main    <sha>  lock: <sha>  [ok]
 record: project main: declared
 projects/project aligned for main
 target: project project (.rwv-active)
-$ rwv run
-install: sh install.sh
-target: project project (.rwv-active)
-$ rwv run install
-installing project in new-machine
-target: project project (.rwv-active)
+# the project's own setup script, if it has one, is run by hand
+$ rwv run project install
+Error: unknown verb `run`: no core verb and no `rwv-run` on `$PATH`. Try `rwv --help` for the list of core verbs.
+
+rwv explain unknown-verb
+[exit 1]
 ```
 
 ## Target
 
-Shipped: [Bootstrap a machine around a project](../how-to/bootstrap-a-machine.md)
-teaches `rwv clone <url> <dir>` and a project's entry points under `rwv run`.
-The Today transcript above is the regression record.
+One command grows the weave around a project and fetches its members at their
+pins, and the project's setup, with the toolchains it needs, follows from what
+the project declares, with nothing for the operator to remember.
+[Bootstrap a machine around a project](../how-to/bootstrap-a-machine.md)
+teaches what holds today: `rwv clone <url> <dir>`, toolchains from a surfaced
+`.mise.toml`, and the project's own setup script run by hand.
 
 ## Gaps
 
-None.
+- `fresh-machine-setup-after-clone`: `rwv clone <url> <dir>` grows the weave
+  and fetches the members, but the project's setup script stays a step the
+  operator reads from its README and runs by hand. `rwv run` is not a core
+  verb: a runner for project commands belongs to a plugin named `rwv-run`.
