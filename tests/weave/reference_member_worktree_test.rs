@@ -291,7 +291,7 @@ fn deleting_a_workweave_leaves_a_dirty_canonical_clone_untouched() {
 /// reference member stays the linked worktree at its pin and the run changes
 /// nothing, where the retired symlink form was re-pinned on every reuse.
 ///
-/// Reddens when the reuse judgement in `reuse_existing_workweave` counts a
+/// Reddens when the reuse judgment in `reuse_existing_workweave` counts a
 /// `reference` member as differing from what the create would make.
 #[test]
 fn creating_a_workweave_again_leaves_its_reference_worktree_as_it_was() {
