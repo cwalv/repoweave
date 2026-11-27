@@ -279,9 +279,9 @@ recipe_add_an_integration() {
   remote example/some-lib a.txt
   run "$TUTORIAL" 'mkdir ~/work && cd ~/work'
   rwv member add https://github.com/example/some-lib.git --role dependency >/dev/null 2>&1 || fail "add a member"
-  says "pnpm is refused beside npm, naming the command that turns npm off" "rwv integration set-enabled npm-workspaces false" rwv integration set-enabled pnpm-workspaces true
-  run "$page" 'rwv integration set-enabled npm-workspaces false'
-  expect "enabling committed the key and the files it authored" test -z "$(git -C projects/web-app status --short)"
+  says "pnpm is refused beside npm, naming the swap" "rwv integration swap npm-workspaces pnpm-workspaces" rwv integration set-enabled pnpm-workspaces true
+  run "$page" 'rwv integration swap npm-workspaces pnpm-workspaces'
+  expect "the swap committed both keys and the files it authored and stripped" test -z "$(git -C projects/web-app status --short)"
   run "$page" 'rwv materialize       # run install hooks'
   says "a misspelled name is refused naming the accepted ones" "unknown integration" rwv integration set-enabled nosuch true
   echo '{}' > projects/web-app/turbo.json
@@ -289,7 +289,7 @@ recipe_add_an_integration() {
   sub "$page" "rwv integration set static-files files '[\"turbo.json\", \".eslintrc.json\", \".prettierrc\", \".mise.toml\"]'" "rwv integration set static-files files '[\"turbo.json\"]'"
   expect "the listed file is surfaced" test -L turbo.json
   expect "every setter committed what it did" test -z "$(git -C projects/web-app status --short)"
-  run "$page" 'rwv integration set-enabled npm-workspaces false' 2
+  run "$page" 'rwv integration set-enabled npm-workspaces false'
   expect "disabling committed the strip with the key" test -z "$(git -C projects/web-app status --short)"
   run "$HOWTO/cache-builds-across-workweaves.md" 'rwv integration set cargo-workspace rustc-wrapper '"'"'"sccache"'"'"''
   expect "the setting is committed" test -z "$(git -C projects/web-app status --short)"

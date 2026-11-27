@@ -211,6 +211,9 @@ pub enum RefusalKind {
     /// Two integrations that drive the same members with different tools
     /// would both be enabled.
     RivalIntegrationsEnabled,
+    /// `integration swap` was asked of two integrations that are not rivals, or of
+    /// two of which neither is on.
+    IntegrationSwapUnavailable,
     /// A write the operation began was cut short, and the checkout moved
     /// since, so its `--continue` cannot finish it.
     InterruptedWriteMoved,

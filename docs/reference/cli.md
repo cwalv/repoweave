@@ -904,6 +904,15 @@ Write `enabled` for the integration. Turning it on authors the managed files it 
 | `--no-materialize` | Skip the install hooks; regeneration still runs, and `rwv materialize` runs the hooks later |
 | `--project <name>` | Operate on this project instead of the active project (does not change `.rwv-active`) |
 
+### `rwv integration swap <from> <to>`
+
+Turn `<from>` off and its rival `<to>` on, in one commit that carries the files each one's change authored and stripped. `<from>` must be enabled and the two must be rivals (`npm-workspaces` and `pnpm-workspaces`): two integrations that are not rivals, or two of which neither is on, are refused (`integration-swap-unavailable`), naming `set-enabled`. Where `<from>` is already off and `<to>` on, nothing changes and the generated files are regenerated. `set-enabled <to> true` while a rival is on is refused (`rival-integrations-enabled`), naming this verb.
+
+| Flag | Effect |
+|---|---|
+| `--no-materialize` | Skip the install hooks; regeneration still runs, and `rwv materialize` runs the hooks later |
+| `--project <name>` | Operate on this project instead of the active project (does not change `.rwv-active`) |
+
 ### `rwv integration set <name> <key> <value|--unset>`
 
 Write any other key of the integration's table. `<value>` is a TOML value: quote a string (`'"sccache"'`) and bracket a list (`'["turbo.json"]'`). `enabled` is refused (`inapplicable-flag`), naming `set-enabled`. `--unset` removes the key, whatever it holds, so the integration's default applies; a key the table does not hold is reported and nothing changes.

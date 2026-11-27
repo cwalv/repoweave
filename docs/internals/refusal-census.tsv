@@ -156,6 +156,7 @@ src/init.rs	project-dir-occupied	tests/docs/doc_claims_legacy_manifest_test.rs	2
 src/init.rs	provider-cannot-mint-url	tests/docs/refusal_arrival_test.rs	1
 src/init.rs	unknown-registry	-	1
 src/integration_settings.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	1
+src/integration_settings.rs	integration-swap-unavailable	tests/integrations/integration_verbs_test.rs	3
 src/integration_settings.rs	rival-integrations-enabled	tests/integrations/integration_verbs_test.rs	1
 src/integration_settings.rs	unknown-integration-setting	tests/integrations/integration_verbs_test.rs	2
 src/integrations/cargo_workspace.rs	(untokened:integration-channel)	-	6

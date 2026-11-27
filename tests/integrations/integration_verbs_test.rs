@@ -366,7 +366,7 @@ fn doctor_fix_leaves_a_regenerated_file_holding_operator_edits_uncommitted() {
 }
 
 #[test]
-fn enabling_an_integration_beside_its_enabled_rival_refuses_naming_the_rival_to_turn_off() {
+fn enabling_an_integration_beside_its_enabled_rival_refuses_naming_the_swap() {
     let w = weave();
     let before = commits(&w);
 
@@ -379,7 +379,7 @@ fn enabling_an_integration_beside_its_enabled_rival_refuses_naming_the_rival_to_
         repoweave::refusal::RefusalKind::RivalIntegrationsEnabled,
     );
     assert!(
-        said.contains("rwv integration set-enabled npm-workspaces false"),
+        said.contains("rwv integration swap npm-workspaces pnpm-workspaces"),
         "{said}"
     );
     assert_eq!(commits(&w), before, "nothing was committed");
@@ -387,11 +387,7 @@ fn enabling_an_integration_beside_its_enabled_rival_refuses_naming_the_rival_to_
 
     succeeded(&run(
         &w,
-        &["integration", "set-enabled", "npm-workspaces", "false"],
-    ));
-    succeeded(&run(
-        &w,
-        &["integration", "set-enabled", "pnpm-workspaces", "true"],
+        &["integration", "swap", "npm-workspaces", "pnpm-workspaces"],
     ));
     let before = commits(&w);
 
@@ -404,7 +400,7 @@ fn enabling_an_integration_beside_its_enabled_rival_refuses_naming_the_rival_to_
         repoweave::refusal::RefusalKind::RivalIntegrationsEnabled,
     );
     assert!(
-        said.contains("rwv integration set-enabled pnpm-workspaces false"),
+        said.contains("rwv integration swap pnpm-workspaces npm-workspaces"),
         "the rivalry pnpm declares binds npm too: {said}"
     );
     assert_eq!(commits(&w), before, "nothing was committed");
@@ -536,4 +532,81 @@ fn gita_groups_csv_checked_out_with_crlf_is_not_drift() {
         groups.windows(2).any(|pair| pair == b"\r\n"),
         "fixture check: the checkout converts line endings: {groups:?}"
     );
+}
+
+#[test]
+fn swap_turns_the_incumbent_off_and_its_rival_on_in_one_commit() {
+    let w = weave();
+    let before = commits(&w);
+
+    succeeded(&run(
+        &w,
+        &["integration", "swap", "npm-workspaces", "pnpm-workspaces"],
+    ));
+
+    assert_eq!(commits(&w), before + 1, "one commit for the whole swap");
+    let manifest = committed_manifest(&w);
+    assert!(
+        manifest.contains("[integrations.npm-workspaces]"),
+        "{manifest}"
+    );
+    assert!(
+        manifest.contains("[integrations.pnpm-workspaces]"),
+        "{manifest}"
+    );
+    assert_eq!(status(&w), "");
+}
+
+#[test]
+fn swap_refuses_two_integrations_that_are_not_rivals_and_commits_nothing() {
+    let w = weave();
+    let before = commits(&w);
+
+    let out = run(&w, &["integration", "swap", "npm-workspaces", "go-work"]);
+    let said = common::cli::refused(
+        &out,
+        repoweave::refusal::RefusalKind::IntegrationSwapUnavailable,
+    );
+    assert!(said.contains("not rivals"), "{said}");
+    assert!(said.contains("set-enabled"), "{said}");
+    assert_eq!(commits(&w), before);
+    assert_eq!(status(&w), "");
+}
+
+#[test]
+fn swap_refuses_rivals_neither_of_which_is_on() {
+    let w = weave();
+    succeeded(&run(
+        &w,
+        &["integration", "set-enabled", "npm-workspaces", "false"],
+    ));
+    let before = commits(&w);
+
+    let out = run(
+        &w,
+        &["integration", "swap", "npm-workspaces", "pnpm-workspaces"],
+    );
+    let said = common::cli::refused(
+        &out,
+        repoweave::refusal::RefusalKind::IntegrationSwapUnavailable,
+    );
+    assert!(said.contains("nothing to swap"), "{said}");
+    assert_eq!(commits(&w), before);
+}
+
+#[test]
+fn swap_of_a_swapped_pair_changes_nothing() {
+    let w = weave();
+    succeeded(&run(
+        &w,
+        &["integration", "swap", "npm-workspaces", "pnpm-workspaces"],
+    ));
+    let before = commits(&w);
+
+    let said = succeeded(&run(
+        &w,
+        &["integration", "swap", "npm-workspaces", "pnpm-workspaces"],
+    ));
+    assert!(said.contains("already off"), "{said}");
+    assert_eq!(commits(&w), before);
 }

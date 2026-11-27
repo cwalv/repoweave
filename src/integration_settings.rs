@@ -132,6 +132,90 @@ pub fn run_set_enabled(
     Ok(())
 }
 
+/// Execute `rwv integration swap <from> <to>`: turn the enabled `from` off and
+/// its rival `to` on in one commit that carries each one's managed files.
+pub fn run_swap(
+    from: &str,
+    to: &str,
+    ctx: &WorkspaceContext,
+    opts: ActivateOptions,
+) -> anyhow::Result<()> {
+    for name in [from, to] {
+        judge_setting(
+            name,
+            crate::manifest::IntegrationConfig::ENABLED_KEY,
+            &toml::Value::Boolean(true),
+        )?;
+    }
+    let builtin = crate::integrations::builtin_integrations();
+    let integrations: Vec<&dyn crate::integration::Integration> =
+        builtin.iter().map(|b| b.as_ref()).collect();
+    let find = |name: &str| integrations.iter().find(|i| i.name() == name).copied();
+    let (Some(from_integration), Some(to_integration)) = (find(from), find(to)) else {
+        crate::refuse!(
+            RefusalKind::IntegrationSwapUnavailable,
+            "`{from}` and `{to}` are not both built-in integrations"
+        );
+    };
+    if !crate::integration_runner::are_rivals(from_integration, to_integration) {
+        crate::refuse!(
+            RefusalKind::IntegrationSwapUnavailable,
+            "`{from}` and `{to}` are not rivals: `swap` replaces an integration by one that \
+             drives the same members with a different tool. Turn one on or off by itself \
+             with `rwv integration set-enabled <name> <true|false>`"
+        );
+    }
+    let (project, project_dir) = find_project(ctx)?;
+    let views = &crate::views::Views::new();
+    crate::diagnosis::settle_project_drift(views, &project, &project_dir)?;
+    let manifest_path = project_dir.join(Manifest::FILE_NAME);
+    let mut manifest = Manifest::from_path(&manifest_path)
+        .with_context(|| format!("failed to load manifest at {}", manifest_path.display()))?;
+    let from_is_on =
+        crate::integration_runner::enabled_rivals_of(to_integration, &integrations, &manifest)
+            .iter()
+            .any(|name| name == from);
+    let to_is_on =
+        crate::integration_runner::enabled_rivals_of(from_integration, &integrations, &manifest)
+            .iter()
+            .any(|name| name == to);
+    if !from_is_on && !to_is_on {
+        crate::refuse!(
+            RefusalKind::IntegrationSwapUnavailable,
+            "neither `{from}` nor `{to}` is enabled, so there is nothing to swap: turn \
+             `{to}` on with `rwv integration set-enabled {to} true`"
+        );
+    }
+    let before = manifest.clone();
+    crate::manifest_commit::judge(views, &project_dir)?;
+    let message = format!(
+        "integration swap {from} {to}\n\n  - {from}: enabled false\n  - {to}: enabled true"
+    );
+    let (from_for_edit, to_for_edit) = (from.to_owned(), to.to_owned());
+    let apply = move |m: &mut Manifest| {
+        m.set_integration_enabled(&from_for_edit, false);
+        m.set_integration_enabled(&to_for_edit, true);
+    };
+    if !from_is_on {
+        settle_manifest(ctx, &project, None, &[], opts)?;
+        commit_change(views, ctx, &project, &project_dir, &before, apply, message)?;
+        eprintln!("`{from}` is already off and `{to}` on; nothing to change");
+        return Ok(());
+    }
+    apply(&mut manifest);
+    let landed = settle_manifest(ctx, &project, Some(&manifest), &[], opts)
+        .and_then(|()| crate::activate::strip_disabled(ctx.active_path(), &project).map(drop));
+    let committed = if landed.is_ok() {
+        commit_change(views, ctx, &project, &project_dir, &before, apply, message)
+    } else {
+        Ok(())
+    };
+    landed?;
+    committed?;
+    eprintln!("Swapped the integration {from} for {to}");
+    Ok(())
+}
+
 /// Refuse to enable `name` while `manifest` enables one of its rivals.
 fn refuse_beside_an_enabled_rival(name: &str, manifest: &Manifest) -> anyhow::Result<()> {
     let builtin = crate::integrations::builtin_integrations();
@@ -148,8 +232,8 @@ fn refuse_beside_an_enabled_rival(name: &str, manifest: &Manifest) -> anyhow::Re
     crate::refuse!(
         RefusalKind::RivalIntegrationsEnabled,
         "`{name}` cannot be enabled while `{rival}` is: they drive the same members \
-         with different tools, each with its own lock and install. Turn `{rival}` off \
-         first: `rwv integration set-enabled {rival} false`"
+         with different tools, each with its own lock and install. Swap one for the \
+         other in one commit: `rwv integration swap {rival} {name}`"
     );
 }
 

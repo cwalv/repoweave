@@ -1241,6 +1241,11 @@ pub fn run() -> anyhow::Result<()> {
                     no_materialize,
                     ..
                 }
+                | IntegrationAction::Swap {
+                    project,
+                    no_materialize,
+                    ..
+                }
                 | IntegrationAction::Set {
                     project,
                     no_materialize,
@@ -1257,6 +1262,9 @@ pub fn run() -> anyhow::Result<()> {
             match action {
                 IntegrationAction::SetEnabled { name, enabled, .. } => {
                     crate::integration_settings::run_set_enabled(&name, enabled, &ctx, opts)?;
+                }
+                IntegrationAction::Swap { from, to, .. } => {
+                    crate::integration_settings::run_swap(&from, &to, &ctx, opts)?;
                 }
                 IntegrationAction::Set {
                     name, key, value, ..

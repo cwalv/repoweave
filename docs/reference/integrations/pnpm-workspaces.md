@@ -13,14 +13,13 @@ Merges a managed `packages:` list into a project-level `pnpm-workspace.yaml` lis
 
 ## Configuration
 
-Disabled by default. Turn off `npm-workspaces`, which drives the same member repos, then turn this on:
+Disabled by default. `npm-workspaces` drives the same member repos, so swap it for this one:
 
 ```bash
-rwv integration set-enabled npm-workspaces false
-rwv integration set-enabled pnpm-workspaces true
+rwv integration swap npm-workspaces pnpm-workspaces
 ```
 
-The table takes only `enabled`. The first command strips what `npm-workspaces` authored; the second authors `pnpm-workspace.yaml`, and is refused (`rival-integrations-enabled`) while `npm-workspaces` is still on — see [add an integration](../../how-to/add-an-integration.md#switch-ecosystems-npm--pnpm).
+The table takes only `enabled`. The swap strips what `npm-workspaces` authored and authors `pnpm-workspace.yaml` in one commit; `rwv integration set-enabled pnpm-workspaces true` is refused (`rival-integrations-enabled`) while `npm-workspaces` is on — see [add an integration](../../how-to/add-an-integration.md#switch-ecosystems-npm--pnpm).
 
 ## Managed and generated files
 
@@ -68,7 +67,7 @@ Member repos without a `pnpm-workspace.yaml`, or whose `pnpm-workspace.yaml` has
 
 Runs `pnpm install` at the weave root to update `node_modules/` and `pnpm-lock.yaml` ([commit policy](./index.md#committed-files-and-committability)). Which verbs run it, and how `--no-materialize` skips it, is the same for every integration: see [Hook points](./index.md#hook-points). With `pnpm` absent from `PATH` the hook is skipped with a `tool-missing` warning and the verb continues; a hook that runs and fails is reported as a warning and does not fail the verb, except `rwv materialize`. A pnpm below 10.6 does not read `lockfileDir:` from `pnpm-workspace.yaml` and would write the lock at the weave root, so the hook fails before installing, naming the version it found. `rwv integration set pnpm-workspaces install false` stops the hook at every verb.
 
-While `npm-workspaces` is also enabled, the install hooks are not run and the verb is refused (`rival-integrations-enabled`); turn one of the two off.
+While `npm-workspaces` is also enabled, the install hooks are not run and the verb is refused (`rival-integrations-enabled`); `rwv integration swap` replaces one by the other.
 
 ## Deactivation
 

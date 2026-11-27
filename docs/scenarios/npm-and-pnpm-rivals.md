@@ -18,30 +18,19 @@ Committed rwv.lock
 # I want pnpm to drive it instead
 $ rwv integration set-enabled pnpm-workspaces true --no-materialize
 target: project app (.rwv-active)
-Error: `pnpm-workspaces` cannot be enabled while `npm-workspaces` is: they drive the same members with different tools, each with its own lock and install. Turn `npm-workspaces` off first: `rwv integration set-enabled npm-workspaces false`
+Error: `pnpm-workspaces` cannot be enabled while `npm-workspaces` is: they drive the same members with different tools, each with its own lock and install. Swap one for the other in one commit: `rwv integration swap npm-workspaces pnpm-workspaces`
 
 rwv explain rival-integrations-enabled
 [exit 1]
-$ rwv integration set-enabled npm-workspaces false --no-materialize
-target: project app (.rwv-active)
-Committed rwv.toml, app.code-workspace
-Set enabled = false for the integration npm-workspaces
-$ rwv integration set-enabled pnpm-workspaces true --no-materialize
+$ rwv integration swap npm-workspaces pnpm-workspaces --no-materialize
 target: project app (.rwv-active)
 [skipped] core: the install hooks did not run (--no-materialize); `rwv materialize` runs them
-Committed rwv.toml, pnpm-workspace.yaml
-Set enabled = true for the integration pnpm-workspaces
+Committed rwv.toml, app.code-workspace, pnpm-workspace.yaml
+Swapped the integration npm-workspaces for pnpm-workspaces
 ```
 
 ## Target
 
-One verb names the swap: it turns the incumbent off and the new tool on in one
-commit, carrying each tool's managed files, and refuses only where a
-member's own files would be lost.
-
-## Gaps
-
-- `switching-between-rival-integrations-takes-three-steps`: the refusal names
-  the way through, turning the incumbent off first, but the swap is three
-  verbs (the refused attempt, the incumbent off, the new tool on), and each
-  commits on its own.
+Shipped: `rwv integration swap` replaces the incumbent in one commit, as
+[Add an integration](../how-to/add-an-integration.md#switch-ecosystems-npm--pnpm)
+teaches.

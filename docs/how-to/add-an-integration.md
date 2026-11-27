@@ -3,8 +3,7 @@
 Enable, configure, or disable an ecosystem integration with `rwv integration`, which writes `projects/<project>/rwv.toml` and commits its own change. Turning an integration on authors the managed files it declares in the same commit; turning one off deletes nothing, and `rwv materialize` cleans up:
 
 ```bash
-rwv integration set-enabled npm-workspaces false
-rwv integration set-enabled pnpm-workspaces true
+rwv integration swap npm-workspaces pnpm-workspaces
 rwv materialize       # run install hooks
 ```
 
@@ -12,14 +11,13 @@ rwv materialize       # run install hooks
 
 ## Switch ecosystems (`npm` → `pnpm`)
 
-Disable `npm-workspaces` and enable `pnpm-workspaces`. The two are rivals — both drive the members that carry a `package.json` — so the enable is refused (`rival-integrations-enabled`) while `npm-workspaces` is on, naming the command that turns it off:
+Disable `npm-workspaces` and enable `pnpm-workspaces`. The two are rivals — both drive the members that carry a `package.json` — so enabling one while the other is on is refused (`rival-integrations-enabled`), naming the verb that swaps them in one commit:
 
 ```bash
-rwv integration set-enabled npm-workspaces false
-rwv integration set-enabled pnpm-workspaces true
+rwv integration swap npm-workspaces pnpm-workspaces
 ```
 
-Disabling strips the `rwv`-managed `workspaces` block from `package.json` and removes `package-lock.json`, committing the strip; enabling authors `pnpm-workspace.yaml`. Then run `pnpm install`:
+The swap strips the `rwv`-managed `workspaces` block from `package.json` and removes `package-lock.json`, and authors `pnpm-workspace.yaml`, all in the one commit. Then run `pnpm install`:
 
 ```bash
 rm -rf node_modules

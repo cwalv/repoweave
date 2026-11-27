@@ -701,6 +701,21 @@ prune the checkout.
 
 **Where this sits.** [Destructive operations](../explanation/destructive-operations.md).
 
+### `integration-swap-unavailable`
+
+**Condition.** `rwv integration swap <from> <to>` was asked of two integrations
+that are not rivals, or of two of which neither is enabled.
+
+**Why.** A swap replaces an integration by one that drives the same members with
+a different tool, so it has a rival to turn off and one to turn on. Two
+integrations that do not compete have nothing to replace, and with neither on
+there is no incumbent whose files would give way.
+
+**Exits.** Turn an integration on or off by itself with
+`rwv integration set-enabled <name> <true|false>`.
+
+**Where this sits.** [Integrations](../reference/integrations/index.md).
+
 ### `remotes-unconfirmed`
 
 **Condition.** Removing a checkout would destroy a store — the clone in the
@@ -1423,10 +1438,10 @@ its own lock and its own `node_modules`. Run together, one tool's install
 fails on what the other wrote; `npm install`, for one, rejects the
 `workspace:*` dependencies pnpm reads.
 
-**Exits.** Turn the rival off first. The message names the command, for
-example `rwv integration set-enabled npm-workspaces false`. After a hand edit
-of `rwv.toml` that enabled both, `rwv doctor` names the pair as
-`config-rejected`, and turning either one off with the verb clears it.
+**Exits.** Swap one for the other in one commit. The message names the
+command, for example `rwv integration swap npm-workspaces pnpm-workspaces`.
+After a hand edit of `rwv.toml` that enabled both, `rwv doctor` names the pair
+as `config-rejected`, and turning either one off with the verb clears it.
 
 ### `savepoint-unfiled`
 

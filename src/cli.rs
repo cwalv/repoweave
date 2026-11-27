@@ -1140,6 +1140,19 @@ pub enum IntegrationAction {
         #[arg(long)]
         no_materialize: bool,
     },
+    /// Swap one integration for its rival in one commit: turn `<from>` off and `<to>` on, carrying each one's managed files
+    Swap {
+        /// The enabled integration to turn off, as `[integrations.<name>]` names it
+        from: String,
+        /// The rival to turn on in its place
+        to: String,
+        /// Operate on this project instead of the active project (does not change `.rwv-active`)
+        #[arg(long)]
+        project: Option<String>,
+        /// Skip integration install hooks (e.g., `npm install`, `uv sync`); `rwv materialize` runs them later
+        #[arg(long)]
+        no_materialize: bool,
+    },
     /// Set one key of an integration's table, other than `enabled`, or with `--unset` remove it, so the integration's default applies
     #[command(override_usage = "rwv integration set [OPTIONS] <NAME> <KEY> <VALUE|--unset>")]
     Set {

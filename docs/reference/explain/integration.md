@@ -11,6 +11,7 @@ holds uncommitted, as the `rwv member` setters do.
 
 ```
 rwv integration set-enabled <name> <true|false> [--project <name>] [--no-materialize]
+rwv integration swap <from> <to> [--project <name>] [--no-materialize]
 rwv integration set <name> <key> <value|--unset> [--project <name>] [--no-materialize]
 ```
 
@@ -22,6 +23,10 @@ rwv integration set <name> <key> <value|--unset> [--project <name>] [--no-materi
   files it declares and commits them with the key. Turning one off deletes
   nothing: the files it authored stay, and the verb names `rwv materialize` as
   the step that strips them.
+- `swap` turns the enabled `<from>` off and its rival `<to>` on in one commit,
+  carrying the files each change authored and stripped. Two integrations that
+  are not rivals, or two of which neither is on, are refused
+  (`integration-swap-unavailable`).
 - `set` writes any other key of the table. `<value>` is a TOML value, so a
   string is quoted and a list is bracketed (`'"sccache"'`, `'["turbo.json"]'`).
   A key the integration does not read, and a value that is not TOML, are
@@ -64,6 +69,12 @@ it installs:
 
 ```
 rwv integration set uv-workspace install false
+```
+
+Swap an integration for its rival in one commit:
+
+```
+rwv integration swap npm-workspaces pnpm-workspaces
 ```
 
 Turn an integration off, then strip what it authored:

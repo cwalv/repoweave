@@ -121,19 +121,9 @@ fn npm_and_pnpm_rivals() {
         &primary,
         &[
             "integration",
-            "set-enabled",
+            "swap",
             "npm-workspaces",
-            "false",
-            "--no-materialize",
-        ],
-    );
-    t.rwv(
-        &primary,
-        &[
-            "integration",
-            "set-enabled",
             "pnpm-workspaces",
-            "true",
             "--no-materialize",
         ],
     );
