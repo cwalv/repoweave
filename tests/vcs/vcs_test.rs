@@ -1165,7 +1165,7 @@ fn reading_the_setup_outside_a_repo_is_an_error_not_an_absence() {
 //
 // Native rebase consolidates sync's project-repo path. The three behaviors
 // codified: clean rebase succeeds, a real conflict surfaces as
-// VcsError::RebaseConflict (repo left mid-rebase for `git rebase --continue`),
+// Cause::Conflicted (repo left mid-rebase for `git rebase --continue`),
 // and an rwv.lock collision is silently auto-resolved when replay-exclusion
 // is configured.
 

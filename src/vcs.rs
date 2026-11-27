@@ -807,76 +807,6 @@ pub enum VcsError {
     Open { repo: PathBuf, failure: OpenFailure },
     /// The store at `repo` holds no object `id` names.
     NotInStore { repo: PathBuf, id: String },
-    /// In-flight VCS operation (rebase / merge / cherry-pick) hit a conflict.
-    ///
-    /// The repo is left in the VCS-native in-flight state — for git, that means
-    /// mid-rebase with conflict markers in the working tree. Callers pair this
-    /// with [`crate::vcs::resolving`] for the steps that finish it.
-    RebaseConflict { repo: PathBuf, op: ConflictOp },
-    /// The repo is mid-operation and the requested ref write would yank
-    /// operator state out from under it.
-    ///
-    /// A MOVE of an already-detached HEAD refuses here: "rwv
-    /// detached this HEAD at a lock SHA" and "the operator is mid-bisect /
-    /// stopped at a `rebase -i` edit" are different situations, and only
-    /// the first is rwv's to move.
-    MidOperation {
-        repo: PathBuf,
-        operation: MidOperation,
-    },
-    /// A VCS hook refused an operation the VCS had otherwise completed.
-    ///
-    /// For git this is a `post-checkout` hook rejecting `worktree add`: the
-    /// worktree and its registration are already written when the hook runs,
-    /// so the destination is registered even though the command failed.
-    /// `stderr` is the hook author's text, not the VCS's — git's own output
-    /// names no hook, which is why this cannot be recognized by reading it.
-    ///
-    /// **The evidence is weaker than the name.** What the producer observes is
-    /// that the add registered the destination and then failed, which says the
-    /// command died *after* git wrote the admin entry rather than that a hook
-    /// is what killed it. The registration must be one this call created: an
-    /// add onto a destination that was already a registered worktree fails on
-    /// the taken path with no hook involved, and reading only the after-state
-    /// reports that as a rejection. That case is excluded and tested.
-    ///
-    /// What is not excluded is a checkout that dies of its own accord after
-    /// git writes the entry. Nothing here has reproduced one — it is an
-    /// unmeasured gap in the discriminator, not an observed behavior — so
-    /// widen the evidence before relying on this variant to mean a hook
-    /// specifically.
-    ///
-    /// From a placed create, which runs the hook on its own once the files
-    /// are written, the evidence is direct: its exit status is the failure.
-    HookRejected { repo: PathBuf, stderr: String },
-    /// A fast-forward or checkout would overwrite an untracked file that
-    /// collides with a path the incoming tree writes.
-    ///
-    /// Git refuses this natively rather than clobbering it; `paths` is
-    /// pulled out of git's own refusal so a caller can name the specific
-    /// files instead of re-parsing [`VcsError::Failed`] stderr itself.
-    UntrackedCollision { repo: PathBuf, paths: Vec<String> },
-    /// The checkout holds no record of where it last stood, so a move of its
-    /// branch cannot be told from edits.
-    ///
-    /// `recording_off` is the line that turns the VCS's recording of it on,
-    /// when the VCS is set never to record it.
-    CheckoutUnrecorded {
-        repo: PathBuf,
-        recording_off: Option<String>,
-    },
-    /// The checkout's branch was moved from where the checkout last stood to
-    /// a commit that does not contain it, by a move the checkout did not
-    /// make, so what it holds cannot be told from edits.
-    BranchRewritten {
-        repo: PathBuf,
-        stood_at: CommitId,
-        head: CommitId,
-    },
-    /// The checkout took part of its branch's move by something its history
-    /// does not show, and `paths` still hold the commit it moved from, which
-    /// cannot be told from a return to that commit.
-    MoveTakenInPart { repo: PathBuf, paths: Vec<String> },
     /// A write on the checkout at `repo` refused; nothing was written unless
     /// the refusal's effect says what was.
     Refused {
@@ -964,13 +894,9 @@ impl VcsError {
                 ..
             } => VcsErrorKind::CheckoutUnreadable,
             Self::NotInStore { .. } => VcsErrorKind::NotInStore,
-            Self::RebaseConflict { .. } => VcsErrorKind::RebaseConflict,
-            Self::MidOperation { .. } => VcsErrorKind::MidOperation,
-            Self::HookRejected { .. } => VcsErrorKind::HookRejected,
-            Self::UntrackedCollision { .. } => VcsErrorKind::UntrackedCollision,
-            Self::CheckoutUnrecorded { .. } => VcsErrorKind::CheckoutUnrecorded,
-            Self::BranchRewritten { .. } => VcsErrorKind::BranchRewritten,
-            Self::MoveTakenInPart { .. } => VcsErrorKind::MoveTakenInPart,
+            Self::Refused { .. } if self.hook_said().is_some() => VcsErrorKind::HookRejected,
+            Self::Refused { .. } if self.stopped_in().is_some() => VcsErrorKind::MidOperation,
+            Self::Refused { .. } if self.in_the_way().is_some() => VcsErrorKind::UntrackedCollision,
             Self::Refused { .. } => VcsErrorKind::Refused,
             Self::Failed { .. } => VcsErrorKind::Failed,
         }
@@ -1054,42 +980,20 @@ impl From<&VcsError> for VcsErrorOutput {
                 repo: crate::path_spelling::WirePath::of(repo),
                 id: id.clone(),
             },
-            VcsError::RebaseConflict { repo, op } => Self::RebaseConflict {
+            VcsError::Refused { repo, .. } if e.stopped_in().is_some() => Self::MidOperation {
                 repo: crate::path_spelling::WirePath::of(repo),
-                op: *op,
+                operation: e.stopped_in().expect("matched as stopped"),
             },
-            VcsError::MidOperation { repo, operation } => Self::MidOperation {
+            VcsError::Refused { repo, .. } if e.hook_said().is_some() => Self::HookRejected {
                 repo: crate::path_spelling::WirePath::of(repo),
-                operation: *operation,
+                stderr: e.hook_said().unwrap_or_default().to_owned(),
             },
-            VcsError::HookRejected { repo, stderr } => Self::HookRejected {
-                repo: crate::path_spelling::WirePath::of(repo),
-                stderr: stderr.clone(),
-            },
-            VcsError::UntrackedCollision { repo, paths } => Self::UntrackedCollision {
-                repo: crate::path_spelling::WirePath::of(repo),
-                paths: paths.clone(),
-            },
-            VcsError::CheckoutUnrecorded {
-                repo,
-                recording_off,
-            } => Self::CheckoutUnrecorded {
-                repo: crate::path_spelling::WirePath::of(repo),
-                recording_off: recording_off.is_some(),
-            },
-            VcsError::BranchRewritten {
-                repo,
-                stood_at,
-                head,
-            } => Self::BranchRewritten {
-                repo: crate::path_spelling::WirePath::of(repo),
-                stood_at: stood_at.to_string(),
-                head: head.to_string(),
-            },
-            VcsError::MoveTakenInPart { repo, paths } => Self::MoveTakenInPart {
-                repo: crate::path_spelling::WirePath::of(repo),
-                paths: paths.clone(),
-            },
+            VcsError::Refused { repo, .. } if e.in_the_way().is_some() => {
+                Self::UntrackedCollision {
+                    repo: crate::path_spelling::WirePath::of(repo),
+                    paths: e.in_the_way().unwrap_or_default(),
+                }
+            }
             VcsError::Refused { repo, refusal } => Self::Refused {
                 repo: crate::path_spelling::WirePath::of(repo),
                 why: refusal.why.to_string(),
@@ -1171,6 +1075,39 @@ impl VcsError {
         }
     }
 
+    /// The operation stopped in the checkout, where this write refused for
+    /// that and the operation is one the VCS names.
+    pub fn stopped_in(&self) -> Option<MidOperation> {
+        match self {
+            Self::Refused { refusal, .. } if refusal.why == Why::Stopped => match &refusal.now {
+                Some(Now::Checkout(view)) => view.stopped.as_ref()?.kind.mid_operation(),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// What a hook said when it refused this write.
+    pub fn hook_said(&self) -> Option<&str> {
+        match self.why()? {
+            Why::HookRefused { said } => Some(said),
+            _ => None,
+        }
+    }
+
+    /// The untracked files in the way, where this write refused for those
+    /// alone.
+    pub fn in_the_way(&self) -> Option<Vec<String>> {
+        match self.why()? {
+            Why::EditsHeld(held)
+                if !held.is_empty() && held.iter().all(|h| h.why == HeldWhy::InTheWay) =>
+            {
+                Some(held.iter().map(|h| h.path.clone()).collect())
+            }
+            _ => None,
+        }
+    }
+
     /// Why a write refused, where this is a refusal.
     pub fn why(&self) -> Option<&Why> {
         match self {
@@ -1198,77 +1135,24 @@ impl fmt::Display for VcsError {
             Self::NotInStore { repo, id } => {
                 write!(f, "{} holds no object {id}", repo.display())
             }
-            Self::RebaseConflict { repo, op } => {
-                write!(
-                    f,
-                    "{op:?} in {} hit a conflict; resolve and continue, or abort to roll back",
-                    repo.display()
-                )
-            }
-            Self::MidOperation { repo, operation } => write!(
+            Self::Refused { repo, .. } if self.stopped_in().is_some() => write!(
                 f,
-                "{} is {operation}; finish or cancel it before rwv moves the checkout",
-                repo.display()
+                "{} is {}; finish or cancel it before rwv moves the checkout",
+                repo.display(),
+                self.stopped_in().expect("matched as stopped")
             ),
-            Self::HookRejected { repo, stderr } => write!(
+            Self::Refused { repo, .. } if self.hook_said().is_some() => write!(
                 f,
                 "a hook in {} rejected the operation: {}",
                 repo.display(),
-                stderr.trim()
+                self.hook_said().unwrap_or_default().trim()
             ),
-            Self::UntrackedCollision { repo, paths } => write!(
+            Self::Refused { repo, .. } if self.in_the_way().is_some() => write!(
                 f,
                 "{} has untracked file(s) that would be overwritten: {}. Move or remove \
                  them, then re-run.",
                 repo.display(),
-                paths.join(", ")
-            ),
-            Self::CheckoutUnrecorded {
-                repo,
-                recording_off: None,
-            } => write!(
-                f,
-                "the VCS holds no record of where this checkout of {} last stood, so rwv \
-                 cannot tell drift from edits; setting every difference aside makes the VCS \
-                 record where the checkout stands and ends this; where every difference is \
-                 yours, taking back what was set aside brings them back as edits",
-                repo.display()
-            ),
-            Self::CheckoutUnrecorded {
-                repo,
-                recording_off: Some(turn_on),
-            } => write!(
-                f,
-                "the VCS is set never to record where this checkout of {} stands, so rwv \
-                 cannot tell drift from edits; run the {turn_on} to let it record it, after which \
-                 setting every difference aside ends this, and taking back what was set aside \
-                 brings the differences back as edits",
-                repo.display()
-            ),
-            Self::BranchRewritten {
-                repo,
-                stood_at,
-                head,
-            } => write!(
-                f,
-                "the branch of {} was moved from {} to {}, a commit that does not contain {}, \
-                 by a move this checkout did not make, so rwv cannot tell what it holds from \
-                 edits; where none of the differences is yours, setting them aside leaves it at \
-                 {} and ends this",
-                repo.display(),
-                stood_at.short(),
-                head.short(),
-                stood_at.short(),
-                head.short()
-            ),
-            Self::MoveTakenInPart { repo, paths } => write!(
-                f,
-                "{} took part of its branch's move by something its history does not show, and \
-                 these files still hold the commit it moved from, which rwv cannot tell from a \
-                 return to it: {}; setting the differences aside leaves its files matching what it stands on \
-                 and ends this",
-                repo.display(),
-                paths.join(", ")
+                self.in_the_way().unwrap_or_default().join(", ")
             ),
             Self::Refused { repo, refusal } => {
                 write!(f, "rwv did not write {}: {}", repo.display(), refusal.why)?;

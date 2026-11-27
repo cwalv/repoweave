@@ -235,12 +235,18 @@ pub enum SyncFailure {
     /// Couldn't read HEAD on the repo (e.g. not a repo, or I/O failure).
     HeadUnreadable {
         error: String,
-        cause: Option<VcsError>,
+        cause: Option<crate::cause::Cause>,
     },
     /// A merge commit could not be composed (a conflict or a VCS error).
-    MergeFailed { error: String, cause: VcsError },
+    MergeFailed {
+        error: String,
+        cause: crate::cause::Cause,
+    },
     /// A rebase failed (a conflict or a VCS error).
-    RebaseFailed { error: String, cause: VcsError },
+    RebaseFailed {
+        error: String,
+        cause: crate::cause::Cause,
+    },
 }
 
 /// Which [`SyncFailure`] variant a failure is, as the `kind` it carries in
@@ -280,14 +286,14 @@ impl SyncFailure {
         }
     }
 
-    pub fn cause(&self) -> Option<&VcsError> {
+    pub fn cause(&self) -> Option<&crate::cause::Cause> {
         match self {
             Self::HeadUnreadable { cause, .. } => cause.as_ref(),
             Self::MergeFailed { cause, .. } | Self::RebaseFailed { cause, .. } => Some(cause),
         }
     }
 
-    fn for_integration(how: Integration, error: String, cause: VcsError) -> Self {
+    fn for_integration(how: Integration, error: String, cause: crate::cause::Cause) -> Self {
         match how {
             Integration::Merge => Self::MergeFailed { error, cause },
             Integration::Rebase => Self::RebaseFailed { error, cause },
@@ -1450,7 +1456,7 @@ pub(crate) fn compose_merge(
     repo: &Path,
     onto: &ResolvedRevisionId,
     step: &crate::vcs::RecordKey,
-) -> Result<bool, VcsError> {
+) -> Result<bool, crate::cause::Cause> {
     let seen = views.checkout(vcs, repo)?;
     if !crate::take_in::stopped_under(&seen, step) {
         let head = views.head(vcs, repo)?;
@@ -1501,11 +1507,11 @@ fn merge_message(onto: &CommitId) -> String {
 /// structured cause info into `--json` output.
 struct StrategyError {
     message: String,
-    cause: VcsError,
+    cause: crate::cause::Cause,
 }
 
 impl StrategyError {
-    fn from_vcs(err: VcsError) -> Self {
+    fn from_cause(err: crate::cause::Cause) -> Self {
         Self {
             message: format!("{err:#}"),
             cause: err,
@@ -1534,7 +1540,7 @@ fn apply_strategy(
         },
     )
     .map(drop)
-    .map_err(StrategyError::from_vcs)
+    .map_err(StrategyError::from_cause)
 }
 
 fn create_savepoint(
@@ -1806,8 +1812,9 @@ pub(crate) fn refresh_drift_after(
     views: &crate::views::Views,
     dir: &Path,
 ) {
-    let refreshed = crate::check::read_drift(vcs, views, dir)
-        .and_then(|reading| crate::check::refresh_drift(vcs, views, dir, &reading));
+    let refreshed = crate::check::read_drift(vcs, views, dir).and_then(|reading| {
+        crate::check::refresh_drift(vcs, views, dir, &reading).map_err(crate::cause::Cause::from)
+    });
     match refreshed {
         Ok(outcome) => {
             if let Some(refreshed) = &outcome.refreshed {
@@ -6676,7 +6683,7 @@ fn run_replay(ctx: &OpContext<'_>) -> anyhow::Result<()> {
                 any_failure = true;
                 let outcome = RepoSyncOutcome::Failed(SyncFailure::HeadUnreadable {
                     error: format!("{e:#}"),
-                    cause: Some(e),
+                    cause: Some(e.into()),
                 });
                 ctx.handler.record(repo_path.as_str(), &abs, &outcome, None);
                 continue;
@@ -9706,7 +9713,7 @@ fn apply_project_strategy(
         },
     ) {
         Ok(_) => Ok(()),
-        Err(VcsError::RebaseConflict { repo, op }) => Err(conflict(&repo, op)),
+        Err(crate::cause::Cause::Conflicted { repo, op }) => Err(conflict(&repo, op)),
         Err(e) => Err(crate::untokened!(
             EnvironmentPassthrough,
             "project repo rebase failed: {e:#}"
@@ -14286,7 +14293,7 @@ fn ff_advance_repo(
         edits.into_result()?;
     }
     if let Err(e) = advanced {
-        if let VcsError::UntrackedCollision { repo, paths } = &e {
+        if let (VcsError::Refused { repo, .. }, Some(paths)) = (&e, e.in_the_way()) {
             // advance-target is land only (see the module comment above
             // `run_advance_target`), so the resume command is fixed rather
             // than read off a `verb` this leaf has no context to carry.
@@ -15969,11 +15976,11 @@ mod tests {
             },
             SyncFailure::MergeFailed {
                 error: "x".into(),
-                cause: VcsError::not_a_checkout(PathBuf::from("/x")),
+                cause: VcsError::not_a_checkout(PathBuf::from("/x")).into(),
             },
             SyncFailure::RebaseFailed {
                 error: "x".into(),
-                cause: VcsError::not_a_checkout(PathBuf::from("/x")),
+                cause: VcsError::not_a_checkout(PathBuf::from("/x")).into(),
             },
         ];
         for f in &all {
@@ -16013,7 +16020,7 @@ mod tests {
             SyncFailure::for_integration(
                 Integration::Merge,
                 "e".into(),
-                VcsError::not_a_checkout(PathBuf::from("/x"))
+                VcsError::not_a_checkout(PathBuf::from("/x")).into()
             ),
             SyncFailure::MergeFailed { .. }
         ));
@@ -16021,7 +16028,7 @@ mod tests {
             SyncFailure::for_integration(
                 Integration::Rebase,
                 "e".into(),
-                VcsError::not_a_checkout(PathBuf::from("/x"))
+                VcsError::not_a_checkout(PathBuf::from("/x")).into()
             ),
             SyncFailure::RebaseFailed { .. }
         ));

@@ -289,11 +289,10 @@ fn a_detached_move_refuses_a_repo_stopped_mid_bisect() {
         None,
     );
     match moved {
-        Err(VcsError::MidOperation { repo: r, operation }) => {
-            assert_eq!(r, repo.path());
+        Err(e @ VcsError::Refused { .. }) => {
             assert_eq!(
-                operation,
-                MidOperation::Bisect,
+                e.stopped_in(),
+                Some(MidOperation::Bisect),
                 "the refusal names the operation"
             );
         }

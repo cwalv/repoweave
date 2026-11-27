@@ -562,6 +562,12 @@ impl FailureCause for crate::vcs::VcsError {
     }
 }
 
+impl FailureCause for crate::cause::Cause {
+    fn refused_on(&self) -> Option<crate::refusal::RefusalKind> {
+        None
+    }
+}
+
 impl FailureCause for std::io::Error {
     fn refused_on(&self) -> Option<crate::refusal::RefusalKind> {
         None

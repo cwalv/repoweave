@@ -57,7 +57,7 @@ pub(crate) fn integrate_or_conflict(
     views: &crate::views::Views,
     dir: &Path,
     how: Integration,
-) -> Result<CheckoutView, VcsError> {
+) -> Result<CheckoutView, crate::cause::Cause> {
     let op = match &how {
         Integration::Replay { .. } => ConflictOp::Rebase,
         Integration::Merge { .. } => ConflictOp::Merge,
@@ -69,8 +69,9 @@ pub(crate) fn integrate_or_conflict(
             vec![op.to_string()],
             dir,
             format!("the {op} stopped with every path merged"),
-        )),
-        Taken::Stopped(_) => Err(VcsError::RebaseConflict {
+        )
+        .into()),
+        Taken::Stopped(_) => Err(crate::cause::Cause::Conflicted {
             repo: dir.to_path_buf(),
             op,
         }),

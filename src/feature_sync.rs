@@ -2077,10 +2077,10 @@ fn rebase_refusal(
     repo: &str,
     dir: &Path,
     vcs: &dyn Vcs,
-    error: VcsError,
+    error: crate::cause::Cause,
 ) -> anyhow::Error {
     let views = sync.views;
-    if matches!(error, VcsError::RebaseConflict { .. }) {
+    if matches!(error, crate::cause::Cause::Conflicted { .. }) {
         return conflict_refusal(sync, repo, dir, vcs, ConflictOp::Rebase);
     }
     let gone = views
@@ -2138,7 +2138,7 @@ fn replay(
     from: &CommitId,
     step: crate::vcs::RecordKey,
     derived: DerivedContentPolicy,
-) -> Result<(), VcsError> {
+) -> Result<(), crate::cause::Cause> {
     crate::take_in::integrate_or_conflict(
         vcs,
         views,

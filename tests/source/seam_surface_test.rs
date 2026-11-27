@@ -329,6 +329,46 @@ fn each_seam_trait_declares_exactly_the_methods_its_table_names() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// The ways a seam call fails: the backend's own failures and nothing core
+/// reads of them, which core's own type carries.
+const VCS_ERROR: &[&str] = &["Open", "NotInStore", "Refused", "Failed"];
+
+/// The variants `name` declares in `file`, read from the source.
+fn variants(file: &str, name: &str) -> Vec<String> {
+    let path = common::src_scan::src_dir().join(file);
+    let text = std::fs::read_to_string(&path).unwrap();
+    let head = format!("pub enum {name} {{");
+    let start = text
+        .lines()
+        .position(|line| line == head)
+        .unwrap_or_else(|| panic!("no `{head}` in src/{file}"));
+    let mut depth = 0i32;
+    let mut found = Vec::new();
+    for line in text.lines().skip(start) {
+        let code = line.split("//").next().unwrap_or_default();
+        if depth == 1 {
+            let word: String = code
+                .trim_start()
+                .chars()
+                .take_while(|c| c.is_alphanumeric())
+                .collect();
+            if word.starts_with(char::is_uppercase) {
+                found.push(word);
+            }
+        }
+        depth += code.matches('{').count() as i32 - code.matches('}').count() as i32;
+        if depth == 0 && code.contains('}') {
+            break;
+        }
+    }
+    found
+}
+
+#[test]
+fn the_seams_error_holds_only_what_a_backend_says() {
+    assert_eq!(variants("vcs.rs", "VcsError"), VCS_ERROR);
+}
+
 #[test]
 fn every_method_not_designed_says_why_it_stands() {
     for (trait_name, _, table) in SEAM {

@@ -134,6 +134,7 @@ pub mod alignment;
 pub mod backup;
 pub mod branch;
 pub mod branch_ref;
+pub mod cause;
 pub mod check;
 pub mod cherry_pick;
 pub mod cli;

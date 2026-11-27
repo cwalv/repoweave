@@ -268,7 +268,10 @@ pub enum Why {
     Busy(BusyBy),
     EditsHeld(Vec<Held>),
     NotFastForward,
-    HookRefused,
+    /// A hook the VCS runs refused it, saying `said`.
+    HookRefused {
+        said: String,
+    },
     StandingUnknown(Unknown),
     Rewritten {
         files_at: CommitId,
@@ -320,7 +323,7 @@ impl std::fmt::Display for Why {
                 )
             }
             Self::NotFastForward => f.write_str("the move is not a fast-forward"),
-            Self::HookRefused => f.write_str("a hook refused it"),
+            Self::HookRefused { said } => write!(f, "a hook refused it: {}", said.trim()),
             Self::StandingUnknown(_) => {
                 f.write_str("edits there cannot be told from a past move's residue")
             }

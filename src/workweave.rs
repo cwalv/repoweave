@@ -1773,7 +1773,7 @@ fn refuse_unless_replaceable(
 fn is_hook_rejection(e: &anyhow::Error) -> bool {
     matches!(
         e.downcast_ref::<VcsError>(),
-        Some(VcsError::HookRejected { .. })
+        Some(e) if e.hook_said().is_some()
     )
 }
 
@@ -6336,19 +6336,23 @@ mod tests {
 
     #[test]
     fn a_hook_rejection_is_recognized_through_the_anyhow_conversion() {
-        let e = anyhow::Error::from(VcsError::HookRejected {
-            repo: PathBuf::from("/store"),
-            stderr: "denied by policy".to_owned(),
-        });
+        let e = anyhow::Error::from(VcsError::refused(
+            PathBuf::from("/store"),
+            crate::vcs::Why::HookRefused {
+                said: "denied by policy".to_owned(),
+            },
+        ));
         assert!(is_hook_rejection(&e));
     }
 
     #[test]
     fn a_hook_rejection_survives_added_context() {
-        let e = anyhow::Error::from(VcsError::HookRejected {
-            repo: PathBuf::from("/store"),
-            stderr: "denied by policy".to_owned(),
-        })
+        let e = anyhow::Error::from(VcsError::refused(
+            PathBuf::from("/store"),
+            crate::vcs::Why::HookRefused {
+                said: "denied by policy".to_owned(),
+            },
+        ))
         .context("could not create workweave");
         assert!(
             is_hook_rejection(&e),

@@ -9835,7 +9835,7 @@ pub fn read_drift(
     vcs: &dyn crate::vcs::Vcs,
     views: &crate::views::Views,
     repo: &Path,
-) -> Result<DriftReading, VcsError> {
+) -> Result<DriftReading, crate::cause::Cause> {
     // Refreshing an index entry ends a merge, cherry-pick or revert in
     // progress, so a checkout stopped in one has no drift to refresh.
     let view = views.checkout(vcs, repo)?;
@@ -9853,7 +9853,7 @@ pub fn read_drift(
         .any(|standing| (standing.index, standing.file) != (Holds::Head, Holds::Head));
     if differs {
         if let LeftBehind::Rewritten(stood_at) = behind {
-            return Err(VcsError::BranchRewritten {
+            return Err(crate::cause::Cause::Rewritten {
                 repo: repo.to_path_buf(),
                 stood_at,
                 head: views.head(vcs, repo)?.id().clone(),
@@ -9870,9 +9870,9 @@ pub fn read_drift(
             _ => None,
         };
         if let Some(why) = why {
-            return Err(VcsError::CheckoutUnrecorded {
+            return Err(crate::cause::Cause::Unrecorded {
                 repo: repo.to_path_buf(),
-                recording_off: (why == crate::vcs::Unknown::RecordingOff).then(|| {
+                turn_on: (why == crate::vcs::Unknown::RecordingOff).then(|| {
                     format!(
                         "VCS action ({}: `{}`)",
                         vcs.identity().name,
@@ -9896,7 +9896,7 @@ pub fn read_drift(
             .map(|standing| standing.path.clone())
             .collect();
         if !returned.is_empty() {
-            return Err(VcsError::MoveTakenInPart {
+            return Err(crate::cause::Cause::TakenInPart {
                 repo: repo.to_path_buf(),
                 paths: returned,
             });
@@ -10186,7 +10186,7 @@ pub fn refresh_drift(
                 false => left_in_place(LeftWhy::MovedAgain),
             },
         }),
-        Err(VcsError::UntrackedCollision { .. }) => Ok(left_in_place(LeftWhy::Changed)),
+        Err(e) if e.in_the_way().is_some() => Ok(left_in_place(LeftWhy::Changed)),
         Err(VcsError::Failed {
             detail, ran: true, ..
         }) => Ok(left_in_place(LeftWhy::Failed(detail))),
@@ -11348,7 +11348,7 @@ fn settle_held_drift(
     locations.sort();
     let mut carried = |location: &str,
                        repo_abs: &std::path::Path,
-                       outcome: Result<EditedDriftMerge, VcsError>,
+                       outcome: Result<EditedDriftMerge, crate::cause::Cause>,
                        fix_errors: &mut FixErrors|
      -> bool {
         let vcs = &*backends.at(repo_abs);
@@ -11462,7 +11462,8 @@ fn settle_held_drift(
                             repo_abs,
                             &reading,
                             crate::vcs::EditResolution::Merge,
-                        ),
+                        )
+                        .map_err(crate::cause::Cause::from),
                         Err(e) => Err(e),
                     }
                 }
@@ -11474,13 +11475,14 @@ fn settle_held_drift(
                             repo_abs,
                             &back,
                             crate::vcs::EditResolution::Merge,
-                        ),
+                        )
+                        .map_err(crate::cause::Cause::from),
                         Ok(None) => Ok(EditedDriftMerge::NothingHeld),
-                        Err(e) => Err(e),
+                        Err(e) => Err(crate::cause::Cause::from(e)),
                     }
                 }
                 Ok(_) => Ok(EditedDriftMerge::NothingHeld),
-                Err(e) => Err(e),
+                Err(e) => Err(crate::cause::Cause::from(e)),
             };
             if carried(location, repo_abs, outcome, fix_errors) {
                 held_checkouts.remove(repo_abs);
@@ -11539,14 +11541,19 @@ fn settle_held_drift(
                     | crate::vcs::Why::Busy(_)
                     | crate::vcs::Why::EditsHeld(_)
             ),
-            Err(VcsError::UntrackedCollision { .. }) => true,
+            Err(e) if e.in_the_way().is_some() => true,
             _ => false,
         };
         if judged_instead {
             held.refused.add(judged().judge(vcs));
             continue;
         }
-        if carried(location, repo_abs, outcome, fix_errors) {
+        if carried(
+            location,
+            repo_abs,
+            outcome.map_err(crate::cause::Cause::from),
+            fix_errors,
+        ) {
             held_checkouts.remove(repo_abs);
         }
     }
@@ -11556,7 +11563,12 @@ fn settle_held_drift(
                 finish_an_interrupted_set_aside(&*backends.at(repo_abs), views, repo_abs)
             {
                 merged_any = true;
-                if !carried(location, repo_abs, outcome, fix_errors) {
+                if !carried(
+                    location,
+                    repo_abs,
+                    outcome.map_err(crate::cause::Cause::from),
+                    fix_errors,
+                ) {
                     held_checkouts.insert(repo_abs.clone());
                 }
             }
@@ -11622,7 +11634,12 @@ fn settle_held_drift(
             );
             continue;
         }
-        if carried(location, repo_abs, outcome, fix_errors) {
+        if carried(
+            location,
+            repo_abs,
+            outcome.map_err(crate::cause::Cause::from),
+            fix_errors,
+        ) {
             held_checkouts.remove(repo_abs);
         }
     }
@@ -12317,6 +12334,7 @@ fn apply_finding_repairs(
                     let refreshed =
                         read_drift(&*backends.at(repo_abs), views, repo_abs).and_then(|reading| {
                             refresh_drift(&*backends.at(repo_abs), views, repo_abs, &reading)
+                                .map_err(crate::cause::Cause::from)
                         });
                     match refreshed {
                         Ok(outcome) => {

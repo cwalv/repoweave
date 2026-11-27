@@ -2189,8 +2189,9 @@ impl Registrations {
 }
 
 impl GitVcs {
-    /// Re-mint a failed `worktree add` as [`VcsError::HookRejected`] when git
-    /// left `dest` registered as a worktree.
+    /// Re-mint a failed `worktree add` as a hook's refusal
+    /// ([`Why::HookRefused`](crate::vcs::Why::HookRefused)) when git left
+    /// `dest` registered as a worktree.
     ///
     /// git names no hook in its own output: on a `post-checkout` rejection it
     /// writes its progress line and whatever the hook printed, so the only
@@ -2208,7 +2209,8 @@ impl GitVcs {
     ///
     /// What remains is "did this call get past writing the admin entry", which
     /// a refusing hook satisfies and so would a checkout that dies after that
-    /// point. Necessary, not sufficient — see [`VcsError::HookRejected`].
+    /// point. Necessary, not sufficient: nothing here has reproduced such a
+    /// checkout, so the gap is unmeasured, not observed.
     ///
     /// This runs inside the failing add, so the registration is observed
     /// before any rwv-side rollback can prune it.
@@ -2242,10 +2244,12 @@ impl GitVcs {
             return e;
         }
         if self.is_registered_worktree(store, dest) {
-            VcsError::HookRejected {
-                repo: store.to_path_buf(),
-                stderr: stderr.clone(),
-            }
+            VcsError::refused(
+                store,
+                crate::vcs::Why::HookRefused {
+                    said: stderr.clone(),
+                },
+            )
         } else {
             e
         }
@@ -4714,10 +4718,12 @@ impl GitVcs {
         if out.status.success() {
             return Ok(());
         }
-        Err(VcsError::HookRejected {
-            repo: workspace.to_path_buf(),
-            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
-        })
+        Err(VcsError::refused(
+            workspace,
+            crate::vcs::Why::HookRefused {
+                said: String::from_utf8_lossy(&out.stderr).into_owned(),
+            },
+        ))
     }
 }
 
@@ -5315,7 +5321,9 @@ mod branch_model_tests {
         .unwrap_err();
 
         assert!(
-            matches!(&failed, VcsError::HookRejected { stderr, .. } if stderr.contains("the hook said no")),
+            failed
+                .hook_said()
+                .is_some_and(|said| said.contains("the hook said no")),
             "{failed:?}"
         );
         let writes = GitVcs
@@ -5509,8 +5517,8 @@ mod branch_model_tests {
         )
         .expect_err("the hook refused, so the add failed");
 
-        let VcsError::HookRejected { stderr, .. } = &err else {
-            panic!("a refusing hook must classify as HookRejected, got: {err:?}");
+        let Some(stderr) = err.hook_said() else {
+            panic!("a refusing hook must classify as a hook's refusal, got: {err:?}");
         };
         assert!(
             !stderr.contains("hook"),
@@ -7347,9 +7355,9 @@ mod population_tests {
 
         let err = GitVcs::write_missing(&dest).unwrap_err();
 
-        match err {
-            VcsError::HookRejected { stderr, .. } => assert!(stderr.contains("refused-by-hook")),
-            other => panic!("expected a hook rejection, got {other:?}"),
+        match err.hook_said() {
+            Some(said) => assert!(said.contains("refused-by-hook")),
+            None => panic!("expected a hook rejection, got {err:?}"),
         }
     }
 

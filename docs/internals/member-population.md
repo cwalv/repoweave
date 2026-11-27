@@ -144,7 +144,7 @@ mechanism.
      -q --refresh`, then the `post-checkout` hook with the arguments `worktree
      add` gives it (a null previous HEAD, the new HEAD, `1`), because
      `--no-checkout` skips that hook.
-   - A failing hook is `VcsError::HookRejected`. Running a hook on request
+   - A failing hook is a refusal, `Why::HookRefused`, carrying what it said. Running a hook on request
      needs `git hook run` (git 2.36), which is below the floor.
 5. **Writing again**: the repair. Git runs `checkout-index -f -u`, which
    unlinks and creates rather than writing into the existing file, read-only or

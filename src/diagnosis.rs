@@ -5438,7 +5438,7 @@ pub fn drift_unread(
     views: &crate::views::Views,
     repo: impl fmt::Display,
     dir: &Path,
-    e: &crate::vcs::VcsError,
+    e: &crate::cause::Cause,
 ) -> Judging {
     let judging = State::EditsDriftLeftInPlace
         .of(repo)

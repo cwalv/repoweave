@@ -12,10 +12,10 @@ use crate::alignment::Departure;
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{
     Annotation, BackupWitness, BringPlan, BringTo, Brought, Checkout, CheckoutView, CommitId,
-    CommitSummary, CommitWhat, Committed, ConflictOp, Effect, FoundBranch, HeldAlone, HeldWhy,
-    Integrated, Integration, ListedBackup, MidOperation, Now, On, OpRecord, Operation, RawRefName,
-    RecordKey, RecoverHow, Recovered, RemoteTracking, ResolvedRevisionId, RestoreConsent,
-    RestorePlan, RestoreWhat, Restored, Resumed, Store, StoreId, StoreView, Vcs, VcsError, Why,
+    CommitSummary, CommitWhat, Committed, ConflictOp, Effect, FoundBranch, HeldAlone, Integrated,
+    Integration, ListedBackup, MidOperation, Now, On, OpRecord, Operation, RawRefName, RecordKey,
+    RecoverHow, Recovered, RemoteTracking, ResolvedRevisionId, RestoreConsent, RestorePlan,
+    RestoreWhat, Restored, Resumed, Store, StoreId, StoreView, Vcs, VcsError,
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -734,31 +734,8 @@ impl Views {
             _ => Operation::BringUp,
         };
         self.finish_keyless(vcs, dir, writing)?;
-        if let Some(operation) = self
-            .checkout(vcs, dir)?
-            .stopped
-            .as_ref()
-            .and_then(|s| s.kind.mid_operation())
-        {
-            return Err(VcsError::MidOperation {
-                repo: dir.to_path_buf(),
-                operation,
-            });
-        }
         let plan = self.plan_bring(vcs, dir, to)?;
         self.bring(vcs, dir, plan, key.as_ref())
-            .map_err(|e| match e {
-                VcsError::Refused { repo, refusal } => match &refusal.why {
-                    Why::EditsHeld(held) if held.iter().all(|h| h.why == HeldWhy::InTheWay) => {
-                        VcsError::UntrackedCollision {
-                            repo,
-                            paths: held.iter().map(|h| h.path.clone()).collect(),
-                        }
-                    }
-                    _ => VcsError::Refused { repo, refusal },
-                },
-                other => other,
-            })
     }
 
     /// [`Views::bring_to`] onto `branch`, which stands in the checkout's

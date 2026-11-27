@@ -71,7 +71,7 @@ fn an_untracked_obstruction_is_named_with_its_paths() {
 
     let err = advance(&repo, &tip).expect_err("git refuses to clobber an untracked file");
 
-    let VcsError::UntrackedCollision { paths, .. } = &err else {
+    let Some(paths) = &err.in_the_way() else {
         panic!("expected untracked-collision, got {}: {err}", err.kind());
     };
     assert_eq!(
@@ -100,7 +100,7 @@ fn a_tracked_modification_is_not_an_untracked_collision() {
 
     let err = advance(&repo, &tip).expect_err("git refuses to overwrite a modified tracked file");
 
-    if let VcsError::UntrackedCollision { paths, .. } = &err {
+    if let Some(paths) = &err.in_the_way() {
         panic!("a tracked-modification refusal was reported as untracked-collision: {paths:?}");
     }
     assert!(
@@ -129,7 +129,7 @@ fn an_untracked_obstruction_is_named_when_git_advice_is_off() {
 
     let err = advance(&repo, &tip).expect_err("git refuses to clobber an untracked file");
 
-    let VcsError::UntrackedCollision { paths, .. } = &err else {
+    let Some(paths) = &err.in_the_way() else {
         panic!("expected untracked-collision, got {}: {err}", err.kind());
     };
     assert_eq!(
@@ -181,7 +181,7 @@ fn a_diverged_tip_is_not_an_untracked_collision() {
 
     let err = advance(&repo, &tip).expect_err("git refuses to fast-forward a diverged tip");
 
-    if let VcsError::UntrackedCollision { paths, .. } = &err {
+    if let Some(paths) = &err.in_the_way() {
         panic!("a diverged-tip refusal was reported as untracked-collision: {paths:?}");
     }
     assert_eq!(err.why(), Some(&Why::NotFastForward), "{err}");

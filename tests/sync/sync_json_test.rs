@@ -8,12 +8,13 @@
 //!    and field names are pinned independent of the live sync path.
 
 use assert_cmd::Command as AssertCommand;
+use repoweave::cause::Cause;
 use repoweave::sync::{
     Containment, ContainmentOutput, ContainmentVerdictOutput, ReplayBaseline, RepoSyncOutcome,
     SyncFailure, SyncFailureOutput, SyncJsonOutput, SyncOutcomeOutput, LAND_JSON_SCHEMA_URL,
     SYNC_JSON_SCHEMA_URL,
 };
-use repoweave::vcs::{ConflictOp, MidOperation, VcsError, VcsErrorKind, VcsErrorOutput};
+use repoweave::vcs::{ConflictOp, VcsError, VcsErrorKind, VcsErrorOutput};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -403,7 +404,7 @@ fn outcome_failed_ff_impossible_uses_ff_impossible_tag() {
         "/abs/foo",
         &RepoSyncOutcome::Failed(SyncFailure::MergeFailed {
             error: "diverged".into(),
-            cause: VcsError::not_a_checkout(PathBuf::from("/abs/foo")),
+            cause: VcsError::not_a_checkout(PathBuf::from("/abs/foo")).into(),
         }),
     );
     // Critical: must be `merge-failed`, not `fast-forward-impossible`.
@@ -417,7 +418,7 @@ fn outcome_failed_rebase_failed_serializes() {
         "/abs/foo",
         &RepoSyncOutcome::Failed(SyncFailure::RebaseFailed {
             error: "rebase conflict".into(),
-            cause: VcsError::not_a_checkout(PathBuf::from("/abs/foo")),
+            cause: VcsError::not_a_checkout(PathBuf::from("/abs/foo")).into(),
         }),
     );
     assert_eq!(v["failure"]["kind"], "rebase-failed");
@@ -425,7 +426,7 @@ fn outcome_failed_rebase_failed_serializes() {
 
 #[test]
 fn outcome_failed_with_rebase_conflict_cause_surfaces() {
-    let cause = VcsError::RebaseConflict {
+    let cause = Cause::Conflicted {
         repo: PathBuf::from("/abs/foo"),
         op: ConflictOp::Rebase,
     };
@@ -449,11 +450,11 @@ fn strategy_failures_always_carry_cause_on_the_wire() {
     for failure in [
         SyncFailure::MergeFailed {
             error: "diverged".into(),
-            cause: VcsError::not_a_checkout(PathBuf::from("/abs/foo")),
+            cause: VcsError::not_a_checkout(PathBuf::from("/abs/foo")).into(),
         },
         SyncFailure::RebaseFailed {
             error: "rebase stopped".into(),
-            cause: VcsError::not_a_checkout(PathBuf::from("/abs/foo")),
+            cause: VcsError::not_a_checkout(PathBuf::from("/abs/foo")).into(),
         },
     ] {
         let v = serialize_outcome(
@@ -514,77 +515,101 @@ fn head_unreadable_without_cause_omits_cause_field() {
 // wire mirror carries, for every variant.
 // ---------------------------------------------------------------------------
 
-fn vcs_kind_via_serde(err: &VcsError) -> String {
-    let wire = VcsErrorOutput::from(err);
+fn vcs_kind_via_serde(cause: &Cause) -> String {
+    let wire = VcsErrorOutput::from(cause);
     let v = serde_json::to_value(&wire).unwrap();
     v.get("kind").and_then(Value::as_str).unwrap().to_owned()
 }
 
-/// One `VcsError` of every variant. The match with no default arm stops this
-/// compiling when a variant is added.
-fn every_vcs_error() -> Vec<VcsError> {
+fn refused(why: repoweave::vcs::Why, now: Option<repoweave::vcs::Now>) -> VcsError {
+    VcsError::Refused {
+        repo: PathBuf::from("/x"),
+        refusal: Box::new(repoweave::vcs::Refusal {
+            why,
+            now,
+            effect: None,
+        }),
+    }
+}
+
+/// A view stopped in a search, as a write that refused for the stop reads it.
+fn stopped_in_a_search() -> repoweave::vcs::Now {
+    let at = repoweave::vcs::CommitId::parse(&"a".repeat(40)).unwrap();
+    repoweave::vcs::Now::Checkout(Box::new(repoweave::vcs::CheckoutView {
+        on: repoweave::vcs::On::Detached { at },
+        standing: repoweave::vcs::Standing::Current { recorded: true },
+        edits: Vec::new(),
+        stopped: Some(repoweave::vcs::Stopped {
+            kind: repoweave::vcs::StoppedKind::Search,
+            label: "bisect".into(),
+            moves_when_done: None,
+            record: None,
+            hold: None,
+            cut_short: false,
+            at: None,
+        }),
+        interrupted: None,
+        busy: None,
+        behind: None,
+    }))
+}
+
+/// One cause of every kind on the wire. The matches with no default arm stop
+/// this compiling when a variant is added.
+fn every_cause() -> Vec<Cause> {
     let repo = || PathBuf::from("/x");
-    let all = vec![
-        VcsError::not_a_checkout(repo()),
-        VcsError::unreadable(repo(), "unreadable"),
+    let all: Vec<Cause> = vec![
+        VcsError::not_a_checkout(repo()).into(),
+        VcsError::unreadable(repo(), "unreadable").into(),
         VcsError::NotInStore {
             repo: repo(),
             id: "a".repeat(40),
-        },
-        VcsError::RebaseConflict {
+        }
+        .into(),
+        Cause::Conflicted {
             repo: repo(),
             op: ConflictOp::Merge,
         },
-        VcsError::MidOperation {
+        refused(repoweave::vcs::Why::Stopped, Some(stopped_in_a_search())).into(),
+        refused(repoweave::vcs::Why::HookRefused { said: "no".into() }, None).into(),
+        refused(
+            repoweave::vcs::Why::EditsHeld(vec![repoweave::vcs::Held {
+                path: "f".into(),
+                why: repoweave::vcs::HeldWhy::InTheWay,
+            }]),
+            None,
+        )
+        .into(),
+        Cause::Unrecorded {
             repo: repo(),
-            operation: MidOperation::Bisect,
+            turn_on: None,
         },
-        VcsError::HookRejected {
-            repo: repo(),
-            stderr: "no".into(),
-        },
-        VcsError::UntrackedCollision {
-            repo: repo(),
-            paths: vec!["f".into()],
-        },
-        VcsError::CheckoutUnrecorded {
-            repo: repo(),
-            recording_off: None,
-        },
-        VcsError::BranchRewritten {
+        Cause::Rewritten {
             repo: repo(),
             stood_at: repoweave::vcs::CommitId::parse(&"a".repeat(40)).unwrap(),
             head: repoweave::vcs::CommitId::parse(&"b".repeat(40)).unwrap(),
         },
-        VcsError::MoveTakenInPart {
+        Cause::TakenInPart {
             repo: repo(),
             paths: vec!["f".into()],
         },
-        VcsError::Refused {
-            repo: repo(),
-            refusal: Box::new(repoweave::vcs::Refusal {
-                why: repoweave::vcs::Why::Moved,
-                now: None,
-                effect: None,
-            }),
-        },
-        VcsError::io("spawn", std::io::Error::other("boom")),
-        VcsError::command_failed(vec!["status".into()], repo(), "oops"),
+        refused(repoweave::vcs::Why::Moved, None).into(),
+        VcsError::io("spawn", std::io::Error::other("boom")).into(),
+        VcsError::command_failed(vec!["status".into()], repo(), "oops").into(),
     ];
-    for err in &all {
-        match err {
-            VcsError::Open { .. }
-            | VcsError::NotInStore { .. }
-            | VcsError::RebaseConflict { .. }
-            | VcsError::MidOperation { .. }
-            | VcsError::HookRejected { .. }
-            | VcsError::UntrackedCollision { .. }
-            | VcsError::CheckoutUnrecorded { .. }
-            | VcsError::BranchRewritten { .. }
-            | VcsError::MoveTakenInPart { .. }
-            | VcsError::Refused { .. }
-            | VcsError::Failed { ran: false, .. }
-            | VcsError::Failed { ran: true, .. } => {}
+    for cause in &all {
+        match cause {
+            Cause::Vcs(
+                VcsError::Open { .. }
+                | VcsError::NotInStore { .. }
+                | VcsError::Refused { .. }
+                | VcsError::Failed { ran: false, .. }
+                | VcsError::Failed { ran: true, .. },
+            )
+            | Cause::Conflicted { .. }
+            | Cause::Unrecorded { .. }
+            | Cause::Rewritten { .. }
+            | Cause::TakenInPart { .. } => {}
         }
     }
     all
@@ -592,17 +617,17 @@ fn every_vcs_error() -> Vec<VcsError> {
 
 #[test]
 fn every_vcs_error_kind_is_the_tag_its_wire_mirror_carries() {
-    let errors = every_vcs_error();
-    for err in &errors {
+    let causes = every_cause();
+    for cause in &causes {
         assert_eq!(
-            err.kind().to_string(),
-            vcs_kind_via_serde(err),
-            "{err:?}: the kind and the wire tag differ"
+            cause.kind().to_string(),
+            vcs_kind_via_serde(cause),
+            "{cause:?}: the kind and the wire tag differ"
         );
     }
 
     let listed: std::collections::BTreeSet<String> =
-        errors.iter().map(|e| e.kind().to_string()).collect();
+        causes.iter().map(|e| e.kind().to_string()).collect();
     let all: std::collections::BTreeSet<String> =
         VcsErrorKind::ALL.iter().map(ToString::to_string).collect();
     assert_eq!(
@@ -872,7 +897,7 @@ fn sync_failure_output_uses_message_not_error() {
 /// is a structured discriminant field, not a free-form string blob.
 #[test]
 fn sync_failure_cause_is_structured_not_stringly() {
-    let cause = VcsError::RebaseConflict {
+    let cause = Cause::Conflicted {
         repo: PathBuf::from("/abs/foo"),
         op: ConflictOp::Rebase,
     };
@@ -923,7 +948,7 @@ fn an_io_cause_reaches_the_sync_json_payload() {
         "/abs/foo",
         &RepoSyncOutcome::Failed(SyncFailure::HeadUnreadable {
             error: cause.to_string(),
-            cause: Some(cause),
+            cause: Some(cause.into()),
         }),
     );
     let wire_cause = &v["failure"]["cause"];
