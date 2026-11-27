@@ -2777,7 +2777,10 @@ fn a_ps_that_cannot_print_a_parent_does_not_fail_a_gate() {
     let fixture = fixture_repo();
     let stub = stub_bin_dir();
     common::write_executable(&stub.path().join("cargo"), HOLDING_CARGO);
-    common::write_executable(&stub.path().join("ps"), "#!/bin/sh\nexit 1\n");
+    // Not `exit 1`: that exact body is the needle hook_fixture_portability_test
+    // keys its refusing-git-hook corpus on, and this is a failing `ps`, not a
+    // git hook.
+    common::write_executable(&stub.path().join("ps"), "#!/bin/sh\nexit 3\n");
     let work = common::tempdir().unwrap();
     let hold = work.path().join("hold");
     std::fs::create_dir(&hold).unwrap();
