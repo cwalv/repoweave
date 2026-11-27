@@ -20,7 +20,11 @@ pub enum Integration {
     },
     /// `with` merged in as one new commit with `message` and `notes`, in
     /// the parent order `order` names. It never fast-forwards, in either
-    /// order: a branch behind `with` is advanced by a bring before it.
+    /// order: a branch behind `with` is advanced by a bring before it. A
+    /// `with` the tip already holds is still merged under `IncomingFirst`,
+    /// whose first parent it becomes; under `HeadFirst` there is nothing to
+    /// merge, and the integration is done with the tip as it stood and
+    /// nothing written.
     Merge {
         with: CommitId,
         order: MergeOrder,

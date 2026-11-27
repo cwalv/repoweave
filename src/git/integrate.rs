@@ -572,6 +572,15 @@ fn finished_outcome(dir: &Path, state: &State, tip: &CommitId) -> Result<Outcome
             let derived = GitVcs::dropped_derived(dir, &forked_at, &state.start, tip)?;
             (rewrites, derived)
         }
+        Operation::Merge if tip == &state.start => (
+            Rewrites {
+                map: Vec::new(),
+                written: Vec::new(),
+                superseded: Vec::new(),
+                complete: true,
+            },
+            Vec::new(),
+        ),
         Operation::Merge => {
             let parents = parents_of(dir, tip)?;
             let with = state
@@ -1509,6 +1518,27 @@ mod tests {
             .unwrap();
         assert!(matches!(done, Integrated::Done { .. }), "{done:?}");
         assert_eq!(parents_of(d, &id(d, "topic")).unwrap(), vec![base, start]);
+    }
+
+    #[test]
+    fn a_head_first_merge_of_a_commit_the_branch_holds_is_done_with_no_commit() {
+        let (t, base) = fixture(false);
+        let d = t.path();
+        let c = open(d);
+        let k = key(4);
+        let start = id(d, "topic");
+        let done = c
+            .integrate(
+                &c.view().unwrap(),
+                merge(base, MergeOrder::HeadFirst, Conclude::ByVcs, &k),
+            )
+            .unwrap();
+        assert!(matches!(done, Integrated::Done { .. }), "{done:?}");
+        assert_eq!(id(d, "topic"), start);
+        let (tip, rewrites) = integrated(&c, &k);
+        assert_eq!(tip, start);
+        assert!(rewrites.written.is_empty(), "{rewrites:?}");
+        assert!(rewrites.complete, "{rewrites:?}");
     }
 
     #[test]
