@@ -324,6 +324,16 @@ pub(crate) fn is_current(file: &File, path: &Path) -> bool {
     )
 }
 
+/// Whether `path` positively names a file other than `file`: both
+/// identities read and differ. A path that cannot be read, or a filesystem
+/// that names no identities, answers `false`.
+pub(crate) fn path_names_another_file(file: &File, path: &Path) -> bool {
+    matches!(
+        (identity(file), identity_at(path)),
+        (Ok(Some(held)), Ok(Some(at_path))) if held != at_path
+    )
+}
+
 type Identity = (u64, u128);
 
 /// The file identity of the directory at `path`, `None` on a filesystem that

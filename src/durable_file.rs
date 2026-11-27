@@ -105,7 +105,8 @@ pub(crate) fn held_advice(path: &Path) -> &'static str {
 pub(crate) struct ClaimFile {
     path: PathBuf,
     released: bool,
-    _lock: Option<crate::liveness::LockedFile>,
+    holder: String,
+    lock: Option<crate::liveness::LockedFile>,
 }
 
 /// Take the claim at `path`, waiting up to [`CLAIM_WAIT`] for a live peer's to
@@ -137,14 +138,16 @@ pub(crate) fn claim(path: &Path) -> Result<ClaimFile, ClaimError> {
                         return Ok(ClaimFile {
                             path: path.to_path_buf(),
                             released: false,
-                            _lock: Some(file),
+                            holder,
+                            lock: Some(file),
                         });
                     }
                     crate::liveness::Hold::Unavailable if created => {
                         return Ok(ClaimFile {
                             path: path.to_path_buf(),
                             released: false,
-                            _lock: None,
+                            holder,
+                            lock: None,
                         });
                     }
                     crate::liveness::Hold::Unavailable
@@ -195,7 +198,19 @@ impl ClaimFile {
     /// indexer — holds the file open without sharing deletion, and succeeds
     /// once it closes, so one failed attempt does not yet leave the claim
     /// behind.
+    ///
+    /// A claim deleted by hand and taken again by a peer is the peer's: the
+    /// path names another file than the one this claim holds, or, where there
+    /// are no locks, carries another holder line, and it is left.
     fn remove(&self) -> std::io::Result<()> {
+        if self.taken_again() {
+            eprintln!(
+                "rwv: the claim at {} was already gone, deleted while this process held it; \
+                 the claim standing there now is another's, and it is left in place",
+                self.path.display()
+            );
+            return Ok(());
+        }
         let deadline = std::time::Instant::now() + CLAIM_WAIT;
         loop {
             match std::fs::remove_file(&self.path) {
@@ -204,6 +219,18 @@ impl ClaimFile {
                 Err(e) if std::time::Instant::now() >= deadline => return Err(e),
                 Err(_) => std::thread::sleep(CLAIM_POLL),
             }
+        }
+    }
+}
+
+impl ClaimFile {
+    /// Whether the path names another claim than this one. A path that
+    /// cannot be read is taken as this claim's, so a transient refusal never
+    /// leaves this claim behind.
+    fn taken_again(&self) -> bool {
+        match &self.lock {
+            Some(lock) => crate::liveness::path_names_another_file(lock.file(), &self.path),
+            None => std::fs::read_to_string(&self.path).is_ok_and(|body| body != self.holder),
         }
     }
 }
@@ -1430,5 +1457,26 @@ mod tests {
             .collect();
         names.sort();
         names
+    }
+
+    /// An operator deletes a live claim, as the held-claim refusal says to
+    /// when no rwv runs, and a peer takes the claim again. The first holder's
+    /// release must leave the peer's claim, or two writers interleave.
+    #[test]
+    fn a_release_leaves_a_claim_a_peer_took_after_this_one_was_deleted() {
+        let tmp = crate::tempdir().unwrap();
+        let path = tmp.path().join("claim");
+        let first = claim(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let peer = claim(&path).unwrap();
+
+        first.release().unwrap();
+        assert!(
+            path.exists(),
+            "the peer's claim was removed by the first holder's release"
+        );
+
+        peer.release().unwrap();
+        assert!(!path.exists(), "the peer's own release removes its claim");
     }
 }
