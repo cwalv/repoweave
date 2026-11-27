@@ -219,14 +219,16 @@ fn add_with_project_override_regenerates_without_selecting() {
 
     // A second on-disk repo, adopted so no clone is needed. `--adopt`
     // reads the repo's `origin` to record a URL — the
-    // origin is unreachable on purpose, so origin/HEAD is planted by hand
-    // rather than fetched, the same local-only state `rwv member add` reads.
+    // origin is unreachable on purpose, so its copy of `main` and origin/HEAD
+    // are planted by hand rather than fetched, the same local-only state a
+    // clone leaves and `rwv member add` reads.
     let client = ws.join("github/acme/client");
     init_repo(&client);
     common::git_in(
         &client,
         &["remote", "add", "origin", "file:///nowhere/client.git"],
     );
+    common::git_in(&client, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
     common::git_in(
         &client,
         &[
