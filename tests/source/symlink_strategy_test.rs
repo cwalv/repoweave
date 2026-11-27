@@ -18,7 +18,9 @@
 //!     Windows' two constructors;
 //!   - no call site hardcodes a file link, which is the shape of the bug that
 //!     was live at the surfacing site;
-//!   - `hard_link` stays confined to the atomic-publish path it belongs to.
+//!   - `hard_link` stays confined to its two owners, `durable_file.rs`'s
+//!     atomic-publish path and `share.rs`, whose second name survives on
+//!     purpose (see `HARDLINK_OWNERS`).
 //!
 //! Residue, and it is the interesting half. This reads lines, so it cannot
 //! see a caller that wraps the link creation in a recovery — a

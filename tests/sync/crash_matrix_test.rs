@@ -939,6 +939,10 @@ fn cell_e_replay_land_lease_continue() {
 }
 
 // --- E(replay), land, abort owner-side -----------------------------------
+//
+// These cells plant an empty replay journal, which held that input constant
+// and hid a defect in abort; `abort_either_workspace_test` is the fixture
+// that makes it vary.
 
 #[test]
 fn cell_e_replay_land_owner_abort() {

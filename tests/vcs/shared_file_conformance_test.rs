@@ -8,6 +8,12 @@
 //! what the platform does instead, so a change in git turns it red rather
 //! than passing unnoticed.
 //!
+//! The updates tested are the eight working-tree writers rwv's verbs call, read
+//! off their call sites, not derived: a new writer reddens nothing until it is
+//! added here. Left out on purpose are `cancel_in_flight_op`, the replaying
+//! rebase and `clone_attached_at`, which do not write into a file another
+//! workspace shares.
+//!
 //! Each update is the `Vcs` method rwv's verbs reach for it, called directly:
 //! the witness-carrying wrappers rwv calls delegate to these with the same
 //! arguments, and a test crate cannot mint their consent tokens.
