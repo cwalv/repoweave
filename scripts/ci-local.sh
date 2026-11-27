@@ -31,7 +31,8 @@
 # scripts/git-floor.sh downloads and builds into a cache outside the repository
 # on first use. model-check runs only when named, or by --tier=release: it runs
 # each line of the formal model's release set in its own systemd scope capped
-# at 8G of memory with no swap, under MODEL_CHECK_TIMEOUT_SECS each (default
+# at 8G of memory (or the line's own --memory-max) with no swap, under
+# MODEL_CHECK_TIMEOUT_SECS each (default
 # 3600), MODEL_CHECK_JOBS of them at a time (default 4), and refuses where
 # systemd-run is not on PATH: an exhaustive run grows by orders of magnitude
 # per bound, and uncapped it can take the host down with it.
@@ -819,7 +820,13 @@ if run_stage model-check; then
         MODEL_BOUND="$model_bound" xargs -P "$model_jobs" -L1 bash -c '
         n=$1
         shift
-        systemd-run --user --scope -q -p MemoryMax=8G -p MemorySwapMax=0 \
+        cap=8G
+        prev=
+        for arg in "$@"; do
+            [ "$prev" = --memory-max ] && cap=$arg
+            prev=$arg
+        done
+        systemd-run --user --scope -q -p MemoryMax="$cap" -p MemorySwapMax=0 \
             timeout --kill-after=30 "$MODEL_BOUND" "$MODEL_BIN" "$@" > "$MODEL_LOGS/$n.log" 2>&1
         echo $? > "$MODEL_LOGS/$n.exit"
         printf "model-check: line %s exit %s: %s\n" "$n" "$(cat "$MODEL_LOGS/$n.exit")" "$*"
