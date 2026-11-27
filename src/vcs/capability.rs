@@ -362,4 +362,43 @@ pub trait NestedCheckouts: Send + Sync {
     /// copy of its repository held under `module_data`, leaving every
     /// checkout as it is.
     fn fetch(&self, module_data: &Path, nested: &RecordedSubmodule) -> Result<(), VcsError>;
+
+    /// Every store nested in `checkout`, one of this store's, that removing
+    /// it removes, at any depth, checked out or not: each checked-out one by
+    /// its checkout, outermost first, then each other one by its store. Each
+    /// is relative to `checkout`, or absolute where it lies outside it.
+    ///
+    /// For git: every gitlink entry of the index, at any depth, whose path
+    /// holds a repository, whether or not `.gitmodules` describes it, then
+    /// every repository under the `modules` directory of the checkout's git
+    /// dir and of each store found, and, where the checkout is its own store,
+    /// of each linked worktree's.
+    fn removed_with(&self, checkout: &Path) -> Result<Vec<NestedStore>, VcsError>;
+
+    /// The stores this store keeps for its linked checkout at `checkout`,
+    /// beside its record of that checkout, at any depth, each absolute: what
+    /// goes with the record whether or not the checkout stands.
+    ///
+    /// For git: every repository under the `modules` directory of the
+    /// checkout's worktree registration, and of each one found.
+    fn kept_for(&self, checkout: &Path) -> Result<Vec<NestedStore>, VcsError>;
+}
+
+/// A store a removal takes with the checkout it is nested in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NestedStore {
+    pub dir: PathBuf,
+    /// Everything it holds came from its remotes and nothing was made in it:
+    /// no commit its remotes lack, no ref but branches and remote copies, and
+    /// a record of where its checkout stood that reaches back to its first
+    /// entry and names only clones, checkouts and resets, each to a commit its
+    /// remote copies reach as last fetched. False where that record is
+    /// missing, expired in part, unreadable or names anything else; a commit,
+    /// amend, merge, rebase, pull, cherry-pick or patch applied there counts
+    /// as made in it.
+    ///
+    /// For git: refs under `refs/heads/` and `refs/remotes/` alone, and the
+    /// store's `logs/HEAD`, whose first entry's old id is the null id and
+    /// each of whose messages begins `clone: `, `checkout: ` or `reset: `.
+    pub fetched_only: bool,
 }

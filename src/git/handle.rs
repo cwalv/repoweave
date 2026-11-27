@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 #[derive(Debug)]
-struct GitStore {
+pub(super) struct GitStore {
     id: StoreId,
     common_dir: PathBuf,
     objects: StoreId,
@@ -234,7 +234,7 @@ impl StoreOps for GitStore {
     }
 
     fn nested(&self) -> Option<&dyn crate::vcs::NestedCheckouts> {
-        Some(&GitVcs)
+        Some(self)
     }
 
     fn add_remote(
@@ -336,7 +336,7 @@ impl GitStore {
 impl GitStore {
     /// Where git runs for the store: the checkout it was opened through,
     /// while that stands.
-    fn run_in(&self) -> PathBuf {
+    pub(super) fn run_in(&self) -> PathBuf {
         let run_in = self
             .run_in
             .lock()

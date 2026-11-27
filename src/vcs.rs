@@ -40,7 +40,7 @@ pub use bring::{
 };
 pub use capability::{
     Birth, Born, CheckoutFiles, Declaration, DeclareIn, Holding, LinkedCheckouts, LinkedRecovered,
-    MergeDriver, NestedCheckouts, NestedFrom, Placed, Placer, Placing, ProjectStore,
+    MergeDriver, NestedCheckouts, NestedFrom, NestedStore, Placed, Placer, Placing, ProjectStore,
     RegistrationRepair, Removed, Repaired,
 };
 pub use handle::{Checkout, CheckoutOps, Identity, Staging, Store, StoreId, StoreOps};
@@ -3297,50 +3297,11 @@ pub trait Vcs: Send + Sync {
     /// the VCS has no command for it.
     fn advice(&self, action: &Action) -> Option<Spelling>;
 
-    /// Whether everything `repo`'s store holds came from its remotes and
-    /// nothing was made in it: [`held_by_no_remote`]
-    /// is empty, it holds
-    /// no ref but branches and remote-tracking branches (no tag, nothing set
-    /// aside, no backup or savepoint), and its
-    /// record of where its checkout stood reaches back to the store's first
-    /// entry and names only clones, checkouts and resets, each to a commit
-    /// its remote-tracking branches reach as last fetched. False where that
-    /// record is missing, expired in part, or names anything else; a commit,
-    /// amend, merge, rebase, pull, cherry-pick or patch applied there counts
-    /// as made in it.
-    ///
-    /// For git: refs under `refs/heads/` and `refs/remotes/` alone, and the
-    /// store's `logs/HEAD`, whose first entry's old id is the
-    /// null id and each of whose messages begins `clone: `, `checkout: ` or
-    /// `reset: `, its new ids reached by the configured remotes'
-    /// remote-tracking refs.
-    fn holds_only_what_it_fetched(&self, repo: &Path) -> Result<bool, VcsError>;
-
     /// The branch `checkout` stood on before HEAD last left it, or `None`
     /// where the VCS does not know of one.
     ///
     /// For git: `git rev-parse --symbolic-full-name @{-1}`.
     fn branch_left(&self, checkout: &Path) -> Result<Option<RawRefName>, VcsError>;
-
-    /// Every store nested in `checkout` that removing it removes, at any
-    /// depth, checked out or not: each checked-out one by its checkout,
-    /// outermost first, then each other one by its store. Each is a path
-    /// relative to `checkout`, or absolute where it lies outside it.
-    ///
-    /// For git: every gitlink entry of the index, at any depth, whose path
-    /// holds a repository, whether or not `.gitmodules` describes it, then
-    /// every repository under the `modules` directory of
-    /// the checkout's git dir and of each store found, and, where the checkout
-    /// is its own store, of each linked worktree's.
-    fn nested_stores(&self, checkout: &Path) -> Result<Vec<PathBuf>, VcsError>;
-
-    /// The stores `store` keeps for its linked checkout at `checkout`, beside
-    /// its record of that checkout, at any depth, each as an absolute path:
-    /// what goes with the record whether or not the checkout stands.
-    ///
-    /// For git: every repository under the `modules` directory of the
-    /// checkout's worktree registration, and of each one found.
-    fn stores_kept_for(&self, store: &Path, checkout: &Path) -> Result<Vec<PathBuf>, VcsError>;
 
     /// `store`'s record of its linked checkout at `checkout`, found from the
     /// record's own note of where its checkout is, so it answers whether or

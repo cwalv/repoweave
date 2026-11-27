@@ -2508,8 +2508,8 @@ pub(crate) enum StoresRemoved {
 /// A remote that does not answer refuses too: what it holds cannot be
 /// confirmed. `discard` lets both go, naming what goes. No remote is asked
 /// where the removal removes no store, nor for a nested store that holds only
-/// what it fetched ([`Vcs::holds_only_what_it_fetched`]): no remote's answer
-/// changes what removing that one loses.
+/// what it fetched ([`crate::vcs::NestedStore::fetched_only`]): no remote's
+/// answer changes what removing that one loses.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn judge_removed_stores(
     vcs: &dyn Vcs,
@@ -2521,7 +2521,7 @@ pub(crate) fn judge_removed_stores(
     workspace: &Path,
     discard: Option<DiscardUnpublishedConsent>,
 ) -> anyhow::Result<()> {
-    let stores = stores_removed_with(vcs, dest, removed, repo, cause, workspace, discard)?;
+    let stores = stores_removed_with(vcs, views, dest, removed, repo, cause, workspace, discard)?;
     judge_stores(
         vcs, views, dest, &stores, removed, repo, cause, workspace, discard,
     )
@@ -2541,7 +2541,13 @@ pub(crate) fn judge_stores_kept_for_gone(
     discard: Option<DiscardUnpublishedConsent>,
 ) -> anyhow::Result<()> {
     let situation = cause.situation();
-    let kept = match (vcs.stores_kept_for(store, checkout), discard) {
+    let kept = views
+        .store_handle(vcs, store)
+        .and_then(|handle| match handle.nested() {
+            Some(nested) => nested.kept_for(checkout),
+            None => Ok(Vec::new()),
+        });
+    let kept = match (kept, discard) {
         (Ok(kept), _) => kept,
         (Err(e), Some(_)) => {
             eprintln!(
@@ -2560,9 +2566,13 @@ pub(crate) fn judge_stores_kept_for_gone(
             cause.discarding(workspace, repo)
         ),
     };
-    let stores: Vec<(Option<PathBuf>, PathBuf)> = kept
+    let stores: Vec<RemovedStore> = kept
         .into_iter()
-        .map(|kept| (Some(kept.clone()), kept))
+        .map(|kept| RemovedStore {
+            nested: Some(kept.dir.clone()),
+            store: kept.dir,
+            fetched_only: kept.fetched_only,
+        })
         .collect();
     judge_stores(
         vcs,
@@ -2577,12 +2587,19 @@ pub(crate) fn judge_stores_kept_for_gone(
     )
 }
 
+/// A store a removal removes: the checkout's own where `nested` is `None`.
+struct RemovedStore {
+    nested: Option<PathBuf>,
+    store: PathBuf,
+    fetched_only: bool,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn judge_stores(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
     dest: &Path,
-    stores: &[(Option<PathBuf>, PathBuf)],
+    stores: &[RemovedStore],
     removed: StoresRemoved,
     repo: &str,
     cause: RemovalCause,
@@ -2591,7 +2608,7 @@ fn judge_stores(
 ) -> anyhow::Result<()> {
     let situation = cause.situation();
     let mut dirty = Report::default();
-    for (nested, store) in stores {
+    for RemovedStore { nested, store, .. } in stores {
         let Some(nested) = nested else {
             continue;
         };
@@ -2616,13 +2633,10 @@ fn judge_stores(
         }
     }
     dirty.into_result()?;
-    let fetched_only = |nested: &Option<PathBuf>, store: &Path| {
-        nested.is_some() && vcs.holds_only_what_it_fetched(store).unwrap_or(false)
-    };
     let stores: Vec<(Option<PathBuf>, PathBuf)> = stores
         .iter()
-        .filter(|(nested, store)| !fetched_only(nested, store))
-        .cloned()
+        .filter(|removed| removed.nested.is_none() || !removed.fetched_only)
+        .map(|removed| (removed.nested.clone(), removed.store.clone()))
         .collect();
     let stores = stores.as_slice();
     if stores.is_empty() {
@@ -2758,17 +2772,25 @@ impl std::fmt::Display for Held {
 
 /// The stores removing the checkout at `dest` removes: its own where
 /// `removed` says so, then each nested inside it, with the nested one's path.
+#[allow(clippy::too_many_arguments)]
 fn stores_removed_with(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     dest: &Path,
     removed: StoresRemoved,
     repo: &str,
     cause: RemovalCause,
     workspace: &Path,
     discard: Option<DiscardUnpublishedConsent>,
-) -> anyhow::Result<Vec<(Option<PathBuf>, PathBuf)>> {
+) -> anyhow::Result<Vec<RemovedStore>> {
     let situation = cause.situation();
-    let nested = match (vcs.nested_stores(dest), discard) {
+    let nested = views
+        .store_handle(vcs, dest)
+        .and_then(|handle| match handle.nested() {
+            Some(nested) => nested.removed_with(dest),
+            None => Ok(Vec::new()),
+        });
+    let nested = match (nested, discard) {
         (Ok(nested), _) => nested,
         (Err(e), Some(_)) => {
             eprintln!(
@@ -2787,12 +2809,17 @@ fn stores_removed_with(
             cause.discarding(workspace, repo)
         ),
     };
-    let own = (removed == StoresRemoved::OwnAndNested).then(|| (None, dest.to_path_buf()));
+    let own = (removed == StoresRemoved::OwnAndNested).then(|| RemovedStore {
+        nested: None,
+        store: dest.to_path_buf(),
+        fetched_only: false,
+    });
     Ok(own
         .into_iter()
-        .chain(nested.into_iter().map(|rel| {
-            let store = dest.join(&rel);
-            (Some(rel), store)
+        .chain(nested.into_iter().map(|nested| RemovedStore {
+            store: dest.join(&nested.dir),
+            nested: Some(nested.dir),
+            fetched_only: nested.fetched_only,
         }))
         .collect())
 }

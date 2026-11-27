@@ -1701,6 +1701,48 @@ impl GitVcs {
     /// The administrative record through which `store` registers a worktree
     /// at `checkout`, found from the record's own note of where its checkout
     /// is, so it answers whether or not `checkout`'s link still resolves.
+    fn nested_stores(checkout: &Path) -> Result<Vec<PathBuf>, VcsError> {
+        let mut nested: Vec<PathBuf> = Vec::new();
+        let mut queue = std::collections::VecDeque::from([PathBuf::new()]);
+        while let Some(within) = queue.pop_front() {
+            for gitlink in Self::gitlinks(&checkout.join(&within))? {
+                let rel = within.join(gitlink);
+                if checkout.join(&rel).join(".git").symlink_metadata().is_ok() {
+                    nested.push(rel.clone());
+                    queue.push_back(rel);
+                }
+            }
+        }
+        let git_dir_of = |dir: &Path| -> Result<PathBuf, VcsError> {
+            Ok(printed_path(Self::run_trimmed(
+                ["rev-parse", "--absolute-git-dir"],
+                dir,
+            )?))
+        };
+        let own = git_dir_of(checkout)?;
+        let common = printed_path(Self::run_trimmed(
+            ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+            checkout,
+        )?);
+        let mut pending = vec![own.clone()];
+        if CanonicalPath::of(&own) == CanonicalPath::of(&common) {
+            pending.extend(subdirectories(&common.join("worktrees")));
+        }
+        let mut seen = std::collections::HashSet::new();
+        for rel in &nested {
+            let git_dir = git_dir_of(&checkout.join(rel))?;
+            seen.insert(CanonicalPath::of(&git_dir));
+            pending.push(git_dir);
+        }
+        nested.extend(modules_beneath(pending, seen).into_iter().map(|store| {
+            match store.strip_prefix(checkout) {
+                Ok(rel) => rel.to_path_buf(),
+                Err(_) => store,
+            }
+        }));
+        Ok(nested)
+    }
+
     fn registration_dir(store: &Path, checkout: &Path) -> Result<Option<PathBuf>, VcsError> {
         let common = Self::run_trimmed(
             ["rev-parse", "--path-format=absolute", "--git-common-dir"],
@@ -2699,58 +2741,12 @@ impl Vcs for GitVcs {
         Some(Spelling(format!("git -C <checkout> {line}")))
     }
 
-    fn holds_only_what_it_fetched(&self, repo: &Path) -> Result<bool, VcsError> {
-        Self::holds_only_what_it_fetched_at(&Self::work_dir_for_store(repo))
-    }
-
     fn branch_left(&self, checkout: &Path) -> Result<Option<RawRefName>, VcsError> {
         let left = Self::run_trimmed(["rev-parse", "--symbolic-full-name", "@{-1}"], checkout)
             .unwrap_or_default();
         Ok(left
             .strip_prefix(LOCAL_BRANCH_NAMESPACE)
             .map(RawRefName::new))
-    }
-
-    fn nested_stores(&self, checkout: &Path) -> Result<Vec<PathBuf>, VcsError> {
-        let mut nested: Vec<PathBuf> = Vec::new();
-        let mut queue = std::collections::VecDeque::from([PathBuf::new()]);
-        while let Some(within) = queue.pop_front() {
-            for gitlink in Self::gitlinks(&checkout.join(&within))? {
-                let rel = within.join(gitlink);
-                if checkout.join(&rel).join(".git").symlink_metadata().is_ok() {
-                    nested.push(rel.clone());
-                    queue.push_back(rel);
-                }
-            }
-        }
-        let git_dir_of = |dir: &Path| -> Result<PathBuf, VcsError> {
-            Ok(printed_path(Self::run_trimmed(
-                ["rev-parse", "--absolute-git-dir"],
-                dir,
-            )?))
-        };
-        let own = git_dir_of(checkout)?;
-        let common = printed_path(Self::run_trimmed(
-            ["rev-parse", "--path-format=absolute", "--git-common-dir"],
-            checkout,
-        )?);
-        let mut pending = vec![own.clone()];
-        if CanonicalPath::of(&own) == CanonicalPath::of(&common) {
-            pending.extend(subdirectories(&common.join("worktrees")));
-        }
-        let mut seen = std::collections::HashSet::new();
-        for rel in &nested {
-            let git_dir = git_dir_of(&checkout.join(rel))?;
-            seen.insert(CanonicalPath::of(&git_dir));
-            pending.push(git_dir);
-        }
-        nested.extend(modules_beneath(pending, seen).into_iter().map(|store| {
-            match store.strip_prefix(checkout) {
-                Ok(rel) => rel.to_path_buf(),
-                Err(_) => store,
-            }
-        }));
-        Ok(nested)
     }
 
     fn registration(
@@ -2769,15 +2765,6 @@ impl Vcs for GitVcs {
                 .and_then(|full| full.strip_prefix(LOCAL_BRANCH_NAMESPACE))
                 .map(RawRefName::new),
         }))
-    }
-
-    fn stores_kept_for(&self, store: &Path, checkout: &Path) -> Result<Vec<PathBuf>, VcsError> {
-        Ok(match Self::registration_dir(store, checkout)? {
-            Some(registration) => {
-                modules_beneath(vec![registration], std::collections::HashSet::new())
-            }
-            None => Vec::new(),
-        })
     }
 
     fn checkout_recorded_elsewhere(&self, checkout: &Path) -> Option<PathBuf> {
@@ -4636,21 +4623,21 @@ impl GitVcs {
     }
 }
 
-impl crate::vcs::NestedCheckouts for GitVcs {
+impl crate::vcs::NestedCheckouts for handle::GitStore {
     fn recorded(&self, workspace: &Path) -> Result<Vec<RecordedSubmodule>, VcsError> {
-        let gitlinks: Vec<IndexEntry> = Self::index_entries(workspace)?
+        let gitlinks: Vec<IndexEntry> = GitVcs::index_entries(workspace)?
             .into_iter()
             .filter(|e| e.mode == FileMode::Gitlink)
             .collect();
         if gitlinks.is_empty() {
             return Ok(Vec::new());
         }
-        let names: HashMap<String, String> = Self::submodule_settings(workspace, true, "path")?
+        let names: HashMap<String, String> = GitVcs::submodule_settings(workspace, true, "path")?
             .into_iter()
             .map(|(name, path)| (path, name))
             .collect();
-        let mut updates = Self::submodule_settings(workspace, true, "update")?;
-        updates.extend(Self::submodule_settings(workspace, false, "update")?);
+        let mut updates = GitVcs::submodule_settings(workspace, true, "update")?;
+        updates.extend(GitVcs::submodule_settings(workspace, false, "update")?);
         gitlinks
             .into_iter()
             .filter_map(|entry| {
@@ -4677,16 +4664,7 @@ impl crate::vcs::NestedCheckouts for GitVcs {
     }
 
     fn holds(&self, module_data: &Path, submodule: &RecordedSubmodule) -> bool {
-        let source = module_repository(module_data, submodule);
-        let commit = format!("{}^{{commit}}", submodule.commit);
-        // A partial clone fetches a missing object from its promisor remote
-        // on read; refusing every transport makes the absence the answer.
-        source.is_dir()
-            && Self::run(
-                ["-c", "protocol.allow=never", "cat-file", "-e", &commit],
-                &source,
-            )
-            .is_ok()
+        module_data_holds(module_data, submodule)
     }
 
     fn follow(
@@ -4699,20 +4677,20 @@ impl crate::vcs::NestedCheckouts for GitVcs {
         if dest.join(".git").symlink_metadata().is_err() {
             return Ok(SubmoduleFollow::Standing);
         }
-        let head = Self::run_trimmed(["rev-parse", "--verify", "-q", "HEAD"], &dest)?;
+        let head = GitVcs::run_trimmed(["rev-parse", "--verify", "-q", "HEAD"], &dest)?;
         if head == submodule.commit.as_str() {
             return Ok(SubmoduleFollow::Standing);
         }
         let commit = format!("{}^{{commit}}", submodule.commit);
-        let held = Self::run(
+        let held = GitVcs::run(
             ["-c", "protocol.allow=never", "cat-file", "-e", &commit],
             &dest,
         )
         .is_ok()
-            || crate::vcs::NestedCheckouts::holds(self, module_data, submodule) && {
+            || module_data_holds(module_data, submodule) && {
                 let source = module_repository(module_data, submodule);
                 let source = GitArg::from_path(&source, "module data")?;
-                Self::run(
+                GitVcs::run(
                     Argv::from(["fetch", "--quiet"])
                         .path(&source)
                         .text(submodule.commit.as_str()),
@@ -4738,21 +4716,22 @@ impl crate::vcs::NestedCheckouts for GitVcs {
                 submodule.commit.short()
             ));
         }
-        if let Ok(full) = Self::run_trimmed(["symbolic-ref", "-q", "HEAD"], &dest) {
+        if let Ok(full) = GitVcs::run_trimmed(["symbolic-ref", "-q", "HEAD"], &dest) {
             let branch = full.strip_prefix(LOCAL_BRANCH_NAMESPACE).unwrap_or(&full);
             return left(format!("it is on branch {branch}"));
         }
         if read_now(&dest)?.reports_edits() {
             return left("it holds edits".to_owned());
         }
-        if Self::run_trimmed(["for-each-ref", "--count=1", "--contains", &head], &dest)?.is_empty()
+        if GitVcs::run_trimmed(["for-each-ref", "--count=1", "--contains", &head], &dest)?
+            .is_empty()
         {
             return left(format!(
                 "it stands on {}, which nothing else in its store holds",
                 commit_id_printed(&head, &["rev-parse", "HEAD"], &dest)?.short()
             ));
         }
-        Self::run(
+        GitVcs::run(
             ["checkout", "--quiet", "--detach", submodule.commit.as_str()],
             &dest,
         )?;
@@ -4762,7 +4741,7 @@ impl crate::vcs::NestedCheckouts for GitVcs {
     }
 
     fn discard(&self, workspace: &Path, submodule: &RecordedSubmodule) -> Result<(), VcsError> {
-        let repository = Self::submodule_repository(workspace, submodule)?;
+        let repository = GitVcs::submodule_repository(workspace, submodule)?;
         let dest = workspace.join(&submodule.path);
         let io = |what: &Path| {
             let what = what.to_path_buf();
@@ -4779,15 +4758,15 @@ impl crate::vcs::NestedCheckouts for GitVcs {
 
     fn fetch(&self, module_data: &Path, submodule: &RecordedSubmodule) -> Result<(), VcsError> {
         let source = module_repository(module_data, submodule);
-        Self::run(["fetch", "--quiet"], &source)?;
-        if crate::vcs::NestedCheckouts::holds(self, module_data, submodule) {
+        GitVcs::run(["fetch", "--quiet"], &source)?;
+        if module_data_holds(module_data, submodule) {
             return Ok(());
         }
         // A commit no branch or tag of the remote reaches is fetched by name,
         // as `git submodule update` does, from whichever remote has it.
         let mut last = None;
-        for remote in Self::remote_names(&source)? {
-            match Self::run(
+        for remote in GitVcs::remote_names(&source)? {
+            match GitVcs::run(
                 [
                     "fetch",
                     "--quiet",
@@ -4818,20 +4797,60 @@ impl crate::vcs::NestedCheckouts for GitVcs {
                 module_data,
                 placer,
             } => {
-                let born = self.create_from_copy(workspace, nested, module_data, placer)?;
+                let born = GitVcs.create_from_copy(workspace, nested, module_data, placer)?;
                 if let SubmoduleBirth::Born { source, .. } = &born {
-                    self.connect_upstream(workspace, nested, source)?;
+                    GitVcs.connect_upstream(workspace, nested, source)?;
                 }
                 Ok(born)
             }
             crate::vcs::NestedFrom::Upstream => {
-                Self::create_from_upstream(workspace, nested)?;
+                GitVcs::create_from_upstream(workspace, nested)?;
                 Ok(SubmoduleBirth::Born {
-                    source: Self::submodule_repository(workspace, nested)?,
+                    source: GitVcs::submodule_repository(workspace, nested)?,
                     placed: None,
                 })
             }
         }
+    }
+
+    fn removed_with(&self, checkout: &Path) -> Result<Vec<crate::vcs::NestedStore>, VcsError> {
+        Ok(GitVcs::nested_stores(checkout)?
+            .into_iter()
+            .map(|dir| nested_store(&checkout.join(&dir), dir))
+            .collect())
+    }
+
+    fn kept_for(&self, checkout: &Path) -> Result<Vec<crate::vcs::NestedStore>, VcsError> {
+        Ok(match GitVcs::registration_dir(&self.run_in(), checkout)? {
+            Some(registration) => {
+                modules_beneath(vec![registration], std::collections::HashSet::new())
+                    .into_iter()
+                    .map(|dir| nested_store(&dir, dir.clone()))
+                    .collect()
+            }
+            None => Vec::new(),
+        })
+    }
+}
+
+fn module_data_holds(module_data: &Path, submodule: &RecordedSubmodule) -> bool {
+    let source = module_repository(module_data, submodule);
+    let commit = format!("{}^{{commit}}", submodule.commit);
+    // A partial clone fetches a missing object from its promisor remote
+    // on read; refusing every transport makes the absence the answer.
+    source.is_dir()
+        && GitVcs::run(
+            ["-c", "protocol.allow=never", "cat-file", "-e", &commit],
+            &source,
+        )
+        .is_ok()
+}
+
+fn nested_store(store: &Path, dir: PathBuf) -> crate::vcs::NestedStore {
+    crate::vcs::NestedStore {
+        dir,
+        fetched_only: GitVcs::holds_only_what_it_fetched_at(&GitVcs::work_dir_for_store(store))
+            .unwrap_or(false),
     }
 }
 
@@ -4851,7 +4870,7 @@ impl GitVcs {
                 existing: repository,
             });
         }
-        if !crate::vcs::NestedCheckouts::holds(self, module_data, submodule) {
+        if !module_data_holds(module_data, submodule) {
             return Ok(SubmoduleBirth::NotLocal);
         }
         let source = module_repository(module_data, submodule);

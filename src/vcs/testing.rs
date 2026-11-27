@@ -653,20 +653,8 @@ impl Vcs for FakeVcs {
         unsupported("conflict_picks")
     }
 
-    fn holds_only_what_it_fetched(&self, _repo: &Path) -> Result<bool, VcsError> {
-        unsupported("holds_only_what_it_fetched")
-    }
-
     fn branch_left(&self, _checkout: &Path) -> Result<Option<RawRefName>, VcsError> {
         unsupported("branch_left")
-    }
-
-    fn nested_stores(&self, _checkout: &Path) -> Result<Vec<PathBuf>, VcsError> {
-        unsupported("nested_stores")
-    }
-
-    fn stores_kept_for(&self, _store: &Path, _checkout: &Path) -> Result<Vec<PathBuf>, VcsError> {
-        unsupported("stores_kept_for")
     }
 
     fn registration(

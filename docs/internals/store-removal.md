@@ -31,18 +31,18 @@ as good as "as last fetched", so the judgment fetches first.
 
 | Value | When | Stores removed |
 |---|---|---|
-| `OwnAndNested` | the checkout is the repo's own clone in the primary (`Checkout::Primary`) | the clone's store and every store nested in the checkout (`Vcs::nested_stores`) |
+| `OwnAndNested` | the checkout is the repo's own clone in the primary (`Checkout::Primary`) | the clone's store and every store nested in the checkout (`NestedCheckouts::removed_with`) |
 | `Nested` | the checkout is a linked workspace of a store that outlives it | only the stores nested in the checkout |
 
-`Vcs::nested_stores` lists every store nested in a checkout at any depth,
-checked out or not: each gitlink of the index whose path holds a repository,
+`NestedCheckouts::removed_with`, reached through the store's `StoreOps::nested`,
+lists every store nested in a checkout at any depth, checked out or not: each gitlink of the index whose path holds a repository,
 whether or not the submodule file describes it, then each repository under the
 checkout's `modules` directory and each found store's, and where the checkout is
 its own store, each linked worktree's. A checkout that no longer stands has no
 index to read: a workweave whose directory is gone is judged by the stores its
-store keeps for its record (`Vcs::stores_kept_for`, git: every repository under
-the `modules` directory of the worktree registration), which go with the
-record. `judge_stores_kept_for_gone` runs that judgment, and the retire reads
+store keeps for its record (`NestedCheckouts::kept_for`, git: every repository
+under the `modules` directory of the worktree registration), which go with the
+record. A store whose backend makes no nested checkouts has none to list. `judge_stores_kept_for_gone` runs that judgment, and the retire reads
 the branch the record has checked out through `Vcs::registration` in place
 of the workspace state that went with the directory.
 
@@ -55,8 +55,8 @@ nothing has established that its objects exist anywhere else.
 `judge_removed_stores`, for the stores a removal removes:
 
 0. **Leave out a store that holds only what it fetched.** A nested store for
-   which `Vcs::holds_only_what_it_fetched` is true (refs only branches and
-   remote-tracking branches, and a record of where its checkout stood that
+   which `NestedStore::fetched_only` is true, as both lists report it (refs
+   only branches and remote-tracking branches, and a record of where its checkout stood that
    reaches back to its first entry and names only clones, checkouts and resets
    to commits its remote-tracking branches reach) is neither fetched nor judged:
    no remote's answer changes what removing it loses. The answer is false where

@@ -181,7 +181,9 @@ refuses `Why::Unsupported`.
   [`vcs-checkout-operations.md`](./vcs-checkout-operations.md).
 - **`StoreOps::nested`** (`NestedCheckouts`) makes the checkouts of other
   repositories nested in a store's checkouts: create, follow, discard, fetch and the
-  holds of a nested module's data.
+  holds of a nested module's data, and lists the nested stores a removal takes
+  (`removed_with`, `kept_for`). A backend with none answers `None`, and a removal
+  then takes no nested store.
 
 ## Advice and vocabulary
 

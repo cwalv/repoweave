@@ -66,18 +66,6 @@ const SEAM: &[Trait] = &[
                 Pending("a read of the VCS's configuration outside the views"),
             ),
             (
-                "holds_only_what_it_fetched",
-                Pending("a read of a store outside its view, judging whether it may be removed"),
-            ),
-            (
-                "nested_stores",
-                Pending("a read of the stores a removal takes with a checkout, outside its view"),
-            ),
-            (
-                "stores_kept_for",
-                Pending("a read of the stores a linked checkout's removal takes, outside its view"),
-            ),
-            (
                 "diff_beyond",
                 Pending("a diff for the operator, until history answers it"),
             ),
@@ -257,6 +245,14 @@ const SEAM: &[Trait] = &[
             ("follow", Extra("a nested checkout moved to the commit its workspace records")),
             ("discard", Extra("a nested checkout's creation undone")),
             ("fetch", Extra("a recorded commit fetched into the local copy")),
+            (
+                "removed_with",
+                Extra("the nested stores a checkout's removal takes, each judged before it goes"),
+            ),
+            (
+                "kept_for",
+                Extra("the nested stores kept for a linked checkout's record, which go with it"),
+            ),
         ],
     ),
     (
