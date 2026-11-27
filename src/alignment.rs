@@ -530,6 +530,10 @@ impl Accounting {
             .collect()
     }
 
+    pub fn declarations(&self) -> &crate::declarations::LiveDeclarations {
+        &self.declarations
+    }
+
     pub fn is_recorded(&self, branch: &str) -> bool {
         self.recorded.contains(branch)
     }

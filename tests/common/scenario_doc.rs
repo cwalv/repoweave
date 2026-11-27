@@ -269,7 +269,11 @@ fn ages_hidden(text: &str) -> String {
                 j += 1;
             }
             let unit = chars.get(j).copied();
-            let tail: String = chars[j + 1..chars.len().min(j + 6)].iter().collect();
+            let tail: String = chars
+                .get(j + 1..chars.len().min(j + 6))
+                .unwrap_or_default()
+                .iter()
+                .collect();
             if matches!(unit, Some('s' | 'm' | 'h')) && tail.starts_with(" ago") {
                 out.push_str("<n>");
                 i = j;

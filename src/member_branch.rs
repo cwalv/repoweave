@@ -1004,8 +1004,17 @@ pub fn run_set_branch(
     ctx: &WorkspaceContext,
     opts: crate::activate::ActivateOptions,
 ) -> anyhow::Result<()> {
+    set_branch_as(VERB, request, ctx, opts)
+}
+
+pub(crate) fn set_branch_as(
+    verb: &'static str,
+    request: SetBranch<'_>,
+    ctx: &WorkspaceContext,
+    opts: crate::activate::ActivateOptions,
+) -> anyhow::Result<()> {
     let views = &crate::views::Views::new();
-    let loaded = Loaded::open(views, ctx, VERB)?;
+    let loaded = Loaded::open(views, ctx, verb)?;
     let entry_request = BranchEntry {
         member: RepoPath::new(request.repo)?,
         branch: request.branch.to_owned(),
@@ -1037,7 +1046,7 @@ pub fn run_set_branch(
     )?;
     let new_url: Option<crate::manifest::RepoUrl> = request.url.map(str::parse).transpose()?;
     let mut refusals = Report::default();
-    let step = judge_entry(views, ctx, &loaded, VERB, &entry_request, &mut refusals)?;
+    let step = judge_entry(views, ctx, &loaded, verb, &entry_request, &mut refusals)?;
     let located = loaded.checkout(ctx, &member);
     let dir = located.dir.clone();
     let entry = loaded
@@ -1062,7 +1071,7 @@ pub fn run_set_branch(
             &RawRefName::new(step.branch.local_counterpart().as_str()),
             &entry.url,
             new_url,
-            VERB,
+            verb,
             &mut refusals,
         )?;
     }
@@ -1154,7 +1163,7 @@ pub fn run_set_branch(
     }
     if located.aligns && !owned_in_feature {
         notes.extend(align_member(
-            &loaded, vcs, views, &member, &dir, &after, &new_lock, VERB,
+            &loaded, vcs, views, &member, &dir, &after, &new_lock, verb,
         )?);
     }
     relink.apply(vcs, views, &dir)?;
@@ -1210,24 +1219,27 @@ pub fn run_set_branch(
         &[&loaded.manifest, &manifest],
     );
     let touches_lock = step.pin.is_some() || new_url.is_some();
-    crate::manifest_commit::commit(views, &crate::manifest_commit::MemberCommit {
-        project: &loaded.project,
-        project_dir: &loaded.project_dir,
-        edit_manifest: &edit_manifest,
-        edit_lock: touches_lock.then_some(&edit_lock as &dyn Fn(&mut LockFile)),
-        authored: &settled_authored,
-        message: &format!(
-            "member set-branch {member} {branch_now}\n\n  - {member}: branch {branch_was} -> {branch_now}"
-        ),
-        naming: crate::repin::Naming::by_name(VERB, [member.clone()]),
-    })?;
+    crate::manifest_commit::commit(
+        views,
+        &crate::manifest_commit::MemberCommit {
+            project: &loaded.project,
+            project_dir: &loaded.project_dir,
+            edit_manifest: &edit_manifest,
+            edit_lock: touches_lock.then_some(&edit_lock as &dyn Fn(&mut LockFile)),
+            authored: &settled_authored,
+            message: &format!(
+                "{verb} {member} {branch_now}\n\n  - {member}: branch {branch_was} -> {branch_now}"
+            ),
+            naming: crate::repin::Naming::by_name(verb, [member.clone()]),
+        },
+    )?;
 
-    eprintln!("rwv {VERB}: {member}: branch {branch_was} -> {branch_now}");
+    eprintln!("rwv {verb}: {member}: branch {branch_was} -> {branch_now}");
     for note in notes {
-        eprintln!("rwv {VERB}: {member}: {note}");
+        eprintln!("rwv {verb}: {member}: {note}");
     }
     if let (Some(pin), Some(was)) = (&step.pin, &step.was_pin) {
-        crate::lock::report_backward_repin(vcs, views, &dir, VERB, &member, was, pin)?;
+        crate::lock::report_backward_repin(vcs, views, &dir, verb, &member, was, pin)?;
     }
     let own = loaded.aligner.checked_out().map(|branch| {
         format!(
@@ -1244,7 +1256,7 @@ pub fn run_set_branch(
         .collect();
     if !others.is_empty() {
         eprintln!(
-            "rwv {VERB}: {member}: {}",
+            "rwv {verb}: {member}: {}",
             crate::diagnosis::fact_text(&crate::diagnosis::Fact {
                 kind: crate::diagnosis::FactKind::Shared,
                 about: Some(format!(
@@ -1257,7 +1269,7 @@ pub fn run_set_branch(
     }
     if step.ahead_of_rev {
         eprintln!(
-            "rwv {VERB}: {member}: {branch_now} is ahead of the pin: a landing merges into its \
+            "rwv {verb}: {member}: {branch_now} is ahead of the pin: a landing merges into its \
              tip, so a member whose pin must stay put needs a branch of its own \
              (`rwv member set-branch {member} <b> --new --at <rev>`)"
         );

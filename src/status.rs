@@ -702,15 +702,43 @@ pub fn run_status(
                                         )
                                     })
                                     .flatten();
-                                crate::pins::judge(
-                                    repo_path,
-                                    &repo_abs,
-                                    vcs.as_ref(),
-                                    views,
-                                    &standing,
-                                    (head, pin),
-                                    reset.as_ref(),
-                                )
+                                let mintable =
+                                    matches!(standing, crate::pins::Standing::Unpinned(_))
+                                        && aligner.as_ref().is_some_and(|aligner| {
+                                            matches!(
+                                                crate::lock_mint::judge(
+                                                    vcs.as_ref(),
+                                                    views,
+                                                    aligner,
+                                                    repo_path,
+                                                    entry,
+                                                    &repo_abs,
+                                                    pin,
+                                                    held,
+                                                ),
+                                                Ok(crate::lock_mint::Minting::Mintable(_))
+                                            )
+                                        });
+                                if mintable {
+                                    crate::pins::judge_mintable(
+                                        repo_path,
+                                        &repo_abs,
+                                        vcs.as_ref(),
+                                        views,
+                                        &standing,
+                                        (head, pin),
+                                    )
+                                } else {
+                                    crate::pins::judge(
+                                        repo_path,
+                                        &repo_abs,
+                                        vcs.as_ref(),
+                                        views,
+                                        &standing,
+                                        (head, pin),
+                                        reset.as_ref(),
+                                    )
+                                }
                             }
                             Err(e) => {
                                 eprintln!(

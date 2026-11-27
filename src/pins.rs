@@ -224,7 +224,21 @@ pub(crate) fn judge(
     (head, pin): (&ResolvedRevisionId, &ResolvedRevisionId),
     reset: Option<&crate::feature_sync::ResetOffer>,
 ) -> Option<Judged> {
-    judging(repo, dir, vcs, views, standing, head, pin, reset).map(|judging| judging.judge(vcs))
+    judging(repo, dir, vcs, views, standing, head, pin, reset, false)
+        .map(|judging| judging.judge(vcs))
+}
+
+/// [`judge`] for a member `rwv lock --mint` would give a branch of its own.
+pub(crate) fn judge_mintable(
+    repo: &RepoPath,
+    dir: &Path,
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    standing: &Standing,
+    (head, pin): (&ResolvedRevisionId, &ResolvedRevisionId),
+) -> Option<Judged> {
+    judging(repo, dir, vcs, views, standing, head, pin, None, true)
+        .map(|judging| judging.judge(vcs))
 }
 
 /// [`judge`] for a checkout of the workspace at `workspace`, which a landing
@@ -240,7 +254,7 @@ pub(crate) fn judge_elsewhere(
     pin: &ResolvedRevisionId,
     workspace: &Path,
 ) -> Option<Judged> {
-    judging(repo, dir, vcs, views, standing, head, pin, None).map(|judging| {
+    judging(repo, dir, vcs, views, standing, head, pin, None, false).map(|judging| {
         judging
             .elsewhere(workspace)
             .only_forms(&[Form::C5Lock])
@@ -294,6 +308,7 @@ fn judging(
     head: &ResolvedRevisionId,
     pin: &ResolvedRevisionId,
     reset: Option<&crate::feature_sync::ResetOffer>,
+    mintable: bool,
 ) -> Option<crate::diagnosis::Judging> {
     let judging = |state: State| {
         state
@@ -379,11 +394,14 @@ fn judging(
                 judging = judging.fact(fact);
             }
             judging = judging.bind("<rev>", head.id().as_str());
-            if push_branch.as_ref() == Some(pin) {
-                judging
-            } else {
-                judging.only(&[ChoiceId::C5, ChoiceId::C25])
+            let mut only = vec![ChoiceId::C5, ChoiceId::C25];
+            if mintable {
+                only.push(ChoiceId::MintMemberBranch);
             }
+            if push_branch.as_ref() == Some(pin) {
+                only.push(ChoiceId::C3);
+            }
+            judging.only(&only)
         }
     };
     Some(judged)

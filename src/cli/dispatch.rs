@@ -718,7 +718,7 @@ fn continues(
 fn commits_project(command: Option<&Commands>) -> bool {
     match command {
         Some(Commands::Member { .. }) | Some(Commands::Integration { .. }) => true,
-        Some(Commands::Lock { commit, .. }) => *commit,
+        Some(Commands::Lock { commit, mint, .. }) => *commit || *mint,
         Some(Commands::Sync { do_continue, .. })
         | Some(Commands::Land { do_continue, .. })
         | Some(Commands::CherryPick { do_continue, .. })
@@ -1774,6 +1774,7 @@ pub fn run() -> anyhow::Result<()> {
             dirty,
             repos,
             commit,
+            mint,
             message,
             project,
             merge_driver: _,
@@ -1784,7 +1785,11 @@ pub fn run() -> anyhow::Result<()> {
             let commit = commit.then(|| lock::CommitMessage::from_flag(message));
             let acting = crate::selector::RepoFilter::parse(&[], &repos)?;
             crate::member_selection::require_selector_names_a_repo(&ctx, &acting)?;
-            lock::lock(&ctx, &acting, dirty, commit)?;
+            if mint {
+                crate::lock_mint::run(&ctx, &acting, activate::ActivateOptions::default())?;
+            } else {
+                lock::lock(&ctx, &acting, dirty, commit)?;
+            }
         }
         Some(Commands::Status {
             json,

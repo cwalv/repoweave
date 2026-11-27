@@ -234,10 +234,13 @@ fn environment_branches_end_to_end() {
         "env: a change for this machine class",
     );
     t.rwv(&primary, &["status"]);
-    t.rwv(&primary, &["lock"]);
-    t.rwv(&primary, &["lock", "--commit"]);
+    t.note("keep the change on this configuration");
+    t.rwv(&primary, &["lock", "--mint"]);
     t.rwv(&primary, &["push"]);
+    t.note("the default configuration does not carry it");
     t.rwv(&primary, &["switch", "main"]);
+    t.rwv(&primary, &["status"]);
+    t.rwv(&primary, &["switch", "env-x"]);
     t.rwv(&primary, &["status"]);
     t.matches_today_of("docs/scenarios/environment-branches-end-to-end.md");
 }

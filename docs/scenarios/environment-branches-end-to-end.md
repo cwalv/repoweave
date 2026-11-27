@@ -33,6 +33,8 @@ rwv status: github/acme/lib: pin unpinned (the checkout's commit <sha> is 1 comm
 choices:
   record it: the lock, and `rwv.toml` as it stands
     rwv lock --commit
+  keep them on this branch: give the member a branch of its own, and put the shared one back where something else holds it
+    rwv lock --mint
   pin it at a commit you choose on its declared branch
     rwv member pin github/acme/lib <sha> --commit
   take the incoming; yours is kept in a backup
@@ -40,51 +42,57 @@ choices:
 
 rwv explain pin
 target: project app (.rwv-active)
-$ rwv lock
+# keep the change on this configuration
+$ rwv lock --mint
 target: project app (.rwv-active)
-Wrote <sandbox>/ws/projects/app/rwv.lock
-$ rwv lock --commit
-target: project app (.rwv-active)
-<sandbox>/ws/projects/app/rwv.lock is unchanged
-Committed rwv.lock
+Committed rwv.toml, rwv.lock, app.code-workspace
+rwv lock --mint: github/acme/lib: branch main -> env-x
+rwv lock --mint: github/acme/lib: 1 commit now on env-x; main back at <sha>
 $ rwv push
-rwv push: pushing github/acme/lib (main -> origin)
+rwv push: pushing github/acme/lib (env-x -> origin)
 rwv push: pushed 1 member repo(s)
 rwv push: publishing the record of env-x (origin)
 rwv push: pushing project repo projects/app (env-x -> origin)
 rwv push: done
 target: project app (.rwv-active)
+rwv push: github/acme/lib: member-changed branch: main -> env-x
+    alignment follows the new entry; this push publishes it
+next: pin it at a commit you choose on its declared branch: rwv member pin github/acme/lib <rev> --commit
+# the default configuration does not carry it
 $ rwv switch main
 switched to main
 rwv switch: done (1 repo(s) ready)
+rwv switch: github/acme/lib: files 0 reflinked, 0 hardlinked, 0 written
 target: project app (.rwv-active)
 $ rwv status
-github/acme/lib  main    <sha>  lock: <sha>  [ahead]
+github/acme/lib  main    <sha>  lock: <sha>  [ok]
 
 record: app main: declared
 projects/app aligned for main
 
-rwv status: github/acme/lib: pin ahead (the checkout's commit <sha> is 1 commit beyond the pin <sha>)
-choices:
-  record it: the lock, and `rwv.toml` as it stands
-    rwv lock --commit
+next: put back the weave-root links the project declares: rwv doctor --fix
+target: project app (.rwv-active)
+$ rwv switch env-x
+switched to env-x
+rwv switch: done (1 repo(s) ready)
+rwv switch: github/acme/lib: files 0 reflinked, 0 hardlinked, 1 written
+target: project app (.rwv-active)
+$ rwv status
+github/acme/lib  env-x   <sha>  lock: <sha>  [ok]
 
-rwv explain pin
+record: app env-x: declared
+projects/app aligned for env-x
 target: project app (.rwv-active)
 ```
 
 ## Target
 
-Branch verbs speak the model. Divergence is minted into a branch of the member
-at the moment `rwv lock` finds it, a push follows the branch's own declared
-counterpart, and switching between configurations moves each member from one
-declared branch to the other without a refusal the operator types back.
+Shipped: [Keep a change on the line](../how-to/maintain-a-release-line.md#keep-a-change-on-the-line)
+teaches it, and the Today transcript above is its regression record.
 
 ## Gaps
 
-- `environment-member-changes-stay-on-the-environment`: with a standing
-  environment branch checked out, a commit made in a member lands on the
-  member's own `main`, `rwv push` pushes that `main`, and switching back to
-  `main` leaves the member ahead of the pin the default configuration
-  records: the environment's change is on the default configuration's branch.
-  No verb mints a member branch for it when `rwv lock` finds the divergence.
+- `switch-restores-managed-files`: `app.code-workspace`, which the minting
+  commit carries on `env-x` and `main` never committed, is deleted by the
+  switch to `main` and not regenerated, so `rwv status` there names `rwv doctor
+  --fix` for the weave-root link to it.

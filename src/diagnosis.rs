@@ -1646,7 +1646,12 @@ impl State {
                 refused_by: "`rwv push`; `rwv cherry-pick`, for a member it would copy onto; \
                              `rwv land`, in the target's workspace, or for a branch the target \
                              declares and nothing has checked out; `rwv status` reports it",
-                offers: &[Form::C5Lock, Form::C25, Form::C3UpdateRemote],
+                offers: &[
+                    Form::C5Lock,
+                    Form::MintMemberBranch,
+                    Form::C25,
+                    Form::C3UpdateRemote,
+                ],
                 verb_offers: &[("land", Form::OpenWorkweave)],
             },
             Self::PinDiverged => &StateRow {
@@ -2118,6 +2123,7 @@ pub enum ChoiceId {
     OpenIt,
     DoctorFix,
     RemoveUnknownKeys,
+    MintMemberBranch,
     RecordCommitted,
     KeepRecordedHistory,
     MigrateLockDriver,
@@ -2426,6 +2432,12 @@ impl ChoiceId {
                 id: None,
                 phrase: "rewrite the keys an earlier release wrote, committing only that",
                 keeps_work: "commits only the rewrite; other edits stay uncommitted",
+            },
+            Self::MintMemberBranch => &ChoiceRow {
+                id: None,
+                phrase: "keep them on this branch: give the member a branch of its own, and put \
+                         the shared one back where something else holds it",
+                keeps_work: "moves no commit out of reach; the shared branch's tip stays on the new one",
             },
             Self::RemoveUnknownKeys => &ChoiceRow {
                 id: None,
@@ -2856,6 +2868,7 @@ pub enum Form {
     OpenWorkweave,
     DoctorFix,
     RemoveUnknownKeys,
+    MintMemberBranch,
     DoctorFixOnBranch,
     LockDirty,
     UpdateRemoteDirty,
@@ -3733,6 +3746,12 @@ impl Form {
                 choice: C::DoctorFix,
                 steps: &[Rwv("rwv doctor --fix")],
                 at: W::Here,
+                shipped: true,
+            },
+            Self::MintMemberBranch => &FormRow {
+                choice: C::MintMemberBranch,
+                steps: &[Rwv("rwv lock --mint")],
+                at: W::WithBranch,
                 shipped: true,
             },
             Self::RemoveUnknownKeys => &FormRow {

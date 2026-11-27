@@ -24,6 +24,17 @@ rwv switch stable
 
 `rwv switch` puts the project repo on the branch and aligns every member to it. It runs bare on every machine once `stable`'s record is published: a clone reopens the line without being told its mode.
 
+## Keep a change on the line
+
+A member the line leaves on `main`'s branch sits on `main` while `stable` is checked out, so a commit made in it there lands on `main` and every configuration declaring `main` would carry it. `rwv status` reports the member as `pin` `unpinned` and offers both readings:
+
+```bash
+rwv lock --commit   # the change is main's too: record it on main
+rwv lock --mint     # the change is the line's: give the member a branch of its own
+```
+
+`rwv lock --mint` creates a member branch named after the line, here `stable`, at the commit, switches the member onto it, declares it in the line's entry and pins it in one commit, then puts `main` back where something else holds it, its upstream or a pin another branch's lock records. `rwv push` publishes the new branch with the line, and `rwv switch main` moves the member back to `main` at `main`'s pin. A member whose commits do not all sit after what `main` holds, or whose `main` was already pushed with them, is refused rather than guessed at or rewritten; `rwv member set-branch <member> stable --new --at <rev>` gives it a branch without moving `main`.
+
 ## Land a hotfix
 
 ```bash

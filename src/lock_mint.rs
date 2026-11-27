@@ -1,0 +1,405 @@
+//! `rwv lock --mint`: give a member of a declared branch a branch of its own
+//! for the commits only that configuration holds, which its checkout carries on
+//! a branch other configurations declare.
+
+use crate::alignment::{Aligner, Mode};
+use crate::manifest::{LockFile, RepoEntry, RepoPath, Role};
+use crate::pins::{LivePin, Standing};
+use crate::refusal::RefusalKind;
+use crate::selector::RepoFilter;
+use crate::vcs::{vcs_for, CommitId, RawRefName, Relation, ResolvedRevisionId, Vcs};
+use crate::workspace::WorkspaceContext;
+use std::path::{Path, PathBuf};
+
+pub(crate) const VERB: &str = "lock --mint";
+
+/// A member whose checkout carries, on `shared`, commits only the checked-out
+/// branch holds, and how minting moves its refs.
+pub(crate) struct Mintable {
+    pub(crate) member: RepoPath,
+    pub(crate) dir: PathBuf,
+    /// The branch the entry names, which other live weave branches declare.
+    pub(crate) shared: RawRefName,
+    /// The branch the member is given: the checked-out weave branch's name.
+    pub(crate) own: RawRefName,
+    pub(crate) head: CommitId,
+    /// Where `shared` goes back to: the newest commit something else holds.
+    pub(crate) back_to: CommitId,
+    /// `own`'s tip, where the branch exists already behind `head`.
+    pub(crate) own_tip: Option<CommitId>,
+    pub(crate) carried: usize,
+}
+
+/// How [`judge`] found a member.
+pub(crate) enum Minting {
+    /// The member carries no commits only this branch holds on a shared one.
+    Nothing,
+    Mintable(Mintable),
+    /// It does, and minting would have to guess: why.
+    Withheld(String),
+}
+
+/// Whether `member`, checked out at `dir` at `head`, carries on a branch
+/// other live weave branches declare unpushed commits beyond `pin` that no
+/// live lock holds, while `aligner`'s workspace has a declared branch checked
+/// out.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn judge(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    aligner: &Aligner,
+    member: &RepoPath,
+    entry: &RepoEntry,
+    dir: &Path,
+    pin: &ResolvedRevisionId,
+    live: &[LivePin],
+) -> anyhow::Result<Minting> {
+    let (Mode::Declared, Some(own)) = (&aligner.mode, aligner.checked_out()) else {
+        return Ok(Minting::Nothing);
+    };
+    if !matches!(entry.role, Role::Owned | Role::Fork) {
+        return Ok(Minting::Nothing);
+    }
+    let shared = entry.branch.local_counterpart().as_str().to_owned();
+    if shared == own {
+        return Ok(Minting::Nothing);
+    }
+    let shared_elsewhere = aligner
+        .accounting
+        .declarations()
+        .declarers(member, &shared)
+        .iter()
+        .any(|declarer| {
+            declarer.project != aligner.project || declarer.branch.name().as_str() != own
+        });
+    if !shared_elsewhere {
+        return Ok(Minting::Nothing);
+    }
+    let shared = RawRefName::new(shared);
+    if views.on(vcs, dir)?.attached() != Some(&shared) {
+        return Ok(Minting::Nothing);
+    }
+    let head = views.head(vcs, dir)?;
+    let standing = crate::pins::standing(vcs, views, dir, &head, pin, live)?;
+    let own = RawRefName::new(own.to_owned());
+    let store = views.store(vcs, dir)?;
+    let history = views.store_handle(vcs, dir)?;
+    let history = history.history();
+    let reaches = |from: &CommitId, to: &CommitId| history.is_ancestor(to, from).unwrap_or(false);
+    let beyond = match standing {
+        Standing::Unpinned(beyond) => beyond,
+        Standing::Ahead(_) => {
+            let locked: Vec<&CommitId> = live
+                .iter()
+                .map(|p| &p.commit)
+                .chain([pin.id()])
+                .filter(|commit| reaches(head.id(), commit))
+                .collect();
+            let unlocked_published = store.copies_of(&shared).into_iter().find(|copy| {
+                reaches(head.id(), copy.tip.id())
+                    && !locked.iter().any(|commit| reaches(commit, copy.tip.id()))
+            });
+            return Ok(match unlocked_published {
+                Some(copy) => Minting::Withheld(format!(
+                    "'{shared}' on {} already holds commits no lock pins, so moving '{shared}' \
+                     back would rewrite what is published",
+                    copy.remote
+                )),
+                None => Minting::Nothing,
+            });
+        }
+        _ => return Ok(Minting::Nothing),
+    };
+
+    let mut held: Vec<CommitId> = live.iter().map(|p| p.commit.clone()).collect();
+    held.push(pin.id().clone());
+    held.extend(store.upstream_tip(&shared).cloned());
+    held.retain(|commit| reaches(head.id(), commit));
+    let Some(back_to) = held
+        .iter()
+        .find(|candidate| held.iter().all(|other| reaches(candidate, other)))
+        .cloned()
+    else {
+        return Ok(Minting::Withheld(format!(
+            "the commits other branches hold on '{shared}' do not line up behind its tip, so no \
+             one commit is where '{shared}' goes back to"
+        )));
+    };
+    let carried = match history.relation(head.id(), &back_to)? {
+        Relation::Ahead(count) => count as usize,
+        _ => 0,
+    };
+    if carried != beyond.unpinned.len() {
+        return Ok(Minting::Withheld(format!(
+            "'{shared}' holds commits something else holds after the first one only this branch \
+             holds, so moving it back would take them off it"
+        )));
+    }
+    let own_tip = store.tip(&own).cloned();
+    if let Some(tip) = &own_tip {
+        if !reaches(head.id(), tip) {
+            return Ok(Minting::Withheld(format!(
+                "a branch '{own}' exists, holding commits the checkout does not"
+            )));
+        }
+        if !store.holders(&own).is_empty() {
+            return Ok(Minting::Withheld(format!(
+                "a branch '{own}' exists, checked out elsewhere"
+            )));
+        }
+    }
+    if let Some(copy) = store
+        .copies_of(&own)
+        .into_iter()
+        .find(|copy| !reaches(head.id(), copy.tip.id()))
+    {
+        return Ok(Minting::Withheld(format!(
+            "'{own}' on {} holds commits the checkout does not",
+            copy.remote
+        )));
+    }
+    let here = crate::path_spelling::resolve(dir).unwrap_or_else(|_| dir.to_path_buf());
+    if store.holders(&shared).iter().any(|holder| {
+        crate::path_spelling::resolve(holder).unwrap_or_else(|_| holder.clone()) != here
+    }) {
+        return Ok(Minting::Withheld(format!(
+            "'{shared}' is also checked out elsewhere, so it cannot move back"
+        )));
+    }
+    Ok(Minting::Mintable(Mintable {
+        member: member.clone(),
+        dir: dir.to_path_buf(),
+        shared,
+        own,
+        head: head.id().clone(),
+        back_to,
+        own_tip,
+        carried,
+    }))
+}
+
+/// The members `acting` selects in `loaded`'s workspace that [`judge`]
+/// finds carrying commits only the checked-out branch holds: those it can
+/// mint, with their VCS, and why each of the others cannot be.
+struct Survey {
+    mintable: Vec<(Mintable, crate::manifest::VcsType)>,
+    withheld: Vec<String>,
+}
+
+fn survey(
+    views: &crate::views::Views,
+    ctx: &WorkspaceContext,
+    loaded: &crate::member_branch::Loaded,
+    acting: &RepoFilter,
+) -> anyhow::Result<Survey> {
+    let project_vcs = crate::vcs::project_vcs();
+    let committed = committed_lock(project_vcs.as_ref(), views, &loaded.project_dir);
+    let pins_from = committed.as_ref().or(loaded.old.as_ref());
+    let live = crate::pins::live_pins(views, ctx.primary_path())?;
+    let mut survey = Survey {
+        mintable: Vec::new(),
+        withheld: Vec::new(),
+    };
+    for (member, entry) in &loaded.manifest.repositories {
+        if !acting.matches(member, entry.role) {
+            continue;
+        }
+        let located = loaded.checkout(ctx, member);
+        let vcs = vcs_for(entry.vcs_type);
+        let crate::alignment::Pin::At(pin) =
+            crate::alignment::pin_of(vcs.as_ref(), views, &located.dir, pins_from, member)?
+        else {
+            continue;
+        };
+        let held = live.get(member).map(Vec::as_slice).unwrap_or_default();
+        match judge(
+            vcs.as_ref(),
+            views,
+            &loaded.aligner,
+            member,
+            entry,
+            &located.dir,
+            &pin,
+            held,
+        )? {
+            Minting::Nothing => {}
+            Minting::Mintable(one) => survey.mintable.push((one, entry.vcs_type)),
+            Minting::Withheld(why) => survey.withheld.push(format!(
+                "{member}: {why}; `rwv member set-branch {member} <branch> --new --at <rev>` \
+                 gives it a branch of its own and leaves '{shared}' as it is",
+                shared = entry.branch.local_counterpart().as_str()
+            )),
+        }
+    }
+    Ok(survey)
+}
+
+/// The line `rwv lock` prints for each member it records whose commits
+/// `rwv lock --mint` would keep on the checked-out branch instead.
+pub(crate) fn note(ctx: &WorkspaceContext, acting: &RepoFilter, committing: bool) {
+    let views = &crate::views::Views::new();
+    let Ok(loaded) = crate::member_branch::Loaded::open(views, ctx, "lock") else {
+        return;
+    };
+    let Ok(survey) = survey(views, ctx, &loaded, acting) else {
+        return;
+    };
+    for (one, _) in &survey.mintable {
+        let commits = if one.carried == 1 {
+            "1 commit".to_owned()
+        } else {
+            format!("{} commits", one.carried)
+        };
+        if committing {
+            eprintln!(
+                "rwv lock: {}: {commits} only {} holds are recorded on '{}', which other weave \
+                 branches declare too",
+                one.member, one.own, one.shared
+            );
+        } else {
+            eprintln!(
+                "rwv lock: {}: {commits} only {} holds sit on '{}', which other weave branches \
+                 declare too; `rwv lock --mint` keeps them on a branch '{}' of the member's own",
+                one.member, one.own, one.shared, one.own
+            );
+        }
+    }
+}
+
+/// Execute `rwv lock --mint`: judge every member `acting` selects, refuse
+/// before anything changes unless each one carrying such commits can be
+/// minted, then mint each.
+pub fn run(
+    ctx: &WorkspaceContext,
+    acting: &RepoFilter,
+    opts: crate::activate::ActivateOptions,
+) -> anyhow::Result<()> {
+    let views = &crate::views::Views::new();
+    let loaded = crate::member_branch::Loaded::open(views, ctx, VERB)?;
+    let Survey { mintable, withheld } = survey(views, ctx, &loaded, acting)?;
+    if !withheld.is_empty() {
+        crate::refuse!(
+            RefusalKind::InapplicableFlag,
+            "rwv {VERB}: {}",
+            withheld.join("; ")
+        );
+    }
+    if mintable.is_empty() {
+        crate::refuse!(
+            RefusalKind::InapplicableFlag,
+            "rwv {VERB}: no member carries, on a branch another live weave branch declares, \
+             commits only {} holds",
+            loaded
+                .aligner
+                .checked_out()
+                .map_or_else(|| "this branch".to_owned(), |own| format!("'{own}'"))
+        );
+    }
+    for (one, vcs_type) in mintable {
+        let vcs = vcs_for(vcs_type);
+        mint(vcs.as_ref(), views, ctx, &one, opts)?;
+    }
+    Ok(())
+}
+
+fn mint(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    ctx: &WorkspaceContext,
+    one: &Mintable,
+    opts: crate::activate::ActivateOptions,
+) -> anyhow::Result<()> {
+    let Mintable {
+        member,
+        dir,
+        shared,
+        own,
+        head,
+        back_to,
+        own_tip,
+        carried,
+    } = one;
+    views.store_write(vcs, dir, |store, _| {
+        Ok((
+            (),
+            store.move_branch(crate::vcs::BranchMove::Tip {
+                branch: own.clone(),
+                expect: own_tip
+                    .clone()
+                    .map_or(crate::vcs::Expect::Absent, crate::vcs::Expect::Tip),
+                to: head.clone(),
+                warrant: if own_tip.is_some() {
+                    crate::vcs::MoveWarrant::FastForward
+                } else {
+                    crate::vcs::MoveWarrant::Birth
+                },
+            })?,
+        ))
+    })?;
+    crate::member_branch::set_branch_as(
+        VERB,
+        crate::member_branch::SetBranch {
+            repo: member.as_str(),
+            branch: own.as_str(),
+            new: false,
+            at: None,
+            url: None,
+        },
+        ctx,
+        opts,
+    )?;
+    let kept = views.store_write(vcs, dir, |store, _| {
+        store.keep(
+            &crate::vcs::BackupSource::Branch(shared.clone()),
+            head,
+            None,
+        )
+    })?;
+    views.store_write(vcs, dir, |store, _| {
+        Ok((
+            (),
+            store.move_branch(crate::vcs::BranchMove::Tip {
+                branch: shared.clone(),
+                expect: crate::vcs::Expect::Tip(head.clone()),
+                to: back_to.clone(),
+                warrant: crate::vcs::MoveWarrant::Kept(kept.clone()),
+            })?,
+        ))
+    })?;
+    let view = views.store(vcs, dir)?;
+    let _ = crate::backup::drop_proved(vcs, views, dir, kept.backup(), |witness| {
+        crate::vcs::DestroyProof::redundant_backup(
+            vcs,
+            dir,
+            &view,
+            witness,
+            crate::vcs::RemoteTracking::Counted,
+        )
+    });
+    eprintln!(
+        "rwv {VERB}: {member}: {} now on {own}; {shared} back at {}",
+        if *carried == 1 {
+            "1 commit".to_owned()
+        } else {
+            format!("{carried} commits")
+        },
+        back_to.short()
+    );
+    Ok(())
+}
+
+/// The lock HEAD of the project repo holds.
+fn committed_lock(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    project_dir: &Path,
+) -> Option<LockFile> {
+    let head = views.head(vcs, project_dir).ok()?;
+    let text = views
+        .store_handle(vcs, project_dir)
+        .ok()?
+        .history()
+        .text(head.id(), LockFile::FILE_NAME)
+        .ok()??;
+    LockFile::from_json_str(&text).ok()
+}

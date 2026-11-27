@@ -503,6 +503,7 @@ pub fn lock(
             views.finish_own_in(vcs.as_ref(), &project_dir, crate::vcs::Operation::Commit)?;
         crate::vcs::refuse_interrupted(&project_dir, (*seen).clone())?;
     }
+    crate::lock_mint::note(ctx, acting, commit.is_some());
     let relocking = Relocking {
         verb: "lock",
         acting,

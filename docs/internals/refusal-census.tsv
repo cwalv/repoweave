@@ -190,6 +190,7 @@ src/lock.rs	repo-not-in-manifest	tests/weave/branch_set_history_test.rs	1
 src/lock_commit.rs	(untokened:owed)	-	1
 src/lock_driver.rs	(untokened:hook-input)	-	1
 src/lock_driver.rs	edits lock unresolved	tests/scenario/scenario_harness_test/scenarios.rs	1
+src/lock_mint.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	2
 src/log.rs	name no-such-branch	tests/scenario/scenario_harness_test/scenarios.rs	2
 src/manifest.rs	(untokened:owed)	-	1
 src/manifest.rs	legacy-manifest-format	tests/docs/refusal_arrival_test.rs	1

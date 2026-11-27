@@ -618,6 +618,9 @@ pub enum Commands {
         /// Commit rwv.lock after writing it, together with rwv.toml when it has uncommitted changes
         #[arg(long)]
         commit: bool,
+        /// On a declared branch, give each member whose checkout carries commits only this branch holds, on a branch other live weave branches declare, a branch of this branch's name at those commits; the shared branch goes back to the newest commit something else holds, its old tip kept as a backup. Each member's entry and pin are committed with it
+        #[arg(long, conflicts_with_all = ["dirty", "commit", "message"])]
+        mint: bool,
         /// Commit message for `--commit`, in place of the generated summary of which repos changed
         #[arg(short = 'm', long = "message", value_name = "MSG", requires = "commit")]
         message: Option<String>,
@@ -629,7 +632,7 @@ pub enum Commands {
             long = "merge-driver",
             num_args = 3,
             value_names = ["BASE", "OURS", "THEIRS"],
-            conflicts_with_all = ["dirty", "repos", "commit", "message", "project"]
+            conflicts_with_all = ["dirty", "repos", "commit", "mint", "message", "project"]
         )]
         merge_driver: Option<Vec<std::path::PathBuf>>,
     },
