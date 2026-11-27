@@ -17,8 +17,8 @@ use crate::records::{
 };
 use crate::refusal::{refusal, RefusalKind};
 use crate::vcs::{
-    project_vcs, short_revision, vcs_for, LocalRefName, RawRefName, RemoteHandle,
-    ResolvedRevisionId, Upstream, Vcs,
+    project_vcs, short_revision, vcs_for, RawRefName, RemoteHandle, ResolvedRevisionId, Upstream,
+    Vcs,
 };
 use crate::workspace::{project_rel_path, WorkspaceContext};
 
@@ -1002,22 +1002,13 @@ fn branch_off_declared(
                 Ok(((), crate::vcs::create_branch(store, new, tip.id(), None)?))
             })?;
         }
-        (true, true) => match views.attachment(&*repo.vcs, &repo.dir)? {
-            head @ crate::vcs::HeadAttachment::Unborn(_) => {
-                let reattached =
-                    repo.vcs
-                        .reattach_head(head, &LocalRefName::of_branch(new), &departure()?);
-                views.moved_unseen(&repo.dir);
-                reattached?
-            }
-            _ => {
-                let at = views
-                    .store(repo.vcs.as_ref(), &repo.dir)
-                    .map(|view| view.resolved_tip(new))?
-                    .unwrap_or_else(|| tip.clone());
-                views.switch_to(repo.vcs.as_ref(), &repo.dir, new, &at, departure()?)?;
-            }
-        },
+        (true, true) => {
+            let at = views
+                .store(repo.vcs.as_ref(), &repo.dir)
+                .map(|view| view.resolved_tip(new))?
+                .unwrap_or_else(|| tip.clone());
+            views.switch_to(repo.vcs.as_ref(), &repo.dir, new, &at, departure()?)?;
+        }
         (true, false) => {}
     }
     outln!(

@@ -710,6 +710,7 @@ fn advance(
         m.dir,
         crate::vcs::BringTo::Advance {
             to: pin.id().clone(),
+            warrant: crate::vcs::MoveWarrant::FastForward,
         },
         None,
     )?;
@@ -1644,28 +1645,19 @@ impl Aligner {
                     }
                     _ => {}
                 }
-                let local = LocalRefName::of_branch(name);
-                match head {
-                    HeadAttachment::Unborn(_) => {
-                        m.vcs.reattach_head(head, &local, departure)?;
-                        views.moved_unseen(m.dir);
-                    }
-                    HeadAttachment::Attached(_) | HeadAttachment::Detached(_) => {
-                        let tip: ResolvedRevisionId = views
-                            .store(m.vcs, m.dir)?
-                            .branches
-                            .get(name)
-                            .map(|facts| facts.tip.clone().into())
-                            .ok_or_else(|| {
-                                crate::untokened!(
-                                    InternalInvariant,
-                                    "{}: branch {name} is absent after it was created",
-                                    m.path
-                                )
-                            })?;
-                        views.switch_to(m.vcs, m.dir, name, &tip, *departure)?;
-                    }
-                }
+                let tip: ResolvedRevisionId = views
+                    .store(m.vcs, m.dir)?
+                    .branches
+                    .get(name)
+                    .map(|facts| facts.tip.clone().into())
+                    .ok_or_else(|| {
+                        crate::untokened!(
+                            InternalInvariant,
+                            "{}: branch {name} is absent after it was created",
+                            m.path
+                        )
+                    })?;
+                views.switch_to(m.vcs, m.dir, name, &tip, *departure)?;
                 if let Some(pin) = fast_forward_to {
                     if let HeadAttachment::Attached(_) = views.attachment(m.vcs, m.dir)? {
                         advance(views, m, pin)?;

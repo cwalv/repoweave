@@ -472,6 +472,7 @@ fn take_in_project_branch(
         &dir,
         crate::vcs::BringTo::Advance {
             to: upstream.id().clone(),
+            warrant: crate::vcs::MoveWarrant::FastForward,
         },
         None,
     )?;
@@ -665,7 +666,7 @@ fn reset_project(
         views,
         dir,
         &branch,
-        Some(attached),
+        true,
         upstream,
     )?;
     op.finish(views, &repos);

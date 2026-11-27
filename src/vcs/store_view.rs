@@ -206,7 +206,7 @@ pub enum Expect {
 
 /// Why a move may leave the tip it finds: it leaves nothing behind, or what it
 /// leaves is kept, or there was nothing to leave.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum MoveWarrant {
     FastForward,
     Kept(BackupWitness),

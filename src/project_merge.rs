@@ -263,6 +263,7 @@ pub(crate) fn merge_member(
             dir,
             crate::vcs::BringTo::Advance {
                 to: source_rev.id().clone(),
+                warrant: crate::vcs::MoveWarrant::FastForward,
             },
             None,
         )?;

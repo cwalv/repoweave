@@ -71,6 +71,14 @@ fn is_ancestor(dir: &Path, a: &CommitId, b: &CommitId) -> Result<bool, VcsError>
 }
 
 /// The paths whose entries differ between `a` and `b`.
+/// The tree holding nothing, where the files of a branch with no commit yet
+/// stand; read as a commit's tree is where a move from it starts.
+fn empty_tree(dir: &Path) -> Result<CommitId, VcsError> {
+    let name = GitVcs::run_with_stdin(["hash-object", "-t", "tree", "--stdin"], dir, b"")?;
+    CommitId::parse(name.trim())
+        .map_err(|_| VcsError::unreadable(dir, format!("hash-object named the empty tree {name}")))
+}
+
 fn changed_between(dir: &Path, a: &CommitId, b: &CommitId) -> Result<Vec<String>, VcsError> {
     if a == b {
         return Ok(Vec::new());
@@ -343,15 +351,31 @@ pub(super) fn plan(at: At<'_>, seen: &CheckoutView, to: BringTo) -> Result<Bring
             ))
         }
         BringTo::BranchTip { edits } => plan_branch_tip(dir, seen, to.clone(), *edits),
-        BringTo::Advance { to: target } => {
+        BringTo::Advance {
+            to: target,
+            warrant,
+        } => {
             let On::Branch { tip: Some(tip), .. } = &seen.on else {
                 return Err(refused(dir, Why::Unsupported, Some(seen.clone())));
             };
             if !matches!(seen.standing, Standing::Current { .. }) {
                 return Err(refused(dir, Why::Moved, Some(seen.clone())));
             }
-            if !is_ancestor(dir, tip, target)? {
-                return Err(refused(dir, Why::NotFastForward, Some(seen.clone())));
+            match warrant {
+                crate::vcs::MoveWarrant::FastForward => {
+                    if !is_ancestor(dir, tip, target)? {
+                        return Err(refused(dir, Why::NotFastForward, Some(seen.clone())));
+                    }
+                }
+                crate::vcs::MoveWarrant::Kept(kept) => {
+                    let store = crate::vcs::StoreId::of(at.common_dir)?;
+                    if kept.backup().tip.id() != tip || *kept.store() != store {
+                        return Err(refused(dir, Why::Moved, Some(seen.clone())));
+                    }
+                }
+                crate::vcs::MoveWarrant::Birth => {
+                    return Err(refused(dir, Why::Unsupported, Some(seen.clone())));
+                }
             }
             let writes = changed_between(dir, tip, target)?;
             let held = blocking(dir, seen, tip, &writes)?;
@@ -365,11 +389,13 @@ pub(super) fn plan(at: At<'_>, seen: &CheckoutView, to: BringTo) -> Result<Bring
             ))
         }
         BringTo::Switch { branch, .. } => {
-            let start = seen
-                .on
-                .commit()
-                .cloned()
-                .ok_or_else(|| refused(dir, Why::Unsupported, Some(seen.clone())))?;
+            let start = match &seen.on {
+                On::Branch { tip: None, .. } => empty_tree(dir)?,
+                on => on
+                    .commit()
+                    .cloned()
+                    .ok_or_else(|| refused(dir, Why::Unsupported, Some(seen.clone())))?,
+            };
             let target = match branch_tip(dir, branch.name())? {
                 Some(tip) => tip,
                 None => branch.start().id().clone(),
@@ -685,7 +711,13 @@ pub(super) fn bring(
         }
         Operation::Advance => {
             crate::test_pause::point("advance-marked");
-            advance_step(&mut bracket, &t)?;
+            match &plan.to {
+                BringTo::Advance {
+                    warrant: crate::vcs::MoveWarrant::Kept(_),
+                    ..
+                } => move_step(&mut bracket, &plan.seen, &s, &t, "rwv: moved")?,
+                _ => advance_step(&mut bracket, &t)?,
+            }
             crate::test_pause::point("advance-moved");
         }
         Operation::Switch => {
@@ -698,7 +730,7 @@ pub(super) fn bring(
         }
         Operation::Rewritten => {
             crate::test_pause::point("rewritten-marked");
-            rewritten_step(&mut bracket, &plan.seen, &s, &t)?;
+            move_step(&mut bracket, &plan.seen, &s, &t, "rwv: rewritten")?;
             crate::test_pause::point("rewritten-moved");
         }
         Operation::Detach => {
@@ -760,23 +792,25 @@ fn attach_step(bracket: &mut Bracket, branch: &RawRefName) -> Result<(), VcsErro
 }
 
 /// The files by the checking two-way form from `s` to `t`, then the branch
-/// by compare-and-swap from `s`: a rewrite of the tip, not a fast-forward.
-fn rewritten_step(
+/// by compare-and-swap from `s`: a move of the tip that need not be a
+/// fast-forward.
+fn move_step(
     bracket: &mut Bracket,
     seen: &CheckoutView,
     s: &CommitId,
     t: &CommitId,
+    reflog: &str,
 ) -> Result<(), VcsError> {
     let out = bracket.git(["read-tree", "-m", "-u", s.as_str(), t.as_str()])?;
     if !out.status.success() {
         let said = String::from_utf8_lossy(&out.stderr).into_owned();
         return undo_or_fail(bracket, said);
     }
-    let branch = seen.on.branch().expect("a rewritten bring is on a branch");
+    let branch = seen.on.branch().expect("a moved bring is on a branch");
     let out = bracket.git([
         "update-ref",
         "-m",
-        "rwv: rewritten",
+        reflog,
         &format!("refs/heads/{branch}"),
         t.as_str(),
         s.as_str(),
@@ -785,7 +819,7 @@ fn rewritten_step(
         let said = String::from_utf8_lossy(&out.stderr).into_owned();
         return Err(bracket_failed(bracket, Vec::new(), said));
     }
-    append_standing(bracket, t, "rwv: rewritten")
+    append_standing(bracket, t, reflog)
 }
 
 fn plan_again(at: At<'_>, now: &CheckoutView, to: &BringTo) -> Option<BringPlan> {
@@ -1820,7 +1854,10 @@ fn resolve_move(
             branch,
             tip: t,
         } => (
-            from.tip.clone().expect("a switch starts on a commit"),
+            match &from.tip {
+                Some(tip) => tip.clone(),
+                None => empty_tree(dir)?,
+            },
             t.clone(),
             on.as_ref() == Some(branch),
             on == from.on && tip == from.tip,
@@ -2917,6 +2954,7 @@ mod tests {
                 &seen,
                 BringTo::Advance {
                     to: f.second.clone(),
+                    warrant: crate::vcs::MoveWarrant::FastForward,
                 },
             )
             .unwrap();
@@ -2936,10 +2974,110 @@ mod tests {
                 &view(&f.linked),
                 BringTo::Advance {
                     to: f.second.clone(),
+                    warrant: crate::vcs::MoveWarrant::FastForward,
                 },
             )
             .unwrap_err();
         assert_eq!(why(refused), Why::NotFastForward);
+    }
+
+    #[test]
+    fn a_switch_from_a_branch_with_no_commit_writes_the_branchs_files_and_holds_a_file_in_their_way(
+    ) {
+        let f = fixture();
+        let unborn = f._tmp.path().join("unborn");
+        std::fs::create_dir(&unborn).unwrap();
+        git(&unborn, &["init", "-q", "--initial-branch=main"]);
+        git(
+            &unborn,
+            &["fetch", "-q", f.home.to_str().unwrap(), "main:target"],
+        );
+        let c = open(&unborn);
+        let to = || BringTo::Switch {
+            branch: crate::vcs::FoundBranch::named(
+                unborn.clone(),
+                "target",
+                f.second.clone().into(),
+            ),
+            departure: crate::alignment::Departure::granted(),
+        };
+        std::fs::write(unborn.join("a.txt"), "mine\n").unwrap();
+        let held = c.plan_bring(&view(&unborn), to()).unwrap();
+        let refused = c.bring(held, None).unwrap_err();
+        assert!(
+            matches!(&why(refused), Why::EditsHeld(held) if held.iter().any(|h| h.path == "a.txt")),
+        );
+        assert_eq!(
+            std::fs::read_to_string(unborn.join("a.txt")).unwrap(),
+            "mine\n"
+        );
+        std::fs::remove_file(unborn.join("a.txt")).unwrap();
+        let plan = c.plan_bring(&view(&unborn), to()).unwrap();
+        let brought = c.bring(plan, None).unwrap();
+        assert_eq!(brought.view.on.branch().map(|b| b.as_str()), Some("target"));
+        assert_eq!(brought.view.on.commit(), Some(&f.second));
+        assert_eq!(
+            std::fs::read_to_string(unborn.join("a.txt")).unwrap(),
+            "a2\n"
+        );
+        assert!(brought.view.edits.is_empty(), "{:?}", brought.view.edits);
+    }
+
+    #[test]
+    fn an_advance_off_a_kept_tip_moves_where_no_fast_forward_reaches_and_refuses_otherwise() {
+        let f = fixture();
+        std::fs::write(f.linked.join("b.txt"), "feat\n").unwrap();
+        git(&f.linked, &["commit", "-q", "-am", "feat"]);
+        let feat = id(&f.linked, "HEAD");
+        let c = open(&f.linked);
+        let to = |warrant| BringTo::Advance {
+            to: f.second.clone(),
+            warrant,
+        };
+        let not_forward = c
+            .plan_bring(&view(&f.linked), to(crate::vcs::MoveWarrant::FastForward))
+            .unwrap_err();
+        assert_eq!(why(not_forward), Why::NotFastForward);
+        let store = c.store();
+        let (of_other, _) = store
+            .keep(
+                &crate::vcs::BackupSource::Branch(crate::vcs::RawRefName::new("feat")),
+                &f.first,
+                None,
+            )
+            .unwrap();
+        let unkept = c
+            .plan_bring(
+                &view(&f.linked),
+                to(crate::vcs::MoveWarrant::Kept(of_other)),
+            )
+            .unwrap_err();
+        assert_eq!(why(unkept), Why::Moved);
+        let (kept, _) = store
+            .keep(
+                &crate::vcs::BackupSource::Branch(crate::vcs::RawRefName::new("feat")),
+                &feat,
+                None,
+            )
+            .unwrap();
+        std::fs::write(f.linked.join("a.txt"), "mine\n").unwrap();
+        let held = c
+            .plan_bring(
+                &view(&f.linked),
+                to(crate::vcs::MoveWarrant::Kept(kept.clone())),
+            )
+            .unwrap();
+        let refused = c.bring(held, None).unwrap_err();
+        assert!(matches!(why(refused), Why::EditsHeld(_)));
+        assert_eq!(std::fs::read_to_string(f.linked.join("a.txt")).unwrap(), "mine\n");
+        git(&f.linked, &["checkout", "-q", "--", "a.txt"]);
+        let plan = c
+            .plan_bring(&view(&f.linked), to(crate::vcs::MoveWarrant::Kept(kept)))
+            .unwrap();
+        let brought = c.bring(plan, None).unwrap();
+        assert_eq!(id(&f.linked, "feat"), f.second);
+        assert_eq!(std::fs::read_to_string(f.linked.join("b.txt")).unwrap(), "b1\n");
+        assert!(brought.view.edits.is_empty(), "{:?}", brought.view.edits);
     }
 
     #[test]

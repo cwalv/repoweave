@@ -14,8 +14,13 @@ pub enum BringTo {
     /// A `Behind` checkout, a set-back one, or under `SetAside` an `Unknown`
     /// one: onto its branch's tip.
     BranchTip { edits: EditsPolicy },
-    /// The branch the checkout is on, and its files, forward to `to`.
-    Advance { to: CommitId },
+    /// The branch the checkout is on, and its files, moved to `to`, as
+    /// `warrant` allows: a fast-forward, or a move off a tip a backup in this
+    /// store holds.
+    Advance {
+        to: CommitId,
+        warrant: super::MoveWarrant,
+    },
     /// Stand on another branch, created at its start where it is absent.
     Switch {
         branch: FoundBranch,

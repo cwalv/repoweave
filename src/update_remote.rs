@@ -1044,8 +1044,19 @@ fn follow_detached(
     };
     let files = match views.attachment(vcs, dir).map_err(describe)? {
         HeadAttachment::Detached(was) if follows(was.at()).map_err(describe)? => {
-            vcs.advance_detached_head(&was, tip).map_err(describe)?;
-            views.moved_unseen(dir);
+            let departure = crate::alignment::Departure::of_move(vcs, views, dir, tip)
+                .map_err(|e| format!("{}: {e:#}", item.repo_path))?;
+            views
+                .bring_to(
+                    vcs,
+                    dir,
+                    crate::vcs::BringTo::Detach {
+                        at: tip.id().clone(),
+                        departure,
+                    },
+                    None,
+                )
+                .map_err(describe)?;
             crate::settle::settle_moved(vcs, views, dir, item.entry.role, item.old.as_ref())
                 .map_err(|e| format!("{}: {e:#}", item.repo_path))?
                 .files
@@ -1088,6 +1099,7 @@ fn advance(
             dir,
             crate::vcs::BringTo::Advance {
                 to: to.id().clone(),
+                warrant: crate::vcs::MoveWarrant::FastForward,
             },
             None,
         )
@@ -1971,7 +1983,7 @@ fn settle_diverged(
             views,
             item.checkout.path(),
             &branch,
-            on,
+            on.is_some(),
             tip,
         )?;
         eprintln!(
@@ -2044,7 +2056,7 @@ fn settle_diverged(
                 views,
                 dir,
                 &e.branch,
-                None,
+                false,
                 &e.upstream,
             )?;
             eprintln!(

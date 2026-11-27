@@ -12,9 +12,7 @@ use crate::op_state::{
     TouchedWorkspaces,
 };
 use crate::refusal::RefusalKind;
-use crate::vcs::{
-    AttachedRef, BackupSource, CommitId, RawRefName, ResolvedRevisionId, SavepointDrop, Vcs,
-};
+use crate::vcs::{BackupSource, CommitId, RawRefName, ResolvedRevisionId, SavepointDrop, Vcs};
 use crate::workspace::WorkspaceContext;
 use anyhow::Context;
 use std::path::{Path, PathBuf};
@@ -305,8 +303,9 @@ pub(crate) fn judge_dependents(
     Ok(())
 }
 
-/// Move `branch`, which the checkout `on` holds or nothing holds, to
-/// `upstream`, after a backup of the tip it leaves. Returns the backup's name.
+/// Move `branch`, which the checkout at `dir` holds where `checked_out` and
+/// nothing holds otherwise, to `upstream`, after a backup of the tip it
+/// leaves. Returns the backup's name.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn reset_to_upstream(
     workspace: &Path,
@@ -315,7 +314,7 @@ pub(crate) fn reset_to_upstream(
     views: &crate::views::Views,
     dir: &Path,
     branch: &RawRefName,
-    on: Option<&AttachedRef>,
+    checked_out: bool,
     upstream: &ResolvedRevisionId,
 ) -> anyhow::Result<String> {
     let tip = views
@@ -325,8 +324,8 @@ pub(crate) fn reset_to_upstream(
     let kept = views.store_write(vcs, dir, |store, _| {
         store.keep(&BackupSource::Branch(branch.clone()), tip.id(), None)
     })?;
-    match on {
-        Some(on) => {
+    match checked_out {
+        true => {
             op_state::journal_held_ref_move(
                 workspace,
                 RefMove {
@@ -335,10 +334,17 @@ pub(crate) fn reset_to_upstream(
                     to: upstream.id().clone(),
                 },
             )?;
-            vcs.reset_attached_ref_keeping(on, upstream, &kept)?;
-            views.moved_unseen(dir);
+            views.bring_to(
+                vcs,
+                dir,
+                crate::vcs::BringTo::Advance {
+                    to: upstream.id().clone(),
+                    warrant: crate::vcs::MoveWarrant::Kept(kept.clone()),
+                },
+                None,
+            )?;
         }
-        None => op_state::move_ref(
+        false => op_state::move_ref(
             workspace,
             vcs,
             views,

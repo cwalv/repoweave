@@ -2135,8 +2135,15 @@ fn take_member(
             let kept = views.store_write(vcs, dir, |store, _| {
                 store.keep(&BackupSource::Branch(branch.clone()), head.id(), None)
             })?;
-            vcs.reset_attached_ref_keeping(&attached, &src, &kept)?;
-            views.moved_unseen(dir);
+            views.bring_to(
+                vcs,
+                dir,
+                crate::vcs::BringTo::Advance {
+                    to: src.id().clone(),
+                    warrant: crate::vcs::MoveWarrant::Kept(kept.clone()),
+                },
+                None,
+            )?;
             say(
                 output,
                 &format!(
@@ -2240,6 +2247,7 @@ fn take_member(
             dir,
             crate::vcs::BringTo::Advance {
                 to: src.id().clone(),
+                warrant: crate::vcs::MoveWarrant::FastForward,
             },
             None,
         )?;
@@ -2263,8 +2271,15 @@ fn take_member(
         let kept = views.store_write(vcs, dir, |store, _| {
             store.keep(&BackupSource::Branch(branch.clone()), head.id(), None)
         })?;
-        vcs.reset_attached_ref_keeping(&attached, &src, &kept)?;
-        views.moved_unseen(dir);
+        views.bring_to(
+            vcs,
+            dir,
+            crate::vcs::BringTo::Advance {
+                to: src.id().clone(),
+                warrant: crate::vcs::MoveWarrant::Kept(kept.clone()),
+            },
+            None,
+        )?;
         crate::test_pause::point("sync-member-followed");
         say(
             output,
@@ -2477,8 +2492,15 @@ fn take_project(
             let kept = views.store_write(vcs, dir, |store, _| {
                 store.keep(&BackupSource::Branch(branch.clone()), here.id(), None)
             })?;
-            vcs.reset_attached_ref_keeping(&attached, &src, &kept)?;
-            views.moved_unseen(dir);
+            views.bring_to(
+                vcs,
+                dir,
+                crate::vcs::BringTo::Advance {
+                    to: src.id().clone(),
+                    warrant: crate::vcs::MoveWarrant::Kept(kept.clone()),
+                },
+                None,
+            )?;
             say(
                 output,
                 &format!(
@@ -2508,6 +2530,7 @@ fn take_project(
             dir,
             crate::vcs::BringTo::Advance {
                 to: src.id().clone(),
+                warrant: crate::vcs::MoveWarrant::FastForward,
             },
             None,
         )?;

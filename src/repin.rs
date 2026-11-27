@@ -193,12 +193,7 @@ fn commit_unguarded(
     };
     recorded.extend(annotations);
     let key = crate::vcs::op_key_for(dir);
-    let seen = views.finish_interrupted(vcs, dir, key.as_ref())?;
-    if seen.stopped.is_some() {
-        let committed = vcs.commit_only(dir, paths, message, &recorded);
-        views.moved_unseen(dir);
-        return Ok(committed?);
-    }
+    views.finish_interrupted(vcs, dir, key.as_ref())?;
     let staged = vcs.staged_paths(dir)?;
     let changed = paths.iter().any(|p| staged.iter().any(|s| s == p));
     if !changed {

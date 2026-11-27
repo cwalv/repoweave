@@ -16,7 +16,7 @@ use crate::names::{judge_feature_names, NameScan};
 use crate::records::{BranchName, Entry, Lookup, NameError, Record, Store, View, Write};
 use crate::refusal::{refusal, RefusalKind};
 use crate::vcs::{
-    project_vcs, short_revision, vcs_for, HeadAttachment, LocalRefName, RawRefName, RemoteTip,
+    project_vcs, short_revision, vcs_for, HeadAttachment, RawRefName, RemoteTip,
     ResolvedRevisionId, Upstream, Vcs, VcsError,
 };
 use crate::workspace::WorkspaceContext;
@@ -1066,18 +1066,10 @@ pub fn run_switch(ctx: &WorkspaceContext, request: Switch) -> anyhow::Result<()>
     if current.as_deref() != Some(branch.as_str()) {
         let departure = Departure::of_move(vcs, views, &dir, &destination)?;
         localize_opened(vcs, views, &dir, &opening)?;
-        match views.attachment(vcs, &dir)? {
-            head @ HeadAttachment::Unborn(_) => {
-                let reattached =
-                    vcs.reattach_head(head, &LocalRefName::of_branch(&raw), &departure);
-                views.moved_unseen(&dir);
-                reattached
-            }
-            HeadAttachment::Attached(_) | HeadAttachment::Detached(_) => views
-                .switch_to(vcs, &dir, &raw, &destination, departure)
-                .map(drop),
-        }
-        .map_err(|e| refused_move(vcs, views, &project, &dir, e))?;
+        views
+            .switch_to(vcs, &dir, &raw, &destination, departure)
+            .map(drop)
+            .map_err(|e| refused_move(vcs, views, &project, &dir, e))?;
     }
     outln!("switched to {branch}");
     after_project_move(views, ctx, &dir, SWITCH)

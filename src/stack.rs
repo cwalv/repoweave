@@ -9,8 +9,8 @@ use crate::records::BranchName;
 use crate::refusal::RefusalKind;
 use crate::take_in::Composed;
 use crate::vcs::{
-    vcs_for, BackupMark, BackupSource, CommitId, ConflictOp, DerivedContentPolicy, LocalRefName,
-    RawRefName, ResolvedRevisionId, Vcs, VcsError,
+    vcs_for, BackupMark, BackupSource, CommitId, ConflictOp, DerivedContentPolicy, RawRefName,
+    ResolvedRevisionId, Vcs, VcsError,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -747,9 +747,39 @@ impl Carrier<'_> {
                 return Ok(());
             }
         }
-        let attached = vcs.attach_head_to(&dir, &LocalRefName::of_branch(&RawRefName::new(branch)));
-        views.moved_unseen(&dir);
-        attached?;
+        let raw = RawRefName::new(branch);
+        let tip = views
+            .store(vcs.as_ref(), &dir)?
+            .resolved_tip(&raw)
+            .ok_or_else(|| {
+                crate::untokened!(
+                    InternalInvariant,
+                    "{}: '{raw}' is gone, so the checkout cannot go back on it",
+                    dir.display()
+                )
+            })?;
+        let departure = crate::alignment::Departure::of_move(vcs.as_ref(), views, &dir, &tip)?;
+        views.switch_to(vcs.as_ref(), &dir, &raw, &tip, departure)?;
+        Ok(())
+    }
+
+    /// Stand the checkout at `dir` detached on `at`.
+    fn detach(
+        views: &crate::views::Views,
+        vcs: &dyn Vcs,
+        dir: &Path,
+        at: &CommitId,
+    ) -> anyhow::Result<()> {
+        let departure = crate::alignment::Departure::of_move(vcs, views, dir, &rev(at))?;
+        views.bring_to(
+            vcs,
+            dir,
+            crate::vcs::BringTo::Detach {
+                at: at.clone(),
+                departure,
+            },
+            None,
+        )?;
         Ok(())
     }
 
@@ -769,9 +799,7 @@ impl Carrier<'_> {
         if let Some(done) = crate::take_in::integrated(vcs.as_ref(), views, &dir, key)?
             .filter(|done| done.tip != head && !done.rewrites.written.contains(&head))
         {
-            let detached = vcs.set_detached_head(&dir, &rev(&done.tip));
-            views.moved_unseen(&dir);
-            detached?;
+            Self::detach(views, vcs.as_ref(), &dir, &done.tip)?;
             return Ok(done.tip);
         }
         let replayed = crate::remap::recorded(
@@ -806,9 +834,7 @@ impl Carrier<'_> {
             Ok(((), store.compose_rewrites(key, &became, &rewritten)?))
         })?;
         crate::test_pause::point("carry-recorded");
-        let detached = vcs.set_detached_head(&dir, &rev(&rewritten));
-        views.moved_unseen(&dir);
-        detached?;
+        Self::detach(views, vcs.as_ref(), &dir, &rewritten)?;
         crate::test_pause::point("carry-journaled");
         Ok(rewritten)
     }
@@ -1210,8 +1236,7 @@ impl Carrier<'_> {
         };
         let step = self.journal(views, carrying.clone())?;
         crate::op_state::journal_attach(self.workspace, &dir, None)?;
-        vcs.set_detached_head(&dir, &rev(from))?;
-        views.moved_unseen(&dir);
+        Self::detach(views, vcs.as_ref(), &dir, from)?;
         if let Err(e) = self.replay(views, &carrying, step.clone()) {
             if views.checkout(vcs.as_ref(), &dir)?.stopped.is_none() {
                 self.back_on(views, &carrying)?;

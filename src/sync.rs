@@ -1459,8 +1459,15 @@ pub(crate) fn compose_merge(
             return Ok(false);
         }
         if store.history().is_ancestor(head.id(), onto.id())? {
-            vcs.advance_if_fast_forward(repo, onto)?;
-            views.moved_unseen(repo);
+            views.bring_to(
+                vcs,
+                repo,
+                crate::vcs::BringTo::Advance {
+                    to: onto.id().clone(),
+                    warrant: crate::vcs::MoveWarrant::FastForward,
+                },
+                None,
+            )?;
             return Ok(true);
         }
     }
@@ -7219,8 +7226,15 @@ fn follow_receiving(
             None,
         )
     })?;
-    vcs.reset_attached_ref_keeping(&attached, &ResolvedRevisionId::from(source.clone()), &kept)?;
-    views.moved_unseen(abs);
+    views.bring_to(
+        vcs,
+        abs,
+        crate::vcs::BringTo::Advance {
+            to: source.clone(),
+            warrant: crate::vcs::MoveWarrant::Kept(kept.clone()),
+        },
+        None,
+    )?;
     report_landing(
         ctx,
         op_state::LandingReport::Followed {
@@ -8364,22 +8378,8 @@ fn switch_primary_to_target(ctx: &OpContext<'_>, target_branch: &str) -> anyhow:
                 dir.display()
             )
         })?;
-    let switched =
-        crate::alignment::Departure::of_move(vcs, views, dir, &tip).and_then(|departure| {
-            match attachment {
-                head @ HeadAttachment::Unborn(_) => {
-                    vcs.reattach_head(
-                        head,
-                        &crate::vcs::LocalRefName::of_branch(&raw),
-                        &departure,
-                    )?;
-                }
-                HeadAttachment::Attached(_) | HeadAttachment::Detached(_) => {
-                    views.switch_to(vcs, dir, &raw, &tip, departure)?;
-                }
-            }
-            Ok(())
-        });
+    let switched = crate::alignment::Departure::of_move(vcs, views, dir, &tip)
+        .and_then(|departure| Ok(views.switch_to(vcs, dir, &raw, &tip, departure).map(drop)?));
     if let Err(e) = switched {
         return Err(crate::untokened!(
             EnvironmentPassthrough,
@@ -9625,8 +9625,15 @@ fn apply_project_strategy(
                 return Ok(());
             }
             if store.history().is_ancestor(head.id(), source_tip.id())? {
-                vcs.advance_if_fast_forward(cwd_project_dir, source_tip)?;
-                views.moved_unseen(cwd_project_dir);
+                views.bring_to(
+                    vcs,
+                    cwd_project_dir,
+                    crate::vcs::BringTo::Advance {
+                        to: source_tip.id().clone(),
+                        warrant: crate::vcs::MoveWarrant::FastForward,
+                    },
+                    None,
+                )?;
                 return Ok(());
             }
         }
@@ -11519,7 +11526,7 @@ fn restore_left_branch(views: &crate::views::Views, line_at: &LineAt, tally: &mu
                     branch: branch.clone(),
                     expect: crate::vcs::Expect::Tip(now),
                     to: left.saved.clone(),
-                    warrant: crate::vcs::MoveWarrant::Kept(kept),
+                    warrant: crate::vcs::MoveWarrant::Kept(kept.clone()),
                 })?,
             ))
         })?;
@@ -14241,6 +14248,7 @@ fn ff_advance_repo(
         target_repo,
         crate::vcs::BringTo::Advance {
             to: cwd_tip.id().clone(),
+            warrant: crate::vcs::MoveWarrant::FastForward,
         },
         crate::vcs::op_key_for(cwd_repo).as_ref(),
     );
