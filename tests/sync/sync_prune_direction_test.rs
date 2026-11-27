@@ -1107,7 +1107,7 @@ fn a_remove_delete_refused_for_a_raw_linked_checkout_is_done_after_the_removal_i
     add_and_commit(&weave.root, &weave.extra_url, "owned");
     let raw = weave.root.parent().unwrap().join("extra-raw");
     common::git_in(
-        &common::under(&weave.root, EXTRA),
+        common::under(&weave.root, EXTRA),
         &["worktree", "add", "-q", "--detach", &raw.to_string_lossy()],
     );
 
