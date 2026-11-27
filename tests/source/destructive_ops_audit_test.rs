@@ -324,19 +324,8 @@ const ALLOWLIST: &[Allowed] = &[
     },
     Allowed {
         file: "git.rs",
-        pattern: "remove_dir_all",
-        count: 1,
-        callers: &[],
-        justification: "keep_working_copy_before_cancel: removes an untracked \
-            directory the restore plan named as in the way of canceling a \
-            stopped operation, in the same function and after the snapshot \
-            of the whole working copy, untracked and in-the-way ignored \
-            paths included, is kept as a backup.",
-    },
-    Allowed {
-        file: "git.rs",
         pattern: "remove_file",
-        count: 3,
+        count: 2,
         callers: &[],
         justification: "discard_captured_change: deletes a working file the \
             parent commit does not record — the second half of a move whose \
@@ -347,11 +336,7 @@ const ALLOWLIST: &[Allowed] = &[
             not show. Any other state returns an outcome and touches nothing, \
             so what is deleted is always a byte-for-byte copy of what the \
             caller holds. refresh_paths_if_left: removes the scratch index it \
-            built the merge's target tree in. keep_working_copy_before_cancel: \
-            removes an untracked file the restore plan named as in the way \
-            of canceling a stopped operation, under the same terms as its \
-            remove_dir_all entry: only after the working copy that holds it \
-            is kept as a backup in the same function.",
+            built the merge's target tree in.",
     },
     Allowed {
         file: "git/carry_plan.rs",
@@ -549,35 +534,14 @@ const ALLOWLIST: &[Allowed] = &[
     Allowed {
         file: "git.rs",
         pattern: "\"--hard\"",
-        count: 3,
-        callers: &[
-            ("reset_to_savepoint", 1),
-            ("discard_edits_kept", 1),
-            ("keep_working_copy_before_cancel", 1),
-        ],
-        justification: "(1) reset_to_savepoint(): its one caller executes a \
-            planned Reset of a checkout to its savepoint; the executor first \
-            checks the checkout still holds the tip the plan judged. In the \
-            same function, before the reset, the working copy the move \
-            discards is kept in the checkout's slot and the tip, where it \
-            holds a commit no other branch reaches, in the branch's slot, \
-            so the commits it moves the branch off remain reachable. A checkout stopped \
-            mid-operation is never reset directly: it is canceled and its \
-            tip classified again. \
-            (2) discard_edits_kept(): the reset to HEAD that lets a \
+        count: 1,
+        callers: &[("discard_edits_kept", 1)],
+        justification: "discard_edits_kept(): the reset to HEAD that lets a \
             checkout switch back over edits that collide with its saved \
             branch, only in the workspace abort runs in, and only after the \
             edits are kept as a backup in the same function; HEAD does not \
-            move, so no commit is touched. \
-            (3) keep_working_copy_before_cancel(): the reset to HEAD that \
-            clears what would make the VCS refuse to cancel a stopped \
-            operation (an unstaged edit to a path the operation staged, an \
-            untracked path the cancel writes). It runs in the same function \
-            after the whole working copy is kept as a backup, and only where \
-            the plan named something in the cancel's way, which it plans \
-            only in the workspace abort runs in; HEAD does not move. \
-            restore_plan_tests::an_untracked_file_in_a_cancels_way_is_kept_before_it_is_cleared \
-            reads the backup back. The unverified restore_savepoint() that \
+            move, so no commit is touched. The restore's own resets run in \
+            its bracketed steps in git/restore.rs. The unverified restore_savepoint() that \
             used to sit beside these — a bare `reset --hard` on the public \
             trait, gated by nothing — was deleted, so \
             verified_restore_savepoint is the only way to reach a \
