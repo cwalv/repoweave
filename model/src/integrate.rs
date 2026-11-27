@@ -100,6 +100,9 @@ pub struct Mutants {
     /// A carry's integrate issued again by a continue replays from the
     /// lineage base instead of the base its plan journaled.
     pub carry_base_unjournaled: bool,
+    /// The release drops the integrations' records and leaves the records
+    /// of the operation's own brings of each checkout.
+    pub release_skips_brings: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -255,6 +258,8 @@ struct Repo {
     /// Files of that checkout part written by a bring a kill cut short.
     aligned_torn: bool,
     align_marker: Option<AlignMarker>,
+    /// The record a bring of this checkout under the operation's key left.
+    align_rec: bool,
 }
 
 /// The marker of alignment's bring of one checkout: the tip it brings to,
@@ -1302,6 +1307,9 @@ fn core_step(cfg: &Cfg, s: &mut S) -> String {
             for r in s.repos.iter_mut() {
                 r.rec = Rec::None;
                 r.pairs.clear();
+                if !cfg.mutants.release_skips_brings {
+                    r.align_rec = false;
+                }
             }
             proc(s).pc = CorePc::Drop;
             "release the records".into()
@@ -1409,6 +1417,9 @@ fn align_step(s: &mut S, i: u8, pc: AlignPc, in_place_first: bool) -> String {
             format!("align repo {ri}: files and HEAD at the lock")
         }
         AlignPc::Unmark => {
+            if s.repos[ri].align_marker.as_ref().is_some_and(|m| m.keyed) {
+                s.repos[ri].align_rec = true;
+            }
             s.repos[ri].align_marker = None;
             next(s);
             format!("align repo {ri}: unmarked")
@@ -1974,6 +1985,7 @@ impl IntegrateModel {
                 aligned: Tip::start(),
                 aligned_torn: false,
                 align_marker: None,
+                align_rec: false,
             })
             .collect();
         let s = S {
@@ -2190,6 +2202,18 @@ impl Model for IntegrateModel {
 
     fn check(&self, t: &S, label: &str) -> Vec<Violation> {
         let mut v = Vec::new();
+        if t.proc.is_none()
+            && t.core.is_none()
+            && t.repos
+                .iter()
+                .any(|r| r.align_rec || !matches!(r.rec, Rec::None))
+        {
+            v.push(Violation {
+                kind: "STALE-RECORD",
+                key: "a record keyed to the operation outlives it".into(),
+                recovery: None,
+            });
+        }
         if t.repos.iter().any(|r| {
             r.branch.picks.contains(&Pick::Taken)
                 || r.head

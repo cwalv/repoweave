@@ -98,6 +98,9 @@ pub struct Mutants {
     /// A create's live verify writes a file unlike the record again with
     /// nothing kept first.
     pub verify_unkept: bool,
+    /// The record drop leaves the records of the operation's own writes in
+    /// the checkouts it wrote.
+    pub release_skips_writes: bool,
 }
 
 /// How a create fills its files: by writing every one, or by placing what
@@ -165,6 +168,8 @@ struct Slot {
     journaled: bool,
     /// The operation has marked a write here.
     touched: bool,
+    /// The record a write under the operation's key left here.
+    rec: bool,
     /// The git a kill of rwv alone left running there, and its next step.
     child: Option<(Act, CallPc)>,
 }
@@ -535,6 +540,9 @@ fn call_step(cfg: &Cfg, s: &mut S, i: u8, act: Act, pc: CallPc) -> String {
             format!("slot {ri}: registration dropped")
         }
         CallPc::Result => {
+            if key == Key::Own {
+                s.slots[ri].rec = true;
+            }
             next(s, CallPc::Unmark);
             format!("slot {ri}: result")
         }
@@ -725,6 +733,9 @@ fn step(cfg: &Cfg, s: &mut S) -> String {
             for slot in s.slots.iter_mut() {
                 slot.journaled = false;
                 slot.touched = false;
+                if !cfg.mutants.release_skips_writes {
+                    slot.rec = false;
+                }
             }
             s.record = None;
             if cfg.mutants.create_after_drop && p.verb != Verb::Abort {
@@ -919,6 +930,7 @@ impl Model for LinkedModel {
             marker: None,
             journaled: false,
             touched: false,
+            rec: false,
             child: None,
         }; SLOTS];
         for (i, slot) in slots.iter_mut().enumerate() {
@@ -1095,6 +1107,13 @@ impl Model for LinkedModel {
             v.push(Violation {
                 kind: "WRONG-WRITE",
                 key: "a create ended holding a placed file that is not the record's".into(),
+                recovery: None,
+            });
+        }
+        if t.proc.is_none() && t.record.is_none() && t.slots.iter().any(|x| x.rec) {
+            v.push(Violation {
+                kind: "STALE-RECORD",
+                key: "a record keyed to the operation outlives it".into(),
                 recovery: None,
             });
         }

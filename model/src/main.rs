@@ -95,6 +95,7 @@ fn expectation(kind: Option<&str>) -> Result<Option<&'static str>, String> {
         "RECOVERY-FAILS",
         "RACE",
         "STALE-MARKER",
+        "STALE-RECORD",
         "DUPLICATE-BACKUP",
         "WRONG-WRITE",
         "MARKERS-UNSEEN",
@@ -222,6 +223,7 @@ fn linked_cfg(a: &Args) -> Result<linked::Cfg, String> {
             doctor_finishes_keyed: a.has("--mut-doctor-finishes-keyed"),
             placed_unverified: a.has("--mut-placed-unverified"),
             verify_unkept: a.has("--mut-verify-unkept"),
+            release_skips_writes: a.has("--mut-release-skips-writes"),
             repair_unkept: a.has("--mut-repair-unkept"),
             finish_unrepaired: a.has("--mut-finish-unrepaired"),
         },
@@ -362,6 +364,7 @@ fn integrate_cfg(a: &Args) -> Result<integrate::Cfg, String> {
             rewrite_over_commits: a.has("--mut-rewrite-over-commits"),
             foreign_unchecked: a.has("--mut-foreign-unchecked"),
             carry_base_unjournaled: a.has("--mut-carry-base-unjournaled"),
+            release_skips_brings: a.has("--mut-release-skips-brings"),
         },
     })
 }
@@ -795,6 +798,8 @@ const RELEASE: &[&str] = &[
     "integrate replay --kills 1 --hand 0 --mut-in-place-first --expect STALE-MARKER",
     "integrate replay --kills 0 --hand 1 --mut-foreign-unchecked --expect RECORD-UNTRUTHFUL",
     "integrate replay --carry --kills 1 --hand 0 --mut-carry-base-unjournaled --expect WRONG-WRITE",
+    "integrate replay --kills 1 --hand 0 --mut-release-skips-brings --expect STALE-RECORD",
+    "linked align --kills 0 --edits 0 --mut-release-skips-writes --expect STALE-RECORD",
     "integrate merge --kills 0 --hand 1 --mut-foreign-unchecked --expect RECORD-UNTRUTHFUL",
     "update --repos 3 --kills 6",
     "update --repos 2 --kills 1 --mut-recompute --expect RECORD-UNTRUTHFUL",

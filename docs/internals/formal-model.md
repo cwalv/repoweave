@@ -41,6 +41,7 @@ how many reached states violate:
 | `RACE` | a call writes a checkout while the git process a killed rwv started there still runs |
 | `WRONG-WRITE` | a recover moved a branch or HEAD it did not move; or (two seats) a seat wrote on a state it had seen change |
 | `STALE-MARKER` | an operation's own marker stands once its record is gone, so neither its `--continue` nor its abort can finish it, only `rwv doctor --fix` |
+| `STALE-RECORD` | (integrate, linked) the operation has ended, cleanly or by abort, and a record keyed to it stands in a checkout: an integration's, or one its own bring or linked write there left |
 | `DUPLICATE-BACKUP` | a set-aside rerun after a kill before its marker took a second backup of a state a backup of the same operation already holds: a rerun over the same state finds and reuses it, and one over a changed state takes a new one, which then holds what it takes out |
 | `RECORD-UNTRUTHFUL` | an integration's record says `complete` with a rewrite map that names a pick's image wrongly, or core relocked a repo whose record does not account for its tip (stopped, interrupted, or `complete: false` without `--take-as-finished`) |
 | `VIEW-DRIFT` | (threaded) with nothing moved by anyone else since the verb's last wait, the store or checkout view the verb holds differs from what stands: a write's effect or view-after went unapplied |
