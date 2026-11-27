@@ -236,7 +236,7 @@ fn machine_bootstrap_with_a_seed_project() {
     let ws = common::build_workspace("app", &[(MEMBER, "owned")]);
     let sandbox = ws._tmp.path().to_path_buf();
     common::git_in(
-        &ws.workspace.join("projects/app"),
+        ws.workspace.join("projects/app"),
         &["push", "-q", "origin", "HEAD:main"],
     );
     let url = common::file_url(&ws.project_bare);
