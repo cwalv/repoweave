@@ -10,9 +10,6 @@
 //!     files as they were;
 //!   - the change lands through land, the target settles on landing, and
 //!     another workweave settles on its next sync.
-#![cfg(unix)]
-
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use repoweave::manifest::{Manifest, Role};
@@ -166,29 +163,19 @@ fn tracked_regular_files(checkout: &Path) -> Vec<PathBuf> {
     files
 }
 
-fn mode(path: &Path) -> u32 {
-    std::fs::metadata(path).unwrap().permissions().mode()
+fn read_only(path: &Path) -> bool {
+    std::fs::metadata(path).unwrap().permissions().readonly()
 }
 
 fn assert_read_only(checkout: &Path, when: &str) {
     for file in tracked_regular_files(checkout) {
-        assert_eq!(
-            mode(&file) & 0o222,
-            0,
-            "{when}: {} is writable",
-            file.display()
-        );
+        assert!(read_only(&file), "{when}: {} is writable", file.display());
     }
 }
 
 fn assert_writable(checkout: &Path, when: &str) {
     for file in tracked_regular_files(checkout) {
-        assert_ne!(
-            mode(&file) & 0o200,
-            0,
-            "{when}: {} is read-only",
-            file.display()
-        );
+        assert!(!read_only(&file), "{when}: {} is read-only", file.display());
     }
 }
 
@@ -379,8 +366,10 @@ fn an_unchanged_reference_role_makes_the_files_read_only() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn an_unchanged_owned_role_makes_a_shared_read_only_file_a_private_writable_copy() {
+    use std::os::unix::fs::PermissionsExt;
     let tmp = common::tempdir().unwrap();
     let weave = make_weave(tmp.path());
     let beta = weave.ws.join(&weave.beta);
@@ -406,7 +395,7 @@ fn an_unchanged_owned_role_makes_a_shared_read_only_file_a_private_writable_copy
         1,
         "the file is a private copy"
     );
-    assert_eq!(mode(&twin) & 0o222, 0, "the other link stays read-only");
+    assert!(read_only(&twin), "the other link stays read-only");
     assert_eq!(
         manifest_mtime(&weave),
         written_at,
