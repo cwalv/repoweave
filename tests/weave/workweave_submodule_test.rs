@@ -562,7 +562,10 @@ fn a_misspelled_opt_out_is_refused_rather_than_ignored() {
             Some(1),
             "`rwv {verb:?}` must refuse the manifest too: {stderr}"
         );
-        assert!(stderr.contains("unknown field `submodule`"), "{stderr}");
+        assert!(
+            stderr.contains("`submodule` in member") && stderr.contains("rwv doctor --fix"),
+            "{stderr}"
+        );
     }
 }
 
