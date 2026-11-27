@@ -137,6 +137,8 @@ pub(crate) fn uncommitted_names(
 /// What the move of the project repo's checkout is held back by.
 pub(crate) struct ProjectMove<'a> {
     pub(crate) project: &'a ProjectName,
+    /// The weave root the project's integrations author into.
+    pub(crate) root: &'a Path,
     pub(crate) dir: &'a Path,
     pub(crate) detached: bool,
     pub(crate) verb: &'static str,
@@ -144,9 +146,29 @@ pub(crate) struct ProjectMove<'a> {
     pub(crate) refused_files: &'static [&'static str],
     /// The commit the checkout ends at, where it is not the one it is at.
     pub(crate) destination: Option<&'a ResolvedRevisionId>,
-    /// Untracked files the move writes byte for byte, taken out of its way
-    /// just before it.
-    pub(crate) regenerable: &'a [String],
+}
+
+/// A move judged clear to run, holding the files the project's integrations
+/// own that the checkout holds untracked where the destination tracks them
+/// byte for byte: the move writes each back as it stood.
+#[must_use = "a judged move takes those files out of its way just before it runs"]
+pub(crate) struct JudgedMove {
+    dir: PathBuf,
+    regenerable: Vec<String>,
+}
+
+impl JudgedMove {
+    /// Remove the files the move writes back byte for byte; run just before
+    /// the move.
+    pub(crate) fn clear(self, views: &crate::views::Views) -> anyhow::Result<()> {
+        for path in &self.regenerable {
+            std::fs::remove_file(self.dir.join(crate::path_spelling::native_relative(path)))?;
+        }
+        if !self.regenerable.is_empty() {
+            views.wrote_files(&self.dir);
+        }
+        Ok(())
+    }
 }
 
 impl ProjectMove<'_> {
@@ -157,7 +179,17 @@ impl ProjectMove<'_> {
         vcs: &dyn Vcs,
         views: &crate::views::Views,
         report: &mut Report,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<JudgedMove> {
+        let regenerable = match self.destination {
+            Some(to) => crate::activate::regenerable_in_the_way(
+                vcs,
+                views,
+                self.root,
+                self.project,
+                to.id(),
+            )?,
+            None => Vec::new(),
+        };
         let uncommitted = uncommitted_names(vcs, views, self.dir)?;
         let files: Vec<String> = uncommitted
             .iter()
@@ -174,7 +206,7 @@ impl ProjectMove<'_> {
                 .store_handle(vcs, self.dir)?
                 .history()
                 .changed_paths(from.id(), to.id())?;
-            dirty.retain(|name| changed.contains(name) && !self.regenerable.contains(name));
+            dirty.retain(|name| changed.contains(name) && !regenerable.contains(name));
             let tracked = views
                 .checkout(vcs, self.dir)
                 .map(|view| view.tracked_paths())?;
@@ -191,7 +223,7 @@ impl ProjectMove<'_> {
                 if overwritten
                     && !dirty.contains(path)
                     && !files.contains(path)
-                    && !self.regenerable.contains(path)
+                    && !regenerable.contains(path)
                 {
                     dirty.push(path.clone());
                 }
@@ -224,7 +256,10 @@ impl ProjectMove<'_> {
                     .judge(vcs),
             );
         }
-        Ok(())
+        Ok(JudgedMove {
+            dir: self.dir.to_path_buf(),
+            regenerable,
+        })
     }
 }
 
@@ -656,18 +691,9 @@ pub fn run_create(
     let new_raw = RawRefName::new(new.as_str());
 
     let at_head = start == head;
-    let regenerable = match at_head {
-        true => Vec::new(),
-        false => crate::activate::regenerable_in_the_way(
-            vcs,
-            views,
-            ctx.active_path(),
-            &project,
-            start.id(),
-        )?,
-    };
-    ProjectMove {
+    let way = ProjectMove {
         project: &project,
+        root: ctx.active_path(),
         dir: &dir,
         detached,
         verb: CREATE,
@@ -677,7 +703,6 @@ pub fn run_create(
             &[crate::manifest::LockFile::FILE_NAME]
         },
         destination: (!at_head).then_some(&start),
-        regenerable: &regenerable,
     }
     .judge(vcs, views, &mut report)?;
     if let Some(record) = &record {
@@ -714,7 +739,7 @@ pub fn run_create(
     report.into_result()?;
 
     let departure = Departure::of_move(vcs, views, &dir, &start)?;
-    take_out_of_the_way(views, &dir, &regenerable)?;
+    way.clear(views)?;
     views
         .bring_to(
             vcs,
@@ -1062,22 +1087,15 @@ pub fn run_switch(ctx: &WorkspaceContext, request: Switch) -> anyhow::Result<()>
     } = &opening;
     let (branch, raw, destination) = (branch.clone(), raw.clone(), destination.clone());
     let record = record.clone();
-    let regenerable = crate::activate::regenerable_in_the_way(
-        vcs,
-        views,
-        ctx.active_path(),
-        &project,
-        destination.id(),
-    )?;
 
-    ProjectMove {
+    let way = ProjectMove {
         project: &project,
+        root: ctx.active_path(),
         dir: &dir,
         detached,
         verb: SWITCH,
         refused_files: &[Manifest::FILE_NAME, LockFile::FILE_NAME],
         destination: Some(&destination),
-        regenerable: &regenerable,
     }
     .judge(vcs, views, &mut report)?;
     if let Some(record) = &record {
@@ -1097,7 +1115,7 @@ pub fn run_switch(ctx: &WorkspaceContext, request: Switch) -> anyhow::Result<()>
     if current.as_deref() != Some(branch.as_str()) {
         let departure = Departure::of_move(vcs, views, &dir, &destination)?;
         localize_opened(vcs, views, &dir, &opening)?;
-        take_out_of_the_way(views, &dir, &regenerable)?;
+        way.clear(views)?;
         views
             .switch_to(vcs, &dir, &raw, &destination, departure)
             .map(drop)
@@ -1200,21 +1218,14 @@ fn switch_detached(
         Some(destination) => destination,
         None => return Err(no_such_branch(vcs, project, dir, rev, SWITCH).refused()),
     };
-    let regenerable = crate::activate::regenerable_in_the_way(
-        vcs,
-        views,
-        ctx.active_path(),
+    let way = ProjectMove {
         project,
-        destination.id(),
-    )?;
-    ProjectMove {
-        project,
+        root: ctx.active_path(),
         dir,
         detached,
         verb: SWITCH,
         refused_files: &[Manifest::FILE_NAME, LockFile::FILE_NAME],
         destination: Some(&destination),
-        regenerable: &regenerable,
     }
     .judge(vcs, views, &mut report)?;
     judge_members_at(
@@ -1230,7 +1241,7 @@ fn switch_detached(
     report.into_result()?;
 
     let departure = Departure::of_move(vcs, views, dir, &destination)?;
-    take_out_of_the_way(views, dir, &regenerable)?;
+    way.clear(views)?;
     match views.on(vcs, dir)? {
         On::Branch { tip: Some(_), .. } | On::Detached { .. } => views
             .bring_to(
@@ -1269,20 +1280,4 @@ fn switch_detached(
     let aligned = crate::update::align_after_switch(views, ctx, SWITCH);
     crate::activate::author_what_the_branch_lacks(views, ctx.active_path(), project)?;
     aligned
-}
-
-/// Remove `paths` of the checkout at `dir`, each one the move about to run
-/// writes byte for byte.
-pub(crate) fn take_out_of_the_way(
-    views: &crate::views::Views,
-    dir: &Path,
-    paths: &[String],
-) -> anyhow::Result<()> {
-    for path in paths {
-        std::fs::remove_file(dir.join(crate::path_spelling::native_relative(path)))?;
-    }
-    if !paths.is_empty() {
-        views.wrote_files(dir);
-    }
-    Ok(())
 }

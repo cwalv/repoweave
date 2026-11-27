@@ -228,6 +228,18 @@ fn pull_takes_in_a_branch_of_the_same_repo_the_project_branch_records_as_its_ups
 #[test]
 fn pull_takes_in_a_generated_file_the_upstream_commits_byte_for_byte_over_the_untracked_one() {
     let weave = weave();
+    let upstream = upstream_commits_the_generated_file(&weave);
+
+    let out = weave.rwv(&["pull"]);
+
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(weave.git_project(&["rev-parse", "HEAD"]), upstream);
+    assert_eq!(weave.git_project(&["status", "--porcelain"]), "");
+}
+
+/// A colleague commits, upstream, the generated file this weave holds
+/// untracked, with the same bytes; returns the upstream tip.
+fn upstream_commits_the_generated_file(weave: &Weave) -> String {
     assert!(weave.rwv(&["doctor", "--fix"]).status.success());
     let name = format!("{PROJECT}.code-workspace");
     let generated = std::fs::read(weave.project().join(&name)).expect("generated");
@@ -237,12 +249,37 @@ fn pull_takes_in_a_generated_file_the_upstream_commits_byte_for_byte_over_the_un
     common::git_in(forge, &["add", &name]);
     common::git_in(forge, &["commit", "-m", "commit the generated file"]);
     common::git_in(forge, &["push", "origin", "main"]);
-    let upstream = common::git_in(forge, &["rev-parse", "HEAD"]);
+    common::git_in(forge, &["rev-parse", "HEAD"])
+}
 
+#[test]
+fn a_pull_killed_after_it_took_a_generated_file_out_of_its_way_is_named_by_doctor_and_run_again_to_the_upstream(
+) {
+    let weave = weave();
+    let upstream = upstream_commits_the_generated_file(&weave);
+    let generated = weave.project().join(format!("{PROJECT}.code-workspace"));
+    let mut command = common::rwv_std();
+    command.args(["pull"]).current_dir(&weave.primary);
+    let held = common::pause::Paused::spawn(command, "advance-marked", &weave.parent.join("pause"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    held.kill();
+    assert!(
+        !generated.exists(),
+        "fixture check: the kill came after the removal"
+    );
+
+    let doctor = weave.rwv(&["doctor"]);
+    assert!(
+        stdout(&doctor).contains("managed-file-missing")
+            && stdout(&doctor).contains("doctor --fix"),
+        "{}",
+        stdout(&doctor)
+    );
     let out = weave.rwv(&["pull"]);
 
     assert!(out.status.success(), "{}", stderr(&out));
     assert_eq!(weave.git_project(&["rev-parse", "HEAD"]), upstream);
+    assert!(generated.exists());
     assert_eq!(weave.git_project(&["status", "--porcelain"]), "");
 }
 

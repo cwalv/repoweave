@@ -292,13 +292,14 @@ const ALLOWLIST: &[Allowed] = &[
         pattern: "remove_file",
         count: 1,
         callers: &[],
-        justification: "take_out_of_the_way: removes, just before the \
-            switch's move, a file the project's integrations own that the \
-            checkout holds untracked and the destination tracks byte for \
-            byte (activate::regenerable_in_the_way reads both), so the move \
-            writes it back as it stood. A kill between the removal and the \
-            move leaves the generated file missing, which doctor names and \
-            the switch run again settles.",
+        justification: "JudgedMove::clear: removes, just before a judged \
+            move of the project repo (switch, branch create, pull), a file the \
+            project's integrations own that the checkout holds untracked and \
+            the destination tracks byte for byte (ProjectMove::judge reads \
+            both through activate::regenerable_in_the_way), so the move writes \
+            it back as it stood. A kill between the removal and the move \
+            leaves the generated file missing, which doctor names and the verb \
+            run again settles.",
     },
     Allowed {
         file: "symlink.rs",
