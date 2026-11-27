@@ -15,6 +15,7 @@ pub mod scenario_invariants;
 pub mod scenario_runner;
 pub mod scenario_sandbox;
 pub mod scenario_steps;
+pub mod spawn_count;
 pub mod src_scan;
 pub mod surfacing_invariants;
 

@@ -727,11 +727,17 @@ reaches without holding it. `RWV_TEST_GIT_TRACE=<file>` appends the arguments
 of every git the process starts, one start per line, which is how a test
 counts them without a clock. Every rwv given the same file appends to it, and
 an rwv that git runs, such as the lock merge driver, inherits the variable. It is an
-instrument, not a gate: no test holds a command to a count.
-`git_spawns_test::git_started_per_command` in `tests/scenario/`, ignored by
-default, prints the count and a tally by arguments for each of a fixed set of
-commands in a project of three members and two workweaves; run it with
-`--ignored --nocapture`.
+instrument, not a gate: no test holds a command to a count. The harness is
+`tests/common/spawn_count.rs`: `started_by` runs one command with its git traced
+and returns what it started, `project_with_two_workweaves` is the fixture the
+reports were taken on, and `table` renders a set of commands. Checked tests in
+`tests/scenario/git_spawns_test.rs` hold the instrument itself: the trace
+records what rwv starts, a second rwv appends to it, a command measured twice in
+one state starts the same git, and one that starts none counts zero.
+`git_spawns_test::git_started_per_command`, ignored by default, prints the count
+and a tally by arguments for each of the fixed set of commands in a project of
+three members and two workweaves; run it with `--ignored --nocapture` to
+re-measure after a change.
 
 The driving side is `tests/common/pause.rs`, and in the harness it is a pair
 of steps: one spawns rwv armed at a point and ends once it is held, and one

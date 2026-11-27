@@ -1,0 +1,123 @@
+//! Counts the git an rwv command starts, from the trace a `test-pause` build
+//! writes to `RWV_TEST_GIT_TRACE`: one line of arguments per start, appended,
+//! so every rwv sharing the file adds to it. The count comes from the binary,
+//! never from a clock, so two measurements of one command in one state agree.
+//!
+//! An instrument, not a budget: nothing here holds a command to a number. A
+//! test measures with [`started_by`] on a fixture of its own or on
+//! [`project_with_two_workweaves`], and [`table`] renders the fixed set of
+//! commands the spawn reports were taken over.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use super::scenario_runner::{self as runner, Scenario, Step};
+use super::scenario_sandbox::{Place, Repo, Sandbox, Seed};
+use super::scenario_steps::{a, create, ww};
+
+/// The arguments of every git one rwv command started, in order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Started(Vec<String>);
+
+impl Started {
+    pub fn lines(&self) -> &[String] {
+        &self.0
+    }
+
+    pub fn total(&self) -> usize {
+        self.0.len()
+    }
+
+    /// How many times each distinct argument list was started, most first.
+    pub fn tally(&self) -> Vec<(usize, &str)> {
+        let mut by_args: BTreeMap<&str, usize> = BTreeMap::new();
+        for args in &self.0 {
+            *by_args.entry(args.as_str()).or_default() += 1;
+        }
+        let mut rows: Vec<(usize, &str)> = by_args.into_iter().map(|(a, n)| (n, a)).collect();
+        rows.sort_by(|x, y| y.cmp(x));
+        rows
+    }
+
+    pub fn tally_text(&self) -> String {
+        self.tally()
+            .iter()
+            .map(|(n, args)| format!("{n:5}  git {args}\n"))
+            .collect()
+    }
+}
+
+/// Run `rwv <args>` at `at` with its git traced to `trace`, which every rwv
+/// given the same file appends to, and return what is in the file after it:
+/// the git this run started, from a fresh file.
+pub fn started_by(sb: &Sandbox, at: &Place, args: &[&str], trace: &Path) -> Started {
+    let _ = std::fs::remove_file(trace);
+    let out = sb
+        .rwv_command(&sb.place_root(at), args)
+        .env("RWV_TEST_GIT_TRACE", trace)
+        .output()
+        .unwrap_or_else(|e| panic!("rwv {args:?} failed to start: {e}"));
+    assert!(
+        out.status.success(),
+        "rwv {args:?} failed:\n{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    Started(
+        std::fs::read_to_string(trace)
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect(),
+    )
+}
+
+/// A project of three members and two workweaves, one with work to land.
+pub fn project_with_two_workweaves() -> Sandbox {
+    let sb = Sandbox::new(Seed::default());
+    runner::run_in(
+        &sb,
+        Scenario {
+            name: "two workweaves, one with work to land",
+            seed: Seed::default(),
+            steps: vec![
+                create("w1"),
+                create("w2"),
+                Step::commit(&ww("w1"), Repo::App, "w1-app"),
+                Step::commit(&ww("w1"), Repo::Lib, "w1-lib"),
+            ],
+        },
+    )
+    .assert_green();
+    sb
+}
+
+/// The commands the spawn reports were taken over, each where it runs.
+pub fn reported_commands() -> Vec<(Place, &'static [&'static str])> {
+    vec![
+        (ww("w1"), &["status"]),
+        (a(), &["workweave", "list"]),
+        (ww("w1"), &["prime"]),
+        (ww("w1"), &["lock", "--commit"]),
+        (ww("w1"), &["doctor"]),
+        (ww("w1"), &["land"]),
+        (ww("w2"), &["sync"]),
+    ]
+}
+
+/// One row per command with its count, then each command's tally by arguments.
+pub fn table(sb: &Sandbox, commands: &[(Place, &[&str])]) -> String {
+    let mut summary = String::new();
+    let mut detail = String::new();
+    for (i, (at, args)) in commands.iter().enumerate() {
+        let started = started_by(sb, at, args, &sb.root.join(format!("trace-{i}")));
+        summary.push_str(&format!("{:6}  rwv {}\n", started.total(), args.join(" ")));
+        detail.push_str(&format!(
+            "rwv {}: {} git\n{}\n",
+            args.join(" "),
+            started.total(),
+            started.tally_text()
+        ));
+    }
+    format!("{detail}{summary}")
+}
