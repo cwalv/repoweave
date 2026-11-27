@@ -554,3 +554,24 @@ fn a_backup_restore_over_a_checkout_whose_git_still_runs_refuses_busy() {
     }
     std::fs::write(&go, "go\n").unwrap();
 }
+
+/// What a hook prints reaches the operator once git exits: a pre-commit
+/// hook that refuses a bracketed commit is named by what it said on both
+/// streams.
+#[cfg(unix)]
+#[test]
+fn a_refusing_hooks_output_reaches_the_operator_after_git_exits() {
+    let w = weave();
+    w.member_moves();
+    common::write_executable(
+        &w.hooks.join("pre-commit"),
+        "#!/bin/sh\necho 'lint: 3 files checked'\necho 'lint: trailing space in rwv.lock' >&2\nexit 1\n",
+    );
+
+    let out = w.run(&["lock", "--commit"]);
+
+    let text = said(&out);
+    assert!(!out.status.success(), "{text}");
+    assert!(text.contains("lint: trailing space in rwv.lock"), "{text}");
+    assert!(text.contains("lint: 3 files checked"), "{text}");
+}
