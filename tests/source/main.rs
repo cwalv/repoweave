@@ -1,6 +1,7 @@
 #[path = "../common/mod.rs"]
 mod common;
 
+mod advisory_locks_go_through_locked_file_test;
 mod ambient_binding_has_one_owner_test;
 mod backslash_respelling_has_one_home_test;
 mod book_build_test;
