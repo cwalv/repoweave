@@ -8158,9 +8158,13 @@ mod population_tests {
         let (_tmp, repo) = repo_with(&[("a.txt", b"a\n")], "", LineEndings::Verbatim);
         let dest = unpopulated(&repo, "w");
 
-        assert!(population()
+        let refused = population()
             .check_out_paths(&dest, &paths(&["nope.txt"]))
-            .is_err());
+            .unwrap_err();
+        assert!(
+            format!("{refused:#}").contains("nope.txt"),
+            "the refusal names the path it could not check out: {refused:#}"
+        );
     }
 
     under_both_line_endings!(
