@@ -162,7 +162,7 @@ fn every_anyhow_constructor_spelling_is_a_bare_site() {
 /// Refusals that decline on purpose and name no token are owed one, and the
 /// debt does not grow: a new declining site mints a token, or this number
 /// rises in the change that adds it.
-const OWED_SITES_CEILING: u32 = 33;
+const OWED_SITES_CEILING: u32 = 32;
 
 #[test]
 fn the_owed_untokened_sites_do_not_outgrow_their_ceiling() {

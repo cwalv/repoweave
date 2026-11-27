@@ -1685,7 +1685,7 @@ fn check_env_input_reads(src_dir: &Path, allowlist: &HashSet<String>) -> Vec<Str
             }
         };
 
-        let production_content = before_test_module(&content);
+        let production_content = production_of(&path, &content);
 
         // Comment lines (// and ///) are dropped so that doc examples and
         // annotations don't produce false positives.
@@ -1915,7 +1915,7 @@ fn check_vcs_seam_bypasses(src_dir: &Path) -> Vec<String> {
             }
         };
 
-        let production = before_test_module(&content);
+        let production = production_of(&path, &content);
         let own_staging =
             rel.starts_with("bin/") || rel == "durable_file.rs" || rel == "vcs/testing.rs";
         for (line_no, text) in string_literals(production)
@@ -2666,6 +2666,46 @@ fn before_test_module(content: &str) -> &str {
     content
 }
 
+/// The production text of the source file at `path`: nothing for a file that
+/// a `#[cfg(test)] mod <name>;` declaration in its parent module names, since
+/// that whole file is test code, otherwise everything before the file's own
+/// inline test module ([`before_test_module`]).
+fn production_of<'a>(path: &Path, content: &'a str) -> &'a str {
+    if declared_by_cfg_test_mod(path) {
+        ""
+    } else {
+        before_test_module(content)
+    }
+}
+
+/// Whether the module file `path` is declared as `#[cfg(test)] mod <name>;` by
+/// its parent module: `src/a/b.rs` by `src/a.rs` or `src/a/mod.rs`.
+fn declared_by_cfg_test_mod(path: &Path) -> bool {
+    let (Some(dir), Some(name)) = (path.parent(), path.file_stem().and_then(OsStr::to_str)) else {
+        return false;
+    };
+    let Some(parent_name) = dir.file_name().and_then(OsStr::to_str) else {
+        return false;
+    };
+    let parents = [
+        dir.with_file_name(format!("{parent_name}.rs")),
+        dir.join("mod.rs"),
+    ];
+    parents.iter().any(|parent| {
+        let Ok(text) = fs::read_to_string(parent) else {
+            return false;
+        };
+        let lines: Vec<&str> = text.lines().map(str::trim).collect();
+        lines.windows(2).any(|pair| {
+            pair[0].starts_with("#[cfg(test)]")
+                && pair[1]
+                    .trim_start_matches("pub(crate) ")
+                    .trim_start_matches("pub ")
+                    == format!("mod {name};")
+        })
+    })
+}
+
 /// True if `text` opens an inline module body, under any name and any
 /// visibility.
 ///
@@ -2738,7 +2778,7 @@ fn src_code_doc_filenames(root: &Path) -> HashSet<String> {
         let Ok(content) = fs::read_to_string(&path) else {
             continue;
         };
-        for line in before_test_module(&content).lines() {
+        for line in production_of(&path, &content).lines() {
             for token in doc_path_tokens(code_on_line(line)) {
                 names.insert(token_filename(token).to_owned());
             }
@@ -2993,7 +3033,7 @@ fn src_code_identifiers(root: &Path) -> HashSet<String> {
         let Ok(content) = fs::read_to_string(&path) else {
             continue;
         };
-        for line in before_test_module(&content).lines() {
+        for line in production_of(&path, &content).lines() {
             let mut rest = code_on_line(line);
             while let Some(start) = rest.find(|c: char| c.is_ascii_alphabetic() || c == '_') {
                 let tail = &rest[start..];
@@ -3416,7 +3456,7 @@ fn declared_src_types(root: &Path) -> HashSet<String> {
         let Ok(content) = fs::read_to_string(&path) else {
             continue;
         };
-        for line in before_test_module(&content).lines() {
+        for line in production_of(&path, &content).lines() {
             if let Some(cap) = declaration.captures(line) {
                 types.insert(cap[1].to_owned());
             }
@@ -4267,7 +4307,7 @@ fn src_code_kebab_words(root: &Path) -> HashSet<String> {
         let Ok(content) = fs::read_to_string(&path) else {
             continue;
         };
-        let production = before_test_module(&content);
+        let production = production_of(&path, &content);
         for line in production.lines() {
             words.extend(
                 re.find_iter(code_on_line(line))
@@ -6339,6 +6379,30 @@ mod tests {
             .map(|s| (*s).to_owned())
             .collect();
         assert!(check_env_input_reads(&src, &allow).is_empty());
+    }
+
+    /// A file a parent declares `#[cfg(test)] mod name;` is test code
+    /// throughout: its env reads are no production read, and the same file
+    /// undeclared is one.
+    #[test]
+    fn a_cfg_test_sibling_file_is_not_production_to_the_env_scan() {
+        let tmp = crate::tempdir().expect("tempdir");
+        let src = tmp.path().join("src");
+        fs::create_dir_all(src.join("a")).unwrap();
+        fs::write(
+            src.join("a/a_tests.rs"),
+            "fn f() { let _ = std::env::var(\"TEST_ONLY\"); }\n",
+        )
+        .unwrap();
+        fs::write(src.join("a.rs"), "mod a_tests;\n").unwrap();
+        let undeclared = check_env_input_reads(&src, &HashSet::new());
+        assert!(
+            undeclared.iter().any(|e| e.contains("TEST_ONLY")),
+            "{undeclared:?}"
+        );
+        fs::write(src.join("a.rs"), "#[cfg(test)]\nmod a_tests;\n").unwrap();
+        let declared = check_env_input_reads(&src, &HashSet::new());
+        assert!(declared.is_empty(), "{declared:?}");
     }
 
     /// An unlisted env read fails the check (seeded-failure proof).
