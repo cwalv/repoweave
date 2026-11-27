@@ -297,3 +297,15 @@ fn install_takes_a_boolean() {
     assert!(!run.ok, "{}", run.text);
     assert!(run.text.contains("install"), "{}", run.text);
 }
+
+#[test]
+fn unsetting_install_restores_the_hook() {
+    let weave = Weave::new();
+    weave.ok(&["integration", "set", "uv-workspace", "install", "false"]);
+    weave.ok(&["integration", "set", "uv-workspace", "install", "--unset"]);
+    let manifest = std::fs::read_to_string(weave.ws.join("projects/app/rwv.toml")).unwrap();
+    assert!(!manifest.contains("install"), "{manifest}");
+
+    let run = weave.ok(&["materialize"]);
+    assert!(weave.uv_ran(), "the default runs the hook:\n{}", run.text);
+}
