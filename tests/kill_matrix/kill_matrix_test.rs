@@ -2788,6 +2788,20 @@ pub(super) const POINTS: &[Row] = &[
         elsewhere: "every verb that records an operation passes it once; a landing records its plan at recorded instead.",
     },
     Row {
+        point: "member-move-entered",
+        cells: &[],
+        same_as: &[],
+        timing_dependent: false,
+        elsewhere: "reached only by `rwv member move`, which writes two projects and whose shape needs two: its kills are `member_move_test.rs`'s, each ended by `--continue` and by `rwv abort`.",
+    },
+    Row {
+        point: "member-move-left",
+        cells: &[],
+        same_as: &[],
+        timing_dependent: false,
+        elsewhere: "as member-move-entered.",
+    },
+    Row {
         point: "push-members",
         cells: &[],
         same_as: &[],

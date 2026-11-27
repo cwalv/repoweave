@@ -315,3 +315,58 @@ fn a_member_moves_back_and_several_move_at_once() {
     assert!(manifest(&w.ws, "app").contains(both[0].as_str()));
     assert!(manifest(&w.ws, "tools").contains(both[1].as_str()));
 }
+
+fn move_killed_at(w: &Weave, point: &str) {
+    let mut cmd = common::rwv_std();
+    cmd.args(["member", "move", &w.member, "--to", "tools"])
+        .current_dir(&w.ws);
+    let held = common::pause::Paused::spawn(cmd, point, &w.ws.parent().unwrap().join("pause"))
+        .expect("the move is held at its point");
+    held.kill();
+    assert!(
+        w.ws.join(".rwv-op").exists(),
+        "the kill leaves the op recorded"
+    );
+}
+
+const KILLED_AFTER: [&str; 2] = ["member-move-entered", "member-move-left"];
+
+#[test]
+fn a_move_killed_after_a_commit_is_ended_by_abort_with_both_projects_back() {
+    for point in KILLED_AFTER {
+        let w = weave();
+        let heads = |w: &Weave| {
+            (
+                common::git_in(&project_dir(&w.ws, "app"), &["rev-parse", "HEAD"]),
+                common::git_in(&project_dir(&w.ws, "tools"), &["rev-parse", "HEAD"]),
+            )
+        };
+        let before = heads(&w);
+        move_killed_at(&w, point);
+
+        let aborted = cli::succeed(&["abort"], &w.ws);
+
+        assert_eq!(heads(&w), before, "{point}: {}", cli::describe(&aborted));
+        assert!(manifest(&w.ws, "app").contains(&w.member), "{point}");
+        assert!(!manifest(&w.ws, "tools").contains(&w.member), "{point}");
+        assert!(!w.ws.join(".rwv-op").exists(), "{point}");
+        leaves_nothing_of_the_op(&w);
+    }
+}
+
+#[test]
+fn a_move_killed_after_a_commit_is_finished_by_continue() {
+    for point in KILLED_AFTER {
+        let w = weave();
+        move_killed_at(&w, point);
+
+        let resumed = cli::succeed(&["member", "move", "--continue"], &w.ws);
+
+        assert!(cli::describe(&resumed).contains("Moved"), "{point}");
+        assert!(!manifest(&w.ws, "app").contains(&w.member), "{point}");
+        assert!(manifest(&w.ws, "tools").contains(&w.member), "{point}");
+        assert_eq!(commits(&project_dir(&w.ws, "tools")), "2", "{point}");
+        assert!(!w.ws.join(".rwv-op").exists(), "{point}");
+        leaves_nothing_of_the_op(&w);
+    }
+}

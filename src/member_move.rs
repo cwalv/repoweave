@@ -315,6 +315,7 @@ fn enter_destination(
         .inspect_err(|_| {
             restore.restore();
         })?;
+        crate::test_pause::point("member-move-entered");
     }
     settled
 }
@@ -395,6 +396,7 @@ fn leave_source(
         .inspect_err(|_| {
             restore.restore();
         })?;
+        crate::test_pause::point("member-move-left");
     }
     settled
 }
