@@ -115,6 +115,27 @@ A violation prints the shortest trace from an initial state, and for
   workspace it owns or one it holds by lease, carries its key
   (`--mut-lease-unkeyed`, a write in the leased workspace left unkeyed,
   is `STALE-MARKER`: its own abort cannot take it up).
+- `adopt.rs`: `rwv adopt`, a project of another weave moved with its
+  member clones into this weave under one record (owner at the destination,
+  leases at the source and at each workweave): the source's surfacing taken
+  down, each member and then the project moved, each moved store's
+  checkouts relinked, each workweave's marker re-pointed, the destination
+  surfaced. A move is a rename, or across filesystems (`--cross-fs`) a copy
+  into a staging directory, verified and renamed into place, then the source
+  removed. rwv is killed between any two steps and inside a copy; the
+  operator edits a clone wherever one stands while no verb runs, and merges
+  by hand two copies a kill left standing that differ, which the move
+  refuses naming both. `--continue` goes on; `rwv abort` takes the
+  destination's surfacing down, re-points the markers, moves every clone back
+  and relinks and surfaces at the source. Any edit gone is `LOSS`; once no
+  record stands, a clone on both sides, a copy a kill cut short standing as
+  the clone, or a link, marker or surfacing naming the side the project is
+  not on is `WRONG-WRITE`. Mutants: a move that removes its source over two
+  differing copies without comparing (`--mut-both-unchecked`), a leftover
+  staging directory taken as the copy (`--mut-staging-trusted`), an abort
+  that leaves the markers at the destination (`--mut-abort-skips-repoint`),
+  and a copy that removes its source before the rename
+  (`--mut-remove-before-rename`).
 - `hold.rs`: one checkout's hold and marker as other processes see them.
   A writer runs a bracketed write whose VCS step is a child it leads (the
   marker names the child's group before the handshake byte lets it run
@@ -427,6 +448,7 @@ The bounds each explorer reaches there:
 | `restore` | each target at edits 1, moves 1, kills 1; working, next-commit, merge and whole at edits 2, moves 1, kills 2, concurrent | |
 | `integrate` | replay over 2 repos at kills 2, hand 1, moves 1; copy and merge over 2 repos at kills 3, hand 2, moves 1; replay over 1 repo at kills 4, hand 3, moves 2; replay and copy concurrent at kills 2, hand 2, moves 1 | copy 12.0M states, 673 MB |
 | `update` | 3 repos, 6 kills | |
+| `adopt` | 2 members and the project across filesystems, 6 kills, 4 edits | 3.1M states, 157 MB, 12 s |
 | `checkouts` | create at edits 12, commits 8, kills 12; remove at edits 10, commits 6, kills 10, with and without consent; each concurrent | remove with consent 25.8M states, 1.7 GB, 6 minutes |
 | `recovers` | 4 calls | |
 | `linked` | every plan and leftover marker at 15 edits, 15 kills, concurrent | 293K states, 46 MB |
@@ -472,6 +494,10 @@ GB) and kills 2, hand 2 (33.9M states, 1.4 GB).
   (an edit is a file), and a checkout on a branch, whose commits the branch
   keeps reachable, so only a detached HEAD's commits are at stake.
 - `recovers` declares no reductions.
+- For `adopt`: a member already in the destination's pool, whose incoming
+  clone stays at the source and is removed after the record is cleared;
+  the `clone-topology` refusal before anything moves; an operator's edit
+  while a verb runs.
 - A set-aside taken from a set-back checkout: the carry explorer sets a
   checkout back and sets edits aside, but not the one from the other.
 - `BringTo::TakeFilesAsEdits`, and a set-aside over a checkout whose

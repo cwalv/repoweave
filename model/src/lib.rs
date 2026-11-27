@@ -3,6 +3,7 @@
 //! The binary explores it; the repoweave suite links the step tables to the
 //! code.
 
+pub mod adopt;
 pub mod bracket;
 pub mod carry;
 pub mod checkouts;
