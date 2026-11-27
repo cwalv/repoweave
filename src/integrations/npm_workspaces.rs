@@ -154,6 +154,11 @@ impl Integration for NpmWorkspaces {
     }
 
     fn activate(&self, ctx: &IntegrationContext) -> anyhow::Result<Vec<Issue>> {
+        if let Err(issue) =
+            ctx.settings_or_issue::<crate::manifest::LockedInstallConfig>(self.name())
+        {
+            return Ok(vec![issue]);
+        }
         let paths = ctx.detect_repos_with_manifest("package.json");
         // The authored `workspaces` list is a function of the manifest alone.
         // Returning early instead would make it a function of history too: the
@@ -200,6 +205,11 @@ impl Integration for NpmWorkspaces {
     }
 
     fn check(&self, ctx: &IntegrationContext) -> anyhow::Result<Vec<Issue>> {
+        if let Err(issue) =
+            ctx.settings_or_issue::<crate::manifest::LockedInstallConfig>(self.name())
+        {
+            return Ok(vec![issue]);
+        }
         let paths = ctx.detect_repos_with_manifest("package.json");
         if paths.is_empty() {
             return Ok(vec![]);
@@ -225,6 +235,11 @@ impl Integration for NpmWorkspaces {
     ///   diverges from what the current config would generate.
     /// - **CLEAN**: marker present and content matches.
     fn verify(&self, ctx: &IntegrationContext) -> anyhow::Result<Vec<Issue>> {
+        if let Err(issue) =
+            ctx.settings_or_issue::<crate::manifest::LockedInstallConfig>(self.name())
+        {
+            return Ok(vec![issue]);
+        }
         let repo_paths = ctx.detect_repos_with_manifest("package.json");
         if repo_paths.is_empty() {
             return Ok(orphaned_region_issues::<JsonDoc<XRepoweaveMarker>>(

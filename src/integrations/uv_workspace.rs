@@ -466,6 +466,11 @@ impl Integration for UvWorkspace {
     }
 
     fn activate(&self, ctx: &IntegrationContext) -> anyhow::Result<Vec<Issue>> {
+        if let Err(issue) =
+            ctx.settings_or_issue::<crate::manifest::LockedInstallConfig>(self.name())
+        {
+            return Ok(vec![issue]);
+        }
         let paths = ctx.detect_repos_with_manifest("pyproject.toml");
         // The authored `members` list is a function of the manifest alone.
         // Returning early instead would make it a function of history too: the
@@ -508,6 +513,11 @@ impl Integration for UvWorkspace {
     }
 
     fn check(&self, ctx: &IntegrationContext) -> anyhow::Result<Vec<Issue>> {
+        if let Err(issue) =
+            ctx.settings_or_issue::<crate::manifest::LockedInstallConfig>(self.name())
+        {
+            return Ok(vec![issue]);
+        }
         let paths = ctx.detect_repos_with_manifest("pyproject.toml");
         if paths.is_empty() {
             return Ok(vec![]);
@@ -533,6 +543,11 @@ impl Integration for UvWorkspace {
     ///   diverges from what the current config would generate.
     /// - **CLEAN**: marker present and content matches.
     fn verify(&self, ctx: &IntegrationContext) -> anyhow::Result<Vec<Issue>> {
+        if let Err(issue) =
+            ctx.settings_or_issue::<crate::manifest::LockedInstallConfig>(self.name())
+        {
+            return Ok(vec![issue]);
+        }
         let repo_paths = ctx.detect_repos_with_manifest("pyproject.toml");
         if repo_paths.is_empty() {
             return Ok(orphaned_region_issues::<TomlDoc>(
