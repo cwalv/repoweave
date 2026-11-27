@@ -216,16 +216,16 @@ fn the_advised_member_remove_delete_clears_the_leftover_checkout() {
     let bare = w.root.join("../gone.git");
     common::git_in(&w.root, &["init", "-q", "--bare", bare.to_str().unwrap()]);
     common::git_in(
-        &w.root.join(GONE),
+        w.root.join(GONE),
         &["push", "-q", bare.to_str().unwrap(), "main"],
     );
     common::git_in(
-        &w.root.join(GONE),
+        w.root.join(GONE),
         &["remote", "add", "origin", bare.to_str().unwrap()],
     );
-    common::git_in(&w.root.join(GONE), &["fetch", "-q", "origin"]);
+    common::git_in(w.root.join(GONE), &["fetch", "-q", "origin"]);
     common::git_in(
-        &w.root.join(GONE),
+        w.root.join(GONE),
         &["branch", "-q", "--set-upstream-to=origin/main", "main"],
     );
 
