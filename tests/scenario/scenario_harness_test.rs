@@ -4071,6 +4071,62 @@ macro_rules! holding_rwv {
     };
 }
 
+/// The planner composes by merge only a tip that diverged from what it takes
+/// in: a seat whose `repo` tip `main` already holds off its first-parent
+/// chain, by a merge of a side branch, lands without composing that repo.
+fn a_tip_the_target_holds_off_its_first_parents_lands_uncomposed(repo: Repo) {
+    let mut steps = vec![
+        Step::rwv(&a(), &["branch", "set-history", "merge"]).expect(Exit::Succeeds),
+        Step::rwv(&a(), &["workweave", "create", "--project", "proj", "w1"]).expect(Exit::Succeeds),
+        Step::git(&a(), repo, &["switch", "-q", "-c", "side"]),
+        Step::commit(&a(), repo, "side"),
+        Step::git(&a(), repo, &["switch", "-q", "main"]),
+        Step::git(
+            &a(),
+            repo,
+            &["merge", "-q", "--no-ff", "side", "-m", "merge side"],
+        ),
+    ];
+    if repo == Repo::App {
+        steps.push(
+            Step::rwv(
+                &a(),
+                &["member", "pin", "local/remotes/app", "HEAD", "--commit"],
+            )
+            .expect(Exit::Succeeds)
+            .may_rewind(&[Repo::App]),
+        );
+    }
+    steps.push(Step::git(
+        &ww("w1"),
+        repo,
+        &["reset", "-q", "--hard", "side"],
+    ));
+    steps.push(match repo {
+        Repo::App => Step::rwv(&ww("w1"), &["lock", "--commit"]).expect(Exit::Succeeds),
+        _ => Step::commit(&ww("w1"), Repo::Lib, "w1-lib"),
+    });
+    steps.push(
+        Step::rwv(&ww("w1"), &["land"])
+            .expect(Exit::Succeeds)
+            .claim(match repo {
+                Repo::App => Claim::OutputContains("local/remotes/app: up-to-date"),
+                _ => Claim::OutputLacks("merged with main"),
+            }),
+    );
+    bad_steps("a contained tip lands uncomposed", steps).assert_fully_decided_green();
+}
+
+#[test]
+fn a_member_tip_the_target_holds_off_its_first_parents_lands_uncomposed() {
+    a_tip_the_target_holds_off_its_first_parents_lands_uncomposed(Repo::App);
+}
+
+#[test]
+fn a_project_tip_the_target_holds_off_its_first_parents_lands_uncomposed() {
+    a_tip_the_target_holds_off_its_first_parents_lands_uncomposed(Repo::Proj);
+}
+
 const ADVANCE_TARGET: &str = "advance-target";
 
 fn landing_from(name: &'static str) -> Vec<Step> {

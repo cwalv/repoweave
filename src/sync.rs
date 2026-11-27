@@ -1448,8 +1448,7 @@ fn sync_one_repo(
 /// Compose in `repo`'s checkout, as the step keyed `step`, a merge commit
 /// joining `onto`, its first parent, and the branch checked out there, whose
 /// tip moves to it; a merge that step stopped is driven on. `false` where
-/// `onto` already sits on the branch's first-parent chain; a branch `onto`
-/// contains fast-forwards to it.
+/// `onto` already sits on the branch's first-parent chain.
 pub(crate) fn compose_merge(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
@@ -1463,18 +1462,6 @@ pub(crate) fn compose_merge(
         let store = views.store_handle(vcs, repo)?;
         if store.history().on_first_parents(head.id(), onto.id())? {
             return Ok(false);
-        }
-        if store.history().is_ancestor(head.id(), onto.id())? {
-            views.bring_to(
-                vcs,
-                repo,
-                crate::vcs::BringTo::Advance {
-                    to: onto.id().clone(),
-                    warrant: crate::vcs::MoveWarrant::FastForward,
-                },
-                None,
-            )?;
-            return Ok(true);
         }
     }
     crate::take_in::integrate_or_conflict(
@@ -4175,6 +4162,41 @@ fn spell_choices_for_target(dest: Option<&Path>, primary: &Path, project: &Proje
 /// into `refreshed`, so on refusal every checkout whose edits are not refused
 /// looks exactly as it did before acquisition.
 #[allow(clippy::too_many_arguments)]
+/// Refuse where another process is writing a checkout of the workspace at
+/// `workspace`: what that checkout holds is the write's half-done state, not
+/// edits to judge or a tip to land on.
+fn refuse_busy_checkouts(
+    views: &crate::views::Views,
+    project_dir: &Path,
+    workspace: &Path,
+) -> anyhow::Result<()> {
+    let members = Manifest::from_path(&project_dir.join(Manifest::FILE_NAME))
+        .map(|manifest| {
+            manifest
+                .iter_entries()
+                .map(|(path, entry)| (workspace.join(path.as_path()), vcs_for(entry.vcs_type)))
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let checkouts = std::iter::once((project_dir.to_path_buf(), project_vcs())).chain(members);
+    for (dir, vcs) in checkouts {
+        if !dir.exists() {
+            continue;
+        }
+        if let Some(busy) = views
+            .checkout(vcs.as_ref(), &dir)
+            .ok()
+            .and_then(|v| v.busy.clone())
+        {
+            return Err(crate::refusal::refusal(
+                RefusalKind::CheckoutBusy,
+                crate::check::busy_by_text(&dir, &busy.by),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn run_preconditions_after_acquire(
     views: &crate::views::Views,
     drifted: &mut Vec<DriftedCheckout>,
@@ -4191,6 +4213,10 @@ fn run_preconditions_after_acquire(
     dest_workspace_name: &str,
     started_as: &[String],
 ) -> anyhow::Result<PreconditionOutcome> {
+    refuse_busy_checkouts(views, cwd_project_dir, cwd_workspace_dir)?;
+    if let Some((dest_project_dir, dest_workspace_dir)) = dest {
+        refuse_busy_checkouts(views, dest_project_dir, dest_workspace_dir)?;
+    }
     let mut report = landing.judged.clone();
     let mut unjudged: Option<anyhow::Error> = None;
     let mut hold = |result: anyhow::Result<()>, report: &mut Report| {
@@ -7166,6 +7192,35 @@ fn checkout_moved_only_by_this_operation(
 /// `containment` says nothing is replayed. A checkout stopped in a step of
 /// this op resumes under that step's key. A rebase that rewrites the branch
 /// keeps it as a `rebased` backup first.
+/// A merge is planned only for a tip that diverged from what it takes in:
+/// a tip `onto` already holds reaching here is a planning fault, refused
+/// rather than moved.
+fn refuse_a_contained_merge(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+    onto: &CommitId,
+    label: &str,
+) -> anyhow::Result<()> {
+    let head = views.head(vcs, dir)?;
+    let contained = head.id() != onto
+        && views
+            .store_handle(vcs, dir)?
+            .history()
+            .is_ancestor(head.id(), onto)?;
+    if contained {
+        return Err(crate::untokened!(
+            InternalInvariant,
+            "{label}: a merge of {} into {} was planned, yet {} already holds the tip {}",
+            onto.short(),
+            dir.display(),
+            onto.short(),
+            head.id().short()
+        ));
+    }
+    Ok(())
+}
+
 fn journal_composition(
     ctx: &OpContext<'_>,
     vcs: &dyn Vcs,
@@ -7181,6 +7236,7 @@ fn journal_composition(
         return Ok(Some(key));
     }
     if how == Integration::Merge {
+        refuse_a_contained_merge(vcs, views, dir, onto.id(), &repo.to_string())?;
         return Ok(Some(op_state::journal_merging(
             &ctx.owner_workspace_dir,
             repo,
@@ -9701,18 +9757,13 @@ fn apply_project_strategy(
             {
                 return Ok(());
             }
-            if store.history().is_ancestor(head.id(), source_tip.id())? {
-                views.bring_to(
-                    vcs,
-                    cwd_project_dir,
-                    crate::vcs::BringTo::Advance {
-                        to: source_tip.id().clone(),
-                        warrant: crate::vcs::MoveWarrant::FastForward,
-                    },
-                    None,
-                )?;
-                return Ok(());
-            }
+            refuse_a_contained_merge(
+                vcs,
+                views,
+                cwd_project_dir,
+                source_tip.id(),
+                &RepoKey::Project.to_string(),
+            )?;
         }
         let taken = crate::take_in::integrate(
             vcs,
@@ -14741,6 +14792,40 @@ mod tests {
             None,
             "views whose operation ended still key their writes to it"
         );
+    }
+
+    #[test]
+    fn a_merge_is_refused_for_a_tip_what_it_takes_in_already_holds() {
+        let tmp = crate::tempdir().unwrap();
+        let repo = tmp.path().join("r");
+        init_repo(&repo);
+        git(&repo, &["switch", "-q", "-c", "side"]);
+        let side = commit(&repo, "side");
+        git(&repo, &["switch", "-q", "main"]);
+        commit(&repo, "main");
+        git(
+            &repo,
+            &["merge", "-q", "--no-ff", "side", "-m", "merge side"],
+        );
+        let merged = crate::views::Views::new().head(&*git_vcs(), &repo).unwrap();
+        git(&repo, &["switch", "-q", "side"]);
+        let views = crate::views::Views::new();
+        let refused =
+            refuse_a_contained_merge(&*git_vcs(), &views, &repo, merged.id(), "r").unwrap_err();
+        assert_eq!(
+            crate::refusal::kind_of(&refused),
+            None,
+            "an internal invariant, not a refusal: {refused:#}"
+        );
+        assert!(
+            format!("{refused:#}").contains(side.id().short()),
+            "{refused:#}"
+        );
+        git(&repo, &["switch", "-q", "main"]);
+        git(&repo, &["reset", "-q", "--hard", "HEAD~1"]);
+        let diverged = commit(&repo, "own");
+        assert_ne!(diverged.id(), merged.id());
+        refuse_a_contained_merge(&*git_vcs(), &views, &repo, side.id(), "r").unwrap();
     }
 
     // -----------------------------------------------------------------------
