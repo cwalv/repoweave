@@ -156,6 +156,13 @@ pub enum Action {
         at: Place,
         args: Vec<String>,
     },
+    /// rwv run with `RWV_TEST_KILL_VCS` set to `spec`, which kills the VCS
+    /// process it runs where the spec says.
+    RwvKillingVcs {
+        at: Place,
+        args: Vec<String>,
+        spec: &'static str,
+    },
     /// The choice line the last rwv step printed that begins `prefix` and
     /// holds `holding`, run at `at` word for word as the terminal shows it:
     /// by rwv, or by git for a VCS action; each placeholder it leaves for
@@ -245,6 +252,7 @@ impl Action {
         matches!(
             self,
             Action::Rwv { .. }
+                | Action::RwvKillingVcs { .. }
                 | Action::RwvPrinted { .. }
                 | Action::RwvPrintedChoice { .. }
                 | Action::RwvPaused { .. }
@@ -280,6 +288,9 @@ pub enum Tamper {
     /// Delete the files git's replays in a repo of a checkout record their
     /// picks in, as an operator clearing the git dir by hand does.
     DeleteReplayRecords(Place, Repo),
+    /// Drop every pick still to run from the plan of the rebase stopped in a
+    /// repo of a checkout, as `git rebase --edit-todo` does.
+    DropPicksFromRebasePlan(Place, Repo),
 }
 
 /// What a claim captured before its step ran.
@@ -950,6 +961,19 @@ impl Step {
             Action::Rwv {
                 at: at.clone(),
                 args: args.iter().map(|a| (*a).to_owned()).collect(),
+            },
+            Expect::undecided(),
+        )
+    }
+
+    /// `rwv args` at `at`, its VCS process killed as `spec` says.
+    pub fn rwv_killing_vcs(at: &Place, args: &[&str], spec: &'static str) -> Step {
+        Step::new(
+            format!("rwv {} (VCS killed at {spec})", args.join(" ")),
+            Action::RwvKillingVcs {
+                at: at.clone(),
+                args: args.iter().map(|a| (*a).to_owned()).collect(),
+                spec,
             },
             Expect::undecided(),
         )
@@ -1698,6 +1722,16 @@ impl Run<'_> {
                 self.last_code = out.status.code();
                 (out.status.success(), rendered(&out))
             }
+            Action::RwvKillingVcs { at, args, spec } => {
+                let args: Vec<&str> = args.iter().map(String::as_str).collect();
+                let out = sb
+                    .rwv_command(&sb.place_root(at), &args)
+                    .env("RWV_TEST_KILL_VCS", spec)
+                    .output()
+                    .unwrap_or_else(|e| panic!("rwv {args:?} failed to start: {e}"));
+                self.last_code = out.status.code();
+                (out.status.success(), rendered(&out))
+            }
             Action::RwvPrinted {
                 at,
                 found,
@@ -2292,6 +2326,25 @@ impl Run<'_> {
                     return Err(format!("{}: no index", index.display()));
                 }
                 std::fs::write(&index, content).map_err(|e| io(&index, e))
+            }
+            Tamper::DropPicksFromRebasePlan(at, repo) => {
+                let dir = sb.place_root(at).join(repo.rel_path());
+                let out = std::process::Command::new("git")
+                    .args(["rev-parse", "--git-path", "rebase-merge/git-rebase-todo"])
+                    .current_dir(&dir)
+                    .output()
+                    .map_err(|e| io(&dir, e))?;
+                let todo = dir.join(String::from_utf8_lossy(&out.stdout).trim());
+                let plan = std::fs::read_to_string(&todo).map_err(|e| io(&todo, e))?;
+                let kept: String = plan
+                    .lines()
+                    .filter(|line| !line.starts_with("pick "))
+                    .map(|line| format!("{line}\n"))
+                    .collect();
+                if kept == plan {
+                    return Err(format!("{}: no pick to drop", todo.display()));
+                }
+                std::fs::write(&todo, kept).map_err(|e| io(&todo, e))
             }
             Tamper::DeleteReplayRecords(at, repo) => {
                 let dir = sb.place_root(at).join(repo.rel_path());

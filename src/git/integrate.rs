@@ -366,7 +366,9 @@ fn merge_held_args(
 }
 
 /// Test builds only: the `--exec` line `RWV_TEST_KILL_VCS=<op>:between:<k>`
-/// names, which kills the rebase after its k-th pick.
+/// names, which kills the rebase after its k-th pick; `<op>:window:<k>`
+/// leaves the k-th pick's record line in git's done list with its pair
+/// unwritten, as a kill after git moved that line and before it ran does.
 fn test_kill_lines(operation: Operation) -> Vec<String> {
     if !cfg!(feature = "test-pause") || operation != Operation::Replay {
         return Vec::new();
@@ -381,6 +383,17 @@ fn test_kill_lines(operation: Operation) -> Vec<String> {
             format!(
                 "n=$(grep -c '^exec' \"$(git rev-parse --git-path rebase-merge/done)\"); \
                  [ $((n / 2)) -eq {k} ] && kill -9 $PPID; :"
+            ),
+        ],
+        (Some("replay"), Some("window"), Some(k)) if k.parse::<u32>().is_ok() => vec![
+            "--exec".to_owned(),
+            format!(
+                "n=$(grep -c '^exec' \"$(git rev-parse --git-path rebase-merge/done)\"); \
+                 if [ $((n / 2)) -eq {k} ]; then \
+                 for f in \"$(git rev-parse --absolute-git-dir)\"/{prefix}*; do \
+                 case \"$f\" in *.todo) ;; *) sed -i '$d' \"$f\";; esac; done; \
+                 kill -9 $PPID; fi; :",
+                prefix = super::replay::RECORD_PREFIX,
             ),
         ],
         _ => Vec::new(),

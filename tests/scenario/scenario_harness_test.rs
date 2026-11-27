@@ -2104,6 +2104,8 @@ every_scenario!(
     a_landing_stops_before_its_project_commit_where_no_record_describes_a_member_rebase,
     a_landing_takes_a_hand_rewritten_member_rebase_as_finished,
     a_landing_whose_replay_record_was_deleted_is_taken_as_finished,
+    a_landing_killed_in_a_record_line_is_taken_as_finished,
+    a_landing_whose_rebase_plan_was_edited_is_taken_as_finished,
     landing_writes_no_relock_of_its_own(scenarios::ProjectLands::FastForward),
     landing_writes_no_relock_of_its_own(scenarios::ProjectLands::Rebase),
     landing_writes_no_relock_of_its_own(scenarios::ProjectLands::Merge),
@@ -6970,6 +6972,18 @@ fn a_landing_takes_a_hand_rewritten_member_rebase_as_finished() {
 #[test]
 fn a_landing_whose_replay_record_was_deleted_is_taken_as_finished() {
     runner::run(scenarios::a_landing_whose_replay_record_was_deleted_is_taken_as_finished())
+        .assert_fully_decided_green();
+}
+
+#[test]
+fn a_landing_killed_in_a_record_line_is_taken_as_finished() {
+    runner::run(scenarios::a_landing_killed_in_a_record_line_is_taken_as_finished())
+        .assert_fully_decided_green();
+}
+
+#[test]
+fn a_landing_whose_rebase_plan_was_edited_is_taken_as_finished() {
+    runner::run(scenarios::a_landing_whose_rebase_plan_was_edited_is_taken_as_finished())
         .assert_fully_decided_green();
 }
 

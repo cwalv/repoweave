@@ -5738,7 +5738,7 @@ pub fn dc16_destroys_name_repos() -> Scenario {
                 marked: None,
             }),
             Step::rwv(&a(), &["backup", "drop", "--project", "proj"])
-                .expect(Exit::Code(2))
+                .expect(Exit::refuses_kind(RefusalKind::OpParked))
                 .claim(Claim::OutputContains("<REPO>"))
                 .claim(Claim::BackedUp {
                     repo: Repo::Lib,
@@ -9468,6 +9468,94 @@ pub fn a_landing_whose_replay_record_was_deleted_is_taken_as_finished() -> Scena
                 .expect(Exit::Succeeds)
                 .may_rewrite(&[Repo::App]),
             landed
+                .expect(Exit::Succeeds)
+                .claim(Claim::OutputLine("resolved by hand")),
+        ],
+    )
+}
+
+/// A landing whose replay of `app` git dies at its second pick, in the window
+/// after it moved the pick's record line to its done list and before that
+/// line ran: the continue finishes the replay with that pick's pair
+/// unrecorded, refuses, and `--take-as-finished` takes the branch as the
+/// landing's result.
+pub fn a_landing_killed_in_a_record_line_is_taken_as_finished() -> Scenario {
+    scenario(
+        "a landing killed in a record line is taken as finished",
+        vec![
+            Step::rwv(&a(), &["branch", "set-history", "linear"]).expect(Exit::Succeeds),
+            create("w"),
+            Step::commit(&ww("w"), Repo::App, "w-one"),
+            Step::commit(&ww("w"), Repo::App, "w-two"),
+            Step::rwv(&ww("w"), &["lock", "--commit"]).expect(Exit::Succeeds),
+            Step::commit(&a(), Repo::App, "main-app"),
+            Step::rwv(&a(), &["lock", "--commit"]).expect(Exit::Succeeds),
+            Step::rwv_killing_vcs(&ww("w"), &["land"], "replay:window:2")
+                .expect(Exit::refuses_kind(RefusalKind::OpParked))
+                .may_rewrite(&[Repo::App])
+                .may_rewind(&[Repo::App]),
+            Step::rwv(&ww("w"), &["land", "--continue"])
+                .expect(Exit::refuses_kind(RefusalKind::ReplayUnrecorded))
+                .may_rewrite(&[Repo::App])
+                .may_rewind(&[Repo::App])
+                .claim(Claim::OutputContains(
+                    "rwv land --continue --take-as-finished",
+                )),
+            Step::rwv(&ww("w"), &["land", "--continue", "--take-as-finished"])
+                .expect(Exit::Succeeds)
+                .may_rewrite(&[Repo::App]),
+            Step::git(&a(), Repo::App, &["log", "--format=%s", "-1", "main"])
+                .expect(Exit::Succeeds)
+                .claim(Claim::OutputLine("w-two")),
+        ],
+    )
+}
+
+/// A landing stopped on a conflict in `app` whose rebase plan the operator
+/// edits by hand, dropping the pick still to run: the continue finishes the
+/// replay with a scheduled commit no record accounts for, refuses, and
+/// `--take-as-finished` takes the branch as the landing's result, the
+/// dropped commit kept in the rebased backup.
+pub fn a_landing_whose_rebase_plan_was_edited_is_taken_as_finished() -> Scenario {
+    scenario(
+        "a landing whose rebase plan was edited is taken as finished",
+        vec![
+            Step::rwv(&a(), &["branch", "set-history", "linear"]).expect(Exit::Succeeds),
+            create("w"),
+            Step::hand_edit(&ww("w"), Repo::App, "README", "app\n", "app in w\n"),
+            Step::git(&ww("w"), Repo::App, &["commit", "-qam", "readme-w"]),
+            Step::commit(&ww("w"), Repo::App, "w-two"),
+            Step::rwv(&ww("w"), &["lock", "--commit"]).expect(Exit::Succeeds),
+            Step::hand_edit(&a(), Repo::App, "README", "app\n", "app on main\n"),
+            Step::git(&a(), Repo::App, &["commit", "-qam", "readme-main"]),
+            Step::rwv(&a(), &["lock", "--commit"]).expect(Exit::Succeeds),
+            Step::rwv(&ww("w"), &["land"])
+                .expect(Exit::refuses_kind(RefusalKind::OpParked))
+                .may_rewrite(&[Repo::App])
+                .may_rewind(&[Repo::App]),
+            Step::git(&ww("w"), Repo::App, &["checkout", "--ours", "README"]),
+            Step::hand_edit(
+                &ww("w"),
+                Repo::App,
+                "README",
+                "app on main\n",
+                "resolved by hand\n",
+            ),
+            Step::git(&ww("w"), Repo::App, &["add", "README"]),
+            Step::tamper(
+                "drop the pick still to run from app's rebase plan",
+                Tamper::DropPicksFromRebasePlan(ww("w"), Repo::App),
+            ),
+            Step::rwv(&ww("w"), &["land", "--continue"])
+                .expect(Exit::refuses_kind(RefusalKind::ReplayUnrecorded))
+                .may_rewrite(&[Repo::App])
+                .claim(Claim::OutputContains(
+                    "rwv land --continue --take-as-finished",
+                )),
+            Step::rwv(&ww("w"), &["land", "--continue", "--take-as-finished"])
+                .expect(Exit::Succeeds)
+                .may_rewrite(&[Repo::App]),
+            Step::git(&a(), Repo::App, &["show", "main:README"])
                 .expect(Exit::Succeeds)
                 .claim(Claim::OutputLine("resolved by hand")),
         ],

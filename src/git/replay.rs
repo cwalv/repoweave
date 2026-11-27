@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 /// The name, under the checkout's own git dir, of the record a replay of
 /// `old` onto `onto` keeps.
-const RECORD_PREFIX: &str = "rwv-replayed-";
+pub(super) const RECORD_PREFIX: &str = "rwv-replayed-";
 
 fn record_name(old: &CommitId, onto: &CommitId) -> String {
     format!("{RECORD_PREFIX}{}-{}", old.as_str(), onto.as_str())
