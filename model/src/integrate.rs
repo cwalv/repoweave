@@ -94,6 +94,9 @@ pub struct Mutants {
     /// The recover of the rewrite moves the branch to the rewrite though
     /// the operator committed on the recorded tip since the kill.
     pub rewrite_over_commits: bool,
+    /// The continue takes a repo whose stop a foreign tool ended as
+    /// concluded, without checking it stands on what the operation wrote.
+    pub foreign_unchecked: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1189,6 +1192,9 @@ fn core_step(cfg: &Cfg, s: &mut S) -> String {
                     s.untruthful =
                         Some("core relocked a repo whose record does not account for its tip");
                 }
+                if r.branch.picks.contains(&Pick::Foreign) && !r.accepted {
+                    s.untruthful = Some("the relock pins a commit the operation did not write");
+                }
                 s.lock[i] = r.branch.clone();
             }
             s.core = Some(Phase::Relocked);
@@ -1473,6 +1479,15 @@ fn classify(cfg: &Cfg, s: &mut S) -> String {
         start_call(s, CallOp::Integrate, How::Run);
         return format!("repo {ri} at its start: integrate (again)");
     }
+    if cfg.mutants.foreign_unchecked && matches!(r.rec, Rec::Stop { .. }) {
+        let tip = r.branch.clone();
+        s.repos[ri].rec = Rec::Done {
+            tip,
+            complete: true,
+        };
+        proc(s).r += 1;
+        return format!("repo {ri}: its stop is gone: concluded as the branch stands");
+    }
     let (complete, truthful) = fold(cfg, r);
     if complete && !truthful {
         s.untruthful = Some("the record says complete and maps a pick wrongly");
@@ -1709,6 +1724,18 @@ fn operator(cfg: &Cfg, s: &S) -> Vec<(S, String)> {
                     format!("operator continues repo {ri}'s VCS operation by hand"),
                 ));
             }
+            let mut t = s.clone();
+            t.hand_left -= 1;
+            let tr = &mut t.repos[ri];
+            let mut tip = tr.head.take().unwrap_or_else(|| tr.branch.clone());
+            tip.picks.push(Pick::Foreign);
+            tr.branch = tip;
+            tr.git = None;
+            tr.work = Work::Clean;
+            out.push((
+                t,
+                format!("a foreign tool ends repo {ri}'s stop and commits on its HEAD"),
+            ));
             let mut t = s.clone();
             t.hand_left -= 1;
             vcs_abort(&mut t.repos[ri]);

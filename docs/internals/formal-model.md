@@ -163,7 +163,10 @@ the stop state after its last commit), so a kill falls between or
   operator resolves conflicts, retypes a resolution while rwv runs
   (`--concurrent`), and with the `--hand` budget continues, cancels or
   skips by hand, adds a commit to the replay's plan or deletes its record
-  file; with `--moves` moves a branch to a tip of their own. The advised
+  file, or a foreign tool ends a stop and commits on its HEAD, which the
+  continue must not conclude over (the relock pinning a commit the
+  operation did not write is untruthful); with `--moves` moves a branch to
+  a tip of their own. The advised
   recovery is checked twice from every state no rwv call holds: following
   `--continue` (with `--take-as-finished` and `--abandon-interrupted` where
   a refusal names them) and following `rwv abort`.

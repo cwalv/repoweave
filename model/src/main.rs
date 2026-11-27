@@ -330,6 +330,7 @@ fn integrate_cfg(a: &Args) -> Result<integrate::Cfg, String> {
             in_place_first: a.has("--mut-in-place-first"),
             recover_writes_brought: a.has("--mut-recover-writes-brought"),
             rewrite_over_commits: a.has("--mut-rewrite-over-commits"),
+            foreign_unchecked: a.has("--mut-foreign-unchecked"),
         },
     })
 }
@@ -734,6 +735,8 @@ const RELEASE: &[&str] = &[
     "integrate replay --kills 1 --hand 0 --mut-in-place-first --expect STALE-MARKER",
     "integrate replay --kills 2 --hand 0 --mut-recover-writes-brought --expect RECORD-UNTRUTHFUL",
     "integrate replay --kills 2 --hand 1 --mut-rewrite-over-commits --expect LOSS",
+    "integrate replay --kills 0 --hand 1 --mut-foreign-unchecked --expect RECORD-UNTRUTHFUL",
+    "integrate merge --kills 0 --hand 1 --mut-foreign-unchecked --expect RECORD-UNTRUTHFUL",
     "update --repos 3 --kills 6",
     "update --repos 2 --kills 1 --mut-recompute --expect RECORD-UNTRUTHFUL",
     "integrate replay --kills 1 --hand 0 --mut-relock-no-skip --expect WRONG-WRITE",
