@@ -11,7 +11,7 @@ use super::{
 use crate::vcs::{
     Checkout, CommitId, Declaration, DeclareIn, Effect, FileChange, LockDriverPart,
     LockDriverSetup, MergeDriver, ProjectStore, RawRefName, RecordsAdvance, RecordsPublish,
-    RecordsSite, RemoteHandle, Store, VcsError,
+    RecordsSite, RemoteHandle, Store, StoreView, VcsError,
 };
 use std::path::PathBuf;
 
@@ -24,8 +24,12 @@ impl ProjectStore for GitVcs {
         records::RECORDS_BRANCH
     }
 
-    fn records_tip(&self, s: &Store, site: RecordsSite<'_>) -> Result<Option<CommitId>, VcsError> {
-        Self::records_tip_at(&run_in(s), site)
+    fn records_tip(&self, seen: &StoreView, site: RecordsSite<'_>) -> Option<CommitId> {
+        let branch = RawRefName::new(records::RECORDS_BRANCH);
+        match site {
+            RecordsSite::Local => seen.tip(&branch).cloned(),
+            RecordsSite::Remote(remote) => seen.copy(remote, &branch).cloned(),
+        }
     }
 
     fn write_records(

@@ -654,13 +654,16 @@ impl<'a> Store<'a> {
         self.handle.history().files(commit).map(snapshot_of)
     }
 
+    fn local_tip(&self) -> Result<Option<CommitId>, VcsError> {
+        let seen = self.views.store(self.vcs, self.repo)?;
+        Ok(self.project.records_tip(&seen, RecordsSite::Local))
+    }
+
     fn remote_tips(&self) -> Result<RemoteTips, VcsError> {
         let mut tips = Vec::new();
+        let seen = self.views.store(self.vcs, self.repo)?;
         for remote in &self.remotes {
-            if let Some(tip) = self
-                .project
-                .records_tip(&self.handle, RecordsSite::Remote(remote))?
-            {
+            if let Some(tip) = self.project.records_tip(&seen, RecordsSite::Remote(remote)) {
                 tips.push((remote.clone(), tip));
             }
         }
@@ -782,7 +785,7 @@ impl<'a> Store<'a> {
 
     /// The records as they stand, computed in memory: nothing is written.
     pub fn view(&self) -> Result<View, VcsError> {
-        let local = self.project.records_tip(&self.handle, RecordsSite::Local)?;
+        let local = self.local_tip()?;
         Ok(View {
             snapshot: self.fold(local, &self.remote_tips()?)?.snapshot,
         })
@@ -847,7 +850,7 @@ impl<'a> Store<'a> {
         unchanged: Unchanged,
     ) -> Result<Written, WriteError> {
         for _ in 0..WRITE_ATTEMPTS {
-            let local = self.project.records_tip(&self.handle, RecordsSite::Local)?;
+            let local = self.local_tip()?;
             let read = remotes()?;
             let fold = self.fold(local.clone(), &read)?;
             let folded = View {
@@ -933,6 +936,7 @@ impl<'a> Store<'a> {
                         .advance_records(&self.handle, local.as_ref(), to)?;
                 self.views.applied(self.vcs, self.repo, &effect)?;
                 if advance == RecordsAdvance::Lost {
+                    self.views.moved_unseen(self.repo);
                     continue;
                 }
             }
@@ -1093,11 +1097,7 @@ impl<'a> Store<'a> {
     /// The release the commit that last changed `branch`'s entry names, when
     /// it names one.
     pub fn writer_of(&self, branch: &BranchName) -> Result<Option<String>, VcsError> {
-        let mut tips: Vec<CommitId> = self
-            .project
-            .records_tip(&self.handle, RecordsSite::Local)?
-            .into_iter()
-            .collect();
+        let mut tips: Vec<CommitId> = self.local_tip()?.into_iter().collect();
         tips.extend(self.remote_tips()?.distinct());
         for tip in tips {
             let touching = Range {
@@ -1334,7 +1334,10 @@ mod tests {
         let tip = vcs
             .project(&dir)
             .unwrap()
-            .records_tip(&vcs.open_store(&dir).unwrap(), RecordsSite::Local)
+            .records_tip(
+                &vcs.open_store(&dir).unwrap().view().unwrap(),
+                RecordsSite::Local,
+            )
             .unwrap();
         assert!(matches!(
             store.write_dropping(|_| Ok(Vec::new()), &unreadable),
@@ -1343,7 +1346,10 @@ mod tests {
         assert_eq!(
             vcs.project(&dir)
                 .unwrap()
-                .records_tip(&vcs.open_store(&dir).unwrap(), RecordsSite::Local)
+                .records_tip(
+                    &vcs.open_store(&dir).unwrap().view().unwrap(),
+                    RecordsSite::Local
+                )
                 .unwrap(),
             tip
         );
@@ -1402,7 +1408,10 @@ mod tests {
         let tip = vcs
             .project(&dir)
             .unwrap()
-            .records_tip(&vcs.open_store(&dir).unwrap(), RecordsSite::Local)
+            .records_tip(
+                &vcs.open_store(&dir).unwrap().view().unwrap(),
+                RecordsSite::Local,
+            )
             .unwrap();
         let again = |_: &View| {
             Ok(vec![Write {
@@ -1414,7 +1423,10 @@ mod tests {
         assert_eq!(
             vcs.project(&dir)
                 .unwrap()
-                .records_tip(&vcs.open_store(&dir).unwrap(), RecordsSite::Local)
+                .records_tip(
+                    &vcs.open_store(&dir).unwrap().view().unwrap(),
+                    RecordsSite::Local
+                )
                 .unwrap(),
             tip
         );
@@ -1422,7 +1434,10 @@ mod tests {
         assert_ne!(
             vcs.project(&dir)
                 .unwrap()
-                .records_tip(&vcs.open_store(&dir).unwrap(), RecordsSite::Local)
+                .records_tip(
+                    &vcs.open_store(&dir).unwrap().view().unwrap(),
+                    RecordsSite::Local
+                )
                 .unwrap(),
             tip
         );

@@ -19,9 +19,9 @@ pub trait ProjectStore: Send + Sync {
     /// branch named like it, or below it, is refused.
     fn records_branch(&self) -> &'static str;
 
-    /// The tip of the records branch at `site`, or `None` where it has none:
-    /// never made and deleted read alike.
-    fn records_tip(&self, s: &Store, site: RecordsSite<'_>) -> Result<Option<CommitId>, VcsError>;
+    /// The tip of the records branch at `site` as `seen` holds it, or `None`
+    /// where it has none: never made and deleted read alike.
+    fn records_tip(&self, seen: &super::StoreView, site: RecordsSite<'_>) -> Option<CommitId>;
 
     /// A commit with `message` on top of `parents` (none: a commit with no
     /// history), referenced by nothing, whose tree is the first parent's
