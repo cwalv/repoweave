@@ -58,6 +58,8 @@ fn sample(spelling: &str) -> Option<Vec<&'static str>> {
         "workweave" => vec!["workweave", "--hook-mode"],
         "workweave create" => vec!["workweave", "create", "x2"],
         "workweave delete" => vec!["workweave", "delete", "s1"],
+        "workweave set-copy" => vec!["workweave", "set-copy", ".env"],
+        "workweave set-link" => vec!["workweave", "set-link", ".env"],
         "workweave set-default-create-basedir" => {
             vec!["workweave", "set-default-create-basedir", "elsewhere"]
         }
