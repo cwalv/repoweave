@@ -679,7 +679,7 @@ fn activate_warns_when_the_install_command_is_missing_and_fails_when_it_fails() 
     );
     assert!(
         stderr.contains(
-            "[warning] npm-workspaces: npm is not on PATH, so this integration's install \
+            "[warning: tool-missing] npm-workspaces: npm is not on PATH, so this integration's install \
              hook did not run"
         ),
         "the operator is owed the name of the tool that is missing; got:\n{stderr}"

@@ -359,8 +359,8 @@ pin. Unchanged entries are not individually reported.
 
 An unfiltered `--remote` also re-authors the enabled integrations' managed
 content against the advanced tree, and then reports any **member
-incompatibility** the advance exposed — a `[warning] <integration>:
-member-incompatibility: …` line on stderr, naming the value and its two
+incompatibility** the advance exposed — a `[warning: member-incompatibility]
+<integration>: …` line on stderr, naming the value and its two
 remedies. Advancing members can raise what they require above a value rwv seeded
 once and stepped back from (a go.work go directive below the members' `go.mod`),
 and `update --remote` is where you are standing when that happens. It is a

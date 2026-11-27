@@ -440,7 +440,7 @@ fn update_records_the_hooks_it_skipped_in_json() {
     let run = weave.ok_in(&weave.ws, &["update", "--remote", "--json", "-j", "1"]);
     assert!(
         run.stderr.contains(
-            "[warning] npm-workspaces: npm is not on PATH, so this integration's install hook \
+            "[warning: tool-missing] npm-workspaces: npm is not on PATH, so this integration's install hook \
              did not run; install npm, then run `rwv materialize`"
         ),
         "{}",

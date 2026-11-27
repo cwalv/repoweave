@@ -548,7 +548,7 @@ fn hook_whose_tool_is_missing_warns_and_the_other_hooks_still_run() {
         );
         (out.status.success(), report)
     };
-    let skipped_hook = "[warning] pnpm-workspaces: pnpm is not on PATH, so this \
+    let skipped_hook = "[warning: tool-missing] pnpm-workspaces: pnpm is not on PATH, so this \
                         integration's install hook did not run";
 
     for args in [&["doctor", "--fix"][..], &["activate", "app"][..]] {

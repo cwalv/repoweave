@@ -112,14 +112,10 @@ pub enum SurfacingMode {
 fn report_and_check_activation_issues(issues: &[crate::integration::Issue]) -> anyhow::Result<()> {
     let mut error_count = 0usize;
     for issue in issues {
-        let prefix = match issue.severity {
-            Severity::Warning => "warning",
-            Severity::Error => {
-                error_count += 1;
-                "error"
-            }
-        };
-        eprintln!("[{prefix}] {}: {}", issue.source, issue.message);
+        if issue.severity == Severity::Error {
+            error_count += 1;
+        }
+        eprintln!("{}", issue.line());
     }
     if error_count > 0 {
         return Err(crate::untokened!(
@@ -1047,11 +1043,11 @@ fn warn_integration_findings(
     manifest: &Manifest,
     ctx_base: &IntegrationContextBase,
 ) {
-    for issue in run_checks(integrations, manifest, ctx_base) {
-        eprintln!("[warning] {}: {}", issue.source, issue.message);
-    }
-    for issue in run_verifications(integrations, manifest, ctx_base) {
-        eprintln!("[warning (drift)] {}: {}", issue.source, issue.message);
+    for issue in run_checks(integrations, manifest, ctx_base)
+        .into_iter()
+        .chain(run_verifications(integrations, manifest, ctx_base))
+    {
+        eprintln!("{}", issue.line());
     }
 }
 
@@ -1443,14 +1439,10 @@ fn report_and_check_activate_hook_issues(
 ) -> anyhow::Result<()> {
     let mut error_count = 0usize;
     for issue in issues {
-        let prefix = match issue.severity {
-            Severity::Warning => "warning",
-            Severity::Error => {
-                error_count += 1;
-                "error"
-            }
-        };
-        eprintln!("[{prefix}] {}: {}", issue.source, issue.message);
+        if issue.severity == Severity::Error {
+            error_count += 1;
+        }
+        eprintln!("{}", issue.line());
     }
     if error_count == 0 {
         return Ok(());

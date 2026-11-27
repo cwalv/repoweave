@@ -55,7 +55,7 @@ materializing. One word names the operation on both sides.
    `tool-missing` warning and the others still run; a hook that runs and
    fails is an error.
 6. **Report.** The integrations' checks and verification run against what
-   the steps above left, and print as `[warning]` and `[warning (drift)]`
+   the steps above left, and print as `[warning: <kind>]`
    lines — the same pass, worded the same way, as `rwv activate` and
    `rwv workweave create` run.
 

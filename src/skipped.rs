@@ -150,8 +150,9 @@ impl SkippedEffect {
         let why = match &self.reason {
             SkipReason::ToolMissing { tool } => {
                 return format!(
-                    "[warning] {}: {tool} is not on PATH, so this integration's install hook \
-                     did not run; install {tool}, then run `{remedy}`",
+                    "[warning: {}] {}: {tool} is not on PATH, so this integration's install \
+                     hook did not run; install {tool}, then run `{remedy}`",
+                    crate::integration::IssueKind::ToolMissing.tag(),
                     self.source()
                 )
             }

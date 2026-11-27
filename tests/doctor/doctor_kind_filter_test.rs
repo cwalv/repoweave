@@ -506,7 +506,7 @@ fn a_clone_passes_over_a_missing_tool_and_the_kind_gate_fails_it() {
     let (ok, report) = run(&["clone", &project], &no_npm);
     assert!(ok, "clone must not fail over a missing tool:\n{report}");
     assert!(
-        report.contains("[warning] npm-workspaces: npm is not on PATH"),
+        report.contains("[warning: tool-missing] npm-workspaces: npm is not on PATH"),
         "clone must report the missing tool as a warning:\n{report}"
     );
 

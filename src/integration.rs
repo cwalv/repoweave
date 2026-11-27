@@ -348,6 +348,21 @@ impl Issue {
     pub fn fix_permitted(&self) -> bool {
         self.safe_to_fix && self.kind.fix_scope() == IssueFixScope::PerFinding
     }
+
+    /// The line a verb prints for this finding, headed by its severity and
+    /// the token `rwv explain` and `rwv doctor --kind` take, as doctor's are.
+    pub fn line(&self) -> String {
+        let severity = match self.severity {
+            Severity::Warning => "warning",
+            Severity::Error => "error",
+        };
+        format!(
+            "[{severity}: {}] {}: {}",
+            self.kind.tag(),
+            self.source,
+            self.message
+        )
+    }
 }
 
 /// Where the write that produces a surfaced file lands, which is what decides

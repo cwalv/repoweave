@@ -1590,3 +1590,60 @@ fn sync_to_is_no_verb() {
         common::cli::describe(&out)
     );
 }
+
+/// `rwv sync` and `rwv land` run serially by default because each repo's
+/// rebase or merge runs that repo's own hooks, which share the terminal; the
+/// stated reason holds only while the hooks do run.
+#[cfg(unix)]
+#[test]
+fn a_sync_and_a_landing_run_each_moved_members_hooks() {
+    let tmp = common::tempdir().unwrap();
+    let ws = tmp.path().join("ws");
+    std::fs::create_dir_all(ws.join("projects")).unwrap();
+    let origin = tmp.path().join("origins").join("lib.git");
+    std::fs::create_dir_all(origin.parent().unwrap()).unwrap();
+    common::init_bare_repo_with_commit(&origin);
+    let seat = tmp.path().join("ww");
+    for args in [
+        vec!["init", "--history", "linear", "demo"],
+        vec!["member", "add", &common::file_url(&origin)],
+        vec!["workweave", "create", "ww", "--dir", seat.to_str().unwrap()],
+    ] {
+        rwv().args(&args).current_dir(&ws).assert().success();
+    }
+    let member = std::fs::read_dir(ws.join("local"))
+        .unwrap()
+        .flatten()
+        .find_map(|owner| std::fs::read_dir(owner.path()).ok()?.flatten().next())
+        .unwrap()
+        .path();
+    let relative = member.strip_prefix(&ws).unwrap().to_path_buf();
+    let log = tmp.path().join("hooks.log");
+    for hook in ["post-rewrite", "post-merge"] {
+        common::write_executable(
+            &member.join(".git").join("hooks").join(hook),
+            format!("#!/bin/sh\necho {hook} >> '{}'\n", log.display()),
+        );
+    }
+    make_commit(&seat.join(&relative), "seat.txt", "seat\n", "seat work");
+    make_commit(&member, "main.txt", "main\n", "main work");
+    rwv()
+        .args(["lock", "--commit"])
+        .current_dir(&ws)
+        .assert()
+        .success();
+
+    rwv().arg("sync").current_dir(&seat).assert().success();
+    let ran = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        ran.contains("post-rewrite"),
+        "the rebase ran the member's hook: {ran:?}"
+    );
+
+    rwv().arg("land").current_dir(&seat).assert().success();
+    let ran = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        ran.contains("post-merge"),
+        "the fast-forward ran the member's hook: {ran:?}"
+    );
+}

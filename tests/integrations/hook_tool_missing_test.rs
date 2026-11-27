@@ -121,7 +121,7 @@ fn a_hook_that_cannot_find_its_tool_names_the_tool_its_integration_declares() {
         let stderr = String::from_utf8_lossy(&output.stderr);
 
         let expected = format!(
-            "[warning] {}: {} is not on PATH, so this integration's install hook did not run",
+            "[warning: tool-missing] {}: {} is not on PATH, so this integration's install hook did not run",
             case.integration, case.tool
         );
         if !output.status.success() {

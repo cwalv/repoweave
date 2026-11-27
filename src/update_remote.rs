@@ -682,7 +682,7 @@ fn update_for_project(
         for issue in
             crate::activate::member_incompatibilities(active_root, project_name, &project.manifest)
         {
-            eprintln!("[warning] {}: {}", issue.source, issue.message);
+            eprintln!("{}", issue.line());
         }
         skipped
     } else {

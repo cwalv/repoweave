@@ -239,7 +239,7 @@ fn activate_on_a_path_without(manifest: &str, body: &str) -> (bool, String) {
 /// The warning a hook whose `tool` is not on PATH leaves, in place of a run.
 fn skipped_hook_warning(integration: &str, tool: &str) -> String {
     format!(
-        "[warning] {integration}: {tool} is not on PATH, so this integration's install \
+        "[warning: tool-missing] {integration}: {tool} is not on PATH, so this integration's install \
          hook did not run"
     )
 }

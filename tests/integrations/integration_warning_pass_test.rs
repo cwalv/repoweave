@@ -161,7 +161,8 @@ fn activate_materialize_and_workweave_create_report_a_missing_managed_file_alike
         ("rwv materialize", &materialize, common::under(&ws, file)),
         ("rwv workweave create", &create, common::under(&seat, file)),
     ];
-    let expected_shape = "[warning (drift)] vscode-workspace: vscode-workspace managed file \
+    let expected_shape =
+        "[warning: managed-file-missing] vscode-workspace: vscode-workspace managed file \
                           missing: <path>; run rwv doctor --fix to regenerate";
     for (verb, run, path) in reports {
         let (shape, named) = the_missing_file_line(verb, run);

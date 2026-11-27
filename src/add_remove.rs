@@ -225,7 +225,7 @@ pub(crate) fn settle_manifest_and_lock(
         Ok(_) => {
             // Report only: the manifest change has already landed.
             for issue in crate::activate::member_incompatibilities(root, project, manifest) {
-                eprintln!("[warning] {}: {}", issue.source, issue.message);
+                eprintln!("{}", issue.line());
             }
             Ok(())
         }

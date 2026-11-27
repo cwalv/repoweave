@@ -100,7 +100,7 @@ flow:
    what the steps above left — after the hooks, which are what write a
    generated lock file — to detect drift between on-disk generated content and
    what they would produce now (Axis-2 content drift). Drift is reported as a
-   warning (`warning (drift): ...`), not an error — `activate` never authors
+   warning headed by its kind (`[warning: managed-file-drift] ...`), not an error — `activate` never authors
    content; the recovery hatch is `rwv doctor --fix`. The pass runs whether or
    not a hook failed.
 5. **Write `.rwv-active`.**
@@ -151,18 +151,19 @@ On success it ends with one line on stderr: `rwv activate: <project> is the
 active project`.
 
 Integration check findings and verification drift (if any) are reported as
-warnings on stderr, after the install hooks' output:
+warnings on stderr, after the install hooks' output, each headed by its finding
+kind, which `rwv explain <kind>` serves and `rwv doctor --kind <kind>` selects
+(drift is `managed-file-drift`):
 
 ```
-[warning] <integration>: <message>
-[warning (drift)] <integration>: <message>
+[warning: <kind>] <integration>: <message>
 ```
 
 Install hook output goes to stderr, the tools' own stdout included. A hook
 skipped for a missing tool prints:
 
 ```
-[warning] <integration>: <tool> is not on PATH, so this integration's install hook did not run; install <tool>, then run `rwv materialize`
+[warning: tool-missing] <integration>: <tool> is not on PATH, so this integration's install hook did not run; install <tool>, then run `rwv materialize`
 ```
 
 With `--no-materialize`, the skipped hooks are said in one line naming the verb
