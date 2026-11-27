@@ -1863,7 +1863,8 @@ impl WorkspaceContext {
         crate::refuse!(
             RefusalKind::DanglingActiveProject,
             "active project `{}` is set in `.rwv-active` but `projects/{}/` does not exist; \
-             run `rwv activate <existing-project>` or remove `.rwv-active`.{}",
+             `rwv doctor --fix` clears the pointer, or `rwv activate <existing-project>` \
+             selects another project.{}",
             name.as_str(),
             name.as_str(),
             hint,

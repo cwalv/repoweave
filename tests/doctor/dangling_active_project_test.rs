@@ -51,7 +51,8 @@ fn fail(ws: &Path, args: &[&str]) -> String {
 
 /// Standard error fragment all dangling-active errors must contain.
 const DANGLING_MARKER: &str = "does not exist";
-const ACTIVATE_HINT: &str = "rwv activate";
+const ACTIVATE_HINT: &str = "`rwv activate <existing-project>` selects another project";
+const FIX_HINT: &str = "`rwv doctor --fix` clears the pointer";
 
 fn assert_dangling_error(stderr: &str, project_name: &str) {
     assert!(
@@ -65,6 +66,14 @@ fn assert_dangling_error(stderr: &str, project_name: &str) {
     assert!(
         stderr.contains(ACTIVATE_HINT),
         "error must mention `rwv activate`; got: {stderr}"
+    );
+    assert!(
+        stderr.contains(FIX_HINT),
+        "error must name the fix that clears the pointer; got: {stderr}"
+    );
+    assert!(
+        !stderr.contains("remove `.rwv-active`"),
+        "error must not send the operator to edit `.rwv-active` by hand; got: {stderr}"
     );
 }
 
@@ -228,6 +237,12 @@ fn doctor_reports_dangling_active_project() {
 
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
+        stdout.contains(FIX_HINT)
+            && stdout.contains(ACTIVATE_HINT)
+            && !stdout.contains("remove `.rwv-active`"),
+        "the finding names the fix and the other verb, and no hand edit; got: {stdout}"
+    );
+    assert!(
         stdout.contains("stale-proj") && stdout.contains("does not exist"),
         "doctor output must name the dangling project; got: {stdout}"
     );
@@ -258,6 +273,16 @@ fn doctor_fix_clears_dangling_active() {
     assert!(
         !ws.join(".rwv-active").exists(),
         ".rwv-active must be removed by --fix"
+    );
+    let status = common::rwv()
+        .args(["status"])
+        .current_dir(&ws)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&status.stderr);
+    assert!(
+        !stderr.contains("dangling-active-project") && !stderr.contains("does not exist"),
+        "once the fix has run, no verb refuses on the pointer; got: {stderr}"
     );
 }
 

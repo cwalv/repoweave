@@ -8947,7 +8947,8 @@ impl CheckViolation {
                 missing_dir,
             } => format!(
                 "active project `{}` is set in `.rwv-active` but `{}` does not exist; \
-                     run `rwv activate <existing-project>` or remove `.rwv-active`",
+                     `rwv doctor --fix` clears the pointer, or `rwv activate <existing-project>` \
+                     selects another project",
                 project,
                 missing_dir.display()
             ),

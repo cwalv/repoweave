@@ -1160,7 +1160,7 @@ states and the choices each prints.
 - **Stale pointer** (`dangling-active-project`) — `.rwv-active` names a project whose `projects/<name>/` directory does not exist:
 
   ```
-  Error: active project `ghost` is set in `.rwv-active` but `projects/ghost/` does not exist; run `rwv activate <existing-project>` or remove `.rwv-active`.
+  Error: active project `ghost` is set in `.rwv-active` but `projects/ghost/` does not exist; `rwv doctor --fix` clears the pointer, or `rwv activate <existing-project>` selects another project.
   ```
 
   `rwv doctor` reports the same condition under that same token and, under `--fix`, clears the file — one token, one entry, whichever surface you met it on.
