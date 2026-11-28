@@ -382,3 +382,32 @@ fn the_scan_reads_a_trait_whole() {
         "a method name read empty: {vcs:?}"
     );
 }
+
+#[test]
+fn the_contract_lists_each_methods_the_table_names() {
+    let page = std::fs::read_to_string(
+        common::src_scan::src_dir().join("../docs/internals/vcs-backend-contract.md"),
+    )
+    .unwrap();
+    let mut missing = Vec::new();
+    for (trait_name, _, table) in SEAM {
+        let head = format!("### `{trait_name}` ");
+        let Some(start) = page.find(&head) else {
+            missing.push(format!("no section for {trait_name}"));
+            continue;
+        };
+        let section = &page[start + head.len()..];
+        let section = &section[..section
+            .find("\n### ")
+            .or_else(|| section.find("\n## "))
+            .unwrap_or(section.len())];
+        for (method, _) in *table {
+            if !section.contains(&format!("`{method}`")) {
+                missing.push(format!(
+                    "{trait_name}::{method} is not on the contract page"
+                ));
+            }
+        }
+    }
+    assert!(missing.is_empty(), "{}", missing.join("\n"));
+}

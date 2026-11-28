@@ -61,6 +61,79 @@ its answer from the others.
 | Working copy | `CheckoutOps::bring` (`BringTo::BranchTip` with an `EditsPolicy`: `Refuse`, `Carry`, `SetAside`; `TakeFilesAsEdits`), `stage` (`Staging`: the next-commit record written apart from a commit), `commit` (`CommitWhat`; a commit of paths takes their next-commit versions), `ignored` (the files the ignore rules hide, which the view does not list), `Vcs::has_commit_identity` | edits are observed and carried or set aside by the backend |
 | Lock driver (optional: `ProjectStore::merge_driver`) | `MergeDriver::state`, `install`, `declare`, `merging_commits` | the VCS runs `rwv lock --merge-driver` when it merges `rwv.lock`; one that cannot run fails the merge into the VCS's ordinary conflict, never a silent side. Without one, `rwv.lock` merges as text and a conflict stops for the operator |
 
+## The methods of each trait
+
+Each trait declares exactly the methods listed here; `each_seam_trait_declares_exactly_the_methods_its_table_names` in `tests/source/seam_surface_test.rs` reads the declarations and fails on a method added or removed without its entry, and `the_contract_lists_each_methods_the_table_names` fails on a page that lacks one. A designed method is one of the seam's entry points; an extra stands beside them for the reason given.
+
+### `Vcs` (`src/vcs.rs`)
+
+Designed: `identity`, `open`, `open_store`, `project_store`, `advice`.
+
+- `init_repo`: the designed init, for a repository with a checkout of its own.
+- `init_bare_repo`: the designed init, for a repository with no checkout of its own.
+- `clone_repo`: the designed clone, by the name it was built under.
+- `has_commit_identity`: the VCS's settings, read before the repository a verb commits in exists, where no view can hold them.
+
+### `StoreOps` (`src/vcs/handle.rs`)
+
+Designed: `id`, `view`, `history`, `display_names`, `move_branch`, `set_takes_in_from`, `rename_branch`, `file_savepoints`, `plan_restore`, `restore`, `drop_savepoints`, `keep`, `drop_backup`, `guard_backups`, `record`, `release`, `fetch`, `take_from`, `push`, `add_remote`, `drop_unclaimed`, `linked`.
+
+- `url_remote`: the remote a url names, read from the view, named by the VCS when absent.
+- `repoint_remote`: a remote pointed at the url its repository moved to, as a moved weave needs.
+- `nested`: checkouts nested in the store's checkouts, a capability as linked ones are.
+- `shared_dir`: where rwv's own files live beside a store, which is the backend's to know.
+- `write_commit`: a commit written with no ref moved, for a branch to take by a move.
+- `compose_rewrites`: an operation record's rewrites composed with core's own, kept whole.
+
+### `CheckoutOps` (`src/vcs/handle.rs`)
+
+Designed: `dir`, `store`, `is_store_home`, `resolve`, `view`, `plan_bring`, `bring`, `commit`, `integrate`, `resume`, `conflicts`, `keep_edits`, `recover`, `read_backup`, `restore_backup`.
+
+- `ignored`: the files the VCS's ignore rules hide, which a view does not list, since listing them would cost every view's read a walk of ignored directories.
+- `picks`: a version of a conflicted path read region by region as the VCS marks them.
+- `uncompared`: the paths the VCS does not compare, asked of any path, which a view does not list.
+- `tracked`: what a checkout writes for each tracked file, which settling and placing read.
+- `place`: files placed over an existing checkout's own, verified and repaired.
+- `release_unreachable`: a hold whose holder this host cannot check, taken over.
+- `discard_captured`: a working file put back once its bytes are kept elsewhere.
+- `private_dir`: where rwv's own files live beside a checkout, which is the backend's to know.
+- `stage`: the next-commit record written apart from a commit: a commit of paths takes their next-commit versions, so a version that is not the file's, a composed result's resolutions, a file untracked but kept, and a rewrite that changed no content are each recorded here first.
+- `next_commit_version`: the next-commit version of one path, read as text.
+
+### `History` (`src/vcs/history.rs`)
+
+Designed: `relation`, `merge_bases`, `commits`, `file`, `files`, `changed_paths`, `merge`, `patch_equivalents`.
+
+- `diff`: the change between two commits' trees as text the operator reads.
+
+### `LinkedCheckouts` (`src/vcs/capability.rs`)
+
+Designed: `create_checkout`, `remove_checkout`, `repair_registrations`, `recover`.
+
+### `ProjectStore` (`src/vcs/capability.rs`)
+
+Designed: `records_branch`, `records_tip`, `write_records`, `advance_records`, `publish_records`, `record_url_remote`, `merge_driver`.
+
+### `MergeDriver` (`src/vcs/capability.rs`)
+
+Designed: `state`, `install`, `declare`, `merging_commits`.
+
+### `NestedCheckouts` (`src/vcs/capability.rs`)
+
+- `recorded`: the nested checkouts a workspace records.
+- `holds`: whether a store's copy holds a nested checkout's commit.
+- `create`: a nested checkout made from the local copy or upstream.
+- `follow`: a nested checkout moved to the commit its workspace records.
+- `discard`: a nested checkout's creation undone.
+- `fetch`: a recorded commit fetched into the local copy.
+- `removed_with`: the nested stores a checkout's removal takes, each judged before it goes.
+- `kept_for`: the nested stores kept for a linked checkout's record, which go with it.
+
+### `Placer` (`src/vcs/capability.rs`)
+
+- `plan`: core told what a checkout may have placed.
+- `place`: core asked to place one path.
+
 ## What the seam holds by type
 
 The types in `src/vcs.rs` that carry a rule rather than data:
