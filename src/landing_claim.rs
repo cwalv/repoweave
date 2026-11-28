@@ -1440,8 +1440,7 @@ mod tests {
         std::fs::create_dir_all(moved_on.join("projects")).unwrap();
         record(&moved_on, &op(4));
         let path = claim_in(&tmp.path().join("other"));
-        let _stale =
-            take_within(path.clone(), &p(), "t", &op(3), &moved_on, Duration::ZERO).unwrap();
+        drop(take_within(path.clone(), &p(), "t", &op(3), &moved_on, Duration::ZERO).unwrap());
         take_within(path.clone(), &p(), "t", &op(5), tmp.path(), Duration::ZERO).unwrap();
         assert_eq!(Holder::parse(&path.read().unwrap()).unwrap().op, op(5));
     }
