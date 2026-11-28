@@ -584,9 +584,10 @@ fn every_core_verb_has_an_explain_entry() {
 /// A guessed verb that names something another verb does is answered with
 /// that verb, as `project` is.
 #[test]
-fn guessed_publish_and_record_verbs_name_the_verbs_that_do_it() {
+fn guessed_publish_record_and_backup_verbs_name_the_verbs_that_do_it() {
     for (guess, named) in [
         ("publish", vec!["`rwv push`"]),
+        ("backup", vec!["`rwv restore-point`"]),
         (
             "record",
             vec!["`rwv lock --commit`", "`rwv branch set-mode`"],
@@ -599,4 +600,13 @@ fn guessed_publish_and_record_verbs_name_the_verbs_that_do_it() {
             assert!(stderr.contains(name), "{guess}: {stderr}");
         }
     }
+}
+
+#[test]
+fn the_removed_backup_verb_with_a_subcommand_still_names_restore_point() {
+    let out = rwv().args(["backup", "list"]).output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("`rwv restore-point`"), "{stderr}");
 }

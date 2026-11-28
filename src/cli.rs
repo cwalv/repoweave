@@ -109,6 +109,10 @@ pub fn project_verb_pointer(name: &str) -> Option<&'static str> {
             "rwv has no `restore_point` verb: `rwv restore-point` lists, shows, restores, drops \
              and prunes the copies rwv keeps",
         ),
+        "backup" => Some(
+            "rwv has no `backup` verb: `rwv restore-point` lists, shows, restores, drops \
+             and prunes the restore points rwv keeps",
+        ),
         "publish" => Some(
             "rwv has no `publish` verb: `rwv push` publishes the checked-out weave branch, \
              its members' branches and its record",
