@@ -429,6 +429,16 @@ Each of these fails the gate and is answered in plugin space or by
 composition, never by a core verb: `rwv each` (the bundled plugin),
 `rwv run`, `rwv exec`, `rwv revert`, `rwv fmt` and `rwv grep`.
 
+### Redirected spellings
+
+Some words are typed expecting a verb that exists under another name. Each
+is refused as an unknown verb with a pointer to the verb that does the job:
+`rwv publish` names `rwv push`, `rwv project` names `rwv init`,
+`rwv clone --init-manifest` and `rwv integration`, and `rwv record` names
+`rwv lock --commit` and `rwv branch set-mode`. They are spellings, not
+candidates: none is argued through the gate, because the verb it points to
+already passed it.
+
 ## Composition is not a downgrade
 
 It is tempting to read "this should be composition, not a verb" as a
