@@ -1,0 +1,134 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "AdoptJsonOutput",
+  "description": "The envelope `rwv adopt --json` prints once the adoption is done.",
+  "type": "object",
+  "required": [
+    "$schema",
+    "members",
+    "projects",
+    "source",
+    "workweaves"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "activated": {
+      "description": "The project the adoption made the active one here; absent where a project was active already.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "members": {
+      "description": "Each member of the adopted projects that has a clone in this weave now.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/AdoptedMemberOutput"
+      }
+    },
+    "projects": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/AdoptedProjectOutput"
+      }
+    },
+    "source": {
+      "description": "The primary weave the projects came from.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/WirePath"
+        }
+      ]
+    },
+    "workweaves": {
+      "description": "Each workweave of the adopted projects, now re-pointed at this weave.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/WirePath"
+      }
+    }
+  },
+  "definitions": {
+    "AdoptedMemberOutput": {
+      "description": "A member of an adopted project, and how this weave came to hold its clone.",
+      "type": "object",
+      "required": [
+        "clone",
+        "from",
+        "path"
+      ],
+      "properties": {
+        "clone": {
+          "$ref": "#/definitions/MemberClone"
+        },
+        "from": {
+          "description": "Where the incoming clone stood in the weave it came from.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/WirePath"
+            }
+          ]
+        },
+        "path": {
+          "description": "As `rwv.toml` lists it.",
+          "type": "string"
+        }
+      }
+    },
+    "AdoptedProjectOutput": {
+      "description": "A project an adoption moved into this weave.",
+      "type": "object",
+      "required": [
+        "from",
+        "project",
+        "to"
+      ],
+      "properties": {
+        "from": {
+          "description": "Its directory in the weave it came from.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/WirePath"
+            }
+          ]
+        },
+        "project": {
+          "type": "string"
+        },
+        "to": {
+          "description": "Its directory here.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/WirePath"
+            }
+          ]
+        }
+      }
+    },
+    "MemberClone": {
+      "description": "How this weave holds an adopted member's clone.",
+      "oneOf": [
+        {
+          "description": "The incoming clone moved here.",
+          "type": "string",
+          "enum": [
+            "moved"
+          ]
+        },
+        {
+          "description": "This weave's clone stood here already and stays; the incoming one, holding nothing it lacks, was removed.",
+          "type": "string",
+          "enum": [
+            "kept"
+          ]
+        }
+      ]
+    },
+    "WirePath": {
+      "description": "Absolute path, `/`-separated on every platform.",
+      "type": "string"
+    }
+  }
+}

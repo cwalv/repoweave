@@ -260,6 +260,9 @@ pub enum Commands {
         /// the write held as a restore point (`rwv restore-point list`), and go on.
         #[arg(long, requires = "do_continue")]
         abandon_interrupted: bool,
+        /// Emit one `{ "$schema": ..., "source": ..., "projects": [...], "members": [...], "workweaves": [...] }` JSON envelope once the adoption is done. See `rwv explain adopt`.
+        #[arg(long)]
+        json: bool,
     },
 
     /// Create, delete, or list workweaves

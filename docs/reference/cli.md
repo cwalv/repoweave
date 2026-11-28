@@ -128,7 +128,7 @@ When it finishes, `init` prints the next steps for the new project: `rwv member 
 
 A project that already exists on a remote comes from [`rwv clone <source>`](#rwv-clone-source-dir-), the one verb that takes a project from a remote.
 
-### `rwv adopt <weave>/projects/<name>... | --continue`
+### `rwv adopt <weave>/projects/<name>... | --continue [--json]`
 
 Move projects of another weave into this one, each named by its directory in that weave's primary. The weave `adopt` runs in is the destination: its primary, when run inside a workweave. Several projects may be named, all from one weave. Everything below is judged before anything moves, and a refusal moves nothing. `adopt` is an operation: its record stands at this weave's root and a lease at the other weave and at each of the project's workweaves, so a run that stops partway is finished by `rwv adopt --continue` or put back whole by `rwv abort`, from any of them, and an operation already holding one of them refuses (`op-in-progress`).
 
@@ -138,6 +138,8 @@ Move projects of another weave into this one, each named by its directory in tha
 - **Roots**: the other weave's root links into the project are removed, and its `.rwv-active` when it names the project. Here the project is activated when no project is active; otherwise only its per-project names are surfaced.
 
 `rwv abort` puts back what the run moved, in the reverse order: this weave's links, the workweaves' pointers, the clones, the project repo, then the other weave's selection and links.
+
+`--json` prints one envelope once the adoption is done, with what its steps print on stderr: the `source` weave, each of the `projects` (`project`, `from`, `to`), each of the `members` with the `clone` this weave now holds (`moved` or `kept`) and where the incoming one stood (`from`), the `workweaves` re-pointed, and the project it `activated`, absent where one was active already. See [JSON envelope convention](#--json-envelope-convention).
 
 ### `rwv workweave create <name> [--new-branch <W> | --branch <W> | --detach <rev>] [--target <T> | --declared] [--set-branch <m>=<b>]... [--set-new-branch <m>=<b>]... [--pin <m>=<rev>]... [--at <rev>] [--dir <path> | --basedir <path>] [--json]`
 

@@ -47,6 +47,10 @@ const EMBEDDED_SCHEMAS: &[(&str, &str)] = &[
         include_str!("../docs/reference/schemas/abort.json"),
     ),
     (
+        "adopt",
+        include_str!("../docs/reference/schemas/adopt.json"),
+    ),
+    (
         "restore-point",
         include_str!("../docs/reference/schemas/restore-point.json"),
     ),

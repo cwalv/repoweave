@@ -65,6 +65,9 @@
 use crate::common;
 
 use common::json_schema;
+use repoweave::adopt::{
+    AdoptJsonOutput, AdoptedMemberOutput, AdoptedProjectOutput, MemberClone, ADOPT_SCHEMA_URL,
+};
 use repoweave::backup::{
     DiffersOutput, HeldCommitOutput, LeftPathOutput, LeftWhyOutput, RepoRestorePointsOutput,
     RestorePointJsonOutput, RestorePointOutput, RestorePointRestoreJsonOutput,
@@ -296,6 +299,11 @@ fn cases() -> Vec<VerbCase> {
             schema_url: MEMBER_MOVE_SCHEMA_URL,
             corpus: member_move_corpus,
         },
+        VerbCase {
+            verb: "adopt",
+            schema_url: ADOPT_SCHEMA_URL,
+            corpus: adopt_corpus,
+        },
     ]
 }
 
@@ -381,6 +389,54 @@ fn backup_restore_corpus() -> Vec<(&'static str, Value)> {
                 detached_at: Some(
                     repoweave::vcs::CommitId::parse(&sha('1')).expect("a full commit id"),
                 ),
+            }),
+        ),
+    ]
+}
+
+fn adopt_corpus() -> Vec<(&'static str, Value)> {
+    let path = |p: &str| WirePath::of(Path::new(p));
+    let project = AdoptedProjectOutput {
+        project: "tools".to_owned(),
+        from: path("/old/projects/tools"),
+        to: path("/ws/projects/tools"),
+    };
+    vec![
+        (
+            "moved-and-kept-with-a-workweave",
+            value(AdoptJsonOutput {
+                schema_url: ADOPT_SCHEMA_URL.to_owned(),
+                source: path("/old"),
+                projects: vec![project],
+                members: vec![
+                    AdoptedMemberOutput {
+                        path: REPO.to_owned(),
+                        clone: MemberClone::Moved,
+                        from: path("/old/github/owner/repo"),
+                    },
+                    AdoptedMemberOutput {
+                        path: "github/acme/lib".to_owned(),
+                        clone: MemberClone::Kept,
+                        from: path("/old/github/acme/lib"),
+                    },
+                ],
+                workweaves: vec![path("/.workweaves/tools--seat")],
+                activated: None,
+            }),
+        ),
+        (
+            "activated-with-no-member",
+            value(AdoptJsonOutput {
+                schema_url: ADOPT_SCHEMA_URL.to_owned(),
+                source: path("/old"),
+                projects: vec![AdoptedProjectOutput {
+                    project: "tools".to_owned(),
+                    from: path("/old/projects/tools"),
+                    to: path("/ws/projects/tools"),
+                }],
+                members: Vec::new(),
+                workweaves: Vec::new(),
+                activated: Some("tools".to_owned()),
             }),
         ),
     ]
@@ -3040,7 +3096,7 @@ fn records_key(verb: &str) -> Option<&'static str> {
         "branch" => "branches",
         "branch-delete" | "workweave" => "deleted",
         "workweave-list" => "workweaves",
-        "cherry-pick" => "members",
+        "cherry-pick" | "adopt" => "members",
         "abort"
         | "workweave-create"
         | "branch-create"

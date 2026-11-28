@@ -162,6 +162,11 @@ struct Verb {
     schema: Option<fn() -> String>,
 }
 
+fn schema_adopt() -> String {
+    let schema = schema_for!(repoweave::adopt::AdoptJsonOutput);
+    serde_json::to_string_pretty(&schema).expect("adopt schema serializes")
+}
+
 fn schema_status() -> String {
     let schema = schema_for!(StatusJsonOutput);
     serde_json::to_string_pretty(&schema).expect("status schema serializes")
@@ -543,7 +548,7 @@ fn verbs() -> Vec<Verb> {
         Verb {
             name: "adopt",
             summary: "move projects of another weave, with their member clones, into this one, and re-point their workweaves at it",
-            schema: None,
+            schema: Some(schema_adopt),
         },
         Verb {
             name: "fetch",

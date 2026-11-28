@@ -423,3 +423,60 @@ fn a_pool_member_a_workweave_links_to_is_refused() {
     assert!(!source.join(LIB).exists());
     rwv_ok(&dest, &["status", "--project", "tools"]);
 }
+
+/// `--json` prints the one envelope its committed schema describes, naming
+/// what moved, what this weave kept and the workweave re-pointed.
+#[test]
+fn adopt_json_names_each_project_member_and_workweave() {
+    let tmp = common::tempdir().unwrap();
+    let url = origin(tmp.path(), "acme/lib");
+    let other = origin(tmp.path(), "zeta/lib");
+    let source = weave(tmp.path(), "src", "tools", &[("zeta/lib", &other)]);
+    rwv_ok(
+        &source,
+        &["init", "extra", "--history", "linear", "--no-activate"],
+    );
+    add_member(&source, "extra", LIB, &url);
+    let dest = weave(tmp.path(), "dest", "app", &[(LIB, &url)]);
+    rwv_ok(
+        &source,
+        &["workweave", "create", "--project", "tools", "seat"],
+    );
+
+    let out = common::rwv()
+        .args(["adopt", "--json"])
+        .arg(source.join("projects/tools"))
+        .arg(source.join("projects/extra"))
+        .current_dir(&dest)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", common::cli::describe(&out));
+    let printed = String::from_utf8_lossy(&out.stdout);
+    let doc: serde_json::Value = serde_json::from_str(&printed).expect("one JSON document");
+    let (errors, _) =
+        common::json_schema::conform(&doc, &common::json_schema::committed_schema("adopt"));
+    assert!(errors.is_empty(), "{errors:?}\n{printed}");
+    let projects: Vec<&str> = doc["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["project"].as_str().unwrap())
+        .collect();
+    assert_eq!(projects, ["tools", "extra"], "{printed}");
+    let clone_of = |path: &str| {
+        doc["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["path"] == path)
+            .map(|m| m["clone"].clone())
+    };
+    assert_eq!(
+        clone_of("zeta/lib"),
+        Some(serde_json::json!("moved")),
+        "{printed}"
+    );
+    assert_eq!(clone_of(LIB), Some(serde_json::json!("kept")), "{printed}");
+    assert_eq!(doc["workweaves"].as_array().unwrap().len(), 1, "{printed}");
+    assert!(doc.get("activated").is_none(), "{printed}");
+}

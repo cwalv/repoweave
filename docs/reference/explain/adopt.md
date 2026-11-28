@@ -47,8 +47,8 @@ links.
 ## Invocation
 
 ```
-rwv adopt <weave>/projects/<name>...
-rwv adopt --continue
+rwv adopt <weave>/projects/<name>... [--json]
+rwv adopt --continue [--abandon-interrupted] [--json]
 ```
 
 - `<weave>/projects/<name>` — a project directory in another weave's primary.
@@ -65,6 +65,19 @@ workweave.
 One line per member that moved, per member left with this weave's clone, and
 per project that moved, on stdout, then the activation's output when the
 project is activated.
+
+`rwv adopt --json` (and `rwv adopt --continue --json`) prints one envelope once
+the adoption is done, and what its steps print goes to stderr: the `source`
+weave; each of the `projects` with the directory it came `from` and the one it
+is in now (`to`); each of the `members` with the `clone` this weave now holds
+for it (`moved`, the incoming clone moved here, or `kept`, this weave's own,
+the incoming one removed) and where the incoming clone stood (`from`); the
+`workweaves` re-pointed at this weave; and the project the adoption
+`activated`, absent where one was active already.
+
+Schema:
+
+https://raw.githubusercontent.com/cwalv/repoweave/v0.26.1/docs/reference/schemas/adopt.json (`rwv explain adopt --schema` prints it in full)
 
 ## Exit codes
 

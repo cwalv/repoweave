@@ -1258,9 +1258,12 @@ pub fn run() -> anyhow::Result<()> {
             )?;
         }
         Some(Commands::Adopt {
-            dirs, do_continue, ..
+            dirs,
+            do_continue,
+            json,
+            ..
         }) => {
-            crate::adopt::run_adopt(origin_dir, &dirs, do_continue)?;
+            crate::adopt::run_adopt(origin_dir, &dirs, do_continue, OutputMode::from_flag(json))?;
         }
         Some(Commands::Init {
             project,

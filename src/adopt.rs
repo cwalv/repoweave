@@ -31,7 +31,64 @@ pub struct AdoptPlan {
     pub dest_selected: Option<ProjectName>,
 }
 
-pub fn run_adopt(origin_dir: &Path, sources: &[PathBuf], resume: bool) -> anyhow::Result<()> {
+pub const ADOPT_SCHEMA_URL: &str = crate::schema_url::schema_url!("adopt");
+
+/// The envelope `rwv adopt --json` prints once the adoption is done.
+#[derive(Debug, Serialize, schemars::JsonSchema)]
+pub struct AdoptJsonOutput {
+    #[serde(rename = "$schema")]
+    pub schema_url: String,
+    /// The primary weave the projects came from.
+    pub source: crate::path_spelling::WirePath,
+    pub projects: Vec<AdoptedProjectOutput>,
+    /// Each member of the adopted projects that has a clone in this weave now.
+    pub members: Vec<AdoptedMemberOutput>,
+    /// Each workweave of the adopted projects, now re-pointed at this weave.
+    pub workweaves: Vec<crate::path_spelling::WirePath>,
+    /// The project the adoption made the active one here; absent where a
+    /// project was active already.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub activated: Option<String>,
+}
+
+/// A project an adoption moved into this weave.
+#[derive(Debug, Serialize, schemars::JsonSchema)]
+pub struct AdoptedProjectOutput {
+    pub project: String,
+    /// Its directory in the weave it came from.
+    pub from: crate::path_spelling::WirePath,
+    /// Its directory here.
+    pub to: crate::path_spelling::WirePath,
+}
+
+/// A member of an adopted project, and how this weave came to hold its clone.
+#[derive(Debug, Serialize, schemars::JsonSchema)]
+pub struct AdoptedMemberOutput {
+    /// As `rwv.toml` lists it.
+    pub path: String,
+    pub clone: MemberClone,
+    /// Where the incoming clone stood in the weave it came from.
+    pub from: crate::path_spelling::WirePath,
+}
+
+/// How this weave holds an adopted member's clone.
+#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum MemberClone {
+    /// The incoming clone moved here.
+    Moved,
+    /// This weave's clone stood here already and stays; the incoming one,
+    /// holding nothing it lacks, was removed.
+    Kept,
+}
+
+pub fn run_adopt(
+    origin_dir: &Path,
+    sources: &[PathBuf],
+    resume: bool,
+    output: crate::parallel::OutputMode,
+) -> anyhow::Result<()> {
+    let diverted = output.is_json().then(crate::stdout::Diverted::begin);
     let ctx = WorkspaceContext::resolve_unbound(origin_dir)?;
     let dest = ctx.primary_path().to_path_buf();
     let plan = if resume {
@@ -76,7 +133,45 @@ pub fn run_adopt(origin_dir: &Path, sources: &[PathBuf], resume: bool) -> anyhow
             prune(&incoming, &plan.source);
         }
     }
+    drop(diverted);
+    if output.is_json() {
+        outln!("{}", serde_json::to_string_pretty(&envelope(&dest, &plan))?);
+    }
     Ok(())
+}
+
+fn envelope(dest: &Path, plan: &AdoptPlan) -> AdoptJsonOutput {
+    let wire = crate::path_spelling::WirePath::of;
+    let member = |path: &RepoPath, clone: MemberClone| AdoptedMemberOutput {
+        path: path.to_string(),
+        clone,
+        from: wire(&plan.source.join(path.as_path())),
+    };
+    AdoptJsonOutput {
+        schema_url: ADOPT_SCHEMA_URL.to_owned(),
+        source: wire(&plan.source),
+        projects: plan
+            .projects
+            .iter()
+            .map(|project| AdoptedProjectOutput {
+                project: project.to_string(),
+                from: wire(&project_dir(&plan.source, project)),
+                to: wire(&project_dir(dest, project)),
+            })
+            .collect(),
+        members: plan
+            .moves
+            .keys()
+            .map(|path| member(path, MemberClone::Moved))
+            .chain(plan.left.iter().map(|path| member(path, MemberClone::Kept)))
+            .collect(),
+        workweaves: plan.workweaves.iter().map(|w| wire(w)).collect(),
+        activated: plan
+            .dest_selected
+            .is_none()
+            .then(|| plan.projects.first().map(ToString::to_string))
+            .flatten(),
+    }
 }
 
 pub(crate) fn touched(dest: &Path, plan: &AdoptPlan) -> TouchedWorkspaces {
