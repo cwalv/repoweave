@@ -1127,47 +1127,47 @@ mod tests {
         assert!(read(&primary, &project).unwrap().is_some());
     }
 
-    /// A claim a live process holds refuses later writes after a bounded
-    /// wait, naming its holder and never a file to delete. Waiting forever
-    /// hangs the verb; writing over a holder that is merely slow is the lost
-    /// entry this claim exists to prevent; failing instantly makes ordinary
-    /// contention look like a fault.
+    /// A write that meets a claim a running process holds waits for it to be
+    /// let go, then lands: writing over the holder loses the entry this claim
+    /// exists to keep, and refusing a holder that is only slow fails a write
+    /// that would have landed.
     #[test]
-    fn a_held_claim_refuses_later_writes_after_the_wait() {
+    fn a_write_beside_a_held_claim_waits_for_it_and_then_lands() {
         let tmp = crate::tempdir().unwrap();
         let primary = tmp.path().join("ws");
         let project = make_project(&primary, "web-app");
         let claim = claim_file(&primary, &project);
         let held = crate::durable_file::claim(&claim.reported()).unwrap();
-
-        let started = std::time::Instant::now();
-        let err = record_workweave(
-            &primary,
-            &project,
-            &name("hotfix"),
-            at("/c/web-app--hotfix"),
-            CanonicalPath::of(&primary),
-        )
-        .expect_err("a held claim must refuse the write, not drop it silently");
-        let waited = started.elapsed();
-        let message = format!("{err:#}");
-
-        assert!(
-            waited >= crate::durable_file::CLAIM_WAIT,
-            "the refusal must come after the full wait, so ordinary contention \
-             is not reported as a fault: waited {waited:?}"
-        );
-        assert!(message.contains("pid "), "{message}");
-        assert!(!message.contains("delete"), "{message}");
-        assert!(
-            claim.exists(),
-            "a refused write must leave the holder's claim alone"
-        );
+        let (let_go, released) = std::sync::mpsc::channel::<()>();
+        let holder = std::thread::spawn(move || {
+            released.recv().unwrap();
+            held.release().unwrap();
+        });
+        let writer = std::thread::spawn({
+            let (primary, project) = (primary.clone(), project.clone());
+            move || {
+                record_workweave(
+                    &primary,
+                    &project,
+                    &name("hotfix"),
+                    at("/c/web-app--hotfix"),
+                    CanonicalPath::of(&primary),
+                )
+            }
+        });
+        std::thread::sleep(std::time::Duration::from_millis(100));
         assert!(
             read(&primary, &project).unwrap().is_none(),
-            "and must not have written the entry it refused to record"
+            "the write did not wait for the claim's holder"
         );
-        held.release().unwrap();
+        let_go.send(()).unwrap();
+        holder.join().unwrap();
+        writer.join().unwrap().unwrap();
+        assert_eq!(
+            read(&primary, &project).unwrap().unwrap().workweaves.len(),
+            1
+        );
+        assert!(!claim.exists());
     }
 
     #[test]

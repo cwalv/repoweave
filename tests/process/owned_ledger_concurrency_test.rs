@@ -14,13 +14,15 @@
 //! [`stamper_child`] selected.
 //!
 //! **Exclusion is pinned by holding the claim, not by racing for it.** The
-//! ledger's exclusion is a claim file created exclusively; a stamper that
-//! cannot create it waits out the claim budget and refuses with
-//! `state-claim-held`. The test creates that file itself, so while it holds
-//! the claim a stamper that honors the exclusion has exactly one possible
-//! outcome — refusal — and one that does not succeeds. Neither outcome depends
-//! on how the scheduler interleaves the children, because the holder is the
-//! test and releases only after every child has exited.
+//! ledger's exclusion is a claim file created exclusively and locked by its
+//! holder. A stamper that meets it held waits for as long as its lock is
+//! held, and where nothing shows its holder running, no lock to read, waits
+//! out the claim budget and refuses with `state-claim-held`. The test holds
+//! that file itself, so while it holds the claim a stamper that honors the
+//! exclusion has exactly one possible outcome, waiting at the claim, and one
+//! that does not writes the ledger. Neither outcome depends on how the
+//! scheduler interleaves the children, because the holder is the test, and
+//! lets go only once every child is seen waiting.
 //!
 //! **Convergence is the other half.** With no claim held, N concurrent
 //! stampers all succeed and all N entries are retained. That holds under every
@@ -29,7 +31,7 @@
 //!
 //! The halves are complementary, each reddened by what the other cannot see.
 //! Renaming the claim file (every stamper still excludes the others) reddens
-//! the exclusion pin alone, three runs of three; a writer that reads an empty
+//! the exclusion pins alone; a writer that reads an empty
 //! ledger before editing reddens convergence alone.
 
 use crate::common;
@@ -104,16 +106,30 @@ fn ledger_dirs() -> (tempfile::TempDir, PathBuf, PathBuf) {
     (tmp, ledger, results)
 }
 
-/// Spawn every stamper at once and wait for all of them to exit; the result
-/// each recorded, in entry order.
-fn run_stampers(ledger: &Path, results: &Path) -> Vec<String> {
-    let children: Vec<_> = (0..STAMPERS)
+/// Spawn every stamper at once, each with `env` set; `while_running` sees the
+/// children and where each traces the pause points it passes, before the
+/// drive waits for all of them to exit. The result each recorded, in entry
+/// order.
+fn run_stampers_with(
+    ledger: &Path,
+    results: &Path,
+    env: &[(&str, &str)],
+    while_running: impl FnOnce(&mut [std::process::Child], &[PathBuf]),
+) -> Vec<String> {
+    let traces: Vec<PathBuf> = (0..STAMPERS)
+        .map(|i| results.join(format!("{}.trace", entry_name(i))))
+        .collect();
+    let mut children: Vec<_> = (0..STAMPERS)
         .map(|i| {
-            stamper(ledger, results, &entry_name(i))
-                .spawn()
-                .expect("concurrent stamper spawns")
+            let mut cmd = stamper(ledger, results, &entry_name(i));
+            cmd.env(common::pause::TRACE_VARIABLE, &traces[i]);
+            for (key, value) in env {
+                cmd.env(key, value);
+            }
+            cmd.spawn().expect("concurrent stamper spawns")
         })
         .collect();
+    while_running(&mut children, &traces);
     for (i, child) in children.into_iter().enumerate() {
         let out = child.wait_with_output().expect("concurrent stamper exits");
         assert!(
@@ -131,12 +147,16 @@ fn run_stampers(ledger: &Path, results: &Path) -> Vec<String> {
         .collect()
 }
 
+fn run_stampers(ledger: &Path, results: &Path) -> Vec<String> {
+    run_stampers_with(ledger, results, &[], |_, _| {})
+}
+
 #[expect(
     clippy::disallowed_methods,
     reason = "a test acting as the process that holds the lock another rwv meets"
 )]
 #[test]
-fn a_held_claim_refuses_every_stamper_and_leaves_the_ledger_untouched() {
+fn a_held_claim_keeps_every_stamper_waiting_until_it_is_let_go() {
     let (_tmp, ledger, results) = ledger_dirs();
     stamp_owned_digest(&ledger, "seed.lock", b"seed").expect("an unclaimed stamp succeeds");
     let before = std::fs::read(ledger.join(LEDGER_FILE)).expect("seeded ledger");
@@ -148,7 +168,40 @@ fn a_held_claim_refuses_every_stamper_and_leaves_the_ledger_untouched() {
         .open(&claim)
         .expect("the test takes the claim itself");
     holder.try_lock().expect("the test holds the claim's lock");
-    let outcomes = run_stampers(&ledger, &results);
+    let mut holder = Some(holder);
+    let outcomes = run_stampers_with(&ledger, &results, &[], |children, traces| {
+        if let Err(i) = common::pause::until_each_passes(children, traces, "claim-held") {
+            panic!("stamper {i} ended without waiting at the held claim");
+        }
+        assert_eq!(
+            std::fs::read(ledger.join(LEDGER_FILE)).expect("ledger still present"),
+            before,
+            "a stamper wrote the ledger while a peer held the claim"
+        );
+        std::fs::remove_file(&claim).expect("the test releases the claim");
+        drop(holder.take());
+    });
+    assert_eq!(outcomes, vec!["ok".to_string(); STAMPERS]);
+}
+
+/// Where the filesystem has no advisory locks, a claim names its holder and
+/// nothing shows whether it runs, so a stamper waits out the claim budget and
+/// refuses. The holder named is on another host, which no check here can show
+/// gone.
+#[test]
+fn without_locks_a_held_claim_refuses_every_stamper_and_leaves_the_ledger_untouched() {
+    let (_tmp, ledger, results) = ledger_dirs();
+    stamp_owned_digest(&ledger, "seed.lock", b"seed").expect("an unclaimed stamp succeeds");
+    let before = std::fs::read(ledger.join(LEDGER_FILE)).expect("seeded ledger");
+
+    let claim = ledger.join(LEDGER_CLAIM_FILE);
+    std::fs::write(&claim, "pid 1 host another-host\n").expect("the test takes the claim itself");
+    let outcomes = run_stampers_with(
+        &ledger,
+        &results,
+        &[("RWV_TEST_WITHHOLD", "advisory-lock")],
+        |_, _| {},
+    );
     let refused = format!(
         "refused {}",
         repoweave::refusal::RefusalKind::StateClaimHeld.token()
@@ -164,9 +217,7 @@ fn a_held_claim_refuses_every_stamper_and_leaves_the_ledger_untouched() {
         before,
         "a refused stamp must write nothing"
     );
-
     std::fs::remove_file(&claim).expect("the test releases the claim");
-    drop(holder);
     stamp_owned_digest(&ledger, "after.lock", b"after")
         .expect("with the claim released a stamp succeeds again");
 }

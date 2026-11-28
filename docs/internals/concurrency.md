@@ -180,7 +180,9 @@ on Windows, or the file index where a volume names no 128-bit id) before it
 counts itself the holder. Where a filesystem names no identity at all the lock
 counts: such a filesystem reserves a deleted file's name until its last handle
 closes, so no new file stands at the name while the lock is held. A file
-left by a killed holder is locked by the next claimant, with no wait.
+left by a killed holder is locked by the next claimant, with no wait, and a
+claim whose lock is held is waited on for as long as it is held: its holder
+runs, however slowly a loaded host lets it.
 
 **Scratch files a call makes in a git dir go through one owner.** Every
 private index and detached checkout a call makes (`rwv-scratch-<pid>-<name>`:
@@ -201,8 +203,10 @@ file `.rwv-fetch.lock` in the store directory, and `StoreOps::fetch` takes
 the held claim as a witness, so a fetch without one is not expressible. It is
 the same state-claim mechanism as the workweave index's claim
 (`StateFile::FetchClaim` beside `StateFile::IndexClaim` in
-`src/state_file.rs`): a peer is waited for within the shared claim budget, then
-the verb refuses as `state-claim-held`, naming the holder. The claim orders rwv's own fetches; a `git fetch` typed by hand into
+`src/state_file.rs`): a peer whose lock is held is waited for however long it
+holds the claim, and one nothing shows running, its lock free or the
+filesystem without locks, within the shared claim budget, then the verb
+refuses as `state-claim-held`, naming the holder. The claim orders rwv's own fetches; a `git fetch` typed by hand into
 the same store takes no `.rwv-fetch.lock`.
 
 **A landing claims its target: one landing at a time per target.** `rwv land`

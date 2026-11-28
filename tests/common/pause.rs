@@ -145,3 +145,36 @@ impl Drop for Paused {
         }
     }
 }
+
+/// The variable that makes rwv append each pause point it passes to a file.
+pub const TRACE_VARIABLE: &str = "RWV_TEST_PAUSE_TRACE";
+
+/// Wait until each of `children`, spawned with [`TRACE_VARIABLE`] set to its
+/// entry of `traces`, has passed `point`; `Err` names the first child that
+/// exited without passing it. No clock ends the wait: a child either passes
+/// the point or exits.
+pub fn until_each_passes(
+    children: &mut [Child],
+    traces: &[PathBuf],
+    point: &str,
+) -> Result<(), usize> {
+    let passed = |trace: &Path| {
+        std::fs::read_to_string(trace).is_ok_and(|text| text.lines().any(|line| line == point))
+    };
+    loop {
+        let mut waiting = false;
+        for (i, (child, trace)) in children.iter_mut().zip(traces).enumerate() {
+            if passed(trace) {
+                continue;
+            }
+            if child.try_wait().expect("poll a child").is_some() && !passed(trace) {
+                return Err(i);
+            }
+            waiting = true;
+        }
+        if !waiting {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}

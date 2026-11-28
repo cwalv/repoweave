@@ -13,13 +13,15 @@
 //! two apart. Both drives here spawn real processes.
 //!
 //! **Exclusion is pinned by holding the claim, not by racing for it.** The
-//! index's exclusion is a claim file created exclusively; a recorder that
-//! cannot create it waits out the claim budget and refuses with
-//! `state-claim-held`. The recorder drive creates that file itself, so while it
-//! holds the claim a recorder that honors the exclusion has exactly one
-//! possible outcome — refusal — and one that does not succeeds. Neither
-//! outcome depends on how the scheduler interleaves the children, because the
-//! holder is the test and releases only after every child has exited.
+//! index's exclusion is a claim file created exclusively and locked by its
+//! holder. A recorder that meets it held waits for as long as its lock is
+//! held, and where nothing shows its holder running, no lock to read, waits
+//! out the claim budget and refuses with `state-claim-held`. The recorder
+//! drive holds that file itself, so while it holds the claim a recorder that
+//! honors the exclusion has exactly one possible outcome, waiting at the
+//! claim, and one that does not writes the index. Neither outcome depends on
+//! how the scheduler interleaves the children, because the holder is the
+//! test, and lets go only once every child is seen waiting.
 //!
 //! **Convergence is the other half.** With no claim held, N concurrent
 //! recorders all succeed and all N entries are kept. That holds under every
@@ -28,8 +30,8 @@
 //!
 //! The halves are complementary, each reddened by what the other cannot see.
 //! Renaming the claim file (every recorder still excludes the others) reddens
-//! the exclusion pin alone, three runs of three; an index read that returns
-//! nothing reddens both convergence drives and not the exclusion pin.
+//! the exclusion pins alone; an index read that returns nothing reddens both
+//! convergence drives and not the exclusion pins.
 //!
 //! The `rwv workweave create` drive below runs the reachable topology end to
 //! end and asserts the same property of its outcome: every workweave it made
@@ -45,6 +47,10 @@ use std::process::{Command, Stdio};
 
 /// Recorders in the primitive drive.
 const N: usize = 8;
+
+/// Longer than the ten-second claim budget a waiter falls back on where
+/// nothing shows its holder running.
+const PAST_THE_CLAIM_BUDGET: std::time::Duration = std::time::Duration::from_secs(12);
 
 const CHILD_ROOT: &str = "RWV_INDEX_TEST_ROOT";
 const CHILD_STORE: &str = "RWV_INDEX_TEST_STORE";
@@ -146,16 +152,31 @@ fn recorded_workweaves(root: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Spawn every recorder at once and wait for all of them to exit; the result
-/// each recorded, in seat order.
-fn run_recorders(root: &Path, store: &Path, results: &Path) -> Vec<String> {
-    let children: Vec<_> = (0..N)
+/// Spawn every recorder at once, each with `env` set; `while_running` sees the
+/// children and where each traces the pause points it passes, before the
+/// drive waits for all of them to exit. The result each recorded, in seat
+/// order.
+fn run_recorders_with(
+    root: &Path,
+    store: &Path,
+    results: &Path,
+    env: &[(&str, &str)],
+    while_running: impl FnOnce(&mut [std::process::Child], &[PathBuf]),
+) -> Vec<String> {
+    let traces: Vec<PathBuf> = (0..N)
+        .map(|i| results.join(format!("{}.trace", seat(i))))
+        .collect();
+    let mut children: Vec<_> = (0..N)
         .map(|i| {
-            recorder(root, store, results, &seat(i))
-                .spawn()
-                .expect("concurrent recorder spawns")
+            let mut cmd = recorder(root, store, results, &seat(i));
+            cmd.env(common::pause::TRACE_VARIABLE, &traces[i]);
+            for (key, value) in env {
+                cmd.env(key, value);
+            }
+            cmd.spawn().expect("concurrent recorder spawns")
         })
         .collect();
+    while_running(&mut children, &traces);
     for (i, child) in children.into_iter().enumerate() {
         let out = child.wait_with_output().expect("concurrent recorder exits");
         assert!(
@@ -173,18 +194,21 @@ fn run_recorders(root: &Path, store: &Path, results: &Path) -> Vec<String> {
         .collect()
 }
 
+fn run_recorders(root: &Path, store: &Path, results: &Path) -> Vec<String> {
+    run_recorders_with(root, store, results, &[], |_, _| {})
+}
+
 #[expect(
     clippy::disallowed_methods,
     reason = "a test acting as the process that holds the lock another rwv meets"
 )]
 #[test]
-fn a_held_claim_refuses_every_recorder_and_leaves_the_index_untouched() {
+fn a_held_claim_keeps_every_recorder_waiting_past_the_budget_until_it_is_let_go() {
     let tmp = common::tempdir().expect("tempdir");
     let (root, store) = seeded_primary(tmp.path(), "held");
     let results = tmp.path().join("results");
     std::fs::create_dir_all(&results).expect("results dir");
-    let project_dir = root.join("projects").join(PROJECT);
-    let store_dir = project_dir.join(".git");
+    let store_dir = root.join("projects").join(PROJECT).join(".git");
     let before = std::fs::read(store_dir.join(INDEX_FILE)).expect("seeded index");
 
     let claim = store_dir.join(INDEX_CLAIM_FILE);
@@ -194,7 +218,46 @@ fn a_held_claim_refuses_every_recorder_and_leaves_the_index_untouched() {
         .open(&claim)
         .expect("the test takes the claim itself");
     holder.try_lock().expect("the test holds the claim's lock");
-    let outcomes = run_recorders(&root, &store, &results);
+    let mut holder = Some(holder);
+    let outcomes = run_recorders_with(&root, &store, &results, &[], |children, traces| {
+        if let Err(i) = common::pause::until_each_passes(children, traces, "claim-held") {
+            panic!("recorder {i} ended without waiting at the held claim");
+        }
+        std::thread::sleep(PAST_THE_CLAIM_BUDGET);
+        assert_eq!(
+            std::fs::read(store_dir.join(INDEX_FILE)).expect("index still present"),
+            before,
+            "a recorder wrote the index while a peer held the claim"
+        );
+        std::fs::remove_file(&claim).expect("the test releases the claim");
+        drop(holder.take());
+    });
+    assert_eq!(outcomes, vec!["ok".to_string(); N]);
+    assert_eq!(recorded_workweaves(&root).len(), N);
+}
+
+/// Where the filesystem has no advisory locks, a claim names its holder and
+/// nothing shows whether it runs, so a recorder waits out the claim budget and
+/// refuses. The holder named is on another host, which no check here can show
+/// gone.
+#[test]
+fn without_locks_a_held_claim_refuses_every_recorder_and_leaves_the_index_untouched() {
+    let tmp = common::tempdir().expect("tempdir");
+    let (root, store) = seeded_primary(tmp.path(), "held-no-locks");
+    let results = tmp.path().join("results");
+    std::fs::create_dir_all(&results).expect("results dir");
+    let store_dir = root.join("projects").join(PROJECT).join(".git");
+    let before = std::fs::read(store_dir.join(INDEX_FILE)).expect("seeded index");
+
+    let claim = store_dir.join(INDEX_CLAIM_FILE);
+    std::fs::write(&claim, "pid 1 host another-host\n").expect("the test takes the claim itself");
+    let outcomes = run_recorders_with(
+        &root,
+        &store,
+        &results,
+        &[("RWV_TEST_WITHHOLD", "advisory-lock")],
+        |_, _| {},
+    );
     let refused = format!(
         "refused {}",
         repoweave::refusal::RefusalKind::StateClaimHeld.token()
@@ -211,7 +274,6 @@ fn a_held_claim_refuses_every_recorder_and_leaves_the_index_untouched() {
         "a refused record must write nothing"
     );
     std::fs::remove_file(&claim).expect("the test releases the claim");
-    drop(holder);
 }
 
 #[test]

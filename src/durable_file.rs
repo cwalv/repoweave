@@ -61,10 +61,10 @@ pub(crate) enum CreateNewError {
 /// in one process cannot pick the same name and clobber each other's temp.
 static TMP_SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// How long a caller waits for a peer's claim on a state file before it
-/// refuses, how long a holder retries the removal that releases one, and how
-/// long a publish retries a call Windows refuses while another handle has the
-/// file open ([`held_open`]).
+/// How long a caller waits for a peer's claim on a state file that nothing
+/// shows running before it refuses, how long a holder retries the removal
+/// that releases one, and how long a publish retries a call Windows refuses
+/// while another handle has the file open ([`held_open`]).
 ///
 /// A waiter queues behind every holder ahead of it, so this bounds a queue of
 /// held sections rather than one, and it has to outlast a full queue on a slow
@@ -79,8 +79,8 @@ pub(crate) const CLAIM_POLL: std::time::Duration = std::time::Duration::from_mil
 /// Why a [`claim`] was not won.
 #[derive(Debug)]
 pub(crate) enum ClaimError {
-    /// A peer still held the claim when [`CLAIM_WAIT`] ran out. Carries what
-    /// the claim file records about its holder.
+    /// Nothing showed the peer holding the claim running for [`CLAIM_WAIT`].
+    /// Carries what the claim file records about its holder.
     Held(String),
     Io(std::io::Error),
     NoExclusivePublish(anyhow::Error),
@@ -109,13 +109,22 @@ pub(crate) struct ClaimFile {
     lock: Option<crate::liveness::LockedFile>,
 }
 
-/// Take the claim at `path`, waiting up to [`CLAIM_WAIT`] for a live peer's to
-/// go. A claim file whose holder has died is taken over at once: the lock is
-/// free, or, where the filesystem has no locks, the file names a process on
-/// this host that no longer runs.
+/// Take the claim at `path`, waiting for a live peer's to go. A claim file
+/// whose holder has died is taken over at once: the lock is free, or, where
+/// the filesystem has no locks, the file names a process on this host that no
+/// longer runs.
+///
+/// A peer whose lock is held runs, and is waited on however long it holds the
+/// claim. Only where nothing shows it running, its lock free or the
+/// filesystem without locks, does the wait end [`CLAIM_WAIT`] after it was
+/// last seen running.
 pub(crate) fn claim(path: &Path) -> Result<ClaimFile, ClaimError> {
+    claim_within(path, CLAIM_WAIT)
+}
+
+fn claim_within(path: &Path, wait: std::time::Duration) -> Result<ClaimFile, ClaimError> {
     let holder = crate::liveness::holder_body();
-    let deadline = std::time::Instant::now() + CLAIM_WAIT;
+    let mut deadline = std::time::Instant::now() + wait;
     loop {
         let created = match create_new(path, holder.as_bytes()) {
             Ok(()) => true,
@@ -156,6 +165,9 @@ pub(crate) fn claim(path: &Path) -> Result<ClaimFile, ClaimError> {
                     {
                         let _ = std::fs::remove_file(path);
                         continue;
+                    }
+                    crate::liveness::Hold::Busy => {
+                        deadline = std::time::Instant::now() + wait;
                     }
                     _ => {}
                 }
@@ -1356,6 +1368,30 @@ mod tests {
         assert!(!path.exists());
     }
 
+    /// A holder that stalls past the wait while it holds its claim's lock is
+    /// waited on until it lets go: whether it runs is read from the lock, not
+    /// from how long it has held the claim.
+    #[test]
+    fn a_holder_stalled_past_the_wait_is_waited_on_while_it_holds_its_lock() {
+        let tmp = crate::tempdir().unwrap();
+        let path = tmp.path().join("claim");
+        let held = claim(&path).unwrap();
+        let wait = std::time::Duration::from_millis(200);
+        let holder = std::thread::spawn(move || {
+            std::thread::sleep(wait * 3);
+            held.release().unwrap();
+        });
+        let started = std::time::Instant::now();
+        let taken = claim_within(&path, wait);
+        holder.join().unwrap();
+        assert!(taken.is_ok(), "{:?}", taken.err());
+        assert!(
+            started.elapsed() >= wait * 3,
+            "the claim was taken before its holder let go"
+        );
+        taken.unwrap().release().unwrap();
+    }
+
     /// A delete that fails only until another process lets go of the file is
     /// retried rather than reported, and leaves no claim behind.
     #[test]
@@ -1459,7 +1495,7 @@ mod tests {
     ///
     /// Where deleting an open file leaves its name until the last handle
     /// closes, the deleted claim still stands while its holder runs, and the
-    /// peer is refused until it lets go.
+    /// peer waits until it lets go.
     #[test]
     fn a_release_leaves_a_claim_a_peer_took_after_this_one_was_deleted() {
         let tmp = crate::tempdir().unwrap();
@@ -1467,12 +1503,18 @@ mod tests {
         let first = claim(&path).unwrap();
         std::fs::remove_file(&path).unwrap();
         if path.exists() {
-            assert!(
-                matches!(claim(&path), Err(ClaimError::Held(_))),
-                "a peer took a claim whose holder still runs"
-            );
-            first.release().unwrap();
-            claim(&path).unwrap().release().unwrap();
+            let (let_go, released) = std::sync::mpsc::channel();
+            let holder = std::thread::spawn(move || {
+                released.recv().unwrap();
+                first.release().unwrap();
+            });
+            let peer = std::thread::spawn({
+                let path = path.clone();
+                move || claim(&path)
+            });
+            let_go.send(()).unwrap();
+            holder.join().unwrap();
+            peer.join().unwrap().unwrap().release().unwrap();
             assert!(!path.exists(), "a release removes its claim");
             return;
         }

@@ -1452,38 +1452,37 @@ mod tests {
         );
     }
 
-    /// A claim a live process holds refuses later stamps after a bounded
-    /// wait, naming its holder and never a file to delete. Waiting forever
-    /// hangs the verb; stamping over a holder that is merely slow loses its
-    /// entry; failing instantly makes ordinary contention look like a fault.
+    /// A stamp that meets a claim a running process holds waits for it to be
+    /// let go, then lands: stamping over the holder loses its entry, and
+    /// refusing a holder that is only slow fails a stamp that would have
+    /// landed.
     #[test]
-    fn a_held_claim_refuses_later_stamps_after_the_wait() {
+    fn a_stamp_beside_a_held_claim_waits_for_it_and_then_lands() {
         let tmp = crate::tempdir().unwrap();
         let held = crate::durable_file::claim(&tmp.path().join(OWNED_DIGESTS_CLAIM_FILE)).unwrap();
-
-        let started = std::time::Instant::now();
-        let err = stamp_owned_digest(tmp.path(), "Cargo.lock", b"v1")
-            .expect_err("a held claim must refuse the stamp, not drop it silently");
-        let waited = started.elapsed();
-        let message = format!("{err:#}");
-
-        assert!(
-            waited >= crate::durable_file::CLAIM_WAIT,
-            "the refusal must come after the full wait, so ordinary contention \
-             is not reported as a fault: waited {waited:?}"
-        );
-        assert!(message.contains("pid "), "{message}");
-        assert!(!message.contains("delete"), "{message}");
-        assert!(
-            tmp.path().join(OWNED_DIGESTS_CLAIM_FILE).exists(),
-            "a refused stamp must leave the holder's claim alone"
-        );
+        let (let_go, released) = std::sync::mpsc::channel::<()>();
+        let holder = std::thread::spawn(move || {
+            released.recv().unwrap();
+            held.release().unwrap();
+        });
+        let stamper = std::thread::spawn({
+            let dir = tmp.path().to_path_buf();
+            move || stamp_owned_digest(&dir, "Cargo.lock", b"v1")
+        });
+        std::thread::sleep(std::time::Duration::from_millis(100));
         assert_eq!(
             check_owned_digest(tmp.path(), "Cargo.lock", b"v1"),
             OwnedDigestCheck::NotRecorded,
-            "and must not have written the entry it refused to stamp"
+            "the stamp did not wait for the claim's holder"
         );
-        held.release().unwrap();
+        let_go.send(()).unwrap();
+        holder.join().unwrap();
+        stamper.join().unwrap().unwrap();
+        assert_eq!(
+            check_owned_digest(tmp.path(), "Cargo.lock", b"v1"),
+            OwnedDigestCheck::Matches
+        );
+        assert!(!tmp.path().join(OWNED_DIGESTS_CLAIM_FILE).exists());
     }
 
     /// A closure that decides mid-edit not to write must be able to say so
