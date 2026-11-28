@@ -292,8 +292,8 @@ fn history(dir: &Path, name: &BackupName) -> Result<BackupReading, VcsError> {
     backup_commit(dir, name)?;
     let log = GitVcs::run(
         [
-            "reflog",
-            "show",
+            "log",
+            "-g",
             "--date=iso-strict",
             "--format=%H%x1f%gD%x1f%gs",
             &super::backup::backup_ref(name),
