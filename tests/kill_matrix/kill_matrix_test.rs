@@ -1235,6 +1235,7 @@ pub(super) const SHAPES: &[Shape] = &[
         refreshes_drift: false,
         kind: Kind::Repair,
         interrupted_at: None,
+        bystander_of: Repo::Proj,
     },
     Shape {
         id: "switch_to_stable",
