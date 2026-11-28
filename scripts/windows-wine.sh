@@ -83,9 +83,9 @@ kill_matrix kill_matrix_test::a_landing_beside_a_checkout_another_process_writes
 kill_matrix kill_matrix_test::a_replay_killed_between_its_picks_is_finished_by_its_continue
 kill_matrix kill_matrix_test::a_replay_killed_between_its_picks_is_put_back_by_abort
     windows: not run there yet; the replay record they read, unchanged
-        since, passed vcs_test's four rebase-map tests on windows-tests.yml
-        at 0aa892d, and those four fail under Wine at 0aa892d with the record
-        empty
+        since, passed the four rebase-map tests of vcs_test on
+        windows-tests.yml at 0aa892d, and those four fail under Wine at
+        0aa892d with the record empty
     reason: a replay records each pick with an --exec line that reads git
         through command substitution, and the msys shell git runs it in
         cannot start a program under Wine ("Bad address"), so each
