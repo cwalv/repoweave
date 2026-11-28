@@ -30,6 +30,8 @@ rwv member set-branch <repo> <branch> [--new] [--at <rev>] [--url <url>] [--proj
 rwv member split-branch <repo>... [--project <name>] [--no-materialize]
 rwv member set-url <repo> <url> [--project <name>] [--no-materialize]
 rwv member place <repo> [--project <name>] [--no-materialize]
+rwv member move <repo>... --to <project> [--project <name>] [--no-materialize] [--json]
+rwv member move --continue [--json]
 ```
 
 Every member verb commits its own change and nothing else: another uncommitted
@@ -40,6 +42,12 @@ nowhere (else `name` `exists`) and is created at the pin or at `--at`. Entry
 changes are reported as `member-changed` until the push branch carries them.
 `member set-url projects/<name> <url>` records the remote at the url as the
 project repo's url remote, adding the remote when the repo has none for it.
+
+`rwv member move --json` prints one envelope once the move is done: the
+project the members left, the one they are in now, and the members moved.
+What the move's steps print goes to stderr.
+
+Member move schema: https://raw.githubusercontent.com/cwalv/repoweave/v0.26.1/docs/reference/schemas/member-move.json (`rwv explain member --schema` prints it in full)
 `member place <repo>` moves the clone to the path the entry's url places it at
 and re-keys the entry, carrying its pin; where a clone of the entry's remote
 already stands there it re-keys alone, and where the key is already the
