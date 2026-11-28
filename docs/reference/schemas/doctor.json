@@ -1196,6 +1196,24 @@
         }
       }
     },
+    "RestoringBackup": {
+      "description": "The backup restore an interrupted one names, as the operands of the `rwv backup restore` that finishes it.",
+      "type": "object",
+      "required": [
+        "backup",
+        "repo"
+      ],
+      "properties": {
+        "backup": {
+          "description": "The backup, as `rwv backup list` names it.",
+          "type": "string"
+        },
+        "repo": {
+          "description": "The repo, as `rwv backup restore` takes it.",
+          "type": "string"
+        }
+      }
+    },
     "Role": {
       "description": "How freely code in this repo may be modified within the owning project.\n\n**Naming.** The variant is spelled `owned` everywhere on the wire (the manifest, `--role` CLI arguments, `--json` output). The legacy `primary` spelling — used before the rename — is **not** accepted by the parser.",
       "oneOf": [
@@ -2735,6 +2753,17 @@
             },
             "path": {
               "type": "string"
+            },
+            "restoring": {
+              "description": "The backup an interrupted backup restore was putting back, which `rwv backup restore <repo> <backup>` finishes.",
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/RestoringBackup"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "sub_kind": {
               "$ref": "#/definitions/CheckoutInterruptedKind"

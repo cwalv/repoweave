@@ -81,6 +81,10 @@ pub struct CheckoutHold {
     pub state: String,
     /// What it reads as, naming the verb that ends it.
     pub says: String,
+    /// The backup an interrupted backup restore was putting back, which
+    /// `rwv backup restore <repo> <backup>` finishes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restoring: Option<crate::check::RestoringBackup>,
 }
 
 /// What a project's workspace last aligned its members for.
@@ -838,6 +842,7 @@ pub fn run_status(
                 absolute_path: WirePath::of(dir),
                 state: state.to_owned(),
                 says,
+                restoring: hold.restoring(&repo),
             })
         })
         .collect();

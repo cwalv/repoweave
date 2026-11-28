@@ -1807,6 +1807,16 @@ fn busy_parts(
     }
 }
 
+/// The backup restore an interrupted one names, as the operands of the
+/// `rwv backup restore` that finishes it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize, JsonSchema)]
+pub struct RestoringBackup {
+    /// The repo, as `rwv backup restore` takes it.
+    pub repo: String,
+    /// The backup, as `rwv backup list` names it.
+    pub backup: String,
+}
+
 /// What a checkout an rwv write was cut short in reads as, and the verbs
 /// that end it.
 pub(crate) fn interrupted_text(
@@ -1855,6 +1865,21 @@ pub(crate) enum Hold {
 }
 
 impl Hold {
+    /// The backup restore an interrupted one was putting back, in the repo
+    /// `repo`.
+    pub(crate) fn restoring(&self, repo: &str) -> Option<RestoringBackup> {
+        match self {
+            Hold::Interrupted {
+                restoring: Some(name),
+                ..
+            } => Some(RestoringBackup {
+                repo: repo.to_owned(),
+                backup: name.to_string(),
+            }),
+            _ => None,
+        }
+    }
+
     /// The state's name and what it says of the checkout at `dir`, the repo
     /// `repo` of its workspace.
     pub(crate) fn text(&self, dir: &Path, repo: &str) -> (&'static str, String) {
@@ -3018,6 +3043,10 @@ pub enum ViolationOutput {
         /// without a kill.
         #[serde(skip_serializing_if = "Option::is_none")]
         failed: Option<String>,
+        /// The backup an interrupted backup restore was putting back, which
+        /// `rwv backup restore <repo> <backup>` finishes.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        restoring: Option<RestoringBackup>,
     },
     OrphanedSavepoint {
         path: String,
@@ -3588,7 +3617,7 @@ impl ViolationOutput {
                 operation,
                 op,
                 failed,
-                restoring: _,
+                restoring,
             } => Self::CheckoutInterrupted {
                 path: repo.to_string(),
                 absolute_path: WirePath::of(&dir),
@@ -3597,6 +3626,10 @@ impl ViolationOutput {
                 operation,
                 op,
                 failed,
+                restoring: restoring.map(|name| RestoringBackup {
+                    repo: repo.to_string(),
+                    backup: name.to_string(),
+                }),
             },
             CheckViolation::OrphanedSavepoint {
                 workweave,

@@ -616,3 +616,49 @@ fn a_killed_restore_names_the_command_that_finishes_it() {
     assert_eq!(weave.read("a.txt"), "working\n");
     assert!(!weave.alpha().join(".git").join("rwv-marker").exists());
 }
+
+/// The backup an interrupted restore was putting back is on the wire of
+/// `rwv doctor --json` and `rwv status --json`, as the operands of the
+/// `rwv backup restore` that finishes it.
+#[test]
+fn a_killed_restore_names_its_backup_in_doctor_and_status_json() {
+    let weave = Weave::new();
+    let kept = weave.backup_of_edits();
+    weave.git(&["reset", "-q", "--hard"]);
+    let killed = weave
+        .spawn_restore(&[&kept, "--whole"], "restorebackup-files")
+        .kill();
+    assert!(!killed.status.success());
+    let restoring = serde_json::json!({ "repo": ALPHA, "backup": kept });
+
+    let doctor = common::rwv()
+        .args(["doctor", "--json"])
+        .current_dir(&weave.ws)
+        .output()
+        .unwrap();
+    let status = common::rwv()
+        .args(["status", "--json"])
+        .current_dir(&weave.ws)
+        .output()
+        .unwrap();
+
+    let doctor: serde_json::Value = serde_json::from_slice(&doctor.stdout)
+        .unwrap_or_else(|e| panic!("{e}: {}", describe(&doctor)));
+    let interrupted: Vec<&serde_json::Value> = doctor["violations"]
+        .as_array()
+        .expect("violations")
+        .iter()
+        .filter(|v| v["kind"] == "checkout-interrupted")
+        .collect();
+    assert_eq!(interrupted.len(), 1, "{doctor:#}");
+    assert_eq!(interrupted[0]["restoring"], restoring, "{doctor:#}");
+    let status: serde_json::Value = serde_json::from_slice(&status.stdout)
+        .unwrap_or_else(|e| panic!("{e}: {}", describe(&status)));
+    let holds = status["holds"].as_array().expect("holds");
+    let held: Vec<&serde_json::Value> = holds
+        .iter()
+        .filter(|h| h["state"] == "interrupted")
+        .collect();
+    assert_eq!(held.len(), 1, "{status:#}");
+    assert_eq!(held[0]["restoring"], restoring, "{status:#}");
+}
