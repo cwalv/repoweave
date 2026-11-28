@@ -211,7 +211,7 @@ impl Marker {
             failed: self.failed.clone(),
             restoring: match &self.intent {
                 Intent::RestoreBackup { backup, .. } => {
-                    Some(crate::vcs::BackupName::new(backup.as_str()))
+                    Some(crate::vcs::BackupName::new(&backup.name))
                 }
                 _ => None,
             },

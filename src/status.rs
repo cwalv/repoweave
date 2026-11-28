@@ -920,6 +920,7 @@ pub fn run_status(
                     dir.display(),
                     names.join(", ")
                 ),
+                restoring: None,
             })
         }))
         .collect();
