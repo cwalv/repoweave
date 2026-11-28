@@ -8,7 +8,12 @@
 //! long it takes, and otherwise it waits while the record changes and up to
 //! its budget past the last change, then refuses naming the op's exits. A
 //! claim whose op is recorded nowhere is dead, and a waiter takes it over by
-//! a removal that names the bytes it read. A holder that does not get its
+//! a removal that names the bytes it read, unless a process holds the claim
+//! file's lock: the lock is the stronger evidence, and a locked claim is
+//! waited on whatever its record says. Another handle may hold the claim
+//! file open at any time, and while it does a removal leaves the name
+//! standing (Windows' delete-pending): a takeover whose removal left the
+//! name refuses once, naming the file. A holder that does not get its
 //! lock within the budget runs unlocked, judged by its record alone. H is
 //! killed at any step, or stops
 //! on a conflict, either way leaving its record and claim with its lock
@@ -28,6 +33,12 @@ pub struct Mutants {
     pub dead_waited_on: bool,
     /// The takeover removes the claim without comparing it with the one read.
     pub blind_takeover: bool,
+    /// A takeover whose removal left the name standing tries again, with no
+    /// bound.
+    pub unbounded_retry: bool,
+    /// A claim whose op is recorded nowhere is dead though a process holds
+    /// its lock.
+    pub record_over_lock: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -42,6 +53,11 @@ pub struct Cfg {
     /// The target starts with a dead claim: H's claim stands with its
     /// record gone and no process running it.
     pub dead_claim: bool,
+    /// How often another handle opens the claim file and later closes it.
+    pub pins: u8,
+    /// H's record goes missing while H runs holding its lock (read failing,
+    /// removed by hand).
+    pub record_loss: bool,
     pub mutants: Mutants,
 }
 
@@ -66,6 +82,8 @@ enum Wpc {
     TakeOver(u8),
     /// Removed the dead claim; the create is next.
     Removed,
+    /// The removal left the name standing: refused naming the file.
+    RefusedStanding,
     Holds,
     Refused,
 }
@@ -76,6 +94,9 @@ struct Waiter {
     /// The holder and its record's progress as last seen.
     seen: Option<(u8, u8)>,
     left: u8,
+    /// This waiter's removal left the name standing, and nothing has moved
+    /// since: the pin and the claim are as they were.
+    fruitless: Option<(bool, u8, Option<u8>)>,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
@@ -92,6 +113,13 @@ pub struct S {
     progress_left: u8,
     wrong: Option<&'static str>,
     spurious: Option<&'static str>,
+    /// Another handle holds the claim file open: a removal leaves its name.
+    pinned: bool,
+    pins_left: u8,
+    record_lost: bool,
+    /// A waiter tried again after a removal that left the name standing,
+    /// nothing else having changed since.
+    spun: bool,
 }
 
 fn holding(s: &S) -> usize {
@@ -134,7 +162,7 @@ fn h_step(cfg: &Cfg, s: &mut S) -> Option<String> {
             "H: its work done".into()
         }
         Hpc::Release => {
-            if s.claim == Some(0) {
+            if s.claim == Some(0) && !s.pinned {
                 s.claim = None;
             }
             s.lock = None;
@@ -179,10 +207,14 @@ fn w_step(cfg: &Cfg, s: &mut S, i: usize) -> Option<String> {
             };
             let recorded = s.records[c as usize];
             let runs = s.lock == Some(c);
-            let dead = !recorded || cfg.mutants.takeover_with_record && !runs;
+            let dead = (!recorded && (!runs || cfg.mutants.record_over_lock))
+                || cfg.mutants.takeover_with_record && !runs;
             if dead && !cfg.mutants.dead_waited_on {
                 if recorded {
                     s.wrong = Some("a claim was taken from an op whose record stands");
+                }
+                if runs {
+                    s.wrong = Some("a claim was taken from a process holding its lock");
                 }
                 s.waiters[i].pc = Wpc::TakeOver(c);
                 return Some(format!("W{i}: the claim of op {c} judged dead"));
@@ -209,7 +241,20 @@ fn w_step(cfg: &Cfg, s: &mut S, i: usize) -> Option<String> {
             format!("W{i}: refused, naming the holder's exits")
         }
         Wpc::TakeOver(c) => {
-            if s.claim == Some(c) || cfg.mutants.blind_takeover {
+            if (s.claim == Some(c) || cfg.mutants.blind_takeover) && s.pinned && s.claim.is_some() {
+                let now = (s.pinned, s.pins_left, s.claim);
+                if s.waiters[i].fruitless == Some(now) {
+                    s.spun = true;
+                }
+                s.waiters[i].fruitless = Some(now);
+                if cfg.mutants.unbounded_retry {
+                    s.waiters[i].pc = Wpc::Try;
+                    format!("W{i}: the removal left the name standing: try again")
+                } else {
+                    s.waiters[i].pc = Wpc::RefusedStanding;
+                    format!("W{i}: the removal left the name standing: refused, naming the file")
+                }
+            } else if s.claim == Some(c) || cfg.mutants.blind_takeover {
                 s.claim = None;
                 s.waiters[i].pc = Wpc::Removed;
                 format!("W{i}: the dead claim removed")
@@ -229,7 +274,7 @@ fn w_step(cfg: &Cfg, s: &mut S, i: usize) -> Option<String> {
                 format!("W{i}: another took it first: try again")
             }
         }
-        Wpc::Holds | Wpc::Refused => return None,
+        Wpc::Holds | Wpc::Refused | Wpc::RefusedStanding => return None,
     })
 }
 
@@ -255,6 +300,7 @@ impl Model for ClaimModel {
                     pc: Wpc::Try,
                     seen: None,
                     left: cfg.budget,
+                    fruitless: None,
                 };
                 n
             ],
@@ -262,6 +308,10 @@ impl Model for ClaimModel {
             progress_left: cfg.progress,
             wrong: None,
             spurious: None,
+            pinned: false,
+            pins_left: cfg.pins,
+            record_lost: false,
+            spun: false,
         };
         if cfg.dead_claim {
             s.claim = Some(0);
@@ -322,6 +372,25 @@ impl Model for ClaimModel {
                 ));
             }
         }
+        if s.pinned {
+            let mut t = s.clone();
+            t.pinned = false;
+            out.push((t, "the other handle closes the claim file".into()));
+        } else if s.pins_left > 0 && s.claim.is_some() {
+            let mut t = s.clone();
+            t.pinned = true;
+            t.pins_left -= 1;
+            out.push((t, "another handle opens the claim file".into()));
+        }
+        if cfg.record_loss && !s.record_lost && s.h_alive && s.lock == Some(0) && s.records[H] {
+            let mut t = s.clone();
+            t.records[H] = false;
+            t.record_lost = true;
+            out.push((
+                t,
+                "H's record goes missing while H runs holding its lock".into(),
+            ));
+        }
         for i in 0..s.waiters.len() {
             let mut t = s.clone();
             if let Some(l) = w_step(cfg, &mut t, i) {
@@ -344,6 +413,15 @@ impl Model for ClaimModel {
             v.push(Violation {
                 kind: "WRONG-WRITE",
                 key: w.into(),
+                recovery: None,
+            });
+        }
+        if t.spun {
+            v.push(Violation {
+                kind: "LIVENESS",
+                key: "a takeover tried again after a removal that left the name standing, \
+                      nothing having changed: it spins"
+                    .into(),
                 recovery: None,
             });
         }
@@ -380,7 +458,7 @@ impl Model for ClaimModel {
         [
             self.cfg.kills.saturating_sub(s.kills),
             s.progress_left,
-            0,
+            s.pins_left,
             0,
             0,
             0,
@@ -392,5 +470,6 @@ impl Model for ClaimModel {
     fn set_budget(&self, s: &mut S, b: Budget) {
         s.kills = self.cfg.kills - b[0];
         s.progress_left = b[1];
+        s.pins_left = b[2];
     }
 }

@@ -65,7 +65,8 @@ const USAGE: &str = "usage:
                           [--mut-drop-after-partial] [COMMON]
   rwv-model claim [--waiters N] [--budget N] [--progress N] [--kills N] [--no-locks] [--dead-claim]
                   [--mut-progress-budget] [--mut-takeover-with-record] [--mut-dead-waited-on]
-                  [--mut-blind-takeover] [COMMON]
+                  [--mut-blind-takeover] [--pins N] [--record-loss] [--mut-unbounded-retry]
+                  [--mut-record-over-lock] [COMMON]
   rwv-model trash [--kills N] [--edits N] [--mut-no-recheck] [--mut-trash-before-commit] [COMMON]
   rwv-model workweave-delete [--retiring-landing] [--kills N] [--edits N] [--mut-journal-late]
                              [--mut-rule-unchecked] [--mut-forget-first] [COMMON]
@@ -121,6 +122,7 @@ fn expectation(kind: Option<&str>) -> Result<Option<&'static str>, String> {
         "MARKERS-UNSEEN",
         "WRONG-READ",
         "VERB-FAILED",
+        "LIVENESS",
     ];
     match kind {
         None => Ok(None),
@@ -542,11 +544,15 @@ fn explore_one(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String
                 kills: a.num("--kills", 1)? as u8,
                 no_locks: a.has("--no-locks"),
                 dead_claim: a.has("--dead-claim"),
+                pins: a.num("--pins", 0)? as u8,
+                record_loss: a.has("--record-loss"),
                 mutants: claim::Mutants {
                     progress_budget: a.has("--mut-progress-budget"),
                     takeover_with_record: a.has("--mut-takeover-with-record"),
                     dead_waited_on: a.has("--mut-dead-waited-on"),
                     blind_takeover: a.has("--mut-blind-takeover"),
+                    unbounded_retry: a.has("--mut-unbounded-retry"),
+                    record_over_lock: a.has("--mut-record-over-lock"),
                 },
             };
             println!("claim {cfg:?}");
@@ -906,6 +912,8 @@ const RELEASE: &[&str] = &[
     "claim --waiters 2 --budget 4 --progress 4 --kills 2",
     "claim --waiters 2 --budget 4 --progress 4 --kills 2 --no-locks",
     "claim --waiters 2 --budget 2 --dead-claim",
+    "claim --waiters 2 --budget 4 --progress 4 --kills 2 --pins 2 --record-loss",
+    "claim --waiters 2 --budget 2 --dead-claim --pins 2",
     "trash --kills 8 --edits 4",
     "workweave-delete --kills 10 --edits 3",
     "workweave-delete --retiring-landing --kills 10 --edits 3",
@@ -967,6 +975,8 @@ const RELEASE: &[&str] = &[
     "claim --waiters 1 --budget 1 --kills 1 --mut-takeover-with-record --expect WRONG-WRITE",
     "claim --waiters 1 --budget 1 --dead-claim --mut-dead-waited-on --expect SPURIOUS-REFUSAL",
     "claim --waiters 2 --budget 1 --dead-claim --mut-blind-takeover --expect WRONG-WRITE",
+    "claim --waiters 1 --budget 1 --dead-claim --pins 1 --mut-unbounded-retry --expect LIVENESS",
+    "claim --waiters 1 --budget 1 --progress 0 --kills 0 --record-loss --mut-record-over-lock --expect WRONG-WRITE",
     "trash --kills 0 --edits 1 --mut-no-recheck --expect LOSS",
     "trash --kills 1 --edits 0 --mut-trash-before-commit --expect WRONG-WRITE",
     "workweave-delete --kills 1 --edits 0 --mut-journal-late --expect WRONG-WRITE",

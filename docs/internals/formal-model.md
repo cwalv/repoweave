@@ -47,6 +47,7 @@ how many reached states violate:
 | `VIEW-DRIFT` | (threaded) with nothing moved by anyone else since the verb's last wait, the store or checkout view the verb holds differs from what stands: a write's effect or view-after went unapplied |
 | `SPURIOUS-REFUSAL` | (threaded) a write refused with nothing moved by anyone else since the verb's last wait: the verb planned from a view read before the wait, or from one its own writes left stale |
 | `RECOVERY-FAILS` | from a state no rwv call holds, following the advice (finish, walk away, abandon after `Moved`, remove the VCS's own mark, recreate or free the branch, resolve conflicts) does not reach a checkout with no marker, record or mark: it loses a version, cycles, or finds no advised step |
+| `LIVENESS` | (claim) a takeover tried again after a removal that left the claim's name standing, with nothing changed since: the loop spins |
 | `VERB-FAILED` | (housekeep) a verb's housekeeping that could not write its record failed the verb, where it must leave the checkout as it was and let the verb go on |
 
 `PARITY-GUARD-WINDOW` is counted and does not fail a run: a seat's VCS write
@@ -205,15 +206,25 @@ A violation prints the shortest trace from an initial state, and for
   otherwise while its record changes and up to the budget past the last
   change, then refused naming its exits; a claim whose op is recorded
   nowhere is taken over by a removal that compares the claim with the one
-  read. Two landings holding the target, or a claim taken from an op whose
-  record stands, is `WRONG-WRITE`; refusing a holder whose process runs, or a
+  read, unless a process holds its lock: the lock outweighs a missing record
+  (`--record-loss` loses H's record while H runs locked), and the claim is
+  waited on. With `--pins N` another handle holds the claim file open, and
+  while it does a removal leaves the name standing (Windows'
+  delete-pending), the holder's own release included; a takeover whose
+  removal left the name refuses once, naming the file. Two landings holding
+  the target, or a claim taken from an op whose record stands or from a
+  process holding its lock, is `WRONG-WRITE`; a takeover that tries again
+  after a removal that left the name, nothing having changed, is
+  `LIVENESS`; refusing a holder whose process runs, or a
   claim no op is recorded for, is `SPURIOUS-REFUSAL`. `--no-locks` judges by
   the record alone, where refusing a stalled running holder is the
   fallback's cost. Mutants: the progress budget alone, the rule before the
   lock (`--mut-progress-budget`); a recorded op's claim taken over once its
   process is gone (`--mut-takeover-with-record`); a dead claim waited on
-  (`--mut-dead-waited-on`); and a takeover that removes without comparing
-  (`--mut-blind-takeover`).
+  (`--mut-dead-waited-on`); a takeover that removes without comparing
+  (`--mut-blind-takeover`); a takeover retrying a removal that left the
+  name with no bound (`--mut-unbounded-retry`, `LIVENESS`); and a missing
+  record read as dead over a held lock (`--mut-record-over-lock`).
 - `trash.rs`: `rwv member remove --delete`, with no operation record. It
   commits the manifest's removal, judges the clone again against the first
   judgment, renames it into a `.rwv-trash` slot beside it and deletes the
@@ -616,7 +627,7 @@ The bounds each explorer reaches there:
 | `birth` | 6 kills, pinned and unpinned | |
 | `adopt` | 2 members and the project across filesystems, 6 kills, 4 edits | 3.1M states, 157 MB, 12 s |
 | `partial-abort` | 3 targets, 6 kills, 3 holds, held or interrupted | |
-| `claim` | 2 waiters, budget 4, 4 record changes, 2 kills, with and without locks | |
+| `claim` | 2 waiters, budget 4, 4 record changes, 2 kills, 2 pins, a lost record, with and without locks | |
 | `trash` | 8 kills, 4 edits | |
 | `workweave-delete` | 10 kills, 3 edits, deleted or retired by a landing | |
 | `member-move` | 8 kills | |
