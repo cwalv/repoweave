@@ -3206,7 +3206,7 @@ pub fn workspace_state_corrupt() -> Scenario {
         vec![
             Step::truncate_workspace_state(&a()),
             Step::rwv(&a(), &["status"])
-                .expect(Exit::Succeeds)
+                .expect(Exit::Code(3))
                 .claim(Claim::OutputContains(
                     "projects/proj aligned for no branch (workspace state reads as absent",
                 ))
@@ -18395,7 +18395,7 @@ pub fn an_unreadable_op_record_is_ended_by_its_verb() -> Scenario {
         Step::kill("landing"),
         Step::tamper("garble w's op record", Tamper::CorruptOpRecord(ww("w"))),
         Step::rwv(&ww("w"), &["status"])
-            .expect(Exit::Succeeds)
+            .expect(Exit::Code(3))
             .claim(Claim::OutputContains("abort --discard-unreadable-record")),
         refused(Step::rwv(&ww("w"), &["land", "--continue"])),
         refused(Step::rwv(&ww("w"), &["abort"])),
@@ -18455,7 +18455,7 @@ pub fn an_unreadable_op_lease_is_removed_by_its_verb() -> Scenario {
         Step::kill("landing"),
         Step::tamper("garble the primary's lease", Tamper::CorruptOpLease(a())),
         Step::rwv(&a(), &["status"])
-            .expect(Exit::Succeeds)
+            .expect(Exit::Code(3))
             .claim(Claim::OutputContains("abort --discard-unreadable-record")),
         refused(Step::rwv(&a(), &["sync"])),
         refused(Step::rwv(&a(), &["abort"])),
@@ -22765,7 +22765,7 @@ pub fn settle_a_manifest_stop(how: ManifestSettle) -> Scenario {
             if !land {
                 steps.extend([
                     Step::rwv(&a(), &["-w", "proj--w", "status"])
-                        .expect(Exit::Succeeds)
+                        .expect(Exit::Code(3))
                         .claim(Claim::OutputContains("resume with `rwv -C "))
                         .claim(Claim::OutputContains("abort` rolls it back")),
                     Step::rwv(&a(), &["-w", "proj--w", "member", "set-role", LIB, "fork"])

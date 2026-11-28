@@ -1590,14 +1590,15 @@ impl ExistingBranches {
         dir: &Path,
     ) -> anyhow::Result<Self> {
         let store = crate::workweave::store_behind(vcs, views, dir);
-        let project = store
-            .file_name()
-            .and_then(|name| name.to_str())
-            .map(ProjectName::new)
-            .transpose()?;
-        match (project, store.parent().and_then(Path::parent)) {
-            (Some(project), Some(primary)) => Self::read(vcs, views, &project, primary),
-            _ => Err(crate::untokened!(
+        let home = store.ancestors().skip(1).find_map(|root| {
+            let name = crate::workspace::project_name_from_dir(root, &store)?;
+            crate::workspace::is_workspace_root(root).then_some((name, root))
+        });
+        match home {
+            Some((project, primary)) => {
+                Self::read(vcs, views, &ProjectName::new(project)?, primary)
+            }
+            None => Err(crate::untokened!(
                 InternalInvariant,
                 "{} is no project checkout: its store {} is not a weave's project repo",
                 dir.display(),

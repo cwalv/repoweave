@@ -137,7 +137,8 @@ in `repos`. The table prints a warning for each instead, and the exit code is
 
 `unread` lists each read status set out to make and could not: its `subject`
 (the project, or the member's path), the `reading` (`branch-records`,
-`alignment`, `record-change`, `member-alignment`, `branches` or `pin`) and the
+`workspace-alignment`, `record-change`, `member-alignment`, `member-branches` or
+`member-pin`) and the
 `error`. The table prints `rwv status: ... could not ...` for each instead.
 Empty, not absent, when every read succeeded.
 

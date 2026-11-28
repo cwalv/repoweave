@@ -95,15 +95,15 @@ pub enum Reading {
     /// A project's branch records.
     BranchRecords,
     /// What a project's workspace is aligned for.
-    Alignment,
+    WorkspaceAlignment,
     /// A project's branch record against the one its workspace last saw.
     RecordChange,
     /// Where a member stands against what its project expects.
     MemberAlignment,
     /// A member's local branches.
-    Branches,
+    MemberBranches,
     /// A member's pin against its checkout.
-    Pin,
+    MemberPin,
 }
 
 impl UnreadReading {
@@ -504,7 +504,7 @@ pub fn run_status(
             Ok(aligner) => Some(aligner),
             Err(e) => {
                 eprintln!("rwv status: could not read the alignment of project {pname}: {e:#}");
-                unread.push(UnreadReading::new(&pname, Reading::Alignment, &e));
+                unread.push(UnreadReading::new(&pname, Reading::WorkspaceAlignment, &e));
                 None
             }
         };
@@ -702,7 +702,7 @@ pub fn run_status(
                 Ok(found) => operator_branches.extend(found),
                 Err(e) => {
                     eprintln!("rwv status: {repo_path}: could not list its branches: {e:#}");
-                    unread.push(UnreadReading::new(repo_path, Reading::Branches, &e));
+                    unread.push(UnreadReading::new(repo_path, Reading::MemberBranches, &e));
                 }
             }
 
@@ -803,7 +803,7 @@ pub fn run_status(
                                 eprintln!(
                                     "rwv status: {repo_path}: could not judge its pin: {e:#}"
                                 );
-                                unread.push(UnreadReading::new(repo_path, Reading::Pin, &e));
+                                unread.push(UnreadReading::new(repo_path, Reading::MemberPin, &e));
                                 None
                             }
                         }

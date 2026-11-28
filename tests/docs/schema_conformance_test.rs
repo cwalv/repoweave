@@ -1576,11 +1576,11 @@ fn status_corpus() -> Vec<(&'static str, Value)> {
                 }],
                 unread: [
                     repoweave::status::Reading::BranchRecords,
-                    repoweave::status::Reading::Alignment,
+                    repoweave::status::Reading::WorkspaceAlignment,
                     repoweave::status::Reading::RecordChange,
                     repoweave::status::Reading::MemberAlignment,
-                    repoweave::status::Reading::Branches,
-                    repoweave::status::Reading::Pin,
+                    repoweave::status::Reading::MemberBranches,
+                    repoweave::status::Reading::MemberPin,
                 ]
                 .into_iter()
                 .map(|reading| repoweave::status::UnreadReading {

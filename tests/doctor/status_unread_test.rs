@@ -58,7 +58,7 @@ fn a_status_whose_reads_fail_carries_each_in_its_json() {
     let unread = json["unread"].as_array().expect("unread is an array");
     assert!(
         unread.iter().any(|r| r["subject"] == "app"
-            && r["reading"] == "alignment"
+            && r["reading"] == "workspace-alignment"
             && r["error"].as_str().is_some_and(|e| !e.is_empty())),
         "{json:#}"
     );

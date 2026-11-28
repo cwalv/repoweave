@@ -515,12 +515,15 @@ fn w_flag_project_override_wins_over_w_prefix() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     let _ = repoweave::path_spelling::resolve(&ww).unwrap();
 
-    // Must succeed: --project proj-b exists on disk, so status can resolve it.
     // The verb operates from the -w addressed workweave dir (proj-a--my-ww)
-    // but with the project overridden to proj-b by --project (Flag provenance).
+    // with the project overridden to proj-b by --project (Flag provenance).
+    // That workweave holds no checkout of proj-b, so status reads proj-b's
+    // manifest there and cannot, which it reports and exits 3 for.
     assert!(
-        output.status.success(),
-        "expected success with -w + status --project; stderr: {stderr}\nstdout: {stdout}"
+        output.status.code() == Some(3)
+            && stderr.contains("skipping project proj-b")
+            && stderr.contains("proj-a--my-ww"),
+        "expected -w + status --project to read proj-b in proj-a--my-ww; stderr: {stderr}\nstdout: {stdout}"
     );
     // --project sets Flag provenance → no "target:" line.
     assert!(
