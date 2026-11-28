@@ -100,6 +100,10 @@ enum Relation {
     Unreachable,
 }
 
+/// The exit status `rwv status` ends with when it printed what it could
+/// read and could not read the rest.
+const STATUS_READ_IN_PART: i32 = 3;
+
 pub fn select(
     rwv: &OsStr,
     envelope: &Envelope,
@@ -119,7 +123,7 @@ pub fn select(
         .stderr(Stdio::inherit())
         .output()
         .with_context(|| format!("failed to run `{}`", rwv.to_string_lossy()))?;
-    if !output.status.success() {
+    if !output.status.success() && output.status.code() != Some(STATUS_READ_IN_PART) {
         bail!("`rwv status` did not resolve the repos to run in (its error is above)");
     }
     let status: StatusEnvelope = serde_json::from_slice(&output.stdout)
