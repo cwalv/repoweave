@@ -777,12 +777,12 @@ fn clone_places_a_member_on_its_declared_branch_when_the_lock_lacks_it() {
 }
 
 #[test]
-fn clone_no_reference_does_not_list_a_reference_member_the_lock_lacks() {
+fn clone_by_role_does_not_list_a_reference_member_the_lock_lacks() {
     let tmp = common::tempdir().unwrap();
     let workspace = empty_workspace(tmp.path(), "ws");
     let source = reference_member_the_lock_lacks(tmp.path());
 
-    let out = clone_output(&source, &workspace, &["--no-reference"]);
+    let out = clone_output(&source, &workspace, &["--role", "owned"]);
     let stdout = stdout_of(&out);
     assert_eq!(out.status.code(), Some(0), "{stdout}\n{}", stderr_of(&out));
     assert!(
@@ -838,11 +838,11 @@ fn reference_member_the_lock_lacks(tmp: &Path) -> String {
 }
 
 // ============================================================================
-// --no-reference
+// --role and --repo
 // ============================================================================
 
 #[test]
-fn clone_no_reference_skips_reference_role_members() {
+fn clone_by_role_leaves_out_the_members_no_selector_names() {
     let tmp = common::tempdir().unwrap();
     let workspace = empty_workspace(tmp.path(), "ws");
     let (_, primary_url) = member_remote(tmp.path(), "primary");
@@ -858,7 +858,7 @@ fn clone_no_reference_skips_reference_role_members() {
     );
 
     rwv()
-        .args(["clone", &source.url, "--no-reference"])
+        .args(["clone", &source.url, "--role", "owned"])
         .current_dir(&workspace)
         .assert()
         .success();
@@ -869,7 +869,36 @@ fn clone_no_reference_skips_reference_role_members() {
     );
     assert!(
         !workspace.join("local/team/reference").exists(),
-        "reference repo should be skipped with --no-reference"
+        "the reference member is not one --role owned names"
+    );
+}
+
+#[test]
+fn clone_refuses_a_selector_naming_no_member_and_leaves_nothing_on_disk() {
+    let tmp = common::tempdir().unwrap();
+    let workspace = empty_workspace(tmp.path(), "ws");
+    let (_, primary_url) = member_remote(tmp.path(), "primary");
+    let source = publish_project(
+        tmp.path(),
+        "project",
+        &[Member::owned("local/team/primary", &primary_url)],
+        Lock::AtRemoteTips,
+    );
+
+    let out = rwv()
+        .args(["clone", &source.url, "--repo", "local/team/nothing-here"])
+        .current_dir(&workspace)
+        .output()
+        .unwrap();
+
+    common::cli::refused(
+        &out,
+        repoweave::refusal::RefusalKind::SelectorMatchedNothing,
+    );
+    assert_eq!(
+        std::fs::read_dir(&workspace).unwrap().count(),
+        0,
+        "a clone refused before any member leaves nothing"
     );
 }
 
@@ -889,13 +918,7 @@ fn clone_refuses_the_arguments_that_belong_to_other_verbs() {
         Lock::AtRemoteTips,
     );
 
-    let refused: [&[&str]; 5] = [
-        &["--frozen"],
-        &["--role", "owned"],
-        &["--repo", "local/team/dep"],
-        &["--dirty"],
-        &["--project", "x"],
-    ];
+    let refused: [&[&str]; 3] = [&["--frozen"], &["--dirty"], &["--project", "x"]];
     for args in refused {
         let flag = args[0];
         let out = clone_output(&source.url, &workspace, args);

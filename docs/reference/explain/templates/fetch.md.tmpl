@@ -56,14 +56,13 @@ carries it as `pins_off_remote` on the member's record.
 ## Invocation
 
 ```
-rwv fetch [--no-reference] [--role <role>...] [--repo <selector>...]
+rwv fetch [--role <role>...] [--repo <selector>...]
           [-j <N>] [--json] [--project <name>]
 ```
 
 - `--role <role>` / `--repo <selector>` — fetch only the members they name.
   Repeat for union. Bare strings match exactly; `re:<pat>` is regex;
   `glob:<pat>` is glob.
-- `--no-reference` — skip repos with `role: reference`.
 - `-j <N>` — run up to `N` repos in parallel. Default: `min(nproc, 8)`.
 - `--json` — emit machine-readable output (see Output below).
 - `--project <name>` — operate on this project instead of the active project.

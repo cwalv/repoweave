@@ -675,37 +675,32 @@ fn doctor_corpus() -> Vec<(&'static str, Value)> {
 /// Every [`MemberOutcomeStatus`], and `message` at both settings. The match is
 /// exhaustive so a new status stops this file compiling.
 fn member_outcomes() -> Vec<MemberOutcomeOutput> {
-    [
-        MemberOutcomeStatus::Ok,
-        MemberOutcomeStatus::Skipped,
-        MemberOutcomeStatus::Failed,
-    ]
-    .into_iter()
-    .map(|status| {
-        let message = match status {
-            MemberOutcomeStatus::Ok => None,
-            MemberOutcomeStatus::Skipped => Some("role: reference".to_owned()),
-            MemberOutcomeStatus::Failed => Some("remote unreachable".to_owned()),
-        };
-        MemberOutcomeOutput {
-            path: REPO.to_owned(),
-            absolute_path: wire(ABS),
-            refusal: (status == MemberOutcomeStatus::Failed)
-                .then(|| "unresolvable-repo-source".to_owned()),
-            moved_from: (status == MemberOutcomeStatus::Ok).then(|| "wip".to_owned()),
-            facts: if status == MemberOutcomeStatus::Ok {
-                vec![FactOutput {
-                    fact: FactKind::Checkout,
-                    about: Some("main is checked out in /primary".to_owned()),
-                }]
-            } else {
-                Vec::new()
-            },
-            status,
-            message,
-        }
-    })
-    .collect()
+    [MemberOutcomeStatus::Ok, MemberOutcomeStatus::Failed]
+        .into_iter()
+        .map(|status| {
+            let message = match status {
+                MemberOutcomeStatus::Ok => None,
+                MemberOutcomeStatus::Failed => Some("remote unreachable".to_owned()),
+            };
+            MemberOutcomeOutput {
+                path: REPO.to_owned(),
+                absolute_path: wire(ABS),
+                refusal: (status == MemberOutcomeStatus::Failed)
+                    .then(|| "unresolvable-repo-source".to_owned()),
+                moved_from: (status == MemberOutcomeStatus::Ok).then(|| "wip".to_owned()),
+                facts: if status == MemberOutcomeStatus::Ok {
+                    vec![FactOutput {
+                        fact: FactKind::Checkout,
+                        about: Some("main is checked out in /primary".to_owned()),
+                    }]
+                } else {
+                    Vec::new()
+                },
+                status,
+                message,
+            }
+        })
+        .collect()
 }
 
 /// One record of every shape a skipped side effect takes.

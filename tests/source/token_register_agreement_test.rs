@@ -865,7 +865,7 @@ fn the_vocabulary_walk_reads_every_shape_the_schemas_hold() {
          disagree: a vocabulary arrived in a shape collect_arm_tokens does not read"
     );
     for (vocabulary, token) in [
-        ("MemberOutcomeStatus", "skipped"),
+        ("MemberOutcomeStatus", "failed"),
         ("PushOutcomeOutput", "records-published"),
         ("WorkweaveTreeIntegrityKind", "dangling-parent"),
     ] {

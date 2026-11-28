@@ -59,7 +59,6 @@ pub struct MemberOutcomeOutput {
 #[serde(rename_all = "kebab-case")]
 pub enum MemberOutcomeStatus {
     Ok,
-    Skipped,
     Failed,
 }
 
@@ -141,9 +140,6 @@ impl UpdateJsonOutput {
 enum MemberStep {
     /// Repo handled successfully, its checkout placed as `pin` says.
     Ok { pin: PinOutcome },
-    /// Repo intentionally skipped (e.g. `--no-reference` on a reference
-    /// repo). Not counted as failure; not counted as success.
-    Skipped,
     /// Repo failed. Its `{:#}` rendering is the aggregated-error-report
     /// message, and a refusal tagged anywhere in its chain names the record's
     /// `refusal`.
@@ -261,7 +257,7 @@ pub(crate) fn align_after_switch(
     update_members_for(
         views,
         ctx,
-        &MemberSelection::new(crate::selector::RepoFilter::parse(&[], &[])?, false),
+        &MemberSelection::new(crate::selector::RepoFilter::parse(&[], &[])?),
         crate::parallel::resolve_jobs(None),
         OutputMode::Text,
         ActivateOptions::default(),
@@ -287,7 +283,7 @@ pub(crate) fn align_after_landing(
     update_members_for(
         views,
         ctx,
-        &MemberSelection::new(crate::selector::RepoFilter::parse(&[], &[])?, false),
+        &MemberSelection::new(crate::selector::RepoFilter::parse(&[], &[])?),
         jobs,
         output,
         ActivateOptions::default(),
@@ -349,7 +345,7 @@ pub(crate) fn align_after(
     update_members_for(
         views,
         ctx,
-        &MemberSelection::new(crate::selector::RepoFilter::parse(&[], &[])?, false),
+        &MemberSelection::new(crate::selector::RepoFilter::parse(&[], &[])?),
         jobs,
         output,
         ActivateOptions::default(),
@@ -373,7 +369,7 @@ pub(crate) fn align_for_activation(
     update_members_for(
         views,
         ctx,
-        &MemberSelection::new(crate::selector::RepoFilter::parse(&[], &[])?, false),
+        &MemberSelection::new(crate::selector::RepoFilter::parse(&[], &[])?),
         crate::parallel::resolve_jobs(None),
         OutputMode::Text,
         activation,
@@ -905,7 +901,6 @@ pub(crate) fn bring_members(
                 workspace_root,
                 existing_lock.as_ref(),
                 duty,
-                selection,
                 &reporter,
                 output,
             );
@@ -986,19 +981,6 @@ pub(crate) fn bring_members(
                             .placements
                             .push(PlacementOutput::new(repo_path, &member, *files));
                     }
-                }
-            }
-            MemberStep::Skipped => {
-                if output.is_json() {
-                    report.outcomes.push(MemberOutcomeOutput {
-                        path: repo_path.to_string(),
-                        absolute_path: abs_path,
-                        status: MemberOutcomeStatus::Skipped,
-                        message: Some(format!("skipped {}", repo_path.as_str())),
-                        refusal: None,
-                        moved_from: None,
-                        facts: Vec::new(),
-                    });
                 }
             }
             MemberStep::Failed(error) => {
@@ -1298,7 +1280,6 @@ fn bring_one(
     workspace_root: &Path,
     existing_lock: Option<&LockFile>,
     duty: CloneDuty<'_>,
-    selection: &MemberSelection,
     reporter: &Reporter<'_>,
     output: OutputMode,
 ) -> MemberStep {
@@ -1310,14 +1291,6 @@ fn bring_one(
             reporter.out(msg);
         }
     };
-
-    if selection.leaves_out(entry.role) {
-        emit(&format!(
-            "rwv {verb}: skipping {} (role: reference)",
-            repo_path.as_str()
-        ));
-        return MemberStep::Skipped;
-    }
 
     let dest: PathBuf = workspace_root.join(repo_path.as_path());
 

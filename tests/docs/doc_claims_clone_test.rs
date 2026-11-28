@@ -117,6 +117,17 @@ fn project_with_one_member(
     role: &str,
     locked: bool,
 ) -> String {
+    project_with_members(tmp, name, &[(member.0, member.1, role)], locked)
+}
+
+/// A published project whose `rwv.toml` declares each `(path, url, role)`,
+/// its lock pinning each at its remote tip where `locked`; returns its URL.
+fn project_with_members(
+    tmp: &Path,
+    name: &str,
+    members: &[(&str, &str, &str)],
+    locked: bool,
+) -> String {
     let bare = tmp.join(format!("{name}.git"));
     init_bare_repo(&bare);
     let work = tmp.join(format!("{name}-work"));
@@ -124,16 +135,19 @@ fn project_with_one_member(
         tmp,
         &["clone", &bare.to_string_lossy(), &work.to_string_lossy()],
     );
-    let (path, url) = member;
-    std::fs::write(
-        work.join("rwv.toml"),
-        format!(
-            "[repositories.\"{path}\"]\ntype = \"git\"\nurl = \"{url}\"\nbranch = \"main\"\nrole = \"{role}\"\n"
-        ),
-    )
-    .unwrap();
+    let manifest: String = members
+        .iter()
+        .map(|(path, url, role)| {
+            format!(
+                "[repositories.\"{path}\"]\ntype = \"git\"\nurl = \"{url}\"\nbranch = \"main\"\nrole = \"{role}\"\n"
+            )
+        })
+        .collect();
+    std::fs::write(work.join("rwv.toml"), manifest).unwrap();
     if locked {
-        common::fixture_lock_at_remote_tips(&work, &[member]);
+        let pinned: Vec<(&str, &str)> =
+            members.iter().map(|(path, url, _)| (*path, *url)).collect();
+        common::fixture_lock_at_remote_tips(&work, &pinned);
     }
     common::git_in(&work, &["add", "."]);
     common::git_in(&work, &["commit", "-m", "project"]);
@@ -501,17 +515,20 @@ fn a_clone_that_lists_members_or_skips_references_still_activates_the_project() 
         false,
     );
     let reference_url = member_remote_url(tmp.path(), "reference-member");
-    let filtered = project_with_one_member(
+    let kept_url = member_remote_url(tmp.path(), "kept-member");
+    let filtered = project_with_members(
         tmp.path(),
         "filtered-app",
-        ("local/org/reference", &reference_url),
-        "reference",
+        &[
+            ("local/org/kept", &kept_url, "owned"),
+            ("local/org/reference", &reference_url, "reference"),
+        ],
         true,
     );
 
     for (name, url, extra, code) in [
         ("unlocked-app", unlocked, None, 3),
-        ("filtered-app", filtered, Some("--no-reference"), 0),
+        ("filtered-app", filtered, Some(["--role", "owned"]), 0),
     ] {
         let workspace = tmp.path().join(format!("ws-{name}"));
         std::fs::create_dir_all(&workspace).unwrap();
@@ -519,7 +536,7 @@ fn a_clone_that_lists_members_or_skips_references_still_activates_the_project() 
         let mut cmd = rwv();
         cmd.arg("clone").arg(&url);
         if let Some(extra) = extra {
-            cmd.arg(extra);
+            cmd.args(extra);
         }
         cmd.current_dir(&workspace).assert().code(code);
 

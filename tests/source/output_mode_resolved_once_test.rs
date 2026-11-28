@@ -1,24 +1,19 @@
-//! The output mode and the fetch's member selection are each resolved in one
-//! place and passed down.
+//! The output mode is resolved in one place and passed down.
 //!
-//! Three prohibitions over `src/`, which no behavior distinguishes while the
+//! Two prohibitions over `src/`, which no behavior distinguishes while the
 //! copies agree, and which is why they are read as source:
 //!
 //! 1. No function outside the clap definitions takes `json: bool`. Each
 //!    re-derived the shape of the output from the flag,
 //!    and 5c8ad7e is the one that drifted.
 //! 2. `OutputMode::from_flag` is called by the dispatcher alone.
-//! 3. The `reference` role is tested in one place in `member_selection.rs`,
-//!    `MemberSelection::leaves_out`; the test used to be re-derived at four
-//!    sites below dispatch.
 //!
 //! **Scope**, which is also the coverage boundary: production lines of `src/`
 //! (`common::src_scan` drops comment lines and `#[cfg(test)]` items). Prohibition
 //! 1 reads parameters spelled `json: bool`, so a flag renamed
 //! or carried in a struct field is invisible to it, and `src/cli.rs`, whose
 //! clap arguments are those flags, and `src/bin/`, whose plugin is not this
-//! library, are not read. Prohibition 3 reads `Role::Reference` in
-//! `member_selection.rs` only.
+//! library, are not read.
 
 use crate::common;
 
@@ -38,10 +33,6 @@ fn takes_the_flag(text: &str) -> Option<&'static str> {
 
 fn calls_resolve(text: &str) -> bool {
     text.contains("OutputMode::from_flag(")
-}
-
-fn tests_the_reference_role(text: &str) -> bool {
-    text.contains("Role::Reference")
 }
 
 fn library(line: &&SourceLine) -> bool {
@@ -96,22 +87,6 @@ fn only_the_dispatcher_resolves_the_output_mode() {
 }
 
 #[test]
-fn the_reference_role_is_tested_once_in_the_member_selection() {
-    let lines = production_lines();
-    let tests: Vec<String> = lines
-        .iter()
-        .filter(|l| l.file == "member_selection.rs" && tests_the_reference_role(&l.text))
-        .map(|l| format!("{}: {}", l.site(), l.text.trim()))
-        .collect();
-    assert_eq!(
-        tests.len(),
-        1,
-        "`MemberSelection::leaves_out` is the one test of the reference role, found:\n{}",
-        tests.join("\n")
-    );
-}
-
-#[test]
 fn the_scans_flag_each_shape_they_claim_to_read() {
     assert_eq!(
         takes_the_flag("pub fn run_status(ctx: &WorkspaceContext, json: bool) {"),
@@ -123,7 +98,4 @@ fn the_scans_flag_each_shape_they_claim_to_read() {
         "let o = crate::parallel::OutputMode::from_flag(json);"
     ));
     assert!(!calls_resolve("pub fn from_flag(json: bool) -> Self {"));
-    assert!(tests_the_reference_role(
-        "self.skip_reference && role == Role::Reference"
-    ));
 }

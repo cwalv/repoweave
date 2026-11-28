@@ -44,7 +44,7 @@ placed every member at its pin.
 ## Invocation
 
 ```
-rwv clone <source> [--init-manifest --history <linear|merge|ff-only>] [--allow-non-empty-dir] [--no-reference]
+rwv clone <source> [--init-manifest --history <linear|merge|ff-only>] [--allow-non-empty-dir] [--role <role>...] [--repo <selector>...]
           [-j <N>] [--json] [--no-materialize]
 ```
 
@@ -60,8 +60,11 @@ rwv clone <source> [--init-manifest --history <linear|merge|ff-only>] [--allow-n
   `rwv init --history` takes it.
 - `--allow-non-empty-dir` — clone into a non-empty directory that is not
   already a workspace (normally an error).
-- `--no-reference` — skip repos with `role: reference` (useful when mirrors
-  are offline). A skipped member is not listed.
+- `--role <role>` / `--repo <selector>` — clone only the members they name,
+  for this run (useful when mirrors are offline). A member left out is not
+  listed and is recorded nowhere, so the next `rwv update` clones it. Repeat
+  for union; a selector naming no member is refused before any member is
+  cloned, leaving nothing on disk.
 - `-j <N>` — run up to `N` per-member clones in parallel. Default:
   `min(nproc, 8)`.
 - `--json` — emit machine-readable output (see Output below).
@@ -167,10 +170,10 @@ CI — fail unless every member sits at the commit the lock pins:
 rwv clone github/owner/myproject
 ```
 
-Skip reference repos (faster when mirrors are offline):
+Leave the reference members out (faster when mirrors are offline):
 
 ```
-rwv clone github/owner/myproject --no-reference
+rwv clone github/owner/myproject --role owned --role fork --role dependency
 ```
 
 Clone with 4 workers and emit the JSON envelope:

@@ -188,7 +188,7 @@ pub fn run_pull(
     let fetched = match &resumed {
         Some(_) => None,
         None => {
-            let everything = MemberSelection::new(RepoFilter::parse(&[], &[])?, false);
+            let everything = MemberSelection::new(RepoFilter::parse(&[], &[])?);
             let fetched = fetch_repos(views, ctx, &everything, jobs, output)?;
             if fetched.unconfirmed > 0 {
                 crate::refuse!(

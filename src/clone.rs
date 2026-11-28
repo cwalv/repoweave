@@ -245,6 +245,22 @@ pub fn run_clone(
         }
     }
 
+    if !selection.names_every_member() {
+        let manifest = crate::manifest::Manifest::from_path(
+            &project_dir.join(crate::manifest::Manifest::FILE_NAME),
+        )?;
+        let named = selection.filter().require_naming(
+            manifest
+                .iter_entries()
+                .map(|(path, entry)| (path, entry.role)),
+            &crate::workspace::project_rel_path(&name),
+        );
+        if let Err(refused) = named {
+            take_back_clone(&project_dir, &made)?;
+            return Err(refused.into());
+        }
+    }
+
     crate::branch::record_trunk(project_vcs.as_ref(), views, &name, &project_dir).with_context(
         || {
             format!(

@@ -1220,15 +1220,14 @@ pub fn run() -> anyhow::Result<()> {
             init_manifest,
             history,
             allow_non_empty_dir,
-            no_reference,
+            select,
             jobs,
             json,
             no_materialize,
         }) => {
             let jobs = crate::parallel::resolve_jobs(jobs);
             let output = OutputMode::from_flag(json);
-            let selection =
-                MemberSelection::new(crate::selector::RepoFilter::parse(&[], &[])?, no_reference);
+            let selection = MemberSelection::new(select.parse_filter()?);
             let target = match dir {
                 Some(dir) => clone::named_target(origin_dir, &dir, &source, allow_non_empty_dir)?,
                 None => {
@@ -2260,7 +2259,7 @@ pub fn run() -> anyhow::Result<()> {
         }) => {
             let project_override = project.map(crate::manifest::ProjectName::new).transpose()?;
             let ctx = resolve_project_scoped(origin_dir, project_override, binding)?;
-            let selection = MemberSelection::new(selector.parse_filter()?, false);
+            let selection = MemberSelection::new(selector.parse_filter()?);
             crate::member_selection::require_selector_names_a_repo(&ctx, selection.filter())?;
             fetch::run_fetch(
                 &ctx,
@@ -2283,7 +2282,7 @@ pub fn run() -> anyhow::Result<()> {
         }) => {
             let project_override = project.map(crate::manifest::ProjectName::new).transpose()?;
             let ctx = resolve_project_scoped(origin_dir, project_override, binding)?;
-            let selection = MemberSelection::new(selector.parse_filter()?, false);
+            let selection = MemberSelection::new(selector.parse_filter()?);
             crate::member_selection::require_selector_names_a_repo(&ctx, selection.filter())?;
             pull::run_pull(
                 &ctx,
@@ -2382,7 +2381,7 @@ pub fn run() -> anyhow::Result<()> {
             } else {
                 update::run_update(
                     &ctx,
-                    &MemberSelection::new(selector.parse_filter()?, false),
+                    &MemberSelection::new(selector.parse_filter()?),
                     jobs,
                     output,
                     opts,

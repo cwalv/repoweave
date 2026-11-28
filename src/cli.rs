@@ -186,7 +186,7 @@ pub enum Commands {
     Clone {
         /// Project to clone: a URL (`file://` for a local remote) or `<registry>/<owner>/<repo>` shorthand
         source: String,
-        /// The directory to make the weave in, created when absent, as git's own clone takes one; the working directory when omitted. A directory holding anything is refused
+        /// The directory to make the weave in, created when absent. Omitted, the weave is made in the working directory itself, not in a new directory named after the project as git's own clone makes one. A directory holding anything is refused
         dir: Option<std::path::PathBuf>,
         /// The repository holds no `rwv.toml`: write the skeleton one and the lock merge driver's attribute line, and commit those as one commit (the first, for an empty repository), then clone as usual. Refused for a repository that has an `rwv.toml`
         #[arg(long)]
@@ -203,9 +203,9 @@ pub enum Commands {
         /// Clone into a non-empty directory that is not a workspace
         #[arg(long)]
         allow_non_empty_dir: bool,
-        /// Skip cloning repositories with role: reference, for this run only: a reference member left out is not recorded anywhere, so the next `rwv update` clones it
-        #[arg(long)]
-        no_reference: bool,
+        /// The members to clone, for this run only: a member left out is recorded nowhere, so the next `rwv update` clones it. Every member when none is given
+        #[command(flatten)]
+        select: RepoSelectorArgs,
         /// Number of parallel per-repo workers. Default: min(nproc, 8). `-j 1` is explicit serial.
         #[arg(short = 'j', long = "jobs")]
         jobs: Option<usize>,

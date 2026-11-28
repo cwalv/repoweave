@@ -44,8 +44,8 @@ fn clone_json_envelope_round_trips() {
                 absolute_path: repoweave::path_spelling::WirePath::of(std::path::Path::new(
                     "/abs/github/org/beta",
                 )),
-                status: MemberOutcomeStatus::Skipped,
-                message: Some("skipped github/org/beta".into()),
+                status: MemberOutcomeStatus::Failed,
+                message: Some("remote unreachable".into()),
                 refusal: None,
                 moved_from: None,
                 facts: Vec::new(),
@@ -75,10 +75,10 @@ fn clone_json_envelope_round_trips() {
         "ok outcome must omit message or set null: {}",
         outcomes[0]
     );
-    assert_eq!(outcomes[1]["status"], "skipped");
+    assert_eq!(outcomes[1]["status"], "failed");
     assert!(
         outcomes[1]["message"].as_str().is_some(),
-        "skipped outcome must carry message"
+        "failed outcome must carry message"
     );
 
     // Typed round-trip.
@@ -88,7 +88,7 @@ fn clone_json_envelope_round_trips() {
     assert_eq!(decoded.outcomes[0].path, "github/org/alpha");
     assert_eq!(decoded.outcomes[0].status, MemberOutcomeStatus::Ok);
     assert!(decoded.outcomes[0].message.is_none());
-    assert_eq!(decoded.outcomes[1].status, MemberOutcomeStatus::Skipped);
+    assert_eq!(decoded.outcomes[1].status, MemberOutcomeStatus::Failed);
 }
 
 #[test]

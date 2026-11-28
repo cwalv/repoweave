@@ -468,7 +468,6 @@
       "type": "string",
       "enum": [
         "ok",
-        "skipped",
         "failed"
       ]
     },

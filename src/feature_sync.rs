@@ -440,10 +440,10 @@ fn fresh(
     let fetched = crate::fetch::fetch_repos(
         views,
         ctx,
-        &crate::member_selection::MemberSelection::new(
-            crate::selector::RepoFilter::parse(&[], &[])?,
-            false,
-        ),
+        &crate::member_selection::MemberSelection::new(crate::selector::RepoFilter::parse(
+            &[],
+            &[],
+        )?),
         args.jobs,
         OutputMode::Json,
     )?;

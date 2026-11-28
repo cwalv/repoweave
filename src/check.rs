@@ -8314,7 +8314,7 @@ pub fn find_violations(input: &CheckInput) -> Vec<CheckViolation> {
     for project in &input.projects {
         for (repo_path, entry) in project.manifest.iter_entries() {
             // Dangling reference: in manifest but not on disk.
-            // Reference repos are allowed to be missing (e.g. after fetch --no-reference).
+            // Reference repos are allowed to be missing (e.g. after a clone that selected none).
             // A url no clone can use is reported as unresolvable-url alone: fetch
             // cannot repair it until the url is respelled.
             if !input.repos_on_disk.contains(repo_path)
