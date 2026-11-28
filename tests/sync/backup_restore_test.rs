@@ -557,3 +557,62 @@ fn a_file_and_a_directory_trade_places_both_ways() {
     weave.restore(&[&kept]);
     assert_eq!(weave.read("d"), "a file now\n");
 }
+
+/// A restore killed part-way is named by the backup it was restoring, with
+/// the command that finishes it, wherever its interruption is reported. A
+/// restore of another backup refuses rather than finishing it, and the
+/// command named finishes it.
+#[test]
+fn a_killed_restore_names_the_command_that_finishes_it() {
+    let weave = Weave::new();
+    let kept = weave.backup_of_edits();
+    weave.git(&["reset", "-q", "--hard"]);
+    let killed = weave
+        .spawn_restore(&[&kept, "--whole"], "restorebackup-files")
+        .kill();
+    assert!(!killed.status.success());
+    let finishes = format!("rwv backup restore {ALPHA} {kept}");
+    let runnable = format!(
+        "rwv -C {} backup restore {ALPHA} {kept}",
+        weave.ws.display()
+    );
+
+    let dropped = refused(&["backup", "drop", ALPHA, &kept], &weave.ws);
+    assert!(dropped.contains(&format!("`{finishes}`")), "{dropped}");
+    let doctor = common::rwv()
+        .args(["doctor"])
+        .current_dir(&weave.ws)
+        .output()
+        .unwrap();
+    let said = describe(&doctor);
+    assert!(
+        said.contains(&format!("`{runnable}` finishes it")),
+        "{said}"
+    );
+    assert!(!said.contains("the same `rwv backup restore`"), "{said}");
+    let status = common::rwv()
+        .args(["status"])
+        .current_dir(&weave.ws)
+        .output()
+        .unwrap();
+    let said = describe(&status);
+    assert!(
+        said.contains(&format!("`{runnable}` finishes it")),
+        "{said}"
+    );
+    let other = refused(&["backup", "restore", ALPHA, "main/nope"], &weave.ws);
+    assert!(
+        other.contains(&format!("`{finishes}` finishes it")),
+        "{other}"
+    );
+    assert!(weave.alpha().join(".git").join("rwv-marker").exists());
+
+    let rerun = common::rwv()
+        .args(&runnable.split_whitespace().collect::<Vec<_>>()[1..])
+        .output()
+        .unwrap();
+
+    assert!(rerun.status.success(), "{}", describe(&rerun));
+    assert_eq!(weave.read("a.txt"), "working\n");
+    assert!(!weave.alpha().join(".git").join("rwv-marker").exists());
+}

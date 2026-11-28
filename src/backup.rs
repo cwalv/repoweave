@@ -469,8 +469,8 @@ fn held_by(operand: &RepoOperand, name: &str, held: &BackupHeld) -> String {
     let at = held.by.display();
     match &held.state {
         HeldState::Interrupted(Operation::RestoreBackup) => format!(
-            "a restore of backup {name} was cut short in {at}; run the same \
-             `rwv backup restore` there again to finish it"
+            "a restore of backup {name} was cut short in {at}; `rwv backup restore {operand} \
+             {name}` there finishes it"
         ),
         HeldState::Interrupted(op) => format!(
             "{} was cut short in {at} and names backup {name}; finish it, or walk away \
@@ -699,7 +699,13 @@ pub fn run_restore(
     let restored = match checkout.restore_backup(&seen, &backup, what) {
         Ok(restored) => restored,
         Err(VcsError::Refused { refusal, .. }) => {
-            return Err(restore_refused(operand, checkout.dir(), name, &refusal.why))
+            return Err(restore_refused(
+                operand,
+                checkout.dir(),
+                name,
+                &refusal.why,
+                seen.interrupted.as_ref(),
+            ))
         }
         Err(e) => return Err(e.into()),
     };
@@ -762,6 +768,7 @@ fn restore_refused(
     dir: &std::path::Path,
     name: &str,
     why: &crate::vcs::Why,
+    interrupted: Option<&crate::vcs::Interrupted>,
 ) -> anyhow::Error {
     use crate::vcs::Why;
     match why {
@@ -778,11 +785,20 @@ fn restore_refused(
                 paths.join(", ")
             )
         }
-        Why::Interrupted => crate::untokened!(
-            Owed,
-            "{operand}: an operation was cut short in this checkout; finish it first, or walk \
-             away from it with `rwv backup restore {operand} <its backup> --whole`"
-        ),
+        Why::Interrupted => {
+            let finish = match interrupted.and_then(|i| i.restoring.as_ref()) {
+                Some(restoring) => format!(
+                    "a restore of backup {restoring} was cut short in this checkout; \
+                     `rwv backup restore {operand} {restoring}` finishes it, before any other \
+                     backup is restored here"
+                ),
+                None => format!(
+                    "an operation was cut short in this checkout; finish it first, or walk away \
+                     from it with `rwv backup restore {operand} <its backup> --whole`"
+                ),
+            };
+            crate::untokened!(Owed, "{operand}: {finish}")
+        }
         Why::Stopped => crate::untokened!(
             Owed,
             "{operand}: an operation stopped in this checkout; finish or cancel it first (a \

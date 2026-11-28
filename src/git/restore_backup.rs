@@ -988,11 +988,14 @@ pub(super) fn restore_backup(
     what: BackupRestore,
 ) -> Result<RestoredBackup, VcsError> {
     let dir = at.dir;
-    if seen
+    if let Some(interrupted) = seen
         .interrupted
         .as_ref()
-        .is_some_and(|i| i.operation == Operation::RestoreBackup)
+        .filter(|i| i.operation == Operation::RestoreBackup)
     {
+        if interrupted.restoring.as_ref() != Some(name) {
+            return Err(refused(dir, Why::Interrupted, Some(seen.clone())));
+        }
         let Some((bracket, marker)) =
             Bracket::take_over(dir, at.private_dir, crate::vcs::RecoverHow::Resolve)?
         else {

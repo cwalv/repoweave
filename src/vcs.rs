@@ -117,7 +117,14 @@ pub fn refuse_interrupted(dir: &Path, seen: CheckoutView) -> Result<(), VcsError
 
 /// The verb that finishes `interrupted`: its own operation's for a keyed
 /// write, and for a keyless one the verb that makes writes of its row.
-pub fn recovering_verb(interrupted: &Interrupted) -> &'static str {
+pub fn recovering_verb(interrupted: &Interrupted) -> String {
+    if let (None, Operation::RestoreBackup, Some(name)) = (
+        &interrupted.key,
+        interrupted.operation,
+        &interrupted.restoring,
+    ) {
+        return format!("the `rwv backup restore` of backup {name}, run again,");
+    }
     match (&interrupted.key, interrupted.operation) {
         (Some(_), _) => "the operation's own `--continue` or `rwv abort`",
         (None, Operation::BringUp) => "`rwv doctor --fix`",
@@ -139,6 +146,7 @@ pub fn recovering_verb(interrupted: &Interrupted) -> &'static str {
             | Operation::Rewritten,
         ) => "`rwv doctor --fix --abandon-interrupted`",
     }
+    .to_owned()
 }
 
 /// The key a backend keeps what one write left behind under.
@@ -3361,6 +3369,26 @@ pub enum SubmoduleBirth {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_keyless_backup_restore_is_finished_by_that_restore_run_again() {
+        let interrupted = Interrupted {
+            operation: Operation::RestoreBackup,
+            key: None,
+            since: None,
+            progress: None,
+            failed: None,
+            restoring: Some(BackupName::new("main/kept-before-restore-0123")),
+        };
+
+        let said = recovering_verb(&interrupted);
+
+        assert!(
+            said.contains("`rwv backup restore` of backup main/kept-before-restore-0123"),
+            "{said}"
+        );
+        assert!(!said.contains("abandon"), "{said}");
+    }
 
     #[test]
     fn a_commit_id_deserializes_only_through_parse() {

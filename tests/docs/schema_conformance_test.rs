@@ -742,6 +742,8 @@ fn doctor_corpus_supplement() -> (Vec<CheckViolation>, Vec<Issue>) {
             op: None,
             failed: (operation == repoweave::vcs::Operation::BringUp)
                 .then(|| "error: unable to unlink old 'a.txt'".into()),
+            restoring: (operation == repoweave::vcs::Operation::RestoreBackup)
+                .then(|| repoweave::vcs::BackupName::new("main/kept-before-restore-0123")),
         }
     }));
     violations.push(CheckViolation::Provenance {

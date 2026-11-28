@@ -955,6 +955,7 @@ pub fn corpus() -> Vec<CheckViolation> {
                 }
             }),
             failed: None,
+            restoring: None,
         }),
     );
     v.extend([

@@ -826,7 +826,14 @@ pub fn run_status(
                 ctx.primary_path(),
                 dir,
             )?;
-            let (state, says) = hold.text(dir);
+            let repo = dir
+                .strip_prefix(&workspace_dir)
+                .unwrap_or(dir)
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/");
+            let (state, says) = hold.text(dir, &repo);
             Some(CheckoutHold {
                 absolute_path: WirePath::of(dir),
                 state: state.to_owned(),

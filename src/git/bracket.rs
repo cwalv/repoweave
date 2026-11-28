@@ -209,6 +209,12 @@ impl Marker {
             since: Some(self.since),
             progress: self.progress,
             failed: self.failed.clone(),
+            restoring: match &self.intent {
+                Intent::RestoreBackup { backup, .. } => {
+                    Some(crate::vcs::BackupName::new(backup.as_str()))
+                }
+                _ => None,
+            },
         }
     }
 }

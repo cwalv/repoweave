@@ -182,6 +182,9 @@ pub struct Interrupted {
     pub since: Option<SystemTime>,
     pub progress: Option<Progress>,
     pub failed: Option<StepFailed>,
+    /// The backup an interrupted backup restore was putting back: that
+    /// restore, run again, finishes it.
+    pub restoring: Option<super::BackupName>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

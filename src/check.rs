@@ -600,6 +600,8 @@ pub enum CheckViolation {
         /// The VCS's own account of the step that failed, where one failed
         /// without a kill.
         failed: Option<String>,
+        /// The backup an interrupted backup restore was putting back.
+        restoring: Option<crate::vcs::BackupName>,
     },
 
     /// A landing claim, or a takeover guard beside one, that this rwv cannot
@@ -1681,7 +1683,11 @@ impl CheckoutInterruptedKind {
 
 /// The verbs that finish a write of `operation` a kill cut short, by the
 /// recovery table; `op` where it is a step of an operation.
-pub(crate) fn finishing_verbs(operation: crate::vcs::Operation, op: Option<&OpOfWrite>) -> String {
+pub(crate) fn finishing_verbs(
+    operation: crate::vcs::Operation,
+    op: Option<&OpOfWrite>,
+    restore: Option<&str>,
+) -> String {
     use crate::vcs::Operation as O;
     if let Some(op) = op {
         return match &op.held_in {
@@ -1713,9 +1719,16 @@ pub(crate) fn finishing_verbs(operation: crate::vcs::Operation, op: Option<&OpOf
         O::Commit => "`rwv lock --commit` finishes it",
         O::Carry => "`rwv doctor --fix --merge-edited-drift` finishes it",
         O::SetAside => "`rwv doctor --fix --set-aside-edited-drift` finishes it",
-        O::RestoreBackup => "the same `rwv backup restore`, run again, finishes it",
+        O::RestoreBackup => match restore {
+            Some(command) => return with_abandon(&format!("`{command}` finishes it")),
+            None => "the same `rwv backup restore`, run again, finishes it",
+        },
         _ => "the verb that began it, run again, finishes it",
     };
+    with_abandon(by)
+}
+
+fn with_abandon(by: &str) -> String {
     format!(
         "{by}; `rwv doctor --fix --abandon-interrupted` ends it instead, leaving the checkout as \
          it stands and keeping what it held as a backup"
@@ -1800,6 +1813,7 @@ pub(crate) fn interrupted_text(
     operation: crate::vcs::Operation,
     op: Option<&OpOfWrite>,
     failed: Option<&str>,
+    restore: Option<&str>,
 ) -> String {
     let failed = failed
         .map(|said| format!(" (the VCS said: {})", said.trim()))
@@ -1807,7 +1821,18 @@ pub(crate) fn interrupted_text(
     format!(
         "a {} write was cut short there{failed}; {}",
         crate::wire_token::wire_token(&operation),
-        finishing_verbs(operation, op)
+        finishing_verbs(operation, op, restore)
+    )
+}
+
+/// The command that finishes an interrupted restore of backup `name` in the
+/// checkout at `dir`, the repo `repo` of the workspace `dir` is in.
+pub(crate) fn restore_command(dir: &Path, repo: &str, name: &crate::vcs::BackupName) -> String {
+    let depth = repo.split('/').filter(|c| !c.is_empty()).count();
+    let root = dir.ancestors().nth(depth).unwrap_or(dir);
+    format!(
+        "rwv -C {} backup restore {repo} {name}",
+        crate::path_spelling::plain_spelling(&root.display().to_string())
     )
 }
 
@@ -1825,12 +1850,14 @@ pub(crate) enum Hold {
         operation: crate::vcs::Operation,
         op: Option<OpOfWrite>,
         failed: Option<String>,
+        restoring: Option<crate::vcs::BackupName>,
     },
 }
 
 impl Hold {
-    /// The state's name and what it says of the checkout at `dir`.
-    pub(crate) fn text(&self, dir: &Path) -> (&'static str, String) {
+    /// The state's name and what it says of the checkout at `dir`, the repo
+    /// `repo` of its workspace.
+    pub(crate) fn text(&self, dir: &Path, repo: &str) -> (&'static str, String) {
         match self {
             Hold::Busy {
                 sub_kind,
@@ -1845,10 +1872,19 @@ impl Hold {
                 operation,
                 op,
                 failed,
+                restoring,
                 ..
             } => (
                 "interrupted",
-                interrupted_text(*operation, op.as_ref(), failed.as_deref()),
+                interrupted_text(
+                    *operation,
+                    op.as_ref(),
+                    failed.as_deref(),
+                    restoring
+                        .as_ref()
+                        .map(|name| restore_command(dir, repo, name))
+                        .as_deref(),
+                ),
             ),
         }
     }
@@ -1888,6 +1924,7 @@ pub(crate) fn read_hold(
         operation: interrupted.operation,
         op,
         failed: interrupted.failed.map(|failed| failed.vcs_said),
+        restoring: interrupted.restoring,
     })
 }
 
@@ -1921,6 +1958,7 @@ pub(crate) fn checkout_hold_finding(
             operation,
             op,
             failed,
+            restoring,
         } => CheckViolation::CheckoutInterrupted {
             workweave,
             repo,
@@ -1929,6 +1967,7 @@ pub(crate) fn checkout_hold_finding(
             operation,
             op,
             failed,
+            restoring,
         },
     })
 }
@@ -3549,6 +3588,7 @@ impl ViolationOutput {
                 operation,
                 op,
                 failed,
+                restoring: _,
             } => Self::CheckoutInterrupted {
                 path: repo.to_string(),
                 absolute_path: WirePath::of(&dir),
@@ -9488,17 +9528,27 @@ impl CheckViolation {
                 busy_text(&dir, sub_kind, operation, process, host.as_deref())
             ),
             CheckViolation::CheckoutInterrupted {
+                repo,
                 dir,
                 sub_kind,
                 operation,
                 op,
                 failed,
+                restoring,
                 ..
             } => format!(
                 "{}: checkout-interrupted {} — {}",
                 dir.display(),
                 crate::wire_token::wire_token(&sub_kind),
-                interrupted_text(operation, op.as_ref(), failed.as_deref())
+                interrupted_text(
+                    operation,
+                    op.as_ref(),
+                    failed.as_deref(),
+                    restoring
+                        .as_ref()
+                        .map(|name| restore_command(&dir, &repo.to_string(), name))
+                        .as_deref(),
+                )
             ),
             CheckViolation::ClaimUnopenable { file, error } => format!(
                 "{}: claim-unopenable — it cannot be read ({error}), so whose it is cannot be \
@@ -14785,7 +14835,7 @@ mod finishing_verb_tests {
             (O::SetAside, "`rwv doctor --fix --set-aside-edited-drift`"),
             (O::RestoreBackup, "`rwv backup restore`, run again"),
         ] {
-            let said = finishing_verbs(operation, None);
+            let said = finishing_verbs(operation, None, None);
             assert!(said.contains(verb), "{operation:?}: {said}");
             assert!(
                 said.contains("`rwv doctor --fix --abandon-interrupted`"),
