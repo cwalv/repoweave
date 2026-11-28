@@ -1352,6 +1352,99 @@ fn every_compile_of_a_run_first_ensures_the_cache_server_under_the_outer_tmpdir(
     );
 }
 
+/// The cache a compile runs through as cargo resolves it: from the
+/// environment where it is set there, else from the config file. The stub
+/// stands in for cargo's own resolution of a config naming `sccache`.
+const CARGO_RESOLVING_ITS_WRAPPER: &str = "#!/bin/sh\n\"${RUSTC_WRAPPER-sccache}\" rustc -V\n";
+
+/// Every start of the cache server, and every compile, `sccache` saw: its
+/// arguments and the `TMPDIR` it ran with.
+fn cache_server_seen(
+    cwd: &Path,
+    handed: &Path,
+    extra_env: &[(&str, &str)],
+    unset: &[&str],
+) -> (Output, Vec<String>) {
+    let log_dir = common::tempdir().expect("tempdir");
+    let log = log_dir.path().join("server");
+    let stub = stub_bin_dir();
+    write_cargo_stub(stub.path(), CARGO_RESOLVING_ITS_WRAPPER);
+    common::write_executable(
+        &stub.path().join("sccache"),
+        "#!/bin/sh\nprintf '%s | %s\\n' \"$*\" \"$TMPDIR\" >> \"$CI_LOCAL_TEST_SERVER_LOG\"\n",
+    );
+    let mut env = vec![
+        ("TMPDIR", handed.to_str().unwrap()),
+        ("CI_LOCAL_TEST_SERVER_LOG", log.to_str().unwrap()),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+    ];
+    env.extend_from_slice(extra_env);
+    let mut cmd = script_command(&ci_local_sh(), cwd, stub.path(), &["--stages=test"], &env);
+    for name in unset {
+        cmd.env_remove(name);
+    }
+    let out = cmd.output().expect("ci-local.sh should run");
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    (out, logged.lines().map(str::to_owned).collect())
+}
+
+/// A weave names its compiler cache in the cargo config it surfaces at its
+/// root, not in the environment: a run there wraps that cache as it wraps
+/// one the environment names, so no server it starts holds the run's own
+/// TMPDIR.
+#[test]
+fn a_cache_a_cargo_config_names_is_started_under_the_handed_tmpdir() {
+    let fixture = fixture_repo();
+    std::fs::create_dir_all(fixture.path().join(".cargo")).unwrap();
+    std::fs::write(
+        fixture.path().join(".cargo/config.toml"),
+        "[build]\nrustc-wrapper = \"sccache\"\n",
+    )
+    .unwrap();
+    let handed = common::tempdir().expect("tempdir");
+    let cargo_home = common::tempdir().expect("tempdir");
+    let (out, seen) = cache_server_seen(
+        fixture.path(),
+        handed.path(),
+        &[("CARGO_HOME", cargo_home.path().to_str().unwrap())],
+        &["RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WRAPPER"],
+    );
+    assert!(out.status.success(), "{}", stderr_of(&out));
+    let outer = handed.path().display().to_string();
+    assert_eq!(
+        seen.first().map(String::as_str),
+        Some(format!("--start-server | {outer}").as_str()),
+        "the server must start under the handed TMPDIR before any compile: {seen:?}"
+    );
+    assert!(
+        seen.iter()
+            .filter(|line| line.starts_with("--start-server"))
+            .all(|line| !line.contains("rwv-gate-tmp.")),
+        "no server may start under a run's own TMPDIR: {seen:?}"
+    );
+}
+
+/// A gate run inside another is handed that gate's per-run link as its
+/// TMPDIR, which goes when the outer run ends: the server starts under the
+/// root above both.
+#[test]
+fn a_gate_inside_a_gate_starts_the_cache_server_under_the_outermost_tmpdir() {
+    let fixture = fixture_repo();
+    let root = common::tempdir().expect("tempdir");
+    let inner = root.path().join("rwv-gate-tmp.outer").join("link");
+    std::fs::create_dir_all(&inner).unwrap();
+    let (out, seen) =
+        cache_server_seen(fixture.path(), &inner, &[("RUSTC_WRAPPER", "sccache")], &[]);
+    assert!(out.status.success(), "{}", stderr_of(&out));
+    let outermost = root.path().display().to_string();
+    assert!(
+        seen.iter()
+            .filter(|line| line.starts_with("--start-server"))
+            .all(|line| *line == format!("--start-server | {outermost}")),
+        "every server start must hold the outermost TMPDIR: {seen:?}"
+    );
+}
+
 const FLOOR_HEADER: &str =
     "==> cargo test --release --no-fail-fast --features test-pause (against the oldest git rwv runs on)";
 

@@ -501,15 +501,82 @@ WRAPPER
     chmod +x "$1"
 }
 
+# The wrapper cargo will run a compile through, as cargo resolves it:
+# RUSTC_WRAPPER, then CARGO_BUILD_RUSTC_WRAPPER, then the nearest config file
+# that names one, from the working directory up and then CARGO_HOME. A weave
+# names its cache in the config file it surfaces at its root, not in the
+# environment.
+configured_rustc_wrapper() {
+    if [ -n "${RUSTC_WRAPPER+set}" ]; then
+        printf '%s' "$RUSTC_WRAPPER"
+        return
+    fi
+    if [ -n "${CARGO_BUILD_RUSTC_WRAPPER+set}" ]; then
+        printf '%s' "$CARGO_BUILD_RUSTC_WRAPPER"
+        return
+    fi
+    local dir found config
+    dir="$(pwd)"
+    while :; do
+        for config in "$dir/.cargo/config.toml" "$dir/.cargo/config"; do
+            if [ -f "$config" ] && found="$(config_rustc_wrapper "$config")" && [ -n "$found" ]; then
+                printf '%s' "$found"
+                return
+            fi
+        done
+        [ "$dir" = / ] && break
+        dir="$(dirname "$dir")"
+    done
+    for config in "${CARGO_HOME:-$HOME/.cargo}/config.toml" "${CARGO_HOME:-$HOME/.cargo}/config"; do
+        if [ -f "$config" ] && found="$(config_rustc_wrapper "$config")" && [ -n "$found" ]; then
+            printf '%s' "$found"
+            return
+        fi
+    done
+}
+
+config_rustc_wrapper() {
+    awk '
+        /^[[:space:]]*\[/ { table = $0; gsub(/[][[:space:]]/, "", table); next }
+        {
+            line = $0
+            sub(/#.*/, "", line)
+            if ((table == "build" && line ~ /^[[:space:]]*rustc-wrapper[[:space:]]*=/) ||
+                (table == "" && line ~ /^[[:space:]]*build\.rustc-wrapper[[:space:]]*=/)) {
+                sub(/^[^=]*=[[:space:]]*/, "", line)
+                gsub(/^["\047]|["\047][[:space:]]*$/, "", line)
+                print line
+                exit
+            }
+        }
+    ' "$1"
+}
+
+# A gate run inside another gate is handed that gate's per-run link as its
+# TMPDIR; the cache server belongs under the outermost root, which outlives
+# both.
+outermost_tmpdir() {
+    local dir="$1"
+    while :; do
+        case "$dir" in
+            */rwv-gate-tmp.*/link | */rwv-gate-tmp.*/real) dir="${dir%/rwv-gate-tmp.*}" ;;
+            *) break ;;
+        esac
+    done
+    printf '%s' "$dir"
+}
+
 with_symlinked_tmpdir() {
-    local base gate_tmp status=0 wrapped=0 original_wrapper="${RUSTC_WRAPPER:-}"
+    local base gate_tmp status=0 wrapped=0 original_wrapper had_wrapper="${RUSTC_WRAPPER+set}"
+    local previous_wrapper="${RUSTC_WRAPPER:-}"
+    original_wrapper="$(configured_rustc_wrapper)"
     base="${TMPDIR:-/tmp}"
     gate_tmp="$(mktemp -d "${base%/}/rwv-gate-tmp.XXXXXX")"
     case "$original_wrapper" in
         sccache | */sccache)
             wrapped=1
             write_cache_wrapper "$gate_tmp/cache-wrapper"
-            export RWV_CACHE_BIN="$original_wrapper" RWV_CACHE_TMPDIR="$base"
+            export RWV_CACHE_BIN="$original_wrapper" RWV_CACHE_TMPDIR="$(outermost_tmpdir "$base")"
             "$gate_tmp/cache-wrapper" --ensure-only
             export RUSTC_WRAPPER="$gate_tmp/cache-wrapper"
             ;;
@@ -524,7 +591,11 @@ with_symlinked_tmpdir() {
         "$@" || status=$?
     fi
     if [ "$wrapped" = 1 ]; then
-        export RUSTC_WRAPPER="$original_wrapper"
+        if [ -n "$had_wrapper" ]; then
+            export RUSTC_WRAPPER="$previous_wrapper"
+        else
+            unset RUSTC_WRAPPER
+        fi
     fi
     chmod -R u+rwx "$gate_tmp" 2>/dev/null || true
     rm -rf "$gate_tmp" || printf 'warning: could not remove %s\n' "$gate_tmp" >&2
