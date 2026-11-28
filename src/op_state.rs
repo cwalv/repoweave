@@ -1840,7 +1840,7 @@ pub fn read_owner(workspace_dir: &Path) -> anyhow::Result<Option<OwnerRecord>> {
 pub fn discard_unreadable_record_at(workspace: &Path) -> String {
     format!(
         "rwv -C {} abort --discard-unreadable-record",
-        workspace.display()
+        crate::workspace::quoted(workspace)
     )
 }
 
@@ -1909,15 +1909,15 @@ pub fn forget_gone_workspace_line(workspace: &Path, gone: &Path) -> String {
             if let Some((name, _)) = index.entry_at(gone) {
                 return format!(
                     "rwv -C {} workweave delete {name} --project {project}",
-                    primary.display()
+                    crate::workspace::quoted(&primary)
                 );
             }
         }
     }
     format!(
         "rwv -C {} doctor --fix --forget-gone-workspace {}",
-        primary.display(),
-        gone.display()
+        crate::workspace::quoted(&primary),
+        crate::workspace::quoted(gone)
     )
 }
 
@@ -1952,7 +1952,10 @@ pub fn holding(workspace: &Path) -> Option<Holding> {
 }
 
 fn doctor_fix_in(workspace: &Path) -> String {
-    format!("rwv -C {} doctor --fix", workspace.display())
+    format!(
+        "rwv -C {} doctor --fix",
+        crate::workspace::quoted(workspace)
+    )
 }
 
 /// The release a record names as its writer, as a message names it.
@@ -4776,8 +4779,8 @@ mod tests {
         assert!(
             err.to_string().ends_with(&format!(
                 "rwv -C {} doctor --fix --forget-gone-workspace {}",
-                dir.display(),
-                owner.display()
+                crate::workspace::quoted(dir),
+                crate::workspace::quoted(&owner)
             )),
             "{err}"
         );

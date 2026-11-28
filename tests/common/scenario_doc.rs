@@ -152,7 +152,9 @@ impl Transcript {
             names.dedup();
             text = separators_after(&text, &names);
         }
-        placement_counts_hidden(&ages_hidden(&shas_hidden(&scratch_names_hidden(&text))))
+        vcs_words_hidden(&placement_counts_hidden(&ages_hidden(&shas_hidden(
+            &scratch_names_hidden(&text),
+        ))))
     }
 
     /// Hold the recording equal to the `transcript` blocks of `file`'s Today
@@ -334,4 +336,18 @@ fn separators_after(text: &str, names: &[&str]) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// `text` with what the VCS said of a failed action read as `<vcs said>`: its
+/// words differ between its releases and platforms, and rwv quotes them.
+fn vcs_words_hidden(text: &str) -> String {
+    const FAILED: &str = "`) failed: ";
+    text.lines()
+        .map(|line| match line.find(FAILED) {
+            Some(at) => format!("{}<vcs said>", &line[..at + FAILED.len()]),
+            None => line.to_owned(),
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + if text.ends_with('\n') { "\n" } else { "" }
 }

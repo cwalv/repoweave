@@ -1885,7 +1885,7 @@ pub(crate) fn restore_command(dir: &Path, repo: &str, name: &crate::vcs::BackupN
     let root = dir.ancestors().nth(depth).unwrap_or(dir);
     format!(
         "rwv -C {} restore-point restore {repo} {name}",
-        crate::path_spelling::plain_spelling(&root.display().to_string())
+        crate::workspace::quoted(&crate::path_spelling::plain_path(root))
     )
 }
 
@@ -4776,8 +4776,8 @@ pub(crate) fn settle_duplicate_name(
             let other = other_name_for(project, name, dir);
             format!(
                 "rwv -C {} workweave create {other} --project {project} --dir {}",
-                parent.display(),
-                dir.display()
+                crate::workspace::quoted(&parent),
+                crate::workspace::quoted(dir)
             )
         })
         .collect()
@@ -4966,8 +4966,8 @@ pub fn set_basedir_command(
 ) -> String {
     format!(
         "rwv -C {} workweave set-default-create-basedir {} --project {project}",
-        ws_root.display(),
-        dir.display()
+        crate::workspace::quoted(ws_root),
+        crate::workspace::quoted(dir)
     )
 }
 
@@ -7741,7 +7741,7 @@ pub fn forget_gone_workspace(
                         "workweave `{name}` at {}:\n  rwv -C {} workweave delete {name} --project \
                          {project}",
                         entry.path.as_path().display(),
-                        primary.display()
+                        crate::workspace::quoted(primary)
                     )
                 })
                 .collect::<Vec<_>>()
@@ -7968,7 +7968,7 @@ impl OpHolders {
                                 ),
                                 line: format!(
                                     "rwv -C {} workweave delete {name} --project {project}",
-                                    primary.display()
+                                    crate::workspace::quoted(primary)
                                 ),
                                 root: Some(dir.to_path_buf()),
                                 holds_state: false,
@@ -9099,7 +9099,7 @@ impl CheckViolation {
                     .map(|part| part.phrase())
                     .collect::<Vec<_>>()
                     .join("; "),
-                workweave_dir.display()
+                crate::workspace::quoted(&workweave_dir)
             ),
             CheckViolation::UnreadableHolder {
                 why,

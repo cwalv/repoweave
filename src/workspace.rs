@@ -2250,13 +2250,13 @@ impl WorkweaveMarker {
             .unwrap_or("<name>");
         let create = format!(
             "rwv -C {} workweave create {named} --project {project} --dir {}",
-            primary.display(),
-            dir.display(),
+            quoted(primary),
+            quoted(dir),
         );
         let names = match crate::op_state::holding(primary) {
             None => format!("This names it `{named}` and keeps what it holds:\n  {create}"),
             Some(crate::op_state::Holding::EndedBy(lines)) => {
-                let this_run = format!("rwv -C {} doctor --fix", primary.display());
+                let this_run = format!("rwv -C {} doctor --fix", quoted(primary));
                 let lines: Vec<String> = lines.into_iter().filter(|l| *l != this_run).collect();
                 format!(
                 "An operation holds {}, where the naming runs: the first lines end it, then the \
@@ -2378,7 +2378,7 @@ impl MarkerDefect<PathBuf> {
                  precedes the repair, so a self-invoked `--fix` hits this same refusal and \
                  changes nothing:\n  rwv -C {} doctor --fix",
                 marker_path,
-                primary.display()
+                quoted(primary)
             ),
             MarkerDefect::Unreadable { detail } => format!(
                 "{detail}. Repair {}, or delete it to adopt this tree as a \

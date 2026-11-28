@@ -10135,8 +10135,9 @@ fn released_landing_to_abort(
     ctx: &WorkspaceContext,
 ) -> anyhow::Result<Option<(op_state::OwnerRecord, CanonicalPath)>> {
     let mut released = landing_released_into(ctx, ctx.active_root())?;
-    let aborts_there =
-        |owner: &CanonicalPath| format!("rwv -C {} abort", owner.as_path().display());
+    let aborts_there = |owner: &CanonicalPath| {
+        format!("rwv -C {} abort", crate::workspace::quoted(owner.as_path()))
+    };
     match released.len() {
         0 => Ok(None),
         1 => {

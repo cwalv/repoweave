@@ -82,12 +82,13 @@ fn refuse_inside_a_weave(cwd: &Path, operands: &str) -> anyhow::Result<()> {
         return Ok(());
     }
     let primary = ctx.primary_path().display();
+    let primary_word = crate::workspace::quoted(ctx.primary_path());
     if ctx.primary_identity().is_none() {
         crate::refuse!(
             RefusalKind::InitInsideWeave,
             "{} is inside a workweave, which holds one project, so `rwv init` has nowhere \
              to put the project here. To add the project to the primary weave, run \
-             `rwv -C {primary} init {operands}`. To start a separate weave, run `rwv init {operands}` \
+             `rwv -C {primary_word} init {operands}`. To start a separate weave, run `rwv init {operands}` \
              from an empty directory that is not inside a weave.",
             cwd.display()
         )
@@ -97,7 +98,7 @@ fn refuse_inside_a_weave(cwd: &Path, operands: &str) -> anyhow::Result<()> {
         "{} is inside the weave at {primary} but is not its root, and `rwv init` acts on \
          the directory it runs in. To start a new weave, run `rwv init {operands}` from an empty \
          directory that is not inside a weave. To add the project to the existing weave, run \
-         `rwv -C {primary} init {operands}`.",
+         `rwv -C {primary_word} init {operands}`.",
         cwd.display()
     )
 }

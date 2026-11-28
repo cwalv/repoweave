@@ -117,11 +117,12 @@ fn refuse_symlinked_members_of(workspace_dir: &Path, manifest: &Manifest) -> any
         RefusalKind::WorkweaveDrift,
         "workweave {dir} holds {n} member(s) as a symlink, a shape rwv no longer operates on:\n  \
          {list}\n\n\
-         Every member is now a linked checkout. Run `rwv -C {dir} doctor --fix` to replace each \
+         Every member is now a linked checkout. Run `rwv -C {at} doctor --fix` to replace each \
          link with a linked checkout at the revision the workweave's rwv.lock pins; doctor names \
          what a revision the canonical clone does not hold needs first. The clone a link \
          points at is left untouched.",
         dir = workspace_dir.display(),
+        at = crate::workspace::quoted(workspace_dir),
         n = linked.len(),
         list = linked
             .iter()

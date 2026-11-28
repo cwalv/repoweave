@@ -238,7 +238,10 @@ pub(crate) fn read_current(
 /// The verb that rebuilds an unreadable index of the primary at
 /// `primary_root`.
 pub fn rebuild_command(primary_root: &Path) -> String {
-    format!("rwv -C {} doctor --fix", primary_root.display())
+    format!(
+        "rwv -C {} doctor --fix",
+        crate::workspace::quoted(primary_root)
+    )
 }
 
 /// The container the index an earlier release kept at the old path records:
