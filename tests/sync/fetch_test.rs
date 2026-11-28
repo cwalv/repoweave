@@ -533,6 +533,45 @@ mod claim {
         assert!(status.success(), "the prune proceeds once released");
     }
 
+    /// A fetch held under its claim past the claim budget keeps a prune
+    /// waiting, the holder's lock showing it runs: the prune proceeds once the
+    /// fetch ends, however long it held the store.
+    #[test]
+    fn a_backup_prune_waits_past_the_budget_for_a_fetch_whose_lock_is_held() {
+        let weave = weave();
+        let held = fetch_under_claim(&weave, false);
+
+        let trace = weave.parent.join("prune.trace");
+        let mut prune = common::rwv_std();
+        prune
+            .args(["restore-point", "prune"])
+            .current_dir(&weave.primary)
+            .env("RWV_TEST_PAUSE_TRACE", &trace)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        let mut waiting = prune.spawn().expect("the prune starts");
+        once_traced(
+            &mut waiting,
+            &trace,
+            WAITING,
+            "the prune ended without waiting while the fetch held the store",
+        );
+        std::thread::sleep(PAST_THE_BUDGET);
+        assert!(
+            waiting.try_wait().expect("the prune's status").is_none(),
+            "the prune gave up on a holder whose lock is held"
+        );
+
+        let fetch_out = held.release();
+        assert!(fetch_out.status.success());
+        let status = waiting.wait().expect("the prune ends");
+        assert!(status.success(), "the prune proceeds once released");
+    }
+
+    /// Longer than the claim budget a waiter on a holder nothing shows running
+    /// gives up after.
+    const PAST_THE_BUDGET: std::time::Duration = std::time::Duration::from_secs(13);
+
     const NO_LOCKS: &str = "advisory-lock";
 
     fn fetch_under_claim(weave: &Weave, no_locks: bool) -> common::pause::Paused {

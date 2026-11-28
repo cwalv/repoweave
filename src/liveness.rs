@@ -292,6 +292,12 @@ pub(crate) fn holder_is_gone(_body: &str) -> bool {
     false
 }
 
+/// Whether the process `pid` on this host no longer runs, read the way a
+/// holder file naming it is read.
+pub fn pid_reads_gone(pid: u32) -> bool {
+    holder_is_gone(&format!("pid {pid} host {}\n", host()))
+}
+
 /// What the file at `path` says of its holder when this host cannot tell
 /// whether it still runs: the filesystem has no advisory locks, and the file
 /// names a process on another host or no process at all. `None` wherever the

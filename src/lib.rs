@@ -161,6 +161,7 @@ pub mod land;
 pub mod landing_claim;
 pub(crate) mod lineage;
 pub(crate) mod liveness;
+pub use liveness::pid_reads_gone;
 pub mod lock;
 pub mod lock_commit;
 pub mod lock_driver;

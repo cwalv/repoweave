@@ -58,6 +58,13 @@ impl Weave {
     }
 }
 
+/// Kill `held` and return once its process reads gone to the next verb.
+fn killed(held: common::pause::Paused) {
+    let pid = held.pid();
+    held.kill();
+    common::wait_until_gone(pid);
+}
+
 fn said(out: &Output) -> String {
     format!(
         "{}{}",
@@ -369,13 +376,21 @@ fn two_readers_of_a_dead_marker_both_read_interrupted() {
 const WITHHOLD: (&str, &str) = ("RWV_TEST_WITHHOLD", "advisory-lock");
 
 impl Weave {
+    /// `rwv args` with no file locks, returning once its process reads gone
+    /// to the next verb that judges the hold.
     fn run_lockless(&self, args: &[&str]) -> Output {
-        common::rwv()
+        let child = common::rwv_std()
             .args(args)
             .current_dir(&self.root)
             .env(WITHHOLD.0, WITHHOLD.1)
-            .output()
-            .unwrap()
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let out = child.wait_with_output().unwrap();
+        common::wait_until_gone(pid);
+        out
     }
 
     fn held_lock_commit_lockless(&self) -> common::pause::Paused {
@@ -407,7 +422,7 @@ fn with_no_file_locks_a_live_holder_reads_busy_and_a_killed_one_interrupted() {
     assert!(doctor.contains("checkout-busy rwv"), "{doctor}");
     assert!(doctor.contains(&format!("process {pid}")), "{doctor}");
     assert!(!fixed.contains("abandoned"), "{fixed}");
-    held.kill();
+    killed(held);
     let doctor = said(&w.run_lockless(&["doctor"]));
     assert!(doctor.contains("checkout-interrupted keyless"), "{doctor}");
     assert!(!doctor.contains("checkout-busy"), "{doctor}");
@@ -421,7 +436,7 @@ fn with_no_file_locks_a_live_holder_reads_busy_and_a_killed_one_interrupted() {
 fn a_holder_on_another_host_reads_busy_until_released_then_interrupted() {
     let w = weave();
     w.member_moves();
-    w.held_lock_commit_lockless().kill();
+    killed(w.held_lock_commit_lockless());
     let marker = std::fs::read_to_string(w.marker()).unwrap();
     let mut body: serde_json::Value = serde_json::from_str(&marker).unwrap();
     body["holder"] = "pid 4242 host a-host-gone-elsewhere\n".into();

@@ -1550,6 +1550,24 @@ pub fn envelope_shape(
     (keys, paths)
 }
 
+/// Returns once the process `pid`, which has exited, reads gone the way rwv
+/// reads a holder: at once where a waited child is reaped, later on a host
+/// such as Wine that reports an exited process active for a while. A process
+/// still reading live after `GONE_WITHIN` fails the test rather than hang it.
+#[allow(dead_code)]
+pub fn wait_until_gone(pid: u32) {
+    const GONE_WITHIN: std::time::Duration = std::time::Duration::from_secs(300);
+    let deadline = std::time::Instant::now() + GONE_WITHIN;
+    while !repoweave::pid_reads_gone(pid) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "holder pid still reads live: pid {pid}, {}s after it exited",
+            GONE_WITHIN.as_secs()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
 /// [`rwv`] as a `std::process::Command`, for a test that spawns the binary
 /// and acts on it while it runs, which `assert_cmd` cannot.
 #[allow(dead_code)]
