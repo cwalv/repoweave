@@ -34,7 +34,7 @@
       }
     },
     "holds": {
-      "description": "Each checkout another process is writing, or an rwv write was cut short in, with what to do. Empty, not absent, when none is.",
+      "description": "Each checkout another process is writing, an rwv write was cut short in, or whose stop or cut-short write names a backup that has lost its name, with what to do. Empty, not absent, when none is.",
       "type": "array",
       "items": {
         "$ref": "#/definitions/CheckoutHold"
@@ -381,7 +381,7 @@
       }
     },
     "CheckoutHold": {
-      "description": "A checkout another process is writing (`busy`), or an rwv write was cut short in (`interrupted`), as `rwv status` reports it.",
+      "description": "A checkout another process is writing (`busy`), an rwv write was cut short in (`interrupted`), or whose stop or cut-short write names a backup that has lost its name (`unanchored`), as `rwv status` reports it.",
       "type": "object",
       "required": [
         "absolute_path",

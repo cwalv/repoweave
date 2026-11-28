@@ -2899,6 +2899,43 @@
           }
         },
         {
+          "description": "A carry's stop or interrupted write names these backups, whose names the store no longer holds. `--fix` names them again.",
+          "type": "object",
+          "required": [
+            "absolute_path",
+            "backups",
+            "kind",
+            "path"
+          ],
+          "properties": {
+            "absolute_path": {
+              "$ref": "#/definitions/WirePath"
+            },
+            "backups": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "unanchored-backup"
+              ]
+            },
+            "path": {
+              "type": "string"
+            },
+            "workweave": {
+              "description": "The workweave's identity, `<project>--<name>`; `None` for the primary weave.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        {
           "description": "See `CheckViolation::ConfusableSiblings`.",
           "type": "object",
           "required": [
