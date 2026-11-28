@@ -1081,7 +1081,6 @@ mod tests {
         workspace_relative_key(Path::new(root), Path::new(root), Path::new(target))
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_digest_reads_text_in_either_line_ending_spelling_and_other_bytes_as_they_are() {
         assert_eq!(owned_digest(b"a\r\nb\r\n"), owned_digest(b"a\nb\n"));
@@ -1091,6 +1090,7 @@ mod tests {
         assert_ne!(owned_digest(&binary_crlf), owned_digest(&binary_lf));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_backslash_in_a_unix_name_stays_part_of_the_ledger_key() {
         assert_eq!(

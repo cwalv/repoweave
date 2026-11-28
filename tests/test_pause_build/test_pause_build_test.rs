@@ -22,9 +22,13 @@ const TEST_VARIABLE_PREFIX: &str = "RWV_TEST_";
 
 fn spawned_rwv_spells_a_test_variable() -> bool {
     let spawned = assert_cmd::cargo::cargo_bin("rwv");
+    let canonical = |path: &std::path::Path| {
+        std::fs::canonicalize(path)
+            .unwrap_or_else(|e| panic!("cannot resolve {}: {e}", path.display()))
+    };
     assert_eq!(
-        spawned,
-        std::path::Path::new(env!("CARGO_BIN_EXE_rwv")),
+        canonical(&spawned),
+        canonical(std::path::Path::new(env!("CARGO_BIN_EXE_rwv"))),
         "the binary tests spawn is not the one cargo built for this test target"
     );
     let bytes = std::fs::read(&spawned)

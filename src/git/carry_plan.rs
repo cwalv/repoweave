@@ -2520,6 +2520,11 @@ mod tests {
 
     #[test]
     fn the_plan_commit_reads_back_as_planned_and_holds_its_inputs() {
+        // NTFS takes no tab or `"` in a name, and git for Windows refuses one.
+        let a_name_git_quotes = match cfg!(windows) {
+            true => "we ird \u{e9}",
+            false => "we ird\t\"name\"\u{e9}",
+        };
         let fx = fixture(BASE);
         let attributes = format!("f3 merge={DERIVED_CONTENT_DRIVER_NAME}\n");
         let n = fx.move_branch(&[
@@ -2527,7 +2532,7 @@ mod tests {
             (".gitattributes", Some(&attributes)),
             ("f3", Some("three from the branch\n")),
             ("f2", None),
-            ("we ird\t\"name\"\u{e9}", Some("odd\n")),
+            (a_name_git_quotes, Some("odd\n")),
         ]);
         write(&fx.c, "f1", "A-mine\nb\nc\nd\ne\n");
         git(&fx.c, &["add", "f1"]);
