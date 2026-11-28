@@ -59,6 +59,20 @@ started it before upgrading. Left in progress, it is refused as
   them.
 - Every `$schema` names the schema at the release's own tag.
 
+### `rwv adopt` moves a project of another weave into this one
+
+`rwv adopt <weave>/projects/<name>...` moves projects of another weave, with
+their member clones, into the weave it runs in. A member this weave already
+holds a clone of, declared with the same url, keeps that clone, and the
+incoming one, which must hold nothing it lacks (`adopt-pool-differs`), is
+removed; every other clone moves to the same member path, copied and read back
+first where the weaves are on different filesystems. The project repo moves
+with its branch records, workweave index and state, and each of its
+workweaves keeps its directory and is re-pointed at this weave. Everything is
+judged before anything moves. It runs as an operation: `rwv adopt --continue`
+finishes a stopped run and `rwv abort` puts everything back, from either weave
+or any of the project's workweaves.
+
 ### Members change projects, and move to where their url places them
 
 - `rwv member move <repo>... --to <project>` moves members from the project it
@@ -96,7 +110,8 @@ started it before upgrading. Left in progress, it is refused as
 
 ### Integrations
 
-- Each `[integrations.<name>]` table takes `install`, default `true`; with
+- An integration with an install hook (`cargo-workspace`, `npm-workspaces`,
+  `pnpm-workspaces`, `uv-workspace`) takes `install`, default `true`; with
   `install = false` no verb runs that integration's install hook, and each one
   that would have prints a `[skipped]` line naming `rwv integration set <name>
   install true`.
@@ -171,7 +186,9 @@ beyond that base onto <tip>`. A sync that merges still refuses.
   `checkout-interrupted` and `interrupted-checkout-write` (a write cut short,
   with the verb that finishes it), and `orphaned-record` (an operation's step
   records that no operation record claims; `--fix` keeps what only they hold as
-  a backup, then releases them).
+  a backup, then releases them), and `checkout-unrecorded-clean` (a clean
+  checkout whose record of its moves was cleared; `--fix`, or the next verb
+  that leases its workspace, records it at its tip).
 - `rwv doctor --fix` commits what its regeneration rewrote, one commit per
   project repo naming the findings it repaired; a rewritten file that also held
   uncommitted edits keeps the rewrite uncommitted, and the fix says so.
@@ -210,8 +227,9 @@ guess.
 - `rwv status` counts each checkout's uncommitted files (changed, marked for
   commit, unresolved, untracked) on its row, and as `edits` under `--json`, and
   names the verb that restores a missing checkout or weave-root link.
-- `--json` on `rwv branch create`, `rename`, `set-history` and `set-mode`, and
-  `rwv workweave create`.
+- `--json` on `rwv branch create`, `rename`, `set-history` and `set-mode`,
+  `rwv workweave create`, `rwv member move`, `rwv backup show` and
+  `rwv backup restore`.
 - `rwv explain <verb>` prints the schema URLs its bundle names, and
   `--schema` prints each schema in full.
 - `rwv prime` lists the working verbs of where it runs.
@@ -219,7 +237,9 @@ guess.
 
 ### Refusals
 
-New: `branch-not-splittable`, `conflict-markers-left`, `init-inside-weave`,
+New: `adopt-pool-differs`, `adopt-pool-occupied`, `adopt-shared-member`,
+`adopt-source-not-a-project`, `adopt-workweave-unverified`,
+`branch-not-splittable`, `conflict-markers-left`, `init-inside-weave`,
 `integration-swap-unavailable`, `interrupted-write-moved`,
 `repo-already-in-project`, `revision-not-found`,
 `rival-integrations-enabled`, `selector-matched-nothing` and
