@@ -1020,8 +1020,9 @@ impl Carrier<'_> {
         refuse_in_the_way(views, &stack, &self.repos, self.verb)?;
         let project_dir = self.repos.dir(&RepoKey::Project);
         let project_vcs = self.repos.vcs(&RepoKey::Project)?;
+        let mut _claims_while_carrying = Vec::with_capacity(stack.carried.len());
         for carry in &stack.carried {
-            crate::landing_claim::LandingClaim::take(
+            _claims_while_carrying.push(crate::landing_claim::LandingClaim::take(
                 project_vcs.as_ref(),
                 views,
                 &project_dir,
@@ -1029,7 +1030,7 @@ impl Carrier<'_> {
                 carry.dependent.as_str(),
                 self.op,
                 self.workspace,
-            )?;
+            )?);
         }
         views.waited();
         let mut held = Vec::new();

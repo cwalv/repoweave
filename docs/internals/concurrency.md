@@ -216,9 +216,16 @@ the project repo's store, one directory per project and branch, named by a
 digest) after it writes its op record and before it reads the target's tips
 or leases the target's workspace, so a second landing into the same target
 waits and then reads the tips the first one left, rather than losing a
-compare-and-swap or meeting the first one's lease. The wait lasts while the
-holder's op record keeps changing and the shared claim budget past its last
-change. The claim is held for as long as the op stands, across every stop:
+compare-and-swap or meeting the first one's lease. The process running the
+holder's op holds an advisory lock on the claim file (`liveness::LockedFile`)
+for as long as its `LandingClaim` value lives, and the kernel drops it when
+the process exits. A waiter that finds the lock held waits however long the
+holder runs, so a holder stalled on a loaded host is never refused. Where the
+lock is free (the holder stopped, or has not yet locked the claim it just
+published) or the filesystem has no advisory locks, the wait lasts while the
+holder's op record or the claim keeps changing and the shared claim budget
+past its last change, then refuses. Neither rule takes a claim over: only a
+claim whose op its workspace no longer records is dead. The claim is held for as long as the op stands, across every stop:
 dropping the value releases nothing, so a stopped landing as refs, which
 leases no workspace, still keeps others off what it moved. It is given up when
 the record moves to `retire` and when an op with no retire ends

@@ -330,3 +330,78 @@ fn a_taker_whose_dead_claim_went_with_its_directory_takes_the_claim() {
     let outcome = std::fs::read_to_string(results.join(taker.as_str())).expect("recorded");
     assert_eq!(outcome, "ok", "the taker takes the claim: {outcome}");
 }
+
+/// A holder whose process runs but publishes nothing past the claim budget,
+/// as a holder stalled on a loaded host does, is waited on by a taker in
+/// another process until it releases, and the taker then gets the claim.
+#[test]
+fn a_taker_waits_out_a_running_holder_that_stalls_past_the_budget() {
+    let tmp = common::tempdir().expect("tempdir");
+    let project_dir = tmp.path().join("project");
+    std::fs::create_dir_all(&project_dir).expect("project dir");
+    common::git_in(&project_dir, &["init", "-q", "-b", "main"]);
+    let results = tmp.path().join("results");
+    std::fs::create_dir_all(&results).expect("results dir");
+
+    let holder_ws = workspace(tmp.path(), "holder");
+    let holder_op: OpId = "1".parse().expect("op id");
+    record(&holder_ws, &holder_op);
+    let vcs = repoweave::git::git_vcs();
+    let held = LandingClaim::take(
+        vcs.as_ref(),
+        &repoweave::views::Views::new(),
+        &project_dir,
+        &project(),
+        TARGET,
+        &holder_op,
+        &holder_ws,
+    )
+    .expect("the test takes the claim first");
+
+    let taker_op: OpId = "2".parse().expect("op id");
+    let said = tmp.path().join("taker.stderr");
+    let mut cmd = Command::new(std::env::current_exe().expect("test binary path"));
+    cmd.args(common::test_name(claim_taker_child).selector());
+    cmd.arg("--nocapture");
+    cmd.env(CHILD_PROJECT, &project_dir);
+    cmd.env(CHILD_OWNER, workspace(tmp.path(), "taker"));
+    cmd.env(CHILD_OP, taker_op.as_str());
+    cmd.env(CHILD_RESULTS, &results);
+    cmd.stdout(Stdio::null())
+        .stderr(std::fs::File::create(&said).expect("the taker's stderr"));
+    let mut taker = cmd.spawn().expect("the taker spawns");
+
+    let budget = loop {
+        let text = std::fs::read_to_string(&said).unwrap_or_default();
+        if let Some(secs) = text
+            .split("shows no progress for ")
+            .nth(1)
+            .and_then(|rest| rest.split('s').next())
+            .and_then(|n| n.parse::<u64>().ok())
+        {
+            break Duration::from_secs(secs);
+        }
+        if let Some(status) = taker.try_wait().expect("the taker can be waited on") {
+            panic!("the taker exited ({status}) before it waited on the claim:\n{text}");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let stalled = std::time::Instant::now();
+    while stalled.elapsed() < budget + Duration::from_secs(2) {
+        if let Some(status) = taker.try_wait().expect("the taker can be waited on") {
+            panic!(
+                "the taker exited ({status}) while the holder ran: {}",
+                std::fs::read_to_string(results.join(taker_op.as_str())).unwrap_or_default()
+            );
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    held.release().expect("the test releases its claim");
+    op_state::clear_owner(&holder_ws);
+
+    taker.wait().expect("the taker can be waited on");
+    assert_eq!(
+        std::fs::read_to_string(results.join(taker_op.as_str())).unwrap_or_default(),
+        "ok"
+    );
+}

@@ -7,6 +7,12 @@
 //! claim, and then reads the tips the first one left. The compare-and-swap of
 //! each move stays the guard against everything that takes no claim.
 //!
+//! The process running a claim's op holds an advisory lock on the claim file
+//! for as long as it holds the claim, which the kernel drops when it exits. A
+//! waiter that finds the lock held waits however long the holder takes; only
+//! a claim whose lock is free, its op stopped, or on a filesystem with no
+//! advisory locks, is judged by whether its op record still changes.
+//!
 //! The claim names its op and the workspace holding that op's record, which
 //! is written before the claim is taken and removed only after it is
 //! released. A claim whose workspace is here and records no such op is dead,
@@ -94,6 +100,34 @@ pub struct LandingClaim {
     path: StatePath,
     op: OpId,
     held_before: bool,
+    running: Option<crate::liveness::LockedFile>,
+}
+
+/// Lock the claim at `path` for as long as this process holds it. A waiter's
+/// probe holds the lock shared for an instant, so a busy lock is asked for
+/// again; none is held where the filesystem has no advisory locks.
+fn hold_while_running(path: &StatePath) -> Option<crate::liveness::LockedFile> {
+    let file = crate::liveness::LockedFile::new(path.open_existing().ok()?);
+    let deadline = Instant::now() + crate::durable_file::CLAIM_WAIT;
+    loop {
+        match crate::liveness::try_hold(&file, &path.reported()) {
+            crate::liveness::Hold::Taken => return Some(file),
+            crate::liveness::Hold::Unavailable => return None,
+            crate::liveness::Hold::Busy if Instant::now() >= deadline => return None,
+            crate::liveness::Hold::Busy => std::thread::sleep(crate::durable_file::CLAIM_POLL),
+        }
+    }
+}
+
+/// Whether a process holds the claim at `path` locked: its op is running.
+fn holder_runs(path: &StatePath) -> bool {
+    let Ok(file) = std::fs::File::open(path.reported()) else {
+        return false;
+    };
+    matches!(
+        crate::liveness::try_hold_shared(&crate::liveness::LockedFile::new(file), &path.reported()),
+        crate::liveness::Hold::Busy
+    )
 }
 
 fn claims_dir(
@@ -195,10 +229,10 @@ impl LandingClaim {
     ///
     /// A claim `op` already holds is taken as it is. A claim whose op is no
     /// longer recorded is taken over. A claim another standing op holds is
-    /// waited on for as long as that op's record keeps changing, and up to
-    /// the shared claim budget (`durable_file::CLAIM_WAIT`) past its last
-    /// change; then the landing refuses, naming the op and where its exits
-    /// run.
+    /// waited on for as long as a process runs that op, and otherwise for as
+    /// long as its record keeps changing and up to the shared claim budget
+    /// (`durable_file::CLAIM_WAIT`) past its last change; then the landing
+    /// refuses, naming the op and where its exits run.
     pub fn take(
         vcs: &dyn Vcs,
         views: &crate::views::Views,
@@ -220,7 +254,11 @@ impl LandingClaim {
 
     /// Remove the claim, if it still names this op.
     pub fn release(self) -> anyhow::Result<()> {
-        release_if_held(&self.path, &|holder| holder.op == self.op).map(|_| ())
+        let Self {
+            path, op, running, ..
+        } = self;
+        drop(running);
+        release_if_held(&path, &|holder| holder.op == op).map(|_| ())
     }
 
     /// Undo this take: release the claim unless its op held it before it.
@@ -639,10 +677,12 @@ fn take_within(
         match path.create(&bytes) {
             Ok(()) => {
                 sweep_dead_takeovers(path.dir(), &mine);
+                let running = hold_while_running(&path);
                 return Ok(LandingClaim {
                     path,
                     op: op.clone(),
                     held_before: false,
+                    running,
                 });
             }
             Err(CreateNewError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -692,11 +732,13 @@ fn take_within(
         };
         let blocking = match judged {
             Standing::Live(holder) if holder.op == *op => {
+                let running = hold_while_running(&path);
                 return Ok(LandingClaim {
                     path,
                     op: op.clone(),
                     held_before: true,
-                })
+                    running,
+                });
             }
             Standing::Dead(dead) => {
                 match remove_dead(Removable::Claim(&path), &seen, &dead.op, &mine)
@@ -711,7 +753,8 @@ fn take_within(
         let whom = waiting_on(&blocking);
         if announced.as_ref() != Some(&whom) {
             eprintln!(
-                "waiting on '{target}': {whom} This refuses once it shows no progress for {}s.",
+                "waiting on '{target}': {whom} This waits while that operation runs, and refuses \
+                 once it is not seen running and shows no progress for {}s.",
                 wait.as_secs()
             );
             announced = Some(whom);
@@ -725,7 +768,8 @@ fn take_within(
             Standing::Unreachable(_) | Standing::Unread(_) | Standing::Unopenable { .. } => None,
         };
         let now = (seen, progress);
-        if last_seen.as_ref() != Some(&now) {
+        let runs = matches!(blocking, Standing::Live(_)) && holder_runs(&path);
+        if runs || last_seen.as_ref() != Some(&now) {
             last_seen = Some(now);
             deadline = Instant::now() + wait;
         }
@@ -1338,6 +1382,34 @@ mod tests {
         );
     }
 
+    /// A stopped holder: its claim and its record stand, and no process runs
+    /// its op, which dropping the claim stands in for.
+    /// A holder whose process runs but publishes nothing, a stall past the
+    /// budget, is waited on until it releases: whether it runs is read from
+    /// the lock it holds, not from how recently its record changed.
+    #[test]
+    fn a_running_holder_that_stalls_past_the_budget_is_waited_on() {
+        let tmp = crate::tempdir().unwrap();
+        let owner = tmp.path().join("one");
+        std::fs::create_dir_all(owner.join("projects")).unwrap();
+        record(&owner, &op(1));
+        let path = claim_in(tmp.path());
+        let held = take_within(path.clone(), &p(), "t", &op(1), &owner, Duration::ZERO).unwrap();
+        let budget = Duration::from_millis(200);
+        let holder = std::thread::spawn(move || {
+            std::thread::sleep(budget * 3);
+            held.release().unwrap();
+        });
+        let started = Instant::now();
+        let taken = take_within(path, &p(), "t", &op(2), tmp.path(), budget);
+        holder.join().unwrap();
+        assert!(taken.is_ok(), "{:#}", taken.unwrap_err());
+        assert!(
+            started.elapsed() >= budget * 3,
+            "the wait outlasted the stall"
+        );
+    }
+
     #[test]
     fn a_holder_that_shows_no_progress_is_refused_once_the_budget_runs_out() {
         let tmp = crate::tempdir().unwrap();
@@ -1345,7 +1417,8 @@ mod tests {
         std::fs::create_dir_all(owner.join("projects")).unwrap();
         record(&owner, &op(1));
         let path = claim_in(tmp.path());
-        let _held = take_within(path.clone(), &p(), "t", &op(1), &owner, Duration::ZERO).unwrap();
+        drop(take_within(path.clone(), &p(), "t", &op(1), &owner, Duration::ZERO).unwrap());
+        assert!(path.exists(), "dropping a claim leaves it held");
         let budget = Duration::from_millis(200);
         let started = Instant::now();
         let taken = take_within(path, &p(), "t", &op(2), tmp.path(), budget);
@@ -1384,6 +1457,7 @@ mod tests {
             path: path.clone(),
             op: op(1),
             held_before: false,
+            running: None,
         };
         let held = take_within(path.clone(), &p(), "t", &op(2), &owner, Duration::ZERO).unwrap();
         stale.release().unwrap();
