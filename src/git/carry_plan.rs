@@ -283,11 +283,11 @@ pub(super) fn plan(
             onto: &onto,
             work_snapshot: &work_snapshot,
             index_snapshot: &index_snapshot,
+            vcs_said: vcs_said.as_deref(),
         },
         &snapshots.index_tree,
         &work_merge.tree,
         &paths,
-        vcs_said.as_deref(),
         identity,
     )?;
     let intent_entries: Vec<&IndexEntry> = index
@@ -1478,6 +1478,7 @@ struct PlanHeader<'a> {
     onto: &'a CommitId,
     work_snapshot: &'a CommitId,
     index_snapshot: &'a CommitId,
+    vcs_said: Option<&'a str>,
 }
 
 fn record_plan(
@@ -1487,7 +1488,6 @@ fn record_plan(
     index_tree: &str,
     merged_work: &str,
     paths: &[PlannedPath],
-    vcs_said: Option<&str>,
     identity: &[(&str, &str)],
 ) -> Result<CommitId, VcsError> {
     let index = private.fresh("carry-plan-index");
@@ -1509,7 +1509,7 @@ fn record_plan(
     let planned_index = private.write_tree(&index)?;
     let mut listing =
         format!("040000 tree {planned_index}\tindex\n040000 tree {merged_work}\twork\n");
-    if let Some(said) = vcs_said {
+    if let Some(said) = header.vcs_said {
         let blob = run(
             checkout,
             &["hash-object", "-w", "--stdin"],
