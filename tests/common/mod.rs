@@ -1356,6 +1356,7 @@ pub fn rwv() -> assert_cmd::Command {
     // `git init` rwv runs on behalf of a test gets `main` as the default
     // branch regardless of CI runner config.
     cmd.envs(git_config_env(&[]));
+    cmd.env("PATH", path_finding_this_rwv());
     cmd
 }
 
@@ -1559,6 +1560,7 @@ pub fn rwv_std() -> Command {
     }
     cmd.env_remove(pause::ARMING_VARIABLE);
     cmd.envs(git_config_env(&[]));
+    cmd.env("PATH", path_finding_this_rwv());
     cmd
 }
 
