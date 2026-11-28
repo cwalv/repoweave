@@ -652,10 +652,12 @@ pub(crate) fn shown(path: &Path) -> String {
     }
 }
 
-/// `path` as one word a shell reads back as `path`.
+/// `path` as one word a shell reads back as `path`. On Windows the separator
+/// is `/`, which cmd, PowerShell, a POSIX shell and git all read as one,
+/// where a POSIX shell drops a bare `\`.
 pub(crate) fn quoted(path: &Path) -> String {
-    let text = path.display().to_string();
-    let plain = |c: char| c.is_ascii_alphanumeric() || "/\\._-:~+@,=".contains(c);
+    let text = crate::path_spelling::WirePath::of(path).as_str().to_owned();
+    let plain = |c: char| c.is_ascii_alphanumeric() || "/._-:~+@,=".contains(c);
     if !text.is_empty() && text.chars().all(plain) {
         return text;
     }
@@ -2746,6 +2748,14 @@ mod tests {
     fn a_path_a_shell_would_split_is_quoted_as_one_word() {
         assert_eq!(quoted(Path::new("/w/proj--w")), "/w/proj--w");
         assert_eq!(quoted(Path::new("/w/sp ace/it's")), r"'/w/sp ace/it'\''s'");
+        assert_eq!(quoted(Path::new(r"/w/back\slash")), r"'/w/back\slash'");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_windows_path_is_quoted_with_the_separator_every_shell_reads() {
+        assert_eq!(quoted(Path::new(r"C:\w\proj--w")), "C:/w/proj--w");
+        assert_eq!(quoted(Path::new(r"C:\w\sp ace")), "\"C:/w/sp ace\"");
     }
     use super::*;
     use crate::path_spelling::resolve;
