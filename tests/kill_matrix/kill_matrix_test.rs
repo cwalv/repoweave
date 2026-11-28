@@ -1049,6 +1049,7 @@ pub(super) const SHAPES: &[Shape] = &[
         refreshes_drift: false,
         kind: Kind::Operation,
         interrupted_at: None,
+        bystander_of: Repo::Proj,
     },
     Shape {
         id: "cherry_pick",
@@ -1150,6 +1151,7 @@ pub(super) const SHAPES: &[Shape] = &[
         refreshes_drift: false,
         kind: Kind::Operation,
         interrupted_at: None,
+        bystander_of: Repo::Proj,
     },
     Shape {
         id: "sync_resetting_a_member",
@@ -1166,6 +1168,7 @@ pub(super) const SHAPES: &[Shape] = &[
         refreshes_drift: false,
         kind: Kind::Operation,
         interrupted_at: None,
+        bystander_of: Repo::Proj,
     },
     Shape {
         id: "sync_resetting_the_project",
@@ -1182,6 +1185,7 @@ pub(super) const SHAPES: &[Shape] = &[
         refreshes_drift: false,
         kind: Kind::Operation,
         interrupted_at: None,
+        bystander_of: Repo::Proj,
     },
     Shape {
         id: "update_from_an_unborn_branch",

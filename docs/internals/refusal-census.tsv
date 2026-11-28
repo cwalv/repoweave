@@ -139,9 +139,6 @@ src/diagnosis.rs	edits unresolved	tests/scenario/scenario_harness_test/scenarios
 src/diagnosis.rs	unparseable-project here	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/diagnosis.rs	unparseable-project unknown key	-	1
 src/durable_file.rs	filesystem-without-exclusive-publish	tests/weave/workweave_test.rs	1
-src/entry_point.rs	entry-point-name	tests/weave/entry_point_test.rs	1
-src/entry_point.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	1
-src/entry_point.rs	undeclared-entry-point	tests/weave/entry_point_test.rs	1
 src/explain.rs	ambiguous-explain-token	-	1
 src/explain.rs	no-explain-entry	tests/docs/explain_schema_test.rs	4
 src/feature_sync.rs	(untokened:environment-passthrough)	-	7
@@ -205,7 +202,6 @@ src/lock.rs	repo-not-in-manifest	tests/weave/branch_set_history_test.rs	1
 src/lock_commit.rs	(untokened:owed)	-	1
 src/lock_driver.rs	(untokened:hook-input)	-	1
 src/lock_driver.rs	edits lock unresolved	tests/scenario/scenario_harness_test/scenarios.rs	1
-src/lock_mint.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	2
 src/log.rs	name no-such-branch	tests/scenario/scenario_harness_test/scenarios.rs	2
 src/manifest.rs	(untokened:owed)	-	1
 src/manifest.rs	legacy-manifest-format	tests/docs/refusal_arrival_test.rs	1
@@ -321,12 +317,6 @@ src/refusal.rs	unrenderable-name	tests/docs/refusal_arrival_test.rs	2
 src/registry.rs	unresolvable-repo-source	tests/docs/doc_claims_clone_test.rs	1
 src/remap.rs	(untokened:environment-passthrough)	-	1
 src/remap.rs	replay-unrecorded	tests/scenario/scenario_harness_test/scenarios.rs	1
-src/retire.rs	ignored-files-held	-	2
-src/retire.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	4
-src/retire.rs	project-dir-missing	tests/weave/refusal_repair_test.rs	2
-src/retire.rs	project-has-workweaves	-	1
-src/retire.rs	project-retired	-	1
-src/retire.rs	wrong-checkout-kind	tests/doctor/provenance_test.rs	1
 src/set_history.rs	(untokened:owed)	-	1
 src/set_history.rs	history contradicted	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/set_history.rs	history unset	tests/scenario/scenario_harness_test/scenarios.rs	1
@@ -355,7 +345,7 @@ src/switch.rs	name reserved	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/switch.rs	push-branch diverged	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/symlink.rs	(untokened:environment-passthrough)	-	1
 src/sync.rs	(untokened:environment-passthrough)	-	9
-src/sync.rs	(untokened:internal-invariant)	-	15
+src/sync.rs	(untokened:internal-invariant)	-	16
 src/sync.rs	(untokened:tally)	-	3
 src/sync.rs	abort-in-its-workspace	tests/kill_matrix/kill_matrix_test.rs	2
 src/sync.rs	checkout in a raw linked checkout	tests/scenario/scenario_harness_test/scenarios.rs	1

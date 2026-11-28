@@ -15,6 +15,7 @@ rwv explain <verb> --schema
 
 - **clone** — clone a project and each member at the commit rwv.lock pins; exit status 3 when a member is left unpinned (`--json` available)
 - **init** — create a new project and activate it
+- **adopt** — move projects of another weave, with their member clones, into this one, and re-point their workweaves at it
 
 ### Work
 
@@ -43,7 +44,7 @@ rwv explain <verb> --schema
 
 ### When an operation stops
 
-- **abort** — roll the operation in progress (sync, land, pull, update --remote, cherry-pick) back to its savepoints, from any workspace it touched (`--json` available)
+- **abort** — roll the operation in progress (sync, land, pull, update --remote, cherry-pick, adopt) back, from any workspace it touched (`--json` available)
 - **backup** — list, drop or prune the backups kept before a step that would leave a commit or an edit unpreserved (`--json` available)
 
 ### Check the weave

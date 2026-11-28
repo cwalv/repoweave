@@ -771,6 +771,13 @@
           "enum": [
             "member-move"
           ]
+        },
+        {
+          "description": "`rwv adopt`: move projects of another weave, with their member clones, into this one.",
+          "type": "string",
+          "enum": [
+            "adopt"
+          ]
         }
       ]
     },
