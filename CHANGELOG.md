@@ -189,6 +189,16 @@ beyond that base onto <tip>`. A sync that merges still refuses.
 - Where the target tracks, byte for byte, a generated file the workspace holds
   untracked, `rwv sync` and `rwv land` take that file out of the move's way as
   a step of the operation, which `rwv abort` puts back.
+- A replay, merge or cherry-pick that the VCS ended unsuccessfully is a stop
+  only where git left a stop's marks: a conflict, standing or resolved by a
+  recorded resolution; for a rebase, a commit it stopped at, a step it put back
+  to run again, a `break`, or a failed `exec` of the operator's; for a
+  cherry-pick, a commit with nothing left to copy. Otherwise rwv's write there
+  was cut short, and the operation parks naming its continue and its abort,
+  with `rwv status` showing what the VCS said. This is how a VCS process
+  killed under a running rwv is told from a stop on Windows, where a killed
+  process exits with a code; a merge a `pre-merge-commit` hook refuses reads
+  the same way.
 - `rwv abort` takes `--json`.
 
 ### Restore points
