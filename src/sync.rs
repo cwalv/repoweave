@@ -9763,6 +9763,11 @@ pub(crate) fn clear_for_project_move(
     verb: &'static str,
 ) -> anyhow::Result<()> {
     let dir = project_dir(root, project);
+    if views.checkout(vcs, &dir)?.stopped.is_some()
+        || Manifest::from_path(&dir.join(Manifest::FILE_NAME)).is_err()
+    {
+        return Ok(());
+    }
     let mut edits = crate::diagnosis::Report::default();
     let judged = crate::switch::ProjectMove {
         project,
