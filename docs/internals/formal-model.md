@@ -87,6 +87,12 @@ A violation prints the shortest trace from an initial state, and for
   `--mut-restore-names-k-only`, a restore marker naming its backups by name
   alone). The bracket explorer does the same for a set-aside's backup
   (`bracket set-aside --unanchors`).
+  With `--resets`, the operator moves HEAD with git while a stop waits,
+  so the checkout's record names a stop the checkout no longer stands at
+  (ended outside); `rwv doctor --fix` releases that record, and a fix that
+  leaves it is `RECOVERY-FAILS` (`--mut-fix-leaves-ended-outside`). The
+  model holds one checkout, so the fix running in the checkout's own
+  workspace is not modeled.
 - `bracket.rs`: `BringUp`, `Advance`, `Rewritten` (whose step has `Advance`'s shape: one VCS process moving the branch and the files by compare-and-swap), `Switch`, `Detach`, `SetAside` and
   `Commit`, each with its steps, the per-path finish
   rule (at the start write the target, at the target done, otherwise leave it

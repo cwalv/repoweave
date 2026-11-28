@@ -39,6 +39,9 @@ pub struct Mutants {
     /// An interrupted restore's marker names its restore points by name only, so
     /// its rerun cannot re-create a restore point ref that is gone.
     pub restore_names_k_only: bool,
+    /// `rwv doctor --fix` leaves the record of a stop the checkout no longer
+    /// stands at.
+    pub fix_leaves_ended_outside: bool,
 }
 
 /// What the branch's move does to path 1: path 0 is always edited by it.
@@ -1202,6 +1205,9 @@ fn step(s: &mut S, cfg: &Cfg) -> String {
                 Some(r) if r.stop == Stop::Done => {
                     s.record = None;
                     "done record printed and released"
+                }
+                Some(_) if ended_outside(s) && cfg.mutants.fix_leaves_ended_outside => {
+                    "stop ended outside: left"
                 }
                 Some(_) if ended_outside(s) => {
                     s.record = None;
