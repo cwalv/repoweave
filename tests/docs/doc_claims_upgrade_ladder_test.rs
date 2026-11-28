@@ -352,10 +352,9 @@ fn step_8_prints_a_basedir_line_for_each_other_directory_and_each_clears() {
     let lines = advised_lines(&text, "set-default-create-basedir");
     let [(_, one), (_, two)] = [&weave.others[0], &weave.others[1]];
     let spelled = |dir: &Path| {
-        repoweave::path_spelling::resolve(dir.parent().unwrap())
-            .unwrap()
-            .to_string_lossy()
-            .into_owned()
+        repoweave::path_spelling::command_word(
+            &repoweave::path_spelling::resolve(dir.parent().unwrap()).unwrap(),
+        )
     };
     assert_eq!(lines.len(), 2, "{text}");
     for dir in [one, two] {
