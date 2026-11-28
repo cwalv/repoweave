@@ -83,6 +83,7 @@ const REFUSED: &[&str] = &[
     "member set-recurse-submodules",
     "member set-role",
     "member set-url",
+    "member split-branch",
     "pull",
     "push",
     "switch",

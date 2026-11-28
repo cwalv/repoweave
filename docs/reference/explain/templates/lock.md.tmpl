@@ -52,7 +52,7 @@ when another project's lock for the member does not pin them. That
 project's `rwv status` then reports the member as `pin` `ahead` with the
 fact `pinned-by`.
 
-### A change only this configuration holds: `--mint`
+### A change only this configuration holds
 
 On a declared branch, a member's entry may name a branch other live weave
 branches declare too, such as `main`. A commit made in that member while this
@@ -63,21 +63,8 @@ records such commits:
 
 - `rwv lock --commit` records them on the shared branch, as a fix every
   configuration is meant to take.
-- `rwv lock --mint` keeps them on this branch. The member is given a branch
-  named after the checked-out branch at its checkout's commit, switched onto
-  it, declared in its entry and pinned, in one commit. The shared branch goes
-  back to the newest commit something else holds (its upstream, the committed
-  pin, or a live lock's pin), and its old tip stays reachable from the new
-  branch. `rwv push` then publishes the new branch, and `rwv switch` between
-  the configurations moves the member from one declared branch to the other.
-
-`--mint` refuses, changing nothing, when no member qualifies, or when doing it
-would mean guessing: the commits only this branch holds do not all sit after
-those something else holds, a branch of the new name holds commits the
-checkout lacks or is checked out elsewhere, the shared branch is checked out
-in another workspace, or a remote's copy of the shared branch already holds
-commits no lock pins, which moving it back would rewrite. `rwv member set-branch <m> <branch> --new --at
-<rev>` gives a member a branch of its own and leaves the shared one as it is.
+- `rwv member split-branch <m>` keeps them on this branch: see
+  `rwv explain member`.
 
 ### Lock as derived state
 

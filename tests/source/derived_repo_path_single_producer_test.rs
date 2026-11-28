@@ -92,6 +92,13 @@ const ALLOWLIST: &[Allowed] = &[
              list is refused rather than asserted into either project.",
     },
     Allowed {
+        file: "member_split_branch.rs",
+        count: 1,
+        justification: "The split verb's lookup key: each typed path is matched \
+             against the manifest, and a path it does not list is refused rather \
+             than asserted into it.",
+    },
+    Allowed {
         file: "member_pin.rs",
         count: 1,
         justification: "The pin verb's lookup key: the operator's typed path is \

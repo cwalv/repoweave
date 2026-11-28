@@ -3483,6 +3483,7 @@ const SWEPT: &[(&str, &[&[&str]])] = &[
     ),
     ("member set-url", &[&["member", "set-url", LIB, "<other>"]]),
     ("member place", &[&["member", "place", LIB]]),
+    ("member split-branch", &[&["member", "split-branch", LIB]]),
     (
         "member set-recurse-submodules",
         &[&["member", "set-recurse-submodules", LIB, "true"]],

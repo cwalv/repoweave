@@ -728,7 +728,7 @@ fn commits_project(command: Option<&Commands>) -> bool {
             },
         }) => false,
         Some(Commands::Member { .. }) | Some(Commands::Integration { .. }) => true,
-        Some(Commands::Lock { commit, mint, .. }) => *commit || *mint,
+        Some(Commands::Lock { commit, .. }) => *commit,
         Some(Commands::Sync { do_continue, .. })
         | Some(Commands::Land { do_continue, .. })
         | Some(Commands::CherryPick { do_continue, .. })
@@ -1451,6 +1451,24 @@ pub fn run() -> anyhow::Result<()> {
                     },
                 )?;
             }
+            MemberAction::SplitBranch {
+                repos,
+                project,
+                no_materialize,
+            } => {
+                let project_override =
+                    project.map(crate::manifest::ProjectName::new).transpose()?;
+                let ctx = resolve_project_scoped(origin_dir, project_override, binding)?;
+                refuse_symlinked_members_here(&ctx)?;
+                crate::member_split_branch::run(
+                    &ctx,
+                    &repos,
+                    activate::ActivateOptions {
+                        no_materialize,
+                        ..Default::default()
+                    },
+                )?;
+            }
             MemberAction::SetUrl {
                 repo,
                 url,
@@ -1806,7 +1824,6 @@ pub fn run() -> anyhow::Result<()> {
             dirty,
             repos,
             commit,
-            mint,
             message,
             project,
             merge_driver: _,
@@ -1817,11 +1834,7 @@ pub fn run() -> anyhow::Result<()> {
             let commit = commit.then(|| lock::CommitMessage::from_flag(message));
             let acting = crate::selector::RepoFilter::parse(&[], &repos)?;
             crate::member_selection::require_selector_names_a_repo(&ctx, &acting)?;
-            if mint {
-                crate::lock_mint::run(&ctx, &acting, activate::ActivateOptions::default())?;
-            } else {
-                lock::lock(&ctx, &acting, dirty, commit)?;
-            }
+            lock::lock(&ctx, &acting, dirty, commit)?;
         }
         Some(Commands::Status {
             json,
@@ -2529,6 +2542,11 @@ mod tests {
         ),
         ("member set-url", &["member", "set-url", "p", "u"], true),
         ("member place", &["member", "place", "p"], true),
+        (
+            "member split-branch",
+            &["member", "split-branch", "p"],
+            true,
+        ),
         (
             "member set-recurse-submodules",
             &["member", "set-recurse-submodules", "p", "true"],

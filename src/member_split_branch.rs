@@ -1,6 +1,6 @@
-//! `rwv lock --mint`: give a member of a declared branch a branch of its own
-//! for the commits only that configuration holds, which its checkout carries on
-//! a branch other configurations declare.
+//! `rwv member split-branch`: give a member of a declared branch a branch of
+//! its own for the commits only that configuration holds, which its checkout
+//! carries on a branch other configurations declare.
 
 use crate::alignment::{Aligner, Mode};
 use crate::manifest::{LockFile, RepoEntry, RepoPath, Role};
@@ -11,11 +11,11 @@ use crate::vcs::{vcs_for, CommitId, RawRefName, Relation, ResolvedRevisionId, Vc
 use crate::workspace::WorkspaceContext;
 use std::path::{Path, PathBuf};
 
-pub(crate) const VERB: &str = "lock --mint";
+pub(crate) const VERB: &str = "member split-branch";
 
 /// A member whose checkout carries, on `shared`, commits only the checked-out
-/// branch holds, and how minting moves its refs.
-pub(crate) struct Mintable {
+/// branch holds, and how splitting moves its refs.
+pub(crate) struct Splittable {
     pub(crate) member: RepoPath,
     pub(crate) dir: PathBuf,
     /// The branch the entry names, which other live weave branches declare.
@@ -31,11 +31,11 @@ pub(crate) struct Mintable {
 }
 
 /// How [`judge`] found a member.
-pub(crate) enum Minting {
+pub(crate) enum Splitting {
     /// The member carries no commits only this branch holds on a shared one.
     Nothing,
-    Mintable(Mintable),
-    /// It does, and minting would have to guess: why.
+    Splittable(Splittable),
+    /// It does, and splitting would have to guess: why.
     Withheld(String),
 }
 
@@ -53,16 +53,16 @@ pub(crate) fn judge(
     dir: &Path,
     pin: &ResolvedRevisionId,
     live: &[LivePin],
-) -> anyhow::Result<Minting> {
+) -> anyhow::Result<Splitting> {
     let (Mode::Declared, Some(own)) = (&aligner.mode, aligner.checked_out()) else {
-        return Ok(Minting::Nothing);
+        return Ok(Splitting::Nothing);
     };
     if !matches!(entry.role, Role::Owned | Role::Fork) {
-        return Ok(Minting::Nothing);
+        return Ok(Splitting::Nothing);
     }
     let shared = entry.branch.local_counterpart().as_str().to_owned();
     if shared == own {
-        return Ok(Minting::Nothing);
+        return Ok(Splitting::Nothing);
     }
     let shared_elsewhere = aligner
         .accounting
@@ -73,11 +73,11 @@ pub(crate) fn judge(
             declarer.project != aligner.project || declarer.branch.name().as_str() != own
         });
     if !shared_elsewhere {
-        return Ok(Minting::Nothing);
+        return Ok(Splitting::Nothing);
     }
     let shared = RawRefName::new(shared);
     if views.on(vcs, dir)?.attached() != Some(&shared) {
-        return Ok(Minting::Nothing);
+        return Ok(Splitting::Nothing);
     }
     let head = views.head(vcs, dir)?;
     let standing = crate::pins::standing(vcs, views, dir, &head, pin, live)?;
@@ -100,15 +100,15 @@ pub(crate) fn judge(
                     && !locked.iter().any(|commit| reaches(commit, copy.tip.id()))
             });
             return Ok(match unlocked_published {
-                Some(copy) => Minting::Withheld(format!(
+                Some(copy) => Splitting::Withheld(format!(
                     "'{shared}' on {} already holds commits no lock pins, so moving '{shared}' \
                      back would rewrite what is published",
                     copy.remote
                 )),
-                None => Minting::Nothing,
+                None => Splitting::Nothing,
             });
         }
-        _ => return Ok(Minting::Nothing),
+        _ => return Ok(Splitting::Nothing),
     };
 
     let mut held: Vec<CommitId> = live.iter().map(|p| p.commit.clone()).collect();
@@ -120,7 +120,7 @@ pub(crate) fn judge(
         .find(|candidate| held.iter().all(|other| reaches(candidate, other)))
         .cloned()
     else {
-        return Ok(Minting::Withheld(format!(
+        return Ok(Splitting::Withheld(format!(
             "the commits other branches hold on '{shared}' do not line up behind its tip, so no \
              one commit is where '{shared}' goes back to"
         )));
@@ -130,7 +130,7 @@ pub(crate) fn judge(
         _ => 0,
     };
     if carried != beyond.unpinned.len() {
-        return Ok(Minting::Withheld(format!(
+        return Ok(Splitting::Withheld(format!(
             "'{shared}' holds commits something else holds after the first one only this branch \
              holds, so moving it back would take them off it"
         )));
@@ -138,12 +138,12 @@ pub(crate) fn judge(
     let own_tip = store.tip(&own).cloned();
     if let Some(tip) = &own_tip {
         if !reaches(head.id(), tip) {
-            return Ok(Minting::Withheld(format!(
+            return Ok(Splitting::Withheld(format!(
                 "a branch '{own}' exists, holding commits the checkout does not"
             )));
         }
         if !store.holders(&own).is_empty() {
-            return Ok(Minting::Withheld(format!(
+            return Ok(Splitting::Withheld(format!(
                 "a branch '{own}' exists, checked out elsewhere"
             )));
         }
@@ -153,7 +153,7 @@ pub(crate) fn judge(
         .into_iter()
         .find(|copy| !reaches(head.id(), copy.tip.id()))
     {
-        return Ok(Minting::Withheld(format!(
+        return Ok(Splitting::Withheld(format!(
             "'{own}' on {} holds commits the checkout does not",
             copy.remote
         )));
@@ -162,11 +162,11 @@ pub(crate) fn judge(
     if store.holders(&shared).iter().any(|holder| {
         crate::path_spelling::resolve(holder).unwrap_or_else(|_| holder.clone()) != here
     }) {
-        return Ok(Minting::Withheld(format!(
+        return Ok(Splitting::Withheld(format!(
             "'{shared}' is also checked out elsewhere, so it cannot move back"
         )));
     }
-    Ok(Minting::Mintable(Mintable {
+    Ok(Splitting::Splittable(Splittable {
         member: member.clone(),
         dir: dir.to_path_buf(),
         shared,
@@ -178,30 +178,21 @@ pub(crate) fn judge(
     }))
 }
 
-/// The members `acting` selects in `loaded`'s workspace that [`judge`]
-/// finds carrying commits only the checked-out branch holds: those it can
-/// mint, with their VCS, and why each of the others cannot be.
-struct Survey {
-    mintable: Vec<(Mintable, crate::manifest::VcsType)>,
-    withheld: Vec<String>,
-}
-
+/// How [`judge`] found each member `selects` admits in `loaded`'s workspace,
+/// with its VCS. A member with no pin to judge against is left out.
 fn survey(
     views: &crate::views::Views,
     ctx: &WorkspaceContext,
     loaded: &crate::member_branch::Loaded,
-    acting: &RepoFilter,
-) -> anyhow::Result<Survey> {
+    selects: &dyn Fn(&RepoPath, Role) -> bool,
+) -> anyhow::Result<Vec<(RepoPath, crate::manifest::VcsType, Splitting)>> {
     let project_vcs = crate::vcs::project_vcs();
     let committed = committed_lock(project_vcs.as_ref(), views, &loaded.project_dir);
     let pins_from = committed.as_ref().or(loaded.old.as_ref());
     let live = crate::pins::live_pins(views, ctx.primary_path())?;
-    let mut survey = Survey {
-        mintable: Vec::new(),
-        withheld: Vec::new(),
-    };
+    let mut found = Vec::new();
     for (member, entry) in &loaded.manifest.repositories {
-        if !acting.matches(member, entry.role) {
+        if !selects(member, entry.role) {
             continue;
         }
         let located = loaded.checkout(ctx, member);
@@ -212,7 +203,7 @@ fn survey(
             continue;
         };
         let held = live.get(member).map(Vec::as_slice).unwrap_or_default();
-        match judge(
+        let splitting = judge(
             vcs.as_ref(),
             views,
             &loaded.aligner,
@@ -221,30 +212,38 @@ fn survey(
             &located.dir,
             &pin,
             held,
-        )? {
-            Minting::Nothing => {}
-            Minting::Mintable(one) => survey.mintable.push((one, entry.vcs_type)),
-            Minting::Withheld(why) => survey.withheld.push(format!(
-                "{member}: {why}; `rwv member set-branch {member} <branch> --new --at <rev>` \
-                 gives it a branch of its own and leaves '{shared}' as it is",
-                shared = entry.branch.local_counterpart().as_str()
-            )),
-        }
+        )?;
+        found.push((member.clone(), entry.vcs_type, splitting));
     }
-    Ok(survey)
+    Ok(found)
+}
+
+/// The line that splits `members`, as `rwv lock` and `rwv status` print it.
+pub(crate) fn command<'a>(members: impl IntoIterator<Item = &'a RepoPath>) -> String {
+    let mut line = format!("rwv {VERB}");
+    for member in members {
+        line.push(' ');
+        line.push_str(member.as_str());
+    }
+    line
 }
 
 /// The line `rwv lock` prints for each member it records whose commits
-/// `rwv lock --mint` would keep on the checked-out branch instead.
+/// `rwv member split-branch` would keep on the checked-out branch instead.
 pub(crate) fn note(ctx: &WorkspaceContext, acting: &RepoFilter, committing: bool) {
     let views = &crate::views::Views::new();
     let Ok(loaded) = crate::member_branch::Loaded::open(views, ctx, "lock") else {
         return;
     };
-    let Ok(survey) = survey(views, ctx, &loaded, acting) else {
+    let Ok(found) = survey(views, ctx, &loaded, &|member, role| {
+        acting.matches(member, role)
+    }) else {
         return;
     };
-    for (one, _) in &survey.mintable {
+    for (_, _, splitting) in &found {
+        let Splitting::Splittable(one) = splitting else {
+            continue;
+        };
         let commits = if one.carried == 1 {
             "1 commit".to_owned()
         } else {
@@ -259,57 +258,92 @@ pub(crate) fn note(ctx: &WorkspaceContext, acting: &RepoFilter, committing: bool
         } else {
             eprintln!(
                 "rwv lock: {}: {commits} only {} holds sit on '{}', which other weave branches \
-                 declare too; `rwv lock --mint` keeps them on a branch '{}' of the member's own",
-                one.member, one.own, one.shared, one.own
+                 declare too; `{}` keeps them on a branch '{}' of the member's own",
+                one.member,
+                one.own,
+                one.shared,
+                command([&one.member]),
+                one.own
             );
         }
     }
 }
 
-/// Execute `rwv lock --mint`: judge every member `acting` selects, refuse
-/// before anything changes unless each one carrying such commits can be
-/// minted, then mint each.
+/// Execute `rwv member split-branch <repo>...`: judge every named member,
+/// refuse before anything changes unless each one can be split, then split
+/// each.
 pub fn run(
     ctx: &WorkspaceContext,
-    acting: &RepoFilter,
+    repos: &[String],
     opts: crate::activate::ActivateOptions,
 ) -> anyhow::Result<()> {
     let views = &crate::views::Views::new();
     let loaded = crate::member_branch::Loaded::open(views, ctx, VERB)?;
-    let Survey { mintable, withheld } = survey(views, ctx, &loaded, acting)?;
-    if !withheld.is_empty() {
+    let named: Vec<RepoPath> = repos
+        .iter()
+        .map(|repo| RepoPath::new(repo.as_str()))
+        .collect::<Result<_, _>>()?;
+    for member in &named {
+        if loaded.manifest.get_entry(member).is_none() {
+            crate::refuse!(
+                RefusalKind::RepoNotInManifest,
+                "rwv {VERB}: path '{member}' not found in manifest"
+            );
+        }
+    }
+    let found = survey(views, ctx, &loaded, &|member, _| named.contains(member))?;
+    let own = loaded
+        .aligner
+        .checked_out()
+        .map_or_else(|| "this branch".to_owned(), |own| format!("'{own}'"));
+    let mut refused = Vec::new();
+    let mut splittable = Vec::new();
+    for member in &named {
+        let shared = loaded
+            .manifest
+            .get_entry(member)
+            .map(|entry| entry.branch.local_counterpart().as_str().to_owned())
+            .unwrap_or_default();
+        match found.iter().position(|(m, _, _)| m == member) {
+            Some(at) => match &found[at].2 {
+                Splitting::Splittable(_) => splittable.push(at),
+                Splitting::Withheld(why) => refused.push(format!(
+                    "{member}: {why}; `rwv member set-branch {member} <branch> --new --at <rev>` \
+                     gives it a branch of its own and leaves '{shared}' as it is"
+                )),
+                Splitting::Nothing => refused.push(format!(
+                    "{member}: carries no commits only {own} holds on a branch another live \
+                     weave branch declares"
+                )),
+            },
+            None => refused.push(format!("{member}: has no pin to split from")),
+        }
+    }
+    if !refused.is_empty() {
         crate::refuse!(
-            RefusalKind::InapplicableFlag,
+            RefusalKind::BranchNotSplittable,
             "rwv {VERB}: {}",
-            withheld.join("; ")
+            refused.join("; ")
         );
     }
-    if mintable.is_empty() {
-        crate::refuse!(
-            RefusalKind::InapplicableFlag,
-            "rwv {VERB}: no member carries, on a branch another live weave branch declares, \
-             commits only {} holds",
-            loaded
-                .aligner
-                .checked_out()
-                .map_or_else(|| "this branch".to_owned(), |own| format!("'{own}'"))
-        );
-    }
-    for (one, vcs_type) in mintable {
-        let vcs = vcs_for(vcs_type);
-        mint(vcs.as_ref(), views, ctx, &one, opts)?;
+    for at in splittable {
+        let (_, vcs_type, Splitting::Splittable(one)) = &found[at] else {
+            continue;
+        };
+        let vcs = vcs_for(*vcs_type);
+        split(vcs.as_ref(), views, ctx, one, opts)?;
     }
     Ok(())
 }
 
-fn mint(
+fn split(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
     ctx: &WorkspaceContext,
-    one: &Mintable,
+    one: &Splittable,
     opts: crate::activate::ActivateOptions,
 ) -> anyhow::Result<()> {
-    let Mintable {
+    let Splittable {
         member,
         dir,
         shared,

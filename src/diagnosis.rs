@@ -1648,7 +1648,7 @@ impl State {
                              declares and nothing has checked out; `rwv status` reports it",
                 offers: &[
                     Form::C5Lock,
-                    Form::MintMemberBranch,
+                    Form::SplitMemberBranch,
                     Form::C25,
                     Form::C3UpdateRemote,
                 ],
@@ -2124,7 +2124,7 @@ pub enum ChoiceId {
     OpenIt,
     DoctorFix,
     RemoveUnknownKeys,
-    MintMemberBranch,
+    SplitMemberBranch,
     RecordCommitted,
     KeepRecordedHistory,
     MigrateLockDriver,
@@ -2434,7 +2434,7 @@ impl ChoiceId {
                 phrase: "rewrite the keys an earlier release wrote, committing only that",
                 keeps_work: "commits only the rewrite; other edits stay uncommitted",
             },
-            Self::MintMemberBranch => &ChoiceRow {
+            Self::SplitMemberBranch => &ChoiceRow {
                 id: None,
                 phrase: "keep them on this branch: give the member a branch of its own, and put \
                          the shared one back where something else holds it",
@@ -2869,7 +2869,7 @@ pub enum Form {
     OpenWorkweave,
     DoctorFix,
     RemoveUnknownKeys,
-    MintMemberBranch,
+    SplitMemberBranch,
     DoctorFixOnBranch,
     LockDirty,
     UpdateRemoteDirty,
@@ -3749,9 +3749,9 @@ impl Form {
                 at: W::Here,
                 shipped: true,
             },
-            Self::MintMemberBranch => &FormRow {
-                choice: C::MintMemberBranch,
-                steps: &[Rwv("rwv lock --mint")],
+            Self::SplitMemberBranch => &FormRow {
+                choice: C::SplitMemberBranch,
+                steps: &[Rwv("rwv member split-branch <m>")],
                 at: W::WithBranch,
                 shipped: true,
             },

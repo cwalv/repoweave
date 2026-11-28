@@ -1,6 +1,6 @@
-//! `rwv lock --mint`: on a declared branch, a member commit that landed on a
-//! branch another configuration declares moves to a member branch of the
-//! configuration's own, and the shared branch goes back.
+//! `rwv member split-branch`: on a declared branch, a member commit that
+//! landed on a branch another configuration declares moves to a member branch
+//! of the configuration's own, and the shared branch goes back.
 
 use std::path::{Path, PathBuf};
 use std::process::Output;
@@ -8,6 +8,7 @@ use std::process::Output;
 use crate::common;
 
 const MEMBER: &str = "github/acme/lib";
+const SPLIT: &str = "rwv member split-branch github/acme/lib";
 
 struct Weave {
     _ws: common::PushWorkspace,
@@ -76,13 +77,13 @@ fn status(weave: &Weave) -> String {
 }
 
 #[test]
-fn mint_moves_the_change_onto_a_branch_of_the_configurations_own() {
+fn split_moves_the_change_onto_a_branch_of_the_configurations_own() {
     let weave = weave();
     let (main_before, carried) = on_environment(&weave);
     let project = weave.primary.join("projects/app");
     let commits_before = common::git_in(&project, &["rev-list", "--count", "HEAD"]);
 
-    let said = ok(&weave.primary, &["lock", "--mint"]);
+    let said = ok(&weave.primary, &["member", "split-branch", MEMBER]);
     assert!(said.contains("1 commit now on env-x"), "{said}");
 
     assert_eq!(tip(&weave.member, "env-x"), carried);
@@ -126,34 +127,41 @@ fn mint_moves_the_change_onto_a_branch_of_the_configurations_own() {
 }
 
 #[test]
-fn status_offers_mint_and_plain_lock_names_it() {
+fn status_offers_the_split_and_plain_lock_names_it() {
     let weave = weave();
     on_environment(&weave);
 
     let said = status(&weave);
     assert!(said.contains("pin unpinned"), "{said}");
-    assert!(said.contains("rwv lock --mint"), "{said}");
+    assert!(said.contains(SPLIT), "{said}");
 
     let locked = ok(&weave.primary, &["lock"]);
     assert!(
-        locked.contains("only env-x holds sit on 'main'") && locked.contains("rwv lock --mint"),
+        locked.contains("only env-x holds sit on 'main'") && locked.contains(SPLIT),
         "{locked}"
     );
 }
 
 #[test]
-fn a_commit_on_the_configuration_that_owns_its_branch_offers_no_mint() {
+fn a_commit_on_the_configuration_that_owns_its_branch_offers_no_split() {
     let weave = weave();
     commit_in(&weave.member, "main: a change of main's own");
 
     let said = status(&weave);
     assert!(said.contains("pin unpinned"), "{said}");
-    assert!(!said.contains("rwv lock --mint"), "{said}");
+    assert!(!said.contains(SPLIT), "{said}");
 
-    let out = run(&weave.primary, &["lock", "--mint"]);
+    let out = run(&weave.primary, &["member", "split-branch", MEMBER]);
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("no member carries"), "{stderr}");
+    assert!(
+        stderr.contains(&format!("{MEMBER}: carries no commits only 'main' holds")),
+        "{stderr}"
+    );
+    assert!(
+        stderr.ends_with("rwv explain branch-not-splittable\n"),
+        "{stderr}"
+    );
 }
 
 #[test]
@@ -170,7 +178,7 @@ fn a_branch_of_the_new_name_holding_other_commits_refuses_and_changes_nothing() 
     let elsewhere = tip(&weave.member, "HEAD");
     common::git_in(&weave.member, &["checkout", "-q", "main"]);
 
-    let out = run(&weave.primary, &["lock", "--mint"]);
+    let out = run(&weave.primary, &["member", "split-branch", MEMBER]);
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
@@ -185,10 +193,30 @@ fn a_branch_of_the_new_name_holding_other_commits_refuses_and_changes_nothing() 
 }
 
 #[test]
-fn mint_takes_no_commit_flag() {
+fn split_names_its_members_and_lock_has_no_split_of_its_own() {
     let weave = weave();
-    let out = run(&weave.primary, &["lock", "--mint", "--commit"]);
-    assert_eq!(out.status.code(), Some(2));
+    on_environment(&weave);
+    assert_eq!(
+        run(&weave.primary, &["member", "split-branch"])
+            .status
+            .code(),
+        Some(2),
+        "the members are named, never guessed"
+    );
+    assert_eq!(
+        run(&weave.primary, &["lock", "--mint"]).status.code(),
+        Some(2)
+    );
+    let out = run(
+        &weave.primary,
+        &["member", "split-branch", "github/acme/nope"],
+    );
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.ends_with("rwv explain repo-not-in-manifest\n"),
+        "{stderr}"
+    );
 }
 
 #[test]
@@ -198,8 +226,8 @@ fn a_shared_branch_published_with_the_change_refuses_and_names_a_branch_without_
     common::git_in(&weave.member, &["push", "-q", "origin", "main"]);
 
     let said = status(&weave);
-    assert!(!said.contains("rwv lock --mint"), "{said}");
-    let out = run(&weave.primary, &["lock", "--mint"]);
+    assert!(!said.contains(SPLIT), "{said}");
+    let out = run(&weave.primary, &["member", "split-branch", MEMBER]);
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(

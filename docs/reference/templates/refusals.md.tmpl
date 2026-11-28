@@ -128,6 +128,27 @@ written, so there is nothing to undo.
 
 **Where this sits.** [Formats](./formats.md) states the path grammar.
 
+### `branch-not-splittable`
+
+**Condition.** `rwv member split-branch` names a member it cannot split: one
+whose checkout carries, on a branch other live weave branches declare too, no
+commits only the checked-out branch holds; or one whose split would have to
+guess or rewrite, because those commits do not all sit after what something
+else holds on the shared branch, a branch of the new name holds commits the
+checkout lacks or is checked out elsewhere, the shared branch is checked out
+in another workspace, or a remote's copy of the shared branch already holds
+commits no lock pins. The message names each member and why.
+
+**Why.** Splitting moves the shared branch back to where something else holds
+it. Where that point is not one commit every holder agrees on, or where the
+shared branch is published beyond it, moving it would pick a commit for the
+operator or take commits off what others have fetched.
+
+**Exits.** `rwv member set-branch <m> <branch> --new --at <rev>` gives the
+member a branch of its own at a commit you name and leaves the shared branch
+as it is. A member with nothing to split needs nothing: `rwv lock --commit`
+records its commits where they are. Nothing was written by this refusal.
+
 ### `claude-settings-missing`
 
 **Condition.** `rwv setup claude` was asked to edit a settings file that does

@@ -34,7 +34,7 @@ choices:
   record it: the lock, and `rwv.toml` as it stands
     rwv lock --commit
   keep them on this branch: give the member a branch of its own, and put the shared one back where something else holds it
-    rwv lock --mint
+    rwv member split-branch github/acme/lib
   pin it at a commit you choose on its declared branch
     rwv member pin github/acme/lib <sha> --commit
   take the incoming; yours is kept in a backup
@@ -43,11 +43,11 @@ choices:
 rwv explain pin
 target: project app (.rwv-active)
 # keep the change on this configuration
-$ rwv lock --mint
+$ rwv member split-branch github/acme/lib
 target: project app (.rwv-active)
 Committed rwv.toml, rwv.lock, app.code-workspace
-rwv lock --mint: github/acme/lib: branch main -> env-x
-rwv lock --mint: github/acme/lib: 1 commit now on env-x; main back at <sha>
+rwv member split-branch: github/acme/lib: branch main -> env-x
+rwv member split-branch: github/acme/lib: 1 commit now on env-x; main back at <sha>
 $ rwv push
 rwv push: pushing github/acme/lib (env-x -> origin)
 rwv push: pushed 1 member repo(s)

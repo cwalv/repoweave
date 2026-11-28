@@ -263,7 +263,7 @@ fn environment_branches_end_to_end() {
     );
     t.rwv(&primary, &["status"]);
     t.note("keep the change on this configuration");
-    t.rwv(&primary, &["lock", "--mint"]);
+    t.rwv(&primary, &["member", "split-branch", "github/acme/lib"]);
     t.rwv(&primary, &["push"]);
     t.note("the default configuration does not carry it");
     t.rwv(&primary, &["switch", "main"]);

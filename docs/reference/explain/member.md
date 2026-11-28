@@ -6,7 +6,8 @@ Change which repos the active project's `rwv.toml` lists, or how it lists
 one: `member add` clones a repo and registers it, `member remove` takes it out,
 `member set-role` changes its `role`, `member set-recurse-submodules`
 changes whether new checkouts of it populate its submodules, `member set-branch`
-declares the branch it follows, `member set-url` changes its url, `member place`
+declares the branch it follows, `member split-branch` gives it a branch of its
+own for commits only this configuration holds, `member set-url` changes its url, `member place`
 re-keys it to the path its url places it at and moves its clone, and `member pin` pins it at a
 commit you choose.
 
@@ -26,6 +27,7 @@ rwv member set-role <repo> <role> [--project <name>] [--no-materialize]
 rwv member set-recurse-submodules <repo> <true|false> [--project <name>] [--no-materialize]
 rwv member pin <repo> <rev> [--commit] [--project <name>]
 rwv member set-branch <repo> <branch> [--new] [--at <rev>] [--url <url>] [--project <name>] [--no-materialize]
+rwv member split-branch <repo>... [--project <name>] [--no-materialize]
 rwv member set-url <repo> <url> [--project <name>] [--no-materialize]
 rwv member place <repo> [--project <name>] [--no-materialize]
 ```
@@ -44,6 +46,26 @@ already stands there it re-keys alone, and where the key is already the
 placement it changes nothing. It runs in the primary weave and refuses a path
 another entry or clone holds, a url that places nowhere, and a clone workweaves
 hold worktrees of.
+`member split-branch <repo>...` keeps commits only the checked-out declared
+branch holds off a member branch other live weave branches declare too, such
+as `main`, where a commit made while this branch is checked out lands. Each
+named member is given a branch named after the checked-out branch at its
+checkout's commit (a branch of that name the commit already holds, checked out
+nowhere, is moved forward to it), switched onto it, declared in its entry and
+pinned, in one commit. The shared branch goes back to the newest commit
+something else holds (its upstream as last fetched, the committed pin, or a
+live lock's pin), and its old tip stays reachable from the new branch.
+`rwv push` then publishes the new branch, and `rwv switch` between the
+configurations moves the member from one declared branch to the other. Every
+named member is judged before anything changes, and one that cannot be split
+refuses (`branch-not-splittable`): it carries no commits only this branch
+holds on a shared branch, or splitting it would mean guessing, because those
+commits do not all sit after what something else holds, a branch of the new
+name holds commits the checkout lacks or is checked out elsewhere, the shared
+branch is checked out in another workspace, or a remote's copy of the shared
+branch already holds commits no lock pins, which moving it back would rewrite.
+`rwv member set-branch <m> <branch> --new --at <rev>` gives a member a branch
+of its own and leaves the shared one as it is.
 `member add` of a registered member refuses a `--role` or
 `--no-recurse-submodules` that disagrees with the entry, naming the setter.
 

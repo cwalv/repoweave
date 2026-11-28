@@ -176,14 +176,18 @@ beyond that base onto <tip>`. A sync that merges still refuses.
   workweave index, the checkouts' links, operation records, leases, landing
   claims, and `file://` urls under the old root.
 
-### `rwv lock --mint`
+### `rwv member split-branch`
 
 On a declared branch, a member whose checkout carries commits only this
 branch holds, on a branch other live weave branches also declare, is reported
-by `rwv lock` and `rwv status`. `rwv lock --mint` gives each such member a
-branch named after this one at those commits, switches its checkout onto it,
-declares and pins it, and moves the shared branch back to the newest commit
-something else holds, keeping its old tip as a backup.
+by `rwv lock` and `rwv status` with the line that splits it.
+`rwv member split-branch <repo>...` gives each named member a branch named
+after this one at those commits, switches its checkout onto it, declares and
+pins it in one commit, and moves the shared branch back to the newest commit
+something else holds; the old tip stays reachable from the new branch. A
+member it cannot split refuses as `branch-not-splittable`, naming
+`rwv member set-branch <m> <branch> --new --at <rev>` where splitting would
+guess.
 
 ### Creating and removing
 
@@ -211,7 +215,7 @@ something else holds, keeping its old tip as a backup.
 
 ### Refusals
 
-New: `conflict-markers-left`, `ignored-files-held`, `init-inside-weave`,
+New: `branch-not-splittable`, `conflict-markers-left`, `ignored-files-held`, `init-inside-weave`,
 `integration-swap-unavailable`, `interrupted-write-moved`,
 `project-has-workweaves`, `project-retired`, `repo-already-in-project`,
 `revision-not-found`, `rival-integrations-enabled`,

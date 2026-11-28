@@ -702,25 +702,25 @@ pub fn run_status(
                                         )
                                     })
                                     .flatten();
-                                let mintable =
+                                let splittable =
                                     matches!(standing, crate::pins::Standing::Unpinned(_))
                                         && aligner.as_ref().is_some_and(|aligner| {
                                             matches!(
-                                                crate::lock_mint::judge(
-                                                    vcs.as_ref(),
-                                                    views,
-                                                    aligner,
-                                                    repo_path,
-                                                    entry,
-                                                    &repo_abs,
-                                                    pin,
-                                                    held,
-                                                ),
-                                                Ok(crate::lock_mint::Minting::Mintable(_))
-                                            )
+                                        crate::member_split_branch::judge(
+                                            vcs.as_ref(),
+                                            views,
+                                            aligner,
+                                            repo_path,
+                                            entry,
+                                            &repo_abs,
+                                            pin,
+                                            held,
+                                        ),
+                                        Ok(crate::member_split_branch::Splitting::Splittable(_))
+                                    )
                                         });
-                                if mintable {
-                                    crate::pins::judge_mintable(
+                                if splittable {
+                                    crate::pins::judge_splittable(
                                         repo_path,
                                         &repo_abs,
                                         vcs.as_ref(),

@@ -43,6 +43,7 @@ fn sample(spelling: &str) -> Option<Vec<&'static str>> {
         "member remove" => vec!["member", "remove", DOCS],
         "member move" => vec!["member", "move", DOCS, "--to", "other"],
         "member set-branch" => vec!["member", "set-branch", DOCS, "other"],
+        "member split-branch" => vec!["member", "split-branch", DOCS],
         "member set-recurse-submodules" => {
             vec!["member", "set-recurse-submodules", DOCS, "true"]
         }

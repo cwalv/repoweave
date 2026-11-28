@@ -228,8 +228,8 @@ pub(crate) fn judge(
         .map(|judging| judging.judge(vcs))
 }
 
-/// [`judge`] for a member `rwv lock --mint` would give a branch of its own.
-pub(crate) fn judge_mintable(
+/// [`judge`] for a member `rwv member split-branch` would give a branch of its own.
+pub(crate) fn judge_splittable(
     repo: &RepoPath,
     dir: &Path,
     vcs: &dyn Vcs,
@@ -308,7 +308,7 @@ fn judging(
     head: &ResolvedRevisionId,
     pin: &ResolvedRevisionId,
     reset: Option<&crate::feature_sync::ResetOffer>,
-    mintable: bool,
+    splittable: bool,
 ) -> Option<crate::diagnosis::Judging> {
     let judging = |state: State| {
         state
@@ -395,8 +395,8 @@ fn judging(
             }
             judging = judging.bind("<rev>", head.id().as_str());
             let mut only = vec![ChoiceId::C5, ChoiceId::C25];
-            if mintable {
-                only.push(ChoiceId::MintMemberBranch);
+            if splittable {
+                only.push(ChoiceId::SplitMemberBranch);
             }
             if push_branch.as_ref() == Some(pin) {
                 only.push(ChoiceId::C3);
