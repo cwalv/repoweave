@@ -447,7 +447,7 @@ mod tests {
         commit_file("t1");
         commit_file("t2");
         let start = head(d, "HEAD");
-        let olds = vec![head(d, "HEAD~1"), start.clone()];
+        let olds = [head(d, "HEAD~1"), start.clone()];
 
         let (record, todo) = GitVcs::start_replay_record(d, &start, &onto).unwrap();
         let mut rebase = std::process::Command::new(git_binary());
