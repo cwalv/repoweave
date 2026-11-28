@@ -1207,7 +1207,7 @@ pub(crate) fn test_pause_filter(counter: &Path) -> std::io::Result<()> {
 struct IndexLock {
     path: PathBuf,
     index: PathBuf,
-    file: std::fs::File,
+    file: Option<std::fs::File>,
 }
 
 impl IndexLock {
@@ -1219,28 +1219,41 @@ impl IndexLock {
             .create_new(true)
             .open(&path)
         {
-            Ok(file) => Ok(Some(Self { path, index, file })),
+            Ok(file) => Ok(Some(Self {
+                path,
+                index,
+                file: Some(file),
+            })),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(None),
             Err(e) => Err(VcsError::io(format!("creating {}", path.display()), e)),
         }
     }
 
+    /// A handle left open on the renamed file would keep, on Windows, every
+    /// later writer from replacing the index.
     fn commit(mut self, built: &Path) -> Result<(), VcsError> {
-        let io = |e: std::io::Error| VcsError::io(format!("writing {}", self.path.display()), e);
+        let path = self.path.clone();
+        let io = |e: std::io::Error| VcsError::io(format!("writing {}", path.display()), e);
         let bytes = std::fs::read(built).map_err(io)?;
-        self.file.write_all(&bytes).map_err(io)?;
-        self.file.sync_all().map_err(io)?;
+        let mut file = self
+            .file
+            .take()
+            .expect("a lock holds its file until it commits");
+        file.write_all(&bytes).map_err(io)?;
+        file.sync_all().map_err(io)?;
+        drop(file);
         std::fs::rename(&self.path, &self.index).map_err(io)?;
-        let path = std::mem::take(&mut self.path);
-        std::mem::forget(self);
-        let _ = path;
+        self.path = PathBuf::new();
         Ok(())
     }
 }
 
 impl Drop for IndexLock {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
+        drop(self.file.take());
+        if !self.path.as_os_str().is_empty() {
+            let _ = std::fs::remove_file(&self.path);
+        }
     }
 }
 
@@ -1573,6 +1586,29 @@ mod tests {
         primary: PathBuf,
         c: PathBuf,
         o: CommitId,
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_committed_index_lock_leaves_no_handle_open_on_the_index() {
+        let fx = fixture();
+        let built = fx._tmp.path().join("built");
+        std::fs::copy(git_path(&fx.c, "index").unwrap(), &built).unwrap();
+        let index = crate::path_spelling::resolve(&git_path(&fx.c, "index").unwrap()).unwrap();
+
+        IndexLock::take(&fx.c)
+            .unwrap()
+            .unwrap()
+            .commit(&built)
+            .unwrap();
+
+        let open_on_index = std::fs::read_dir("/proc/self/fd")
+            .unwrap()
+            .flatten()
+            .filter_map(|fd| std::fs::read_link(fd.path()).ok())
+            .filter(|target| target == &index)
+            .count();
+        assert_eq!(open_on_index, 0);
     }
 
     fn fixture() -> Fx {
