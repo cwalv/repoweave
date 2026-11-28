@@ -18566,8 +18566,9 @@ pub enum KilledWaiter {
 /// A landing waits on the claim another landing holds, saying whom it waits
 /// for and what ends the wait, and is killed while it waits. It leaves a
 /// record `rwv status` shows with two choices, and each runs as printed:
-/// `rwv land --continue` waits again and lands once the claim is free;
-/// `rwv abort` leaves nothing, and the landing run again lands.
+/// `rwv land --continue` waits again, for as long as the other landing runs,
+/// and lands once the claim is free; `rwv abort` leaves nothing, and the
+/// landing run again lands.
 pub fn a_landing_killed_while_it_waits(how: KilledWaiter) -> Scenario {
     let mut steps = vec![
         create("w1"),
@@ -18594,16 +18595,17 @@ pub fn a_landing_killed_while_it_waits(how: KilledWaiter) -> Scenario {
     ];
     match how {
         KilledWaiter::Continued => steps.extend([
-            Step::rwv(&ww("w2"), &["land", "--continue"])
-                .expect(Exit::refuses_kind(RefusalKind::StateClaimHeld))
-                .claim(Claim::OutputContains("waiting on 'main'"))
-                .claim(Claim::OutputContains("rwv abort")),
-            Step::rwv(&ww("w2"), &["status"])
-                .expect(Exit::Succeeds)
-                .claim(Claim::OutputLacks("in progress")),
+            Step::rwv_paused(
+                &ww("w2"),
+                &["land", "--continue"],
+                "landing-claim-held",
+                "continuing",
+            ),
             Step::release("first").expect(Exit::Succeeds),
-            Step::rwv(&ww("w2"), &["land", "--history", "linear", "--retire"])
+            Step::release("continuing")
                 .expect(Exit::Succeeds)
+                .claim(Claim::OutputContains("waiting on 'main'"))
+                .claim(Claim::OutputContains("rwv abort"))
                 .claim(Claim::WorkweaveGone(ww("w2"))),
         ]),
         KilledWaiter::Aborted => steps.extend([

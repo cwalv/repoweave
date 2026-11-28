@@ -333,7 +333,9 @@ fn a_taker_whose_dead_claim_went_with_its_directory_takes_the_claim() {
 
 /// A holder whose process runs but publishes nothing past the claim budget,
 /// as a holder stalled on a loaded host does, is waited on by a taker in
-/// another process until it releases, and the taker then gets the claim.
+/// another process until it releases, and the taker then gets the claim. The
+/// taker says whom it waits on before its first poll ends, so a wait that
+/// lasts is never silent.
 #[test]
 fn a_taker_waits_out_a_running_holder_that_stalls_past_the_budget() {
     let tmp = common::tempdir().expect("tempdir");
@@ -367,9 +369,29 @@ fn a_taker_waits_out_a_running_holder_that_stalls_past_the_budget() {
     cmd.env(CHILD_OWNER, workspace(tmp.path(), "taker"));
     cmd.env(CHILD_OP, taker_op.as_str());
     cmd.env(CHILD_RESULTS, &results);
+    let trace = tmp.path().join("taker.trace");
+    cmd.env("RWV_TEST_PAUSE_TRACE", &trace);
     cmd.stdout(Stdio::null())
         .stderr(std::fs::File::create(&said).expect("the taker's stderr"));
     let mut taker = cmd.spawn().expect("the taker spawns");
+
+    if cfg!(feature = "test-pause") {
+        while !std::fs::read_to_string(&trace)
+            .is_ok_and(|t| t.lines().any(|line| line == "landing-claim-held"))
+        {
+            if let Some(status) = taker.try_wait().expect("the taker can be waited on") {
+                panic!("the taker exited ({status}) before its first poll");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let first_poll = std::fs::read_to_string(&said).unwrap_or_default();
+        assert!(
+            first_poll.contains(&format!(
+                "waiting on '{TARGET}': op {holder_op} holds it, recorded in "
+            )) && first_poll.contains("holder"),
+            "the taker names the holder by its first poll:\n{first_poll}"
+        );
+    }
 
     let budget = loop {
         let text = std::fs::read_to_string(&said).unwrap_or_default();
