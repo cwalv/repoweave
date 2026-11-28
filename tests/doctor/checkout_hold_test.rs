@@ -4,7 +4,7 @@
 //! ended, each naming what ends it; and a keyless write no verb can finish
 //! ended by `rwv doctor --fix --abandon-interrupted`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Output;
 #[cfg(unix)]
 use std::time::{Duration, Instant};
@@ -148,6 +148,14 @@ fn a_checkout_a_live_rwv_writes_reads_busy_and_is_left_to_it() {
         assert!(!text.contains("interrupted"), "{verb}: {text}");
     }
     assert!(doctor.contains("checkout-busy rwv"), "{doctor}");
+    assert!(
+        doctor.contains(&format!(
+            "{}{}; run this again",
+            std::path::MAIN_SEPARATOR,
+            Path::new("projects").join(PROJECT).display()
+        )),
+        "the busy checkout is named in the host's spelling: {doctor}"
+    );
     assert!(!fixed.contains("abandoned"), "{fixed}");
     assert_eq!(
         common::git_in(w.project(), &["rev-parse", "HEAD"]),

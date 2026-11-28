@@ -14898,8 +14898,7 @@ fn collect_doctor_violations(
     let mut project_repos: std::collections::HashSet<std::path::PathBuf> =
         std::collections::HashSet::new();
     for project in &input.projects {
-        let project_rel = project_rel_path(&project.name);
-        let Ok(project_repo_path) = RepoPath::new(project_rel.clone()) else {
+        let Ok(project_repo_path) = RepoPath::new(project_rel_path(&project.name)) else {
             continue;
         };
         let homes = std::iter::once((None, workspace_dir.clone())).chain(
@@ -14908,7 +14907,7 @@ fn collect_doctor_violations(
                 .map(|(ww, dir)| (Some(ww.clone()), dir.clone())),
         );
         for (ww, dir) in homes {
-            let abs = dir.join(&project_rel);
+            let abs = dir.join(project_repo_path.as_path());
             if abs.is_dir() && scan_seen.insert((ww.clone(), abs.clone())) {
                 project_repos.insert(abs.clone());
                 index_scan.push((ww, abs, project_repo_path.clone()));
